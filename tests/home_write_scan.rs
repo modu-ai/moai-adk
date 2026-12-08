@@ -213,7 +213,8 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 39] = [
+const RESOLVER_CALLS: [(&str, &str); 40] = [
+    ("src/participation.rs", "state_file"),
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
     ("src/claim.rs", "journal_root_in"),
@@ -5772,6 +5773,10 @@ const CALL_ROWS: &[Row] = &[
     ("src/auto_update.rs", "write_pending", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
     ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
+    ("src/participation.rs", "read_with_bytes", 1, Class::Read, "reads the participation record; writes nothing"),
+    ("src/participation.rs", "record_shown", 1, Class::BestEffort, "remembers a shown failure; checks HOME and its caller ignores a refusal"),
+    ("src/participation.rs", "report", 1, Class::Read, "names the record path in the answer"),
+    ("src/participation.rs", "set", 1, Class::Under, "src/participation.rs::set"),
     ("src/gate_schedule.rs", "new_receipt_dir", 1, Class::Under, "src/gate_schedule.rs::apply"),
     ("src/gate_schedule.rs", "plan", 4, Class::Read, "plans the gate schedule and prints its enable and disable commands; writes nothing"),
     ("src/go_settings_clean.rs", "chosen_launcher", 1, Class::Read, "picks the launcher the settings should call; it may start it as `statusline --help` to try it and writes nothing itself"),
@@ -6149,6 +6154,9 @@ const ROWS: &[Row] = &[
     ("src/key_vault.rs", "state_dir", 1, Class::Resolver, "returns the vault root; the key commands get their check at the command"),
     ("src/language.rs", "home_conversation", 1, Class::Read, "reads the recorded conversation language; writes nothing"),
     ("src/language.rs", "set_home_mode", 1, Class::Entry, "cli: language-set"),
+    ("src/participation.rs", "ask_consent", 1, Class::Read, "asks only where a state folder exists; writes through src/participation.rs::set"),
+    ("src/participation.rs", "set", 1, Class::Entry, "cli: participation"),
+    ("src/participation.rs", "state_file", 1, Class::Resolver, "returns the participation record; set and record_shown call the check before writing"),
     ("src/layout.rs", "apply_cli", 0, Class::Entry, "cli: layout-apply"),
     ("src/ledger/folders.rs", "components", 2, Class::Resolver, "names the ledger folder chain for the folder walks"),
     ("src/ledger/folders.rs", "modes", 1, Class::Read, "reads the permission modes of the ledger folders; writes nothing"),
