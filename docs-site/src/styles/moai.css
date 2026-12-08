@@ -622,6 +622,19 @@ site-search dialog {
 	--ec-frm-tooltipSuccessFg: var(--moai-bg);
 }
 
+/*
+ * The terminal frame's three window buttons in the macOS colours (user instruction
+ * 2026-12-08): the one place the docs keep a hue. Expressive Code draws them as one mask
+ * filled with a single colour, so the mask is dropped and the same three circles (its own
+ * 60 × 16 geometry) are drawn as an image instead. The colours do not change with the theme.
+ */
+.expressive-code .frame.is-terminal .header::before {
+	background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 16' preserveAspectRatio='xMinYMid meet'%3E%3Ccircle cx='8' cy='8' r='8' fill='%23ff5f57'/%3E%3Ccircle cx='30' cy='8' r='8' fill='%23febc2e'/%3E%3Ccircle cx='52' cy='8' r='8' fill='%2328c840'/%3E%3C/svg%3E") left center / contain no-repeat;
+	opacity: 1;
+	-webkit-mask-image: none;
+	mask-image: none;
+}
+
 .expressive-code .copy button {
 	border-radius: 999px;
 }
