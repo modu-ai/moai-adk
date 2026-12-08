@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261208-star-notice
 title: "설치와 update가 성공으로 끝나면 공식 문서와 GitHub star 안내를 보여 줘요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-08
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 13629와 결정 로그 111·112·113(2026-12-08): 사용자가 승인했어요. 작성 레인이 head 9a37d16e30에서 `moai spec show`가 같은 digest를 내는 것을 읽고 옮겨 적었어요.", digest: "sha256:5b0bc0379583c0b5a7a6d13adda178dc376ca5ca78f48c622e24da6b942b2ae8"}
 ---
 
 # 설치와 update가 성공으로 끝나면 공식 문서와 GitHub star 안내를 보여 줘요
