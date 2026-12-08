@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261128-resource-defaults
 title: "/moai project 가 기계에서 읽은 값으로 자원 기본값을 제안하고 고른 값만 저장해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
+approval: {by: user, at: 2026-12-08, basis: "리더 결정 노트(사용자 직접 승인, 결정 로그 118): 사용자가 리더 창의 선택 질문에서 기본값대로 승인을 골랐어요(D-12의 새 측정 없는 추정 포함). 노트가 이름 부른 digest는 이 개정 1의 moai spec show 실측값과 같아요.", digest: "sha256:47209ecb8f85af1621de633133d4389f1a49771ff98bd491363b5a95b938f671"}
 ---
 
 # /moai project 가 기계에서 읽은 값으로 자원 기본값을 제안하고 고른 값만 저장해요
@@ -39,7 +40,7 @@ created: 2026-12-08
 ## Interview
 
 - Q1: 새 프로젝트에서 동시에 돌리는 에이전트(레인) 수의 기본 제안은? → A: (사용자 선택, 2026-12-05) 고정 숫자 없이 코어, 메모리, 디스크를 재서 제안.
-- Q2: 이 SPEC의 승인과 `## Decisions`의 기본값은? → A: (대기) 리더가 digest를 읽어 사용자에게 받아요. 승인 줄은 그 뒤에만 들어가요.
+- Q2: 이 SPEC의 승인과 `## Decisions`의 기본값은? → A: (사용자 선택, 2026-12-08, 결정 로그 118) 기본값대로 승인.
 
 ## Non-goals
 
