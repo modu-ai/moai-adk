@@ -3028,7 +3028,16 @@ mod tests {
         std::fs::write(main.join("a.txt"), "a\n").unwrap();
         let git = |args: &[&str], dir: &Path| {
             let mut cmd = Command::new("git");
-            cmd.args(args).current_dir(dir);
+            // An author of its own: a runner without a global identity or a dotted host name
+            // cannot commit otherwise.
+            cmd.args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .current_dir(dir);
             crate::identity::scrub_git_env(&mut cmd);
             assert!(cmd.status().unwrap().success(), "{args:?}");
         };

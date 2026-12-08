@@ -929,7 +929,21 @@ fn hook_text_pre_push_passes_a_delete_and_an_absent_moai() {
 fn lifecycle_a_linked_worktree_plans_the_common_hooks_folder_and_the_hook_fires() {
     let (_dir, root) = make_repo();
     // A linked worktree needs one commit; `NeXT` is the branch the guard record names.
-    common::git::git_ok(&root, &["commit", "--allow-empty", "-m", "init"]);
+    // The shared runner has no author identity of its own; a runner without a global one and
+    // without a dotted host name cannot commit otherwise.
+    common::git::git_ok(
+        &root,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
     common::git::git_ok(&root, &["branch", "NeXT"]);
     let linked = root.parent().expect("repo parent").join("linked-wt");
     common::git::git_ok(

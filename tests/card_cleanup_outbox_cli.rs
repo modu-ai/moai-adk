@@ -304,11 +304,17 @@ impl World {
     /// parent and a lane commit as its second.
     fn candidate_now(&self) -> String {
         let base = self.integ();
+        // A number in the message keeps two candidates of one run apart: the same tree, parent,
+        // author and message within one second give the same commit, and a second landing would
+        // find that lane commit already inside the tip, so no commit of its range would carry
+        // the session trailer (C-873; a slower machine happened to make the seconds differ).
+        static CANDIDATES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = CANDIDATES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let lane = commit_with(
             &self.project,
             &self.head,
             &[&self.head],
-            &format!("the lane head\n\nMoai-Session: {S_A}:0123456789ab"),
+            &format!("the lane head {n}\n\nMoai-Session: {S_A}:0123456789ab"),
         );
         commit_with(
             &self.project,
