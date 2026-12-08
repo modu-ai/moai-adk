@@ -371,14 +371,6 @@ fn go_settings_step(
     })
 }
 
-/// C-126: the `reports` step, the backup phase's last. The report files an earlier generation
-/// left under `.moai-cli/reports` and `.moai/reports` that git does not track move to the
-/// user-level reports folder; `reports-move-apply` takes the plan back on stdin and makes it
-/// again, so a file added, moved or tracked since the preview makes it stale.
-///
-/// - `ready`: files to move; the printed command is `reports-move-apply`.
-/// - `unchanged`: nothing untracked is left in the earlier folders.
-/// - `blocked`: the project is not a git repository or git cannot tell what it tracks.
 /// The most `files` rows a step preview lists one by one (C-863).
 const FILE_ROWS_CAP: usize = 60;
 
@@ -444,6 +436,14 @@ fn bounded_rows(rows: Vec<Value>) -> (Vec<Value>, Option<String>) {
     (out, Some(said))
 }
 
+/// C-126: the `reports` step, the backup phase's last. The report files an earlier generation
+/// left under `.moai-cli/reports` and `.moai/reports` that git does not track move to the
+/// user-level reports folder; `reports-move-apply` takes the plan back on stdin and makes it
+/// again, so a file added, moved or tracked since the preview makes it stale.
+///
+/// - `ready`: files to move; the printed command is `reports-move-apply`.
+/// - `unchanged`: nothing untracked is left in the earlier folders.
+/// - `blocked`: the project is not a git repository or git cannot tell what it tracks.
 fn reports_step(root: &Path, shown: &str) -> Result<Step> {
     let home = home_workdir::home()?;
     let plan = reports_move::plan(root, &home)?;
