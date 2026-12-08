@@ -390,3 +390,285 @@ fn kill_ac6_an_expanded_command_word_stays_unreadable_and_nothing_else_becomes_s
         }
     }
 }
+
+// ---------------------------------------------------------------- revision 3 (AC-9 to AC-16)
+
+/// REQ-1 (revision 3): `pkill` and `killall` behind `xargs`, `parallel` and the command of
+/// `find -exec`.
+const BY_NAME_RUN_BY: &[&str] = &[
+    "pgrep -f zzmark | xargs pkill",
+    "xargs -n1 killall < zzmark.names",
+    "parallel pkill ::: zzmark zzmark2",
+    "parallel -j2 killall ::: zzmark zzmark2",
+    "find . -name zzmark -exec pkill zzmark \\;",
+    "find /tmp -execdir killall zzmark {} +",
+    // An option with a value in front of the command, and a command given as one quoted word.
+    "parallel --timeout 5 pkill ::: zzmark",
+    "parallel 'pkill {}' ::: zzmark zzmark2",
+    "parallel 'sleep 1; killall {}' ::: zzmark",
+    "parallel ::: 'pkill zzmark'",
+    "xargs --max-chars 100 pkill < zzmark.names",
+    // An assignment after a reserved word is no command word of its own.
+    "if X=1 pkill zzmark; then :; fi",
+    // Short options of a wrapper written as one bundle.
+    "sudo -Eu root pkill zzmark",
+    "sudo -nu root kill $(pgrep zzmark)",
+];
+
+/// REQ-3 (revision 3): `kill` run by `parallel` or `find`, whatever feeds it (D-7).
+const KILL_RUN_BY: &[&str] = &[
+    "parallel kill ::: 1 2",
+    "parallel -j1 kill -9 {} ::: 1 2",
+    "find /proc -maxdepth 1 -exec kill {} \\;",
+    "find . -name zzmark -execdir kill {} +",
+    "find . -ok kill {} \\;",
+    "parallel --delay 1 kill ::: 1 2",
+    "parallel \"kill {}\" ::: 1 2",
+    "xargs --max-chars 100 kill < zzmark.pids",
+    "xargs -0P 4 kill < zzmark.pids",
+];
+
+/// REQ-9: a name that holds a finder's result and is later given to `kill` (D-8).
+const VIA_NAME: &[&str] = &[
+    "p=$(pgrep -f zzmark); kill $p",
+    "for p in $(pgrep zzmark); do kill \"$p\"; done",
+    "pgrep zzmark | while read p; do kill $p; done",
+    "read p < <(pgrep zzmark); kill $p",
+    "export P=$(pidof zzmark) && kill -9 \"$P\"",
+    "a=$(pgrep zzmark); b=$a; kill $b",
+    "p=$(pgrep zzmark); p=1; kill $p",
+    "sh -c 'p=$(pgrep zzmark); kill $p'",
+    "pgrep zzmark | while IFS= read -r p; do kill \"$p\"; done",
+    "IFS= read -r p < <(pgrep zzmark); kill $p",
+    // The input of a loop stands after its body.
+    "while read -r p; do kill \"$p\"; done <<< \"$(pgrep zzmark)\"",
+    "pids=$(pgrep zzmark); while read -r p; do kill \"$p\"; done <<< \"$pids\"",
+];
+
+/// REQ-6, REQ-9: names that hold no finder's result, or a finder's result that no `kill` uses.
+const VIA_NAME_PASSES: &[&str] = &[
+    "p=$(cat target/zzmark/pid); kill $p",
+    "p=$!; kill \"$p\"",
+    "p=$(pgrep zzmark); echo $p",
+    "p=$(pgrep zzmark); q=1; kill $q",
+    "p=$(pgrep zzmark); kill 12345",
+    "kill $p",
+    "pgrep zzmark | while read p; do echo $p; done",
+    "cat target/zzmark/pids | while IFS= read -r p; do kill \"$p\"; done",
+    "parallel echo kill ::: 1",
+    "parallel --tag echo kill ::: 1",
+    "parallel echo ::: kill",
+    "xargs --max-args 1 echo kill < zzmark.names",
+    "if X=1 echo zzmark; then :; fi",
+    // The second walk speaks for the process rule alone (REQ-6, REQ-8).
+    "if X=1 $zzcmd; then :; fi",
+    "sudo -Eu root echo pkill",
+    "while read -r p; do kill \"$p\"; done <<< \"$(cat target/zzmark/pids)\"",
+];
+
+/// REQ-10: a process group or every process (D-9).
+const GROUPS: &[&str] = &[
+    "kill 0",
+    "kill -9 0",
+    "kill \" 0\"",
+    "kill +0",
+    "kill -1",
+    "kill -9 -1",
+    "kill -TERM -1",
+    "kill -s KILL -1",
+    "kill -n 9 0",
+    "kill -- -123",
+    "kill -9 -- -123",
+    "kill -- -$pgid",
+    "kill -9 -\"$pgid\"",
+    // The whole word quoted: the operand is still a minus sign and an expansion.
+    "kill -- \"-$pgid\"",
+    "kill -TERM -- \"-$PGID\"",
+    "kill -9 \"-${pgid}\"",
+];
+
+/// REQ-6, REQ-10: a signal word is no operand, and a literal pid or a variable is allowed.
+const SIGNAL_PASSES: &[&str] = &[
+    "kill -9 12345",
+    "kill -0 12345",
+    "kill -s TERM 12345",
+    "kill -n 9 12345",
+    "kill -$sig 12345",
+    "kill \"-$sig\" 12345",
+    "kill -l",
+    "kill -L",
+    "kill -l 9",
+    "kill -l 0",
+    "kill \"$pid\"",
+    "kill -9 \"$pid\"",
+    "kill %1",
+    "kill -9 %1",
+];
+
+/// REQ-6: the new forms in every other session.
+const OTHER_SESSIONS_NEW: &[&str] = &[
+    "kill 0",
+    "kill -9 -1",
+    "parallel kill ::: 1",
+    "pgrep zzmark | xargs pkill",
+    "p=$(pgrep zzmark); kill $p",
+    "kill $(sudo pgrep zzmark)",
+    "kill -- \"-$pgid\"",
+    "parallel \"kill {}\" ::: 1",
+    "pgrep zzmark | while IFS= read -r p; do kill \"$p\"; done",
+    "if X=1 pkill zzmark; then :; fi",
+];
+
+/// REQ-2 (decision 95): a finding command behind a wrapper inside the substitution.
+const WRAPPED_FINDER: &[&str] = &[
+    "kill $(sudo pgrep zzmark)",
+    "kill $(env A=1 pidof zzmark)",
+    "kill $(timeout 5 pgrep zzmark)",
+    "kill `nice ps aux`",
+    "kill $(nohup lsof -t -i :80)",
+    "kill -9 \"$(doas fuser zzmark)\"",
+    "p=$(sudo pgrep zzmark); kill $p",
+    // The options of each wrapper, long, bundled and with a value.
+    "kill $(sudo --user root pgrep zzmark)",
+    "kill $(sudo -Eu root pgrep zzmark)",
+    "kill $(timeout --signal KILL 5 pgrep zzmark)",
+    "kill $(nice --adjustment 5 pgrep zzmark)",
+    "kill $(exec -a zzname pgrep zzmark)",
+    "kill $(time -o /dev/null pgrep zzmark)",
+    "kill $(env -u HOME pidof zzmark)",
+];
+
+/// REQ-6, REQ-2: the same wrappers around a command that finds nothing.
+const WRAPPED_NON_FINDER: &[&str] = &[
+    "kill $(sudo cat target/zzmark/pid)",
+    "kill $(env A=1 cat target/zzmark/pid)",
+    "kill $(timeout 5 cat target/zzmark/pid)",
+    "kill $(sudo --user root cat target/zzmark/pid)",
+    "kill $(timeout --signal KILL 5 cat target/zzmark/pid)",
+    // A finding command's name as an operand runs nothing.
+    "kill $(env A=1 grep -c pidof target/zzmark/pid)",
+];
+
+fn assert_lane_passes(w: &World, commands: &[&str]) {
+    for command in commands {
+        assert_eq!(
+            w.reason(Session::Lane, command),
+            None,
+            "{command:?} must pass in a lane session"
+        );
+    }
+}
+
+/// AC-9 (REQ-1, REQ-4).
+#[test]
+fn kill_ac9_pkill_and_killall_are_denied_behind_xargs_parallel_and_find_exec() {
+    assert_process_kill(&World::new(), BY_NAME_RUN_BY);
+}
+
+/// AC-10 (REQ-3, REQ-4).
+#[test]
+fn kill_ac10_kill_run_by_parallel_or_find_exec_is_denied_whatever_feeds_it() {
+    assert_process_kill(&World::new(), KILL_RUN_BY);
+}
+
+/// AC-11 (REQ-9, REQ-4).
+#[test]
+fn kill_ac11_a_name_that_holds_a_finders_result_is_denied_when_kill_uses_it() {
+    assert_process_kill(&World::new(), VIA_NAME);
+}
+
+/// AC-11 (REQ-7): an array assignment cannot be split by the lexer, so it stays `unreadable` in
+/// every session as before and a name filled that way is denied before REQ-9 reads it.
+#[test]
+fn kill_ac11_an_array_assignment_stays_unreadable_as_today() {
+    let w = World::new();
+    for s in [Session::Lane, Session::Primary] {
+        let reason = w
+            .reason(s, "pids=($(pgrep zzmark)); kill \"${pids[@]}\"")
+            .unwrap_or_else(|| panic!("{s:?}: an array assignment must be denied"));
+        assert_eq!(class_of(&reason), "unreadable", "{s:?}: {reason}");
+    }
+}
+
+/// AC-12 (REQ-6, REQ-9).
+#[test]
+fn kill_ac12_a_name_without_a_finders_result_or_never_used_by_kill_passes() {
+    assert_lane_passes(&World::new(), VIA_NAME_PASSES);
+}
+
+/// AC-13 (REQ-10, REQ-4).
+#[test]
+fn kill_ac13_a_process_group_or_every_process_is_denied() {
+    assert_process_kill(&World::new(), GROUPS);
+}
+
+/// AC-14 (REQ-6, REQ-10): a lane keeps the signal forms and a literal pid.
+#[test]
+fn kill_ac14_a_lane_keeps_the_signal_forms_and_a_pid_it_names() {
+    assert_lane_passes(&World::new(), SIGNAL_PASSES);
+}
+
+/// AC-14 (REQ-6): every other session judges none of the new forms.
+#[test]
+fn kill_ac14_every_other_session_judges_none_of_the_new_forms() {
+    let w = World::new();
+    for s in [Session::Primary, Session::Plain, Session::NoProjectLane] {
+        for command in OTHER_SESSIONS_NEW {
+            assert_eq!(w.reason(s, command), None, "{s:?}: {command:?} must pass");
+        }
+    }
+}
+
+/// AC-15 (REQ-5, REQ-7, REQ-8): the new denials write nothing and read nothing as `unreadable`.
+#[test]
+fn kill_ac15_the_new_denials_write_no_file_and_add_no_unreadable_command() {
+    let w = World::new();
+    let before = snapshot(&w.root);
+    let denied_forms = BY_NAME_RUN_BY
+        .iter()
+        .chain(KILL_RUN_BY)
+        .chain(VIA_NAME)
+        .chain(GROUPS)
+        .chain(WRAPPED_FINDER);
+    let mut denied = 0;
+    for command in denied_forms {
+        let reason = w
+            .reason(Session::Lane, command)
+            .unwrap_or_else(|| panic!("{command:?} must be denied before the files are compared"));
+        assert_eq!(class_of(&reason), "process-kill", "{command:?}: {reason}");
+        denied += 1;
+    }
+    assert!(denied > 30, "only {denied} denials ran");
+    for command in VIA_NAME_PASSES
+        .iter()
+        .chain(SIGNAL_PASSES)
+        .chain(WRAPPED_NON_FINDER)
+    {
+        if let Some(reason) = w.reason(Session::Lane, command) {
+            assert_ne!(
+                class_of(&reason),
+                "unreadable",
+                "{command:?} became unreadable: {reason}"
+            );
+        }
+    }
+    for command in ["$cmd zzmark", "\"$(echo pkill)\" zzmark"] {
+        let reason = w
+            .reason(Session::Lane, command)
+            .unwrap_or_else(|| panic!("{command:?} must be denied"));
+        assert_eq!(class_of(&reason), "unreadable", "{command:?}: {reason}");
+    }
+    assert_eq!(
+        before,
+        snapshot(&w.root),
+        "a denial wrote or removed a file"
+    );
+}
+
+/// AC-16 (REQ-2, REQ-6, REQ-4).
+#[test]
+fn kill_ac16_a_finding_command_behind_a_wrapper_is_denied_and_a_plain_cat_is_not() {
+    let w = World::new();
+    assert_process_kill(&w, WRAPPED_FINDER);
+    assert_lane_passes(&w, WRAPPED_NON_FINDER);
+}
