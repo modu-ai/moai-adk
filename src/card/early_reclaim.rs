@@ -472,16 +472,33 @@ fn processes_in_with(dir: &Path, skip_unreadable: bool) -> Result<usize, String>
 /// process it cannot read instead of answering unproven, so a runner's own helper process (a
 /// hosted Linux runner has one of this user's that `/proc` refuses) does not decide a fixture's
 /// answer. A build without debug assertions never reads the variable, so the product's rule
-/// (an unreadable process of this user is unproven, never none) is the same everywhere.
+/// (an unreadable process of this user is unproven, never none) is the same everywhere. A test
+/// that calls this library inside its own process asks the same for its own thread with
+/// [`skip_unreadable_in_this_thread`], which changes no process-wide state.
 fn test_skips_unreadable() -> bool {
     #[cfg(debug_assertions)]
     {
-        std::env::var("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE").as_deref() == Ok("1")
+        SKIP_UNREADABLE_HERE.with(std::cell::Cell::get)
+            || std::env::var("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE").as_deref() == Ok("1")
     }
     #[cfg(not(debug_assertions))]
     {
         false
     }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static SKIP_UNREADABLE_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam (C-873): the process check run on the calling thread skips a process it cannot
+/// read, as the environment variable above does for a child. Only a build with debug assertions
+/// reacts; elsewhere the call does nothing.
+#[doc(hidden)]
+pub fn skip_unreadable_in_this_thread() {
+    #[cfg(debug_assertions)]
+    SKIP_UNREADABLE_HERE.with(|here| here.set(true));
 }
 
 /// One `/proc/<pid>/cwd` read of a process of this user: its folder, `None` when it is gone or

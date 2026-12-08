@@ -39,12 +39,12 @@ struct World {
 /// The seam that keeps a runner's own helper process out of the fixtures' answers: on a hosted
 /// Linux runner one process of this user has a working folder `/proc` refuses, and the product
 /// rightly calls that unproven (C-873). A debug build skips such a process when this is set;
-/// macOS `lsof` never listed one. The calls that run inside this process read it from here.
+/// macOS `lsof` never listed one. The calls that run inside this process ask for the same on
+/// their own thread (`world()`), so no process-wide variable changes.
 const SKIP_UNREADABLE: (&str, &str) = ("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE", "1");
 
 fn world() -> World {
-    static SEAM: std::sync::Once = std::sync::Once::new();
-    SEAM.call_once(|| std::env::set_var(SKIP_UNREADABLE.0, SKIP_UNREADABLE.1));
+    moai_cli::card::early_reclaim::skip_unreadable_in_this_thread();
     let home = TempHome::new();
     let project = home.project("demo");
     ledger::register(home.path(), "demo").unwrap();
