@@ -113,3 +113,12 @@ approval:
 - Q2: 주는 어느 날짜로 정하는가? -> A: 공식 bash 예제, https://github.com/line/headver/blob/main/examples/bash.md (2026-12-08 읽음): `weeknumber=\`date +%V\` # ISO Standard week number`, 기본값은 실행한 시각의 날짜; `build` 는 입력이고 없으면 0, 새 주에 다시 시작하는 규칙은 없어요.
 - Q3: 작성자 글은 무엇을 말하는가? -> A: LY Corp 기술 블로그, https://techblog.lycorp.co.jp/ko/headver-new-versioning-system-for-product-teams (2026-12-08 읽음): 형식 "{Head}.{YearWeek}.{Build}", "HeadVer 또한 ISO8601 표준을 따르기로 했습니다". 빌드한 날과 릴리스한 날 중 어느 날의 주인지는 글이 정하지 않았고, 결정 98 은 예제 스크립트의 동작(실행 시각의 주)에 따라요.
 - Q4: 이 SPEC 은 무엇을 대체하는가? -> A: 이 저장소의 앞선 HeadVer SPEC: `SPEC-20261117-headver-version`, `SPEC-20261117-headver-ci-number`, `SPEC-20261119-headver-release-workflow`, `SPEC-20261125-headver-weekly-release`(위 Intent 의 대체 범위).
+
+## Result
+
+- AC-1 met: `cargo test --locked --offline --lib headver::` 18개 통과(슬라이스 2).
+- AC-2 not_run: 슬라이스 1(`release.yml` 의 주 계산과 `tests/card/release_branch_version.rs`)은 아직 안 했어요.
+- AC-3 met: `cargo test --locked --offline --test update_headver --test build_number_cli --test auto_update_cli` 가 6개, 10개, 17개 통과(슬라이스 2). 버전 가드의 단위 테스트 4개(`--bin moai auto_update::guard_tests::`)도 통과했어요.
+- AC-4 not_run: 슬라이스 3(출하 글)은 아직 안 했어요.
+- AC-5 not_run: `CLAUDE.md` 는 슬라이스 1 에서 고쳐요.
+- 알려진 한계: Windows 에서는 테스트를 돌리지 않았어요. 이 변경 전에 설치된 `moai` 는 `+` 뒤를 버리고 읽어 새 모양을 같은 주의 옛 모양보다 오래된 빌드로 읽어요. `README.md` 와 `README.ko.md` 는 옛 모양 `moai 4.2649.97-dev (rust)` 를 인용해요.

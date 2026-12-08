@@ -423,8 +423,8 @@ fn newest_of_channel(
 
 /// Whether a release tag's version may name an install folder and a link target
 /// (SPEC-20261207-auto-update-version-guard REQ-1): `<head>.<yearweek>.<build>` with an
-/// optional `-dev` (and after `-dev` the build number of the development form, `+<build>`,
-/// 1-9 digits; SPEC-20261208-headver-build-week REQ-12), digits only: head 1-4 digits, yearweek
+/// optional `-dev` (and, only when the third number is `0`, the build number of the development
+/// form after `-dev`, `+<build>`, 1-9 digits; SPEC-20261208-headver-build-week REQ-12), digits only: head 1-4 digits, yearweek
 /// 4 digits whose week is 1-53, build 1-9 digits. Anything else — a path character, a space,
 /// another suffix, a `+` part on anything but `-dev`, the earlier `YYYY.M.P[-rc.N]` scheme — is
 /// refused, so a tag never reaches a path or a link target.
@@ -434,7 +434,7 @@ fn version_allowed(version: &str) -> bool {
     };
     let core = match version.split_once('+') {
         Some((numbers, plus)) => match numbers.strip_suffix("-dev") {
-            Some(core) if digits(plus, 1, 9) => core,
+            Some(core) if digits(plus, 1, 9) && core.ends_with(".0") => core,
             _ => return false,
         },
         None => version.strip_suffix("-dev").unwrap_or(version),
@@ -1033,6 +1033,11 @@ mod guard_tests {
             "4.2650.0+123",
             "4.2650.0-dev+",
             "4.2650.0-dev+x",
+            // The development form's third number is 0: any other would rank above releases of
+            // the week, and a `+` part was refused for it before (REQ-12).
+            "4.2650.5-dev+3",
+            "4.2650.12-dev+0",
+            "4.2650.00-dev+1",
             "4.2650.0-dev+1+2",
             "4.2650.0-dev+1234567890",
             "4.2650.0-dev+1/..",
