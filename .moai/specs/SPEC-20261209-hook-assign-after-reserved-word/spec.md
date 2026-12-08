@@ -83,3 +83,16 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | 명령 낱말 자리의 대입 낱말은 `simple`이 prefix로 떼어 내고 남은 명령을 모든 규칙으로 판정해요. | 리더가 연 틈의 실측(2026-12-09)과 Q1의 기본값. | `simple`의 대입 떼기 분기를 지워요. |
 | D-2 | 새 거절 종류와 observe 단계는 두지 않아요. | 이미 거절되는 명령의 다른 모양일 뿐이에요(Q4의 기본값). | 해당 없음. |
+
+## Result
+
+구현은 커밋 `053c88f2e4`예요(베이스 `e015b699f4`). `cargo nextest run --test hook_bash_boundary_cli`는 50개가 모두 통과해요. 고치기 전에 새 테스트 7개 가운데 6개가 실패했고(거절돼야 할 명령이 `None`), 통과 고정 테스트(AC-4)는 그때도 통과했어요. `cdpath` 테스트는 그 뒤에 더했고 뮤턴트로 확인했어요. 인수 기준별 결과예요.
+
+- AC-1: met · `ac1_*` 테스트가 대입 낱말을 앞에 둔 18가지 모양(`if`·`!`·`while`·`until`·`then`·`else`·`elif`·`do`·`{`·`time`·`command`·`sudo`·`env`)마다 대입이 없는 같은 모양과 같은 판정인지 확인해요. 삭제(`rm`, `find -delete`)는 `delete-outside`, `git -C <다른 체크아웃> reset --hard`는 `git-state`, `git push origin HEAD:NeXT`는 `protected-ref`, `--no-verify`는 `hook-skip`, 레인의 `pkill`은 `process-kill`, 펼침으로 된 명령 낱말은 `unreadable`이에요. `CDPATH`와 `cdpath`도 같은 줄처럼 폴더를 읽을 수 없게 해요.
+- AC-2: met · `if X=1 cd <밖>; then rm -rf x; fi`, `{ X=1 cd <밖>; … }`, `time X=1 cd <밖>; …`가 `delete-outside`예요.
+- AC-3: met · `if GIT_DIR=<기본 체크아웃>/.git; then git reset --hard; fi`, `while …`, `{ GIT_WORK_TREE=…; … }`가 `git-state`예요.
+- AC-4: met · 자기 워크트리 안의 `if X=1 rm -rf build`, `if X=1 ls`, `if X=1; then :; fi`, `time X=1 true` 등이 통과해요.
+
+버려도 되는 저장소의 실측(저장소를 `git init`하고 `.git`을 확인했어요)에서, 새로 빌드한 훅은 거절돼야 할 8건을 모두 거절했고(삭제 6건·`git reset` 2건) 거절된 명령은 실행하지 않았어요. 통과해야 할 3건은 실제로 실행해 exit 0이었어요. 같은 입력 11건을 설치된 `moai`(4.2650.0-dev+107)는 모두 통과시켰어요. 뮤턴트 5개(대입 떼기, prefix 기록, git 변수 기록, `cdpath` 거절, 빈 줄 처리)는 모두 테스트에 잡혔어요.
+
+옛 우회 `ends_processes_behind`는 지우지 않았어요(Q3). 같은 파일을 고치는 kill 가드 카드가 랜딩된 뒤 정리 카드로 지워요.
