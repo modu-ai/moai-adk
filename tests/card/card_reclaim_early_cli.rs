@@ -36,7 +36,15 @@ struct World {
     path_env: std::ffi::OsString,
 }
 
+/// The seam that keeps a runner's own helper process out of the fixtures' answers: on a hosted
+/// Linux runner one process of this user has a working folder `/proc` refuses, and the product
+/// rightly calls that unproven (C-873). A debug build skips such a process when this is set;
+/// macOS `lsof` never listed one. The calls that run inside this process read it from here.
+const SKIP_UNREADABLE: (&str, &str) = ("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE", "1");
+
 fn world() -> World {
+    static SEAM: std::sync::Once = std::sync::Once::new();
+    SEAM.call_once(|| std::env::set_var(SKIP_UNREADABLE.0, SKIP_UNREADABLE.1));
     let home = TempHome::new();
     let project = home.project("demo");
     ledger::register(home.path(), "demo").unwrap();
@@ -94,6 +102,7 @@ impl World {
         // the folder it runs in (SPEC-20261125-card-take-records-worktree).
         cmd.current_dir(self.host.path());
         cmd.env("PATH", &self.path_env);
+        cmd.env(SKIP_UNREADABLE.0, SKIP_UNREADABLE.1);
         cmd.envs(extra.iter().copied());
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);

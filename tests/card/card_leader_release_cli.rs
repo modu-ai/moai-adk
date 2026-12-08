@@ -114,6 +114,10 @@ impl World {
         // A folder that is no git worktree: nothing here records a worktree by itself.
         cmd.current_dir(self.host.path());
         cmd.env("PATH", &self.path_env);
+        // A runner's own helper process whose working folder `/proc` refuses must not decide a
+        // fixture's answer; a debug build skips it with this set (C-873, macOS `lsof` never
+        // listed one). The product's rule (unreadable is unproven) is unchanged.
+        cmd.env("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE", "1");
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
         }

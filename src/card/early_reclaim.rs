@@ -455,10 +455,51 @@ fn remaining_work(
 /// `Err` when the platform has no probe or the probe cannot answer: that is "unproven", never
 /// "none". Only whole path components match, so `/w/tree-2` is not inside `/w/tree`.
 pub fn processes_in(dir: &Path) -> Result<usize, String> {
+    processes_in_with(dir, test_skips_unreadable())
+}
+
+/// [`processes_in`] with the choice made for a process of this user whose working folder cannot
+/// be read on Linux: `false` (the product) makes the answer unproven, `true` skips it, as `lsof`
+/// on macOS always does. Only a test chooses `true`, through [`test_skips_unreadable`].
+fn processes_in_with(dir: &Path, skip_unreadable: bool) -> Result<usize, String> {
     let dir = std::fs::canonicalize(dir)
         .map_err(|e| format!("the worktree cannot be resolved for the process check: {e}"))?;
-    let cwds = working_folders()?;
+    let cwds = working_folders(skip_unreadable)?;
     Ok(cwds.iter().filter(|c| c.starts_with(&dir)).count())
+}
+
+/// Test seam (C-873): `MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE=1` makes a debug build skip a
+/// process it cannot read instead of answering unproven, so a runner's own helper process (a
+/// hosted Linux runner has one of this user's that `/proc` refuses) does not decide a fixture's
+/// answer. A build without debug assertions never reads the variable, so the product's rule
+/// (an unreadable process of this user is unproven, never none) is the same everywhere.
+fn test_skips_unreadable() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE").as_deref() == Ok("1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+/// One `/proc/<pid>/cwd` read of a process of this user: its folder, `None` when it is gone or
+/// (with `skip_unreadable`, test only) cannot be read, else the unproven answer.
+#[cfg(any(target_os = "linux", test))]
+fn cwd_of_process(
+    read: std::io::Result<std::path::PathBuf>,
+    pid: &str,
+    skip_unreadable: bool,
+) -> Result<Option<std::path::PathBuf>, String> {
+    match read {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) if skip_unreadable => Ok(None),
+        Err(e) => Err(format!(
+            "the process check cannot read the working folder of process {pid}: {e}"
+        )),
+    }
 }
 
 /// How long the process check waits for `lsof`: a wedged `lsof` (it can stall on a hung network
@@ -511,7 +552,7 @@ fn stdout_within(
 
 /// The working folder of every process this user can see.
 #[cfg(target_os = "macos")]
-fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
+fn working_folders(_skip_unreadable: bool) -> Result<Vec<std::path::PathBuf>, String> {
     // `lsof` has a fixed home on macOS; a child without a PATH must still find it.
     let mut cmd = std::process::Command::new("/usr/sbin/lsof");
     cmd.args(["-a", "-d", "cwd", "-Fn"]);
@@ -536,7 +577,7 @@ fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
 /// user cannot hold an agent's worktree and may not be readable; one of this user that cannot
 /// be read makes the answer unproven.
 #[cfg(target_os = "linux")]
-fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
+fn working_folders(skip_unreadable: bool) -> Result<Vec<std::path::PathBuf>, String> {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self")
         .map_err(|e| format!("the process check cannot read /proc: {e}"))?
@@ -556,22 +597,16 @@ fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
         if meta.uid() != me {
             continue;
         }
-        match std::fs::read_link(entry.path().join("cwd")) {
-            Ok(p) => folders.push(p),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(format!(
-                    "the process check cannot read the working folder of process {}: {e}",
-                    name.to_string_lossy()
-                ))
-            }
+        let read = std::fs::read_link(entry.path().join("cwd"));
+        if let Some(p) = cwd_of_process(read, &name.to_string_lossy(), skip_unreadable)? {
+            folders.push(p);
         }
     }
     Ok(folders)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
+fn working_folders(_skip_unreadable: bool) -> Result<Vec<std::path::PathBuf>, String> {
     Err("this platform has no process check, so no early reclaim".to_string())
 }
 
@@ -600,17 +635,21 @@ mod tests {
         for d in [&sub, &sibling] {
             std::fs::create_dir_all(d).unwrap();
         }
-        assert_eq!(processes_in(&tree).unwrap(), 0, "nobody is in it yet");
+        assert_eq!(
+            processes_in_with(&tree, true).unwrap(),
+            0,
+            "nobody is in it yet"
+        );
         let mut in_sibling = sleeper(&sibling);
         assert_eq!(
-            processes_in(&tree).unwrap(),
+            processes_in_with(&tree, true).unwrap(),
             0,
             "a name that only starts alike is not inside"
         );
         let mut in_tree = sleeper(&tree);
         let mut in_sub = sleeper(&sub);
         assert_eq!(
-            processes_in(&tree).unwrap(),
+            processes_in_with(&tree, true).unwrap(),
             2,
             "the folder and a folder below it count"
         );
@@ -618,7 +657,7 @@ mod tests {
             let _ = c.kill();
             let _ = c.wait();
         }
-        assert_eq!(processes_in(&tree).unwrap(), 0, "after they end");
+        assert_eq!(processes_in_with(&tree, true).unwrap(), 0, "after they end");
     }
 
     /// N3 of the audit (REQ-4): a command that does not end within the limit is killed and the
@@ -694,6 +733,29 @@ mod tests {
         ] {
             assert!(!regenerable(&work), "{work}");
         }
+    }
+
+    /// C-873: a process of this user that `/proc` refuses is unproven for the product and skipped
+    /// only when a test asks; a process that is gone is no process either way.
+    #[test]
+    fn an_unreadable_working_folder_is_unproven_unless_a_test_skips_it() {
+        use std::io::{Error, ErrorKind};
+        use std::path::PathBuf;
+        let denied = || Err(Error::from(ErrorKind::PermissionDenied));
+        let gone = || Err(Error::from(ErrorKind::NotFound));
+        let seen = || Ok(PathBuf::from("/w/tree"));
+        let unproven = cwd_of_process(denied(), "1112", false).unwrap_err();
+        assert!(
+            unproven.contains("cannot read the working folder of process 1112"),
+            "{unproven}"
+        );
+        assert_eq!(cwd_of_process(denied(), "1112", true), Ok(None));
+        assert_eq!(cwd_of_process(gone(), "7", false), Ok(None));
+        assert_eq!(cwd_of_process(gone(), "7", true), Ok(None));
+        assert_eq!(
+            cwd_of_process(seen(), "9", false),
+            Ok(Some(PathBuf::from("/w/tree")))
+        );
     }
 
     #[test]
