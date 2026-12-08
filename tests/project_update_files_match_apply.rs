@@ -12,7 +12,7 @@ mod go_project_real_run;
 use common::CleanEnv;
 use go_project_real_run::{install_step, GoFx, Node};
 use moai_cli::project_update::leftovers::GO_BACKUPS;
-use moai_cli::state_root::{GO_BACKUP, MOAI_DIR};
+use moai_cli::state_root::{EARLIER_PROJECT_DIR, GO_BACKUP, MOAI_DIR};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -918,14 +918,12 @@ fn a_large_reports_preview_is_bounded_and_still_covers_what_reports_move_apply_m
     go_compare_folders(&fx, &step);
 }
 
-/// C-863 gap 3: a `move` row that names a folder stands for every file under it. Each of them
-/// leaves its place and its bytes are found under a path the preview says it creates.
-#[test]
-fn every_file_under_a_go_state_folder_row_moves_under_a_path_the_preview_creates() {
-    let fx = go_project_with_user_settings();
-    fx.write(&st("notes/one.md"), "note one");
-    fx.write(&st("notes/deep/two.md"), "note two");
-    let step = step_named(&fx.update_plan(), "go-state");
+/// C-863 gap 3: a `move` row that names a folder stands for every file under it. Applies the
+/// printed command and checks that each such file leaves its place and that its bytes are found
+/// under a path the preview says it creates; the changed files and the rows cover each other.
+/// Returns how many files the `move` rows held, and the tree after the apply.
+fn apply_and_follow_moves(fx: &GoFx, step: &Value) -> (usize, BTreeMap<String, Vec<u8>>) {
+    let said = previewed(step).unwrap_or_else(|e| panic!("{e}"));
     let rows = step["preview"]["files"].as_array().unwrap().clone();
     let paths_of = |action: &str| -> Vec<String> {
         rows.iter()
@@ -936,10 +934,34 @@ fn every_file_under_a_go_state_folder_row_moves_under_a_path_the_preview_creates
     let (moved, created) = (paths_of("move"), paths_of("create"));
     let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
 
-    let before = go_files(&fx);
-    let v = fx.apply_step(&step);
+    let before = go_files(fx);
+    let v = fx.apply_step(step);
     assert_eq!(v["ok"], json!(true), "{v}");
-    let after = go_files(&fx);
+    let after = go_files(fx);
+
+    let did: BTreeSet<String> = written(&before, &after)
+        .iter()
+        .map(|p| stamp_placeholder(p))
+        .collect();
+    let uncovered: Vec<&String> = did
+        .iter()
+        .filter(|f| !said.iter().any(|r| covers(r, f)))
+        .collect();
+    // A file that moves away and is copied back to the same place reads as unchanged.
+    let restored = |r: &str| {
+        created.iter().any(|c| c == r)
+            && moved.iter().any(|m| covers(m, r))
+            && before.get(r).is_some_and(|b| after.get(r) == Some(b))
+    };
+    let idle: Vec<&String> = said
+        .iter()
+        .filter(|r| !restored(r) && !did.iter().any(|f| covers(r, f)))
+        .collect();
+    assert!(
+        uncovered.is_empty() && idle.is_empty(),
+        "changed files the preview does not name {uncovered:?}; rows that change nothing \
+         {idle:?}; rows {said:?}; changed {did:?}"
+    );
 
     let mut checked = 0;
     for row in &moved {
@@ -957,10 +979,152 @@ fn every_file_under_a_go_state_folder_row_moves_under_a_path_the_preview_creates
             );
         }
     }
+    (checked, after)
+}
+
+#[test]
+fn every_file_under_a_go_state_folder_row_moves_under_a_path_the_preview_creates() {
+    let fx = go_project_with_user_settings();
+    fx.write(&st("notes/one.md"), "note one");
+    fx.write(&st("notes/deep/two.md"), "note two");
+    let step = step_named(&fx.update_plan(), "go-state");
+    let (checked, _) = apply_and_follow_moves(&fx, &step);
     assert!(
         checked >= 3,
-        "the folder rows held only {checked} file(s): {rows:?}"
+        "the folder rows held only {checked} file(s): {step}"
     );
+}
+
+/// C-863 gap 2: the Go folder stays (it holds a nested checkout) while a proven file outside it
+/// still moves.
+#[test]
+fn the_go_state_preview_of_a_staying_folder_names_what_still_moves() {
+    let mut fx = GoFx::new();
+    fx.deployed(&st("config/sections/a.yaml"), "a: 1\n");
+    fx.deployed(".claude/workflows/free.md", "# free\n");
+    fx.write(&st("kept/checkout/.git"), "gitdir: /nowhere\n");
+    fx.manifest();
+    let step = step_named(&fx.update_plan(), "go-state");
+    assert_eq!(step["preview"]["layout"], json!("folder_stays"), "{step}");
+    assert_eq!(step["state"], json!("needs_decision"), "{step}");
+    let (checked, after) = apply_and_follow_moves(&fx, &step);
+    assert!(checked >= 1, "{step}");
+    assert!(after.contains_key(&st("config/sections/a.yaml")), "{step}");
+}
+
+/// C-863 gap 2: the earlier state folder moves into a new state folder; a name both sides
+/// hold stays where it is, so no `move` row may stand for it.
+#[test]
+fn the_go_state_preview_of_the_earlier_state_names_what_moves_into_the_new_folder() {
+    let fx = GoFx::new();
+    let earlier = |rel: &str| format!("{EARLIER_PROJECT_DIR}/{rel}");
+    fx.write(&st("project.yaml"), "new profile\n");
+    fx.write(&earlier("project.yaml"), "old profile\n");
+    fx.write(&earlier("manifests/generation.json"), "{\"g\":1}\n");
+    fx.write(&earlier("state/github/counts.json"), "{}\n");
+    fx.write(&earlier("reports/r.md"), "# r\n");
+    let step = step_named(&fx.update_plan(), "go-state");
+    assert_eq!(
+        step["preview"]["layout"],
+        json!("legacy_into_new"),
+        "{step}"
+    );
+    let (checked, after) = apply_and_follow_moves(&fx, &step);
+    assert!(checked >= 2, "{step}");
+    assert_eq!(
+        after.get(&earlier("project.yaml")).map(|b| b.as_slice()),
+        Some(b"old profile\n".as_slice()),
+        "{step}"
+    );
+}
+
+/// C-863 gap 2: local settings that name the Go folder get the printed command with the rewrite
+/// pick; its preview names the local file it rewrites.
+#[test]
+fn the_go_state_preview_with_the_rewrite_pick_names_the_local_settings_it_changes() {
+    const LOCAL: &str = ".claude/settings.local.json";
+    let mut fx = GoFx::new();
+    fx.deployed(&st("config/sections/a.yaml"), "a: 1\n");
+    fx.deployed(&st("status_line.sh"), "#!/bin/sh\necho line\n");
+    fx.write(
+        LOCAL,
+        &json!({"statusLine": {"type": "command",
+                "command": format!("bash {}", st("status_line.sh"))}})
+        .to_string(),
+    );
+    fx.manifest();
+    let step = step_named(&fx.update_plan(), "go-state");
+    assert!(
+        step["apply"]["argv"]
+            .as_array()
+            .is_some_and(|w| w.contains(&json!("--rewrite-local-references"))),
+        "{step}"
+    );
+    assert!(
+        previewed(&step).unwrap().contains(LOCAL),
+        "the preview names the local settings: {step}"
+    );
+    go_compare_folders(&fx, &step);
+}
+
+/// C-863 gap 2: after the answers change, the ci preview names the workflow it merges and keeps
+/// the file it no longer generates as `stale`, which the apply leaves alone.
+#[test]
+fn the_ci_preview_of_changed_answers_names_the_merge_and_leaves_the_stale_file() {
+    let fx = Fx::new();
+    fx.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    let mut answers = ci_answers();
+    answers["ci"]["deploy"] = json!({"enabled": true, "target": "pages"});
+    fx.with_profile_of(answers);
+    let first = step_named(&fx.plan(), "ci");
+    assert_eq!(fx.apply_step(&first)["ok"], json!(true), "{first}");
+
+    let mut answers = ci_answers();
+    answers["checks"][1]["command"] = json!("cargo test --locked");
+    fx.with_profile_of(answers);
+    let ci = step_named(&fx.plan(), "ci");
+    assert_eq!(ci["state"], json!("ready"), "{ci}");
+    let actions: BTreeSet<&str> = ci["preview"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["action"].as_str())
+        .collect();
+    assert!(
+        actions.contains("merge") && actions.contains("stale"),
+        "{ci}"
+    );
+    let said = previewed(&ci).unwrap_or_else(|e| panic!("{e}"));
+    let before = fx.files();
+    let v = fx.apply_step(&ci);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(said, written(&before, &fx.files()), "{ci}");
+}
+
+/// C-863 gap 2: a workflow edited by hand is a `conflict`: the step prints no command and its
+/// preview names nothing to write.
+#[test]
+fn the_ci_preview_of_a_hand_edited_workflow_names_no_write() {
+    let fx = Fx::new();
+    fx.write(
+        "Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    );
+    fx.with_profile_of(ci_answers());
+    let first = step_named(&fx.plan(), "ci");
+    assert_eq!(fx.apply_step(&first)["ok"], json!(true), "{first}");
+    // Edited by hand and changed by the answers: both sides moved from the recorded text.
+    fx.write(".github/workflows/moai-check.yml", "name: mine\n");
+    let mut answers = ci_answers();
+    answers["checks"][1]["command"] = json!("cargo test --locked");
+    fx.with_profile_of(answers);
+    let ci = step_named(&fx.plan(), "ci");
+    assert_eq!(ci["state"], json!("conflict"), "{ci}");
+    assert!(ci["apply"].is_null(), "{ci}");
+    assert!(previewed(&ci).unwrap().is_empty(), "{ci}");
 }
 
 #[test]

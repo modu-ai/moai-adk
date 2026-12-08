@@ -2502,7 +2502,16 @@ fn go_state_files(root: &Path, plan: &go_state::GoStatePlan) -> Vec<Value> {
     let row = |path: &str, action: &str| json!({"path": path, "action": action});
     let mut rows = Vec::new();
     for item in plan.items.iter().filter(|i| i.action == "move") {
-        rows.push(row(&item.path, "move"));
+        // A folder with an entry that stays is not moved as a whole: the entries that move
+        // have rows of their own below.
+        let under = format!("{}/", item.path);
+        let keeps_an_entry = plan
+            .state_moves
+            .iter()
+            .any(|m| m.action == "leave" && m.from.starts_with(&under));
+        if !keeps_an_entry {
+            rows.push(row(&item.path, "move"));
+        }
     }
     if let Some(backup) = &plan.go_backup {
         rows.push(row(backup, "create"));
