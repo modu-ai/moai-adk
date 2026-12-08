@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "tools" / "local_check.sh"
-LINE =re.compile(
+LINE = re.compile(
     r"^local-check: head=[0-9a-f]{40} result=(pass|fail) (dirty=1 )?"
     r"cmd=tools/local_check\.sh at=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 # The long line of the candidate mode, as src/gate.rs `parse_local_check_evidence` reads it:
@@ -35,13 +35,6 @@ LONG = re.compile(
     r"at=(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
 BASE_BRANCH = "v2026.11.0"
 
-# The check steps of the CI `check` job, quoted at base
-# cdb4b017c777530fb5126dd0a753930b738830a9 (the `run <label> <command>` lines of the
-# "Check set" step of the workflow file that SPEC-20261207-release-ci-v4 removed), in order.
-# Two differences, both on purpose: `python` became
-# `python3` (setup-python's 3.12 answers to both on the runner; macOS has no `python`),
-# and diff-check reads its range from LOCAL_CHECK_BASE / LOCAL_CHECK_DIFF_HEAD, which the
-# workflow sets to the same `${{ ... }}` values it used inline.
 CI_LINUX_STEPS = [
     ("fetch", "cargo fetch --locked"),
     ("test", "bash -c RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast"

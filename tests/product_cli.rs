@@ -4042,7 +4042,7 @@ fn card_ledger_wording_base_agents_name_cards_not_issues() {
 fn card_ledger_wording_readme_says_cards_and_keeps_the_gate() {
     let text = repo_text("README.md");
     // The opening sentence is pinned equal to the `Cargo.toml` description
-    // (tests/cargo_metadata_test.py); both change together in a follow-up SPEC.
+    // (tests/cargo_manifest_facts.rs); both change together in a follow-up SPEC.
     assert!(
         !text.contains("Work ledger: GitHub Issues") && !text.contains("GitHub Issue<br/>"),
         "no GitHub Issue ledger wording is left in the facts list or the diagram"

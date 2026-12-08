@@ -3604,6 +3604,45 @@
         }
       ],
       "rejects": "a build.rs change that watches a path the work tree does not hold, or stops watching its HEAD files, without the test re-running on the merge tree"
+    },
+    {
+      "id": "cargo-manifest-facts",
+      "always": true,
+      "tests": [
+        "tests/cargo_manifest_facts.rs::description_is_the_readme_opening_sentence_without_markdown",
+        "tests/cargo_manifest_facts.rs::the_installers_pick_every_dist_target_and_nothing_else",
+        "tests/cargo_manifest_facts.rs::the_agents_folder_holds_agent_sources_only"
+      ],
+      "test_targets": [
+        "cargo_manifest_facts"
+      ],
+      "rules": [
+        "tests/cargo_manifest_facts.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "LICENSE"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "dist-workspace.toml"
+        },
+        {
+          "prefix": "install/install.sh"
+        },
+        {
+          "prefix": "install/install.ps1"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a package metadata value, release platform or archive include that no longer matches what the repository states (#2500, SPEC-20261117-dist-include-skill, SPEC-20261118-platform-targets)"
     }
   ]
 }
