@@ -875,6 +875,34 @@ fn the_reports_preview_names_the_files_reports_move_apply_moves() {
     go_compare(&fx, &step);
 }
 
+/// C-863 gap 4: above 60 rows the reports preview folds rows into folder rows (`partial`),
+/// and what it lists still covers every file the apply changes and nothing that does not change.
+#[test]
+fn a_large_reports_preview_is_bounded_and_still_covers_what_reports_move_apply_moves() {
+    let fx = go_project_with_plans_key();
+    common::git::git_ok(&fx.root, &["init", "-q"]);
+    let settings = step_named(&fx.update_plan(), "go-settings");
+    assert_eq!(fx.apply_step(&settings)["ok"], json!(true));
+    for n in 0..75 {
+        fx.write(&st(&format!("reports/run-{}/r{n}.md", n % 3)), "a report");
+    }
+    let step = step_named(&fx.update_plan(), "reports");
+    assert_eq!(step["state"], json!("ready"), "{step}");
+    let rows = step["preview"]["files"].as_array().unwrap();
+    assert!(rows.len() <= 60, "{} rows: {rows:?}", rows.len());
+    assert!(rows.iter().any(|r| r["partial"] == json!(true)), "{rows:?}");
+    // 75 files, each a `move` from and a `create` to.
+    let stood_for: u64 = rows.iter().map(|r| r["files"].as_u64().unwrap_or(1)).sum();
+    assert_eq!(stood_for, 150, "{rows:?}");
+    assert!(
+        step["preview"]["files_folded"]
+            .as_str()
+            .is_some_and(|s| s.contains("150")),
+        "{step}"
+    );
+    go_compare_folders(&fx, &step);
+}
+
 #[test]
 fn the_go_hooks_preview_names_the_files_go_hooks_apply_moves_and_writes() {
     let fx = GoFx::new();
