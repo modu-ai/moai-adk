@@ -52,7 +52,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - write: `.moai/specs/SPEC-20261208-release-check-macos-limit/spec.md`
 - write: `.github/workflows/release.yml`, `.github/workflows/candidate-target.yml`
-- write: `tests/workflow_ci_steps.rs`
+- write: `tests/workflow_ci_steps.rs`, `tests/card/release_ci_v4.rs` (only its pinned macOS timeout)
 - read-only: `tests/github_assets_test.py`, `rust-toolchain.toml`
 - forbidden: `.moai/project.yaml`, `CLAUDE.md`, the other workflow files
 
