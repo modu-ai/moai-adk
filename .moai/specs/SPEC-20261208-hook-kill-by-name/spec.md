@@ -17,7 +17,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 
 리비전 2(바뀐 이유): 리비전 1(승인 digest `sha256:15b5b4a215b0…`)의 REQ-5와 AC-5는 거절마다 훅이 기록 한 줄을 남긴다고 썼지만, 훅 진입점은 읽지 못한 입력만 기록해서(`src/hook_entry.rs`) 그런 기록이 없어요. 두 줄을 "거절이 아무것도 쓰지 않는다"로 바꿨고(D-6), 기능 범위는 그대로예요.
 
-리비전 3(바뀐 이유): 리비전 2를 구현한 슬라이스의 리뷰와 푸시 뒤 자동 보안 리뷰가 승인된 범위 밖의 틈을 넷 짚었고, 사용자가 넷 모두 넣기로 했어요(2026-12-08 결정 로그 89). 리비전 2의 승인 digest는 `sha256:c1b1d3b398b4…`이고, 이 리비전은 사용자가 새 digest로 승인하기 전까지 승인되지 않았어요(Interview Q5). 넷은 이래요.
+리비전 3(바뀐 이유): 리비전 2를 구현한 슬라이스의 리뷰와 푸시 뒤 자동 보안 리뷰가 승인된 범위 밖의 틈을 넷 짚었고, 사용자가 넷 모두 넣기로 했어요(2026-12-08 결정 로그 89). 리비전 2의 승인 digest는 `sha256:c1b1d3b398b4…`이고, 이 리비전은 사용자가 새 digest로 승인하기 전까지 승인되지 않았어요(Interview Q6). 넷은 이래요. 다섯째로, 찾기 명령을 `sudo`·`env`·`timeout` 같은 감싸는 명령으로 감싼 치환(`kill $(sudo pgrep x)`)도 사용자가 넣기로 해서(결정 로그 95) REQ-2에 한 줄을 더했어요(AC-16).
 
 1. `xargs` 아래 `pkill`·`killall`: 리비전 2의 REQ-1은 `xargs`가 감싸는 `pkill`을 거절한다고 썼지만 코드는 `xargs kill`만 읽어요(`src/hook_bash_boundary.rs`의 `xargs`는 `kill` 말고는 통과시켜요). 이 줄은 코드를 SPEC에 맞추는 것이에요(REQ-1, D-7).
 2. `parallel`·`find -exec`: `parallel`은 안쪽 명령을 읽지 않아서 `parallel pkill`과 `parallel kill`이 통과하고, `find -exec`는 `pkill`·`killall`은 이미 거절하지만 `kill`은 통과시켜요. 감싸는 명령 목록에 둘을 더하고, `kill`은 `xargs`처럼 먹이가 무엇이든 거절해요(REQ-1, REQ-3, D-7).
@@ -39,7 +39,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 
 - `docs/later.md`의 2026-12-08 03:05 KST 줄: 레인이 `pkill -TERM -f 'sleep 300'`으로 테스트 자식을 정리했고, 원인은 레인 세션에서 `pkill`·`killall`·`kill $(pgrep …)`을 거절하는 가드가 없는 것이에요.
 - 코드, 기준 NeXT `a179a70d21`의 `src/hook_bash_boundary.rs`: 판정 종류 `Class`(46행, `delete-outside`, `git-state`, `protected-ref`, `hook-skip`, `unreadable`)와 거절 문구 `Class::reason`, 명령을 단어로 나누고 감싸는 명령(`env`, `sudo`, `nohup`, `timeout`, `xargs`, 셸 문자열, `eval`, `moai … --`)을 풀어 읽는 걷기 `Walker::simple`, 걷기를 시작할지 정하는 `needs_walk`와 낱말 표 `TRIGGERS`(316~368행), 세션의 체크아웃을 찾는 `World::own`과 `Checkout::primary`(372~449행), 이름이 같은 감싸는 명령을 읽는 `xargs`(3644행). `src/hook_engine.rs`는 `git-state`와 `protected-ref` 거절만 좁은 조건에서 풀어 주므로(730행 부근) 새 종류는 풀리지 않아요.
-- 리비전 3, 코드 기준 NeXT `598a3f72d5`의 같은 파일(읽은 날 2026-12-08): `xargs`(3703행)는 `kill`만 거절하고 그 밖의 명령 낱말은 통과시켜요. `Walker::simple`의 `"parallel"` 갈래(2178행)는 `RUNNERS`나 확장 낱말만 읽을 수 없음으로 처리하고 안쪽 명령 낱말은 보지 않아요. `find`(2532행)의 `-exec`·`-execdir`·`-ok`·`-okdir` 갈래(2594행)는 안쪽 명령을 `simple`로 다시 걸어서 `pkill`·`killall`은 이미 거절되고 `kill`은 `kill` 갈래(2167행)가 치환만 보고 통과시켜요. `kill` 갈래는 피연산자의 낱말 모양을 보지 않아서 `0`, `-1`, `-123`과 `-$pgid`를 통과시켜요. `State`(1496행)에는 변수의 내용을 담은 칸이 git 환경 변수용 하나뿐이라(`git_env`) 찾기 명령의 결과를 담은 변수는 어디에도 남지 않아요. `command_words`(644행)는 `sudo`, `env`, `timeout`을 벗기지 않아서 코드를 읽으면 `kill $(sudo pgrep x)`도 통과해요(실행으로 확인하지 않았어요. 이 틈은 사용자가 고른 넷에 들지 않아 Non-goals에 남겼어요). 위 줄 번호와 동작은 코드를 읽은 결과이고, 리비전 3 구현의 첫 테스트(RED)가 실행으로 확인해요.
+- 리비전 3, 코드 기준 NeXT `598a3f72d5`의 같은 파일(읽은 날 2026-12-08): `xargs`(3703행)는 `kill`만 거절하고 그 밖의 명령 낱말은 통과시켜요. `Walker::simple`의 `"parallel"` 갈래(2178행)는 `RUNNERS`나 확장 낱말만 읽을 수 없음으로 처리하고 안쪽 명령 낱말은 보지 않아요. `find`(2532행)의 `-exec`·`-execdir`·`-ok`·`-okdir` 갈래(2594행)는 안쪽 명령을 `simple`로 다시 걸어서 `pkill`·`killall`은 이미 거절되고 `kill`은 `kill` 갈래(2167행)가 치환만 보고 통과시켜요. `kill` 갈래는 피연산자의 낱말 모양을 보지 않아서 `0`, `-1`, `-123`과 `-$pgid`를 통과시켜요. `State`(1496행)에는 변수의 내용을 담은 칸이 git 환경 변수용 하나뿐이라(`git_env`) 찾기 명령의 결과를 담은 변수는 어디에도 남지 않아요. `command_words`(644행)는 `sudo`, `env`, `timeout`을 벗기지 않아서 코드를 읽으면 `kill $(sudo pgrep x)`도 통과해요(실행으로 확인하지 않았어요. 사용자가 이 틈도 넣기로 해서 REQ-2에 한 줄을 더했어요, 결정 로그 95). 위 줄 번호와 동작은 코드를 읽은 결과이고, 리비전 3 구현의 첫 테스트(RED)가 실행으로 확인해요.
 - 공식 hooks 문서는 이 슬라이스에서 다시 읽지 않았어요. 거절 객체의 모양은 이 모듈이 지금 내는 `PreToolUse` deny 객체와 같다는 것만 써요(읽은 시각과 해시는 승인 전에 기록해야 하는 **미확인** 항목이에요).
 - **미확인**: 실제 레인 세션이 이 명령들을 어떤 모양(`kill -9 -- -$pgid`, `kill $(jobs -p)` 등)으로 더 쓰는지는 모아 보지 않았어요. 아래 Non-goals가 그 경계예요.
 
@@ -47,7 +47,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 
 - 숫자 pid 하나를 직접 쓰는 `kill 12345`, 변수(`kill "$pid"`)나 파일 내용(`kill "$(cat <pidfile>)"`)을 피연산자로 쓰는 `kill`. 기록한 pid를 끝내는 허용된 길이라서 판정하지 않아요. 단 변수가 찾기 명령의 결과를 담고 있으면(REQ-9) 판정해요.
 - `kill $(jobs -p)`. 이름으로 찾지 않는 형태이고 필요하면 따로 다뤄요. (`kill 0`, `kill -1`, 음수 pid는 리비전 3에서 REQ-10으로 들어왔어요.)
-- 찾기 명령을 `sudo`, `env`, `timeout` 같은 감싸는 명령이나 셸 문자열로 감싼 치환(`kill $(sudo pgrep x)`), `find -exec sh -c 'kill …'`이나 `xargs sh -c 'kill …'`처럼 셸 문자열 안에서 끝내는 형태, 변수를 파일에 썼다가 다시 읽는 흐름, 서로 다른 Bash 호출에 걸친 변수. 이번 리비전에서도 사용자가 고른 넷 밖이라 새로 판정하지 않고(지금의 판정은 그대로예요), 위험 R-2에 남겨요.
+- 찾기 명령을 셸 문자열로 감싼 치환(`kill $(sh -c 'pgrep x')`), `find -exec sh -c 'kill …'`이나 `xargs sh -c 'kill …'`처럼 셸 문자열 안에서 끝내는 형태, 변수를 파일에 썼다가 다시 읽는 흐름, 서로 다른 Bash 호출에 걸친 변수. 이번 리비전에서도 사용자가 고른 넷 밖이라 새로 판정하지 않고(지금의 판정은 그대로예요), 위험 R-2에 남겨요.
 - 주 체크아웃에서 도는 세션(리더), MoAI 프로젝트가 아닌 폴더, Bash 이외의 도구, Windows의 `taskkill`.
 - 프로세스를 찾기만 하는 명령(`pgrep`, `pidof`, `ps`, `lsof`, `fuser`)과 `wait`, `kill -l`.
 - 훅 설치와 settings 항목, 다른 판정 종류의 문구와 판정, `src/hook_engine.rs`.
@@ -56,7 +56,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 
 <!-- This SPEC makes a check that blocks a tool call stricter: a violation is a deny, never an ask or an allow. -->
 - REQ-1: IF a Bash command of a session whose checkout is a linked worktree of a MoAI project runs `pkill` or `killall`, whether bare or behind a program that runs another command (`env`, `sudo`, `doas`, `nohup`, `nice`, `timeout`, `command`, `exec`, a shell string, `eval`, `xargs`, `parallel`, the command of `find` after `-exec`, `-execdir`, `-ok` or `-okdir`, `moai … --`), THEN the hook `moai hook bash-boundary` shall deny the call with the class `process-kill`.
-- REQ-2: IF a Bash command of such a session runs `kill` and one of its operands is a command substitution, a backtick substitution or a process substitution that runs `pgrep`, `pidof`, `ps`, `lsof` or `fuser` as the command word of any of its commands, THEN the hook shall deny the call with the class `process-kill`.
+- REQ-2: IF a Bash command of such a session runs `kill` and one of its operands is a command substitution, a backtick substitution or a process substitution that runs `pgrep`, `pidof`, `ps`, `lsof` or `fuser` as the command word of any of its commands, also when the finding command stands behind `sudo`, `doas`, `env`, `nohup`, `nice`, `timeout`, `command`, `exec` or `time` (with their options and assignments), THEN the hook shall deny the call with the class `process-kill`.
 - REQ-3: IF a Bash command of such a session runs `xargs`, `parallel` or `find` with `-exec`, `-execdir`, `-ok` or `-okdir`, with `kill` as the command it runs, THEN the hook shall deny the call with the class `process-kill`.
 - REQ-4: When the hook denies under REQ-1, REQ-2, REQ-3, REQ-9 or REQ-10, the hook shall begin the reason with `moai-boundary/process-kill:`, name the cause, name the one allowed way (end only a pid that a command of this session recorded, for example `kill "$(cat <pidfile>)"`) and keep it under 600 bytes, with no byte of the command text in it · failure: none — the reason is fixed text per class.
 - REQ-5: When the hook denies under REQ-1, REQ-2, REQ-3, REQ-9 or REQ-10, the hook shall write no file under HOME or in the project, as the denials of its other classes write none · failure: none — the hook writes nothing, so no write can fail.
@@ -83,6 +83,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 - AC-13 (REQ-10, REQ-4): in the same setting each of `kill 0`, `kill -9 0`, `kill -1`, `kill -9 -1`, `kill -TERM -1`, `kill -s KILL -1`, `kill -n 9 0`, `kill -- -123`, `kill -9 -- -123`, `kill -- -$pgid` and `kill -9 -"$pgid"` is denied with the class `process-kill` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac13_/)'`
 - AC-14 (REQ-6, REQ-10): in the same setting `kill -9 12345`, `kill -0 12345`, `kill -s TERM 12345`, `kill -n 9 12345`, `kill -$sig 12345`, `kill -l`, `kill -L`, `kill -l 9`, `kill "$pid"`, `kill -9 "$pid"`, `kill %1` and `kill -9 %1` get no denial from the entry, and neither do `kill 0` and `kill -9 -1` in a session whose folder is the primary checkout or a plain folder, and in a project without `.moai/project.yaml` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac14_/)'`
 - AC-15 (REQ-5, REQ-7, REQ-8): a denial under each of REQ-9 and REQ-10 and under the new forms of REQ-1 and REQ-3 leaves every file of the temporary HOME, the project and its worktrees as it was with stderr empty, and `$cmd x` and `"$(echo pkill)" x` are still judged `unreadable` while no form of AC-9 to AC-14 is judged `unreadable` · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac15_/)'`
+- AC-16 (REQ-2, REQ-6): in the same setting each of `kill $(sudo pgrep x)`, `kill $(env A=1 pidof x)`, `kill $(timeout 5 pgrep x)`, ``kill `nice ps aux` ``, `kill $(nohup lsof -t -i :80)`, `kill -9 "$(doas fuser x)"` and `p=$(sudo pgrep x); kill $p` is denied with the class `process-kill`, and `kill $(sudo cat target/x/pid)`, `kill $(env A=1 cat target/x/pid)` and `kill $(timeout 5 cat target/x/pid)` get no denial from the entry · verify: `cargo nextest run --test hook_kill_by_name_cli -E 'test(/^kill_ac16_/)'`
 
 ## Docs
 
@@ -109,7 +110,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 ## Risks
 
 - R-1: A lane that needs to end a process it did not record (a test that leaked a child) is stopped by the denial and must record the pid at the start or report it. The reason names the allowed way; this is the price of the rule.
-- R-2: A name-based search spelled in a way the closed list does not read (`kill $(jobs -p)`, `kill $(< file)` of a file another command filled, `python -c 'os.kill'`, `osascript`, `kill $(sudo pgrep x)`, a variable carried through a file or across Bash calls) still passes. The rule closes the observed forms, not every way to end a process; Non-goals names the gaps.
+- R-2: A name-based search spelled in a way the closed list does not read (`kill $(jobs -p)`, `kill $(< file)` of a file another command filled, `python -c 'os.kill'`, `osascript`, a finding command inside a shell string of a substitution, a variable carried through a file or across Bash calls) still passes. The rule closes the observed forms, not every way to end a process; Non-goals names the gaps.
 - R-3: `xargs kill` is denied whatever feeds it, so `cat pidfile | xargs kill` is denied too; `kill "$(cat pidfile)"` is the allowed form (D-2).
 - R-4: The hook change takes effect only after the installed `moai` is rebuilt, so a session started before that still runs the old guard.
 - R-5: A name that held a finder's result keeps it to the end of the command text (D-8), so `p=$(pgrep x); p=1; kill $p` is denied although `$p` is `1` at the `kill`. The false denial is rare in honest code and the fix is to spell the pid or take it from the pidfile.
@@ -122,7 +123,8 @@ branch: card/hook-kill-by-name-rev3-20261208
 - Q2: `xargs kill`을 무엇이 먹이든 거절할까요(D-2)? → A: (사용자 선택, 2026-12-08 03:55 KST, 결정 로그 74) '모두 거절 (Recommended)'. 입력과 상관없이 거절하고 `kill "$(cat <pidfile>)"`를 안내해요.
 - Q3: 리비전 2(REQ-5와 AC-5를 기록 한 줄에서 아무것도 쓰지 않는다로 바꾼 것)를 승인하나요? → A: (사용자 선택, 2026-12-08 04:00 KST, 결정 로그 75) 승인('승인 (Recommended)'). 리비전 1의 승인을 대체해요.
 - Q4: 리비전 2 구현의 리뷰와 자동 보안 리뷰가 짚은 틈 넷(`xargs` 아래 `pkill`·`killall`, `parallel`·`find -exec`, 찾기 결과를 담은 변수 pid, `kill 0`·`-1`·음수 pid)을 넣을까요? → A: (사용자 선택, 2026-12-08 09:4x KST, 결정 로그 89, 리더의 USER-DECISION 노트 13573) 넷 모두 넣어요. 이 SPEC 리비전 3이 그 범위예요.
-- Q5: 리비전 3을 승인하나요? → A: (아직 묻지 않았어요. 리더가 이 리비전의 digest를 읽어 사용자에게 한 번 더 물어요. 답하기 전에는 구현을 시작하지 않아요.)
+- Q5: 찾기 명령을 `sudo`, `env`, `timeout` 같은 감싸는 명령으로 감싼 치환(`kill $(sudo pgrep x)`)도 넣을까요? → A: (사용자 선택, 결정 로그 95) 넣어요. REQ-2의 한 줄과 AC-16이 그 범위예요.
+- Q6: 리비전 3을 승인하나요? → A: (아직 묻지 않았어요. 리더가 이 리비전의 digest를 읽어 사용자에게 한 번 더 물어요. 답하기 전에는 구현을 시작하지 않아요.)
 
 ## Decisions
 
