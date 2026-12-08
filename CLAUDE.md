@@ -62,7 +62,7 @@ The flow is NeXT-Flow ("Work in parallel. Land once."); the full description is 
 
 ## Lane rules (short; detail in `docs/lane-rules.md` — private, in the machine's working copy)
 
-- One card at a time and one check run at a time; a follow-up slice does not start while another card of the lane is open. The check run is the card check: the auto heavy slots decide how many checks run on the machine and in what order, and the top slot is kept for the landing check.
+- One card at a time and one check run at a time; a follow-up slice does not start while another card of the lane is open. The check run is the card check: the auto heavy slots decide how many checks run on the machine and in what order, the top slot is kept for the landing check, and a new run waits while the load is above 150%.
 - Work cap: when `moai heavy-slot-status` answers `busy` or a bottleneck card is open, take no new card and help with checks and landings; the leader dispatches none then (`skills/moai/references/flows/next-flow.md`).
 - Report a real block (permission or hook denial, missing decision, failing gate) with the exact command and stop. Never route around an unapproved permission, spend, HOLD or security gate; stop after three failures of the same step.
 - No branch switch, reset or stash in the shared checkout; no forced deletion or process kill.
