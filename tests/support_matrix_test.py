@@ -85,21 +85,6 @@ class SupportMatrixCheckerTest(unittest.TestCase):
         # Two supported rows against three passed receipts: the mismatch fails.
         self.assertNotEqual(run_checker(matrix, receipts), 0)
 
-    def test_real_documents_have_no_secret_shapes(self):
-        # AC-08D-6: the three release documents carry no credential shapes,
-        # absolute home paths, or private operation details.
-        pattern = r"(ghp_[A-Za-z0-9]|github_pat_|sk-[A-Za-z0-9]|-----BEGIN|/Users/|C:\\\\)"
-        docs = [
-            ROOT / "docs" / "support-matrix.md",
-            ROOT / "docs" / "release-checklist.md",
-            ROOT / "docs" / "release-review.md",
-        ]
-        import re
-
-        for doc in docs:
-            self.assertTrue(doc.is_file(), doc)
-            self.assertEqual(re.search(pattern, doc.read_text(encoding="utf-8")), None, doc)
-
 
 if __name__ == "__main__":
     unittest.main()

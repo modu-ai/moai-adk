@@ -1,7 +1,6 @@
 //! #2708: the PR body checker is `moai-cli pr-self-audit-check`, so the shipped skill never
 //! asks a user project to run `tools/check_pr_self_audit.py`, which only this repository has.
-//! Its rules are checked case by case against the Python tool by the three
-//! `tests/check_pr_*_test.py` files (`tests/self_audit_parity.py`).
+//! Its rules are checked case by case through the real command in `tests/self_audit_rules.rs`.
 mod common;
 use std::{fs, path::Path, process::Command};
 
