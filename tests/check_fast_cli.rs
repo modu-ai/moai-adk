@@ -121,7 +121,8 @@ fn options(tools: &Path, slots: &Path, out: &Path, fail_ledger: bool) -> Options
     Options {
         slot_dir: Some(slots.to_path_buf()),
         max: Some(4),
-        min_free_gb: 0,
+        // No caller floor: the slot folder's `limits.json` above asks for none.
+        min_free_gb: None,
         out: Some(out.to_path_buf()),
         integration_ref: None,
         cargo: Some(fake_cargo(tools, fail_ledger)),

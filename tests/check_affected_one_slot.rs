@@ -344,9 +344,10 @@ fn a_refused_slot_marks_every_cargo_step_and_runs_none() {
     let line = v["summary"].as_str().unwrap();
     assert!(line.ends_with(" clippy=125 test=125 result=FAIL"), "{line}");
     assert!(r2.tools.starting("python3").is_empty());
-    // A machine below the free-disk floor (the caller's 50 GB is stricter than the file's 0).
+    // A machine below the free-disk floor (the caller's named 50 GB is stricter than the
+    // file's 0; without the flag the file's 0 would be the floor).
     let r3 = Run::new(true, 4);
-    let mut busy = r3.command(&fx, &[]);
+    let mut busy = r3.command(&fx, &["--min-free-gb", "50"]);
     busy.env("MOAI_TEST_MACHINE", "free_gb=1,swap_pct=0");
     let v = run(busy);
     let line = v["summary"].as_str().unwrap();

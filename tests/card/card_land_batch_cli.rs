@@ -2759,6 +2759,51 @@ fn slot_a_refused_slot_stops_the_batch_and_lands_nothing() {
     assert_eq!(w.integ(), before);
 }
 
+/// SPEC-20261208-heavy-slot-disk-floor-default REQ-3: the wide check of a batch takes its disk
+/// floor from `limits.json` of the slot folder (50 GB without a file), like `check affected` does
+/// without `--min-free-gb`; the batch used to fix 50 and ignore the file.
+#[test]
+fn the_wide_check_floor_follows_limits_json() {
+    // (floor the file names, free disk in GB, whether the check starts)
+    for (file_floor, free_gb, starts) in [
+        (Some(0), 41, true),
+        (Some(45), 46, true),
+        (Some(45), 41, false),
+        (None, 49, false),
+        (None, 50, true),
+    ] {
+        let w = World::new();
+        let cards = w.two();
+        w.fake_cargo();
+        let slots = w.slots(2);
+        let file = slots.join(moai_cli::heavy_slot::LIMITS_FILE);
+        match file_floor {
+            Some(floor) => fs::write(
+                &file,
+                json!({
+                    "max": 2, "min_free_gb": floor, "max_swap_pct": 100, "min_mem_free_pct": 0,
+                })
+                .to_string(),
+            )
+            .unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+        w.extra_env.borrow_mut().push((
+            "MOAI_TEST_MACHINE",
+            format!("free_gb={free_gb},swap_pct=0").into(),
+        ));
+        let r = w.batch_wide(&cards);
+        let said = format!("file {file_floor:?}, free {free_gb} GB: {r}");
+        let refused = r["stopped"]["code"] == json!("check_not_started");
+        assert_eq!(!refused, starts, "{said}");
+        if starts {
+            assert!(!r["runs"].as_array().unwrap().is_empty(), "{said}");
+        } else {
+            assert!(r["landed"].as_array().unwrap().is_empty(), "{said}");
+        }
+    }
+}
+
 /// REQ-9: the log folder of a failed check stays under the primary `target/land-batch/` after the
 /// batch ended, and the answer names it.
 #[test]
