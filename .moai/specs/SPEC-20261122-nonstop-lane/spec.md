@@ -18,7 +18,7 @@ created: 2026-11-22
 2. 등록된 리더가 있으면 레인은 다음 카드를 스스로 잡지 않아요(`flows/next-flow`, `workflows/work.md`). 개정 3 의 프롬프트는 READY 뒤에 바로 다음 카드를 잡게 해요.
 3. 호스트의 루프 만료가 7일에서 30일로 바뀌었어요(Claude Code 2.1.330).
 4. 원장 감시 명령 `moai card wait` 가 이미 있어요. 따로 만들 `lane-run watch` 가 필요 없어요.
-5. 2번 조각(`show`, `set`, `prompt`, `goal`)은 착지했고(머지 `6f4117db80`), 3번 조각(자체 `watch`, 개정 4)은 브랜치 `spec/20261122-nonstop-lane-3`(head `5499d32b704e`)에 보류된 채 착지하지 않았어요.
+5. 2번 슬라이스(`show`, `set`, `prompt`, `goal`)은 랜딩했고(머지 `6f4117db80`), 3번 슬라이스(자체 `watch`, 개정 4)은 브랜치 `spec/20261122-nonstop-lane-3`(head `5499d32b704e`)에 보류된 채 랜딩하지 않았어요.
 
 개정 6 은 개정 5 가 열어 둔 선택의 답을 반영해요. 선택은 `/moai project` 와 레인 시작 두 곳에서 물어요(사용자 선택, 노트 10281). 나머지는 개정 5 의 기본값이에요.
 
@@ -26,7 +26,7 @@ created: 2026-11-22
 
 1. `/moai agent` 의 글이 `workflows/work.md` 에서 `workflows/agent.md` 로 옮겨졌어요(커밋 `ddf24aa864`, 2026-12-03).
 2. Orca 는 철수했어요. 이 SPEC 은 어떤 터미널 앱에도 기대지 않아요.
-3. 조각 S2 는 head `0c17350419`(브랜치 `spec/nonstop-lane-20261122-r6`)에 구현됐지만 통합 브랜치에 착지하지 않았어요. 옛 `work.md` 를 고친 것이에요.
+3. 슬라이스 S2 는 head `0c17350419`(브랜치 `spec/nonstop-lane-20261122-r6`)에 구현됐지만 통합 브랜치에 랜딩하지 않았어요. 옛 `work.md` 를 고친 것이에요.
 4. 루프 프롬프트에 레인 등록 갱신 단계를 넣으라는 리더 결정(노트 10401)이 요구 사항에 없었어요.
 5. 리더가 없는 레인이 새 카드를 잡기 전의 일 상한(`flows/next-flow`)이 프롬프트에 없어요.
 6. 실행 파일 이름이 `moai` 가 됐고, operation 문서는 저장소에서 추적하지 않아요.
@@ -59,7 +59,7 @@ GLM 실행기에서 `ScheduleWakeup` 과 Monitor 가 같게 동작하는지는 �
 
 ## Docs
 
-착지한 뒤 사용자가 읽는 내용이에요.
+랜딩한 뒤 사용자가 읽는 내용이에요.
 
 - `/moai project` 가 Claude Code 프로젝트에서, 저장된 선택이 없으면 한 번 물어요: 레인을 non-stop 으로 돌릴지, 카드 하나씩 돌릴지. 아직 정한 적이 없고 사람이 창에 있으면 `/moai agent` 를 시작할 때도 카드를 잡기 전에 한 번 물어요. 답은 프로젝트 값으로 저장돼요. `moai lane-run set nonstop|single [--lane <name>]` 은 다시 묻지 않고 바꾸고, `moai lane-run show [--lane <name>]` 은 지금 적용되는 선택과 그 까닭을 알려 줘요.
 - non-stop 이면 `moai lane-run prompt --lane <name>` 이 Claude Code 의 `/loop` 에 넣을 글을 찍어요. 리더가 있으면 레인은 리더의 배정을 기다리고, 없으면 원장에서 다음 카드를 잡아요. 컴퓨터가 검사로 바쁘면 새 카드를 잡지 않아요. 루프는 깰 때마다 레인 등록을 갱신해서 리더가 레인을 계속 찾을 수 있어요. 사람이 보지 않는 동안 토큰을 쓰고 도구를 돌리므로, auto mode 나 moai 명령의 allow 규칙이 필요해요. 루프는 30일 뒤에 끝나고(2.1.330 전에는 7일) resume 으로 되살아나지 않아요.
@@ -153,7 +153,7 @@ Read and write the ledger only through moai commands. The loop ends 30 days afte
 ## Scope
 
 - write: `.moai/specs/SPEC-20261122-nonstop-lane/spec.md`
-- write (조각 S2, 남은 조각): `src/ops/lane_run.rs`, `skills/moai/workflows/agent.md`, `skills/moai/workflows/project.md`, `tests/lane_run_cli.rs`
+- write (슬라이스 S2, 남은 슬라이스): `src/ops/lane_run.rs`, `skills/moai/workflows/agent.md`, `skills/moai/workflows/project.md`, `tests/lane_run_cli.rs`
 - shared files, by line lease only (S2): `skills/moai/references/source-manifest.json`, `tools/repo_scans.json`
 - read-only: `src/profile.rs`, `src/main.rs`, `src/help.rs`, `skills/moai/references/flows/**`, `skills/moai/references/internal/loop.md`, `tests/card/card_wait_cli.rs`
 - forbidden: 실제 `claude` 프로세스나 터미널 앱, 모델 호출, 테스트의 네트워크, 실제 HOME
@@ -161,8 +161,8 @@ Read and write the ledger only through moai commands. The loop ends 30 days afte
 ## Plan
 
 1. 이 개정을 승인받아요.
-2. 조각 S1(카드 기준 3)은 착지했어요(`## Result`).
-3. 조각 S2(카드 기준 2, 그리고 REQ-16·17): 빨간 테스트 `skill_text_`, plan 뒤에도 값이 남는 `pick_`, 새 두 단계를 보는 `prompt_` 를 먼저 쓰고, 프롬프트와 `agent.md`, `project.md` 를 바꾼 다음 source manifest 를 갱신해요. `tools/repo_scans.json` 의 `reads-skills` 행에 `lane_run_cli` 를 넣어요. 착지하지 않은 `e2c5de88f4`, `0c17350419` 의 테스트와 문장을 참고하되 지금 팁의 파일에 새로 써요. 두 workflow 파일을 다른 카드가 예약하고 있으면 기다려요.
+2. 슬라이스 S1(카드 기준 3)은 랜딩했어요(`## Result`).
+3. 슬라이스 S2(카드 기준 2, 그리고 REQ-16·17): 빨간 테스트 `skill_text_`, plan 뒤에도 값이 남는 `pick_`, 새 두 단계를 보는 `prompt_` 를 먼저 쓰고, 프롬프트와 `agent.md`, `project.md` 를 바꾼 다음 source manifest 를 갱신해요. `tools/repo_scans.json` 의 `reads-skills` 행에 `lane_run_cli` 를 넣어요. 랜딩하지 않은 `e2c5de88f4`, `0c17350419` 의 테스트와 문장을 참고하되 지금 팁의 파일에 새로 써요. 두 workflow 파일을 다른 카드가 예약하고 있으면 기다려요.
 4. 가드 테스트의 뮤턴트, `moai check affected --card` 한 번, READY.
 
 tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
@@ -184,7 +184,7 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 
 | ID | Decision | Evidence | Alternative |
 | --- | --- | --- | --- |
-| D-1 | `lane-run` 한 operation 에 `show`, `set`, `prompt`, `goal` 을 둬요. 쓰기는 `set` 뿐이에요. | 착지한 2번 조각. | `watch` 동작 추가(D-18 로 대체). |
+| D-1 | `lane-run` 한 operation 에 `show`, `set`, `prompt`, `goal` 을 둬요. 쓰기는 `set` 뿐이에요. | 랜딩한 2번 슬라이스. | `watch` 동작 추가(D-18 로 대체). |
 | D-2 | 선택은 프로필 최상위 `lane_run` 의 `default` 와 `lanes` 에 저장해요. `set` 은 임시 파일과 rename 으로 쓰고 다른 키와 순서를 지켜요. | 리더 결정(노트 6574). `work_flow` 는 `flow` 를 요구하고 모르는 필드를 거절해요. | `work_flow.lane_run`. |
 | D-3 | 선택이 없으면 `single` 로 동작해요. 자동 non-stop 기본값은 없어요. | 시작한 루프는 토큰과 권한을 쓰므로 사람의 동의가 필요해요. 노트 6069. "agent 모드에서는 묻지 않는다" 는 부분은 D-21 로 대체됐어요. | 레인의 자동 non-stop 기본값. |
 | D-4 | 프롬프트는 slash 명령이 아닌 일반 글이고, 카드 번호와 카드 묶음을 싣지 않아요. | 예약된 실행은 모델이 스스로 부를 수 있는 skill 만 돌려요. REQ-12. | `/moai agent …` 를 루프 입력으로 씀. |
@@ -192,8 +192,8 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 | D-7 | `/goal` 은 선택 사항이고 카드마다 사용자가 골라요. 기본값이 아니에요. | 별도 모델의 판단과 토큰이 더 들어요. | 루프에 항상 붙임. |
 | D-8 | 예전 `lane-loop-line` 은 제거 카드의 일로 남겨요. | 범위 밖. | 함께 제거. |
 | D-9 | 레인 이름은 호출자가 넘긴 `session-register` 이름이에요. | moai 는 이름을 만들지 않아요. | 이름 추론. |
-| D-13 | `set` 은 프로필의 파일 모드를 지켜요. | 2번 조각 감사. | 0600 으로 씀. |
-| D-18 | 감시는 `moai card wait` 를 써요. 보류된 `lane-run watch` 는 버려요. 개정 4 의 D-14~D-17 은 착지하지 않았고 이 개정은 채택하지 않아요. D-5, D-11 은 대체됐어요. | `card wait` 가 설치본에 있어요(help 읽음). 보류본(`5499d32b704e` 코드 읽기)은 시작할 때 이미 있는 노트 뒤에서 출발해 두 실행 사이의 노트를 건너뛰고, 읽기 오류 뒤에는 cursor 를 버리고 새 끝에서 다시 시작하며, 프롬프트가 Monitor 마감(기본 5분)을 지정하지 않아요. | 보류 브랜치를 다시 올려 고침. |
+| D-13 | `set` 은 프로필의 파일 모드를 지켜요. | 2번 슬라이스 감사. | 0600 으로 씀. |
+| D-18 | 감시는 `moai card wait` 를 써요. 보류된 `lane-run watch` 는 버려요. 개정 4 의 D-14~D-17 은 랜딩하지 않았고 이 개정은 채택하지 않아요. D-5, D-11 은 대체됐어요. | `card wait` 가 설치본에 있어요(help 읽음). 보류본(`5499d32b704e` 코드 읽기)은 시작할 때 이미 있는 노트 뒤에서 출발해 두 실행 사이의 노트를 건너뛰고, 읽기 오류 뒤에는 cursor 를 버리고 새 끝에서 다시 시작하며, 프롬프트가 Monitor 마감(기본 5분)을 지정하지 않아요. | 보류 브랜치를 다시 올려 고침. |
 | D-19 | 리더가 등록돼 있으면 레인은 배정을 기다려요. | `flows/next-flow`, `workflows/agent.md` 8단계. | READY 뒤 바로 `card next`. |
 | D-20 | `/goal` 설정 파일 읽기(D-10)와 모양 규칙을 프로필 읽기로 옮기는 일(D-12)은 하지 않아요. | 그 설정이면 호스트에서 `/goal` 을 쓸 수 없어요(goal 문서). D-12 의 규칙은 `lane-run` 안에서 동작해요. | 남은 일로 계속 둠. |
 | D-21 | 선택은 `/moai project` 에서 정하고, 아직 정한 적이 없고 사람이 창에 있으면 `/moai agent` 시작에서도 카드를 잡기 전에 한 번 물어요. | 사용자 직접 선택(노트 10281). 2026-11-22 요청의 두 자리를 지켜요. | `/moai project` 에서만 물음. 리더 창이 레인마다 물음. |
@@ -203,7 +203,7 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 | D-25 | 무인 루프의 `free` 는, 리더를 한 번도 보지 않은 세션에서만 "리더 없음" 이에요. 본 세션은 만료로 읽고 새 카드를 잡지 않아요. | 리더 결정(노트 10281), Risks 의 본 일. | 언제나 `card next`. 언제나 새 카드를 잡지 않음. |
 | D-26 | 루프는 깰 때마다 레인 등록을 갱신해요(REQ-16). | 리더 결정(노트 10401). 등록 lease 는 4시간이고(`agent.md`), 끝나면 `--lane-check` 가 레인이라고 답하지 않아요. | 갱신 없이 둠. |
 | D-27 | 리더가 없는 레인의 "바쁨" 은 `heavy-slot-status` 의 `waiting` 이 있거나 `held` 수가 `allowed_now` 이상이거나 병목 카드가 열린 때예요. 읽지 못하면 바쁨이에요(REQ-17). | `flows/next-flow` 의 일 상한은 `busy` 라고 적지만 지금 명령에는 그 답이 없어요(2026-12-08 실행). | `load_1m` 이 `load_limit` 을 넘을 때만 바쁨. |
-| D-28 | 남은 일은 지금 팁의 `agent.md` 에 새로 써요. 착지하지 않은 브랜치는 합치지 않아요. | `0c17350419` 는 지금 없는 `work.md` 를 고쳐요. | 브랜치를 머지해 충돌을 풂. |
+| D-28 | 남은 일은 지금 팁의 `agent.md` 에 새로 써요. 랜딩하지 않은 브랜치는 합치지 않아요. | `0c17350419` 는 지금 없는 `work.md` 를 고쳐요. | 브랜치를 머지해 충돌을 풂. |
 | D-29 | AC-7 에서 operation 문서를 빼요. | 그 문서는 추적하지 않고(`git ls-files` 결과 없음), 그것을 읽던 테스트는 `8239fc5a43` 에서 지워졌어요. | 문서를 다시 추적. |
 
 ### 열린 결정 (승인할 때 고를 수 있고, 말이 없으면 기본값이에요)
@@ -213,20 +213,20 @@ tier 1 이에요: 지우기, 권한, 게이트, HOME 을 바꾸지 않아요.
 
 ## Result
 
-2번 조각은 착지했어요(머지 `6f4117db80`, head `049c8a7751`).
+2번 슬라이스는 랜딩했어요(머지 `6f4117db80`, head `049c8a7751`).
 
-조각 S1 은 커밋 세 개예요: 테스트 커밋 `41e478a080`, 소스·문서 커밋 `02d82a7246`, 그리고 `goal` help 예시와 operation 문서의 예시·`set` 설명, 새 테스트 두 개를 담은 커밋 `f69362e14c` 예요.
+슬라이스 S1 은 커밋 세 개예요: 테스트 커밋 `41e478a080`, 소스·문서 커밋 `02d82a7246`, 그리고 `goal` help 예시와 operation 문서의 예시·`set` 설명, 새 테스트 두 개를 담은 커밋 `f69362e14c` 예요.
 
 - 소스를 바꾸기 전의 실행은 15개 통과, 10개 실패, exit 101 이었어요(로그 `target/lamech/s1-red.log`). 이때의 테스트 파일은 커밋 `41e478a080` 의 것과 같지 않아요: "With no card to watch, start no watch." 를 보는 확인이 아직 없었어요. `help_of_lane_run_and_its_subcommands_names_no_card_number_and_no_watch_action` 은 이 실행에서도 통과했어요.
 - `f69362e14c` 의 새 테스트 `help_of_goal_shows_an_example_that_runs` 와 `help_operations_document_examples_name_all_four_commands_and_run` 은 바꾼 것과 함께 커밋해서 빨간 실행이 없어요.
 - 아래의 met 은 2026-11-26 에 head `f69362e14c` 에서 verify 명령 여덟 개를 다시 실행한 결과이고, 모두 exit 0 이에요(로그 `target/lamech/s1-ac2.log`).
 
-개정 7 에서 본 상태(2026-12-08, 팁 `e784833e0d`): 조각 S2 는 팁에 없어요. head `0c17350419` 는 통합 브랜치의 조상이 아니에요(`git merge-base --is-ancestor` exit 1). 카드 기준 2 는 장부에 그 head 를 근거로 `met` 이라 적혀 있지만, 착지하지 않았으므로 조각 S2 가 착지할 때까지 충족으로 읽지 않아요. 개정 7 은 프롬프트에 두 단계를 더하므로 AC-3, AC-4 는 그 변경 뒤에 다시 실행해요. 이번 개정에서는 테스트를 돌리지 않았어요.
+개정 7 에서 본 상태(2026-12-08, 팁 `e784833e0d`): 슬라이스 S2 는 팁에 없어요. head `0c17350419` 는 통합 브랜치의 조상이 아니에요(`git merge-base --is-ancestor` exit 1). 카드 기준 2 는 장부에 그 head 를 근거로 `met` 이라 적혀 있지만, 랜딩하지 않았으므로 슬라이스 S2 가 랜딩할 때까지 충족으로 읽지 않아요. 개정 7 은 프롬프트에 두 단계를 더하므로 AC-3, AC-4 는 그 변경 뒤에 다시 실행해요. 이번 개정에서는 테스트를 돌리지 않았어요.
 
 AC 별 상태예요(AC-3~AC-7 은 개정 6 의 프롬프트로 2026-11-26 에 실행한 것이에요).
 
-- AC-1: not_run — 조각 S2 의 일이에요.
-- AC-2: not_run — 조각 S2 의 일이에요. `set` 뒤에 project plan·apply 를 거쳐도 값이 남는지 보는 테스트는 아직 쓰지 않았고, 이미 있는 `pick_` 테스트는 여기서 AC 확인으로 실행하지 않았어요.
+- AC-1: not_run — 슬라이스 S2 의 일이에요.
+- AC-2: not_run — 슬라이스 S2 의 일이에요. `set` 뒤에 project plan·apply 를 거쳐도 값이 남는지 보는 테스트는 아직 쓰지 않았고, 이미 있는 `pick_` 테스트는 여기서 AC 확인으로 실행하지 않았어요.
 - AC-3: met — `cargo test --locked --offline --test lane_run_cli prompt_` exit 0, 11개 통과.
 - AC-4: met — `cargo test --locked --offline --test lane_run_cli prompt_` exit 0, 11개 통과. `cargo test --locked --offline --test card card_wait_cli::` exit 0, 8개 통과.
 - AC-5: met — `cargo test --locked --offline --test lane_run_cli facts_` exit 0, 3개 통과.
