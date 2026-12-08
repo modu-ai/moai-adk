@@ -3,7 +3,7 @@ title: 文件与文件夹
 description: MoAI 把状态放在哪里：项目和 HOME 状态文件夹、它生成的文件，以及随附的技能包。
 sidebar:
   order: 3
-source_blob: "063269222e5ee2969f8e566b032a9575bff6c978"
+source_blob: "86afe9a0100f916f85ef0f74f8ea372310399d8c"
 ---
 
 MoAI 的写入落在三类地方，分清它们就能解释其余大部分内容：**状态文件夹**（MoAI 存放记录和设置的文件夹）、**生成文件**（MoAI 的 apply 步骤写入项目的文件，每种都有自己的 plan → apply 配对），以及**技能包**（每个会话都会加载的指令包，在本仓库的 `skills/moai/` 中开发，由 `moai update` 复制到宿主上）。
@@ -30,6 +30,7 @@ flowchart TB
 - `projects/<project>/ledger.db`：卡片账本数据库，`moai card` 读写它。`moai ledger-status` 报告账本是否存在、它的 schema 版本，以及按状态统计的卡片数量。
 - `reports/<project>/`：报告，始终在仓库之外。在项目里积攒的报告用 `reports-move-plan` 和 `reports-move-apply` 移到这里（参见[清理](/zh/help/cleanup/)）。
 - `vault/`：加密的提供商密钥存储（参见[密钥与模型](/zh/setup/keys-and-models/)）。
+- `config/participation.yaml`：对参与询问的回答，用 `moai participation` 查看和修改（参见[更新与恢复](/zh/setup/update/#安装或更新结束时)）。
 - `versions/<version>/bin/moai` 和 `path/`：安装会把所有版本并排保留，并从 `path/` 链接 `moai` 命令（参见[安装](/zh/start/install/)）。
 - `archive/`：`tidy-apply` 打包它所归档内容的地方，`tidy-restore` 从这里读回。
 - `holding/<UTC date>/`：`hygiene-apply` 把车道工作的遗留物移到的地方，而不是删除（参见[清理](/zh/help/cleanup/)）。

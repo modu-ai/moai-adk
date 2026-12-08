@@ -3,7 +3,7 @@ title: ファイルとフォルダー
 description: MoAI が状態を置く場所。プロジェクトと HOME の状態フォルダー、生成するファイル、同梱するスキルパッケージ。
 sidebar:
   order: 3
-source_blob: "063269222e5ee2969f8e566b032a9575bff6c978"
+source_blob: "86afe9a0100f916f85ef0f74f8ea372310399d8c"
 ---
 
 MoAI の書き込み先は3種類に分かれ、どれがどれかを知ると残りの大半が説明できます。**状態フォルダー**(MoAI が記録と設定を置くフォルダー)、**生成ファイル**(MoAI の apply の手順がプロジェクトに書くファイルで、それぞれ自分の plan → apply のペアを持ちます)、**スキルパッケージ**(すべてのセッションが読み込む指示のパッケージで、このリポジトリの `skills/moai/` で開発され、`moai update` がホストにコピーします)です。
@@ -30,6 +30,7 @@ flowchart TB
 - `projects/<project>/ledger.db`: カードレジャーのデータベースで、`moai card` が読み書きします。`moai ledger-status` は、レジャーがあるか、スキーマのバージョン、状態別のカード数を報告します。
 - `reports/<project>/`: レポート。常にリポジトリの外に置きます。プロジェクトの中にたまったレポートは `reports-move-plan` と `reports-move-apply` でここへ移します([クリーンアップ](/ja/help/cleanup/)を参照)。
 - `vault/`: 暗号化されたプロバイダーキーのストア([キーとモデル](/ja/setup/keys-and-models/)を参照)。
+- `config/participation.yaml`: 参加の質問への回答。`moai participation` で確認・変更します([更新とリカバリー](/ja/setup/update/#インストールや更新が終わるとき)を参照)。
 - `versions/<version>/bin/moai` と `path/`: インストールはすべてのバージョンを並べて保持し、`path/` から `moai` コマンドをリンクします([インストール](/ja/start/install/)を参照)。
 - `archive/`: `tidy-apply` がアーカイブする項目をまとめる場所で、`tidy-restore` がここから読み戻します。
 - `holding/<UTC date>/`: `hygiene-apply` がレーン作業の残りものを削除せずに移す場所([クリーンアップ](/ja/help/cleanup/)を参照)。

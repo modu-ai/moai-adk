@@ -3,7 +3,7 @@ title: 용어집
 description: MoAI의 어휘를 항목마다 한두 줄로 정리합니다. 카드 장부의 단어, 흐름의 단어, 그리고 문서 사이트 자체를 만드는 데 쓰는 도구.
 sidebar:
   order: 3
-source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
+source_blob: "a5a8cf57dc6d29e2531bfeb14ca779cc326f6d5c"
 ---
 
 아래 용어는 모두 이 가이드의 페이지들이 쓰는 뜻 그대로 풀이했고, 각 항목은 그 용어를 깊이 설명하는 페이지로 연결됩니다. 워크플로 단어는 풀이와 함께 [동작 방식](/ko/concepts/how-it-works/)과 [Agentic Git Flow](/ko/concepts/agentic-git-flow/)에 처음 나옵니다.
@@ -17,7 +17,7 @@ source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
 - **Expressive Code**: 이 문서 사이트의 코드 블록 렌더러. 이 렌더러의 플러그인 하나가 모든 코드 펜스를 macOS 터미널 창으로 바꿉니다. ([문서](/ko/workflow/docs/))
 - **generation**: 카드 예약이 돌려주는 버전 번호. 카드에 대한 모든 쓰기가 이 번호로 게이트됩니다. 코드 쪽에서는 같은 단어가 다른 뜻으로 쓰입니다. 인덱스 generation은 코드 맵의 불변 스냅샷 하나입니다. ([카드](/ko/workflow/cards/), [코드 인덱스와 검색](/ko/setup/code-map/))
 - **guard**: 통합 브랜치에 대한 예고 없는 변경을 거부하는 체크. git 훅이 브랜치를 쓸 때마다 `moai card guard`를 실행합니다. 게이트를 약화시키는 것은 판정이 FAIL이 될 수 있는 네 가지 이유 중 하나입니다. ([Agentic Git Flow](/ko/concepts/agentic-git-flow/), [리뷰와 머지](/ko/workflow/review-and-merge/))
-- **HeadVer build**: 개발 버전 `{head}.{yearweek}.{build}`. 손으로 정하는 숫자 하나(이 세대는 `4`), 빌드의 ISO 주, 그리고 오르기만 하는 빌드 카운터로 이루어집니다. `moai build-number`가 다음 번호를 내줍니다. ([설치](/ko/start/install/))
+- **HeadVer build**: 개발 버전 `{head}.{yearweek}.0-dev+{build}`. 같은 주의 릴리스는 `{head}.{yearweek}.{n}`이고 `{n}`은 `.0`부터입니다. 손으로 정하는 숫자 하나(이 세대는 `4`), 빌드의 ISO 주, 그리고 오르기만 하는 빌드 카운터로 이루어집니다. `moai build-number`가 다음 번호를 내줍니다. ([설치](/ko/start/install/))
 - **heavy slot**: 머신 전체에 걸친 락 하나로, 머신의 모든 세션을 통틀어 무거운 작업을 한 번에 하나만 실행하게 합니다. 무거운 명령어는 이 안에서 실행합니다. ([검사](/ko/workflow/verify/))
 - **HOLD**: 사용자만 내릴 수 있는 결정을 기다리며 멈춘 상태. 카드에 `LANE-BLOCKED kind=decision` 노트로 기록하고, 결정과 선택지, 기본값을 밝힙니다. ([리더와 레인 세션](/ko/workflow/team/))
 - **integration branch (NeXT)**: 끝난 모든 변경이 합류하는 유일한 로컬 브랜치. 이름은 프로젝트가 `.moai/project.yaml`에서 정하고, 기본값은 **NeXT**(New · engineering · eXperience · Together, 곧 사람과 에이전트가 나란히 하나의 제품을 만든다는 뜻)입니다. 움직이는 것은 랜딩 명령어뿐입니다. ([Agentic Git Flow](/ko/concepts/agentic-git-flow/))

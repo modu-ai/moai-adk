@@ -3,7 +3,7 @@ title: 安装
 description: 当前如何从源码构建 MoAI ADK v4、首个 v4 发行版之后安装脚本做什么、如何确认安装结果，以及状态存放在哪里。
 sidebar:
   order: 1
-source_blob: "f6bfc94b88bd946ba9a99569b49bad95380f7b50"
+source_blob: "db89dba1e86cc05add23de3079b2e2d5e99d6893"
 ---
 
 MoAI 只安装一个命令，名为 `moai`。本页介绍如何获得这个命令、如何检查安装，以及 MoAI 把状态保存在哪里。
@@ -45,13 +45,15 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-第一行形如 `moai <version> (rust)`。开发构建会打印，例如 `moai 4.2649.97-dev (rust)`。版本遵循 HeadVer，即 `{head}.{yearweek}.{build}`：`4` 是代际，`{yearweek}` 是 ISO 周年和周数的四位数字（2026 年第 49 周是 `2649`），发行版的编号为 `4.<yearweek>.<n>`。以 `(rust)` 结尾，就是用来区分这一代与 MoAI 的 Go 版的标志，Go 版安装的命令同名。如果别的 `moai` 排在 PATH 前面，或者根本没有安装，技能会停下来并说明，而不是用错误的二进制文件运行。
+第一行形如 `moai <version> (rust)`。开发构建会打印，例如 `moai 4.2650.0-dev+105 (rust)`。版本遵循 HeadVer：`4` 是代际，`{yearweek}` 是构建当天的 ISO 周年和周数的四位数字（2026 年第 50 周是 `2650`）。开发构建为 `4.<yearweek>.0-dev+<构建号>`。发行版为 `4.<yearweek>.<n>`，同一周的发行版从 `.0` 开始编号。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。以 `(rust)` 结尾，就是用来区分这一代与 MoAI 的 Go 版的标志，Go 版安装的命令同名。如果别的 `moai` 排在 PATH 前面，或者根本没有安装，技能会停下来并说明，而不是用错误的二进制文件运行。
 
 `moai install-inspect` 显示已安装的 MoAI 二进制文件：这台机器上哪个版本在哪里，以及它们使用哪个用户状态文件夹。
 
 ## moai update 安装什么
 
 `moai update` 把 `moai` 技能（Claude Code 加载以运行工作流的指令包）和基础代理（工作流把各步骤交给的辅助会话）安装到它找到的 Claude Code 中。它先显示将要写入的内容，然后询问；只有回答“是”才会写入。宿主设置文件中的 MoAI 小节也属于这次写入。如果一切都已安装且是最新的，它会这样告诉你。更新命令和修复工具见[更新与恢复](/zh/setup/update/)。
+
+在终端中，安装脚本和 `moai update` 会询问一次是否参与改进 MoAI；安装或更新完整结束时，最后会显示官方文档地址（https://adk.mo.ai.kr）和 GitHub Star 的请求。两者都在[更新与恢复](/zh/setup/update/#安装或更新结束时)中说明。
 
 ## 状态存放在哪里
 
@@ -62,7 +64,7 @@ Go 版也可能使用同名文件夹。v4 会读取 `.moai/` 文件夹里的标�
 ## 安装辅助命令
 
 - `moai install-inspect`：显示已安装的 MoAI 二进制文件。
-- `moai build-number`：分配下一个安装构建号。开发构建的版本是 `{head}.{yearweek}.{build}`；`moai build-number next` 会记录一个比之前记录的所有编号都大的新编号，所以两次构建不会拿到同一个编号，`moai build-number show` 则只读取而不写入。
+- `moai build-number`：分配下一个安装构建号。开发构建的版本是 `{head}.{yearweek}.0-dev+{build}`；`moai build-number next` 会记录一个比之前记录的所有编号都大的新编号，所以两次构建不会拿到同一个编号，`moai build-number show` 则只读取而不写入。
 
 ## 启动会话
 

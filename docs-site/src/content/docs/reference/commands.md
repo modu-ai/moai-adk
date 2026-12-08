@@ -108,6 +108,7 @@ Some commands in the Project, Lane and leader and Internal groups read or write 
 | `home-archive-revert` | Undo the archiving of the earlier HOME state folder |
 | `host-wake` | One wake through the host adapter |
 | `star-ask` | The polite star ask |
+| `participation` | Show or change your improvement participation answer |
 | `worktree-move-plan` | Preview moving this clone's worktrees |
 | `worktree-move-apply` | Move the previewed worktrees |
 | `update-plan` | Preview what update writes to host copies |

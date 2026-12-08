@@ -44,13 +44,15 @@ Options: `--version <V>` pins a version, `--install-dir <D>` sets the folder of 
 moai --version
 ```
 
-The first line reads `moai <version> (rust)`. A development build prints, for example, `moai 4.2649.97-dev (rust)`. Versions follow HeadVer, `{head}.{yearweek}.{build}`: `4` is the generation, `{yearweek}` is the ISO week-year and week as four digits (week 49 of 2026 is `2649`), and a release is numbered `4.<yearweek>.<n>`. The `(rust)` ending is what tells this generation apart from the Go edition of MoAI, which installs a command with the same name. When another `moai` comes first on PATH, or none is installed, the skill stops and says so rather than running against the wrong binary.
+The first line reads `moai <version> (rust)`. A development build prints, for example, `moai 4.2650.0-dev+105 (rust)`. Versions follow HeadVer: `4` is the generation and `{yearweek}` is the ISO week-year and week of the build as four digits (week 50 of 2026 is `2650`). A development build is `4.<yearweek>.0-dev+<build>`. A release is `4.<yearweek>.<n>`, and the releases of one week are numbered from `.0`. The Cargo package version is `4.0.0`; the second line of `moai --version` names it. The `(rust)` ending is what tells this generation apart from the Go edition of MoAI, which installs a command with the same name. When another `moai` comes first on PATH, or none is installed, the skill stops and says so rather than running against the wrong binary.
 
 `moai install-inspect` shows the installed MoAI binaries: which versions sit where on this machine, and which user state folder they use.
 
 ## What moai update installs
 
 `moai update` installs the `moai` skill (the instruction package Claude Code loads so it can run the workflow) and the base agents (the helper sessions the workflow hands its steps to) into the Claude Code it finds. It shows what it is about to write, then asks; only a yes writes. MoAI's sections in the host's settings files are part of that write. When everything is already installed and up to date, it says that. The update commands and their repair tools are on [Update](/setup/update/).
+
+At a terminal, the installer and `moai update` ask once whether you take part in improving MoAI, and an install or update that completes closes with the address of the official documentation (https://adk.mo.ai.kr) and a request for a GitHub star. Both are described on [Update](/setup/update/#when-an-install-or-update-finishes).
 
 ## Where state lives
 
@@ -61,7 +63,7 @@ The Go edition can use a folder with the same name. v4 reads the marker files in
 ## Install helper commands
 
 - `moai install-inspect`: show the installed MoAI binaries.
-- `moai build-number`: hand out the next install build number. Development builds are versioned `{head}.{yearweek}.{build}`; `moai build-number next` records one new number above every number recorded before, so two builds never take the same one, and `moai build-number show` reads it without writing.
+- `moai build-number`: hand out the next install build number. Development builds are versioned `{head}.{yearweek}.0-dev+{build}`; `moai build-number next` records one new number above every number recorded before, so two builds never take the same one, and `moai build-number show` reads it without writing.
 
 ## Starting a session
 

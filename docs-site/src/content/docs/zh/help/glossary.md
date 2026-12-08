@@ -3,7 +3,7 @@ title: 术语表
 description: MoAI 的词汇表，每个一至两行 — 台账词汇、流程词汇，以及文档站点自身构建所用的工具。
 sidebar:
   order: 3
-source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
+source_blob: "a5a8cf57dc6d29e2531bfeb14ca779cc326f6d5c"
 ---
 
 下面每个术语都按本指南各页面的用法给出解释，每条都链接到深入讲解它的页面。工作流词汇连同解释首次出现在[工作原理](/zh/concepts/how-it-works/)和[Agentic Git Flow](/zh/concepts/agentic-git-flow/)中。
@@ -17,7 +17,7 @@ source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
 - **Expressive Code** — 本文档站点的代码块渲染器；它的一个插件把每个代码栅栏变成 macOS 终端窗口。（[文档](/zh/workflow/docs/)）
 - **generation** — 卡片预留所返回的版本号；卡片上的每次写入都要带着它通过门禁。同一个词在代码一侧是另一个意思：索引 generation，即代码地图的一份不可变快照。（[卡片](/zh/workflow/cards/)、[代码索引与搜索](/zh/setup/code-map/)）
 - **guard** — 拒绝对集成分支做未经宣告的变更的检查：git 钩子在每次写分支时运行 `moai card guard`。削弱门禁是判定可能 FAIL 的四种原因之一。（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)、[评审与合并](/zh/workflow/review-and-merge/)）
-- **HeadVer build** — 开发版本 `{head}.{yearweek}.{build}`：一个手工数字（本世代是 `4`）、构建所在的 ISO 周，以及一个只增不减的构建计数器。`moai build-number` 分配下一个号码。（[安装](/zh/start/install/)）
+- **HeadVer build** — 开发版本 `{head}.{yearweek}.0-dev+{build}`（同一周的发行版是 `{head}.{yearweek}.{n}`，`{n}` 从 `.0` 开始）：一个手工数字（本世代是 `4`）、构建所在的 ISO 周，以及一个只增不减的构建计数器。`moai build-number` 分配下一个号码。（[安装](/zh/start/install/)）
 - **heavy slot** — 一把全机范围的锁，让机器上所有会话同一时间只跑一个重型作业；重型命令在其中运行。（[检查](/zh/workflow/verify/)）
 - **HOLD** — 等待只有用户才能做的决策而停下的状态；作为 `LANE-BLOCKED kind=decision` 备注记录在卡片上，写明决策、候选项和默认项。（[Leader 与通道会话](/zh/workflow/team/)）
 - **integration branch (NeXT)** — 所有完成的变更加入的唯一本地分支；名称由项目在 `.moai/project.yaml` 中设定，默认是 **NeXT**：New · engineering · eXperience · Together — 人和代理并肩构建同一个产品。只由落地命令移动。（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)）

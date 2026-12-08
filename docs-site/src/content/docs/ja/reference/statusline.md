@@ -3,7 +3,7 @@ title: ステータスライン
 description: Claude Code のステータスラインの 3 行を、行ごと・記号ごとに読む方法。何がいつ表示されるか、どこでオン・オフを切り替えるか。
 sidebar:
   order: 4
-source_blob: "c4f6e261f30dd213121d1fe2ccffc150586e226c"
+source_blob: "10c0d10e77b8990fd0af00973a0c282decc654a3"
 ---
 
 `moai statusline` は、Claude Code のステータスラインを描画するコマンドです。Claude Code がセッションの情報を標準入力で渡すと、コマンドは最大 3 行のそのままのテキストを出力し、Claude Code はそれをそのまま表示します。1 行目はセッションが誰で、どこにいるかを、2 行目は 2 つのバージョンとカードの流れを、3 行目は使用上限を伝えます。空の行は取り除かれ、その後ろの行が 1 行ずつ上に詰まります。
@@ -12,7 +12,7 @@ source_blob: "c4f6e261f30dd213121d1fe2ccffc150586e226c"
 
 ```text
 🧠 Opus high·t | 📡 anthropics/claude-code, 📮 46 🔀 0 | 🅱️ main | 🔗 #1234 pending
-🤖 2.1.90 | 🗿 4.2649.0-dev | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
+🤖 2.1.90 | 🗿 4.2650.0-dev+105 | 📋 25 → 🚀 3 → 👀 2 → ✅ 12 | 🙋 5
 🔋 CW ░░░░░░░░░░ 8% | 🔋 7D ████░░░░░░ 41% (4d 23h)
 ```
 

@@ -3,7 +3,7 @@ title: 用語集
 description: MoAI の語彙を、それぞれ 1〜2 行で — 台帳の言葉、フローの言葉、そしてドキュメントサイト自身のビルドに使う道具。
 sidebar:
   order: 3
-source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
+source_blob: "a5a8cf57dc6d29e2531bfeb14ca779cc326f6d5c"
 ---
 
 以下の用語は、どれもこのガイドのページでの使われ方に合わせて説明しており、各項目は詳しく説明するページにリンクしています。ワークフローの言葉は、説明とともに [仕組み](/ja/concepts/how-it-works/) と [Agentic Git Flow](/ja/concepts/agentic-git-flow/) で最初に登場します。
@@ -17,7 +17,7 @@ source_blob: "14235e5106ac275ffa58a703f8fc98213ab4a47b"
 - **Expressive Code** — このドキュメントサイトのコードブロックレンダラー。そのプラグインのひとつが、すべてのコードフェンスを macOS のターミナルウィンドウに変えます。([ドキュメント](/ja/workflow/docs/))
 - **generation(世代)** — カードの予約が返すバージョン番号。カードへのすべての書き込みは、この番号でゲートされます。コード側では同じ言葉が別の意味で使われます。インデックスの世代は、コードマップの不変なスナップショットひとつです。([カード](/ja/workflow/cards/)、[コードのインデックスと検索](/ja/setup/code-map/))
 - **guard(ガード)** — 統合ブランチへの予告のない変更を拒むチェック。git フックがブランチへの書き込みのたびに `moai card guard` を実行します。ゲートを弱めることは、判定が fail になりうる 4 つの理由のひとつです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/)、[レビューとマージ](/ja/workflow/review-and-merge/))
-- **HeadVer build** — 開発バージョン `{head}.{yearweek}.{build}`。手で決める番号ひとつ(この世代は `4`)、ビルドの ISO 週、そして上がり続けるだけのビルドカウンターからなります。次の番号を渡すのは `moai build-number` です。([インストール](/ja/start/install/))
+- **HeadVer build** — 開発バージョン `{head}.{yearweek}.0-dev+{build}`。同じ週のリリースは `{head}.{yearweek}.{n}` で、`{n}` は `.0` から始まります。手で決める番号ひとつ(この世代は `4`)、ビルドの ISO 週、そして上がり続けるだけのビルドカウンターからなります。次の番号を渡すのは `moai build-number` です。([インストール](/ja/start/install/))
 - **heavy slot(ヘビースロット)** — マシン上のすべてのセッションを通じて、重いジョブを一度にひとつしか実行させない、マシン全体のロック。重いコマンドはこの中で実行します。([チェック](/ja/workflow/verify/))
 - **HOLD** — ユーザーにしか下せない決定を待って止まっている状態。カードには、決定とその選択肢と既定案を示す `LANE-BLOCKED kind=decision` ノートとして記録します。([リーダーとレーンのセッション](/ja/workflow/team/))
 - **integration branch(統合ブランチ、NeXT)** — 完成したすべての変更が合流する唯一のローカルブランチ。名前はプロジェクトが `.moai/project.yaml` で決め、既定は **NeXT**(New · engineering · eXperience · Together — 人とエージェントが並んでひとつの製品を作る、という意味)です。動かすのはランディングコマンドだけです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/))
