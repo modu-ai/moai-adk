@@ -2053,11 +2053,16 @@ fn is_group_operand(w: &Word) -> bool {
             .map(|r| r.trim_start_matches('"'))
             .is_some_and(|r| r.starts_with('$') || r.starts_with('`'));
     }
+    // A shell may read a number with blanks around it or a `+` sign as the same number; reading
+    // it so is the stricter answer.
     let text = w.text();
-    if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
-        return text.trim_start_matches('0').is_empty();
+    let number = text.trim();
+    let number = number.strip_prefix('+').unwrap_or(number);
+    if !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()) {
+        return number.trim_start_matches('0').is_empty();
     }
-    text.strip_prefix('-')
+    number
+        .strip_prefix('-')
         .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
 }
 

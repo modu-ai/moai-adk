@@ -440,6 +440,8 @@ const VIA_NAME_PASSES: &[&str] = &[
 const GROUPS: &[&str] = &[
     "kill 0",
     "kill -9 0",
+    "kill \" 0\"",
+    "kill +0",
     "kill -1",
     "kill -9 -1",
     "kill -TERM -1",
@@ -461,6 +463,7 @@ const SIGNAL_PASSES: &[&str] = &[
     "kill -l",
     "kill -L",
     "kill -l 9",
+    "kill -l 0",
     "kill \"$pid\"",
     "kill -9 \"$pid\"",
     "kill %1",
