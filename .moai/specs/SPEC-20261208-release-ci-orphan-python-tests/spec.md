@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-release-ci-orphan-python-tests
 title: "릴리스 CI의 unittest 단계를 막는 Python 테스트 129개를 정리해요: 가리키던 파일과 바이너리 이름이 사라진 것들"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: spec/release-ci-orphan-python-tests-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 13570과 결정 로그 85(2026-12-08 09:4x KST): 사용자가 리더 채팅의 선택 질문에서 ① Rust로 옮긴 뒤 삭제를 골랐어요(Q1 선택지 ①, Q2 옮긴 뒤 지우기). 승인 digest는 리더가 노트에 적은 값이고 작성 레인이 head 7d17859e99a9ed3f4837ca4abd9de424937af378의 spec.md로 `moai spec show`를 돌려 노트와 결정 로그 줄에 맞춰 다시 읽어 옮겨 적었어요.", digest: "sha256:c4bc34c0ae0bc9b81aed3d3c4acd1de6b44397b0de53dd880760af0aad6bb253"}
 ---
 
 # 릴리스 CI의 unittest 단계를 막는 Python 테스트 129개를 정리해요: 가리키던 파일과 바이너리 이름이 사라진 것들
