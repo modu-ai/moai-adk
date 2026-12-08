@@ -535,7 +535,12 @@ fn front_ac2_a_busy_machine_answers_the_leader_run_with_75() {
         machine: "free_gb=1,swap_pct=0".to_string(),
         ..Call::leader()
     };
-    let o = lab.check_command("A", &call, &out_dir).output().unwrap();
+    // The caller names the floor: the lab's `limits.json` says 0, which would otherwise apply.
+    let o = lab
+        .check_command("A", &call, &out_dir)
+        .args(["--min-free-gb", "50"])
+        .output()
+        .unwrap();
     let stdout = String::from_utf8_lossy(&o.stdout);
     assert!(
         stdout.contains(" clippy=75 test=75 result=FAIL"),
