@@ -3937,6 +3937,39 @@ fn step_files_equal_the_files_the_printed_apply_changes() {
     );
 }
 
+/// C-863 gap 2: the step's rows also cover the apply of a command that keeps every part the plan
+/// can pick as personal (`--keep <id>=personal`): nothing it changes is missing from the rows.
+#[test]
+fn step_files_cover_the_apply_that_keeps_every_part_as_personal() {
+    let fx = apply_project();
+    let plan = fx.update();
+    let step = update_step(&plan, STEP);
+    let said: std::collections::BTreeSet<String> = list(&step["preview"], "files")
+        .iter()
+        .map(|row| row["path"].as_str().unwrap().to_string())
+        .collect();
+    let picks: Vec<String> = ids(&fx.plan_with(&[]))
+        .iter()
+        .map(|id| format!("{id}=personal"))
+        .collect();
+    assert!(!picks.is_empty(), "the fixture has nothing to pick");
+    let keep: Vec<&str> = picks.iter().map(String::as_str).collect();
+
+    let before = fx.snapshot();
+    fx.apply(&fx.command(&keep));
+    let did = fx.changed_files(&before);
+    let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
+    let uncovered: Vec<&String> = did
+        .iter()
+        .filter(|f| !said.iter().any(|r| covers(r, f)))
+        .collect();
+    assert!(
+        uncovered.is_empty(),
+        "with {picks:?} the apply changes files the step does not name: {uncovered:?}; rows \
+         {said:?}; changed {did:?}"
+    );
+}
+
 #[test]
 fn step_shows_for_a_go_file_that_gained_a_managed_block() {
     let fx = apply_project();

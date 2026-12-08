@@ -900,7 +900,67 @@ fn a_large_reports_preview_is_bounded_and_still_covers_what_reports_move_apply_m
             .is_some_and(|s| s.contains("150")),
         "{step}"
     );
+    // C-863 gap 3: each folded `move` row stands for exactly the files written above under it.
+    let written_files: Vec<String> = (0..75)
+        .map(|n| st(&format!("reports/run-{}/r{n}.md", n % 3)))
+        .collect();
+    for row in rows
+        .iter()
+        .filter(|r| r["partial"] == json!(true) && r["action"] == json!("move"))
+    {
+        let under = format!("{}/", row["path"].as_str().unwrap());
+        let count = written_files
+            .iter()
+            .filter(|f| f.starts_with(&under))
+            .count();
+        assert_eq!(json!(count), row["files"], "{row}");
+    }
     go_compare_folders(&fx, &step);
+}
+
+/// C-863 gap 3: a `move` row that names a folder stands for every file under it. Each of them
+/// leaves its place and its bytes are found under a path the preview says it creates.
+#[test]
+fn every_file_under_a_go_state_folder_row_moves_under_a_path_the_preview_creates() {
+    let fx = go_project_with_user_settings();
+    fx.write(&st("notes/one.md"), "note one");
+    fx.write(&st("notes/deep/two.md"), "note two");
+    let step = step_named(&fx.update_plan(), "go-state");
+    let rows = step["preview"]["files"].as_array().unwrap().clone();
+    let paths_of = |action: &str| -> Vec<String> {
+        rows.iter()
+            .filter(|r| r["action"] == json!(action))
+            .map(|r| r["path"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (moved, created) = (paths_of("move"), paths_of("create"));
+    let covers = |row: &str, file: &str| file == row || file.starts_with(&format!("{row}/"));
+
+    let before = go_files(&fx);
+    let v = fx.apply_step(&step);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let after = go_files(&fx);
+
+    let mut checked = 0;
+    for row in &moved {
+        for (path, bytes) in before.iter().filter(|(p, _)| covers(row, p)) {
+            checked += 1;
+            if !created.iter().any(|c| covers(c, path)) {
+                assert!(!after.contains_key(path), "{path} stayed in place");
+            }
+            assert!(
+                after.iter().any(|(p, b)| {
+                    b == bytes && created.iter().any(|c| covers(c, &stamp_placeholder(p)))
+                }),
+                "{path} is under no path the preview creates: {created:?}; after {:?}",
+                after.keys().collect::<Vec<_>>()
+            );
+        }
+    }
+    assert!(
+        checked >= 3,
+        "the folder rows held only {checked} file(s): {rows:?}"
+    );
 }
 
 #[test]
