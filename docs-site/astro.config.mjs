@@ -3,6 +3,7 @@ import { copyFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { siteHead, siteHeadCheck } from './src/lib/site-head.mjs';
 
 /**
  * One sidebar group that lists every page of one folder.
@@ -77,13 +78,27 @@ const installScripts = {
 // The site lives at the same domain the Go edition used; once it is deployed the old site
 // comes down and this one goes up (user decision 2026-12-08, decisions log 70). With `site`
 // set, the build writes the canonical links, the `hreflang` alternates and the sitemap.
+const SITE = 'https://adk.mo.ai.kr';
+
+/*
+ * The analytics IDs, named here and nowhere else (user decisions 2026-12-08, decisions log 105
+ * and 106): the GA4 property of mo.ai.kr, where this site is told apart by its host name, and
+ * the Meta pixel of mo.ai.kr. The scripts run from the first view, with no consent banner (the
+ * user's pick). An empty string leaves every script of that service out of the build.
+ */
+const ANALYTICS = {
+  ga4Id: 'G-PCFV9RBTCZ',
+  metaPixelId: '1783122789316445',
+};
+
 export default defineConfig({
-  site: 'https://adk.mo.ai.kr',
+  site: SITE,
   integrations: [
     starlight({
       expressiveCode: { plugins: [terminalFramesPlugin] },
       title: '🗿 MoAI-ADK',
       favicon: '/favicon.png',
+      head: siteHead({ site: SITE, ...ANALYTICS }),
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/modu-ai/moai-adk' }],
       customCss: ['./src/styles/moai.css'],
       components: {
@@ -113,5 +128,6 @@ export default defineConfig({
     }),
     peleDiagrams,
     installScripts,
+    siteHeadCheck({ site: SITE, ...ANALYTICS }),
   ],
 });
