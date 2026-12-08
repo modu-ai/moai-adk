@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-hook-kill-by-name
 title: "The Bash boundary hook refuses ending processes by name or pattern in a lane session"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-08
 branch: card/hook-kill-by-name-rev3-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 13573(결정 로그 89)과 13581(결정 로그 95·96, 2026-12-08 10:0x KST): 사용자가 틈 넷과 감싼 찾기 명령(sudo·env·timeout)까지 넣고 승인하기로 골랐어요(리비전 3, 리비전 2의 digest를 대체해요). 승인 digest는 리더가 head 9ece5162bd1a086851d6e4c68c212794e73d6853의 spec.md로 `moai spec show`를 돌려 읽고 결정 로그 96과 노트에 적은 값이고 작성 레인이 같은 head에서 같은 값을 다시 읽어 옮겨 적었어요.", digest: "sha256:9f79ec706398d0fa96d6a6070eec53d2ae963f630e39aa4490bb82559f5c54f5"}
 ---
 
 # The Bash boundary hook refuses ending processes by name or pattern in a lane session
@@ -124,7 +125,7 @@ branch: card/hook-kill-by-name-rev3-20261208
 - Q3: 리비전 2(REQ-5와 AC-5를 기록 한 줄에서 아무것도 쓰지 않는다로 바꾼 것)를 승인하나요? → A: (사용자 선택, 2026-12-08 04:00 KST, 결정 로그 75) 승인('승인 (Recommended)'). 리비전 1의 승인을 대체해요.
 - Q4: 리비전 2 구현의 리뷰와 자동 보안 리뷰가 짚은 틈 넷(`xargs` 아래 `pkill`·`killall`, `parallel`·`find -exec`, 찾기 결과를 담은 변수 pid, `kill 0`·`-1`·음수 pid)을 넣을까요? → A: (사용자 선택, 2026-12-08 09:4x KST, 결정 로그 89, 리더의 USER-DECISION 노트 13573) 넷 모두 넣어요. 이 SPEC 리비전 3이 그 범위예요.
 - Q5: 찾기 명령을 `sudo`, `env`, `timeout` 같은 감싸는 명령으로 감싼 치환(`kill $(sudo pgrep x)`)도 넣을까요? → A: (사용자 선택, 결정 로그 95) 넣어요. REQ-2의 한 줄과 AC-16이 그 범위예요.
-- Q6: 리비전 3을 승인하나요? → A: (아직 묻지 않았어요. 리더가 이 리비전의 digest를 읽어 사용자에게 한 번 더 물어요. 답하기 전에는 구현을 시작하지 않아요.)
+- Q6: 리비전 3을 승인하나요? → A: (사용자 선택, 2026-12-08 10:0x KST, 결정 로그 95·96) 승인('sudo·env·timeout도 넣고 승인'). 리비전 2의 승인을 대체해요.
 
 ## Decisions
 
