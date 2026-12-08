@@ -194,8 +194,15 @@ fn the_envelope_of_a_read_only_operation_is_the_same_bytes_on_a_terminal() {
     assert_same(&f, &["identity", &home]);
 }
 
+/// C-805: an error is the one exception: a person's terminal gets no envelope on stdout, a pipe
+/// keeps it, and the exit code is the same.
 #[test]
-fn the_envelope_of_a_usage_error_is_the_same_bytes_on_a_terminal() {
+fn a_usage_error_prints_the_envelope_on_a_pipe_and_none_on_a_terminal() {
     let f = fx();
-    assert_same(&f, &["claim-verify"]);
+    let env = [("TERM", "xterm-256color"), ("COLUMNS", "120")];
+    let (piped, pcode) = on_a_pipe(&f, &["claim-verify"], &env);
+    let (shown, tcode) = on_a_terminal(&f, &["claim-verify"], &env);
+    assert!(piped.starts_with("{\"protocol_version\":1,"), "{piped:?}");
+    assert_eq!(shown, "", "no envelope on the terminal");
+    assert_eq!(tcode, pcode);
 }

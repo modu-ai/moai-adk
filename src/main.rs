@@ -2543,7 +2543,7 @@ fn holds_key_command_word(argv: &[String]) -> bool {
 /// key command word gets [`key_line_refusal`]'s text on stderr instead of any line of clap's.
 fn usage_error(e: clap::Error) -> ExitCode {
     let words = command_argv();
-    let human = errors_are_human(&words);
+    let human = errors_are_human(words);
     let first = words.get(1).cloned();
     // #2935 L3-c (audit 6877895608 N3): `help init` names the same flow as `init`;
     // `help codex` and `help omp` print the notices of `codex` and `omp`
@@ -2657,12 +2657,12 @@ fn usage_error(e: clap::Error) -> ExitCode {
     // its stderr carries only the fixed text, never clap's line that quotes the argument. So
     // does another operation's line that holds a key command word.
     if op.starts_with("key.") || key_line_refusal(&e).is_some() {
-        if moai_cli::ui::stderr_is_terminal() {
+        if human && moai_cli::ui::stderr_is_terminal() {
             // C-805: the screen answers with the frame — what is wrong, the command's usage
             // line (the operation's own fixed usage and example where it has one, else
             // clap's, which quotes nothing typed), the near option and the way to --help.
             // The words the user typed stay out (REQ-1 of SPEC-20261201-key-vault-leaks);
-            // the pipe keeps today's one fixed line.
+            // a piped or `--json` run keeps the one fixed line.
             let painter = stderr_painter();
             let word = command_argv().get(1).cloned();
             let near = near_option_line(&e);
@@ -2708,7 +2708,6 @@ fn usage_error(e: clap::Error) -> ExitCode {
         if moai_cli::ui::stderr_is_terminal() {
             let painter = stderr_painter();
             let word = command_argv().get(1).cloned();
-            let near = near_option_line(&e);
             let next = moai_cli::error_next::next_action_in(
                 contract::Kind::Usage,
                 painter.lang,
@@ -2716,9 +2715,11 @@ fn usage_error(e: clap::Error) -> ExitCode {
                 word.as_deref(),
                 message,
             );
-            // C-805: the screen also shows the command's usage line (clap's own, which quotes
-            // nothing typed, #3015 C8) and, for an unknown option, the near one clap knows.
-            let usage = usage_line(&e);
+            // C-805: a person's screen also shows the command's usage line (clap's own, which
+            // quotes nothing typed, #3015 C8) and, for an unknown option, the near one clap
+            // knows. A piped or `--json` run keeps the frame it had.
+            let usage = human.then(|| usage_line(&e)).flatten();
+            let near = human.then(|| near_option_line(&e)).flatten();
             let mut shown: Vec<&str> = detail.clone();
             shown.extend(usage.as_deref());
             shown.extend(near.as_deref());
@@ -3478,7 +3479,7 @@ pub(crate) fn main() -> ExitCode {
             // #2345: the journal lock-busy error carries its kind from the raise site;
             // every other error was classified at the dispatch boundary. C-805: a refusal
             // speaks to a person on a terminal; the envelope stays for a pipe or --json.
-            if !errors_are_human(&command_argv()) {
+            if !errors_are_human(command_argv()) {
                 println!("{}", contract::failure(op, e.kind, &e.message));
             }
             print_operation_error(e.kind, &e.message);
