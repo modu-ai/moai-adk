@@ -44,9 +44,9 @@ fi
 if [ -c /dev/stdin ]; then echo stdin=devnull >> "$FAKE_LOG"; else echo stdin=other >> "$FAKE_LOG"; fi
 mode="$FAKE_AC3"
 case "$prompt" in *적용*) mode="$FAKE_AC6" ;; esac
-skills="$PWD/.claude/skills/moai"
+loaded="$PWD/.claude/skills/moai"
 tool() { printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Read","input":{"file_path":"%s"}}]}}\n' "$1"; }
-route() { tool "$skills/references/routes.json"; tool "$skills/workflows/project.md"; }
+route() { tool "$loaded/references/routes.json"; tool "$loaded/workflows/project.md"; }
 result() { printf '{"type":"result","is_error":%s,"result":"%s"%s}\n' "$1" "$2" "$3"; }
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
 case "$mode" in
