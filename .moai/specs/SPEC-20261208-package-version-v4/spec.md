@@ -120,3 +120,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | 새 테스트는 `tests/docs_scans.rs`와 `tests/session_check_behind_cli.rs`에 넣어요. | 두 파일이 이미 필요한 값을 읽고, 새 테스트 파일은 공유 목록까지 고쳐야 해요. | 별도 파일로 옮겨요. |
 | D-5 | CalVer 예시는 `2026.12.0-rc.1`로 바꿔요. | 사용자 결정 107. | 한 줄과 sha256을 되돌려요. |
 | D-6 | session-check 줄은 `BUILD_VERSION`을 써요. | 사용자 결정 107. 설치 기록의 `version`은 패키지 버전 그대로예요. | 훅 코드 한 줄을 되돌려요. |
+
+## Result
+
+팁 `fdff5f2237`에서 구현했고, 코드 head `4fbe4949f5`에서 verify 명령을 적힌 그대로 돌렸어요(AC-5만 이 head, 나머지는 바로 앞 head `06b93ba26d`; 그 사이 변경은 `tests/install_cli.rs` 한 줄, 스캔 이름, 이 SPEC의 Scope 줄이에요).
+
+- AC-1: met · `package_version_is_the_head_alone` 통과.
+- AC-2: met · `version_flag_reports_the_headver_build` 통과.
+- AC-3: met · `repo_claude_md` 24개 통과.
+- AC-4: met · `current_product_text_carries_no_rc_label` 통과.
+- AC-5: met · 5개 바이너리 48개 통과. `06b93ba26d`에서는 설치 기록 `channel`을 `rc`로 단언한 한 줄이 실패해 `stable`로 고쳤어요. 삭제된 `2026.11` 줄은 17줄(A 16줄과 CalVer 예시 1줄)뿐이에요.
+- AC-6: met · `the_session_check_line_names_the_build_version` 통과.
+- AC-7: met · `docs_scans`와 `source_manifest_facts` 28개 통과.
+
+SPEC에 없던 변경은 둘이에요. `tools/repo_scans.json`에 전용 스캔 `product-version-labels`를 더했고(`docs_scans`가 새로 읽는 다섯 경로), `tests/install_cli.rs`의 한 줄을 고쳤어요. D-4의 근거 "새 테스트 파일은 공유 목록까지 고쳐야 해요"와 달리 기존 파일에 넣어도 공유 목록 한 곳을 고쳐야 했어요.
