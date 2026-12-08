@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261208-linux-release-ci-fixes
 title: "릴리스 CI의 Linux 테스트 50개 실패를 게이트를 바꾸지 않고 고쳐요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 13598과 결정 로그 104(2026-12-08 12:4x KST): 사용자가 승인했어요. 작성 레인이 head 97dff6731d에서 `moai spec show`가 같은 digest를 내는 것을 읽고 옮겨 적었어요.", digest: "sha256:c791c85c0990aa4b98ad9632479e92ae1a4c3f8fe464d1f74293c1ca2e4c3cb1"}
 ---
 
 # 릴리스 CI의 Linux 테스트 50개 실패를 게이트를 바꾸지 않고 고쳐요
@@ -76,6 +77,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - seam이 있는 디버그 빌드를 설치해 쓰는 사람이 환경변수를 켜면 프로세스 검사가 읽을 수 없는 프로세스를 건너뛰어요. 배포 빌드는 해당하지 않아요.
 - 러너가 아닌 Linux 기계에도 읽을 수 없는 같은 사용자 프로세스가 있으면 제품은 계속 거절해요. 그 일이 실제 사용에서 문제인지는 알지 못해요(unverified).
 - REQ-8로 Linux에서 두 가지 검증이 줄어요. 같은 코드 길은 macOS에서만 돌아요.
+
+## Interview
+
+- Q1: 판정은 그대로 두고, 테스트 seam은 디버그 빌드에서만 반응하며, Linux에서 update identity 테스트 두 개를 ignore하는 이 내용을 승인하나요? → A: 승인해요(리더 채팅의 사용자 선택, 결정 로그 104, USER-DECISION 노트 13598).
 
 ## Decisions
 
