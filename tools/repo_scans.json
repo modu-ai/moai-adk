@@ -1948,7 +1948,7 @@
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule::",
+        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule:: release_branch_version::",
         "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands"
       ],
       "rules": [
@@ -1985,6 +1985,7 @@
         "tests/project_lsp_plugins_cli.rs",
         "tests/protected_paths_one_list.rs",
         "tests/card/recurring_problems_rule.rs",
+        "tests/card/release_branch_version.rs",
         "tests/repo_claude_md.rs",
         "tests/repo_small_mismatches.rs",
         "tests/review_checklist_cli.rs",

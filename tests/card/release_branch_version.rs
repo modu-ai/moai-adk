@@ -1,5 +1,7 @@
 //! SPEC-20261125-headver-weekly-release AC-3 and AC-4: the release workflow names a release
-//! `release/v{head}.{yearweek}.{n}`. These tests take the plan script and the verify script out
+//! `release/v{head}.{yearweek}.{n}`; `{yearweek}` is the ISO week of the push's own UTC date
+//! (SPEC-20261208-headver-build-week AC-2 and AC-5, which replaces the earlier next-Monday week).
+//! These tests take the plan script and the verify script out
 //! of `.github/workflows/release.yml` and run them in temporary git repositories and folders
 //! with a fixed clock, so the real HOME, the network and the real repository are never touched.
 //! The week arithmetic of the plan script (plain integer math, because the date commands of
@@ -145,11 +147,9 @@ fn noon(y: i64, m: i64, d: i64) -> i64 {
     days(y, m, d) * 86_400 + 12 * 3600
 }
 
-/// The yearweek of the next Monday after `epoch`, by the library's ISO week code.
+/// The yearweek of the UTC date of `epoch`, by the library's ISO week code.
 fn library_yearweek(epoch: i64) -> String {
-    let day = epoch.div_euclid(86_400);
-    let weekday = (day + 3).rem_euclid(7) + 1;
-    let (y, m, d) = headver::civil_from_days(day + 8 - weekday);
+    let (y, m, d) = headver::civil_from_days(epoch.div_euclid(86_400));
     format!("{:04}", headver::yearweek(y, m, d))
 }
 
@@ -212,12 +212,33 @@ fn plan_with(
     }
 }
 
-/// REQ-5: the first release of a head and week is serial 0, and the week is the next Monday's.
+/// REQ-5 and REQ-6: the first release of a head and week is serial 0, the next one is 1, and the
+/// week is the one of the push's own date.
 #[test]
-fn a_push_names_the_next_mondays_week_with_serial_zero() {
+fn a_push_names_its_own_week_with_serial_zero() {
+    // Tuesday 2026-12-08 is in ISO week 2650.
+    let tuesday = repo(Some("4\n"));
+    let run = plan(
+        &tuesday,
+        "release/v4.2650.0",
+        &tuesday.sha,
+        noon(2026, 12, 8),
+    );
+    assert!(run.ok, "{}", run.stderr);
+    assert_eq!(run.outputs["tag"], "moai-adk-v4.2650.0");
+    git(&tuesday.dir, &["tag", "moai-adk-v4.2650.0"]);
+    let second = plan(
+        &tuesday,
+        "release/v4.2650.1",
+        &tuesday.sha,
+        noon(2026, 12, 8),
+    );
+    assert!(second.ok, "{}", second.stderr);
+    assert_eq!(second.outputs["version"], "4.2650.1");
+
     let r = repo(Some("4\n"));
-    // Wednesday 2026-11-25 is ISO week 2648; the next Monday, 2026-11-30, opens week 2649.
-    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 11, 25));
+    // Wednesday 2026-12-02 is in ISO week 2649.
+    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 12, 2));
     assert!(run.ok, "{}", run.stderr);
     for (key, want) in [
         ("version", "4.2649.0"),
@@ -229,7 +250,7 @@ fn a_push_names_the_next_mondays_week_with_serial_zero() {
         assert_eq!(run.outputs[key], want, "{key}: {:?}", run.outputs);
     }
     assert_eq!(run.outputs["sha"], r.sha);
-    assert_eq!(run.outputs["epoch"], noon(2026, 11, 25).to_string());
+    assert_eq!(run.outputs["epoch"], noon(2026, 12, 2).to_string());
     // There is no pre-release mark any more: the plan writes no such output.
     assert!(!run.outputs.contains_key("prerelease"), "{:?}", run.outputs);
     // The head comes from HEADVER: a repository at head 12 plans 12.2649.0.
@@ -238,28 +259,28 @@ fn a_push_names_the_next_mondays_week_with_serial_zero() {
         &twelve,
         "release/v12.2649.0",
         &twelve.sha,
-        noon(2026, 11, 25),
+        noon(2026, 12, 2),
     );
     assert!(run.ok, "{}", run.stderr);
     assert_eq!(run.outputs["version"], "12.2649.0");
 }
 
-/// REQ-5 and the year boundary of the SPEC: the week comes from the Monday's ISO week-year.
-/// Literals: Monday 2026-12-28 opens 2653, Monday 2027-01-04 opens 2701.
+/// REQ-5 and the year boundary of the SPEC: the week and its year are the ISO ones of the push's
+/// date. Literals: Monday 2026-12-28 and Sunday 2027-01-03 are in 2653, Monday 2027-01-04 in 2701.
 #[test]
 fn the_release_week_follows_the_iso_week_year_at_a_year_boundary() {
     let r = repo(Some("4\n"));
     for (y, m, d, week) in [
-        (2026, 12, 24, "2653"), // Thursday: the next Monday is 2026-12-28
-        (2026, 12, 27, "2653"), // Sunday: the next Monday is 2026-12-28
-        (2026, 12, 28, "2701"), // Monday: the next Monday is 2027-01-04, never the same day
-        (2026, 12, 30, "2701"),
-        (2027, 1, 3, "2701"), // Sunday of week 2653
-        (2027, 1, 4, "2702"),
-        (2025, 12, 22, "2601"), // the next Monday, 2025-12-29, is ISO week 1 of 2026
-        (2025, 12, 29, "2602"),
-        (2026, 11, 29, "2649"), // Sunday
-        (2026, 11, 30, "2650"), // Monday
+        (2026, 12, 24, "2652"), // Thursday
+        (2026, 12, 27, "2652"), // Sunday
+        (2026, 12, 28, "2653"), // Monday: a push on a Monday names the week it opens
+        (2026, 12, 30, "2653"),
+        (2027, 1, 3, "2653"), // Sunday: still the 53rd week of 2026
+        (2027, 1, 4, "2701"),
+        (2025, 12, 22, "2552"),
+        (2025, 12, 29, "2601"), // already ISO week 1 of 2026
+        (2026, 11, 29, "2648"), // Sunday
+        (2026, 11, 30, "2649"), // Monday
     ] {
         let name = format!("release/v4.{week}.0");
         let run = plan(&r, &name, &r.sha, noon(y, m, d));
@@ -319,7 +340,7 @@ fn the_script_agrees_with_headver_yearweek_over_a_table_of_days() {
 #[test]
 fn the_serial_is_the_lowest_one_no_tag_uses() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     for tag in [
         "moai-adk-v4.2648.0",
         "moai-adk-v5.2649.0",
@@ -345,6 +366,45 @@ fn the_serial_is_the_lowest_one_no_tag_uses() {
     assert!(!plan(&r, "release/v4.2649.2", &r.sha, clock).ok);
 }
 
+/// SPEC-20261208-headver-build-week REQ-14: `CLAUDE.md` states the development form, the release
+/// week and the branch name of the SPEC in Flow 8 and in its HeadVer section.
+#[test]
+fn claude_md_states_the_build_week_rule_in_flow_8_and_the_headver_section() {
+    let text = repo_text("CLAUDE.md");
+    let flow = text
+        .lines()
+        .find(|l| l.starts_with("8. Release."))
+        .expect("Flow 8 is one line that starts with `8. Release.`");
+    let section = text
+        .split_once("\n## Development build versions (HeadVer)\n")
+        .expect("the HeadVer section")
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    for want in [
+        "`release/v{head}.{yearweek}.{n}`",
+        "ISO week of the push's UTC date",
+        "starts at `.0`",
+        "SPEC-20261208-headver-build-week",
+    ] {
+        assert!(flow.contains(want), "Flow 8 does not say {want:?}: {flow}");
+    }
+    for want in [
+        "`{head}.{yearweek}.0-dev+{build}`",
+        "`release/v{head}.{yearweek}.{n}`",
+        "ISO week of the push's UTC date",
+        "starts at `.0`",
+        "SPEC-20261208-headver-build-week",
+    ] {
+        assert!(
+            section.contains(want),
+            "the HeadVer section does not say {want:?}: {section}"
+        );
+    }
+    assert!(!text.to_lowercase().contains("next monday"));
+}
+
 /// REQ-5: tags of another family, or of another shape of name that merely contains the prefix,
 /// never block the plan.
 #[test]
@@ -359,7 +419,7 @@ fn tags_of_other_families_do_not_block_the_plan() {
     ] {
         git(&r.dir, &["tag", tag]);
     }
-    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 11, 25));
+    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 12, 2));
     assert!(run.ok, "{}", run.stderr);
     assert_eq!(run.outputs["tag"], "moai-adk-v4.2649.0");
 }
@@ -402,7 +462,7 @@ fn a_malformed_tag_of_the_same_week_stops_the_plan() {
     ] {
         let r = repo(Some("4\n"));
         git(&r.dir, &["tag", bad]);
-        let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 11, 25));
+        let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 12, 2));
         assert!(!run.ok, "{bad} was skipped");
         assert!(run.stderr.contains(bad), "{bad}: {}", run.stderr);
     }
@@ -413,12 +473,12 @@ fn a_malformed_tag_of_the_same_week_stops_the_plan() {
 #[test]
 fn a_name_that_spells_another_version_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     for name in [
         "release/v5.2649.0", // head is not the HEADVER head
         "release/v3.2649.0",
-        "release/v4.2648.0", // this week, not the next Monday's
-        "release/v4.2650.0", // two weeks on
+        "release/v4.2648.0", // the week before
+        "release/v4.2650.0", // the next Monday's week, the earlier rule
         "release/v4.2649.1", // a serial no tag precedes
     ] {
         let run = plan(&r, name, &r.sha, clock);
@@ -443,7 +503,7 @@ fn a_name_that_spells_another_version_is_refused() {
 #[test]
 fn a_release_candidate_branch_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     // The same name without `rc/` is accepted at this clock, so only the shape differs.
     assert!(plan(&r, "release/v4.2649.0", &r.sha, clock).ok);
     for name in ["release/rc/v4.2649.0", "release/rc/v4.2650.0"] {
@@ -467,7 +527,7 @@ fn a_release_candidate_branch_is_refused() {
 #[test]
 fn the_earlier_and_other_shapes_are_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     let hex = r.sha.clone();
     let mut names = vec![
         format!("release/{hex}"),
@@ -513,7 +573,7 @@ fn the_earlier_and_other_shapes_are_refused() {
 #[test]
 fn a_commit_outside_the_remote_next_branch_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     let first = r.sha.clone();
     fs::write(r.dir.join("more.txt"), "y\n").unwrap();
     git(&r.dir, &["add", "-A"]);
@@ -557,7 +617,7 @@ fn a_commit_outside_the_remote_next_branch_is_refused() {
 #[test]
 fn a_pushed_commit_that_is_not_a_full_commit_id_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     let upper = r.sha.to_uppercase();
     for pushed in [&r.sha[..12], upper.as_str(), "", "HEAD"] {
         let run = plan(&r, "release/v4.2649.0", pushed, clock);
@@ -568,7 +628,7 @@ fn a_pushed_commit_that_is_not_a_full_commit_id_is_refused() {
 /// REQ-5: the head is the one line of HEADVER, 0 to 9999, no sign, no leading zero.
 #[test]
 fn the_head_file_must_hold_one_head() {
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     for (text, name, ok) in [
         (Some("0\n"), "release/v0.2649.0", true),
         (Some("9999\r\n"), "release/v9999.2649.0", true),
