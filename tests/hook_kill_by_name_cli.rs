@@ -406,6 +406,7 @@ const BY_NAME_RUN_BY: &[&str] = &[
     "parallel --timeout 5 pkill ::: zzmark",
     "parallel 'pkill {}' ::: zzmark zzmark2",
     "parallel 'sleep 1; killall {}' ::: zzmark",
+    "parallel ::: 'pkill zzmark'",
     "xargs --max-chars 100 pkill < zzmark.names",
     // An assignment after a reserved word is no command word of its own.
     "if X=1 pkill zzmark; then :; fi",
@@ -459,6 +460,8 @@ const VIA_NAME_PASSES: &[&str] = &[
     "parallel echo ::: kill",
     "xargs --max-args 1 echo kill < zzmark.names",
     "if X=1 echo zzmark; then :; fi",
+    // The second walk speaks for the process rule alone (REQ-6, REQ-8).
+    "if X=1 $zzcmd; then :; fi",
     "sudo -Eu root echo pkill",
     "while read -r p; do kill \"$p\"; done <<< \"$(cat target/zzmark/pids)\"",
 ];
@@ -542,6 +545,8 @@ const WRAPPED_NON_FINDER: &[&str] = &[
     "kill $(timeout 5 cat target/zzmark/pid)",
     "kill $(sudo --user root cat target/zzmark/pid)",
     "kill $(timeout --signal KILL 5 cat target/zzmark/pid)",
+    // A finding command's name as an operand runs nothing.
+    "kill $(env A=1 grep -c pidof target/zzmark/pid)",
 ];
 
 fn assert_lane_passes(w: &World, commands: &[&str]) {

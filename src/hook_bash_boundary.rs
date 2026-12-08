@@ -2196,7 +2196,10 @@ fn may_run_kill(args: &[Word]) -> bool {
         }
         may_be_value = false;
     }
-    false
+    // With no command, `parallel` runs the words after `:::` as commands.
+    args[end..]
+        .iter()
+        .any(|w| !w.dynamic && script_runs_kill(&w.text()))
 }
 
 impl Walker<'_> {
