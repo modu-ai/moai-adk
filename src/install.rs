@@ -127,8 +127,8 @@ fn valid_sha256_field(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Every shape anywhere, `sk-` included (C-90 audit N2): a receipt field is machine-written, so
-/// a false match costs nothing a person typed.
+/// Every shape anywhere, `sk-` included (C-90 audit N2): the rule of `channel` and `version`,
+/// short words where a false match costs nothing a person typed.
 fn secret_shaped(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     crate::SECRET_SHAPES
@@ -150,11 +150,25 @@ fn is_windows_absolute(s: &str) -> bool {
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
 }
 
+/// The rule of `binary_path`: a folder such as `disk-1` or `task-board` is no key, so `sk-`
+/// counts only at a word start (`crate::secret_shaped`) or right after a percent escape such as
+/// `%3D` (C-90 audit N2). Every other shape still counts anywhere.
+fn secret_shaped_path(s: &str) -> bool {
+    // Lowering ASCII keeps every byte position, so an index of the copy is one of `s`.
+    crate::secret_shaped(s)
+        || s.to_ascii_lowercase().match_indices("sk-").any(|(i, _)| {
+            matches!(
+                &s.as_bytes()[..i],
+                [.., b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit()
+            )
+        })
+}
+
 /// `binary_path` is a path by design, so unlike `portable` it allows `/`, `~/` and a
 /// Windows drive prefix — but still refuses credential shapes and control characters.
 fn valid_binary_path(s: &str) -> bool {
     let rooted = s == "~" || s.starts_with("~/") || s.starts_with('/') || is_windows_absolute(s);
-    rooted && s.len() <= 2048 && no_control(s) && !secret_shaped(s)
+    rooted && s.len() <= 2048 && no_control(s) && !secret_shaped_path(s)
 }
 
 /// RFC3339 UTC second precision, `YYYY-MM-DDTHH:MM:SSZ` — the only form this module writes.
