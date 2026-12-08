@@ -13,7 +13,8 @@
 //!   key leaves it on; a key that is not a boolean counts as off, never as on; an absent
 //!   file leaves it on).
 //! - Local development builds (D-4, REQ-5): every non-release build's version ends in
-//!   `-dev` (`headver::build_numbered`, the local build counter included), so a `-dev`
+//!   `-dev` (`<head>.<yearweek>.0-dev+<build>`, `headver::build_numbered`, the local build
+//!   counter included; the earlier `<head>.<yearweek>.<build>-dev` too), so a `-dev`
 //!   running build never schedules a check, a `-dev` installed build is never updated, and
 //!   a check that sees a non-empty `MOAI_LOCAL_BUILD` in its environment downloads nothing
 //!   and changes nothing.
@@ -28,7 +29,8 @@
 //!   flow that publishes over HTTPS is quietly waited for until a TLS client or a plain
 //!   HTTP mirror exists; every failure stays quiet and retries in the next window (REQ-2).
 //! - Input guard (SPEC-20261207-auto-update-version-guard): a release is used only when its tag
-//!   version is `<head>.<yearweek>.<build>` with an optional `-dev` ([`version_allowed`]) and
+//!   version is `<head>.<yearweek>.<build>` with an optional `-dev` and its `+<build>`
+//!   ([`version_allowed`]) and
 //!   its asset URLs, like the base URL, are `https` or an `http` URL whose host is a loopback
 //!   name ([`url_allowed`], the seam the tests use); any other release is skipped before a
 //!   request. Signature verification is not part of it.
@@ -130,9 +132,10 @@ pub fn should_check(home: &Path) -> bool {
 
 /// The gate the running `moai` applies before it schedules a child (REQ-5): a development
 /// build of the running binary never schedules anything. Every non-release build ends in
-/// `-dev` (`headver::build_numbered`), the local build counter included.
+/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.0-dev+
+/// <build>`, or the earlier `<head>.<yearweek>.<build>-dev`.
 pub fn running_build_is_dev() -> bool {
-    moai_cli::BUILD_VERSION.ends_with(moai_cli::headver::DEV_SUFFIX)
+    moai_cli::headver::is_dev(moai_cli::BUILD_VERSION)
 }
 
 /// Runs the check and stays quiet whatever it answers; the hidden `auto-update-check`
@@ -161,7 +164,7 @@ pub fn check(opts: &Opts) -> Outcome {
     let Some((version, channel, _link)) = installed_build(home) else {
         return Outcome::Skipped("no installed layout");
     };
-    if version.ends_with(moai_cli::headver::DEV_SUFFIX) {
+    if moai_cli::headver::is_dev(&version) {
         return Outcome::Skipped("development build");
     }
     if !should_check(home) {
@@ -420,19 +423,27 @@ fn newest_of_channel(
 
 /// Whether a release tag's version may name an install folder and a link target
 /// (SPEC-20261207-auto-update-version-guard REQ-1): `<head>.<yearweek>.<build>` with an
-/// optional `-dev`, digits only: head 1-4 digits, yearweek 4 digits whose week is 1-53, build
-/// 1-9 digits. Anything else — a path character, a space, another suffix, the earlier
-/// `YYYY.M.P[-rc.N]` scheme — is refused, so a tag never reaches a path or a link target.
+/// optional `-dev` (and after `-dev` the build number of the development form, `+<build>`,
+/// 1-9 digits; SPEC-20261208-headver-build-week REQ-12), digits only: head 1-4 digits, yearweek
+/// 4 digits whose week is 1-53, build 1-9 digits. Anything else — a path character, a space,
+/// another suffix, a `+` part on anything but `-dev`, the earlier `YYYY.M.P[-rc.N]` scheme — is
+/// refused, so a tag never reaches a path or a link target.
 fn version_allowed(version: &str) -> bool {
-    let core = version.strip_suffix("-dev").unwrap_or(version);
+    let digits = |s: &str, min: usize, max: usize| {
+        (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    let core = match version.split_once('+') {
+        Some((numbers, plus)) => match numbers.strip_suffix("-dev") {
+            Some(core) if digits(plus, 1, 9) => core,
+            _ => return false,
+        },
+        None => version.strip_suffix("-dev").unwrap_or(version),
+    };
     let mut parts = core.split('.');
     let (Some(head), Some(yearweek), Some(build), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
     else {
         return false;
-    };
-    let digits = |s: &str, min: usize, max: usize| {
-        (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
     };
     digits(head, 1, 4)
         && digits(yearweek, 4, 4)
@@ -992,6 +1003,10 @@ mod guard_tests {
         for v in [
             "4.2650.0",
             "4.2650.12-dev",
+            // SPEC-20261208-headver-build-week REQ-12: the development form with its build.
+            "4.2650.0-dev+123",
+            "4.2650.0-dev+0",
+            "4.2650.0-dev+123456789",
             "0.2601.1",
             "9999.2653.999999999",
         ] {
@@ -1014,6 +1029,17 @@ mod guard_tests {
             "4.2650.0-rc.1",
             "4.2650.0-DEV",
             "4.2650.0-dev-x",
+            // A `+` part is the build number of the development form and nothing else.
+            "4.2650.0+123",
+            "4.2650.0-dev+",
+            "4.2650.0-dev+x",
+            "4.2650.0-dev+1+2",
+            "4.2650.0-dev+1234567890",
+            "4.2650.0-dev+1/..",
+            "4.2650.0-dev+ 1",
+            "4.2650.0-dev+-1",
+            "4.2650.0-rc.1+1",
+            "4.2650.0-DEV+1",
             "4.2650.0/..",
             "../4.2650.0",
             "4.2650.1/../../x",

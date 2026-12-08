@@ -3545,19 +3545,36 @@ mod tests {
         match release {
             Some(version) => assert_eq!(moai_cli::BUILD_VERSION, version),
             None => assert!(
-                moai_cli::BUILD_VERSION.ends_with("-dev"),
+                moai_cli::headver::is_dev(moai_cli::BUILD_VERSION),
                 "{}",
                 moai_cli::BUILD_VERSION
             ),
         }
-        let numbers = moai_cli::BUILD_VERSION.trim_end_matches("-dev");
+        // A development build is `<head>.<yearweek>.0-dev+<build>`; its number after the `+`
+        // is the build number, and its third number is 0 (SPEC-20261208-headver-build-week).
+        let (numbers, plus) = match moai_cli::BUILD_VERSION.split_once('+') {
+            Some((numbers, plus)) => (numbers, Some(plus)),
+            None => (moai_cli::BUILD_VERSION, None),
+        };
+        let numbers = numbers.trim_end_matches("-dev");
         let parts: Vec<&str> = numbers.split('.').collect();
         assert_eq!(parts.len(), 3, "{}", moai_cli::BUILD_VERSION);
         assert_eq!(parts[0], head.to_string());
         assert_eq!(parts[1].len(), 4, "{}", moai_cli::BUILD_VERSION);
         match release {
-            Some(version) => assert_eq!(parts[2], version.rsplit('.').next().unwrap()),
-            None => assert_eq!(parts[2], local.or(ci).unwrap_or(0).to_string()),
+            Some(version) => {
+                assert_eq!(parts[2], version.rsplit('.').next().unwrap());
+                assert_eq!(plus, None, "{}", moai_cli::BUILD_VERSION);
+            }
+            None => {
+                assert_eq!(parts[2], "0", "{}", moai_cli::BUILD_VERSION);
+                assert_eq!(
+                    plus,
+                    Some(local.or(ci).unwrap_or(0).to_string().as_str()),
+                    "{}",
+                    moai_cli::BUILD_VERSION
+                );
+            }
         }
         // The earlier scheme's builds read as older.
         assert!(moai_cli::headver::is_newer(
