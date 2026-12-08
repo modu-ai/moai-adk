@@ -19,7 +19,7 @@
 //! needs.
 
 use serde_json::{json, Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -70,7 +70,7 @@ impl Class {
             Class::GitState => "this git command changes the state of a checkout that is not this session's own, or moves a branch in the shared primary checkout. Work in your own worktree; in a project whose setup has not finished, creating one of its new branches is allowed.",
             Class::ProtectedRef => "an integration or protected branch is changed by hand here. Land through `moai card land`; other branches can be changed freely.",
             Class::HookSkip => "commit hooks are skipped or replaced here. Fix what the hook reports and run the command again without the skip.",
-            Class::ProcessKill => "this command ends processes by name or pattern (`pkill`, `killall`, a `kill` filled by `pgrep`, `pidof`, `ps`, `lsof` or `fuser`, or `xargs kill`), which can reach the processes of other sessions. End only a pid that a command of this session recorded, for example `kill \"$(cat <pidfile>)\"` after `echo $! > <pidfile>`.",
+            Class::ProcessKill => "this command ends processes by name, group or pattern (`pkill`, `killall`, a `kill` filled by `pgrep`, `pidof`, `ps`, `lsof` or `fuser` or by a name that holds their result, `kill 0` or a negative pid, or `kill` run by `xargs`, `parallel` or `find -exec`), which can reach the processes of other sessions. End only a pid that a command of this session recorded, for example `kill \"$(cat <pidfile>)\"` after `echo $! > <pidfile>`.",
             Class::Unreadable => "a value this check needs cannot be read from the command text (an expansion, a substitution, a glob root, an alias, a computed command word, or syntax that cannot be split). Write the path, branch or command literally.",
         };
         format!("moai-boundary/{}: {}", self.word(), text)
@@ -303,6 +303,7 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
     let world = World::build(input, env);
     let mut walker = Walker {
         world: &world,
+        prev_finder: false,
         count: 0,
         others: None,
         unread: None,
@@ -311,6 +312,7 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
         cwd: world.cwd.clone(),
         stack: Vec::new(),
         git_env: BTreeMap::new(),
+        found: BTreeSet::new(),
     };
     let verdict = walker.walk(command, &mut state, 0);
     (verdict, walker.unread)
@@ -515,6 +517,7 @@ fn enters_worktree(
     };
     let walker = Walker {
         world: &world,
+        prev_finder: false,
         count: 0,
         others: None,
         unread: None,
@@ -523,6 +526,7 @@ fn enters_worktree(
         cwd,
         stack: Vec::new(),
         git_env: BTreeMap::new(),
+        found: BTreeSet::new(),
     };
     let prefix = BTreeMap::new();
     for step in moves {
@@ -1499,10 +1503,16 @@ struct State {
     stack: Vec<Option<PathBuf>>,
     /// Persistent git-relevant variables (`None` value: set to something unreadable).
     git_env: BTreeMap<String, Option<String>>,
+    /// The names that hold the result of a finding command, kept to the end of the command text
+    /// and never released (SPEC-20261208-hook-kill-by-name, REQ-9, D-8).
+    found: BTreeSet<String>,
 }
 
 struct Walker<'a> {
     world: &'a World,
+    /// Whether the command just walked ran a finding command as its command word, for the pipe
+    /// that feeds the next command (REQ-9).
+    prev_finder: bool,
     count: usize,
     others: Option<(PathBuf, Vec<PathBuf>)>,
     /// The first thing the walk could not read (SPEC-20261125-boundary-unreadable-detail).
@@ -1511,6 +1521,8 @@ struct Walker<'a> {
 
 /// What the stdin of the command is.
 struct Stdin<'a> {
+    /// A finding command feeds the command through the pipe (REQ-9).
+    from_finder: bool,
     piped: bool,
     redirected: bool,
     heredocs: Vec<&'a Heredoc>,
@@ -1897,6 +1909,71 @@ fn is_runner(name: &str) -> bool {
 /// (SPEC-20261208-hook-kill-by-name, D-5).
 const FINDERS: &[&str] = &["pgrep", "pidof", "ps", "lsof", "fuser"];
 
+/// The programs that run the command after them, with the options of each that take the next word
+/// as their value; a finding command behind one of them is a finding command (REQ-2, decision 95).
+fn wrapper_valued_options(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "sudo" | "doas" => Some(&[
+            "-u", "-g", "-C", "-h", "-p", "-r", "-t", "-U", "-D", "-R", "-T",
+        ]),
+        "nice" => Some(&["-n"]),
+        "timeout" => Some(&["-s", "-k"]),
+        "env" => Some(&["-u", "-C", "-S"]),
+        "nohup" | "command" | "exec" | "time" => Some(&[]),
+        _ => None,
+    }
+}
+
+/// A `timeout` duration: digits and dots with one optional unit letter.
+fn is_duration(text: &str) -> bool {
+    let digits = text.trim_end_matches(['s', 'm', 'h', 'd']);
+    !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// Whether the words of one command run a finding command as the command word, also behind the
+/// wrapper programs of `wrapper_valued_options` (REQ-2). Past the walk's depth bound the answer is
+/// yes, so the rule fails closed.
+fn words_run_finder(words: &[Word], depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return true;
+    }
+    let words = command_words(words);
+    let Some(first) = words.first() else {
+        return false;
+    };
+    if first.dynamic {
+        return false;
+    }
+    let name = basename(&first.text()).to_owned();
+    if FINDERS.contains(&name.as_str()) {
+        return true;
+    }
+    let Some(valued) = wrapper_valued_options(&name) else {
+        return false;
+    };
+    let mut rest = &words[1..];
+    while let Some(w) = rest.first() {
+        let text = w.text();
+        if !w.dynamic && text == "--" {
+            rest = &rest[1..];
+            break;
+        }
+        if !w.dynamic && w.is_option() {
+            let width = if valued.contains(&text.as_str()) {
+                2
+            } else {
+                1
+            };
+            rest = &rest[width.min(rest.len())..];
+        } else if split_assign(w).is_some() || (name == "timeout" && is_duration(&text)) {
+            rest = &rest[1..];
+        } else {
+            break;
+        }
+    }
+    words_run_finder(rest, depth + 1)
+}
+
 /// Whether the script of a substitution runs a finding command as the command word of any of its
 /// commands, also through a substitution inside one of their words (`kill $(echo $(pgrep x))`).
 /// A script that cannot be split holds none: the walk has already refused it as unreadable. Past
@@ -1909,9 +1986,7 @@ fn script_runs_finder(src: &str, depth: usize) -> bool {
     !script.unsupported
         && script.items.iter().any(|item| match item {
             Item::Cmd(cmd) => {
-                command_words(&cmd.words)
-                    .first()
-                    .is_some_and(|w| !w.dynamic && FINDERS.contains(&basename(&w.text())))
+                words_run_finder(&cmd.words, depth)
                     || cmd
                         .words
                         .iter()
@@ -1919,6 +1994,123 @@ fn script_runs_finder(src: &str, depth: usize) -> bool {
             }
             Item::Open | Item::Close => false,
         })
+}
+
+/// Whether the spelling of a word expands one of the names: `$name` or `${name…}` (REQ-9). The
+/// spelling is read as written, so a name inside single quotes counts too: the rule fails closed.
+fn expands_name(raw: &str, names: &BTreeSet<String>) -> bool {
+    if names.is_empty() {
+        return false;
+    }
+    let mut from = 0;
+    while let Some(at) = raw[from..].find('$') {
+        let after = from + at + 1;
+        let rest = &raw[after..];
+        let rest = rest.strip_prefix('{').unwrap_or(rest);
+        let name: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if names.contains(&name) {
+            return true;
+        }
+        from = after;
+    }
+    false
+}
+
+/// Whether a word makes the name it is given to hold a finder's result: it runs a finding command
+/// in a substitution, or it expands a name that already holds one (REQ-9).
+fn holds_finder_result(w: &Word, state: &State) -> bool {
+    w.subs.iter().any(|s| script_runs_finder(s, 0)) || expands_name(&w.raw, &state.found)
+}
+
+/// A name a command sets, as a word spells it: letters, digits and underscores, not leading with
+/// a digit.
+fn variable_name(w: &Word) -> Option<String> {
+    if w.dynamic {
+        return None;
+    }
+    let text = w.text();
+    let valid = !text.is_empty()
+        && !text.starts_with(|c: char| c.is_ascii_digit())
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid.then_some(text)
+}
+
+/// The commands that end a process by name, by group or by a pid a program supplies.
+fn is_kill_command(name: &str) -> bool {
+    matches!(name, "kill" | "pkill" | "killall")
+}
+
+/// One operand of `kill` that ends a process group or every process: `0`, `-` and digits, or `-`
+/// and an expansion (REQ-10).
+fn is_group_operand(w: &Word) -> bool {
+    if w.dynamic {
+        return w
+            .raw
+            .strip_prefix('-')
+            .map(|r| r.trim_start_matches('"'))
+            .is_some_and(|r| r.starts_with('$') || r.starts_with('`'));
+    }
+    let text = w.text();
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
+        return text.trim_start_matches('0').is_empty();
+    }
+    text.strip_prefix('-')
+        .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// REQ-10: whether the operands of a `kill` name a process group or every process. The first word
+/// is the signal when another word follows it (`-s` and `-n` take the next word too), every word
+/// after `--` is an operand, and the list forms `-l` and `-L` have no operand to judge.
+fn kill_names_a_group(args: &[Word]) -> bool {
+    let Some(first) = args.first() else {
+        return false;
+    };
+    let text = first.text();
+    if !first.dynamic && matches!(text.as_str(), "-l" | "-L") {
+        return false;
+    }
+    let mut skip = 0;
+    if !first.dynamic && text == "--" {
+        skip = 1;
+    } else if args.len() > 1 && (first.is_option() || (first.dynamic && first.raw.starts_with('-')))
+    {
+        let valued = !first.dynamic && matches!(text.as_str(), "-s" | "-n" | "--signal");
+        skip = if valued { 2 } else { 1 };
+    }
+    args.iter().skip(skip).any(is_group_operand)
+}
+
+/// The command word `parallel` runs: the first word that is not an option or an option's value.
+fn parallel_command(args: &[Word]) -> Option<&Word> {
+    let mut i = 0;
+    while let Some(w) = args.get(i) {
+        if w.dynamic || !w.is_option() {
+            break;
+        }
+        let valued = matches!(
+            w.text().as_str(),
+            "-j" | "--jobs"
+                | "-n"
+                | "-N"
+                | "-a"
+                | "--arg-file"
+                | "-S"
+                | "--sshlogin"
+                | "-L"
+                | "-s"
+                | "-d"
+                | "--delimiter"
+                | "-I"
+                | "-P"
+                | "--max-args"
+                | "--max-procs"
+        );
+        i += if valued { 2 } else { 1 };
+    }
+    args.get(i).filter(|w| !w.dynamic)
 }
 
 impl Walker<'_> {
@@ -1954,6 +2146,7 @@ impl Walker<'_> {
                         return Err(Class::Unreadable);
                     }
                     self.command(cmd, &script.bodies, state, depth)?;
+                    self.prev_finder = words_run_finder(&cmd.words, 0);
                 }
             }
         }
@@ -1991,6 +2184,9 @@ impl Walker<'_> {
         state: &mut State,
         depth: usize,
     ) -> Verdict {
+        // Whether a finding command feeds this one through a pipe. The substitutions below walk
+        // commands of their own and move `prev_finder`, so the answer is read first (REQ-9).
+        let from_finder = cmd.piped_in && self.prev_finder;
         for w in cmd.words.iter().chain(&cmd.herestr).chain(&cmd.redirs) {
             for sub in &w.subs {
                 self.walk(sub, &mut state.clone(), depth + 1)?;
@@ -2005,12 +2201,17 @@ impl Walker<'_> {
             }
         }
         let mut prefix: BTreeMap<String, Option<String>> = BTreeMap::new();
+        // The names this command sets from a finder's result when it is only assignments (REQ-9).
+        let mut holding: Vec<String> = Vec::new();
         let mut at = 0;
         while at < cmd.words.len() {
             match split_assign(&cmd.words[at]) {
                 Some((name, value)) => {
                     if name == CDPATH_ARRAY {
                         return Err(Class::Unreadable);
+                    }
+                    if holds_finder_result(&cmd.words[at], state) {
+                        holding.push(name.clone());
                     }
                     prefix.insert(name, value_of(&value));
                     at += 1;
@@ -2028,6 +2229,12 @@ impl Walker<'_> {
                 continue;
             }
             if bare && ["for", "select"].contains(&text.as_str()) {
+                // The loop variable holds a finder's result when its list does (REQ-9).
+                if let Some(var) = rest.get(1).and_then(variable_name) {
+                    if rest[2..].iter().any(|w| holds_finder_result(w, state)) {
+                        state.found.insert(var);
+                    }
+                }
                 // `for CDPATH in …` sets the variable for the body.
                 return if rest.get(1).is_some_and(names_cdpath_variable) {
                     Err(Class::Unreadable)
@@ -2041,6 +2248,7 @@ impl Walker<'_> {
             break;
         }
         if rest.is_empty() {
+            state.found.extend(holding);
             for (name, value) in prefix {
                 if is_git_env_name(&name) {
                     state.git_env.insert(name, value);
@@ -2049,6 +2257,7 @@ impl Walker<'_> {
             return Ok(());
         }
         let stdin = Stdin {
+            from_finder,
             piped: cmd.piped_in,
             redirected: cmd.stdin_redirect,
             heredocs: cmd.heredocs.iter().map(|&i| &bodies[i]).collect(),
@@ -2091,6 +2300,9 @@ impl Walker<'_> {
                 "export" | "declare" | "typeset" | "readonly" | "local" => {
                     for w in args {
                         if let Some((n, v)) = split_assign(w) {
+                            if holds_finder_result(w, state) {
+                                state.found.insert(n.clone());
+                            }
                             // A name reference (`declare -n ref=CDPATH`) sets it by another name.
                             if n == CDPATH_ARRAY || names_cdpath_variable(&v) {
                                 return Err(Class::Unreadable);
@@ -2106,6 +2318,16 @@ impl Walker<'_> {
                 }
                 // Commands that set a variable by name: the `CDPATH` they name is unreadable.
                 "read" | "printf" | "mapfile" | "readarray" | "let" | "getopts" => {
+                    // The names `read` and its kin fill hold a finder's result when the input is
+                    // one: a pipe from a finding command, a here-string or a process substitution
+                    // that runs one (REQ-9).
+                    if matches!(name, "read" | "mapfile" | "readarray")
+                        && (stdin.from_finder
+                            || stdin.herestr.iter().any(|w| holds_finder_result(w, state))
+                            || args.iter().any(|w| holds_finder_result(w, state)))
+                    {
+                        state.found.extend(args.iter().filter_map(variable_name));
+                    }
                     return if args.iter().any(names_cdpath_variable) {
                         Err(Class::Unreadable)
                     } else {
@@ -2165,10 +2387,11 @@ impl Walker<'_> {
                     };
                 }
                 "kill" => {
+                    // REQ-2: an operand a finding command fills; REQ-9: an operand that expands
+                    // a name holding such a result; REQ-10: a process group or every process.
                     return if self.in_lane()
-                        && args
-                            .iter()
-                            .any(|w| w.subs.iter().any(|s| script_runs_finder(s, 0)))
+                        && (args.iter().any(|w| holds_finder_result(w, state))
+                            || kill_names_a_group(args))
                     {
                         Err(Class::ProcessKill)
                     } else {
@@ -2176,6 +2399,14 @@ impl Walker<'_> {
                     };
                 }
                 "parallel" => {
+                    // REQ-1, REQ-3: a lane does not run `kill`, `pkill` or `killall` through
+                    // `parallel` whatever feeds it (D-7).
+                    if self.in_lane()
+                        && parallel_command(args)
+                            .is_some_and(|w| is_kill_command(basename(&w.text())))
+                    {
+                        return Err(Class::ProcessKill);
+                    }
                     return if args
                         .iter()
                         .any(|w| w.dynamic || is_runner(basename(&w.text())))
@@ -2183,7 +2414,7 @@ impl Walker<'_> {
                         Err(Class::Unreadable)
                     } else {
                         Ok(())
-                    }
+                    };
                 }
                 "env" => {
                     let mut i = 0;
@@ -2599,6 +2830,15 @@ impl Walker<'_> {
                         k += 1;
                     }
                     let inner: Vec<Word> = args[j + 1..k.min(args.len())].to_vec();
+                    // REQ-3: a lane does not run `kill` through `find` whatever it finds; `pkill`
+                    // and `killall` are judged by the command walk below (D-7).
+                    if self.in_lane()
+                        && inner
+                            .first()
+                            .is_some_and(|f| !f.dynamic && basename(&f.text()) == "kill")
+                    {
+                        return Err(Class::ProcessKill);
+                    }
                     // `{}` stands for a file below the start folders: the starts decide.
                     let deleting = inner
                         .first()
@@ -2974,6 +3214,7 @@ impl Walker<'_> {
                     let command = &rest[at + 1..];
                     if !command.is_empty() {
                         let stdin = Stdin {
+                            from_finder: false,
                             piped: false,
                             redirected: false,
                             heredocs: Vec::new(),
@@ -3737,8 +3978,9 @@ fn xargs(args: &[Word], lane: bool) -> Verdict {
         None => Ok(()),
         Some(w) if command_word_unreadable(w) => Err(Class::Unreadable),
         Some(w) if is_runner(basename(&w.text())) => Err(Class::Unreadable),
-        // A lane does not run `kill` through `xargs` whatever feeds it (SPEC-20261208-hook-kill-by-name D-2).
-        Some(w) if lane && basename(&w.text()) == "kill" => Err(Class::ProcessKill),
+        // A lane does not run `kill`, `pkill` or `killall` through `xargs` whatever feeds it
+        // (SPEC-20261208-hook-kill-by-name D-2, D-7).
+        Some(w) if lane && is_kill_command(basename(&w.text())) => Err(Class::ProcessKill),
         Some(_) => Ok(()),
     }
 }

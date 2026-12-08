@@ -416,7 +416,6 @@ const KILL_RUN_BY: &[&str] = &[
 /// REQ-9: a name that holds a finder's result and is later given to `kill` (D-8).
 const VIA_NAME: &[&str] = &[
     "p=$(pgrep -f zzmark); kill $p",
-    "pids=($(pgrep zzmark)); kill \"${pids[@]}\"",
     "for p in $(pgrep zzmark); do kill \"$p\"; done",
     "pgrep zzmark | while read p; do kill $p; done",
     "read p < <(pgrep zzmark); kill $p",
@@ -522,6 +521,19 @@ fn kill_ac10_kill_run_by_parallel_or_find_exec_is_denied_whatever_feeds_it() {
 #[test]
 fn kill_ac11_a_name_that_holds_a_finders_result_is_denied_when_kill_uses_it() {
     assert_process_kill(&World::new(), VIA_NAME);
+}
+
+/// AC-11 (REQ-7): an array assignment cannot be split by the lexer, so it stays `unreadable` in
+/// every session as before and a name filled that way is denied before REQ-9 reads it.
+#[test]
+fn kill_ac11_an_array_assignment_stays_unreadable_as_today() {
+    let w = World::new();
+    for s in [Session::Lane, Session::Primary] {
+        let reason = w
+            .reason(s, "pids=($(pgrep zzmark)); kill \"${pids[@]}\"")
+            .unwrap_or_else(|| panic!("{s:?}: an array assignment must be denied"));
+        assert_eq!(class_of(&reason), "unreadable", "{s:?}: {reason}");
+    }
 }
 
 /// AC-12 (REQ-6, REQ-9).
