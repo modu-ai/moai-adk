@@ -83,7 +83,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/main.rs`(`--version` 테스트 블록만), `tests/docs_scans.rs`
 - write: `src/hook_engine.rs`(session-check 줄의 버전 글자만), `tests/session_check_behind_cli.rs`
 - write: `skills/moai/references/internal/versioning.md`(CalVer 예시 한 줄)
-- write(공유 파일, `card line-lease`로): `skills/moai/references/source-manifest.json`
+- write(공유 파일, `card line-lease`로): `skills/moai/references/source-manifest.json`, `tools/repo_scans.json`(`docs_scans`가 새로 읽는 다섯 경로의 `always` 스캔 항목 하나; 구현 중에 더했어요)
 - read-only: `build.rs`, `src/headver.rs`, `src/install.rs`, `tests/repo_claude_md.rs`, `tests/source_manifest_facts.rs`
 - forbidden: `.github/workflows/**`, `.moai-cli/**`, `src/branch_gc.rs`, `src/hook_guards*`, `tests/fixtures/**`
 

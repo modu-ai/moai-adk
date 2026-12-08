@@ -26,7 +26,7 @@ Documents describe requirements; they never grant permission to publish, spend, 
 
 ## Scope and sessions
 
-- Scope is RC1 (`2026.11.0-rc.1`): ship the first version fast on the existing plan. The communication hub (the real-time channel between running sessions) is deferred; its decisions are kept in `docs/session-hub-research-2026-11-08.md` and must not leak into RC1 requirements. The file is private: it lives in the machine's working copy, not in this repository's public tree.
+- Scope is the first v4 release: ship it fast on the existing plan. The communication hub (the real-time channel between running sessions) is deferred; its decisions are kept in `docs/session-hub-research-2026-11-08.md` and must not leak into this release's requirements. The file is private: it lives in the machine's working copy, not in this repository's public tree.
 - Hosts: Claude Code, with GLM through the Claude Code launcher. Codex and OMP are withdrawn (user decision 2026-11-21, `SPEC-20261121-remove-codex-support`); ZCode headless, ACP and remote options come later.
 - Start a session with `moai cc|glm`: a plain host session with no role (model `opus`; effort `medium` for `cc`, `high` for `glm`); `--name <name>` names it. `-l|--leader` and `-a|--agent` are launcher options again (user decision 2026-11-25, `SPEC-20261125-agent-team-session-names`, reversing D-1 of `SPEC-20261124-launcher-retire-role-flags`): `-l` starts the coordination window as `leader-<project name>` and `-a` a lane as `agent-<english name>`, a name no other session on this machine holds (a HOME-level lock, `SPEC-20261127-launcher-session-names`; `moai session-register --names` prints the project name, and before the leader sends a message to a lane it runs `moai session-register --lane-check <listed name>` and sends only on `lane`), both in the permission bypass (`--permissions` keeps the prompts) with the first input `/moai leader` or `/moai agent`; `-a` passes no advisor (user decision 2026-11-26, `SPEC-20261126-lane-advisor-opt-in`); `--advisor` turns it on for one launch, with `opus` when the model is left out. A plain session enters a role by typing `/moai agent` or `/moai leader`: these set the mode and take no instruction text; instructions arrive as a cross-session message (`skills/moai/references/flows/team-messages.md`).
 - The leader supervises, relays and lands; a lane (`agent-N`) works one card in its own worktree. The author, the auditor and the lander of one change are three different sessions. `CLAUDE.md` changes only through a card whose write scope names it.
@@ -113,7 +113,7 @@ This file is part of the RSI rule of Standing principles: a lesson whose cause i
 ## MoAI workflow (managed section)
 
 Project `moai-adk` · tools: Rust, Python · methods: TDD, characterization · hosts: claude.
-Purpose: MoAI ADK 2026.11.0-rc.1: Rust online-first development kit with one common MoAI skill for Claude Code
+Purpose: MoAI ADK v4: Rust online-first development kit with one common MoAI skill for Claude Code
 
 Confirm the approved SPEC and card scope, then proceed plan → implement → real verification → independent audit → report.
 Decide on your own inside the allowed scope; ask only when permission, cost, or scope changes.

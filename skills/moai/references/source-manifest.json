@@ -362,7 +362,7 @@
       }
     },
     "references/internal/versioning.md": {
-      "sha256": "eb7f820417ca141875976789c4449be7879453e24e6768401f1d802708f71ed6",
+      "sha256": "a04f2bcdddc4e9c5fe6e94be93fc2c9904a82ce48827d9011f3ed4c328e6d8b4",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-versioning",

@@ -512,7 +512,7 @@ fn session_check(input: &Value, cwd: &Path) -> Verdict {
     let mut text = format!(
         "MoAI session-check (moai {}): project state directory {}: {state_dir}; lane branch: \
          {lane}; local claim record: {record}. Read locally; no network was used.",
-        env!("CARGO_PKG_VERSION"),
+        crate::BUILD_VERSION,
         crate::state_root::dir(cwd),
     );
     if crate::agents::project_apply_is_older(&state_path) {

@@ -3579,8 +3579,15 @@ mod tests {
         // The earlier scheme's builds read as older.
         assert!(moai_cli::headver::is_newer(
             moai_cli::BUILD_VERSION,
-            env!("CARGO_PKG_VERSION")
+            "2026.11.0-rc.1"
         ));
+        // SPEC-20261208-package-version-v4: the second line names the package version, which
+        // carries the head alone.
+        assert!(
+            moai_cli::BUILD_NOTE.contains(&format!("package {head}.0.0")),
+            "{}",
+            moai_cli::BUILD_NOTE
+        );
         // `--version` prints the build version and the generation mark (#2790 R1).
         let signature = format!("{} (rust)", moai_cli::BUILD_VERSION);
         assert_eq!(Cli::command().get_version(), Some(signature.as_str()));

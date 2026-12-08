@@ -279,6 +279,22 @@ fn an_apply_records_the_running_build_and_never_goes_back() {
     assert_eq!(recorded(&root), NEWER_BUILD);
 }
 
+/// SPEC-20261208-package-version-v4: the line names the running build, as the first line of
+/// `--version` does, never the package version.
+#[test]
+fn the_session_check_line_names_the_build_version() {
+    let (_d, root) = project();
+    let head = format!("MoAI session-check (moai {BUILD}): ");
+    for source in ["startup", "resume", "compact"] {
+        let text = session_context(&root, source);
+        assert!(text.starts_with(&head), "{source}: {text}");
+        assert!(
+            !text.contains(env!("CARGO_PKG_VERSION")),
+            "{source}: {text}"
+        );
+    }
+}
+
 #[test]
 fn the_session_check_writes_nothing() {
     let (_d, root) = applied_project();
