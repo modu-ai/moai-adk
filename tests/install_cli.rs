@@ -208,7 +208,7 @@ fn install_receipt_rerun_is_unchanged() {
     let go_digest_before = tree_digest(&go_tree, &["installations"]).unwrap();
 
     let plan1 = plan_receipt(&exe, home, InstallerOwner::Unknown).unwrap();
-    assert_eq!(plan1.receipt.channel, "rc"); // version contains -rc
+    assert_eq!(plan1.receipt.channel, "stable"); // the package version has no pre-release part
     assert_eq!(plan1.receipt.binary_path, "~/.moai-cli/bin/moai-cli");
     assert_eq!(plan1.receipt.created_at, plan1.receipt.updated_at);
 

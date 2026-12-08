@@ -2502,7 +2502,7 @@
       "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
     },
     {
-      "id": "reads-product-labels",
+      "id": "product-version-labels",
       "always": true,
       "tests": [
         "tests/docs_scans.rs::current_product_text_carries_no_rc_label"
