@@ -668,12 +668,12 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "415a397938e9d938bd6cfd5ff6419a9214ae3460c21d6c6e471da5f1c3271f6c",
+      "sha256": "ba96594ab75f67ce3dc455b2281f2d2230be3f51cbfee118ca6475b717357051",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",
         "adoption": "adopted",
-        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template. The 2026.11.0-rc.1 UPDATE implementation replaced the not-implemented status note with the implemented scope; the backup/rollback step remains separate. Step 6 adds the user-confirmed backup-then-replace of an unmanaged moai skill folder. Step 1 says a staying-layout backup area whose own .gitignore git does not honour reads backup_ignore and stops the go-state step without a command, and that Go settings a revert put back are proposed for the move again. The `models` key of the applied update result and the terminal model stage are described, and this session has no command to change the values. The save of the model stage keeps a receipt."
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template. The 2026.11.0-rc.1 UPDATE implementation replaced the not-implemented status note with the implemented scope; the backup/rollback step remains separate. Step 6 adds the user-confirmed backup-then-replace of an unmanaged moai skill folder. Step 1 says a staying-layout backup area whose own .gitignore git does not honour reads backup_ignore and stops the go-state step without a command, and that Go settings a revert put back are proposed for the move again. The `models` key of the applied update result and the terminal model stage are described, and this session has no command to change the values. The save of the model stage keeps a receipt. Step 1 says that folded preview rows stand only for the file rows of that step under the named folder."
       }
     }
   }
