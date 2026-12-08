@@ -253,10 +253,13 @@ fn fail_diagnosis(project: &Path, summary: &Path) -> String {
     super::base_failures::diagnosis(project, &base, summary.parent().unwrap_or(summary))
 }
 
-/// The words of a summary line that are counts, not steps: every other `<key>=<digits>` word is a
-/// step's exit code. `flaky` counts the tests that passed on a retry, so a run that passed whole
-/// can carry `flaky=1`.
+/// The words of a summary line that are counts, not steps. `flaky` counts the tests that passed
+/// on a retry, so a run that passed whole can carry `flaky=1`.
 const COUNT_WORDS: [&str; 4] = ["targets", "test-threads", "reuse_wait", "flaky"];
+
+/// The words that name a commit by a short id, which may be digits only. Every other
+/// `<key>=<digits>` word that is no count is a step's exit code.
+const COMMIT_WORDS: [&str; 2] = ["base", "head"];
 
 /// The base a receipt line names when it is the summary of a full run of `head` that passed
 /// whole (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16): the line is a PASS of `head` (what
@@ -291,7 +294,8 @@ pub(crate) fn passed_run_base(text: &str, head: &str, part_ok: bool) -> Result<S
         }
         if let Some((key, value)) = word.split_once('=') {
             let is_code = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-            if is_code && !COUNT_WORDS.contains(&key) && value != "0" {
+            let named = COUNT_WORDS.contains(&key) || COMMIT_WORDS.contains(&key);
+            if is_code && !named && value != "0" {
                 return Err(format!("a step did not exit 0 ({word})"));
             }
         }
@@ -658,5 +662,24 @@ mod tests {
         assert!(passed_run_base(&card, HEAD, false).is_err());
         let lane = line(" selection=lane", "PASS");
         assert!(passed_run_base(&lane, HEAD, true).is_err());
+    }
+
+    /// `base` and `head` name commits, never a step: a short id of digits only is a commit id like
+    /// any other (about one in 280 is), and a release run's landing test drew one.
+    #[test]
+    fn a_commit_id_of_digits_only_is_no_failed_step() {
+        let head = format!("003138599819{}", "a".repeat(28));
+        let line = "check-affected base=120000000009 head=003138599819 targets=3 scans=listed:0 \
+                    selection=card diff_check=0 fmt=0 test=0 result=PASS\n";
+        assert_eq!(
+            passed_run_base(line, &head, true),
+            Ok("120000000009".to_string())
+        );
+        // A failed step beside such ids is still refused, and another head stays another head.
+        let failed = line.replace("test=0", "test=101");
+        assert!(passed_run_base(&failed, &head, true)
+            .unwrap_err()
+            .contains("test=101"));
+        assert!(passed_run_base(line, HEAD, true).is_err());
     }
 }
