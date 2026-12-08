@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-heavy-slot-followup
 title: "heavy slot 후속: 프로세스 트리 재사용, 대기 표시, 15분 짧은 실행 상한, nextest 기본 시간 제한"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 parent: SPEC-20261205-heavy-slot-guards
+approval: {by: user, at: 2026-12-08, basis: "리더 결정 노트 13572(사용자 직접 승인, 결정 로그 88): 사용자가 리더 창의 선택 질문에서 승인을 골랐어요. stalled 판정은 쥔 시간 30분만 보고 표시만 하며, D-2 그대로예요. 노트가 이름 부른 digest는 이 개정 1의 moai spec show 실측값과 같아요.", digest: "sha256:2ce6a1481fa21b62a1e03b6f0789468d6c7ba8960e7c4ea920951b8c6be38803"}
 ---
 
 # heavy slot 후속: 프로세스 트리 재사용, 대기 표시, 15분 짧은 실행 상한, nextest 기본 시간 제한
