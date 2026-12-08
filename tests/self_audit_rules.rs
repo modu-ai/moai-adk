@@ -402,11 +402,9 @@ mod self_audit {
     // sentences they also read are pinned below.
     const CI_FORMAT: &str = "ci: ci run=<run id> head=<40-hex head SHA>";
 
-    fn template() -> String {
-        std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/pull_request_template.md"),
-        )
-        .unwrap()
+    /// Embedded at build time, so the test reads no file of the repository when it runs.
+    fn template() -> &'static str {
+        include_str!("../.github/pull_request_template.md")
     }
 
     #[test]
