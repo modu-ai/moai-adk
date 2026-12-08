@@ -43,7 +43,7 @@ created: 2026-11-20
 - AC-3 (REQ-4, REQ-5, REQ-6): item 2 does not list `🌳` among the repository-line segments and item 3 opens with the worktree segment; the document names `WT-c`, `32`, `…`, `absolute`, `worktree` option, and `main checkout`.
   verify: `python3 -I -c "import pathlib; d=pathlib.Path('docs/rust-product-path.md').read_text(); s=d[d.index('2. Repository:'):d.index('3. Usage')]; assert '🌳' not in s.split('🔗 #N state')[0]; t=d[d.index('3. Usage'):d.index('Directory, PR review state')]; assert all(k in t for k in ['WT-c','32','…','absolute','main checkout','worktree'])"`
 - AC-4 (REQ-8): the statusline section names `tests/statusline_worktree_label.rs`, `b14-card-counts-waiting` and `tests/statusline_cards.rs`, and every name it gives for a test file, a ledger fixture, a golden case or a test function exists; each golden case it names has the ledger that case copies (`cases.json` `copy` step) named too.
-  verify: `python3 -I .moai/specs/SPEC-20261120-statusline-docs-items-2-3/check.py`
+  verify: manual: read the statusline section against `tests/`; the one-time `check.py` of this folder was removed with the Python files (card C-843).
 - AC-5: the document stays inside its CI rules and the repository SPEC check stays green.
   verify: `cargo test --locked --offline --test spec_cli the_repository_specs_pass_check`
 

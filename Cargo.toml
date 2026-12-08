@@ -4,7 +4,7 @@ version = "2026.11.0-rc.1"
 edition = "2021"
 publish = false
 # Package metadata (Issue #2500, #2435 decision 5-A). Each value restates LICENSE or the README
-# opening sentence and Facts block; tests/cargo_metadata_test.py keeps them equal.
+# opening sentence and Facts block; tests/cargo_manifest_facts.rs keeps them equal.
 description = "MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared moai skill, with local cards (moai card) as the work ledger. Version 4 is a rewrite in Rust."
 license = "Apache-2.0"
 repository = "https://github.com/modu-ai/moai-adk"

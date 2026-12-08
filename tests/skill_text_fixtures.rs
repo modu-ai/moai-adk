@@ -205,6 +205,36 @@ fn the_project_browser_question_keeps_its_rules() {
     }
 }
 
+/// The two SETUP effects of PROJECT stay separately approved (#2170, REQ-B3-01 and REQ-B3-02):
+/// the initial local commit, and the optional Issue export with its readback.
+const PROJECT_APPROVAL_RULES: [&str; 17] = [
+    "Allowed initial local commit",
+    "dry-run diff",
+    "it never implies push or Issue publication",
+    "dirty user changes are not swept in",
+    "existing commit is never amended",
+    "First work item: a card",
+    "record the first work item with `moai card add`",
+    "Reviewed Issue publication is an optional export",
+    "Only when the user asks to export a work item to a GitHub Issue",
+    "Reviewed Issue publication",
+    "approving the initial commit never approves publication",
+    "publish exactly the reviewed draft",
+    "read it back",
+    "matches the reviewed draft",
+    "setup_initial_commit",
+    "setup_issue_publish",
+    "`effect-intend` before and `effect-confirm` after",
+];
+
+#[test]
+fn project_setup_keeps_its_commit_and_publication_approvals_apart() {
+    let text = read(PROJECT);
+    for rule in PROJECT_APPROVAL_RULES {
+        assert!(text.contains(rule), "{PROJECT} lost `{rule}`");
+    }
+}
+
 /// Step 3 of the SYNC procedure, up to step 4.
 fn sync_step_3() -> String {
     let text = read(SYNC);

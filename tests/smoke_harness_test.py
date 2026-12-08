@@ -5,10 +5,6 @@ project and prints a step trace.
 These tests run the real harness with small fake binaries for the failure and isolation
 cases. The caller's HOME in every test is a decoy folder with sentinel files: a harness that
 read or wrote the caller's HOME would change the decoy or leak its path.
-
-The tests that ran each area with the real built binary and the tests that pinned sentences
-of the retired VERIFY workflow text were removed by SPEC-20261208-release-ci-orphan-python-tests:
-this step builds no binary, and the sentences are gone from `skills/moai/workflows/run.md`.
 """
 
 import contextlib
