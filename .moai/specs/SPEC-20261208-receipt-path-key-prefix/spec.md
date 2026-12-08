@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261208-receipt-path-key-prefix
 title: "설치 기록의 실행 파일 경로에 disk-·task- 같은 말이 있어도 설치가 거절되지 않게 해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 13619와 결정 로그 109(2026-12-08 14:2x KST): 사용자가 안 1을 승인했어요. 작성 레인이 head ed48eabad0에서 `moai spec show`가 같은 digest를 내는 것을 읽고 옮겨 적었어요.", digest: "sha256:238c5da144f51ff36ae85b37c5c2885026a832772783a937343cb29b56e10ba6"}
 ---
 
 # 설치 기록의 실행 파일 경로에 disk-·task- 같은 말이 있어도 설치가 거절되지 않게 해요
@@ -63,7 +64,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 설치 기록의 경로 필드에서만, 키 접두사를 단어의 처음이거나 퍼센트 인코딩 바로 뒤일 때만 키로 보는 이 변경을 승인하나요? → A: 대기 중이에요.
+- Q1: 설치 기록의 경로 필드에서만, 키 접두사를 단어의 처음이거나 퍼센트 인코딩 바로 뒤일 때만 키로 보는 이 변경을 승인하나요? → A: 안 1을 승인해요(리더 채팅의 사용자 선택, 결정 로그 109, USER-DECISION 노트 13619).
 
 ## Decisions
 
