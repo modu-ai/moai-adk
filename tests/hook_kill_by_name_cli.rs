@@ -390,3 +390,219 @@ fn kill_ac6_an_expanded_command_word_stays_unreadable_and_nothing_else_becomes_s
         }
     }
 }
+
+// ---------------------------------------------------------------- revision 3 (AC-9 to AC-16)
+
+/// REQ-1 (revision 3): `pkill` and `killall` behind `xargs`, `parallel` and the command of
+/// `find -exec`.
+const BY_NAME_RUN_BY: &[&str] = &[
+    "pgrep -f zzmark | xargs pkill",
+    "xargs -n1 killall < zzmark.names",
+    "parallel pkill ::: zzmark zzmark2",
+    "parallel -j2 killall ::: zzmark zzmark2",
+    "find . -name zzmark -exec pkill zzmark \\;",
+    "find /tmp -execdir killall zzmark {} +",
+];
+
+/// REQ-3 (revision 3): `kill` run by `parallel` or `find`, whatever feeds it (D-7).
+const KILL_RUN_BY: &[&str] = &[
+    "parallel kill ::: 1 2",
+    "parallel -j1 kill -9 {} ::: 1 2",
+    "find /proc -maxdepth 1 -exec kill {} \\;",
+    "find . -name zzmark -execdir kill {} +",
+    "find . -ok kill {} \\;",
+];
+
+/// REQ-9: a name that holds a finder's result and is later given to `kill` (D-8).
+const VIA_NAME: &[&str] = &[
+    "p=$(pgrep -f zzmark); kill $p",
+    "pids=($(pgrep zzmark)); kill \"${pids[@]}\"",
+    "for p in $(pgrep zzmark); do kill \"$p\"; done",
+    "pgrep zzmark | while read p; do kill $p; done",
+    "read p < <(pgrep zzmark); kill $p",
+    "export P=$(pidof zzmark) && kill -9 \"$P\"",
+    "a=$(pgrep zzmark); b=$a; kill $b",
+    "p=$(pgrep zzmark); p=1; kill $p",
+    "sh -c 'p=$(pgrep zzmark); kill $p'",
+];
+
+/// REQ-6, REQ-9: names that hold no finder's result, or a finder's result that no `kill` uses.
+const VIA_NAME_PASSES: &[&str] = &[
+    "p=$(cat target/zzmark/pid); kill $p",
+    "p=$!; kill \"$p\"",
+    "p=$(pgrep zzmark); echo $p",
+    "p=$(pgrep zzmark); q=1; kill $q",
+    "p=$(pgrep zzmark); kill 12345",
+    "kill $p",
+    "pgrep zzmark | while read p; do echo $p; done",
+];
+
+/// REQ-10: a process group or every process (D-9).
+const GROUPS: &[&str] = &[
+    "kill 0",
+    "kill -9 0",
+    "kill -1",
+    "kill -9 -1",
+    "kill -TERM -1",
+    "kill -s KILL -1",
+    "kill -n 9 0",
+    "kill -- -123",
+    "kill -9 -- -123",
+    "kill -- -$pgid",
+    "kill -9 -\"$pgid\"",
+];
+
+/// REQ-6, REQ-10: a signal word is no operand, and a literal pid or a variable is allowed.
+const SIGNAL_PASSES: &[&str] = &[
+    "kill -9 12345",
+    "kill -0 12345",
+    "kill -s TERM 12345",
+    "kill -n 9 12345",
+    "kill -$sig 12345",
+    "kill -l",
+    "kill -L",
+    "kill -l 9",
+    "kill \"$pid\"",
+    "kill -9 \"$pid\"",
+    "kill %1",
+    "kill -9 %1",
+];
+
+/// REQ-6: the new forms in every other session.
+const OTHER_SESSIONS_NEW: &[&str] = &[
+    "kill 0",
+    "kill -9 -1",
+    "parallel kill ::: 1",
+    "pgrep zzmark | xargs pkill",
+    "p=$(pgrep zzmark); kill $p",
+    "kill $(sudo pgrep zzmark)",
+];
+
+/// REQ-2 (decision 95): a finding command behind a wrapper inside the substitution.
+const WRAPPED_FINDER: &[&str] = &[
+    "kill $(sudo pgrep zzmark)",
+    "kill $(env A=1 pidof zzmark)",
+    "kill $(timeout 5 pgrep zzmark)",
+    "kill `nice ps aux`",
+    "kill $(nohup lsof -t -i :80)",
+    "kill -9 \"$(doas fuser zzmark)\"",
+    "p=$(sudo pgrep zzmark); kill $p",
+];
+
+/// REQ-6, REQ-2: the same wrappers around a command that finds nothing.
+const WRAPPED_NON_FINDER: &[&str] = &[
+    "kill $(sudo cat target/zzmark/pid)",
+    "kill $(env A=1 cat target/zzmark/pid)",
+    "kill $(timeout 5 cat target/zzmark/pid)",
+];
+
+fn assert_lane_passes(w: &World, commands: &[&str]) {
+    for command in commands {
+        assert_eq!(
+            w.reason(Session::Lane, command),
+            None,
+            "{command:?} must pass in a lane session"
+        );
+    }
+}
+
+/// AC-9 (REQ-1, REQ-4).
+#[test]
+fn kill_ac9_pkill_and_killall_are_denied_behind_xargs_parallel_and_find_exec() {
+    assert_process_kill(&World::new(), BY_NAME_RUN_BY);
+}
+
+/// AC-10 (REQ-3, REQ-4).
+#[test]
+fn kill_ac10_kill_run_by_parallel_or_find_exec_is_denied_whatever_feeds_it() {
+    assert_process_kill(&World::new(), KILL_RUN_BY);
+}
+
+/// AC-11 (REQ-9, REQ-4).
+#[test]
+fn kill_ac11_a_name_that_holds_a_finders_result_is_denied_when_kill_uses_it() {
+    assert_process_kill(&World::new(), VIA_NAME);
+}
+
+/// AC-12 (REQ-6, REQ-9).
+#[test]
+fn kill_ac12_a_name_without_a_finders_result_or_never_used_by_kill_passes() {
+    assert_lane_passes(&World::new(), VIA_NAME_PASSES);
+}
+
+/// AC-13 (REQ-10, REQ-4).
+#[test]
+fn kill_ac13_a_process_group_or_every_process_is_denied() {
+    assert_process_kill(&World::new(), GROUPS);
+}
+
+/// AC-14 (REQ-6, REQ-10): a lane keeps the signal forms and a literal pid.
+#[test]
+fn kill_ac14_a_lane_keeps_the_signal_forms_and_a_pid_it_names() {
+    assert_lane_passes(&World::new(), SIGNAL_PASSES);
+}
+
+/// AC-14 (REQ-6): every other session judges none of the new forms.
+#[test]
+fn kill_ac14_every_other_session_judges_none_of_the_new_forms() {
+    let w = World::new();
+    for s in [Session::Primary, Session::Plain, Session::NoProjectLane] {
+        for command in OTHER_SESSIONS_NEW {
+            assert_eq!(w.reason(s, command), None, "{s:?}: {command:?} must pass");
+        }
+    }
+}
+
+/// AC-15 (REQ-5, REQ-7, REQ-8): the new denials write nothing and read nothing as `unreadable`.
+#[test]
+fn kill_ac15_the_new_denials_write_no_file_and_add_no_unreadable_command() {
+    let w = World::new();
+    let before = snapshot(&w.root);
+    let denied_forms = BY_NAME_RUN_BY
+        .iter()
+        .chain(KILL_RUN_BY)
+        .chain(VIA_NAME)
+        .chain(GROUPS)
+        .chain(WRAPPED_FINDER);
+    let mut denied = 0;
+    for command in denied_forms {
+        let reason = w
+            .reason(Session::Lane, command)
+            .unwrap_or_else(|| panic!("{command:?} must be denied before the files are compared"));
+        assert_eq!(class_of(&reason), "process-kill", "{command:?}: {reason}");
+        denied += 1;
+    }
+    assert!(denied > 30, "only {denied} denials ran");
+    for command in VIA_NAME_PASSES
+        .iter()
+        .chain(SIGNAL_PASSES)
+        .chain(WRAPPED_NON_FINDER)
+    {
+        if let Some(reason) = w.reason(Session::Lane, command) {
+            assert_ne!(
+                class_of(&reason),
+                "unreadable",
+                "{command:?} became unreadable: {reason}"
+            );
+        }
+    }
+    for command in ["$cmd zzmark", "\"$(echo pkill)\" zzmark"] {
+        let reason = w
+            .reason(Session::Lane, command)
+            .unwrap_or_else(|| panic!("{command:?} must be denied"));
+        assert_eq!(class_of(&reason), "unreadable", "{command:?}: {reason}");
+    }
+    assert_eq!(
+        before,
+        snapshot(&w.root),
+        "a denial wrote or removed a file"
+    );
+}
+
+/// AC-16 (REQ-2, REQ-6, REQ-4).
+#[test]
+fn kill_ac16_a_finding_command_behind_a_wrapper_is_denied_and_a_plain_cat_is_not() {
+    let w = World::new();
+    assert_process_kill(&w, WRAPPED_FINDER);
+    assert_lane_passes(&w, WRAPPED_NON_FINDER);
+}
