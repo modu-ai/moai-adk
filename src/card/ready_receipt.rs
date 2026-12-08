@@ -672,6 +672,58 @@ mod tests {
         }
     }
 
+    /// REQ-5 through the note gate: the note is kept (`Ok`) and its answer carries the warnings of
+    /// the PASS receipt that held it.
+    #[test]
+    fn the_note_gate_answers_the_rerun_warnings_of_its_receipt() {
+        let git = |dir: &Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("a"), "1").unwrap();
+        git(root, &["add", "a"]);
+        git(root, &["commit", "-q", "-m", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        fs::write(root.join("a"), "2").unwrap();
+        git(root, &["commit", "-q", "-am", "change"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let stopped = earlier_folder(
+            "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb test=100 stopped_at=test_fast \
+             test_not_run=slow result=FAIL",
+        );
+        let folder = root
+            .join("target")
+            .join(format!("check-affected-{}", short(&head)));
+        fs::create_dir_all(&folder).unwrap();
+        let note = format!("LANE-READY-INTEGRATION C-1 head={head}");
+        let write = |words: &str| {
+            let line = format!(
+                "check-affected base={} head={} rerun_of={} {words}result=PASS\n",
+                short(&base),
+                short(&head),
+                stopped.path().display()
+            );
+            fs::write(folder.join(SUMMARY_FILE), line).unwrap();
+        };
+        write("");
+        let warned = check_note_warned(root, "C-1", &note).unwrap();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].starts_with("rerun_unrun_missing:"), "{warned:?}");
+        write("rerun_unrun=slow ");
+        assert_eq!(check_note_warned(root, "C-1", &note), Ok(Vec::new()));
+        // A note that is no hand-back is not judged and warns about nothing.
+        assert_eq!(check_note_warned(root, "C-1", "plain note"), Ok(Vec::new()));
+    }
+
     /// REQ-6: a `summary.txt` that is a link is not read.
     #[cfg(unix)]
     #[test]
