@@ -3157,6 +3157,23 @@ fn settle_and_continue(argv: &[String]) -> Option<ExitCode> {
 }
 
 pub(crate) fn main() -> ExitCode {
+    // SPEC-20261208-improvement-participation: a panic prints and exits as before; a
+    // participating user at a terminal is also offered a masked issue draft.
+    moai_cli::participation::guard(run_program, |seen| {
+        let args: Vec<String> = std::env::args_os()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let hook = args.get(1).is_some_and(|w| w == GO_HOOK_WORD) || hook_mode_argv(&args);
+        moai_cli::participation::offer(
+            seen,
+            &moai_cli::participation::Run::of_this_process(&args, hook),
+            env_home().as_deref(),
+            &moai_cli::participation::command_names(&Cli::command(), &args),
+        );
+    })
+}
+
+fn run_program() -> ExitCode {
     let reexeced = std::env::args().nth(1).is_some_and(|w| w == REEXEC_FLAG);
     let argv: Vec<String> = without_reexec_flag(std::env::args().collect());
     if argv.get(1).is_some_and(|w| w == GO_HOOK_WORD) {

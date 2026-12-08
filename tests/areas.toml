@@ -14,7 +14,7 @@
 [areas]
 card = ["card", "claim", "ledger", "queue", "dispatch", "startable", "board", "journal", "handoff", "recurring", "close", "goal", "decision", "trailer", "verified", "commit", "forge", "labels", "github", "gitlab", "import", "release", "followup", "orchestrate", "land"]
 update = ["update", "auto", "integration", "install", "migrate", "migration", "generation", "versioning", "switch", "models", "model", "retired", "removed", "self", "freshness", "baseline", "go"]
-home = ["home", "build", "hygiene", "worktree", "heavy", "process", "path", "exe", "fake", "binary", "bin", "archive", "recovery", "revert", "state", "apply", "star", "desktop"]
+home = ["home", "build", "hygiene", "worktree", "heavy", "process", "path", "exe", "fake", "binary", "bin", "archive", "recovery", "revert", "state", "apply", "star", "desktop", "participation"]
 project = ["project", "instruction", "profile", "language", "placeholder", "interview", "gitignore", "skeleton", "agents", "agent", "claude", "codex", "omp", "orca", "host", "hook", "hooks", "script", "secret", "key", "scope", "herdr", "optional", "settings", "moai"]
 lane = ["lane", "glm", "reservation", "leader", "session", "launcher", "headless", "run", "work", "flow", "next", "message", "context", "usage", "pty", "stdin", "mode", "question", "bg"]
 screen = ["statusline", "status", "ui", "style", "banner", "output", "help", "cli", "error", "html", "report", "reports", "troubleshooting", "struct"]
