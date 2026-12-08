@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-heavy-slot-disk-floor-default
 title: "무거운 단계의 디스크 여유 하한은 호출자가 이름 붙인 값만 플래그로 세고, 이름 붙이지 않으면 기계의 limits.json을 따라요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: card/heavy-slot-disk-floor-20261208
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 note:871:13571과 결정 로그 86(2026-12-08 09:4x KST): 사용자가 추천안 그대로(Q1 Option·기본값 제거, Q2 파일도 플래그도 없으면 50, Q3 랜딩 체크도 파일을 따름)를 골랐어요. 승인 digest는 리더가 노트에 적은 값이고 작성 레인이 같은 head의 `moai spec show` approval_digest와 결정 로그 줄을 다시 읽어 세 곳이 같음을 확인하고 옮겨 적었어요.", digest: "sha256:c5f6396846c34c053b409fbaf1556871c9c10c5870477852473324cb41d57ded"}
 ---
 
 # 무거운 단계의 디스크 여유 하한은 호출자가 이름 붙인 값만 플래그로 세고, 이름 붙이지 않으면 기계의 limits.json을 따라요
