@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261208-improvement-participation
 title: "사용자 개선 참여: 동의를 묻고, moai가 패닉하면 가린 이슈 초안을 보여 준 뒤 확인을 받아 올려요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-08
+approval: {by: user, at: 2026-12-08, basis: "리더의 USER-DECISION 노트 13645와 결정 로그 114·115(2026-12-08): 사용자가 승인했어요. 작성 레인이 head d6da019c33에서 `moai spec show`가 같은 digest를 내는 것을 읽고 옮겨 적었어요.", digest: "sha256:1717a7d77b5ab300c46c36e3978d4e9c9a13b3e934e78360fafe445f1612f4d9"}
 ---
 
 # 사용자 개선 참여: 동의를 묻고, moai가 패닉하면 가린 이슈 초안을 보여 준 뒤 확인을 받아 올려요
