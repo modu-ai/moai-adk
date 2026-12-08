@@ -813,8 +813,9 @@ fn current_product_text_carries_no_rc_label() {
             "{what} still names the release candidate: {text}"
         );
     };
+    let profile_path = format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR);
     let profile: serde_json::Value =
-        serde_json::from_str(&read_rel(".moai/project.yaml")).expect("the project profile is JSON");
+        serde_json::from_str(&read_rel(&profile_path)).expect("the project profile is JSON");
     let purpose = profile["purpose"].as_str().expect("`purpose`");
     assert!(purpose.starts_with("MoAI ADK v4: "), "{purpose}");
     unlabelled("the project purpose", purpose);
