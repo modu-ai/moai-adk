@@ -1455,6 +1455,25 @@
       "rejects": "a change to a file that tests/gitignore_block_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
     },
     {
+      "id": "include-str-test-git-path",
+      "always": true,
+      "tests": [
+        "tests/test_git_path.rs (all)"
+      ],
+      "test_targets": [
+        "test_git_path"
+      ],
+      "rules": [
+        "tests/test_git_path.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/test_git_path.sh"
+        }
+      ],
+      "rejects": "a change to tools/test_git_path.sh that tests/test_git_path.rs reads with include_str! that the test did not re-run on the merge tree (card C-870)"
+    },
+    {
       "id": "text-pin-gitignore-launcher-auto-init",
       "always": true,
       "tests": [

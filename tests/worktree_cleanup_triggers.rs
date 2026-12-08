@@ -39,11 +39,25 @@ fn commit(dir: &Path, message: &str) {
     );
 }
 
+/// Links the run's own git into `bin`, a folder that holds nothing else.
+#[cfg(unix)]
+fn link_run_git(bin: &Path) {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|p| p.is_file())
+        .expect("a git on PATH");
+    fs::create_dir_all(bin).unwrap();
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
+}
+
 /// A repository with the branch `integ` recorded as the protected one and the hook installed.
 fn repo() -> Repo {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap().join("repo");
     fs::create_dir_all(&root).unwrap();
+    #[cfg(unix)]
+    link_run_git(&root.with_file_name("bin"));
     git(&root, &["init", "-q", "-b", "integ"]);
     fs::write(root.join("a.txt"), "a\n").unwrap();
     git(&root, &["add", "a.txt"]);
@@ -67,12 +81,23 @@ impl Repo {
         fs::read_to_string(self.root.join(".git").join(QUEUE)).ok()
     }
 
+    /// A search path with no `moai` on it and the run's own git first. `/usr/bin/git` alone is
+    /// the developer folder's git on macOS; the release runner's one queued a delete twice.
+    fn bare_path(&self) -> String {
+        if cfg!(unix) {
+            let bin = self.root.with_file_name("bin");
+            format!("{}:/usr/bin:/bin", bin.display())
+        } else {
+            "/usr/bin:/bin".to_string()
+        }
+    }
+
     /// git with the hook on, no `moai` anywhere on the path: the queue part must not need it.
     fn try_git(&self, args: &[&str]) -> Output {
         common::git::command()
             .args(args)
             .current_dir(&self.root)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", self.bare_path())
             .env("HOME", &self.root)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -165,7 +190,7 @@ fn only_a_committed_branch_delete_queues_a_line() {
     let aborted = common::git::command()
         .args(["update-ref", "--stdin"])
         .current_dir(&r.root)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", r.bare_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
