@@ -26,6 +26,20 @@ pub const QUESTION_END: &[u8] = b"[y/N] ";
 /// participation REQ-27).
 pub const PARTICIPATION_QUESTION_END: &[u8] = b"[Y/n] ";
 
+/// Whether the screen ends with a question tail. The needle may arrive in the same read as the
+/// newline bytes a terminal writer puts after it (Linux pwsh flushes the prompt and its line
+/// ending together), so the match ignores trailing newline bytes; the needle itself must still
+/// be whole at the end, which keeps the trigger as strict as before.
+fn ends_with_question_tail(seen: &[u8]) -> bool {
+    let end = seen.len()
+        - seen
+            .iter()
+            .rev()
+            .take_while(|b| **b == b'\n' || **b == b'\r')
+            .count();
+    seen[..end].ends_with(QUESTION_END) || seen[..end].ends_with(PARTICIPATION_QUESTION_END)
+}
+
 /// How long a command may run before the helper kills it. The limit judges the child's CPU,
 /// not the wall clock alone: over the limit of CPU kills a runaway at once, the limit of wall
 /// and then one more limit of wall (the grace) with no CPU growth at all kills a hung child,
@@ -419,9 +433,7 @@ impl Terminal {
                 Ok(0) | Err(_) => break,
                 Ok(n) => seen.extend_from_slice(&buf[..n]),
             }
-            if !typed
-                && (seen.ends_with(QUESTION_END) || seen.ends_with(PARTICIPATION_QUESTION_END))
-            {
+            if !typed && ends_with_question_tail(&seen) {
                 if let Some(f) = &self.before_answer {
                     f();
                 }

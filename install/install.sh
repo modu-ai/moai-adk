@@ -1064,25 +1064,25 @@ print_participation_question() {
             printf '%s\n%s\n%s' \
                 "사용자 개선 참여에 동의할까요?" \
                 "moai 안에서 오류가 나면 가린 이슈 초안을 보여 드리고, 보낼지 그때마다 다시 물어요." \
-                '지금은 아무것도 보내지 않고, `moai participation off`로 언제든 끌 수 있어요. [Y/n] '
+                '지금은 아무것도 보내지 않고, moai participation off로 언제든 끌 수 있어요. [Y/n] '
             ;;
         ja)
             printf '%s\n%s\n%s' \
                 "ユーザー改善プログラムに参加しますか？" \
                 "moai の内部でエラーが起きると、伏せ字にした Issue の下書きを表示し、送るかどうかをその都度たずねます。" \
-                '今は何も送信しません。`moai participation off` でいつでもやめられます。 [Y/n] '
+                '今は何も送信しません。moai participation off でいつでもやめられます。 [Y/n] '
             ;;
         zh)
             printf '%s\n%s\n%s' \
                 "是否参与用户改进计划？" \
                 "当 moai 内部出错时，会显示隐去敏感内容的 Issue 草稿，并且每次发送前都会再问您。" \
-                '现在不会发送任何内容，随时可用 `moai participation off` 关闭。 [Y/n] '
+                '现在不会发送任何内容，随时可用 moai participation off 关闭。 [Y/n] '
             ;;
         *)
             printf '%s\n%s\n%s' \
                 "Take part in improving MoAI?" \
                 "When moai fails inside, it shows you a masked issue draft and asks each time before sending it." \
-                'Nothing is sent now, and `moai participation off` turns this off. [Y/n] '
+                'Nothing is sent now, and moai participation off turns this off. [Y/n] '
             ;;
     esac
 }
