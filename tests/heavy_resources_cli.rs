@@ -2599,3 +2599,156 @@ fn res_ac9_the_profile_of_the_main_checkout_is_the_one_read() {
     assert!(!p.second_waited, "{}", said(&p.second));
     assert!(cap_lines(&p.second).is_empty(), "{}", said(&p.second));
 }
+
+// The landing exemption through the real wiring (SPEC-20261128 AC-9): the exemption is asked at
+// `narrowed_offer` directly above, so a hold that handed the function the wrong `front` would
+// pass every test here. A registered leader session's `--full` run of `check affected` is the
+// landing of a hold in a repository whose profile caps `resources.max_slots` at 1: it keeps its
+// `--max 2` range and takes slot 1, the top slot of that range, while the same run without the
+// leader session queues in arrival order, is narrowed and can only take slot 0. The registry the
+// leader is confirmed against lives in the repository's own git folder, so each run confirms in
+// its own world.
+
+/// A host session id in the shape the registry accepts (the front tests' leader id).
+const LEADER: &str = "11111111-1111-4111-8111-111111111111";
+
+impl Narrow {
+    /// A Narrow whose repository also holds the smallest project a `check affected` run needs:
+    /// the fixture of [`Affected`] in a base commit and a change commit on top of it, with the
+    /// range between them. `Narrow::new` writes the profile before the commits, so the base
+    /// commit carries it; the change commit does not touch it, and the narrowing reads the
+    /// profile from the working tree, so the tracked copy changes nothing.
+    fn with_project() -> (Narrow, String) {
+        use common::git::{git, git_in};
+        let n = Narrow::new(Some(&capped(json!(1))));
+        for (rel, text) in [
+            ("README.md", "x\n"),
+            ("Cargo.toml", common::FIXTURE_MANIFEST),
+            ("src/update_models.rs", "// a\n"),
+            ("tests/update_command_cli.rs", "fn main() {}\n"),
+            ("tests/home_isolation_scan.rs", "fn main() {}\n"),
+            ("tests/common/mod.rs", "// helper\n"),
+            (
+                "tools/repo_scans.json",
+                r#"{"about":"fixture","scans":[
+  {"id":"home","checks":["cargo test --offline --locked --test home_isolation_scan"]}]}"#,
+            ),
+        ] {
+            write_file(&n.repo, rel, text.as_bytes());
+        }
+        git_in(&n.repo, &["add", "-A"]);
+        git_in(&n.repo, &["commit", "-q", "-m", "base"]);
+        let base = git(&n.repo, &["rev-parse", "HEAD"]);
+        write_file(&n.repo, "src/update_models.rs", b"// b\n");
+        git_in(&n.repo, &["add", "-A"]);
+        git_in(&n.repo, &["commit", "-q", "-m", "change"]);
+        let head = git(&n.repo, &["rev-parse", "HEAD"]);
+        (n, format!("{base}..{head}"))
+    }
+}
+
+/// The fake tools of a `check affected` run: the AC-8 fakes of [`FakeTools`], plus the `python3`
+/// fake the front tests put on their PATH — no step of this fixture calls it, and a call that
+/// ever did would land in the call log instead of reaching the machine's own interpreter.
+fn check_tools() -> FakeTools {
+    let tools = FakeTools::new();
+    let py = tools.dir.path().join("python3");
+    std::fs::write(
+        &py,
+        "#!/bin/sh\necho \"python3 $*\" >> \"$FAKE_CALLS\"\nexit 0\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+    tools
+}
+
+/// Registers the leader session `sid` of the repository of `n`, the way the front tests do.
+fn register_leader(n: &Narrow, sid: &str) {
+    let out = n
+        .command()
+        .env("CLAUDE_CODE_SESSION_ID", sid)
+        .args(["session-register", "--name", "leader", "--mode", "leader"])
+        .arg(&n.repo)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+}
+
+/// One `check affected <range> --full --max 2` run of the project in `n`, made by the session
+/// `sid` (`None`: with no session id at all) with the fake tools on its PATH. The run starts in
+/// the repository, in a process group of its own, bounded by the hang guard of [`Running`]; its
+/// output and its log folder come back together.
+fn full_check(n: &Narrow, tools: &FakeTools, range: &str, sid: Option<&str>) -> (Output, PathBuf) {
+    let logs = n.root.path().join("check-out");
+    std::fs::create_dir_all(&logs).unwrap();
+    let mut c = n.command();
+    c.current_dir(&n.repo)
+        .env("PATH", tools.path())
+        .env("FAKE_CALLS", tools.dir.path().join("calls.log"))
+        .arg("check")
+        .arg("affected")
+        .arg(range)
+        .args(["--dir"])
+        .arg(&n.repo)
+        .args(["--slot-dir"])
+        .arg(n.slots())
+        .args(["--out"])
+        .arg(&logs)
+        .args(["--max", "2"])
+        .arg("--full");
+    if let Some(sid) = sid {
+        c.env("CLAUDE_CODE_SESSION_ID", sid);
+    }
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let child = c.spawn().unwrap();
+    let group = child.id() as i32;
+    let run = Running {
+        child: Some(child),
+        group,
+    };
+    (run.finish(), logs)
+}
+
+#[test]
+fn res_ac9_a_leader_full_run_keeps_its_two_slots_where_the_same_run_without_one_is_narrowed() {
+    // The two runs share nothing: the second has its own repository, registry and slot folder,
+    // so the first can leave nothing behind that the second reads.
+    let (n, range) = Narrow::with_project();
+    let tools = check_tools();
+    register_leader(&n, LEADER);
+    let (out, logs) = full_check(&n, &tools, &range, Some(LEADER));
+    assert!(out.status.success(), "{} / {}", printed(&out), said(&out));
+    let log = read_text(&logs.join("heavy-slot.log"));
+    assert!(
+        log.contains("front place"),
+        "not the landing's place: {log}"
+    );
+    assert!(
+        log.contains("slot 1 taken by check-affected"),
+        "the landing did not keep its two slots: {log}"
+    );
+    assert!(
+        !log.contains("slot 0 taken by check-affected"),
+        "the landing was narrowed: {log}"
+    );
+
+    let (n, range) = Narrow::with_project();
+    let tools = check_tools();
+    let (out, logs) = full_check(&n, &tools, &range, None);
+    assert!(out.status.success(), "{} / {}", printed(&out), said(&out));
+    let log = read_text(&logs.join("heavy-slot.log"));
+    assert!(log.contains("arrival order"), "not an ordinary run: {log}");
+    assert!(
+        log.contains("slot 0 taken by check-affected"),
+        "the run without the leader session was not narrowed to one slot: {log}"
+    );
+    assert!(
+        !log.contains("slot 1 taken by check-affected"),
+        "the run without the leader session kept two slots: {log}"
+    );
+}
