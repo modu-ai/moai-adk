@@ -104,7 +104,10 @@ class RunnerPipelineTest(unittest.TestCase):
         native_run = runner.subprocess.run
 
         def adapter(argv, **kwargs):
-            if str(argv[0]) != "/synthetic/test-binary":
+            # A separator-free sentinel: a POSIX absolute path round-trips to backslashes on
+            # Windows, so the guard would miss it there and the real spawn would fail with
+            # WinError 2 (card C-910).
+            if str(argv[0]) != "synthetic-test-binary":
                 return native_run(argv, **kwargs)
             name = argv[1]
             if name == "index-build":
@@ -132,7 +135,7 @@ class RunnerPipelineTest(unittest.TestCase):
                 mock.patch.object(runner.baseline, "judge", return_value={"passed": True}), \
                 mock.patch.object(runner.subprocess, "run", side_effect=adapter):
             output = Path(tmp) / "results"
-            result = runner.run(Path("/synthetic/test-binary"), output)
+            result = runner.run("synthetic-test-binary", output)
             report = json.loads((output / "Graph.json").read_text())
             task = report["report"]["tasks"][0]
             self.assertEqual(task["hits"], ["src/related.rs", "src/seed.rs"])

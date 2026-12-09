@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import math
+import shutil
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -86,8 +87,15 @@ def baseline() -> dict:
     return json.loads((FIXTURES / "baseline.json").read_text(encoding="utf-8"))
 
 
+def rg_command() -> str:
+    """The rg a test puts on PATH — an extensionless shebang wrapper on POSIX, a .bat shim on
+    Windows — must be the one that runs; a bare "rg" on Windows would skip it and hit the real
+    toolchain (card C-910)."""
+    return shutil.which("rg") or "rg"
+
+
 def rg_version() -> str:
-    out = subprocess.run(["rg", "--no-config", "--version"], capture_output=True, text=True)
+    out = subprocess.run([rg_command(), "--no-config", "--version"], capture_output=True, text=True)
     if out.returncode != 0 or not out.stdout.splitlines():
         raise RuntimeError(f"rg version check failed: {out.stderr.strip()}")
     return out.stdout.splitlines()[0].strip()
@@ -97,7 +105,7 @@ def hit_files(pattern: str, source_root: Path) -> list[str]:
     """Search only the materialized immutable input, with deterministic file ids."""
     out = subprocess.run(
         [
-            "rg", "-l", "--fixed-strings", "--no-config", "--no-ignore",
+            rg_command(), "-l", "--fixed-strings", "--no-config", "--no-ignore",
             "--hidden", "--path-separator=/", "--", pattern, "src",
         ],
         cwd=source_root, capture_output=True, text=True, encoding="utf-8",

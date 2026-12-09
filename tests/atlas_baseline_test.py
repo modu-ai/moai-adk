@@ -251,6 +251,11 @@ class AtlasBaselineConsistency(unittest.TestCase):
                 encoding="utf-8",
             )
             wrapper.chmod(0o755)
+            if os.name == "nt":
+                # Windows CreateProcess never runs an extensionless shebang wrapper; the .bat
+                # shim forwards to the same driver through Python (card C-910).
+                (fake_bin / "rg.bat").write_text(
+                    f'@"{sys.executable}" -I "{driver}" %*\n', encoding="utf-8")
             environment = dict(os.environ, PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", ""))
             for arguments in ([], ["--build"]):
                 with self.subTest(arguments=arguments):
