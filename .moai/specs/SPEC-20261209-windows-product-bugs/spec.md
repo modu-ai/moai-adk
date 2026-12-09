@@ -24,18 +24,21 @@ none: 사용자 문서 변화는 없다. 문서화는 코드의 rustdoc 주석(c
 
 ## Requirements
 
-- REQ-1: When a skill package is digested on any platform, the `package_digest` shall build each digest name from the relative path's components joined with `/`, so Windows `\` separators are no longer refused as nonportable.
+- REQ-1: When a skill package is digested on any platform, the `package_digest` shall build each digest name from the relative path's components joined with `/`.
 - REQ-2 (REQ-1): IF a single path component itself contains `\` (a Unix file name), THEN the `package_digest` shall still refuse it as a nonportable package path.
-- REQ-3: When a message path is checked, the `check_path` shall skip filesystem lookups for prefix and root components and shall report a non-NotFound lookup error instead of swallowing it.
-- REQ-4: When a message directory is synced for durability, the `sync_directory` shall run the directory sync on Unix only and shall be a documented no-op on other platforms.
-- REQ-5: When a ledger backup is finalized, the `make_backup` shall flush it through a write-mode file handle so Windows `FlushFileBuffers` has the access it needs.
+- REQ-3: When a message path is checked, the `check_path` shall skip filesystem lookups for prefix and root components. · failure: none — a skipped component cannot yield a lookup error.
+- REQ-4: When a component lookup of a message path fails with an error other than NotFound, the `check_path` shall report that lookup error instead of swallowing it. · failure: none — reporting the error cannot itself fail.
+- REQ-5: When a message directory is synced for durability, the `sync_directory` shall run the directory sync on Unix only. · failure: none — other platforms take the documented no-op, which cannot fail.
+- REQ-6: When a ledger backup is finalized, the `make_backup` shall flush it through a write-mode file handle. · failure: none — a failed flush keeps the existing remove-and-report error path.
 
 ## Acceptance
 
-- AC-1 (REQ-1·REQ-2): 다이제스트 이름이 구성요소 기준 `/` 연결이고 구성요소 안 `\`는 여전히 거절된다 · verify: `cargo test --locked --offline --lib message_paths` (해당 단위 테스트가 있다면) 또는 코드 검토 + `cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings`
-- AC-2 (REQ-3·REQ-4): prefix/root 구성요소를 stat 하지 않고 unix에서만 디렉터리 sync가 돈다 · verify: `cargo clippy --target x86_64-pc-windows-msvc --all-targets -- -D warnings`
-- AC-3 (REQ-5): 백업 flush가 write 모드 핸들로 열린다 · verify: `cargo test --locked --offline --lib ledger::migrate`
-- AC-4 (전체): 이 호스트의 카드 체크가 통과한다 · verify: `moai check affected --card <base>..<head>` (READY에서 `result=PASS`)
+- AC-1 (REQ-1): 구성요소 기준 `/` 연결 이름으로 다이제스트가 만들어진다 · verify: `cargo test --locked --offline --lib package_digest`
+- AC-2 (REQ-2): 구성요소 안 `\`는 여전히 "nonportable package path"로 거절된다 · verify: `cargo test --locked --offline --lib package_digest`
+- AC-3 (REQ-3): prefix/root 구성요소는 stat 되지 않는다 · verify: `cargo test --locked --offline --lib message`
+- AC-4 (REQ-4): 비-NotFound 조회 오류가 삼켜지지 않고 보고된다 · verify: `cargo test --locked --offline --lib message`
+- AC-5 (REQ-5): 디렉터리 sync는 Unix에서만 돈다 · verify: `cargo test --locked --offline --lib message`
+- AC-6 (REQ-6): 백업 flush가 write 모드 핸들로 열린다 · verify: `cargo test --locked --offline --lib ledger::migrate`
 - Windows 실측(카드 기준 1)은 이 호스트에서 not_run: C-898 워크플로 또는 다음 릴리스 run에서 잰다.
 
 ## Scope
