@@ -424,10 +424,10 @@ fn copy_dir_std(from: &Path, to: &Path) -> std::io::Result<()> {
         } else if ty.is_file() {
             fs::copy(entry.path(), &dest)?;
         } else {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                format!("not a regular file or folder: {}", entry.path().display()),
-            ));
+            return Err(std::io::Error::other(format!(
+                "not a regular file or folder: {}",
+                entry.path().display()
+            )));
         }
     }
     Ok(())
