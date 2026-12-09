@@ -2524,6 +2524,35 @@
       "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
     },
     {
+      "id": "reads-project-route",
+      "always": true,
+      "tests": [
+        "tests/heavy_resources_cli.rs::res_ac11_the_route_step_offers_the_recommended_values_first_and_the_own_numbers_second",
+        "tests/heavy_resources_cli.rs::res_ac11_the_route_step_asks_once_for_each_differing_value_and_applies_only_the_pick",
+        "tests/heavy_resources_cli.rs::res_ac11_the_route_step_applies_nothing_when_the_question_is_declined_unanswered_or_not_interactive",
+        "tests/heavy_resources_cli.rs::res_ac11_the_final_report_and_the_completion_check_name_the_resource_outcomes"
+      ],
+      "test_targets": [
+        "heavy_resources_cli",
+        "plain_question_scan",
+        "repo_scans_table"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test heavy_resources_cli res_ac11"
+      ],
+      "rules": [
+        "tests/heavy_resources_cli.rs",
+        "tests/plain_question_scan.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/project.md"
+        }
+      ],
+      "rejects": "a project-route text change the res_ac11 route tests did not re-run on the changed tree (SPEC-20261128-resource-defaults)"
+    },
+    {
       "id": "product-version-labels",
       "always": true,
       "tests": [

@@ -118,8 +118,8 @@ pub fn run(args: Args) -> Result<Value, String> {
     if let (Some(choice), true) = (&choice, plan.apply_offered) {
         let apply = rd::build_apply_plan(choice, &g.inputs);
         out["choice"] = choice_json(choice, args.recommended);
-        out["plan_digest"] = rd::plan_digest(choice, &g.inputs, &apply)
-            .map_or(Value::Null, Value::from);
+        out["plan_digest"] =
+            rd::plan_digest(choice, &g.inputs, &apply).map_or(Value::Null, Value::from);
         out["apply"] = json!({
             "would_write": apply.would_write(),
             "keys": apply.changes,
