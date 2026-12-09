@@ -486,6 +486,11 @@ fn triggers_the_other_workflows_start_on_no_push_and_no_pull_request() {
         names(&["workflow_dispatch"]),
         "moai-label-sync.yml has no pull_request trigger"
     );
+    assert_eq!(
+        events(&format!("{WORKFLOW_DIR}/windows-check.yml")).0,
+        names(&["workflow_dispatch"]),
+        "windows-check.yml is started only by hand"
+    );
 }
 
 #[test]
@@ -502,7 +507,8 @@ fn triggers_every_workflow_file_is_judged_here() {
             "candidate-target.yml",
             "check-guard.yml",
             "moai-label-sync.yml",
-            "release.yml"
+            "release.yml",
+            "windows-check.yml"
         ],
         "a new workflow needs a trigger rule in this module first"
     );

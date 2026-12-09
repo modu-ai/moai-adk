@@ -1784,11 +1784,7 @@ fn windows_check_job_shape_is_one_bash_job_on_windows_2025() {
         &repo(WINDOWS_CHECK),
         windows_check_job_shape,
         &[
-            (
-                "windows-2025",
-                "windows-latest",
-                "`jobs.check.runs-on`",
-            ),
+            ("windows-2025", "windows-latest", "`jobs.check.runs-on`"),
             (
                 "timeout-minutes: 90",
                 "timeout-minutes: 30",
