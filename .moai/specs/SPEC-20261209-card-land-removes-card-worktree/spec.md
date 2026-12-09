@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261209-card-land-removes-card-worktree
 title: "card land가 랜딩 끝난 카드 워크트리를 조건이 모두 확인될 때만 지워요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
 parent: SPEC-20261123-cleanup-outbox
+approval:
+  by: user
+  at: 2026-12-09
+  basis: "사용자 지시(결정 로그 131행, 2026-12-09 KST, \"모두 추천대로 진행\")의 위임으로 리더가 추천(기본값)대로 승인했어요: USER-DECISION 노트 13748, 결정 로그 133행. 대상 SPEC-20261209-card-land-removes-card-worktree revision 1, head dbd4cc9aa71a5d799db73f52e57f9d2181110f8f. 리더가 이 digest를 moai spec show로 직접 읽었고 레인 agent-abraham이 같은 값을 다시 읽어 옮겨 적었어요."
+  digest: "sha256:02ac9d98037819b0c3d47ee1f829cda61869f52c21d3c56af71e0755e0264049"
 ---
 
 # card land가 랜딩 끝난 카드 워크트리를 조건이 모두 확인될 때만 지워요
@@ -91,6 +96,10 @@ All checks are Rust tests in temporary repositories and a temporary HOME; none t
 7. Run the pins and the scan tests; a changed `home_write_scan` row count means a new HOME call, so stop and review the design.
 8. READY: one `moai check affected --card <base>..<head>` on the head, the guard-mutant lines, and the dangerous-path run of AC-12 with its read-back values.
 9. Docs that quote the preserved place (`skills/moai/references/flows/next-flow.md`, `skills/moai/references/internal/build-slots.md`, the `card land` help text) go to a separate docs card.
+
+## Interview
+
+- none: 방향은 사용자가 2026-12-05에 "랜딩 때 자동 제거"로 정했고(결정 로그 2026-12-05 02:55Z 행), 이 SPEC의 승인 질문은 카드 노트 13747로 전달됐어요.
 
 ## Risks
 
