@@ -345,6 +345,16 @@ pub fn migrate_flow(flow: &str) -> String {
     }
 }
 
+/// REQ-1 of SPEC-20261209-next-flow-rename: a stored work flow that still carries the old
+/// value `m-flow` and a preview that rewrites it to `next-flow` is the migration itself,
+/// never a user edit — whatever the baseline holds, the apply writes the migrated value.
+fn flow_migration(current: Option<&Value>, desired: Option<&Value>) -> bool {
+    fn flow(v: Option<&Value>) -> Option<&str> {
+        v.and_then(|x| x.get("flow")).and_then(Value::as_str)
+    }
+    flow(current) == Some("m-flow") && flow(desired) == Some("next-flow")
+}
+
 /// The `work_flow` key: one of [`WORK_FLOWS`] and, when named, the integration branch every
 /// card branch starts from.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1130,7 +1140,9 @@ fn compute_delta(
             } else {
                 KeyDecision::Apply
             }
-        } else if key == "hosts" && retired_hosts_update(active, c, d) {
+        } else if (key == "hosts" && retired_hosts_update(active, c, d))
+            || (key == "work_flow" && flow_migration(c, d))
+        {
             KeyDecision::Apply
         } else {
             decide(b, c, d)

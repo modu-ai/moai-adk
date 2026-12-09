@@ -967,9 +967,15 @@ fn pick_a_saved_value_stays_through_a_project_plan_and_apply_that_carries_it() {
     let first = p.profile();
     fs::remove_file(p.profile_path()).unwrap();
     p.plan_and_apply(&first);
-    // The apply adds the detected facts and changes no answer of the input.
+    // The apply adds the detected facts and changes no answer of the input — except the
+    // flow value: the preview migrates a stored old value to `next-flow`
+    // (SPEC-20261209-next-flow-rename REQ-1), so the apply writes the migrated value.
     let applied = p.profile();
-    for (key, value) in first.as_object().unwrap() {
+    let mut migrated = first.clone();
+    if migrated["work_flow"]["flow"] == json!("m-flow") {
+        migrated["work_flow"]["flow"] = json!("next-flow");
+    }
+    for (key, value) in migrated.as_object().unwrap() {
         assert_eq!(&applied[key], value, "{key}: {applied}");
     }
     p.ok(&["set", "nonstop"]);
