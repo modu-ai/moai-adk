@@ -365,8 +365,20 @@ fn dirty(wt: &Path) {
     fs::remove_file(wt.join("d.txt")).unwrap();
     fs::write(wt.join("new.txt"), "new\n").unwrap();
     fs::write(wt.join("scratch.log"), "ignored\n").unwrap();
-    fs::create_dir_all(wt.join(".moai/state")).unwrap();
-    fs::write(wt.join(".moai/state/cache.json"), "{}\n").unwrap();
+    write_cache(wt);
+}
+
+/// The path of a tool cache file, relative to the worktree, under the runtime state folder (the
+/// folder name comes from the resolver).
+fn cache_rel(wt: &Path) -> String {
+    moai_cli::state_root::rel(wt, "state/cache.json")
+}
+
+/// Makes the tool cache file untracked in the worktree.
+fn write_cache(wt: &Path) {
+    let file = wt.join(cache_rel(wt));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, "{}\n").unwrap();
 }
 
 /// A credential-shaped value, built at run time so that no source line holds one.
@@ -419,7 +431,7 @@ fn ac1_the_leader_commits_the_uncommitted_work_as_one_commit() {
     // file stays deleted, the stash is empty and the work tree is clean but for the ignored files.
     assert!(w.wt.join("new.txt").is_file());
     assert!(w.wt.join("scratch.log").is_file());
-    assert!(w.wt.join(".moai/state/cache.json").is_file());
+    assert!(w.wt.join(cache_rel(&w.wt)).is_file());
     assert!(!w.wt.join("d.txt").exists());
     assert_eq!(git(&w.wt, &["stash", "list"]).trim(), "");
     assert_eq!(
@@ -429,7 +441,7 @@ fn ac1_the_leader_commits_the_uncommitted_work_as_one_commit() {
         )
         .lines()
         .collect::<Vec<_>>(),
-        ["?? .moai/state/cache.json"],
+        [format!("?? {}", cache_rel(&w.wt))],
         "only the tool cache stays untracked"
     );
 
@@ -608,8 +620,7 @@ fn ac5_a_clean_worktree_has_nothing_to_rescue() {
     w.register_leader(&sid(LEADER));
     let card = w.taken(&sid(1), &w.wt);
     fs::write(w.wt.join("scratch.log"), "ignored\n").unwrap();
-    fs::create_dir_all(w.wt.join(".moai/state")).unwrap();
-    fs::write(w.wt.join(".moai/state/cache.json"), "{}\n").unwrap();
+    write_cache(&w.wt);
     w.end_lease(&card);
     let before = w.state();
 
