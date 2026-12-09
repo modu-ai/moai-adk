@@ -625,6 +625,63 @@ fn a_failed_wide_check_refuses_the_join_before_any_write() {
     assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
 }
 
+// ---- AC-4: the tip moved during the wide check --------------------------------------------------
+
+/// SPEC-20261209-land-join-shared-files AC-4 (REQ-4, D-6): the seam check moves the
+/// integration branch while the wide check runs, so the final re-entry finds the stale branch
+/// stale again; the joined-once guard refuses the second join in the same call, nothing is
+/// written, and the rerun the refusal names joins on the new tip.
+#[test]
+fn a_tip_move_during_the_wide_check_refuses_without_a_second_join() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    // A stale head: only a head the tip does not hold on its first-parent line is joined
+    // internally, and only its join runs the wide check the seam program stands in for.
+    let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
+    w.pass(&card, &head);
+    let new_tip = w.lane(&tip, &[("notes/other.md", "o\n")]);
+    let state = w.card_state(&card);
+    let since = w.last_event();
+
+    // The seam check records its range, moves `integ` to `new_tip`, and exits 0: the wide
+    // check succeeds, but the tip it judged is gone by the time the final re-entry runs.
+    let log = w.scripts.path().join("move-check.log");
+    let check = w.script(
+        "move-check.sh",
+        &format!(
+            "#!/bin/sh\necho \"$1\" >> '{log}'\n'{git}' -C '{project}' update-ref \
+             refs/heads/integ '{new_tip}'\nexit 0\n",
+            log = log.display(),
+            git = real_git().display(),
+            project = w.project.display(),
+            new_tip = new_tip,
+        ),
+    );
+    let env = vec![("MOAI_TEST_LAND_CHECK", check.into_os_string())];
+
+    let (_, message) = refusal(&w.land(Some(S_LEAD), &card, &head, &env));
+    assert!(
+        message.contains("builds no second join"),
+        "the joined-once guard is named: {message}"
+    );
+    assert!(
+        message.contains("run the same call again"),
+        "the rerun is named: {message}"
+    );
+    assert_eq!(w.integ(), new_tip, "the seam's move stands");
+    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
+
+    // The rerun the refusal names joins on the new tip: the seam's move is idempotent.
+    let r = result(&w.land(Some(S_LEAD), &card, &head, &env));
+    assert_eq!(&r["moved"], &json!(true), "{r}");
+    assert_eq!(&r["closed"], &json!(true), "{r}");
+    assert_eq!(r["join_of"], json!(head), "{r}");
+    assert_eq!(w.integ(), r["join"], "the branch moved to the join commit");
+}
+
 // ---- AC-4: the tip moved under the join ---------------------------------------------------------
 
 /// SPEC-20261209-land-join-shared-files AC-4 (REQ-4): a git wrapper that moves the branch at
