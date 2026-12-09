@@ -109,6 +109,23 @@
 
 	/* Body prose stays about 720px wide (C-881); this is Starlight's own default, pinned. */
 	--sl-content-width: 45rem;
+
+	/*
+	 * Body text sits at the left edge of the content area. Starlight's `.sl-container` centres
+	 * itself from 72rem up with `margin-inline: var(--sl-content-margin-inline, auto)`, so a
+	 * zero here keeps the 45rem column against the sidebar on wide screens.
+	 */
+	--sl-content-margin-inline: 0;
+}
+
+/*
+ * A page with a table of contents sets the same variable to `auto 0` on its own `.main-pane`
+ * (starlight TwoColumnContent), which would win over the `:root` value above and push the
+ * column to the right of the pane. The doubled class outranks that rule whatever the order of
+ * the two style sheets.
+ */
+:root[data-has-sidebar][data-has-toc] .main-pane.main-pane {
+	--sl-content-margin-inline: 0;
 }
 
 :root[data-theme='light'],
@@ -227,11 +244,20 @@ h1#_top,
 
 /*
  * Korean text breaks between words (REQ-16). A word longer than its line may still break,
- * so that no page gets wider.
+ * so that no page gets wider. `break-word` breaks only when a word cannot fit its line;
+ * `anywhere` also shrank the minimum width of a table column, so the narrow first column of a
+ * table cut a code word letter by letter.
  */
 :lang(ko) {
 	word-break: keep-all;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
+}
+
+/* A code word in a table (route, command, path) stays on one line. */
+.sl-markdown-content table code {
+	white-space: nowrap;
+	overflow-wrap: normal;
+	word-break: normal;
 }
 
 /*
