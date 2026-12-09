@@ -2083,6 +2083,7 @@
         "docs_installer_paths",
         "git_hooks_cli",
         "html_report_skill",
+        "install_archive_cli",
         "integration_guard_install",
         "launcher_reads_models",
         "launcher_retire_role_flags",
@@ -2116,6 +2117,7 @@
         "tests/docs_installer_paths.rs",
         "tests/git_hooks_cli.rs",
         "tests/html_report_skill.rs",
+        "tests/install_archive_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/card/github_cli.rs",
         "tests/card/github_product_templates.rs",
@@ -3026,6 +3028,7 @@
       ],
       "test_targets": [
         "build_commit_cli",
+        "install_archive_cli",
         "repo_scans_table",
         "workflow_ci_steps"
       ],
@@ -3036,7 +3039,8 @@
         "tests/card/github_yaml_read.rs",
         "tests/repo_scans_table.rs",
         "tests/workflow_ci_steps.rs",
-        "tests/build_commit_cli.rs"
+        "tests/build_commit_cli.rs",
+        "tests/install_archive_cli.rs"
       ],
       "scope": [
         {

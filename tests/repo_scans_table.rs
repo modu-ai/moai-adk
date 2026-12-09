@@ -88,6 +88,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "read_dir of the temporary world it built (before/after trees); reads the named src/hook_bash_boundary.rs",
     ),
     (
+        "tests/install_archive_cli.rs",
+        "read_dir walks only the test's own temporary folders (the build folder it makes, the folder its archive is unpacked into and its temporary HOME); reads the named .github/workflows/release.yml and runs the named install/install.sh, which the reads- scans cover, and walks no checked-in tree",
+    ),
+    (
         "tests/install_script_cli.rs",
         "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
     ),
@@ -826,6 +830,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/home_write_cli.rs",
         &["HEADVER", ".github/moai/labels.yml", "src/worktree.rs"],
         "HEADVER and the labels file are written into temporary projects; src/worktree.rs is a write-scope text in a record handed to `worktree-plan`, never opened",
+    ),
+    (
+        "tests/install_archive_cli.rs",
+        &["skills/moai", "skills/moai/SKILL.md"],
+        "the `skills/` folder of the temporary build folder the test makes, written there as a fixture that the packed archive must carry; never read from the checkout",
     ),
     (
         "tests/install_script_cli.rs",

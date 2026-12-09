@@ -361,13 +361,19 @@ mod run {
     use std::sync::OnceLock;
     use tempfile::TempDir;
 
+    /// The state folder of this generation under `home`, found through the product's resolver so
+    /// that no test spells the folder name.
+    fn state_root(home: &std::path::Path) -> std::path::PathBuf {
+        moai_cli::home_root::path(home)
+    }
+
     /// What a step may find on PATH: the system tools and nothing from the machine's own PATH.
     const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
     /// The fake `moai` the archive carries: `install-inspect`, `--version` and `language-set` in
     /// miniature, the way `tests/install_script_cli.rs` fakes it (copied, not imported).
     const FAKE_MOAI: &str = r#"#!/bin/sh
-state_root="$HOME/.moai"
+state_root="@STATE_ROOT@"
 case "$1" in
   install-inspect)
     printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":null,"generation":"absent"},"writes":false}}\n' "$state_root"
@@ -499,7 +505,10 @@ esac
         fn fake_binary(&self, exe: &str) {
             write_executable(
                 &self.dir.join("target/release").join(exe),
-                &FAKE_MOAI.replace("@VERSION@", VERSION),
+                &FAKE_MOAI.replace("@VERSION@", VERSION).replace(
+                    "@STATE_ROOT@",
+                    &state_root(&self.home).display().to_string(),
+                ),
             );
         }
 
@@ -1079,7 +1088,7 @@ exit 0
             text_of(&run)
         );
 
-        let folder = work.home.join(".moai/versions").join(VERSION);
+        let folder = state_root(&work.home).join("versions").join(VERSION);
         let bin = folder.join("bin/moai");
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(

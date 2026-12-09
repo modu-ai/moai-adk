@@ -154,4 +154,8 @@ Notes on the scope, outside the path lines: in `release.yml` the `build` job gai
 
 ## Result
 
-(구현 전)
+구현 중이에요(완료 결과는 SYNC에서 채워요).
+
+### 관찰과 승인된 범위 밖 쓰기
+
+- 새 테스트 파일 `tests/install_archive_cli.rs`는 카드 체크의 `test_tables` 단계가 저장소 표에 등록하라고 요구했어요. 형제 테스트와 같은 방식으로 `tools/repo_scans.json`(공유 파일, `card line-lease`로 한 번 쓰고 돌려줬어요: `reads-shipped-files`와 `reads-workflow-ci-steps`의 `test_targets`와 `rules`에 이 테스트를 더한 5줄, 지운 것은 쉼표를 붙이려고 다시 쓴 마지막 항목 1줄뿐이에요)와 `tests/repo_scans_table.rs`(`EXEMPT`·`FILE_READ_EXEMPT` 행 하나씩, 임시 프로젝트 경로에만 걸어요)를 썼어요. 이 두 경로는 승인된 Scope에 없어서 리더에게 물었고, 리더가 기본값(SPEC을 개정하지 않고 Result에 적기)으로 답했어요(사용자 위임 결정 131, 카드 노트 13754).
