@@ -98,7 +98,7 @@ fn git_reason(stderr: &str) -> &str {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(args)
         .current_dir(dir)
         .stdin(Stdio::null())

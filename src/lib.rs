@@ -146,6 +146,7 @@ pub mod parity;
 pub mod plan;
 pub mod pr_link;
 pub mod profile;
+pub mod program;
 pub mod progress;
 pub mod project_check;
 pub mod project_ci;

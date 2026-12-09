@@ -105,7 +105,7 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String> {
 
 /// [`git`] without trimming: the output exactly as git wrote it.
 fn git_raw(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .env("GIT_TERMINAL_PROMPT", "0")

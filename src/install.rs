@@ -147,7 +147,14 @@ fn portable_word(s: &str) -> bool {
 
 fn is_windows_absolute(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+    // A leading double backslash is the UNC rooted form (SPEC-20261209-install-verbatim-path
+    // AC-1): the stripped UNC variant of a real install location must validate. The secret
+    // and control rules below are unchanged by this.
+    (b.len() >= 2 && b[0] == b'\\' && b[1] == b'\\')
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && (b[2] == b'\\' || b[2] == b'/'))
 }
 
 /// The rule of `binary_path`: a folder such as `disk-1` or `task-board` is no key, so `sk-`
@@ -255,6 +262,19 @@ fn normalize_home(canonical_home: &Path, canonical_exe: &Path) -> Result<String>
         }
     }
     Ok(abs)
+}
+
+/// Strips, once and only at the start, the verbatim prefixes `fs::canonicalize` returns on
+/// Windows (SPEC-20261209-install-verbatim-path REQ-1): the device form (`\\?\C:\...`) loses
+/// the prefix, the UNC form (`\\?\UNC\srv\share\...`) keeps its leading double backslash.
+/// Any other path returns unchanged, so the receipt validates ordinary rooted paths and two
+/// spellings of one location strip to one string (REQ-2).
+fn plain_windows_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        // The leading two backslashes are the UNC form's own; only `?\UNC\` goes.
+        return std::borrow::Cow::Owned(format!(r"\\{rest}"));
+    }
+    std::borrow::Cow::Borrowed(path.strip_prefix(r"\\?\").unwrap_or(path))
 }
 
 /// Expands a receipt's `~` token against `home`, for comparison only.
@@ -552,6 +572,14 @@ pub fn plan_receipt(
         return Err("binary path is not a regular file".into());
     }
     let canonical_exe = identity_exe(canonical_exe);
+    // SPEC-20261209-install-verbatim-path REQ-1: on Windows `fs::canonicalize` returns the
+    // verbatim `\\?\` form, which the receipt's rooted-path rule refuses; strip it once at
+    // the start so `binary_path`, the digest and the install id all see the ordinary form
+    // of the same location (REQ-2). A non-UTF-8 path stays and is refused below, as before.
+    let canonical_exe = canonical_exe
+        .to_str()
+        .map(|p| std::path::PathBuf::from(plain_windows_path(p).into_owned()))
+        .unwrap_or(canonical_exe);
     let canonical_home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
     let version = env!("CARGO_PKG_VERSION").to_string();
     let receipt = InstallReceipt {
@@ -1439,5 +1467,57 @@ mod generation_tests {
     fn the_probe_output_caps_are_pinned() {
         assert_eq!(super::PROBE_LINE_CAP, 200);
         assert_eq!(super::PROBE_STDOUT_CAP, 4096);
+    }
+}
+
+#[cfg(test)]
+mod plain_windows_path_tests {
+    use super::plain_windows_path;
+
+    /// REQ-1 (SPEC-20261209-install-verbatim-path): the verbatim prefixes a Windows
+    /// `fs::canonicalize` returns strip exactly once, at the start only — the device
+    /// form loses the prefix, the UNC form keeps a leading double backslash — and a
+    /// path without the prefix returns unchanged.
+    #[test]
+    fn verbatim_prefixes_strip_once_at_the_start() {
+        assert_eq!(plain_windows_path(r"\\?\C:\x\moai.exe"), r"C:\x\moai.exe");
+        assert_eq!(
+            plain_windows_path(r"\\?\UNC\srv\share\moai.exe"),
+            r"\\srv\share\moai.exe"
+        );
+        assert_eq!(plain_windows_path(r"C:\x\moai.exe"), r"C:\x\moai.exe");
+        assert_eq!(plain_windows_path(r"/home/u/moai"), r"/home/u/moai");
+    }
+
+    /// REQ-1: a prefix-shaped sequence that is not at the start is content, not a
+    /// prefix, and stays exactly as it is.
+    #[test]
+    fn a_prefix_shape_past_the_start_is_content() {
+        assert_eq!(
+            plain_windows_path(r"C:\dir\\?\weird.exe"),
+            r"C:\dir\\?\weird.exe"
+        );
+        assert_eq!(
+            plain_windows_path(r"\\?\UNC\a\b\\?\UNC\c\d"),
+            r"\\a\b\\?\UNC\c\d"
+        );
+    }
+
+    /// REQ-2 (SPEC-20261209-install-verbatim-path): the verbatim and plain spellings
+    /// of one location strip to one identical string, so the receipt's `binary_path`
+    /// and the install id do not depend on the spelling — and the stripped forms pass
+    /// the receipt's own rooted-path rule unchanged.
+    #[test]
+    fn one_location_strips_to_one_string_that_validates() {
+        assert_eq!(
+            plain_windows_path(r"\\?\C:\Users\me\AppData\Local\Temp\moai.exe"),
+            plain_windows_path(r"C:\Users\me\AppData\Local\Temp\moai.exe")
+        );
+        assert!(super::valid_binary_path(
+            plain_windows_path(r"\\?\C:\Users\me\AppData\Local\Temp\moai.exe").as_ref()
+        ));
+        assert!(super::valid_binary_path(
+            plain_windows_path(r"\\?\UNC\srv\share\moai.exe").as_ref()
+        ));
     }
 }
