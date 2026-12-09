@@ -1164,9 +1164,9 @@ const SETTINGS_LOCAL_RECEIPT: &str = "manifests/claude-settings-local.json";
 const SETTINGS_LIMIT: u64 = 262_144;
 
 pub(crate) fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::symlink_metadata(path) {
+    match crate::apply::retrying_transient(|| fs::symlink_metadata(path)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(format!("target metadata unavailable ({e})")),
         Ok(m) if m.file_type().is_symlink() => Err("symlink target refused".into()),
         Ok(m) if !m.is_file() || m.len() > SETTINGS_LIMIT => {
             Err("target is not a bounded regular file".into())
