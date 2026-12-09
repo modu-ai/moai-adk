@@ -20,16 +20,35 @@ use tempfile::TempDir;
 /// the given HTTP status envelope answers it. The calls file records every
 /// call (the URL and the count are pinned).
 fn install_stub_gh(dir: &Path, tag: &str, status: u16, calls: &Path) -> PathBuf {
-    let path = dir.join(format!("gh-{tag}"));
-    let script = format!(
-        "#!/bin/sh\necho \"$@\" >> {calls}\nprintf 'HTTP/1.1 {status} OK\\n\\n{{}}\\n'\n",
-        calls = calls.display(),
-    );
-    fs::write(&path, script).unwrap();
-    make_executable(&path);
-    path
+    // Windows cannot start an extension-less script, so there the stub is a `.cmd` batch that
+    // records the call and prints the same HTTP response (CRLF is the standard spelling).
+    #[cfg(windows)]
+    {
+        let path = dir.join(format!("gh-{tag}.cmd"));
+        fs::write(
+            &path,
+            format!(
+                "@echo off\r\necho %* >> \"{}\"\r\n(echo HTTP/1.1 {status} OK\r\necho.\r\necho {{}}\r\n)\r\n",
+                calls.display(),
+            ),
+        )
+        .unwrap();
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        let path = dir.join(format!("gh-{tag}"));
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> {calls}\nprintf 'HTTP/1.1 {status} OK\\n\\n{{}}\\n'\n",
+            calls = calls.display(),
+        );
+        fs::write(&path, script).unwrap();
+        make_executable(&path);
+        path
+    }
 }
 
+#[cfg(unix)]
 fn make_executable(path: &Path) {
     #[cfg(unix)]
     {
@@ -182,23 +201,16 @@ fn dismiss_on_a_home_with_the_earlier_folder_writes_under_moai_only() {
     assert_eq!(fs::read_dir(&earlier).unwrap().count(), 0);
 }
 
-/// A read-only state folder: the write is refused, `--dismiss` exits 0,
-/// keeps the one shape and carries the refusal's reason.
+/// A refused write: the marker path is pre-filled with a folder, so the write fails the same
+/// way on every platform, `--dismiss` exits 0, keeps the one shape and carries the reason.
 #[test]
 fn dismiss_on_a_read_only_home_reports_the_refused_write() {
     let home = TempHome::new();
     let v = dismiss(&home);
     assert_eq!(v["dismissed"]["written"], json!(true), "{v}");
-    #[cfg(unix)]
     let state = home.path().join(moai_cli::home_root::MOAI_DIR);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::remove_file(state.join("star-ask-dismissed")).unwrap();
-        let mut perms = fs::metadata(&state).unwrap().permissions();
-        perms.set_mode(0o555);
-        fs::set_permissions(&state, perms).unwrap();
-    }
+    fs::remove_file(state.join("star-ask-dismissed")).unwrap();
+    fs::create_dir(state.join("star-ask-dismissed")).unwrap();
     let v = dismiss(&home);
     assert_eq!(v["dismissed"]["written"], json!(false), "{v}");
     let reason = v["dismissed"]["reason"].as_str().unwrap_or_default();
@@ -206,11 +218,4 @@ fn dismiss_on_a_read_only_home_reports_the_refused_write() {
         reason.contains("cannot be written"),
         "the reason carries the refusal: {v}"
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = fs::metadata(&state).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&state, perms).unwrap();
-    }
 }
