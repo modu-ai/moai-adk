@@ -35,14 +35,11 @@ fn the_cargo_config_turns_incremental_off() {
 
 /// A PATH with the real `git` and the system tools only.
 fn path_with_git() -> String {
-    let dir = Command::new("sh")
-        .args(["-c", "dirname \"$(command -v git)\""])
-        .output()
-        .unwrap();
-    format!(
-        "{}:/usr/bin:/bin",
-        String::from_utf8_lossy(&dir.stdout).trim()
-    )
+    let dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    common::git::path_env_with(&[&dir])
 }
 
 /// REQ-8: in a repository whose only integration branch is the local `v4` and that has

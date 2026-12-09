@@ -219,15 +219,11 @@ impl Run {
         sid: Option<&str>,
     ) -> Value {
         let tests = "update_models_cli:t_a update_models_cli:t_b other_plain:t_c";
-        let git_dir = Command::new("sh")
-            .args(["-c", "dirname \"$(command -v git)\""])
-            .output()
-            .unwrap();
-        let path = format!(
-            "{}:{}:/usr/bin:/bin",
-            self.tools.path().display(),
-            String::from_utf8_lossy(&git_dir.stdout).trim()
-        );
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
+        let path = common::git::path_env_with(&[self.tools.path(), &git_dir]);
         let mut cmd = Command::new(BIN);
         cmd.args(["check", "affected", range, "--dir"])
             .arg(fx.root())
@@ -621,15 +617,11 @@ fn a_second_run_of_the_same_inputs_waits_and_reuses_the_first() {
     let fx = Fixture::code();
     let r = Run::new();
     let tests = "update_models_cli:t_a update_models_cli:t_b other_plain:t_c";
-    let git_dir = Command::new("sh")
-        .args(["-c", "dirname \"$(command -v git)\""])
-        .output()
-        .unwrap();
-    let path = format!(
-        "{}:{}:/usr/bin:/bin",
-        r.tools.path().display(),
-        String::from_utf8_lossy(&git_dir.stdout).trim()
-    );
+    let git_dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    let path = common::git::path_env_with(&[r.tools.path(), &git_dir]);
     let mut first = Command::new(BIN);
     first
         .args(["check", "affected", &fx.range(), "--dir"])

@@ -138,15 +138,11 @@ impl Tools {
 
     /// PATH with the fakes first and only `git` and the system's shell tools after them.
     fn path(&self) -> String {
-        let git_dir = Command::new("sh")
-            .args(["-c", "dirname \"$(command -v git)\""])
-            .output()
-            .unwrap();
-        format!(
-            "{}:{}:/usr/bin:/bin",
-            self.dir.path().display(),
-            String::from_utf8_lossy(&git_dir.stdout).trim()
-        )
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
+        common::git::path_env_with(&[self.dir.path(), &git_dir])
     }
 }
 

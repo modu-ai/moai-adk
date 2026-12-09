@@ -237,15 +237,11 @@ impl Run {
     }
 
     fn command(&self, fx: &Fixture) -> Command {
-        let git_dir = Command::new("sh")
-            .args(["-c", "dirname \"$(command -v git)\""])
-            .output()
-            .unwrap();
-        let path = format!(
-            "{}:{}:/usr/bin:/bin",
-            self.tools.path().display(),
-            String::from_utf8_lossy(&git_dir.stdout).trim()
-        );
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
+        let path = common::git::path_env_with(&[self.tools.path(), &git_dir]);
         let mut cmd = moai_check(fx, self.slots.path(), self.out.path(), self.home.path());
         cmd.env("PATH", path)
             .env("PROBE_OUT", self.probe())
@@ -860,7 +856,7 @@ fn windows_stand_ins_create_the_named_files() {
                 .args(&args)
                 .current_dir(work.path())
                 .env("HOME", r.home.path())
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", common::git::path_env())
                 .stdin(Stdio::null())
                 .output()
                 .unwrap_or_else(|e| panic!("{program} {args:?}: {e}"));
@@ -925,7 +921,7 @@ fn windows_only_type_error_fails_the_step() {
     let cargo_home = tempfile::tempdir().unwrap();
     let mut cmd = moai_check(&fx, slots.path(), out.path(), home.path());
     common::cargo::without_wrapper(&mut cmd);
-    cmd.env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+    cmd.env("PATH", common::git::path_env_with(&[&bin]))
         .env("CARGO_HOME", cargo_home.path());
     for name in [
         "CARGO_TARGET_DIR",
