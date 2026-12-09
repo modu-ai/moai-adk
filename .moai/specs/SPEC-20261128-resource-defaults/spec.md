@@ -143,3 +143,26 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-10 | macOS의 코어 종류는 보여 주기만 하고, cgroup은 읽지 않아요. 다른 안: cgroup 읽기 추가 | 식을 바꿀 측정이 없어요 | 후속 SPEC |
 | D-11 | 컴퓨터에서 읽은 값만 `measured`, 모든 추천은 `unverified_estimate`로 표시해요. 다른 안: 스레드 4를 `measured`로 | 측정이 기계 한 대뿐이에요 | 표시를 바꿔요 |
 | D-12 | 하나의 SPEC으로 가고, 새 부하 측정은 돌리지 않으며 지금 컴퓨터의 운영 값은 바꾸지 않아요 | 기존 측정을 다시 써요. 공유 컴퓨터에 부하를 더하지 않아요 | 측정이나 분할은 새 SPEC |
+
+## Result
+
+작업은 브랜치 `spec/resource-defaults-20261208`에서 끝났어요. head는 `922eb7037423e07e784134b498e5856aa3456f78`이고, Plan의 구현 단계(1~8과 정리)가 모두 커밋됐어요. cargo 명령은 모두 heavy slot 안에서 돌았어요.
+
+커밋(Plan 단계 순서): `4172720482`(1 읽기·추천 함수), `b76b36fcab`(2 resource-plan, 도움말 골든 4개), `42eafea4e0`(3 resource-apply), `d530045359`(4 저장한 테스트 스레드 읽기), `fb827b88d8`(6a 프로필 키 `resources.max_slots`), `15aed1f5de`(6b 슬롯 범위 좁히기), `2013a27c02`(6b의 랜딩 제외를 실제 배선으로 고정), `6d6d6ee7a5`(5 설정·출처 줄), `606012dc61`(7 /moai project 자원 단계), `51e93c80ad`(8 `src/ops/check.rs` 문구), `f1d05ce46f`(9 문서 사이트 네 곳), `922eb70374`(10 호스트 읽기 공유와 plan 배선).
+
+바뀐 경로는 이 SPEC 파일과 Scope의 write 경로예요: `src/resource_defaults.rs`, `src/ops/resource_plan.rs`, `src/ops/resource_apply.rs`, `tests/heavy_resources_cli.rs`, `src/heavy_slot.rs`, `src/check_affected.rs`, `src/check_fast.rs`, `src/audit_prep.rs`, `src/ops/check.rs`, `skills/moai/workflows/project.md`, `skills/moai/references/internal/build-slots.md`, `skills/moai/references/source-manifest.json`, docs-site 명령 표 4곳(reference, ko, ja, zh), 공유 파일 `src/lib.rs`, `src/help.rs`, `src/profile.rs`. 공유 파일 다섯(`src/lib.rs`, `src/help.rs`, `src/profile.rs`, `skills/moai/references/source-manifest.json`, `tests/fixtures/help/*.txt`)은 card line-lease로 썼어요. 가운데 특별한 둘: `tools/repo_scans.json`은 항목을 더할 필요가 없었어요 — res_ac11 라우트 테스트가 `include_str!` 없이 실행 때 글을 읽어요. `tests/fixtures/help/*.txt`은 두 명령을 등록하는 커밋(`b76b36fcab`, `42eafea4e0`)에서 골든 4개에 두 명령 줄을 더했고, 그 뒤로는 골든이 이미 맞아서 레인이 고칠 편집이 필요 없었어요.
+
+확인 실행(요약 줄은 카드 노트와 각 커밋 메시지에서 그대로 옮겼어요):
+
+- res_ac 필터 세트(`tests/heavy_resources_cli.rs`; AC-3만 lib 테스트라 빠져요): 6b 트리(`15aed1f5de`)에서 res_ac 필터 전체 exit 0, `76 tests run: 76 passed`; `2013a27c02` 트리에서 AC-9 필터(`test(/res_ac9_/)`) `10 tests run: 10 passed`와 새 테스트 단독 `1 test run: 1 passed`; `6d6d6ee7a5` 트리에서 빨간 5/6(예상) 뒤 res_ac10 `6/6`, AC-8+9+10 `31/31`; `606012dc61` 트리에서 AC-11 검증 명령 `cargo nextest run --locked --offline --no-tests=fail --test heavy_resources_cli --test plain_question_scan --test secret_deny_cli --test product_cli -E 'test(/res_ac11_/) | binary(plain_question_scan) | binary(secret_deny_cli) | binary(product_cli)'`가 `100/100`(매니페스트 갱신 뒤), AC-8+9+10 `31/31`; 마지막 트리(`922eb70374`)에서 res_ac/res_rd 필터 `88/88`(패리티 테스트 포함)이에요. AC-1~AC-11의 CLI 필터가 고르는 테스트는 이 세트 실행에 다 담겨요.
+- lib 필터(AC-3의 res_ac3_ 테스트 6개는 `src/resource_defaults.rs`에 있어요): `--lib -E 'test(/heavy_slot::/) | test(/resource_defaults::tests::/)'`로 exit 0, `159 tests run: 159 passed, 2384 skipped`; 마지막 트리에서 lib 필터 `159/159`예요.
+- 이웃 세트(`--test heavy_slot_cli --test heavy_slot_share_cli --test heavy_slot_fifo_cli --test heavy_slot_front_cli --test check_affected_one_slot --test cli_text_citations`): exit 0, `143 tests run: 143 passed, 0 skipped`; `6d6d6ee7a5` 트리에서도 `143/143`이에요.
+- 문서 동기화 테스트(`docs_sync_cli`): `f1d05ce46f` 트리에서 `11/11` 통과, 그 뒤 사이트 전체 문서 동기화가 81 fresh, 0 stale을 읽었어요.
+- clippy(`cargo clippy --offline --locked --all-targets -- -D warnings`): 기록된 모든 트리에서 종료 0이어요.
+- 초기 1~3단계(노트 기록): 단계마다 해당 테스트와 clippy가 통과했고, help·스캔·자원 테스트 묶음 158개도 통과했어요.
+
+not_run: AC-13 위험 경로 실측(임시 `XDG_CACHE_HOME`에서 symlink 대상 거절, 이전 폴더 이어받기, 백업)과 AC-14 카드 체크(`moai check affected --card <base>..<head>`), 가드 뮤턴트 줄은 READY에서 레인이 다음에 돌려요. AC-12는 READY 직전에 명령을 다시 돌렸어요: `cargo nextest run --locked --offline --test help_layout` — `Summary [   8.254s] 14 tests run: 14 passed, 0 skipped`, heavy slot 안에서 종료 0(골든이 두 명령을 담는 것도 파일을 직접 읽어 확인했어요).
+
+빗나감 넷: D-12를 그대로 지켰어요 — 새 부하 측정을 돌리지 않았으므로 컴퓨터에서 읽은 값만 `measured`이고 모든 추천은 `unverified_estimate`예요. macOS 코어 종류 읽기는 `heavy_slot`에 그 읽기가 없어서 `src/resource_defaults.rs`에 남아요. 여유 디스크 곱셈이 더 이상 포화하지 않아요 — 16 EiB를 넘는 여유 공간에서만 결과가 달라요. 프로필 상한이 0일 때(키가 없거나 못 읽거나 저장소 밖일 때도) 설정 줄은 `cap=none (unknown)`으로 써요 — 범위를 좁히지 않고 출처를 못 밝혀요.
+
+이 변경이 더한 `@cc:` 주석은 둘이에요: `heavy_slot::settings_line`의 `@cc:proves SPEC-20261128-resource-defaults AC-10`(res_ac10_ 테스트가 네 출력 지점에서 줄을 바이트 단위로 고정해요)과 `src/resource_defaults.rs` sys 모듈의 `@cc:later`(코어 종류 읽기를 옮길 자리 표시)이에요.
