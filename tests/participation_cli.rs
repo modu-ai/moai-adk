@@ -668,6 +668,15 @@ mod update {
         assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
     }
 
+    /// One no-person case: its name, the update arguments, the extra environment and
+    /// whether standard input is not a terminal.
+    type SilentCase = (
+        &'static str,
+        &'static [&'static str],
+        Vec<(&'static str, &'static str)>,
+        bool,
+    );
+
     /// REQ-3, REQ-8, REQ-10: nothing is asked and nothing is written when an answer is there,
     /// when the run is no person's, or when the update did not end finished.
     #[test]
@@ -682,7 +691,7 @@ mod update {
 
         // Runs that are no person's, each in a HOME with no answer.
         let fx = installed();
-        let silent: [(&str, &[&str], Vec<(&str, &str)>, bool); 6] = [
+        let silent: [SilentCase; 6] = [
             ("pipe", &["update"], vec![], true),
             ("--json", &["update", "--json"], vec![], false),
             ("quiet", &["update"], vec![("MOAI_OUTPUT", "quiet")], false),
