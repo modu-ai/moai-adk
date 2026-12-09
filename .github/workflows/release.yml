@@ -24,19 +24,28 @@
 # `candidate-target.yml`; (3) `build` builds the commit on the same three targets with
 # `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
 # `release build`), fails unless the binary and the tag agree on the version, and writes the
-# release note to the job summary, and packs the v3 archive of its target
+# release note to the job summary, and packs two archives of its target: the v3 archive
 # (`moai-adk_{version}_{os}_{arch}.tar.gz`, `.zip` on Windows: `moai`, `skills/` and `agents/`,
-# the form the v3 updater looks for) with its checksum line; (4) `v3-checksums` joins the three
+# the form the v3 updater looks for) with its checksum line, and the installer archive
+# (`moai-{triple}.tar.xz`, `.zip` on Windows: one folder `moai-{triple}/` holding `moai`,
+# `skills/` and `agents/`, the form `install/install.sh` and `install/install.ps1` download)
+# with its `.sha256` file (SPEC-20261209-release-install-archives); (4) `v3-checksums` joins the three
 # lines into one `checksums.txt` and keeps it with the three archives; (5) `ci` is the one
 # aggregate check of the run, and it succeeds only when every job above succeeded. The release
 # pull request (to `v4`) reads that `ci` on its head commit, with `moai/audit`; no other workflow
 # tests or builds. SPEC-20261207-upgrade-path-v3 adds the v3 archives (user decision 2026-12-07).
 #
 # What it never does: create a tag, create or publish a release, call the GitHub API or read a
-# secret; its token is read-only. It uploads no release asset: the v3 archives are kept only as
-# workflow artifacts (`actions/upload-artifact`), which the person downloads when publishing.
+# secret; its token is read-only. It uploads no release asset: both archive kinds are kept only as
+# workflow artifacts (`actions/upload-artifact`): `v3-{target}` (joined into
+# `moai-adk-v3-{version}`) and `install-{target}`, which the person downloads when publishing.
 # Pushing the tag, publishing the release and marking it latest are the person's steps (guarded,
-# confirmed each time). Rules this file keeps
+# confirmed each time).
+#
+# A release carries three asset names, and they are not one thing: `moai-adk_{version}_{os}_{arch}`
+# is read by the v3 updater (made here), `moai-{triple}` is read by the install scripts (made
+# here), and `moai-{os}-{arch}`, a single binary, is read by the in-product updater (not made by
+# this workflow). Rules this file keeps
 # (tests/release_branch_version.rs pins them):
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer run never cancels an older one;
@@ -213,7 +222,7 @@ jobs:
       sha: ${{ needs.plan.outputs.sha }}
       target: windows-x86_64
       runner: windows-2025
-      timeout: 60
+      timeout: 90
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
 
@@ -359,6 +368,89 @@ jobs:
         with:
           name: v3-${{ matrix.target }}
           path: dist-v3/
+          if-no-files-found: error
+          retention-days: 7
+      # The installer archive of this target, the form the two install scripts download:
+      # `moai-{triple}.tar.xz` (`.zip` on Windows) with one folder `moai-{triple}/` holding
+      # `moai`, `skills/` and `agents/`, and `<archive>.sha256` with the line `<sha256>  <file>`.
+      # No tool is installed or checked for first: when `tar` cannot make the xz archive or list the
+      # binary back, the step fails and names the tool and its version, so the first release run
+      # shows what a runner lacks. The person adds both files to the release when publishing.
+      - name: Installer archive and its checksum
+        id: installer
+        env:
+          TARGET: ${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          fail() {
+            echo "$1" >&2
+            rm -rf dist-install/stage
+            if [ -n "${name:-}" ]; then rm -f "dist-install/${name}" "dist-install/${name}.sha256"; fi
+            exit 1
+          }
+
+          case "$TARGET" in
+            linux-x86_64) triple=x86_64-unknown-linux-gnu; ext=tar.xz ;;
+            macos-arm64) triple=aarch64-apple-darwin; ext=tar.xz ;;
+            windows-x86_64) triple=x86_64-pc-windows-msvc; ext=zip ;;
+            *) fail "no installer archive name for the target ${TARGET}" ;;
+          esac
+          name="moai-${triple}.${ext}"
+          top="moai-${triple}"
+
+          # The tool that packs, and its version, for the log and for every message below.
+          if [ "$ext" = zip ]; then
+            tool=pwsh
+            tool_version="$(pwsh --version 2>&1 | head -n 1 || true)"
+          else
+            tool=tar
+            tool_version="$(tar --version 2>&1 | head -n 1 || true)"
+          fi
+          [ -n "$tool_version" ] || tool_version="no version line"
+          echo "${tool}: ${tool_version}"
+          if [ "$ext" != zip ]; then echo "xz: $(command -v xz || echo none)"; fi
+
+          mkdir -p "dist-install/stage/${top}"
+          cp "target/release/${EXE}" "dist-install/stage/${top}/"
+          cp -R skills agents "dist-install/stage/${top}/"
+          if [ "$ext" = zip ]; then
+            pwsh -NoProfile -Command "Compress-Archive -Path 'dist-install/stage/${top}' -DestinationPath 'dist-install/${name}'" \
+              || fail "${tool} (${tool_version}) could not make the ${ext} archive dist-install/${name}"
+          else
+            COPYFILE_DISABLE=1 tar -C dist-install/stage -cJf "dist-install/${name}" "$top" \
+              || fail "${tool} (${tool_version}) could not make the ${ext} archive dist-install/${name}"
+          fi
+          [ -s "dist-install/${name}" ] || fail "${tool} (${tool_version}) made no archive or an empty one: dist-install/${name}"
+
+          # The archive is listed back, and the binary must be an entry of it.
+          if [ "$ext" = zip ]; then
+            entries="$(ZIP_PATH="dist-install/${name}" pwsh -NoProfile -Command 'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $env:ZIP_PATH).Path); try { $zip.Entries | ForEach-Object { $_.FullName } } finally { $zip.Dispose() }' | tr -d '\r' | tr '\\' '/')" \
+              || fail "${tool} (${tool_version}) could not list dist-install/${name}"
+          else
+            entries="$(tar -tJf "dist-install/${name}")" \
+              || fail "${tool} (${tool_version}) could not list dist-install/${name}"
+          fi
+          printf '%s\n' "$entries" | grep -Fx -- "${top}/${EXE}" > /dev/null \
+            || fail "${tool} (${tool_version}) packed dist-install/${name} without the entry ${top}/${EXE}"
+
+          if command -v sha256sum >/dev/null 2>&1; then
+            hex="$(sha256sum "dist-install/${name}" | cut -d ' ' -f 1)"
+          elif command -v shasum >/dev/null 2>&1; then
+            hex="$(shasum -a 256 "dist-install/${name}" | cut -d ' ' -f 1)"
+          else
+            fail "neither sha256sum nor shasum exists: the checksum of ${name} cannot be made"
+          fi
+          case "$hex" in
+            *[!0-9a-f]*) fail "the checksum of ${name} is not 64 hex digits" ;;
+          esac
+          [ "${#hex}" = 64 ] || fail "the checksum of ${name} is not 64 hex digits"
+          printf '%s  %s\n' "$hex" "$name" > "dist-install/${name}.sha256"
+          rm -rf dist-install/stage
+          echo "asset=${name}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: install-${{ matrix.target }}
+          path: dist-install/
           if-no-files-found: error
           retention-days: 7
 

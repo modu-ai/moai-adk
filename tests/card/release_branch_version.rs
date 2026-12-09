@@ -10,6 +10,7 @@
 #![cfg(unix)]
 
 use crate::common::CleanEnv;
+use crate::github_yaml_read::{read, Yaml};
 use moai_cli::headver;
 use std::{
     collections::HashMap,
@@ -1079,12 +1080,13 @@ fn the_jobs_keep_their_settings() {
     }
     // The v3 archives are kept as workflow artifacts (SPEC-20261207-upgrade-path-v3, user
     // decision 2026-12-07): the artifact actions appear only as their two pinned `uses` lines,
-    // two uploads (one per build leg, one for the joined set) and one download.
+    // three uploads (the v3 archive and the installer archive of each build leg, and the joined
+    // v3 set; SPEC-20261209-release-install-archives) and one download.
     for (action, sha) in ARTIFACT_PINS {
         let wanted = format!("uses: {action}@{sha} ");
         let found = code.matches(&wanted).count();
         let want = if action.ends_with("upload-artifact") {
-            2
+            3
         } else {
             1
         };
@@ -1095,20 +1097,20 @@ fn the_jobs_keep_their_settings() {
     }
     assert_eq!(
         code.matches("upload-artifact").count(),
-        2,
-        "upload-artifact appears outside its two pinned uses lines"
+        3,
+        "upload-artifact appears outside its three pinned uses lines"
     );
     // Each upload keeps its artifact for seven days at most (leader order 2026-12-07): the
     // archives are a check copy for the person who publishes, not a store.
     assert_eq!(
         code.matches("retention-days: 7\n").count(),
-        2,
+        3,
         "each upload-artifact step keeps its files 7 days"
     );
     assert_eq!(
         code.matches("retention-days").count(),
-        2,
-        "a retention-days line other than the two 7-day ones"
+        3,
+        "a retention-days line other than the three 7-day ones"
     );
     let (plan_job, rest) = code.split_once("\n  build:\n").expect("a build job");
     let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
@@ -1192,6 +1194,172 @@ fn the_install_scripts_and_the_release_plan_name_one_tag_family() {
         assert!(
             !text.contains(&earlier),
             "{name} still spells the earlier tag family"
+        );
+    }
+}
+
+// ---- the three target checks run side by side (SPEC-20261209-release-install-archives AC-9) ----
+
+/// The three target check jobs of the release run.
+const CHECK_JOBS: [&str; 3] = [
+    "check-linux-x86_64",
+    "check-macos-arm64",
+    "check-windows-x86_64",
+];
+
+/// The jobs a job's `needs` names: none, a single name or a list.
+fn needed_jobs(job: &Yaml) -> Result<Vec<String>, String> {
+    match job.get("needs") {
+        None => Ok(Vec::new()),
+        Some(Yaml::Str(one)) => Ok(vec![one.clone()]),
+        Some(Yaml::Seq(items)) => items
+            .iter()
+            .map(|item| {
+                item.str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("a `needs` item is not a job name: {item:?}"))
+            })
+            .collect(),
+        Some(other) => Err(format!("`needs` is {other:?}")),
+    }
+}
+
+/// The judge of AC-9 over the text of `release.yml`: no check job waits for another check job,
+/// the build matrix keeps `fail-fast: false` and no `fail-fast: true` stands anywhere, and the
+/// aggregate job still runs when a job failed or was skipped. It reads the text it is given, so a
+/// test can hand it a changed copy held in memory.
+fn parallel_checks_judge(text: &str) -> Result<(), String> {
+    let flow = read(text).map_err(|e| format!("release.yml is not readable: {e}"))?;
+    let jobs = flow
+        .get("jobs")
+        .and_then(Yaml::map)
+        .ok_or("release.yml has no jobs")?;
+    for name in CHECK_JOBS {
+        let job = jobs
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, job)| job)
+            .ok_or_else(|| format!("no job {name}"))?;
+        for need in needed_jobs(job)? {
+            if CHECK_JOBS.contains(&need.as_str()) {
+                return Err(format!("{name} waits for {need}"));
+            }
+        }
+    }
+    let find = |name: &str| {
+        jobs.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, job)| job)
+            .ok_or_else(|| format!("no job {name}"))
+    };
+    let fail_fast = find("build")?
+        .get("strategy")
+        .and_then(|s| s.get("fail-fast"));
+    if fail_fast != Some(&Yaml::Bool(false)) {
+        return Err(format!(
+            "the build matrix does not keep `fail-fast: false`: {fail_fast:?}"
+        ));
+    }
+    if let Some(line) = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .find(|l| l.contains("fail-fast: true"))
+    {
+        return Err(format!("the workflow holds `fail-fast: true`: {line}"));
+    }
+    let ci_if = find("ci")?.get("if").and_then(Yaml::str);
+    if ci_if != Some("${{ !cancelled() }}") {
+        return Err(format!(
+            "the aggregate job `ci` does not run on `!cancelled()`: {ci_if:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// `text` with the one place `from` replaced by `to`; the copy must differ, so a mutant that
+/// matched nothing fails the test instead of passing it.
+fn mutated(text: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "{from:?} is not in the text once"
+    );
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn parallel_checks_hold_in_the_release_workflow() {
+    assert_eq!(parallel_checks_judge(&WORKFLOW), Ok(()));
+    // A comment that names the retired setting is not a setting.
+    let commented = format!("{}\n# fail-fast: true was never used\n", *WORKFLOW);
+    assert_eq!(parallel_checks_judge(&commented), Ok(()));
+}
+
+#[test]
+fn parallel_checks_refuse_a_check_that_waits_for_another_check() {
+    // A single name, a list that adds one, and the plan kept in the list.
+    for (job, from, to, waits_for) in [
+        (
+            "check-macos-arm64",
+            "    name: release / check / macos-arm64\n    needs: plan\n",
+            "    name: release / check / macos-arm64\n    needs: check-linux-x86_64\n",
+            "check-linux-x86_64",
+        ),
+        (
+            "check-windows-x86_64",
+            "    name: release / check / windows-x86_64\n    needs: plan\n",
+            "    name: release / check / windows-x86_64\n    needs: [plan, check-macos-arm64]\n",
+            "check-macos-arm64",
+        ),
+        (
+            "check-linux-x86_64",
+            "    name: release / check / linux-x86_64\n    needs: plan\n",
+            "    name: release / check / linux-x86_64\n    needs: [plan, check-windows-x86_64]\n",
+            "check-windows-x86_64",
+        ),
+    ] {
+        let text = mutated(&WORKFLOW, from, to);
+        assert_eq!(
+            parallel_checks_judge(&text),
+            Err(format!("{job} waits for {waits_for}"))
+        );
+    }
+}
+
+#[test]
+fn parallel_checks_refuse_a_build_matrix_that_cancels_its_legs() {
+    let flip = mutated(
+        &WORKFLOW,
+        "      fail-fast: false\n",
+        "      fail-fast: true\n",
+    );
+    let err = parallel_checks_judge(&flip).unwrap_err();
+    assert!(err.contains("does not keep `fail-fast: false`"), "{err}");
+    // Dropping the line leaves the default, which cancels the other legs.
+    let dropped = mutated(&WORKFLOW, "      fail-fast: false\n", "");
+    let err = parallel_checks_judge(&dropped).unwrap_err();
+    assert!(err.contains("does not keep `fail-fast: false`"), "{err}");
+    // A second `fail-fast: true` elsewhere is refused by its text, with the false kept.
+    let extra = format!(
+        "{}\n# end\n  extra:\n    strategy:\n      fail-fast: true\n",
+        *WORKFLOW
+    );
+    let err = parallel_checks_judge(&extra).unwrap_err();
+    assert!(err.contains("holds `fail-fast: true`"), "{err}");
+}
+
+#[test]
+fn parallel_checks_refuse_an_aggregate_that_is_skipped_on_failure() {
+    for to in [
+        "    if: ${{ success() }}\n",
+        "    if: ${{ always() }}\n",
+        "",
+    ] {
+        let text = mutated(&WORKFLOW, "    if: ${{ !cancelled() }}\n", to);
+        let err = parallel_checks_judge(&text).unwrap_err();
+        assert!(
+            err.contains("does not run on `!cancelled()`"),
+            "{to:?}: {err}"
         );
     }
 }
