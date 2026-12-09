@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-lane-start-primary-checkout
 title: "A lane start in the primary checkout is never refused as a done card's worktree"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 선택(리더 채팅, 위임 결정 131), 결정 로그 166행, 카드 노트 14136: 기본값대로 승인, head 07e439480c795a69ae82891efe539b8af8164760"
+  digest: sha256:2d29d3de78a4646e1e3bb52a96eaec6141177625154cc010eaf9aafae5107b34
 ---
 
 # A lane start in the primary checkout is never refused as a done card's worktree
