@@ -7,9 +7,7 @@ sidebar:
 
 GitHub's job in MoAI is narrow: it carries releases, CI and the release gate. It is not the work ledger. The work ledger is the project's local card ledger (see [Cards](/workflow/cards/)). A card's body, criteria, notes and reservation are its state, and a lane takes a card with `moai card take`.
 
-In this repository only a release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip. That push is the only CI run. One release pull request goes to `v4`. It starts two checks, `audit-gate` and `check-guard`, and an independent review by a session that wrote none of its commits. No pull request goes per card or per lane, and a push to the integration branch runs nothing on GitHub.
-
-So the pull request that the commands on this page work on is the release pull request.
+In this repository only a release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip. That push is the only CI run. One release pull request goes to `v4`. It starts two checks, `audit-gate` and `check-guard`, and an independent review by a session that wrote none of its commits ([Review and merge](/workflow/review-and-merge/)). No pull request goes per card or per lane, and a push to the integration branch runs nothing on GitHub. The pull request that the commands on this page work on is that release pull request.
 
 Almost every command on this page is read-only or write-with-a-preview. Reads use GET only. A write either goes out as a plan → apply pair (a **plan** prints the preview and writes nothing; the **apply** writes exactly the previewed set, only with the preview's digest) or is recorded as an intent before it is sent.
 
@@ -42,13 +40,9 @@ These commands work on GitHub Issues and their comments. They do not reserve wor
 - `moai queue-free <PROJECT>` lists the open cards a lane may take, read from GitHub with GET only. Every open Issue lands in one bucket: `free`, `expired`, `unjudged`, `reserved`, `claimed`, `held`, `epics` or `blocked`. `moai queue-query <PROJECT>` reads the merge train from the leader's pinned Issue comment.
 - `moai close-check --repo <OWNER/REPO> <ISSUE>` answers whether an Issue may close, from the newest `CLOSE-TABLE #<n>` comment: `close`, `keep_open`, `no_table`, `already_closed` or `uncertain`. It writes nothing.
 
-## Times and waits
+## Times, waits and pull request text
 
-`moai card-times` reads the server times of 1 to 50 cards and their pull requests from the request on standard input. Each stage is `observed` (a server time), `absent` or `unknown`, and a span has a length only when both ends are observed. `moai wait --repo <OWNER/REPO> <KIND>` waits until a condition holds on GitHub: `ci` (every workflow run of a head completed), `comment` (a new comment, optionally with a prefix line) or `pr` (the pull request left the head or closed). It answers `matched: false` on a timeout.
-
-## Pull request text
-
-`moai pr-body-render <PROJECT>` renders the pull request body of a claim: the refs, the exact SHAs, the check receipts and the operation marker. `moai pr-confirm <PROJECT>` records the pull request's acknowledgement: it confirms the `pr_create` intent and moves the claim record to `pr_ready`.
+`moai card-times` reads the server times of 1 to 50 cards and their pull requests from the request on standard input. Each stage is `observed` (a server time), `absent` or `unknown`, and a span has a length only when both ends are observed. `moai wait --repo <OWNER/REPO> <KIND>` waits until a condition holds on GitHub: `ci` (every workflow run of a head completed), `comment` (a new comment, optionally with a prefix line) or `pr` (the pull request left the head or closed). It answers `matched: false` on a timeout. `moai pr-body-render <PROJECT>` renders the pull request body of a claim: the refs, the exact SHAs, the check receipts and the operation marker. `moai pr-confirm <PROJECT>` records the pull request's acknowledgement: it confirms the `pr_create` intent and moves the claim record to `pr_ready`.
 
 ## External writes
 
@@ -57,7 +51,3 @@ A write to GitHub that must not be guessed about is recorded around the send. `m
 ## The forge helpers
 
 The **forge** is MoAI's name for the hosted repository side, GitHub here. `moai forge-read <PROJECT>` reads Issues and comments as tasks (GET only). `moai forge-links-probe <PROJECT>` probes whether the sub-issue and dependency APIs answer for one Issue and plans the links: API write intents, or `Parent:` and `Blocked-By:` body lines. `moai forge-report` creates or updates the one report comment of a run on its Issue; large output goes to artifact references, not the body.
-
-## Where to go next
-
-[Cards](/workflow/cards/) is the local ledger, and [Review and merge](/workflow/review-and-merge/) is the independent review whose verdicts the release pull request reads.

@@ -5,7 +5,7 @@ sidebar:
   order: 2
 ---
 
-This page is the complete command listing, grouped exactly as `moai help --all` prints it (the same listing lives in the repository at `tests/fixtures/help/all.txt`, with a placeholder version, so the page and the help cannot drift apart). Run `moai <command> --help` for any command's options and examples. `moai cc` and `moai glm` start sessions — their launch options are on [Sessions](/setup/sessions/) and with `moai --help`.
+This page is the complete command listing, grouped exactly as `moai help --all` prints it. The same listing lives in the repository at `tests/fixtures/help/all.txt` (with a placeholder version), so this page and the help cannot drift apart. Run `moai <command> --help` for any command's options and examples. `moai cc` and `moai glm` start sessions — their launch options are on [Sessions](/setup/sessions/) and with `moai --help`.
 
 Some commands in the Project, Lane and leader and Internal groups read or write GitHub (`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub is not the work ledger: the ledger is the local card ledger (`moai card`), and GitHub carries releases, CI and the release gate. The pull request those commands work on is the release pull request. See [GitHub](/reference/github/).
 
@@ -108,7 +108,6 @@ Some commands in the Project, Lane and leader and Internal groups read or write 
 | `home-archive-revert` | Undo the archiving of the earlier HOME state folder |
 | `host-wake` | One wake through the host adapter |
 | `star-ask` | The polite star ask |
-| `participation` | Show or change your improvement participation answer |
 | `worktree-move-plan` | Preview moving this clone's worktrees |
 | `worktree-move-apply` | Move the previewed worktrees |
 | `update-plan` | Preview what update writes to host copies |
@@ -329,8 +328,6 @@ Some commands in the Project, Lane and leader and Internal groups read or write 
 
 ## Which page explains what
 
-The groups map to the pages of this guide:
-
 | Group | Explained on |
 | --- | --- |
 | Start | [Sessions](/setup/sessions/) — launch options, roles, session names |
@@ -340,4 +337,4 @@ The groups map to the pages of this guide:
 | Diagnose | [Diagnose problems](/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, improve), [Cleanup](/help/cleanup/) (optimize-plan), [Worktrees](/setup/worktrees/) (worktree-report), [Install](/start/install/) (install-inspect) |
 | Lane and leader | [Leader and lane sessions](/workflow/team/) (leader, lane, goal, session, flow), [Sessions](/setup/sessions/) (usage-limit), [Review and merge](/workflow/review-and-merge/) (audit-claim, audit-gate, release-audit-summary, trailers, bundle, gate), [GitHub](/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [Checks](/workflow/verify/) (heavy-slot), [Install](/start/install/) (build-number) |
 | Checks | [Checks](/workflow/verify/) (repo-scans, flake, parity-check, run-verify), [SPEC and TDD](/workflow/spec-and-tdd/) (plan-admit), [Review and merge](/workflow/review-and-merge/) (review-package, review-check) |
-| Internal | [Code index and search](/setup/code-map/) (index-query, atlas, search, context), [Files and folders](/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC and TDD](/workflow/spec-and-tdd/) (plan-admit), [Worktrees](/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [Cleanup](/help/cleanup/) (hygiene), [Claude Code and git settings](/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [Diagnose problems](/help/diagnose/) (snapshot-describe), [Checks](/workflow/verify/) (cost-report) |
+| Internal | [Code index and search](/setup/code-map/) (index-query, atlas, search, context), [Files and folders](/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [Worktrees](/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [Cleanup](/help/cleanup/) (hygiene), [Claude Code and git settings](/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [Diagnose problems](/help/diagnose/) (snapshot-describe), [Checks](/workflow/verify/) (cost-report) |
