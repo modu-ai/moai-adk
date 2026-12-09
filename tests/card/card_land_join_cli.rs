@@ -671,7 +671,11 @@ fn a_tip_move_during_the_wide_check_refuses_without_a_second_join() {
         "the rerun is named: {message}"
     );
     assert_eq!(w.integ(), new_tip, "the seam's move stands");
-    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(
+        w.card_state(&card),
+        state,
+        "the refused call moved the card"
+    );
     assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
 
     // The rerun the refusal names joins on the new tip: the seam's move is idempotent.
