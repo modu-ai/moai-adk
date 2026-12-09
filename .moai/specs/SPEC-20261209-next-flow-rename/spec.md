@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261209-next-flow-rename
 title: "옛 이름 m-flow/M-Flow를 모두 NeXT-Flow로: 프로필 값 이관, 보이는 문구, 브랜치 이름, 재발 스캔"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-09
 branch: spec/next-flow-rename-20261209
+approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 13841(결정 로그 144행): 사용자 위임 결정 131(2026-12-09)에 따라 리더가 리비전 2의 두 변경(AC-2 저장 값 단언 갱신, 스캔 범위를 스킬 마크다운으로)을 포함해 이 head의 SPEC을 추천값대로 승인했어요. 승인 digest는 리더가 head 83e06f145e482f1ff9d1557da4a53efc6a38c05a의 spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 이 블록으로 옮겨 적었어요. 리비전 1은 노트 13839(결정 로그 143행)로 승인됐어요.", digest: "sha256:0cd24d3f587d0b07d88f0ea6ff0d153ce3c099098328a09a03f6b7af73dd4a0a"}
 ---
 
 # 옛 이름 m-flow/M-Flow를 모두 NeXT-Flow로: 프로필 값 이관, 보이는 문구, 브랜치 이름, 재발 스캔
@@ -87,7 +88,7 @@ REQ-4가 이번 변경에서 고치는 곳: `src/ops/bundle.rs`의 help 문구 �
 ## Interview
 
 - Q1: 리비전 2가 필요한 이유는 무엇인가요? → A: (레인 발견, 2026-12-09) 승인된 리비전 1의 AC 문구가 기존 테스트의 "apply 뒤 저장 값 유지" 단언과 REQ-1의 이관 요구와 함께 모순을 만들고, REQ-6의 `src` 문서 주석 스캔이 코드가 실제로 옛 값을 읽는 곳의 정당한 설명 주석까지 잡아요. 리비전 2는 스캔을 스킬 마크다운으로 좁히고 AC 문구를 REQ-1에 맞게 정리해요.
-- Q2: 사용자에게 묻는 개별 질문이 필요할까요? → A: (위임 승인, 2026-12-09, 결정 로그 143행) 필요 없어요 — 리비전 1은 위임 결정 131에 따라 리더가 추천값대로 승인했어요(USER-DECISION 노트 13839, digest sha256:53956ed4fb26553cef1c13aae0b0d02e45af7d783e1e71d3146cdfd2a458c616). 리비전 2의 승인도 같은 위임으로 리더가 새 digest를 직접 읽고 내려요.
+- Q2: 사용자에게 묻는 개별 질문이 필요할까요? → A: (위임 승인, 2026-12-09, 결정 로그 144행) 필요 없어요. 리비전 1은 위임 결정 131에 따라 리더가 추천값대로 승인했어요(USER-DECISION 노트 13839, 결정 로그 143행). 리비전 2도 같은 위임으로 리더가 새 digest를 직접 읽어 승인했어요(USER-DECISION 노트 13841, digest sha256:0cd24d3f587d0b07d88f0ea6ff0d153ce3c099098328a09a03f6b7af73dd4a0a). 승인에 비차단 요청이 하나 붙었어요: `moai --help`와 하위 명령 help 출력에 옛 이름이 없다는 단언을 테스트에 더해 보이는 문구의 재발을 막아요.
 
 ## Decisions
 
