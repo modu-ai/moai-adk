@@ -97,9 +97,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `src/participation.rs`(새 파일), `src/lib.rs`, `src/main.rs`, `src/help.rs`, `src/update_tux.rs`
+- write: `src/participation.rs`(새 파일), `src/ops/participation.rs`(새 파일), `src/lib.rs`, `src/main.rs`, `src/help.rs`, `src/update_tux.rs`
 - write: `install/install.sh`, `install/install.ps1`
-- write(테스트): `tests/participation_cli.rs`(새 파일), `tests/install_script_cli.rs`, 새 명령과 새 HOME 파일 때문에 바뀌는 목록 테스트와 표
+- write(테스트): `tests/participation_cli.rs`(새 파일), `tests/install_script_cli.rs`, `tests/common/pty.rs`, `tests/update_command_cli.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/update_flat_agents_tty.rs`, 새 명령과 새 HOME 파일 때문에 바뀌는 목록 테스트와 표
 - write: `.moai/specs/SPEC-20261208-improvement-participation/spec.md`
 - read-only: `src/redact.rs`, `src/language.rs`, `src/forge/report.rs`, `src/statusline/counts.rs`
 - forbidden: `.github/**`, `CLAUDE.md`, `.moai/project.yaml`
@@ -149,3 +149,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-6 | 같은 오류는 보냈든 아니든 다시 묻지 않아요. | 카드 본문의 지시. | 기록 파일에서 지워요. |
 | D-7 | 동의 질문의 Enter는 예이고, 전송 질문의 Enter는 아니오예요. | 사용자 선택(결정 114). | 기본값 한 곳을 바꿔요. |
 | D-8 | 동의 질문에서 Enter·`y`·`yes`가 아닌 글자는 아니오로 적어요. | 기본이 예라서, 알아보지 못한 답을 예로 읽지 않아요(레인이 정했어요). | 다시 묻기로 바꿔요. |
+
+## Result
+
+2026-12-09, 레인 agent-moses(재개 대기 중 보류 순서로 마지막 검사들은 다음 라운드에).
+
+- 들어간 것: `moai update` 화면 끝의 동의 질문(`src/update_tux.rs`의 show가 안내 시작점에서 잘라 질문), `install.sh`·`install.ps1`의 finish 동의 질문(`--if-absent` 기록), 터미널 테스트 10개의 픽스처 시드(participation off), p_state_dir 가드 뮤턴트를 죽이는 lib 단위 테스트(consent_is_wanted_only_when_the_state_folder_exists).
+- 위험 경로 실행(expect pty, 임시 HOME 4곳, 가짜 gh): update 신규 HOME은 Apply·도구 단계 뒤 동의 질문 1회와 기록, 재실행은 질문 없음, install.sh는 설치 후 질문 1회와 기록, EOF 설치는 기록·전송 없음. 네 실행 모두 exit 0, 가짜 gh 호출 0회. 닫는 문서·star 안내는 질문보다 뒤(REQ-26). 레인 환경(CLAUDECODE=1)에서는 제품이 설계대로 묻지 않음(REQ-8·D-4 확인).
+- 가드 뮤턴트 22개(`target/samuel/c877-mutants-2.txt`): 21개 exit=100, p_state_dir만 exit=0(상태 폴더가 없는 HOME은 통합 테스트가 못 만드는 조건) → lib 단위 테스트로 수정. 기준 실행 exit=0. 수정 테스트 자체의 검증 실행은 아직 못 돌림(not_run).
+- 테스트: update_command_cli·update_model_step_reachable_tty·update_flat_agents_tty 전체 40개 40 통과(0 skipped, exit 0). install_script_cli의 participation 5개와 participation_cli 17개는 앞 레인 로그(`target/samuel-c877-install.log`, `target/samuel-c877-update.log`)에서 통과.
+- not_run(보류 순서): cargo fmt, `env -u CLAUDE_CODE_SESSION_ID moai check affected --card`, 수정 테스트의 nextest --lib 실행, clippy. READY 전에 돌려요.
+- unverified(이전부터): 실제 Windows·Linux 실행(AC-2가 스스로 밝힘), ja·zh 문장 원어민 확인, 실제 gh 전송(가짜만).
