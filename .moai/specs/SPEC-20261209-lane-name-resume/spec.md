@@ -48,7 +48,7 @@ resuming agent-priscilla (session 0f1e…, card C-<번호> review) from its ende
 - REQ-7: `session-register` shall record the caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute) in every entry it writes.
 - REQ-8: IF `session-register --lane-check` reads a lane whose recorded configuration folder differs from the caller's resolved folder, THEN the command shall name the mismatch in its answer and print one line that says messages cannot reach that lane.
 - REQ-9: When a role launch (`-l` or `-a`) starts a host, the launcher shall have printed, before the host starts, one line that names the resolved configuration folder of the launch.
-- REQ-10 (REQ-9): IF the configuration folder cannot be resolved, THEN the launcher shall print the reason in that line's place and go on to the launch's own checks, which answer as they did before this change.
+- REQ-10 (REQ-9): IF the configuration folder cannot be resolved, THEN the launcher shall print the reason in that line's place and go on with the launch.
 - REQ-11: IF the launch is a dry run, THEN the launcher shall print the same plan including the resume pick and the configuration-folder line while making no folder, no file, no lock, and starting no host.
 
 ## Acceptance
