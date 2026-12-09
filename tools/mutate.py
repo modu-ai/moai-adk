@@ -10,6 +10,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import shutil
 import signal
 import stat
 import sys
@@ -409,7 +410,13 @@ def validate(spec, root, env):
             kind = target.get("kind")
             if kind not in ("lib", "bin", "test", "example", "bench"):
                 raise Blocked("invalid target kind")
-            command = ["cargo", "test", "--offline", "--locked", "--message-format=json", "--" + kind]
+            # `shutil.which` resolves the cargo a test puts on PATH — an extensionless shebang
+            # script on POSIX, a .bat shim on Windows — so the fake is the one that runs; a
+            # bare "cargo" on Windows would skip it and hit the real toolchain (card C-910).
+            command = [
+                shutil.which("cargo") or "cargo",
+                "test", "--offline", "--locked", "--message-format=json", "--" + kind,
+            ]
             if kind == "lib":
                 if "name" in target:
                     raise Blocked("lib must not have a name")
