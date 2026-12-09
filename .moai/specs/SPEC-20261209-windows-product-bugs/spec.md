@@ -66,3 +66,14 @@ none: 사용자 문서 변화는 없다. 문서화는 코드의 rustdoc 주석(c
 | --- | --- | --- | --- |
 | D-1 | Windows가 지원하지 않는 유닉스 전용 부분은 cfg(unix)와 문서로 남기고, 나머지는 Windows에서 맞게 고친다 | 결정 137 B(리더 디스패치, 2026-12-09) | 각 cfg 지점을 되돌려 원래 동작으로 |
 | D-2 | `src/lib.rs`는 공유 파일이라 예약 범위에 넣지 않고 `card line-lease`로 짧게 쓴다 | 프로필 shared_files, CLAUDE.local.md 규칙 | 라인 리스 없이 쓰려면 카드 예약 범위에 넣는다(거절됨) |
+
+## Result
+
+이어받은 레인(elijah, 2026-12-09)이 구현을 마쳤어요. 커밋 다섯 개: f8b8c45a46(SPEC 초안), ed092059d5(REQ-6, ledger 백업 flush), 9e40195256(REQ-3·REQ-4·REQ-5, message), 3b383cb05a(REQ-1·REQ-2, package_digest — 공유 파일 line-lease 안에서 적용·테스트·커밋, 경로 즉시 반환), 4390360d68(SPEC 검사 오류 수정). 이 Result는 그다음 커밋에 실려요. head와 받은 체크는 READY 노트에 있어요.
+
+- AC-1 met(이 호스트에서 표현 가능한 부분 — 유닉스 구성요소 연결과 기존 다이제스트 동일성; Windows 안정성 테스트는 크로스 컴파일로만 확인) · AC-2 met · AC-3 met · AC-4 met · AC-5 met · AC-6 met: 각 verify 명령(`cargo test --locked --offline --lib package_digest` 1 passed, `cargo test --locked --offline --lib message` 28 passed, `cargo test --locked --offline --lib ledger::migrate` 12 passed)이 이 호스트에서 통과했어요.
+- Windows 실측은 not_run: 이 Mac에는 Windows가 없어요. 호스트 한계 증거는 `cargo clippy --target x86_64-pc-windows-msvc --offline --locked --all-targets -- -D warnings` exit 0(모든 cfg(windows) 테스트 코드가 컴파일돼요)과 check affected의 windows_clippy 단계 exit 0이에요. 카드 기준 1은 C-898 워크플로가 랜딩되면 그 수동 워크플로로, 없으면 다음 릴리스 run으로 측정돼요.
+- 구현 세부: `package_digest`는 상대 경로의 구성요소를 `/`로 이어 다이제스트 이름을 만들고, 구성요소 안 `\`(유닉스 파일 이름)은 계속 거절돼요("nonportable package path" 문자열 유지 — contract.rs가 고정). 유닉스 다이제스트 바이트는 바뀌지 않아요. `check_path`는 Prefix·RootDir를 stat 하지 않고(볼륨·장치 이름은 심링크가 될 수 없어요), 비-NotFound 조회 오류를 `message path unavailable: {e}`로 노출해요. `sync_directory`는 unix에서만 돌고 그 외 플랫폼은 문서화된 no-op이에요(D-1). `make_backup`의 마무리 flush는 write 모드 핸들로 열려요.
+- 경위서: message.rs 구현은 moai-impl 에이전트가 편집까지 끝내고 API 429(요청 한도)로 중단돼 검증·커밋을 이 세션이 이어받았고, lib.rs도 같은 사유로 이 세션이 직접 작성했어요(사본 편집 → `diff -u` 패치 → line-lease 안의 스크립트로 apply·fmt·테스트·커밋).
+- not_run: 실제 Windows 테스트 실행(C-898 워크플로 또는 다음 릴리스 run), ai-slop-reviewer 스킬(이 세션의 스킬 목록에 없음).
+- 범위: 계획 밖 파일은 없어요. SPEC 파일은 `spec/` 브랜치 preflight 요구로 새로 만들었고 예약 범위에 `card scope`(사유 기록)로 넣었어요.
