@@ -3,7 +3,7 @@ title: 排查问题
 description: 用设置检查、被跟踪文件夹的警告、clone 身份，以及问题教出的经验，找出 MoAI 设置中的问题。
 sidebar:
   order: 1
-source_blob: "add930a55ba616c427bc255c540768060a451413"
+source_blob: "7a3b45bf6afa02a0df08e1e488c38f4fe951659a"
 ---
 
 工作流的某一步出了问题时，第一个问题是它出在哪一层。MoAI 会读取一份并非它自己安装的 Claude Code 设置。本页的命令按层划分：设置检查（`doctor`、`claude-doctor`）查看宿主，`check-tree` 查看项目跟踪的文件夹，`identity`、`baseline-inventory` 和 `snapshot-describe` 告诉你身在何处、改了什么，`improve-*` 家族则把项目已经观察到的问题变成经验。这些命令大多只检查并报告，所以排查不会让情况变得更糟；有三个会写入，而且只在关卡之下写 — `improve-note` 往笔记文件追加一行，`improve-apply` 和 `improve-revert` 修改或恢复项目的技能或代理文件。
@@ -36,7 +36,7 @@ source_blob: "add930a55ba616c427bc255c540768060a451413"
 
 ## 设置检查
 
-`moai doctor` 诊断 Claude Code 设置的 **moai 层**：即 MoAI 安装和管理的部分，与 Claude Code 本身相对。它检查 Claude 配置文件夹、Claude Code 版本与 MoAI 所用功能的对应、登录来源以及会覆盖它的 API 密钥、设置文件中的托管锁和入站消息值，以及宿主的能力。对于它自己无法检查的内容，它会指出应当改为运行的 Claude Code 检查。它只打印变量名和状态，从不打印密钥的值。有两个选项可以扩大范围：`--auth-status` 会额外运行一次 `claude auth status`，`--table` 打印完整的能力表。`moai claude-doctor <PROJECT>` 回答一个更窄的问题：在该项目中启动的会话是否读取你自己的 `AGENTS.md`，也就是宿主可能悄悄从别处选用的指令文件 — 用来检查"我改了 AGENTS.md 却毫无变化"。
+`moai doctor` 诊断 Claude Code 设置的 **moai 层**：即 MoAI 安装和管理的部分，与 Claude Code 本身相对。它检查 Claude 配置文件夹、Claude Code 版本与 MoAI 所用功能的对应、登录来源以及会覆盖它的 API 密钥、设置文件中的托管锁和入站消息值，以及宿主的能力。对于它自己无法检查的内容，它会指出应当改为运行的 Claude Code 检查。它只打印变量名和状态，从不打印密钥的值。有两个选项可以扩大范围：`--auth-status` 会额外运行一次 `claude auth status`，`--table` 打印完整的能力表。`moai claude-doctor <PROJECT>` 回答一个更窄的问题：在该项目中启动的会话是否读取你自己的 `AGENTS.md`，也就是宿主可能悄悄从别处选用的指令文件 — 用来检查"我改了 AGENTS.md 却毫无变化"。它与 `CLAUDE.md` 互补，后者是 MoAI 自己写入并读取的指令文件。
 
 ## 被跟踪的文件夹
 

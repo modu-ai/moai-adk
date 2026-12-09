@@ -3,7 +3,7 @@ title: 会话
 description: 用 moai cc 和 moai glm 启动会话，了解 leader 与通道两种角色、启动器默认值和用量限制。
 sidebar:
   order: 1
-source_blob: "ea7a49862201fb4730bdebb3d2ab0ed79781dab4"
+source_blob: "a1996d4e0573d74872ac514a544af75767f1e8b7"
 ---
 
 MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 来自另一个会话的独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 同一项改动的作者、评审者和落地者是三个不同的会话。
@@ -39,7 +39,7 @@ flowchart TB
 ## 其他启动选项
 
 - `--name <NAME>`：会话名。默认没有；`-l` 把会话命名为 `leader-<project name>`，`-a` 从空闲的 `agent-<english name>` 中随机取一个。带角色标志时，显式给出的 `--name` 会替换这些名字，并以同样的方式在本机被持有。
-- `--permissions`：保留权限提示 — 不传任何权限标志，宿主以它自己的设置所选的模式启动。没有它时，启动按宿主的模式开始：`cc` 为 auto 模式，`glm` 为绕过。用户设置 `launcher.role_access` 为每次启动设定 `auto`、`full` 或 `prompt`。
+- `--permissions`：保留权限提示 — 不传任何权限标志，宿主以它自己的设置所选的模式启动。没有它时，普通启动按宿主的模式开始：`cc` 为 auto 模式，`glm` 为绕过；带角色的启动（`-l`、`-a`）则以绕过模式启动。用户设置 `launcher.role_access` 为每次启动设定 `auto`、`full` 或 `prompt`。
 - `--advisor [<MODEL>]`：在 Claude 宿主上为高难度推理准备的第二个模型：`fable`、`opus`、`sonnet` 或完整的 `claude-*` id，省略时为 `opus`。默认没有，带 `-a` 时也一样；设置 `launcher.advisor` 把它打开，`--no-advisor` 覆盖该设置。可能计入用量额度。
 - `-r`、`--resume [<id>]`：按 id 或名称继续一个会话；不带值时打开宿主的会话选择界面。`-c`、`--continue` 继续当前文件夹里最近的一次对话；两个同时给出会被拒绝。通道用 `moai glm -a -r agent-ruth` 继续自己的对话；不是该通道名称的值，以及带 `-a` 时不带值的 `-r` 或 `-c`，都会被拒绝，并给出要重发的确切命令。leader 用 `moai cc -l -r <id>` 继续。
 - 继续的会话不会再收到 `/moai agent` 或 `/moai leader` 这条输入 — 它的对话里已经有角色了。模式、effort、顾问和密钥 helper 的选择与新启动相同；`--dry-run` 也会显示继续用的命令。
@@ -49,7 +49,7 @@ flowchart TB
 名字在整台机器范围内被持有：HOME 级别的锁保证，一个名字在所有项目中都没有这台机器上的其他会话在使用。启动 `-l` 或 `-a` 会话会取得它的名字；普通的 `--name` 会话也以同样的方式持有自己的名字。锁背后的命令：
 
 - `moai session-register --names`：只读。打印启动器使用的项目名、本项目的 leader 会话名和代理名前缀。
-- `moai session-register --name agent-<name> .`：把本会话以通道名登记到这份克隆的注册表。另一个仍然存活的会话持有的名字会被拒绝。条目带四小时的租约：每次领取和唤醒时续约（`--instance` 用第一次回答给出的值），通道结束时用 `--release` 释放名字，并在每次续约时用 `--mode leader|agent` 记录模式。
+- `moai session-register --name agent-<name> .`：把本会话以通道名登记到这份克隆的注册表。另一个仍然存活的会话持有的名字会被拒绝。条目带四小时的租约：每次领取和唤醒时续约（`--instance` 用这条命令第一次回答给出的值），通道结束时用 `--release` 释放名字，并在每次续约时用 `--mode leader|agent` 记录模式。
 - `moai session-register --show --name agent-<name> .`：打印当前持有者、租约结束时间和宿主会话，或者 `free`；`--list` 列出所有条目。
 - `moai session-register --lane-check <name>`：只读。回答一个名字是否是这份克隆的通道；leader 在向通道发送消息之前会运行它。
 - `moai session-current`：打印本会话自己的宿主会话 id，没有设置时打印 `null`。

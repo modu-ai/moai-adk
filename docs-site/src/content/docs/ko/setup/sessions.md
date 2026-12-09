@@ -3,7 +3,7 @@ title: 세션
 description: moai cc와 moai glm으로 세션을 시작하고, 리더와 레인 역할, 런처 기본값, 사용 한도를 다룹니다.
 sidebar:
   order: 1
-source_blob: "ea7a49862201fb4730bdebb3d2ab0ed79781dab4"
+source_blob: "a1996d4e0573d74872ac514a544af75767f1e8b7"
 ---
 
 MoAI는 Claude Code 안에서 계획 → 구현 → 실제 검증 → 다른 세션의 독립 리뷰 → 랜딩을 하나의 흐름으로 잇습니다. **세션**은 프로젝트 폴더에서의 Claude Code 대화 하나입니다. `moai cc`로 시작하며, `moai glm`은 z.ai GLM에서 시작합니다(같은 Claude Code를 GLM에 연결한 것). GLM에는 환경 변수나 moai 볼트의 키가 필요합니다([키와 모델](/ko/setup/keys-and-models/) 참고). 세션은 두 역할 중 하나를 맡습니다. **리더**는 감독하고 중계하고 랜딩하고, **레인**은 자기 워크트리에서 카드 한 장을 수행합니다. 한 변경의 작성자, 리뷰어, 랜딩 담당은 서로 다른 세 세션입니다.
@@ -39,7 +39,7 @@ GLM에서 별칭 `opus`는 `glm-5.4[1m]`을 가리킵니다. z.ai는 `medium` �
 ## 그 밖의 실행 옵션
 
 - `--name <NAME>`: 세션 이름입니다. 기본은 없습니다. `-l`은 `leader-<project name>`으로 이름 붙이고, `-a`는 비어 있는 `agent-<english name>`을 무작위로 가져갑니다. 역할 플래그와 함께 명시한 `--name`은 그 이름들을 대체하며, 같은 방식으로 이 머신에서 보유됩니다.
-- `--permissions`: 권한 프롬프트를 유지합니다. 권한 플래그를 전혀 넘기지 않으므로 호스트는 자기 설정이 고른 모드로 시작합니다. 이 옵션이 없으면 실행은 호스트별 모드로 시작합니다. `cc`는 auto 모드, `glm`은 우회입니다. 사용자 설정 `launcher.role_access`가 모든 실행에 `auto`, `full`, `prompt`를 정합니다.
+- `--permissions`: 권한 프롬프트를 유지합니다. 권한 플래그를 전혀 넘기지 않으므로 호스트는 자기 설정이 고른 모드로 시작합니다. 이 옵션이 없으면 일반 실행은 호스트별 모드로 시작합니다. `cc`는 auto 모드, `glm`은 우회이며, 역할 실행(`-l`, `-a`)은 우회로 시작합니다. 사용자 설정 `launcher.role_access`가 모든 실행에 `auto`, `full`, `prompt`를 정합니다.
 - `--advisor [<MODEL>]`: Claude 호스트에서 어려운 추론을 돕는 두 번째 모델입니다. `fable`, `opus`, `sonnet` 또는 전체 `claude-*` id이며, 생략하면 `opus`입니다. 기본은 없고 `-a`일 때도 없으며, 설정 `launcher.advisor`로 켜고 `--no-advisor`가 이를 덮어씁니다. 사용 크레딧에 청구될 수 있습니다.
 - `-r`, `--resume [<id>]`: id나 이름으로 세션을 이어 갑니다. 값 없는 `-r`은 호스트의 고르기 화면을 엽니다. `-c`, `--continue`는 이 폴더의 가장 최근 대화를 이어 가고, 둘을 함께 주면 거절합니다. 레인은 `moai glm -a -r agent-ruth`로 자기 대화를 이어 가며, 레인 이름이 아닌 값, 그리고 `-a`와 함께 쓴 값 없는 `-r`이나 `-c`는 다시 입력할 정확한 명령어와 함께 거절됩니다. 리더는 `moai cc -l -r <id>`로 이어 갑니다.
 - 이어 간 세션에는 `/moai agent`나 `/moai leader`를 다시 보내지 않습니다. 대화가 이미 역할을 담고 있기 때문입니다. 모드, effort, 어드바이저, 키 helper는 새 실행과 같게 고르며, `--dry-run`은 재개 명령어도 보여 줍니다.
@@ -49,7 +49,7 @@ GLM에서 별칭 `opus`는 `glm-5.4[1m]`을 가리킵니다. z.ai는 `medium` �
 이름은 머신 전체에서 보유됩니다. HOME 수준의 락이, 이 머신의 어느 프로젝트에서도 다른 세션이 보유하지 않은 이름만 가져가게 합니다. `-l` 또는 `-a` 세션을 시작하면 이름을 가져가고, 일반 `--name` 세션도 같은 방식으로 이름을 보유합니다. 이 락 뒤에 있는 명령어는 다음과 같습니다.
 
 - `moai session-register --names`: 읽기 전용입니다. 런처가 쓰는 프로젝트 이름, 리더 세션 이름, 이 프로젝트의 에이전트 이름 접두사를 출력합니다.
-- `moai session-register --name agent-<name> .`: 이 세션을 레인 이름으로 클론의 레지스트리에 등록합니다. 살아 있는 다른 세션이 보유한 이름은 거부됩니다. 항목에는 네 시간 리스가 붙습니다. 카드를 가져갈 때와 깨어날 때마다 갱신하고(첫 응답의 `--instance` 사용), 레인이 끝나면 `--release`로 이름을 반납하며, 갱신할 때마다 `--mode leader|agent`로 모드를 기록합니다.
+- `moai session-register --name agent-<name> .`: 이 세션을 레인 이름으로 클론의 레지스트리에 등록합니다. 살아 있는 다른 세션이 보유한 이름은 거부됩니다. 항목에는 네 시간 리스가 붙습니다. 카드를 가져갈 때와 깨어날 때마다 갱신하고(이 명령어의 첫 응답에 나온 `--instance` 사용), 레인이 끝나면 `--release`로 이름을 반납하며, 갱신할 때마다 `--mode leader|agent`로 모드를 기록합니다.
 - `moai session-register --show --name agent-<name> .`: 현재 보유자, 리스 종료 시각, 호스트 세션을 출력하고, 없으면 `free`를 출력합니다. `--list`는 모든 항목을 나열합니다.
 - `moai session-register --lane-check <name>`: 읽기 전용입니다. 이름이 이 클론의 레인인지 알려 줍니다. 리더는 레인에 메시지를 보내기 전에 실행합니다.
 - `moai session-current`: 이 세션 자신의 호스트 세션 id를 출력하고, 설정된 것이 없으면 `null`을 출력합니다.

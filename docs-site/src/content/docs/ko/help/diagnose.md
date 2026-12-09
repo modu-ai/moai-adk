@@ -3,7 +3,7 @@ title: 문제 진단
 description: 설정 검사와 추적 폴더 경고, 클론 정체, 문제가 가르쳐 주는 교훈으로 MoAI 설정의 문제를 찾습니다.
 sidebar:
   order: 1
-source_blob: "add930a55ba616c427bc255c540768060a451413"
+source_blob: "7a3b45bf6afa02a0df08e1e488c38f4fe951659a"
 ---
 
 워크플로의 한 단계가 이상하게 동작하면 첫 질문은 문제가 어느 층에 있는지입니다. MoAI는 자신이 설치하지 않은 Claude Code 설정을 스스로 읽습니다. 이 페이지의 명령어는 층별로 나뉩니다. 설정 검사(`doctor`, `claude-doctor`)는 호스트를 보고, `check-tree`는 프로젝트가 추적하는 폴더를 보고, `identity`, `baseline-inventory`, `snapshot-describe`는 지금 어디에 있는지와 무엇이 바뀌었는지를 알려 주며, `improve-*` 계열은 프로젝트가 이미 관찰한 문제를 교훈으로 바꿉니다. 이 명령어 대부분은 들여다보고 보고할 뿐이라 진단이 상황을 더 나쁘게 만들 수 없습니다. 쓰는 명령어는 셋이고 모두 게이트 아래에서만 씁니다. `improve-note`는 노트 파일에 한 줄을 덧붙이고, `improve-apply`와 `improve-revert`는 프로젝트의 스킬이나 에이전트 파일을 바꾸거나 되돌립니다.
@@ -36,7 +36,7 @@ source_blob: "add930a55ba616c427bc255c540768060a451413"
 
 ## 설정 검사
 
-`moai doctor`는 Claude Code 설정의 **moai 층**을 진단합니다. MoAI가 설치하고 관리하는 부분으로, Claude Code 자신과는 다른 부분입니다. Claude 설정 폴더, MoAI가 쓰는 기능에 비추어 확인한 Claude Code 버전, 로그인 출처와 그것을 덮어쓰는 API 키, 설정 파일 안의 관리 락과 인바운드 메시지 값, 호스트의 능력을 검사합니다. 스스로 검사할 수 없는 것은 대신 실행할 Claude Code 검사의 이름을 알려 줍니다. 변수 이름과 상태만 출력하고 비밀 값은 절대 출력하지 않습니다. 옵션이 둘 있습니다. `--auth-status`는 `claude auth status`를 한 번 더 실행하고, `--table`은 능력 표 전체를 출력합니다. `moai claude-doctor <PROJECT>`는 더 좁은 질문 하나에 답합니다. 그 프로젝트에서 시작한 세션이 여러분의 `AGENTS.md`를 읽는가입니다. 호스트가 아무 알림 없이 다른 곳에서 골라 올 수 있는 지침 파일입니다. "AGENTS.md를 고쳤는데 아무것도 안 바뀌었다"를 확인하는 검사입니다.
+`moai doctor`는 Claude Code 설정의 **moai 층**을 진단합니다. MoAI가 설치하고 관리하는 부분으로, Claude Code 자신과는 다른 부분입니다. Claude 설정 폴더, MoAI가 쓰는 기능에 비추어 확인한 Claude Code 버전, 로그인 출처와 그것을 덮어쓰는 API 키, 설정 파일 안의 관리 락과 인바운드 메시지 값, 호스트의 능력을 검사합니다. 스스로 검사할 수 없는 것은 대신 실행할 Claude Code 검사의 이름을 알려 줍니다. 변수 이름과 상태만 출력하고 비밀 값은 절대 출력하지 않습니다. 옵션이 둘 있습니다. `--auth-status`는 `claude auth status`를 한 번 더 실행하고, `--table`은 능력 표 전체를 출력합니다. `moai claude-doctor <PROJECT>`는 더 좁은 질문 하나에 답합니다. 그 프로젝트에서 시작한 세션이 여러분의 `AGENTS.md`를 읽는가입니다. 호스트가 아무 알림 없이 다른 곳에서 골라 올 수 있는 지침 파일입니다. "AGENTS.md를 고쳤는데 아무것도 안 바뀌었다"를 확인하는 검사입니다. 이 검사는 `CLAUDE.md`, 즉 MoAI가 직접 쓰고 읽는 지침 파일을 보완합니다.
 
 ## 추적되는 폴더
 

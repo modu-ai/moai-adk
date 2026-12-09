@@ -3,7 +3,7 @@ title: 工作树
 description: 创建、移动和清理工作树 — 每个改动一份检出，放在共享的主检出旁边。
 sidebar:
   order: 5
-source_blob: "a7fb9da4609e56beabe0b8047295248151c0399c"
+source_blob: "8d9d00e13308329385f5c6090e55c62c732416aa"
 ---
 
 MoAI 的流程给每个改动一个专属的**工作树**（git 保存在主检出旁边的另一份检出）：通道在自己的工作树里处理自己的卡片，而**主检出**（你克隆下来的文件夹，机器上所有会话共用）绝不会被正在工作的会话写入。新的工作树放在 `<project>/.claude/worktrees/<name>`，每个改动一个文件夹。
@@ -16,11 +16,11 @@ flowchart TD
 
 ## 创建一个
 
-`moai worktree-new lane-a --branch spec/my-feature-20261201` 在主检出里用新分支创建文件夹，分支从集成分支（或从 `--base <commit>`）切出，然后回读 `git worktree list`，只有当该文件夹确实在那个分支、那个基点上时才打印绝对路径。名称是一个普通的文件夹名 — 小写字母、数字和 `-`，最多 64 个字符，绝不是路径。已被占用的文件夹或分支、未知的基点、挡路的链接：一律拒绝，什么都不创建。这个命令只创建并回读；它没有强制、删除、清理（prune）或移动工作树的选项。当关联工作树的数量或剩余磁盘份额超出槽位上限时，`--enforce-limits` 拒绝创建；不带它时，同样的超限只发出警告。
+`moai worktree-new lane-a --branch spec/my-feature-20261201` 在主检出里用新分支创建文件夹，分支从集成分支（或从 `--base <commit>`）切出，然后回读 `git worktree list`，只有当该文件夹确实在那个分支、那个基点上时才打印绝对路径。名称是一个普通的文件夹名 — 小写字母、数字和 `-`，最多 64 个字符，绝不是路径。已被占用的文件夹或分支、未知的基点、挡路的链接：一律拒绝，什么都不创建。这个命令只创建并回读；它没有强制、删除、清理（prune）或移动工作树的选项。当关联工作树的数量或剩余磁盘份额超出槽位上限时，`--enforce-limits` 拒绝创建（见下文"固定槽位"）；不带它时，同样的超限只发出警告。
 
 ## 固定槽位
 
-`moai worktree-slot` 管理固定槽位，而不是按卡片分文件夹。`worktree-slot plan` 列出槽位 — `lane-01` 到 `lane-10`、`audit-1` 到 `audit-3`，以及 `seed` — 附带各自的状态和上限。`worktree-slot ensure` 在某个提交上以 detached 方式添加缺失的槽位；当槽位没有 `target/` 而 seed 有时，把 seed 的构建产物复制过去（macOS 上是 APFS 克隆），让槽位的第一次构建从热状态开始。超过工作树上限（`--max-worktrees`，默认 25）或低于剩余磁盘下限（`--min-free-percent`，默认 10）时，槽位会被拒绝。每个工作树一个构建文件夹（`<worktree>/target/`）；绝不让两个工作树指向同一个构建文件夹。
+`moai worktree-slot` 管理固定槽位，而不是按卡片分文件夹 — `worktree-new` 的按卡片分文件夹是流程的常规方式，槽位用于你想让文件夹在开工之前就存在的情况。`worktree-slot plan` 列出槽位 — `lane-01` 到 `lane-10`、`audit-1` 到 `audit-3`，以及 `seed` — 附带各自的状态和上限。`worktree-slot ensure` 在某个提交上以 detached 方式添加缺失的槽位；当槽位没有 `target/` 而 seed 有时，把 seed 的构建产物复制过去（macOS 上是 APFS 克隆），让槽位的第一次构建从热状态开始。超过工作树上限（`--max-worktrees`，默认 25）或低于剩余磁盘下限（`--min-free-percent`，默认 10）时，槽位会被拒绝。每个工作树一个构建文件夹（`<worktree>/target/`）；绝不让两个工作树指向同一个构建文件夹。
 
 ## 移动
 
