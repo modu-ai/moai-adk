@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，逐宿主应用写入，并在更新把宿主留在 pending 时恢复。
 sidebar:
   order: 4
-source_blob: "f2b3f4345345345f9008b0627580d3d902ee9265"
+source_blob: "927b63e49dd943e240bde83dac4bb048286d3489"
 ---
 
 `moai update` 从已安装的包更新 MoAI：它先预览将要写入的内容，询问一次，只有回答“是”才写入。当一次更新把某个**宿主**（这台机器上的 Claude Code 安装）留在做了一半的状态（已经开始但没有完成）时，恢复命令会把它显示出来并撤销。本页介绍更新命令、它之下的低层 plan/apply 组合、恢复，以及修复一次 apply 所发布的文件。

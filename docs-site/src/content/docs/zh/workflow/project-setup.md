@@ -3,7 +3,7 @@ title: 项目设置
 description: 用 `/moai project` 设置项目，读取它写入的 profile，并让它保持最新。
 sidebar:
   order: 1
-source_blob: "3c2e85f94e12504e1460f59a413e1a088c316193"
+source_blob: "61fe9458720bd1ff85bc491076e72f6fc10c11a0"
 ---
 
 为 MoAI 设置项目，意味着写入一份**项目 profile**（`.moai/project.yaml`，项目根目录下的文件，记录这个项目是什么、MoAI 在其中如何工作），以及由它生成的文件 — `CLAUDE.md` 的受管段落、项目的代理文件和技能文件等等。你用自己的话描述项目，MoAI 提议一份 profile；在你确切看到将要写入的内容之前，什么都不会写入。
