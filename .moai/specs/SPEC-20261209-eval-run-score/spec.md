@@ -1,12 +1,21 @@
 ---
 id: SPEC-20261209-eval-run-score
 title: "Evals를 다시 돌게: moai eval run/score와 지침 변경의 전후 점수"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+approval: {by: leader, at: 2026-12-09, basis: "USER-DECISION 노트 13824 + 결정 로그 139행: 사용자 위임 결정 131로 리더가 추천값(D-1~D-6)대로 승인, head 99c9fe7f0102dbf24188b5ad6990ef7299444b67", digest: "sha256:3bc20b24f27c17874ef6f9cce8b182d1fbad567066c98d5d3a9289aaaab7ba4e"}
 ---
 
 # Evals를 다시 돌게: moai eval run/score와 지침 변경의 전후 점수
+
+## Interview
+
+- Q1: 무엇을 만드나요? → A: 2026-11-24의 Python 도구 제거로 손채점으로 돌아간 두 평가 세트(`.moai/evals/audit`, `.moai/evals/style`)를 Rust `moai eval run|score <set>`으로 다시 돌게 하고, 지침 변경 head의 READY 전후 점수 관찰 규칙(observe-first)을 README로 정해요.
+- Q2: 근거는 어디에 있나요? → A: 이 워크트리에서 2026-12-09에 직접 읽은 것 — `.moai/evals/audit/README.md`, `.moai/evals/style/README.md`, 제거된 도구의 설계 `.moai/specs/SPEC-20261119-audit-eval/spec.md`, 이웃 판정기 `src/ops/improve_eval.rs`, 등록 규칙 `build.rs`·`src/ops/mod.rs`, 시험 관례 `tests/areas.toml`·`tests/home_style_ownership_cli.rs`·`tests/fixtures/help/`.
+- Q3: 열린 결정은요? → A: 없어요. D-1~D-6은 moai-plan 제안 기본값이고, 사용자 위임 결정 131로 리더가 rev 1을 추천값대로 승인했어요(USER-DECISION 노트 13824, 결정 로그 139행, approval_digest `sha256:3bc20b24…b7ba4e`).
+- Q4: 사용자에게 남은 질문은요? → A: 없어요. AC-11(첫 실제 모델 실행에서의 전후 점수 관찰)만 not_run으로 남아 첫 실행에서 채워요.
+- Q5: 지침 파일은 왜 안 바꾸나요? → A: 관찰 규칙의 자리는 이 SPEC과 두 README로 충분하고(Non-goals), 지침 본문에 넣는 일은 별도 카드가 범위를 정해요. 거절 스위치(D-5)는 별도 기록 결정까지 꺼져 있어요.
 
 ## Intent
 
