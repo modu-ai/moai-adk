@@ -93,15 +93,41 @@ impl Running {
     }
 
     /// The exit status once the command ends, with the time limit's kill rules (`KillRules`)
-    /// run in the poll loop. `Runaway` and `Hung` come back after the group was killed.
-    fn wait_until(&mut self, deadline: Instant, limit: Duration) -> WaitOutcome {
+    /// run in the poll loop. `Runaway` and `Hung` come back after the group was killed. The
+    /// screen goes along for the ride, so a wait that outlasts its deadline prints where the
+    /// screen stands every ten seconds (card C-912: a Windows-leg hang used to reach
+    /// nextest's own timeout with nothing on the record), and `hard` bounds the whole wait:
+    /// past it the group is killed whatever the CPU says.
+    fn wait_until(
+        &mut self,
+        deadline: Instant,
+        hard: Instant,
+        limit: Duration,
+        screen: &[u8],
+    ) -> WaitOutcome {
         let mut rules = KillRules::new(limit);
+        let mut beat = Instant::now();
         loop {
             if let Some(status) = self.poll_ended() {
                 return WaitOutcome::Ended(status);
             }
+            let now = Instant::now();
             let cpu = child_cpu_seconds(self.child.id());
-            match rules.step(Instant::now() >= deadline, cpu) {
+            if now >= hard {
+                self.kill_group();
+                return WaitOutcome::Runaway;
+            }
+            if now >= deadline && now - beat >= Duration::from_secs(10) {
+                beat = now;
+                eprintln!(
+                    "[moai pty] {} s past the wait deadline; cpu {:?}; screen {} bytes; tail {:?}",
+                    (now - deadline).as_secs(),
+                    cpu,
+                    screen.len(),
+                    String::from_utf8_lossy(&screen[screen.len().saturating_sub(120)..])
+                );
+            }
+            match rules.step(now >= deadline, cpu) {
                 Verdict::Go => {}
                 Verdict::Runaway => {
                     self.kill_group();
@@ -390,12 +416,35 @@ impl Terminal {
         let mut seen: Vec<u8> = Vec::new();
         let mut typed = false;
         // The limit counts from the start, and again from the answer: a slow command is judged
-        // on each stretch, not on the sum.
+        // on each stretch, not on the sum. The hard cap is the whole run's bound: past three
+        // limits of wall the group dies with the screen, so a hang reaches the record even
+        // when a CPU that keeps growing would otherwise reset the grace forever (card C-912:
+        // the Windows leg reached nextest's 600 s timeout with nothing on the record).
         let mut deadline = Instant::now() + self.limit;
+        let hard = Instant::now() + self.limit * 3;
         let mut rules = KillRules::new(self.limit);
+        let mut beat = Instant::now();
         let mut buf = [0u8; 8192];
         loop {
             let cpu = child_cpu_seconds(run.child.id());
+            if Instant::now() >= hard {
+                run.kill_group();
+                panic!(
+                    "killed at three limits of wall, killed; screen so far ({} bytes):\n{}",
+                    seen.len(),
+                    text_of(&seen)
+                );
+            }
+            if Instant::now() > deadline && Instant::now() - beat >= Duration::from_secs(10) {
+                beat = Instant::now();
+                eprintln!(
+                    "[moai pty] {} s past the limit; cpu {:?}; screen {} bytes; tail {:?}",
+                    (Instant::now() - deadline).as_secs(),
+                    cpu,
+                    seen.len(),
+                    String::from_utf8_lossy(&seen[seen.len().saturating_sub(120)..])
+                );
+            }
             match rules.step(Instant::now() > deadline, cpu) {
                 Verdict::Go => {}
                 Verdict::Runaway => {
@@ -444,10 +493,12 @@ impl Terminal {
             }
         }
         // The terminal is closed, but the command may still run (it closed its ends and kept
-        // going): wait for it within the limit too.
+        // going): wait for it within the limit too, bounded by the same hard cap.
         let status = match run.wait_until(
             deadline.max(Instant::now() + Duration::from_millis(500)),
+            hard,
             self.limit,
+            &seen,
         ) {
             WaitOutcome::Ended(status) => status,
             WaitOutcome::Runaway => panic!(
@@ -553,7 +604,12 @@ pub fn output_within_limit(cmd: &mut Command, input: Option<&[u8]>, limit: Durat
     if let (Some(text), Some(pipe)) = (input, child_in) {
         write_thread(pipe, text.to_vec());
     }
-    let status = match run.wait_until(Instant::now() + limit, limit) {
+    let status = match run.wait_until(
+        Instant::now() + limit,
+        Instant::now() + limit * 3,
+        limit,
+        &[],
+    ) {
         WaitOutcome::Ended(status) => status,
         WaitOutcome::Runaway => panic!("child used more than {limit:?} of CPU, killed"),
         WaitOutcome::Hung => panic!("still running after {limit:?}, killed"),
