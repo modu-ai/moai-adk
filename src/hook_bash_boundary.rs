@@ -321,9 +321,14 @@ fn judge(command: &str, input: &Map<String, Value>, env: &Env) -> (Verdict, Opti
     let verdict = walker.walk(command, &mut state, 0);
     let detail = match verdict {
         Err(Class::Unreadable) => walker.unread.map(|u| u.sentence()),
-        Err(Class::WorktreeNested) => walker
-            .nested
-            .map(|place| format!(" Place: {}", place.display())),
+        // The place comes from the command text, so it is repeated by the rule of the
+        // `unreadable` reason: not with a control character or a secret shape, and cut to the
+        // fragment limit (SPEC-20261209-kill-guard-remaining REQ-8). Otherwise the sentence is
+        // left out and the fixed text of the reason stands.
+        Err(Class::WorktreeNested) => walker.nested.and_then(|place| {
+            let text = place.display().to_string();
+            repeatable(&text).then(|| format!(" Place: {}", cut_to_limit(&text)))
+        }),
         _ => None,
     };
     (verdict, detail)
@@ -819,9 +824,19 @@ fn linked_roots(common: &Path) -> Vec<PathBuf> {
             if text.is_empty() {
                 continue;
             }
-            // Under `worktree.useRelativePaths` git writes the path relative to this folder.
-            if let Some(parent) = entry.path().join(text).parent() {
-                out.push(parent.to_path_buf());
+            // Under `worktree.useRelativePaths` git writes the path relative to this folder. It is
+            // resolved with its `.` and `..` steps removed, so the root is the path the deletion
+            // and the nesting judgements compare (SPEC-20261209-kill-guard-remaining REQ-9); an
+            // absolute record is kept as written.
+            let record = Path::new(text);
+            let joined = entry.path().join(record);
+            let root = if record.is_absolute() {
+                joined.parent().map(Path::to_path_buf)
+            } else {
+                resolve(&joined, true).and_then(|path| path.parent().map(Path::to_path_buf))
+            };
+            if let Some(root) = root {
+                out.push(root);
             }
         }
     }

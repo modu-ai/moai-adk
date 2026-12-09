@@ -993,7 +993,9 @@ fn ac1_the_nested_refusal_names_the_command_to_use_instead() {
     ] {
         let run = w.run(S::Pri, command, "default");
         assert_eq!(parse_verdict(&run, command).as_deref(), Some(NESTED));
-        let place = w.fill(place);
+        // The place after `Place:` is cut to 80 characters (SPEC-20261209-kill-guard-remaining
+        // REQ-8), so a long place is named by its first 79 characters and `…`.
+        let place = cut_to_80(&w.fill(place));
         for named in [
             "moai worktree-new <name> --branch <branch>",
             ".claude/worktrees/",
@@ -1006,6 +1008,119 @@ fn ac1_the_nested_refusal_names_the_command_to_use_instead() {
             );
         }
     }
+}
+
+/// The text of a `Place:` sentence as the hook cuts it: at most 80 characters, a cut ends with `…`
+/// (the fragment limit of the `unreadable` reason).
+fn cut_to_80(text: &str) -> String {
+    if text.chars().count() <= 80 {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(79).collect();
+    cut.push('…');
+    cut
+}
+
+/// The reason of a denial, after the usual checks of `parse_verdict`.
+fn reason_of(run: &Run, what: &str) -> String {
+    assert!(
+        parse_verdict(run, what).is_some(),
+        "{what:?} must be denied"
+    );
+    let value: Value = serde_json::from_str(run.stdout.trim()).unwrap();
+    value["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+// SPEC-20261209-kill-guard-remaining AC-7 (REQ-8): the place of a nested refusal is repeated only
+// when it holds no control character and is not secret-shaped, and then at most 80 characters.
+#[test]
+fn rest_ac7_the_place_of_a_nested_refusal_is_repeated_only_when_it_is_safe() {
+    let w = World::new();
+    for (command, place) in [
+        ("git worktree add {OTH}/sub", "{OTH}/sub"),
+        ("git worktree add {PRI}/target/sub", "{PRI}/target/sub"),
+    ] {
+        let run = w.run(S::Pri, command, "default");
+        let reason = reason_of(&run, command);
+        let named = format!("Place: {}", cut_to_80(&w.fill(place)));
+        assert!(reason.contains(&named), "{command}: {named}: {reason}");
+        assert!(!reason.chars().any(char::is_control), "{command}: {reason}");
+    }
+    for command in [
+        "git worktree add '{OTH}/bad\u{1b}name'",
+        "git worktree add '{OTH}/bad\nname'",
+        "git worktree add {OTH}/ghp_zzmarksecret",
+        "git worktree add {OTH}/token=zzmarksecret",
+    ] {
+        let run = w.run(S::Pri, command, "default");
+        let reason = reason_of(&run, command);
+        assert_eq!(
+            parse_verdict(&run, command).as_deref(),
+            Some(NESTED),
+            "{command:?}: {reason}"
+        );
+        assert!(
+            reason.contains("moai worktree-new <name> --branch <branch>"),
+            "{command:?}: {reason}"
+        );
+        assert!(!reason.contains("Place:"), "{command:?}: {reason}");
+        assert!(!reason.contains("zzmarksecret"), "{command:?}: {reason}");
+        assert!(
+            !reason.chars().any(char::is_control),
+            "{command:?}: {reason:?}"
+        );
+    }
+    let long = "a".repeat(100);
+    let command = format!("git worktree add {{OTH}}/{long}");
+    let reason = reason_of(&w.run(S::Pri, &command, "default"), &command);
+    let after = reason
+        .split_once("Place: ")
+        .unwrap_or_else(|| panic!("a long place is cut, not left out: {reason}"))
+        .1;
+    assert!(after.chars().count() <= 80, "{after}");
+    assert!(!reason.contains(&long), "{reason}");
+}
+
+// SPEC-20261209-kill-guard-remaining AC-8 (REQ-9, REQ-10): a worktree recorded by a relative
+// `gitdir` is resolved against its administrative folder, `..` steps removed, so the deletion
+// judgement protects it as it protects one recorded by an absolute path.
+#[test]
+fn rest_ac8_a_relative_gitdir_record_is_resolved_for_the_deletion_judgement() {
+    // The worktree `inner` stands inside the primary checkout, so only the list of the other
+    // checkouts keeps a session of the primary from deleting it.
+    let absolute = World::new();
+    for command in ["rm -rf {INNER}", "rm -rf {INNER}/src"] {
+        let want = absolute.verdict(S::Pri, command);
+        assert_eq!(
+            want.as_deref(),
+            Some("delete-outside"),
+            "{command}: {want:?}"
+        );
+    }
+    for record_text in [
+        "../../../.claude/worktrees/inner/.git\n",
+        "../../../.claude/worktrees/inner/sub/../.git\n",
+        "../../../.claude/worktrees/./inner/.git\n",
+    ] {
+        let w = World::new();
+        let record = w.primary.join(".git/worktrees/inner/gitdir");
+        assert!(record.is_file(), "{}", record.display());
+        fs::write(&record, record_text).unwrap();
+        for command in ["rm -rf {INNER}", "rm -rf {INNER}/src"] {
+            assert_eq!(
+                w.verdict(S::Pri, command).as_deref(),
+                Some("delete-outside"),
+                "{record_text:?}: {command}"
+            );
+        }
+    }
+    // An empty record names no worktree: it is skipped, nothing is denied for it.
+    let w = World::new();
+    fs::write(w.primary.join(".git/worktrees/wt-main/gitdir"), "").unwrap();
+    assert_cases(&w, &[a(S::Pri, "git worktree add {MAIN}/sub")]);
 }
 
 #[test]
