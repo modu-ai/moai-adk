@@ -1,50 +1,44 @@
 ---
 title: SPEC と TDD
-description: SPEC を書き、ダイジェストで承認を受け、作業中は RED テストをロックし続けます。
+description: この変更に SPEC が要るか、SPEC の GEARS 形式、承認 digest、そして RED テストをロックする TDD ロック。
 sidebar:
   order: 2
-source_blob: "85aa1a0303004e23bf73d9982b05800a08385424"
+source_blob: "a70fe83569246dbf3f33e20736707115bc40ef96"
 ---
 
-**SPEC**(ひとつのカードが実装する設計で、`.moai/specs/<SPEC-ID>/spec.md` に書きます)は、MoAI がリスクのある場所に設計を置く方法です。SPEC を書くのは **tier 2** の変更、つまりレビューのフロアリスト(floor list)に入るパスを変える変更、または削除、権限、ゲート、HOME を変える変更です。それ以外の変更は、カードの本文と受け入れ基準が設計なので、SPEC は書きません。ひとつの SPEC にはひとつのブランチ `spec/<slug>-<yyyymmdd>` が付き、一度だけランディングします。**ランディング**とは、完成しレビューまで済んだ変更ひとつを統合ブランチへコマンドで結合することです。大きな仕事は、`parent` でつないだ複数の SPEC に分けます。
+## この変更に SPEC が要るか？
+
+**SPEC**（1 つの変更が実装する設計、`.moai/specs/<SPEC-ID>/spec.md` に書く文書）は **tier 2** の変更にだけ書きます: 監査フロアリストに載るパスを触るか、削除・権限変更・ゲート（変更が通らなければならないチェック）・HOME を変える変更です。それ以外のすべては、カードの本文と受け入れ基準がそのまま設計で、SPEC は書きません。tier 2 なら `moai spec new <slug> --title <title> --minimal` から始めます。SPEC 1 つはブランチ 1 本、`spec/<slug>-<yyyymmdd>` に乗って 1 回だけランディングします; 大きな作業は `parent` でつないだ複数の SPEC に分けます。
 
 ## SPEC の形式
 
-`moai spec new <slug> --title <title> --minimal` が骨組み(Intent、Requirements、Acceptance、Scope、Plan)を書きます。`--minimal` を付けなければ Non-goals、Risks、Decisions も加わります(Non-goals か Risks のどちらかがあれば、両方が必要です)。見出しは英語のままで、本文は会話の言語に従います。`moai spec check <id>` は形式の壊れた SPEC を拒み、要件が 12 を超えるか 400 行を超えると警告します。対処は SPEC を分割することで、無理に詰め込むことではありません。
+`--minimal` は Intent・Requirements・Acceptance・Scope・Plan の骨組みを書き、付けないと Non-goals・Risks・Decisions も付いてきます。見出しは英語のまま、本文は会話言語に従います。`moai spec check <id>` は壊れた形式を拒み、要件 12 個・400 行を超えると警告します — 無理に詰め込まず、SPEC を分けてください。
 
-- **Requirements** は 1 行にひとつずつ書きます。`- REQ-<n>: <sentence>`。**GEARS** の形、つまり `[Where …] [While …] [When …] <subject> shall <behavior>` です。`moai spec check` が強制する規則は 2 つあります。要件ごとに `shall` はちょうどひとつ(2 つ目の振る舞いは別の REQ 行へ)、そして `When` の要件にはすべて失敗パスが必要です。失敗パスは、その要件に結びつけた `IF <condition>, THEN <subject> shall …` の行か、明示的な `· failure: none — <reason>` です。
+- **Requirements**: `- REQ-<n>: [Where …] [While …] [When …] <主語> shall <振る舞い>` の **GEARS** 形式。`moai spec check` が 2 つの規則を強制します: REQ 1 つに `shall` ちょうど 1 つ、そして `When` REQ ごとに失敗パス — その REQ を覆う `IF <条件>, THEN <主語> shall …` の 1 行か、明示的な `· failure: none — <理由>`。
 
-![GEARS要件1行の解剖：3つのタグ、主語、1つのshall、失敗パスの2つの形](../../../../assets/b-gears-anatomy.png)
+![GEARS 要件 1 行の解剖: 3 つの括弧タグ、主語、ちょうど 1 つの shall、2 つの失敗パスの形](../../../../assets/b-gears-anatomy.png)
 
-*要件の1行を部分ごとに分解した図。*
-- **Acceptance** は受け入れ基準(作業を判断する、検証可能な文)です。`- AC-<n> (REQ-…): <result>` の形で、基準ごとに `verify:` コマンドをひとつ付けます。誰にも確認できない基準は、達成とは書きません。
-- **Scope** は `write:`(カードが変更してよいパス)、`read-only:`(読んでよいが触れないもの)、`forbidden:`(絶対に触れてはいけないもの)です。プロジェクトプロファイルの共有ファイルを forbidden として挙げることはありません。カードは行リース(ファイルの特定の行に対する短いリース)を通してだけそのファイルを書きます。
+*要件 1 行を、部分ごとに。*
 
-## 承認のダイジェスト
+- **Acceptance**（作業を判定するテスト可能な文たち）: `- AC-<n> (REQ-…): <結果>`、基準ごとに `verify:` コマンド 1 つ。誰も確認できない基準は met と書きません。
+- **Scope**: `write:`（変更が触れるパス）、`read-only:`（読むが触れない）、`forbidden:`（絶対に触れない）。
 
-ドラフトには承認がなく、SPEC を承認できるのは、ユーザー自身がセッション内で行った選択だけです。Interview セクションに、尋ねて答えた選択肢が入ります。承認はフロントマター(ファイルの先頭にある `---` のメタデータブロック)に `approval: {by: user, at: <date>, basis: "<the selection>", digest: "<the digest moai spec show prints>"}` として記録され、ステータスは `approved` になります。ダイジェストがカバーするのは、要件、受け入れ基準、`forbidden:` の項目、`## Decisions` の行です。あとの編集が黙って変えてはいけないのが、これらです。ダイジェストがカバーする内容を変えると `revision` が上がり、新しい承認が必要になります。plan、risks、result、interview のテキストは、承認なしで変えられます。
+## 承認 digest
 
-```mermaid
-flowchart TD
-    draft["moai spec new<br/>骨組みのセクション"] --> check["moai spec check<br/>形式の誤りを指摘"]
-    check --> intv["Interview<br/>尋ねた選択肢と答え"]
-    intv --> appr["ダイジェストで承認<br/>セッション内でユーザーが選ぶ"]
-    appr --> impl["spec/slug-date の上で実装<br/>tdd red が RED テストをロック"]
-    impl --> res["Result<br/>基準ごとに AC-n met の行"]
-```
+SPEC を承認するのは、ユーザー自身のセッション内での選択だけです。承認はフロントマターに記録されます — `approval: {by: user, at: <日付>, basis: "<その選択>", digest: "<moai spec show が出力する digest>"}` — そして状態が `approved` になります。digest は要件・受け入れ基準・`forbidden:` エントリ・`## Decisions` の行を覆います: このどれかを変えると `revision` が上がり、新しい承認が要ります。plan・risks・result の文章は承認なしで変われます。
 
-## 作業を進める
+## take から close まで
 
-`moai spec take <SPEC-ID> [--card <card>]` が作業を始めます。SPEC のブランチを作るか、そのブランチへ切り替え、次に実行するコマンド(コミットトレーラー(コミットメッセージの中の身元を示す行)、プッシュ、ドラフトのプルリクエスト)を表示します。`--push` か `--draft-pr` を付けない限り、どれも実行しません。カードのフローでは、レーンはコミットするだけです。プッシュもプルリクエストの作成もしないので、この 2 つのオプションは使いません。v4 のプルリクエストは、リリースのプルリクエスト 1 本だけです([レビューとマージ](/ja/workflow/review-and-merge/) 参照)。`moai spec list` と `moai spec show <id>` は読み取り専用で、`verify:` コマンドを読むだけで実行はしません。ランディングのあと、`moai spec close <SPEC-ID> [--card <card> --generation <n>]` が SPEC を完了させます。ステータスが `completed` になるのは、承認済みで、作業がベースから到達でき、Result が `--closure` を通る SPEC だけです。Result には基準ごとに `- AC-<n>: met — <evidence>` の形で 1 行ずつ書き、verify コマンドが実行されなかった基準は met ではなく `not_run` です。
+`moai spec take <SPEC-ID> [--card <card>]` が SPEC ブランチを作るか移って、次のコマンドたち — コミットトレーラー、プッシュ、draft プルリクエスト — を表示しますが、`--push` や `--draft-pr` を渡すまで何も実行しません。カードフローではレーンはコミットだけです: プッシュせず、プルリクエストも開きません（v4 のプルリクエストはリリースの 1 つだけ、[Review and merge](/workflow/review-and-merge/) 参照）。`moai spec list` と `moai spec show <id>` は読み取り専用です。ランディングの後、`moai spec close <SPEC-ID>` が SPEC を完成させます: approved 状態、作業が base から到達可能、Result が `moai spec check --closure` を通る — すべての AC が `met` か `withdrawn`。`--card <card> --generation <n>` を一緒に渡すと、`card done` でカードまで閉じます。Result は基準ごとに 1 行 — `- AC-<n>: met — <証拠>` — を載せ、verify コマンドが走らなかった基準は `not_run` であって met ではありません。
 
-## TDD のロック
+## TDD ロック
 
-`moai tdd` は、GREEN の間 RED テストをロックする TDD サイクルを記録します。`moai tdd red --check <command> …` は head コミットを新しいサイクルの RED として記録します。そのコミットはトレーラー `Moai-Phase: red` を持ち、テストのパスを変更していなければならず、`--check` の各行がその head で実行されて、アサーション失敗だけで失敗しなければなりません(ビルド失敗、ネットワーク失敗、空の選択は RED ではありません)。その時点から、サイクルが GREEN か REFACTOR の間は、tool-preflight フックが、RED コミットが変更したテストと新しいテストファイルへの書き込みを拒みます。`moai tdd green` は、記録されたすべての RED チェックを現在の head で再実行し、すべて通るとサイクルが先へ進みます。ロックされたテストを本当に変更する必要があるときは `moai tdd reopen --reason <why>` がロックを終わらせ、`moai tdd done` がサイクルを終え、`moai tdd status` がフェーズ、記録、ログを表示します。
+`moai tdd red --check <コマンド> …`（最大 8 個）が、そのヘッドコミットをサイクルの RED として記録します: コミットはトレーラー `Moai-Phase: red` を付け、テストのパスを変え、すべてのチェックは assertion 失敗だけで失敗しなければなりません — ビルド失敗・ネットワーク失敗・空の選択は RED ではありません。サイクルが GREEN や REFACTOR の間、tool-preflight フックが、RED コミットが変えたテストと新しいテストファイルへの書き込みを拒みます。`moai tdd green` が記録されたすべてのチェックを現在のヘッドで再生し、すべて通ってはじめてサイクルは進みます。ロックされたテストが本当に変わらなければならないときは `moai tdd reopen --reason <理由>` がロックを解き、`moai tdd done` がサイクルを終え、`moai tdd status` がフェーズ・記録・ログを示します。
 
-## plan を受け入れる
+## plan の受け入れ
 
-`moai plan-admit <project>` は、承認済みの plan を実行に受け入れます。標準入力の型付きリクエストとプロジェクトの `HEAD` コミットを読み、作業を始めてよいかを再計算します。結果は `ready`、`stale`(承認や固定の対象が変わった)、`blocked`(必要なものが欠けている)のいずれかです。何も書かず、判断は毎回、入力から再計算されます。
+`moai plan-admit <project>` は、承認された plan を実行に受け入れます: 標準入力の typed request（`moai plan-admit . < request.json` の例にある request.json）とプロジェクトの `HEAD` コミットを読み、作業が始められるかを再計算します — `ready`、`stale`（承認や固定のよりどろが変わった）または `blocked`（必要なものが欠けている）。何も書かず、判断は入力から毎回再計算されます。
 
-## 次に読むところ
+## 次は
 
-[カード](/ja/workflow/cards/) が SPEC の受け入れ基準を台帳へ運び、[レビューとマージ](/ja/workflow/review-and-merge/) が、承認され実装された SPEC をその基準に照らして判断します。
+[Cards](/workflow/cards/) が SPEC の受け入れ基準を台帳へ運び、[Review and merge](/workflow/review-and-merge/) が、承認されて実装された SPEC をその基準で判定します。

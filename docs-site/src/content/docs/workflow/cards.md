@@ -1,59 +1,42 @@
 ---
 title: Cards
-description: The local card ledger — one card, one session, from take to landing.
+description: One card, one session — take it from the local ledger, write inside its scope, and hand it back for review.
 sidebar:
   order: 3
 ---
 
-Work is tracked as **cards** in the project's **ledger** (the local record the `moai card` commands read and write). A card's body, acceptance criteria, notes and reservation are its state. The SPEC a card names is the design. GitHub carries releases, CI and the release gate; it is not the ledger. And one card is worked by one session at a time: a follow-up slice does not start while another card of the same session is open.
+Work is tracked as **cards** in the project's **ledger** — the local record the `moai card` commands read and write. A card's body, acceptance criteria, notes and reservation are its state; the SPEC the card names is the design. GitHub carries releases, CI and the release gate; it is not the ledger. One card is worked by one session at a time.
 
-## The lifecycle
+## The journey of one card
 
-```mermaid
-flowchart TD
-    draft["draft<br/>card added"] --> ready["ready<br/>can be taken"]
-    ready --> active["active<br/>taken, reservation held"]
-    active --> review["review<br/>submitted, waiting for the independent review"]
-    review --> done["done<br/>landed and closed"]
-    review -->|"card reopen"| active
-    active -->|"card release"| ready
-```
+`moai card next` names the card to work on now: the one this session already holds, else the first ready card in the ledger. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it, and you work in that worktree. When the work is done, `moai card submit <card> --generation <g>` hands the card to the independent review — and only `moai card land <card> --head <40hex> --by leader` closes it. A submission hands the card back; it does not close it.
 
-Only a landing closes a card. A submission note or a session handing the card back ends that session's work on it, not the card.
+## Reservation and write rights
 
-## Taking a card and holding it
-
-`moai card next` names the card to work on now: one this session already holds, else the first ready one. `moai card take <card> --scope <p> --worktree <w> --branch <b>` reserves it. The **reservation** (the held claim on the card, kept in the ledger) answers a **generation** (the version number of that reservation), holds the card's **write scope** (the paths the session may change), and runs under a **lease** that can end. Ownership is the reservation, never a local file, a message or an idle window on a screen.
-
-Every write is gated first: `moai card check <card> --generation <g> --path <p>` must allow the path before the session writes it. Before a long wait, the lease is renewed with `moai card renew <card> --generation <g> --lease-secs 86400` (60 to 86400 seconds). Three more commands adjust a live reservation. `moai card reopen <card> --generation <g>` takes a card in review back to active, `moai card give-back <card> --generation <g> --path <p>` hands paths of the scope back when the card no longer needs them, and a shared file (one that more than one card may want, listed in the project profile) is never reserved whole: `moai card line-lease` leases it for one command, and the lease is given back right after.
+The **reservation** (the held claim on the card, kept in the ledger) is the ownership: it answers a **generation** (the version number of that reservation), holds the **write scope** (the paths the holder may change) and runs under a **lease** that can end. Every write is gated first: `moai card check <card> --generation <g> --path <p>` must answer `allowed: true` before you write that path. Before a long wait, renew the lease: `moai card renew <card> --generation <g> --lease-secs <secs>` (60 to 86400). `moai card reopen` takes a card in review back to active; `moai card give-back <card> --generation <g> --path <p>` hands paths of the scope back; a shared file (one more than one card may want) is never reserved whole — `moai card line-lease <card> --generation <g> --path <p> -- <command>` leases it for one command, given back right after.
 
 ## Notes, protocol lines and criteria
 
-`moai card note <card> --kind <kind>` appends a note, with the text on standard input. The kind is `decision`, `report`, `observation` or `comment`. Notes are only added, never changed or removed, and anyone may add one, so a decision is answered by a session that does not hold the card. `moai card inbox` lists the lane notes that still wait for the leader. Three protocol lines have fixed shapes:
+`moai card note <card> --kind <kind>` appends a note, the text on standard input; the kind is `decision`, `report`, `observation` or `comment`. Notes are only added, never changed or removed, and anyone may add one — so a decision is answered by a session that does not hold the card. `moai card inbox` lists the lane notes that still wait for the leader. Three protocol lines have fixed shapes:
 
-- `LANE-BLOCKED kind=decision` — a lane records the decision it needs, its options and its default, and waits; it never asks through a peer session.
-- `LANE-READY-INTEGRATION <card> head=<40hex>` — the submission that starts the independent review. The note is a notice; the ledger decides.
+- `LANE-BLOCKED kind=decision` — the lane records the decision it needs, its options and its default, and waits.
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — the submission that starts the independent review; the note is a notice, the ledger decides.
 - `LANE-DONE <card> <state> head=<10hex> (<name>)` — the lane's completion line, sent once after its note.
 
-A note that hands a head back (`LANE-READY-INTEGRATION`, `REPAIRED` or `READY `) is kept only when a worktree at that head holds the check receipt, `target/check-affected-<head12>/summary.txt` with `result=PASS`, and the body has one `leftovers:` line. Otherwise `moai card note` refuses it and writes nothing.
-
-A criterion is marked met only with evidence, by command: `moai card criterion <card> <n> --generation <g> --met --evidence <ref>`; `--withdraw --reason <text>` withdraws it instead. A document, a message or another agent's say-so marks nothing.
+A note whose first line hands a head back (`LANE-READY-INTEGRATION <card> head=<40hex>`, `REPAIRED`, or `READY `) is kept only when the worktree at that head holds the check receipt — `target/check-affected-<head12>/summary.txt` ending in `result=PASS` — and the body carries one `leftovers:` line naming what the lane could not remove (`leftovers: none` when nothing). The head lengths differ on purpose: a note carries the full 40-character head, the `LANE-DONE` line its 10-character short form. A criterion is marked met only by command with evidence: `moai card criterion <card> <n> --generation <g> --met --evidence <ref>`, or withdrawn instead with `--withdraw --reason <text>`; a document or another session's say-so marks nothing.
 
 ## Handing the card back
 
-`moai card submit <card> --generation <g>` is the lane's hand-back. It checks that the reserved worktree is clean, at its branch tip, with no criterion left open. It runs the fast gates (`diff_check`, `fmt`, `ops_rustfmt`, `tables` and `trailers`), and then quotes a passing check summary of the same head and base, or runs `moai check affected --card` once. It writes the READY note from that receipt, first line `LANE-READY-INTEGRATION <card> head=<40hex>`, sends the card to review and gives its paths back. A failing step leaves the ledger as it was. `moai card review <card> --generation <g>` sends a taken card to review without that machinery, keeping back any path named by `--keep`.
-
-A reservation whose holder is gone is the leader's to clear: `moai card release <card> --generation <g> --by leader --reason <what was found>` ends a lapsed reservation as `released` and returns the card to ready. A review card with a passing verdict refuses this, because it must be landed instead.
-
-The reviewer is a session that did not write the change. It records its verdict itself with `moai card verdict`, and the leader lands an audited head with `moai card land <card> --head <40hex> --by leader`. [Review and merge](/workflow/review-and-merge/) has both.
+`moai card submit <card> --generation <g>` is the hand-back. It checks the reserved worktree is clean, at its branch tip, with no criterion left open, runs the fast gates (`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`), then quotes a passing check summary of the same head and base, or runs `moai check affected --card` once. It writes the READY note, sends the card to review and gives its paths back; a failing step leaves the ledger as it was. `moai card review <card> --generation <g>` sends a taken card to review without that machinery, keeping back any path named by `--keep`. A lapsed reservation is the leader's to clear — `moai card release <card> --generation <g> --by leader --reason <r>` — but a review card with a passing verdict refuses it, because it must be landed instead. The verdict itself is recorded by a session that did not write the change, with `moai card verdict`; [Review and merge](/workflow/review-and-merge/) has both.
 
 ## Around the ledger
 
-- `moai ledger-status` shows whether the project's ledger exists, its schema version and how many cards it holds in each state. It reads only.
-- `moai ledger-register-plan` previews creating the project's ledger and `moai ledger-register-apply` creates the previewed one. The preview writes nothing; the apply writes only what was previewed.
-- `moai ledger-recover-plan` previews building a new ledger from the best readable copy of a damaged one; `moai ledger-recover-apply` does exactly the previewed repair and keeps the damaged file under a new name.
-- For a project whose open work was kept as GitHub issues, `moai card-import-plan` previews turning them into draft cards and `moai card-import-apply` imports only the previewed set. After the import the local ledger is the ledger; no issue is closed or changed. `moai card-summary-plan` previews the summary a card would post to the issue it came from, and `moai card-summary-apply` posts it once.
+- `moai ledger-status` — the ledger's state, read only. The ledger itself is held in your home MoAI state (`~/.moai`), not in the repository — one reason GitHub is not the ledger.
+- `moai ledger-register-plan` / `moai ledger-register-apply` — preview creating the ledger, then create exactly the previewed one.
+- `moai ledger-recover-plan` / `moai ledger-recover-apply` — preview the repair of a damaged ledger, then apply exactly that repair.
+- `moai card-import-plan` / `moai card-import-apply` — preview importing a host's open issues as cards, then import only the previewed set.
+- `moai card-summary-plan` / `moai card-summary-apply` — preview the summary a card posts to its issue, then post it once.
 
 ## Where to go next
 
-[Leader and lane sessions](/workflow/team/) is how sessions divide the cards between them; [Review and merge](/workflow/review-and-merge/) is the independent review that follows a submission.
+[Leader and lane sessions](/workflow/team/) divides the cards between sessions; [Review and merge](/workflow/review-and-merge/) is the review that judges a submission.
