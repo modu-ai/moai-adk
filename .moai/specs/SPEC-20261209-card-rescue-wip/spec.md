@@ -2,7 +2,7 @@
 id: SPEC-20261209-card-rescue-wip
 title: "A lane that ends keeps its work: a WIP commit after every step, and card rescue for what a gone holder left uncommitted"
 status: approved
-revision: 2
+revision: 3
 created: 2026-12-09
 approval:
   by: user
@@ -76,8 +76,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-3 (REQ-3, REQ-4): a worktree on another branch, one with a merge in progress, one with an unmerged path, one with a process working in it, and a call by a session that is not the leader are each refused with the cause named, a worktree and a ledger as they were · verify: `cargo test --locked --offline --test card card_rescue_cli::`
 - AC-4 (REQ-7): an untracked file named like a key file and an added line shaped like a secret value are each refused before the commit, the path and the kind are named, and `git status` is as it was · verify: `cargo test --locked --offline --test card card_rescue_cli::`
 - AC-5 (REQ-10): a worktree with no uncommitted change answers `nothing_to_rescue` with exit 0 and no event · verify: `cargo test --locked --offline --test card card_rescue_cli::`
-- AC-6 (REQ-11): a held reservation with a live lease, a proof of a gone holder (launcher exited, and separately a recorded host process exited) and a worktree that holds two unpushed commits and no uncommitted change is taken over by `card reclaim` and released by `card release --by leader`, the worktree and the branch are the same, and `kept_commits` counts two with the ids newest first · verify: `cargo test --locked --offline --test card card_reclaim_early_cli:: card_leader_release_cli::`
-- AC-7 (REQ-12, REQ-13): the same worktree with one uncommitted change is refused by `card reclaim` with the old leading text and a refusal that names `card rescue`, and with the proof missing the one unpushed commit is refused with the old text; after `card rescue` the same reclaim succeeds and keeps the rescue commit among the `kept_commits` · verify: `cargo test --locked --offline --test card card_reclaim_early_cli:: card_reclaim_cli:: card_rescue_cli::`
+- AC-6 (REQ-11): a held reservation with a live lease, a proof of a gone holder (launcher exited, and separately a recorded host process exited) and a worktree that holds two unpushed commits and no uncommitted change is taken over by `card reclaim` and released by `card release --by leader`, the worktree and the branch are the same, and `kept_commits` counts two with the ids newest first · verify: `cargo test --locked --offline --test card card_reclaim_early_cli:: -- card_leader_release_cli::`
+- AC-7 (REQ-12, REQ-13): the same worktree with one uncommitted change is refused by `card reclaim` with the old leading text and a refusal that names `card rescue`, and with the proof missing the one unpushed commit is refused with the old text; after `card rescue` the same reclaim succeeds and keeps the rescue commit among the `kept_commits` · verify: `cargo test --locked --offline --test card card_reclaim_early_cli:: -- card_reclaim_cli:: card_rescue_cli::`
 - AC-8 (REQ-14, REQ-15): the `agent` workflow carries the WIP commit rule with its needles (after every finished step, before a check, a wait or a `LANE-BLOCKED` note, explicit pathspec, the `wip(` form) and the `leader` workflow names `card rescue` in the gone-holder row, and neither text carries a card number · verify: `cargo test --locked --offline --test card card_rescue_skill_text::`
 - AC-9 (REQ-1): the help of `card rescue` starts with `Writes the ledger.`, says what the commit holds and what it never does, and ends with one example that runs in a temporary project · verify: `cargo test --locked --offline --bin moai every_command_has_examples`
 
