@@ -2603,6 +2603,25 @@ fn agents_write_anything(p: &crate::agent_install::Plan) -> bool {
     crate::agent_install::asks_anything(p)
 }
 
+/// Whether a confirmed routing host has a rules file in conflict that no confirmed token
+/// replaces: the apply leaves that file as it is.
+fn routing_conflict_left(p: &crate::home_routing::Plan, hosts: &[&str], tokens: &[String]) -> bool {
+    p.hosts
+        .iter()
+        .filter(|h| hosts.contains(&h.host.as_str()))
+        .any(|h| {
+            let conflicting = [&h.section, &h.flow]
+                .into_iter()
+                .flatten()
+                .any(|f| f.action == "conflict");
+            let replaced = h
+                .conflict_replace
+                .as_ref()
+                .is_some_and(|c| tokens.contains(&c.confirm_token));
+            conflicting && !replaced
+        })
+}
+
 fn routing_writes_anything(p: &crate::home_routing::Plan) -> bool {
     p.hosts.iter().any(|h| {
         h.preflight == "ok"
@@ -3030,6 +3049,14 @@ fn update_command_core(
     skipped.extend(gate.skipped);
     let agent_hosts: Vec<&str> = gate.agents.iter().map(String::as_str).collect();
     let routing_hosts: Vec<&str> = gate.routing.iter().map(String::as_str).collect();
+    // SPEC-20261208-star-notice REQ-4: a rules file in conflict that no confirmed token replaces
+    // stays as it is and the applied result does not name it; the screen is told so it shows no
+    // closing notice.
+    crate::update_tux::set_left_in_place(routing_conflict_left(
+        &fresh.routing,
+        &routing_hosts,
+        &layer_tokens,
+    ));
     let style_hosts: Vec<&str> = gate.style.iter().map(String::as_str).collect();
     // From here the skills are written: every later part goes through `part`.
     let agents = part((|| {
@@ -3404,6 +3431,16 @@ pub fn update_command_full(
     // binary's notice has said what it had to; the pending marker goes (best effort), and
     // the next run prints no line. A refused combination above changed nothing.
     clear_installed_pending(home);
+    // SPEC-20261208-star-notice REQ-11: a run that draws screens takes the language of its
+    // closing notice from the settings it reads anyway; a run that prints the envelope sets none.
+    crate::update_tux::set_left_in_place(false);
+    crate::update_tux::set_notice_language(crate::update_tux::human().then(|| {
+        crate::update_tux::notice_language(
+            &|name| std::env::var(name).ok(),
+            &std::env::current_dir().unwrap_or_default(),
+            home,
+        )
+    }));
     let scripted = confirm.is_some()
         || confirm_cleanup.is_some()
         || confirm_home.is_some()

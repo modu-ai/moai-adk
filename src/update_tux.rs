@@ -101,6 +101,127 @@ pub fn asked() -> Asked {
     }
 }
 
+// --- the closing notice (SPEC-20261208-star-notice) ----------------------------------------
+
+thread_local! {
+    /// The notice language of this thread: one of `ko`, `ja`, `zh`, `en`. None: no notice.
+    static NOTICE_LANGUAGE: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+    /// The apply of this thread passed over a file the result does not name.
+    static LEFT_IN_PLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The notice language a language tag stands for: the part before the first `-`, `_`, `.` or
+/// `@` picks `ko`, `ja` or `zh`; every other tag is English (REQ-7).
+fn notice_code(tag: &str) -> &'static str {
+    let primary = tag
+        .split(['-', '_', '.', '@'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match primary.as_str() {
+        "ko" => "ko",
+        "ja" => "ja",
+        "zh" => "zh",
+        _ => "en",
+    }
+}
+
+/// The language of the closing notice for this thread; no value, no notice.
+pub fn set_notice_language(code: Option<&str>) {
+    NOTICE_LANGUAGE.with(|c| c.set(code.map(notice_code)));
+}
+
+/// The apply of this thread passed over a file in conflict or a blocked place.
+pub fn set_left_in_place(on: bool) {
+    LEFT_IN_PLACE.with(|c| c.set(on));
+}
+
+/// The language of the notice (REQ-11): the first of `MOAI_LANG`, the project's
+/// `language.user_chat`, the conversation language recorded in `home` and the locale
+/// (`LC_ALL`, `LC_MESSAGES`, `LANG`) that has a value. Reads only; an empty value is no value,
+/// and a value of an unsupported language gives English without asking the next source.
+pub fn notice_language(
+    var: &dyn Fn(&str) -> Option<String>,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+) -> &'static str {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty());
+    if let Some(tag) = set("MOAI_LANG") {
+        return notice_code(&tag);
+    }
+    let home_known = !home.as_os_str().is_empty();
+    if let Some(tag) =
+        crate::ui_text::profile_chat(cwd, home_known.then_some(home)).filter(|tag| !tag.is_empty())
+    {
+        return notice_code(&tag);
+    }
+    if home_known {
+        if let Some(tag) = crate::language::home_conversation(home) {
+            return notice_code(&tag);
+        }
+    }
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(set)
+        .map_or("en", |tag| notice_code(&tag))
+}
+
+/// The four lines of the notice: a sentence that points to the documentation, its address, a
+/// sentence that asks for a GitHub star and the repository address (REQ-6, REQ-7).
+pub const NOTICE_DOCS_URL: &str = "https://adk.mo.ai.kr";
+pub const NOTICE_STAR_URL: &str = "https://github.com/modu-ai/moai-adk";
+
+fn notice_lines(code: &str) -> [&'static str; 4] {
+    let (docs, star) = match code {
+        "ko" => (
+            "공식 문서는 여기에서 볼 수 있어요.",
+            "moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요.",
+        ),
+        "ja" => (
+            "公式ドキュメントはこちらです。",
+            "moai-adk が気に入ったら、GitHub でスターをお願いします。",
+        ),
+        "zh" => (
+            "官方文档在这里：",
+            "如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。",
+        ),
+        _ => (
+            "Read the official documentation:",
+            "If you like moai-adk, please give it a star on GitHub.",
+        ),
+    };
+    [docs, NOTICE_DOCS_URL, star, NOTICE_STAR_URL]
+}
+
+/// Whether the screen of `v` ends with nothing left to do: no command still to confirm, nothing
+/// held back by the backup folder, no model step that failed and no file the apply passed over
+/// without naming it (REQ-4). A file in conflict is a row of the screen, so the rows and the
+/// head of each screen decide the rest.
+fn nothing_waits(v: &Value) -> bool {
+    let flag_waits =
+        |key: &str, result: &str| v[key]["apply_flag"].as_str().is_some() && v[result].is_null();
+    let backup_blocked = [&v["plan"]["hosts"], &v["routing"]["hosts"]]
+        .into_iter()
+        .filter_map(|list| list.as_array())
+        .flatten()
+        .any(|h| {
+            h["backup_blocked"]
+                .as_array()
+                .is_some_and(|b| !b.is_empty())
+        });
+    !(flag_waits("cleanup", "cleanup_result")
+        || flag_waits("home", "home_result")
+        || flag_waits("switch", "switch_result")
+        || flag_waits("go_aside", "go_aside_result")
+        || flag_waits("git_hooks", "git_hooks_result")
+        || tidy::waiting(v)
+        || backup_blocked
+        || v["models"]["state"].as_str() == Some("error")
+        || !(cleanup_ok(v) && home_ok(v) && switch_ok(v) && git_hooks_ok(v) && tidy::ok(v))
+        || LEFT_IN_PLACE.with(std::cell::Cell::get))
+}
+
 // --- words ---------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -2466,6 +2587,22 @@ impl Out<'_> {
             }
         }
     }
+    /// The closing notice (REQ-3, REQ-6): a blank line and the four lines, as plain text and
+    /// never cut to the width, so an address stays whole. It comes only after a screen that
+    /// ends with nothing left to do, and only when a language was set for this run.
+    fn star_notice(&mut self, v: &Value) {
+        let Some(code) = NOTICE_LANGUAGE.with(std::cell::Cell::get) else {
+            return;
+        };
+        if !nothing_waits(v) {
+            return;
+        }
+        self.blank();
+        for line in notice_lines(code) {
+            self.buf.push_str(line);
+            self.buf.push('\n');
+        }
+    }
     /// The files that change, per layer; unchanged ones are only counted above.
     fn changes(&mut self, v: &Value) {
         let lang = self.lang();
@@ -2769,6 +2906,10 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         o.models_done(result);
         o.backup_blocked_note(result);
         o.project_next();
+        // A stale answer was refused: the run is not finished, whatever the preview says.
+        if open.is_empty() && asked != Asked::Stale {
+            o.star_notice(result);
+        }
         return o.buf;
     }
     o.heading(W::Checking);
@@ -3151,6 +3292,7 @@ fn applied(v: &Value, view: &View) -> String {
     // A partly applied run ends with what failed, not the next step (#2894 7b).
     if !bad {
         o.project_next();
+        o.star_notice(v);
     }
     o.buf
 }
