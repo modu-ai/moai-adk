@@ -3,14 +3,14 @@ title: インストール
 description: "`moai` バイナリを手に入れます — 今日はソースからのビルド、最初の v4 リリースの後はインストーラースクリプト — 続いて、インストールの確認と状態の置き場所。"
 sidebar:
   order: 1
-source_blob: "74e63ba443c76eb87cf0600aaf62c607f6122fac"
+source_blob: "1920713609b65cfcf4349effd6ad446bc3d3c569"
 ---
 
 MoAI がインストールするコマンドはひとつ、名前は `moai` です。Claude Code のインストールも必要です。MoAI はセッションを Claude Code の中で始めます。Claude Code は自分でインストールし、サインインします。z.ai GLM は同じランチャー(`moai glm`)で動きます。
 
 ## 今日のインストール:ソースからビルド
 
-公開された v4 リリースはまだありません。公開済みの最新リリースは依然として Go 版の `v3.1.2` です(`gh release list` で 2026-12-09 に読み取り。`v3.1.3` は Draft リリースとしてだけ存在します)。最初の v4 リリースまでの間は、Git と [rustup](https://rustup.rs/) でソースからビルドします。手順は、v4 ブランチの `CONTRIBUTING.md` の "Build and install the binary from source" の節にあります — リポジトリをクローンし、`v4` をチェックアウトし、`cargo build --release --locked` を実行します。
+公開された v4 リリースはまだありません。公開済みの最新リリースは依然として Go 版の `v3.1.2` です(`gh release list` で 2026-12-09 に読み取り。`v3.1.3` は Draft リリースとしてだけ存在します)。最初の v4 リリースまでの間は、Git と [rustup](https://rustup.rs/) でソースからビルドします。手順は、v4 ブランチの `CONTRIBUTING.md` の "Build and install the binary from source" の節にあります — リポジトリ([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk))をクローンし、`v4` をチェックアウトし、`cargo build --release --locked` を実行します。
 
 ビルドが生み出すのは `moai` という名前のバイナリひとつです。PATH に置くか、パスを指定して実行します。
 

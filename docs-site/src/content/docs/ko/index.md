@@ -11,7 +11,7 @@ hero:
     - text: 동작 방식
       link: /concepts/how-it-works/
       variant: secondary
-source_blob: "36104f1bff32b876cff03703e1d8c08742f2f1df"
+source_blob: "3ceb5ce425212b62b5fe411b0aa16741cd844a32"
 ---
 
 MoAI-ADK는 공유 `moai` 스킬 하나로, Claude Code 안에서 **계획 → 구현 → 실제 검증 → 독립 리뷰 → 랜딩**을 하나의 흐름으로 돌린다. 이름은 모두의AI('모두를 위한 AI')에서 왔다. 여러 세션이 나란히 일해도 각 변경은 정확히 한 번만 랜딩된다(NeXT-Flow: **Work in parallel. Land once.**). 모든 단계는 기록된 증거를 남긴다. 실행한 명령, 그 출력, 종료 코드.
@@ -24,7 +24,7 @@ MoAI-ADK는 공유 `moai` 스킬 하나로, Claude Code 안에서 **계획 → �
 
 ## 지금 해 볼 일
 
-1. 바이너리를 얻는다. [설치](/start/install/). 오늘로는 소스에서 빌드하는 것이고, 설치 스크립트는 첫 v4 릴리스와 함께 열린다.
+1. 바이너리를 얻는다. [설치](/start/install/). 오늘로는 소스에서 빌드하는 것이다. 아직 v4 릴리스가 게시되지 않았기 때문이고, 설치 스크립트는 첫 v4 릴리스와 함께 열린다.
 2. `moai update`를 실행한다 — `moai` 스킬과 기본 에이전트를 사용자의 Claude Code에 설치한다.
 3. 프로젝트 폴더에서 `moai cc`를 실행해 세션을 시작한다.
 4. `/moai project`를 입력해 프로젝트를 설정한다.

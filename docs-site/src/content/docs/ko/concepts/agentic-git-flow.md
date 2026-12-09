@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: Work in parallel. Land once. 원칙과 역할, 브랜치, 카드 하나의 흐름, 릴리스가 머신을 떠나는 방법.
 sidebar:
   order: 2
-source_blob: "bcf9993cd545d2444110fe1671700850773f5b19"
+source_blob: "c764956af00b40fb5f90aec210ef413c8002744c"
 ---
 
 Work in parallel. Land once. MoAI의 흐름은 **Agentic Git Flow**이고, 제품 파일 안에서는 *NeXT-Flow*라고 부른다(`skills/moai/references/flows/next-flow.md`). **NeXT**(New · engineering · eXperience · Together)는 **통합 브랜치**의 기본 이름이기도 하다 — 끝난 모든 변경이 합류하는 유일한 로컬 브랜치이고, 이름은 프로젝트가 `.moai/project.yaml`에 정한다.
@@ -28,7 +28,7 @@ Work in parallel. Land once. MoAI의 흐름은 **Agentic Git Flow**이고, 제�
 | 레퍼런스 또는 폴더 | 역할 | 움직이는 것 |
 | --- | --- | --- |
 | `NeXT`(로컬, 기본 이름) | 통합 브랜치 | `moai card land`만 — 보호됨 |
-| `spec/<slug>-<yyyymmdd>` | 통합 팁에서 자른 작업 브랜치. SPEC을 가진 카드용(SPEC 없는 카드는 다른 이름의 브랜치를 쓴다) | 카드의 예약을 쥔 레인 |
+| `spec/<slug>-<yyyymmdd>` | 통합 팁에서 자른 작업 브랜치. SPEC을 가진 카드용(SPEC 없는 카드는 레인이 이름 붙인 브랜치를 쓴다) | 카드의 예약을 쥔 레인 |
 | `.claude/worktrees/<name>` | 그 카드의 레인 워크트리 | 예약을 위해 만들어지고, 손으로 지우지 않는다 |
 | `release/v{head}.{yearweek}.{n}` | 유일한 릴리스 브랜치 형태. 검증된 로컬 팁에서 푸시 | 사람. 진짜 릴리스를 위해 |
 | `v4`(원격) | 릴리스 pull request의 베이스 | 통합 소유자. 그 pull request를 머지하여 |

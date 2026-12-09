@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: 並行して作業し、ランディングは一度。原則と役割、ブランチ、カードひとつの流れ、そしてリリースがマシンを離れる方法。
 sidebar:
   order: 2
-source_blob: "bcf9993cd545d2444110fe1671700850773f5b19"
+source_blob: "c764956af00b40fb5f90aec210ef413c8002744c"
 ---
 
 並行して作業し、ランディングは一度。MoAI のフローは **Agentic Git Flow** で、製品自身のファイルの中では *NeXT-Flow* と呼ばれます(`skills/moai/references/flows/next-flow.md`)。**NeXT**(New · engineering · eXperience · Together)は **統合ブランチ** のデフォルト名でもあります — 完成したすべての変更が合流する唯一のローカルブランチで、名前はプロジェクトが `.moai/project.yaml` に設定します。
@@ -28,7 +28,7 @@ source_blob: "bcf9993cd545d2444110fe1671700850773f5b19"
 | 参照またはフォルダー | 役割 | 動かすのは誰か |
 | --- | --- | --- |
 | `NeXT`(ローカル、デフォルト名) | 統合ブランチ | `moai card land` のみ — 守られています |
-| `spec/<slug>-<yyyymmdd>` | 統合チップから切る作業ブランチ。SPEC を持つカードのためのもの(SPEC を持たないカードは別の名前のブランチを使います) | カードの予約を握るレーン |
+| `spec/<slug>-<yyyymmdd>` | 統合チップから切る作業ブランチ。SPEC を持つカードのためのもの(SPEC を持たないカードは、レーンが名付けたブランチを使います) | カードの予約を握るレーン |
 | `.claude/worktrees/<name>` | そのカードのためのレーンのワークツリー | 予約のために作られ、手では削除されません |
 | `release/v{head}.{yearweek}.{n}` | 唯一のリリースブランチ形式。検証済みのローカルチップからプッシュします | 人間が、実際のリリースのために |
 | `v4`(リモート) | リリースプルリクエストのベース | 統合の所有者が、そのプルリクエストをマージすることで |

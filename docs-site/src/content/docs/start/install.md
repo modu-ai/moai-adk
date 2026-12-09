@@ -9,7 +9,7 @@ MoAI installs one command, named `moai`. You also need a Claude Code install: Mo
 
 ## Install today: build from source
 
-No v4 release is published yet: the latest published release is still the Go edition, `v3.1.2` (`gh release list`, read 2026-12-09; `v3.1.3` exists only as a Draft release). Until the first v4 release, build from source with Git and [rustup](https://rustup.rs/): the steps are in `CONTRIBUTING.md`, section "Build and install the binary from source", in the v4 branch — clone the repository, check out `v4`, run `cargo build --release --locked`.
+No v4 release is published yet: the latest published release is still the Go edition, `v3.1.2` (`gh release list`, read 2026-12-09; `v3.1.3` exists only as a Draft release). Until the first v4 release, build from source with Git and [rustup](https://rustup.rs/): the steps are in `CONTRIBUTING.md`, section "Build and install the binary from source", in the v4 branch — clone the repository ([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk)), check out `v4`, run `cargo build --release --locked`.
 
 The build produces one binary, named `moai`; put it on your PATH or run it by path.
 

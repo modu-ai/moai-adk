@@ -3,14 +3,14 @@ title: 安装
 description: 拿到 `moai` 二进制文件 — 今天从源码构建，首个 v4 发行版之后用安装脚本 — 然后确认安装，并了解状态存放在哪里。
 sidebar:
   order: 1
-source_blob: "74e63ba443c76eb87cf0600aaf62c607f6122fac"
+source_blob: "1920713609b65cfcf4349effd6ad446bc3d3c569"
 ---
 
 MoAI 只安装一个命令，名为 `moai`。你还需要一份 Claude Code 安装：MoAI 的会话在 Claude Code 中启动，Claude Code 由你自己安装并登录。z.ai GLM 通过同一个启动器运行（`moai glm`）。
 
 ## 今天的安装方式：从源码构建
 
-目前还没有 v4 发行版发布：最新已发布的发行版仍是 Go 版的 `v3.1.2`（`gh release list`，读取于 2026-12-09；`v3.1.3` 只以 Draft 发行版的形式存在）。在首个 v4 发行版之前，用 Git 和 [rustup](https://rustup.rs/) 从源码构建：步骤在 v4 分支的 `CONTRIBUTING.md` 的 "Build and install the binary from source" 一节 — 克隆仓库，检出 `v4`，运行 `cargo build --release --locked`。
+目前还没有 v4 发行版发布：最新已发布的发行版仍是 Go 版的 `v3.1.2`（`gh release list`，读取于 2026-12-09；`v3.1.3` 只以 Draft 发行版的形式存在）。在首个 v4 发行版之前，用 Git 和 [rustup](https://rustup.rs/) 从源码构建：步骤在 v4 分支的 `CONTRIBUTING.md` 的 "Build and install the binary from source" 一节 — 克隆仓库（[github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk)），检出 `v4`，运行 `cargo build --release --locked`。
 
 构建产物是一个名为 `moai` 的二进制文件；把它放到 PATH 上，或直接按路径运行。
 

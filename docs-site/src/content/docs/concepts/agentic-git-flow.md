@@ -27,7 +27,7 @@ Sessions are started with `moai cc` or `moai glm`. `-l` starts the leader window
 | Ref or folder | Role | Who moves it |
 | --- | --- | --- |
 | `NeXT` (local, the default name) | The integration branch | Only `moai card land` — guarded |
-| `spec/<slug>-<yyyymmdd>` | A work branch cut from the integration tip, for a card whose change has a SPEC (a card without one uses a branch with another name) | The lane holding the card's reservation |
+| `spec/<slug>-<yyyymmdd>` | A work branch cut from the integration tip, for a card whose change has a SPEC (a card without one uses a branch the lane names) | The lane holding the card's reservation |
 | `.claude/worktrees/<name>` | The lane's worktree for that card | Created for the reservation, never deleted by hand |
 | `release/v{head}.{yearweek}.{n}` | The one release branch form, pushed from a verified local tip | A person, for a real release |
 | `v4` (remote) | The base of the release pull request | The integration owner, by merging that pull request |

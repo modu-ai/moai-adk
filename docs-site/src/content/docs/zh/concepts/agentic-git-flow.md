@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: 并行工作。落地一次。原则、角色、分支、一张卡片的流程，以及一次发行版如何离开这台机器。
 sidebar:
   order: 2
-source_blob: "bcf9993cd545d2444110fe1671700850773f5b19"
+source_blob: "c764956af00b40fb5f90aec210ef413c8002744c"
 ---
 
 并行工作。落地一次。MoAI 的流程是 **Agentic Git Flow**，在产品自己的文件里叫 *NeXT-Flow*（`skills/moai/references/flows/next-flow.md`）；**NeXT**（New · engineering · eXperience · Together）同时也是**集成分支**的默认名字 — 每个完成的变更都汇入的唯一本地分支，名字由项目在 `.moai/project.yaml` 中设定。
@@ -28,7 +28,7 @@ source_blob: "bcf9993cd545d2444110fe1671700850773f5b19"
 | ref 或文件夹 | 角色 | 由谁移动 |
 | --- | --- | --- |
 | `NeXT`（本地，默认名） | 集成分支 | 只有 `moai card land` — 受守护 |
-| `spec/<slug>-<yyyymmdd>` | 从集成 tip 切出的工作分支，供带有 SPEC 的卡片使用（没有 SPEC 的卡片用别的名字的分支） | 持有该卡片预留的通道 |
+| `spec/<slug>-<yyyymmdd>` | 从集成 tip 切出的工作分支，供带有 SPEC 的卡片使用（没有 SPEC 的卡片用通道自行命名的分支） | 持有该卡片预留的通道 |
 | `.claude/worktrees/<name>` | 该卡片的通道工作树 | 为预留而创建，绝不被手工删除 |
 | `release/v{head}.{yearweek}.{n}` | 唯一的发布分支形式，从验证过的本地 tip 推送 | 人，为了真实的发行版 |
 | `v4`（远程） | 发布 pull request 的 base | 集成所有者，通过合并那个 pull request |

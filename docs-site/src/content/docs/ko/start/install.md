@@ -3,14 +3,14 @@ title: 설치
 description: moai 바이너리를 얻는다 — 오늘은 소스에서 빌드, 첫 v4 릴리스 뒤에는 설치 스크립트 — 이어서 설치를 확인하고 상태가 놓이는 곳을 본다.
 sidebar:
   order: 1
-source_blob: "74e63ba443c76eb87cf0600aaf62c607f6122fac"
+source_blob: "1920713609b65cfcf4349effd6ad446bc3d3c569"
 ---
 
 MoAI는 `moai`라는 이름의 명령 하나를 설치한다. Claude Code 설치도 필요하다. MoAI는 세션을 Claude Code에서 시작하며, Claude Code는 직접 설치하고 로그인한다. z.ai GLM은 같은 런처(`moai glm`)로 돌린다.
 
 ## 오늘의 설치: 소스에서 빌드
 
-공개된 v4 릴리스는 아직 없다. 공개된 최신 릴리스는 여전히 Go 판 `v3.1.2`다(`gh release list`, 2026-12-09에 읽음. `v3.1.3`은 Draft 릴리스로만 존재한다). 첫 v4 릴리스 전까지는 Git과 [rustup](https://rustup.rs/)으로 소스에서 빌드한다. 절차는 v4 브랜치의 `CONTRIBUTING.md`, "Build and install the binary from source" 절에 있다 — 저장소를 클론하고, `v4`를 체크아웃하고, `cargo build --release --locked`을 실행한다.
+공개된 v4 릴리스는 아직 없다. 공개된 최신 릴리스는 여전히 Go 판 `v3.1.2`다(`gh release list`, 2026-12-09에 읽음. `v3.1.3`은 Draft 릴리스로만 존재한다). 첫 v4 릴리스 전까지는 Git과 [rustup](https://rustup.rs/)으로 소스에서 빌드한다. 절차는 v4 브랜치의 `CONTRIBUTING.md`, "Build and install the binary from source" 절에 있다 — 저장소([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk))를 클론하고, `v4`를 체크아웃하고, `cargo build --release --locked`을 실행한다.
 
 빌드는 `moai`라는 이름의 바이너리 하나를 만든다. PATH에 두거나 경로로 직접 실행한다.
 
