@@ -1760,10 +1760,13 @@ fn star_notice_is_absent_while_something_is_left_to_do() {
     ));
     cases.push((
         "a step the backup folder holds back".into(),
-        edited(&latest, |v| {
-            v["plan"]["hosts"][0]["backup_blocked"] =
-                serde_json::json!([{"step": "adopt", "reason": "the folder is a link"}])
-        }),
+        edited(
+            &latest,
+            |v| {
+                v["plan"]["hosts"][0]["backup_blocked"] =
+                    serde_json::json!([{"step": "adopt", "reason": "the folder is a link"}])
+            },
+        ),
         Asked::NotAsked,
     ));
     cases.push((

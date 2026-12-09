@@ -22,6 +22,16 @@ fn pending(v: &Value) -> Option<&Value> {
     Some(&v["tidy"]).filter(|t| t.is_object() && v["tidy_result"].is_null())
 }
 
+/// Whether the screen still names the pick command: the plan has a candidate to archive or
+/// delete and no tidy result yet (what `tidy_next` shows).
+pub(super) fn waiting(v: &Value) -> bool {
+    pending(v).is_some_and(|t| {
+        items(t)
+            .iter()
+            .any(|i| matches!(i["action"].as_str(), Some("archive" | "delete")))
+    })
+}
+
 /// Whether a tidy step, when there is one, ended committed.
 pub(super) fn ok(v: &Value) -> bool {
     let r = &v["tidy_result"];

@@ -3176,7 +3176,10 @@ fn unfinished_installs_show_no_notice(pwsh: Option<&Path>) {
     );
     for (case, extra) in [
         ("the skill install failed", vec![("FAKE_UPDATE", "fail")]),
-        ("the home clean-up failed", vec![("FAKE_UPDATE", "home_fail")]),
+        (
+            "the home clean-up failed",
+            vec![("FAKE_UPDATE", "home_fail")],
+        ),
         (
             "a conflict stays beside what was written",
             vec![
@@ -3369,7 +3372,11 @@ fn the_notice_speaks_the_settled_language(pwsh: Option<&Path>) {
     }
     let (f, _) = home_fixture();
     fs::create_dir_all(f.language_file().parent().expect("config folder")).expect("config");
-    fs::write(f.language_file(), "language:\n  conversation_language: ko\n").expect("recorded");
+    fs::write(
+        f.language_file(),
+        "language:\n  conversation_language: ko\n",
+    )
+    .expect("recorded");
     let t = terminal_install(
         &f,
         pwsh,

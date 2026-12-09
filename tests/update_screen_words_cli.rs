@@ -383,17 +383,20 @@ mod terminal {
         }
     }
 
-    fn installed() -> Installed {
-        let installed = fresh();
-        let preview = envelope(&piped(&installed, &["update", "--json"]));
+    /// One scripted `--confirm` of the current plan, so the next `moai update` is "all up to
+    /// date" again.
+    fn settle(fx: &Installed) {
+        let preview = envelope(&piped(fx, &["update", "--json"]));
         let digest = preview["plan_digest"].as_str().unwrap().to_string();
-        let applied = envelope(&piped(
-            &installed,
-            &["update", "--confirm", &digest, "--json"],
-        ));
+        let applied = envelope(&piped(fx, &["update", "--confirm", &digest, "--json"]));
         assert_eq!(applied["mode"], "applied", "{applied}");
         // Receipts carry second-resolution timestamps.
         std::thread::sleep(std::time::Duration::from_millis(1100));
+    }
+
+    fn installed() -> Installed {
+        let installed = fresh();
+        settle(&installed);
         installed
     }
 
@@ -555,15 +558,28 @@ mod terminal {
         // Nothing but the locale.
         run("locale C", "en", &plain, &[]);
         run("locale ko", "ko", &plain, &[("LC_ALL", "ko_KR.UTF-8")]);
-        run("LANG ja", "ja", &plain, &[("LC_ALL", ""), ("LANG", "ja_JP.UTF-8")]);
+        run(
+            "LANG ja",
+            "ja",
+            &plain,
+            &[("LC_ALL", ""), ("LANG", "ja_JP.UTF-8")],
+        );
         // HOME's record comes before the locale.
         moai_cli::language::set_home(&fx.home, "ja").unwrap();
+        // The recorded language changes the output style the update writes: apply it once, so
+        // the screens below end "all up to date" again.
+        settle(&fx);
         run("HOME", "ja", &plain, &[("LC_ALL", "ko_KR.UTF-8")]);
         // The project's profile comes before HOME's record.
         run("project", "zh", &project, &[("LC_ALL", "ko_KR.UTF-8")]);
         // MOAI_LANG comes before everything, an unsupported one as English.
         run("MOAI_LANG", "ko", &project, &[("MOAI_LANG", "ko")]);
-        run("MOAI_LANG region", "zh", &plain, &[("MOAI_LANG", "zh-Hant")]);
+        run(
+            "MOAI_LANG region",
+            "zh",
+            &plain,
+            &[("MOAI_LANG", "zh-Hant")],
+        );
         run("MOAI_LANG other", "en", &project, &[("MOAI_LANG", "fr")]);
         // An empty value is no value.
         run("MOAI_LANG empty", "zh", &project, &[("MOAI_LANG", "")]);

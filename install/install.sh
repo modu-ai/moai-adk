@@ -28,7 +28,8 @@
 # commands are linked the script runs `moai language-set --home --if-absent <code>` once;
 # that records only when nothing is recorded yet, so a reinstall never overwrites an earlier
 # choice, and a moai without it only costs a warning. Everything this script prints stays
-# English whatever the language.
+# English whatever the language, except the four-line documentation and star notice that ends
+# a finished install at a terminal (SPEC-20261208-star-notice): it speaks that language.
 #
 # A release archive carries the skill package and the base agents beside the binary (`skills/`,
 # `agents/`); they go into the version folder next to `bin/`, where `moai update` reads them
@@ -84,7 +85,8 @@ Options:
   --channel CHANNEL     stable (default) or rc: rc also takes releases marked as pre-releases
   --language CODE       Language of your conversation with the model, for example en, ko, ja or
                         zh (default: asked at a terminal, else MOAI_LANGUAGE, else your locale,
-                        else en). MoAI's own messages stay English.
+                        else en). MoAI's own messages stay English, except the documentation
+                        and star notice that ends a finished install.
   --yes                 Answer yes to the questions: install the MoAI skill and agents into the
                         hosts found (the preview is still shown) and rename a Go edition moai
                         that is first on your PATH to moai.v3-backup-<UTC> in its own folder;
@@ -491,6 +493,7 @@ skill_commands_shown() {
 # version folder (so the hooks of the project the user stands in are not part of the plan).
 install_skill() {
     SKILL_READY=""
+    NOTICE_HOLD=""
     detect_hosts
     echo ""
     if [ -z "$HOSTS" ]; then
@@ -510,6 +513,7 @@ install_skill() {
         *'"ok":true'*) ;;
         *) update_failed "$preview"; return 0 ;;
     esac
+    note_left_over "$preview"
     # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
     # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
     # `moai update` writes nothing else until that is done.
@@ -578,6 +582,7 @@ install_skill() {
             *'"ok":true'*) ;;
             *) update_failed "$preview"; return 0 ;;
         esac
+        note_left_over "$preview"
         case "$preview" in
             *'"nothing_to_apply":true'*)
                 print_success "The MoAI skill and agents are already installed and up to date"
@@ -600,6 +605,8 @@ install_skill() {
         *'"ok":true'*'"applied":true'*)
             print_success "Installed the MoAI skill and agents"
             SKILL_READY=1
+            note_left_over "$out"
+            note_run_record "$out"
             ;;
         *) update_failed "$out" ;;
     esac
@@ -982,6 +989,70 @@ go_aside() {
     echo "  $DEST/bin/moai update"
 }
 
+# Notes that a preview or an applied answer still leaves something for the person: a file in
+# conflict, a folder the plan could not take, a conflict that stayed beside what was written.
+# The closing notice is for an install that has nothing left to do (SPEC-20261208-star-notice
+# REQ-4). `moai update --json` answers one compact line, so a plain match is enough.
+note_left_over() {
+    case "$1" in
+        *'"action":"conflict"'* | *'"status":"conflict"'* | *'"preflight":"blocked"'*) NOTICE_HOLD=1 ;;
+    esac
+}
+
+# The run record has the last word on an applied answer: anything but a complete run leaves a
+# part undone.
+note_run_record() {
+    case "$1" in
+        *'"run":{'*)
+            run_tail=${1#*'"run":{'}
+            case "$run_tail" in
+                *'"status":"complete"'*) ;;
+                *) NOTICE_HOLD=1 ;;
+            esac
+            ;;
+    esac
+}
+
+# Whether the install ends with the documentation and star notice (REQ-1, REQ-4, REQ-5): the
+# skill and agents are installed or up to date, nothing is left over, no Go edition moai stays
+# first on PATH, and standard output is a terminal (a pipe or a file prints what it printed).
+star_notice_wanted() {
+    [ -n "$SKILL_READY" ] || return 1
+    [ -z "$NOTICE_HOLD" ] || return 1
+    [ -t 1 ] || return 1
+    case "$GO_STAGE" in
+        unusable) return 1 ;;
+        asked) [ -n "${GO_MOVED:-}" ] || return 1 ;;
+    esac
+    return 0
+}
+
+# The notice in the conversation language this run settled: a sentence that points to the
+# documentation, its address, a sentence that asks for a GitHub star and the repository
+# address. The only text of this script that is not English (REQ-7, REQ-10). Plain lines, no
+# network call and no file written (REQ-8, REQ-9).
+print_star_notice() {
+    case "$LANGUAGE_CODE" in
+        ko)
+            docs_line="공식 문서는 여기에서 볼 수 있어요."
+            star_line="moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요."
+            ;;
+        ja)
+            docs_line="公式ドキュメントはこちらです。"
+            star_line="moai-adk が気に入ったら、GitHub でスターをお願いします。"
+            ;;
+        zh)
+            docs_line="官方文档在这里："
+            star_line="如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。"
+            ;;
+        *)
+            docs_line="Read the official documentation:"
+            star_line="If you like moai-adk, please give it a star on GitHub."
+            ;;
+    esac
+    printf '%s\n%s\n%s\n%s\n' "$docs_line" "https://adk.mo.ai.kr" "$star_line" "$REPO_URL"
+}
+
 finish() {
     "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
     PATH_SHOWN=""
@@ -1015,7 +1086,11 @@ finish() {
         esac
     done
     echo ""
-    print_info "Documentation: $REPO_URL"
+    if star_notice_wanted; then
+        print_star_notice
+    else
+        print_info "Documentation: $REPO_URL"
+    fi
 }
 
 main() {

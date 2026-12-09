@@ -67,10 +67,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `install/install.sh`, `install/install.ps1`, `src/update_tux.rs`
+- write: `install/install.sh`, `install/install.ps1`, `src/update_tux.rs`, `src/update_tux/tidy.rs`(남은 tidy 단계를 화면 끝이 같은 판정으로 읽도록 `tidy_next` 옆에 한 함수; 구현 중 범위에 더함)
 - write(테스트): `tests/install_script_cli.rs`, `tests/update_tux_golden.rs`, `tests/update_screen_words_cli.rs`, 안내 때문에 기대 화면이 바뀌는 `update_tux_*` 테스트
 - write: `.moai/specs/SPEC-20261208-star-notice/spec.md`
-- write(REQ-4, 리더가 범위에 더함): `src/update.rs`는 남긴 충돌을 화면 코드에 알리는 줄만
+- write(REQ-4, 리더가 범위에 더함): `src/update.rs`는 안내 언어를 REQ-11 순서로 정해 화면 코드에 넘기는 호출과, 남긴 충돌을 화면 코드에 알리는 줄만
 - read-only: `src/ui_text.rs`, `src/language.rs`, `src/main.rs`
 - forbidden: `.github/**`, `CLAUDE.md`, `.moai/project.yaml`, `src/install.rs`
 

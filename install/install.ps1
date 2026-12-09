@@ -26,7 +26,8 @@
 # commands are linked the script runs `moai language-set --home --if-absent <code>` once;
 # that records only when nothing is recorded yet, so a reinstall never overwrites an earlier
 # choice, and a moai without it only costs a warning. Everything this script prints stays
-# English whatever the language.
+# English whatever the language, except the four-line documentation and star notice that ends
+# a finished install at a terminal (SPEC-20261208-star-notice): it speaks that language.
 #
 # A release archive carries the skill package and the base agents beside the binary (`skills\`,
 # `agents\`); they go into the version folder next to `bin\`, where `moai update` reads them
@@ -37,6 +38,10 @@
 # run without one) and then names the next steps for each host it found.
 
 $ErrorActionPreference = "Stop"
+# PowerShell's progress bar (a download, a copy, a removal) is redrawn on a terminal and leaves its
+# text between the installer's lines and after the last one; the installer prints its own lines,
+# so the notice that ends a finished install is the last text on the screen.
+$ProgressPreference = "SilentlyContinue"
 
 $RepoUrl = "https://github.com/modu-ai/moai-adk"
 $ReleaseBase = if ($env:MOAI_RELEASE_BASE) { $env:MOAI_RELEASE_BASE } else { "$RepoUrl/releases/download" }
@@ -74,7 +79,8 @@ function Show-Usage {
     Write-Host "  --channel CHANNEL     stable (default) or rc: rc also takes releases marked as pre-releases"
     Write-Host "  --language CODE       Language of your conversation with the model, for example en, ko, ja or"
     Write-Host "                        zh (default: asked at a terminal, else MOAI_LANGUAGE, else your locale,"
-    Write-Host "                        else en). MoAI's own messages stay English."
+    Write-Host "                        else en). MoAI's own messages stay English, except the documentation"
+    Write-Host "                        and star notice that ends a finished install."
     Write-Host "  --yes                 Answer yes to the questions: install the MoAI skill and agents into the"
     Write-Host "                        hosts found (the preview is still shown) and rename a Go edition moai"
     Write-Host "                        that is first on your PATH to moai.v3-backup-<UTC> in its own folder;"
@@ -328,6 +334,17 @@ function Write-UpdateFailed($Answer) {
     Print-Info "The moai command is installed; try again later with: moai update"
 }
 
+# Set when the install leaves something for the person: a file in conflict, a folder the plan
+# could not take, a part undone, or a Go edition moai that stays where it is. The closing notice
+# is for an install with nothing left to do (SPEC-20261208-star-notice REQ-4).
+$script:NoticeHold = $false
+
+# A preview or an applied answer that still names a conflict or a folder it could not take.
+function Set-NoticeHold($Result) {
+    $text = ($Result | ConvertTo-Json -Depth 30 -Compress)
+    if ($text -match '"action":"conflict"' -or $text -match '"status":"conflict"' -or $text -match '"preflight":"blocked"') { $script:NoticeHold = $true }
+}
+
 # Installs the skill and the agents into the hosts found, through the product's preview and
 # confirmed apply. Returns $true when they are installed and up to date.
 function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
@@ -341,6 +358,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
     $preview = Invoke-Update $Cli $Folder @("--json")
     if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
     $result = $preview.Json.result
+    Set-NoticeHold $result
     # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
     # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
     # `moai update` writes nothing else until that is done.
@@ -401,6 +419,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         Print-Success "Moved the Go files in your home state folder to $(if ($homeBackup) { $homeBackup } else { 'the backup folder' })"
         $preview = Invoke-Update $Cli $Folder @("--json")
         if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
+        Set-NoticeHold $preview.Json.result
         if ($preview.Json.result.nothing_to_apply -eq $true) {
             Print-Success "The MoAI skill and agents are already installed and up to date"
             return $true
@@ -418,6 +437,10 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         return $false
     }
     Print-Success "Installed the MoAI skill and agents"
+    Set-NoticeHold $applied.Json.result
+    # The run record has the last word: anything but a complete run leaves a part undone.
+    $record = $applied.Json.result.run
+    if ($record -and "$($record.status)" -ne "complete") { $script:NoticeHold = $true }
     return $true
 }
 
@@ -480,6 +503,7 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
         Print-Warning "The moai first on your PATH is the Go edition; it was not changed."
         Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
         Write-Host "  $Cli update"
+        $script:NoticeHold = $true
         return $false
     }
     $dir = Split-Path -Parent $GoPath
@@ -552,6 +576,7 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
         Write-Host "  Move-Item -LiteralPath '$GoPath' -Destination '$backup'"
         if (-not (Test-Writable $dir)) { Print-Info "Run it as a user who can write to $dir." }
         $shown = $true
+        $script:NoticeHold = $true
     }
     Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
     Write-Host "  $Cli update"
@@ -817,7 +842,39 @@ function Main {
         }
     }
     Write-Host ""
-    Print-Info "Documentation: $RepoUrl"
+    # The notice only for a finished install with nothing left to do at a terminal: the skill and
+    # agents are installed or up to date and the output is not redirected (REQ-2, REQ-4, REQ-5).
+    if ($skillReady -and -not $script:NoticeHold -and -not [Console]::IsOutputRedirected) { Write-StarNotice $Language }
+    else { Print-Info "Documentation: $RepoUrl" }
+}
+
+# The notice in the conversation language this run settled: a sentence that points to the
+# documentation, its address, a sentence that asks for a GitHub star and the repository
+# address. The only text of this script that is not English (REQ-7, REQ-10). The words are
+# built from character codes so that this file stays ASCII.
+function Write-StarNotice([string]$Code) {
+    switch ($Code) {
+        "ko" {
+            $docs = [string]::Concat([char]0xACF5, [char]0xC2DD, " ", [char]0xBB38, [char]0xC11C, [char]0xB294, " ", [char]0xC5EC, [char]0xAE30, [char]0xC5D0, [char]0xC11C, " ", [char]0xBCFC, " ", [char]0xC218, " ", [char]0xC788, [char]0xC5B4, [char]0xC694, ".")
+            $star = [string]::Concat("moai-adk", [char]0xAC00, " ", [char]0xB9C8, [char]0xC74C, [char]0xC5D0, " ", [char]0xB4DC, [char]0xC168, [char]0xB2E4, [char]0xBA74, " GitHub star", [char]0xB97C, " ", [char]0xB20C, [char]0xB7EC, " ", [char]0xC8FC, [char]0xC138, [char]0xC694, ".")
+        }
+        "ja" {
+            $docs = [string]::Concat([char]0x516C, [char]0x5F0F, [char]0x30C9, [char]0x30AD, [char]0x30E5, [char]0x30E1, [char]0x30F3, [char]0x30C8, [char]0x306F, [char]0x3053, [char]0x3061, [char]0x3089, [char]0x3067, [char]0x3059, [char]0x3002)
+            $star = [string]::Concat("moai-adk ", [char]0x304C, [char]0x6C17, [char]0x306B, [char]0x5165, [char]0x3063, [char]0x305F, [char]0x3089, [char]0x3001, "GitHub ", [char]0x3067, [char]0x30B9, [char]0x30BF, [char]0x30FC, [char]0x3092, [char]0x304A, [char]0x9858, [char]0x3044, [char]0x3057, [char]0x307E, [char]0x3059, [char]0x3002)
+        }
+        "zh" {
+            $docs = [string]::Concat([char]0x5B98, [char]0x65B9, [char]0x6587, [char]0x6863, [char]0x5728, [char]0x8FD9, [char]0x91CC, [char]0xFF1A)
+            $star = [string]::Concat([char]0x5982, [char]0x679C, [char]0x60A8, [char]0x559C, [char]0x6B22, " moai-adk", [char]0xFF0C, [char]0x8BF7, [char]0x5728, " GitHub ", [char]0x4E0A, [char]0x4E3A, [char]0x5B83, [char]0x70B9, [char]0x4E2A, " Star", [char]0x3002)
+        }
+        default {
+            $docs = "Read the official documentation:"
+            $star = "If you like moai-adk, please give it a star on GitHub."
+        }
+    }
+    Write-Host $docs
+    Write-Host "https://adk.mo.ai.kr"
+    Write-Host $star
+    Write-Host $RepoUrl
 }
 
 Main -Arguments $args
