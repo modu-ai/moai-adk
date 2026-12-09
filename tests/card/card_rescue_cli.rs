@@ -482,10 +482,11 @@ fn a_branch_that_names_a_spec_gets_a_spec_subject_and_the_full_trailers() {
     let w = world();
     w.register_leader(&sid(LEADER));
     git_in(&w.wt, &["checkout", "-q", "-b", "fix/rescue-20261209"]);
-    let spec = w.wt.join(".moai/specs/SPEC-20261209-rescue");
+    let specs = moai_cli::state_root::rel(&w.wt, "specs");
+    let spec = w.wt.join(&specs).join("SPEC-20261209-rescue");
     fs::create_dir_all(&spec).unwrap();
     fs::write(spec.join("spec.md"), "# SPEC\n").unwrap();
-    git_in(&w.wt, &["add", ".moai/specs"]);
+    git_in(&w.wt, &["add", &specs]);
     git_in(&w.wt, &["commit", "-q", "-m", "spec"]);
     git_in(&w.wt, &["push", "-q", "origin", "fix/rescue-20261209"]);
     let card = w.taken_on(&sid(1), &w.wt, "fix/rescue-20261209");

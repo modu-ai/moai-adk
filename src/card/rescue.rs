@@ -88,7 +88,10 @@ fn spec_named_by_branch(worktree: &Path, branch: &str) -> Option<String> {
     }
     let id = format!("SPEC-{date}-{slug}");
     worktree
-        .join(".moai/specs")
+        .join(crate::state_root::rel(
+            worktree,
+            crate::state_root::SPECS_DIR,
+        ))
         .join(&id)
         .join("spec.md")
         .is_file()
