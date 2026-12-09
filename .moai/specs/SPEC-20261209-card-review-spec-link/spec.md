@@ -93,7 +93,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
-| D-1 | 랜딩 전 읽기 명령은 새 읽기 전용 동작 `card spec-gate <card> [--head <40hex>]`로 둔다. 선택지: (b) `card show --head`, (c) 한 머리짜리 `land-batch --preflight`, (d) `card review --preflight`. | 기본값. `card show`는 "원장만 읽는다"는 계약이 깨지고, `land-batch --preflight`는 리더 세션과 머리 2개 이상이 필요하며 바닥 파일을 건드리고, `card review`는 홀더·세대로 막혀 리더가 못 불러요. | 동작 하나와 그 `mod`·연결 한 줄을 지워요 |
+| D-1 | 랜딩 전 읽기 명령은 새 읽기 전용 동작 `card spec-gate <card> [--head <40hex>]`로 둔다. 선택지: (b) `card show --head`, (c) head 하나짜리 `land-batch --preflight`, (d) `card review --preflight`. | 기본값. `card show`는 "레저만 읽는다"는 계약이 깨지고, `land-batch --preflight`는 리더 세션과 head 2개 이상이 필요하며 바닥 파일을 건드리고, `card review`는 홀더·세대로 막혀 리더가 못 불러요. | 동작 하나와 그 `mod`·연결 한 줄을 지워요 |
 | D-2 | SPEC 트레일러와 카드 연결이 다르면 경고만 한다(거절 아님). | 리더 지시(요구 2). 후속 카드는 커밋과 연결이 정당하게 다를 수 있어요. | 경고 한 곳을 지워요 |
 | D-3 | 단일 `card land`는 이번에 연결 없는 tier 2 head를 거절하지 않는다. 선택지: 거절하게 하되 `src/card/land.rs`(바닥 경로)를 넓히는 별도 SPEC. | 기본값. 단일 랜딩은 합침 커밋이 없어 카드 연결을 트레일러로 쓰지 않고, tier 2 판정은 독립 PASS를 이미 요구해요. | 해당 없음(바꾸지 않아요) |
 | D-4 | 거절을 바로 켠다(관찰 단계 없음). 선택지: 프로필 키로 관찰 먼저 하고 켜기는 별도 결정. | 기본값. 카드 기준 1이 "거절돼요"이고 `card submit`과 랜딩이 같은 규칙을 이미 켜 두었어요. 관찰은 공유 파일 `src/profile.rs`를 건드려요. 막힌 횟수는 `## Result`에 적어요. | 게이트 호출 한 줄을 지워요 |
