@@ -124,6 +124,22 @@ pub(crate) fn log_spec_trailers(project: &Path, tip: &str, limit: usize) -> Raw 
     )
 }
 
+/// Hash and `Moai-Spec` trailers of each commit of `range` that is not a merge, in the format of
+/// [`log_spec_trailers`]. Git's own trailer parsing reads the values.
+pub(crate) fn log_range_spec_trailers(project: &Path, range: &str) -> Raw {
+    git(
+        project,
+        &[
+            "log",
+            "--no-merges",
+            "--format=%H%x1f%(trailers:key=Moai-Spec,valueonly,separator=%x1e)",
+            "--end-of-options",
+            range,
+            "--",
+        ],
+    )
+}
+
 /// Hash, parents and message of each commit of `range`.
 pub(crate) fn log_messages(project: &Path, range: &str) -> Text {
     git_text(project, &["log", "--format=%H%x1f%P%x1f%B%x1e", range])

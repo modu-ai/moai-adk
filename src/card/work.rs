@@ -702,6 +702,18 @@ pub fn review_keeping_with_hold(
     let card_id = card_id("review", reference)?;
     let keep = checked_scope("review", keep)?;
     let (id, mut ledger) = open_for_write(project, home)?;
+    // The SPEC link gate (SPEC-20261209-card-review-spec-link): a tier 2 head of a card with no
+    // approved SPEC is refused here, before the transaction writes anything.
+    let gate = review_spec_gate(project, &ledger, card_id, holder, generation);
+    if let Some(gate) = &gate {
+        if let Some(why) = gate.refusal(&input::card_name(card_id)) {
+            return Err(format!(
+                "card review refused: {}: {why}; the card was not sent to review and the ledger \
+                 is unchanged",
+                input::card_name(card_id)
+            ));
+        }
+    }
     let (moved, given_back, kept) =
         scope_return::review_keeping(&mut ledger, card_id, holder, generation, &keep).map_err(
             |e| match e {
@@ -712,6 +724,11 @@ pub fn review_keeping_with_hold(
     let mut answer = moved_json("review", &id, &moved);
     answer["given_back"] = json!(given_back);
     answer["kept"] = json!(kept);
+    let mut warnings: Vec<String> = Vec::new();
+    if let Some(gate) = &gate {
+        answer["spec_gate"] = spec_link::gate_json(gate);
+        warnings.extend(gate.mismatch.clone());
+    }
     // The card now waits for its audit: its lease runs for a day, so the lane can still close or
     // reopen it when the verdict comes (SPEC-20261125-review-lease-hold REQ-1). This is a second
     // step after the review is recorded, not part of its transaction: when it fails the review
@@ -719,16 +736,62 @@ pub fn review_keeping_with_hold(
     match hold(&mut ledger, card_id, holder, generation) {
         Ok(held) => answer["reservation"] = reservation_json(&held),
         Err(e) => {
-            answer["warnings"] = json!([format!(
+            warnings.push(format!(
                 "{}: the review is recorded but the lease could not be held for the audit ({e}); \
                  the lease keeps the end it had, so renew it with `card renew {} --generation \
                  {generation}` before it ends",
                 input::card_name(card_id),
                 input::card_name(card_id)
-            )]);
+            ));
         }
     }
+    if !warnings.is_empty() {
+        answer["warnings"] = json!(warnings);
+    }
     Ok(answer)
+}
+
+/// The SPEC link gate for `card review`, or `None` when the review is not the caller's to make
+/// (the card is not `active`, or the live reservation is not the caller's at `generation`): that
+/// stays the transaction's own refusal. A reservation that names no branch, or a worktree that is
+/// not a folder, is a gate that did not run, never a refusal.
+fn review_spec_gate(
+    project: &Path,
+    ledger: &ledger::WriteLedger,
+    card_id: i64,
+    holder: &str,
+    generation: i64,
+) -> Option<spec_link::SpecGate> {
+    let conn = ledger.conn();
+    let state: String = conn
+        .query_row(
+            "SELECT state FROM card WHERE card_id = ?1",
+            [card_id],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let held = reservation::current(conn, card_id).ok()??;
+    if state != "active" || held.holder != holder || held.generation != generation {
+        return None;
+    }
+    let (kind, linked) = spec_link::kind_and_spec(conn, card_id).ok()??;
+    let name = input::card_name(card_id);
+    let (Some(worktree), Some(branch)) = (held.worktree.as_deref(), held.branch.as_deref()) else {
+        return Some(spec_link::SpecGate::unchecked(
+            "the reservation names no worktree and branch",
+        ));
+    };
+    if !Path::new(worktree).is_dir() {
+        return Some(spec_link::SpecGate::unchecked(format!(
+            "the reserved worktree {worktree} is not a folder"
+        )));
+    }
+    Some(match landed::tip_of(project, branch) {
+        Ok(head) => spec_link::spec_gate(project, &name, &kind, linked.as_deref(), &head),
+        Err(why) => spec_link::SpecGate::unchecked(format!(
+            "the head of the reserved branch {branch} cannot be read: {why}"
+        )),
+    })
 }
 
 /// `card give-back C-n --path P…`: the holder gives paths of its reservation back; they are free
