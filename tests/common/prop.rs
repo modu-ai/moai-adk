@@ -245,6 +245,10 @@ pub enum Verdict {
 /// - with a CPU reading, 30 s of CPU time fails, and wall time at the load-scaled budget only
 ///   warns;
 /// - with no CPU reading, wall time at the load-scaled budget fails.
+// The run's identity (name, cases, seed), its two readings (wall, cpu), the machine's two
+// readings (load, cpus) and the platform ladder arrive flat at every call site; bundling them
+// would rename the values without making a call clearer.
+#[allow(clippy::too_many_arguments)]
 pub fn judge(
     name: &str,
     cases: u64,
