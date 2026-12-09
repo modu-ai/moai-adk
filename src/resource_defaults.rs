@@ -337,14 +337,16 @@ pub fn read_host(folder: &Path) -> HostReading {
         return injected.host;
     }
     let (performance_cores, efficiency_cores) = sys::core_kinds();
+    // The free disk and the total memory come from `heavy_slot`'s own readers; they give raw
+    // bytes (or already whole GB), and whole GB (10^9, rounded down) is set here.
     HostReading {
         logical_cpus: std::thread::available_parallelism()
             .ok()
             .map(|n| n.get() as u64),
         performance_cores,
         efficiency_cores,
-        memory_gb: sys::total_memory_gb(),
-        free_disk_gb: sys::free_gb(folder),
+        memory_gb: heavy_slot::total_memory_gb(),
+        free_disk_gb: heavy_slot::free_bytes(folder).map(|bytes| bytes / 1_000_000_000),
     }
 }
 
@@ -936,11 +938,14 @@ pub fn plan_digest(choice: &Choice, inputs: &ApplyInputs, plan: &ApplyPlan) -> O
     Some(crate::digest(text.as_bytes()))
 }
 
-/// Everything a preview and an apply read the same way: the slot folder, the settings files as
-/// they are now, what the heavy runs make of the limits file, and the recommendations.
+/// Everything a preview and an apply read the same way: the slot folder, the machine's
+/// readings, the settings files as they are now, what the heavy runs make of the limits file,
+/// and the recommendations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gathered {
     pub dir: std::path::PathBuf,
+    /// The machine's readings, as [`host_rows`] shows them.
+    pub host: HostReading,
     pub inputs: ApplyInputs,
     /// Why the heavy runs refuse the limits file (or the earlier folder's, while the slot folder
     /// has none); `None` when they accept it.
@@ -990,6 +995,7 @@ pub fn gather(project: &Path) -> Result<Gathered, String> {
     });
     Ok(Gathered {
         dir,
+        host,
         inputs: ApplyInputs {
             limits_path,
             earlier_path,
@@ -1323,19 +1329,12 @@ pub fn execute_writes(
     Ok(done)
 }
 
-/// The system readings. Same sources and units as the slot code's own readers in
-/// `heavy_slot` (`statvfs` for the free space, `hw.memsize` or `MemTotal` for the memory, in
-/// decimal GB rounded down), which are private to that file.
+/// The one host reading `heavy_slot` has no reader of its own for: the macOS core kinds. The
+/// free disk and the total memory come from the slot code's own readers, opened for this
+/// module by `pub(crate) use` there.
+// @cc:later: when `heavy_slot` grows a core-kinds reader, move this module there and drop it.
 #[cfg(not(unix))]
 mod sys {
-    use std::path::Path;
-
-    pub fn free_gb(_folder: &Path) -> Option<u64> {
-        None
-    }
-    pub fn total_memory_gb() -> Option<u64> {
-        None
-    }
     pub fn core_kinds() -> (Option<u64>, Option<u64>) {
         (None, None)
     }
@@ -1343,47 +1342,6 @@ mod sys {
 
 #[cfg(unix)]
 mod sys {
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::Path;
-
-    /// Free space for an unprivileged user, in whole GB (10^9 bytes, rounded down).
-    pub fn free_gb(folder: &Path) -> Option<u64> {
-        let c = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
-        // SAFETY: statvfs fills the zeroed struct for a NUL-terminated path.
-        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
-        let rc = unsafe { libc::statvfs(c.as_ptr(), &mut s) };
-        #[allow(clippy::unnecessary_cast)]
-        (rc == 0).then(|| (s.f_bavail as u64).saturating_mul(s.f_frsize as u64) / 1_000_000_000)
-    }
-
-    /// The installed memory in whole GB (10^9 bytes, rounded down).
-    #[cfg(target_os = "macos")]
-    pub fn total_memory_gb() -> Option<u64> {
-        let mut bytes: u64 = 0;
-        let mut len = std::mem::size_of::<u64>();
-        // SAFETY: sysctlbyname writes at most `len` bytes into the u64 it is given.
-        let rc = unsafe {
-            libc::sysctlbyname(
-                c"hw.memsize".as_ptr(),
-                (&mut bytes as *mut u64).cast(),
-                &mut len,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        (rc == 0 && len == std::mem::size_of::<u64>()).then_some(bytes / 1_000_000_000)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    pub fn total_memory_gb() -> Option<u64> {
-        let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-        let kb: u64 = text
-            .lines()
-            .find_map(|l| l.strip_prefix("MemTotal:"))
-            .and_then(|r| r.trim().trim_end_matches("kB").trim().parse().ok())?;
-        Some(kb.saturating_mul(1024) / 1_000_000_000)
-    }
-
     /// One `int` sysctl value, `None` when the key is unknown or not an int.
     #[cfg(target_os = "macos")]
     fn sysctl_int(name: &str) -> Option<u64> {

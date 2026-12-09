@@ -1,11 +1,8 @@
 //! `resource-plan` (SPEC-20261128-resource-defaults): what this machine has and which heavy-run
-//! settings it recommends, with what an apply would write for a choice. Reads only; the logic
-//! is `moai_cli::resource_defaults`.
+//! settings it recommends, with what an apply would write for a choice. Reads only; the reading
+//! and the logic are `moai_cli::resource_defaults` (`gather`, `Choice::from_flags`).
 
-use moai_cli::heavy_slot;
-use moai_cli::resource_defaults::{
-    self as rd, ApplyInputs, Choice, FileView, Plan, SlotsChoice,
-};
+use moai_cli::resource_defaults::{self as rd, Choice, FileView, SlotsChoice};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -58,30 +55,6 @@ fn file_json(path: Option<&Path>, view: Option<&FileView>) -> Value {
     }
 }
 
-/// The choice the arguments make: `None` when they choose nothing and name nothing to replace.
-fn choice_of(args: &Args, plan: &Plan) -> Result<Option<Choice>, String> {
-    let named = args.slots.is_some()
-        || args.min_free_gb.is_some()
-        || args.test_threads.is_some()
-        || !args.replace.is_empty();
-    if !args.recommended && !named {
-        return Ok(None);
-    }
-    let mut choice = if args.recommended {
-        Choice::recommended(plan)
-    } else {
-        Choice {
-            slots: args.slots.as_deref().map(Choice::parse_slots).transpose()?,
-            min_free_gb: args.min_free_gb,
-            test_threads: args.test_threads,
-            replace: Vec::new(),
-        }
-    };
-    choice.replace = args.replace.clone();
-    choice.check()?;
-    Ok(Some(choice))
-}
-
 fn choice_json(choice: &Choice, recommended: bool) -> Value {
     json!({
         "recommended": recommended,
@@ -96,45 +69,19 @@ fn choice_json(choice: &Choice, recommended: bool) -> Value {
 }
 
 pub fn run(args: Args) -> Result<Value, String> {
-    let dir = heavy_slot::default_dir()?;
-    let limits_path = dir.join(heavy_slot::LIMITS_FILE);
-    let earlier_path = heavy_slot::earlier_dir(&dir).map(|d| d.join(heavy_slot::LIMITS_FILE));
-    let resources_path = dir.join(rd::RESOURCES_FILE);
-
-    // The files, read as they are now; the earlier folder's only while the slot folder has none.
-    let mut limits = rd::read_json_file(&limits_path);
-    let mut earlier = match (&limits, &earlier_path) {
-        (FileView::Absent, Some(p)) => rd::read_json_file(p),
-        _ => FileView::Absent,
-    };
-    let earlier_read = matches!(limits, FileView::Absent) && earlier_path.is_some();
-    // What the heavy runs would make of the limits file: a file they refuse is unusable here too.
-    let (limits_file, problem) = match heavy_slot::read_limits_file(&dir) {
-        Ok(f) => (f, None),
-        Err(e) => (None, Some(e)),
-    };
-    if let Some(why) = &problem {
-        if earlier_read {
-            earlier = FileView::Unusable(why.clone());
-        } else {
-            limits = FileView::Unusable(why.clone());
-        }
-    }
-    let resources = rd::read_json_file(&resources_path);
-
-    let host = rd::read_host(&args.project);
-    let (disk_floor_gb, slot_limit) = rd::limits_state(limits_file.as_ref());
-    let plan = rd::plan(&rd::PlanInput {
-        host,
-        disk_floor_gb,
-        slot_limit,
-        heavy_slots_supported: rd::heavy_slots_supported(),
-        env_set: rd::env_set_here(),
-    });
-    let choice = choice_of(&args, &plan)?;
+    let g = rd::gather(&args.project)?;
+    let plan = g.plan;
+    let choice = Choice::from_flags(
+        args.recommended,
+        args.slots.as_deref(),
+        args.min_free_gb,
+        args.test_threads,
+        &args.replace,
+        &plan,
+    )?;
 
     let mut notes = Vec::new();
-    if let Some(why) = &problem {
+    if let Some(why) = &g.problem {
         notes.push(format!(
             "the limits file cannot be used ({why}); the heavy runs refuse it too, and this preview shows the built-in defaults"
         ));
@@ -142,7 +89,7 @@ pub fn run(args: Args) -> Result<Value, String> {
     let mut out = json!({
         "read_only": true,
         "project": args.project.display().to_string(),
-        "host": rd::host_rows(&host),
+        "host": rd::host_rows(&g.host),
         "recommendations": {
             "slots": plan.slots,
             "test_threads": plan.test_threads,
@@ -152,14 +99,14 @@ pub fn run(args: Args) -> Result<Value, String> {
         "build_jobs_overridden_by": plan.build_jobs_overridden_by,
         "apply_offered": plan.apply_offered,
         "explanation": plan.explanation,
-        "slot_folder": dir.display().to_string(),
+        "slot_folder": g.dir.display().to_string(),
         "files": {
-            "limits": file_json(Some(&limits_path), Some(&limits)),
+            "limits": file_json(Some(&g.inputs.limits_path), Some(&g.inputs.limits)),
             "earlier_limits": file_json(
-                earlier_path.as_deref(),
-                earlier_read.then_some(&earlier),
+                g.inputs.earlier_path.as_deref(),
+                g.earlier_read.then_some(&g.inputs.earlier),
             ),
-            "resources": file_json(Some(&resources_path), Some(&resources)),
+            "resources": file_json(Some(&g.inputs.resources_path), Some(&g.inputs.resources)),
         },
         "notes": notes,
         "choice": Value::Null,
@@ -169,17 +116,9 @@ pub fn run(args: Args) -> Result<Value, String> {
 
     // A system without heavy slots has no apply step; the choice is still checked above.
     if let (Some(choice), true) = (&choice, plan.apply_offered) {
-        let inputs = ApplyInputs {
-            limits_path,
-            earlier_path,
-            resources_path,
-            limits,
-            earlier,
-            resources,
-        };
-        let apply = rd::build_apply_plan(choice, &inputs);
+        let apply = rd::build_apply_plan(choice, &g.inputs);
         out["choice"] = choice_json(choice, args.recommended);
-        out["plan_digest"] = rd::plan_digest(choice, &inputs, &apply)
+        out["plan_digest"] = rd::plan_digest(choice, &g.inputs, &apply)
             .map_or(Value::Null, Value::from);
         out["apply"] = json!({
             "would_write": apply.would_write(),

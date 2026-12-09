@@ -8,7 +8,9 @@ mod common;
 use common::cli::{ok_result, tree_state, write_file};
 use common::CleanEnv;
 use moai_cli::heavy_slot;
-use moai_cli::resource_defaults::{KEY_DISK_FLOOR, KEY_SLOTS, KEY_TEST_THREADS, RESOURCES_FILE};
+use moai_cli::resource_defaults::{
+    self as rd, KEY_DISK_FLOOR, KEY_SLOTS, KEY_TEST_THREADS, RESOURCES_FILE,
+};
 use serde_json::{json, Value};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -275,6 +277,62 @@ fn res_ac1_an_override_variable_is_named_when_it_is_set() {
         Value::Null,
         "an empty variable overrides nothing"
     );
+}
+
+/// SPEC-20261128-resource-defaults, step 10: the command goes through `resource_defaults` —
+/// `gather`'s machine reading and limits state, `plan`, and `Choice::from_flags` — so what it
+/// prints is what the module computes from the same pieces.
+#[test]
+fn res_rd_the_command_prints_the_module_api_s_plan() {
+    let w = World::new();
+    let host = machine(8, 64, 400);
+    let p = w.preview(&host, &["--recommended"]);
+
+    // The module path, from the same pieces `gather` reads: the injected machine, the empty
+    // world's limits state, the heavy-slot support this unix-only target has, and no override
+    // variables — the child runs with a clean environment.
+    let expected_host = rd::HostReading {
+        logical_cpus: Some(8),
+        memory_gb: Some(64),
+        free_disk_gb: Some(400),
+        ..rd::HostReading::default()
+    };
+    let limits = heavy_slot::read_limits_file(&w.slot_dir()).ok().flatten();
+    let (disk_floor_gb, slot_limit) = rd::limits_state(limits.as_ref());
+    let expected = rd::plan(&rd::PlanInput {
+        host: expected_host,
+        disk_floor_gb,
+        slot_limit,
+        heavy_slots_supported: true,
+        env_set: Vec::new(),
+    });
+    assert_eq!(
+        p["recommendations"],
+        json!({
+            "slots": expected.slots,
+            "test_threads": expected.test_threads,
+            "disk_floor": expected.disk_floor,
+            "lanes": expected.lanes,
+        }),
+        "the command's plan is the module's: {p}"
+    );
+
+    // The choice the flags make goes through the same `Choice::from_flags`.
+    let choice = rd::Choice::from_flags(true, None, None, None, &[], &expected)
+        .expect("the recommended choice is well formed")
+        .expect("this system offers the apply step");
+    assert_eq!(
+        p["choice"]["slots"],
+        match choice.slots {
+            Some(rd::SlotsChoice::Auto) => json!("auto"),
+            Some(rd::SlotsChoice::Fixed(n)) => json!(n),
+            None => Value::Null,
+        },
+        "{p}"
+    );
+    assert_eq!(p["choice"]["min_free_gb"], json!(choice.min_free_gb));
+    assert_eq!(p["choice"]["test_threads"], json!(choice.test_threads));
+    assert_eq!(p["choice"]["replace"], json!([]));
 }
 
 #[test]

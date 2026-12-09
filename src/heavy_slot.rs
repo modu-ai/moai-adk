@@ -1641,6 +1641,11 @@ mod sys {
     }
 }
 
+// The host readings `resource_defaults` shares with the slot code: opened for it, the module
+// itself stays private to this file.
+#[cfg(not(unix))]
+pub(crate) use sys::{free_bytes, total_memory_gb};
+
 #[cfg(unix)]
 mod sys {
     use super::{
@@ -3891,6 +3896,10 @@ mod sys {
         Ok(answer)
     }
 }
+
+// The same two readings on a Unix system, for `resource_defaults`.
+#[cfg(unix)]
+pub(crate) use sys::{free_bytes, total_memory_gb};
 
 /// #3033 D2: which processes have a slot file open. This answers "who has this file open",
 /// not "who owns the lock": a `flock` belongs to an open file description, and no portable
