@@ -1979,16 +1979,12 @@ pub fn plan_settled(
                 .and_then(|n| n.to_str())
                 .is_some_and(crate::worktree_slot::is_slot);
         // SPEC-20261209-card-land-removes-card-worktree REQ-2, D-2: kit-made is proven by the
-        // closing card's reservation row alone. The worktree is a direct child of the place and
-        // no fixed slot (`location == "claude"`), its last path element is a real folder (no
-        // link), git lists it with HEAD attached to a branch (a detached HEAD has none), and a
-        // pair of [`Pace::place_removal`] names its canonical path and exactly that branch. The
-        // trim plan never takes this road (the two modes never come together), and the primary
-        // never does.
+        // closing card's reservation row alone: its last path element is a real folder (no link),
+        // git lists it with HEAD attached to a branch (a detached HEAD has none), and a pair of
+        // [`Pace::place_removal`] names its canonical path and exactly that branch. The trim plan
+        // never takes this road (the two modes never come together). That the worktree is a
+        // direct child of the place and no fixed slot (so never the primary) is `place` below.
         let kit_proven = !pace.trim_place
-            && i != 0
-            && location == "claude"
-            && !fixed_slot
             && fs::symlink_metadata(&e.path).is_ok_and(|m| !m.file_type().is_symlink())
             && e.branch.as_deref().is_some_and(|attached| {
                 proven_pairs

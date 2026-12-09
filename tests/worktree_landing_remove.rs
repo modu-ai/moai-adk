@@ -570,7 +570,12 @@ impl World {
 
     /// Sends the card to review as `S_A` and lands a candidate as the leader; returns the answer.
     fn land(&self, card: &str) -> Value {
-        result(&self.card(Some(S_A), &["review", card, "--generation", "1"]));
+        self.land_generation(card, "1")
+    }
+
+    /// The same for a card taken again: `generation` is the one its last `take` answered with.
+    fn land_generation(&self, card: &str, generation: &str) -> Value {
+        result(&self.card(Some(S_A), &["review", card, "--generation", generation]));
         let candidate = self.candidate_now();
         self.pass_of(card, &candidate);
         let got = result(&self.card(
@@ -702,7 +707,22 @@ impl World {
     /// `card verdict` (PASS, tier 0) by an auditor that never held `card`, naming `wt` as the
     /// audit worktree; the card was sent to review by its holder first.
     fn verdict(&self, card: &str, wt: &Path) -> Value {
+        self.verdict_with(card, wt, false)
+    }
+
+    /// The same, and when `end_reservation` the card's reservation has ended before the verdict
+    /// (nothing reserves the worktree any more).
+    fn verdict_with(&self, card: &str, wt: &Path, end_reservation: bool) -> Value {
         result(&self.card(Some(S_A), &["review", card, "--generation", "1"]));
+        if end_reservation {
+            let conn =
+                Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
+            conn.execute(
+                "UPDATE reservation SET status = 'released' WHERE card_id = ?1",
+                rusqlite::params![number(card)],
+            )
+            .unwrap();
+        }
         let base = git(&self.project, &["rev-parse", &format!("{}^1", self.head)]);
         result(&self.card(
             Some(S_AUDITOR),
@@ -1492,17 +1512,12 @@ fn the_sweep_frees_only_cargo_build_folders_and_keeps_the_rest_of_target() {
 }
 
 /// A worktree an open card names by path is skipped by the sweep even when that reservation has
-/// ended.
+/// ended. The reservation names no branch, so only the path can hold the sweep back.
 #[test]
 fn the_sweep_skips_a_worktree_an_open_card_names_by_path() {
     let w = World::new();
-    let (sw, sw_branch) = w.sweep_worktree("sweep-named-path");
-    let open = w.card_in(
-        "apps/sweep-named-path/",
-        &sw,
-        Some(sw_branch.as_str()),
-        &["one"],
-    );
+    let (sw, _sw_branch) = w.sweep_worktree("sweep-named-path");
+    let open = w.card_in("apps/sweep-named-path/", &sw, None, &["one"]);
     w.release(&open);
     let k = w.kit_card("sweep-path-main");
     let got = w.land(&k.card);
@@ -1560,6 +1575,69 @@ fn a_verdict_removes_no_place_worktree() {
             .all(|r| r["status"] != json!("removed")),
         "{got}"
     );
+}
+
+/// The same with nothing else holding the worktree: the card's reservation ended before the
+/// verdict, the change is merged, the worktree is clean and a reservation row names its path and
+/// branch. A landing would remove it; the verdict still hands no pair and keeps it.
+#[test]
+fn a_verdict_keeps_a_worktree_a_landing_would_remove() {
+    let w = World::new();
+    let k = w.kit_card("verdict-free");
+    let got = w.verdict_with(&k.card, &k.wt, true);
+    let c = &got["cleanup"];
+    println!("verdict cleanup: {c}");
+    assert_eq!(c["trigger"], json!("verdict"), "{got}");
+    assert!(k.wt.is_dir() && w.registered(&k.wt), "{got}");
+    assert!(w.has_branch(&k.branch), "{got}");
+    assert!(
+        c["worktrees"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .all(|r| r["status"] != json!("removed")),
+        "{got}"
+    );
+}
+
+/// A worktree that only carries a reserved branch is not the reserved worktree: the card's first
+/// reservation was path A on branch B, A moved on to another branch, B is now checked out in the
+/// place worktree C, and the card's second reservation names C with a third branch. C's own pair
+/// does not match its branch and B's pair does not match its path, so C stays, and so does A.
+#[test]
+fn kept_a_worktree_that_only_carries_a_reserved_branch() {
+    let w = World::new();
+    let k = w.kit_card("branch-only-a");
+    git(&k.wt, &["switch", "-q", "-c", "lane/branch-only-moved"]);
+    let c_path = w.place("branch-only-c");
+    git(
+        &w.project,
+        &["worktree", "add", "-q", c_path.to_str().unwrap(), &k.branch],
+    );
+    let named = "lane/branch-only-named".to_string();
+    w.branch_at_head(&named);
+    w.release(&k.card);
+    let taken = result(&w.card(
+        Some(S_A),
+        &[
+            "take",
+            &k.card,
+            "--worktree",
+            c_path.to_str().unwrap(),
+            "--branch",
+            &named,
+        ],
+    ));
+    let generation = taken["generation"]
+        .as_u64()
+        .or_else(|| taken["reservation"]["generation"].as_u64())
+        .unwrap_or_else(|| panic!("the take answered no generation: {taken}"))
+        .to_string();
+    let got = w.land_generation(&k.card, &generation);
+    println!("branch-only land: {got}");
+    assert!(c_path.is_dir() && w.registered(&c_path), "{got}");
+    assert!(k.wt.is_dir() && w.registered(&k.wt), "{got}");
+    assert!(w.has_branch(&k.branch), "{got}");
 }
 
 /// The sweep after a verdict frees the same thing: cargo build folders only.
