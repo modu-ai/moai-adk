@@ -4,6 +4,7 @@ title: "/moai project 가 기계에서 읽은 값으로 자원 기본값을 제�
 status: approved
 revision: 1
 created: 2026-12-08
+branch: spec/resource-defaults-20261208
 approval: {by: user, at: 2026-12-08, basis: "리더 결정 노트(사용자 직접 승인, 결정 로그 118): 사용자가 리더 창의 선택 질문에서 기본값대로 승인을 골랐어요(D-12의 새 측정 없는 추정 포함). 노트가 이름 부른 digest는 이 개정 1의 moai spec show 실측값과 같아요.", digest: "sha256:47209ecb8f85af1621de633133d4389f1a49771ff98bd491363b5a95b938f671"}
 ---
 
