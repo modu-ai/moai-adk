@@ -35,8 +35,6 @@ wrapper on PATH follows `$HOME/.moai-cli/path`, which an empty HOME does not hav
 import argparse
 import json
 import os
-import pwd
-import pty
 import re
 import select
 import shutil
@@ -46,6 +44,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+# pwd and pty are POSIX-only modules: they are imported inside the functions that use
+# them, so a Windows checkout can still import this module (card C-913).
 
 AREAS = ("install", "update", "project", "launcher")
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -80,6 +81,7 @@ class Usage(Exception):
 
 def account_home():
     """The home folder the account entry names, or None."""
+    import pwd
     try:
         return pwd.getpwuid(os.getuid()).pw_dir
     except (KeyError, OSError):
@@ -272,6 +274,7 @@ class Smoke:
 
     def pty_run(self, argv, timeout: int = PTY_TIMEOUT):
         """Run a command with a terminal as its stdin/stdout; returns (exit code, output)."""
+        import pty
         argv = [str(a) for a in argv]
         self.last = {"command": argv, "exit": None, "stdout": "", "stderr": ""}
         pid, fd = pty.fork()
