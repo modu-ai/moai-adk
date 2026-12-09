@@ -7,6 +7,8 @@
 //! points at `tip`, a child of `head`, and a candidate is a commit made with `commit-tree` so the
 //! working tree never changes.
 
+#![cfg(unix)]
+
 use crate::common;
 
 use common::home::TempHome;

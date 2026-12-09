@@ -12,7 +12,7 @@
 //! Identity is applied per fixture (the fixture layers add `-c user.name=…` args or
 //! their own env), not here, because the test suites use two different identities.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Guard + cleanup args shared by every fixture git call.
@@ -30,6 +30,45 @@ pub fn command() -> Command {
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("LC_ALL", "C");
     command
+}
+
+/// The `git` a test would run: the first `git` + [`std::env::consts::EXE_SUFFIX`] on `PATH` that
+/// is an executable regular file. On Windows the suffix is `.exe`, which a bare `"git"` lookup
+/// misses; the helper exists so the per-file copies of this lookup stop diverging. Panics when
+/// nothing is found.
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+pub fn git_executable() -> PathBuf {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let exe = format!("git{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(&exe))
+        .find(|p| is_executable_file(p))
+        .expect("a git on PATH")
+}
+
+/// Whether `path` names a regular file the platform can run; symlinks are followed, like the
+/// per-file copies' `Path::is_file` check did.
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+fn is_executable_file(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => executable_mode(&meta),
+        _ => false,
+    }
+}
+
+/// The executable-bit half of [`is_executable_file`]; on Windows the `.exe` suffix already did
+/// the work, so any regular file counts.
+#[cfg(unix)]
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+fn executable_mode(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+fn executable_mode(_meta: &std::fs::Metadata) -> bool {
+    true
 }
 
 /// The guarded result of one git call: success flag plus lossy text streams.

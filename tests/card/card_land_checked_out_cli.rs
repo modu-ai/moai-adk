@@ -8,6 +8,8 @@
 //! (the primary checkout always stands on the integration branch). Nothing here touches the real
 //! ledger or the real repository.
 
+#![cfg(unix)]
+
 use crate::common;
 
 use common::home::TempHome;

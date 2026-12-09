@@ -8,6 +8,9 @@
 //! second executor, a branch another worktree takes meanwhile) run through the library function
 //! with an `Options` value, so no test needs an environment variable that a parallel test could
 //! disturb.
+
+#![cfg(unix)]
+
 mod common;
 
 use common::home::TempHome;
