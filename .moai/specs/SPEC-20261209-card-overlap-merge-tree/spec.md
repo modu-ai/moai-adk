@@ -77,6 +77,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/card/overlap.rs`(새 파일), `src/card/mod.rs`, `src/ops/card.rs`(새 하위 명령과 도움말), `src/card/dispatch.rs`(`landing_overlaps`), `src/card/land/batch.rs`(충돌 이유), `src/card/land.rs`(`stale_base`의 `join`)
 - write: `tests/card_overlap_cli.rs`(새 파일), 도움말 골든이 바뀌면 그 골든
 - write(구현 중 발견, 2026-12-09): 카드 테스트는 `tests/card/` 영역 크레이트의 모듈이라(`tests/areas.toml`, `tests/test_area_layout.rs`가 옮겨진 영역의 최상위 파일을 막아요) 위 `tests/card_overlap_cli.rs`는 `tests/card/card_overlap_cli.rs`와 `tests/card/main.rs`의 모듈 한 줄로 읽어요. 위 verify 명령은 영역 표가 `--test card -E 'test(/card_overlap_cli::…/)'`로 풀어요. `tests/card/card_land_boundary_cli.rs`는 `stale_base` 문구를 글자까지 고정한 테스트라 REQ-11의 `join:` 말을 기대값에 더해요.
+- write(구현 중 발견, 2026-12-09): `src/landcore/mod.rs`에 이름 있는 호출 `merge_tree_names` 하나(REQ-4의 인자 목록 그대로)와 `tests/fixtures/land_boundary/land_git_calls.txt`의 한 줄(랜딩 git 호출 골든이 `stale_base`의 `merge-tree` 호출 하나를 더 기록해요).
 - read-only: `src/bundle.rs`(`conflict`의 호출 모양), `src/ledger/scope_return.rs`, `src/ledger/reservation.rs`, `src/profile.rs`
 - forbidden: `src/hook_bash_boundary.rs`, `CLAUDE.md`, `skills/moai/**`, `.moai/project.yaml`, 랜딩 판정과 tier 바닥 규칙, 게이트를 약하게 하는 변경
 
@@ -106,4 +107,22 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 전이에요.)
+구현은 2026-12-09 macOS에서 했어요(베이스 `fde85f4120`). 승인은 리비전 1의 결정 로그 128행과 승인 줄에 있고 기본값대로예요(Q1~Q4). cargo 명령은 모두 `moai heavy-slot-acquire --name agent-timothy --`로 감쌌어요.
+
+커밋(브랜치 `card/card-overlap-merge-tree-20261209`): 테스트를 먼저 쓰고 구현 전에 빨강을 봤어요(새 CLI 테스트 10개가 모두 실패: `overlap` 하위 명령이 없고 `take` 답에 `landing_overlaps`가 없고 묶음 이유가 `join_failed: git merge-tree failed: `로 비었어요). 구현 `161c1f7165`, 그 뒤 `a8c655bb28`이 REQ-4의 인자 목록을 글자대로 맞췄어요: 첫 구현은 랜딩의 기존 호출(`--name-only` 없음)을 재사용해 충돌 파일 정보를 읽었는데 승인된 문구는 `--name-only --no-messages`라서 `landcore::merge_tree_names`를 더하고 파서를 한 줄에 한 이름으로 바꿨어요. 이 SPEC의 원인 분석은 구현으로 확인됐어요: `card review` 뒤 카드의 쓰기 범위가 비어 있는 것을 `a_card_in_review_still_overlaps_by_its_changed_files`가 고정하고, 그 카드가 `overlap`의 쌍에는 나와요.
+
+- AC-1: met · `a_card_in_review_still_overlaps_by_its_changed_files` 통과(리뷰 카드의 `write_scope`가 `[]`인데 쌍과 `cards`에 `state: review`로 나와요).
+- AC-2: met · `a_shared_file_is_marked_in_the_pair` 통과(`same`이 `a.txt`·`shared.rs`, `shared`가 `shared.rs`).
+- AC-3: met · `the_pair_is_judged_by_merge_tree` 통과(같은 줄이면 `conflict`와 `conflict_paths`, 다른 줄이면 같은 파일이어도 `clean`).
+- AC-4: met · `an_unreadable_branch_or_old_git_is_unjudged` 통과(브랜치가 없는 카드는 `unjudged`와 이유, 종료 코드 129를 내는 가짜 `git`은 쌍을 `unjudged`·이유 `129`로 답하고 `same`은 그대로).
+- AC-5: met · `the_order_puts_review_before_active` 통과(번호가 높아도 먼저 리뷰한 카드가 앞이고 `land_after`가 앞 카드를 이름 대요; 원장 시각이 초 단위라 테스트가 1.1초 쉬어요).
+- AC-6: met · `paths_name_the_open_cards_that_changed_them` 통과(파일 경로와 `tools/**` 패턴).
+- AC-7: met · `the_command_changes_no_ref_ledger_index_or_work_tree` 통과(ref 목록, 인덱스, `status`, 원장 행 수가 같아요).
+- AC-8: met · `take_names_the_cards_in_review_that_changed_the_scope` 통과(`take`와 `scope`의 `landing_overlaps`, 옛 `overlaps`는 비어 있어요).
+- AC-9: met · `a_conflicting_head_is_dropped_naming_the_paths_and_the_card` 통과(`join_failed: conflict: <뒤 카드> and <앞 카드> both change conflict.txt`).
+- AC-10: met · `stale_base_names_the_join_before_a_worktree_exists` 통과(`(join: clean)`, `(join: conflict in conflict.txt)`, `(join: unjudged …129…)`).
+- 확인 실행: 새 CLI 테스트 10개와 단위 테스트 3개, 랜딩·미리보기·묶음·경계 테스트 모듈과 함께 109개 통과(`card_land_batch_cli`, `card_land_preflight_cli`, `card_land_boundary_cli`, `card_overlap_cli`, `card::overlap::`, `card_land_cli`의 `stale` 테스트), `card_dispatch_cli`·`card_no_file_locks_cli`를 포함한 62개도 따로 통과했어요.
+- 랜딩 git 호출 골든: `land_git_calls.txt`에 `merge-tree --write-tree --name-only --no-messages` 한 줄이 늘었어요(`MOAI_LAND_BOUNDARY_WRITE=1`로 그 테스트 하나만 다시 만들고 diff가 한 줄 추가인 것을 읽었어요). `stale_base` 문구는 `card_land_boundary_cli`에서 `(join: clean)`만 더했어요. 문구를 고정한 테스트는 그 하나뿐이었어요.
+- 가드 뮤턴트: 14개 모두 해당 테스트가 exit 100으로 실패해요(`161c1f7165`에서 열넷, 그 뒤 바뀐 코드의 넷 `conflict-clean`, `refused-is-clean`, `names-skip-tree`, `names-stop`은 `a8c655bb28`에서 다시 돌렸어요). 각 변이 뒤 `git diff -U0`가 코드 한 줄만 보였고 복구 뒤 `git diff --quiet HEAD`로 확인했어요.
+
+못 한 것(not_run): 설치된 `moai`를 새로 빌드하지 않았어요(설치본은 `overlap` 명령이 없어요). 실제 저장소에서 `card overlap`을 돌리지 않았어요(테스트는 임시 저장소만 써요). 특수 문자 이름의 파일은 git이 따옴표로 감싸 출력하는 그대로 나와요(`-z`를 쓰지 않았어요). `--name-only`·`--no-messages`가 처음 들어간 git 버전은 공식 자료에 없어 `unverified`예요(종료 코드가 0과 1이 아니면 `unjudged`로 답해요; 이 머신은 git 2.54.0). Windows·Linux 결과 없음. 쓰기 범위를 구현 중에 `src/landcore/mod.rs`, 골든 한 줄, `tests/card/` 영역 크레이트 파일로 넓혔고 Scope 줄과 `card scope`의 이유에 적었어요. 다른 열린 카드의 예약 범위와 겹치는 파일이 있어요(`src/card/land/batch.rs`와 `tests/card/*`).
