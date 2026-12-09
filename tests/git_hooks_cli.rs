@@ -712,12 +712,17 @@ fn run_hook(
                 .stderr(Stdio::piped());
             let mut child = cmd.spawn().expect("spawn hook");
             use std::io::Write;
-            child
+            // A hook that ends before it has read its stdin makes the write fail with a broken
+            // pipe; that is no failure of the run, whose verdict is the exit code and the output.
+            // Any other error is.
+            if let Err(e) = child
                 .stdin
                 .as_mut()
                 .expect("stdin")
                 .write_all(text.as_bytes())
-                .expect("write stdin");
+            {
+                assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "write stdin: {e}");
+            }
             let out = child.wait_with_output().expect("wait");
             (
                 out.status.code().unwrap_or(-1),
@@ -735,6 +740,23 @@ fn run_hook(
             )
         }
     }
+}
+
+/// A hook that ends before it has read its whole stdin is judged by its exit code and output: the
+/// helper's write fails with a broken pipe when the hook is already gone, and only that error is
+/// no failure (a release Linux run failed `hook_text_pre_push_passes_a_delete_and_an_absent_moai`
+/// on it, while the hook's verdict was right).
+#[test]
+fn run_hook_judges_a_hook_that_ends_before_reading_its_stdin() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let hook = dir.path().join("hook");
+    fs::write(&hook, "#!/bin/sh\necho verdict >&2\nexit 3\n").expect("write hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("chmod");
+    // More than a pipe holds, so the write is still going when the hook ends.
+    let big = "x".repeat(1 << 20);
+    let (code, stderr, _) = run_hook(&hook, dir.path(), "/usr/bin:/bin", &[], Some(&big));
+    assert_eq!(code, 3);
+    assert_eq!(stderr.trim(), "verdict");
 }
 
 #[test]
