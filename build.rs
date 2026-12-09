@@ -271,7 +271,20 @@ fn package_files() {
     fs::write(target, out).expect("write the package file table");
 }
 
+/// SPEC-20261209-windows-stack-crlf REQ-1: reserve an 8 MiB main-thread stack for every bin
+/// target the msvc toolchain links — the Windows main thread starts at 1 MiB while a debug
+/// `Cli::command()` needs about 2000 KiB (`.cargo/config.toml`), and `RUST_MIN_STACK` never
+/// reaches the main thread.
+fn windows_main_stack_link_args() {
+    // @cc:careful no `rerun-if-env-changed` for `CARGO_CFG_TARGET_ENV` on purpose: cargo runs
+    // the script once per target, and this file's rerun-if lines are caller-set vars only.
+    if env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
+}
+
 fn main() {
+    windows_main_stack_link_args();
     build_version();
     bundle_pack_files();
     package_files();
