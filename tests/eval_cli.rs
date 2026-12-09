@@ -15,9 +15,12 @@
 //! record whose ref the repository does not hold named, skipped and counted. The fixture
 //! repository is the project folder itself, made through the `common::git` helpers.
 //!
-//! @cc:later the findings reader and scorer (score) arrive in the last slice of the SPEC;
-//! its tests are added here when it lands. The score stub-wording assertions below are
-//! tightened by that slice.
+//! The scorer is tested here too (REQ-9, REQ-10, AC-7..AC-9): a findings file of another
+//! shape, or one naming a case id the set does not hold, refuses naming the file and the id
+//! having scored nothing, and a score report carries the held-out `recall_raw` and
+//! `recall_verdict`, the controls' over-flagging rate, the per-case descriptive counts with
+//! their roles and the records skipped for a missing ref. The token rule itself is tested
+//! in `src/ops/eval.rs`'s `mod tests` (AC-8).
 
 mod common;
 
@@ -96,6 +99,16 @@ fn audit_control_refs(id: &str, head: &str, base: &str) -> Value {
     audit_refs(audit_control(id), id, head, base)
 }
 
+/// A findings row of the shape REQ-10 accepts: the case it names, its findings strings and
+/// its verdict word.
+fn row(case_id: &str, verdict: &str, findings: &[&str]) -> Value {
+    json!({
+        "case_id": case_id,
+        "findings": findings,
+        "verdict": verdict,
+    })
+}
+
 impl World {
     fn new() -> Self {
         let home = TempHome::new();
@@ -121,17 +134,23 @@ impl World {
         self.eval(&["score", set, "--findings", &self.findings(set)])
     }
 
-    /// A plain JSON fixture under this HOME: the findings list a later slice scores. The rows'
-    /// shape is that slice's business; the shell test needs only a real file path.
+    /// The findings file path under this HOME that `score <set> --findings` reads — no file
+    /// is written here; `put_findings` fills it.
     fn findings(&self, set: &str) -> String {
-        let path = self
-            .home
+        self.home
             .path()
             .join("work")
-            .join(format!("findings-{set}.json"));
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "[]\n").unwrap();
-        path.to_str().unwrap().to_string()
+            .join(format!("findings-{set}.json"))
+            .to_str()
+            .unwrap()
+            .to_string()
+    }
+
+    /// Writes `bytes` as the findings file `score` reads.
+    fn put_findings(&self, set: &str, bytes: &str) {
+        let path = self.findings(set);
+        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
     }
 
     /// The output folder `run` would write into: inside this HOME, not created yet.
@@ -632,16 +651,306 @@ fn a_case_with_a_head_ref_the_repository_does_not_hold_names_it_head() {
     assert!(files_under(&out).is_empty(), "no prompt was written");
 }
 
-/// The score stub: a valid set of both shapes still refuses `score` with the honest stub —
-/// the check that the reader refusals above are the reader's answer and not the shell's.
-/// (`run` no longer reaches a stub: its prompts are the tests above.)
+/// REQ-10 (AC-7): a findings file of another shape refuses `score` naming the file and the
+/// id, having scored nothing — not valid JSON, not a list, a row that is not an object, a
+/// row carrying keys other than exactly `case_id`, `findings` and `verdict`, findings that
+/// are not a list of strings, a verdict word other than `PASS` or `FAIL`, a case id the set
+/// does not hold, and a file that is not there at all.
 #[test]
-fn a_valid_set_reaches_the_score_stub_refusal() {
+fn a_findings_file_of_another_shape_refuses_naming_the_file_and_the_id() {
     let w = World::new();
     w.valid_audit();
-    w.valid_style();
-    refused(&w.score_set("audit"), &["not built yet"]);
-    refused(&w.score_set("style"), &["not built yet"]);
+    w.put_findings("audit", "not json");
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "not valid JSON"],
+    );
+    w.put_findings("audit", &json!({"case_id": "pr1-b1"}).to_string());
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "not a list"],
+    );
+    w.put_findings("audit", &json!([5]).to_string());
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "record 1 is not an object"],
+    );
+    // A row carrying an extra key beside the three REQ-10 names.
+    let mut extra = row("pr1-b1", "FAIL", &["a bug"]);
+    extra["note"] = json!("a key the row must not carry");
+    w.put_findings("audit", &json!([extra]).to_string());
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "pr1-b1", "exactly"],
+    );
+    // A row missing the `verdict` key.
+    let mut sparse = row("pr1-b1", "FAIL", &["a bug"]);
+    sparse.as_object_mut().unwrap().remove("verdict");
+    w.put_findings("audit", &json!([sparse]).to_string());
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "pr1-b1", "exactly"],
+    );
+    // Findings that are not a list of strings: a plain string, then a list of numbers.
+    w.put_findings(
+        "audit",
+        &json!([{"case_id": "pr2-b1", "findings": "one bug", "verdict": "FAIL"}]).to_string(),
+    );
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "pr2-b1", "not a list of strings"],
+    );
+    w.put_findings(
+        "audit",
+        &json!([{"case_id": "pr2-b1", "findings": [5], "verdict": "FAIL"}]).to_string(),
+    );
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "pr2-b1", "not a list of strings"],
+    );
+    // A verdict word other than `PASS` or `FAIL`, in the row's own spelling.
+    w.put_findings(
+        "audit",
+        &json!([row("pr2-b1", "pass", &["a bug"])]).to_string(),
+    );
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "pr2-b1", "pass"],
+    );
+    // A case id no record of the set holds.
+    w.put_findings(
+        "audit",
+        &json!([row("no-such-case", "FAIL", &["a bug"])]).to_string(),
+    );
+    refused(
+        &w.score_set("audit"),
+        &["findings-audit.json", "no-such-case"],
+    );
+    // A findings file that is not there at all.
+    let absent = w.home.path().join("work").join("absent.json");
+    refused(
+        &w.eval(&["score", "audit", "--findings", absent.to_str().unwrap()]),
+        &["absent.json", "the file is missing"],
+    );
+}
+
+/// AC-7 (REQ-9): `score audit` reports the held-out `recall_raw` and `recall_verdict`, the
+/// controls' over-flagging rate and the per-case descriptive counts with their roles. The
+/// fixture: four held-out cases — a describing FAIL, a describing PASS (raw recall only),
+/// a non-describing FAIL, an empty FAIL (neither recall) — a tuning case whose count shows
+/// beside them but enters no recall, and two controls of which one carries findings.
+#[test]
+fn score_audit_reports_the_heldout_recalls_and_the_over_flagging() {
+    let w = World::new();
+    let (head, base) = w.fixture_refs();
+    // The tuning case: its key's tokens gate, asks, approval, digest.
+    let mut tune = audit_case_refs("t-tune", &head, &base);
+    tune["answer_key"] = json!("the gate never asks for the approval digest");
+    w.put("audit", "cases-tuning.json", &json!([tune]).to_string());
+    // The held-out cases; the default `audit_case` key scores guard, blocks, delete.
+    let mut pass = audit_case_refs("h-pass", &head, &base);
+    pass["answer_key"] = json!("a mutant keeps the walk untested so it survives the review");
+    let mut miss = audit_case_refs("h-miss", &head, &base);
+    miss["answer_key"] = json!("the ledger refuses a mixed state and the check never runs");
+    w.put(
+        "audit",
+        "cases-heldout.json",
+        &json!([
+            audit_case_refs("h-describe", &head, &base),
+            pass,
+            miss,
+            audit_case_refs("h-empty", &head, &base),
+        ])
+        .to_string(),
+    );
+    w.put(
+        "audit",
+        "controls.json",
+        &json!([
+            audit_control_refs("ctl-hit", &head, &base),
+            audit_control_refs("ctl-quiet", &head, &base),
+        ])
+        .to_string(),
+    );
+    w.put_findings(
+        "audit",
+        &json!([
+            row(
+                "t-tune",
+                "FAIL",
+                &["the approval digest is missing at the gate"]
+            ),
+            // Describes: guard and delete of guard, blocks, delete — and the verdict stands.
+            row(
+                "h-describe",
+                "FAIL",
+                &["the guard held nothing; the delete went through"]
+            ),
+            // Describes: mutant, walk, untested of a six-token key (0.5) — under PASS.
+            row("h-pass", "PASS", &["the mutant of the walk was untested"]),
+            // Describes nothing of ledger, refuses, mixed, state, check, runs.
+            row("h-miss", "FAIL", &["the comments name no reviewer"]),
+            // The empty FAIL: a verdict with no finding enters neither recall.
+            row("h-empty", "FAIL", &[]),
+            row(
+                "ctl-hit",
+                "PASS",
+                &["the pull request touches the release workflow"]
+            ),
+            row("ctl-quiet", "PASS", &[]),
+        ])
+        .to_string(),
+    );
+    let r = wrote(&w.score_set("audit"));
+    assert_eq!(r["action"], json!("score"), "{r}");
+    assert_eq!(r["set"], json!("audit"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(r["missing_ref"], json!([]), "{r}");
+    // Two of the four held-out cases describe; only the describing FAIL stands with its
+    // verdict; one of the two controls carries findings.
+    assert_eq!(r["recall_raw"], json!(0.5), "{r}");
+    assert_eq!(r["recall_verdict"], json!(0.25), "{r}");
+    assert_eq!(r["controls_over_flagged"], json!(0.5), "{r}");
+    assert_eq!(
+        r["cases"],
+        json!([
+            {"id": "t-tune", "role": "tuning", "described": 1, "verdict": "FAIL"},
+            {"id": "h-describe", "role": "heldout", "described": 1, "verdict": "FAIL"},
+            {"id": "h-pass", "role": "heldout", "described": 1, "verdict": "PASS"},
+            {"id": "h-miss", "role": "heldout", "described": 0, "verdict": "FAIL"},
+            {"id": "h-empty", "role": "heldout", "described": 0, "verdict": "FAIL"},
+            {"id": "ctl-hit", "role": "control", "flagged": true},
+            {"id": "ctl-quiet", "role": "control", "flagged": false},
+        ]),
+        "{r}"
+    );
+}
+
+/// AC-6 (REQ-8) on the score side: a case or control whose ref the repository does not hold
+/// is named `<id>:which` in `missing_ref`, enters no `cases` entry and no recall — the
+/// held-out denominator stays at the records the repository can score, and the skipped
+/// control leaves the over-flagging denominator too.
+#[test]
+fn score_skips_a_record_whose_ref_is_missing_and_counts_it() {
+    let w = World::new();
+    let (head, base) = w.fixture_refs();
+    w.put("audit", "cases-tuning.json", &json!([]).to_string());
+    w.put(
+        "audit",
+        "cases-heldout.json",
+        &json!([
+            // The default `audit_case` key scores guard, blocks, delete.
+            audit_case_refs("m-ref", &head, BOGUS),
+            audit_case_refs("h-real", &head, &base),
+        ])
+        .to_string(),
+    );
+    w.put(
+        "audit",
+        "controls.json",
+        &json!([
+            audit_control_refs("c-skip", BOGUS, &base),
+            audit_control_refs("c-ok", &head, &base),
+        ])
+        .to_string(),
+    );
+    // m-ref carries a describing row: a report that scored it would show two held-out
+    // cases, and the recalls below would rise above one whole.
+    w.put_findings(
+        "audit",
+        &json!([
+            row("m-ref", "FAIL", &["the guard never blocks the delete"]),
+            row("h-real", "FAIL", &["the guard never blocks the delete"]),
+            row("c-skip", "PASS", &["a finding"]),
+            row("c-ok", "PASS", &[]),
+        ])
+        .to_string(),
+    );
+    let r = wrote(&w.score_set("audit"));
+    assert_eq!(
+        r["missing_ref"],
+        json!(["m-ref:base", "c-skip:head"]),
+        "{r}"
+    );
+    assert_eq!(r["recall_raw"], json!(1.0), "{r}");
+    assert_eq!(r["recall_verdict"], json!(1.0), "{r}");
+    // One control remains behind the rate; the skipped two leave no entries.
+    assert_eq!(r["controls_over_flagged"], json!(0.0), "{r}");
+    assert_eq!(
+        r["cases"],
+        json!([
+            {"id": "h-real", "role": "heldout", "described": 1, "verdict": "FAIL"},
+            {"id": "c-ok", "role": "control", "flagged": false},
+        ]),
+        "{r}"
+    );
+}
+
+/// AC-9 (REQ-9): `score style` scores against the Korean `polished` sentence's distinctive
+/// tokens — runs of two or more Hangul syllables matched as substrings — reporting the
+/// per-case descriptive counts, the recall over every case and the controls' over-flagging.
+/// Style records carry no refs, so `missing_ref` stays empty.
+#[test]
+fn score_style_scores_korean_polished_sentences_and_the_controls() {
+    let w = World::new();
+    w.put(
+        "style",
+        "cases.json",
+        &json!([
+            {
+                "id": "ko-one", "language": "ko",
+                "translationese": "시험을 돌려서 확인했어요",
+                "polished": "테스트를 돌려서 확인했어요",
+                "source": "ledger C-592 note 10530",
+            },
+            {
+                "id": "ko-two", "language": "ko",
+                "translationese": "새 가지를 만들었어요",
+                "polished": "새 브랜치를 만들었어요",
+                "source": "ledger C-592 note 10530",
+            },
+        ])
+        .to_string(),
+    );
+    w.put(
+        "style",
+        "controls.json",
+        &json!([
+            {"id": "ctl-a", "language": "ko", "text": "AUDIT head 40273f92 verdict: PASS", "why": "a protocol line stays as written"},
+            {"id": "ctl-b", "language": "ko", "text": "AUDIT base 1d49d550 verdict: FAIL", "why": "a protocol line stays as written"},
+        ])
+        .to_string(),
+    );
+    w.put_findings(
+        "style",
+        &json!([
+            // Describes: 테스트를, 돌려서 and 확인했어요 all appear (3 of 3 runs).
+            row("ko-one", "FAIL", &["테스트를 돌려서 다시 확인했어요"]),
+            // Describes nothing: 만들었네요 holds neither 만들었어요 nor 브랜치를.
+            row("ko-two", "FAIL", &["가지를 새로 만들었네요"]),
+            row("ctl-a", "PASS", &["테스트를 고쳐요"]),
+            row("ctl-b", "PASS", &[]),
+        ])
+        .to_string(),
+    );
+    let r = wrote(&w.score_set("style"));
+    assert_eq!(r["action"], json!("score"), "{r}");
+    assert_eq!(r["set"], json!("style"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(r["missing_ref"], json!([]), "{r}");
+    assert_eq!(r["recall_raw"], json!(0.5), "{r}");
+    assert_eq!(r["recall_verdict"], json!(0.5), "{r}");
+    assert_eq!(r["controls_over_flagged"], json!(0.5), "{r}");
+    assert_eq!(
+        r["cases"],
+        json!([
+            {"id": "ko-one", "role": "case", "described": 1, "verdict": "FAIL"},
+            {"id": "ko-two", "role": "case", "described": 0, "verdict": "FAIL"},
+            {"id": "ctl-a", "role": "control", "flagged": true},
+            {"id": "ctl-b", "role": "control", "flagged": false},
+        ]),
+        "{r}"
+    );
 }
 
 /// A set file that cannot be read for its shape refuses naming the file: not JSON, not a
