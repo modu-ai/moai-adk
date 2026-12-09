@@ -130,7 +130,7 @@ fn command(f: &Fixture, dir: &Path, path_var: &str, args: &[&str]) -> Command {
 }
 
 fn with_git(f: &Fixture) -> String {
-    format!("{}:/usr/bin:/bin", f.bin.path().display())
+    common::git::path_env_with(&[f.bin.path()])
 }
 
 fn run_in(f: &Fixture, dir: &Path, args: &[&str]) -> Output {

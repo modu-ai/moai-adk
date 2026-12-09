@@ -74,7 +74,7 @@ fn command(e: &Env, p: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(crate::common::MOAI_BIN);
     c.args(args)
         .current_dir(p)
-        .env("PATH", format!("{}:/usr/bin:/bin", e.bin.path().display()))
+        .env("PATH", common::git::path_env_with(&[e.bin.path()]))
         .env("HOME", e.home.path())
         .env("USERPROFILE", e.home.path())
         .env("MOAI_TEST_HOST_MARKER", p.join("host-started"))

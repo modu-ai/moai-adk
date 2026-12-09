@@ -69,7 +69,7 @@ impl Fixture {
             .env("ANTHROPIC_AUTH_TOKEN", TOKEN)
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.stub.path().display()),
+                common::git::path_env_with(&[self.stub.path()]),
             );
         cmd
     }
@@ -355,7 +355,7 @@ fn register_running(f: &Fixture, name: &str) {
         .arg(&f.project)
         .clean_env()
         .env("HOME", f.home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .output()
         .unwrap();
     assert!(registered.status.success(), "{}", text(&registered));
@@ -934,7 +934,7 @@ mod config_folder {
                 .current_dir(&f._root)
                 .clean_env()
                 .env("HOME", f.home.path())
-                .env("PATH", "/usr/bin:/bin")
+                .env("PATH", common::git::path_env())
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env_remove(HOLDER);
             if let Some(s) = session {
@@ -961,7 +961,7 @@ mod config_folder {
             .current_dir(&f._root)
             .clean_env()
             .env("HOME", f.home.path())
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env(HOLDER, sid(1))
             .output()
             .unwrap();
@@ -1032,7 +1032,7 @@ mod config_folder {
             .env("ANTHROPIC_AUTH_TOKEN", TOKEN)
             .env("MOAI_ACCOUNT_HOME", f.home.path())
             .env("CLAUDE_CONFIG_DIR", pinned_folder(&f))
-            .env("PATH", format!("{}:/usr/bin:/bin", f.stub.path().display()))
+            .env("PATH", common::git::path_env_with(&[f.stub.path()]))
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null());
         let out = cmd.output().unwrap();

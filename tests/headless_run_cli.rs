@@ -51,7 +51,7 @@ fn parent_env(fixtures: &Path, record: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", fixtures.display()),
+            common::git::path_env_with(&[fixtures]),
         ),
         ("HOME".to_string(), "/tmp".to_string()),
         ("ANTHROPIC_API_KEY".to_string(), SECRET.to_string()),
@@ -80,7 +80,7 @@ fn standin_env(fixtures: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", fixtures.display()),
+            common::git::path_env_with(&[fixtures]),
         ),
         ("HOME".to_string(), "/tmp".to_string()),
     ])

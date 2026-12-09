@@ -62,7 +62,7 @@ fn run(f: &Fixture, args: &[&str]) -> Output {
         .clean_env()
         .args(args)
         .current_dir(f.project.path())
-        .env("PATH", format!("{}:/usr/bin:/bin", f.bin.path().display()))
+        .env("PATH", common::git::path_env_with(&[f.bin.path()]))
         .env("HOME", f.home.path())
         .env("USERPROFILE", f.home.path())
         .env("LANG", "C")

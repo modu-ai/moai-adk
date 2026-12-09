@@ -54,10 +54,7 @@ impl Fixture {
         c.args(lead)
             .args(args)
             .current_dir(self.project.path())
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.bin.path().display()),
-            )
+            .env("PATH", common::git::path_env_with(&[self.bin.path()]))
             .env("HOME", self.project.path().join("no-such-home"))
             .env("ANTHROPIC_AUTH_TOKEN", SECRET)
             .env("STUB_EXIT", stub_exit.to_string())

@@ -235,7 +235,7 @@ fn host_token(home: &Path, env_token: Option<&str>) -> String {
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let out = launcher(home, env_token)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+        .env("PATH", common::git::path_env_with(&[bin.path()]))
         .args(["glm"])
         .output()
         .unwrap();
