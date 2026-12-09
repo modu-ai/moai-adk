@@ -54,7 +54,7 @@ fn the_agent_workflow_tells_a_lane_to_commit_after_every_step() {
 }
 
 /// AC-8 (REQ-15): the `leader` workflow names `card rescue` in the row of a card held by a session
-/// that is gone, with the order (rescue, then release) and what refuses it.
+/// that is gone, with the cause (uncommitted changes), the order (rescue first) and what stays.
 #[test]
 fn the_leader_workflow_names_card_rescue_for_a_gone_holder() {
     let text = workflow("leader");
@@ -63,11 +63,9 @@ fn the_leader_workflow_names_card_rescue_for_a_gone_holder() {
         .find(|l| l.starts_with("| a card held by a session that is gone |"))
         .expect("the gone-holder row");
     for needle in [
-        "moai card rescue <card> --generation <g> --by leader --reason",
-        "as one commit on the reserved branch",
-        "deletes, resets and stashes nothing",
-        "a merge in progress",
-        "a credential-shaped file",
+        "Uncommitted changes stop a launcher proof",
+        "first run `moai card rescue <card> --generation <g> --by leader --reason",
+        "commits them on the reserved branch and deletes nothing",
         "`kept_commits`",
     ] {
         assert!(
