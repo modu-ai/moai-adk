@@ -1963,10 +1963,10 @@
         "spec_branch_name_first",
         "test_home_guard",
         "update_hooks_cli",
+        "windows_build_config",
         "worktree_cli",
         "worktree_include_copy",
-        "worktree_report",
-        "windows_build_config"
+        "worktree_report"
       ],
       "checks": [
         "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule:: release_branch_version::",
