@@ -149,9 +149,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 승인 digest(`sha256:bd78a214fa…`)가 그대로예요: rev 2는 AC-8의 verify 경로(카드 영역의 새 테스트는 `tests/card/`
 모듈이에요), rev 3은 AC-6·AC-7 verify의 필터 형태(`cargo test`는 `--` 앞에 필터 하나만 받아요)를 고쳤어요.
 
-기준 `db5aae1e64` 위 구현 커밋들, 마지막 검증 대상 head는 `5d3cad4d2e`예요. `check affected --card`는
+기준 `db5aae1e64` 위 구현 커밋들, 마지막 검증 대상 head는 `93afec3ac6`예요. `check affected --card`는
 `result=PASS`(diff_check, fmt, ledger, clippy, windows_clippy, test 모두 exit 0, `selection=card`,
-`rerun_of` 앞 실행의 재사용 포함)이고 영수증은 `target/check-affected-5d3cad4d2ed6/summary.txt`예요. 앞선 다섯 번의
+`rerun_of` 앞 실행의 재사용 포함)이고 영수증은 `target/check-affected-93afec3ac61f/summary.txt`예요. 앞선 다섯 번의
 카드 체크는 새 파일이 저장소 규칙에 걸려 FAIL이었고(상태 폴더 글자, git 가드 없는 spawn, 허용되지 않은 테스트 이메일,
 `leader.md` 바이트 한도, 카드 동작 목록의 `rescue`) 하나씩 고쳤어요.
 
@@ -173,6 +173,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - guard-mutant: ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused | `in_progress_state` 검사 | exit 101
 - guard-mutant: ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused | `processes_in` 검사 | exit 101
 - guard-mutant: ac4_a_secret_shaped_name_or_value_is_refused_before_the_commit, a_credential_past_the_cap_or_in_a_binary_file_is_refused | `screen` 호출 | exit 101
+- guard-mutant: a_credential_on_an_added_line_that_starts_with_plus_signs_is_refused | `added_text`를 옛 필터(`+++` 줄을 모두 건너뜀)로 되돌림 | exit 101
 
 위험 경로: 임시 HOME·임시 저장소·bare origin에서 실제 `moai` 바이너리로 돌려요. 변경·삭제·새 파일은 한 커밋으로
 남고 디스크의 파일은 하나도 사라지지 않으며(stash도 비어 있어요), 무시된 파일과 도구 캐시는 커밋에 들지 않아요.
@@ -180,7 +181,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 `rm`, `reset`, `stash`를 쓰는 곳은 없어요.
 
 보안 리뷰 지적 하나를 고쳤어요: 비밀 검사가 큰 파일을 앞부분만 읽던 것을 크기 한도를 넘는 파일은 거절하도록, 추적
-파일은 `git diff --text`로 바이너리 변경까지 읽도록 바꿨어요.
+파일은 `git diff --text`로 바이너리 변경까지 읽도록 바꿨어요. 리뷰 지적을 하나 더 고쳤어요: 비밀 검사가 `+++`으로
+시작하는 추가 줄을 파일 헤더로 오인해 건너뛰던 틈을, 첫 `@@` 앞의 헤더만 건너뛰고 그 뒤 모든 `+` 줄을 읽도록
+막았어요. 단위 테스트와 통합 테스트를 더했고(`card_rescue_cli`는 이제 11개), 되돌린 옛 필터는 뮤턴트가 exit 101로
+잡아요.
 
 남은 것·한계: 압축되거나 암호화된 바이너리 안의 값은 원리상 찾지 못해요. 훅 파일(`src/hook*`)은 SPEC의 금지
 목록이라 건드리지 않았고 필요하지도 않았어요. 전체 `cargo test`와 Windows·Linux 실행은 하지 않았어요(clippy의
