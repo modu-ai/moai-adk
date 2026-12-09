@@ -142,3 +142,43 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | 종료 근거는 지금의 셋만 써요(임대 종료, 런처 종료, 기록된 호스트 프로세스 종료) | `SPEC-20261206-lane-restart-takeover` D-4: 추측은 증거가 아니에요 | 없음 |
 | D-4 | WIP 리듬은 스킬 글로만 정해요 | 훅 강제는 이번 목표 밖(Non-goals) | 글 한 문단을 지워요 |
 | D-5 | 근거가 있을 때 임대가 살아 있어도 원격에 없는 커밋은 kept로 넘겨요. 근거가 없으면 거절은 그대로예요 | 리더의 요구 3, 사용자 지시의 근본 대책 | `takeover_gates`의 한 분기를 되돌려요 |
+
+## Result
+
+구현 에이전트가 2026-12-09에 채웠어요. 감사가 다시 확인해요. 상태는 `approved` 그대로예요. 개정은 둘이었고 둘 다
+승인 digest(`sha256:bd78a214fa…`)가 그대로예요: rev 2는 AC-8의 verify 경로(카드 영역의 새 테스트는 `tests/card/`
+모듈이에요), rev 3은 AC-6·AC-7 verify의 필터 형태(`cargo test`는 `--` 앞에 필터 하나만 받아요)를 고쳤어요.
+
+기준 `db5aae1e64` 위 구현 커밋들, 마지막 검증 대상 head는 `5d3cad4d2e`예요. `check affected --card`는
+`result=PASS`(diff_check, fmt, ledger, clippy, windows_clippy, test 모두 exit 0, `selection=card`,
+`rerun_of` 앞 실행의 재사용 포함)이고 영수증은 `target/check-affected-5d3cad4d2ed6/summary.txt`예요. 앞선 다섯 번의
+카드 체크는 새 파일이 저장소 규칙에 걸려 FAIL이었고(상태 폴더 글자, git 가드 없는 spawn, 허용되지 않은 테스트 이메일,
+`leader.md` 바이트 한도, 카드 동작 목록의 `rescue`) 하나씩 고쳤어요.
+
+- AC-1~AC-5: met — `card_rescue_cli` 10개 OK(한 커밋·디스크의 모든 파일 유지·stash 비어 있음, 라이브 임대는 증거가 있어야, 안전하지 않은 상태·리더 아님 거절, 비밀 이름·값 거절, 깨끗하면 할 일 없음)
+- AC-6: met — `card_reclaim_early_cli`, `card_leader_release_cli`의 새 판 OK(런처 증거에 커밋 안 된 변경은 거절하고 `card rescue`를 이름으로 부르고, 커밋은 `kept_commits`로 제자리에 넘어가요)
+- AC-7: met — `ac7_rescue_then_reclaim_hands_the_work_over`와 증거 없는 거절 유지 테스트
+- AC-8: met — `card_rescue_skill_text` 3개 OK
+- AC-9: met — `every_command_has_examples` 1개 OK
+
+가드 뮤턴트(코드 하나를 빼고 `card_rescue_cli`를 돌려요, 모두 테스트가 잡았어요):
+
+- guard-mutant: ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused | `confirm_leader` 거절을 삼킴 | exit 101
+- guard-mutant: ac2_a_live_lease_needs_the_proof_that_the_holder_is_gone | 라이브 임대의 증거 요구를 `if true`로 | exit 101
+- guard-mutant: ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused | `on_reserved_branch` 검사 | exit 101
+- guard-mutant: ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused | `in_progress_state` 검사 | exit 101
+- guard-mutant: ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused | `processes_in` 검사 | exit 101
+- guard-mutant: ac4_a_secret_shaped_name_or_value_is_refused_before_the_commit, a_credential_past_the_cap_or_in_a_binary_file_is_refused | `screen` 호출 | exit 101
+
+위험 경로: 임시 HOME·임시 저장소·bare origin에서 실제 `moai` 바이너리로 돌려요. 변경·삭제·새 파일은 한 커밋으로
+남고 디스크의 파일은 하나도 사라지지 않으며(stash도 비어 있어요), 무시된 파일과 도구 캐시는 커밋에 들지 않아요.
+링크는 링크로만 커밋되고 가리키는 파일은 읽지도 바꾸지도 않아요. 비밀 값은 이름만 말하고 값은 말하지 않아요.
+`rm`, `reset`, `stash`를 쓰는 곳은 없어요.
+
+보안 리뷰 지적 하나를 고쳤어요: 비밀 검사가 큰 파일을 앞부분만 읽던 것을 크기 한도를 넘는 파일은 거절하도록, 추적
+파일은 `git diff --text`로 바이너리 변경까지 읽도록 바꿨어요.
+
+남은 것·한계: 압축되거나 암호화된 바이너리 안의 값은 원리상 찾지 못해요. 훅 파일(`src/hook*`)은 SPEC의 금지
+목록이라 건드리지 않았고 필요하지도 않았어요. 전체 `cargo test`와 Windows·Linux 실행은 하지 않았어요(clippy의
+Windows 대상만 통과). `leader.md`의 gone-holder 행은 바이트 한도(10880) 안에 들게 줄여서 거절 사유 전체는
+`moai card rescue --help`에 있어요. 사용자 사본(`~/.claude/skills/moai/`) 동기화는 랜딩 때 리더 몫이에요.
