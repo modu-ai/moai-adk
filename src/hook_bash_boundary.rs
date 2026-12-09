@@ -2179,18 +2179,34 @@ fn unquoted_spelling(w: &Word) -> String {
         .collect()
 }
 
-/// A whole word `$(( … ))` whose body holds no letter, no `_`, no `$` and no backtick: a constant
-/// the shell computes, which can be `0` or a negative number (SPEC-20261209-kill-guard-remaining
-/// REQ-4, D-1). A body that names a variable is left to D-4 of the earlier SPEC.
+/// A whole word `$(( … ))` whose body names no variable and starts no expansion: a constant the
+/// shell computes, which can be `0` or a negative number, also spelled with a base (`0x0`, `16#0`)
+/// (SPEC-20261209-kill-guard-remaining REQ-4, D-1). A body that names a variable is left to D-4 of
+/// the earlier SPEC.
 fn is_constant_arithmetic(spelling: &str) -> bool {
-    spelling
+    let Some(body) = spelling
         .strip_prefix("$((")
         .and_then(|rest| rest.strip_suffix("))"))
-        .is_some_and(|body| {
-            !body
-                .chars()
-                .any(|c| c.is_alphabetic() || matches!(c, '_' | '$' | '`'))
-        })
+    else {
+        return false;
+    };
+    // A token that starts with a digit is a number, also when it holds letters (`0x0`, `16#0`):
+    // the shell reads it as one literal. A token that starts with a letter or `_` names a
+    // variable, and `$` or a backtick starts an expansion.
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c.is_ascii_digit() {
+            while chars
+                .peek()
+                .is_some_and(|n| n.is_ascii_alphanumeric() || matches!(n, '#' | '@' | '_'))
+            {
+                chars.next();
+            }
+        } else if c.is_alphabetic() || matches!(c, '_' | '$' | '`') {
+            return false;
+        }
+    }
+    true
 }
 
 /// One operand of `kill` that ends a process group or every process: `0`, `-` and digits, or `-`

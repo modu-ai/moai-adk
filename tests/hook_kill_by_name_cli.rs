@@ -733,6 +733,10 @@ const REST_ARITH_DENIED: &[&str] = &[
     "kill \"$((0))\"",
     "kill -9 $((0))",
     "kill $((12345))",
+    // A number with a base is still a constant (the shell reads `0x0` and `16#0` as 0).
+    "kill $((0x0))",
+    "kill $((16#0))",
+    "kill $(( 0x10 - 16 ))",
 ];
 
 /// REQ-4, REQ-11: arithmetic that names a variable.
@@ -741,6 +745,9 @@ const REST_ARITH_PASSES: &[&str] = &[
     "kill $((p+1))",
     "kill -9 $((base + n))",
     "kill -$((sig)) 12345",
+    // A token that starts with a letter or `_` names a variable, whatever digits follow.
+    "kill $((x0))",
+    "kill $((_n + 1))",
 ];
 
 /// REQ-5: a lone `-` after `env` stands for `-i`.
@@ -762,6 +769,8 @@ const REST_RUNNER_DENIED: &[&str] = &[
     "xargs --max-chars 100 kill < zzmark.pids",
     "parallel --jobs 2 kill ::: 1",
     "parallel --zz-unknown kill ::: 1",
+    // An option no table lists may have taken the word after it as its value (REQ-7).
+    "parallel --zz-unknown 5 kill ::: 1",
 ];
 
 /// REQ-6: `kill` as an argument of another command is no command.
