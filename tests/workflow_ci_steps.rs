@@ -1229,12 +1229,15 @@ fn gate_the_checker_lists_keep_their_entries() {
 }
 
 // --- release check limits and the runner environment step -------------------------------------
-// SPEC-20261208-release-check-macos-limit: only the macOS check gets 90 minutes, and every target
-// prints the same four environment values right after the checkout of the pinned commit.
+// SPEC-20261208-release-check-macos-limit: the macOS check gets 90 minutes (the Windows check
+// follows it by SPEC-20261209-release-install-archives, revision 2), and every target prints the
+// same four environment values right after the checkout of the pinned commit.
 
-/// The `timeout` the release workflow gives each target check, and the build job's limit.
+/// The `timeout` the release workflow gives each target check, and the build job's limit: the
+/// macOS check gets 90 minutes (SPEC-20261208-release-check-macos-limit) and the Windows check
+/// 90 as well (SPEC-20261209-release-install-archives, revision 2); Linux keeps 30.
 #[test]
-fn release_gives_only_the_macos_check_ninety_minutes() {
+fn release_gives_the_macos_and_windows_checks_ninety_minutes() {
     let (_, doc) = workflow(RELEASE);
     let job = |name: &str| {
         jobs(&doc)
@@ -1246,7 +1249,7 @@ fn release_gives_only_the_macos_check_ninety_minutes() {
     for (name, minutes) in [
         ("check-linux-x86_64", 30),
         ("check-macos-arm64", 90),
-        ("check-windows-x86_64", 60),
+        ("check-windows-x86_64", 90),
     ] {
         assert_eq!(
             at(job(name), &["with", "timeout"]),

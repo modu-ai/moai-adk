@@ -17,7 +17,8 @@ const OLD_BRANCH: &str = "v2026.11.0";
 /// The release check and build targets with the runner, the job timeout in minutes and the pinned
 /// cargo-nextest asset (stem, sha256) each check passes to `candidate-target.yml`. The values are
 /// the ones the candidate verification used before the release run took it over, except the macOS
-/// timeout, which SPEC-20261208-release-check-macos-limit raised to 90.
+/// timeout, which SPEC-20261208-release-check-macos-limit raised to 90, and the Windows timeout,
+/// which SPEC-20261209-release-install-archives (revision 2) raised to 90.
 const TARGETS: [(&str, &str, i64, &str, &str); 3] = [
     (
         "linux-x86_64",
@@ -36,7 +37,7 @@ const TARGETS: [(&str, &str, i64, &str, &str); 3] = [
     (
         "windows-x86_64",
         "windows-2025",
-        60,
+        90,
         "x86_64-pc-windows-msvc",
         "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
     ),
