@@ -101,6 +101,12 @@ pub fn asked() -> Asked {
     }
 }
 
+/// The language of the closing notice for this thread; no value, no notice.
+pub fn set_notice_language(_code: Option<&str>) {}
+
+/// The apply of this thread passed over a file in conflict or a blocked place.
+pub fn set_left_in_place(_on: bool) {}
+
 // --- words ---------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]

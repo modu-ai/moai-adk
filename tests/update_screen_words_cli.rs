@@ -3,6 +3,8 @@
 //! from a saved preview fixture (`tests/fixtures/update_tux/*.json`) edited in memory — the
 //! saved files are never rewritten — and asserts the wording listed in the SPEC's Plan (step 3).
 
+mod common;
+
 use moai_cli::ui::Painter;
 use moai_cli::ui_text::Lang;
 use moai_cli::update_tux::{question, screen, Asked, View};
@@ -297,5 +299,273 @@ fn a_conflict_row_with_an_offer_shows_the_replace_command() {
             rules_line.contains(&format!("--confirm-conflict-replace {routing_token}")),
             "{lang:?}: {rules_line}"
         );
+    }
+}
+
+/// SPEC-20261208-star-notice AC-5 and AC-8: the real binary in a temporary HOME, at a pseudo
+/// terminal and on pipes.
+#[cfg(unix)]
+mod terminal {
+    use crate::common::{self, pty::Terminal, CleanEnv};
+    use serde_json::Value;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+    use tempfile::TempDir;
+
+    const DOCS_URL: &str = "https://adk.mo.ai.kr";
+    const STAR_URL: &str = "https://github.com/modu-ai/moai-adk";
+
+    /// The four lines of the notice, as the SPEC's Docs table words them.
+    fn notice(code: &str) -> [&'static str; 4] {
+        let (docs, star) = match code {
+            "ko" => (
+                "공식 문서는 여기에서 볼 수 있어요.",
+                "moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요.",
+            ),
+            "ja" => (
+                "公式ドキュメントはこちらです。",
+                "moai-adk が気に入ったら、GitHub でスターをお願いします。",
+            ),
+            "zh" => (
+                "官方文档在这里：",
+                "如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。",
+            ),
+            _ => (
+                "Read the official documentation:",
+                "If you like moai-adk, please give it a star on GitHub.",
+            ),
+        };
+        [docs, DOCS_URL, star, STAR_URL]
+    }
+
+    /// A HOME with the release layout, where one scripted `--confirm` applied everything: the
+    /// next `moai update` is "all up to date".
+    struct Installed {
+        _tmp: TempDir,
+        home: PathBuf,
+        exe: PathBuf,
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let target = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_tree(&e.path(), &target);
+            } else {
+                fs::copy(e.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// The release layout in a HOME where no update has run yet.
+    fn fresh() -> Installed {
+        let tmp = TempDir::new().unwrap();
+        let home = fs::canonicalize(tmp.path()).unwrap().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let version = moai_cli::home_root::path(&home).join("versions/a");
+        fs::create_dir_all(version.join("bin")).unwrap();
+        let cli = version.join("bin/moai-cli");
+        common::copy_executable(Path::new(common::MOAI_BIN), &cli);
+        let exe = version.join("bin/moai");
+        fs::hard_link(&cli, &exe).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+        copy_tree(&repo.join("skills/moai"), &version.join("skills/moai"));
+        copy_tree(&repo.join("agents"), &version.join("agents"));
+        Installed {
+            _tmp: tmp,
+            home,
+            exe,
+        }
+    }
+
+    fn installed() -> Installed {
+        let installed = fresh();
+        let preview = envelope(&piped(&installed, &["update", "--json"]));
+        let digest = preview["plan_digest"].as_str().unwrap().to_string();
+        let applied = envelope(&piped(
+            &installed,
+            &["update", "--confirm", &digest, "--json"],
+        ));
+        assert_eq!(applied["mode"], "applied", "{applied}");
+        // Receipts carry second-resolution timestamps.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        installed
+    }
+
+    /// `moai` with every stream on a pipe.
+    fn piped(fx: &Installed, args: &[&str]) -> std::process::Output {
+        let mut cmd = Command::new(&fx.exe);
+        cmd.args(args)
+            .clean_env()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &fx.home)
+            .env("LC_ALL", "C")
+            .current_dir(&fx.home);
+        common::pty::output_within(&mut cmd, None)
+    }
+
+    fn envelope(out: &std::process::Output) -> Value {
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "no envelope: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(v["ok"], true, "{v}");
+        v["result"].clone()
+    }
+
+    /// `moai <args>` a person watches: stdout and stderr at a terminal, no colour, wide.
+    /// Standard input is no terminal, so no question waits for an answer.
+    fn watched(fx: &Installed, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Terminal {
+        let mut t = Terminal::new(&fx.exe)
+            .args(args)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &fx.home)
+            .env("NO_COLOR", "1")
+            .env("COLUMNS", "200")
+            .cwd(cwd)
+            .stdin_not_a_terminal();
+        if !env.iter().any(|(k, _)| *k == "LC_ALL") {
+            t = t.env("LC_ALL", "C");
+        }
+        for (k, v) in env {
+            t = t.env(*k, *v);
+        }
+        t
+    }
+
+    fn assert_ends_with_notice(code: &str, case: &str, text: &str) {
+        let lines: Vec<&str> = text.trim_end().lines().collect();
+        assert_eq!(
+            lines[lines.len().saturating_sub(4)..],
+            notice(code),
+            "{case}:\n{text}"
+        );
+    }
+
+    /// AC-5: `--json`, a piped `moai update` and `MOAI_OUTPUT=quiet` carry no line of the
+    /// notice; the same HOME at a terminal does, so the absence is not an empty claim.
+    #[test]
+    fn star_notice_is_only_on_the_terminal_screens() {
+        let fx = installed();
+        let seen = watched(&fx, &["update"], &fx.home, &[]).run();
+        assert_eq!(seen.code, Some(0), "{}", seen.text);
+        assert_ends_with_notice("en", "terminal", &seen.text);
+
+        let mut outputs = Vec::new();
+        for args in [&["update"][..], &["update", "--json"][..]] {
+            let out = piped(&fx, args);
+            outputs.push((
+                format!("piped {args:?}"),
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+            ));
+        }
+        for (case, args, env) in [
+            ("--json at a terminal", &["update", "--json"][..], &[][..]),
+            (
+                "quiet at a terminal",
+                &["update"][..],
+                &[("MOAI_OUTPUT", "quiet")][..],
+            ),
+        ] {
+            let seen = watched(&fx, args, &fx.home, env).run();
+            assert_eq!(seen.code, Some(0), "{case}: {}", seen.text);
+            outputs.push((case.to_string(), seen.text));
+        }
+        for (case, text) in outputs {
+            // The envelope is there, so the run drew its answer.
+            assert!(text.contains("\"ok\":true"), "{case}: {text}");
+            for code in ["en", "ko", "ja", "zh"] {
+                for line in &notice(code)[..3] {
+                    assert!(!text.contains(line), "{case}: {line:?} in {text}");
+                }
+            }
+        }
+    }
+
+    /// REQ-4: `moai update --confirm` at a terminal, with no question before it, leaves a routing
+    /// file the person wrote in place; the applied result does not name it, and the screen still
+    /// shows no notice. Without that file the same run ends with the notice.
+    #[test]
+    fn star_notice_is_absent_after_a_confirm_that_left_a_conflict() {
+        for conflict in [false, true] {
+            let fx = fresh();
+            let own = fx.home.join(".claude/rules/moai.md");
+            if conflict {
+                fs::create_dir_all(own.parent().unwrap()).unwrap();
+                fs::write(&own, "my own routing rules\n").unwrap();
+            }
+            let preview = envelope(&piped(&fx, &["update", "--json"]));
+            assert_eq!(
+                preview["routing"]["hosts"][0]["section"]["action"] == "conflict",
+                conflict,
+                "fixture: {preview}"
+            );
+            let digest = preview["plan_digest"].as_str().unwrap().to_string();
+            let seen = watched(&fx, &["update", "--confirm", &digest], &fx.home, &[]).run();
+            assert_eq!(seen.code, Some(0), "{}", seen.text);
+            if conflict {
+                assert_eq!(
+                    fs::read_to_string(&own).unwrap(),
+                    "my own routing rules\n",
+                    "fixture: the file was left in place"
+                );
+                assert!(!seen.text.contains(DOCS_URL), "{}", seen.text);
+            } else {
+                assert_ends_with_notice("en", "no conflict", &seen.text);
+            }
+        }
+    }
+
+    /// AC-8 (REQ-11): `MOAI_LANG`, the project's `user_chat`, the conversation language HOME
+    /// records and the locale, the first that has a value.
+    #[test]
+    fn star_notice_language_comes_from_the_first_setting_that_has_a_value() {
+        let fx = installed();
+        let base = fx.home.parent().unwrap().to_path_buf();
+        let plain = base.join("plain");
+        fs::create_dir_all(&plain).unwrap();
+        let project = base.join("proj");
+        fs::create_dir_all(&project).unwrap();
+        moai_cli::launcher_init::prepare(&project, "claude", false).unwrap();
+        let profile = moai_cli::state_root::path(&project, "project.yaml");
+        let user_chat = |code: &str| {
+            let mut v: Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+            v["language"] = serde_json::json!({ "user_chat": code });
+            fs::write(&profile, serde_json::to_vec(&v).unwrap()).unwrap();
+        };
+        user_chat("zh");
+
+        let run = |case: &str, want: &str, cwd: &Path, env: &[(&str, &str)]| {
+            let seen = watched(&fx, &["update"], cwd, env).run();
+            assert_eq!(seen.code, Some(0), "{case}: {}", seen.text);
+            assert_ends_with_notice(want, case, &seen.text);
+        };
+        // Nothing but the locale.
+        run("locale C", "en", &plain, &[]);
+        run("locale ko", "ko", &plain, &[("LC_ALL", "ko_KR.UTF-8")]);
+        run("LANG ja", "ja", &plain, &[("LC_ALL", ""), ("LANG", "ja_JP.UTF-8")]);
+        // HOME's record comes before the locale.
+        moai_cli::language::set_home(&fx.home, "ja").unwrap();
+        run("HOME", "ja", &plain, &[("LC_ALL", "ko_KR.UTF-8")]);
+        // The project's profile comes before HOME's record.
+        run("project", "zh", &project, &[("LC_ALL", "ko_KR.UTF-8")]);
+        // MOAI_LANG comes before everything, an unsupported one as English.
+        run("MOAI_LANG", "ko", &project, &[("MOAI_LANG", "ko")]);
+        run("MOAI_LANG region", "zh", &plain, &[("MOAI_LANG", "zh-Hant")]);
+        run("MOAI_LANG other", "en", &project, &[("MOAI_LANG", "fr")]);
+        // An empty value is no value.
+        run("MOAI_LANG empty", "zh", &project, &[("MOAI_LANG", "")]);
     }
 }

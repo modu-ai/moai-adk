@@ -571,6 +571,31 @@ fn screen_preview_at_width_40_cuts_no_path_and_no_command() {
     }
 }
 
+// SPEC-20261208-star-notice AC-4 (REQ-4): the pick command is a step still to confirm, so the
+// up-to-date screen that names it ends with no notice; once the pick ran, it does.
+#[test]
+fn star_notice_waits_for_the_pick_of_the_tidy_step() {
+    const DOCS_URL: &str = "https://adk.mo.ai.kr";
+    let up = ready();
+    layer_applied(&up);
+    let p = preview(&up);
+    let mut without = p.clone();
+    without.as_object_mut().unwrap().remove("tidy");
+    moai_cli::update_tux::set_notice_language(Some("en"));
+    for lang in LANGS {
+        let clean = drawn(&up, &without, lang);
+        assert!(clean.contains(DOCS_URL), "fixture: {clean}");
+        let waiting = drawn(&up, &p, lang);
+        assert!(!waiting.contains(DOCS_URL), "{lang:?}: {waiting}");
+    }
+    let r = picked(&up, false, &["tmp-alpha", "tmp-beta", "rescue"]);
+    assert_eq!(r["tidy_result"]["state"], "committed", "fixture: {r}");
+    for lang in LANGS {
+        let out = drawn(&up, &r, lang);
+        assert!(out.contains(DOCS_URL), "{lang:?}: {out}");
+    }
+}
+
 // -------------------------------------------------------------------------- screen_result_
 
 // SPEC-20261128-home-tidy-update-step AC-9

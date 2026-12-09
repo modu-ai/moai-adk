@@ -137,10 +137,10 @@ case "$1" in
       ok | current)
         if [ "${2:-}" = "--confirm" ]; then
           [ "$3" = "@DIGEST@" ] || { printf '{"ok":false,"error":{"kind":"usage","message":"the plan changed since the preview"}}\n'; exit 1; }
-          printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"applied","applied":true}}\n'
+          printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"applied","applied":true%s}}\n' "${FAKE_APPLIED_EXTRA:-}"
         else
           fresh=false; [ "$FAKE_UPDATE" = current ] && fresh=true
-          printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":%s,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$fresh" "$HOME" "$HOME"
+          printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":%s,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"%s}}\n' "$fresh" "$HOME" "$HOME" "${FAKE_PREVIEW_EXTRA:-}"
         fi
         ;;
       home | home_fail)
@@ -2912,4 +2912,517 @@ fn the_ps1_installer_confirms_the_home_cleanup_first() {
         ]),
         "{shown}"
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// SPEC-20261208-star-notice: a finished install at a terminal ends with the documentation and
+// the star request. The terminal runs need a pseudo terminal, so they run on unix only; the
+// `pwsh` runs are PowerShell on this host, not Windows.
+// ---------------------------------------------------------------------------------------------
+
+/// The four lines of the notice for a language code, as the SPEC's Docs table words them.
+#[cfg(unix)]
+fn notice_lines(code: &str) -> [&'static str; 4] {
+    let (docs, star) = match code {
+        "ko" => (
+            "공식 문서는 여기에서 볼 수 있어요.",
+            "moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요.",
+        ),
+        "ja" => (
+            "公式ドキュメントはこちらです。",
+            "moai-adk が気に入ったら、GitHub でスターをお願いします。",
+        ),
+        "zh" => (
+            "官方文档在这里：",
+            "如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。",
+        ),
+        _ => (
+            "Read the official documentation:",
+            "If you like moai-adk, please give it a star on GitHub.",
+        ),
+    };
+    [
+        docs,
+        "https://adk.mo.ai.kr",
+        star,
+        "https://github.com/modu-ai/moai-adk",
+    ]
+}
+
+/// `text` without a terminal's escape sequences (colors, and what PowerShell sends of its own).
+#[cfg(unix)]
+fn without_escapes(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for c in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                for c in chars.by_ref() {
+                    if c == '\u{7}' || c == '\\' {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The screen's last four lines are the notice in `code`, and no repository documentation line
+/// is shown.
+#[cfg(unix)]
+fn assert_notice(code: &str, screen: &str) {
+    let shown = without_escapes(screen);
+    let lines: Vec<&str> = shown.trim_end().lines().collect();
+    assert_eq!(
+        lines[lines.len().saturating_sub(4)..],
+        notice_lines(code),
+        "{shown}"
+    );
+    assert!(!shown.contains("Documentation:"), "{shown}");
+}
+
+/// No line of the notice in any language, and today's repository line still ends the output.
+#[cfg(unix)]
+fn assert_no_notice(case: &str, output: &str) {
+    let shown = without_escapes(output);
+    for code in ["en", "ko", "ja", "zh"] {
+        let [docs, docs_url, star, _] = notice_lines(code);
+        for line in [docs, docs_url, star] {
+            assert!(!shown.contains(line), "{case}: {line:?} in {shown}");
+        }
+    }
+    assert!(
+        shown
+            .trim_end()
+            .ends_with("Documentation: https://github.com/modu-ai/moai-adk"),
+        "{case}: {shown}"
+    );
+}
+
+/// The environment of an installer run, as `run_sh_env` sets it, with a PATH of the system
+/// folders unless `extra` names another.
+#[cfg(unix)]
+fn install_env(f: &Fixture, extra: &[(&str, &str)]) -> common::pty::Env {
+    let release = |name: &str| format!("file://{}", f.release.root.join(name).display());
+    let download = format!("file://{}", f.release.download.display());
+    let home = f.home.to_string_lossy().into_owned();
+    let log = f.log.to_string_lossy().into_owned();
+    let (feed, api) = (release("releases.atom"), release("releases.json"));
+    common::pty::env_with(
+        &[
+            ("HOME", home.as_str()),
+            ("PATH", "/usr/bin:/bin"),
+            ("LC_ALL", "C"),
+            ("FAKE_LOG", log.as_str()),
+            ("MOAI_RELEASE_BASE", download.as_str()),
+            ("MOAI_RELEASE_FEED", feed.as_str()),
+            ("MOAI_RELEASE_API", api.as_str()),
+        ],
+        extra,
+    )
+}
+
+/// The program and the leading arguments that start an installer: `install.sh` under `sh`, or
+/// `install.ps1` under the `pwsh` given.
+#[cfg(unix)]
+fn installer(pwsh: Option<&Path>) -> (PathBuf, Vec<String>) {
+    match pwsh {
+        None => (
+            PathBuf::from("/bin/sh"),
+            vec![install_sh().to_string_lossy().into_owned()],
+        ),
+        Some(p) => (
+            p.to_path_buf(),
+            vec![
+                "-NoProfile".to_string(),
+                "-File".to_string(),
+                install_ps1().to_string_lossy().into_owned(),
+            ],
+        ),
+    }
+}
+
+/// An installer run that a person watches at a terminal.
+#[cfg(unix)]
+fn terminal_install(
+    f: &Fixture,
+    pwsh: Option<&Path>,
+    args: &[&str],
+    extra: &[(&str, &str)],
+) -> common::pty::Terminal {
+    let (program, lead) = installer(pwsh);
+    let mut t = common::pty::Terminal::new(program)
+        .args(lead)
+        .args(args)
+        .cwd(&f.home);
+    for (k, v) in install_env(f, extra) {
+        t = t.env(k, v);
+    }
+    t
+}
+
+/// The screen of a terminal run that ended well.
+#[cfg(unix)]
+fn screen_of(t: common::pty::Terminal) -> String {
+    let s = t.run();
+    assert_eq!(s.code, Some(0), "{}", s.text);
+    s.text
+}
+
+/// An installer run whose output is a pipe.
+#[cfg(unix)]
+fn piped_install(
+    f: &Fixture,
+    pwsh: Option<&Path>,
+    args: &[&str],
+    extra: &[(&str, &str)],
+) -> String {
+    let (program, lead) = installer(pwsh);
+    let mut all: Vec<&str> = lead.iter().map(String::as_str).collect();
+    all.extend_from_slice(args);
+    let seen = common::pty::piped(program, &f.home, &install_env(f, extra), &all);
+    assert_eq!(seen.code, Some(0), "{}{}", seen.stdout, seen.stderr);
+    seen.stdout
+}
+
+/// A run in which a Go `moai` is first on PATH at a terminal.
+#[cfg(unix)]
+fn go_terminal_install(f: &Fixture, g: &GoOnPath, pwsh: Option<&Path>) -> String {
+    let first = g.shim.to_string_lossy().into_owned();
+    screen_of(terminal_install(
+        f,
+        pwsh,
+        &["--language", "en", "--yes"],
+        &[
+            ("FAKE_UPDATE", "ok"),
+            ("FAKE_GEN", "go"),
+            ("FAKE_FIRST_PATH", first.as_str()),
+            ("PATH", g.path.as_str()),
+        ],
+    ))
+}
+
+/// A preview that leaves a file in conflict, as `result.routing.hosts[].section.action`.
+#[cfg(unix)]
+const PREVIEW_CONFLICT: &str = r#","routing":{"hosts":[{"section":{"action":"conflict"}}]}"#;
+/// A preview with a folder the plan could not take.
+#[cfg(unix)]
+const PREVIEW_BLOCKED: &str = r#","routing":{"hosts":[{"preflight":"blocked"}]}"#;
+/// An applied answer whose run record is complete, and one that left a part undone.
+#[cfg(unix)]
+const RUN_COMPLETE: &str = r#","run":{"schema_version":1,"status":"complete","held":[]}"#;
+#[cfg(unix)]
+const RUN_PARTIAL: &str = r#","run":{"schema_version":1,"status":"partial","held":["agents"]}"#;
+
+/// AC-1, AC-3: every way a finished install can end well at a terminal ends with the notice.
+#[cfg(unix)]
+fn finished_installs_end_with_the_notice(pwsh: Option<&Path>) {
+    let args = ["--language", "en", "--yes"];
+    for (case, extra) in [
+        ("installed now", vec![("FAKE_UPDATE", "ok")]),
+        ("already up to date", vec![("FAKE_UPDATE", "current")]),
+        (
+            "a complete run record",
+            vec![("FAKE_UPDATE", "ok"), ("FAKE_APPLIED_EXTRA", RUN_COMPLETE)],
+        ),
+        ("after the home clean-up", vec![("FAKE_UPDATE", "home")]),
+    ] {
+        let (f, _) = home_fixture();
+        eprintln!("case: {case}");
+        assert_notice("en", &screen_of(terminal_install(&f, pwsh, &args, &extra)));
+    }
+    // A Go `moai` that was moved aside leaves no command waiting.
+    let (f, _) = home_fixture();
+    let mut g = go_on_path(&f, true);
+    if pwsh.is_some() {
+        // PowerShell compares the paths by their real names.
+        let tmp = f._tmp.path().to_string_lossy().into_owned();
+        let real = fs::canonicalize(f._tmp.path())
+            .expect("real tmp")
+            .to_string_lossy()
+            .into_owned();
+        let swap = |p: &Path| PathBuf::from(p.to_string_lossy().replacen(&tmp, &real, 1));
+        g.shim = swap(&g.shim);
+        g.dir = swap(&g.dir);
+        g.path = g.path.replace(&tmp, &real);
+    }
+    let shown = go_terminal_install(&f, &g, pwsh);
+    assert!(!g.shim.exists(), "the Go moai was not moved: {shown}");
+    assert_notice("en", &shown);
+}
+
+/// AC-2, AC-3: a run that is piped, refused, failed, without Claude Code, with something left in
+/// conflict or undone, or with a Go `moai` left in place shows no notice.
+#[cfg(unix)]
+fn unfinished_installs_show_no_notice(pwsh: Option<&Path>) {
+    let args = ["--language", "en", "--yes"];
+    let (f, _) = home_fixture();
+    assert_no_notice(
+        "piped output",
+        &piped_install(&f, pwsh, &args, &[("FAKE_UPDATE", "ok")]),
+    );
+    for (case, extra) in [
+        ("the skill install failed", vec![("FAKE_UPDATE", "fail")]),
+        ("the home clean-up failed", vec![("FAKE_UPDATE", "home_fail")]),
+        (
+            "a conflict stays beside what was written",
+            vec![
+                ("FAKE_UPDATE", "ok"),
+                ("FAKE_PREVIEW_EXTRA", PREVIEW_CONFLICT),
+            ],
+        ),
+        (
+            "nothing to apply, but a conflict stays",
+            vec![
+                ("FAKE_UPDATE", "current"),
+                ("FAKE_PREVIEW_EXTRA", PREVIEW_CONFLICT),
+            ],
+        ),
+        (
+            "a folder is blocked",
+            vec![
+                ("FAKE_UPDATE", "current"),
+                ("FAKE_PREVIEW_EXTRA", PREVIEW_BLOCKED),
+            ],
+        ),
+        (
+            "a part was left undone",
+            vec![("FAKE_UPDATE", "ok"), ("FAKE_APPLIED_EXTRA", RUN_PARTIAL)],
+        ),
+        // A Go moai whose file cannot be named stays where it is.
+        (
+            "a Go moai left in place",
+            vec![("FAKE_UPDATE", "ok"), ("FAKE_GEN", "go")],
+        ),
+    ] {
+        let (f, _) = home_fixture();
+        assert_no_notice(case, &screen_of(terminal_install(&f, pwsh, &args, &extra)));
+    }
+    // No Claude Code: no `claude` command and no folder of it.
+    let f = fixture();
+    assert_no_notice(
+        "no Claude Code",
+        &screen_of(terminal_install(&f, pwsh, &args, &[("FAKE_UPDATE", "ok")])),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn star_notice_ends_a_finished_install_at_a_terminal() {
+    if !skip_unless_xz() {
+        return;
+    }
+    finished_installs_end_with_the_notice(None);
+    // `curl ... | sh`: standard input is the pipe, the person still reads the output.
+    let (f, _) = home_fixture();
+    let t = terminal_install(
+        &f,
+        None,
+        &["--language", "en", "--yes"],
+        &[("FAKE_UPDATE", "ok")],
+    );
+    assert_notice("en", &screen_of(t.stdin_not_a_terminal()));
+}
+
+#[cfg(unix)]
+#[test]
+fn star_notice_is_absent_when_the_install_is_not_finished_for_a_person() {
+    if !skip_unless_xz() {
+        return;
+    }
+    unfinished_installs_show_no_notice(None);
+    let (f, log) = home_fixture();
+    let t = terminal_install(
+        &f,
+        None,
+        &["--language", "en"],
+        &[
+            ("FAKE_UPDATE", "ok"),
+            ("FAKE_UPDATE_LOG", log.to_str().expect("utf8")),
+        ],
+    );
+    assert_no_notice("answered no", &screen_of(t.answer(b"n\n")));
+    assert_eq!(update_calls(&log), calls_of(&[&["update", "--json"]]));
+}
+
+#[cfg(unix)]
+#[test]
+fn star_notice_ps1_ends_a_finished_install_at_a_terminal() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    finished_installs_end_with_the_notice(Some(&pwsh));
+}
+
+/// Answers `n` to the one question of an `install.ps1` run at a terminal. Its prompt ends with
+/// `[y/N]: `, which `common::pty::Terminal` does not take for a question.
+#[cfg(unix)]
+fn ps1_answered_no(f: &Fixture, pwsh: &Path, extra: &[(&str, &str)]) -> String {
+    use std::io::{Read, Write};
+    let (master, slave) = common::pty::open_pty();
+    let (program, lead) = installer(Some(pwsh));
+    let mut cmd = Command::new(program);
+    cmd.args(lead).args(["--language", "en"]).clean_env();
+    for (k, v) in install_env(f, extra) {
+        cmd.env(k, v);
+    }
+    cmd.current_dir(&f.home)
+        .stdin(slave.try_clone().expect("stdin"))
+        .stdout(slave.try_clone().expect("stdout"))
+        .stderr(slave);
+    let mut child = cmd.spawn().expect("pwsh runs");
+    drop(cmd);
+    let mut reader = fs::File::from(master);
+    let mut writer = reader.try_clone().expect("pty writer");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = reader.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut seen = Vec::new();
+    let mut answered = false;
+    let end = std::time::Instant::now() + common::pty::LIMIT * 2;
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_millis(100)) {
+            Ok(bytes) => seen.extend(bytes),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if child.try_wait().expect("wait").is_some() {
+                    break;
+                }
+            }
+        }
+        if !answered && without_escapes(&String::from_utf8_lossy(&seen)).ends_with("[y/N]: ") {
+            writer.write_all(b"n\r").expect("answer");
+            answered = true;
+        }
+        if std::time::Instant::now() > end {
+            let _ = child.kill();
+            panic!("still running: {}", String::from_utf8_lossy(&seen));
+        }
+    }
+    let status = child.wait().expect("wait");
+    let shown = String::from_utf8_lossy(&seen).replace("\r\n", "\n");
+    assert!(answered, "no question: {shown}");
+    assert_eq!(status.code(), Some(0), "{shown}");
+    shown
+}
+
+#[cfg(unix)]
+#[test]
+fn star_notice_ps1_is_absent_when_the_install_is_not_finished_for_a_person() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    unfinished_installs_show_no_notice(Some(&pwsh));
+    let (f, log) = home_fixture();
+    let shown = ps1_answered_no(
+        &f,
+        &pwsh,
+        &[
+            ("FAKE_UPDATE", "ok"),
+            ("FAKE_UPDATE_LOG", log.to_str().expect("utf8")),
+        ],
+    );
+    assert_no_notice("answered no", &shown);
+    assert_eq!(update_calls(&log), calls_of(&[&["update", "--json"]]));
+}
+
+/// AC-6: the notice speaks the conversation language the run settled, from `--language` or from
+/// `MOAI_LANGUAGE`, also when HOME already records another one.
+#[cfg(unix)]
+fn the_notice_speaks_the_settled_language(pwsh: Option<&Path>) {
+    for code in ["ko", "ja", "zh", "en"] {
+        let (f, _) = home_fixture();
+        let t = terminal_install(
+            &f,
+            pwsh,
+            &["--language", code, "--yes"],
+            &[("FAKE_UPDATE", "ok")],
+        );
+        assert_notice(code, &screen_of(t));
+    }
+    let (f, _) = home_fixture();
+    fs::create_dir_all(f.language_file().parent().expect("config folder")).expect("config");
+    fs::write(f.language_file(), "language:\n  conversation_language: ko\n").expect("recorded");
+    let t = terminal_install(
+        &f,
+        pwsh,
+        &["--yes"],
+        &[("FAKE_UPDATE", "ok"), ("MOAI_LANGUAGE", "ja")],
+    );
+    assert_notice("ja", &screen_of(t));
+}
+
+#[cfg(unix)]
+#[test]
+fn star_notice_language_sh() {
+    if !skip_unless_xz() {
+        return;
+    }
+    the_notice_speaks_the_settled_language(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn star_notice_language_ps1() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    the_notice_speaks_the_settled_language(Some(&pwsh));
+}
+
+/// The one exception to "MoAI's own messages stay English" is named where that is promised, and
+/// the code of `install.ps1` stays ASCII.
+#[test]
+fn star_notice_is_named_in_the_help_as_the_exception_to_english() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let sentence = "MoAI's own messages stay English, except the documentation and star notice \
+                    that ends a finished install.";
+    let f = fixture();
+    let r = f.run_sh(&["--help"]);
+    assert!(flat(&r.stdout).contains(sentence), "{}", r.stdout);
+    let ps1 = fs::read_to_string(install_ps1()).expect("install.ps1");
+    let usage: String = ps1
+        .lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("Write-Host \"")
+                .and_then(|l| l.strip_suffix('"'))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(flat(&usage).contains(sentence), "{usage}");
+    for line in ps1.lines().filter(|l| !l.trim_start().starts_with('#')) {
+        assert!(line.is_ascii(), "non-ASCII code in install.ps1: {line}");
+    }
 }

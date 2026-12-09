@@ -70,7 +70,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `install/install.sh`, `install/install.ps1`, `src/update_tux.rs`
 - write(테스트): `tests/install_script_cli.rs`, `tests/update_tux_golden.rs`, `tests/update_screen_words_cli.rs`, 안내 때문에 기대 화면이 바뀌는 `update_tux_*` 테스트
 - write: `.moai/specs/SPEC-20261208-star-notice/spec.md`
-- read-only: `src/ui_text.rs`, `src/language.rs`, `src/update.rs`, `src/main.rs`
+- write(REQ-4, 리더가 범위에 더함): `src/update.rs`는 남긴 충돌을 화면 코드에 알리는 줄만
+- read-only: `src/ui_text.rs`, `src/language.rs`, `src/main.rs`
 - forbidden: `.github/**`, `CLAUDE.md`, `.moai/project.yaml`, `src/install.rs`
 
 ## Plan
