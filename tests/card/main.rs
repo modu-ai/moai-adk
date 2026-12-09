@@ -30,6 +30,7 @@ mod card_land_boundary_cli;
 mod card_land_checked_out_cli;
 mod card_land_cli;
 mod card_land_docs_cli;
+mod card_land_join_cli;
 mod card_land_open_criteria;
 mod card_land_preflight_cli;
 mod card_land_queue_cli;

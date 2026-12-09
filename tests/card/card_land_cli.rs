@@ -679,30 +679,102 @@ fn ac3_a_candidate_inside_the_tip_closes_the_card_without_a_move() {
 
 // ---- AC-4: stale base --------------------------------------------------------------------------
 
-/// AC-4: a candidate that does not have the tip on its first-parent line refuses with stale_base.
+/// The fixture of the internal-join tests (SPEC-20261209-land-join-shared-files): the lander's
+/// session registers itself as the live leader entry, and a passing check program stands in for
+/// the wide check of the join through the seam every later `moai` child of the world reads.
+impl World {
+    /// Registers `S_LEAD` as the live leader entry of the fixture project; the internal join
+    /// refuses any other session before it builds (REQ-5, REQ-6).
+    fn register_leader(&self) {
+        let out = self.run(
+            Some(S_LEAD),
+            &[
+                "session-register",
+                &self.p,
+                "--name",
+                "leader",
+                "--mode",
+                "leader",
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A check program that exits 0, set as the seam the join's wide check reads.
+    fn join_check_env(&self) {
+        let check = self.dir.path().join("land-join-check.sh");
+        common::write_executable(&check, "#!/bin/sh\nexit 0\n");
+        self.extra_env.borrow_mut().push((
+            "MOAI_TEST_LAND_CHECK".to_string(),
+            check.display().to_string(),
+        ));
+    }
+}
+
+/// AC-4 of SPEC-20261209-land-join-shared-files: a candidate that does not have the tip on its
+/// first-parent line is stale, and when its join with the tip is clean the command lands the
+/// join it builds in one call, covered by the candidate's PASS. A conflicting join stays a
+/// refusal — `card_overlap_cli` pins that judgment.
 #[test]
-fn ac4_a_candidate_without_the_tip_on_its_first_parent_line_is_stale() {
+fn ac4_a_stale_candidate_lands_its_clean_join_in_one_call() {
     let w = World::new();
+    w.register_leader();
+    w.join_check_env();
     let card = w.review_card(&["one"]);
-    let before = w.dump();
     // Branched from an older commit: the tip is not even an ancestor.
     let older = commit_with(&w.project, &w.head, &[&w.head], "from an older tip");
-    let out = w.land(
-        &card,
-        &["--head", &older, "--met", "1=the test", "--by", "leader"],
+    w.pass_of(&card, &older);
+    let got = result(&w.land_as(Some(S_LEAD), &card, &older));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["join_of"], json!(older), "{got}");
+    let join = got["join"]
+        .as_str()
+        .expect("the answer names the join commit")
+        .to_string();
+    assert_eq!(w.integ(), join);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        w.tip,
+        "the join's first parent is the tip"
     );
-    let message = w.refuse(&out, "conflict", &["stale_base"], &before, &w.tip);
-    assert!(
-        message.contains(&w.tip) && message.contains(&older),
-        "{message}"
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        older,
+        "the join's second parent is the head"
     );
-    // The tip only on a second parent: its first-parent line is another history.
-    let second = commit_with(&w.project, &w.head, &[&w.head, &w.tip], "the tip merged in");
-    let out = w.land(
-        &card,
-        &["--head", &second, "--met", "1=the test", "--by", "leader"],
+
+    // The tip only on a second parent: its first-parent line is another history, and its clean
+    // join lands the same way. The head carries a change of its own beyond the merge of its
+    // parents: a merge that holds only the clean merge of its parents counts as no authored
+    // work, so a PASS could not cover it (the authors of the head would be unknown).
+    let w = World::new();
+    w.register_leader();
+    w.join_check_env();
+    let card = w.review_card(&["one"]);
+    let lane = w.lane_adding("notes/second.md", S_A);
+    let ahead = put_on(&w.project, &lane, "notes/third.md", "third\n");
+    let second = commit_with(&w.project, &ahead, &[&lane, &w.tip], "the tip merged in");
+    w.pass_of(&card, &second);
+    let got = result(&w.land_as(Some(S_LEAD), &card, &second));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    let join = got["join"]
+        .as_str()
+        .expect("the answer names the join commit")
+        .to_string();
+    assert_eq!(w.integ(), join);
+    assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^1")]), w.tip);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        second
     );
-    w.refuse(&out, "conflict", &["stale_base"], &before, &w.tip);
 }
 
 // ---- AC-5: every check of finish comes before the move --------------------------------------
@@ -2852,11 +2924,12 @@ fn ac49_a_failure_between_the_steps_is_repaired_by_running_the_call_again() {
 }
 
 /// AC-14 (REQ-6, REQ-18): a moved integration branch gives its three outcomes: `tip_moved` under
-/// the call, which keeps the verdict valid for a later call; `stale_base` when the tip moved
-/// before the call, which does not carry the PASS to the head that merges the new tip; and a
-/// branch that already holds the head, which closes with no second move.
+/// the call, which keeps the verdict valid for a later call; a clean join of the tip that moved
+/// before the call, which lands in the same call covered by the PASS
+/// (SPEC-20261209-land-join-shared-files); and a branch that already holds the head, which closes
+/// with no second move.
 #[test]
-fn ac50_a_moved_integration_branch_gives_tip_moved_stale_base_or_a_close() {
+fn ac50_a_moved_integration_branch_gives_tip_moved_a_join_or_a_close() {
     let w = World::enforced();
     let card = w.review_card(&["one"]);
     let lane = w.lane_adding("notes/x.md", S_A);
@@ -2879,13 +2952,45 @@ fn ac50_a_moved_integration_branch_gives_tip_moved_stale_base_or_a_close() {
     let out = w.land_as(Some(S_LEAD), &card, &cand);
     w.refuse_the_move(&out, "conflict", &["tip_moved"], &before, &other, &card);
 
-    // The tip moved before the call: the head no longer has it on its first-parent line.
-    *w.git_bin.borrow_mut() = git_executable();
-    let before = w.dump();
-    let out = w.land_as(Some(S_LEAD), &card, &cand);
-    w.refuse(&out, "conflict", &["stale_base"], &before, &other);
+    // The tip moved before the call: the head no longer has it on its first-parent line, and its
+    // clean join lands in the same call, covered by the candidate's PASS
+    // (SPEC-20261209-land-join-shared-files).
+    let w2 = World::enforced();
+    w2.register_leader();
+    w2.join_check_env();
+    let card2 = w2.review_card(&["one"]);
+    let lane2 = w2.lane_adding("notes/x.md", S_A);
+    let cand2 = w2.join(&lane2, S_LEAD);
+    w2.verdict(&card2, &cand2, true, 0, S_AUD, None);
+    let other2 = commit_with(
+        &w2.project,
+        &w2.tip,
+        &[&w2.tip],
+        "somebody else landed first",
+    );
+    git(&w2.project, &["update-ref", "refs/heads/integ", &other2]);
+    let got = result(&w2.land_as(Some(S_LEAD), &card2, &cand2));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["join_of"], json!(cand2), "{got}");
+    let join = got["join"]
+        .as_str()
+        .expect("the answer names the join commit")
+        .to_string();
+    assert_eq!(w2.integ(), join);
+    assert_eq!(
+        git(&w2.project, &["rev-parse", &format!("{join}^1")]),
+        other2,
+        "the join's first parent is the new tip"
+    );
+    assert_eq!(
+        git(&w2.project, &["rev-parse", &format!("{join}^2")]),
+        cand2,
+        "the join's second parent is the head"
+    );
 
     // The branch is put back; the PASS of the first head is still valid and lands it.
+    *w.git_bin.borrow_mut() = git_executable();
     git(&w.project, &["update-ref", "refs/heads/integ", &w.tip]);
     let got = result(&w.land_as(Some(S_LEAD), &card, &cand));
     assert_eq!(got["moved"], json!(true), "{got}");

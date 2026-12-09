@@ -1495,9 +1495,16 @@ enum Action {
     /// finish` with `--head` as the landed head. Only `--by leader` lands until the typed verdict
     /// exists. Everything `card finish` would refuse is refused before the branch moves; so is a
     /// candidate that is no commit, a SPEC that fails at the candidate, a candidate that does not
-    /// have the tip on its first-parent line (`stale_base`; the cure is a merge whose first
-    /// parent is the tip — `git merge --no-ff <head>` at a fresh worktree of the tip — and
-    /// landing that merge head) and a worktree that has the branch
+    /// have the tip on its first-parent line (`stale_base`) and a worktree that has the branch
+    /// checked out and cannot be brought along: a tracked change, an operation in progress, a
+    /// HEAD that is not the tip, a file no commit tracks where the head adds one, a sparse
+    /// checkout, a skip-worktree or assume-unchanged entry, a submodule change or a second
+    /// worktree on the branch. A `stale_base` candidate is judged for its join
+    /// (SPEC-20261209-land-join-shared-files): a conflicting or unjudgeable join is refused with
+    /// the judgment named (`join: conflict in <paths>`, `join: unjudged`); a clean join lands in
+    /// the same call — the call builds the merge commit (first parent the tip), wide-checks it
+    /// in a private worktree and lands it covered by the candidate's PASS; only the registered
+    /// leader session joins, and a tip that moved under the join refuses without a second join.
     /// checked out and cannot be brought along: a tracked change, an operation in progress, a
     /// HEAD that is not the tip, a file no commit tracks where the head adds one, a sparse
     /// checkout, a skip-worktree or assume-unchanged entry, a submodule change or a second
@@ -1527,7 +1534,9 @@ enum Action {
     /// With `--preflight` the call runs every refusal of the landing up to its first write and
     /// stops: it starts no check, writes no ledger row and moves no ref. A head that would land
     /// answers `would_land: true`; a head that would be refused answers the same refusal, with
-    /// the same text, that a landing gives now. The landing itself judges again when it runs.
+    /// the same text, that a landing gives now. A stale head whose join is clean answers
+    /// `would_land` naming the join commit it would land (`join`). The landing itself judges
+    /// again when it runs.
     Land {
         /// The card to land (`C-12`).
         card: String,
@@ -1938,6 +1947,18 @@ fn criterion_add(
 fn land_check_seam(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let check_cmd: Option<PathBuf> = None;
+    check_cmd
+}
+
+/// The tests' seam for the wide check of the internal join of `card land`
+/// (SPEC-20261209-land-join-shared-files): the one place that reads `MOAI_TEST_LAND_CHECK`. The
+/// command line has no flag for it and a release build does not read the variable at all.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn land_join_check_seam(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    let check_cmd = env("MOAI_TEST_LAND_CHECK").map(PathBuf::from);
     #[cfg(not(debug_assertions))]
     let check_cmd: Option<PathBuf> = None;
     check_cmd
@@ -2716,6 +2737,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             home,
         } => {
             let session = d::session_holder("land", env).ok();
+            let check_cmd = land_join_check_seam(env);
             let request = moai_cli::card::land::LandRequest {
                 session: session.as_deref(),
                 head: &head,
@@ -2724,6 +2746,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 by: &by,
                 keep_open,
                 audited: None,
+                check_cmd: check_cmd.as_deref(),
+                internal_join: true,
             };
             if preflight {
                 // Judged only: nothing is written, so there is no remote copy to make.

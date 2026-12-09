@@ -26,6 +26,16 @@
 //!    so; the same call run again finds the candidate inside the tip, skips the move and closes
 //!    (or repeats the refusal).
 //!
+//! A head the tip does not hold on its first-parent line (stale) is judged for the join the tip
+//! and the head make (SPEC-20261209-land-join-shared-files): a conflicting or unjudgeable join
+//! keeps the `stale_base` refusal with its judgment; a clean join is made by the call itself —
+//! a merge commit whose first parent is the tip, named like the batch's join commits — wide
+//! checked in a private worktree of its own and landed in the same call, covered by the
+//! original head's PASS. Only the session of the registered leader entry joins; a tip that
+//! moved under the join refuses without a second join, and `--preflight` answers `would_land`
+//! naming the join it would land. The batch's landing joins its own heads before it calls, so
+//! a stale candidate of it keeps the refusal ([`batch::land_batch`]).
+//!
 //! The answer names `variants` (branches that differ from the integration branch's name only in
 //! letter case) and `profile_disagrees` (the profile's branch when it is not the recorded one).
 
@@ -76,6 +86,14 @@ pub struct LandRequest<'a> {
     /// two-parent candidate whose second parent is this head and whose tree is the clean merge of
     /// its parents qualifies.
     pub audited: Option<&'a str>,
+    /// The tests' seam for the wide check of an internal join (`MOAI_TEST_LAND_CHECK`, read by a
+    /// debug build only); `None` runs the wide `check affected` in this process
+    /// (SPEC-20261209-land-join-shared-files REQ-2, D-3). It says nothing about the join itself.
+    pub check_cmd: Option<&'a Path>,
+    /// Whether a stale head is joined internally (SPEC-20261209-land-join-shared-files): the
+    /// command's own call joins; the batch's landing joins its own heads before it calls, and a
+    /// stale candidate of it keeps today's refusal.
+    pub internal_join: bool,
 }
 
 /// The refusal of an `audited` head that the candidate is not a clean join of.
@@ -209,6 +227,17 @@ fn unchanged(why: impl std::fmt::Display) -> String {
 /// A refusal about the state of the repository (a conflict, not a mistake in the call).
 fn conflict(why: impl std::fmt::Display) -> String {
     format!("card conflict in landing: {why}; nothing was changed")
+}
+
+/// The text of the `stale_base` refusal (SPEC-20261209-land-join-shared-files REQ-3): the tip is
+/// not on the head's first-parent line and `join` names what a merge of the tip and the head
+/// would make, as [`super::overlap::join_note`] words it.
+fn stale_base_refusal(head: &str, tip: &str, join: &str) -> String {
+    format!(
+        "stale_base: the integration tip {tip} is not on the first-parent line of {head}: \
+         a merge with the tip as its first parent passes — from a fresh worktree at the \
+         tip run `git merge --no-ff <head>`, then land that merge head ({join})"
+    )
 }
 
 fn card_id(reference: &str) -> Result<i64> {
@@ -629,15 +658,158 @@ fn land_inner(
                 follow::plan(project, &full, &branch, &tip, req.head).map_err(conflict)?;
         }
         Standing::Stale => {
+            // SPEC-20261209-land-join-shared-files: the refusal order of the stale branch, before
+            // any worktree is made and nothing written:
+            // 1. the batch's landing (internal_join false) keeps today's refusal: it joins its
+            //    own heads before it calls (REQ-9);
+            // 2. a re-entry that carries a built join (`audited` names the head it was joined
+            //    of) never builds a second join in the same call (REQ-4, D-6): a run of the same
+            //    call again joins on the new tip;
+            // 3. a conflicting or unjudgeable join keeps today's refusal with its judgment
+            //    (REQ-3);
+            // 4. a clean join lands only for the session of the registered leader entry
+            //    (REQ-5, REQ-6), is built (REQ-1, REQ-11), judged by the landing's read-only
+            //    refusals, wide checked in a private worktree (REQ-2, D-3) and landed by this
+            //    call (REQ-10).
+            if !req.internal_join {
+                let join = super::overlap::join_note(project, &tip, req.head);
+                return Err(conflict(stale_base_refusal(req.head, &tip, &join)));
+            }
+            if let Some(audited) = req.audited {
+                return Err(conflict(format!(
+                    "stale_base: the integration tip {tip} moved under the join of {audited} \
+                     that this call built, so it builds no second join: run the same call again \
+                     and it joins on the new tip"
+                )));
+            }
             // Whether the join is clean, before any worktree is made for it
             // (SPEC-20261209-card-overlap-merge-tree REQ-11).
-            let join = super::overlap::join_note(project, &tip, req.head);
-            return Err(conflict(format!(
-                "stale_base: the integration tip {tip} is not on the first-parent line of {}: \
-                 a merge with the tip as its first parent passes — from a fresh worktree at the \
-                 tip run `git merge --no-ff <head>`, then land that merge head ({join})",
-                req.head
-            )));
+            let judgment = super::overlap::judge_merge(project, &tip, req.head);
+            if !matches!(judgment, super::overlap::Merge::Clean) {
+                let join = super::overlap::join_note(project, &tip, req.head);
+                return Err(conflict(stale_base_refusal(req.head, &tip, &join)));
+            }
+            // Only the session of the registered leader entry joins (REQ-5, REQ-6): the refusal
+            // comes before the join commit is built.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            batch::leader_reason(project, req.session, now, "land")?;
+            // The join commit: first parent the tip, second the head, the tree of the clean
+            // merge, named like the batch's join commits (REQ-1, REQ-11).
+            let tree = landcore::merge_tree_text(project, &tip, req.head)
+                .map_err(|why| unchanged(format!("join_failed: git merge-tree failed: {why}")))?
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if tree.is_empty() {
+                return Err(unchanged("join_failed: git merge-tree named no tree"));
+            }
+            let message =
+                batch::join_message(project, req.session, &branch, spec.as_deref(), req.head);
+            let join = landcore::commit_tree(project, &tree, &tip, req.head, &message)
+                .map_err(|why| {
+                    unchanged(format!(
+                        "join_failed: the join commit cannot be made: {why}"
+                    ))
+                })?
+                .trim()
+                .to_string();
+            // The landing's read-only refusals, judged with the join as the head and the original
+            // head as the audited one (the batch's order: judge before the check), so a candidate
+            // the landing refuses pays no wide check. The preview answers here: `would_land`
+            // naming the join (REQ-7), with no ref moved, no ledger write and no check run, and
+            // the refusals the landing would give now (SPEC-20261206-land-preflight).
+            let judged = land_inner(
+                project,
+                home,
+                reference,
+                &LandRequest {
+                    session: req.session,
+                    head: &join,
+                    met: req.met,
+                    generation: req.generation,
+                    by: req.by,
+                    keep_open: req.keep_open,
+                    audited: Some(req.head),
+                    check_cmd: req.check_cmd,
+                    internal_join: req.internal_join,
+                },
+                Some(&tip),
+                false,
+            )?;
+            if preflight.is_some() {
+                let mut answer = judged;
+                answer["join"] = json!(join);
+                answer["join_of"] = json!(req.head);
+                return Ok(answer);
+            }
+            // Every refusal the landing makes without a write, judged with the join as the head
+            // and the original head as the audited one (the batch's order: judge before the
+            // check), so a candidate the landing refuses pays no wide check.
+            land_inner(
+                project,
+                home,
+                reference,
+                &LandRequest {
+                    session: req.session,
+                    head: &join,
+                    met: req.met,
+                    generation: req.generation,
+                    by: req.by,
+                    keep_open: req.keep_open,
+                    audited: Some(req.head),
+                    check_cmd: req.check_cmd,
+                    internal_join: req.internal_join,
+                },
+                Some(&tip),
+                false,
+            )?;
+            // The wide check of the join, in a private worktree of its own (REQ-2, D-3): a check
+            // that refuses names its result, before any ledger row or ref move.
+            let run =
+                batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+            if run.exit != 0 {
+                return Err(unchanged(format!(
+                    "check_failed: the wide check exited {} on the join {join}; its log is {}",
+                    run.exit,
+                    run.log.display()
+                )));
+            }
+            // The landing of the join itself: the move and the close are the code of every other
+            // step above, run by this call with the join as the head and the original head as
+            // the audited one. The scans the join's own wide run covered are covered (D-3); a
+            // tip that moved under the join is the refusal of the re-entry's stale branch.
+            let mut answer = land_inner(
+                project,
+                home,
+                reference,
+                &LandRequest {
+                    session: req.session,
+                    head: &join,
+                    met: req.met,
+                    generation: req.generation,
+                    by: req.by,
+                    keep_open: req.keep_open,
+                    audited: Some(req.head),
+                    check_cmd: req.check_cmd,
+                    internal_join: req.internal_join,
+                },
+                None,
+                run.scans_covered,
+            )?;
+            // The answer names the join, the original head and the run record (REQ-10).
+            answer["join"] = json!(join);
+            answer["join_of"] = json!(req.head);
+            answer["runs"] = json!([{
+                "range": format!("{tip}..{join}"),
+                "exit": run.exit,
+                "log": run.log.to_string_lossy(),
+                "scans_covered": run.scans_covered,
+            }]);
+            return Ok(answer);
         }
     }
     // A join candidate is landed from the commit it was made on: its first parent is the tip read
