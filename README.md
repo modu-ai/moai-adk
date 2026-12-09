@@ -1,8 +1,10 @@
-<div align="center">
-
-<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset" width="720" />
+<p align="center"><img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset" width="720" /></p>
 
 # MoAI ADK
+
+MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger. Version 4 is a rewrite in Rust.
+
+<div align="center">
 
 **Plan, build, verify and review with Claude Code: one shared `moai` skill, a local card ledger, and an independent review before every change lands.**
 
@@ -14,8 +16,6 @@
 
 </div>
 
-MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger. Version 4 is a rewrite in Rust, and its first release is 4.2650.0.
-
 > **Status: v4 is released.** This repository holds the Rust generation (v4, command `moai`). Its version form is `4.<yearweek>.<n>`, and the first release is `4.2650.0` ([releases](https://github.com/modu-ai/moai-adk/releases)). The earlier Go 3.x generation stays on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch (latest `v3.1.2`).
 
 ## Who it is for
@@ -24,7 +24,7 @@ Developers and teams who build software with Claude Code, or with z.ai GLM throu
 
 ## Why MoAI ADK
 
-Each point below is something the `moai` command or the skill does today; the commands are real and `moai help --all` lists them.
+Each point below is something the `moai` command or the skill does today; the commands are real, and `moai --help` lists them.
 
 - **One skill, one workflow.** A single `moai` skill covers read, plan, run, audit, sync, project setup, update, improve, and the two team roles (`agent` and `leader`). The host loads only the part a request needs.
 - **Verification you can check.** `moai check affected` picks the tests, scans, formatting and lint a change can break and runs them under one resource limit. A card records each command and its exit code, and a check that did not run is reported as `not_run`, never as passed.

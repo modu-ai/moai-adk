@@ -1,8 +1,10 @@
-<div align="center">
-
-<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画" width="720" />
+<p align="center"><img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画" width="720" /></p>
 
 # MoAI ADK
+
+MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Code 中运行同一套工作流（读取 → 计划 → 执行 → 验证 → 评审 → 同步），并以本地卡片（`moai card`）作为工作账本。第 4 版是用 Rust 重写的世代，第一个发行版是 4.2650.0。
+
+<div align="center">
 
 **用 Claude Code 计划、构建、验证和评审：一个共用的 `moai` skill、一份本地卡片账本，以及每项改动落地前的独立评审。**
 
@@ -14,8 +16,6 @@
 
 </div>
 
-MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Code 中运行同一套工作流（读取 → 计划 → 执行 → 验证 → 评审 → 同步），并以本地卡片（`moai card`）作为工作账本。第 4 版是用 Rust 重写的世代，第一个发行版是 4.2650.0。
-
 > **状态：v4 已发布。** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。版本号形式为 `4.<yearweek>.<n>`，第一个发行版是 `4.2650.0`（[发行列表](https://github.com/modu-ai/moai-adk/releases)）。之前的 Go 3.x 世代仍保留在 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上（最新为 `v3.1.2`）。
 
 ## 适用人群
@@ -24,7 +24,7 @@ MoAI ADK 是一个开源开发套件，通过一个 `moai` skill，在 Claude Co
 
 ## 为什么选择 MoAI ADK
 
-下面每一条，都是 `moai` 命令或 skill 现在实际在做的事。这些命令真实存在，`moai help --all` 会列出它们。
+下面每一条，都是 `moai` 命令或 skill 现在实际在做的事。这些命令真实存在，`moai --help` 会列出它们。
 
 - **一个 skill，一套工作流。** 一个 `moai` skill 涵盖读取、计划、执行、评审、同步、项目设置、更新、改进，以及两种团队角色（`agent` 和 `leader`）。宿主只加载请求所需的那一部分。
 - **可以核对的验证。** `moai check affected` 会挑出一项改动可能破坏的测试、扫描、格式化和 lint，并在一个资源名额内运行。卡片会记录每条命令及其退出码，没有运行的检查报告为 `not_run`，绝不算作通过。

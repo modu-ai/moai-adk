@@ -1,8 +1,10 @@
-<div align="center">
-
-<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK(Agentic Development Kit): 해 질 녘 해안에 선 모아이 석상을 그린 픽셀 아트" width="720" />
+<p align="center"><img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK(Agentic Development Kit): 해 질 녘 해안에 선 모아이 석상을 그린 픽셀 아트" width="720" /></p>
 
 # MoAI ADK
+
+MoAI ADK는 Claude Code 안에서 하나의 공통 `moai` 스킬로 같은 작업 흐름(읽기 → 계획 → 실행 → 검증 → 리뷰 → 동기화)을 돌리고, 로컬 카드(`moai card`)를 카드 장부로 쓰는 오픈소스 개발 도구입니다. 버전 4는 Rust로 다시 만든 세대이며, 첫 릴리스는 4.2650.0입니다.
+
+<div align="center">
 
 **Claude Code로 계획하고, 만들고, 검증하고, 리뷰합니다. 공통 `moai` 스킬 하나, 로컬 카드 장부, 그리고 모든 변경이 랜딩되기 전의 독립 리뷰.**
 
@@ -14,8 +16,6 @@
 
 </div>
 
-MoAI ADK는 Claude Code 안에서 하나의 공통 `moai` 스킬로 같은 작업 흐름(읽기 → 계획 → 실행 → 검증 → 리뷰 → 동기화)을 돌리고, 로컬 카드(`moai card`)를 카드 장부로 쓰는 오픈소스 개발 도구입니다. 버전 4는 Rust로 다시 만든 세대이며, 첫 릴리스는 4.2650.0입니다.
-
 > **상태: v4가 릴리스되었습니다.** 이 저장소에는 Rust 세대(v4, 명령 `moai`)가 있습니다. 버전 형식은 `4.<yearweek>.<n>`이고 첫 릴리스는 `4.2650.0`입니다([릴리스 목록](https://github.com/modu-ai/moai-adk/releases)). 이전 Go 3.x 세대는 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 브랜치에 그대로 있습니다(최신 `v3.1.2`).
 
 ## 누구를 위한 것인가
@@ -24,7 +24,7 @@ Claude Code로, 또는 같은 런처로 쓰는 z.ai GLM으로 개발하면서, �
 
 ## 왜 MoAI ADK인가
 
-아래 항목은 모두 `moai` 명령이나 스킬이 지금 실제로 하는 일입니다. 명령은 실제로 있고 `moai help --all`이 목록을 보여 줍니다.
+아래 항목은 모두 `moai` 명령이나 스킬이 지금 실제로 하는 일입니다. 명령은 실제로 있고 `moai --help`가 목록을 보여 줍니다.
 
 - **스킬 하나, 작업 흐름 하나.** `moai` 스킬 하나가 읽기, 계획, 실행, 리뷰, 동기화, 프로젝트 설정, 업데이트, 개선, 그리고 팀 역할 둘(`agent`와 `leader`)을 맡습니다. 호스트는 요청에 필요한 부분만 읽습니다.
 - **확인할 수 있는 검증.** `moai check affected`는 변경이 깨뜨릴 수 있는 테스트, 스캔, 포맷, 린트를 골라 자원 제한 하나 안에서 돌립니다. 카드에는 각 명령과 종료 코드가 기록되고, 실행하지 않은 체크는 통과가 아니라 `not_run`으로 보고합니다.
