@@ -68,7 +68,7 @@ No v4 release exists yet (`gh release list` showed only Go 3.x releases on 2026-
 
 ### If this machine already has v3
 
-When the first `moai` on your PATH is v3, the installer asks two questions, each showing what a yes will do. On a yes to the first it stops the v3 processes that run from that file (SIGTERM only, never SIGKILL). On a yes to the second it moves the Go-generation `~/.moai` into a backup and installs the skill and agents. Last, it renames the v3 file to `moai.v3-backup-<UTC>` in its own folder. It deletes nothing and prints the one-line command that undoes the rename. A no, no terminal, or a folder you cannot write changes nothing for that step and prints the exact commands. The steps, and the other way in (a v3 `moai update`), are in [Migrating from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
+When the first `moai` on your PATH is v3, the installer asks two questions, each showing what a yes will do. On a yes to the first it stops the v3 processes that run from that file (SIGTERM only, never SIGKILL). On a yes to the second it moves the Go-generation `~/.moai` into a backup and installs the skill and agents. Last, it renames the v3 file to `moai.v3-backup-<UTC>` in its own folder. It deletes nothing and prints the one-line command that undoes the rename. A no, no terminal, or a folder you cannot write changes nothing for that step and prints the exact commands. On Windows `install.ps1` ends no process and runs its steps in a different order, and it has not been run on Windows yet; the page below has the details. The steps, and the other way in (a v3 `moai update`), are in [Migrating from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
 
 ### From source
 
@@ -83,8 +83,8 @@ To run v4 now, build it from source. The steps are in [CONTRIBUTING](CONTRIBUTIN
 The installer ends by printing the next steps, in this order:
 
 1. `moai update` installs the MoAI skill and agents (it shows what it writes, then asks). The installer prints this step only when the skill is not installed yet.
-2. In a project folder, start a session with `moai cc` (or `moai glm`).
-3. In the session, run `/moai project` to set the project up.
+2. Make a project folder and enter it: `mkdir my-project && cd my-project` (the Windows script prints `New-Item -ItemType Directory my-project; Set-Location my-project`).
+3. Start a session there with `moai cc` (or `moai glm`; `-l` starts a leader, `-a` an agent), then set the project up inside it with `/moai project`.
 
 After that you can word the first request in natural language, in the Claude Code session at your project root: `/moai read this project and set it up`.
 

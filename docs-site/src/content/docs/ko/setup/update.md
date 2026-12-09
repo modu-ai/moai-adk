@@ -3,7 +3,7 @@ title: 업데이트와 복구
 description: 설치된 패키지에서 MoAI를 갱신하고, 쓰기를 호스트별로 적용하고, 갱신이 호스트를 pending으로 남겨 두었을 때 복구합니다.
 sidebar:
   order: 4
-source_blob: "f2b3f4345345345f9008b0627580d3d902ee9265"
+source_blob: "927b63e49dd943e240bde83dac4bb048286d3489"
 ---
 
 `moai update`는 설치된 패키지에서 MoAI를 갱신합니다. 무엇을 쓸지 미리 보여 주고, 한 번 묻고, 예라고 답했을 때만 씁니다. 갱신이 **호스트**(이 머신의 Claude Code 설치)를 반쯤 하다 만 상태(시작은 했지만 끝나지 않은 상태)로 남기면, 복구 명령어가 그것을 보여 주고 되돌립니다. 이 페이지는 갱신 명령어, 그 아래의 저수준 plan/apply 쌍, 복구, 그리고 apply 한 번이 게시한 파일을 고치는 방법을 설명합니다.
@@ -58,7 +58,7 @@ moai update --confirm <plan-digest> --confirm-conflict-replace <token>
 
 ## 프로젝트가 뒤처졌을 때
 
-MoAI는 프로젝트의 generation manifest에 프로젝트 파일을 마지막으로 적용한 빌드를 기록합니다. 그 기록이 지금 설치된 moai보다 오래되면, 세션 시작 텍스트에 세션이 여러분에게 `/moai update`를 실행하라고 알리는 문장이 하나 들어가고, 상태 줄의 MoAI 항목은 빌드 뒤에 `(🙏 update)`를 붙여 보여 줍니다. 업데이트를 적용하면 현재 빌드가 다시 기록되고 두 알림이 모두 사라집니다. 이 세대가 한 번도 적용하지 않은 프로젝트에는 두 알림이 모두 없습니다. 두 표시는 [프로젝트 설정](/ko/workflow/project-setup/)과 [호스트 설정](/ko/setup/host-settings/)을 보세요.
+MoAI는 프로젝트의 generation manifest에 프로젝트 파일을 마지막으로 적용한 빌드를 기록합니다. 그 기록이 지금 설치된 moai보다 오래되면, 세션 시작 텍스트에 세션이 여러분에게 `/moai update`를 실행하라고 알리는 문장이 하나 들어가고, 상태 줄의 MoAI 항목은 빌드 뒤에 `(🙏 /moai update)`를 붙여 보여 줍니다. 업데이트를 적용하면 현재 빌드가 다시 기록되고 두 알림이 모두 사라집니다. 이 세대가 한 번도 적용하지 않은 프로젝트에는 두 알림이 모두 없습니다. 두 표시는 [프로젝트 설정](/ko/workflow/project-setup/)과 [호스트 설정](/ko/setup/host-settings/)을 보세요.
 
 ## MoAI가 설치되는 곳
 

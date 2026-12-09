@@ -61,7 +61,7 @@ The update also tidies the generation manifest — the record of which files MoA
 
 ### When the project is behind
 
-MoAI records, in the project's generation manifest, the build that last applied it. When that record is older than the moai installed now, two places tell you: the session-start text carries one sentence asking the session to have the user run `/moai update`, and the status line's MoAI item shows the running build followed by `(🙏 update)`. Applying the update again records the current build and both notices go away. A project this generation never applied carries neither notice.
+MoAI records, in the project's generation manifest, the build that last applied it. When that record is older than the moai installed now, two places tell you: the session-start text carries one sentence asking the session to have the user run `/moai update`, and the status line's MoAI item shows the running build followed by `(🙏 /moai update)`. Applying the update again records the current build and both notices go away. A project this generation never applied carries neither notice.
 
 ## Language and generated files
 

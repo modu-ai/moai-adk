@@ -57,7 +57,7 @@ With the token the update copies every conflicting file of that layer into `~/.m
 
 ## When the project is behind
 
-MoAI records, in the project's generation manifest, the build that last applied the project's files. When that record is older than the moai installed now, the session-start text carries one sentence telling the session to have you run `/moai update`, and the status line's MoAI item shows the build followed by `(🙏 update)`. Applying the update re-records the current build and both notices disappear. A project this generation never applied carries neither notice; see [Project setup](/workflow/project-setup/) and [Host settings](/setup/host-settings/) for the two displays.
+MoAI records, in the project's generation manifest, the build that last applied the project's files. When that record is older than the moai installed now, the session-start text carries one sentence telling the session to have you run `/moai update`, and the status line's MoAI item shows the build followed by `(🙏 /moai update)`. Applying the update re-records the current build and both notices disappear. A project this generation never applied carries neither notice; see [Project setup](/workflow/project-setup/) and [Host settings](/setup/host-settings/) for the two displays.
 
 ## Where MoAI installs
 

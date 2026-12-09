@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，逐宿主应用写入，并在更新把宿主留在 pending 时恢复。
 sidebar:
   order: 4
-source_blob: "f2b3f4345345345f9008b0627580d3d902ee9265"
+source_blob: "927b63e49dd943e240bde83dac4bb048286d3489"
 ---
 
 `moai update` 从已安装的包更新 MoAI：它先预览将要写入的内容，询问一次，只有回答“是”才写入。当一次更新把某个**宿主**（这台机器上的 Claude Code 安装）留在做了一半的状态（已经开始但没有完成）时，恢复命令会把它显示出来并撤销。本页介绍更新命令、它之下的低层 plan/apply 组合、恢复，以及修复一次 apply 所发布的文件。
@@ -58,7 +58,7 @@ moai update --confirm <plan-digest> --confirm-conflict-replace <token>
 
 ## 当项目落后时
 
-MoAI 在项目的 generation manifest 中记录最后一次应用项目文件的构建。当这条记录比现在安装的 moai 旧时，会话开始文本里会带上一句话，让会话告诉你运行 `/moai update`，状态栏里的 MoAI 项会在构建号后面显示 `(🙏 update)`。应用更新会重新记录当前构建，两个提示都会消失。这一世代从未应用过的项目两个提示都没有；两处显示见[项目设置](/zh/workflow/project-setup/)和[宿主设置](/zh/setup/host-settings/)。
+MoAI 在项目的 generation manifest 中记录最后一次应用项目文件的构建。当这条记录比现在安装的 moai 旧时，会话开始文本里会带上一句话，让会话告诉你运行 `/moai update`，状态栏里的 MoAI 项会在构建号后面显示 `(🙏 /moai update)`。应用更新会重新记录当前构建，两个提示都会消失。这一世代从未应用过的项目两个提示都没有；两处显示见[项目设置](/zh/workflow/project-setup/)和[宿主设置](/zh/setup/host-settings/)。
 
 ## MoAI 安装在哪里
 
