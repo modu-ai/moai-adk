@@ -1968,6 +1968,8 @@ impl GreenRepo {
     }
 
     /// Creates `files` (relative paths) and makes them the whole locked list of the record.
+    // Used by the gated pattern-character test only; decision 137 B.
+    #[cfg(unix)]
     fn lock_only(&self, files: &[&str]) {
         for file in files {
             let path = self.root.join(file);

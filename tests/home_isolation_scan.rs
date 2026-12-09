@@ -21,8 +21,12 @@
 
 mod common;
 
+// The temp-home child test is unix-only (/usr/bin/env); its imports are gated with it.
+#[cfg(unix)]
 use common::home::TempHome;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 

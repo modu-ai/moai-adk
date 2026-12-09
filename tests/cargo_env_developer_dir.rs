@@ -2,8 +2,12 @@
 //! under a fresh temporary HOME no longer starts `xcodebuild -license check` each time
 //! (measured in the Issue: tests/worktree_cli.rs 27 → 0 xcodebuild processes, 7.1 s → 3.3 s).
 mod common;
+// The env-printing test below is unix-only; its child and clean-env helper with it.
+#[cfg(unix)]
 use common::CleanEnv;
-use std::{fs, path::Path, process::Command};
+#[cfg(unix)]
+use std::process::Command;
+use std::{fs, path::Path};
 
 const CLT: &str = "/Library/Developer/CommandLineTools";
 
