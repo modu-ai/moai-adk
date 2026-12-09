@@ -71,6 +71,9 @@ jobs:
         run: |
           gh pr view "$PR_NUMBER" --repo "$REPO" --json body --jq '.body // ""' \
             > "$RUNNER_TEMP/check-guard-body.md"
+      - name: Build moai from the base commit
+        shell: bash
+        run: cargo build --locked --bin moai
       - name: check-guard (the base checkout's copy)
         shell: bash
         env:
@@ -78,7 +81,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
-          python3 tools/check_guard.py \
+          ./target/debug/moai check-guard \
             --list tools/protected_checks.json \
             --files "$RUNNER_TEMP/check-guard-files.txt" \
             --body "$RUNNER_TEMP/check-guard-body.md" \
