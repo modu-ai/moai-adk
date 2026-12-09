@@ -35,6 +35,14 @@
 //! [`Pace::claude_place_only`] (SPEC-20261201-cargo-gc-prune) narrows a plan, and so its apply,
 //! to the worktrees directly in that folder.
 //!
+//! The landing's proof (SPEC-20261209-card-land-removes-card-worktree): under
+//! [`Pace::place_removal`] a worktree directly in that folder is judged for removal under the
+//! same guards as [`Pace::remove_place`] — but only when a pair of the closing card proves it
+//! kit-made (the same canonical path, HEAD attached to the reserved branch, no fixed slot, no
+//! link at the path). Any other worktree of the folder keeps `preserved_location` and gains the
+//! guidance reason `not_kit_made`. A fact that cannot be read keeps the worktree, as everywhere
+//! in this plan.
+//!
 //! What the plan does not check, against design §D5 and the WT-4 card row (audit FAIL
 //! 6811382861 B2). `worktree.gc.apply` (#2498) re-checks open files right before it deletes;
 //! claim leases still need the network and stay unchecked by both:
@@ -77,6 +85,11 @@ pub const DEFAULT_BUDGET_MS: u64 = 120_000;
 pub struct Facts {
     pub primary: bool,
     pub preserved_location: bool,
+    /// A direct child of the place that is no fixed slot, planned under [`Pace::place_removal`],
+    /// that no pair of the closing card proves kit-made (SPEC-20261209-card-land-removes-card-
+    /// worktree REQ-6): it keeps `preserved_location` and gains `not_kit_made`, which tells the
+    /// reader of the list why it is not a removal candidate. Guidance, not a guard.
+    pub unproven_place: bool,
     pub current_directory: bool,
     pub locked: bool,
     pub prunable: bool,
@@ -144,6 +157,7 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
     for (hit, why) in [
         (f.primary, "primary"),
         (f.preserved_location, "preserved_location"),
+        (f.unproven_place, "not_kit_made"),
         (f.current_directory, "current_directory"),
         (f.locked, "locked"),
         (f.prunable, "prunable"),
@@ -1919,6 +1933,15 @@ pub fn plan_settled(
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
         .collect();
+    // SPEC-20261209-card-land-removes-card-worktree REQ-2: the pairs of [`Pace::place_removal`]
+    // as canonical paths. A path that cannot be resolved proves nothing, so its pair is dropped
+    // (fail closed).
+    let proven_pairs: Vec<(PathBuf, &str)> = pace
+        .place_removal
+        .iter()
+        .flatten()
+        .filter_map(|(p, branch)| Some((fs::canonicalize(p).ok()?, branch.as_str())))
+        .collect();
     for (want, given) in only.iter().zip(&pace.only) {
         let listed = entries
             .iter()
@@ -1955,11 +1978,32 @@ pub fn plan_settled(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(crate::worktree_slot::is_slot);
+        // SPEC-20261209-card-land-removes-card-worktree REQ-2, D-2: kit-made is proven by the
+        // closing card's reservation row alone. The worktree is a direct child of the place and
+        // no fixed slot (`location == "claude"`), its last path element is a real folder (no
+        // link), git lists it with HEAD attached to a branch (a detached HEAD has none), and a
+        // pair of [`Pace::place_removal`] names its canonical path and exactly that branch. The
+        // trim plan never takes this road (the two modes never come together), and the primary
+        // never does.
+        let kit_proven = !pace.trim_place
+            && i != 0
+            && location == "claude"
+            && !fixed_slot
+            && fs::symlink_metadata(&e.path).is_ok_and(|m| !m.file_type().is_symlink())
+            && e.branch.as_deref().is_some_and(|attached| {
+                proven_pairs
+                    .iter()
+                    .any(|(pair_path, reserved)| *pair_path == path && *reserved == attached)
+            });
         // REQ-1, D-3: only a direct child of the primary's `.claude/worktrees/` that is no slot.
         // The removal preview (SPEC-20261201-worktree-remove-confirm) shares the geometry: its
         // candidates are the same direct children, judged for the whole worktree, not the build
-        // folders ([`Pace::remove_place`]).
-        let place = (pace.trim_place || pace.remove_place) && location == "claude" && !fixed_slot;
+        // folders ([`Pace::remove_place`]). A kit-proven worktree is judged the same way, and no
+        // other worktree of the place is: an unproven one keeps `preserved_location`.
+        let place = (pace.trim_place || pace.remove_place || kit_proven)
+            && location == "claude"
+            && !fixed_slot;
+        let whole_removal = place && (pace.remove_place || kit_proven);
         let build = if place {
             build_folders(&path)
         } else {
@@ -1980,6 +2024,12 @@ pub fn plan_settled(
                 || location == "codex"
                 || has_folders_before_a_child(&path, &[".moai", "worktrees", "projects"])
                 || (!place && has_folders_before_a_child(&path, &[".claude", "worktrees"])),
+            // REQ-6, D-8: under a landing's pairs, a direct non-slot child of the place that no
+            // pair proves says so beside `preserved_location`.
+            unproven_place: pace.place_removal.is_some()
+                && !place
+                && location == "claude"
+                && !fixed_slot,
             current_directory: cwd.as_ref().is_some_and(|c| c.starts_with(&path)) && i != 0,
             locked: e.locked,
             prunable: e.prunable,
@@ -2003,7 +2053,7 @@ pub fn plan_settled(
             fixed_slot,
             settled: i != 0 && settled_paths.contains(&path),
             build_only: pace.trim_place && place,
-            removable: pace.remove_place && place,
+            removable: whole_removal,
             ..Default::default()
         };
         let mut merged_by: Option<&str> = None;
@@ -2780,9 +2830,10 @@ fn act_on(
 /// Who may run it: the `worktree-gc-apply` command is a user-confirmed step the leader takes on
 /// the user's own machine. `card land` also reaches it, through [`crate::worktree_cleanup`], with
 /// no confirmation step of its own: once a landing closes a card, its merged, clean worktrees
-/// outside `.claude/worktrees/` are removed by this function on the digest of the plan just read
-/// (`git worktree remove` without `--force`; the branch stays). The `cleanup` key of the landing
-/// answer reports what it did.
+/// outside `.claude/worktrees/`, and those directly in it that a reservation row of the card
+/// proves kit-made ([`Pace::place_removal`]), are removed by this function on the digest of the
+/// plan just read (`git worktree remove` without `--force`; the branch stays). The `cleanup` key
+/// of the landing answer reports what it did.
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
     project: &Path,

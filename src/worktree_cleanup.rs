@@ -3,8 +3,12 @@
 //!
 //! The cleanup itself is [`crate::worktree_gc`]: this module only names which worktrees to
 //! hand it and runs its plan, then its apply on the plan's own digest. It never widens what the
-//! plan may remove, so the safe criteria, the preserved `.claude/worktrees/` folder and the
-//! fixed slots keep their effect.
+//! plan may remove, so the safe criteria and the fixed slots keep their effect, and so does the
+//! preserved `.claude/worktrees/` folder, with one exception: a landing hands the plan the pairs
+//! of worktree path and branch that reservation rows of the closed card name
+//! (SPEC-20261209-card-land-removes-card-worktree), and a worktree directly in that folder that a
+//! pair proves kit-made is judged for removal under every guard of the plan; any other worktree
+//! of the folder is kept. A verdict hands no pair and removes no worktree of the folder.
 //!
 //! Two things start it:
 //!
@@ -39,7 +43,10 @@
 //! under the same automatic permission reference. Only the cargo build folders the trim
 //! boundary names are freed; every guard of the plan and its apply holds; and the sweep marks
 //! nothing `settled`, so the recent-change window stays in force — a worktree a lane still
-//! works in looks fresh and is kept. The sweep's answer sits under the run's `sweep` key:
+//! works in looks fresh and is kept. The sweep also skips, with the reason `open_card`, a
+//! worktree that a reservation row of a card that is not done names by path or by branch, in
+//! any reservation status (the closing card of a landing excepted). The sweep's answer sits
+//! under the run's `sweep` key:
 //! per-worktree action, reasons and status, and the bytes and files the pass freed (REQ-8). A
 //! problem in the sweep is that key's `error`, never the run's: the own-card pass has already
 //! acted when the sweep runs. The next landing's sweep is the retry of a trim this one refused,
@@ -431,6 +438,46 @@ fn clean(
     settled.sort();
     settled.dedup();
 
+    // SPEC-20261209-card-land-removes-card-worktree REQ-2, D-2: a landing hands the plan the pairs
+    // of worktree path and branch that reservation rows of the closed card name (every generation
+    // and status), so the plan can prove a worktree of the preserved place kit-made. Only a row
+    // that carries both a worktree and a branch counts, and only a path `registered` accepts (git
+    // lists it, no link at its last element). A verdict hands none: it removes no place worktree
+    // (REQ-12), and a plan without pairs treats the place exactly as before.
+    let place_removal: Option<Vec<(PathBuf, String)>> = match req.trigger {
+        Trigger::Landing => {
+            let rows = reservation::history(conn, req.card_id).map_err(|e| e.to_string())?;
+            let mut pairs: Vec<(PathBuf, String)> = Vec::new();
+            for row in &rows {
+                let Some(worktree) = row.worktree.as_deref() else {
+                    continue;
+                };
+                let Some(branch) = row.branch.as_deref() else {
+                    continue;
+                };
+                let short = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+                if short.is_empty() {
+                    continue;
+                }
+                if let Some(path) = registered(worktree) {
+                    pairs.push((path, short.to_string()));
+                }
+            }
+            pairs.sort();
+            pairs.dedup();
+            Some(pairs)
+        }
+        Trigger::Verdict => None,
+    };
+    // REQ-11, D-5: what the sweep must leave alone. Read here, from the ledger this run already
+    // opened, so the sweep resolves no HOME of its own. A landing leaves out the closing card
+    // itself: its own worktrees are the own-card pass's, and it is done in every real landing.
+    let except = (req.trigger == Trigger::Landing).then_some(req.card_id);
+    let guard = SweepGuard {
+        primary: primary.to_path_buf(),
+        names: open_card_names(conn, primary, except),
+    };
+
     let mut answer = json!({
         "trigger": req.trigger.word(),
         "integration_ref": req.integration_ref,
@@ -448,11 +495,12 @@ fn clean(
     if paths.is_empty() {
         // No worktree of the card and nothing queued: the sweep is still this run's pass over
         // the preserved place, and the next landing's sweep is a refused trim's retry.
-        answer["sweep"] = sweep_pass(project, home, req, recent, budget, now);
+        answer["sweep"] = sweep_pass(project, home, req, recent, budget, now, &guard);
         return Ok((answer, Vec::new()));
     }
     let pace = Pace {
         only: paths.clone(),
+        place_removal,
         ..Pace::default()
     };
     let plan = worktree_gc::plan_settled(
@@ -510,7 +558,7 @@ fn clean(
     answer["plan_digest"] = json!(digest);
     answer["applied"] = json!(acts);
     // REQ-5: the sweep runs whatever the own-card pass decided (see the module doc).
-    answer["sweep"] = sweep_pass(project, home, req, recent, budget, now);
+    answer["sweep"] = sweep_pass(project, home, req, recent, budget, now, &guard);
 
     // A queue line goes back when one of its worktrees was skipped for a temporary reason.
     let primary_real = fs::canonicalize(primary).unwrap_or_else(|_| primary.to_path_buf());
@@ -548,6 +596,78 @@ fn clean(
     Ok((answer, keep))
 }
 
+/// What the sweep must leave alone (SPEC-20261209-card-land-removes-card-worktree REQ-11, D-5):
+/// the primary checkout the candidate paths are shown against, and the worktrees and branches
+/// that reservation rows of cards that are not done name. `names` is `Err` when the rows could
+/// not be read, and then the sweep trims nothing.
+struct SweepGuard {
+    primary: PathBuf,
+    names: Result<OpenNames>,
+}
+
+/// The worktree paths (resolved against the primary checkout) and the branches (short names) that
+/// reservation rows of cards that are not done name, in any reservation status.
+struct OpenNames {
+    worktrees: Vec<PathBuf>,
+    branches: Vec<String>,
+}
+
+impl OpenNames {
+    /// True when a candidate of a plan (`path` shown against `primary`, `branch` a short name or
+    /// null) is named by path or by branch.
+    fn names(&self, primary: &Path, candidate: &Value) -> bool {
+        let path = primary.join(candidate["path"].as_str().unwrap_or_default());
+        let path = fs::canonicalize(&path).unwrap_or(path);
+        self.worktrees.contains(&path)
+            || candidate["branch"]
+                .as_str()
+                .is_some_and(|branch| self.branches.iter().any(|named| named == branch))
+    }
+}
+
+/// Reads [`OpenNames`] from the ledger the run has open: every reservation row, in any status, of
+/// a card whose state is not `done`, leaving out the card `except` (the card of a landing: its
+/// own worktrees are the own-card pass's). A read that fails is an `Err`, never an empty answer.
+fn open_card_names(
+    conn: &rusqlite::Connection,
+    primary: &Path,
+    except: Option<i64>,
+) -> Result<OpenNames> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT r.worktree, r.branch FROM reservation r \
+             JOIN card c ON c.card_id = r.card_id \
+             WHERE c.state <> 'done' AND (?1 IS NULL OR r.card_id <> ?1) \
+             AND (r.worktree IS NOT NULL OR r.branch IS NOT NULL)",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(rusqlite::params![except], |r| {
+            Ok((
+                r.get::<_, Option<String>>(0)?,
+                r.get::<_, Option<String>>(1)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut worktrees = Vec::new();
+    let mut branches = Vec::new();
+    for (worktree, branch) in rows {
+        if let Some(w) = worktree {
+            let path = reserved_path(primary, &w);
+            worktrees.push(fs::canonicalize(&path).unwrap_or(path));
+        }
+        if let Some(b) = branch {
+            branches.push(b.strip_prefix("refs/heads/").unwrap_or(&b).to_string());
+        }
+    }
+    Ok(OpenNames {
+        worktrees,
+        branches,
+    })
+}
+
 /// The sweep pass of SPEC-20261204-worktree-gc-moai-evidence (REQ-5, REQ-8, D-5): one plan and,
 /// when it holds a trim candidate, one apply over the preserved place — the existing trim
 /// machinery ([`Pace::trim_place`] narrows the actions to trim, [`Pace::claude_place_only`]
@@ -565,8 +685,19 @@ fn sweep_pass(
     recent: Duration,
     budget: Duration,
     now: Option<u64>,
+    guard: &SweepGuard,
 ) -> Value {
-    let pace = Pace {
+    // REQ-11: the names of the open cards could not be read, so no worktree is known to be free
+    // of them: nothing is trimmed.
+    let named = match &guard.names {
+        Ok(named) => named,
+        Err(e) => {
+            return json!({
+                "worktrees": [], "trim_bytes": 0, "trim_files": 0, "error": e,
+            });
+        }
+    };
+    let mut pace = Pace {
         trim_place: true,
         claude_place_only: true,
         ..Pace::default()
@@ -589,16 +720,60 @@ fn sweep_pass(
             });
         }
     };
-    let candidates = plan["candidates"].as_array().cloned().unwrap_or_default();
+    let mut candidates = plan["candidates"].as_array().cloned().unwrap_or_default();
+    let mut digest = plan["plan_digest"].as_str().unwrap_or_default().to_string();
     let mut results: Vec<Value> = Vec::new();
     let mut error = Value::Null;
-    if candidates
+    // REQ-11, D-5: a worktree that a reservation row of an open card names, by path or by branch
+    // and in any status, is not trimmed: its row says `skip` with `open_card`.
+    let mut held_back = false;
+    for c in candidates.iter_mut() {
+        if c["action"].as_str() != Some("trim") || !named.names(&guard.primary, c) {
+            continue;
+        }
+        let mut reasons: Vec<Value> = c["reasons"].as_array().cloned().unwrap_or_default();
+        reasons.push(json!("open_card"));
+        c["action"] = json!("skip");
+        c["reasons"] = Value::Array(reasons);
+        c["trim_bytes"] = json!(0);
+        c["trim_files"] = json!(0);
+        held_back = true;
+    }
+    let mut acting: Vec<PathBuf> = candidates
         .iter()
-        .any(|c| c["action"].as_str() == Some("trim"))
-    {
+        .filter(|c| c["action"].as_str() == Some("trim"))
+        .map(|c| guard.primary.join(c["path"].as_str().unwrap_or_default()))
+        .collect();
+    if held_back && !acting.is_empty() {
+        // The apply recomputes the plan from its own pace, so the digest it is given must come
+        // from a plan made with that pace: the sweep narrowed to the worktrees still acted on.
+        pace.only = acting.clone();
+        match worktree_gc::plan_settled(
+            project,
+            req.integration_ref,
+            recent,
+            budget,
+            now,
+            false,
+            &pace,
+            &[],
+            Some(home),
+        ) {
+            Ok(narrowed) => {
+                digest = narrowed["plan_digest"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string();
+            }
+            Err(e) => {
+                error = json!(e);
+                acting.clear();
+            }
+        }
+    }
+    if !acting.is_empty() {
         // The apply recomputes the sweep plan and refuses unless its digest is the one just
         // read, as the own-card apply does.
-        let digest = plan["plan_digest"].as_str().unwrap_or_default().to_string();
         match worktree_gc::apply_settled(
             project,
             req.integration_ref,
