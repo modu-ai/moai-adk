@@ -867,13 +867,13 @@ fn state_path(root: &Path, rel: &str) -> Result<PathBuf> {
     let dir = crate::state_root::path(&root, "");
     let full = dir.join(rel);
     for path in [&dir, &full] {
-        match fs::symlink_metadata(path) {
+        match crate::apply::retrying_transient(|| fs::symlink_metadata(path)) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err("symlink target refused".into())
             }
             Ok(_) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err("target metadata unavailable".into()),
+            Err(e) => return Err(format!("target metadata unavailable ({e})")),
         }
     }
     Ok(full)
@@ -1042,7 +1042,7 @@ fn baseline_path(root: &Path) -> Result<PathBuf> {
     state_path(root, "manifests/profile-baseline.json")
 }
 pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::metadata(path) {
+    match crate::apply::retrying_transient(|| fs::metadata(path)) {
         Ok(m) if !m.is_file() || m.len() > LIMIT => {
             Err("target is not a bounded regular file".into())
         }
@@ -1050,7 +1050,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
             .map(Some)
             .map_err(|_| "target read failed".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(format!("target metadata unavailable ({e})")),
     }
 }
 fn read_baseline(root: &Path) -> Result<Option<Value>> {

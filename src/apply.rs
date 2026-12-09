@@ -83,13 +83,13 @@ pub fn target(root: &Path, rel: &str) -> Result<PathBuf> {
     let path = root.join(rel);
     let mut cursor = path.clone();
     loop {
-        match fs::symlink_metadata(&cursor) {
+        match retrying_transient(|| fs::symlink_metadata(&cursor)) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err("symlink target refused".into())
             }
             Ok(_) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err("target metadata unavailable".into()),
+            Err(e) => return Err(format!("target metadata unavailable ({e})")),
         }
         match cursor.parent() {
             Some(parent) if parent.starts_with(root) && parent != root => cursor = parent.into(),
@@ -133,7 +133,7 @@ fn oversize(limit: u64) -> String {
 /// [`read_opt`] with its own limit. With `named_size` a file above the limit is refused with
 /// [`oversize`] (the replace re-reads its target this way); without it the old message stays.
 fn read_within(path: &Path, limit: u64, named_size: bool) -> Result<Option<Vec<u8>>> {
-    match fs::metadata(path) {
+    match retrying_transient(|| fs::metadata(path)) {
         Ok(m) if m.is_file() && m.len() > limit && named_size => Err(oversize(limit)),
         Ok(m) if !m.is_file() || m.len() > limit => {
             Err("target is not a bounded regular file".into())
@@ -142,13 +142,43 @@ fn read_within(path: &Path, limit: u64, named_size: bool) -> Result<Option<Vec<u
             .map(Some)
             .map_err(|_| "target read failed".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(format!("target metadata unavailable ({e})")),
     }
 }
 
 fn cross_device(e: &std::io::Error) -> bool {
     // EXDEV (Linux/macOS errno 18) / ERROR_NOT_SAME_DEVICE (Windows 17).
     matches!(e.raw_os_error(), Some(18) | Some(17))
+}
+
+/// Retries a metadata or read call a few times while Windows reports a transient
+/// sharing or lock violation (os error 32/33): the runner's real-time scanner
+/// holds a file it was just handed, and the next try passes. Every other error,
+/// and every call on macOS and Linux, comes back on the first attempt unchanged.
+pub(crate) fn retrying_transient<T>(
+    mut call: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match call() {
+            Err(e) if transient_locked(&e) && attempt < 4 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10 * attempt as u64));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The Windows errors a real-time scanner produces while it holds a fresh file.
+#[cfg(windows)]
+fn transient_locked(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(32) | Some(33))
+}
+
+#[cfg(not(windows))]
+fn transient_locked(_e: &std::io::Error) -> bool {
+    false
 }
 
 /// Test builds only: `MOAI_TEST_PUBLISH_SYNC=skip` leaves out the two syncs of a publish, the
@@ -1106,6 +1136,38 @@ fn recover_in(root: &Path, receipt_id: &str, permission: &str, ask: HomeAsk) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_metadata_sentence_with_a_raw_os_error_keeps_the_io_classification() {
+        let message = format!(
+            "target metadata unavailable ({})",
+            std::io::Error::from_raw_os_error(5)
+        );
+        assert!(message.contains("target metadata unavailable"));
+        assert_eq!(
+            crate::contract::classify(&message),
+            crate::contract::Kind::Io
+        );
+        assert!(crate::contract::Kind::Io.retryable());
+    }
+
+    #[test]
+    fn the_retry_passes_the_first_success_through_and_returns_other_errors_at_once() {
+        let mut calls = 0;
+        let ok: std::io::Result<u32> = retrying_transient(|| {
+            calls += 1;
+            Ok(7)
+        });
+        assert_eq!(ok.unwrap(), 7);
+        assert_eq!(calls, 1);
+        let mut calls = 0;
+        let err: std::io::Result<u32> = retrying_transient(|| {
+            calls += 1;
+            Err(std::io::Error::from_raw_os_error(5))
+        });
+        assert!(err.is_err());
+        assert_eq!(calls, 1);
+    }
 
     /// A file above the limit of a replace is refused with its own message. The message names
     /// the limit, is not the stale-plan phrase (a size is not a changed target: the contract
