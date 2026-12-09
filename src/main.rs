@@ -1257,7 +1257,7 @@ fn launch(
             moai_cli::session::Resume::Id,
         )
     });
-    let resume = resume.or(o
+    let mut resume = resume.or(o
         .continue_conversation
         .then_some(moai_cli::session::Resume::Continue));
     let first_input = if o.leader {
@@ -1293,6 +1293,46 @@ fn launch(
             return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had"));
         }
     }
+    // SPEC-20261209-lane-name-resume: what a `-a` launch reads of the card ledger before it
+    // plans a name. REQ-5 (D-3) first: a start in the worktree a finished card (`done`,
+    // withdrawn or folded) recorded as its reservation worktree is refused, whatever name or
+    // resume option the caller gave. An unreadable ledger refuses nothing: the record is the
+    // refusal's proof.
+    if o.agent {
+        let here = std::env::current_dir()
+            .map_err(|_| "the current directory is unreadable".to_string())?;
+        if let Some((card, state)) =
+            moai_cli::card::resume_pick::finished_worktree_conflict(&here)
+        {
+            return Err(format!(
+                "cannot start a lane here: {card} ({state}) recorded this folder as its reservation worktree"
+            ));
+        }
+        // REQ-1, REQ-3, REQ-4 (D-1, D-2, D-6): a `-a` launch with no `--name` and no resume
+        // option resumes the one qualifying card, refuses two or more naming each, and plans
+        // a fresh name when there is none. A ledger or registry that cannot be read skips the
+        // pick with one stderr line and plans a fresh name (REQ-2).
+        if o.name.is_none() && resume.is_none() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            match moai_cli::card::resume_pick::scan(&here, now) {
+                Ok(moai_cli::card::resume_pick::Pick::One(candidate)) => {
+                    eprintln!("{}", moai_cli::card::resume_pick::resumed_line(&candidate));
+                    o.name = Some(candidate.holder_name);
+                    resume = Some(moai_cli::session::Resume::Id(candidate.holder));
+                }
+                Ok(moai_cli::card::resume_pick::Pick::Many(candidates)) => {
+                    return Err(moai_cli::card::resume_pick::refusal_lines(&candidates));
+                }
+                Ok(moai_cli::card::resume_pick::Pick::None) => {}
+                Err(why) => {
+                    let line = why.lines().next().unwrap_or_default();
+                    eprintln!("moai: resume pick skipped: {line}");
+                }
+            }
+        }
+    }
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
     // or `agent-<name>`, and the name is looked up machine-wide without making anything (REQ-5,
     // REQ-8); the claim itself is made further down, after every refusal that takes no lock. A
@@ -1324,6 +1364,18 @@ fn launch(
         }
         o.name = Some(plan.name);
         alternatives = plan.alternatives;
+    }
+    // SPEC-20261209-lane-name-resume REQ-9, REQ-10 (D-5): a role launch names its resolved
+    // configuration folder in one line before the host starts; one that cannot be resolved
+    // names the reason in that line's place, and the launch goes on. A dry run prints the
+    // same line (REQ-11), and the resolution writes nothing.
+    if first_input.is_some() {
+        match moai_cli::home_workdir::home().and_then(|home| {
+            moai_cli::host_home::resolve(moai_cli::host_home::Host::Claude, &home)
+        }) {
+            Ok(dir) => eprintln!("moai: config folder {}", dir.display()),
+            Err(reason) => eprintln!("moai: config folder cannot be resolved: {reason}"),
+        }
     }
     // Validate user configuration even for a CLI override. Resolution precedes host
     // composition. No advisor by default (user decision 2026-11-12, #2476), also with `-a` (user

@@ -177,15 +177,16 @@ fn launcher_proofs(
     holder_launcher_proof(project, &cur.holder, now)
 }
 
-/// The launcher proofs about the session `holder` alone: the same three facts [`launcher_proofs`]
-/// reads, for a caller that has no reservation in hand. The work limit leaves a card out of its
-/// count only on this proof (SPEC-20261206-dead-session-blockers REQ-1, REQ-2): `Err` names the
-/// first missing part, and every part that is missing, unknown or unreadable is an `Err`.
-pub(super) fn holder_launcher_proof(
+/// The launcher-exit proof about the session `holder` alone: the liveness lookup answers
+/// `launcher-exited` and the launcher lock file (`.live`) exists. The registry lease is not
+/// looked at (SPEC-20261209-lane-name-resume D-1: a restart happens inside the lease, so the
+/// launcher exit alone is the proof the resume pick judges). `Ok` names the holder's registry
+/// entry and carries the trace, so a caller that also needs the lease end reads it once.
+/// Every part that is missing, unknown or unreadable is an `Err` naming it.
+pub(super) fn holder_launcher_exit_proof(
     project: &Path,
     holder: &str,
-    now: i64,
-) -> Result<String, String> {
+) -> Result<(String, crate::lane_registry::LauncherTrace), String> {
     let (live, why) = crate::lane_registry::liveness_of_session(project, holder);
     let name = why["name"].as_str().unwrap_or("").to_string();
     match live {
@@ -203,8 +204,7 @@ pub(super) fn holder_launcher_proof(
     // The lookup above answers `launcher-exited` for every session that has no `.live` file:
     // one registered with `session-register` alone (a pane of a session manager, a plain `claude`) never had a
     // launcher, and is not gone for that. The launcher counts only when its lock file exists
-    // (and nobody holds it, the answer above) and the registry lease of the session has ended
-    // (SPEC-20261120-reclaim-dead-holder REQ-1; audit of the early reclaim, B1).
+    // (and nobody holds it, the answer above); the lease end rides along on the trace.
     let trace = crate::lane_registry::launcher_trace_of_session(project, holder).map_err(|e| {
         format!("the holder session's launcher record cannot be read, never a proof: {e}")
     })?;
@@ -215,6 +215,21 @@ pub(super) fn holder_launcher_proof(
              proven gone"
         ));
     }
+    Ok((name, trace))
+}
+
+/// The launcher proofs about the session `holder` alone: the same three facts [`launcher_proofs`]
+/// reads, for a caller that has no reservation in hand. The work limit leaves a card out of its
+/// count only on this proof (SPEC-20261206-dead-session-blockers REQ-1, REQ-2): the
+/// [`holder_launcher_exit_proof`] above with the registry-lease check layered on top of it
+/// (SPEC-20261120-reclaim-dead-holder REQ-1; audit of the early reclaim, B1). `Err` names the
+/// first missing part.
+pub(super) fn holder_launcher_proof(
+    project: &Path,
+    holder: &str,
+    now: i64,
+) -> Result<String, String> {
+    let (name, trace) = holder_launcher_exit_proof(project, holder)?;
     if trace.lease_until > now {
         return Err(format!(
             "the registry lease of the holder session {name} has not ended ({} s left)",

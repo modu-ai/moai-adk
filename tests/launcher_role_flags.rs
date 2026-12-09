@@ -898,7 +898,7 @@ mod config_folder {
                 let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
                 match fs::symlink_metadata(&p) {
                     Ok(m) if m.is_dir() => {
-                        let count = fs::read_dir(&p).map(|d| d.count()).unwrap_or(0);
+                        let count = fs::read_dir(&p).map(|d| d.count() as u64).unwrap_or(0);
                         out.push((format!("{rel}/"), count));
                         walk(root, &p, out);
                     }
