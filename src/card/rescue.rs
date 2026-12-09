@@ -367,7 +367,7 @@ fn screen(wt: &Path, entries: &[(&str, &str)]) -> Result<()> {
             continue;
         }
         let text = if *code == "??" {
-            untracked_text(&wt.join(path))
+            untracked_text(&wt.join(path), path)?
         } else {
             added_lines(wt, path)?
         };
@@ -386,24 +386,39 @@ fn screen(wt: &Path, entries: &[(&str, &str)]) -> Result<()> {
     Ok(())
 }
 
-/// The first bytes of an untracked regular file, lossy as text; empty for a link, a folder or
-/// anything that cannot be read (git stages a link as the link, not its target).
-fn untracked_text(path: &Path) -> String {
+/// The whole content of an untracked regular file, lossy as text (the bytes that `git add` would
+/// stage, never a prefix of them); empty for a link or a folder (git stages a link as the link,
+/// not its target). A file above `SCREEN_BYTES` or one that cannot be read is refused: a value
+/// past the cap would otherwise pass a screen that never read it.
+fn untracked_text(path: &Path, shown: &str) -> Result<String> {
     use std::io::Read as _;
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return String::new();
+    let unreadable = |why: &dyn std::fmt::Display| {
+        refuse(
+            "worktree",
+            format!("{shown} could not be read for the credential screen: {why}"),
+        )
     };
+    let meta = std::fs::symlink_metadata(path).map_err(|e| unreadable(&e))?;
     if !meta.is_file() {
-        return String::new();
+        return Ok(String::new());
     }
-    let Ok(file) = std::fs::File::open(path) else {
-        return String::new();
-    };
+    if meta.len() > SCREEN_BYTES {
+        return Err(refuse(
+            "worktree",
+            format!("{shown} is larger than {SCREEN_BYTES} bytes and cannot be screened for credentials; it is not committed"),
+        ));
+    }
     let mut bytes = Vec::new();
-    if file.take(SCREEN_BYTES).read_to_end(&mut bytes).is_err() {
-        return String::new();
+    std::fs::File::open(path)
+        .and_then(|file| file.take(SCREEN_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| unreadable(&e))?;
+    if bytes.len() as u64 > SCREEN_BYTES {
+        return Err(refuse(
+            "worktree",
+            format!("{shown} grew while it was read and cannot be screened; it is not committed"),
+        ));
     }
-    String::from_utf8_lossy(&bytes).into_owned()
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The lines a tracked file gains against `HEAD`, without their `+`.
@@ -414,6 +429,7 @@ fn added_lines(wt: &Path, path: &str) -> Result<String> {
             "diff",
             "HEAD",
             "-U0",
+            "--text",
             "--no-ext-diff",
             "--no-color",
             "--",
@@ -426,6 +442,12 @@ fn added_lines(wt: &Path, path: &str) -> Result<String> {
             format!("the change of {path} could not be read for the credential screen"),
         )
     })?;
+    if diff.len() as u64 > SCREEN_BYTES {
+        return Err(refuse(
+            "worktree",
+            format!("the change of {path} is larger than {SCREEN_BYTES} bytes and cannot be screened for credentials; it is not committed"),
+        ));
+    }
     Ok(diff
         .lines()
         .filter(|l| l.starts_with('+') && !l.starts_with("+++"))

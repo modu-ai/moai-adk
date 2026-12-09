@@ -620,6 +620,82 @@ fn ac5_a_clean_worktree_has_nothing_to_rescue() {
     assert_eq!(w.state(), before, "nothing changed");
 }
 
+/// REQ-7 (credential screen reads what is staged): a value past the size cap or inside a file
+/// that holds a NUL byte does not pass the screen, for an untracked and for a tracked file; a file
+/// above the cap is refused as unscreenable instead of read in part. Nothing is committed.
+#[test]
+fn a_credential_past_the_cap_or_in_a_binary_file_is_refused() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt);
+    w.end_lease(&card);
+    let token = token_shaped();
+
+    let mut big = vec![b'x'; 2 * 1024 * 1024 + 16];
+    big.extend_from_slice(format!("\ntoken = {token}\n").as_bytes());
+    fs::write(w.wt.join("big.txt"), &big).unwrap();
+    let before = w.state();
+    let m = w.refused_and_unchanged(
+        w.rescue_as_leader(&card, "1"),
+        "cannot be screened",
+        &before,
+    );
+    assert!(m.contains("big.txt"), "{m}");
+    assert!(!m.contains(&token), "{m}");
+    fs::remove_file(w.wt.join("big.txt")).unwrap();
+
+    let mut binary = vec![0u8, 1, 2, 0];
+    binary.extend_from_slice(format!("\ntoken = {token}\n").as_bytes());
+    fs::write(w.wt.join("blob.bin"), &binary).unwrap();
+    let before = w.state();
+    let m = w.refused_and_unchanged(w.rescue_as_leader(&card, "1"), "looks like", &before);
+    assert!(m.contains("blob.bin") && !m.contains(&token), "{m}");
+    fs::remove_file(w.wt.join("blob.bin")).unwrap();
+
+    let mut tracked = vec![0u8, 1, 2, 0];
+    tracked.extend_from_slice(format!("\ntoken = {token}\n").as_bytes());
+    fs::write(w.wt.join("a.txt"), &tracked).unwrap();
+    let before = w.state();
+    let m = w.refused_and_unchanged(w.rescue_as_leader(&card, "1"), "looks like", &before);
+    assert!(m.contains("a.txt") && !m.contains(&token), "{m}");
+}
+
+/// REQ-5, REQ-7 (dangerous path): an untracked link is committed as the link and never followed,
+/// so a credential-shaped line in its target is neither read nor committed, and the target file is
+/// untouched; a file whose name holds a space is committed under that name.
+#[test]
+fn a_link_is_committed_as_a_link_and_never_followed() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt);
+    w.end_lease(&card);
+    let outside = w.host.path().join("outside.txt");
+    let token = token_shaped();
+    fs::write(&outside, format!("token = {token}\n")).unwrap();
+    std::os::unix::fs::symlink(&outside, w.wt.join("link")).unwrap();
+    fs::write(w.wt.join("my file.txt"), "spaced\n").unwrap();
+
+    let out = result(&w.rescue_as_leader(&card, "1"));
+    assert_eq!(out["outcome"], json!("committed"), "{out}");
+    assert_eq!(out["files"]["added"], json!(2), "{out}");
+    let tree = git(&w.wt, &["ls-tree", "HEAD"]);
+    assert!(
+        tree.lines()
+            .any(|l| l.starts_with("120000 ") && l.ends_with("\tlink")),
+        "the link is a link in the tree: {tree}"
+    );
+    assert!(tree.contains("\tmy file.txt"), "{tree}");
+    assert!(
+        !tree.contains("outside.txt"),
+        "the target is not in the tree: {tree}"
+    );
+    assert_eq!(
+        fs::read_to_string(&outside).unwrap(),
+        format!("token = {token}\n"),
+        "the target is as it was"
+    );
+}
+
 /// AC-7 (REQ-1, REQ-11, REQ-12): the whole way out. A holder whose launcher exited left an
 /// uncommitted change; the new holder's `card reclaim` is refused and names `card rescue`; after
 /// the leader's rescue the same reclaim goes through with the lease still running, and the
