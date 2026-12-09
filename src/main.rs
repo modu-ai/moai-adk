@@ -135,6 +135,10 @@ struct LaunchOpts {
     /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
+    /// Use the named glm key for this launch only, ignoring the project's bound list; the
+    /// value is read from the vault, never printed.
+    #[arg(long, value_name = "NAME")]
+    key: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
     /// model is left out. None by default, also with `-a`; the user setting `launcher.advisor` can
     /// turn it on. May bill to usage credits.
@@ -1353,6 +1357,7 @@ fn launch(
         first_input: first_input.map(str::to_string),
         resume,
         claude_bin: "claude".into(),
+        key: o.key,
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
     // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
@@ -1585,6 +1590,7 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     first_input: None,
                     resume: None,
                     claude_bin,
+                    key: None,
                 },
                 dry_run,
             )
