@@ -6154,7 +6154,7 @@ const ROWS: &[Row] = &[
     ("src/key_vault.rs", "state_dir", 1, Class::Resolver, "returns the vault root; the key commands get their check at the command"),
     ("src/language.rs", "home_conversation", 1, Class::Read, "reads the recorded conversation language; writes nothing"),
     ("src/language.rs", "set_home_mode", 1, Class::Entry, "cli: language-set"),
-    ("src/participation.rs", "ask_consent", 1, Class::Read, "asks only where a state folder exists; writes through src/participation.rs::set"),
+    ("src/participation.rs", "consent_wanted", 1, Class::Read, "whether the question is wanted: no answer recorded and a state folder exists; ask_consent asks through it and writes through src/participation.rs::set"),
     ("src/participation.rs", "set", 1, Class::Entry, "cli: participation"),
     ("src/participation.rs", "state_file", 1, Class::Resolver, "returns the participation record; set and record_shown call the check before writing"),
     ("src/layout.rs", "apply_cli", 0, Class::Entry, "cli: layout-apply"),
