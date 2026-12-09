@@ -38,7 +38,7 @@
     ]
   },
   "work_flow": {
-    "flow": "m-flow",
+    "flow": "next-flow",
     "integration_branch": "NeXT"
   },
   "remote_copy": true,
@@ -92,5 +92,8 @@
     "skills/moai/references/source-manifest.json",
     "docs/design-review/appendix/operations/card.md",
     "tests/fixtures/help/*.txt"
-  ]
+  ],
+  "lane_run": {
+    "default": "nonstop"
+  }
 }

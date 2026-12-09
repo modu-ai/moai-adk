@@ -534,7 +534,7 @@ pub fn doctor(project: &Path) -> Result<Value> {
 /// `env` and `model` (#2936 R8) are managed only so the user's earlier values can be merged back
 /// on the user's say-so; they are never set by default.
 /// `worktree` (card C-70) is managed only as `{"baseRef": "head" | "fresh"}`, set when the user
-/// picks m-flow in `/moai project`.
+/// picks the local flow in `/moai project`.
 pub const MANAGED_SETTINGS: &[&str] = &[
     "outputStyle",
     "statusLine",
@@ -936,7 +936,7 @@ pub fn user_settings_desired_in(
 
 /// [`user_settings_desired_in`] for `--keep-owned` (card C-70): every key MoAI owns in that
 /// scope's file and the request does not name keeps its owned value, so a request that sets
-/// one key (m-flow's `worktree`) never drops another. Without the flag a key the request leaves
+/// one key (the flow's `worktree`) never drops another. Without the flag a key the request leaves
 /// out is removed, as before.
 pub fn user_settings_desired_keep_owned(
     project: &Path,
