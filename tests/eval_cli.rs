@@ -1037,7 +1037,7 @@ fn a_link_in_the_set_is_refused_not_followed() {
     // The set file itself is a link to a good file outside the state folder.
     let outside = w.project.join("elsewhere").join("cases-tuning.json");
     std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
-    std::fs::write(&outside, &json!([audit_case("pr9-b1")]).to_string()).unwrap();
+    std::fs::write(&outside, json!([audit_case("pr9-b1")]).to_string()).unwrap();
     std::fs::remove_file(dir.join("cases-tuning.json")).unwrap();
     symlink(&outside, dir.join("cases-tuning.json")).unwrap();
     refused(&w.run_set("audit"), &["cases-tuning.json", "a link"]);
