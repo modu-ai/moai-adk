@@ -21,6 +21,12 @@
 //! `recall_verdict`, the controls' over-flagging rate, the per-case descriptive counts with
 //! their roles and the records skipped for a missing ref. The token rule itself is tested
 //! in `src/ops/eval.rs`'s `mod tests` (AC-8).
+//!
+//! The two set READMEs are tested here too (REQ-11..REQ-13, AC-10): each names `moai eval
+//! run` and `moai eval score` for its set in place of the score-by-hand paragraph, carries
+//! the READY before-and-after score rule naming both sets, and states the rule's
+//! observe-only nature. They are read from the repository checkout like every doc-reading
+//! test (`tests/home_style_ownership_cli.rs` reads the style one the same way).
 
 mod common;
 
@@ -324,6 +330,44 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
     }
     out.sort();
     out
+}
+
+/// The text of a set's README, read from the repository checkout like every doc-reading
+/// test (`tests/home_style_ownership_cli.rs` reads the style one the same way).
+fn set_readme(set: &str) -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(".moai/evals")
+            .join(set)
+            .join("README.md"),
+    )
+    .unwrap()
+}
+
+/// The section `title` of a README: from the heading to the next `## ` heading or the end.
+fn readme_section(readme: &str, title: &str) -> String {
+    let start = readme
+        .find(title)
+        .unwrap_or_else(|| panic!("no `{title}` section in:\n{readme}"));
+    let rest = &readme[start + title.len()..];
+    let end = rest
+        .find("\n## ")
+        .map_or(readme.len(), |i| start + title.len() + i);
+    readme[start..end].to_string()
+}
+
+/// `s` with every whitespace run collapsed to one space: a pinned sentence must not depend
+/// on where the README's line wrap falls.
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The process-rule section both READMEs carry (REQ-12, REQ-13), on one line.
+fn score_rule(set: &str) -> String {
+    one_line(&readme_section(
+        &set_readme(set),
+        "## Scores before and after an instruction change",
+    ))
 }
 
 /// `run` takes the output folder on `--out`: the line is accepted for both sets (D-4).
@@ -1003,4 +1047,113 @@ fn a_link_in_the_set_is_refused_not_followed() {
     std::fs::create_dir_all(&outside_dir).unwrap();
     symlink(&outside_dir, &dir).unwrap();
     refused(&w.run_set("audit"), &["evals/audit", "a link"]);
+}
+
+/// AC-10 (REQ-11): each set README names `moai eval run` and `moai eval score` as the way to
+/// build the prompts and to score a findings file, in place of the score-by-hand paragraph,
+/// and describes the run as the dry-run it is — no network call, no model. The audit README
+/// names what its score reports; the ruler-not-truth sentence survives in both.
+#[test]
+fn the_readmes_name_the_run_and_score_commands_in_place_of_scoring_by_hand() {
+    for (set, run_line, score_line) in [
+        ("audit", "moai eval run audit", "moai eval score audit"),
+        ("style", "moai eval run style", "moai eval score style"),
+    ] {
+        let readme = one_line(&set_readme(set));
+        assert!(
+            readme.contains(run_line),
+            "the {set} README lacks `{run_line}`:\n{readme}"
+        );
+        assert!(
+            readme.contains(score_line),
+            "the {set} README lacks `{score_line}`:\n{readme}"
+        );
+        for piece in [
+            "--out",
+            "--findings",
+            "dry-run",
+            "no network call",
+            "no model",
+        ] {
+            assert!(
+                readme.contains(piece),
+                "the {set} README lacks {piece}:\n{readme}"
+            );
+        }
+        assert!(
+            !readme.contains("score by hand"),
+            "the {set} README still scores by hand:\n{readme}"
+        );
+        assert!(
+            readme.contains("a ruler for comparing runs, not a truth"),
+            "the {set} README lost the ruler sentence:\n{readme}"
+        );
+    }
+    // The gone instruction sentences: the audit hand-scoring paragraph and the style
+    // "no `moai` command yet" paragraph.
+    let audit = one_line(&set_readme("audit"));
+    assert!(
+        !audit.contains("Until a `moai` command replaces it"),
+        "the audit README still defers to a future command:\n{audit}"
+    );
+    let style = one_line(&set_readme("style"));
+    assert!(
+        !style.contains("No `moai` command runs a model against these files"),
+        "the style README still waits for a command:\n{style}"
+    );
+    // The audit score report's pieces, as the README names them.
+    for piece in [
+        "held-out",
+        "recall_raw",
+        "recall_verdict",
+        "over-flagging",
+        "per-case",
+    ] {
+        assert!(audit.contains(piece), "the audit README lacks {piece}");
+    }
+}
+
+/// AC-10 (REQ-12): each README carries the process rule in its own section — a head whose
+/// diff changes skill or agent instructions carries the before and after eval scores of
+/// both sets in its READY note, and the review names a drop between the two scores.
+#[test]
+fn the_readmes_carry_the_ready_score_rule_for_both_sets() {
+    for set in ["audit", "style"] {
+        let rule = score_rule(set);
+        for piece in [
+            "changes skill or agent instructions",
+            "before and after",
+            "READY note",
+            "both sets",
+            "the audit set and the style set",
+            "names a drop between the two scores",
+        ] {
+            assert!(
+                rule.contains(piece),
+                "the {set} README's rule lacks {piece}:\n{rule}"
+            );
+        }
+    }
+}
+
+/// AC-10 (REQ-13): the rule is observe-only in both READMEs — nothing refuses a READY note
+/// that lacks its scores, and the switch that would make a missing score line or a drop
+/// block the submission stays off until a recorded decision turns it on.
+#[test]
+fn the_score_rule_is_observe_only_until_a_recorded_decision() {
+    for set in ["audit", "style"] {
+        let rule = score_rule(set);
+        for piece in [
+            "observe-only",
+            "nothing refuses a READY note that lacks its scores",
+            "a missing score line or a drop",
+            "block the submission",
+            "stays off until a recorded decision",
+        ] {
+            assert!(
+                rule.contains(piece),
+                "the {set} README's rule lacks {piece}:\n{rule}"
+            );
+        }
+    }
 }
