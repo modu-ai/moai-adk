@@ -76,6 +76,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `.moai/specs/SPEC-20261209-card-overlap-merge-tree/spec.md`
 - write: `src/card/overlap.rs`(새 파일), `src/card/mod.rs`, `src/ops/card.rs`(새 하위 명령과 도움말), `src/card/dispatch.rs`(`landing_overlaps`), `src/card/land/batch.rs`(충돌 이유), `src/card/land.rs`(`stale_base`의 `join`)
 - write: `tests/card_overlap_cli.rs`(새 파일), 도움말 골든이 바뀌면 그 골든
+- write(구현 중 발견, 2026-12-09): 카드 테스트는 `tests/card/` 영역 크레이트의 모듈이라(`tests/areas.toml`, `tests/test_area_layout.rs`가 옮겨진 영역의 최상위 파일을 막아요) 위 `tests/card_overlap_cli.rs`는 `tests/card/card_overlap_cli.rs`와 `tests/card/main.rs`의 모듈 한 줄로 읽어요. 위 verify 명령은 영역 표가 `--test card -E 'test(/card_overlap_cli::…/)'`로 풀어요. `tests/card/card_land_boundary_cli.rs`는 `stale_base` 문구를 글자까지 고정한 테스트라 REQ-11의 `join:` 말을 기대값에 더해요.
 - read-only: `src/bundle.rs`(`conflict`의 호출 모양), `src/ledger/scope_return.rs`, `src/ledger/reservation.rs`, `src/profile.rs`
 - forbidden: `src/hook_bash_boundary.rs`, `CLAUDE.md`, `skills/moai/**`, `.moai/project.yaml`, 랜딩 판정과 tier 바닥 규칙, 게이트를 약하게 하는 변경
 

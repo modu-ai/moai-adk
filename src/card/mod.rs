@@ -45,6 +45,7 @@ pub mod landed;
 pub mod note_terms;
 pub mod offer;
 pub mod orchestrate;
+pub mod overlap;
 pub mod precheck;
 pub mod query;
 pub mod ready_leftovers;

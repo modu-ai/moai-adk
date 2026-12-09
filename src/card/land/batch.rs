@@ -630,6 +630,16 @@ fn join(
         let tree = match landcore::merge_tree_text(project, &cursor, &item.head) {
             Ok(text) => text.lines().next().unwrap_or("").trim().to_string(),
             Err(why) => {
+                // A conflict says which paths and which card or tip it conflicts with; any other
+                // failure keeps git's own text (SPEC-20261209-card-overlap-merge-tree REQ-10).
+                let before: Vec<(&str, &str)> = out
+                    .iter()
+                    .map(|c: &Candidate| (c.item.name.as_str(), c.item.head.as_str()))
+                    .collect();
+                let why = super::super::overlap::conflict_reason(
+                    project, tip, &cursor, &item.name, &item.head, &before,
+                )
+                .unwrap_or(why);
                 bad.push((item.clone(), format!("join_failed: {why}")));
                 continue;
             }

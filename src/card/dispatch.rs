@@ -447,6 +447,17 @@ pub fn scope(
             base.insert(key.clone(), value.clone());
         }
     }
+    // The cards in review that changed files the new paths cover: their reservations gave the
+    // scope back, so `overlaps` cannot name them (SPEC-20261209-card-overlap-merge-tree REQ-9).
+    let covered: Vec<String> = match outcome.get("added").and_then(Value::as_array) {
+        Some(added) => added
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        None => new.clone(),
+    };
+    answer["landing_overlaps"] =
+        super::overlap::landing_overlaps(project, ledger.conn(), card_id, &covered);
     Ok(answer)
 }
 
@@ -659,10 +670,13 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
     // The take is made whatever other cards reserve; the overlaps are only reported.
     let overlaps = reservation::overlaps(ledger.conn(), r.acquired_at, card_id, &r.write_scope)
         .map_err(|e| e.to_string())?;
+    // The cards in review gave their scope back, so `overlaps` cannot name them; the files their
+    // branches changed can (SPEC-20261209-card-overlap-merge-tree REQ-9).
+    let landing = super::overlap::landing_overlaps(project, ledger.conn(), card_id, &r.write_scope);
     Ok(json!({
         "action": "take", "project_id": id, "reservation": reservation_json(&r),
         "state": "active", "spec": spec, "scope_source": source.word(), "warnings": warnings,
-        "overlaps": overlaps_json(&overlaps), "writes": true,
+        "overlaps": overlaps_json(&overlaps), "landing_overlaps": landing, "writes": true,
     }))
 }
 

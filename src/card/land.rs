@@ -629,12 +629,15 @@ fn land_inner(
                 follow::plan(project, &full, &branch, &tip, req.head).map_err(conflict)?;
         }
         Standing::Stale => {
+            // Whether the join is clean, before any worktree is made for it
+            // (SPEC-20261209-card-overlap-merge-tree REQ-11).
+            let join = super::overlap::join_note(project, &tip, req.head);
             return Err(conflict(format!(
                 "stale_base: the integration tip {tip} is not on the first-parent line of {}: \
                  a merge with the tip as its first parent passes — from a fresh worktree at the \
-                 tip run `git merge --no-ff <head>`, then land that merge head",
+                 tip run `git merge --no-ff <head>`, then land that merge head ({join})",
                 req.head
-            )))
+            )));
         }
     }
     // A join candidate is landed from the commit it was made on: its first parent is the tip read
