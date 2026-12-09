@@ -72,7 +72,10 @@ pub fn refusal_lines(candidates: &[Candidate]) -> String {
 /// profile or no ledger (no cards to read); `Err` names what could not be read. `home`
 /// names the HOME the ledger lives under; `None` resolves it from the environment, the way
 /// the launcher runs.
-fn open_ledger_at(project: &Path, home: Option<&Path>) -> Result<Option<crate::ledger::ReadLedger>, String> {
+fn open_ledger_at(
+    project: &Path,
+    home: Option<&Path>,
+) -> Result<Option<crate::ledger::ReadLedger>, String> {
     let ledger = |why: String| format!("card ledger cannot be read: {why}");
     let root = crate::lane_registry::worktree_of(project)
         .map_or_else(|| project.to_path_buf(), PathBuf::from);
