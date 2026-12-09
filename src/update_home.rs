@@ -270,29 +270,43 @@ mod tests {
         std::fs::create_dir_all(moai.join("cache")).unwrap();
         std::fs::write(moai.join("user-assets.json"), "{}").unwrap();
         std::fs::write(moai.join("state/active-sessions.json"), "[]").unwrap();
-        let token = plan(&home).unwrap().token().unwrap().to_string();
-        for bad in ["home:0000000000000000", "cleanup:aaaaaaaaaaaaaaaa", ""] {
-            let e = apply(&home, bad, "unit test").unwrap_err();
-            assert!(e.contains("home token"), "{e}");
+        let preview = plan(&home).unwrap();
+        let token = preview.token().map(|t| t.to_string());
+        if let Some(token) = token {
+            // unix: the preview carries a token — a wrong one writes nothing, a stale one is
+            // refused, the fresh one moves the Go items and names the revert.
+            for bad in ["home:0000000000000000", "cleanup:aaaaaaaaaaaaaaaa", ""] {
+                let e = apply(&home, bad, "unit test").unwrap_err();
+                assert!(e.contains("home token"), "{e}");
+                assert!(moai.join("cache").is_dir() && !home.join(".moai-go-retired").exists());
+            }
+            // A new retire candidate appeared after the preview: the token is stale.
+            std::fs::create_dir_all(moai.join("logs")).unwrap();
+            assert!(apply(&home, &token, "unit test").is_err());
+            assert!(moai.join("cache").is_dir());
+            // The fresh token moves the Go items and names the revert. An entry that stays
+            // appearing in between (the layer's own writes are such) does not stale it.
+            let token = plan(&home).unwrap().token().unwrap().to_string();
+            std::fs::write(moai.join("appeared-later"), "x").unwrap();
+            let r = apply(&home, &token, "unit test").unwrap();
+            assert_eq!(r["state"], json!("applied"), "{r}");
+            assert!(!moai.join("cache").exists() && moai.join("appeared-later").is_file());
+            let revert = r["revert"].as_str().unwrap();
+            assert!(revert.contains(&format!("--stamp {}", r["stamp"].as_str().unwrap())));
+            assert!(
+                revert.contains(&format!("--home {}", home.display())),
+                "{revert}"
+            );
+        } else {
+            // Windows fail-closed (no process-table source): the plan offers no token, so
+            // nothing can be confirmed and nothing moves (decision 141's fail-closed chain).
+            assert_eq!(
+                preview.to_json().unwrap()["action"],
+                json!("none"),
+                "{preview:?}"
+            );
             assert!(moai.join("cache").is_dir() && !home.join(".moai-go-retired").exists());
         }
-        // A new retire candidate appeared after the preview: the token is stale.
-        std::fs::create_dir_all(moai.join("logs")).unwrap();
-        assert!(apply(&home, &token, "unit test").is_err());
-        assert!(moai.join("cache").is_dir());
-        // The fresh token moves the Go items and names the revert. An entry that stays
-        // appearing in between (the layer's own writes are such) does not stale it.
-        let token = plan(&home).unwrap().token().unwrap().to_string();
-        std::fs::write(moai.join("appeared-later"), "x").unwrap();
-        let r = apply(&home, &token, "unit test").unwrap();
-        assert_eq!(r["state"], json!("applied"), "{r}");
-        assert!(!moai.join("cache").exists() && moai.join("appeared-later").is_file());
-        let revert = r["revert"].as_str().unwrap();
-        assert!(revert.contains(&format!("--stamp {}", r["stamp"].as_str().unwrap())));
-        assert!(
-            revert.contains(&format!("--home {}", home.display())),
-            "{revert}"
-        );
     }
 
     #[test]

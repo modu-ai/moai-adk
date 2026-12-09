@@ -580,18 +580,31 @@ mod tests {
 
     #[test]
     fn lists_are_expanded_and_normalized() {
-        let home = Path::new("/home/u");
+        // Every fixture path is spelled against `home` (`~/…`), because a prefix-less path is
+        // not absolute on Windows and the product's `absolute()` drops such entries there.
+        // The home sits under a root that exists on no platform, so the repos side's
+        // canonical() finds no existing prefix to resolve and answers the path as written —
+        // on macOS `/home` is an automounter mount that would otherwise rewrite the value.
+        let home = Path::new(if cfg!(windows) {
+            r"Q:\nonexistent-moai-c82\home\u"
+        } else {
+            "/nonexistent-moai-c82/home/u"
+        });
         let c = parse(
-            "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\", \"~\", \"/tmp/x/../y\", \"relative/dir\"]\n\
-             [hooks.primary_checkout]\nenabled = true\nrepos = [\"/no/such/repo/./a\"]\nallow_commands = [\"  git switch main  \"]\n",
+            "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\", \"~\", \"~/tmp/x/../y\", \"relative/dir\"]\n\
+             [hooks.primary_checkout]\nenabled = true\nrepos = [\"~/no/such/repo/./a\"]\nallow_commands = [\"  git switch main  \"]\n",
             home,
         );
+        let home_s = home.to_string_lossy().into_owned();
+        let want_claude = format!("{home_s}/.claude");
+        let want_tmp = format!("{home_s}/tmp/y");
+        let want_repo = format!("{home_s}/no/such/repo/a");
         assert!(same_paths(
             &c.outside.unwrap().allow,
-            &["/home/u/.claude", "/home/u", "/tmp/y"]
+            &[want_claude.as_str(), home_s.as_str(), want_tmp.as_str()]
         ));
         let p = c.primary.unwrap();
-        assert!(same_paths(&p.repos, &["/no/such/repo/a"]));
+        assert!(same_paths(&p.repos, &[want_repo.as_str()]));
         assert_eq!(p.allow_commands, vec!["git switch main".to_string()]);
         // #2878 E2: absent means none.
         assert!(p.deny_commits_on.is_empty());
