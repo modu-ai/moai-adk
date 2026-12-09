@@ -77,7 +77,7 @@ pub fn run(input: &Value, cwd: &Path, rule: &EditRule) -> Option<String> {
 
 /// The git top level of `cwd` (one scrubbed `git rev-parse`), else `cwd`; a real path.
 fn project_root(cwd: &Path) -> PathBuf {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .stdin(Stdio::null())

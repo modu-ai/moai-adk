@@ -199,7 +199,7 @@ struct Tracked {
 /// the paths in scope are decoded, so a file name outside the MoAI folders, whatever its
 /// encoding, never stops the check.
 fn tracked(project: &Path) -> Result<Tracked> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("-C")
         .arg(project)
         .args(["--no-optional-locks", "ls-files", "-z"]);

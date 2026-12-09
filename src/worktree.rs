@@ -210,7 +210,7 @@ pub fn not_written() -> Value {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .args(args)
@@ -228,7 +228,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> Result<bool> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.args(args)
         .current_dir(dir)

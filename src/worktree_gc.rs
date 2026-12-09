@@ -405,7 +405,7 @@ fn examination_key(wt: &Path, now: u64) -> (bool, Reverse<u64>, Reverse<usize>) 
 }
 
 pub(crate) fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -421,7 +421,7 @@ pub(crate) fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// `Some(true)` when `head` is an ancestor of (or equal to) `tip`, `Some(false)` when not.
 fn merged(primary: &Path, head: &str, tip: &str) -> Option<bool> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let st = cmd
         .arg("--no-optional-locks")
@@ -466,7 +466,7 @@ pub fn squash_merged(primary: &Path, head: &str, tip: &str) -> Option<bool> {
     if paths.is_empty() {
         return Some(false);
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let st = cmd
         .arg("--no-optional-locks")
@@ -2461,7 +2461,7 @@ fn act_on(
                 return Err(format!("refused: {why}"));
             }
         }
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
         match cmd
             .arg("-C")
@@ -2754,7 +2754,7 @@ pub fn apply_remove_place(
     )
     .map(|s| PathBuf::from(s.trim()))
     .ok_or("not inside a git work tree")?;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let (prune_ok, detail) = match cmd.arg("-C").arg(&top).args(["worktree", "prune"]).output() {
         Ok(o) if o.status.success() => (true, "ok".to_string()),
@@ -3446,7 +3446,7 @@ mod tests {
 
     #[cfg(unix)]
     fn gc_git(dir: &Path, args: &[&str]) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
         let ok = cmd
             .args([

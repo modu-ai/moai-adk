@@ -271,7 +271,7 @@ fn delete_one(
         Ok(_) => {}
         Err(e) => return Err(("refused", e)),
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")

@@ -230,7 +230,7 @@ fn state_of(ledger: &WriteLedger, card_id: i64) -> Result<String> {
 
 /// True when `head` is an ancestor of (or equal to) the commit `reference` names.
 fn inside(project: &Path, head: &str, reference: &str) -> Result<bool> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let status = cmd
         .arg("-C")

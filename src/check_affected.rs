@@ -2775,7 +2775,7 @@ pub struct Facts {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     unnumbered(&mut cmd);
     let o = cmd
@@ -5010,7 +5010,7 @@ pub(crate) mod name_fixture {
         [[bin]]\nname = \"moai\"\npath = \"src/main.rs\"\n";
 
     fn git(root: &Path, home: &Path, args: &[&str]) -> String {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd
             .env("HOME", home)

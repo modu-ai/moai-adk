@@ -34,7 +34,7 @@ pub trait WorktreeProbe {
 pub struct GitProbe;
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")

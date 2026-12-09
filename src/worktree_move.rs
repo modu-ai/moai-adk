@@ -102,7 +102,7 @@ pub fn read_observations(path: Option<&Path>) -> Result<Observations> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -576,7 +576,7 @@ pub fn apply(
             }
             fs::create_dir_all(&project_root)
                 .map_err(|e| format!("could not create {}: {e}", project_root.display()))?;
-            let mut cmd = Command::new("git");
+            let mut cmd = Command::new(crate::program::resolve("git"));
             scrub_git_env(&mut cmd);
             let o = cmd
                 .arg("-C")
@@ -596,7 +596,7 @@ pub fn apply(
             if verify(&primary, &src, &dst, head, branch) {
                 return Ok("moved");
             }
-            let mut cmd = Command::new("git");
+            let mut cmd = Command::new(crate::program::resolve("git"));
             scrub_git_env(&mut cmd);
             let _ = cmd
                 .arg("-C")

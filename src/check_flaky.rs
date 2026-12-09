@@ -268,7 +268,7 @@ fn plain_binary(s: &str) -> bool {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd.args(args).current_dir(dir).output().ok()?;
     out.status
@@ -383,7 +383,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     ) else {
         return Mode::Full("earlier_head_unknown".to_string());
     };
-    let mut ancestry = Command::new("git");
+    let mut ancestry = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut ancestry);
     let ancestor = ancestry
         .args(["merge-base", "--is-ancestor", &from, &facts.head])

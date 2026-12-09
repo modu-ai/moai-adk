@@ -161,7 +161,7 @@ fn collect_evidence(worktree_path: &str) -> Value {
         });
     }
     let git_read = |args: &[&str]| -> String {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.arg("--no-optional-locks").arg("-C").arg(dir).args(args);
         identity::scrub_git_env(&mut cmd);
         let out = cmd

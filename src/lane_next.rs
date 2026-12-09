@@ -3216,7 +3216,7 @@ mod tests {
         };
         // A full read with nothing to do: an empty card list from GitHub, and a git folder so
         // the goal file is readable too (`partial` stays empty).
-        let mut init = std::process::Command::new("git");
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
         init.args(["init", "-q"]).current_dir(dir.path());
         crate::identity::scrub_git_env(&mut init);
         assert!(init.status().unwrap().success());
@@ -3293,7 +3293,7 @@ mod tests {
     fn a_run_can_keep_its_offer_and_count_its_reads() {
         use crate::lane_idle::IdleBudget;
         let dir = tempfile::TempDir::new().unwrap();
-        let mut init = std::process::Command::new("git");
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
         init.args(["init", "-q"]).current_dir(dir.path());
         crate::identity::scrub_git_env(&mut init);
         assert!(init.status().unwrap().success());
@@ -3334,7 +3334,7 @@ mod tests {
     #[test]
     fn the_offer_lease_runs_from_the_clock_of_the_run() {
         let dir = tempfile::TempDir::new().unwrap();
-        let mut init = std::process::Command::new("git");
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
         init.args(["init", "-q"]).current_dir(dir.path());
         crate::identity::scrub_git_env(&mut init);
         assert!(init.status().unwrap().success());

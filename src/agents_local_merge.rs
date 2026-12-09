@@ -1001,7 +1001,7 @@ pub(crate) fn hidden_files_warning_except(
 /// The exit code of `git -C <root> <args>`, or `None` when git cannot run. Nothing is printed.
 fn git_code(root: &Path, args: &[&str]) -> Option<i32> {
     use std::process::{Command, Stdio};
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("-C")
         .arg(root)

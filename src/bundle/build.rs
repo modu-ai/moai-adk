@@ -25,7 +25,7 @@ struct Writer<'a> {
 
 impl Writer<'_> {
     fn run(&self, args: &[&str]) -> Result<Out> {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let o = cmd
             .args(args)

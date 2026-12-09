@@ -63,7 +63,7 @@ fn refused(detail: String) -> String {
 /// One git call in `dir` with the inherited git variables removed: the exit success, stdout and
 /// the line of stderr that says why it failed.
 fn git(dir: &Path, args: &[&str]) -> (bool, String, String) {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(args)
         .current_dir(dir)
         .stdin(Stdio::null())

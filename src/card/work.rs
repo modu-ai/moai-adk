@@ -1039,7 +1039,7 @@ fn mflow_landing(
         );
     };
     let git_out = |args: &[&str]| -> Result<String> {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.arg("-C").arg(project).args(args);
         crate::identity::scrub_git_env(&mut cmd);
         let o = cmd
@@ -1055,7 +1055,7 @@ fn mflow_landing(
         Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     let tip = git_out(&["rev-parse", "--verify", &branch])?;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("-C")
         .arg(project)
         .args(["merge-base", "--is-ancestor", &head, &tip]);

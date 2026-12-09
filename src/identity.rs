@@ -117,7 +117,7 @@ pub(crate) fn failure_summary(stderr: &[u8]) -> String {
 /// SPEC-20261124-identity-home-arg REQ-32..34; git(1), FILES and ENVIRONMENT). No environment
 /// variable named HOME is read here.
 fn rev_parse(dir: &Path, args: &[&str], home: Option<&Path>, process_home: Option<&Path>) -> Git {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
@@ -407,7 +407,7 @@ mod tests {
     use std::{fs, path::Path, process::Command};
 
     fn init(dir: &Path) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.arg("-C").arg(dir).args(["init", "-q"]);
         scrub_git_env(&mut cmd);
         assert!(cmd.status().unwrap().success());
@@ -514,7 +514,7 @@ mod scrub_tests {
     /// (`trace2.normalTarget` and its siblings) would otherwise turn the trace on again.
     #[test]
     fn the_trace2_targets_are_switched_off_for_the_child() {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
         let envs: Vec<_> = cmd.get_envs().collect();
         for name in ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
@@ -591,7 +591,7 @@ pub(crate) mod linked_home_test {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.args([
             "-c",
             "user.name=test",

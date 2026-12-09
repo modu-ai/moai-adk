@@ -229,7 +229,7 @@ pub struct Probe {
 
 /// Exit code and stdout of `git -C dir args`; `Err` only when git cannot be started.
 fn git_code(dir: &Path, args: &[&str]) -> Result<(i32, String)> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")
@@ -969,7 +969,7 @@ mod probe_tests {
 
     /// `git` with the fixture guards; returns trimmed stdout, panics on failure.
     pub(super) fn git(dir: &Path, args: &[&str]) -> String {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd
             .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])

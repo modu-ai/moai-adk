@@ -354,7 +354,7 @@ fn now() -> u64 {
 }
 
 fn git(top: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .args(args)

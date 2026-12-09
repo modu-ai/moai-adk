@@ -1597,7 +1597,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path();
         let git = |args: &[&str]| {
-            let mut cmd = std::process::Command::new("git");
+            let mut cmd = std::process::Command::new(crate::program::resolve("git"));
             cmd.arg("-C").arg(project).args(args);
             crate::identity::scrub_git_env(&mut cmd);
             let out = cmd.output().unwrap();
@@ -1636,7 +1636,7 @@ mod tests {
     /// A throwaway repository with a lane registry that holds `entries` (file name and JSON text).
     fn registry(entries: &[(&str, String)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         cmd.arg("-C")
             .arg(dir.path())
             .args(["init", "-q", "-b", "main"]);

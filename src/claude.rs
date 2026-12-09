@@ -1486,7 +1486,7 @@ pub fn current_settings(project: &Path) -> Result<Map<String, Value>> {
 /// `git check-ignore`): a tracked file that matches an ignore pattern is `not_ignored`. The
 /// caller's git environment is scrubbed so PROJECT is the repository read (#2054).
 fn settings_ignored(root: &Path, file: &str) -> &'static str {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(root)
@@ -1523,7 +1523,7 @@ fn worktree_sessions(ignored: &str) -> &'static str {
 pub(crate) fn settings_reach(root: &Path) -> (&'static str, &'static str) {
     // Same answer as `settings_ignored`, but a repository's own fsmonitor program never runs for
     // it: the secret deny preview starts no program the repository configures.
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(root)
         .args(["check-ignore", "-q", "--", SETTINGS_FILE]);
