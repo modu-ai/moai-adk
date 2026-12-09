@@ -309,6 +309,8 @@ Checks
   parity-check                     Compare a template and its generated files
   plan-admit                       Admit a plan to a run
   run-verify                       Re-check a run's pinned verification
+  eval                             Run the tracked evaluation sets or score
+                                   their findings
 Internal
   statusline                       Render the Claude Code status line
   hook-receipt                     Record one hook receipt line

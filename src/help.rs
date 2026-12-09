@@ -297,6 +297,7 @@ pub const GROUPS: &[Group] = &[
             ("parity-check", false),
             ("plan-admit", false),
             ("run-verify", false),
+            ("eval", false),
         ],
     },
     Group {
@@ -726,6 +727,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("audit-reduce", &["audit-reduce . < request.json"]),
     ("parity-check", &["parity-check template generated"]),
     ("plan-admit", &["plan-admit . < request.json"]),
+    ("eval", &["eval run audit --out target/eval/audit", "eval score audit --findings findings.json"]),
     ("run-verify", &["run-verify . < request.json"]),
     ("statusline", &["statusline < session.json"]),
     ("hook-receipt", &["hook-receipt --host claude < hook.json"]),
