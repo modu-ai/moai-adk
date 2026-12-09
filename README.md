@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset" width="720" />
+
 # MoAI ADK
 
 **Plan, build, verify and review with Claude Code: one shared `moai` skill, a local card ledger, and an independent review before every change lands.**

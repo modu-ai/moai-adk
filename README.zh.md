@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画" width="720" />
+
 # MoAI ADK
 
 **用 Claude Code 计划、构建、验证和评审：一个共用的 `moai` skill、一份本地卡片账本，以及每项改动落地前的独立评审。**

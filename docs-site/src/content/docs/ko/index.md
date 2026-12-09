@@ -11,8 +11,10 @@ hero:
     - text: 동작 방식
       link: /ko/concepts/how-it-works/
       variant: secondary
-source_blob: "a6b9703f942dc39d205f1cf418ca7971da513702"
+source_blob: "0b3ebdeb19fe759e7c08e45cacc11be5dcc2f34e"
 ---
+
+![MoAI-ADK(Agentic Development Kit): 해 질 녘 해안에 선 모아이 석상을 그린 픽셀 아트](../../../assets/moai-adk-og.jpg)
 
 MoAI-ADK는 모두의AI(MoAI)가 만든 오픈 소스 **agentic development kit**(에이전트 개발 키트)입니다. 하나의 워크플로, 즉 **읽기(Read) → 계획(Plan) → 실행(Run) → 검증(Verify) → 리뷰(Review) → 동기화(Sync)** 여섯 단계를 Claude Code 안에서 공유 `moai` **스킬**(워크플로를 돌리기 위해 Claude Code가 읽어 들이는 지침 패키지) 하나로 돌리고, 카드 장부는 로컬 카드가 맡습니다. 모든 단계는 증거를 남깁니다. 실행된 명령어, 그 출력과 종료 코드를 다음에 읽는 사람이 찾을 수 있는 곳에 기록합니다. 그래서 요청 하나가 끝나면 남는 것은 주장이 아니라 기록된 결과입니다. 체크는 그 명령어가 실제로 실행되고 그 출력이 확인됐을 때만 통과한 것으로 셉니다.
 

@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK(Agentic Development Kit): 해 질 녘 해안에 선 모아이 석상을 그린 픽셀 아트" width="720" />
+
 # MoAI ADK
 
 **Claude Code로 계획하고, 만들고, 검증하고, 리뷰합니다. 공통 `moai` 스킬 하나, 로컬 카드 장부, 그리고 모든 변경이 랜딩되기 전의 독립 리뷰.**

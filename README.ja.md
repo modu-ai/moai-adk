@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK（Agentic Development Kit）: 夕暮れの海岸に立つモアイ像のピクセルアート" width="720" />
+
 # MoAI ADK
 
 **Claude Code で計画し、作り、検証し、レビューします。共通の `moai` スキル 1 つ、ローカルのカード台帳、そしてどの変更もランディングする前の独立したレビュー。**

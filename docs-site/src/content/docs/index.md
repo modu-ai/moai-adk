@@ -13,6 +13,8 @@ hero:
       variant: secondary
 ---
 
+![MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset](../../assets/moai-adk-og.jpg)
+
 MoAI-ADK is an open-source **agentic development kit** by 모두의AI ("everyone's AI"): a kit that runs one workflow — **read → plan → run → verify → audit → sync** — inside Claude Code through a single shared `moai` **skill** (the instruction package Claude Code loads so it can run the workflow), with local cards as the work ledger. Every step leaves evidence — the command that ran, its output, its exit code, recorded where the next reader can find it — so the end of a request is a recorded result, not a claim. A check counts as passed only when its command ran and its output was seen.
 
 ## Why MoAI-ADK

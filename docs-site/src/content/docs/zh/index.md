@@ -11,8 +11,10 @@ hero:
     - text: 工作原理
       link: /zh/concepts/how-it-works/
       variant: secondary
-source_blob: "a6b9703f942dc39d205f1cf418ca7971da513702"
+source_blob: "0b3ebdeb19fe759e7c08e45cacc11be5dcc2f34e"
 ---
+
+![MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画](../../../assets/moai-adk-og.jpg)
 
 MoAI-ADK 是 모두의AI（MoAI）打造的开源 **agentic development kit（代理开发套件）**。它在 Claude Code 中通过一个共享的 `moai` **技能**（Claude Code 为运行工作流而加载的指令包）运行一条工作流 — **读取（Read）→ 计划（Plan）→ 执行（Run）→ 验证（Verify）→ 评审（Audit）→ 同步（Sync）** — 并用本地卡片作为工作台账。每个阶段都会留下证据 — 执行过的命令、它的输出和退出码，记录在下一位读者能找到的地方。所以一个请求结束时留下的是记录在案的结果，而不是一句口头声称。只有当检查命令真正运行过、输出真正看过，这项检查才算通过。
 
