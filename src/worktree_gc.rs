@@ -1478,6 +1478,13 @@ pub struct Pace {
     /// and `worktree-remove-apply` turn it on, so `worktree-gc-plan`/`-apply`, `card land`,
     /// `optimize` and `hygiene` stay as before.
     pub remove_place: bool,
+    /// SPEC-20261209-card-land-removes-card-worktree (D-3): pairs of a worktree path and the
+    /// branch a reservation row of the closing card names for it. A direct child of the primary
+    /// checkout's `.claude/worktrees/` that is no fixed slot and matches a pair (the same
+    /// canonical path, HEAD attached to that branch) is proven kit-made and planned for removal
+    /// under the guards of [`Pace::remove_place`]; every other worktree is planned as before.
+    /// `None` by default: only the landing cleanup of a closing card sets it.
+    pub place_removal: Option<Vec<(PathBuf, String)>>,
 }
 
 /// The home worktree folder and the Go generation's folder (#2811), each as written and as
