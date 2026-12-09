@@ -56,16 +56,17 @@ pub fn resolve(name: &str) -> String {
 #[cfg(unix)]
 fn is_program_file(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    fs::symlink_metadata(path)
+    // Follow symlinks: execvp spawns what a symlink points at, and a first-on-PATH git
+    // that is a symlink (the macOS CI runner's homebrew git) must resolve (card C-913).
+    // A dangling link fails the read and stays unresolved.
+    fs::metadata(path)
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
 }
 
 #[cfg(not(unix))]
 fn is_program_file(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|m| m.is_file())
-        .unwrap_or(false)
+    fs::metadata(path).map(|m| m.is_file()).unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -108,5 +109,35 @@ mod tests {
         assert!(!is_bare_name(r"C:\bin\git.exe"));
         assert!(!is_bare_name("."));
         assert!(is_bare_name("git"));
+    }
+
+    /// REQ (card C-913): a symlink to an executable program resolves. execvp follows
+    /// symlinks, and the macOS CI runner's first-on-PATH homebrew git is a symlink —
+    /// resolve used to skip it (symlink_metadata calls a symlink not a file), so the
+    /// product fell back to another git whose older answers broke two release tests.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_an_executable_program_resolves() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real-git");
+        std::fs::write(&real, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let link = bin.join("git");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(resolve_in("git", &[bin]), Some(link));
+    }
+
+    /// REQ (card C-913): a dangling symlink is not a program — nothing to spawn.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_does_not_resolve() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), bin.join("git")).unwrap();
+        assert_eq!(resolve_in("git", &[bin]), None);
     }
 }
