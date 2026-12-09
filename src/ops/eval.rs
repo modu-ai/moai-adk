@@ -376,13 +376,53 @@ fn read_set(root: &Path, set: Set) -> Result<Vec<Record>, String> {
 /// -e <ref_name>^{commit}` with lazy fetch off, run in the project folder. A repository that
 /// cannot be asked (no git, no repository) holds no ref.
 fn holds_ref(root: &Path, ref_name: &str) -> bool {
-    std::process::Command::new("git")
-        .args(["cat-file", "-e", &format!("{ref_name}^{{commit}}")])
+    let mut cmd = std::process::Command::new("git");
+    cmd.args(["cat-file", "-e", &format!("{ref_name}^{{commit}}")])
         .current_dir(root)
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .output()
+        .env("GIT_NO_LAZY_FETCH", "1");
+    scrub_git_env(&mut cmd);
+    cmd.output()
         .map(|out| out.status.success())
         .unwrap_or(false)
+}
+
+/// The caller variables that would point git at another repository, inject configuration or
+/// change how it discovers one: the same names the library's `moai_cli::identity` readers
+/// remove with their `scrub_git_env`. That helper is `pub(crate)` of the library, so this
+/// operation file keeps its own copy with the same list, switches the trace2 targets off
+/// and fixes the locale the same way; the repository scan
+/// `every_git_subprocess_in_src_is_scrubbed` reads this call by name.
+///
+/// @cc:careful: the two lists are kept in step by hand; change both or neither.
+fn scrub_git_env(cmd: &mut std::process::Command) {
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_NAMESPACE",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CEILING_DIRECTORIES",
+        "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+    ] {
+        cmd.env_remove(key);
+    }
+    // The numbered config pairs and the trace variables are matched by prefix, as the
+    // library's helper matches them.
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy();
+        if name.starts_with("GIT_CONFIG_KEY_")
+            || name.starts_with("GIT_CONFIG_VALUE_")
+            || name.starts_with("GIT_TRACE")
+        {
+            cmd.env_remove(&key);
+        }
+    }
+    for key in ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
+        cmd.env(key, "0");
+    }
+    cmd.env("LC_ALL", "C");
 }
 
 /// The REQ-2 refusal: the output folder named, nothing written yet.
