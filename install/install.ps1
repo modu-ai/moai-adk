@@ -85,8 +85,10 @@ function Show-Usage {
     Write-Host "                        hosts found (the preview is still shown) and rename a Go edition moai"
     Write-Host "                        that is first on your PATH to moai.v3-backup-<UTC> in its own folder;"
     Write-Host "                        without a terminal and without --yes nothing is written into your home"
-    Write-Host "                        folder's host settings and the Go moai is left as it is"
-    Write-Host "  -h, --help            Show this help message"
+    Write-Host "                        folder's host settings and the Go moai is left as it is; --yes never"
+    Write-Host "                        asks the improvement participation question, which is asked once at"
+    Write-Host "                        a terminal when no answer is recorded (moai participation shows it)"
+    Write-Host "  -h, --help           Show this help message"
     Write-Host ""
     Write-Host "Examples:"
     Write-Host '  irm https://adk.mo.ai.kr/install.ps1 | iex'
@@ -842,10 +844,76 @@ function Main {
         }
     }
     Write-Host ""
+    Ask-Participation $cli $Language $Yes
     # The notice only for a finished install with nothing left to do at a terminal: the skill and
     # agents are installed or up to date and the output is not redirected (REQ-2, REQ-4, REQ-5).
     if ($skillReady -and -not $script:NoticeHold -and -not [Console]::IsOutputRedirected) { Write-StarNotice $Language }
     else { Print-Info "Documentation: $RepoUrl" }
+}
+
+# The improvement participation question in the language this run settled: the same sentences
+# `moai update` asks (SPEC-20261208-improvement-participation REQ-1). The words are built from
+# character codes so that this file stays ASCII.
+function Get-ParticipationQuestion([string]$Code) {
+    switch ($Code) {
+        "ko" {
+            $lines = @(
+                [string]::Concat([char]0xC0AC, [char]0xC6A9, [char]0xC790, ' ', [char]0xAC1C, [char]0xC120, ' ', [char]0xCC38, [char]0xC5EC, [char]0xC5D0, ' ', [char]0xB3D9, [char]0xC758, [char]0xD560, [char]0xAE4C, [char]0xC694, '?'),
+                [string]::Concat('moai ', [char]0xC548, [char]0xC5D0, [char]0xC11C, ' ', [char]0xC624, [char]0xB958, [char]0xAC00, ' ', [char]0xB098, [char]0xBA74, ' ', [char]0xAC00, [char]0xB9B0, ' ', [char]0xC774, [char]0xC288, ' ', [char]0xCD08, [char]0xC548, [char]0xC744, ' ', [char]0xBCF4, [char]0xC5EC, ' ', [char]0xB4DC, [char]0xB9AC, [char]0xACE0, ', ', [char]0xBCF4, [char]0xB0BC, [char]0xC9C0, ' ', [char]0xADF8, [char]0xB54C, [char]0xB9C8, [char]0xB2E4, ' ', [char]0xB2E4, [char]0xC2DC, ' ', [char]0xBB3C, [char]0xC5B4, [char]0xC694, '.'),
+                [string]::Concat([char]0xC9C0, [char]0xAE08, [char]0xC740, ' ', [char]0xC544, [char]0xBB34, [char]0xAC83, [char]0xB3C4, ' ', [char]0xBCF4, [char]0xB0B4, [char]0xC9C0, ' ', [char]0xC54A, [char]0xACE0, ', `moai participation off`', [char]0xB85C, ' ', [char]0xC5B8, [char]0xC81C, [char]0xB4E0, ' ', [char]0xB04C, ' ', [char]0xC218, ' ', [char]0xC788, [char]0xC5B4, [char]0xC694, '. [Y/n]')
+            )
+        }
+        "ja" {
+            $lines = @(
+                [string]::Concat([char]0x30E6, [char]0x30FC, [char]0x30B6, [char]0x30FC, [char]0x6539, [char]0x5584, [char]0x30D7, [char]0x30ED, [char]0x30B0, [char]0x30E9, [char]0x30E0, [char]0x306B, [char]0x53C2, [char]0x52A0, [char]0x3057, [char]0x307E, [char]0x3059, [char]0x304B, [char]0xFF1F),
+                [string]::Concat('moai ', [char]0x306E, [char]0x5185, [char]0x90E8, [char]0x3067, [char]0x30A8, [char]0x30E9, [char]0x30FC, [char]0x304C, [char]0x8D77, [char]0x304D, [char]0x308B, [char]0x3068, [char]0x3001, [char]0x4F0F, [char]0x305B, [char]0x5B57, [char]0x306B, [char]0x3057, [char]0x305F, ' Issue ', [char]0x306E, [char]0x4E0B, [char]0x66F8, [char]0x304D, [char]0x3092, [char]0x8868, [char]0x793A, [char]0x3057, [char]0x3001, [char]0x9001, [char]0x308B, [char]0x304B, [char]0x3069, [char]0x3046, [char]0x304B, [char]0x3092, [char]0x305D, [char]0x306E, [char]0x90FD, [char]0x5EA6, [char]0x305F, [char]0x305A, [char]0x306D, [char]0x307E, [char]0x3059, [char]0x3002),
+                [string]::Concat([char]0x4ECA, [char]0x306F, [char]0x4F55, [char]0x3082, [char]0x9001, [char]0x4FE1, [char]0x3057, [char]0x307E, [char]0x305B, [char]0x3093, [char]0x3002, '`moai participation off` ', [char]0x3067, [char]0x3044, [char]0x3064, [char]0x3067, [char]0x3082, [char]0x3084, [char]0x3081, [char]0x3089, [char]0x308C, [char]0x307E, [char]0x3059, [char]0x3002, ' [Y/n]')
+            )
+        }
+        "zh" {
+            $lines = @(
+                [string]::Concat([char]0x662F, [char]0x5426, [char]0x53C2, [char]0x4E0E, [char]0x7528, [char]0x6237, [char]0x6539, [char]0x8FDB, [char]0x8BA1, [char]0x5212, [char]0xFF1F),
+                [string]::Concat([char]0x5F53, ' moai ', [char]0x5185, [char]0x90E8, [char]0x51FA, [char]0x9519, [char]0x65F6, [char]0xFF0C, [char]0x4F1A, [char]0x663E, [char]0x793A, [char]0x9690, [char]0x53BB, [char]0x654F, [char]0x611F, [char]0x5185, [char]0x5BB9, [char]0x7684, ' Issue ', [char]0x8349, [char]0x7A3F, [char]0xFF0C, [char]0x5E76, [char]0x4E14, [char]0x6BCF, [char]0x6B21, [char]0x53D1, [char]0x9001, [char]0x524D, [char]0x90FD, [char]0x4F1A, [char]0x518D, [char]0x95EE, [char]0x60A8, [char]0x3002),
+                [string]::Concat([char]0x73B0, [char]0x5728, [char]0x4E0D, [char]0x4F1A, [char]0x53D1, [char]0x9001, [char]0x4EFB, [char]0x4F55, [char]0x5185, [char]0x5BB9, [char]0xFF0C, [char]0x968F, [char]0x65F6, [char]0x53EF, [char]0x7528, ' `moai participation off` ', [char]0x5173, [char]0x95ED, [char]0x3002, ' [Y/n]')
+            )
+        }
+        default {
+            $lines = @(
+                'Take part in improving MoAI?',
+                'When moai fails inside, it shows you a masked issue draft and asks each time before sending it.',
+                'Nothing is sent now, and `moai participation off` turns this off. [Y/n]'
+            )
+        }
+    }
+    return ($lines -join "`n") + " "
+}
+
+# Asks the participation question once, before the closing notice (REQ-1, REQ-3, REQ-7, REQ-26,
+# REQ-27): only at a terminal, never with -Yes, never in a CI or agent session, only when the
+# installed moai knows the command, no answer is recorded and the home state folder is there to
+# hold one. An empty line, y or yes in any case records on, every other line records off, and
+# the end of input records nothing. A failure to record is not an install failure.
+function Ask-Participation([string]$Cli, [string]$Code, [bool]$Yes) {
+    if ($Yes) { return }
+    if ($env:CI -or $env:CLAUDECODE -or $env:CLAUDE_CODE_CHILD_SESSION) { return }
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return }
+    try {
+        $text = (& $Cli participation 2>$null | Out-String)
+        if ($LASTEXITCODE -ne 0) { return }
+        $state = $text | ConvertFrom-Json
+    }
+    catch { return }
+    if ($null -ne $state.result.recorded) { return }
+    $file = "$($state.result.path)"
+    if (-not $file) { return }
+    if (-not (Test-Path -LiteralPath (Split-Path -Parent (Split-Path -Parent $file)) -PathType Container)) { return }
+    Write-Host ""
+    Write-Host (Get-ParticipationQuestion $Code) -NoNewline
+    try { $line = [Console]::In.ReadLine() } catch { $line = $null }
+    if ($null -eq $line) { Write-Host ""; return }
+    $word = if ("$line".Trim().ToLowerInvariant() -in "", "y", "yes") { "on" } else { "off" }
+    try { & $Cli participation $word --if-absent *> $null } catch { }
+    Write-Host ""
 }
 
 # The notice in the conversation language this run settled: a sentence that points to the

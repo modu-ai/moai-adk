@@ -91,8 +91,10 @@ Options:
                         hosts found (the preview is still shown) and rename a Go edition moai
                         that is first on your PATH to moai.v3-backup-<UTC> in its own folder;
                         without a terminal and without --yes nothing is written into your home
-                        folder's host settings and the Go moai is left as it is
-  -h, --help            Show this help message
+                        folder's host settings and the Go moai is left as it is; --yes never
+                        asks the improvement participation question, which is asked once at
+                        a terminal when no answer is recorded (moai participation shows it)
+  -h, --help           Show this help message
 
 Examples:
   curl -fsSL https://adk.mo.ai.kr/install.sh | sh
@@ -1053,6 +1055,71 @@ print_star_notice() {
     printf '%s\n%s\n%s\n%s\n' "$docs_line" "https://adk.mo.ai.kr" "$star_line" "$REPO_URL"
 }
 
+# The improvement participation question in the language this run settled (the same sentences
+# as `moai update` asks; SPEC-20261208-improvement-participation REQ-1). Plain lines; the last
+# one waits for the answer.
+print_participation_question() {
+    case "$LANGUAGE_CODE" in
+        ko)
+            printf '%s\n%s\n%s' \
+                "사용자 개선 참여에 동의할까요?" \
+                "moai 안에서 오류가 나면 가린 이슈 초안을 보여 드리고, 보낼지 그때마다 다시 물어요." \
+                '지금은 아무것도 보내지 않고, `moai participation off`로 언제든 끌 수 있어요. [Y/n] '
+            ;;
+        ja)
+            printf '%s\n%s\n%s' \
+                "ユーザー改善プログラムに参加しますか？" \
+                "moai の内部でエラーが起きると、伏せ字にした Issue の下書きを表示し、送るかどうかをその都度たずねます。" \
+                '今は何も送信しません。`moai participation off` でいつでもやめられます。 [Y/n] '
+            ;;
+        zh)
+            printf '%s\n%s\n%s' \
+                "是否参与用户改进计划？" \
+                "当 moai 内部出错时，会显示隐去敏感内容的 Issue 草稿，并且每次发送前都会再问您。" \
+                '现在不会发送任何内容，随时可用 `moai participation off` 关闭。 [Y/n] '
+            ;;
+        *)
+            printf '%s\n%s\n%s' \
+                "Take part in improving MoAI?" \
+                "When moai fails inside, it shows you a masked issue draft and asks each time before sending it." \
+                'Nothing is sent now, and `moai participation off` turns this off. [Y/n] '
+            ;;
+    esac
+}
+
+# Asks the participation question once, before the closing notice (REQ-1, REQ-3, REQ-7, REQ-26,
+# REQ-27): only at a terminal, never with --yes, never in a CI or agent session, only when the
+# installed moai knows the command, no answer is recorded and the home state folder is there to
+# hold one. An empty line, y or yes in any case records on, every other line records off, and
+# the end of input records nothing. A failure to record is not an install failure.
+ask_participation() {
+    [ -z "$YES" ] || return 0
+    [ -z "${CI:-}" ] && [ -z "${CLAUDECODE:-}" ] && [ -z "${CLAUDE_CODE_CHILD_SESSION:-}" ] || return 0
+    answer_source
+    [ -n "$ANSWER_FROM" ] || return 0
+    state=$("$DEST/bin/moai" participation </dev/null 2>/dev/null) || return 0
+    case "$state" in
+        *'"recorded":null'*) ;;
+        *) return 0 ;;
+    esac
+    state_file=$(printf '%s' "$state" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
+    [ -n "$state_file" ] || return 0
+    [ -d "${state_file%/config/participation.yaml}" ] || return 0
+    echo ""
+    print_participation_question
+    if ! ask_line; then
+        echo ""
+        return 0
+    fi
+    reply=$(printf '%s' "$answer" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr 'A-Z' 'a-z')
+    case "$reply" in
+        '' | y | yes) word=on ;;
+        *) word=off ;;
+    esac
+    "$DEST/bin/moai" participation "$word" --if-absent </dev/null >/dev/null 2>&1 || true
+    echo ""
+}
+
 finish() {
     "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
     PATH_SHOWN=""
@@ -1086,6 +1153,7 @@ finish() {
         esac
     done
     echo ""
+    ask_participation
     if star_notice_wanted; then
         print_star_notice
     else

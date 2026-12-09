@@ -128,6 +128,27 @@ case "$1" in
       printf '{"ok":true,"result":{"written":true,"reason":null}}\n'
     fi
     ;;
+  participation)
+    # The improvement participation answer in miniature (SPEC-20261208-improvement-participation):
+    # without FAKE_PARTICIPATION it is an unknown command, as in an older binary.
+    [ -n "${FAKE_PARTICIPATION:-}" ] || exit 2
+    proot="${FAKE_PARTICIPATION_ROOT:-${FAKE_STATE_ROOT:-$state_root}}"
+    pfile="$proot/config/participation.yaml"
+    if [ -n "${FAKE_PARTICIPATION_LOG:-}" ]; then printf '%s\n' "$*" >> "$FAKE_PARTICIPATION_LOG"; fi
+    written=false
+    case "${2:-}" in
+      on | off)
+        if [ -d "$proot" ] && { [ ! -e "$pfile" ] || [ "${3:-}" != "--if-absent" ]; }; then
+          mkdir -p "$proot/config"
+          printf '%s\n' "$2" > "$pfile"
+          written=true
+        fi
+        ;;
+    esac
+    recorded=null
+    if [ -e "$pfile" ]; then recorded="\"$(cat "$pfile")\""; fi
+    printf '{"protocol_version":1,"operation":"participation","ok":true,"result":{"path":"%s","recorded":%s,"written":%s,"reason":null}}\n' "$pfile" "$recorded" "$written"
+    ;;
   update)
     if [ -n "${FAKE_UPDATE_LOG:-}" ]; then { pwd -P; for a in "$@"; do printf '%s\n' "$a"; done; echo --; } >> "$FAKE_UPDATE_LOG"; fi
     if [ -n "${FAKE_UPDATE_TTY_LOG:-}" ]; then
@@ -3459,4 +3480,252 @@ fn star_notice_is_named_in_the_help_as_the_exception_to_english() {
     for line in ps1.lines().filter(|l| !l.trim_start().starts_with('#')) {
         assert!(line.is_ascii(), "non-ASCII code in install.ps1: {line}");
     }
+}
+
+// --- the improvement participation question (SPEC-20261208-improvement-participation) -----------
+
+#[cfg(unix)]
+const ASK_EN: &str = "Take part in improving MoAI?";
+#[cfg(unix)]
+const ASK_KO: &str = "사용자 개선 참여에 동의할까요?";
+
+/// The answer the fake `moai participation` recorded, if any.
+#[cfg(unix)]
+fn participation_recorded(f: &Fixture) -> Option<String> {
+    fs::read_to_string(f.st(&["config", "participation.yaml"]))
+        .ok()
+        .map(|s| s.trim().to_string())
+}
+
+/// What the fake `moai participation` was called with, one call per line.
+#[cfg(unix)]
+fn participation_calls(f: &Fixture) -> Vec<String> {
+    fs::read_to_string(f._tmp.path().join("participation.log"))
+        .map(|s| s.lines().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// The environment of a finished, up-to-date install whose `moai` knows `participation`.
+#[cfg(unix)]
+fn participation_env<'a>(f: &Fixture, more: &[(&'a str, &'a str)]) -> Vec<(String, String)> {
+    let log = f._tmp.path().join("participation.log");
+    let mut env = vec![
+        ("FAKE_UPDATE".to_string(), "current".to_string()),
+        ("FAKE_PARTICIPATION".to_string(), "1".to_string()),
+        (
+            "FAKE_PARTICIPATION_LOG".to_string(),
+            log.to_string_lossy().into_owned(),
+        ),
+    ];
+    env.extend(more.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+    env
+}
+
+#[cfg(unix)]
+fn participation_run(
+    f: &Fixture,
+    pwsh: Option<&Path>,
+    args: &[&str],
+    more: &[(&str, &str)],
+) -> common::pty::Terminal {
+    let env = participation_env(f, more);
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    terminal_install(f, pwsh, args, &pairs)
+}
+
+/// AC-1, AC-2 (REQ-1, REQ-3, REQ-26, REQ-27): the install ends by asking once, before the
+/// notice; Enter, `y` and `yes` in any case record on, every other answer records off and the
+/// end of input records nothing.
+#[cfg(unix)]
+fn participation_is_asked_and_recorded(pwsh: Option<&Path>) {
+    for (answer, want) in [
+        (&b"\n"[..], Some("on")),
+        (b"y\n", Some("on")),
+        (b"YES\n", Some("on")),
+        (b"  Yes  \n", Some("on")),
+        (b"n\n", Some("off")),
+        (b"no\n", Some("off")),
+        (b"maybe\n", Some("off")),
+        (b"\x04", None),
+    ] {
+        let (f, _) = home_fixture();
+        let case = format!("answer {answer:?}");
+        let screen = without_escapes(&screen_of(
+            participation_run(&f, pwsh, &["--language", "en"], &[]).answer(answer),
+        ));
+        assert_eq!(screen.matches(ASK_EN).count(), 1, "{case}: {screen}");
+        let asked = screen.find(ASK_EN).expect("question");
+        let docs = screen
+            .find("Read the official documentation:")
+            .expect("notice");
+        assert!(asked < docs, "{case}: the question comes first:\n{screen}");
+        assert_notice("en", &screen);
+        assert_eq!(participation_recorded(&f).as_deref(), want, "{case}");
+        let written = want.map(|w| format!("participation {w} --if-absent"));
+        let mut calls = vec!["participation".to_string()];
+        calls.extend(written);
+        assert_eq!(participation_calls(&f), calls, "{case}");
+        // An answer is asked for once; the end of input leaves the question for the next run.
+        if want.is_some() {
+            let again = without_escapes(&screen_of(participation_run(
+                &f,
+                pwsh,
+                &["--language", "en"],
+                &[],
+            )));
+            assert!(!again.contains(ASK_EN), "{case}: {again}");
+            assert_notice("en", &again);
+        }
+    }
+    // The question speaks the language the run settled.
+    let (f, _) = home_fixture();
+    let screen = without_escapes(&screen_of(
+        participation_run(&f, pwsh, &["--language", "ko"], &[]).answer(b"\n"),
+    ));
+    assert!(!screen.contains(ASK_EN), "{screen}");
+    let asked = screen.find(ASK_KO).expect("question in Korean");
+    assert!(
+        asked < screen.find("공식 문서는").expect("notice"),
+        "{screen}"
+    );
+}
+
+/// AC-1, AC-2 (REQ-3, REQ-7, REQ-8): no question and no write with `--yes`, on a pipe, without a
+/// terminal to ask at, in a CI or agent session, when an answer is recorded, when the installed
+/// `moai` has no such command and when HOME has no state folder to hold the answer.
+#[cfg(unix)]
+fn participation_is_not_asked_when_it_must_not(pwsh: Option<&Path>) {
+    let (f, _) = home_fixture();
+    let shown = screen_of(participation_run(
+        &f,
+        pwsh,
+        &["--language", "en", "--yes"],
+        &[],
+    ));
+    assert!(!shown.contains(ASK_EN), "--yes: {shown}");
+    assert_eq!(participation_calls(&f), Vec::<String>::new(), "--yes");
+    assert_eq!(participation_recorded(&f), None, "--yes");
+
+    let (f, _) = home_fixture();
+    let env = participation_env(&f, &[]);
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let shown = piped_install(&f, pwsh, &["--language", "en"], &pairs);
+    assert!(!shown.contains(ASK_EN), "pipe: {shown}");
+    assert_eq!(participation_calls(&f), Vec::<String>::new(), "pipe");
+
+    let (f, _) = home_fixture();
+    let shown =
+        screen_of(participation_run(&f, pwsh, &["--language", "en"], &[]).stdin_not_a_terminal());
+    assert!(!shown.contains(ASK_EN), "no terminal to ask at: {shown}");
+    assert_eq!(participation_calls(&f), Vec::<String>::new(), "no terminal");
+
+    for (name, value) in [
+        ("CI", "1"),
+        ("CLAUDECODE", "1"),
+        ("CLAUDE_CODE_CHILD_SESSION", "1"),
+    ] {
+        let (f, _) = home_fixture();
+        let shown = screen_of(participation_run(
+            &f,
+            pwsh,
+            &["--language", "en"],
+            &[(name, value)],
+        ));
+        assert!(!shown.contains(ASK_EN), "{name}: {shown}");
+        assert_eq!(participation_calls(&f), Vec::<String>::new(), "{name}");
+        assert_eq!(participation_recorded(&f), None, "{name}");
+    }
+
+    // An older `moai` with no `participation`: nothing is asked and the install still ends well.
+    let (f, _) = home_fixture();
+    let shown = screen_of(terminal_install(
+        &f,
+        pwsh,
+        &["--language", "en"],
+        &[("FAKE_UPDATE", "current")],
+    ));
+    assert!(!shown.contains(ASK_EN), "older moai: {shown}");
+    assert_notice("en", &shown);
+
+    // No state folder to hold the answer: the question would record nothing, so it is not asked.
+    let (f, _) = home_fixture();
+    let nowhere = f._tmp.path().join("nowhere");
+    let nowhere = nowhere.to_string_lossy().into_owned();
+    let shown = screen_of(participation_run(
+        &f,
+        pwsh,
+        &["--language", "en"],
+        &[("FAKE_PARTICIPATION_ROOT", nowhere.as_str())],
+    ));
+    assert!(!shown.contains(ASK_EN), "no state folder: {shown}");
+    assert_eq!(
+        participation_calls(&f),
+        ["participation"],
+        "no state folder"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn participation_is_asked_and_recorded_sh() {
+    if !skip_unless_xz() {
+        return;
+    }
+    participation_is_asked_and_recorded(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn participation_is_not_asked_when_it_must_not_sh() {
+    if !skip_unless_xz() {
+        return;
+    }
+    participation_is_not_asked_when_it_must_not(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn participation_ps1_is_asked_and_recorded() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    participation_is_asked_and_recorded(Some(&pwsh));
+}
+
+#[cfg(unix)]
+#[test]
+fn participation_ps1_is_not_asked_when_it_must_not() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    participation_is_not_asked_when_it_must_not(Some(&pwsh));
+}
+
+/// REQ-7 is stated where a person reads it: the help of both scripts says `--yes` never asks.
+#[test]
+fn participation_is_named_in_the_help_beside_yes() {
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let f = fixture();
+    let r = f.run_sh(&["--help"]);
+    let sentence = "--yes never asks the improvement participation question";
+    assert!(flat(&r.stdout).contains(sentence), "{}", r.stdout);
+    let ps1 = fs::read_to_string(install_ps1()).expect("install.ps1");
+    let usage: String = ps1
+        .lines()
+        .filter_map(|l| {
+            l.trim()
+                .strip_prefix("Write-Host \"")
+                .and_then(|l| l.strip_suffix('"'))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(flat(&usage).contains(sentence), "{usage}");
 }

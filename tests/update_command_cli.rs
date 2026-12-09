@@ -51,11 +51,22 @@ struct Fx {
     home: PathBuf,
 }
 
+fn participation_off(home: &Path) {
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("participation.yaml"),
+        b"{\"participation\":{\"enabled\":false,\"shown\":[]}}\n",
+    )
+    .unwrap();
+}
+
 fn fx() -> Fx {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
     fs::create_dir_all(&home).unwrap();
+    participation_off(&home);
     Fx {
         _tmp: tmp,
         root,

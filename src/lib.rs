@@ -143,6 +143,7 @@ pub mod ontology;
 pub mod optimize;
 pub mod package_embed;
 pub mod parity;
+pub mod participation;
 pub mod plan;
 pub mod pr_link;
 pub mod profile;

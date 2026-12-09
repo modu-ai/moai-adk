@@ -494,13 +494,15 @@
         "tests/home_write_cli.rs (package copy)",
         "tests/host_home_cli.rs (plans hash skills/moai and agents/)",
         "tests/update_run_receipt_cli.rs (package copy)",
-        "tests/update_closing_commit.rs (all 4)"
+        "tests/update_closing_commit.rs (all 4)",
+        "tests/participation_cli.rs (package copy)"
       ],
       "test_targets": [
         "agent_defs_package",
         "agents_home_cli",
         "home_write_cli",
         "host_home_cli",
+        "participation_cli",
         "project_update_plan_cli",
         "update_closing_commit",
         "update_git_hooks_cli",
@@ -528,7 +530,8 @@
         "tests/update_run_receipt_cli.rs",
         "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
-        "tests/update_closing_commit.rs"
+        "tests/update_closing_commit.rs",
+        "tests/participation_cli.rs"
       ],
       "scope": [
         {
@@ -2280,6 +2283,7 @@
         "orca_alignment",
         "orca_claude_config_dir",
         "orca_optional_3005",
+        "participation_cli",
         "plan_output_sections",
         "product_cli",
         "project_ci_interview_skill",
@@ -2483,7 +2487,8 @@
         "tests/repo_scans_table.rs",
         "tests/claude_code_cli.rs",
         "tests/home_routing_rules.rs",
-        "tests/spec_cli.rs"
+        "tests/spec_cli.rs",
+        "tests/participation_cli.rs"
       ],
       "scope": [
         {

@@ -69,6 +69,16 @@ fn envelope(out: &Output) -> Value {
     v["result"].clone()
 }
 
+fn participation_off(home: &Path) {
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("participation.yaml"),
+        b"{\"participation\":{\"enabled\":false,\"shown\":[]}}\n",
+    )
+    .unwrap();
+}
+
 /// A temporary HOME holding a copy of the binary in a version folder with the real skill package
 /// and agent sources beside it, after one scripted `update --confirm` has applied everything: the
 /// base agents are installed nested and the next `update` has nothing to apply.
@@ -89,6 +99,7 @@ fn installed() -> Fx {
         exe,
         version,
     };
+    participation_off(&fx.home);
     let preview = envelope(&piped(&fx, &["update"]));
     let digest = preview["plan_digest"].as_str().unwrap().to_string();
     let applied = envelope(&piped(&fx, &["update", "--confirm", &digest]));

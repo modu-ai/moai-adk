@@ -22,6 +22,10 @@ use std::time::{Duration, Instant};
 /// What a question ends with.
 pub const QUESTION_END: &[u8] = b"[y/N] ";
 
+/// What the participation question ends with: its default is yes (SPEC-20261208-improvement-
+/// participation REQ-27).
+pub const PARTICIPATION_QUESTION_END: &[u8] = b"[Y/n] ";
+
 /// How long a command may run before the helper kills it. The limit judges the child's CPU,
 /// not the wall clock alone: over the limit of CPU kills a runaway at once, the limit of wall
 /// and then one more limit of wall (the grace) with no CPU growth at all kills a hung child,
@@ -415,7 +419,9 @@ impl Terminal {
                 Ok(0) | Err(_) => break,
                 Ok(n) => seen.extend_from_slice(&buf[..n]),
             }
-            if !typed && seen.ends_with(QUESTION_END) {
+            if !typed
+                && (seen.ends_with(QUESTION_END) || seen.ends_with(PARTICIPATION_QUESTION_END))
+            {
                 if let Some(f) = &self.before_answer {
                     f();
                 }
