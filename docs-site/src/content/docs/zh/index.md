@@ -11,8 +11,10 @@ hero:
     - text: 工作原理
       link: /concepts/how-it-works/
       variant: secondary
-source_blob: "3ceb5ce425212b62b5fe411b0aa16741cd844a32"
+source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
 ---
+
+![MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画](../../../assets/moai-adk-og.jpg)
 
 MoAI-ADK 通过一个共享的 `moai` 技能，在 Claude Code 内部把 **计划 → 实现 → 真实验证 → 独立审查 → 落地** 作为一条工作流来运行 — 名字来自 모두의AI，"所有人的 AI"。多个会话并行工作，每个变更仍然只落地一次（NeXT-Flow：**Work in parallel. Land once.**）。每一步都留下记录在案的证据：运行过的命令、它的输出、它的退出码。
 

@@ -13,6 +13,8 @@ hero:
       variant: secondary
 ---
 
+![MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset](../../assets/moai-adk-og.jpg)
+
 MoAI-ADK runs **plan → implement → real verification → independent review → landing** as one flow inside Claude Code, through one shared `moai` skill — the name comes from 모두의AI, "everyone's AI". Parallel sessions work side by side and each change still lands exactly once (NeXT-Flow: **Work in parallel. Land once.**). Every step leaves recorded evidence: the command that ran, its output, its exit code.
 
 ## What you get

@@ -11,8 +11,10 @@ hero:
     - text: MoAI-ADK の仕組み
       link: /concepts/how-it-works/
       variant: secondary
-source_blob: "3ceb5ce425212b62b5fe411b0aa16741cd844a32"
+source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
 ---
+
+![MoAI-ADK（Agentic Development Kit）: 夕暮れの海岸に立つモアイ像のピクセルアート](../../../assets/moai-adk-og.jpg)
 
 MoAI-ADK は、共有の `moai` スキルひとつを通して、Claude Code の中で **計画 → 実装 → 実際の検証 → 独立レビュー → ランディング** をひとつのワークフローとして動かします。名前は 모두의AI(「すべての人の AI」)に由来します。セッションは並行して作業し、それでも各変更は正確に一度しかランディングしません(NeXT-Flow: **Work in parallel. Land once.**)。すべてのステップは記録された証跡を残します。実行されたコマンドと、その出力と、終了コードです。
 
