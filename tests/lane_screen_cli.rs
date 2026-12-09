@@ -5,8 +5,10 @@
 //! real binary in a temporary folder with a temporary HOME; nothing is sent to any terminal.
 mod common;
 
+#[cfg(unix)]
 use moai_cli::usage_limit::{record, Window};
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
