@@ -920,6 +920,18 @@ mod tests {
         assert!(read(home.path()).unwrap().unwrap().enabled);
     }
 
+    /// REQ-5's file rules: the question is asked only when the HOME state folder exists to
+    /// hold the answer. A HOME with no state folder reads as no recorded answer, yet the
+    /// question is still not asked, because there is nowhere to record it.
+    #[test]
+    fn consent_is_wanted_only_when_the_state_folder_exists() {
+        let home = tempfile::TempDir::new().unwrap();
+        assert!(!crate::home_root::path(home.path()).exists());
+        assert!(!consent_wanted(home.path()));
+        fs::create_dir(crate::home_root::path(home.path())).unwrap();
+        assert!(consent_wanted(home.path()));
+    }
+
     #[test]
     fn language_of_picks_the_first_set_value() {
         assert_eq!(language_of([Some("ko-KR"), Some("ja"), None]), "ko");
