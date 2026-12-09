@@ -604,6 +604,7 @@ fn home_with(tmpdir: &Path, windows: &[(&str, f64, i64)]) -> tempfile::TempDir {
     home
 }
 
+#[cfg(unix)]
 #[test]
 fn lane_screen_reset_the_lane_home_record_beats_the_screen_text() {
     let resets_at = NOW + 5 * 3600 + 7;
@@ -633,6 +634,7 @@ fn lane_screen_reset_the_lane_home_record_beats_the_screen_text() {
     assert_eq!(r.result()["reset"]["unknown"], json!(true));
 }
 
+#[cfg(unix)]
 #[test]
 fn lane_screen_reset_a_window_that_is_not_at_its_limit_is_not_the_reset() {
     let cwd = tempfile::tempdir().unwrap();
