@@ -1,9 +1,11 @@
 ---
 id: SPEC-20261210-rust-check-guard
 title: "check-guard를 Python에서 Rust moai 서브커맨드로"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-10, basis: "USER-DECISION C-922 — 리더가 위임 결정 131(결정 로그 159행)과 사용자 결정 157로 승인, moai spec show의 digest를 직접 읽어 확인", digest: "sha256:e1bf4b8b7512909cbedac26f25ba90ebed8c82b1df54d43e2c0dd58c695eb7f4"}
 revision: 1
 created: 2026-12-10
+parent: null
 ---
 
 # check-guard를 Python에서 Rust moai 서브커맨드로
@@ -70,3 +72,8 @@ CI 관리자: check-guard 잡이 더 이상 `python3`를 쓰지 않는다. 워�
 | D-1 | 워크플로는 설치본이 아니라 base 체크아웃의 `cargo build --locked --bin moai` 산물을 쓴다 | 워크플로 머리 주석의 원칙(PR이 자기 사본을 실행하지 못함)과 audit-gate.yml 선례 | 설치본 호출로 되돌리면 원칙이 깨진다 — SPEC 폐기 |
 | D-2 | 보호 목록 항목 교체(.py → src/check_guard.rs)와 gate::TIER2_PREFIXES 정합 | tests/protected_paths_one_list.rs의 요구, 게이트 완화 없음 | 항목을 되돌리면 Python 시절로 |
 | D-3 | Python 파일·테스트 삭제는 승인된 SPEC 안에서만 | 사용자 결정(남은 Python을 Rust로), 카드 p0·tier 2 | 파일을 git에서 복원 |
+
+## Interview
+
+- Q1: 이 이식을 승인할 것인가 — 같은 인자·JSON·요약·종료 코드 계약, base 커밋 빌드 호출(audit-gate.yml 선례), 24개 테스트 이식, 보호 목록 항목 교체(.py → src/check_guard.rs)? → A: 승인. 위임 결정 131과 사용자 결정 157("옮긴 뒤 배포")으로 리더가 기록했어요(USER-DECISION C-922 노트, 결정 로그 159행; digest sha256:e1bf4b8b…를 리더가 직접 읽어 확인).
+- Q2: 워크플로가 설치본이 아니라 base 커밋 빌드를 쓰는 이유는? → A: 워크플로 머리 주석의 원칙 — PR이 자기 사본의 규칙을 실행·열람하지 못하게 하기 위함이고, audit-gate.yml이 같은 방식을 이미 쓴다(SPEC Docs·D-1).
