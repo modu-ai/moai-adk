@@ -103,3 +103,44 @@ resuming agent-priscilla (session 0f1e…, card C-<번호> review) from its ende
 | D-4 | 설정 폴더 표시·경고를 이 SPEC에 포함해요 | 사용자 선택(기본값), Q4. 리더 제안(docs/later.md 마지막 줄) | 별도 카드로 갈라요 |
 | D-5 | 설정 폴더 한 줄은 `-l`과 `-a` 둘 다 찍어요 | 리더 제안 범위; 대칭이고 비용은 한 줄이에요 | `-a`만으로 좁혀요 |
 | D-6 | 자동 이어받기 때 stderr에 카드·상태·이름 한 줄을 찍어요 | 조용한 동작 변화는 보여 주는 편이 안전해요 | 줄을 빼요 |
+
+## Result
+
+구현 레인(agent-rebekah)이 2026-12-09에 채웠어요. 감사가 다시 확인해요. 승인 digest(`sha256:44cd2c5f…`)는 그대로예요.
+
+기준 `821d5987ac28`(통합 브랜치 NeXT 팁) 위 구현 커밋들, 마지막 검증 대상 head는 `3117d2852426`예요. `check affected --card`는
+`result=PASS`(diff_check, fmt, ledger, clippy, windows_clippy, test 모두 exit 0, `selection=card`, 앞 실행(check-affected-37717526d013)의
+재사용과 안 돌린 slow 그룹 재실행 포함)이고 영수증은 `target/check-affected-3117d2852426/summary.txt`예요.
+
+- AC-1: met — `resume_pick::one_qualifying_card_is_resumed_with_its_name_and_session`와 `resume_pick::a_real_launch_resumes_the_qualifying_card` OK(이름·세션 id·역할 형태 유지, stderr 한 줄, 실제 실행의 대행 호스트가 `--resume <id>`를 받아요)
+- AC-2: met — `resume_pick::an_unreadable_ledger_skips_the_pick_and_names_it`와 `resume_pick::an_unreadable_registry_skips_the_pick_and_names_it` OK
+- AC-3: met — `resume_pick::two_qualifying_cards_are_listed_and_nothing_starts` OK(카드마다 한 줄, 정확한 명령, 아무것도 시작 안 함)
+- AC-4: met — `resume_pick::an_alive_holder_is_never_offered_and_todays_path_runs`와 `resume_pick::a_session_registered_without_a_launcher_is_never_offered` OK
+- AC-5: met — `resume_pick::a_start_in_a_done_cards_worktree_is_refused_and_another_folder_starts`와 withdrawn·folded 변형 둘 OK
+- AC-6: met — `card_resume_pick::the_pick_answers_one_where_the_launcher_exit_proof_answers_gone` 등 4개 OK(공용 근거 `holder_launcher_exit_proof` 한 곳 — REQ-6)
+- AC-7: met — `config_dir::ac7_a_new_entry_records_the_callers_config_folder` OK
+- AC-8: met — `config_dir::ac8_a_lane_check_names_a_config_folder_mismatch` OK("메시지가 닿지 않아요" 줄 포함)
+- AC-9: met — `config_folder::` 4개 OK(호스트 전 설정 폴더 한 줄, 이유 표시, dry-run 무생성)
+
+가드 뮤턴트(코드 하나를 빼고 해당 대상을 돌려요, 모두 테스트가 잡았어요):
+
+- guard-mutant: a_start_in_a_done_cards_worktree_is_refused_and_another_folder_starts, a_start_in_a_withdrawn_cards_worktree_is_refused, a_start_in_a_folded_cards_worktree_is_refused | `finished_worktree_conflict`이 none만 답함 | exit 101
+- guard-mutant: two_qualifying_cards_are_listed_and_nothing_starts | `scan`의 Many 갈래가 None을 답함 | exit 101
+- guard-mutant: a_session_register_only_session_never_qualifies | `holder_launcher_exit_proof`의 live-file 관문 제거 | exit 101
+- guard-mutant: ac8_a_lane_check_names_a_config_folder_mismatch | `lane_check`가 불일치를 붙이지 않음 | exit 101
+- guard-mutant: a_role_launch_prints_the_resolved_config_folder, a_dry_run_prints_the_plan_and_makes_nothing | 설정 폴더 줄을 찍지 않음 | exit 101
+- guard-mutant: ac7_a_new_entry_records_the_callers_config_folder, ac8_a_lane_check_names_a_config_folder_mismatch | `register_with`가 config_dir을 기록하지 않음 | exit 101
+
+스크립트·로그는 `target/c901/mut1..6.{sh,diff,log,out}`이에요. mut5의 첫 시도는 sed가 적용되지 않아 exit 0이었고 패턴을 고쳐 재실행했어요.
+
+위험 경로: 런처의 위험 동작(호스트 프로세스 시작)은 임시 HOME·임시 저장소에서 실제 `moai` 바이너리로 돈 세 테스트가 그대로 실측해요 —
+끝난 레인 하나(`a_real_launch_resumes_the_qualifying_card`: 대행 claude가 실제로 시작돼 argv를 기록), 끝난 레인 둘(`two_qualifying_cards_are_listed_and_nothing_starts`:
+거절, args_log 없음), done 워크트리(`a_start_in_a_done_cards_worktree_is_refused_and_another_folder_starts`: 거절, args_log 없음).
+
+검사가 잡아 고친 것 세 가지: clippy 한 건(`let…else`→`?`, 커밋 1e4d73ca09), REQ-10 문구 편집의 원복(승인 digest 검사 — REQ 본문은 승인 후
+불변, 커밋 37717526d0), REQ-7의 상시 `config_dir` 키가 깬 등록 핀 한 건(tests/session_registry_cli.rs, Scope·예약 확장, 커밋 3117d28524).
+
+남은 것·한계: `src/ops/session_register.rs`·`src/session.rs`·`src/session/machine_names.rs`는 최종 구현에서 손대지 않았어요(REQ-7·8은
+lane_registry의 register_with·lane_check에서 해결). 전체 cargo test는 카드 체크의 card 세트만 돌았고 Windows·Linux 실행은 없어요
+(windows_clippy만 통과). 설정 폴더 기록 전의 옛 항목은 경고가 없어요. 런처가 장부·등록부를 읽는 시간은 시작에 더해져요(못 읽으면 오늘
+경로 — REQ-2).
