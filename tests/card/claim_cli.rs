@@ -1199,14 +1199,16 @@ fn git_repo(dir: &Path) {
 /// `CLAIM_STUB_ID` (the claim line body is JSON-safe by construction). Everything else is
 /// the 201 comment creation.
 fn stub_gh(dir: &Path) -> PathBuf {
-    // Windows cannot start an extension-less script, so there the stub is a `.cmd` that
-    // delegates to a PowerShell file with the same read-your-writes answers.
+    // Windows cannot start an extension-less script, so there the stub is a `.cmd`. The
+    // transport's arguments start with `-` (`api -X GET -i …`), which PowerShell's `-File`
+    // mode rejects, so the batch only writes the argument line to a file and the script
+    // reads its arguments from that file — nothing crosses PowerShell's own parser.
     #[cfg(windows)]
     {
         let ps1 = dir.join("gh-stub.ps1");
         fs::write(
             &ps1,
-            r#"$a = $args -join ' '
+            r#"$a = Get-Content (Join-Path $PSScriptRoot 'gh-stub.args') -Raw
 $id = if ($env:CLAIM_STUB_ID) { $env:CLAIM_STUB_ID } else { '4242' }
 if ($a -match 'per_page=100') {
   if ($env:CLAIM_STUB_JSON) {
@@ -1227,7 +1229,7 @@ if ($a -match 'per_page=100') {
         let path = dir.join("gh-stub.cmd");
         fs::write(
             &path,
-            "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0gh-stub.ps1\" %*\r\n",
+            "@echo off\r\n(echo %*) > \"%~dp0gh-stub.args\"\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0gh-stub.ps1\"\r\n",
         )
         .unwrap();
         path
