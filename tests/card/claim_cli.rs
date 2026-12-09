@@ -1199,10 +1199,46 @@ fn git_repo(dir: &Path) {
 /// `CLAIM_STUB_ID` (the claim line body is JSON-safe by construction). Everything else is
 /// the 201 comment creation.
 fn stub_gh(dir: &Path) -> PathBuf {
-    let script = "#!/bin/sh\n# claim test stub for gh api (stateful: read-your-writes)\ncase \"$*\" in\n  *per_page=100*)\n    if [ -n \"${CLAIM_STUB_JSON:-}\" ]; then printf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' \"$CLAIM_STUB_JSON\";\n    elif [ -f \"$CLAIM_STUB_DIR/posted\" ]; then printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[{\"id\":%s,\"author_association\":\"MEMBER\",\"body\":\"%s\"}]' \"${CLAIM_STUB_ID:-4242}\" \"$CLAIM_STUB_BODY\";\n    else printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[]'; fi;;\n  *)\n    : > \"$CLAIM_STUB_DIR/posted\"\n    printf 'HTTP/2.0 201 Created\\r\\n\\r\\n{\"id\":%s}' \"${CLAIM_STUB_ID:-4242}\";;\nesac\n";
-    let path = dir.join("gh-stub");
-    common::write_executable(&path, script);
-    path
+    // Windows cannot start an extension-less script, so there the stub is a `.cmd` that
+    // delegates to a PowerShell file with the same read-your-writes answers.
+    #[cfg(windows)]
+    {
+        let ps1 = dir.join("gh-stub.ps1");
+        fs::write(
+            &ps1,
+            r#"$a = $args -join ' '
+$id = if ($env:CLAIM_STUB_ID) { $env:CLAIM_STUB_ID } else { '4242' }
+if ($a -match 'per_page=100') {
+  if ($env:CLAIM_STUB_JSON) {
+    [Console]::Out.Write("HTTP/2.0 200 OK`r`n`r`n" + $env:CLAIM_STUB_JSON)
+  } elseif (Test-Path (Join-Path $env:CLAIM_STUB_DIR 'posted')) {
+    $body = if ($env:CLAIM_STUB_BODY) { $env:CLAIM_STUB_BODY } else { '' }
+    [Console]::Out.Write("HTTP/2.0 200 OK`r`n`r`n[{`"id`":$id,`"author_association`":`"MEMBER`",`"body`":`"$body`"}]")
+  } else {
+    [Console]::Out.Write("HTTP/2.0 200 OK`r`n`r`n[]")
+  }
+} else {
+  New-Item -ItemType File -Force (Join-Path $env:CLAIM_STUB_DIR 'posted') | Out-Null
+  [Console]::Out.Write("HTTP/2.0 201 Created`r`n`r`n{`"id`":$id}")
+}
+"#,
+        )
+        .unwrap();
+        let path = dir.join("gh-stub.cmd");
+        fs::write(
+            &path,
+            "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0gh-stub.ps1\" %*\r\n",
+        )
+        .unwrap();
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        let script = "#!/bin/sh\n# claim test stub for gh api (stateful: read-your-writes)\ncase \"$*\" in\n  *per_page=100*)\n    if [ -n \"${CLAIM_STUB_JSON:-}\" ]; then printf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' \"$CLAIM_STUB_JSON\";\n    elif [ -f \"$CLAIM_STUB_DIR/posted\" ]; then printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[{\"id\":%s,\"author_association\":\"MEMBER\",\"body\":\"%s\"}]' \"${CLAIM_STUB_ID:-4242}\" \"$CLAIM_STUB_BODY\";\n    else printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[]'; fi;;\n  *)\n    : > \"$CLAIM_STUB_DIR/posted\"\n    printf 'HTTP/2.0 201 Created\\r\\n\\r\\n{\"id\":%s}' \"${CLAIM_STUB_ID:-4242}\";;\nesac\n";
+        let path = dir.join("gh-stub");
+        common::write_executable(&path, script);
+        path
+    }
 }
 
 fn now_utc() -> i64 {
