@@ -58,7 +58,7 @@ moai update --confirm <plan-digest> --confirm-conflict-replace <token>
 
 ## 프로젝트가 뒤처졌을 때
 
-MoAI는 프로젝트의 generation manifest에 프로젝트 파일을 마지막으로 적용한 빌드를 기록합니다. 그 기록이 지금 설치된 moai보다 오래되면, 세션 시작 텍스트에 세션이 여러분에게 `/moai update`를 실행하라고 알리는 문장이 하나 들어가고, 상태 줄의 MoAI 항목은 빌드 뒤에 `(🙏 update)`를 붙여 보여 줍니다. 업데이트를 적용하면 현재 빌드가 다시 기록되고 두 알림이 모두 사라집니다. 이 세대가 한 번도 적용하지 않은 프로젝트에는 두 알림이 모두 없습니다. 두 표시는 [프로젝트 설정](/ko/workflow/project-setup/)과 [호스트 설정](/ko/setup/host-settings/)을 보세요.
+MoAI는 프로젝트의 generation manifest에 프로젝트 파일을 마지막으로 적용한 빌드를 기록합니다. 그 기록이 지금 설치된 moai보다 오래되면, 세션 시작 텍스트에 세션이 여러분에게 `/moai update`를 실행하라고 알리는 문장이 하나 들어가고, 상태 줄의 MoAI 항목은 빌드 뒤에 `(🙏 /moai update)`를 붙여 보여 줍니다. 업데이트를 적용하면 현재 빌드가 다시 기록되고 두 알림이 모두 사라집니다. 이 세대가 한 번도 적용하지 않은 프로젝트에는 두 알림이 모두 없습니다. 두 표시는 [프로젝트 설정](/ko/workflow/project-setup/)과 [호스트 설정](/ko/setup/host-settings/)을 보세요.
 
 ## MoAI가 설치되는 곳
 

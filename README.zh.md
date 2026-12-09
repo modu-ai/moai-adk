@@ -68,7 +68,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 ### 这台机器上已经有 v3 时
 
-如果 PATH 上第一个 `moai` 是 v3，安装脚本会问两个问题，每个问题都展示回答“是”会做的事。对第一个问题回答“是”，它会停止用该文件运行的 v3 进程（只用 SIGTERM，从不用 SIGKILL）。对第二个问题回答“是”，它会把 Go 世代的 `~/.moai` 移入备份，并安装技能和代理。最后，在 v3 文件所在的文件夹里把它重命名为 `moai.v3-backup-<UTC>`。不会删除任何东西，并会打印一行撤销重命名的命令。回答“否”、没有终端或文件夹不可写时，该步骤不改动任何东西，只打印确切的命令。具体步骤以及另一条路径（v3 的 `moai update`）见[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
+如果 PATH 上第一个 `moai` 是 v3，安装脚本会问两个问题，每个问题都展示回答“是”会做的事。对第一个问题回答“是”，它会停止用该文件运行的 v3 进程（只用 SIGTERM，从不用 SIGKILL）。对第二个问题回答“是”，它会把 Go 世代的 `~/.moai` 移入备份，并安装技能和代理。最后，在 v3 文件所在的文件夹里把它重命名为 `moai.v3-backup-<UTC>`。不会删除任何东西，并会打印一行撤销重命名的命令。回答“否”、没有终端或文件夹不可写时，该步骤不改动任何东西，只打印确切的命令。在 Windows 上，`install.ps1` 不会结束任何进程，步骤顺序也不同，而且尚未在 Windows 上运行过；详情见下面的页面。具体步骤以及另一条路径（v3 的 `moai update`）见[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
 
 ### 通过源码安装
 
@@ -83,8 +83,8 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 安装脚本结束时会按以下顺序打印后续步骤：
 
 1. `moai update` 安装 MoAI 的 skill 和 agent（先显示要写入的内容，再征求确认）。只有在 skill 尚未安装时，安装脚本才会打印这一步。
-2. 在项目目录中执行 `moai cc`（或 `moai glm`）启动会话。
-3. 在会话中运行 `/moai project` 完成项目设置。
+2. 创建项目目录并进入：`mkdir my-project && cd my-project`（Windows 脚本会打印 `New-Item -ItemType Directory my-project; Set-Location my-project`）。
+3. 在该目录中执行 `moai cc`（或 `moai glm`；`-l` 启动 leader，`-a` 启动 agent）启动会话，然后在会话中运行 `/moai project` 完成项目设置。
 
 之后，你可以在项目根目录打开的 Claude Code 会话里，用自然语言发出第一个请求：`/moai read this project and set it up`。
 

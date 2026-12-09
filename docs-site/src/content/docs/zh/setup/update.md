@@ -58,7 +58,7 @@ moai update --confirm <plan-digest> --confirm-conflict-replace <token>
 
 ## 当项目落后时
 
-MoAI 在项目的 generation manifest 中记录最后一次应用项目文件的构建。当这条记录比现在安装的 moai 旧时，会话开始文本里会带上一句话，让会话告诉你运行 `/moai update`，状态栏里的 MoAI 项会在构建号后面显示 `(🙏 update)`。应用更新会重新记录当前构建，两个提示都会消失。这一世代从未应用过的项目两个提示都没有；两处显示见[项目设置](/zh/workflow/project-setup/)和[宿主设置](/zh/setup/host-settings/)。
+MoAI 在项目的 generation manifest 中记录最后一次应用项目文件的构建。当这条记录比现在安装的 moai 旧时，会话开始文本里会带上一句话，让会话告诉你运行 `/moai update`，状态栏里的 MoAI 项会在构建号后面显示 `(🙏 /moai update)`。应用更新会重新记录当前构建，两个提示都会消失。这一世代从未应用过的项目两个提示都没有；两处显示见[项目设置](/zh/workflow/project-setup/)和[宿主设置](/zh/setup/host-settings/)。
 
 ## MoAI 安装在哪里
 
