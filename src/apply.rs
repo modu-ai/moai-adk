@@ -74,7 +74,38 @@ pub fn root_of(root: &Path) -> Result<PathBuf> {
     if !root.is_dir() {
         return Err("project must be a directory".into());
     }
-    Ok(root)
+    Ok(plain_root(root))
+}
+
+/// The Windows verbatim prefixes a canonical path can carry, stripped exactly once at the
+/// start: the device form `\\?\` goes away, the UNC form `\\?\UNC\` becomes a leading
+/// double backslash. Anything else comes back unchanged — a `\\?\` past the start is
+/// content, not a prefix.
+fn plain_root_text(text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// [`root_of`]'s canonical root in the plain form: a verbatim root joined with the
+/// repo-relative forward-slash targets is a syntax error for the metadata calls
+/// (os error 123 — verbatim paths are not normalized), and every call of the apply
+/// flow failed that way on Windows (release run 48398445067). Pure text: the path is
+/// the same location either way, and the symlink checks keep their meaning. Only a
+/// Windows canonicalize produces the prefixes, so when [`plain_root_text`] finds
+/// nothing to strip the root comes back exactly as it arrived.
+fn plain_root(root: PathBuf) -> PathBuf {
+    let text = root.as_os_str().to_string_lossy();
+    let plain = plain_root_text(&text);
+    if plain == text {
+        root
+    } else {
+        PathBuf::from(plain)
+    }
 }
 
 /// Resolves a repo-relative target and refuses symlinks on the target or any ancestor
@@ -1548,5 +1579,40 @@ mod tests {
         let ids = (receipt.clone_id.is_some(), receipt.workspace_id.is_some());
         let want = expect == Path::new("ids");
         assert_eq!(ids, (want, want), "{expect:?}: {receipt:?}");
+    }
+
+    /// The verbatim device prefix of a canonical root strips once, at the start: only
+    /// the leading `\\?\` goes (the pure-text helper of [`root_of`], the same rule
+    /// install.rs's `plain_windows_path` applies to the receipt's `binary_path`).
+    #[test]
+    fn the_verbatim_device_prefix_strips_once_at_the_start_of_a_canonical_root() {
+        assert_eq!(
+            plain_root_text(r"\\?\C:\Users\x\project"),
+            r"C:\Users\x\project"
+        );
+    }
+
+    /// The verbatim UNC form keeps a leading double backslash: only `?\UNC\` goes.
+    #[test]
+    fn the_verbatim_unc_form_becomes_a_leading_double_backslash() {
+        assert_eq!(
+            plain_root_text(r"\\?\UNC\server\share\project"),
+            r"\\server\share\project"
+        );
+    }
+
+    /// The strip reads only the start of the text: a `\\?\` shape past the start is
+    /// content, not a prefix, and a plain path comes back unchanged.
+    #[test]
+    fn a_prefix_shape_past_the_start_and_a_plain_path_are_content() {
+        assert_eq!(plain_root_text(r"C:\unc?\project"), r"C:\unc?\project");
+        assert_eq!(
+            plain_root_text(r"C:\dir\\?\weird.exe"),
+            r"C:\dir\\?\weird.exe"
+        );
+        assert_eq!(
+            plain_root_text(r"C:\Users\x\project"),
+            r"C:\Users\x\project"
+        );
     }
 }
