@@ -163,9 +163,7 @@ pub fn scan_at(project: &Path, home: Option<&Path>, _now: i64) -> Result<Pick, S
 /// refusal needs its record. Reads only.
 pub fn finished_worktree_conflict(project: &Path) -> Option<(String, String)> {
     let running = crate::lane_registry::running_worktree()?;
-    let Some(opened) = open_ledger_at(project, None).ok()? else {
-        return None;
-    };
+    let opened = open_ledger_at(project, None).ok()??;
     let mut stmt = opened
         .conn()
         .prepare(&format!(
