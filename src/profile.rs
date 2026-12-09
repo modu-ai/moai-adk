@@ -334,6 +334,17 @@ pub fn flow_display_name(flow: &str) -> &str {
     }
 }
 
+/// REQ-1 of SPEC-20261209-next-flow-rename: a previewed profile that still carries the old
+/// value `m-flow` is planned and applied as `next-flow`, so one apply writes the current
+/// value while both values keep selecting the same flow.
+pub fn migrate_flow(flow: &str) -> String {
+    if flow == "m-flow" {
+        "next-flow".to_string()
+    } else {
+        flow.to_string()
+    }
+}
+
 /// The `work_flow` key: one of [`WORK_FLOWS`] and, when named, the integration branch every
 /// card branch starts from.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -1222,6 +1233,9 @@ pub fn plan(root: &Path, profile: Profile) -> Result<Plan> {
 /// like a read, and a saved profile that still holds one gets the filtered `hosts` as an update.
 pub fn plan_in(active: &[&str], root: &Path, mut profile: Profile) -> Result<Plan> {
     crate::retired_hosts::retire_hosts(&mut profile.hosts, active);
+    if let Some(wf) = profile.work_flow.as_mut() {
+        wf.flow = migrate_flow(&wf.flow);
+    }
     if profile.project_id.is_empty() {
         profile.project_id = match existing_project_id(root)? {
             Some(id) => id,
