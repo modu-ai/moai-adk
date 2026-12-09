@@ -33,8 +33,15 @@ def native_tool(name, outer_env):
     manager = shutil.which("rustup", path=outer_env.get("PATH", ""))
 
     def is_proxy(path):
+        # On Windows rustup installs its proxies as separate exe copies, not hardlinks, so
+        # samefile misses them there and the run-48364982772 receipt saw .cargo\bin\cargo.EXE
+        # selected as the native cargo — which then answered "no default is configured"
+        # inside the CLI's fresh-RUSTUP_HOME sandbox. A tool that sits in the manager's own
+        # directory is a proxy by construction, on every OS.
+        beside = (manager is not None and path.parent == Path(manager).absolute().parent
+                  and path != Path(manager).absolute())
         return (path.stem.lower() in ("rustup", "rustup-init")
-                or (manager is not None and path.samefile(manager)))
+                or (manager is not None and path.samefile(manager)) or beside)
 
     try:
         path = Path(found).resolve()
