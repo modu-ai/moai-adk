@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-python-free-repo
 title: "moai-adk 자체의 남은 Python을 걷어내기(라벨 동기화·벤치마크·isolation·프로필)"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/python-free-repo-20261210
+approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 14133(결정 로그 165행): 사용자 지시('python 코드 모두 걷어내고 테스트는 rust 기반으로만 moai-adk 로컬 개발', 결정 로그 164행)에 따라 리더가 이 head의 SPEC을 승인했어요. 승인 digest는 리더가 워크트리 c926-python-free의 head 6ad3dedddbb09be153a393a1447d938260708bfb spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 이 블록으로 옮겨 적었어요.", digest: "sha256:9b74bfae7274c426dd3b5ff4cc0bc972f5831f4b3c58cfee21194d2b53c02644"}
 ---
 
 # moai-adk 자체의 남은 Python을 걷어내기(라벨 동기화·벤치마크·isolation·프로필)
