@@ -557,13 +557,8 @@ fn ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused() 
     git_in(&w.wt, &["checkout", "-q", "main"]);
     fs::write(w.wt.join("a.txt"), "main\n").unwrap();
     git_in(&w.wt, &["commit", "-q", "-a", "-m", "main"]);
-    let merged = Command::new("git")
-        .args(["merge", "side"])
-        .current_dir(&w.wt)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .output()
-        .unwrap();
-    assert!(!merged.status.success(), "the merge must conflict");
+    let merged = common::git::git_raw(&w.wt, &["merge", "side"]);
+    assert!(!merged.success, "the merge must conflict");
     fs::remove_file(w.wt.join(".git/MERGE_HEAD")).unwrap();
     let before = w.state();
     let m = w.refused_and_unchanged(w.rescue_as_leader(&card, "1"), "unmerged", &before);
