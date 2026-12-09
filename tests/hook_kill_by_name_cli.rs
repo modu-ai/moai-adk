@@ -460,8 +460,9 @@ const VIA_NAME_PASSES: &[&str] = &[
     "parallel echo ::: kill",
     "xargs --max-args 1 echo kill < zzmark.names",
     "if X=1 echo zzmark; then :; fi",
-    // The second walk speaks for the process rule alone (REQ-6, REQ-8).
-    "if X=1 $zzcmd; then :; fi",
+    // `if X=1 $zzcmd; then :; fi` is no pass here any more: the assignment is a prefix of the
+    // command behind it, and `$zzcmd` alone is unreadable (SPEC-20261209-hook-assign-after-
+    // reserved-word, `ac1_an_expansion_behind_an_assignment_is_unreadable`).
     "sudo -Eu root echo pkill",
     "while read -r p; do kill \"$p\"; done <<< \"$(cat target/zzmark/pids)\"",
 ];
