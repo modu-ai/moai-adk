@@ -451,12 +451,19 @@ fn added_lines(wt: &Path, path: &str) -> Result<String> {
             format!("the change of {path} is larger than {SCREEN_BYTES} bytes and cannot be screened for credentials; it is not committed"),
         ));
     }
-    Ok(diff
-        .lines()
-        .filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+    Ok(added_text(&diff))
+}
+
+/// The added lines of a one-file `git diff -U0`, without their `+`. The file header (`+++ b/…`)
+/// comes before the first `@@` line and is skipped; after it every `+` line is an added line,
+/// also one whose own text starts with `++`.
+fn added_text(diff: &str) -> String {
+    diff.lines()
+        .skip_while(|l| !l.starts_with("@@"))
+        .filter(|l| l.starts_with('+'))
         .map(|l| &l[1..])
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 /// The trailer lines of the commit: `Moai-Spec` when there is a SPEC, the holder's session (the
@@ -558,6 +565,15 @@ mod tests {
         assert_eq!(parse_entry("R  new.rs"), Some(("R ", "new.rs")));
         assert_eq!(parse_entry("??"), None);
         assert_eq!(parse_entry(""), None);
+    }
+
+    /// REQ-7: only the file header is skipped; an added line whose text starts with `++` is read.
+    #[test]
+    fn an_added_line_that_starts_with_plus_signs_is_read() {
+        let diff = "diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n\
+                    @@ -1,0 +2,3 @@\n+plain\n+++ token\n++++\n-gone\n";
+        assert_eq!(added_text(diff), "plain\n++ token\n+++");
+        assert_eq!(added_text("diff --git a/x b/x\n+++ b/x\n"), "");
     }
 
     /// REQ-9: the counts split deleted, added (new or staged-new) and changed.

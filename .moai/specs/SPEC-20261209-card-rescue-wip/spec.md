@@ -155,7 +155,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 카드 체크는 새 파일이 저장소 규칙에 걸려 FAIL이었고(상태 폴더 글자, git 가드 없는 spawn, 허용되지 않은 테스트 이메일,
 `leader.md` 바이트 한도, 카드 동작 목록의 `rescue`) 하나씩 고쳤어요.
 
-- AC-1~AC-5: met — `card_rescue_cli` 10개 OK(한 커밋·디스크의 모든 파일 유지·stash 비어 있음, 라이브 임대는 증거가 있어야, 안전하지 않은 상태·리더 아님 거절, 비밀 이름·값 거절, 깨끗하면 할 일 없음)
+- AC-1: met — `ac1_the_leader_commits_the_uncommitted_work_as_one_commit` OK(한 커밋, 디스크의 모든 파일 유지, stash 비어 있음)
+- AC-2: met — `ac2_a_live_lease_needs_the_proof_that_the_holder_is_gone` OK(라이브 임대는 증거가 있어야 해요)
+- AC-3: met — `ac3_a_worktree_in_an_unsafe_state_or_a_caller_that_is_no_leader_is_refused` OK(안전하지 않은 상태와 리더 아님 거절)
+- AC-4: met — `ac4_a_secret_shaped_name_or_value_is_refused_before_the_commit`와 크기 한도·바이너리·`++` 줄 테스트 OK(비밀 이름·값 거절)
+- AC-5: met — `ac5_a_clean_worktree_has_nothing_to_rescue` OK(깨끗하면 할 일 없음)
 - AC-6: met — `card_reclaim_early_cli`, `card_leader_release_cli`의 새 판 OK(런처 증거에 커밋 안 된 변경은 거절하고 `card rescue`를 이름으로 부르고, 커밋은 `kept_commits`로 제자리에 넘어가요)
 - AC-7: met — `ac7_rescue_then_reclaim_hands_the_work_over`와 증거 없는 거절 유지 테스트
 - AC-8: met — `card_rescue_skill_text` 3개 OK

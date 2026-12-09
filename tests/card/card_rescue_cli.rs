@@ -712,6 +712,23 @@ fn a_credential_past_the_cap_or_in_a_binary_file_is_refused() {
     assert!(m.contains("a.txt") && !m.contains(&token), "{m}");
 }
 
+/// REQ-7 (credential screen reads every added line): a changed tracked file whose added line
+/// starts with `++` shows as `+++` in the diff, and it is screened like any other added line.
+/// The refusal names the file and the line, never the value, and nothing is committed.
+#[test]
+fn a_credential_on_an_added_line_that_starts_with_plus_signs_is_refused() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt);
+    w.end_lease(&card);
+    let token = token_shaped();
+    fs::write(w.wt.join("a.txt"), format!("a\n++ token = {token}\n")).unwrap();
+    let before = w.state();
+    let m = w.refused_and_unchanged(w.rescue_as_leader(&card, "1"), "looks like", &before);
+    assert!(m.contains("a.txt") && m.contains("github_token"), "{m}");
+    assert!(!m.contains(&token), "{m}");
+}
+
 /// REQ-5, REQ-7 (dangerous path): an untracked link is committed as the link and never followed,
 /// so a credential-shaped line in its target is neither read nor committed, and the target file is
 /// untouched; a file whose name holds a space is committed under that name.
