@@ -10,7 +10,7 @@ created: 2026-12-09
 
 ## Intent
 
-리뷰어(감사자) 배정 규칙은 정해져 있는데 리더가 손으로 해요. 그래서 제출(READY)에서 배정까지 P90이 183.6분이었고(2026-11-25 뒤 랜딩된 279장, 조사 에이전트 측정), 2026-12-09에는 C-867 슬라이스 2의 리뷰를 슬라이스 1 보유자에게 배정해 `card verdict`가 보유 이력으로 거절했어요(결정 125, 사용자 지시: 근본 대책).
+리뷰어 배정 규칙은 정해져 있는데 리더가 손으로 해요. 그래서 제출(READY)에서 배정까지 P90이 183.6분이었고(2026-11-25 뒤 랜딩된 279장, 조사 에이전트 측정), 2026-12-09에는 C-867 슬라이스 2의 리뷰를 슬라이스 1 보유자에게 배정해 `card verdict`가 보유 이력으로 거절했어요(결정 125, 사용자 지시: 근본 대책).
 
 지금 `card assign`은 그 카드의 예약 보유 이력만 걸러요. 리뷰 대상 범위의 커밋 작성자(`Moai-Session` 트레일러)는 걸러지지 않고, 쉬는 레인이 누구인지 알려 주는 읽기 명령도 없어서, 리더는 장부를 눈으로 대조해 골라요. 이 SPEC은 후보를 정하는 규칙을 한 함수에 두고 세 곳이 같은 함수를 읽게 해요: 읽기 명령 `card auditor-candidates`, 수동 배정 `card assign`의 검사, READY가 기록될 때의 자동 배정. 읽는 사람은 리더와 레인이에요.
 
@@ -20,7 +20,7 @@ created: 2026-12-09
 - 예: `moai card auditor-candidates <카드>` → `{"candidates":[{"lane":"agent-paul","session":"…"}],"excluded":[{"lane":"agent-john","reason":"author"}],"assigned":null,"writes":false}`.
 - `moai card assign C-n --auditor <session> --by leader`는 같은 검사로 `author`와 `commit_author`를 거절하고 이유를 말해 줘요. 자동 배정과 수동 배정이 같은 규칙이에요.
 - READY가 기록되면(`card review`, `card submit`) 후보 가운데 한 레인이 자동 배정돼요. 후보가 없으면 배정하지 않고 `card orchestrate plan`의 `attention`에 `audit_unassigned`로 보여요. 리더는 언제든 `card assign`으로 다른 세션으로 바꿀 수 있고, 가장 새 배정이 이겨요.
-- 읽은 자료: `src/card/roles.rs`(`authors`, `assign`), `src/ledger/workflow.rs`(`verdict_writer_block`, `reservation_holders`), `src/card/orchestrate.rs`(레인 `free`/`busy`, 감사 요청), `src/lane_registry.rs`(`session_entries`), `src/trailers.rs`(`same_identity`, `list`).
+- 읽은 자료: `src/card/roles.rs`(`authors`, `assign`), `src/ledger/workflow.rs`(`verdict_writer_block`, `reservation_holders`), `src/card/orchestrate.rs`(레인 `free`/`busy`, 리뷰 요청), `src/lane_registry.rs`(`session_entries`), `src/trailers.rs`(`same_identity`, `list`).
 
 ## Non-goals
 
@@ -28,7 +28,7 @@ created: 2026-12-09
 - `card orchestrate`가 안전한 단계를 직접 수행하는 일은 C-782가 해요. 이 SPEC은 후보 함수와 READY 때의 배정까지고, C-782는 그 함수를 불러 써요(경계는 Decisions D-3).
 - 배정된 레인이 죽었을 때 다른 레인으로 자동으로 바꾸지 않아요. `card auditor-candidates`가 배정된 세션의 임대 상태를 보여 주고, 바꾸는 일은 리더의 `card assign`이에요.
 - 호스트의 idle·busy 표시는 읽지 않아요. 쉬는 레인은 원장과 레지스트리로만 판정해요(`ListAgents`의 상태는 장부 밖이에요).
-- 감사 판정, 랜딩, 예약 생성·해제는 바꾸지 않아요.
+- 리뷰 판정, 랜딩, 예약 생성·해제는 바꾸지 않아요.
 
 ## Requirements
 
@@ -72,7 +72,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 1. 승인 뒤 RED: AC-1~AC-8을 `tests/card_auditor_candidates_cli.rs`(새 파일)와 기존 `card_assign_cli`·`card_orchestrate_cli`에 둬요. 버려도 되는 HOME과 `git init`한 임시 저장소를 쓰고, 레인 등록은 `session-register`로 임시 클론에 만들어요.
 2. `src/card/auditor_candidates.rs`: 후보 함수 하나(예약 보유 이력, 범위의 커밋 작성자, 레인의 모든 세션, busy, 임대, 정렬)와 읽기 명령의 답을 만들어요. READY 범위는 오케스트레이트의 `ready_heads`를 공유 함수로 옮겨 같은 값을 읽어요.
 3. `card assign`(`roles.rs`)이 같은 함수의 제외 이유를 쓰게 하고, `card review`(`work.rs`)가 READY 기록 뒤 같은 트랜잭션 밖에서 첫 후보를 배정해요(배정 실패는 READY를 되돌리지 않아요).
-4. `card orchestrate plan`이 후보가 없는 카드를 `attention`에 올리고 감사 요청이 같은 후보를 이름으로 보여 줘요.
+4. `card orchestrate plan`이 후보가 없는 카드를 `attention`에 올리고 리뷰 요청이 같은 후보를 이름으로 보여 줘요.
 5. 공유 파일(`ops/card.rs`, `help.rs`, 도움말 픽스처, 문서)은 `card line-lease`로 짧게 써요.
 6. `moai check affected --card`, guard-mutant 줄(tier 2), READY.
 
@@ -96,7 +96,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: 자동 배정의 이벤트 주체(`by`)는 무엇으로 쓸까요? 지금 `card assign`은 `leader`만 받아요. 대안은 새 값 `auto`예요. → A: 대기(승인 때 사용자 선택). 기본값은 `auto`예요(`card show`의 배정 이벤트에서 자동 배정인지 구분돼요).
-- Q2: 후보가 둘 이상일 때 고르는 순서는 어떻게 할까요? 기본값은 이미 배정된 감사 건수가 적은 레인, 같으면 레인 이름 순이에요(REQ-9). 대안은 이름 순만이에요. → A: 대기(승인 때 사용자 선택). 기본값은 REQ-9대로예요.
+- Q2: 후보가 둘 이상일 때 고르는 순서는 어떻게 할까요? 기본값은 이미 배정된 리뷰 건수가 적은 레인, 같으면 레인 이름 순이에요(REQ-9). 대안은 이름 순만이에요. → A: 대기(승인 때 사용자 선택). 기본값은 REQ-9대로예요.
 - Q3: 후보가 하나도 없으면 어떻게 할까요? 기본값은 배정하지 않고 리더 라운드의 `attention`에 보여 주는 거예요(REQ-8). 대안은 가장 최근에 쉬기 시작한 작성자 아닌 세션까지 넓히는 거예요(규칙을 약하게 해서 권하지 않아요). → A: 대기(승인 때 사용자 선택). 기본값은 배정하지 않고 보여 주기예요.
 
 ## Result
