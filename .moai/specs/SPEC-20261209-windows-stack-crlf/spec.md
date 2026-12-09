@@ -44,3 +44,11 @@ Windows 사용자: 출하되는 `moai.exe`의 주 스레드가 8 MiB를 예약�
 ## Interview
 
 - none: 배차가 두 고침과 값을 모두 정해 주었고(build.rs msvc 한정 /STACK:8388608, .gitattributes LF 규칙), 리더가 위임 결정 131로 추천값을 승인해 열린 질문이 없었다.
+
+## Result
+
+- AC-1: met — `check affected --card`(base 3e5c70683de9, head 3d60c1bf0d6c)의 receipt `target/check-affected-3d60c1bf0d6c/summary.txt`가 `result=PASS`이고, 그 windows_clippy 단계가 `x86_64-pc-windows-msvc` 대상 clippy를 `-- -D warnings`로 exit 0으로 마쳤다(06-windows_clippy.log, libsqlite3-sys가 타깃용으로 컴파일). 같은 명령의 단독 실행 한 번은 exit 101로 막혔는데, macOS에 MSVC C 툴체인이 없어 libsqlite3-sys의 cc-rs 빌드가 호스트 clang으로 시도된 환경 원인이다(카드 노트 13853 기록); 이 기준의 실측은 검사의 단계다.
+- AC-2: met — `git check-attr text eol -- skills/moai/references/flows/next-flow.md templates/bundle-packs/packs.json`: next-flow.md `text: auto, eol: lf`, packs.json `text: unset, eol: lf`(카드 노트 13840). 가드 테스트 `gitattributes_lf_default_before_bundle_pack_bytes`가 같은 규칙을 고정한다.
+- AC-3: not_run — Windows 수동 워크플로(또는 다음 release run)의 실측이 남는다. 카드 기준 1은 넘김 시점에 열린 채 유지된다.
+
+leftovers: gnu Windows의 링크 인자 형태, 출하 릴리스 바이너리 스택의 실측, CRLF에 가려져 있던 나머지 묶음(테스트 픽스처·제품 버그 G3~G12)은 이 SPEC 밖으로 미룬다.
