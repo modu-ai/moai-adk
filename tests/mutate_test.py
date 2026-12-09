@@ -261,8 +261,16 @@ class MutationCLI(unittest.TestCase):
         if (developer := developer_dir()) is not None:
             self.env["DEVELOPER_DIR"] = developer
         cargo = self.bin / "cargo"
+        payload = self.bin / "fake_cargo_payload.py"
+        payload.write_text(FAKE_CARGO)
+        payload.chmod(0o755)
         cargo.write_text("#!" + sys.executable + "\n" + FAKE_CARGO)
         cargo.chmod(0o755)
+        if os.name == "nt":
+            # Windows CreateProcess never runs an extensionless shebang script; the .bat shim
+            # forwards to the same payload through Python (card C-910).
+            shim = self.bin / "cargo.bat"
+            shim.write_text(f'@"{sys.executable}" -I "{payload}" %*\n')
         (self.source / "src").mkdir()
         (self.source / "src/lib.rs").write_text(OLD + "\npub fn other() -> u32 { 9 }\n")
         (self.source / "Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n')

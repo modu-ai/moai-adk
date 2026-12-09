@@ -42,12 +42,11 @@ CI_LINUX_STEPS = [
     ("doctest", "bash -c RUST_MIN_STACK=8388608 cargo test --offline --locked --doc"
                 " 2>&1 | tee ci-doctest.log; exit \"${PIPESTATUS[0]}\""),
     ("clippy", "cargo clippy --offline --locked --all-targets -- -D warnings"),
-    ("fmt", "cargo fmt --check"),
+    ("fmt", "bash -c git ls-files -z -- \"*.rs\" \":!src/ops/*\" \":!experiments/*\" | xargs -0 -n 40 rustfmt --check --edition 2021"),
     # C-75 S0: build.rs includes src/ops/*.rs through `#[path]` in a generated OUT_DIR file,
     # so `cargo fmt` never reaches them; this step checks them with rustfmt directly.
     ("fmt-ops", "bash -c rustfmt --check --edition 2021 src/ops/*.rs"),
-    ("unittest","bash -c python3 -m unittest discover -v -s tests -p '*_test.py'"
-                 " 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\""),
+    ("unittest","bash -c if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"; else echo 'tools/local_check.sh: no timeout command; step unittest runs without the 3000 s bound' >&2; python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"; fi"),
     ("diff-check", "git diff --check BASE...HEAD"),
 ]
 STEP = re.compile(r"^step (\S+): (.*)$")
@@ -56,6 +55,12 @@ STEP = re.compile(r"^step (\S+): (.*)$")
 def git(cwd, *args):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
                           text=True).stdout.strip()
+
+
+def sh_path(path) -> str:
+    """The path as a string a `#!/bin/sh` stub can redirect to: Git Bash accepts drive-letter
+    forward-slash paths, and on POSIX this is the path unchanged (card C-910)."""
+    return str(path).replace("\\", "/")
 
 
 def write_stubs(bin_dir, calls, where, fail_label):
@@ -71,10 +76,10 @@ def write_stubs(bin_dir, calls, where, fail_label):
         stub = bin_dir / name
         stub.write_text(
             "#!/bin/sh\n"
-            f"echo \"{name} $*\" >> '{calls}'\n"
+            f"echo \"{name} $*\" >> '{sh_path(calls)}'\n"
             "printf '%s\\t%s\\t%s\\t%s\\n' \"$(pwd -P)\" \"$(git rev-parse 'HEAD^{tree}' 2>/dev/null)\""
             " \"$(git rev-parse 'HEAD^1' 2>/dev/null)\" \"$(git rev-parse 'HEAD^2' 2>/dev/null)\""
-            f" >> '{where}'\n"
+            f" >> '{sh_path(where)}'\n"
             "if [ -f rule_forbids_forbidden.txt ] && [ -f forbidden.txt ]; then\n"
             "  echo 'rule: forbidden.txt must not exist' >&2; exit 1\n"
             "fi\n"
@@ -106,6 +111,12 @@ class FakeRepo:
         shutil.copy2(SCRIPT, self.repo / "tools" / "local_check.sh")
         (self.repo / "README.md").write_text("one\n")
         (self.repo / ".gitignore").write_text("*.log\n")  # as the repository's own
+        # One well-formatted .rs file: the batched fmt step (SPEC-20261209-windows-local-check-
+        # steps) runs rustfmt once per batch over `git ls-files`, so the fake repository must
+        # track at least one .rs file for the recording pins to be the same on every xargs
+        # flavor (BSD xargs skips an empty input, GNU runs rustfmt once with no files).
+        (self.repo / "src").mkdir()
+        (self.repo / "src" / "lib.rs").write_text("pub fn one() -> u32 {\n    1\n}\n")
         env = self.git_env()
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"]):
             subprocess.run(["git", *args], cwd=self.repo, env=env, check=True,
@@ -135,6 +146,16 @@ class FakeRepo:
             stub.chmod(0o755)
 
     def git_env(self):
+        if os.name == "nt":
+            # Windows-essential variables (SystemRoot, COMSPEC, PATHEXT, TEMP, ...) must
+            # survive: CreateProcess, git and python all fail without them (card C-910). Start
+            # from the host environment and override only what the fixture controls; run()
+            # sets PATH.
+            env = dict(os.environ)
+            env.update(HOME=str(self.tmp), LC_ALL="C", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+            return env
         env = {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp), "LC_ALL": "C",
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
@@ -142,7 +163,12 @@ class FakeRepo:
 
     def run(self, **extra):
         env = self.git_env()
-        env["PATH"] = f"{self.bin}:/usr/bin:/bin"  # no `moai` unless slot=True: no slot
+        if os.name == "nt":
+            # Keep the host PATH: git.exe and the bash utilities resolve through it (card
+            # C-910). The stub bin goes first, as on POSIX.
+            env["PATH"] = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        else:
+            env["PATH"] = f"{self.bin}:/usr/bin:/bin"  # no `moai` unless slot=True: no slot
         env.update(extra)
         # A value of None removes the variable (an unset HOME is not an empty one).
         env = {k: v for k, v in env.items() if v is not None}
@@ -191,7 +217,8 @@ class LocalCheckStepsTest(unittest.TestCase):
             "cargo nextest run --offline --locked --no-fail-fast",
             "cargo test --offline --locked --doc",
             "cargo clippy --offline --locked --all-targets -- -D warnings",
-            "cargo fmt --check",
+            # The batched fmt step runs rustfmt once over the one tracked .rs file.
+            "rustfmt --check --edition 2021 src/lib.rs",
             # No src/ops/ in the fake repository, so bash passes the pattern through as is.
             "rustfmt --check --edition 2021 src/ops/*.rs",
             "python3 -m unittest discover -v -s tests -p *_test.py",
@@ -303,7 +330,7 @@ class LocalCheckLegTest(unittest.TestCase):
         self.assertEqual(repo2.recorded(), [
             "cargo fetch --locked",
             "cargo clippy --offline --locked --all-targets -- -D warnings",
-            "cargo fmt --check",
+            "rustfmt --check --edition 2021 src/lib.rs",
             "rustfmt --check --edition 2021 src/ops/*.rs",
             "python3 -m unittest discover -v -s tests -p *_test.py",
         ])
@@ -330,7 +357,8 @@ class LocalCheckPythonSlotTest(unittest.TestCase):
         self.assertEqual(len(cargo), 3, cargo)  # test, doctest, clippy keep the heavy slot
         self.assertTrue(python[0].startswith(
             f"heavy-slot-acquire --dir {self.default_dir} --max 2 --min-free-gb 50 "
-            "--name local-check-py -- bash -c python3 -m unittest discover"), python[0])
+            "--name local-check-py -- bash -c if command -v timeout >/dev/null 2>&1;"
+            " then timeout 3000 python3 -m unittest discover"), python[0])
         self.assertTrue(all(l.startswith("heavy-slot-acquire --max 3 ") for l in cargo), cargo)
         # The command still ran inside the slot.
         self.assertIn("python3 -m unittest discover -v -s tests -p *_test.py",
@@ -511,8 +539,14 @@ class LocalCheckOpsFormatTest(unittest.TestCase):
         self.assertIsNotNone(rustfmt, "no rustfmt: install the rust-toolchain.toml toolchain")
         repo = FakeRepo()
         self.addCleanup(repo.close)
-        (repo.bin / "rustfmt").unlink()
-        (repo.bin / "rustfmt").symlink_to(rustfmt)
+        rustfmt_target = repo.bin / ("rustfmt.exe" if os.name == "nt" else "rustfmt")
+        rustfmt_target.unlink(missing_ok=True)
+        if os.name == "nt":
+            # A symlink needs a privilege Windows runners do not grant; rustfmt is a standalone
+            # binary, so a copy works (card C-910).
+            shutil.copy2(rustfmt, rustfmt_target)
+        else:
+            rustfmt_target.symlink_to(rustfmt)
         if ops:
             target = repo.repo / "src" / "ops"
             target.mkdir(parents=True)
@@ -531,7 +565,8 @@ class LocalCheckOpsFormatTest(unittest.TestCase):
                             (ROOT / "Cargo.toml").read_text(encoding="utf-8")).group(1)
         script = SCRIPT.read_text(encoding="utf-8")
         self.assertEqual(script.count(f"rustfmt --check --edition {edition} src/ops/*.rs"), 1)
-        self.assertEqual(script.count("rustfmt --check"), 1)
+        # The batched fmt step and fmt-ops both pin the edition in their rustfmt --check lines.
+        self.assertEqual(script.count("rustfmt --check"), 2)
 
     def test_formatted_ops_files_pass(self):
         """The repository's src/ops/*.rs as they are: every file must already be formatted."""
@@ -599,11 +634,24 @@ class CandidateRepo:
         shutil.copy2(SCRIPT, self.repo / "tools" / "local_check.sh")
         self.git(self.repo, "init", "-q", "-b", BASE_BRANCH)
         self.git(self.repo, "remote", "add", "origin", str(self.origin))
-        self.commit(self.repo, {"README.md": "one\ntwo\n", ".gitignore": "*.log\n"}, "base")
+        # The tracked .rs file keeps the batched fmt step's recordings the same on every xargs
+        # flavor (SPEC-20261209-windows-local-check-steps; see FakeRepo for the same note).
+        (self.repo / "src").mkdir()
+        self.commit(self.repo, {"README.md": "one\ntwo\n", ".gitignore": "*.log\n",
+                                "src/lib.rs": "pub fn one() -> u32 {\n    1\n}\n"}, "base")
         self.git(self.repo, "push", "-q", "origin", BASE_BRANCH)
         self.git(self.repo, "checkout", "-q", "-b", "feature")
 
     def git_env(self):
+        if os.name == "nt":
+            # Same Windows-essential passthrough as FakeRepo.git_env (card C-910); run() sets
+            # PATH.
+            env = dict(os.environ)
+            env.update(HOME=str(self.tmp), LC_ALL="C", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_AUTHOR_NAME="t",
+                       GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
+                       GIT_COMMITTER_EMAIL="t@example.invalid")
+            return env
         return {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp), "LC_ALL": "C",
                 "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t",
                 "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t",
@@ -653,7 +701,10 @@ class CandidateRepo:
 
     def run(self, **extra):
         env = self.git_env()
-        env["PATH"] = f"{self.bin}:/usr/bin:/bin"  # no `moai`: steps run without a slot
+        if os.name == "nt":
+            env["PATH"] = f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}"
+        else:
+            env["PATH"] = f"{self.bin}:/usr/bin:/bin"  # no `moai`: steps run without a slot
         env["TMPDIR"] = str(self.tmpdir)
         env.update(extra)
         return subprocess.run(["bash", str(self.repo / "tools" / "local_check.sh")],
@@ -1015,7 +1066,7 @@ class LocalCheckCandidateTest(unittest.TestCase):
         self.assertEqual(steps, expected)
         self.assertEqual([c.split()[0] + " " + c.split()[1] for c in repo.recorded()],
                          ["cargo fetch", "cargo nextest", "cargo test", "cargo clippy",
-                          "cargo fmt", "rustfmt --check", "python3 -m"])
+                          "rustfmt --check", "rustfmt --check", "python3 -m"])
 
     def test_step_failure_keeps_real_evidence_and_cleans_up(self):
         repo = self.repo(fail_label="clippy")

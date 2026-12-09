@@ -91,7 +91,9 @@ fn a_refused_form_says_why_and_names_no_old_word() {
     }
 }
 
-/// A `claude` stub that leaves a mark when it runs.
+/// A `claude` stub that leaves a mark when it runs. POSIX writes a sh script; Windows writes a
+/// `claude.cmd` that hands to a `claude.ps1`, because CreateProcess does not run an
+/// extensionless sh script (card C-910). A refused launch must never run either.
 fn write_stub(dir: &Path, mark: &Path) {
     #[cfg(unix)]
     {
@@ -101,11 +103,35 @@ fn write_stub(dir: &Path, mark: &Path) {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     #[cfg(not(unix))]
-    let _ = (dir, mark);
+    {
+        let script = dir.join("claude.ps1");
+        fs::write(
+            &script,
+            format!(
+                "New-Item -ItemType File -Force -Path '{}' | Out-Null\n",
+                mark.display()
+            ),
+        )
+        .unwrap();
+        let cmd = dir.join("claude.cmd");
+        fs::write(
+            &cmd,
+            format!(
+                "@powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\"\n",
+                script.display()
+            ),
+        )
+        .unwrap();
+    }
 }
 
 fn stub_path(stub: &Path) -> String {
-    format!("{}:/usr/bin:/bin", stub.display())
+    if cfg!(windows) {
+        // Windows searches with `;` and System32 supplies cmd.exe, which runs the .cmd stub.
+        format!("{};C:\\Windows\\System32", stub.display())
+    } else {
+        format!("{}:/usr/bin:/bin", stub.display())
+    }
 }
 
 /// Every file and folder under `dir`, relative, sorted; `.git` is listed as one entry only

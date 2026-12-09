@@ -449,7 +449,12 @@ if on_leg "rest"; then
   step heavy clippy cargo clippy --offline --locked --all-targets -- -D warnings
 fi
 if on_leg "rest"; then
-  step light fmt cargo fmt --check
+  # SPEC-20261209-windows-local-check-steps REQ-1: `cargo fmt --check` spawns one rustfmt with
+  # every module path on one argv, past the Windows command-line length limit (os error 206 in
+  # release run 48272763164). The same coverage, batched: crate-tracked .rs files outside
+  # src/ops (fmt-ops owns those) and experiments (not a crate member). A failing batch fails
+  # the step (xargs ends non-zero; REQ-2).
+  step light fmt bash -c 'git ls-files -z -- "*.rs" ":!src/ops/*" ":!experiments/*" | xargs -0 -n 40 rustfmt --check --edition 2021'
 fi
 # C-75 S0: build.rs includes src/ops/*.rs through `#[path]` in a file it writes into
 # OUT_DIR, so `cargo fmt` never reaches them; rustfmt checks them here with the crate's
@@ -458,7 +463,12 @@ if on_leg "rest"; then
   step light fmt-ops bash -c 'rustfmt --check --edition 2021 src/ops/*.rs'
 fi
 if on_leg "rest"; then
-  step python unittest bash -c "python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"\${PIPESTATUS[0]}\""
+  # SPEC-20261209-windows-local-check-steps REQ-3/4/5: one hung test once spent 51 minutes here
+  # and the whole job was canceled (run 48272763164). Where a timeout command exists it bounds
+  # the whole discovery at 3000 s (the loaded discover is ~38 min) and its exit — 124 on
+  # expiry — is the step exit, with no masking; without one the step runs as before and says
+  # so once.
+  step python unittest bash -c "if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"\${PIPESTATUS[0]}\"; else echo 'tools/local_check.sh: no timeout command; step unittest runs without the 3000 s bound' >&2; python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"\${PIPESTATUS[0]}\"; fi"
 fi
 if on_leg "rest"; then
   step light diff-check git diff --check "${diff_range}"

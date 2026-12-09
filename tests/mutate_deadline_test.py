@@ -1,6 +1,7 @@
 """Handshake-driven deadline contracts: no wall-clock startup assumptions."""
 
 from contextlib import redirect_stdout
+import faulthandler
 import importlib.util
 import io
 import json
@@ -13,6 +14,11 @@ import unittest
 from unittest.mock import patch
 
 import mutate_test as support
+
+# Card C-910: one hung helper child once ate 51 minutes of a release job. If any test in this
+# module deadlocks, the watchdog dumps every thread's traceback and exits the process non-zero,
+# so the step fails with the blocked line named instead of running to the job timeout.
+_WATCHDOG_SECONDS = 120
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -85,6 +91,7 @@ class ProcessProxy:
 
 class DeadlineHandshakeTests(unittest.TestCase):
     def setUp(self):
+        faulthandler.dump_traceback_later(_WATCHDOG_SECONDS, exit=True)
         self.temp = tempfile.TemporaryDirectory(prefix="mutation-deadline-")
         self.addCleanup(self.temp.cleanup)
         self.workspace = Path(self.temp.name)
@@ -99,12 +106,15 @@ class DeadlineHandshakeTests(unittest.TestCase):
         self.refuse_cleanup = False
         self.addCleanup(self.cleanup_helpers)
 
+    def tearDown(self):
+        faulthandler.cancel_dump_traceback_later()
+
     def cleanup_helpers(self):
         for proxy in self.processes:
             # Even a controlled cleanup-refusal test disposes of its own helper
             # through IPC. No denied host kill is retried or bypassed.
             if not proxy.ready:
-                self.assertEqual(proxy.stdout.readline(), b"READY\n")
+                self.assertEqual(proxy.stdout.readline().rstrip(b"\r\n"), b"READY")
                 proxy.ready = True
             proxy.release()
             proxy.process.communicate(timeout=30)
@@ -120,7 +130,7 @@ class DeadlineHandshakeTests(unittest.TestCase):
         return proxy
 
     def started(self, process):
-        self.assertEqual(process.stdout.readline(), b"READY\n")
+        self.assertEqual(process.stdout.readline().rstrip(b"\r\n"), b"READY")
         process.ready = True
         self.events.append(("ready", self.clock.value))
         self.clock.value += self.handshake_elapsed
@@ -234,7 +244,14 @@ class DeadlineHandshakeTests(unittest.TestCase):
         spec_bytes = spec_path.read_bytes()
         # Keep the auditor's Cargo command and source fixture, replacing only
         # its owned Cargo collaborator with the existing READY/IPC helper.
+        helper_payload = fixture.bin / "fake_cargo_payload.py"
+        helper_payload.write_text(HELPER)
         (fixture.bin / "cargo").write_text("#!" + sys.executable + "\n" + HELPER)
+        if os.name == "nt":
+            # Windows CreateProcess never runs an extensionless shebang script; the .bat shim
+            # forwards to the same payload through Python (card C-910).
+            (fixture.bin / "cargo.bat").write_text(
+                f'@"{sys.executable}" -I "{helper_payload}" %*\n')
         original_bytes = b"pub fn answer() -> u32 { 41 }\npub fn other() -> u32 { 9 }\n"
         self.assertEqual((fixture.source / "src/lib.rs").read_bytes(), original_bytes)
         before = fixture.snapshot()
