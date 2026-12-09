@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261209-land-join-shared-files
 title: "리더의 랜딩 join이 공유 파일 때문에 막히지 않게요: card land 내부 join과 리더용 line-lease"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
 parent: SPEC-20261209-card-overlap-merge-tree
+approval:
+  by: user
+  at: 2026-12-09
+  basis: "사용자 지시(결정 로그 131행, 2026-12-09 KST, \"모두 추천대로 진행\")의 위임으로 리더가 추천(기본값, 선택지 1)대로 승인했어요: USER-DECISION 노트 13843, 결정 로그 145행. 대상 SPEC-20261209-land-join-shared-files revision 1, head 78ad1aed3d35181f7463e17ec43a294c2b69b116. 리더가 이 digest를 moai spec show로 직접 읽었고 레인 agent-gideon이 같은 값을 다시 읽어 옮겨 적었어요."
+  digest: "sha256:fc84a7abae5bbd8055d30f3e094ef6f7bd4a1a9feaa24bdb3efb5484bc3adbcc"
 ---
 
 # 리더의 랜딩 join이 공유 파일 때문에 막히지 않게요: card land 내부 join과 리더용 line-lease
