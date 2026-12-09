@@ -138,6 +138,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/build_commit_cli.rs",
         "read_dir of temporary homes' installation folders; CARGO_MANIFEST_DIR names only the workflows the reads-workflow-ci-steps scan covers and the skills/moai it spells is written into its temporary home",
     ),
+    (
+        "tests/eval_cli.rs",
+        "read_dir walks only the prompt output folders under the temporary HOME it built; CARGO_MANIFEST_DIR names only the tracked eval-set folder the set READMEs are read from, which the reads-moai-state and reads-root-files scans name",
+    ),
 ];
 
 /// What marks a Rust file as walking the tree: it names the repository root and uses one of these.

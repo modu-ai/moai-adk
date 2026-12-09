@@ -100,6 +100,7 @@ tests/docs_installer_paths.rs	1	0
 tests/e2e_host_fixture.rs	1	4
 tests/edit_diagnostics_cli.rs	2	0
 tests/empty_parent_prune_cli.rs	2	0
+tests/eval_cli.rs	0	1
 tests/flaky_followups.rs	0	1
 tests/freshness_fixture.rs	0	5
 tests/gate_schedule_cli.rs	3	0

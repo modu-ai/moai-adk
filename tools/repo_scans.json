@@ -1827,6 +1827,7 @@
       ],
       "test_targets": [
         "codex_question_tool",
+        "eval_cli",
         "git_hooks_cli",
         "home_style_ownership_cli",
         "ops_table_gen_cli",
@@ -1852,6 +1853,7 @@
         "tests/card/card_finish_cli.rs",
         "tests/card/card_guard_cli.rs",
         "tests/codex_question_tool.rs",
+        "tests/eval_cli.rs",
         "tests/git_hooks_cli.rs",
         "tests/home_style_ownership_cli.rs",
         "tests/ops_table_gen_cli.rs",
@@ -1879,7 +1881,7 @@
           "prefix": ".moai-cli/project.yaml"
         },
         {
-          "prefix": ".moai/evals/style"
+          "prefix": ".moai/evals"
         },
         {
           "prefix": ".moai/project.yaml"
@@ -1935,6 +1937,7 @@
         "claude_md_home_cli",
         "claude_python_adapter_removed",
         "docs_installer_paths",
+        "eval_cli",
         "e2e_temp_home_cli",
         "heavy_slot_cli",
         "home_style_ownership_cli",
@@ -1986,6 +1989,7 @@
         "tests/claude_md_home_cli.rs",
         "tests/claude_python_adapter_removed.rs",
         "tests/docs_installer_paths.rs",
+        "tests/eval_cli.rs",
         "tests/e2e_temp_home_cli.rs",
         "tests/heavy_slot_cli.rs",
         "tests/home_style_ownership_cli.rs",

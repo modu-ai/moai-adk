@@ -7,7 +7,7 @@
 //! missing a field its kind needs, a shared or malformed case id, an unreadable set folder or
 //! file, and a valid set reaching the honest stub refusal. Every command runs against a
 //! temporary HOME and a project inside it; the fixture JSON is written under that HOME, never
-//! into the repository's real `.moai/evals/` data.
+//! into the repository's real eval-set data.
 //!
 //! The `run` prompt builder is tested here too (REQ-1..REQ-3, REQ-8): one prompt file per
 //! case and per control with the content pieces its kind needs, no answer key in any of
@@ -333,7 +333,11 @@ fn files_under(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// The text of a set's README, read from the repository checkout like every doc-reading
-/// test (`tests/home_style_ownership_cli.rs` reads the style one the same way).
+/// test (`tests/home_style_ownership_cli.rs` reads the style one the same way). The sets are
+/// the checkout's own tracked data, so the folder is spelled as git carries it (the one
+/// literal `tests/fixtures/state_folder_literals/allow.tsv` counts for this file).
+/// @cc:careful keep the literal: the project resolver follows a leftover earlier state folder
+/// when a checkout has one beside it, and the tracked sets are not there.
 fn set_readme(set: &str) -> String {
     std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))

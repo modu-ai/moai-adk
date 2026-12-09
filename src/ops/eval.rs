@@ -561,10 +561,7 @@ fn describes(answer_key: &str, finding: &str) -> bool {
 
 /// How many of `findings` describe `answer_key`'s bug (REQ-9).
 fn descriptive_count(answer_key: &str, findings: &[String]) -> usize {
-    findings
-        .iter()
-        .filter(|f| describes(answer_key, f))
-        .count()
+    findings.iter().filter(|f| describes(answer_key, f)).count()
 }
 
 /// The recall pair over the scored cases (REQ-9, AC-8): the fraction of cases a finding
@@ -579,9 +576,7 @@ fn recalls(cases: &[(usize, Option<&str>)]) -> (Value, Value) {
     let raw = cases.iter().filter(|(described, _)| *described > 0).count();
     let verdict = cases
         .iter()
-        .filter(|(described, verdict)| {
-            *described > 0 && *verdict == Some("FAIL")
-        })
+        .filter(|(described, verdict)| *described > 0 && *verdict == Some("FAIL"))
         .count();
     let total = cases.len() as f64;
     (json!(raw as f64 / total), json!(verdict as f64 / total))
@@ -620,7 +615,9 @@ fn read_findings(
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| refused(&format!("the findings file {named} is not valid JSON")))?;
     let list = value.as_array().ok_or_else(|| {
-        refused(&format!("the findings file {named} is not a list of findings rows"))
+        refused(&format!(
+            "the findings file {named} is not a list of findings rows"
+        ))
     })?;
     let mut rows = BTreeMap::new();
     for (position, row) in list.iter().enumerate() {
@@ -746,8 +743,7 @@ pub fn run(args: Args) -> Result<Value, String> {
             };
             let records = read_set(&root, set)?;
             // REQ-10: every row of the findings file names a record the set holds.
-            let known: BTreeSet<String> =
-                records.iter().map(|r| r.id().to_string()).collect();
+            let known: BTreeSet<String> = records.iter().map(|r| r.id().to_string()).collect();
             let rows = read_findings(&findings, set, &known)?;
             // REQ-8, as in run: a ref the repository does not hold names the record and
             // which ref, skips the record and is counted in the report, never silently.
@@ -890,7 +886,10 @@ mod tests {
         assert_eq!(
             descriptive_count(
                 key,
-                &["guard and delete".to_string(), "nothing lands here".to_string()]
+                &[
+                    "guard and delete".to_string(),
+                    "nothing lands here".to_string()
+                ]
             ),
             1
         );
