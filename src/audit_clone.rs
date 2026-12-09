@@ -37,7 +37,7 @@ fn is_sha(s: &str) -> bool {
 
 /// Stdout of a successful git call, byte for byte.
 fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")

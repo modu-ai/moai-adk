@@ -36,7 +36,7 @@ fn git(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<(i32, Vec<u8>)
 /// PROJECT is the repository read (Issue #2054). Returns exit code, stdout and stderr; stderr
 /// is only used to classify a failure.
 fn run_git(dir: &Path, args: &[&str], stdin: Option<&[u8]>) -> Result<(i32, Vec<u8>, Vec<u8>)> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks").arg("-C").arg(dir).args(args);
     crate::identity::scrub_git_env(&mut cmd);
     let mut child = cmd

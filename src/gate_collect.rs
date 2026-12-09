@@ -1183,7 +1183,7 @@ mod tests {
 
     fn git_in(dir: &Path, args: &[&str]) -> String {
         // Every git subprocess in src/ is scrubbed (#2337; tests/git_env_scrub.rs).
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd
             .args([

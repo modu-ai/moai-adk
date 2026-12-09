@@ -612,7 +612,7 @@ fn short(sha: &str) -> &str {
 
 /// One git call in `dir`, with the inherited git environment scrubbed.
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let o = cmd
         .args(args)

@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn the_note_gate_answers_the_rerun_warnings_of_its_receipt() {
         let git = |dir: &Path, args: &[&str]| {
-            let mut cmd = std::process::Command::new("git");
+            let mut cmd = std::process::Command::new(crate::program::resolve("git"));
             crate::identity::scrub_git_env(&mut cmd);
             let out = cmd
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])

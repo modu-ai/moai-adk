@@ -239,7 +239,7 @@ fn count_item(root: &Path, item: &Item) -> Counted {
 /// How many files git tracks under `rels` (the index is read; no file is). Zero when the project
 /// is not a git repository or git cannot answer.
 fn tracked_count(root: &Path, rels: &[&str]) -> u64 {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     cmd.args(["--no-optional-locks", "--literal-pathspecs", "-C"])
         .arg(root)
         .args(["ls-files", "-z", "--"])

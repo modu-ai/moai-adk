@@ -760,7 +760,7 @@ pub(crate) mod home_arg_tests {
     /// global git configuration of the environment HOME (SPEC-20261124-home-env-readers REQ-11).
     pub(crate) fn init_repo(dir: &Path) {
         let own_home = tempfile::tempdir().unwrap();
-        let mut init = Command::new("git");
+        let mut init = Command::new(crate::program::resolve("git"));
         init.arg("init").arg("-q").arg(dir);
         crate::identity::scrub_git_env(&mut init);
         init.env("HOME", own_home.path())
@@ -795,7 +795,7 @@ pub(crate) mod home_arg_tests {
         let head = |repo: &Path| fs::read_to_string(repo.join(".git/HEAD")).unwrap();
         let control = work.with_file_name("control");
         fs::create_dir(&control).unwrap();
-        let mut plain = Command::new("git");
+        let mut plain = Command::new(crate::program::resolve("git"));
         plain.arg("init").arg("-q").arg(&control);
         crate::identity::scrub_git_env(&mut plain);
         assert!(plain.status().unwrap().success(), "git init (control)");

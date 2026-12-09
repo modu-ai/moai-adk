@@ -207,7 +207,7 @@ fn is_blob_id(value: &str) -> bool {
 /// written to the repository.
 fn blob_id(root: &Path, source: &[u8]) -> Result<String> {
     let failed = || "docs sync: git hash-object failed".to_string();
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("-C")
         .arg(root)
         .args(["--no-optional-locks", "hash-object", "--stdin"]);

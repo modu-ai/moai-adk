@@ -417,7 +417,7 @@ fn pause_after_read() {
 /// The answer is the trimmed stdout; a failure names the command and the exit code and never
 /// repeats git's own text, so no repository path reaches the answer.
 fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(moai_cli::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -439,7 +439,7 @@ fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// answer one short line, so writing the whole input before reading cannot deadlock.
 fn git_feed(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
     use std::io::Write as _;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(moai_cli::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let mut child = cmd
         .arg("--no-optional-locks")

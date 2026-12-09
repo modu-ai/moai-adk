@@ -22,7 +22,7 @@ type Result<T> = std::result::Result<T, String>;
 /// `git --no-optional-locks -C <dir>` with the caller's git environment scrubbed (#2043) and
 /// stdin closed.
 fn git(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks").arg("-C").arg(dir);
     scrub_git_env(&mut cmd);
     cmd.env("GIT_OPTIONAL_LOCKS", "0").stdin(Stdio::null());

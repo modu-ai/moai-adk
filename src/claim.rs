@@ -499,7 +499,7 @@ fn validate_request(req: &ClaimRequest) -> Result<()> {
 // ---- Worktree identity (01-A reuse + a minimal HEAD read) ----
 
 fn git_head(work_tree: &str) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(work_tree)
@@ -549,7 +549,7 @@ fn git_head(work_tree: &str) -> Result<String> {
 /// detached HEAD (git answers `HEAD`) or anything that is not a plain branch name;
 /// reconcile then falls back to the full pull-list scan.
 fn git_branch(work_tree: &str) -> Result<Option<String>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(work_tree)

@@ -205,7 +205,7 @@ pub fn folder_name(common: &Path, worktree: &Path) -> Result<String, String> {
 
 /// One git call in `cwd` (environment scrubbed, #2043); its trimmed stdout.
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(args).current_dir(cwd);
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd

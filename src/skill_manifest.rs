@@ -259,7 +259,7 @@ fn index_stages(root: &Path) -> Result<Option<Sides>> {
 /// The standard output of one git call in `dir`, with the inherited git environment scrubbed;
 /// `None` when git cannot run or fails.
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut command);
     let out = command
         .args(args)

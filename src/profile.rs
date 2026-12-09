@@ -1321,7 +1321,7 @@ pub fn plan_work_flow_remote(root: &Path, work_flow: Option<&WorkFlowSettings>) 
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(10);
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         // Its own process group, so everything a remote check starts can be ended with it.
         #[cfg(unix)]

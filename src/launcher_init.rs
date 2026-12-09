@@ -327,7 +327,7 @@ fn git_init(dir: &Path, home: Option<&Path>, process_home: Option<&Path>) -> Res
         drop(lock);
         return Ok(());
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("init").arg("-q").arg(dir);
     crate::identity::scrub_git_env(&mut cmd);
     let ok = cmd

@@ -1227,7 +1227,7 @@ const GIT_UNAVAILABLE: &str = "git unavailable";
 fn git_output(dir: &Path, args: &[&str], input: &[u8]) -> Result<std::process::Output> {
     use std::io::Write;
     use std::process::{Command, Stdio};
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let mut child = cmd
         .arg("-C")

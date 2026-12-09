@@ -2967,7 +2967,7 @@ mod tests {
         std::fs::create_dir_all(&main).unwrap();
         git_init(&main);
         let git = |args: &[&str]| {
-            let mut cmd = Command::new("git");
+            let mut cmd = Command::new(crate::program::resolve("git"));
             cmd.args([
                 "-c",
                 "user.name=t",
@@ -3008,7 +3008,7 @@ mod tests {
     /// `git init -b main` for a test repository, scrubbed like every git call in `src/`
     /// (#2337), so an inherited `GIT_DIR` cannot redirect it.
     fn git_init(dir: &Path) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.args(["init", "-q", "-b", "main"]).current_dir(dir);
         crate::identity::scrub_git_env(&mut cmd);
         assert!(cmd.status().unwrap().success());
@@ -3027,7 +3027,7 @@ mod tests {
         git_init(&main);
         std::fs::write(main.join("a.txt"), "a\n").unwrap();
         let git = |args: &[&str], dir: &Path| {
-            let mut cmd = Command::new("git");
+            let mut cmd = Command::new(crate::program::resolve("git"));
             // An author of its own: a runner without a global identity or a dotted host name
             // cannot commit otherwise.
             cmd.args([

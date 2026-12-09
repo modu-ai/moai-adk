@@ -278,7 +278,7 @@ fn file_hash(path: &Path) -> Option<String> {
 
 /// Whether git tracks the path in this project (one listing, never per file).
 fn tracked_paths(project: &Path) -> BTreeSet<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     cmd.arg("-C").arg(project).args(["ls-files", "-z"]);
     // Every git subprocess in src runs with the scrubbed environment.
     crate::identity::scrub_git_env(&mut cmd);

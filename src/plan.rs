@@ -461,7 +461,7 @@ pub fn admit(req: &AdmissionRequest, current_revision: &str) -> AdmissionDecisio
 /// repository or commit is an error, never a guessed revision; any other git failure is
 /// `git failed: <path-free summary>` (`git_failed`, as in #2033).
 pub fn current_revision(project: &Path) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("-C").arg(project).args([
         "rev-parse",
         "--verify",
