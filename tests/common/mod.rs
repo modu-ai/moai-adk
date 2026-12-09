@@ -1,4 +1,6 @@
 //! Helpers shared by integration tests.
+pub mod atlas_baseline;
+pub mod atlas_three_arm;
 pub mod cargo;
 pub mod cli;
 pub mod fake_exe;
