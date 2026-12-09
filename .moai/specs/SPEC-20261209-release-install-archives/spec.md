@@ -1,11 +1,10 @@
 ---
 id: SPEC-20261209-release-install-archives
 title: "릴리스 워크플로가 설치 스크립트용 아카이브를 만들어요"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-09
 branch: spec/release-install-archives-20261209
-approval: {by: user, at: 2026-12-09, basis: "사용자 선택 2026-12-09 KST, 리더 세션의 질문 도구에서 Q1~Q4를 모두 기본값으로 승인했어요: 별도 artifact install-<target>, 최상위 폴더 moai-<triple>/ 하나, 러너에 xz가 없으면 빌드 실패(설치 단계 없음), 새 테스트 파일 tests/install_archive_cli.rs(결정 로그 124행, 카드 노트 note:885:USER-DECISION 13724). 대상은 draft 커밋 88673f3b5a9e6b0da6d1618ba73ab6d2cfac5180이고, digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:62abd3289a60bdea45fe60b4c50e1dcd68121bfd72eeb1a19f704ea51c751735"}
 ---
 
 # 릴리스 워크플로가 설치 스크립트용 아카이브를 만들어요
@@ -13,6 +12,8 @@ approval: {by: user, at: 2026-12-09, basis: "사용자 선택 2026-12-09 KST, �
 ## Intent
 
 설치 스크립트(`install/install.sh`, `install/install.ps1`)는 릴리스 `moai-adk-v<version>`에서 `moai-<triple>.tar.xz`(Windows는 `moai-<triple>.zip`)와 `<파일>.sha256`을 내려받아요. 그런데 릴리스 워크플로(`.github/workflows/release.yml`)는 v3 형식 아카이브(`moai-adk_<version>_<os>_<arch>`)와 `checksums.txt`만 만들어서, 첫 v4 릴리스를 게시해도 사이트의 `install.sh`가 내려받기에서 멈춰요. 이 SPEC은 build 잡이 타깃마다 설치 스크립트가 읽는 형식의 아카이브와 체크섬 파일을 함께 만들어 workflow artifact로 올리게 해요. 읽는 사람은 첫 릴리스를 게시하는 사람이고, 그 사람이 artifact를 릴리스에 올리면 설치 스크립트가 그대로 동작해요.
+
+개정 2(사용자 지시, 결정 로그 125행): 한 릴리스 실행에서 세 OS의 check 결과를 모두 볼 수 있어야 해요. 지금까지 Windows check가 한 번도 끝까지 돈 적이 없어요. 지시는 "fail-fast를 끈다"였지만, 최근 두 실행(48179938169, 48024324415)의 기록을 읽어 보면 Windows check는 다른 OS의 실패로 취소된 것이 아니라 job 시간 제한(60분)에 걸려 취소돼요(job 주석: "The job has exceeded the maximum execution time of 1h0m0s"). 구조는 이미 독립이에요: check 세 job은 서로 `needs`가 없고 build 매트릭스는 `fail-fast: false`예요. 그래서 개정 2는 이미 있는 구조를 테스트로 고정하고, 집계 `ci`가 하나라도 실패하면 실패한다는 것을 다시 못 박고, Windows 시간 제한을 사용자가 고르게 해요(Q5). check가 실패한 뒤에 build를 돌릴지는 Q6이에요.
 
 ## Docs
 
@@ -42,6 +43,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-7: The build job shall leave the v3 archive step, the artifact `v3-<target>`, the job `v3-checksums` and the job `ci` exactly as they are.
 - REQ-8: The release workflow shall add no job, no permission, no action beyond the pinned checkout, upload-artifact and download-artifact, and no step that tags, releases, uploads to a release or reads a secret.
 - REQ-9: The installer archive layout shall be fixed by a Rust test that runs the packing step's script from `release.yml` on a fake binary and then runs `install/install.sh` on its output through `MOAI_RELEASE_BASE=file://…` in a temporary HOME.
+- REQ-10: The release workflow shall keep its three target check jobs independent of each other, with no check job listing another in `needs`, and keep `fail-fast: false` on the build matrix, with no `fail-fast: true` anywhere, so that no job is cancelled because another target's job failed.
+- REQ-11: The aggregate job `ci` shall report failure when any job it needs did not succeed.
+- REQ-14: The aggregate job `ci` shall run whenever the run is not cancelled, so a failed or skipped job never leaves the run without the check named `ci`.
+- REQ-12: The `check-windows-x86_64` job shall carry the job time limit of 90 minutes (the user's pick, Q5), so that a Windows check slower than the earlier 60 minutes still ends by its own result and a run shows all three targets.
+- REQ-13: The build job shall start only when the plan and all three target checks succeeded (the default of Q6, the behaviour the workflow has).
 
 ## Acceptance
 
@@ -51,6 +57,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-4 (REQ-7): the v3 step, its upload, `v3-checksums` and `ci` have the same text as at the base, and the v3 folder holds the same two files before and after the installer step; the reviewer also reads the diff of `release.yml` against the base and finds no removed line inside those parts · verify: `cargo nextest run --locked --offline --test install_archive_cli v3_`
 - AC-5 (REQ-8): the workflow publishes nothing, its pins, permissions and job set hold, the v3 model test still finds the tag, and the changed counts of `the_jobs_keep_their_settings` pass · verify: `cargo nextest run --locked --offline --test card --test workflow_ci_steps -E 'test(release_suite) | test(release_branch_version) | test(release_ci_v4) | test(github_workflow_rules) | binary(workflow_ci_steps)'`
 - AC-6 (REQ-9): `install/install.sh` installs the packed archive: exit 0, "Checksum verified", the binary under `versions/<version>/bin/moai`, `skills/` and `agents/` in the version folder · verify: `cargo nextest run --locked --offline --test install_archive_cli install_`
+- AC-9 (REQ-10): a test reads `release.yml` and asserts that no check job names another check job in `needs`, that the build matrix has `fail-fast: false` and that the text holds no `fail-fast: true` · verify: `cargo nextest run --locked --offline --test card parallel_checks_`
+- AC-10 (REQ-11, REQ-14): the aggregate keeps `if: ${{ !cancelled() }}` and fails and names each needed job that did not succeed · verify: `cargo nextest run --locked --offline --test card aggregate_ release_run_aggregate_is_named_ci`
+- AC-11 (REQ-12): the Windows check passes `timeout: 90` and the Linux and macOS checks and the build keep their limits (30, 90, 45) · verify: `cargo nextest run --locked --offline --test card --test workflow_ci_steps -E 'test(release_run_checks_call_the_target_workflow) | test(release_gives_)'`
+- AC-12 (REQ-13): the build matrix still needs the plan and the three checks · verify: `cargo nextest run --locked --offline --test card release_run_build_is_one_matrix`
+- AC-13 (REQ-10, REQ-12): in the next release run each of the three check jobs ends by its own result and none ends `cancelled` by its time limit · manual: after the person pushes a release branch, `gh run view <run-id> --json jobs` (read only) lists each check job's conclusion and times; `not_run` until that push, and if the Windows check still hits its limit the run shows it
 - AC-7 (REQ-1, REQ-6): the artifact list of the next release run shows `install-<target>` for all three targets next to the v3 ones · manual: after the person pushes a release branch, `gh run view` and `gh api repos/<owner>/<repo>/actions/runs/<run-id>/artifacts` (read only) list them; `not_run` until that push, and the Windows leg and the xz behaviour on the real runners are first seen there
 - AC-8 (REQ-3, REQ-4): an archive downloaded from that run installs: `gh run download` into an empty folder, the files under `<tmp>/download/moai-adk-v<version>/`, then `HOME=<tmp>/home MOAI_RELEASE_BASE=file://<tmp>/download sh install/install.sh --version <version>` exits 0 and the installed `bin/moai --version` prints the release version · manual: record the exit code and that line in the card; `not_run` until the release run exists
 
@@ -59,6 +70,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `.github/workflows/release.yml`
 - write: `tests/install_archive_cli.rs`
 - write: `tests/card/release_branch_version.rs`
+- write: `tests/card/release_ci_v4.rs`
+- write: `tests/workflow_ci_steps.rs`
 - write: `.moai/specs/SPEC-20261209-release-install-archives/**`
 - write: `install/README.md`
 - write: `docs-site/src/content/docs/workflow/review-and-merge.md`
@@ -73,11 +86,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - read-only: `install/install.ps1`
 - read-only: `tests/install_script_cli.rs`
 - read-only: `dist-workspace.toml`
-- read-only: `tests/card/release_ci_v4.rs`
 - read-only: `tests/card/release_suite.rs`
 - read-only: `tests/card/github_workflow_rules.rs`
 - read-only: `tests/card/release_pr_three_os.rs`
-- read-only: `tests/workflow_ci_steps.rs`
+- read-only: `.github/workflows/candidate-target.yml`
 - read-only: `tests/bin_names_signature_cli.rs`
 - read-only: `tests/shipped_text_never_runs_moai_cli.rs`
 - read-only: `tests/build_commit_cli.rs`
@@ -90,7 +102,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - forbidden: `.github/workflows/check-guard.yml`
 - forbidden: `.github/workflows/moai-label-sync.yml`
 
-Notes on the scope, outside the path lines: in `release.yml` only the `build` job gains one step and one upload after the v3 upload, plus the header comment, and the v3 step text stays untouched. In `release_branch_version.rs` only the upload, `uses` and `retention-days` counts change. The document lines and `install/README.md` are written in SYNC, after the audit. Remote settings of any kind (tag, release, ruleset, push) are forbidden, and the two install scripts are held by another open change.
+Notes on the scope, outside the path lines: in `release.yml` the `build` job gains one step and one upload after the v3 upload, the `check-windows-x86_64` job's `timeout` changes (Q5), and the header comment changes; the v3 step text stays untouched. In `release_branch_version.rs` the upload, `uses` and `retention-days` counts change and the `parallel_checks_` tests are added. In `release_ci_v4.rs` only the Windows timeout in the target table changes, and in `workflow_ci_steps.rs` only the Windows timeout in `release_gives_only_the_macos_check_ninety_minutes` changes, which is renamed to `release_gives_the_macos_and_windows_checks_ninety_minutes` because its old name would be false (a renamed test needs the join tree's own build in the check, so the receipt says so). The document lines and `install/README.md` are written in SYNC, after the audit. Remote settings of any kind (tag, release, ruleset, push) are forbidden, and the two install scripts are held by another open change.
 
 ## Plan
 
@@ -99,7 +111,8 @@ Notes on the scope, outside the path lines: in `release.yml` only the `build` jo
 3. Raise the upload, `uses` and `retention-days` counts in `release_branch_version.rs` from 2 to 3 and fix their comments; run the other tests that read `release.yml` unchanged.
 4. Submit the card check (`moai check affected --card <base>..<head>`, bare, once) and the READY note with one `guard-mutant:` line per new guard test.
 5. After the audit, SYNC writes the document lines of Scope in four languages.
-6. After the person pushes a release branch, record AC-7 and AC-8 from the real run.
+6. After the person pushes a release branch, record AC-7, AC-8 and AC-13 from the real run.
+7. Revision 2: add the `parallel_checks_` tests to `release_branch_version.rs` (red is not expected, the structure already holds; the mutants show the test bites), change `check-windows-x86_64` `timeout` to the value of Q5 and the two pins that name it (`release_ci_v4.rs` target table, `workflow_ci_steps.rs` test, renamed), and run AC-9 to AC-12. In SYNC, search the documents for the old Windows limit and the check times and correct them.
 
 ## Risks
 
@@ -107,6 +120,9 @@ Notes on the scope, outside the path lines: in `release.yml` only the `build` jo
 - The Windows leg of the release run has never run on a real runner, and the zip is built with `Compress-Archive` through `pwsh` as the v3 step does. A wrong Windows archive is first seen in the first release run; the local tests prove the shape with `pwsh` on a Mac, not Windows itself.
 - The count pins in `release_branch_version.rs` change, and another open change holds `tests/card/`. The edit is small and the order of landings decides which one joins.
 - A third asset name (`moai-<os>-<arch>`, a single binary) is read by the in-product updater and is made by nothing. This SPEC leaves it, and the Docs line names the three names so a reader does not mix them.
+- The cause of the Windows cancellation is read from two runs and one job annotation, not from a repeat: a longer limit may still not be enough (the macOS check took about 65 minutes against its limit of 90, and no Windows check has ever ended). If the next run shows Windows over 90 minutes, the run is the evidence for a further revision, and the check set's own cost is the next question.
+- A longer Windows limit raises the cost of a failing release run (the runner is billed until the limit), and the person who pushes the release branch pays it.
+- Q6 option b (build only the targets whose check passed) cannot be written as a job-level condition, because the `matrix` context is not available in a job's `if` (read from memory of the GitHub Actions documentation, unverified here: the implementation reads it first). It would put an `if:` on the steps of the `build` job and leave `v3-checksums`, which downloads all three `v3-<target>` artifacts, with a set of fewer than three, which touches REQ-7.
 - The archives only reach users when the person uploads them to the release `moai-adk-v<version>`; a release published without them still stops the installer at the download.
 
 ## Decisions
@@ -119,7 +135,11 @@ Notes on the scope, outside the path lines: in `release.yml` only the `build` jo
 | D-4 | The triple comes from a `case` on the target inside the step, not from a new matrix key | The tests read the matrix keys `target`, `runner`, `exe` and the step can then be run from `TARGET` and `EXE` alone | A revision that adds a `triple:` key and edits the matrix pins |
 | D-5 | The `.sha256` line is `<hex>␣␣<file name>` like the v3 line, hashed with `sha256sum`, else `shasum -a 256` | The installers read only the first field (64 hex), and the same line also passes `sha256sum -c` | A revision of the line format; the installers accept a bare digest too |
 | D-6 | The new step and upload come after the v3 upload and before `v3-checksums` (the end of the `build` job) | The v3 step text is pinned by tests and stays unchanged, and no job or `needs` list changes | A revision that moves them; only the test counts stay the same |
-| D-7 | The new test lives in a new top-level file `tests/install_archive_cli.rs` with a small copy of the fake binary (default, Q4 답 대기) | `tests/install_script_cli.rs` is held by another open change and a top-level file needs no module line and no `tests/areas.toml` edit | A revision that moves the cases into `install_script_cli.rs` after its holder lands |
+| D-7 | The new test lives in a new top-level file `tests/install_archive_cli.rs` with a small copy of the fake binary | `tests/install_script_cli.rs` is held by another open change and a top-level file needs no module line and no `tests/areas.toml` edit. Q4 was approved with its default in revision 1 (decisions log 124) | A revision that moves the cases into `install_script_cli.rs` after its holder lands |
+| D-8 | Revision 1 (D-1 to D-7, Q1 to Q4) was approved by the user with every default on 2026-12-09 (decisions log 124, approval digest `sha256:62abd3289a60bdea45fe60b4c50e1dcd68121bfd72eeb1a19f704ea51c751735`); revision 2 adds D-9 to D-11 and needs its own approval | The digest covers the text of revision 1, and revision 2 changes the text | none; history |
+| D-9 | The three-OS-in-one-run order (user instruction, decisions log 125) is carried by pinning the independent structure with tests, not by a new `fail-fast` line: the structure already holds, because the check jobs have no `needs` among them and the build matrix has `fail-fast: false` | The job records of runs 48179938169 and 48024324415 show the macOS check running to its end after the Linux check failed, and the Windows check cancelled at 60 minutes 13 to 14 seconds with the annotation about the maximum execution time | A revision that drops the `parallel_checks_` tests |
+| D-10 | The Windows check job time limit goes from 60 to 90 minutes (the user's pick, decisions log 126) | The same two runs: the Windows check never ended inside 60 minutes, the macOS check took about 65 minutes against its 90. 90 is the macOS value, so the one table of limits stays easy to read. The real Windows duration is unknown, so this is a first step the next run measures | A revision that sets another value; two test pins name it |
+| D-11 | The build keeps starting only when the plan and all three checks succeeded (default, Q6 답 대기) | The `v3-checksums` job joins the three `v3-<target>` artifacts and REQ-7 keeps the v3 output unchanged, so a build of fewer than three targets would hand it an incomplete set. A check that failed already shows its result and the aggregate `ci` already fails on it | A revision that gates the build steps per target |
 
 ## Interview
 
@@ -127,7 +147,9 @@ Notes on the scope, outside the path lines: in `release.yml` only the `build` jo
 - Q2: 아카이브 안에 최상위 폴더를 두나요, 평평하게 두나요? → A: (사용자 선택 대기) 기본값은 `moai-<triple>/` 폴더 하나예요(D-2). 설치 스크립트는 둘 다 읽고, cargo-dist 모양과 같아요.
 - Q3: 러너에 xz가 없으면 빌드가 도구를 설치하나요, 실패하나요? → A: (사용자 선택 대기) 기본값은 실패하고 메시지를 남기는 거예요(D-3). 첫 릴리스 실행이 증거가 되고, 설치는 네트워크와 권한을 바꿔요.
 - Q4: 새 테스트를 새 파일에 두나요, 설치 스크립트 테스트에 더하나요? → A: (사용자 선택 대기) 기본값은 새 파일이에요(D-7). 그 파일은 다른 열린 변경이 쥐고 있어요.
-- Q5: 리더가 준 요구(build 잡이 타깃마다 tar.xz·zip과 `.sha256`을 artifact로, 구성 테스트, v3 그대로, 다음 릴리스 실행의 목록과 `MOAI_RELEASE_BASE` 설치 실측) → A: 요구사항과 수락 기준 1~8에 담았어요. 사용자의 선택이 아니라 리더의 범위 지시예요.
+- Q5: Windows check의 job 시간 제한을 60분에서 얼마로 늘리나요? → A: 사용자가 90분을 골랐어요(D-10, 결정 로그 126행, macOS와 같게). 최근 두 릴리스 실행에서 Windows check는 60분 13초에 시간 초과로 취소됐고, macOS check는 약 65분에 끝났어요(제한 90). 늘리면 실패하는 실행의 러너 비용도 같이 늘어요.
+- Q6: check가 하나 실패한 뒤에 build를 어떻게 하나요? → A: (사용자 선택 대기) 기본값은 세 check가 모두 통과해야 build예요(D-11, 지금 동작). 다른 선택은 통과한 OS만 build예요. 이건 build 매트릭스의 단계마다 조건을 달아야 하고, 세 `v3-<target>` artifact를 모두 받는 `v3-checksums`가 세 개보다 적은 묶음을 받게 되어 "v3 산출은 그대로"와 부딪혀요. check 실패의 결과는 어느 쪽이든 `ci`가 이미 실패로 보여 줘요.
+- Q7: 리더가 준 요구(build 잡이 타깃마다 tar.xz·zip과 `.sha256`을 artifact로, 구성 테스트, v3 그대로, 다음 릴리스 실행의 목록과 `MOAI_RELEASE_BASE` 설치 실측) → A: 요구사항과 수락 기준 1~8에 담았어요. 사용자의 선택이 아니라 리더의 범위 지시예요.
 
 ## Result
 
