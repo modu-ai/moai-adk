@@ -3788,6 +3788,33 @@
         }
       ],
       "rejects": "a release installer that downloads, runs or publishes what its digest or version gate must stop, or that retries without bound (#2469)"
+    },
+    {
+      "id": "local-check-ported-to-rust",
+      "always": true,
+      "tests": [
+        "tests/repo_local_check.rs::local_check_matches_the_ci_linux_steps",
+        "tests/repo_local_check.rs::the_step_uses_the_crate_edition"
+      ],
+      "test_targets": [
+        "repo_local_check"
+      ],
+      "rules": [
+        "tests/repo_local_check.rs",
+        "tools/local_check.sh"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/ops"
+        }
+      ],
+      "rejects": "tools/local_check.sh changed without its Rust port, or the port's reads of the checked-in tree (tools/local_check.sh, Cargo.toml, src/ops) moved without this entry (SPEC-20261208-python-test-port)"
     }
   ]
 }

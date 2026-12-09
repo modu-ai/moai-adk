@@ -98,10 +98,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/install_script_cli.rs",
         "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
     ),
-    (
-        "tests/local_check_test.py",
-        "os.walk of the test's own temporary clone (a before/after snapshot of its working folder); reads the named tools/local_check.sh and .github/workflows/ci.yml",
-    ),
     ("tests/mutate_test.py", "ls-files and scandir on temporary clones"),
     (
         "tests/project_flow_closing.rs",
@@ -958,6 +954,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/smoke_harness_cli.rs",
         &["tools"],
         "`tools` is the folder of the harness under test: run.sh comes from repo_root().join(\"tools\").join(\"smoke\").join(\"run.sh\") and the test runs that one named script as a child process (bash <run.sh>) with a caller env of only PATH and the decoy HOME; nothing else of the checked-in tree is opened or written into the temporary folders it builds",
+    ),
+    (
+        "tests/repo_local_check.rs",
+        &[".gitignore", "README.md", "tools"],
+        "all three are written into the temporary repositories its fake repository builds (`create_dir_all`, `fs::write`, then `git add` there); its real reads (tools/local_check.sh, Cargo.toml, src/ops) are named by the local-check-ported-to-rust scan",
     ),
 ];
 
