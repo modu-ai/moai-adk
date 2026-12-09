@@ -1,11 +1,10 @@
 ---
 id: SPEC-20261209-next-flow-rename
 title: "옛 이름 m-flow/M-Flow를 모두 NeXT-Flow로: 프로필 값 이관, 보이는 문구, 브랜치 이름, 재발 스캔"
-status: approved
-revision: 2
+status: draft
+revision: 3
 created: 2026-12-09
 branch: spec/next-flow-rename-20261209
-approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 13841(결정 로그 144행): 사용자 위임 결정 131(2026-12-09)에 따라 리더가 리비전 2의 두 변경(AC-2 저장 값 단언 갱신, 스캔 범위를 스킬 마크다운으로)을 포함해 이 head의 SPEC을 추천값대로 승인했어요. 승인 digest는 리더가 head 83e06f145e482f1ff9d1557da4a53efc6a38c05a의 spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 이 블록으로 옮겨 적었어요. 리비전 1은 노트 13839(결정 로그 143행)로 승인됐어요.", digest: "sha256:0cd24d3f587d0b07d88f0ea6ff0d153ce3c099098328a09a03f6b7af73dd4a0a"}
 ---
 
 # 옛 이름 m-flow/M-Flow를 모두 NeXT-Flow로: 프로필 값 이관, 보이는 문구, 브랜치 이름, 재발 스캔
@@ -68,7 +67,9 @@ REQ-4가 이번 변경에서 고치는 곳: `src/ops/bundle.rs`의 help 문구 �
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261209-next-flow-rename/**`, `.moai/project.yaml`, `src/profile.rs` (a short edit through `card line-lease`, a shared file), `src/bundle.rs`, `src/bundle/build.rs`, `src/ops/bundle.rs`, `src/claude.rs`, `tests/flow_rename_cli.rs`, `tests/flow_name_scan.rs`, `skills/moai/references/internal/interview.md`
+- write: `.moai/specs/SPEC-20261209-next-flow-rename/**`, `.moai/project.yaml`, `src/profile.rs` (a short edit through `card line-lease`, a shared file), `src/bundle.rs`, `src/bundle/build.rs`, `src/ops/bundle.rs`, `src/claude.rs`, `tests/flow_rename_cli.rs`, `tests/flow_name_scan.rs`, `tests/bundle_build_cli.rs`, `skills/moai/references/internal/interview.md`
+
+리비전 3의 바뀜 하나: Scope의 write에 `tests/bundle_build_cli.rs`를 더했어요 — AC-2의 verify가 그 테스트 대상을 지목하는데 리비전 2의 Scope가 빠뜨렸고, REQ-5의 검증은 bundle build의 브랜치 이름을 그 테스트 파일이 이미 세는 형태에서 고정하는 게 맞아요. 내용 요구는 리비전 2와 같아요.
 - read-only: `src/work_flow.rs`, `src/agents.rs`, `src/hook_engine.rs`, `src/card/**`, `src/ops/project_plan.rs`, `docs/decisions-2026-11-08.md`, `docs/surveys/`, `docs/design-review/`, the sibling repository `moai-adk-go/` (reference only)
 - forbidden: the installed skill copy under the user's skill folder (the leader syncs it after the landing), every settings file, the real HOME state folders, and any change that renames or deletes an existing `m-flow/bundle-*` branch
 
