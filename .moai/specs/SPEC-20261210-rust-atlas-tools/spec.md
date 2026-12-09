@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-rust-atlas-tools
 title: "남은 Python atlas 도구와 테스트 두 모듈을 Rust로 옮겨요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 결정 157(2026-12-10, \"남은 Python 테스트와 도구를 Rust로 옮긴 뒤 배포\")의 슬라이스 (4)이고 결정 131의 위임으로 리더가 추천(기본값, 선택지 1)대로 승인했어요: USER-DECISION 노트 14125, 결정 로그 162행. 대상 SPEC-20261210-rust-atlas-tools revision 1, head dd37544d6bac1d4c11a80504f708ee6dd3af2d70. 리더가 이 digest를 moai spec show로 직접 읽었고 레인 agent-gideon이 같은 값을 다시 읽어 옮겨 적었어요."
+  digest: "sha256:b37f15453647c122663289fddd7121ede62b589b675150f337532344a158e7aa"
 ---
 
 # 남은 Python atlas 도구와 테스트 두 모듈을 Rust로 옮겨요
