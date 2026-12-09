@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261209-card-rescue-wip
 title: "A lane that ends keeps its work: a WIP commit after every step, and card rescue for what a gone holder left uncommitted"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+approval:
+  by: user
+  at: 2026-12-09
+  basis: "사용자 선택(리더 채팅), 결정 로그 129행, 카드 노트 13741: 기본값대로 승인(Q1~Q7), head f9fce1c181cc6912f3a73d9fa10c5f9b705e40b2"
+  digest: "sha256:bd78a214fac7b7087183bbc9356359828a7993356454666a2d573c7fdd1eeed6"
 ---
 
 # A lane that ends keeps its work: a WIP commit after every step, and card rescue for what a gone holder left uncommitted
