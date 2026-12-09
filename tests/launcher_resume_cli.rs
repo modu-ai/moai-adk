@@ -993,4 +993,20 @@ mod resume_pick {
         let line = line_naming(&said, &folded);
         assert!(line.contains("folded"), "the state is named: {line}");
     }
+
+    /// AC-1 (REQ-1): the primary checkout of a repository is never refused as a done card's
+    /// worktree — lanes that start in the default checkout keep starting (the mo.ai.kr
+    /// incident: a done card there had recorded the default checkout itself).
+    #[test]
+    fn a_start_in_the_primary_checkout_is_not_refused() {
+        let f = Fixture::new("primaryproj");
+        let card = taken_card_in(&f, 1, &f.project);
+        set_card_state(&f, &card, "done");
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            v["name"].as_str().unwrap_or("").starts_with("agent-"),
+            "a name is planned in the primary checkout: {stderr}"
+        );
+    }
 }
