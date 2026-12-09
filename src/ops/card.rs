@@ -987,6 +987,32 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger and git. The files that open cards changed in common and whether their heads merge
+    ///
+    /// Reads the ledger and git; changes no ref, no ledger row, no index and no work tree. A card in
+    /// review has given its write scope back, so the overlaps of `card take` and `card scope` never
+    /// name it; this command reads the files each open card (`active` or `review`) changed on its
+    /// branch since the merge base with the integration branch. `cards` lists them (a card whose
+    /// branch cannot be read is `unjudged` with the reason), `pairs` lists each pair that changed a
+    /// file in common (`same`, with the `shared_files` among them in `shared`) or that conflicts,
+    /// judged by `git merge-tree --write-tree` (`merge`: `clean`, `conflict` with `conflict_paths`,
+    /// or `unjudged` when git ends with a status other than 0 and 1), and `order` puts a card in
+    /// review before an active one, the earlier review first, with `land_after` naming the earlier
+    /// cards each later one pairs with. `--paths a.txt,src/` answers instead which open cards
+    /// changed files those paths cover (`matches`), for a card that has not started. The answer is
+    /// advice: nothing is refused for it.
+    Overlap {
+        /// Paths of a card that has not started, comma separated; without them the open cards are
+        /// compared among themselves.
+        #[arg(long = "paths", value_delimiter = ',', value_name = "PATH")]
+        paths: Vec<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Reads the ledger only. The coordination window's plan of one round
     ///
     /// Reads the ledger only. `moai card orchestrate plan` prints what one round of the
@@ -2302,6 +2328,15 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 note_ids: &note,
                 notes,
             },
+        ),
+        Action::Overlap {
+            paths,
+            project,
+            home,
+        } => moai_cli::card::overlap::overlap(
+            &project,
+            &resolve_home(home)?,
+            &moai_cli::card::overlap::OverlapRequest { paths: &paths },
         ),
         Action::Orchestrate {
             action:

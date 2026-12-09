@@ -7,6 +7,7 @@
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","--is-ancestor","<id1>","<id2>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-list","--first-parent","<id2>..<id1>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-parse","--verify","--quiet","<id1>^1"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-tree","--write-tree","--name-only","--no-messages","<id2>","<id1>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-parse","--path-format=absolute","--git-dir","--git-common-dir","--show-toplevel"]
 # success: followed worktree, dated SPEC, scan table
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-parse","--git-common-dir"]

@@ -907,7 +907,7 @@ fn card_land_boundary_land_stale_base_keeps_its_kind_and_text() {
                 "card conflict in landing: stale_base: the integration tip {tip} is not on the \
                  first-parent line of {head}: a merge with the tip as its first parent passes — \
                  from a fresh worktree at the tip run `git merge --no-ff <head>`, then land that \
-                 merge head; nothing was changed"
+                 merge head (join: clean); nothing was changed"
             )
         )
     );
