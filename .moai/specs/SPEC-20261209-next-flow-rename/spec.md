@@ -63,13 +63,11 @@ branch: spec/next-flow-rename-20261209
 
 ## Scope
 
-- `src/profile.rs` (REQ-3의 헬퍼 위 주석과, 필요하면 헬퍼 호출 보강 — `shared_files`라 `card line-lease`로 짧게 써요)
-- `src/bundle.rs`, `src/bundle/build.rs`, `src/ops/bundle.rs` (REQ-4·REQ-5)
-- `src/claude.rs` (REQ-4의 문서 주석)
-- `.moai/project.yaml` (REQ-7)
-- `tests/flow_rename_cli.rs`, `tests/flow_name_scan.rs` (이관·스캔 테스트)
-- `.moai/specs/SPEC-20261209-next-flow-rename/` (이 SPEC)
-- `skills/moai/references/internal/interview.md` (REQ-4의 스킬 문구 — 스킬 경로는 카드 범위 확장으로 더해요)
+- write: `.moai/specs/SPEC-20261209-next-flow-rename/**`, `.moai/project.yaml`, `src/profile.rs` (a short edit through `card line-lease`, a shared file), `src/bundle.rs`, `src/bundle/build.rs`, `src/ops/bundle.rs`, `src/claude.rs`, `tests/flow_rename_cli.rs`, `tests/flow_name_scan.rs`, `skills/moai/references/internal/interview.md`
+- read-only: `src/work_flow.rs`, `src/agents.rs`, `src/hook_engine.rs`, `src/card/**`, `src/ops/project_plan.rs`, `docs/decisions-2026-11-08.md`, `docs/surveys/`, `docs/design-review/`, the sibling repository `moai-adk-go/` (reference only)
+- forbidden: the installed skill copy under the user's skill folder (the leader syncs it after the landing), every settings file, the real HOME state folders, and any change that renames or deletes an existing `m-flow/bundle-*` branch
+
+카드 C-899와의 대응: AC-1이 카드 기준 1(문구·스킬·문서 정리 + 저장 값 이관·판단 보존), AC-3이 카드 기준 2(재발 스캔)예요. `tests/flow_rename_cli.rs`의 기존 AC-2("reader는 재작성하지 않는다") 테스트는 이 SPEC의 이관 뒤에도 그대로 통과해야 해요.
 
 ## Plan
 
