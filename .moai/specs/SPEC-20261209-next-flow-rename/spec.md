@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261209-next-flow-rename
 title: "옛 이름 m-flow/M-Flow를 모두 NeXT-Flow로: 프로필 값 이관, 보이는 문구, 브랜치 이름, 재발 스캔"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
 branch: spec/next-flow-rename-20261209
+approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 13839(결정 로그 143행): 사용자 위임 결정 131(2026-12-09)에 따라 리더가 이 head의 SPEC을 추천값대로 승인했어요. 승인 digest는 리더가 head 6619307a49af88ed6316bb5e72183963dfde334b의 spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 이 블록으로 옮겨 적었어요.", digest: "sha256:53956ed4fb26553cef1c13aae0b0d02e45af7d783e1e71d3146cdfd2a458c616"}
 ---
 
 # 옛 이름 m-flow/M-Flow를 모두 NeXT-Flow로: 프로필 값 이관, 보이는 문구, 브랜치 이름, 재발 스캔
@@ -81,6 +82,10 @@ branch: spec/next-flow-rename-20261209
 - project update의 관리 키 흐름에 이관을 넣는 일이 예상보다 넓으면(키마다 이관 규칙이 있으면) 이 리비전에서는 REQ-1을 project update의 work_flow 단계 하나로 좁혀요.
 - `///` 주석 스캔이 옛 값의 정당한 코드 주석(예: profile.rs의 값 설명)을 걸면 예외 줄을 SPEC 리비전 2로 더해요. 스캔 실패는 문구 재발을 막는 목적이라 거절이 맞아요.
 - bundle의 옛 브랜치 세기가 날짜별이라 새 이름으로 바뀌어도 옛 브랜치와 같은 날짜가 겹치면 `n`이 밀려요 — REQ-5가 두 접두어를 모두 세게 해서 겹침이 생기지 않아요.
+
+## Interview
+
+- Q1: 이 카드에서 사용자에게 묻는 개별 질문이 필요할까요? → A: (위임 승인, 2026-12-09, 결정 로그 143행) 필요 없어요 — 승인은 위임 결정 131에 따라 리더가 이 SPEC을 추천값대로 승인했어요(USER-DECISION 노트 13839, digest sha256:53956ed4fb26553cef1c13aae0b0d02e45af7d783e1e71d3146cdfd2a458c616). 리더가 승인한 추천값은 Decisions의 D-1~D-4예요.
 
 ## Decisions
 
