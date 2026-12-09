@@ -108,3 +108,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | 공식 문서 안내를 같이 넣고, 순서는 문서 다음 star예요. | 넣는 것은 사용자 지시(결정 112), 순서는 레인이 정했어요. | 두 줄씩 자리를 바꿔요. |
 | D-6 | `moai update`의 안내 언어는 `MOAI_LANG`, 프로젝트 `user_chat`, HOME의 대화 언어, locale 순서예요. | 화면 언어 규칙에는 ja·zh가 없고, 설치 때 고른 언어가 HOME에 있어요. | HOME 단계를 빼요. |
 | D-7 | 안내가 나갈 때는 설치 스크립트의 `Documentation:` 줄을 빼요. | 문서 링크가 둘이 되고 저장소 링크가 두 번 나와요. | 그 조건을 지워요. |
+
+## Result
+
+이어받은 레인(samuel, 2026-12-09)이 먼저 작성한 레인이 남긴 테스트 위에서 구현을 마쳤어요. head와 받은 체크는 READY 노트에 있어요.
+
+- 구현: `src/update_tux.rs`(안내 언어 설정, REQ-11 순서의 언어 결정, 남은 일 판정 `nothing_waits`, 두 성공 화면 끝의 `star_notice`), `src/update_tux/tidy.rs`(남은 tidy 단계 판정 한 함수), `src/update.rs`(실행 시작에 안내 언어를 정하는 호출, 승인된 충돌 교체가 없는 라우팅 충돌을 남겼다고 화면에 알리는 줄), `install/install.sh`와 `install/install.ps1`(끝 네 줄, 막는 조건 표시, 도움말 예외 문장).
+- 구현 중 정한 것: `install.ps1`은 PowerShell 진행 표시줄을 꺼요. 터미널에서 줄 사이와 마지막 줄 뒤에 진행 표시줄 글자가 다시 그려져 마지막 네 줄 비교가 흔들렸고, 끈 뒤 `pwsh` 테스트가 135초에서 23초로 줄었어요. 설치 스크립트가 찍는 줄은 그대로예요.
+- 이어받은 테스트에서 고친 것: 언어 테스트가 HOME의 대화 언어를 `ja`로 바꾸면 출력 스타일 계획이 바뀌어 화면이 "전부 최신"이 아니게 돼요. 바꾼 뒤 한 번 더 적용하는 단계(`settle`)를 더했어요.
+- AC-1 met · AC-2 met(sh) · AC-3 met(`pwsh`, macOS) · AC-4 met · AC-5 met · AC-6 met · AC-8 met: 각 verify 명령의 이름으로 통과했어요. 실제 Windows 실행은 unverified예요.
+- AC-7 not_run: 리뷰어가 diff를 읽는 manual 기준이에요. 작성 레인이 본 것: 더한 줄은 정해진 문자열의 출력, 이미 있는 언어 설정과 HOME의 언어 파일 읽기뿐이고 네트워크 호출과 파일 쓰기는 없어요.
+- 가드 뮤턴트 23개를 하나씩 적용했어요. 처음 실행에서 20개가 죽고 3개가 살아남았어요: update 화면의 충돌 제안 확인(충돌 행이 이미 안내를 막아 늘 중복이라 지웠어요), 설치 스크립트 둘의 "Go `moai`를 묻고도 옮기지 못함"(쓸 수 없는 폴더의 Go `moai` 사례를 더해 둘 다 죽였어요). 삭제와 새 사례 뒤 같은 테스트 모음의 기준 실행은 통과예요.
+- 위험 경로: 이 변경은 삭제·권한·프로세스 시작을 더하지 않아요. 설치 스크립트 둘은 임시 HOME과 가짜 릴리스 파일로 실제 스크립트를 끝까지 돌렸고(Go `moai`를 옮긴 경우, 쓸 수 없는 폴더라 옮기지 못한 경우 포함), `moai update`는 실제 바이너리를 임시 HOME에서 pty와 파이프로 돌렸어요.
+- not_run과 unverified: 일본어·중국어 문장의 원어민 확인, 실제 Windows와 Linux 실행, 새로 빌드한 `moai`를 설치해 보는 일, 공개 `adk.mo.ai.kr` 주소의 응답.
+- 범위: `src/update_tux/tidy.rs`를 구현 중에 범위에 더했고 Scope 줄에 적었어요. `src/main.rs`는 건드리지 않았어요.
