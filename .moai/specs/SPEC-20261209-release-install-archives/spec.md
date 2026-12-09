@@ -1,9 +1,11 @@
 ---
 id: SPEC-20261209-release-install-archives
 title: "릴리스 워크플로가 설치 스크립트용 아카이브를 만들어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+branch: spec/release-install-archives-20261209
+approval: {by: user, at: 2026-12-09, basis: "사용자 선택 2026-12-09 KST, 리더 세션의 질문 도구에서 Q1~Q4를 모두 기본값으로 승인했어요: 별도 artifact install-<target>, 최상위 폴더 moai-<triple>/ 하나, 러너에 xz가 없으면 빌드 실패(설치 단계 없음), 새 테스트 파일 tests/install_archive_cli.rs(결정 로그 124행, 카드 노트 note:885:USER-DECISION 13724). 대상은 draft 커밋 88673f3b5a9e6b0da6d1618ba73ab6d2cfac5180이고, digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:62abd3289a60bdea45fe60b4c50e1dcd68121bfd72eeb1a19f704ea51c751735"}
 ---
 
 # 릴리스 워크플로가 설치 스크립트용 아카이브를 만들어요
