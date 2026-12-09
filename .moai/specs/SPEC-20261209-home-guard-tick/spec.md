@@ -67,3 +67,14 @@ none: 사용자 문서 변화는 없다. 래퍼의 계약(시작 줄 주석)과 
 | --- | --- | --- | --- |
 | D-1 | 틱 대기 방식을 선택한다(목록 비교 같은 더 큰 재설계 대신 최소 변경; 가드를 약하게 하지 않는다) | 카드 할 일 절, 리더 디스패치(2026-12-09) | wait 블록을 되돌리면 원래 비교로 돌아감 |
 | D-2 | tier 2 — 저장소 자체 검사 도구 경로라 감사 기준의 floor가 걸린다; 위임 결정 131로 리더가 승인 기록 | 리더 디스패치(오케스트레이션 msg, 2026-12-09), `references/audit.md` floor의 "the repository's own check tools" | 승인 줄을 지우면 draft로 돌아감 |
+
+## Result
+
+이어받은 레인(elijah, 2026-12-09)이 구현을 마쳤어요. 커밋 네 개: e072c0055d(SPEC 초안), 7454386e6b(승인 전사 — USER-DECISION 노트, 위임 결정 131, 결정 로그 152행), 327d50db7d(틱 대기 수정 + 가드 테스트), 18ae8afef3(needless borrow 하나). 이 Result는 그다음 커밋에 실려요. head와 받은 체크는 READY 노트에 있어요.
+
+- AC-1 not_run(이 호스트) — Linux 실측은 이 Mac에서 주장하지 않아요. Docker(rust:latest, linux)로 세 번 시도했어요: ① rustc가 SIGKILL(OOM — Docker VM이 8GB) ② 컨테이너 EOF ③ 도커 데몬 다운. 데스크톱 앱을 레인에서 띄우지 않고 남겨 두었고, Linux 증거는 다음 release run의 linux 체크 로그로 채워요(카드 기준 1 대기 — 리더의 C-896과 같은 패턴).
+- AC-2 met — 가드 뮤턴트: 스크립트를 수정 전으로 되돌리고 `the_ref_tick_wait_is_recorded_and_a_stray_write_is_caught`를 실행 → FAILED(heavy-slot exit 101, 0 passed/1 failed) → 복원(`git status --short` 청결). READY 노트의 `guard-mutant:` 줄이 같은 기록이에요.
+- AC-3 met — macOS `cargo test --locked --offline --test test_home_guard` 57 passed/0 failed(heavy-slot exit 0), `cargo clippy --offline --locked --all-targets -- -D warnings` exit 0.
+- 구현 세부: ref 생성 뒤 새 probe(mktemp, `$t` 아래 고유 이름, `$d` 밖)가 ref보다 엄격히 새로워질 때까지 최대 50×10ms 대기(분수 sleep 불가 시 1초 1회 후 진행), 소진 시 기존 비교로 진행해 가드가 오늘보다 약해지지 않아요. `kind=ref_tick waited=<n>` 줄은 detail_body(터치·비용인 실행만)에서 출력해 "청결·용인 실행은 detail 줄 없음" 계약을 지켜요 — 처음엔 대기 블록에서 무조건 출력해 tolerated·quiet 계약 테스트 2개가 빨간이 됐던 것을 고쳤어요.
+- tier: `moai bundle check C-909=18ae8afef3`가 audit_floor 1로 판정했어요 — SPEC은 tier 2 가정으로 승인됐지만 도구 판정을 따르고, 승인된 SPEC은 그대로 유지해요.
+- not_run: ai-slop-reviewer 스킬(이 세션의 스킬 목록에 없음), Windows·Linux 실측(위에 적음).
