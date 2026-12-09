@@ -651,7 +651,8 @@ enum Action {
     /// generation, status or reclaim) or wrote a commit of the READY range is never a candidate. It
     /// is the same rule `card review` uses to assign an auditor by itself and the one
     /// `card orchestrate plan` lists under `audit`.
-    AuditorCandidates {
+    #[command(name = "auditor-candidates")]
+    AuditCandidates {
         /// The card, `C-12`.
         card: String,
         /// The project folder (its profile holds the project id).
@@ -2152,7 +2153,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => moai_cli::card::roles::assign(&project, &resolve_home(home)?, &card, &auditor, &by),
-        Action::AuditorCandidates {
+        Action::AuditCandidates {
             card,
             project,
             home,
