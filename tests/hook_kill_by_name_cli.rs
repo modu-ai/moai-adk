@@ -673,3 +673,233 @@ fn kill_ac16_a_finding_command_behind_a_wrapper_is_denied_and_a_plain_cat_is_not
     assert_process_kill(&w, WRAPPED_FINDER);
     assert_lane_passes(&w, WRAPPED_NON_FINDER);
 }
+
+// ---------------------------------------------------------------------------------------------
+// SPEC-20261209-kill-guard-remaining: the bypasses and over-refusals the earlier SPEC left.
+// ---------------------------------------------------------------------------------------------
+
+/// REQ-1: a `kill` behind a wrapping command inside the command of `find -exec`.
+const REST_FIND_WRAPPED: &[&str] = &[
+    "find . -exec env kill {} +",
+    "find . -execdir setsid kill {} \\;",
+    "find . -ok nice -n 5 kill {} \\;",
+    "find /proc -maxdepth 1 -exec sudo kill -9 {} +",
+    "find . -exec timeout 5 killall zzmark \\;",
+    "find . -exec stdbuf -oL kill {} +",
+    "find . -exec ionice -c3 kill {} +",
+    "find . -exec caffeinate -i kill {} +",
+    "find . -exec flock target/zzmark.lock kill {} +",
+];
+
+/// REQ-1, REQ-11: what a `find -exec` may run when it ends no process.
+const REST_FIND_PASSES: &[&str] = &[
+    "find . -exec echo kill {} \\;",
+    "find . -exec grep -l kill {} +",
+    "find . -exec env FOO=1 ls {} +",
+    "find . -name '*.pid' -exec cat {} \\;",
+    "find . -exec ionice -c3 ls {} +",
+];
+
+/// REQ-2: `kill` behind a wrapping command that `xargs` or `parallel` runs.
+const REST_RUN_BY_WRAPPED: &[&str] = &[
+    "xargs env kill",
+    "xargs ionice -c3 kill",
+    "parallel nice kill ::: 1 2",
+    "xargs --max-chars 100 env kill < zzmark.pids",
+    "xargs -0P 4 env kill < zzmark.pids",
+    "parallel sudo -n kill ::: 1 2",
+];
+
+/// REQ-3: a finder's result that crosses more than one stage of a pipeline.
+const REST_PIPE_DENIED: &[&str] = &[
+    "pgrep zzmark | sort | while read p; do kill $p; done",
+    "ps aux | grep zzmark | awk '{print $2}' | while read -r p; do kill \"$p\"; done",
+    "pgrep zzmark | head -1 | read p; kill $p",
+    "pgrep zzmark | sort | mapfile -t a; kill \"${a[@]}\"",
+];
+
+/// REQ-3, REQ-11: a pipeline that holds no finder's result a `kill` uses.
+const REST_PIPE_PASSES: &[&str] = &[
+    "pgrep zzmark | wc -l",
+    "pgrep zzmark | while read p; do echo $p; done",
+    "pgrep zzmark | wc -l | while read n; do echo $n; done",
+    "cat target/zzmark/pids | sort | while read p; do kill \"$p\"; done",
+];
+
+/// REQ-4: a constant arithmetic operand of `kill`.
+const REST_ARITH_DENIED: &[&str] = &[
+    "kill $((0))",
+    "kill $((1-1))",
+    "kill \"$((0))\"",
+    "kill -9 $((0))",
+    "kill $((12345))",
+];
+
+/// REQ-4, REQ-11: arithmetic that names a variable.
+const REST_ARITH_PASSES: &[&str] = &[
+    "kill $((pid))",
+    "kill $((p+1))",
+    "kill -9 $((base + n))",
+    "kill -$((sig)) 12345",
+];
+
+/// REQ-5: a lone `-` after `env` stands for `-i`.
+const REST_ENV_DASH: &[&str] = &[
+    "env - pkill zzmark",
+    "env - kill 0",
+    "kill $(env - pgrep zzmark)",
+    "find . -exec env - kill {} +",
+    "xargs env - kill < zzmark.pids",
+];
+
+/// REQ-6, REQ-7: `kill` run by `xargs` or `parallel`, also behind options the tables know and one
+/// no table lists.
+const REST_RUNNER_DENIED: &[&str] = &[
+    "parallel kill ::: 1",
+    "parallel 'kill {}' ::: 1",
+    "xargs -n 1 kill < zzmark.pids",
+    "xargs -0P 4 kill < zzmark.pids",
+    "xargs --max-chars 100 kill < zzmark.pids",
+    "parallel --jobs 2 kill ::: 1",
+    "parallel --zz-unknown kill ::: 1",
+];
+
+/// REQ-6: `kill` as an argument of another command is no command.
+const REST_RUNNER_PASSES: &[&str] = &[
+    "parallel --pipe grep kill",
+    "parallel -m grep kill ::: a b",
+    "xargs -i grep kill {}",
+    "xargs -I {} grep kill {}",
+    "xargs -n 1 grep kill",
+    "xargs -J % echo %",
+    "find . -name '*.rs' | xargs grep foo",
+];
+
+/// AC-1 (REQ-1, REQ-11).
+#[test]
+fn rest_ac1_a_kill_behind_a_wrapper_inside_find_exec_is_denied() {
+    let w = World::new();
+    assert_process_kill(&w, REST_FIND_WRAPPED);
+    assert_lane_passes(&w, REST_FIND_PASSES);
+}
+
+/// AC-2 (REQ-2): the wrapped forms are `process-kill`; a shell string behind `-0P 4` is judged as
+/// the same command without the option.
+#[test]
+fn rest_ac2_a_kill_behind_a_wrapper_run_by_xargs_or_parallel_is_denied() {
+    let w = World::new();
+    assert_process_kill(&w, REST_RUN_BY_WRAPPED);
+    let shell = w
+        .reason(
+            Session::Lane,
+            "xargs -0P 4 sh -c 'pkill zzmark' < zzmark.names",
+        )
+        .expect("a shell string run by xargs is denied");
+    let plain = w
+        .reason(Session::Lane, "xargs sh -c 'pkill zzmark' < zzmark.names")
+        .expect("a shell string run by xargs is denied");
+    assert_eq!(class_of(&shell), class_of(&plain), "{shell} / {plain}");
+}
+
+/// AC-3 (REQ-3, REQ-11).
+#[test]
+fn rest_ac3_a_finders_result_crosses_every_stage_of_a_pipeline() {
+    let w = World::new();
+    assert_process_kill(&w, REST_PIPE_DENIED);
+    assert_lane_passes(&w, REST_PIPE_PASSES);
+}
+
+/// AC-4 (REQ-4, REQ-11).
+#[test]
+fn rest_ac4_a_constant_arithmetic_operand_is_denied_and_a_variable_one_passes() {
+    let w = World::new();
+    assert_process_kill(&w, REST_ARITH_DENIED);
+    assert_lane_passes(&w, REST_ARITH_PASSES);
+}
+
+/// AC-5 (REQ-5): a lone dash after `env` hides nothing; `env - echo hi` still passes.
+#[test]
+fn rest_ac5_a_lone_dash_after_env_is_read_as_dash_i() {
+    let w = World::new();
+    assert_process_kill(&w, REST_ENV_DASH);
+    assert_lane_passes(&w, &["env - echo hi", "env - A=1 cat target/zzmark/pid"]);
+}
+
+/// AC-6 (REQ-6, REQ-7).
+#[test]
+fn rest_ac6_xargs_and_parallel_read_their_command_by_their_option_tables() {
+    let w = World::new();
+    assert_process_kill(&w, REST_RUNNER_DENIED);
+    assert_lane_passes(&w, REST_RUNNER_PASSES);
+}
+
+/// AC-9 (REQ-11 to REQ-15): the new denials write nothing, keep the fixed reason and add no
+/// `unreadable` command.
+#[test]
+fn rest_ac9_the_new_denials_write_no_file_and_add_no_unreadable_command() {
+    let w = World::new();
+    let before = snapshot(&w.root);
+    let denied_forms = REST_FIND_WRAPPED
+        .iter()
+        .chain(REST_RUN_BY_WRAPPED)
+        .chain(REST_PIPE_DENIED)
+        .chain(REST_ARITH_DENIED)
+        .chain(REST_ENV_DASH)
+        .chain(REST_RUNNER_DENIED);
+    let mut denied = 0;
+    for command in denied_forms {
+        let reason = w
+            .reason(Session::Lane, command)
+            .unwrap_or_else(|| panic!("{command:?} must be denied before the files are compared"));
+        assert_eq!(class_of(&reason), "process-kill", "{command:?}: {reason}");
+        assert!(reason.len() < REASON_LIMIT, "{command:?}: {}", reason.len());
+        assert!(!reason.contains(MARK), "{command:?}: {reason}");
+        denied += 1;
+    }
+    assert!(denied > 30, "only {denied} denials ran");
+    for command in REST_FIND_PASSES
+        .iter()
+        .chain(REST_PIPE_PASSES)
+        .chain(REST_ARITH_PASSES)
+        .chain(REST_RUNNER_PASSES)
+    {
+        if let Some(reason) = w.reason(Session::Lane, command) {
+            assert_ne!(
+                class_of(&reason),
+                "unreadable",
+                "{command:?} became unreadable: {reason}"
+            );
+        }
+    }
+    for command in ["$cmd zzmark", "\"$(echo pkill)\" zzmark"] {
+        let reason = w
+            .reason(Session::Lane, command)
+            .unwrap_or_else(|| panic!("{command:?} must be denied"));
+        assert_eq!(class_of(&reason), "unreadable", "{command:?}: {reason}");
+    }
+    assert_eq!(
+        before,
+        snapshot(&w.root),
+        "a denial wrote or removed a file"
+    );
+}
+
+/// AC-9 (REQ-11): no other session judges the new forms. A runner word (`env`, `nice`, `sudo`)
+/// behind `xargs` or `parallel` is `unreadable` in every session as before, so those forms are
+/// left out here.
+#[test]
+fn rest_ac9_every_other_session_judges_none_of_the_new_forms() {
+    let w = World::new();
+    let forms = REST_FIND_WRAPPED
+        .iter()
+        .chain(REST_PIPE_DENIED)
+        .chain(REST_ARITH_DENIED)
+        .chain(REST_ENV_DASH)
+        .chain(REST_RUNNER_DENIED)
+        .filter(|c| !c.starts_with("xargs env"));
+    for s in [Session::Primary, Session::Plain, Session::NoProjectLane] {
+        for command in forms.clone() {
+            assert_eq!(w.reason(s, command), None, "{s:?}: {command:?} must pass");
+        }
+    }
+}

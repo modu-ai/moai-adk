@@ -1991,10 +1991,14 @@ fn is_runner(name: &str) -> bool {
 /// (SPEC-20261208-hook-kill-by-name, D-5).
 const FINDERS: &[&str] = &["pgrep", "pidof", "ps", "lsof", "fuser"];
 
-/// The programs that run the command after them, as REQ-1 and REQ-2 name them (decision 95).
-const FINDER_WRAPPERS: &[&str] = &[
-    "sudo", "doas", "env", "nohup", "nice", "timeout", "command", "exec", "time",
-];
+/// The programs that run the command after them: `env`, which the walk reads in an arm of its
+/// own, and every program the peeling table `wrap_spec` knows. One list serves the finding
+/// command, the `kill` that `find -exec`, `xargs` and `parallel` run, and the walk's own wrappers
+/// (SPEC-20261209-kill-guard-remaining REQ-1, REQ-2, D-4). `RUNNERS`, which decides `unreadable`,
+/// is a list of its own and stays as it is (REQ-13).
+fn is_wrapper(name: &str) -> bool {
+    name == "env" || wrap_spec(name).is_some()
+}
 
 /// A bundle of short options (`-Eu`) as the one that decides how many words it takes: its last
 /// letter, when every letter before it is a flag of the wrapper.
@@ -2030,8 +2034,22 @@ fn env_spec() -> WrapSpec {
     }
 }
 
+/// Where the command of `env` starts in `rest`: the options of `env` and a lone `-`, which is the
+/// option `-i` (SPEC-20261209-kill-guard-remaining REQ-5), are passed over.
+fn env_rest(rest: &[Word]) -> Result<&[Word], Peel> {
+    let spec = env_spec();
+    let mut rest = rest;
+    loop {
+        let at = peel(&spec, rest)?;
+        match rest.get(at) {
+            Some(w) if !w.dynamic && w.text() == "-" => rest = &rest[at + 1..],
+            _ => return Ok(&rest[at..]),
+        }
+    }
+}
+
 /// Whether the words of one command run a command `wanted` names as the command word, also behind
-/// the wrapper programs of `FINDER_WRAPPERS` with their options and assignments. An option the
+/// the wrapper programs of `is_wrapper` with their options and assignments. An option the
 /// table of a wrapper does not hold leaves any later word that is `wanted` counting, and past the
 /// walk's depth bound the answer is yes, so the rule fails closed.
 fn words_run(words: &[Word], wanted: fn(&str) -> bool, depth: usize) -> bool {
@@ -2058,16 +2076,17 @@ fn words_run(words: &[Word], wanted: fn(&str) -> bool, depth: usize) -> bool {
     if wanted(name) {
         return true;
     }
-    if !FINDER_WRAPPERS.contains(&name) {
+    if !is_wrapper(name) {
         return false;
     }
-    let spec = if name == "env" {
-        Some(env_spec())
-    } else {
-        wrap_spec(name)
-    };
     let rest = &words[1..];
-    match spec.map(|spec| peel(&spec, rest)) {
+    if name == "env" {
+        return match env_rest(rest) {
+            Ok(inner) => words_run(inner, wanted, depth + 1),
+            Err(_) => any_wanted(rest),
+        };
+    }
+    match wrap_spec(name).map(|spec| peel(&spec, rest)) {
         Some(Ok(at)) => words_run(&rest[at..], wanted, depth + 1),
         _ => any_wanted(rest),
     }
@@ -2160,13 +2179,29 @@ fn unquoted_spelling(w: &Word) -> String {
         .collect()
 }
 
+/// A whole word `$(( … ))` whose body holds no letter, no `_`, no `$` and no backtick: a constant
+/// the shell computes, which can be `0` or a negative number (SPEC-20261209-kill-guard-remaining
+/// REQ-4, D-1). A body that names a variable is left to D-4 of the earlier SPEC.
+fn is_constant_arithmetic(spelling: &str) -> bool {
+    spelling
+        .strip_prefix("$((")
+        .and_then(|rest| rest.strip_suffix("))"))
+        .is_some_and(|body| {
+            !body
+                .chars()
+                .any(|c| c.is_alphabetic() || matches!(c, '_' | '$' | '`'))
+        })
+}
+
 /// One operand of `kill` that ends a process group or every process: `0`, `-` and digits, or `-`
-/// and an expansion (REQ-10).
+/// and an expansion (REQ-10), or a constant arithmetic expansion.
 fn is_group_operand(w: &Word) -> bool {
     if w.dynamic {
-        return unquoted_spelling(w)
+        let spelling = unquoted_spelling(w);
+        return spelling
             .strip_prefix('-')
-            .is_some_and(|r| r.starts_with('$') || r.starts_with('`'));
+            .is_some_and(|r| r.starts_with('$') || r.starts_with('`'))
+            || is_constant_arithmetic(&spelling);
     }
     // A shell may read a number with blanks around it or a `+` sign as the same number; reading
     // it so is the stricter answer.
@@ -2204,43 +2239,214 @@ fn kill_names_a_group(args: &[Word]) -> bool {
     args.iter().skip(skip).any(is_group_operand)
 }
 
-/// The options of `xargs` and `parallel` that take no value.
-const RUNNER_FLAGS: &[&str] = &[
+/// The two programs whose command word the module has to find.
+#[derive(Clone, Copy, PartialEq)]
+enum Runner {
+    Xargs,
+    Parallel,
+}
+
+/// How an option of `xargs` or `parallel` takes its value (SPEC-20261209-kill-guard-remaining
+/// REQ-6, REQ-7): none, the next word, or not known from the table.
+#[derive(Clone, Copy, PartialEq)]
+enum Arity {
+    Flag,
+    Valued,
+    Unknown,
+}
+
+/// The options of `xargs` that take no value as a separate word. `-i`, `-e` and `-l` and their long
+/// forms take an optional value that must be attached to them (GNU `xargs(1)`).
+const XARGS_FLAGS: &[&str] = &[
+    "--",
     "-0",
+    "-o",
+    "-p",
     "-r",
     "-t",
-    "-p",
-    "-x",
-    "-o",
     "-v",
-    "-k",
-    "-q",
-    "-u",
+    "-x",
+    "-e",
+    "-i",
+    "-l",
     "--null",
     "--no-run-if-empty",
     "--verbose",
     "--interactive",
     "--exit",
     "--open-tty",
-    "--quote",
-    "--tag",
-    "--keep-order",
-    "--dry-run",
-    "--bar",
-    "--progress",
-    "--line-buffer",
-    "--group",
-    "--ungroup",
-    "--eta",
-    "--will-cite",
+    "--show-limits",
+    "--eof",
+    "--replace",
+    "--max-lines",
 ];
 
-/// Whether an option of `xargs` or `parallel` may take the next word as its value: any long option
-/// or single letter that is not a known flag, and a bundle that ends in a letter taking one.
-fn may_take_next_word(option: &str) -> bool {
-    if RUNNER_FLAGS.contains(&option) {
-        return false;
+/// The options of `xargs` that take the next word as their value.
+const XARGS_VALUED: &[&str] = &[
+    "-I",
+    "-n",
+    "-P",
+    "-L",
+    "-s",
+    "-d",
+    "-E",
+    "-a",
+    "-J",
+    "-R",
+    "-S",
+    "--max-args",
+    "--max-procs",
+    "--delimiter",
+    "--arg-file",
+    "--max-chars",
+    "--process-slot-var",
+];
+
+/// The options of `parallel` that take no value.
+const PARALLEL_FLAGS: &[&str] = &[
+    "--",
+    "-0",
+    "-k",
+    "-m",
+    "-o",
+    "-p",
+    "-q",
+    "-r",
+    "-u",
+    "-v",
+    "-X",
+    "--bar",
+    "--bg",
+    "--csv",
+    "--dry-run",
+    "--eta",
+    "--exit",
+    "--fg",
+    "--files",
+    "--group",
+    "--keep-order",
+    "--lb",
+    "--line-buffer",
+    "--link",
+    "--null",
+    "--open-tty",
+    "--pipe",
+    "--pipepart",
+    "--plain",
+    "--progress",
+    "--quote",
+    "--semaphore",
+    "--show-limits",
+    "--shuf",
+    "--silent",
+    "--spreadstdin",
+    "--tag",
+    "--tee",
+    "--tty",
+    "--ungroup",
+    "--verbose",
+    "--will-cite",
+    "--xapply",
+];
+
+/// The options of `parallel` that take the next word as their value.
+const PARALLEL_VALUED: &[&str] = &[
+    "-a",
+    "-C",
+    "-d",
+    "-E",
+    "-I",
+    "-J",
+    "-j",
+    "-L",
+    "-N",
+    "-n",
+    "-P",
+    "-S",
+    "-s",
+    "--arg-file",
+    "--basefile",
+    "--block",
+    "--block-size",
+    "--colsep",
+    "--delay",
+    "--delimiter",
+    "--env",
+    "--halt",
+    "--header",
+    "--jl",
+    "--joblog",
+    "--jobs",
+    "--load",
+    "--max-args",
+    "--max-chars",
+    "--max-procs",
+    "--max-replace-args",
+    "--memfree",
+    "--nice",
+    "--process-slot-var",
+    "--profile",
+    "--recend",
+    "--recstart",
+    "--res",
+    "--results",
+    "--retries",
+    "--return",
+    "--rpl",
+    "--slf",
+    "--sshlogin",
+    "--sshloginfile",
+    "--tagstring",
+    "--timeout",
+    "--tmpdir",
+    "--wd",
+    "--workdir",
+];
+
+/// How `option` takes its value for `tool`: by the two tables, a long option written
+/// `--name=value` carries its value, and a bundle of short options (`-0P`) is read letter by
+/// letter, the first letter that takes a value ending the bundle (`-n1` has its value attached,
+/// `-0P` takes the next word). An option no table lists is `Unknown`.
+fn runner_option_arity(tool: Runner, option: &str) -> Arity {
+    let (flags, valued) = match tool {
+        Runner::Xargs => (XARGS_FLAGS, XARGS_VALUED),
+        Runner::Parallel => (PARALLEL_FLAGS, PARALLEL_VALUED),
+    };
+    if flags.contains(&option) {
+        return Arity::Flag;
     }
+    if valued.contains(&option) {
+        return Arity::Valued;
+    }
+    if option.starts_with("--") {
+        return if option.contains('=') {
+            Arity::Flag
+        } else {
+            Arity::Unknown
+        };
+    }
+    let letters: Vec<char> = option.chars().skip(1).collect();
+    for (at, letter) in letters.iter().enumerate() {
+        let short = format!("-{letter}");
+        if flags.contains(&short.as_str()) {
+            continue;
+        }
+        if valued.contains(&short.as_str()) {
+            return if at + 1 == letters.len() {
+                Arity::Valued
+            } else {
+                Arity::Flag
+            };
+        }
+        return Arity::Unknown;
+    }
+    Arity::Flag
+}
+
+/// Whether an option that no table lists may take the next word as its value: any long option or
+/// single letter, and a bundle that ends in a letter taking one. This is the reading of the module
+/// before the tables, kept for an option they do not list (REQ-7).
+fn may_take_next_word(option: &str) -> bool {
     if option.starts_with("--") {
         return !option.contains('=');
     }
@@ -2254,27 +2460,54 @@ fn script_runs_kill(src: &str) -> bool {
     })
 }
 
-/// Whether `xargs` or `parallel` may run `kill`, `pkill` or `killall` (REQ-1, REQ-3): the command
-/// is the first word that is no option and no option's value. Where an option may have taken a
-/// word, the search goes on past that one word; a quoted command is read as the script it is.
-fn may_run_kill(args: &[Word]) -> bool {
+/// Whether the command that starts at `words[0]` runs `kill`, `pkill` or `killall`: the word read
+/// as a script when it is a quoted command (`'kill {}'`), or the words as one command behind the
+/// wrapping commands of `is_wrapper` (`env kill`, `ionice -c3 kill`).
+fn command_runs_kill(words: &[Word]) -> bool {
+    words
+        .first()
+        .is_some_and(|w| !w.dynamic && script_runs_kill(&w.text()))
+        || words_run(words, is_kill_command, 0)
+}
+
+/// Whether `xargs` or `parallel` may run `kill`, `pkill` or `killall` (REQ-1, REQ-2, REQ-6,
+/// REQ-7 of SPEC-20261209-kill-guard-remaining): the command is the first word that is no option
+/// and no option's value, found by the option tables. After an option no table lists, the search
+/// goes on past the one word it may have taken, as before the tables.
+fn may_run_kill(args: &[Word], tool: Runner) -> bool {
+    #[derive(PartialEq)]
+    enum Skip {
+        No,
+        Sure,
+        Maybe,
+    }
     let end = args
         .iter()
         .position(|w| w.text().starts_with(":::"))
         .unwrap_or(args.len());
-    let mut may_be_value = false;
-    for w in &args[..end] {
-        if w.is_option() {
-            may_be_value = may_take_next_word(&w.text());
+    let mut next = Skip::No;
+    for (at, w) in args[..end].iter().enumerate() {
+        if next == Skip::Sure {
+            next = Skip::No;
             continue;
         }
-        if !w.dynamic && script_runs_kill(&w.text()) {
+        if w.is_option() {
+            let option = w.text();
+            next = match runner_option_arity(tool, &option) {
+                Arity::Flag => Skip::No,
+                Arity::Valued => Skip::Sure,
+                Arity::Unknown if may_take_next_word(&option) => Skip::Maybe,
+                Arity::Unknown => Skip::No,
+            };
+            continue;
+        }
+        if command_runs_kill(&args[at..end]) {
             return true;
         }
-        if !may_be_value {
+        if next != Skip::Maybe {
             return false;
         }
-        may_be_value = false;
+        next = Skip::No;
     }
     // With no command, `parallel` runs the words after `:::` as commands.
     args[end..]
@@ -2324,8 +2557,12 @@ impl Walker<'_> {
                         self.note(Unread::Unnamed);
                         return Err(Class::Unreadable);
                     }
+                    // A command that stands in a pipe keeps the finder's flag of the stage before
+                    // it, so a result crosses every stage of the chain (SPEC-20261209-kill-guard-
+                    // remaining REQ-3, D-2).
+                    let carried = cmd.piped_in && self.prev_finder;
                     self.command(cmd, &script.bodies, state, depth)?;
-                    self.prev_finder = words_run_finder(&cmd.words, 0);
+                    self.prev_finder = words_run_finder(&cmd.words, 0) || carried;
                 }
             }
         }
@@ -2641,7 +2878,7 @@ impl Walker<'_> {
                 "parallel" => {
                     // REQ-1, REQ-3: a lane does not run `kill`, `pkill` or `killall` through
                     // `parallel` whatever feeds it (D-7).
-                    if self.in_lane() && may_run_kill(args) {
+                    if self.in_lane() && may_run_kill(args, Runner::Parallel) {
                         return Err(Class::ProcessKill);
                     }
                     return if args
@@ -2669,8 +2906,9 @@ impl Walker<'_> {
                             i += 1;
                         } else if matches!(
                             t.as_str(),
-                            "-i" | "-0" | "-v" | "--ignore-environment" | "--null" | "--"
+                            "-i" | "-0" | "-v" | "--ignore-environment" | "--null" | "--" | "-"
                         ) {
+                            // A lone `-` is `-i` (SPEC-20261209-kill-guard-remaining REQ-5).
                             i += 1;
                         } else if matches!(t.as_str(), "-u" | "-C" | "--unset" | "--chdir") {
                             i += 2;
@@ -3074,13 +3312,10 @@ impl Walker<'_> {
                         k += 1;
                     }
                     let inner: Vec<Word> = args[j + 1..k.min(args.len())].to_vec();
-                    // REQ-3: a lane does not run `kill` through `find` whatever it finds; `pkill`
-                    // and `killall` are judged by the command walk below (D-7).
-                    if self.in_lane()
-                        && inner
-                            .first()
-                            .is_some_and(|f| !f.dynamic && basename(&f.text()) == "kill")
-                    {
+                    // REQ-3: a lane does not run `kill` through `find` whatever it finds, also
+                    // behind a wrapping command (SPEC-20261209-kill-guard-remaining REQ-1);
+                    // `pkill` and `killall` are judged by the command walk below (D-7).
+                    if self.in_lane() && words_run(&inner, is_kill_command, 0) {
                         return Err(Class::ProcessKill);
                     }
                     // `{}` stands for a file below the start folders: the starts decide.
@@ -4247,35 +4482,22 @@ fn xargs(args: &[Word], lane: bool) -> Verdict {
         if !w.is_option() {
             break;
         }
-        if matches!(
-            t.as_str(),
-            "-I" | "-n"
-                | "-P"
-                | "-L"
-                | "-s"
-                | "-d"
-                | "-E"
-                | "-a"
-                | "-J"
-                | "-R"
-                | "-S"
-                | "--max-args"
-                | "--max-procs"
-                | "--delimiter"
-                | "--arg-file"
-        ) {
-            i += 2;
+        // The option tables of `xargs` find the command word (REQ-6); an option no table lists
+        // takes no value here, as before.
+        i += if runner_option_arity(Runner::Xargs, &t) == Arity::Valued {
+            2
         } else {
-            i += 1;
-        }
+            1
+        };
     }
     match args.get(i) {
         None => Ok(()),
         Some(w) if command_word_unreadable(w) => Err(Class::Unreadable),
+        // A lane does not run `kill`, `pkill` or `killall` through `xargs` whatever feeds it, also
+        // behind a wrapping command (SPEC-20261208-hook-kill-by-name D-2, D-7; SPEC-20261209-kill-
+        // guard-remaining REQ-2). Asked before the runner rule, so the denial names its cause.
+        Some(_) if lane && may_run_kill(args, Runner::Xargs) => Err(Class::ProcessKill),
         Some(w) if is_runner(basename(&w.text())) => Err(Class::Unreadable),
-        // A lane does not run `kill`, `pkill` or `killall` through `xargs` whatever feeds it
-        // (SPEC-20261208-hook-kill-by-name D-2, D-7).
-        Some(_) if lane && may_run_kill(args) => Err(Class::ProcessKill),
         Some(_) => Ok(()),
     }
 }
@@ -5013,7 +5235,8 @@ fn env_command(args: &[Word]) -> Option<usize> {
             return None;
         }
         match w.text().as_str() {
-            "-i" | "-0" | "-v" | "--ignore-environment" | "--null" | "--" => at += 1,
+            // A lone `-` is `-i` (SPEC-20261209-kill-guard-remaining REQ-5).
+            "-i" | "-0" | "-v" | "--ignore-environment" | "--null" | "--" | "-" => at += 1,
             "-u" | "-C" | "--unset" | "--chdir" => at += 2,
             t if t.starts_with("--unset=") || t.starts_with("--chdir=") => at += 1,
             t if t.starts_with('-') && t.len() > 1 => return None,

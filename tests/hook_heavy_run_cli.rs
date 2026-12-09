@@ -321,6 +321,18 @@ fn prefixed_and_wrapped_cargo_is_caught() {
     ]);
 }
 
+// SPEC-20261209-kill-guard-remaining AC-5 (REQ-5): a lone `-` after `env` is `-i`, so the cargo it
+// runs is read as for `env -i cargo test`; an `env -` that runs no cargo is not a heavy run.
+#[test]
+fn rest_ac5_a_lone_dash_after_env_does_not_hide_cargo() {
+    assert_caught(&[
+        "env -i cargo test",
+        "env - cargo test",
+        "env - A=1 cargo build",
+    ]);
+    assert_silent(&["env - echo hi", "env - ls"]);
+}
+
 // guard: the string a shell is started with is read
 #[test]
 fn cargo_in_a_shell_string_is_caught() {
