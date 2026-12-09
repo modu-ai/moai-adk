@@ -51,27 +51,27 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-9): in a fixture ledger with three live agent lanes, one of them holding another card, `card auditor-candidates` lists the two free lanes in the order of REQ-9 and excludes the third as `busy` · verify: `cargo test --offline --locked --test card_auditor_candidates_cli`
-- AC-2 (REQ-2, REQ-10): a lane that held a card in generation 1 and was reclaimed, and a lane that was offered it, are excluded as `author`; READY of generation 2 never assigns either · verify: `cargo test --offline --locked --test card_auditor_candidates_cli`
-- AC-3 (REQ-3): a lane whose session wrote a commit of `base..head` as `Moai-Session` (with and without a `:<12hex>` worktree key) is excluded as `commit_author`; the same lane is eligible for a card whose range holds none of its commits · verify: `cargo test --offline --locked --test card_auditor_candidates_cli`
-- AC-4 (REQ-4): a lane whose previous session held the card and whose current session did not is excluded as `author` · verify: `cargo test --offline --locked --test card_auditor_candidates_cli`
-- AC-5 (REQ-5): the command's answer has `writes: false`, and the ledger's event count is the same before and after; a card with no READY range answers `no_ready_range` · verify: `cargo test --offline --locked --test card_auditor_candidates_cli`
-- AC-6 (REQ-6): `card assign` of a commit author is refused with `commit_author` and writes nothing; of a free non-author it writes one event as before · verify: `cargo test --offline --locked --test card_assign_cli`
-- AC-7 (REQ-7): after `card review` of a card, exactly one `card.audit_assigned` event names the first candidate, and `card verdict` by another session is refused as before while the assigned session's verdict is accepted · verify: `cargo test --offline --locked --test card_auditor_candidates_cli`
-- AC-8 (REQ-8): with every lane an author or busy, `card review` writes no assignment event, and `card orchestrate plan` lists `audit_unassigned` with each lane's reason · verify: `cargo test --offline --locked --test card_orchestrate_cli`
+- AC-1 (REQ-1, REQ-9): in a fixture ledger with three live agent lanes, one of them holding another card, `card auditor-candidates` lists the two free lanes in the order of REQ-9 and excludes the third as `busy` · verify: `cargo test --offline --locked --test card card_auditor_candidates_cli`
+- AC-2 (REQ-2, REQ-10): a lane that held a card in generation 1 and was reclaimed, and a lane that was offered it, are excluded as `author`; READY of generation 2 never assigns either · verify: `cargo test --offline --locked --test card card_auditor_candidates_cli`
+- AC-3 (REQ-3): a lane whose session wrote a commit of `base..head` as `Moai-Session` (with and without a `:<12hex>` worktree key) is excluded as `commit_author`; the same lane is eligible for a card whose range holds none of its commits · verify: `cargo test --offline --locked --test card card_auditor_candidates_cli`
+- AC-4 (REQ-4): a lane whose previous session held the card and whose current session did not is excluded as `author` · verify: `cargo test --offline --locked --test card card_auditor_candidates_cli`
+- AC-5 (REQ-5): the command's answer has `writes: false`, and the ledger's event count is the same before and after; a card with no READY range answers `no_ready_range` · verify: `cargo test --offline --locked --test card card_auditor_candidates_cli`
+- AC-6 (REQ-6): `card assign` of a commit author is refused with `commit_author` and writes nothing; of a free non-author it writes one event as before · verify: `cargo test --offline --locked --test card card_roles_cli`
+- AC-7 (REQ-7): after `card review` of a card, exactly one `card.audit_assigned` event names the first candidate, and `card verdict` by another session is refused as before while the assigned session's verdict is accepted · verify: `cargo test --offline --locked --test card card_auditor_candidates_cli`
+- AC-8 (REQ-8): with every lane an author or busy, `card review` writes no assignment event, and `card orchestrate plan` lists `audit_unassigned` with each lane's reason · verify: `cargo test --offline --locked --test card orchestrate_cli`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261209-auditor-auto-assign/spec.md`
 - write: `src/card/auditor_candidates.rs`, `src/card/roles.rs`, `src/card/work.rs`, `src/card/orchestrate.rs`, `src/card/mod.rs`
-- write: `tests/card_auditor_candidates_cli.rs`, `tests/card_assign_cli.rs`, `tests/card_orchestrate_cli.rs`
+- write: `tests/card/card_auditor_candidates_cli.rs`, `tests/card/card_roles_cli.rs`, `tests/card/orchestrate_cli.rs`, `tests/card/main.rs`
 - write: `src/ops/card.rs`, `src/help.rs`, `tests/fixtures/help/*.txt`, `docs/design-review/appendix/operations/card.md`
 - read-only: `src/ledger/workflow.rs`, `src/lane_registry.rs`, `src/trailers.rs`
 - forbidden: `.git/.moai-cli/**`
 
 ## Plan
 
-1. 승인 뒤 RED: AC-1~AC-8을 `tests/card_auditor_candidates_cli.rs`(새 파일)와 기존 `card_assign_cli`·`card_orchestrate_cli`에 둬요. 버려도 되는 HOME과 `git init`한 임시 저장소를 쓰고, 레인 등록은 `session-register`로 임시 클론에 만들어요.
+1. 승인 뒤 RED: AC-1~AC-8을 `tests/card/card_auditor_candidates_cli.rs`(새 모듈, `tests/card/main.rs`에 등록)와 기존 `card_roles_cli`(assign)·`orchestrate_cli`에 둬요. 오늘 사례(한 generation의 보유자가 뒤 generation의 리뷰를 맡으려다 `card verdict`에 거절됨)를 AC-2의 첫 테스트로 고정해요. 버려도 되는 HOME과 `git init`한 임시 저장소를 쓰고, 레인 등록은 `session-register`로 임시 클론에 만들어요.
 2. `src/card/auditor_candidates.rs`: 후보 함수 하나(예약 보유 이력, 범위의 커밋 작성자, 레인의 모든 세션, busy, 임대, 정렬)와 읽기 명령의 답을 만들어요. READY 범위는 오케스트레이트의 `ready_heads`를 공유 함수로 옮겨 같은 값을 읽어요.
 3. `card assign`(`roles.rs`)이 같은 함수의 제외 이유를 쓰게 하고, `card review`(`work.rs`)가 READY 기록 뒤 같은 트랜잭션 밖에서 첫 후보를 배정해요(배정 실패는 READY를 되돌리지 않아요).
 4. `card orchestrate plan`이 후보가 없는 카드를 `attention`에 올리고 리뷰 요청이 같은 후보를 이름으로 보여 줘요.
