@@ -471,7 +471,7 @@ fn work_flow_line(cwd: &Path) -> Option<String> {
 /// `rev-parse --verify --quiet`. A lookup that cannot run, or fails any other way, is not
 /// "absent" and adds no note.
 fn local_branch_absent(cwd: &Path, branch: &str) -> bool {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("-C")
         .arg(cwd)
@@ -1107,7 +1107,7 @@ fn loggable(s: &str, limit: usize) -> bool {
 /// The commit `HEAD` names in `dir` (40 hex), or `None` outside git or on an unborn branch.
 /// One local `git rev-parse`; the working tree is not digested.
 fn head_commit(dir: &Path) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")
