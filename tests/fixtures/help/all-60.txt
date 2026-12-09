@@ -404,6 +404,8 @@ Lane and leader
                                    held now
   resource-plan                    Preview the resource
                                    defaults of this machine
+  resource-apply                   Save the chosen resource
+                                   defaults
   goal-show                        Show the standing goal of
                                    this clone
   goal-plan                        Preview a change of the

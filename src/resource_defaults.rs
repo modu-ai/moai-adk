@@ -879,6 +879,393 @@ pub fn plan_digest(choice: &Choice, inputs: &ApplyInputs, plan: &ApplyPlan) -> O
     Some(crate::digest(text.as_bytes()))
 }
 
+/// Everything a preview and an apply read the same way: the slot folder, the settings files as
+/// they are now, what the heavy runs make of the limits file, and the recommendations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gathered {
+    pub dir: std::path::PathBuf,
+    pub inputs: ApplyInputs,
+    /// Why the heavy runs refuse the limits file (or the earlier folder's, while the slot folder
+    /// has none); `None` when they accept it.
+    pub problem: Option<String>,
+    /// The earlier folder's file was looked at: the slot folder has no `limits.json` of its own
+    /// and an earlier folder exists for it.
+    pub earlier_read: bool,
+    pub plan: Plan,
+}
+
+/// Read the settings files and this machine for a project folder. Reads only.
+pub fn gather(project: &Path) -> Result<Gathered, String> {
+    let dir = heavy_slot::default_dir()?;
+    let limits_path = dir.join(heavy_slot::LIMITS_FILE);
+    let earlier_path = heavy_slot::earlier_dir(&dir).map(|d| d.join(heavy_slot::LIMITS_FILE));
+    let resources_path = dir.join(RESOURCES_FILE);
+
+    // The files, read as they are now; the earlier folder's only while the slot folder has none.
+    let mut limits = read_json_file(&limits_path);
+    let mut earlier = match (&limits, &earlier_path) {
+        (FileView::Absent, Some(p)) => read_json_file(p),
+        _ => FileView::Absent,
+    };
+    let earlier_read = matches!(limits, FileView::Absent) && earlier_path.is_some();
+    // What the heavy runs would make of the limits file: a file they refuse is unusable here too.
+    let (limits_file, problem) = match heavy_slot::read_limits_file(&dir) {
+        Ok(f) => (f, None),
+        Err(e) => (None, Some(e)),
+    };
+    if let Some(why) = &problem {
+        if earlier_read {
+            earlier = FileView::Unusable(why.clone());
+        } else {
+            limits = FileView::Unusable(why.clone());
+        }
+    }
+    let resources = read_json_file(&resources_path);
+
+    let host = read_host(project);
+    let (disk_floor_gb, slot_limit) = limits_state(limits_file.as_ref());
+    let plan = plan(&PlanInput {
+        host,
+        disk_floor_gb,
+        slot_limit,
+        heavy_slots_supported: heavy_slots_supported(),
+        env_set: env_set_here(),
+    });
+    Ok(Gathered {
+        dir,
+        inputs: ApplyInputs {
+            limits_path,
+            earlier_path,
+            resources_path,
+            limits,
+            earlier,
+            resources,
+        },
+        problem,
+        earlier_read,
+        plan,
+    })
+}
+
+impl Choice {
+    /// The choice the flags make: `None` when they choose nothing and name nothing to replace.
+    /// A choice that cannot work is the error.
+    pub fn from_flags(
+        recommended: bool,
+        slots: Option<&str>,
+        min_free_gb: Option<u64>,
+        test_threads: Option<u64>,
+        replace: &[String],
+        plan: &Plan,
+    ) -> Result<Option<Choice>, String> {
+        let named = slots.is_some()
+            || min_free_gb.is_some()
+            || test_threads.is_some()
+            || !replace.is_empty();
+        if !recommended && !named {
+            return Ok(None);
+        }
+        let mut choice = if recommended {
+            Choice::recommended(plan)
+        } else {
+            Choice {
+                slots: slots.map(Choice::parse_slots).transpose()?,
+                min_free_gb,
+                test_threads,
+                replace: Vec::new(),
+            }
+        };
+        choice.replace = replace.to_vec();
+        choice.check()?;
+        Ok(Some(choice))
+    }
+}
+
+/// One file an apply put in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenFile {
+    pub path: std::path::PathBuf,
+    /// The file did not exist before.
+    pub created: bool,
+    /// Where the old bytes were kept; `None` for a new file.
+    pub backup: Option<std::path::PathBuf>,
+}
+
+/// The names of the files an apply may write, as the files a plan read.
+fn read_as<'a>(path: &Path, inputs: &'a ApplyInputs) -> Option<&'a FileView> {
+    if path == inputs.limits_path {
+        Some(&inputs.limits)
+    } else if path == inputs.resources_path {
+        Some(&inputs.resources)
+    } else {
+        None
+    }
+}
+
+/// Whether the bytes of a settings file the heavy run tools can read: a JSON object under the
+/// size cap; for `limits.json` only keys the older builds read (they refuse any other key), and
+/// for `resources.json` a `test_threads` that is a whole number from 1. `Err` is the reason.
+fn check_new_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 > JSON_FILE_MAX_BYTES {
+        return Err(format!("larger than {JSON_FILE_MAX_BYTES} bytes"));
+    }
+    let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let Some(object) = value.as_object() else {
+        return Err("not a JSON object".into());
+    };
+    match path.file_name().and_then(|n| n.to_str()) {
+        Some(heavy_slot::LIMITS_FILE) => {
+            // `"max": "auto"` is the text the readers take out before they read `max`.
+            let mut value = value.clone();
+            if object.get(KEY_SLOTS).and_then(|v| v.as_str()) == Some("auto") {
+                if let Some(o) = value.as_object_mut() {
+                    o.remove(KEY_SLOTS);
+                }
+            }
+            let file: heavy_slot::LimitsFile = serde_json::from_value(value)
+                .map_err(|e| format!("older builds refuse it: {e}"))?;
+            if file.max == Some(0) {
+                return Err("max must be at least 1".into());
+            }
+        }
+        Some(RESOURCES_FILE) => {
+            if let Some(v) = object.get(KEY_TEST_THREADS).filter(|v| !v.is_null()) {
+                if v.as_u64().is_none_or(|n| n == 0) {
+                    return Err(format!(
+                        "{KEY_TEST_THREADS} must be a whole number from 1, not {v}"
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// A path next to `path` for a new file: `<name><tag>`, then `<name><tag>-1`, `-2`, ... , made
+/// with exclusive create so that an existing file or link is never taken. It holds `bytes` and
+/// the given permissions; a failure while writing removes what was made.
+fn create_beside(
+    path: &Path,
+    tag: &str,
+    permissions: Option<&std::fs::Permissions>,
+    bytes: &[u8],
+) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut counter = 0u32;
+    loop {
+        let suffix = if counter == 0 {
+            String::new()
+        } else {
+            format!("-{counter}")
+        };
+        let candidate = path.with_file_name(format!("{name}{tag}{suffix}"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut file) => {
+                let done = (|| {
+                    file.write_all(bytes)?;
+                    if let Some(p) = permissions {
+                        file.set_permissions(p.clone())?;
+                    }
+                    file.sync_all()
+                })();
+                return match done {
+                    Ok(()) => Ok(candidate),
+                    Err(e) => {
+                        let _ = std::fs::remove_file(&candidate);
+                        Err(e)
+                    }
+                };
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && counter < 1000 => {
+                counter += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// One file of a request, checked and ready.
+struct Prepared<'a> {
+    write: &'a PlannedWrite,
+    /// The bytes and permissions of the file it replaces; `None` for a new file.
+    old: Option<(Vec<u8>, std::fs::Permissions)>,
+    temp: Option<std::path::PathBuf>,
+    backup: Option<std::path::PathBuf>,
+}
+
+/// Put the planned files in place, or none of them.
+///
+/// Before the first byte is written, each file is looked at again without following links and
+/// must still be what the plan read (else `changed during apply`), its folder must be a real
+/// folder, and its new bytes must be readable by the heavy run tools. Then every new content goes
+/// into a temporary file beside its target, which is read back and checked; every file that is
+/// replaced is first copied to `<name>.bak-<stamp>` (a counter after the stamp keeps an older
+/// backup safe); and only then each temporary file is renamed into place. A failure before the
+/// first rename removes the temporary files and changes nothing.
+pub fn execute_writes(
+    writes: &[PlannedWrite],
+    inputs: &ApplyInputs,
+    stamp: &str,
+) -> Result<Vec<WrittenFile>, String> {
+    const NOTHING: &str = "nothing was written";
+    let mut prepared: Vec<Prepared> = Vec::new();
+    for write in writes {
+        let shown = write.path.display();
+        let Some(expected) = read_as(&write.path, inputs) else {
+            return Err(format!(
+                "write blocked: {shown} is not a file this request reads; {NOTHING}"
+            ));
+        };
+        let Some(folder) = write.path.parent() else {
+            return Err(format!("write blocked: {shown} has no folder; {NOTHING}"));
+        };
+        match std::fs::symlink_metadata(folder) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(format!(
+                    "write blocked: the folder {} is a link; replace it with a real folder; {NOTHING}",
+                    folder.display()
+                ));
+            }
+            Ok(m) if !m.is_dir() => {
+                return Err(format!(
+                    "write blocked: {} is not a folder; {NOTHING}",
+                    folder.display()
+                ));
+            }
+            _ => {}
+        }
+        let current = read_json_file(&write.path);
+        if &current != expected {
+            return Err(format!(
+                "changed during apply: {shown} is not as it was when the plan was read; re-preview required; {NOTHING}"
+            ));
+        }
+        if let Err(why) = check_new_bytes(&write.path, &write.bytes) {
+            return Err(format!(
+                "write blocked: the new bytes of {shown} would not be usable ({why}); {NOTHING}"
+            ));
+        }
+        let old = match current {
+            FileView::Plain { bytes, .. } => {
+                let permissions = std::fs::symlink_metadata(&write.path)
+                    .map_err(|e| format!("{shown}: target metadata unavailable ({e}); {NOTHING}"))?
+                    .permissions();
+                Some((bytes, permissions))
+            }
+            _ => None,
+        };
+        prepared.push(Prepared {
+            write,
+            old,
+            temp: None,
+            backup: None,
+        });
+    }
+
+    let remove_temps = |prepared: &[Prepared]| {
+        for p in prepared {
+            if let Some(t) = &p.temp {
+                let _ = std::fs::remove_file(t);
+            }
+        }
+    };
+    for p in &prepared {
+        if let Some(folder) = p.write.path.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| {
+                format!(
+                    "target directory unavailable: {} ({e}); {NOTHING}",
+                    folder.display()
+                )
+            })?;
+        }
+    }
+    for i in 0..prepared.len() {
+        let write = prepared[i].write;
+        let permissions = prepared[i].old.as_ref().map(|(_, p)| p.clone());
+        let made = create_beside(
+            &write.path,
+            &format!(".tmp-{}", std::process::id()),
+            permissions.as_ref(),
+            &write.bytes,
+        )
+        .map_err(|e| {
+            format!(
+                "{}: temporary file refused ({e}); {NOTHING}",
+                write.path.display()
+            )
+        });
+        let temp = match made {
+            Ok(t) => t,
+            Err(e) => {
+                remove_temps(&prepared);
+                return Err(e);
+            }
+        };
+        prepared[i].temp = Some(temp.clone());
+        match read_json_file(&temp) {
+            FileView::Plain { bytes, .. } if bytes == write.bytes => {}
+            other => {
+                remove_temps(&prepared);
+                return Err(format!(
+                    "{}: temporary file check failed ({other:?}); {NOTHING}",
+                    write.path.display()
+                ));
+            }
+        }
+    }
+    for p in &mut prepared {
+        let Some((bytes, permissions)) = &p.old else {
+            continue;
+        };
+        match create_beside(
+            &p.write.path,
+            &format!(".bak-{stamp}"),
+            Some(permissions),
+            bytes,
+        ) {
+            Ok(b) => p.backup = Some(b),
+            Err(e) => {
+                let shown = p.write.path.display().to_string();
+                remove_temps(&prepared);
+                return Err(format!("{shown}: backup write failed ({e}); {NOTHING}"));
+            }
+        }
+    }
+
+    let mut done = Vec::new();
+    for (i, p) in prepared.iter().enumerate() {
+        let temp = p.temp.as_ref().expect("a temporary file was made above");
+        if let Err(e) = std::fs::rename(temp, &p.write.path) {
+            remove_temps(&prepared[i..]);
+            let shown = p.write.path.display();
+            return Err(if done.is_empty() {
+                format!("{shown}: atomic replace failed ({e}); {NOTHING}")
+            } else {
+                format!(
+                    "partial apply: {} of {} files were put in place; {shown}: atomic replace failed ({e}); the backups are listed in the folder",
+                    done.len(),
+                    prepared.len()
+                )
+            });
+        }
+        done.push(WrittenFile {
+            path: p.write.path.clone(),
+            created: p.old.is_none(),
+            backup: p.backup.clone(),
+        });
+    }
+    Ok(done)
+}
+
 /// The system readings. Same sources and units as the slot code's own readers in
 /// `heavy_slot` (`statvfs` for the free space, `hw.memsize` or `MemTotal` for the memory, in
 /// decimal GB rounded down), which are private to that file.
@@ -1946,5 +2333,337 @@ mod tests {
         let before = std::fs::read_dir(d.path()).unwrap().count();
         let _ = read_json_file(&at("none.json"));
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before);
+    }
+
+    // The writing side: `execute_writes` puts the planned bytes in place.
+
+    const STAMP: &str = "20261209104533";
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(dir)
+            .map(|d| {
+                d.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    /// The inputs of a run over real files in `dir`, as `gather` would read them.
+    fn real_inputs(dir: &Path) -> ApplyInputs {
+        ApplyInputs {
+            limits_path: dir.join(heavy_slot::LIMITS_FILE),
+            earlier_path: None,
+            resources_path: dir.join(RESOURCES_FILE),
+            limits: read_json_file(&dir.join(heavy_slot::LIMITS_FILE)),
+            earlier: FileView::Absent,
+            resources: read_json_file(&dir.join(RESOURCES_FILE)),
+        }
+    }
+
+    fn put_write(dir: &Path, name: &str, bytes: &[u8]) -> PlannedWrite {
+        let path = dir.join(name);
+        PlannedWrite {
+            replaces_existing: path.exists(),
+            path,
+            bytes: bytes.to_vec(),
+        }
+    }
+
+    #[test]
+    fn rd_exec_creates_a_new_file_and_the_missing_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("moai").join("heavy-slots");
+        let inputs = real_inputs(&dir);
+        let w = put_write(&dir, heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let done = execute_writes(std::slice::from_ref(&w), &inputs, STAMP).unwrap();
+        assert_eq!(done.len(), 1);
+        assert!(done[0].created);
+        assert_eq!(done[0].backup, None);
+        assert_eq!(std::fs::read(&w.path).unwrap(), w.bytes);
+        assert_eq!(
+            names(&dir),
+            [heavy_slot::LIMITS_FILE],
+            "no temporary file stays"
+        );
+    }
+
+    #[test]
+    fn rd_exec_backs_up_the_old_bytes_and_then_replaces_the_file() {
+        let d = tempfile::tempdir().unwrap();
+        let old = b"{\"max\":2}";
+        std::fs::write(d.path().join(heavy_slot::LIMITS_FILE), old).unwrap();
+        let inputs = real_inputs(d.path());
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let done = execute_writes(std::slice::from_ref(&w), &inputs, STAMP).unwrap();
+        assert!(!done[0].created);
+        assert_eq!(std::fs::read(&w.path).unwrap(), w.bytes);
+        let backup = done[0].backup.clone().expect("a changed file is backed up");
+        assert_eq!(std::fs::read(&backup).unwrap(), old);
+        assert!(backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(&format!("{}.bak-{STAMP}", heavy_slot::LIMITS_FILE)));
+        assert_eq!(names(d.path()).len(), 2, "the file and its backup only");
+    }
+
+    #[test]
+    fn rd_exec_never_overwrites_an_older_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let first = format!("{}.bak-{STAMP}", heavy_slot::LIMITS_FILE);
+        let second = format!("{first}-1");
+        std::fs::write(d.path().join(&first), b"older one").unwrap();
+        std::fs::write(d.path().join(&second), b"older two").unwrap();
+        std::fs::write(d.path().join(heavy_slot::LIMITS_FILE), b"{\"max\":2}").unwrap();
+        let inputs = real_inputs(d.path());
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": 3}\n");
+        let done = execute_writes(&[w], &inputs, STAMP).unwrap();
+        let backup = done[0].backup.clone().unwrap();
+        assert_eq!(
+            backup.file_name().unwrap().to_string_lossy(),
+            format!("{first}-2")
+        );
+        assert_eq!(std::fs::read(d.path().join(&first)).unwrap(), b"older one");
+        assert_eq!(std::fs::read(d.path().join(&second)).unwrap(), b"older two");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"{\"max\":2}");
+    }
+
+    #[test]
+    fn rd_exec_refuses_a_file_changed_since_it_was_read() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(heavy_slot::LIMITS_FILE);
+        std::fs::write(&path, b"{\"max\":2}").unwrap();
+        let inputs = real_inputs(d.path());
+        std::fs::write(&path, b"{\"max\":5}").unwrap();
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("changed during apply"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"max\":5}");
+        assert_eq!(names(d.path()), [heavy_slot::LIMITS_FILE]);
+    }
+
+    #[test]
+    fn rd_exec_refuses_a_file_that_appeared_since_it_was_read() {
+        let d = tempfile::tempdir().unwrap();
+        let inputs = real_inputs(d.path());
+        let path = d.path().join(heavy_slot::LIMITS_FILE);
+        std::fs::write(&path, b"{\"max\":5}").unwrap();
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("changed during apply"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"max\":5}");
+        assert_eq!(names(d.path()), [heavy_slot::LIMITS_FILE]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_exec_refuses_a_link_that_replaced_the_file_since_it_was_read() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(heavy_slot::LIMITS_FILE);
+        std::fs::write(&path, b"{\"max\":2}").unwrap();
+        let inputs = real_inputs(d.path());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(d.path().join("real.json"), b"{\"max\":7}").unwrap();
+        std::os::unix::fs::symlink(d.path().join("real.json"), &path).unwrap();
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("changed during apply"), "{err}");
+        assert_eq!(
+            std::fs::read(d.path().join("real.json")).unwrap(),
+            b"{\"max\":7}"
+        );
+        assert!(std::fs::symlink_metadata(&path)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(names(d.path()), [heavy_slot::LIMITS_FILE, "real.json"]);
+    }
+
+    #[test]
+    fn rd_exec_checks_the_new_bytes_and_leaves_no_temporary_file() {
+        let big = format!("{{\"max\": 2}}{}", " ".repeat(5000));
+        let bad: Vec<(&str, &str, Vec<u8>)> = vec![
+            (heavy_slot::LIMITS_FILE, "not json", b"{not json".to_vec()),
+            (heavy_slot::LIMITS_FILE, "not an object", b"[1]\n".to_vec()),
+            (
+                heavy_slot::LIMITS_FILE,
+                "over the size cap",
+                big.into_bytes(),
+            ),
+            (
+                heavy_slot::LIMITS_FILE,
+                "a key older builds refuse",
+                b"{\"max\": 2, \"test_threads\": 4}\n".to_vec(),
+            ),
+            (RESOURCES_FILE, "not json", b"{not json".to_vec()),
+            (
+                RESOURCES_FILE,
+                "threads 0",
+                b"{\"test_threads\": 0}\n".to_vec(),
+            ),
+            (
+                RESOURCES_FILE,
+                "threads as text",
+                b"{\"test_threads\": \"4\"}\n".to_vec(),
+            ),
+        ];
+        for (name, why, bytes) in bad {
+            let d = tempfile::tempdir().unwrap();
+            let inputs = real_inputs(d.path());
+            let w = put_write(d.path(), name, &bytes);
+            let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+            assert!(err.contains("nothing was written"), "{why}: {err}");
+            assert!(names(d.path()).is_empty(), "{why}: {:?}", names(d.path()));
+        }
+        // A key of `resources.json` the readers do not know is fine there.
+        let d = tempfile::tempdir().unwrap();
+        let inputs = real_inputs(d.path());
+        let w = put_write(
+            d.path(),
+            RESOURCES_FILE,
+            b"{\"test_threads\": 2, \"future\": true}\n",
+        );
+        assert!(execute_writes(&[w], &inputs, STAMP).is_ok());
+    }
+
+    #[test]
+    fn rd_exec_writes_none_of_two_files_when_the_second_fails_its_check() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(heavy_slot::LIMITS_FILE), b"{\"max\":2}").unwrap();
+        let inputs = real_inputs(d.path());
+        let good = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let bad = put_write(d.path(), RESOURCES_FILE, b"{\"test_threads\": 0}\n");
+        let err = execute_writes(&[good, bad], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("nothing was written"), "{err}");
+        assert_eq!(
+            std::fs::read(d.path().join(heavy_slot::LIMITS_FILE)).unwrap(),
+            b"{\"max\":2}"
+        );
+        assert_eq!(
+            names(d.path()),
+            [heavy_slot::LIMITS_FILE],
+            "no backup, no temporary file"
+        );
+    }
+
+    #[test]
+    fn rd_exec_writes_both_files_of_a_request() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join(heavy_slot::LIMITS_FILE), b"{\"max\":2}").unwrap();
+        let inputs = real_inputs(d.path());
+        let a = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let b = put_write(d.path(), RESOURCES_FILE, b"{\"test_threads\": 3}\n");
+        let done = execute_writes(&[a.clone(), b.clone()], &inputs, STAMP).unwrap();
+        assert_eq!(done.len(), 2);
+        assert_eq!(std::fs::read(&a.path).unwrap(), a.bytes);
+        assert_eq!(std::fs::read(&b.path).unwrap(), b.bytes);
+        assert!(done[0].backup.is_some() && done[1].backup.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_exec_refuses_a_slot_folder_that_is_a_link() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let dir = d.path().join("slots");
+        std::os::unix::fs::symlink(&real, &dir).unwrap();
+        let inputs = real_inputs(&dir);
+        let w = put_write(&dir, heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("link"), "{err}");
+        assert!(names(&real).is_empty());
+    }
+
+    #[test]
+    fn rd_exec_refuses_a_slot_folder_that_is_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("slots");
+        std::fs::write(&dir, b"x").unwrap();
+        let inputs = real_inputs(&dir);
+        let w = put_write(&dir, heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("not a folder"), "{err}");
+        assert_eq!(std::fs::read(&dir).unwrap(), b"x");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_exec_a_folder_without_write_permission_refuses_and_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        // SAFETY: geteuid has no arguments and no failure.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root ignores the mode bits, so the folder cannot be made unwritable
+        }
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(heavy_slot::LIMITS_FILE);
+        std::fs::write(&path, b"{\"max\":2}").unwrap();
+        let inputs = real_inputs(d.path());
+        std::fs::set_permissions(d.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let result = execute_writes(&[w], &inputs, STAMP);
+        std::fs::set_permissions(d.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let err = result.unwrap_err();
+        assert!(err.contains("temporary file refused"), "{err}");
+        assert!(err.contains("nothing was written"), "{err}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"max\":2}");
+        assert_eq!(names(d.path()), [heavy_slot::LIMITS_FILE]);
+    }
+
+    #[test]
+    fn rd_exec_refuses_a_path_the_plan_did_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        let inputs = real_inputs(d.path());
+        let w = put_write(d.path(), "other.json", b"{}\n");
+        let err = execute_writes(&[w], &inputs, STAMP).unwrap_err();
+        assert!(err.contains("not a file this request reads"), "{err}");
+        assert!(names(d.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_exec_keeps_the_permissions_of_the_file_it_replaces() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(heavy_slot::LIMITS_FILE);
+        std::fs::write(&path, b"{\"max\":2}").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let inputs = real_inputs(d.path());
+        let w = put_write(d.path(), heavy_slot::LIMITS_FILE, b"{\"max\": \"auto\"}\n");
+        let done = execute_writes(&[w], &inputs, STAMP).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"max\": \"auto\"}\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640);
+        let backup = std::fs::metadata(done[0].backup.as_ref().unwrap()).unwrap();
+        assert_eq!(backup.permissions().mode() & 0o777, 0o640);
+    }
+
+    #[test]
+    fn rd_from_flags_makes_a_choice_only_when_something_is_named() {
+        let p = plan(&input(Some(16), Some(128), Some(1000)));
+        assert_eq!(
+            Choice::from_flags(false, None, None, None, &[], &p),
+            Ok(None)
+        );
+        let rec = Choice::from_flags(true, None, None, None, &[], &p)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rec, Choice::recommended(&p));
+        let own = Choice::from_flags(false, Some("2"), None, Some(3), &[], &p)
+            .unwrap()
+            .unwrap();
+        assert_eq!(own.slots, Some(SlotsChoice::Fixed(2)));
+        assert_eq!(own.test_threads, Some(3));
+        let replace = vec![KEY_SLOTS.to_string()];
+        let with = Choice::from_flags(false, Some("auto"), None, None, &replace, &p)
+            .unwrap()
+            .unwrap();
+        assert_eq!(with.replace, replace);
+        // Naming only a key to replace, or a key that is not chosen, cannot work.
+        assert!(Choice::from_flags(false, None, None, None, &replace, &p).is_err());
+        assert!(Choice::from_flags(false, Some("0"), None, None, &[], &p).is_err());
+        assert!(Choice::from_flags(false, Some("many"), None, None, &[], &p).is_err());
     }
 }
