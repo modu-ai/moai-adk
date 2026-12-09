@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261208-python-test-port
 title: "Python 테스트를 Rust로 옮길 때 지키는 것: 케이스 대응과 repo 스캔 등록"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-08
 branch: card/release-ci-orphan-python-tests-20261208
+approval: {by: user, at: 2026-12-09, basis: "사용자 선택(리더 USER-DECISION 노트 13692, 결정 로그 119행)", digest: "sha256:798f14eca2a170824b66e9c0ddd6c6b3bfe1015c4e6fd3eaf10c29235b630ca5"}
 ---
 
 # Python 테스트를 Rust로 옮길 때 지키는 것: 케이스 대응과 repo 스캔 등록
@@ -75,7 +76,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: 대상이 셸 스크립트인 Python 테스트 두 모듈을 Rust로 옮기면서 `tools/repo_scans.json`에 스캔 항목을 더하는 이 SPEC을 승인하나요? → A: (사용자 선택 대기) 기본값은 승인이에요. 더하기만 하고 기존 스캔은 줄이지 않아요.
+- Q1: 대상이 셸 스크립트인 Python 테스트 두 모듈을 Rust로 옮기면서 `tools/repo_scans.json`에 스캔 항목을 더하는 이 SPEC을 승인하나요? → A: 승인(사용자 선택, 결정 로그 119행 — USER-DECISION 노트 13692의 digest가 이 head에서 같음).
 
 ## Result
 
