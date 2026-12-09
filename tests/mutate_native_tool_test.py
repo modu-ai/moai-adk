@@ -16,13 +16,23 @@ import mutate_compiler_test as compiler
 import mutate_test as support
 
 
+def tool_name(name):
+    """The name PATH resolution finds for a stub `name` (card C-913): Windows shutil.which
+    only tries PATHEXT names, so a stub program there must be `name.cmd` (the rustfmt.exe
+    precedent is local_check_test.py, the claude.cmd one launcher_retire_role_flags.rs).
+    POSIX keeps the bare name, as these tests have always pinned."""
+    return name + (".cmd" if os.name == "nt" else "")
+
+
 PROXY = r'''
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
-name = Path(sys.argv[0]).name
+# The Windows shim names its caller (%~n0); a POSIX alias keeps argv[0].
+name = os.environ.get("ALIAS_INVOKED_AS") or Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["ALIAS_LOG"], "a") as stream:
     stream.write(json.dumps({"name": name, "args": args,
@@ -35,7 +45,11 @@ if name == "rustup" and len(args) == 2 and args[0] == "which":
     print(paths[args[1]])
     sys.exit(0)
 if name in ("cargo", "rustc"):
-    native = str(Path(os.environ["ALIAS_NATIVE"]) / name)
+    native = str(Path(os.environ["ALIAS_NATIVE"]) / os.environ.get("ALIAS_INVOKED_FILE", name))
+    if os.name == "nt":
+        # A .cmd runs through cmd.exe; execve of a batch has no contract, so wait for the
+        # child and mirror its exit (card C-913).
+        sys.exit(subprocess.call([native] + args))
     os.execve(native, [native] + args, os.environ)
 print("FIXTURE_INSTALLER_OR_INVALID_DISPATCH: " + name, file=sys.stderr)
 sys.exit(64)
@@ -48,7 +62,8 @@ import os
 from pathlib import Path
 import sys
 
-name = Path(sys.argv[0]).name
+# The Windows shim names its caller (%~n0); a POSIX alias keeps argv[0].
+name = os.environ.get("ALIAS_INVOKED_AS") or Path(sys.argv[0]).name
 args = sys.argv[1:]
 with open(os.environ["NATIVE_LOG"], "a") as stream:
     stream.write(json.dumps({"name": name, "args": args,
@@ -86,7 +101,7 @@ class NativeToolAliasTests(unittest.TestCase):
         self.alias_log = self.root / "alias.jsonl"
         self.native_log = self.root / "native.jsonl"
         self.lookup = self.root / "lookup.json"
-        self.lookup.write_text(json.dumps({name: str(self.native / name)
+        self.lookup.write_text(json.dumps({name: str(self.native / tool_name(name))
                                           for name in ("cargo", "rustc")}))
         # No inherited PATH, HOME, Rust configuration, keys, or host manager.
         self.outer = dict(PATH=str(self.bin), HOME=str(self.outer_home),
@@ -95,6 +110,12 @@ class NativeToolAliasTests(unittest.TestCase):
                           TMPDIR=str(self.root), ALIAS_LOG=str(self.alias_log),
                           NATIVE_LOG=str(self.native_log), ALIAS_LOOKUP=str(self.lookup),
                           ALIAS_NATIVE=str(self.native))
+        if os.name == "nt":
+            # The .cmd shims run through cmd.exe, which cannot start without the
+            # Windows-essential variables (the card C-910 lesson); everything else stays out.
+            for key in ("SystemRoot", "COMSPEC", "PATHEXT", "TEMP", "TMP"):
+                if key in os.environ:
+                    self.outer[key] = os.environ[key]
         for name in ("cargo", "rustc"):
             self.executable(self.native / name, NATIVE)
         (self.project / "Cargo.toml").write_text(
@@ -102,21 +123,39 @@ class NativeToolAliasTests(unittest.TestCase):
         (self.project / "lib.rs").write_text("pub fn synthetic_boundary() {}\n")
 
     def executable(self, path, source):
-        path.write_text("#!" + sys.executable + "\n" + source)
-        path.chmod(0o755)
+        """Make `path` an executable stub program carrying `source`, and return its path.
+
+        POSIX writes a shebang script at `path`. Windows writes the Python source beside it
+        as `<stem>.py` plus a `<stem>.cmd` shim that names itself to the payload before
+        running it: CreateProcess runs only PATHEXT names, and a batch file, not a shebang
+        script (card C-913; the shim self-names the way launcher_retire_role_flags.rs's
+        claude.cmd hands to claude.ps1)."""
+        if os.name != "nt":
+            path.write_text("#!" + sys.executable + "\n" + source)
+            path.chmod(0o755)
+            return path
+        payload = path.with_suffix(".py")
+        payload.write_text(source)
+        shim = path.with_suffix(".cmd")
+        shim.write_text(
+            "@echo off\r\n"
+            'set "ALIAS_INVOKED_AS=%~n0"\r\n'
+            'set "ALIAS_INVOKED_FILE=%~nx0"\r\n'
+            f'@"{sys.executable}" -I "{payload}" %*\r\n')
+        return shim
 
     def aliases(self, target="rustup-init", hardlink=False, manager=True):
         payload = self.proxy / target
-        self.executable(payload, PROXY)
+        program = self.executable(payload, PROXY)
         for name in ("cargo", "rustc", "rustup") if manager else ("cargo", "rustc"):
-            alias = self.bin / name
+            alias = self.bin / tool_name(name)
             if hardlink:
                 try:
-                    os.link(payload, alias)
+                    os.link(program, alias)
                 except (NotImplementedError, OSError) as error:
                     self.skipTest("temporary filesystem does not support hardlinks: " + str(error))
             else:
-                alias.symlink_to(payload)
+                alias.symlink_to(program)
         return payload
 
     def events(self, path):
@@ -160,7 +199,7 @@ class NativeToolAliasTests(unittest.TestCase):
             with self.subTest(tool=name):
                 selected = compiler.native_tool(name, self.outer)
                 # Fail before execution if the helper returns an installer/proxy.
-                self.assertEqual(selected, self.native / name)
+                self.assertEqual(selected, self.native / tool_name(name))
                 self.assert_command(name, selected)
         for event in self.events(self.alias_log):
             self.assertEqual(event["name"], "rustup")
@@ -191,13 +230,12 @@ class NativeToolAliasTests(unittest.TestCase):
                             'import sys\n'
                             'sys.stderr.write("FIXTURE_UNRELATED_TOOLCHAIN\\n")\n'
                             'sys.exit(66)\n')
-        self.lookup.write_text(json.dumps({name: str(alternate / name)
+        self.lookup.write_text(json.dumps({name: str(alternate / tool_name(name))
                                           for name in ("cargo", "rustc")}))
         for name in ("cargo", "rustc"):
-            (self.bin / name).symlink_to(self.native / name)
-        unrelated = self.proxy / "rustup-init"
-        self.executable(unrelated, PROXY)
-        (self.bin / "rustup").symlink_to(unrelated)
+            (self.bin / tool_name(name)).symlink_to(self.native / tool_name(name))
+        unrelated = self.executable(self.proxy / "rustup-init", PROXY)
+        (self.bin / tool_name("rustup")).symlink_to(unrelated)
         self.addCleanup(self.assert_no_installer)
         for name in ("cargo", "rustc"):
             with self.subTest(tool=name):
@@ -205,7 +243,7 @@ class NativeToolAliasTests(unittest.TestCase):
                 # Exercise the consumer first: an unrelated lookup result fails
                 # the file-producing protocol, not merely a dispatch-log check.
                 self.assert_command(name, selected)
-                self.assertEqual(selected, self.native / name)
+                self.assertEqual(selected, self.native / tool_name(name))
         self.assertEqual(self.events(self.alias_log), [], "unrelated manager overrode native PATH tools")
 
     def test_proxy_without_manager_reports_clear_native_prerequisite_error(self):

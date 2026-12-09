@@ -17,6 +17,14 @@ DIAGNOSTIC_MACRO = ('extern crate proc_macro;\n'
     '"compile_error!(\\\"AUDIT COMPILE FAILURE: NO TEST EXECUTED\\\");".parse().unwrap() }\n')
 
 
+def executable_file(path):
+    """Can the OS run this file? Windows os.access(X_OK) answers 'exists' for every file, so
+    there the PATHEXT suffix decides (card C-913); POSIX keeps the access check."""
+    if os.name == "nt":
+        return path.suffix.lower() in (".com", ".exe", ".bat", ".cmd")
+    return os.access(path, os.X_OK)
+
+
 def native_tool(name, outer_env):
     """Resolve native tools through the prepared manager alias, never fixture HOME."""
     found = shutil.which(name, path=outer_env.get("PATH", ""))
@@ -37,7 +45,7 @@ def native_tool(name, outer_env):
             result = subprocess.run([str(Path(manager).absolute()), "which", name],
                                     env=outer_env, capture_output=True, text=True, check=True)
             path = Path(result.stdout.strip()).resolve()
-        if not path.is_file() or not os.access(path, os.X_OK) or is_proxy(path):
+        if not path.is_file() or not executable_file(path) or is_proxy(path):
             raise AssertionError("Prepared outer environment did not resolve native " + name)
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         raise AssertionError("Prepared outer environment did not resolve native " + name) from error
