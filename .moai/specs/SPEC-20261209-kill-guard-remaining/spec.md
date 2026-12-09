@@ -137,4 +137,25 @@ approval: {by: user, at: 2026-12-09, basis: "리더의 USER-DECISION 노트 1370
 
 ## Result
 
-(구현 뒤에 채워요.)
+2026-12-09, macOS, 기준은 NeXT `db5aae1e64`(중첩 워크트리 거절이 랜딩된 팁)예요. cargo 명령은 모두 `moai heavy-slot-acquire --name agent-isaiah --`로 감쌌어요. 테스트를 먼저 더한 실행(RED)은 REQ-1~7에서 9개 중 8개, REQ-8~10에서 3개 중 2개가 실패했고, AC-8은 처음 쓴 대상(`rm -rf {OTH}/src`)이 다른 규칙에 막혀 구현 없이도 통과해서(구분력 없음) 기본 체크아웃 안의 워크트리(`{INNER}`)로 바꿔 실패하는 것을 확인했어요.
+
+- AC-1: met · `hook_kill_by_name_cli rest_ac1_a_kill_behind_a_wrapper_inside_find_exec_is_denied` 통과(거절 9개, 통과 5개). 뮤턴트 `find-literal`(첫 낱말 `kill`만 읽기)과 `wrapper-old`(옛 아홉 이름) exit 100.
+- AC-2: met · `rest_ac2_a_kill_behind_a_wrapper_run_by_xargs_or_parallel_is_denied` 통과(거절 6개, `xargs -0P 4 sh -c 'pkill zzmark'`는 `xargs sh -c …`와 같은 종류). 뮤턴트 `xargs-order`, `wrapper-old`, `words-run-off`, `bundle-valued`, `arity-unknown` exit 100.
+- AC-3: met · `rest_ac3_a_finders_result_crosses_every_stage_of_a_pipeline` 통과(거절 4개, 통과 4개). 뮤턴트 `pipe-carry` exit 100.
+- AC-4: met · `rest_ac4_a_constant_arithmetic_operand_is_denied_and_a_variable_one_passes` 통과(거절 8개: 상수 5개와 밑이 있는 숫자 3개, 통과 6개). 뮤턴트 `arith-off`, `arith-vars`, `arith-literal` exit 100. 승인된 글자와 다른 점: REQ-4는 "글자가 없는 본문"이라고 썼지만 구현 직후 자동 보안 리뷰가 `kill $((0x0))`·`kill $((16#0))`(0과 같은 상수)이 글자 때문에 통과한다고 짚어서, 숫자로 시작하는 토큰은 한 숫자 리터럴로, 글자나 `_`로 시작하는 토큰은 변수로 읽게 했어요. 거절하는 쪽으로만 더 엄격해요.
+- AC-5: met · `hook_kill_by_name_cli rest_ac5_a_lone_dash_after_env_is_read_as_dash_i`와 `hook_heavy_run_cli rest_ac5_a_lone_dash_after_env_does_not_hide_cargo` 통과. 뮤턴트 `env-arm-dash`, `env-rest-off`, `env-command-dash` exit 100.
+- AC-6: met · `rest_ac6_xargs_and_parallel_read_their_command_by_their_option_tables` 통과(통과 7개, 거절 8개). 뮤턴트 `arity-unknown`, `bundle-valued`, `unknown-maybe` exit 100.
+- AC-7: met · `hook_bash_boundary_cli rest_ac7_the_place_of_a_nested_refusal_is_repeated_only_when_it_is_safe` 통과(제어 문자 둘, 비밀 모양 둘, 100자 경로, 평범한 두 곳). 기존 테스트 `ac1_the_nested_refusal_names_the_command_to_use_instead`는 승인된 REQ-8에 따라 전체 경로 대신 80자로 자른 경로를 기대하게 바꿨어요(약화가 아니라 동작 변경). 뮤턴트 `place-filter-off`, `place-cut-off` exit 100.
+- AC-8: met · `rest_ac8_a_relative_gitdir_record_is_resolved_for_the_deletion_judgement` 통과(상대 기록 셋과 절대 기록이 같은 `delete-outside`, 빈 기록은 건너뛰고 거절 없음). 빈 기록 부분은 이미 통과하던 동작을 고정하는 것이라 뮤턴트가 없어요. 뮤턴트 `gitdir-resolve-off` exit 100.
+- AC-9: met · `rest_ac9_the_new_denials_write_no_file_and_add_no_unreadable_command`와 `rest_ac9_every_other_session_judges_none_of_the_new_forms` 통과(거절 형태 33개 이상, 파일 변화 없음, stderr 비어 있음, `$cmd zzmark`와 `"$(echo pkill)" zzmark`는 계속 `unreadable`).
+- AC-10: met · `cargo nextest run --test hook_kill_by_name_cli --test hook_bash_boundary_cli --test hook_heavy_run_cli --test hook_conformance_cli --test hook_latency_cli` exit 0, 116개 통과.
+- AC-11: met · `moai spec check SPEC-20261209-kill-guard-remaining` 오류 0, 경고 1(요구사항 15개, D-8에 이유).
+
+가드 뮤턴트 17개는 모두 테스트를 exit 100으로 실패시켰고 컴파일 오류는 없었어요(REQ-1~7 14개, REQ-8~10 3개; 스크립트는 소스를 `trap`으로 복구하고 `cmp`로 확인했어요).
+
+위험 경로 실측: 빌드한 바이너리를 던져버릴 프로젝트(기본 체크아웃, 연결 워크트리 둘, 임시 HOME)에서 레인 세션과 기본 체크아웃 세션으로 27개 형태를 판정했어요. 모두 기대와 같았고(불일치 0), 파일은 48개에서 48개, HOME 파일은 0이에요. 같은 스크립트를 설치된 옛 `moai`로 돌리면 18개가 어긋나요(우회 12건 통과, `parallel --pipe grep kill` 같은 3건 거절, 중첩 워크트리 2건 통과, 상대 `gitdir` 기록의 `rm -rf` 통과). `Place:` 문장은 제어 문자와 `ghp_` 경로에서 빠지고 100자 경로는 80자로 잘려요.
+
+### 승인된 글자와 다른 점, 하지 않은 것
+- D-4는 "러너 목록도 하나로"라고 썼지만 `RUNNERS`(`unreadable`을 정하는 목록)는 늘리지 않았어요. 늘리면 `xargs ionice echo hi`가 새로 `unreadable`이 되어 REQ-13이 깨져요. 하나로 합친 목록(`is_wrapper`)은 찾기 명령과 `kill` 판정에만 써요.
+- 자동 보안 리뷰가 `$[ … ]`(옛 산술 확장)도 덮으라고 했지만 Non-goals가 `kill $[0]`을 명시해서 이 SPEC에서는 다루지 않았어요(렉서가 이 철자를 동적 낱말로 안 봐요). 후속 카드 후보예요.
+- 읽은 것만 있고 실행하지 않은 것: Windows와 Linux(테스트 파일이 unix 전용), 전체 `cargo test`, 설치된 `moai`의 재빌드와 실제 레인 세션에서의 거절 확인(훅 변경은 재빌드 뒤에 적용돼요, 리더 몫), GNU `env`의 `-`와 GNU `parallel` 일부 옵션(미확인으로 Sources에 적었어요).
