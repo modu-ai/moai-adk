@@ -25,7 +25,8 @@ const WORKFLOW: &str = ".github/workflows/release.yml";
 /// The new step, and the v3 step that stays as it is.
 const INSTALLER_STEP: &str = "Installer archive and its checksum";
 const V3_STEP: &str = "v3 archive and its checksum line";
-/// The release version the fake binary and the install run use.
+/// The release version the fake binary and the install run use (only the unix tests run them).
+#[cfg(unix)]
 const VERSION: &str = "4.2650.0";
 
 /// The workflow as checked in, read when the test runs.
