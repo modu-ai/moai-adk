@@ -122,3 +122,21 @@ approval: {by: leader, at: 2026-12-09, basis: "USER-DECISION 노트 13824 + 결�
 | D-4 | `run --out <dir>` 필수 인자(제거된 Python 도구와 같은 인터페이스); 기본 폴더 없음 | 호출자가 쓰는 폴더를 이름 대게(보통 `<worktree>/target/eval/<set>`); `target/`은 이미 무시됨 | `--out`에 기본값을 주는 커밋 |
 | D-5 | 관찰 먼저(observe-first): READY 전후 점수 규칙은 아무것도 거절하지 않아요; 거절 스위치는 별도 기록 결정까지 꺼져 있고, 그때까지의 would-block 수와 오탐을 Result에 적어요 | 카드 기준 2("SPEC이 정한 관찰 또는 거절")의 리더 기본 제안; 게이트가 생기면 `card submit`의 빠른 관문으로 | 기록 결정 하나로 스위치 켜기 |
 | D-6 | `score`에 `--part` 플래그 없음: 집계 recall은 held-out(style은 전체 케이스), 튜닝 케이스는 케이스별 수로만 나와요 | 리더 요구가 held-out recall·케이스별 수만 이름 대고, README의 과적합 중단 규칙은 케이스별 수로도 읽혀요 | 플래그 추가 커밋 |
+
+## Result
+
+- AC-1: met — `run audit`·`run style`이 케이스·대조군마다 프롬프트 파일(`<id>.md`)을 출력 폴더에 쓰고, 결과 envelope `{written, files, missing_ref, writes:true}`가 쓴 수를 냈어요 — `tests/eval_cli.rs`의 `run_writes_a_prompt_file_per_case_and_control`.
+- AC-2: met — 쓸 수 없는 출력 폴더는 프롬프트를 하나도 쓰기 전에 폴더 이름을 대고 거부해요(`prepare_out` 탐사가 첫 기록보다 앞) — `an_unwritable_output_folder_refuses_naming_it_before_any_prompt`.
+- AC-3: met — 어떤 프롬프트 파일에도 `answer_key`·`polished` 문장이 들어가지 않아요(프롬프트 빌더가 그 필드를 아예 안 읽음) — `no_answer_key_or_polished_sentence_reaches_a_prompt_file`.
+- AC-4: met — kind가 필요로 하는 필드가 모자란 기록은 파일·기록·필드를 이름 대고 거부해요. `run`·`score` 양 동사, audit·style 양 kind 다.
+- AC-5: met — 세트 파일 사이(또는 한 파일 안)의 같은 id는 파일과 id를 대고 거부하고, id는 `/`·`\`·`:`와 홀로 선 `.`·`..`이 없어요.
+- AC-6: met — 저장소가 안 가진 head/base는 `<id>:which`로 이름 나오고 run·score 양쪽에서 그 케이스를 건너뛰어 `missing_ref`로 세어요 — `git cat-file -e <ref>^{commit}`(`GIT_NO_LAZY_FETCH=1`).
+- AC-7: met — `score`가 held-out `recall_raw`·`recall_verdict`, controls 과잉 지목률, 케이스별 서술 finding 수를 내고, 형태가 틀린 findings 파일이나 모르는 case_id는 점수 없이 파일과 id를 대고 거부해요.
+- AC-8: met — `src/ops/eval.rs` `mod tests` 단위 시험 4개: 속 빈 FAIL은 어느 recall에도 들어가지 않고, 서술 finding 아래 PASS는 raw recall에만; 토큰 규칙은 ASCII `[a-z0-9_]{4,}` − stopwords(제거된 `tools/audit_eval.py`(git 6a1934954f)의 26단어 목록 포트)와 한국어 정답 키의 2음절 이상 Hangul 연속 substring, 임계값 상수 0.5.
+- AC-9: met — style 세트가 한국어 토큰 규칙으로 채점돼요 — `tests/eval_cli.rs`의 style score 시험.
+- AC-10: met — 두 README가 `moai eval run`·`moai eval score` 방법과 READY 전후 점수 관찰 규칙(양 세트, 관찰만)을 말해요 — README 시험 3개가 고정하고, `tests/home_style_ownership_cli.rs`(13 passed)가 style README의 기존 제약을 유지해요.
+- AC-11: not_run — 첫 실제 모델 실행이 아직 없어요(D-5 observe-first: 관찰 규칙은 심어졌고, would-block 수·오탐은 첫 실행부터 셈). 첫 실제 지침 변경 head가 점수 줄 두 개를 READY에 실고 리뷰가 내려간 점수를 짚는 일이 남아요.
+- 슬라이스: A 껍질·등록 40273f92644c013d1177e7de047416bb4661cae2 → B 세트 읽기·검사 039045c9f507072c715988c4b33c4cb4f010a2d1 → C run 프롬프트·missing_ref 19a1ce2564e3c8730ce0d0534db7a74900faae04 → D 채점기 5d663a76d581dab4b19ec592c9a569fb28e5dee1 → E README 3040c2b7b24332f8fca81cbf986ab222dc6b762a. 조각마다 RED 먼저: 새 시험이 구현 전 그 조각의 자기 base에서 단언으로 실패했어요.
+- 검증(이 워크트리 최종 상태에서 실행): `cargo test --locked --offline --test eval_cli` 25 passed · `cargo test --locked --offline --bin moai ops::eval::tests` 4 passed · `cargo test --locked --offline --test home_style_ownership_cli` 13 passed · `cargo test --locked --offline --bin moai -- every_argument_is_described every_one_line_about_follows_the_rule help_table_names_every_command_once every_example_parses` 4 passed · `cargo fmt --all --check` clean.
+- 승인 시점 `moai spec check`: 오류 0, 경고 1(size_requirements — REQ 13개를 일부러 안 나눴어요).
+- 무거운 모델 호출은 기본 카드 검사에 없어요(리더 요구): run·score는 프롬프트 조립과 오프라인 채점까지고, 첫 실제 실행의 전후 점수 관찰은 앞으로의 지침 변경 head에 남아요(AC-11).
