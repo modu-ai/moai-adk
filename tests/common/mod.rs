@@ -168,7 +168,20 @@ impl CleanEnv for std::process::Command {
         if let Some(dir) = std::env::var_os("DEVELOPER_DIR").filter(|d| Path::new(d).is_dir()) {
             self.env("DEVELOPER_DIR", dir);
         }
-        self.envs([process_table()])
+        self.envs([process_table()]);
+        // A Windows child with a cleared environment has no PATH, so its first git spawn
+        // fails with "program not found" (card C-918); git's own children then need
+        // SystemRoot for their Winsock/crypto start-up (the card C-910 lesson; the launcher
+        // fix C-913 is the pattern). Unix children keep the cleared environment, and the
+        // child environment a test pins (`tests/cargo_env_developer_dir.rs`) stays exact.
+        #[cfg(windows)]
+        {
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                self.env("SystemRoot", root);
+            }
+            self.env("PATH", git::path_env());
+        }
+        self
     }
 }
 
