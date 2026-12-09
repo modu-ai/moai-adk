@@ -571,6 +571,102 @@ pub fn spec_gate(
     run().unwrap_or_else(SpecGate::unchecked)
 }
 
+/// The commit an explicit `--head` names: a full 40-hex id of a commit this repository holds, or
+/// the reason it is not one.
+fn explicit_head(project: &Path, head: &str) -> Result<String> {
+    if !crate::gate::is_full_sha(head) {
+        return Err(format!(
+            "--head {head} is not a full commit id (40 lowercase hex)"
+        ));
+    }
+    let out = landcore::verify(project, &format!("{head}^{{commit}}"))?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == head {
+        Ok(head.to_string())
+    } else {
+        Err(format!("{head} is not a commit of this repository"))
+    }
+}
+
+/// `card spec-gate C-n [--head <40hex>]`: the verdict `card review` would give for the head, read
+/// only (SPEC-20261209-card-review-spec-link REQ-6, REQ-7, D-1, D-7). Without `head` the head is
+/// the tip of the card's reserved branch. The verdict is `refuse` when `card review` would refuse
+/// (`problem` then holds its text), `not_checked` when the head, the profile or the reservation
+/// cannot be read (`reason` says which), else `ok`; all three answer with exit 0. A card that is
+/// not in the ledger is an error. The ledger is opened read-only and nothing is written.
+pub fn spec_gate_answer(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    head: Option<&str>,
+) -> Result<Value> {
+    let card_id =
+        match input::parse_ref(reference).map_err(|e| format!("card spec-gate refused: {e}"))? {
+            CardRef::Id(n) => n,
+            CardRef::SourceNumber(_) => {
+                return Err(
+                    "card spec-gate refused: name the card by its C-number (`card show \
+                            #N` finds it)"
+                        .to_string(),
+                )
+            }
+        };
+    let project_id = ledger::command::project_id_of(project)?;
+    let ledger = match ledger::open_read_only(home, &project_id) {
+        Ok(l) => l,
+        Err(ledger::LedgerError::Absent) => {
+            return Err("card spec-gate refused: the project has no ledger".to_string())
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let name = input::card_name(card_id);
+    let Some((kind, linked)) = kind_and_spec(ledger.conn(), card_id).map_err(|e| e.to_string())?
+    else {
+        return Err(format!("card not found: there is no {name}"));
+    };
+    let resolved: Result<String> = match head {
+        Some(given) => explicit_head(project, given),
+        None => {
+            let held =
+                ledger::reservation::current(ledger.conn(), card_id).map_err(|e| e.to_string())?;
+            match held.map(|r| r.branch) {
+                None => Err(format!("{name} holds no reservation, so it has no branch")),
+                Some(None) => Err("the reservation names no branch".to_string()),
+                Some(Some(branch)) => super::landed::tip_of(project, &branch).map_err(|why| {
+                    format!("the head of the reserved branch {branch} cannot be read: {why}")
+                }),
+            }
+        }
+    };
+    let gate = match &resolved {
+        Ok(commit) => spec_gate(project, &name, &kind, linked.as_deref(), commit),
+        Err(reason) => SpecGate::unchecked(reason.clone()),
+    };
+    let problem = gate.refusal(&name);
+    let verdict = if problem.is_some() {
+        "refuse"
+    } else if gate.checked {
+        "ok"
+    } else {
+        "not_checked"
+    };
+    let shown_head = match (&resolved, head) {
+        (Ok(commit), _) => json!(commit),
+        (Err(_), Some(given)) => json!(given),
+        (Err(_), None) => Value::Null,
+    };
+    Ok(json!({
+        "action": "spec-gate", "project_id": project_id,
+        "name": name, "card_id": card_id, "writes": false,
+        "head": shown_head, "verdict": verdict, "reason": gate.reason,
+        "tier": gate.tier, "floor_paths": gate.floor_paths,
+        "tip": gate.checked.then_some(gate.tip.as_str()),
+        "base": gate.checked.then_some(gate.base.as_str()),
+        "spec": linked, "spec_state": gate.spec_state,
+        "problem": problem, "trailer_specs": gate.trailer_specs,
+        "warnings": gate.mismatch.iter().collect::<Vec<_>>(),
+    }))
+}
+
 /// `card spec C-n SPEC-ID` links the card to the SPEC, `card spec C-n --unlink` (`spec: None`)
 /// removes the link. The SPEC must be in this project's `.moai/specs` and parse without an
 /// error; that is checked before the ledger is opened. One transaction writes one `card.spec`

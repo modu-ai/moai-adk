@@ -261,6 +261,26 @@ impl World {
         self.card(Some(S_A), &["review", card, "--generation", &generation])
     }
 
+    /// `card spec-gate`, run by no session at all: any session may call it.
+    fn spec_gate(&self, card: &str, extra: &[&str]) -> Output {
+        let mut args = vec!["spec-gate", card];
+        args.extend_from_slice(extra);
+        self.card(None, &args)
+    }
+
+    /// The commit `rev` names in the lane's worktree.
+    fn rev(&self, rev: &str) -> String {
+        git(&self.wt, &["rev-parse", rev])
+    }
+
+    /// How many events the ledger holds, of any kind.
+    fn event_count(&self) -> i64 {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row("SELECT count(*) FROM event", [], |r| r.get(0))
+            .unwrap()
+    }
+
     /// Every row of the ledger tables a refused review must leave as they were.
     fn dump(&self) -> Vec<String> {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
@@ -527,4 +547,183 @@ fn review_warns_when_head_trailer_names_a_spec_and_the_card_has_none() {
     let listed = warnings(&got);
     assert_eq!(listed.len(), 1, "{got}");
     assert!(listed[0].contains(OTHER_SPEC), "{listed:?}");
+}
+
+/// AC-5 (REQ-6): `card spec-gate` answers what the refused review says (the floor paths and the
+/// problem text), writes no event, and needs no holder session.
+#[test]
+fn spec_gate_command_matches_review_and_writes_nothing() {
+    let w = World::new();
+    let (card, g) = w.taken("task", ".github/");
+    w.commit(FLOOR_FILE, "name: ci\n", "the floor change");
+    let before = w.dump();
+    let events = w.event_count();
+
+    // No session variable at all, and then a session that holds nothing.
+    let gate = result(&w.spec_gate(&card, &[]));
+    let other = result(&w.card(
+        Some("bbbbbbbb-0000-4000-8000-00000000000b"),
+        &["spec-gate", &card],
+    ));
+    assert_eq!(gate, other, "the answer does not depend on the session");
+    assert_eq!(gate["action"], json!("spec-gate"), "{gate}");
+    assert_eq!(gate["writes"], json!(false), "{gate}");
+    assert_eq!(gate["verdict"], json!("refuse"), "{gate}");
+    assert_eq!(gate["name"], json!(card), "{gate}");
+    assert_eq!(gate["head"], json!(w.rev("lane")), "{gate}");
+    assert_eq!(gate["tier"], json!(2), "{gate}");
+    assert_eq!(gate["floor_paths"], json!([FLOOR_FILE]), "{gate}");
+    assert_eq!(gate["spec"], Value::Null, "{gate}");
+    assert_eq!(warnings(&gate), Vec::<String>::new(), "{gate}");
+    assert_eq!(w.event_count(), events, "spec-gate wrote an event");
+    assert_eq!(w.dump(), before, "spec-gate wrote to the ledger");
+
+    // The refused review gives the same floor paths and the same problem text.
+    let problem = gate["problem"].as_str().unwrap().to_string();
+    assert!(problem.contains("moai card spec"), "{problem}");
+    let out = w.review(&card, g);
+    let message = w.refuse(&card, &out, &[FLOOR_FILE, &problem], &before);
+    for path in gate["floor_paths"].as_array().unwrap() {
+        assert!(message.contains(path.as_str().unwrap()), "{message}");
+    }
+}
+
+/// AC-5 (REQ-6, D-1): without `--head` the head is the tip of the reserved branch; with `--head`
+/// that commit is judged. An approved linked SPEC gives `ok` with tier 2, and a head with no
+/// floor path gives `ok` with no link.
+#[test]
+fn spec_gate_command_default_and_explicit_head() {
+    let w = World::new();
+    let (card, _) = w.taken("task", ".github/");
+    w.commit("docs/a/x.txt", "x\n", "the lane change");
+    let plain = w.rev("lane");
+    w.commit(FLOOR_FILE, "name: ci\n", "the floor change");
+    let floor = w.rev("lane");
+
+    let default = result(&w.spec_gate(&card, &[]));
+    assert_eq!(default["head"], json!(floor), "{default}");
+    assert_eq!(default["verdict"], json!("refuse"), "{default}");
+
+    let explicit_floor = result(&w.spec_gate(&card, &["--head", &floor]));
+    assert_eq!(
+        explicit_floor, default,
+        "the tip given by hand is the default"
+    );
+
+    let explicit_plain = result(&w.spec_gate(&card, &["--head", &plain]));
+    assert_eq!(explicit_plain["head"], json!(plain), "{explicit_plain}");
+    assert_eq!(explicit_plain["verdict"], json!("ok"), "{explicit_plain}");
+    assert_eq!(explicit_plain["tier"], json!(0), "{explicit_plain}");
+    assert_eq!(explicit_plain["floor_paths"], json!([]), "{explicit_plain}");
+    assert_eq!(explicit_plain["problem"], Value::Null, "{explicit_plain}");
+    assert_eq!(explicit_plain["writes"], json!(false), "{explicit_plain}");
+
+    // An approved linked SPEC: the floor head is `ok` and names tier 2.
+    let w = World::new();
+    let (card, _) = w.taken("task", ".github/");
+    w.link_spec(&card, APPROVED_SPEC);
+    w.commit(
+        FLOOR_FILE,
+        "name: ci\n",
+        &signed("the floor change", FIXTURE_SPEC),
+    );
+    let got = result(&w.spec_gate(&card, &[]));
+    assert_eq!(got["verdict"], json!("ok"), "{got}");
+    assert_eq!(got["tier"], json!(2), "{got}");
+    assert_eq!(got["floor_paths"], json!([FLOOR_FILE]), "{got}");
+    assert_eq!(got["problem"], Value::Null, "{got}");
+    assert_eq!(got["spec"], json!(FIXTURE_SPEC), "{got}");
+    assert_eq!(got["spec_state"]["id"], json!(FIXTURE_SPEC), "{got}");
+    assert_eq!(got["spec_state"]["approved"], json!(true), "{got}");
+    assert_eq!(got["writes"], json!(false), "{got}");
+}
+
+/// AC-5 (REQ-7): a head that is not a commit, a card with no reserved branch and a card with no
+/// reservation answer `not_checked` with a reason and exit 0.
+#[test]
+fn spec_gate_command_unreadable_head_is_not_checked() {
+    let w = World::new();
+    let (card, _) = w.taken("task", ".github/");
+    w.commit(FLOOR_FILE, "name: ci\n", "the floor change");
+    let blob = git(&w.wt, &["rev-parse", "HEAD:a.txt"]);
+    let events = w.event_count();
+    for head in [
+        "0000000000000000000000000000000000000000",
+        "not-a-sha",
+        &blob,
+    ] {
+        let got = result(&w.spec_gate(&card, &["--head", head]));
+        assert_eq!(got["verdict"], json!("not_checked"), "{head}: {got}");
+        assert!(
+            got["reason"].as_str().is_some_and(|r| !r.is_empty()),
+            "{head}: {got}"
+        );
+        assert_eq!(got["writes"], json!(false), "{head}: {got}");
+        assert_eq!(got["problem"], Value::Null, "{head}: {got}");
+        assert_eq!(got["floor_paths"], json!([]), "{head}: {got}");
+    }
+    assert_eq!(w.event_count(), events, "spec-gate wrote an event");
+
+    // A reservation that names no worktree and branch has no default head.
+    let w = World::new();
+    let name = w.ready("task", ".github/");
+    result(&w.card(Some(S_A), &["take", &name]));
+    let events = w.event_count();
+    let got = result(&w.spec_gate(&name, &[]));
+    assert_eq!(got["verdict"], json!("not_checked"), "{got}");
+    assert!(
+        got["reason"].as_str().is_some_and(|r| r.contains("branch")),
+        "{got}"
+    );
+    assert_eq!(w.event_count(), events, "spec-gate wrote an event");
+    // A card nobody holds has none either.
+    let idle = w.ready("task", "docs/b/");
+    let events = w.event_count();
+    let got = result(&w.spec_gate(&idle, &[]));
+    assert_eq!(got["verdict"], json!("not_checked"), "{got}");
+    assert!(got["reason"].as_str().is_some(), "{got}");
+    assert_eq!(w.event_count(), events, "spec-gate wrote an event");
+}
+
+/// AC-6 (REQ-8): a commit trailer that names another SPEC than the card's link gives the same
+/// warning in `card spec-gate` as in `card review`, and the verdict is not a refusal.
+#[test]
+fn spec_gate_command_warns_on_trailer_mismatch() {
+    let w = World::new();
+    let (card, g) = w.taken("task", "docs/a/");
+    w.link_spec(&card, APPROVED_SPEC);
+    w.commit(
+        "docs/a/x.txt",
+        "x\n",
+        &signed("the lane change", OTHER_SPEC),
+    );
+
+    let gate = result(&w.spec_gate(&card, &[]));
+    assert_eq!(gate["verdict"], json!("ok"), "{gate}");
+    let listed = warnings(&gate);
+    assert_eq!(listed.len(), 1, "{gate}");
+    for id in [FIXTURE_SPEC, OTHER_SPEC] {
+        assert!(listed[0].contains(id), "the warning lacks {id}: {listed:?}");
+    }
+    let reviewed = result(&w.review(&card, g));
+    assert_eq!(warnings(&reviewed), listed, "review and spec-gate differ");
+}
+
+/// AC-5: the help of `card spec-gate` says first that it reads and never writes the ledger.
+#[test]
+fn spec_gate_command_help_starts_with_reads_the_ledger_only() {
+    let home = TempHome::new();
+    let out = home
+        .command(&["card", "spec-gate", "--help"])
+        .output()
+        .expect("run moai");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let head = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    assert!(head.starts_with("Reads the ledger only."), "`{head}`");
+    assert!(!head.contains("Writes the ledger."), "`{head}`");
 }
