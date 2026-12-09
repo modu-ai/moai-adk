@@ -1111,7 +1111,7 @@ ask_participation() {
         echo ""
         return 0
     fi
-    reply=$(printf '%s' "$answer" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr 'A-Z' 'a-z')
+    reply=$(printf '%s' "$answer" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
     case "$reply" in
         '' | y | yes) word=on ;;
         *) word=off ;;
