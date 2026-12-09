@@ -1918,7 +1918,8 @@
       "id": "reads-root-files",
       "always": true,
       "tests": [
-        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/windows_build_config.rs::gitattributes_lf_default_before_bundle_pack_bytes"
       ],
       "test_targets": [
         "ac_command_lint",
@@ -1964,11 +1965,13 @@
         "update_hooks_cli",
         "worktree_cli",
         "worktree_include_copy",
-        "worktree_report"
+        "worktree_report",
+        "windows_build_config"
       ],
       "checks": [
         "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule:: release_branch_version::",
-        "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands"
+        "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands",
+        "cargo test --offline --locked --test windows_build_config gitattributes_lf_default_before_bundle_pack_bytes"
       ],
       "rules": [
         "tests/ac_command_lint.rs",
@@ -2018,7 +2021,8 @@
         "tests/worktree_cli.rs",
         "tests/worktree_include_copy.rs",
         "tests/worktree_report.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/windows_build_config.rs"
       ],
       "scope": [
         {
@@ -3643,19 +3647,23 @@
       "always": true,
       "tests": [
         "tests/build_commit_cli.rs::the_build_script_watches_existing_paths_and_this_work_trees_head",
-        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/windows_build_config.rs::build_script_pins_windows_stack_link_arg"
       ],
       "test_targets": [
         "build_commit_cli",
-        "repo_scans_table"
+        "repo_scans_table",
+        "windows_build_config"
       ],
       "checks": [
-        "cargo test --offline --locked --test build_commit_cli the_build_script_watches_existing_paths_and_this_work_trees_head"
+        "cargo test --offline --locked --test build_commit_cli the_build_script_watches_existing_paths_and_this_work_trees_head",
+        "cargo test --offline --locked --test windows_build_config build_script_pins_windows_stack_link_arg"
       ],
       "rules": [
         "build.rs",
         "tests/build_commit_cli.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/windows_build_config.rs"
       ],
       "scope": [
         {
