@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261209-windows-stack-crlf
 title: "Windows 자식 moai 스택 오버플로와 CRLF 체크아웃 고침"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+approval: {by: user, at: 2026-12-09, basis: "사용자 위임 결정 131로 추천값 승인(리더 USER-DECISION, 결정 로그 138행)", digest: "sha256:4b7d72045b2a33218daed92d2de7d010e8ecc8f3e56cdeac6fa641a330eb99e4"}
 ---
 
 # Windows 자식 moai 스택 오버플로와 CRLF 체크아웃 고침
@@ -39,3 +40,7 @@ Windows 사용자: 출하되는 `moai.exe`의 주 스레드가 8 MiB를 예약�
 3. `cargo clippy --target x86_64-pc-windows-msvc --offline --locked --all-targets -- -D warnings`로 크로스 타깃 검사를 돌린다(대상 std가 없으면 `rustup target add x86_64-pc-windows-msvc` 먼저).
 4. `moai check affected --card`와 Windows 수동 워크플로(또는 다음 release run)로 기준을 잰다.
 5. 이 SPEC 밖: gnu Windows의 링크 인자 형태, 출하 릴리스 바이너리 스택의 실측, CRLF에 가려져 있던 나머지 묶음(테스트 픽스처·제품 버그 셋)은 카드에 leftovers로 남는다.
+
+## Interview
+
+- none: 배차가 두 고침과 값을 모두 정해 주었고(build.rs msvc 한정 /STACK:8388608, .gitattributes LF 규칙), 리더가 위임 결정 131로 추천값을 승인해 열린 질문이 없었다.
