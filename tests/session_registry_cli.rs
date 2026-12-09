@@ -837,6 +837,9 @@ fn register_mode_is_stored_and_renewed() {
             "instance",
             "lease_until",
             "registered_at",
+            // SPEC-20261209-lane-name-resume REQ-7: every registration records the caller's
+            // resolved configuration folder, so `--lane-check` can warn across folders.
+            "config_dir",
             // SPEC-20261123-lane-continues-card REQ-3: every registration inside a git worktree
             // records it; `mode` still appears only when given.
             "worktree"

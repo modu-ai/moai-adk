@@ -65,7 +65,7 @@ resuming agent-priscilla (session 0f1e…, card C-<번호> review) from its ende
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261209-lane-name-resume/spec.md`, `src/main.rs`, `src/session/machine_names.rs`, `src/card/resume_pick.rs`, `src/card/mod.rs`, `src/card/early_reclaim.rs`, `src/lane_registry.rs`, `src/ops/session_register.rs`, `tests/launcher_resume_cli.rs`, `tests/launcher_role_flags.rs`, `tests/session_lane_check_cli.rs`, `tests/card/card_resume_pick.rs`, `tests/card/main.rs`, `target/c901/`
+- write: `.moai/specs/SPEC-20261209-lane-name-resume/spec.md`, `src/main.rs`, `src/session/machine_names.rs`, `src/card/resume_pick.rs`, `src/card/mod.rs`, `src/card/early_reclaim.rs`, `src/lane_registry.rs`, `src/ops/session_register.rs`, `tests/launcher_resume_cli.rs`, `tests/launcher_role_flags.rs`, `tests/session_lane_check_cli.rs`, `tests/session_registry_cli.rs`, `tests/card/card_resume_pick.rs`, `tests/card/main.rs`, `target/c901/`
 - read_only: `src/session.rs`, `src/ledger/reservation.rs`, `src/home_workdir.rs`, `src/trailers.rs`
 - forbidden: `src/hook_bash_boundary.rs`, `src/hook*`, `.claude/`, `src/help.rs`, `tools/repo_scans.json`, `skills/moai/references/source-manifest.json`
 
