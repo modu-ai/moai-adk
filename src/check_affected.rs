@@ -3669,6 +3669,38 @@ pub fn timeout_words(log: &str) -> Vec<String> {
     seen.into_iter().map(|n| format!("timeout={n}")).collect()
 }
 
+/// The groups of `narrowed` with each group of `unrun` replaced by the same group of `plain`: a
+/// group an earlier run never started runs on the selection a plain run of the range uses, while
+/// every other group keeps its narrowed arguments (SPEC-20261208-rerun-runs-unrun-groups REQ-1,
+/// REQ-3). A step without groups stays without.
+pub fn with_plain_groups(
+    narrowed: Vec<TestGroup>,
+    plain: &[TestGroup],
+    unrun: &[&str],
+) -> Vec<TestGroup> {
+    narrowed
+        .into_iter()
+        .map(
+            |(name, args)| match plain.iter().find(|(p, _)| *p == name) {
+                Some((_, plain_args)) if unrun.contains(&name) => (name, plain_args.clone()),
+                _ => (name, args),
+            },
+        )
+        .collect()
+}
+
+/// The summary word `rerun_unrun=<groups joined by +>` for the groups of `unrun` that `report`
+/// shows were started (a group that failed was started), in test-group order; `None` when none
+/// was (REQ-4).
+pub fn rerun_unrun_word(report: &GroupReport, unrun: &[&str]) -> Option<String> {
+    let ran: Vec<&str> = TEST_GROUPS
+        .iter()
+        .copied()
+        .filter(|g| unrun.contains(g) && report.seconds.iter().any(|(n, _)| n == g))
+        .collect();
+    (!ran.is_empty()).then(|| format!("rerun_unrun={}", ran.join("+")))
+}
+
 /// Runs the groups of a test step one after the other into one log: the first group that fails
 /// ends the step with its exit code and the later groups do not start (REQ-2). Each group's
 /// output follows a `== group <name>` line.
@@ -4306,6 +4338,9 @@ fn run_measured(
     // SPEC-20261125-check-affected-rerun: what an earlier failed run of this project lets this run
     // skip. A moved head selects the targets of the diff between the two heads instead.
     let rerun = crate::check_flaky::plan(dir, &facts, pick, opts.full, &out);
+    // The selection of a plain run of this range: a test group the earlier run never started runs
+    // on it, not on the narrowed one (SPEC-20261208-rerun-runs-unrun-groups D-1).
+    let plain_sel = sel.clone();
     let sel = match &rerun {
         crate::check_flaky::Mode::Moved { selection, .. } => selection.clone(),
         _ => sel,
@@ -4338,6 +4373,24 @@ fn run_measured(
             card_run,
         ),
     ));
+    // The test step's arguments on the plain selection, only for a run that has a test group to
+    // run unnarrowed; planned again with the runner, like `planned`.
+    let plain_test = |r: Runner| -> Option<Vec<String>> {
+        if rerun.unrun().is_empty() {
+            return None;
+        }
+        plan(
+            &in_process,
+            plan_steps(&facts, &plain_sel, &range3, r, cap_for(r), card_run),
+        )
+        .into_iter()
+        .find(|s| s.label == "test")
+        .map(|mut s| {
+            crate::check_flaky::tune(&mut s, &crate::check_flaky::Mode::Plain);
+            s.args
+        })
+    };
+    let mut plain_test_args = plain_test(Runner::Nextest);
     // The earlier folder a narrowed run continues is kept (moved aside when it sits at `out`).
     let kept = crate::check_flaky::keep_earlier(&rerun, &out);
     std::fs::create_dir_all(&out).map_err(|e| {
@@ -4533,6 +4586,7 @@ fn run_measured(
                 &in_process,
                 plan_steps(&facts, &sel, &range3, r, cap_for(r), card_run),
             ));
+            plain_test_args = plain_test(r);
             if let Some(theirs) = caller_threads(r, env) {
                 shown = theirs;
             }
@@ -4631,11 +4685,16 @@ fn run_measured(
                 let started = std::time::Instant::now();
                 // SPEC-20261206-test-split REQ-1: a nextest test step of a tree with the three
                 // group profiles runs scan, fast, slow in that order; any other step is one run.
-                let groups = if s.label == "test" {
+                let mut groups = if s.label == "test" {
                     test_groups(dir, &s.args)
                 } else {
                     Vec::new()
                 };
+                // A group the earlier run never started runs on the plain selection
+                // (SPEC-20261208-rerun-runs-unrun-groups REQ-1).
+                if let Some(plain) = plain_test_args.as_deref().filter(|_| s.label == "test") {
+                    groups = with_plain_groups(groups, &test_groups(dir, plain), rerun.unrun());
+                }
                 let code = if groups.is_empty() {
                     run_step(dir, s, &log, &extra)
                 } else {
@@ -4643,6 +4702,7 @@ fn run_measured(
                     group_words = report.words();
                     let text = std::fs::read_to_string(&log).unwrap_or_default();
                     group_words.extend(timeout_words(&text));
+                    group_words.extend(rerun_unrun_word(&report, rerun.unrun()));
                     code
                 };
                 if s.label == "test" {

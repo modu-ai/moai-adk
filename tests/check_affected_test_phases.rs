@@ -5,7 +5,8 @@
 
 use moai_cli::card::ready_receipt::full_run_base;
 use moai_cli::check_affected::{
-    run_test_groups, test_groups, timeout_words, GroupReport, Step, SCAN_BINARIES, TEST_GROUPS,
+    rerun_unrun_word, run_test_groups, test_groups, timeout_words, with_plain_groups, GroupReport,
+    Step, SCAN_BINARIES, TEST_GROUPS,
 };
 use std::fs;
 use std::path::Path;
@@ -417,4 +418,65 @@ fn groups_the_fast_profile_ends_a_hung_test_after_five_minutes() {
         .and_then(|t| t.get("terminate-after"))
         .and_then(|v| v.as_integer());
     assert_eq!(slow_terminate, Some(3));
+}
+
+/// SPEC-20261208-rerun-runs-unrun-groups AC-4 (REQ-4): the summary of a run that ran a group the
+/// earlier run never ran names it, once, in test-group order; a group that did not start (the
+/// run stopped before it) and a rerun with nothing unrun carry no such word.
+#[test]
+fn the_summary_names_the_unrun_groups_a_rerun_ran() {
+    let ran = |groups: &[&'static str], failed: Option<&'static str>| GroupReport {
+        seconds: groups.iter().map(|g| (*g, 3)).collect(),
+        failed,
+        not_run: Vec::new(),
+    };
+    let all = ran(&["scan", "fast", "slow"], None);
+    assert_eq!(
+        rerun_unrun_word(&all, &["slow"]),
+        Some("rerun_unrun=slow".to_string())
+    );
+    assert_eq!(
+        rerun_unrun_word(&all, &["fast", "slow"]),
+        Some("rerun_unrun=fast+slow".to_string())
+    );
+    assert_eq!(rerun_unrun_word(&all, &[]), None);
+    // A group that failed did run.
+    let failed = ran(&["scan", "fast", "slow"], Some("slow"));
+    assert_eq!(
+        rerun_unrun_word(&failed, &["slow"]),
+        Some("rerun_unrun=slow".to_string())
+    );
+    // A group that did not start is no group the run ran.
+    let stopped = ran(&["scan", "fast"], Some("fast"));
+    assert_eq!(rerun_unrun_word(&stopped, &["slow"]), None);
+    assert_eq!(
+        rerun_unrun_word(&stopped, &["fast", "slow"]),
+        Some("rerun_unrun=fast".to_string())
+    );
+}
+
+/// REQ-1, REQ-3: a group of the unrun list takes the arguments of the plain selection, every
+/// other group keeps its narrowed arguments, and the scan group is the same in both.
+#[test]
+fn a_group_the_earlier_run_never_ran_takes_the_plain_arguments() {
+    let dir = tree(PROFILES);
+    let narrowed = test_groups(dir.path(), &narrowed_step_args());
+    let mut plain_args = narrowed_step_args();
+    let at = plain_args.iter().position(|a| a == "-E").unwrap();
+    plain_args[at + 1] = "binary(=card) | binary(=spec_cli)".to_string();
+    let plain = test_groups(dir.path(), &plain_args);
+    assert_ne!(narrowed[2].1, plain[2].1);
+
+    let mixed = with_plain_groups(narrowed.clone(), &plain, &["slow"]);
+    assert_eq!(mixed[0], narrowed[0]);
+    assert_eq!(mixed[1], narrowed[1]);
+    assert_eq!(mixed[2], plain[2]);
+
+    let both = with_plain_groups(narrowed.clone(), &plain, &["fast", "slow"]);
+    assert_eq!(both[1], plain[1]);
+    assert_eq!(both[2], plain[2]);
+
+    // Nothing unrun: the narrowed groups as they were. A step that has no groups stays without.
+    assert_eq!(with_plain_groups(narrowed.clone(), &plain, &[]), narrowed);
+    assert!(with_plain_groups(Vec::new(), &plain, &["slow"]).is_empty());
 }
