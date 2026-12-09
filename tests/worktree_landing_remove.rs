@@ -1286,7 +1286,7 @@ fn kept_when_the_ledger_cannot_be_read() {
     let plan = plan_of(
         &w,
         &pace,
-        &[k.wt.clone()],
+        std::slice::from_ref(&k.wt),
         Duration::from_millis(worktree_gc::DEFAULT_BUDGET_MS),
     );
     let c = candidate(&plan, "ledger-gone");
@@ -1321,7 +1321,7 @@ fn kept_when_the_census_budget_is_spent() {
         only: vec![k.wt.clone()],
         ..Pace::default()
     };
-    let plan = plan_of(&w, &pace, &[k.wt.clone()], Duration::ZERO);
+    let plan = plan_of(&w, &pace, std::slice::from_ref(&k.wt), Duration::ZERO);
     let c = candidate(&plan, "budget-gone");
     println!("candidate with a spent budget: {c}");
     assert_eq!(c["action"], json!("skip"), "{c}");
