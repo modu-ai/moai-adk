@@ -2,6 +2,8 @@
 
 # MoAI ADK
 
+MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger. Version 4 is a rewrite in Rust.
+
 <div align="center">
 
 [![GitHub stars](https://img.shields.io/github/stars/modu-ai/moai-adk?style=flat&label=%E2%98%85&color=08C)](https://github.com/modu-ai/moai-adk) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-08C?style=flat)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)](Cargo.toml) [![Host: Claude Code](https://img.shields.io/badge/Claude%20Code-D97757?style=flat)](https://claude.com/claude-code) [![Platforms: macOS arm64, Linux x86_64, Windows x86_64](https://img.shields.io/badge/macOS%20arm64%20%7C%20Linux%20x86__64%20%7C%20Windows%20x86__64-4493F8?style=flat)](#status-and-compatibility) [![Documentation](https://img.shields.io/badge/docs-adk.mo.ai.kr-08C?style=flat)](https://adk.mo.ai.kr)
@@ -111,7 +113,7 @@ The project's documentation is the site https://adk.mo.ai.kr and its source, the
 - Host: Claude Code, and z.ai GLM through the same launcher
 - Platforms: macOS arm64, Linux x86_64, Windows x86_64
 - Work ledger: local cards (`moai card`)
-- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`, merge gate the `moai/audit` commit status.
+- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`, merge gate: the `moai/audit` commit status.
 - Previous generation: Go `moai` 3.x on the `main` branch
 - Website: https://adk.mo.ai.kr
 
