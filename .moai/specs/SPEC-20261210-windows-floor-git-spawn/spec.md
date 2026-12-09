@@ -39,6 +39,11 @@ approval:
 
 - Q1: 하한 목록 다섯 파일의 bare git 스폰 해상도를 이 SPEC으로 승인할까요? → A: "승인"(사용자 위임 결정 131과 자율 진행 지시 2026-12-09 23:35 KST, 결정 로그 156행; 승인 digest는 요청 전 `moai spec show`가 출력한 `sha256:6dc8f76b2792b1fc4db51aa3750bb35533754c664540e993bdd7262b303d4a39`).
 
+## Result
+
+- AC-1: met — `grep -c 'Command::new("git")'` 다섯 파일 모두 0(해상도 13곳: hook_guards 6·hook_engine 2·go_state 3·secret_deny 1·worktree_include 1); `env -u CLAUDE_CODE_SESSION_ID moai check affected --card 053221c6bf1b9c11f7dad86e267d9dcceb292f79..ca30cc055036042d4747aedaea920e698dd0463b` result=PASS(diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0, git_env_scrub 하한 재보정 포함, 로그 target/check-affected-ca30cc055036/summary.txt)
+- AC-2: not_run — 다음 릴리스 실행의 Windows 검사 실측 대기(카드 기준 4, `card submit --keep-open 4`로 열어 둠)
+
 ## Scope
 
 - write: `src/hook_guards.rs`, `src/hook_engine.rs`, `src/go_state.rs`, `src/secret_deny.rs`, `src/worktree_include.rs`
