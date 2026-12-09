@@ -1,0 +1,211 @@
+# Fast Windows verification for a fix under work (decision 137A, SPEC-20261209-windows-dispatch-check).
+# A person dispatches it with a ref (a branch or a 40-hex commit) and an optional nextest filter
+# expression; one job on a windows-2025 runner builds that commit and runs only the selected
+# tests, so a Windows fix does not wait on the long gated path of the ordinary check runs.
+# Manual-only: nothing here starts on its own, the only entry is the dispatch a person (or the
+# leader) sends. It never publishes or stores anything outside the run.
+# Rules this file keeps (tests/card/github_workflow_rules.rs and tests/card/release_ci_v4.rs pin
+# them):
+#   - the only trigger is `workflow_dispatch`, with exactly the inputs `ref` and `filter`;
+#   - `permissions: contents: read` at the top and on the job, and nothing wider;
+#   - no auto-cancel: a newer dispatch never cancels an older run that is still going;
+#   - the checkout is verified against the input (normalized through
+#     `git rev-parse --verify "$PINNED^{commit}"`) before anything is built;
+#   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
+#   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use.
+name: windows-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or 40-hex commit to check out"
+        required: true
+        type: string
+      filter:
+        description: "Optional nextest filter expression; empty runs every test"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    # Git Bash on Windows: the same script dialect the other workflows run.
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 0 # the verification below resolves the input against the full history
+      - name: Checked out the pinned commit
+        env:
+          PINNED: ${{ inputs.ref }}
+        run: |
+          pinned="$(git rev-parse --verify --quiet "$PINNED^{commit}")"
+          head="$(git rev-parse HEAD)"
+          if [ -z "$pinned" ] || [ "$head" != "$pinned" ]; then
+            echo "checked out $head, but the dispatch named ${PINNED:-<empty>} (resolved commit: ${pinned:-none})" >&2
+            exit 1
+          fi
+          echo "pinned commit: $head"
+      - name: Install and verify ripgrep
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            # Pinned like the Linux installer: the sha256 below is a reviewed literal,
+            # checked before the archive is unpacked or put on PATH. Recomputed from the
+            # official asset (BurntSushi/ripgrep 14.1.1) on 2026-11-16.
+            version=14.1.1
+            name="ripgrep-${version}-x86_64-pc-windows-msvc"
+            sum=d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1
+            tmp="$(cygpath -u "$RUNNER_TEMP")"
+            work="${tmp}/moai-ripgrep"
+            mkdir -p "${work}/bin"
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "${work}/archive.zip" \
+              "https://github.com/BurntSushi/ripgrep/releases/download/${version}/${name}.zip"
+            actual="$(sha256sum "${work}/archive.zip" | cut -d' ' -f1)"
+            if [ "$actual" != "$sum" ]; then
+              echo "ripgrep checksum mismatch: expected $sum, got $actual" >&2
+              exit 1
+            fi
+            # bsdtar unpacks a zip; the GNU tar first on PATH in Git Bash does not.
+            /c/Windows/System32/tar.exe -xf "${work}/archive.zip" -C "${work}" "${name}/rg.exe"
+            cp "${work}/${name}/rg.exe" "${work}/bin/rg.exe"
+            cygpath -w "${work}/bin" >> "$GITHUB_PATH"
+            export PATH="${work}/bin:${PATH}"
+          fi
+          rg --version
+      # The same toolchain step as the check set (rust-toolchain.toml): remove a partial
+      # install, then install, at most 3 attempts.
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+          rustup show
+      # Saving stays on (SPEC decision D-3), unlike candidate-target's restore-only cache: this
+      # workflow dispatches the same branch again and again while a fix is under work, so a
+      # cache keyed by that ref is read again by the next dispatch.
+      - name: Dependency cache
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: cargo-nextest (pinned, sha256-checked)
+        env:
+          ASSET: x86_64-pc-windows-msvc
+          SUM: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
+        run: |
+          version=0.9.151
+          member=cargo-nextest.exe
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          file="${tmp}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$file" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${version}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          actual="$(sha256sum "$file" | cut -d' ' -f1)"
+          if [ "$actual" != "$SUM" ]; then
+            echo "cargo-nextest checksum mismatch: expected $SUM, got $actual" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.cargo/bin"
+          tar xzf "$file" -C "$HOME/.cargo/bin" "$member"
+          # The checksum above names the archive; this names the program that runs: its first
+          # version line must be exactly the pinned version, nothing before or after it.
+          reported="$(cargo nextest --version)"
+          first="$(printf '%s\n' "$reported" | sed -n 1p)"
+          echo "$first"
+          case "$first" in
+            "cargo-nextest ${version}" | "cargo-nextest ${version} "*) ;;
+            *)
+              echo "cargo-nextest ${version} is expected, but the installed version is: ${first:-none}" >&2
+              exit 1
+              ;;
+          esac
+      # nextest alone does not build the child debug binary some tests spawn; build it first.
+      - name: Build
+        run: |
+          cargo build --locked
+      - name: Check set
+        id: check
+        env:
+          NEXTEST_FILTER: ${{ inputs.filter }}
+        run: |
+          set -u
+          summary="$GITHUB_STEP_SUMMARY"
+          {
+            echo "## windows-check"
+            echo
+            echo "- runner: \`windows-2025\` · \`$(uname -sm)\` · rust host \`$(rustc -vV | sed -n 's/^host: //p')\`"
+            echo "- commit: \`$(git rev-parse HEAD)\`"
+            echo "- toolchain: \`$(rustc --version)\` · \`$(cargo --version)\`"
+            echo
+          } >> "$summary"
+          if [ -n "$NEXTEST_FILTER" ]; then
+            RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast -E "$NEXTEST_FILTER" 2>&1 | tee ci-test.log
+            exit "${PIPESTATUS[0]}"
+          else
+            RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast 2>&1 | tee ci-test.log
+            exit "${PIPESTATUS[0]}"
+          fi
+      # What the commit and the tests really were, whatever the check step did.
+      - name: Record result
+        id: record
+        if: ${{ always() }}
+        run: |
+          set -u
+          sha="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
+          line="$( { grep -E '^ *Summary \[' ci-test.log 2>/dev/null || true; } | tail -n 1)"
+          run_n="$(printf '%s' "$line" | sed -nE 's/.*\] +([0-9]+) tests? run:.*/\1/p')"
+          passed_n="$(printf '%s' "$line" | sed -nE 's/.*run: ([0-9]+) passed.*/\1/p')"
+          skipped_n="$(printf '%s' "$line" | sed -nE 's/.*[ ,]([0-9]+) skipped.*/\1/p')"
+          if [ -z "$skipped_n" ]; then skipped_n=0; fi
+          {
+            echo "sha=${sha}"
+            echo "tests_run=${run_n}"
+            echo "tests_passed=${passed_n}"
+            echo "tests_skipped=${skipped_n}"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo
+            echo "- nextest: \`${line:-no Summary line}\`"
+            echo "- tests run ${run_n:-?} · passed ${passed_n:-?} · skipped ${skipped_n}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      # Compiling is not a pass: no tests, or fewer passed than ran, fails the job even if the
+      # check step exited 0.
+      - name: Tests ran
+        if: ${{ always() }}
+        env:
+          RUN_N: ${{ steps.record.outputs.tests_run }}
+          PASSED_N: ${{ steps.record.outputs.tests_passed }}
+        run: |
+          case "$RUN_N" in
+            '' | 0 | *[!0-9]*)
+              echo "no tests ran (tests_run='${RUN_N}') - compiling is not a pass" >&2
+              exit 1
+              ;;
+          esac
+          if [ "$PASSED_N" != "$RUN_N" ]; then
+            echo "${PASSED_N:-?} of ${RUN_N} tests passed" >&2
+            exit 1
+          fi
