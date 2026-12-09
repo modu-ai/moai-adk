@@ -3802,6 +3802,24 @@ fn caller_threads(
         .filter(|v| !v.is_empty())
 }
 
+/// The test-thread cap of the `test` step and the line to print about `resources.json`: the
+/// saved value when the file holds one, else `default` (the file is absent, or cannot be used,
+/// and then the line says so). A thread knob the caller set still wins over the cap later, per
+/// runner, through [`caller_threads`].
+fn test_threads_for(
+    saved: crate::resource_defaults::SavedThreads,
+    default: usize,
+) -> (usize, Option<String>) {
+    use crate::resource_defaults::SavedThreads;
+    match saved {
+        SavedThreads::Saved(n) => (n, None),
+        SavedThreads::Absent => (default, None),
+        SavedThreads::Unusable(why) => {
+            (default, Some(crate::resource_defaults::not_used_line(&why)))
+        }
+    }
+}
+
 /// The slot folder of a run: the caller's `--slot-dir`, else the machine's.
 fn slot_folder(opts: &RunOptions) -> Result<std::path::PathBuf> {
     opts.slot_dir
@@ -4311,8 +4329,18 @@ fn run_measured(
     // The tree is clean here, so only the file times change: a restored file is newer than the
     // last build (SPEC-20261124-check-affected-touch).
     let refresh = refresh_changed(dir, &facts.present);
-    // The test threads do not depend on the slot count; the one function gives the cap.
-    let threads = crate::heavy_slot::parallelism_here(1).test_threads;
+    // The test threads do not depend on the slot count; the one function gives the default cap,
+    // and the value saved in `resources.json` of the slot folder replaces it. A file that cannot
+    // be used leaves the default and is named once on stderr (stdout is the JSON answer).
+    let saved = match slot_folder(opts) {
+        Ok(folder) => crate::resource_defaults::saved_test_threads(&folder),
+        Err(_) => crate::resource_defaults::SavedThreads::Absent,
+    };
+    let (threads, not_used) =
+        test_threads_for(saved, crate::heavy_slot::parallelism_here(1).test_threads);
+    if let Some(line) = not_used {
+        eprintln!("{line}");
+    }
     let names = crate_names(&facts.root);
     let mut chosen = choose_with_registry(
         lib_of(&names),
@@ -6264,6 +6292,23 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     fn the_default_cap_is_four() {
         assert_eq!(crate::heavy_slot::DEFAULT_TEST_THREADS, 4);
         assert_eq!(crate::heavy_slot::parallelism(16, 3).test_threads, 4);
+    }
+
+    /// The cap of the test step is the saved value when `resources.json` holds one; a file that
+    /// cannot be used leaves the default and brings the one line that says so.
+    #[test]
+    fn res_ac8_the_cap_is_the_saved_value_or_the_default_with_a_line_for_a_bad_file() {
+        use crate::resource_defaults::SavedThreads::{Absent, Saved, Unusable};
+        let default = crate::heavy_slot::DEFAULT_TEST_THREADS;
+        assert_eq!(test_threads_for(Saved(2), default), (2, None));
+        assert_eq!(test_threads_for(Saved(9), default), (9, None));
+        assert_eq!(test_threads_for(Saved(default), default), (default, None));
+        assert_eq!(test_threads_for(Absent, default), (default, None));
+        let (n, line) = test_threads_for(Unusable("x: not a JSON object".into()), default);
+        assert_eq!(n, default);
+        let line = line.expect("a file that cannot be used is said");
+        assert!(line.contains("not used") && line.contains("not a JSON object"));
+        assert!(!line.contains(" exited "), "{line}");
     }
 
     /// REQ-1: the caller's own knob is kept — nextest's for nextest, libtest's for `cargo test`,

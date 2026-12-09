@@ -93,6 +93,14 @@
 //! ([`WARN_FREE_GB`]) first prints one warning line on stderr (#2930 item 6). A waiter whose parent process ended leaves the queue and
 //! exits 125 without running COMMAND, so no orphan waits on for hours.
 //!
+//! Saved test threads (SPEC-20261128-resource-defaults): when `resources.json` beside
+//! `limits.json` holds `test_threads` (a whole number from 1) and the caller set neither
+//! `NEXTEST_TEST_THREADS` nor `RUST_TEST_THREADS`, the command gets both set to that value, the
+//! way it gets `CARGO_BUILD_JOBS`, an inherited slot included; a `--short` run reads the main
+//! folder's file. Keys of the file that are not known are ignored. A file that cannot be read or
+//! used, a link, or a number that is not from 1 leaves the command as it was and prints one line
+//! that says the file was not used; a missing file prints nothing. `parallelism` is not asked.
+//!
 //! A slot or queue path that is a symlink, FIFO, device, folder or hard link is refused before
 //! anything is written: acquire exits 125 without running COMMAND (`status` lists it under
 //! `refused`). The default folder is `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`; builds from
@@ -462,6 +470,19 @@ pub fn parse_queue_note(bytes: &[u8]) -> QueueNote {
 /// the rule of `check affected`, so both give the same number).
 pub fn build_jobs_cap(slots: usize) -> usize {
     parallelism_here(slots).build_jobs
+}
+
+/// The folder whose `resources.json` a run reads: the folder the run took its slot from, or for
+/// a `--short` run (`short`) the main folder beside it, the one `limits.json` stays in.
+pub fn resources_folder(folder: &Path, short: bool) -> PathBuf {
+    let name = folder.file_name().and_then(|n| n.to_str());
+    match name
+        .and_then(|n| n.strip_suffix("-short"))
+        .filter(|_| short)
+    {
+        Some(main) => folder.with_file_name(main),
+        None => folder.to_path_buf(),
+    }
 }
 
 /// The arrival stamp a waiting file starts with (SPEC-20261126-leader-slot-front REQ-3): the time
@@ -3187,7 +3208,7 @@ mod sys {
         };
         eprintln!("{}", held.taken_line(name));
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
-        run_holding(held, name, command, &cwd, max, time_limit)
+        run_holding(held, name, command, &cwd, folder, max, time_limit)
     }
 
     /// COMMAND's own code as the wrapper returns it: the exit code, 128 + the signal it
@@ -3234,6 +3255,7 @@ mod sys {
         name: &str,
         command: &[String],
         cwd: &Path,
+        folder: &Path,
         max: usize,
         time_limit: Option<Duration>,
     ) -> u8 {
@@ -3264,6 +3286,23 @@ mod sys {
         // An empty value is no value: cargo cannot read it, so it gets the cap too.
         if std::env::var_os("CARGO_BUILD_JOBS").is_none_or(|v| v.is_empty()) {
             cmd.env("CARGO_BUILD_JOBS", super::build_jobs_cap(max).to_string());
+        }
+        // The test threads saved in `resources.json` beside `limits.json` go to the command the
+        // same way, and only when the caller set neither test thread variable: a caller's value
+        // always wins, so nothing is added next to it. A file that cannot be used changes
+        // nothing and is named once on stderr; a missing file is silent. This reads the file
+        // itself and never goes through `parallelism`.
+        {
+            use crate::resource_defaults::{self as saved, SavedThreads};
+            match saved::saved_test_threads(&super::resources_folder(folder, held.is_short())) {
+                SavedThreads::Saved(n) if !saved::test_thread_var_set(|k| std::env::var_os(k)) => {
+                    for var in saved::TEST_THREAD_VARS {
+                        cmd.env(var, n.to_string());
+                    }
+                }
+                SavedThreads::Unusable(why) => eprintln!("{}", saved::not_used_line(&why)),
+                SavedThreads::Saved(_) | SavedThreads::Absent => {}
+            }
         }
         // SPEC-20261205-heavy-slot-guards REQ-7: the test and check builds a slot runs get the
         // build cache automatically (the 2026-11-22 user decision). A release build is not
@@ -5213,6 +5252,24 @@ mod share_tests {
                 "{slots} slots"
             );
         }
+    }
+
+    /// The saved test threads sit beside `limits.json` in the main folder; the `--short` folder is
+    /// the main folder's name plus `-short`, and a run from it reads the main folder's file.
+    #[test]
+    fn res_ac8_a_short_run_reads_the_main_folders_resources() {
+        use super::resources_folder;
+        let main = Path::new("/cache/moai/heavy-slots");
+        let short = Path::new("/cache/moai/heavy-slots-short");
+        assert_eq!(resources_folder(main, false), main);
+        assert_eq!(resources_folder(short, true), main);
+        // A long run never strips anything, whatever its folder is called.
+        assert_eq!(resources_folder(short, false), short);
+        // A short run from a folder with no such ending keeps it.
+        assert_eq!(resources_folder(main, true), main);
+        // Only the ending goes, once.
+        let twice = Path::new("/c/a-short-short");
+        assert_eq!(resources_folder(twice, true), Path::new("/c/a-short"));
     }
 
     /// REQ-12 / AC-6: no other file keeps its own copy of the formula. `check affected`,

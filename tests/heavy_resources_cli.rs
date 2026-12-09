@@ -1478,3 +1478,582 @@ fn res_ac7_the_result_lists_files_keys_old_and_new_values_and_backups() {
         "the digest of the bytes now in the file"
     );
 }
+
+// AC-8: the test threads saved in `resources.json` reach the heavy run tools.
+
+/// Roomy machine numbers, so the disk of the machine running the tests never decides a run.
+const ROOMY: &str = "free_gb=1000,swap_pct=0";
+
+/// What a command under a slot prints about the two test thread variables.
+const SHOW_THREADS: &str = r#"echo "nextest=[$NEXTEST_TEST_THREADS] libtest=[$RUST_TEST_THREADS]""#;
+
+/// What [`SHOW_THREADS`] prints when neither variable is set.
+const NO_THREADS: &str = "nextest=[] libtest=[]";
+
+/// `moai heavy-slot-acquire` in this world: its cache folder, a temporary HOME, a plain PATH and
+/// no test thread variable unless the test adds one. `dir` is the slot folder, the default one
+/// when `None`.
+fn slot_command(w: &World, dir: Option<&std::path::Path>, flags: &[&str]) -> Command {
+    let mut c = Command::new(EXE);
+    c.clean_env()
+        .env("HOME", w.home.path())
+        .env("XDG_CACHE_HOME", w.cache())
+        .env("PATH", "/usr/bin:/bin")
+        .env("MOAI_TEST_MACHINE", ROOMY)
+        .arg("heavy-slot-acquire")
+        .args(flags)
+        .args(["--name", "res-ac8"]);
+    if let Some(d) = dir {
+        c.arg("--dir").arg(d);
+    }
+    c
+}
+
+/// A run of [`SHOW_THREADS`] under a slot with `env` set for the wrapper.
+fn threads_run(
+    w: &World,
+    dir: Option<&std::path::Path>,
+    env: &[(&str, &str)],
+    flags: &[&str],
+) -> Output {
+    let mut c = slot_command(w, dir, flags);
+    c.envs(env.iter().copied())
+        .args(["--", "/bin/sh", "-c", SHOW_THREADS]);
+    c.output().unwrap()
+}
+
+fn printed(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn said(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+/// The lines of stderr that speak of `resources.json`.
+fn resources_lines(out: &Output) -> Vec<String> {
+    said(out)
+        .lines()
+        .filter(|l| l.contains(RESOURCES_FILE))
+        .map(str::to_string)
+        .collect()
+}
+
+/// How many exit lines the wrapper printed: the one line every started command gets.
+fn exit_lines(out: &Output) -> usize {
+    said(out).matches(" exited ").count()
+}
+
+#[test]
+fn res_ac8_a_saved_value_reaches_a_command_run_under_a_slot() {
+    let w = World::new();
+    // The value comes the way a person saves it: through `resource-apply`.
+    w.apply(&host(), &["--test-threads", "2"]);
+    assert_eq!(read_json(&w.resources())[KEY_TEST_THREADS], 2);
+    // The default slot folder, the one the apply wrote into.
+    let out = threads_run(&w, None, &[], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(printed(&out), "nextest=[2] libtest=[2]");
+    assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+    assert_eq!(exit_lines(&out), 1, "{}", said(&out));
+    // A new value is the new value: nothing is cached between runs.
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads": 6}"#);
+    let out = threads_run(&w, None, &[], &[]);
+    assert_eq!(printed(&out), "nextest=[6] libtest=[6]");
+}
+
+#[test]
+fn res_ac8_a_slot_folder_named_by_dir_is_the_one_read() {
+    let w = World::new();
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads": 2}"#);
+    let other = w.home.path().join("other-slots");
+    w.put(&other, RESOURCES_FILE, r#"{"test_threads": 5}"#);
+    let out = threads_run(&w, Some(&other), &[], &[]);
+    assert_eq!(printed(&out), "nextest=[5] libtest=[5]", "{}", said(&out));
+    // A folder with no file runs as today, whatever the default folder holds.
+    let empty = w.home.path().join("empty-slots");
+    let out = threads_run(&w, Some(&empty), &[], &[]);
+    assert_eq!(printed(&out), NO_THREADS, "{}", said(&out));
+    assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_a_variable_the_caller_set_wins_over_the_saved_value() {
+    let w = World::new();
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads": 2}"#);
+    // Neither variable is touched when the caller set one: no saved value joins it.
+    let out = threads_run(&w, None, &[("NEXTEST_TEST_THREADS", "7")], &[]);
+    assert_eq!(printed(&out), "nextest=[7] libtest=[]", "{}", said(&out));
+    let out = threads_run(&w, None, &[("RUST_TEST_THREADS", "6")], &[]);
+    assert_eq!(printed(&out), "nextest=[] libtest=[6]", "{}", said(&out));
+    let both = [("NEXTEST_TEST_THREADS", "7"), ("RUST_TEST_THREADS", "6")];
+    let out = threads_run(&w, None, &both, &[]);
+    assert_eq!(printed(&out), "nextest=[7] libtest=[6]", "{}", said(&out));
+    // Not a number is still the caller's own word.
+    let out = threads_run(&w, None, &[("NEXTEST_TEST_THREADS", "num-cpus")], &[]);
+    assert_eq!(printed(&out), "nextest=[num-cpus] libtest=[]");
+    // An empty variable is no value: the saved one is used.
+    let out = threads_run(&w, None, &[("NEXTEST_TEST_THREADS", "")], &[]);
+    assert_eq!(printed(&out), "nextest=[2] libtest=[2]", "{}", said(&out));
+    // The caller's value wins also when the saved file cannot be used, and says so.
+    w.put(&w.slot_dir(), RESOURCES_FILE, "{not json");
+    let out = threads_run(&w, None, &[("NEXTEST_TEST_THREADS", "7")], &[]);
+    assert_eq!(printed(&out), "nextest=[7] libtest=[]", "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_keys_of_the_file_the_code_does_not_know_are_ignored() {
+    let w = World::new();
+    w.put(
+        &w.slot_dir(),
+        RESOURCES_FILE,
+        r#"{"later_key": {"a": [1, 2]}, "test_threads": 3, "x": null, "lanes": 9}"#,
+    );
+    let out = threads_run(&w, None, &[], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(printed(&out), "nextest=[3] libtest=[3]");
+    assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+    // A file of unknown keys only saves no threads, and says nothing about it.
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"later_key": 4}"#);
+    let out = threads_run(&w, None, &[], &[]);
+    assert_eq!(printed(&out), NO_THREADS);
+    assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_a_missing_file_runs_as_today_and_says_nothing() {
+    let w = World::new();
+    let out = threads_run(&w, None, &[], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(printed(&out), NO_THREADS);
+    assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+    assert_eq!(exit_lines(&out), 1, "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_a_file_that_cannot_be_used_runs_as_today_and_says_so_once() {
+    let oversized = " ".repeat(5000);
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("not json", b"{not json".to_vec()),
+        ("empty", Vec::new()),
+        ("an array", b"[3]".to_vec()),
+        ("a bare number", b"3".to_vec()),
+        ("zero", br#"{"test_threads": 0}"#.to_vec()),
+        ("negative", br#"{"test_threads": -1}"#.to_vec()),
+        ("a fraction", br#"{"test_threads": 2.5}"#.to_vec()),
+        (
+            "a whole number written as a fraction",
+            br#"{"test_threads": 4.0}"#.to_vec(),
+        ),
+        ("text", br#"{"test_threads": "4"}"#.to_vec()),
+        ("a boolean", br#"{"test_threads": true}"#.to_vec()),
+        ("a list", br#"{"test_threads": [2]}"#.to_vec()),
+        (
+            "too large for a count",
+            br#"{"test_threads": 99999999999999999999}"#.to_vec(),
+        ),
+        ("over the size cap", oversized.into_bytes()),
+    ];
+    for (what, bytes) in cases {
+        let w = World::new();
+        write_file(&w.slot_dir(), RESOURCES_FILE, &bytes);
+        let out = threads_run(&w, None, &[], &[]);
+        // The command still runs, exactly as without the file.
+        assert!(out.status.success(), "{what}: {}", said(&out));
+        assert_eq!(printed(&out), NO_THREADS, "{what}");
+        // One short line says the file was not used and why; it is no exit line.
+        let lines = resources_lines(&out);
+        assert_eq!(lines.len(), 1, "{what}: {}", said(&out));
+        assert!(lines[0].contains("not used"), "{what}: {}", lines[0]);
+        assert!(!lines[0].contains(" exited "), "{what}: {}", lines[0]);
+        assert_eq!(exit_lines(&out), 1, "{what}: {}", said(&out));
+        // The file is left as it was.
+        assert_eq!(std::fs::read(w.resources()).unwrap(), bytes, "{what}");
+    }
+}
+
+#[test]
+fn res_ac8_the_line_for_a_bad_number_names_the_key_and_the_file() {
+    let w = World::new();
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads": 0}"#);
+    let out = threads_run(&w, None, &[], &[]);
+    let lines = resources_lines(&out);
+    assert_eq!(lines.len(), 1, "{}", said(&out));
+    assert!(lines[0].contains(KEY_TEST_THREADS), "{}", lines[0]);
+    assert!(
+        lines[0].contains(&w.resources().display().to_string()),
+        "{}",
+        lines[0]
+    );
+}
+
+#[test]
+fn res_ac8_a_link_a_folder_or_a_pipe_in_place_of_the_file_is_not_followed() {
+    use std::os::unix::fs::symlink;
+    // A link to a good file: the file behind it is never read.
+    let w = World::new();
+    w.put(&w.slot_dir(), "real.json", r#"{"test_threads": 3}"#);
+    symlink(w.slot_dir().join("real.json"), w.resources()).unwrap();
+    let out = threads_run(&w, None, &[], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(printed(&out), NO_THREADS);
+    let lines = resources_lines(&out);
+    assert_eq!(lines.len(), 1, "{}", said(&out));
+    assert!(lines[0].contains("not a plain file"), "{}", lines[0]);
+    assert_eq!(
+        std::fs::read_to_string(w.slot_dir().join("real.json")).unwrap(),
+        r#"{"test_threads": 3}"#
+    );
+    // A link to nothing is a link, not a missing file.
+    let w = World::new();
+    std::fs::create_dir_all(w.slot_dir()).unwrap();
+    symlink(w.slot_dir().join("gone.json"), w.resources()).unwrap();
+    let out = threads_run(&w, None, &[], &[]);
+    assert_eq!(printed(&out), NO_THREADS);
+    assert_eq!(resources_lines(&out).len(), 1, "{}", said(&out));
+    // A folder.
+    let w = World::new();
+    std::fs::create_dir_all(w.resources()).unwrap();
+    let out = threads_run(&w, None, &[], &[]);
+    assert_eq!(printed(&out), NO_THREADS);
+    assert_eq!(resources_lines(&out).len(), 1, "{}", said(&out));
+    // A pipe: it is never opened, so the run neither blocks nor reads.
+    let w = World::new();
+    std::fs::create_dir_all(w.slot_dir()).unwrap();
+    let c = std::ffi::CString::new(w.resources().to_str().unwrap()).unwrap();
+    // SAFETY: mkfifo(3) on a path inside this test's temporary folder.
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let out = threads_run(&w, None, &[], &[]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(printed(&out), NO_THREADS);
+    assert_eq!(resources_lines(&out).len(), 1, "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_a_slot_inherited_from_an_outer_holder_gets_the_saved_value() {
+    let w = World::new();
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads": 2}"#);
+    // The outer holder drops both variables before it starts the inner caller, so the value the
+    // inner one prints can only have come from the inner caller's own file read.
+    let mut c = slot_command(&w, None, &[]);
+    c.args(["--", "/usr/bin/env", "-u", "NEXTEST_TEST_THREADS"])
+        .args(["-u", "RUST_TEST_THREADS", EXE])
+        .args(["heavy-slot-acquire", "--name", "inner", "--"])
+        .args(["/bin/sh", "-c", SHOW_THREADS]);
+    let out = c.output().unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("it inherited"), "{}", said(&out));
+    assert_eq!(printed(&out), "nextest=[2] libtest=[2]", "{}", said(&out));
+    // The inherited caller says as well when the file cannot be used.
+    w.put(&w.slot_dir(), RESOURCES_FILE, "{not json");
+    let mut c = slot_command(&w, None, &[]);
+    c.args(["--", "/usr/bin/env", "-u", "NEXTEST_TEST_THREADS"])
+        .args(["-u", "RUST_TEST_THREADS", EXE])
+        .args(["heavy-slot-acquire", "--name", "inner", "--"])
+        .args(["/bin/sh", "-c", SHOW_THREADS]);
+    let out = c.output().unwrap();
+    assert!(said(&out).contains("it inherited"), "{}", said(&out));
+    assert_eq!(printed(&out), NO_THREADS);
+    // The outer caller reads the file and so does the inner one: two lines, one per caller.
+    assert_eq!(resources_lines(&out).len(), 2, "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_a_short_run_reads_the_main_folders_file() {
+    let w = World::new();
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads": 2}"#);
+    let out = threads_run(&w, None, &[], &["--short"]);
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(printed(&out), "nextest=[2] libtest=[2]", "{}", said(&out));
+    // The short folder holds slots and nothing else of this: no file is made there.
+    let short = w.slot_dir().with_file_name("heavy-slots-short");
+    assert!(!short.join(RESOURCES_FILE).exists());
+}
+
+// The test step of `check affected`: temporary git repositories and fake `cargo` and `rustfmt`
+// scripts only, as the `check affected` tests do; the real tools and the machine's slots are
+// never used.
+
+/// A repository with one commit on top of a base that changes a path a test depends on.
+struct Affected {
+    dir: TempDir,
+    range: String,
+}
+
+impl Affected {
+    fn new() -> Self {
+        use common::git::{git, git_ok};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        git_ok(p, &["init", "-q", "-b", "main"]);
+        git_ok(p, &["config", "user.email", "t@example.invalid"]);
+        git_ok(p, &["config", "user.name", "t"]);
+        let files = [
+            ("README.md", "x\n"),
+            ("Cargo.toml", common::FIXTURE_MANIFEST),
+            ("src/update_models.rs", "// a\n"),
+            ("tests/update_command_cli.rs", "fn main() {}\n"),
+            ("tests/home_isolation_scan.rs", "fn main() {}\n"),
+            ("tests/common/mod.rs", "// helper\n"),
+            (
+                "tools/repo_scans.json",
+                r#"{"about":"fixture","scans":[
+  {"id":"home","checks":["cargo test --offline --locked --test home_isolation_scan"]}]}"#,
+            ),
+        ];
+        for (rel, text) in files {
+            write_file(p, rel, text.as_bytes());
+        }
+        git_ok(p, &["add", "-A"]);
+        git_ok(p, &["commit", "-q", "-m", "base"]);
+        let base = git(p, &["rev-parse", "HEAD"]);
+        write_file(p, "src/update_models.rs", b"// b\n");
+        git_ok(p, &["add", "-A"]);
+        git_ok(p, &["commit", "-q", "-m", "change"]);
+        let head = git(p, &["rev-parse", "HEAD"]);
+        Affected {
+            dir,
+            range: format!("{base}..{head}"),
+        }
+    }
+}
+
+/// A folder of fake tools: each appends `<tool> <args>` and then the thread variable it saw to
+/// `calls.log`; a call that has the word in `FAKE_FAIL` among its arguments exits 3.
+struct FakeTools {
+    dir: TempDir,
+}
+
+impl FakeTools {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["cargo", "rustfmt"] {
+            let script = format!(
+                "#!/bin/sh\necho \"{n} $*\" >> \"$FAKE_CALLS\"\necho \"{n} env RTT=$RUST_TEST_THREADS NTT=$NEXTEST_TEST_THREADS\" >> \"$FAKE_CALLS\"\ncase \"$FAKE_FAIL\" in\n  '') ;;\n  *) case \" $* \" in *\" $FAKE_FAIL \"*) exit 3 ;; esac ;;\nesac\nexit 0\n"
+            );
+            let path = dir.path().join(n);
+            std::fs::write(&path, script).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        FakeTools { dir }
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("calls.log")).unwrap_or_default()
+    }
+
+    /// The `cargo` lines of the calls log that run a test step.
+    fn test_calls(&self) -> Vec<String> {
+        self.calls()
+            .lines()
+            .filter(|l| l.starts_with("cargo nextest run ") || l.starts_with("cargo test "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// PATH with the fakes first and only `git` and the system's tools after them.
+    fn path(&self) -> String {
+        let git_dir = Command::new("sh")
+            .args(["-c", "dirname \"$(command -v git)\""])
+            .output()
+            .unwrap();
+        format!(
+            "{}:{}:/usr/bin:/bin",
+            self.dir.path().display(),
+            String::from_utf8_lossy(&git_dir.stdout).trim()
+        )
+    }
+}
+
+/// A slot folder whose limits let a run start, with `resources` as its `resources.json` when
+/// given.
+fn affected_slots(resources: Option<&[u8]>) -> TempDir {
+    let d = tempfile::tempdir().unwrap();
+    write_file(
+        d.path(),
+        heavy_slot::LIMITS_FILE,
+        br#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    );
+    if let Some(bytes) = resources {
+        write_file(d.path(), RESOURCES_FILE, bytes);
+    }
+    d
+}
+
+/// `check affected` on the fixture with the fake tools: the output, and the summary line. With
+/// `nextest` false the fake `cargo nextest --version` fails, so libtest's `cargo test` runs.
+fn affected_run(
+    fx: &Affected,
+    tools: &FakeTools,
+    slots: &TempDir,
+    nextest: bool,
+    env: &[(&str, &str)],
+) -> (Output, String) {
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(EXE)
+        .clean_env()
+        .env("HOME", home.path())
+        .env("PATH", tools.path())
+        .env("FAKE_CALLS", tools.dir.path().join("calls.log"))
+        .env("FAKE_FAIL", if nextest { "" } else { "--version" })
+        .envs(env.iter().copied())
+        .args(["check", "affected", &fx.range, "--dir"])
+        .arg(fx.dir.path())
+        .arg("--slot-dir")
+        .arg(slots.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "{e}: {} / {}",
+            String::from_utf8_lossy(&out.stdout),
+            said(&out)
+        )
+    });
+    assert_eq!(v["ok"], true, "{v} / {}", said(&out));
+    let summary = v["result"]["summary"].as_str().unwrap().to_string();
+    (out, summary)
+}
+
+#[test]
+fn res_ac8_a_saved_value_reaches_the_test_step_of_check_affected() {
+    let fx = Affected::new();
+    let slots = affected_slots(Some(br#"{"test_threads": 2, "later_key": [1]}"#));
+    let tools = FakeTools::new();
+    let (out, summary) = affected_run(&fx, &tools, &slots, true, &[]);
+    assert!(summary.contains(" test-threads=2 "), "{summary}");
+    assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+    // nextest: `-j 2` on the one test step, and on no other step.
+    let calls = tools.calls();
+    assert!(
+        calls.contains("cargo nextest run --retries 2 --flaky-result pass -j 2 --locked"),
+        "{calls}"
+    );
+    assert!(!calls.contains(" -j 4"), "{calls}");
+    for l in calls.lines().filter(|l| l.starts_with("cargo ")) {
+        assert_eq!(
+            l.contains(" -j "),
+            l.starts_with("cargo nextest run "),
+            "only the nextest test step is capped: {l}"
+        );
+    }
+    // libtest: the saved value is the step's `RUST_TEST_THREADS`.
+    let tools = FakeTools::new();
+    let (_, summary) = affected_run(&fx, &tools, &slots, false, &[]);
+    assert!(summary.contains(" test-threads=2 "), "{summary}");
+    let test_calls = tools.calls();
+    let mut lines = test_calls.lines();
+    let mut capped = 0;
+    while let Some(l) = lines.next() {
+        let Some(env) = lines.next() else { break };
+        if l.starts_with("cargo test ") {
+            assert!(env.contains(" RTT=2"), "{l} / {env}");
+            capped += 1;
+        }
+    }
+    assert_eq!(capped, 1, "{test_calls}");
+    assert!(!test_calls.contains(" -j "), "{test_calls}");
+}
+
+#[test]
+fn res_ac8_without_a_saved_value_check_affected_keeps_four() {
+    for resources in [
+        None,
+        Some(&br#"{"later_key": 1}"#[..]),
+        Some(&br#"{"test_threads": null}"#[..]),
+    ] {
+        // A repository of its own each time: a passed check of the same inputs is reused, and a
+        // reused check would run no test step to look at.
+        let fx = Affected::new();
+        let slots = affected_slots(resources);
+        let tools = FakeTools::new();
+        let (out, summary) = affected_run(&fx, &tools, &slots, true, &[]);
+        assert!(summary.contains(" test-threads=4 "), "{summary}");
+        assert!(
+            tools.calls().contains("--flaky-result pass -j 4 --locked"),
+            "{}",
+            tools.calls()
+        );
+        assert!(resources_lines(&out).is_empty(), "{}", said(&out));
+    }
+}
+
+#[test]
+fn res_ac8_a_variable_the_caller_set_wins_in_check_affected_too() {
+    let fx = Affected::new();
+    let slots = affected_slots(Some(br#"{"test_threads": 2}"#));
+    // nextest's own variable: kept as it is, no `-j` over it, and the summary shows it.
+    let tools = FakeTools::new();
+    let (_, summary) = affected_run(&fx, &tools, &slots, true, &[("NEXTEST_TEST_THREADS", "7")]);
+    assert!(summary.contains(" test-threads=7 "), "{summary}");
+    let calls = tools.calls();
+    assert!(!calls.contains(" -j "), "{calls}");
+    assert!(
+        calls.contains("cargo nextest run --retries 2 --flaky-result pass --locked"),
+        "{calls}"
+    );
+    // libtest's variable: the step sees the caller's, never the saved one.
+    let tools = FakeTools::new();
+    let (_, summary) = affected_run(&fx, &tools, &slots, false, &[("RUST_TEST_THREADS", "8")]);
+    assert!(summary.contains(" test-threads=8 "), "{summary}");
+    let calls = tools.calls();
+    assert!(calls.contains(" RTT=8"), "{calls}");
+    assert!(!calls.contains(" RTT=2"), "{calls}");
+}
+
+#[test]
+fn res_ac8_a_file_that_cannot_be_used_leaves_check_affected_at_four_and_says_so() {
+    let cases: [(&str, &[u8]); 5] = [
+        ("not json", b"{not json"),
+        ("an array", b"[2]"),
+        ("zero", br#"{"test_threads": 0}"#),
+        ("text", br#"{"test_threads": "2"}"#),
+        ("a fraction", br#"{"test_threads": 1.5}"#),
+    ];
+    for (what, bytes) in cases {
+        // A repository of its own each time, so no earlier passed check is reused.
+        let fx = Affected::new();
+        let slots = affected_slots(Some(bytes));
+        let tools = FakeTools::new();
+        let (out, summary) = affected_run(&fx, &tools, &slots, true, &[]);
+        assert!(summary.contains(" test-threads=4 "), "{what}: {summary}");
+        assert!(
+            tools.calls().contains("--flaky-result pass -j 4 --locked"),
+            "{what}: {}",
+            tools.calls()
+        );
+        let lines = resources_lines(&out);
+        assert_eq!(lines.len(), 1, "{what}: {}", said(&out));
+        assert!(lines[0].contains("not used"), "{what}: {}", lines[0]);
+        assert!(!lines[0].contains(" exited "), "{what}: {}", lines[0]);
+    }
+    // A link in place of the file is not followed either.
+    let fx = Affected::new();
+    let slots = affected_slots(None);
+    write_file(slots.path(), "real.json", br#"{"test_threads": 2}"#);
+    std::os::unix::fs::symlink(
+        slots.path().join("real.json"),
+        slots.path().join(RESOURCES_FILE),
+    )
+    .unwrap();
+    let tools = FakeTools::new();
+    let (out, summary) = affected_run(&fx, &tools, &slots, true, &[]);
+    assert!(summary.contains(" test-threads=4 "), "{summary}");
+    assert_eq!(resources_lines(&out).len(), 1, "{}", said(&out));
+}
+
+#[test]
+fn res_ac8_the_threads_of_the_slot_tools_and_check_affected_agree() {
+    // One saved value, two tools: the wrapper and `check affected` hand the same number on.
+    let fx = Affected::new();
+    let slots = affected_slots(Some(br#"{"test_threads": 3}"#));
+    let tools = FakeTools::new();
+    let (_, summary) = affected_run(&fx, &tools, &slots, true, &[]);
+    assert!(summary.contains(" test-threads=3 "), "{summary}");
+    let w = World::new();
+    let out = threads_run(&w, Some(slots.path()), &[], &[]);
+    assert_eq!(printed(&out), "nextest=[3] libtest=[3]", "{}", said(&out));
+    assert_eq!(tools.test_calls().len(), 1, "{}", tools.calls());
+}

@@ -539,6 +539,63 @@ pub fn read_json_file(path: &Path) -> FileView {
 /// refused, not cut.
 const JSON_FILE_MAX_BYTES: u64 = 4096;
 
+/// What `resources.json` says about the test threads to the heavy run tools.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedThreads {
+    /// A saved whole number from 1.
+    Saved(usize),
+    /// No file, or a file with no `test_threads` (or a null one): nothing is saved, and nothing
+    /// is said about it.
+    Absent,
+    /// The file is there but cannot be used; the text says why. The tools run as they did
+    /// without the file and say that it was not used.
+    Unusable(String),
+}
+
+/// The saved test threads of an already read `resources.json` at `path`. Pure: the keys it does
+/// not know are ignored, and only `test_threads` is looked at.
+pub fn saved_test_threads_in(path: &Path, view: &FileView) -> SavedThreads {
+    let object = match view {
+        FileView::Absent => return SavedThreads::Absent,
+        FileView::Unusable(why) => return SavedThreads::Unusable(why.clone()),
+        FileView::Plain { object, .. } => object,
+    };
+    let Some(value) = object.get(KEY_TEST_THREADS).filter(|v| !v.is_null()) else {
+        return SavedThreads::Absent;
+    };
+    match value
+        .as_u64()
+        .filter(|n| *n >= 1)
+        .and_then(|n| usize::try_from(n).ok())
+    {
+        Some(n) => SavedThreads::Saved(n),
+        None => SavedThreads::Unusable(format!(
+            "{}: {KEY_TEST_THREADS} must be a whole number from 1, not {value}",
+            path.display()
+        )),
+    }
+}
+
+/// The saved test threads of the slot folder `folder`: `<folder>/resources.json`, read without
+/// following a link and without creating anything.
+pub fn saved_test_threads(folder: &Path) -> SavedThreads {
+    let path = folder.join(RESOURCES_FILE);
+    saved_test_threads_in(&path, &read_json_file(&path))
+}
+
+/// The one line a tool prints on stderr when `resources.json` cannot be used.
+pub fn not_used_line(why: &str) -> String {
+    format!("heavy-slot: {RESOURCES_FILE} was not used and the test threads stay as before ({why})")
+}
+
+/// Whether the caller set a test thread variable: nextest's or libtest's, non-empty. `get` is
+/// the environment lookup. A caller's variable always wins over a saved value.
+pub fn test_thread_var_set(get: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    TEST_THREAD_VARS
+        .iter()
+        .any(|name| get(name).is_some_and(|v| !v.is_empty()))
+}
+
 /// What an apply decides for one chosen key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -2665,5 +2722,151 @@ mod tests {
         assert!(Choice::from_flags(false, None, None, None, &replace, &p).is_err());
         assert!(Choice::from_flags(false, Some("0"), None, None, &[], &p).is_err());
         assert!(Choice::from_flags(false, Some("many"), None, None, &[], &p).is_err());
+    }
+
+    fn saved_of(json: &str) -> SavedThreads {
+        saved_test_threads_in(Path::new("/slots/resources.json"), &plain(json))
+    }
+
+    #[test]
+    fn rd_saved_threads_read_a_whole_number_from_one() {
+        assert_eq!(saved_of(r#"{"test_threads": 1}"#), SavedThreads::Saved(1));
+        assert_eq!(saved_of(r#"{"test_threads": 2}"#), SavedThreads::Saved(2));
+        assert_eq!(saved_of(r#"{"test_threads": 64}"#), SavedThreads::Saved(64));
+    }
+
+    #[test]
+    fn rd_saved_threads_ignore_the_keys_they_do_not_know() {
+        assert_eq!(
+            saved_of(r#"{"later_key": [1, {"a": null}], "test_threads": 3, "x": "y"}"#),
+            SavedThreads::Saved(3)
+        );
+        // A file of keys the code does not know holds no test threads, and that is no fault.
+        assert_eq!(saved_of(r#"{"later_key": 7}"#), SavedThreads::Absent);
+        assert_eq!(saved_of("{}"), SavedThreads::Absent);
+    }
+
+    #[test]
+    fn rd_saved_threads_null_is_not_saved_and_no_file_is_silent() {
+        assert_eq!(saved_of(r#"{"test_threads": null}"#), SavedThreads::Absent);
+        assert_eq!(
+            saved_test_threads_in(Path::new("/slots/resources.json"), &FileView::Absent),
+            SavedThreads::Absent
+        );
+    }
+
+    #[test]
+    fn rd_saved_threads_that_are_no_whole_number_from_one_are_unusable() {
+        for bad in [
+            "0",
+            "-1",
+            "2.5",
+            "4.0",
+            "\"4\"",
+            "true",
+            "[2]",
+            "{}",
+            "1e3",
+            "99999999999999999999",
+        ] {
+            let got = saved_of(&format!(r#"{{"test_threads": {bad}}}"#));
+            match got {
+                SavedThreads::Unusable(why) => {
+                    assert!(why.contains(KEY_TEST_THREADS), "{bad}: {why}");
+                    assert!(why.contains("resources.json"), "{bad}: {why}");
+                }
+                other => panic!("{bad}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn rd_saved_threads_unusable_file_keeps_the_reason_it_was_read_with() {
+        let view = FileView::Unusable("/slots/resources.json: expected value".into());
+        assert_eq!(
+            saved_test_threads_in(Path::new("/slots/resources.json"), &view),
+            SavedThreads::Unusable("/slots/resources.json: expected value".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_saved_threads_come_from_the_file_beside_the_limits() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        assert_eq!(saved_test_threads(d.path()), SavedThreads::Absent);
+        assert_eq!(
+            std::fs::read_dir(d.path()).unwrap().count(),
+            0,
+            "reading creates nothing"
+        );
+        std::fs::write(at(RESOURCES_FILE), br#"{"test_threads": 3}"#).unwrap();
+        assert_eq!(saved_test_threads(d.path()), SavedThreads::Saved(3));
+        // A broken file, a file too large and a non-object are all unusable, never a number.
+        for bytes in [
+            &b"{not json"[..],
+            &b""[..],
+            &b"[3]"[..],
+            &b"3"[..],
+            &[b' '; 5000][..],
+        ] {
+            std::fs::write(at(RESOURCES_FILE), bytes).unwrap();
+            assert!(
+                matches!(saved_test_threads(d.path()), SavedThreads::Unusable(_)),
+                "{bytes:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_saved_threads_never_follow_a_link_or_read_a_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        std::fs::write(at("real.json"), br#"{"test_threads": 3}"#).unwrap();
+        std::os::unix::fs::symlink(at("real.json"), at(RESOURCES_FILE)).unwrap();
+        match saved_test_threads(d.path()) {
+            SavedThreads::Unusable(why) => assert!(why.contains("not a plain file"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        std::fs::remove_file(at(RESOURCES_FILE)).unwrap();
+        std::fs::create_dir(at(RESOURCES_FILE)).unwrap();
+        assert!(matches!(
+            saved_test_threads(d.path()),
+            SavedThreads::Unusable(_)
+        ));
+        // A dangling link is a link too, not an absent file.
+        std::fs::remove_dir(at(RESOURCES_FILE)).unwrap();
+        std::os::unix::fs::symlink(at("gone.json"), at(RESOURCES_FILE)).unwrap();
+        assert!(matches!(
+            saved_test_threads(d.path()),
+            SavedThreads::Unusable(_)
+        ));
+    }
+
+    #[test]
+    fn rd_not_used_line_names_the_file_and_the_reason_on_one_line() {
+        let line = not_used_line("/slots/resources.json: not a JSON object");
+        assert!(line.contains(RESOURCES_FILE), "{line}");
+        assert!(line.contains("not used"), "{line}");
+        assert!(line.contains("not a JSON object"), "{line}");
+        assert_eq!(line.lines().count(), 1, "{line}");
+        // The slot tools count the words " exited " of their exit lines; this line is not one.
+        assert!(!line.contains(" exited "), "{line}");
+    }
+
+    #[test]
+    fn rd_a_caller_test_thread_variable_is_any_non_empty_one_of_the_two() {
+        let env = |k: &str, v: &str| {
+            let (k, v) = (k.to_string(), std::ffi::OsString::from(v));
+            move |q: &str| (q == k).then(|| v.clone())
+        };
+        assert!(!test_thread_var_set(|_| None));
+        for name in TEST_THREAD_VARS {
+            assert!(test_thread_var_set(env(name, "8")), "{name}");
+            assert!(test_thread_var_set(env(name, "num-cpus")), "{name}");
+            assert!(!test_thread_var_set(env(name, "")), "{name} empty");
+        }
+        assert!(!test_thread_var_set(env("CARGO_BUILD_JOBS", "8")));
     }
 }
