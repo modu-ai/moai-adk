@@ -30,15 +30,26 @@ in the tuning file. Keep the files balanced (the split today is 6 and 6).
 
 ## Running and scoring
 
-The Python tool that built the audit prompts and scored findings (`tools/audit_eval.py`) was
-removed with the repository's Python tools (user instruction of 2026-11-24, one tool of
-`SPEC-20261125-rust-only-finish`). Until a `moai` command replaces it, score by hand: give each
-case's audit prompt to an auditor without the answer key, then compare its findings with the
-`answer_key` sentences and count the controls it flagged.
+`moai eval run audit --out target/eval/audit` builds the prompts: one prompt file per case and
+per control under the output folder, a dry-run that starts no network call and no model. Give
+each prompt to an auditor without the answer key, collect the replies in a findings file, and
+`moai eval score audit --findings findings.json` scores it: the held-out `recall_raw` and
+`recall_verdict`, the controls' over-flagging rate and the per-case descriptive counts.
 
 A findings list is `{ "case_id", "findings": ["…"], "verdict": "PASS"|"FAIL" }` rows, one per
 case (controls included as case ids `ctl-…`). A finding counts as describing the bug when it
 names what the answer key names; the count is a ruler for comparing runs, not a truth.
+
+## Scores before and after an instruction change
+
+A head whose diff changes skill or agent instructions (`skills/moai/**`, `agents/**`) carries
+the eval scores before and after the change in its READY note: run the same prompts at the base
+and at the head, and quote both score lines, for both sets — the audit set and the style set.
+The review of the head names a drop between the two scores.
+
+The rule is observe-only: nothing refuses a READY note that lacks its scores, and the switch
+that would make a missing score line or a drop block the submission stays off until a recorded
+decision turns it on.
 
 ## When to stop tuning
 
