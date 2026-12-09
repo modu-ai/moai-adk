@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261209-glm-key-rotation
 title: "GLM 키 여러 개를 번갈아 쓰기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
 branch: spec/glm-key-rotation-20261209
+approval: {by: user, at: 2026-12-09, basis: "승인 대상은 GLM 키 회전과 그 추천값 D-1~D-6(턴 기록은 마지막 뽑힌 이름 한 줄, create-new 잠금과 오래된 잠금 회복, 잠금 실패 시 key_turn_busy 거절, 뽑힌 이름을 MOAI_GLM_KEY_NAME env로 호스트에 고정, --key 공유 플래그와 claude 경로 거절, BINDING_MAX 512)이에요. 사용자 위임 결정 131에 따라 리더가 head b0ceb95a20874dbc59638c137f1715f7122edcde의 approval_digest를 moai spec show로 직접 읽고 승인했어요(결정 로그 151행, 카드 노트 note:908:USER-DECISION 13906). digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요. 검사·제출·랜딩은 C-901 랜딩 뒤예요.", digest: "sha256:cccb211b9a9b689e9604fe573604449a3c594392ddcc39cf03b8c99afd2a9927"}
 ---
 
 # GLM 키 여러 개를 번갈아 쓰기
