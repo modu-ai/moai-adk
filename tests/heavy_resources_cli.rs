@@ -10,8 +10,10 @@ use common::CleanEnv;
 use moai_cli::heavy_slot;
 use moai_cli::resource_defaults::{KEY_DISK_FLOOR, KEY_SLOTS, KEY_TEST_THREADS, RESOURCES_FILE};
 use serde_json::{json, Value};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const EXE: &str = common::MOAI_BIN;
@@ -2056,4 +2058,544 @@ fn res_ac8_the_threads_of_the_slot_tools_and_check_affected_agree() {
     let out = threads_run(&w, Some(slots.path()), &[], &[]);
     assert_eq!(printed(&out), "nextest=[3] libtest=[3]", "{}", said(&out));
     assert_eq!(tools.test_calls().len(), 1, "{}", tools.calls());
+}
+
+// AC-9: the project's `resources.max_slots` narrows the slot range of a hold. A real wrapper runs
+// in a temporary git repository that holds the profile, with a temporary HOME and cache folder and
+// a slot folder of its own. Its `limits.json` gives the machine three slots: a lane's range is the
+// two below the top slot, and a project may hold two at once, so a first holder leaves a free slot
+// for a second one unless the profile narrows the range. Waits are bounded by log markers; nothing
+// real is read.
+
+/// The slots the machine of an AC-9 case has.
+const MACHINE_SLOTS: usize = 3;
+
+/// How long a caller that should start (or queue) at once may take before the case fails.
+const AT_ONCE: Duration = Duration::from_secs(20);
+
+/// The longest a wrapper that should end may take.
+const HANG: Duration = Duration::from_secs(120);
+
+/// A wrapper in a process group of its own, killed with its command on drop.
+struct Running {
+    child: Option<Child>,
+    group: i32,
+}
+
+impl Running {
+    /// Waits for the wrapper, bounded by the hang guard, and returns its output.
+    fn finish(mut self) -> Output {
+        let mut child = self.child.take().unwrap();
+        let start = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                start.elapsed() < HANG,
+                "hang guard: the wrapper did not end"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child.wait_with_output().unwrap()
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // SAFETY: kill(2) on a process group this test created; ESRCH when it is already gone.
+        unsafe { libc::kill(-self.group, libc::SIGKILL) };
+        if let Some(mut c) = self.child.take() {
+            let _ = c.wait();
+        }
+    }
+}
+
+/// Waits until `cond` holds; fails with `why` after [`AT_ONCE`].
+fn wait_within(why: &str, mut cond: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !cond() {
+        assert!(start.elapsed() < AT_ONCE, "{why}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn read_text(path: &std::path::Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// A throwaway repository with one commit at `<parent>/<name>`: `git init` comes first and its
+/// result is checked before anything else runs. Returns the real path of the repository.
+fn git_repo(parent: &std::path::Path, name: &str) -> PathBuf {
+    let repo = parent.join(name);
+    std::fs::create_dir_all(&repo).unwrap();
+    common::git::git_in(&repo, &["init", "-q"]);
+    assert!(
+        repo.join(".git").exists(),
+        "git init made no .git in {}",
+        repo.display()
+    );
+    common::git::git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    std::fs::canonicalize(&repo).unwrap()
+}
+
+/// The bytes of a project profile, with a `resources` value when one is given.
+fn profile_bytes(resources: Option<Value>) -> Vec<u8> {
+    let mut profile = json!({
+        "schema_version": 2, "project_id": "demo", "purpose": "Build a small editor",
+        "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"],
+        "interview_revision": "r1"
+    });
+    if let Some(resources) = resources {
+        profile["resources"] = resources;
+    }
+    serde_json::to_vec(&profile).unwrap()
+}
+
+/// The profile of a project that caps its slots at `max_slots`.
+fn capped(max_slots: Value) -> Vec<u8> {
+    profile_bytes(Some(json!({ "max_slots": max_slots })))
+}
+
+/// Where a project keeps its profile, under `root`.
+fn profile_file(root: &std::path::Path) -> PathBuf {
+    root.join(moai_cli::PROJECT_STATE_DIR).join("project.yaml")
+}
+
+/// A temporary HOME, and a temporary folder holding a slot folder (three slots) and a git
+/// repository whose profile file is `profile` (no file for `None`).
+struct Narrow {
+    home: TempDir,
+    root: TempDir,
+    repo: PathBuf,
+}
+
+impl Narrow {
+    fn new(profile: Option<&[u8]>) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let limits = format!(r#"{{"max":{MACHINE_SLOTS}}}"#);
+        write_file(&root.path().join("slots"), "limits.json", limits.as_bytes());
+        let repo = git_repo(root.path(), "repo");
+        if let Some(bytes) = profile {
+            let file = profile_file(&repo);
+            write_file(file.parent().unwrap(), "project.yaml", bytes);
+        }
+        Narrow { home, root, repo }
+    }
+
+    fn slots(&self) -> PathBuf {
+        self.root.path().join("slots")
+    }
+
+    /// A wrapper command with the temporary HOME and cache folder, a plain PATH and roomy machine
+    /// numbers.
+    fn command(&self) -> Command {
+        let mut c = Command::new(EXE);
+        c.clean_env()
+            .env("HOME", self.home.path())
+            .env("XDG_CACHE_HOME", self.home.path().join("cache"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("MOAI_TEST_MACHINE", ROOMY);
+        c
+    }
+
+    /// `heavy-slot-acquire <flags> --name <name> --dir <slots> -- /bin/sh -c <script>`, started in
+    /// `cwd`, its stdout going to the file `stdout`.
+    fn start(
+        &self,
+        cwd: &std::path::Path,
+        flags: &[&str],
+        name: &str,
+        script: &str,
+        stdout: &std::path::Path,
+    ) -> Running {
+        let mut c = self.command();
+        c.current_dir(cwd)
+            .arg("heavy-slot-acquire")
+            .args(flags)
+            .args(["--name", name, "--dir"])
+            .arg(self.slots())
+            .args(["--", "/bin/sh", "-c", script])
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(stdout).unwrap())
+            .stderr(Stdio::piped())
+            .process_group(0);
+        let child = c.spawn().unwrap();
+        let group = child.id() as i32;
+        Running {
+            child: Some(child),
+            group,
+        }
+    }
+
+    /// One caller that takes a free slot, runs `script` and ends: its output.
+    fn alone(&self, cwd: &std::path::Path, script: &str) -> Output {
+        let out = self.root.path().join("alone-out");
+        let run = self.start(cwd, &[], "alone", script, &out);
+        let mut output = run.finish();
+        assert!(output.status.success(), "{}", said(&output));
+        // The wrapper's stdout went to the file, so the command's own output is read from there.
+        output.stdout = std::fs::read(&out).unwrap();
+        output
+    }
+
+    /// The slots held in the slot folder (the `--short` one when `short`): (slot, holder name).
+    fn held(&self, short: bool) -> Vec<(u64, String)> {
+        let dir = if short {
+            self.root.path().join("slots-short")
+        } else {
+            self.slots()
+        };
+        let out = self
+            .command()
+            .args(["heavy-slot-status", "--dir"])
+            .arg(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", said(&out));
+        let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+        status["result"]["held"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                (
+                    h["slot"].as_u64().unwrap(),
+                    h["name"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+}
+
+/// What a second caller met while a first one held a slot.
+struct Pair {
+    /// The slot the first holder took.
+    first_slot: u64,
+    /// Whether the second caller queued (printed a waiting line) before it took a slot.
+    second_waited: bool,
+    /// The second caller's output once it ended.
+    second: Output,
+}
+
+/// A first holder takes a slot and keeps it; then a second caller asks for one in the same
+/// folder, both started in `cwd` with `flags`. A second caller that queues is let in once the
+/// first holder is gone. Both run `/bin/sh` only, no real work.
+fn pair(n: &Narrow, cwd: &std::path::Path, flags: &[&str]) -> Pair {
+    let ready = n.root.path().join("ready");
+    let ran = n.root.path().join("ran");
+    let release = n.root.path().join("release");
+    // The first holder keeps its slot until the release marker appears (at most about two
+    // minutes, so a holder that outlives the test ends by itself).
+    let first = n.start(
+        cwd,
+        flags,
+        "first",
+        &format!(
+            "touch '{}'; i=0; while [ ! -e '{}' ] && [ $i -lt 600 ]; do sleep 0.2; i=$((i+1)); done",
+            ready.display(),
+            release.display()
+        ),
+        &n.root.path().join("first-out"),
+    );
+    wait_within("the first holder never started", || ready.exists());
+    let held = n.held(flags.contains(&"--short"));
+    assert_eq!(held.len(), 1, "{held:?}");
+    let out = n.root.path().join("second-out");
+    let second = n.start(
+        cwd,
+        flags,
+        "second",
+        &format!("touch '{}'", ran.display()),
+        &out,
+    );
+    wait_within("the second caller neither started nor queued", || {
+        ran.exists() || read_text(&out).contains("heavy-slot: waiting")
+    });
+    let second_waited = read_text(&out).contains("heavy-slot: waiting");
+    if second_waited {
+        assert!(
+            !ran.exists(),
+            "the second caller ran while it was queued: {}",
+            read_text(&out)
+        );
+    }
+    // The first holder ends, so its slot comes free for a second caller that queued.
+    std::fs::write(&release, b"").unwrap();
+    let second = second.finish();
+    let first = first.finish();
+    assert!(first.status.success(), "{}", said(&first));
+    Pair {
+        first_slot: held[0].0,
+        second_waited,
+        second,
+    }
+}
+
+/// The lines of a wrapper's stderr that speak of the project's cap.
+fn cap_lines(out: &Output) -> Vec<String> {
+    said(out)
+        .lines()
+        .filter(|l| l.contains("resources.max_slots"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The lines of a wrapper's stderr that the wrapper itself printed.
+fn wrapper_lines(out: &Output) -> usize {
+    said(out)
+        .lines()
+        .filter(|l| l.starts_with("heavy-slot:"))
+        .count()
+}
+
+/// The slot a caller named in its stderr, as `slot <n> taken by <name>`.
+fn took(out: &Output, slot: u64, name: &str) -> bool {
+    said(out).contains(&format!("slot {slot} taken by {name}"))
+}
+
+#[test]
+fn res_ac9_a_narrowed_project_waits_where_an_unnarrowed_one_takes_a_slot() {
+    // Without the key the first holder takes the highest slot of the lane range (1), so slot 0 is
+    // free and the second caller starts at once.
+    let plain = Narrow::new(Some(&profile_bytes(None)));
+    let p = pair(&plain, &plain.repo, &[]);
+    assert_eq!(p.first_slot, 1);
+    assert!(!p.second_waited, "{}", said(&p.second));
+    assert!(took(&p.second, 0, "second"), "{}", said(&p.second));
+    // With `max_slots` 1 the range is slot 0 alone: the first holder takes it and the second
+    // caller waits for it, then takes it when the first holder ends.
+    let narrowed = Narrow::new(Some(&capped(json!(1))));
+    let p = pair(&narrowed, &narrowed.repo, &[]);
+    assert_eq!(p.first_slot, 0);
+    assert!(p.second_waited, "{}", said(&p.second));
+    assert!(p.second.status.success(), "{}", said(&p.second));
+    assert!(took(&p.second, 0, "second"), "{}", said(&p.second));
+    assert!(cap_lines(&p.second).is_empty(), "{}", said(&p.second));
+}
+
+#[test]
+fn res_ac9_a_value_as_large_as_the_range_or_larger_changes_nothing() {
+    // The lane range of this machine is two slots: 2 is its size (the last value that changes
+    // nothing), and the machine's own count, a larger one and the largest the profile takes
+    // change nothing either.
+    for value in [2, MACHINE_SLOTS as u64, 5, u64::from(u32::MAX)] {
+        let n = Narrow::new(Some(&capped(json!(value))));
+        let p = pair(&n, &n.repo, &[]);
+        assert_eq!(p.first_slot, 1, "max_slots {value}");
+        assert!(!p.second_waited, "max_slots {value}: {}", said(&p.second));
+        assert!(took(&p.second, 0, "second"), "max_slots {value}");
+        assert!(cap_lines(&p.second).is_empty(), "max_slots {value}");
+    }
+    // The same at the function the hold asks: a value is never a wider range, and the first value
+    // below the range's size narrows it.
+    let n = Narrow::new(Some(&capped(json!(5))));
+    let ask = |range: std::ops::Range<usize>| {
+        heavy_slot::narrowed_offer(range, false, false, Some(&n.repo)).0
+    };
+    assert_eq!(ask(0..1), 0..1);
+    assert_eq!(ask(0..2), 0..2);
+    assert_eq!(ask(0..5), 0..5);
+    assert_eq!(ask(0..9), 0..5);
+    let n = Narrow::new(Some(&capped(json!(1))));
+    assert_eq!(
+        heavy_slot::narrowed_offer(0..2, false, false, Some(&n.repo)),
+        (0..1, None)
+    );
+}
+
+#[test]
+fn res_ac9_a_landing_and_a_short_run_are_never_narrowed() {
+    let n = Narrow::new(Some(&capped(json!(1))));
+    let ordinary = heavy_slot::narrowed_offer(0..2, false, false, Some(&n.repo));
+    assert_eq!(ordinary, (0..1, None), "an ordinary run is narrowed");
+    for (landing, short) in [(true, false), (false, true), (true, true)] {
+        let got = heavy_slot::narrowed_offer(0..2, landing, short, Some(&n.repo));
+        assert_eq!(got, (0..2, None), "landing {landing}, short {short}");
+    }
+    // Neither reads the profile: an unreadable one gives them no line, an ordinary run one.
+    let broken = Narrow::new(Some(b"{not json"));
+    for (landing, short) in [(true, false), (false, true)] {
+        let got = heavy_slot::narrowed_offer(0..2, landing, short, Some(&broken.repo));
+        assert_eq!(got, (0..2, None), "landing {landing}, short {short}");
+    }
+    let (range, line) = heavy_slot::narrowed_offer(0..2, false, false, Some(&broken.repo));
+    assert_eq!(range, 0..2);
+    assert!(line.is_some());
+    // A caller outside a repository has no project folder: nothing to read, nothing said.
+    assert_eq!(
+        heavy_slot::narrowed_offer(0..2, false, false, None),
+        (0..2, None)
+    );
+}
+
+#[test]
+fn res_ac9_a_short_run_takes_its_two_slots_under_a_narrowing_profile() {
+    // The `--short` folder keeps two slots whatever the profile says: the first holder takes the
+    // higher one and the second caller starts at once, as it does without the key.
+    for profile in [profile_bytes(None), capped(json!(1))] {
+        let n = Narrow::new(Some(&profile));
+        let p = pair(&n, &n.repo, &["--short"]);
+        assert_eq!(p.first_slot, 1);
+        assert!(!p.second_waited, "{}", said(&p.second));
+        assert!(took(&p.second, 0, "second"), "{}", said(&p.second));
+        assert!(cap_lines(&p.second).is_empty(), "{}", said(&p.second));
+    }
+}
+
+#[test]
+fn res_ac9_the_build_jobs_cap_is_not_larger_than_without_the_key() {
+    let jobs = |profile: Option<Vec<u8>>| -> usize {
+        let n = Narrow::new(profile.as_deref());
+        let out = n.alone(&n.repo, r#"echo "$CARGO_BUILD_JOBS""#);
+        printed(&out).parse().unwrap_or_else(|_| {
+            panic!("no build jobs number: {} {}", printed(&out), said(&out));
+        })
+    };
+    // What the run gets with no key is the cap of the machine's slot count, as today.
+    let without = jobs(Some(profile_bytes(None)));
+    assert_eq!(without, heavy_slot::build_jobs_cap(MACHINE_SLOTS));
+    for value in [1, 2, 5] {
+        let with = jobs(Some(capped(json!(value))));
+        assert!(with <= without, "max_slots {value}: {with} > {without}");
+        assert_eq!(with, without, "max_slots {value}");
+    }
+}
+
+#[test]
+fn res_ac9_zero_leaves_the_range_and_says_why_once() {
+    let n = Narrow::new(Some(&capped(json!(0))));
+    let p = pair(&n, &n.repo, &[]);
+    assert_eq!(p.first_slot, 1);
+    assert!(!p.second_waited, "{}", said(&p.second));
+    assert!(took(&p.second, 0, "second"), "{}", said(&p.second));
+    let lines = cap_lines(&p.second);
+    assert_eq!(lines.len(), 1, "{}", said(&p.second));
+    assert!(lines[0].contains("is 0"), "{}", lines[0]);
+    assert!(!lines[0].contains(" exited "), "{}", lines[0]);
+    // A caller alone says it once too.
+    let alone = Narrow::new(Some(&capped(json!(0))));
+    let out = alone.alone(&alone.repo, "true");
+    assert_eq!(cap_lines(&out).len(), 1, "{}", said(&out));
+}
+
+#[test]
+fn res_ac9_a_profile_that_cannot_be_read_leaves_the_range_and_says_why_once() {
+    let broken: [(&str, Vec<u8>); 4] = [
+        ("not a profile", b"{not json".to_vec()),
+        ("resources is not an object", profile_bytes(Some(json!(5)))),
+        ("a negative value", capped(json!(-1))),
+        (
+            "a mistyped name",
+            profile_bytes(Some(json!({ "max_slot": 1 }))),
+        ),
+    ];
+    for (what, bytes) in broken {
+        let n = Narrow::new(Some(&bytes));
+        // The reason is the profile code's own: the line carries it as it is.
+        let why = moai_cli::profile::project_resources_max_slots(&n.repo)
+            .expect_err("the case must be a profile that cannot be read");
+        let p = pair(&n, &n.repo, &[]);
+        assert_eq!(p.first_slot, 1, "{what}");
+        assert!(!p.second_waited, "{what}: {}", said(&p.second));
+        assert!(took(&p.second, 0, "second"), "{what}: {}", said(&p.second));
+        let lines = cap_lines(&p.second);
+        assert_eq!(lines.len(), 1, "{what}: {}", said(&p.second));
+        assert!(lines[0].contains(&why), "{what}: {} / {why}", lines[0]);
+        assert!(!lines[0].contains(" exited "), "{what}: {}", lines[0]);
+        let alone = Narrow::new(Some(&bytes));
+        let out = alone.alone(&alone.repo, "true");
+        assert_eq!(cap_lines(&out).len(), 1, "{what}: {}", said(&out));
+    }
+}
+
+#[test]
+fn res_ac9_a_missing_profile_and_a_profile_without_the_key_say_nothing() {
+    let cases: [(&str, Option<Vec<u8>>); 3] = [
+        ("no profile file", None),
+        ("a profile without the key", Some(profile_bytes(None))),
+        (
+            "an empty resources object",
+            Some(profile_bytes(Some(json!({})))),
+        ),
+    ];
+    let mut counts = Vec::new();
+    for (what, profile) in cases {
+        let n = Narrow::new(profile.as_deref());
+        let p = pair(&n, &n.repo, &[]);
+        assert_eq!(p.first_slot, 1, "{what}");
+        assert!(!p.second_waited, "{what}: {}", said(&p.second));
+        assert!(took(&p.second, 0, "second"), "{what}: {}", said(&p.second));
+        assert!(
+            cap_lines(&p.second).is_empty(),
+            "{what}: {}",
+            said(&p.second)
+        );
+        assert!(
+            !said(&p.second).contains("profile"),
+            "{what}: {}",
+            said(&p.second)
+        );
+        counts.push(wrapper_lines(&p.second));
+    }
+    // No extra line of any kind against the run that has no profile file.
+    assert!(counts.iter().all(|c| *c == counts[0]), "{counts:?}");
+}
+
+#[test]
+fn res_ac9_the_profile_of_the_main_checkout_is_the_one_read() {
+    // The profile sits in the main checkout only (it is not tracked): a run from a linked
+    // worktree of that repository reads it there and is narrowed.
+    let n = Narrow::new(Some(&capped(json!(1))));
+    let linked = n.root.path().join("linked");
+    common::git::git_in(
+        &n.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "lane",
+            linked.to_str().unwrap(),
+        ],
+    );
+    assert!(linked.join(".git").exists());
+    assert!(!profile_file(&linked).exists());
+    let p = pair(&n, &linked, &[]);
+    assert_eq!(p.first_slot, 0);
+    assert!(p.second_waited, "{}", said(&p.second));
+
+    // A profile in the linked worktree only is not read: the project is the main checkout.
+    let n = Narrow::new(None);
+    let linked = n.root.path().join("linked");
+    common::git::git_in(
+        &n.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "lane",
+            linked.to_str().unwrap(),
+        ],
+    );
+    write_file(
+        profile_file(&linked).parent().unwrap(),
+        "project.yaml",
+        &capped(json!(1)),
+    );
+    let p = pair(&n, &linked, &[]);
+    assert_eq!(p.first_slot, 1);
+    assert!(!p.second_waited, "{}", said(&p.second));
+    assert!(cap_lines(&p.second).is_empty(), "{}", said(&p.second));
+
+    // A profile under HOME is never read.
+    let n = Narrow::new(None);
+    write_file(
+        profile_file(n.home.path()).parent().unwrap(),
+        "project.yaml",
+        &capped(json!(1)),
+    );
+    let p = pair(&n, &n.repo, &[]);
+    assert_eq!(p.first_slot, 1);
+    assert!(!p.second_waited, "{}", said(&p.second));
+    assert!(cap_lines(&p.second).is_empty(), "{}", said(&p.second));
 }

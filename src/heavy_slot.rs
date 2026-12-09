@@ -101,6 +101,13 @@
 //! used, a link, or a number that is not from 1 leaves the command as it was and prints one line
 //! that says the file was not used; a missing file prints nothing. `parallelism` is not asked.
 //!
+//! When the profile of the project's main checkout sets `resources.max_slots`, a run that is
+//! neither the landing nor a `--short` run offers the smaller of its own range and that value
+//! ([`narrowed_offer`]), so it never takes a slot above it and its build jobs stay those of its
+//! own `--max`; a value of 0 or a profile that cannot be read leaves the range as it is and
+//! prints one line that says why, and a missing profile or a profile without the key prints
+//! nothing.
+//!
 //! A slot or queue path that is a symlink, FIFO, device, folder or hard link is refused before
 //! anything is written: acquire exits 125 without running COMMAND (`status` lists it under
 //! `refused`). The default folder is `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`; builds from
@@ -371,6 +378,48 @@ pub fn offered_range(machine_max: usize, max: usize, front: bool) -> std::ops::R
     0..end
 }
 
+/// The slots a hold offers once the project's own cap is applied
+/// (SPEC-20261128-resource-defaults REQ-14, REQ-15): `offered` narrowed to the smaller of its own
+/// end and the `resources.max_slots` of the profile in `main_checkout`, never widened. A landing
+/// (`front`) and a `--short` run (`short`) are never narrowed, and their profile is not read. A
+/// value of 0, or a profile that is there and cannot be read, leaves `offered` as it is and
+/// comes back with the one line that says why; a missing profile, a profile without the key and a
+/// caller outside a repository (`main_checkout` is `None`) leave it as it is without a line. The
+/// build jobs of a run come from the caller's own `--max` ([`build_jobs_cap`]), which this never
+/// touches, so narrowing cannot raise them.
+pub fn narrowed_offer(
+    offered: std::ops::Range<usize>,
+    front: bool,
+    short: bool,
+    main_checkout: Option<&Path>,
+) -> (std::ops::Range<usize>, Option<String>) {
+    if front || short {
+        return (offered, None);
+    }
+    let Some(main) = main_checkout else {
+        return (offered, None);
+    };
+    let unused = |why: String| {
+        let line = format!(
+            "heavy-slot: resources.max_slots of the project profile was not used: {why}; the slot range stays as it is"
+        );
+        // One line, whatever the reason carries.
+        line.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(" exited ", " ended ")
+    };
+    match crate::profile::project_resources_max_slots(main) {
+        Ok(None) => (offered, None),
+        Ok(Some(0)) => (offered, Some(unused("it is 0".to_string()))),
+        Ok(Some(cap)) => {
+            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+            (offered.start..offered.end.min(cap), None)
+        }
+        Err(why) => (offered, Some(unused(why))),
+    }
+}
+
 /// The slot kept for the landing (SPEC-20261206-slot-share REQ-5): the top slot, `machine_max - 1`,
 /// when the machine has two or more slots; `None` for one slot or for 0 (the `--short` folder),
 /// where nothing is kept back. [`offered_range`] is the rule a hold follows; this is the value
@@ -420,8 +469,14 @@ pub fn project_key_of(main_checkout: &Path) -> String {
 /// environment scrubbed like every other git call of the crate) and writes nothing; a caller asks
 /// it once per run.
 pub fn project_key(cwd: &Path) -> Option<String> {
-    let main = crate::lane_env::worktrees(cwd).ok()?.into_iter().next()?;
-    Some(project_key_of(&main))
+    Some(project_key_of(&project_main(cwd)?))
+}
+
+/// The main checkout of the repository `cwd` is in, the folder [`project_key`] names the project
+/// by, or `None` when `cwd` is not in a git repository or git cannot say. The project's own
+/// settings are read there too ([`narrowed_offer`]).
+pub fn project_main(cwd: &Path) -> Option<PathBuf> {
+    crate::lane_env::worktrees(cwd).ok()?.into_iter().next()
 }
 
 /// What a waiting file says about its waiter (SPEC-20261206-slot-share REQ-7): the project key and
@@ -2906,11 +2961,23 @@ mod sys {
         // The slots this caller may take, and the width of the folder it looks at: the landing
         // sees the whole machine and a lane never takes the top slot (SPEC-20261206-slot-share
         // REQ-5, REQ-6). The width is never narrower than the caller's own `--max`.
-        let offered = super::offered_range(limits.machine_max, max, front);
         let width = limits.machine_max.max(max);
         // The caller's project, asked of git once per run (SPEC-20261206-slot-share REQ-7); none
         // outside a git repository (REQ-8). The waiting file and the slot record both carry it.
-        let project = super::project_key(&cwd);
+        let main = super::project_main(&cwd);
+        let project = main.as_deref().map(super::project_key_of);
+        // The project's own cap on its slots narrows the range of a run that is neither the
+        // landing nor a `--short` run (SPEC-20261128-resource-defaults REQ-14, REQ-15); the
+        // waiting file below names the narrowed end, so the others see what this caller can use.
+        let (offered, cap_line) = super::narrowed_offer(
+            super::offered_range(limits.machine_max, max, front),
+            front,
+            limits.machine_max == 0,
+            main.as_deref(),
+        );
+        if let Some(line) = cap_line {
+            eprintln!("{line}");
+        }
         let note = super::queue_note(project.as_deref(), front);
         // The most runs this caller's project may have at once (REQ-9); 0 for the `--short`
         // folder, which applies no cap (D-5). A caller without a key and the landing are never
