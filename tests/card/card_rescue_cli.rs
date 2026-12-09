@@ -65,7 +65,7 @@ fn world() -> World {
     fs::create_dir_all(&wt).unwrap();
     git_in(&wt, &["init", "-q", "-b", "main"]);
     git_in(&wt, &["config", "user.name", "Rescue Test"]);
-    git_in(&wt, &["config", "user.email", "rescue@example.test"]);
+    git_in(&wt, &["config", "user.email", "fixture@example.invalid"]);
     fs::write(wt.join("a.txt"), "a\n").unwrap();
     fs::write(wt.join("d.txt"), "d\n").unwrap();
     fs::write(wt.join(".gitignore"), "*.log\n").unwrap();
@@ -156,6 +156,11 @@ impl World {
 
     /// A ready card taken by `holder` in the worktree `worktree` on the branch `main`.
     fn taken(&self, holder: &str, worktree: &Path) -> String {
+        self.taken_on(holder, worktree, "main")
+    }
+
+    /// The same as [`World::taken`], on the reserved branch `branch`.
+    fn taken_on(&self, holder: &str, worktree: &Path, branch: &str) -> String {
         let added = result(&self.card(
             None,
             &[
@@ -178,7 +183,7 @@ impl World {
                 "--worktree",
                 worktree.to_str().unwrap(),
                 "--branch",
-                "main",
+                branch,
             ],
         ));
         name
@@ -469,6 +474,46 @@ fn ac1_the_leader_commits_the_uncommitted_work_as_one_commit() {
     assert_eq!(events[0]["files"]["added"], json!(1));
 }
 
+/// REQ-8 (trailers, SPEC named by the branch): on a branch `<kind>/<slug>-<yyyymmdd>` whose SPEC
+/// folder exists, the subject names the SPEC, the message carries `Moai-Spec`, the holder's
+/// session and `Moai-Verified`, and the commit check passes without a failing finding.
+#[test]
+fn a_branch_that_names_a_spec_gets_a_spec_subject_and_the_full_trailers() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    git_in(&w.wt, &["checkout", "-q", "-b", "fix/rescue-20261209"]);
+    let spec = w.wt.join(".moai/specs/SPEC-20261209-rescue");
+    fs::create_dir_all(&spec).unwrap();
+    fs::write(spec.join("spec.md"), "# SPEC\n").unwrap();
+    git_in(&w.wt, &["add", ".moai/specs"]);
+    git_in(&w.wt, &["commit", "-q", "-m", "spec"]);
+    git_in(&w.wt, &["push", "-q", "origin", "fix/rescue-20261209"]);
+    let card = w.taken_on(&sid(1), &w.wt, "fix/rescue-20261209");
+    w.end_lease(&card);
+    fs::write(w.wt.join("new.txt"), "work in progress\n").unwrap();
+
+    result(&w.rescue_as_leader(&card, "1"));
+    let message = git(&w.wt, &["log", "-1", "--format=%B", "HEAD"]);
+    let subject = message.lines().next().unwrap();
+    assert!(
+        subject.starts_with("wip(SPEC-20261209-rescue): rescued unfinished work of session"),
+        "{subject}"
+    );
+    assert!(
+        message.contains("Moai-Spec: SPEC-20261209-rescue"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("Moai-Session: {}", sid(1))),
+        "{message}"
+    );
+    assert!(message.contains("Moai-Verified: none"), "{message}");
+    let file = w.host.path().join("message.txt");
+    fs::write(&file, &message).unwrap();
+    let checked = moai_cli::trailers::message_file_check_in(&file, &w.wt).unwrap();
+    assert_eq!(checked["failing"], json!(0), "{checked}");
+}
+
 /// AC-2 (REQ-1, REQ-2): with a lease that runs, a holder whose launcher exited is rescued; a
 /// holder whose launcher still runs (a registry entry with no launcher record), one the registry
 /// does not know and a reservation that records no worktree are each refused with `lease_live`
@@ -492,7 +537,7 @@ fn ac2_a_live_lease_needs_the_proof_that_the_holder_is_gone() {
         &["clone", "-q", "remote.git", wt2.to_str().unwrap()],
     );
     git_in(&wt2, &["config", "user.name", "Rescue Test"]);
-    git_in(&wt2, &["config", "user.email", "rescue@example.test"]);
+    git_in(&wt2, &["config", "user.email", "fixture@example.invalid"]);
     let alive = w.taken(&sid(2), &wt2);
     w.register_with("agent-2", &sid(2), &[]);
     fs::write(wt2.join("a.txt"), "changed\n").unwrap();
@@ -506,7 +551,7 @@ fn ac2_a_live_lease_needs_the_proof_that_the_holder_is_gone() {
         &["clone", "-q", "remote.git", wt3.to_str().unwrap()],
     );
     git_in(&wt3, &["config", "user.name", "Rescue Test"]);
-    git_in(&wt3, &["config", "user.email", "rescue@example.test"]);
+    git_in(&wt3, &["config", "user.email", "fixture@example.invalid"]);
     let unknown = w.taken(&sid(3), &wt3);
     fs::write(wt3.join("a.txt"), "changed\n").unwrap();
     let before = w.state();
