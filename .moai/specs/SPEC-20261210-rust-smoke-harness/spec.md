@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-rust-smoke-harness
 title: "스모크 하니스를 Rust로 옮기고 남은 Python 두 파일을 지워요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/rust-smoke-harness-20261210
+approval: {by: user, at: 2026-12-10, basis: "리더 결정 노트(사용자 위임, 결정 로그 131·161): 리더가 워크트리 c923-rust-smoke에서 moai spec show로 digest를 직접 읽고 기본값대로 승인했어요. 노트 14118이 이름 부른 digest와 이 개정 1의 실측값이 같아요.", digest: "sha256:287f2e05f14f36d03294e7d912c7f06b877df4ae721ed8031ba694eb94ebb239"}
 ---
 
 # 스모크 하니스를 Rust로 옮기고 남은 Python 두 파일을 지워요
