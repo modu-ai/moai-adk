@@ -2383,6 +2383,65 @@ pub fn release_by_leader(
     })?
 }
 
+/// Records one `card.rescue` event for the leader's commit of a gone holder's uncommitted work
+/// (SPEC-20261209-card-rescue-wip REQ-9). The commit is made before this call; the event is
+/// written only when the reservation at `generation` is still the current one, `held`, and still
+/// held by `holder`, so a card that changed hands in between records nothing. `detail` is a JSON
+/// object (the commit, the branch, the counts, the proof of the holder's end); the holder, the
+/// generation, `by` and `reason` are added to it. The reservation, its lease and the card's state
+/// are not touched. Every refusal writes nothing.
+pub fn record_rescue(
+    w: &mut WriteLedger,
+    card_id: i64,
+    generation: i64,
+    holder: &str,
+    by: &str,
+    reason: &str,
+    detail: &Value,
+) -> Result<(), ReclaimError> {
+    check_label("by", by, MAX_BY_LEN)?;
+    check_label("reason", reason, MAX_REASON_LEN)?;
+    w.with_write_tx(|tx, now| {
+        let Some((_state, current)) = card_row(tx, card_id)? else {
+            return Ok(Err(ReclaimError::CardNotFound(card_id)));
+        };
+        if current == 0 {
+            return Ok(Err(ReclaimError::NoReservation));
+        }
+        if generation < current {
+            return Ok(Err(ReclaimError::StaleGeneration {
+                offered: generation,
+                current,
+            }));
+        }
+        if generation > current {
+            return Ok(Err(ReclaimError::UnknownGeneration {
+                offered: generation,
+                current,
+            }));
+        }
+        let Some(old) = load_reservation(tx, card_id, current)? else {
+            return Ok(Err(ReclaimError::NoReservation));
+        };
+        if old.status != "held" {
+            return Ok(Err(ReclaimError::NotHeld { status: old.status }));
+        }
+        if old.holder != holder {
+            return Ok(Err(ReclaimError::HolderChanged {
+                proven: holder.to_string(),
+                current: old.holder,
+            }));
+        }
+        let mut payload = detail.clone();
+        payload["holder"] = json!(holder);
+        payload["generation"] = json!(generation);
+        payload["by"] = json!(by);
+        payload["reason"] = json!(reason);
+        add_event(tx, now, by, card_id, "card.rescue", &payload)?;
+        Ok(Ok(()))
+    })?
+}
+
 /// The check before a push or a write: `Ok` only when `(holder, generation)` is the current
 /// `held` reservation of the card and its lease has not ended (DB clock). Any other answer is a
 /// [`FenceError`], and a reservation problem is recorded as a `fence_reject` event that stays

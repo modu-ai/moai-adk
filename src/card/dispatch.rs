@@ -804,6 +804,13 @@ pub fn release_by_leader(
     });
     if let Some(p) = &proof {
         answer["early_proof"] = p.detail.clone();
+        // Commits on no remote-tracking ref stay in the same worktree for the next holder and
+        // the answer names them, as a reclaim does (SPEC-20261209-card-rescue-wip REQ-11).
+        if p.detail["handover"]["unpushed"].as_u64().unwrap_or(0) > 0 {
+            if let Some(kept) = kept_commits_in(project, out.previous.worktree.as_deref()) {
+                answer["kept_commits"] = kept;
+            }
+        }
     }
     Ok(answer)
 }
@@ -940,8 +947,14 @@ pub fn reclaim(
     let card_id = card_id("reclaim", reference)?;
     let by = actor(Some(req.by), "reclaim")?;
     let reason = reclaim_reason(req.reason)?;
-    let kept = takeover_gates(project, home, card_id, req.to_holder)?;
     let early = early_reclaim::assess(project, home, card_id, req.to_holder);
+    let kept = takeover_gates(
+        project,
+        home,
+        card_id,
+        req.to_holder,
+        matches!(early, early_reclaim::Early::Proven(_)),
+    )?;
     let reason = match &early {
         early_reclaim::Early::Proven(proof) => early_reason(&reason, &proof.text)?,
         _ => reason,
@@ -1038,6 +1051,7 @@ fn takeover_gates(
     home: &Path,
     card_id: i64,
     to_holder: &str,
+    holder_gone_proven: bool,
 ) -> Result<Option<Value>> {
     let id = crate::ledger::command::project_id_of(project)
         .map_err(|e| format!("card reclaim refused: {e}"))?;
@@ -1060,10 +1074,30 @@ fn takeover_gates(
     let clock = ro
         .conn()
         .query_row("SELECT unixepoch()", [], |r| r.get::<_, i64>(0));
-    if is_ended_lease_takeover(&cur.status, cur.lease_until, clock) {
+    // A live lease whose holder is proven gone (the launcher exited, the early reclaim's proof) is
+    // judged like an ended one: the commits stay in the worktree for the new holder and an
+    // uncommitted change stops the takeover (SPEC-20261209-card-rescue-wip REQ-11, REQ-12). The
+    // proof read the worktree already, so a proof that is missing leaves the strict gate and its
+    // text (REQ-13).
+    if holder_gone_proven || is_ended_lease_takeover(&cur.status, cur.lease_until, clock) {
         takeover_worktree_gate(project, cur.worktree.as_deref())
     } else {
-        worktree_gate(project, cur.worktree.as_deref()).map(|()| None)
+        worktree_gate(project, cur.worktree.as_deref())
+            .map(|()| None)
+            .map_err(|e| with_rescue_hint(&e))
+    }
+}
+
+/// The strict gate's refusal over uncommitted changes, with the way out named
+/// (SPEC-20261209-card-rescue-wip REQ-12). A refusal over unpushed commits alone, and any other
+/// refusal, keeps the text it always had (REQ-13).
+fn with_rescue_hint(refusal: &str) -> String {
+    let dirty = refusal.starts_with("card conflict in worktree dirty:")
+        && !refusal.contains(" holds 0 uncommitted change(s)");
+    if dirty {
+        format!("{refusal}{RESCUE_HINT}")
+    } else {
+        refusal.to_string()
     }
 }
 
@@ -1137,12 +1171,62 @@ fn takeover_worktree_gate(project: &Path, worktree: Option<&str>) -> Result<Opti
         return Ok(None);
     };
     if read.uncommitted > 0 {
-        return Err(format!(
-            "card conflict in worktree dirty: {} holds {} uncommitted change(s) \
-             and {} unpushed commit(s); a reclaim would orphan the uncommitted changes",
-            read.wt, read.uncommitted, read.unpushed
-        ));
+        return Err(uncommitted_refusal(&read));
     }
+    kept_of(&read).map(Some)
+}
+
+/// What names the way out of a refusal over an uncommitted change
+/// (SPEC-20261209-card-rescue-wip REQ-12): the leader commits it first.
+const RESCUE_HINT: &str = "; the leader commits the uncommitted changes first with `card rescue \
+     <card> --generation <g> --by leader --reason <why>`";
+
+/// The refusal of a takeover over an uncommitted change, whether or not commits stand beside it.
+fn uncommitted_refusal(read: &WorktreeRead) -> String {
+    format!(
+        "card conflict in worktree dirty: {} holds {} uncommitted change(s) \
+         and {} unpushed commit(s); a reclaim would orphan the uncommitted changes{RESCUE_HINT}",
+        read.wt, read.uncommitted, read.unpushed
+    )
+}
+
+/// [`worktree_gate_or_handover`] for the release or reclaim of a holder whose launcher exited
+/// while the lease still runs (SPEC-20261209-card-rescue-wip REQ-11, REQ-12): unpushed commits
+/// are not refused, they stay in the same worktree and are returned for the answer, and an
+/// uncommitted change is refused as it always was, with the way out named. `Ok(None)` when the
+/// worktree is gone, absent from the reservation or holds no work.
+pub(super) fn worktree_gate_keeping_commits(
+    project: &Path,
+    worktree: Option<&str>,
+) -> Result<Option<Handover>> {
+    let Some(read) = read_worktree(project, worktree)? else {
+        return Ok(None);
+    };
+    if read.uncommitted > 0 {
+        return Err(uncommitted_refusal(&read));
+    }
+    if read.unpushed == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Handover {
+        uncommitted: 0,
+        unpushed: read.unpushed,
+    }))
+}
+
+/// The commits a release or a reclaim kept in the recorded worktree, as `kept_commits`, for an
+/// answer: `None` when there are none or the worktree cannot be read (the answer then says
+/// nothing; the ledger write has been made on the proofs already).
+pub(super) fn kept_commits_in(project: &Path, worktree: Option<&str>) -> Option<Value> {
+    let read = read_worktree(project, worktree).ok()??;
+    if read.unpushed == 0 {
+        return None;
+    }
+    kept_of(&read).ok()
+}
+
+/// The `kept_commits` of one read: the count and up to twenty ids, newest first.
+fn kept_of(read: &WorktreeRead) -> Result<Value> {
     let ids = unpushed_ids(
         Path::new(&read.wt),
         "HEAD",
@@ -1156,7 +1240,7 @@ fn takeover_worktree_gate(project: &Path, worktree: Option<&str>) -> Result<Opti
             read.wt
         )
     })?;
-    Ok(Some(json!({ "count": read.unpushed, "ids": ids })))
+    Ok(json!({ "count": read.unpushed, "ids": ids }))
 }
 
 /// What one read of a recorded worktree found.
@@ -1197,6 +1281,25 @@ fn resolve_conventional_worktree(project: &Path, wt: &str) -> Option<std::path::
 /// to be gone (nothing there can be orphaned), a refusal when the path cannot be told apart from
 /// "gone" or git cannot be read, else the counts of uncommitted changes and unpushed commits.
 fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<WorktreeRead>> {
+    let Some(path) = recorded_worktree(project, worktree)? else {
+        return Ok(None);
+    };
+    let path = path.as_path();
+    let wt = worktree.unwrap_or_default();
+    let unreadable = |why: &str| {
+        format!("card conflict in worktree unknown: the worktree {wt} could not be read: {why}")
+    };
+    read_worktree_at(project, path, &unreadable)
+}
+
+/// The folder of the recorded worktree, judged as every gate judges it: `Ok(None)` when no
+/// worktree is recorded or its path is known to be gone, a refusal when the path cannot be told
+/// apart from "gone" or is not the top of a checkout of its own. `card rescue` reads the same
+/// folder before it commits there.
+pub(super) fn recorded_worktree(
+    project: &Path,
+    worktree: Option<&str>,
+) -> Result<Option<std::path::PathBuf>> {
     let Some(wt) = worktree.filter(|w| !w.is_empty()) else {
         return Ok(None);
     };
@@ -1232,6 +1335,15 @@ fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<Worktr
     // checkout, which may ignore it: only a folder git calls the top of a checkout is judged
     // (REQ-22, REQ-23).
     checkout_top_is(path).map_err(|why| unreadable(&why))?;
+    Ok(Some(path.to_path_buf()))
+}
+
+/// The counts of the worktree at `path`, which [`recorded_worktree`] judged.
+fn read_worktree_at(
+    project: &Path,
+    path: &Path,
+    unreadable: &dyn Fn(&str) -> String,
+) -> Result<Option<WorktreeRead>> {
     // One changed or untracked path per entry, every untracked file on its own (a folder git
     // would show as one entry could hide real work beside a tool cache), names unquoted (`-z`).
     // An untracked file under the runtime state folder is tool state, not work

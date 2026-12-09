@@ -1262,6 +1262,62 @@ fn handover_pin_releases_committed_and_uncommitted_work_in_place() {
     );
 }
 
+/// SPEC-20261209-card-rescue-wip AC-6 (REQ-11, REQ-12): a holder whose launcher exited (no host
+/// process recorded) while its lease runs: the leader's release keeps the commit that is on no
+/// remote in the same worktree without touching a file, names it as `kept_commits`, and marks the
+/// worktree and branch as handed over; an uncommitted change beside it is refused as before, with
+/// the way out named.
+#[test]
+fn a_launcher_proof_releases_unpushed_commits_in_place_as_kept_commits() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt, "src/kept/");
+    w.register_gone(NAME, &sid(1));
+    fs::write(w.wt.join("c.txt"), "committed\n").unwrap();
+    git_in(&w.wt, &["add", "c.txt"]);
+    git_in(&w.wt, &["commit", "-q", "-m", "unpushed work"]);
+    let commit = git(&w.wt, &["rev-parse", "HEAD"]);
+
+    // An uncommitted change beside the commit is refused, and the refusal names `card rescue`.
+    fs::write(w.wt.join("a.txt"), "a changed\n").unwrap();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "lease_live", &before);
+    assert!(m.contains("uncommitted"), "{m}");
+    assert!(m.contains("card rescue"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+
+    // The same worktree with that change committed: released in place, the commit kept.
+    git_in(&w.wt, &["commit", "-q", "-a", "-m", "second unpushed work"]);
+    let second = git(&w.wt, &["rev-parse", "HEAD"]);
+    let tree = tree_state(&w.wt);
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(got["kept_commits"]["count"], json!(2), "{got}");
+    assert_eq!(
+        got["kept_commits"]["ids"],
+        json!([second.trim(), commit.trim()]),
+        "{got}"
+    );
+    assert_eq!(tree_state(&w.wt), tree, "the release changed the worktree");
+    let released = w.release_events(&card);
+    assert_eq!(released.len(), 1, "{released:?}");
+    assert_eq!(
+        released[0]["early_proof"]["liveness"],
+        json!("launcher-exited")
+    );
+    assert_eq!(released[0]["early_proof"]["handover"]["unpushed"], json!(2));
+    assert_eq!(
+        released[0]["early_proof"]["handover"]["uncommitted"],
+        json!(0)
+    );
+    assert_eq!(
+        released[0]["handed_over"],
+        json!({"worktree": w.wt.to_str().unwrap(), "branch": "main"}),
+        "{}",
+        released[0]
+    );
+}
+
 /// AC-4 (REQ-9): with committed and uncommitted work in the worktree, every other missing proof
 /// still refuses with `lease_live`, names the proof, and writes nothing to the ledger or the
 /// worktree.

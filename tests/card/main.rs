@@ -54,6 +54,8 @@ mod card_ready_receipt_cli;
 mod card_reclaim_cli;
 mod card_reclaim_early_cli;
 mod card_remote_copy_cli;
+mod card_rescue_cli;
+mod card_rescue_skill_text;
 mod card_review_lease_hold_cli;
 mod card_roles_cli;
 mod card_scope_widen_cli;

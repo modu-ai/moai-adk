@@ -53,6 +53,7 @@ pub mod ready_leftovers;
 pub mod ready_receipt;
 pub mod remote_copy;
 pub mod repair;
+pub mod rescue;
 pub mod roles;
 pub mod similar;
 pub mod spec_link;

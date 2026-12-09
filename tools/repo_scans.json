@@ -2344,7 +2344,7 @@
         "worktree_place_cli"
       ],
       "checks": [
-        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
+        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: card_rescue_skill_text:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
         "cargo test --offline --locked --test home_routing_rules a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan",
         "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form",
         "cargo test --offline --locked --test self_package_cli embedded_package_digest_equals_source_tree"
@@ -2361,6 +2361,7 @@
         "tests/base_agents_discovery_record.rs",
         "tests/card/card_hold_gate_cli.rs",
         "tests/card/card_leader_release_cli.rs",
+        "tests/card/card_rescue_skill_text.rs",
         "tests/base_agents_nested.rs",
         "tests/bin_names_signature_cli.rs",
         "tests/bundle_body_cli.rs",

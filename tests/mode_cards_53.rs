@@ -14,7 +14,7 @@ use std::{fs, path::Path};
 /// them; it submits, takes a card back for a repair and records a verdict when it audits. It
 /// renews its own lease before a wait, and the route names `reclaim` as what a holder does not use
 /// on its own card (SPEC-20261127-waiting-card-lease).
-const ACTIONS: [&str; 12] = [
+const ACTIONS: [&str; 13] = [
     "next",
     "take",
     "check",
@@ -26,6 +26,7 @@ const ACTIONS: [&str; 12] = [
     "verdict",
     "renew",
     "reclaim",
+    "rescue",
     "adopt",
 ];
 

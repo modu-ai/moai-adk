@@ -706,8 +706,10 @@ enum Action {
     /// With `--by leader --reason <why>` this is the leader's release of another session's
     /// reservation: only the confirmed leader session (the live registered `leader` entry in
     /// leader mode) may use it. It ends another session's `held` reservation as `released` when
-    /// its lease ended or every early proof holds (the launcher exited, the worktree is clean or
-    /// gone, no process works in it); a `review` card goes back through `active`, and the card
+    /// its lease ended or every early proof holds (the launcher exited, the worktree holds no
+    /// uncommitted change or is gone, no process works in it; commits on no remote stay in the
+    /// worktree and the answer names them as `kept_commits`); a `review` card goes back through
+    /// `active`, and the card
     /// returns to ready. Refusals: `not_leader`, `lease_live` (the first missing proof is named),
     /// `verdict_pass` (a card in `review` with a `pass` verdict is landed with `card land`
     /// instead) and `holder_changed`. No reclaim is counted: a card at the reclaim limit is taken
@@ -724,6 +726,47 @@ enum Action {
         /// Why the reservation of the other session is released (with `--by leader`).
         #[arg(long, requires = "by")]
         reason: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Commit what a gone holder left uncommitted
+    ///
+    /// Writes the ledger. The leader's rescue of the uncommitted work in the worktree of a card
+    /// held by another session whose end is shown: the lease ended, or the launcher or the
+    /// recorded host process of the holder exited (the proof `release --by leader` reads, without
+    /// its word about the worktree). It commits every uncommitted change git sees there, new
+    /// files included, tool cache and ignored files left out, as one commit on the reserved branch
+    /// in that worktree, with the `Moai-*` trailers and the subject `wip(<SPEC id>): rescued
+    /// unfinished work of session <8 hex>`. Nothing is deleted, moved, reset, stashed or checked
+    /// out, and nothing is pushed. Refused, with the worktree and the ledger as they were: a
+    /// caller that is not the confirmed leader session (`not_leader`), a generation that is not
+    /// the current one, a reservation that is not `held` or is the caller's own, a live lease with
+    /// no proof of the holder's end (`lease_live`), a worktree on another branch than the reserved
+    /// one, one with a merge, rebase, cherry-pick or revert in progress or an unmerged path, one
+    /// that a process has as its working folder, and a change that has a credential-shaped name
+    /// or an added line shaped like a credential (`secret`; the value is never named). A worktree
+    /// with no uncommitted change answers `nothing_to_rescue` and writes nothing. One
+    /// `card.rescue` event names the holder, generation, reason, commit and counts; the answer
+    /// carries the commit and the one command that takes it back (`undo`). The reclaim or release
+    /// that follows hands the commits over as `kept_commits`.
+    ///
+    /// Example: `moai card rescue C-12 --generation 3 --by leader --reason "session ended"`.
+    Rescue {
+        /// `C-12`.
+        card: String,
+        /// The generation `take` or `handoff` answered with.
+        #[arg(long)]
+        generation: i64,
+        /// Who rescues: `leader`.
+        #[arg(long)]
+        by: String,
+        /// Why the work of the other session is committed.
+        #[arg(long)]
+        reason: String,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -773,9 +816,11 @@ enum Action {
     /// session's own id, never typed. The new holder continues in the recorded worktree. Once the
     /// lease has ended, commits that sit on no remote-tracking ref do not stop the takeover: the
     /// event and the answer name them as `kept_commits` (the count and up to twenty ids, newest
-    /// first). While the lease is still live, such commits stop it (`conflict`, nothing written),
-    /// as does a reservation that is not `held`. An uncommitted change in that worktree stops
-    /// either takeover (`conflict`, nothing written): commit or give it up first.
+    /// first). While the lease is still live, such commits stop it (`conflict`, nothing written)
+    /// unless the early proof shows the holder gone (its launcher exited and no process works in
+    /// the worktree): then they are kept the same way. A reservation that is not `held` stops it.
+    /// An uncommitted change in that worktree stops either takeover (`conflict`, nothing
+    /// written): commit or give it up first, or let the leader commit it with `card rescue`.
     Reclaim {
         /// `C-12`.
         card: String,
@@ -2225,6 +2270,27 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 generation,
             ),
         },
+        Action::Rescue {
+            card,
+            generation,
+            by,
+            reason,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("rescue", env).ok();
+            moai_cli::card::rescue::rescue(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::rescue::RescueRequest {
+                    generation,
+                    session: session.as_deref(),
+                    by: &by,
+                    reason: &reason,
+                },
+            )
+        }
         Action::Handoff {
             card,
             generation,
