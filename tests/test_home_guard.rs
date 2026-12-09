@@ -112,7 +112,7 @@ fn the_ref_tick_wait_is_recorded_and_a_stray_write_is_caught() {
         .lines()
         .find(|l| l.contains("HOME-GUARD-DETAIL: kind=ref_tick waited="))
         .unwrap_or_else(|| panic!("no ref_tick line: {log_text}"));
-    let waited = field(&line, "waited").unwrap_or_else(|| panic!("no waited value: {line}"));
+    let waited = field(line, "waited").unwrap_or_else(|| panic!("no waited value: {line}"));
     assert!(
         !waited.is_empty() && waited.chars().all(|c| c.is_ascii_digit()),
         "waited is not a number: {line}"
