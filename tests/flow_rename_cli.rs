@@ -4,13 +4,16 @@
 
 mod common;
 use common::home::TempHome;
+#[cfg(unix)]
 use common::MOAI_BIN;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::process::Command;
 use std::{
     fs,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 use tempfile::TempDir;
 
