@@ -63,6 +63,32 @@ def sh_path(path) -> str:
     return str(path).replace("\\", "/")
 
 
+def bash_executable() -> str:
+    """A bash that actually runs the script (card C-913).
+
+    On Windows, PATH order resolves `bash` to System32's WSL launcher stub first: it prints
+    the WSL banner (UTF-16) and exits 1 without running anything, which is how release run
+    48364982772 failed this whole module. Git for Windows keeps the real bash beside the
+    resolved git.exe, so the search starts there and falls back to a PATH scan that skips
+    the System32 stub. POSIX keeps plain PATH resolution."""
+    if os.name != "nt":
+        return shutil.which("bash") or "bash"
+    git = shutil.which("git")
+    if git:
+        root = Path(git).resolve().parent.parent
+        for relative in ("bin/bash.exe", "usr/bin/bash.exe", "mingw64/bin/bash.exe"):
+            candidate = root / relative
+            if candidate.is_file():
+                return str(candidate)
+    stub = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "bash.exe"
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = Path(directory or ".") / "bash.exe"
+        if candidate.is_file() and candidate.resolve() != stub.resolve():
+            return str(candidate)
+    raise RuntimeError(
+        "no real bash found (the System32 WSL stub does not count); install Git for Windows")
+
+
 def write_stubs(bin_dir, calls, where, fail_label):
     """Stub `cargo`, `python3`, `rustfmt` and `rustc` (no real build ever runs here).
 
@@ -174,7 +200,7 @@ class FakeRepo:
         env = {k: v for k, v in env.items() if v is not None}
         # These tests pin the in-place behaviour (CI's); the candidate mode has its own class.
         env.setdefault("LOCAL_CHECK_MODE", "in-place")
-        return subprocess.run(["bash", str(self.repo / "tools" / "local_check.sh")],
+        return subprocess.run([bash_executable(), str(self.repo / "tools" / "local_check.sh")],
                               cwd=self.tmp, env=env, capture_output=True, text=True,
                               timeout=60)
 
@@ -707,7 +733,7 @@ class CandidateRepo:
             env["PATH"] = f"{self.bin}:/usr/bin:/bin"  # no `moai`: steps run without a slot
         env["TMPDIR"] = str(self.tmpdir)
         env.update(extra)
-        return subprocess.run(["bash", str(self.repo / "tools" / "local_check.sh")],
+        return subprocess.run([bash_executable(), str(self.repo / "tools" / "local_check.sh")],
                               cwd=self.tmp, env=env, capture_output=True, text=True,
                               timeout=120)
 

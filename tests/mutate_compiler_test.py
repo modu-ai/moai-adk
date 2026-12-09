@@ -17,6 +17,14 @@ DIAGNOSTIC_MACRO = ('extern crate proc_macro;\n'
     '"compile_error!(\\\"AUDIT COMPILE FAILURE: NO TEST EXECUTED\\\");".parse().unwrap() }\n')
 
 
+def executable_file(path):
+    """Can the OS run this file? Windows os.access(X_OK) answers 'exists' for every file, so
+    there the PATHEXT suffix decides (card C-913); POSIX keeps the access check."""
+    if os.name == "nt":
+        return path.suffix.lower() in (".com", ".exe", ".bat", ".cmd")
+    return os.access(path, os.X_OK)
+
+
 def native_tool(name, outer_env):
     """Resolve native tools through the prepared manager alias, never fixture HOME."""
     found = shutil.which(name, path=outer_env.get("PATH", ""))
@@ -25,8 +33,15 @@ def native_tool(name, outer_env):
     manager = shutil.which("rustup", path=outer_env.get("PATH", ""))
 
     def is_proxy(path):
+        # On Windows rustup installs its proxies as separate exe copies, not hardlinks, so
+        # samefile misses them there and the run-48364982772 receipt saw .cargo\bin\cargo.EXE
+        # selected as the native cargo — which then answered "no default is configured"
+        # inside the CLI's fresh-RUSTUP_HOME sandbox. A tool that sits in the manager's own
+        # directory is a proxy by construction, on every OS.
+        beside = (manager is not None and path.parent == Path(manager).absolute().parent
+                  and path != Path(manager).absolute())
         return (path.stem.lower() in ("rustup", "rustup-init")
-                or (manager is not None and path.samefile(manager)))
+                or (manager is not None and path.samefile(manager)) or beside)
 
     try:
         path = Path(found).resolve()
@@ -37,7 +52,7 @@ def native_tool(name, outer_env):
             result = subprocess.run([str(Path(manager).absolute()), "which", name],
                                     env=outer_env, capture_output=True, text=True, check=True)
             path = Path(result.stdout.strip()).resolve()
-        if not path.is_file() or not os.access(path, os.X_OK) or is_proxy(path):
+        if not path.is_file() or not executable_file(path) or is_proxy(path):
             raise AssertionError("Prepared outer environment did not resolve native " + name)
     except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         raise AssertionError("Prepared outer environment did not resolve native " + name) from error
