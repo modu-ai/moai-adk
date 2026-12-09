@@ -109,6 +109,57 @@
 
 	/* Body prose stays about 720px wide (C-881); this is Starlight's own default, pinned. */
 	--sl-content-width: 45rem;
+
+	/*
+	 * Body text sits at the left edge of the content area. Starlight's `.sl-container` centres
+	 * itself from 72rem up with `margin-inline: var(--sl-content-margin-inline, auto)`, so a
+	 * zero here keeps the 45rem column against the sidebar on wide screens.
+	 */
+	--sl-content-margin-inline: 0;
+}
+
+/*
+ * A page with a table of contents sets the same variable to `auto 0` on its own `.main-pane`
+ * (starlight TwoColumnContent), and a declaration on the element beats the `:root` value above,
+ * so the column would sit at the right of the pane. Starlight declares it inside a cascade
+ * layer and this rule is unlayered, and the doubled class keeps it ahead of that rule by
+ * specificity as well.
+ */
+:root[data-has-sidebar][data-has-toc] .main-pane.main-pane {
+	--sl-content-margin-inline: 0;
+}
+
+/*
+ * Wide screens: the table of contents sits right beside the body column, not at the window's
+ * right edge, and still follows the page. Starlight gives `.right-sidebar-container` an auto
+ * start margin and a width that grows with the free space, and fixes `.right-sidebar` to the
+ * edge of the window; here the pane is as wide as the column with its padding, and the table of
+ * contents is a sticky column of the sidebar width under the header. The pane gives way when
+ * the window leaves less room than the column and the table of contents need (from 72rem to
+ * about 1370px), so that the table of contents never runs off the window. Below 72rem the
+ * table of contents still folds above the body.
+ */
+@media (min-width: 72rem) {
+	:root[data-has-sidebar][data-has-toc] .main-pane.main-pane {
+		width: min(
+			calc(var(--sl-content-width) + 2 * var(--sl-content-pad-x)),
+			calc(100% - var(--sl-sidebar-width))
+		);
+		flex: 0 0 auto;
+	}
+
+	:root[data-has-sidebar][data-has-toc] .right-sidebar-container {
+		width: var(--sl-sidebar-width);
+		margin-inline-start: 0;
+		flex: 0 0 auto;
+	}
+
+	:root[data-has-sidebar][data-has-toc] .right-sidebar {
+		position: sticky;
+		top: var(--sl-nav-height);
+		width: var(--sl-sidebar-width);
+		height: calc(100vh - var(--sl-nav-height));
+	}
 }
 
 :root[data-theme='light'],
@@ -183,6 +234,22 @@ body {
 .moai-diagram {
 	margin-block: 1rem;
 	overflow: visible;
+	display: flex;
+	justify-content: center;
+}
+
+/*
+ * The drawn diagram sits in the middle of the body column. The box above keeps the column's
+ * width, so the width pele reads does not change; only the svg inside it is centred, by
+ * `justify-content`. For a diagram wider than the column pele narrows the svg with an inline
+ * `max-width` and fills the difference with an inline `margin-right`, which would keep it 21px
+ * off centre (the code-map pages in ko, ja and zh); an inline style gives way only to an
+ * `!important` rule, so the margin is cleared here. Pele's zoom button in the box is absolutely
+ * positioned and takes no part in the row.
+ */
+.moai-diagram > svg {
+	display: block;
+	margin-inline: 0 !important;
 }
 
 /*
@@ -227,11 +294,20 @@ h1#_top,
 
 /*
  * Korean text breaks between words (REQ-16). A word longer than its line may still break,
- * so that no page gets wider.
+ * so that no page gets wider. `break-word` breaks only when a word cannot fit its line;
+ * `anywhere` also shrank the minimum width of a table column, so the narrow first column of a
+ * table cut a code word letter by letter.
  */
 :lang(ko) {
 	word-break: keep-all;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
+}
+
+/* A code word in a table (route, command, path) stays on one line. */
+.sl-markdown-content table code {
+	white-space: nowrap;
+	overflow-wrap: normal;
+	word-break: normal;
 }
 
 /*

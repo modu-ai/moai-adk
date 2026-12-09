@@ -35,6 +35,12 @@ function drawMermaidFences() {
 		).trim();
 		const box = document.createElement('div');
 		box.className = 'pele moai-diagram';
+		// Expressive Code puts the page's one stylesheet `<link>` (and its script) inside the
+		// first code block of the page. When that block is a Mermaid fence, replacing it drops
+		// them and every other code block of the page loses its frame, so move them out first.
+		for (const asset of wrapper.querySelectorAll(':scope > link, :scope > script')) {
+			wrapper.before(asset);
+		}
 		wrapper.replaceWith(box);
 		mount(box, text);
 	}
