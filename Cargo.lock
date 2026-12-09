@@ -507,6 +507,7 @@ dependencies = [
  "tempfile",
  "toml_edit",
  "unicode-width",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
