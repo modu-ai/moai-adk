@@ -478,6 +478,17 @@ fn all_but_one_are_holder_names(e: &Env, p: &Path, except: &str) {
     }
 }
 
+/// SPEC-20261209-lane-name-resume REQ-9: a `-a` launch prints exactly one line that starts
+/// with `moai: config folder `, whatever else its stderr carries (REQ-11 makes that line the
+/// only one of a clean pick's stderr).
+fn assert_config_folder_line(stderr: &str) {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("moai: config folder "))
+        .collect();
+    assert_eq!(lines.len(), 1, "exactly one config folder line: {stderr}");
+}
+
 /// AC-5 (REQ-11): every name but one belongs to a holder of a `held` reservation, as its session
 /// or as a previous one, so the dry run names the remaining one, however often it is asked.
 #[test]
@@ -490,11 +501,11 @@ fn holder_name_all_but_one_picks_the_remaining_name() {
     for _ in 0..3 {
         let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
         assert_eq!(name(&out), format!("agent-{free}"));
-        assert!(
-            out.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        // The clean pick's stderr is exactly the config-folder line (REQ-11 of
+        // SPEC-20261209-lane-name-resume) and nothing else.
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert_config_folder_line(&stderr);
     }
 }
 
@@ -527,14 +538,18 @@ fn holder_name_without_a_held_reservation_is_picked_as_before() {
     // An entry that lists a session which holds no card.
     let out = picked(p.path());
     assert_eq!(name(&out), format!("agent-{keep}"));
-    assert!(out.stderr.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_config_folder_line(&stderr);
     // A released reservation of that session, and a held one of a session no entry lists.
     hold_card(&e, "holder-keep", "scope-a/");
     release_cards_of(&e, "holder-keep");
     hold_card(&e, "nobody-lists-this-session", "scope-b/");
     let out = picked(p.path());
     assert_eq!(name(&out), format!("agent-{keep}"));
-    assert!(out.stderr.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_config_folder_line(&stderr);
     // The session holds a card again: the only name left is skipped, so no name is left.
     hold_card(&e, "holder-keep", "scope-c/");
     let err = refused(&picked(p.path()));
@@ -558,7 +573,11 @@ fn holder_name_unreadable_ledger_picks_as_today_and_says_so_once() {
     let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
     assert_eq!(name(&out), format!("agent-{keep}"));
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    // The two skip lines of the unreadable ledger (the resume pick's and the holder names')
+    // stand, and the config-folder line is the one line that follows them (REQ-9 of
+    // SPEC-20261209-lane-name-resume).
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert_config_folder_line(&stderr);
     assert!(stderr.contains("ledger"), "{stderr}");
     assert!(stderr.contains("cannot be read"), "{stderr}");
 }
@@ -581,6 +600,9 @@ fn holder_name_unreadable_registry_picks_as_today_and_says_so_once() {
     let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
     assert_eq!(name(&out), format!("agent-{keep}"));
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    // The skip lines of the unreadable registry stand, and the config-folder line is the one
+    // line that follows them (REQ-9 of SPEC-20261209-lane-name-resume).
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert_config_folder_line(&stderr);
     assert!(stderr.contains("session registry"), "{stderr}");
 }
