@@ -272,7 +272,10 @@ class MutationCLI(unittest.TestCase):
             shim = self.bin / "cargo.bat"
             shim.write_text(f'@"{sys.executable}" -I "{payload}" %*\n')
         (self.source / "src").mkdir()
-        (self.source / "src/lib.rs").write_text(OLD + "\npub fn other() -> u32 { 9 }\n")
+        # Byte-exact: the tests pin these LF bytes with read_bytes(), and write_text would
+        # translate every "\n" to CRLF on Windows (card C-913; write_regular below the CLI
+        # takes keeps bytes as they are).
+        (self.source / "src/lib.rs").write_bytes((OLD + "\npub fn other() -> u32 { 9 }\n").encode())
         (self.source / "Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\nedition="2021"\n')
         (self.source / "Cargo.lock").write_text("version = 3\n")
         (self.source / ".gitignore").write_text("/target/\n")
