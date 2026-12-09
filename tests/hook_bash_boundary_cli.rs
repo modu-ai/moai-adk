@@ -17,13 +17,14 @@ use std::time::Instant;
 
 /// A folder that exists on no machine and lies outside every boundary root.
 const OUT: &str = "/opt/moai-boundary-outside";
-const CLASSES: [&str; 6] = [
+const CLASSES: [&str; 7] = [
     "delete-outside",
     "git-state",
     "protected-ref",
     "hook-skip",
     "unreadable",
     "process-kill",
+    "worktree-nested",
 ];
 
 // ---------------------------------------------------------------- the world
@@ -730,6 +731,316 @@ fn ac1_hook_skip_table() {
 #[test]
 fn ac1_unreadable_table() {
     run_table(&World::new(), "unreadable", &unreadable_cases());
+}
+
+// ------------------------------------------------- the nested worktree add
+// SPEC-20261205-hook-worktree-nesting
+
+/// Every case of a small table, each difference reported (`run_table` needs 12 of each kind).
+fn assert_cases(w: &World, cases: &[Case]) {
+    let bad: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let got = w.verdict(case.s, &case.cmd);
+            (got.as_deref() != case.want)
+                .then(|| format!("  {:?}: want {:?}, got {got:?}", case.cmd, case.want))
+        })
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "{} of {} cases differ\n{}",
+        bad.len(),
+        cases.len(),
+        bad.join("\n")
+    );
+}
+
+const NESTED: &str = "worktree-nested";
+
+// SPEC-20261205-hook-worktree-nesting AC-1
+#[test]
+fn ac1_a_worktree_add_inside_another_worktree_is_refused() {
+    let w = World::new();
+    let got = w.verdict(S::Own, "git worktree add {OWN}/nested-in-own");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+    let got = w.verdict(S::Own, "git worktree add {OTH}/nested-in-other");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2 (REQ-3): the review step makes its worktree under the
+// `.claude/worktrees/` place of the session's own worktree.
+#[test]
+fn ac2_the_worktrees_place_of_the_sessions_own_worktree_passes() {
+    use S::{Own, Pri, Sub};
+    assert_cases(
+        &World::new(),
+        &[
+            a(Own, "git worktree add {OWN}/.claude/worktrees/x"),
+            a(
+                Own,
+                "git worktree add --detach .claude/worktrees/audit-kim HEAD",
+            ),
+            a(Sub, "git worktree add ../.claude/worktrees/x"),
+            // Another linked worktree's place is not the session's own.
+            d(Own, "git worktree add {OTH}/.claude/worktrees/x", NESTED),
+            // The primary's place holds a worktree; inside that one is inside a linked worktree.
+            d(
+                Pri,
+                "git worktree add {PRI}/.claude/worktrees/inner/sub",
+                NESTED,
+            ),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: the review worktree is itself a linked worktree.
+#[test]
+fn ac1_an_add_inside_a_worktree_in_the_own_place_is_refused() {
+    use S::Own;
+    let w = World::new();
+    git(
+        &w.own,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            ".claude/worktrees/audit-kim",
+        ],
+    );
+    assert_cases(
+        &w,
+        &[
+            d(
+                Own,
+                "git worktree add .claude/worktrees/audit-kim/sub",
+                NESTED,
+            ),
+            a(Own, "git worktree add .claude/worktrees/audit-lee"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-3 (REQ-5): a throwaway repository under the session
+// worktree's build folder adds its own worktree. A folder there with no repository of its own
+// is still the project's: git walks up to it.
+#[test]
+fn ac3_another_repository_under_a_build_folder_is_not_judged() {
+    use S::Own;
+    let w = World::new();
+    let throwaway = w.own.join("target/throwaway/repo");
+    fs::create_dir_all(&throwaway).unwrap();
+    git(&throwaway, &["init", "-q", "-b", "main"]);
+    assert!(throwaway.join(".git").is_dir());
+    fs::create_dir_all(w.own.join("target/empty")).unwrap();
+    assert_cases(
+        &w,
+        &[
+            a(
+                Own,
+                "git -C {OWN}/target/throwaway/repo worktree add {OWN}/target/throwaway/wt",
+            ),
+            a(Own, "git -C target/throwaway/repo worktree add ../wt"),
+            a(Own, "cd target/throwaway/repo && git worktree add ../wt"),
+            d(Own, "git -C {OWN}/target/empty worktree add sub", NESTED),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2 (REQ-4): outside every worktree and build folder.
+#[test]
+fn ac2_an_add_outside_every_worktree_passes() {
+    use S::{Own, Pri};
+    assert_cases(
+        &World::new(),
+        &[
+            a(Own, "git worktree add --detach /tmp/moai-x/audit HEAD"),
+            a(Own, "git worktree add {SCR}/audit"),
+            a(Pri, "git worktree add ../sibling"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: `worktree.useRelativePaths` makes git record a
+// worktree relative to its administrative folder.
+#[test]
+fn ac1_a_worktree_recorded_by_a_relative_path_is_seen() {
+    let w = World::new();
+    let record = w.primary.join(".git/worktrees/wt-other/gitdir");
+    assert!(record.is_file(), "{}", record.display());
+    fs::write(&record, "../../../../wt-other/.git\n").unwrap();
+    assert_cases(&w, &[d(S::Pri, "git worktree add {OTH}/sub", NESTED)]);
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2: the kit's own creation commands are not git calls.
+#[test]
+fn ac2_the_kit_commands_that_make_worktrees_pass() {
+    use S::{Own, Pri};
+    assert_cases(
+        &World::new(),
+        &[
+            a(Own, "moai worktree-new lane --branch card/lane"),
+            a(Pri, "moai card land-batch C-1=0123456789abcdef --by leader"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-5 (REQ-8): a target that cannot be read gets no
+// nesting refusal.
+#[test]
+fn ac5_an_unreadable_target_gets_no_nesting_refusal() {
+    let w = World::new();
+    for command in [
+        "git worktree add \"$MOAI_UNSET_TARGET\"",
+        "git worktree add {OTH}/$MOAI_UNSET_TARGET",
+        "git -C \"$MOAI_UNSET_DIR\" worktree add sub",
+    ] {
+        let got = w.verdict(S::Own, command);
+        assert_ne!(got.as_deref(), Some(NESTED), "{command}");
+    }
+    // Another user's home folder is no variable, so only the nesting judgment fails to read it.
+    assert_cases(&w, &[a(S::Own, "git worktree add ~moai-nobody/sub")]);
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1, AC-2: git reads a relative target against the
+// folder its `-C` options leave, not against the shell's folder.
+#[test]
+fn ac1_a_relative_target_is_read_against_the_git_dash_c_folder() {
+    use S::{Own, Pri};
+    assert_cases(
+        &World::new(),
+        &[
+            d(Pri, "git -C {OTH} worktree add sub", NESTED),
+            d(
+                Pri,
+                "git -C {PRI}/.claude -C worktrees/inner worktree add sub",
+                NESTED,
+            ),
+            a(
+                Own,
+                "git -C {PRI} worktree add .claude/worktrees/new -b lane/new NeXT",
+            ),
+            a(Own, "git -C {PRI} -C .claude worktree add worktrees/new"),
+            a(Own, "git -C {PRI}/.claude/worktrees worktree add new"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: the target is the path word of `worktree add`,
+// whatever options stand before it.
+#[test]
+fn ac1_the_target_is_found_past_the_options_of_worktree_add() {
+    use S::Pri;
+    let refused = [
+        "-b lane/x",
+        "-B lane/x",
+        "--detach",
+        "-f",
+        "--",
+        "-b lane/x --",
+        "-blane/x",
+        "-fb lane/x",
+        "-qB lane/x",
+        "--orphan",
+        "--lock --reason why",
+        "--lock --reas why",
+        "--lock --reason=why",
+    ];
+    let mut cases: Vec<Case> = refused
+        .iter()
+        .map(|options| {
+            d(
+                Pri,
+                &format!("git worktree add {options} {{OTH}}/sub"),
+                NESTED,
+            )
+        })
+        .collect();
+    // The value of an option is not the target.
+    cases.push(a(
+        Pri,
+        "git worktree add -fb lane/x {PRI}/.claude/worktrees/new",
+    ));
+    cases.push(a(
+        Pri,
+        "git worktree add --lock --reason {OTH}/why {PRI}/.claude/worktrees/new",
+    ));
+    assert_cases(&World::new(), &cases);
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2: re-adding a registered worktree is not an add
+// inside it; a glob below its root is.
+#[test]
+fn ac2_a_registered_root_is_not_inside_itself() {
+    use S::Pri;
+    assert_cases(
+        &World::new(),
+        &[
+            a(Pri, "git worktree add -f {OTH} lane/other"),
+            a(Pri, "git worktree add -f {INNER} lane/inner"),
+            d(Pri, "git worktree add {OTH}/new-*", NESTED),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: the refusal names what to use instead.
+#[test]
+fn ac1_the_nested_refusal_names_the_command_to_use_instead() {
+    let w = World::new();
+    for (command, place) in [
+        ("git worktree add {OTH}/sub", "{OTH}/sub"),
+        ("git worktree add {PRI}/target/sub", "{PRI}/target/sub"),
+    ] {
+        let run = w.run(S::Pri, command, "default");
+        assert_eq!(parse_verdict(&run, command).as_deref(), Some(NESTED));
+        let place = w.fill(place);
+        for named in [
+            "moai worktree-new <name> --branch <branch>",
+            ".claude/worktrees/",
+            place.as_str(),
+        ] {
+            assert!(
+                run.stdout.contains(named),
+                "{command}: {named}: {}",
+                run.stdout
+            );
+        }
+    }
+}
+
+#[test]
+fn ac1_a_worktree_add_under_a_target_folder_is_refused() {
+    let w = World::new();
+    let got = w.verdict(S::Own, "git worktree add {OWN}/target/nested");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+    let got = w.verdict(S::Pri, "git worktree add {PRI}/target/nested");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2: the add passes, and then it creates the worktree
+// (run here by the fixture, in its own temporary repository).
+#[test]
+fn ac2_an_add_directly_under_the_primary_worktrees_place_passes() {
+    let w = World::new();
+    for (session, name) in [(S::Pri, "lane-new"), (S::Own, "lane-from-own")] {
+        let command = format!("git worktree add {{PRI}}/.claude/worktrees/{name} -b lane/{name}");
+        let got = w.verdict(session, &command);
+        assert_eq!(got, None, "the primary's worktrees place passes: {got:?}");
+        let place = w.primary.join(".claude/worktrees").join(name);
+        let branch = format!("lane/{name}");
+        git(
+            &w.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                place.to_str().unwrap(),
+                "-b",
+                &branch,
+            ],
+        );
+        assert!(place.join(".git").is_file(), "{}", place.display());
+    }
 }
 
 #[test]
