@@ -134,6 +134,10 @@ pub fn env_set_here() -> Vec<String> {
 
 /// Whether this system runs heavy slots: they need `flock`, so not Windows.
 pub fn heavy_slots_supported() -> bool {
+    #[cfg(debug_assertions)]
+    if injected_host().is_some_and(|i| i.no_heavy_slots) {
+        return false;
+    }
     cfg!(unix)
 }
 
@@ -325,8 +329,13 @@ pub fn core_kinds(
 }
 
 /// Read this machine. Reads only: no file or folder is made or changed. `folder` is the project
-/// folder whose file system's free space is read.
+/// folder whose file system's free space is read. A debug build with [`TEST_HOST_VAR`] set
+/// returns the injected machine instead.
 pub fn read_host(folder: &Path) -> HostReading {
+    #[cfg(debug_assertions)]
+    if let Some(injected) = injected_host() {
+        return injected.host;
+    }
     let (performance_cores, efficiency_cores) = sys::core_kinds();
     HostReading {
         logical_cpus: std::thread::available_parallelism()
@@ -337,6 +346,537 @@ pub fn read_host(folder: &Path) -> HostReading {
         memory_gb: sys::total_memory_gb(),
         free_disk_gb: sys::free_gb(folder),
     }
+}
+
+/// The variable a debug build reads in place of the system (never read in a release build).
+#[cfg(debug_assertions)]
+pub const TEST_HOST_VAR: &str = "MOAI_TEST_HOST";
+
+/// What [`TEST_HOST_VAR`] says.
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InjectedHost {
+    pub host: HostReading,
+    pub no_heavy_slots: bool,
+}
+
+/// Parse the injected machine: `cpus=<n>,mem_gb=<n>,free_gb=<n>,perf=<n>,eff=<n>` and the bare
+/// word `no_heavy_slots`. A missing or unparseable field is "could not read".
+#[cfg(debug_assertions)]
+pub fn parse_injected_host(text: &str) -> InjectedHost {
+    let mut out = InjectedHost::default();
+    for part in text.trim().split(',') {
+        let part = part.trim();
+        if part == "no_heavy_slots" {
+            out.no_heavy_slots = true;
+            continue;
+        }
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let n = value.trim().parse::<u64>().ok();
+        match key.trim() {
+            "cpus" => out.host.logical_cpus = n,
+            "mem_gb" => out.host.memory_gb = n,
+            "free_gb" => out.host.free_disk_gb = n,
+            "perf" => out.host.performance_cores = n,
+            "eff" => out.host.efficiency_cores = n,
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The machine a debug build is told to have, or `None` when [`TEST_HOST_VAR`] is unset and in
+/// every release build, which never reads it.
+#[cfg(debug_assertions)]
+fn injected_host() -> Option<InjectedHost> {
+    std::env::var(TEST_HOST_VAR)
+        .ok()
+        .map(|text| parse_injected_host(&text))
+}
+
+/// The settings a preview can choose; the keys of the files they are saved in.
+pub const KEY_SLOTS: &str = "max";
+pub const KEY_DISK_FLOOR: &str = "min_free_gb";
+pub const KEY_TEST_THREADS: &str = "test_threads";
+/// The file beside `limits.json` that holds the test threads only.
+pub const RESOURCES_FILE: &str = "resources.json";
+
+/// The slot count a caller chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SlotsChoice {
+    Auto,
+    Fixed(u64),
+}
+
+/// What the caller chose: the recommended values or their own numbers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choice {
+    pub slots: Option<SlotsChoice>,
+    pub min_free_gb: Option<u64>,
+    pub test_threads: Option<u64>,
+    /// Keys that may replace a value already in the file.
+    pub replace: Vec<String>,
+}
+
+impl Choice {
+    /// No key is chosen.
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_none() && self.min_free_gb.is_none() && self.test_threads.is_none()
+    }
+
+    /// The recommended values of a preview; empty where the system has no heavy slots.
+    pub fn recommended(plan: &Plan) -> Choice {
+        if !plan.apply_offered {
+            return Choice::default();
+        }
+        let slots = match plan.slots.value.as_str() {
+            "auto" => Some(SlotsChoice::Auto),
+            other => other.parse().ok().map(SlotsChoice::Fixed),
+        };
+        Choice {
+            slots,
+            min_free_gb: plan.disk_floor.number,
+            test_threads: plan.test_threads.number,
+            replace: Vec::new(),
+        }
+    }
+
+    /// `auto` or a whole number from 1.
+    pub fn parse_slots(text: &str) -> Result<SlotsChoice, String> {
+        if text == "auto" {
+            return Ok(SlotsChoice::Auto);
+        }
+        match text.parse::<u64>() {
+            Ok(n) if n >= 1 => Ok(SlotsChoice::Fixed(n)),
+            _ => Err(format!(
+                "the slot count must be `auto` or a whole number from 1, not `{text}`"
+            )),
+        }
+    }
+
+    /// The choice is well formed: numbers from 1 (a disk floor of 0 is a number the apply
+    /// judges), `replace` names only chosen keys.
+    pub fn check(&self) -> Result<(), String> {
+        if self.slots == Some(SlotsChoice::Fixed(0)) {
+            return Err("the slot count must be `auto` or a whole number from 1".into());
+        }
+        if self.test_threads == Some(0) {
+            return Err("the test threads must be a whole number from 1".into());
+        }
+        let chosen = |key: &str| match key {
+            KEY_SLOTS => self.slots.is_some(),
+            KEY_DISK_FLOOR => self.min_free_gb.is_some(),
+            _ => self.test_threads.is_some(),
+        };
+        for key in &self.replace {
+            if ![KEY_SLOTS, KEY_DISK_FLOOR, KEY_TEST_THREADS].contains(&key.as_str()) {
+                return Err(format!(
+                    "`--replace {key}`: the keys are {KEY_SLOTS}, {KEY_DISK_FLOOR} and {KEY_TEST_THREADS}"
+                ));
+            }
+            if !chosen(key) {
+                return Err(format!(
+                    "`--replace {key}` names a key that is not chosen in this request"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A file a preview may read, as it is on disk now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileView {
+    Absent,
+    Plain {
+        bytes: Vec<u8>,
+        object: serde_json::Map<String, serde_json::Value>,
+    },
+    /// Not a plain file, unreadable, too large, or not a JSON object; the text says why.
+    Unusable(String),
+}
+
+/// Read one settings file without following a link and without creating anything.
+pub fn read_json_file(path: &Path) -> FileView {
+    use std::io::Read;
+    let unusable = |why: String| FileView::Unusable(format!("{}: {why}", path.display()));
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FileView::Absent,
+        Err(e) => return unusable(e.to_string()),
+    };
+    if !meta.file_type().is_file() {
+        return unusable("not a plain file (symlink, FIFO, device or folder)".into());
+    }
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match open.open(path) {
+        Ok(f) => f,
+        Err(e) => return unusable(e.to_string()),
+    };
+    let mut bytes = Vec::new();
+    if let Err(e) = file.take(JSON_FILE_MAX_BYTES + 1).read_to_end(&mut bytes) {
+        return unusable(e.to_string());
+    }
+    if bytes.len() as u64 > JSON_FILE_MAX_BYTES {
+        return unusable(format!("larger than {JSON_FILE_MAX_BYTES} bytes"));
+    }
+    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        Ok(serde_json::Value::Object(object)) => FileView::Plain { bytes, object },
+        Ok(_) => unusable("not a JSON object".into()),
+        Err(e) => unusable(e.to_string()),
+    }
+}
+
+/// The largest settings file read, as the slot code reads `limits.json`; a bigger one is
+/// refused, not cut.
+const JSON_FILE_MAX_BYTES: u64 = 4096;
+
+/// What an apply decides for one chosen key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// The key is not in the file: it would be added.
+    Write,
+    /// The key is in the file with another value and `--replace` names it.
+    Replace,
+    /// The value in force is the chosen one: nothing to write.
+    Same,
+    /// The key is in the file with another value and `--replace` does not name it.
+    KeepExisting,
+    /// The request is refused.
+    Refused,
+}
+
+/// One chosen key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeyChange {
+    pub key: &'static str,
+    pub file: &'static str,
+    pub path: String,
+    /// The value in the file now; `None` when the key is not there.
+    pub old: Option<serde_json::Value>,
+    /// The value in force now (the file's, else the built-in).
+    pub in_force: serde_json::Value,
+    pub new: serde_json::Value,
+    pub action: Action,
+    pub reason: String,
+}
+
+/// One file an apply would put in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedWrite {
+    pub path: std::path::PathBuf,
+    pub bytes: Vec<u8>,
+    pub replaces_existing: bool,
+}
+
+/// Whether `limits.json` of the earlier folder would be carried into a new file.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CarryOver {
+    pub earlier_path: Option<std::path::PathBuf>,
+    pub would_carry: bool,
+    pub keys: Vec<String>,
+}
+
+/// The files an apply reads, with where they are and what they hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyInputs {
+    pub limits_path: std::path::PathBuf,
+    /// The earlier folder's file, when the slot folder is the default one.
+    pub earlier_path: Option<std::path::PathBuf>,
+    pub resources_path: std::path::PathBuf,
+    pub limits: FileView,
+    pub earlier: FileView,
+    pub resources: FileView,
+}
+
+/// What an apply would write for a choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApplyPlan {
+    pub changes: Vec<KeyChange>,
+    pub writes: Vec<PlannedWrite>,
+    pub carry_over: CarryOver,
+    /// Why nothing would be written; empty when the request stands.
+    pub refusals: Vec<String>,
+}
+
+impl ApplyPlan {
+    /// Something would be written and nothing refuses it.
+    pub fn would_write(&self) -> bool {
+        self.refusals.is_empty() && !self.writes.is_empty()
+    }
+}
+
+/// The plan for `choice` over the files in `inputs`. Pure: nothing is read or written here.
+pub fn build_apply_plan(choice: &Choice, inputs: &ApplyInputs) -> ApplyPlan {
+    use serde_json::Value;
+    let mut plan = ApplyPlan {
+        carry_over: CarryOver {
+            earlier_path: inputs.earlier_path.clone(),
+            ..CarryOver::default()
+        },
+        ..ApplyPlan::default()
+    };
+    let limits_chosen = choice.slots.is_some() || choice.min_free_gb.is_some();
+    let threads_chosen = choice.test_threads.is_some();
+
+    // The file the limits in force come from: the slot folder's, else the earlier folder's.
+    let mut carrying = false;
+    let base = match (&inputs.limits, &inputs.earlier) {
+        (FileView::Plain { object, .. }, _) => object.clone(),
+        (FileView::Absent, FileView::Plain { object, .. }) => {
+            carrying = true;
+            object.clone()
+        }
+        (FileView::Absent, FileView::Absent) => serde_json::Map::new(),
+        (FileView::Unusable(why), _) | (FileView::Absent, FileView::Unusable(why)) => {
+            if limits_chosen {
+                plan.refusals.push(format!(
+                    "a file this request would use cannot be used: {why}"
+                ));
+            }
+            serde_json::Map::new()
+        }
+    };
+    let resources = match &inputs.resources {
+        FileView::Plain { object, .. } => object.clone(),
+        FileView::Absent => serde_json::Map::new(),
+        FileView::Unusable(why) => {
+            if threads_chosen {
+                plan.refusals.push(format!(
+                    "a file this request would use cannot be used: {why}"
+                ));
+            }
+            serde_json::Map::new()
+        }
+    };
+    if !plan.refusals.is_empty() {
+        return plan;
+    }
+    // A value in the file that is not a whole number from 1 is a file the heavy run tools
+    // cannot use either; the request is refused, not repaired.
+    let stored = |map: &serde_json::Map<String, Value>, key: &str| match map.get(key) {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.clone()),
+    };
+    if threads_chosen {
+        if let Some(v) = stored(&resources, KEY_TEST_THREADS) {
+            if v.as_u64().is_none_or(|n| n == 0) {
+                plan.refusals.push(format!(
+                    "{}: {KEY_TEST_THREADS} is {v}, not a whole number from 1",
+                    inputs.resources_path.display()
+                ));
+                return plan;
+            }
+        }
+    }
+
+    let decide = |key: &'static str,
+                  file: &'static str,
+                  path: &Path,
+                  old: Option<Value>,
+                  in_force: Value,
+                  new: Value|
+     -> KeyChange {
+        let named = choice.replace.iter().any(|r| r == key);
+        let (action, reason) = if key == KEY_DISK_FLOOR
+            && new
+                .as_u64()
+                .zip(in_force.as_u64())
+                .is_some_and(|(n, f)| n < f)
+        {
+            (
+                Action::Refused,
+                format!("{new} GB lowers the disk floor in force ({in_force} GB); the tool never lowers it"),
+            )
+        } else if new == in_force {
+            (Action::Same, "already the value in force".to_string())
+        } else if let Some(old) = &old {
+            if named {
+                (
+                    Action::Replace,
+                    format!("`--replace {key}` names it; the file has {old}"),
+                )
+            } else {
+                (
+                    Action::KeepExisting,
+                    format!("the file has {old}; `--replace {key}` would change it"),
+                )
+            }
+        } else {
+            (Action::Write, "the key is not in the file".to_string())
+        };
+        KeyChange {
+            key,
+            file,
+            path: path.display().to_string(),
+            old,
+            in_force,
+            new,
+            action,
+            reason,
+        }
+    };
+
+    if let Some(slots) = &choice.slots {
+        let old = stored(&base, KEY_SLOTS);
+        let in_force = old
+            .clone()
+            .unwrap_or_else(|| Value::from(heavy_slot::DEFAULT_MAX));
+        let new = match slots {
+            SlotsChoice::Auto => Value::from("auto"),
+            SlotsChoice::Fixed(n) => Value::from(*n),
+        };
+        plan.changes.push(decide(
+            KEY_SLOTS,
+            heavy_slot::LIMITS_FILE,
+            &inputs.limits_path,
+            old,
+            in_force,
+            new,
+        ));
+    }
+    if let Some(floor) = choice.min_free_gb {
+        let old = stored(&base, KEY_DISK_FLOOR);
+        let in_force = old
+            .clone()
+            .filter(|v| v.is_u64())
+            .unwrap_or_else(|| Value::from(heavy_slot::DEFAULT_LIMITS.min_free_gb));
+        plan.changes.push(decide(
+            KEY_DISK_FLOOR,
+            heavy_slot::LIMITS_FILE,
+            &inputs.limits_path,
+            old,
+            in_force,
+            Value::from(floor),
+        ));
+    }
+    if let Some(threads) = choice.test_threads {
+        let old = stored(&resources, KEY_TEST_THREADS);
+        let in_force = old
+            .clone()
+            .unwrap_or_else(|| Value::from(heavy_slot::DEFAULT_TEST_THREADS as u64));
+        plan.changes.push(decide(
+            KEY_TEST_THREADS,
+            RESOURCES_FILE,
+            &inputs.resources_path,
+            old,
+            in_force,
+            Value::from(threads),
+        ));
+    }
+
+    for c in &plan.changes {
+        if c.action == Action::Refused {
+            plan.refusals.push(format!("{}: {}", c.key, c.reason));
+        }
+    }
+    if !plan.refusals.is_empty() {
+        return plan;
+    }
+
+    let applied = |file: &str| {
+        plan.changes
+            .iter()
+            .filter(|c| c.file == file && matches!(c.action, Action::Write | Action::Replace))
+            .map(|c| (c.key, c.new.clone()))
+            .collect::<Vec<_>>()
+    };
+    let file_bytes = |map: serde_json::Map<String, Value>| {
+        let mut bytes = serde_json::to_vec_pretty(&Value::Object(map)).unwrap_or_default();
+        bytes.push(b'\n');
+        bytes
+    };
+    let limits_applied = applied(heavy_slot::LIMITS_FILE);
+    let resources_applied = applied(RESOURCES_FILE);
+    if !limits_applied.is_empty() {
+        let mut map = base.clone();
+        for (key, value) in limits_applied {
+            map.insert(key.to_string(), value);
+        }
+        if carrying {
+            plan.carry_over.would_carry = true;
+            plan.carry_over.keys = base.keys().cloned().collect();
+        }
+        plan.writes.push(PlannedWrite {
+            path: inputs.limits_path.clone(),
+            bytes: file_bytes(map),
+            replaces_existing: matches!(inputs.limits, FileView::Plain { .. }),
+        });
+    }
+    if !resources_applied.is_empty() {
+        let mut map = resources.clone();
+        for (key, value) in resources_applied {
+            map.insert(key.to_string(), value);
+        }
+        plan.writes.push(PlannedWrite {
+            path: inputs.resources_path.clone(),
+            bytes: file_bytes(map),
+            replaces_existing: matches!(inputs.resources, FileView::Plain { .. }),
+        });
+    }
+    plan
+}
+
+/// The digest of a plan: the choice, where each file that is read was read and its bytes now,
+/// and the bytes to be written. Never a value that changes from run to run (free disk, load).
+/// `None` when the plan refuses.
+pub fn plan_digest(choice: &Choice, inputs: &ApplyInputs, plan: &ApplyPlan) -> Option<String> {
+    if !plan.refusals.is_empty() {
+        return None;
+    }
+    let slots = match &choice.slots {
+        None => "-".to_string(),
+        Some(SlotsChoice::Auto) => "auto".to_string(),
+        Some(SlotsChoice::Fixed(n)) => n.to_string(),
+    };
+    let number = |v: Option<u64>| v.map_or("-".to_string(), |n| n.to_string());
+    let mut replace = choice.replace.clone();
+    replace.sort();
+    let mut text = format!(
+        "moai-resource-plan/v1\nchoice {KEY_SLOTS}={slots} {KEY_DISK_FLOOR}={} {KEY_TEST_THREADS}={} replace={}\n",
+        number(choice.min_free_gb),
+        number(choice.test_threads),
+        replace.join(",")
+    );
+    let read = |text: &mut String, role: &str, path: &Path, view: &FileView| {
+        let state = match view {
+            FileView::Absent => "absent".to_string(),
+            FileView::Plain { bytes, .. } => crate::digest(bytes),
+            FileView::Unusable(_) => "unusable".to_string(),
+        };
+        text.push_str(&format!("read {role} {} {state}\n", path.display()));
+    };
+    if choice.slots.is_some() || choice.min_free_gb.is_some() {
+        read(&mut text, "limits", &inputs.limits_path, &inputs.limits);
+        if let (FileView::Absent, Some(earlier)) = (&inputs.limits, &inputs.earlier_path) {
+            read(&mut text, "earlier_limits", earlier, &inputs.earlier);
+        }
+    }
+    if choice.test_threads.is_some() {
+        read(
+            &mut text,
+            "resources",
+            &inputs.resources_path,
+            &inputs.resources,
+        );
+    }
+    for w in &plan.writes {
+        text.push_str(&format!(
+            "write {} {}\n",
+            w.path.display(),
+            crate::digest(&w.bytes)
+        ));
+    }
+    Some(crate::digest(text.as_bytes()))
 }
 
 /// The system readings. Same sources and units as the slot code's own readers in
@@ -804,5 +1344,607 @@ mod tests {
         let p = plan(&input(Some(16), Some(128), Some(1000)));
         assert!(p.apply_offered);
         assert_eq!(p.explanation, None);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn rd_injected_host_reads_each_field() {
+        let i = parse_injected_host("cpus=2,mem_gb=8,free_gb=500,perf=1,eff=1");
+        assert_eq!(
+            i.host,
+            HostReading {
+                logical_cpus: Some(2),
+                performance_cores: Some(1),
+                efficiency_cores: Some(1),
+                memory_gb: Some(8),
+                free_disk_gb: Some(500),
+            }
+        );
+        assert!(!i.no_heavy_slots);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn rd_injected_host_missing_or_bad_field_is_unreadable() {
+        let i = parse_injected_host("cpus=4");
+        assert_eq!(i.host.logical_cpus, Some(4));
+        assert_eq!(i.host.memory_gb, None);
+        assert_eq!(i.host.free_disk_gb, None);
+        let i = parse_injected_host("cpus=x,mem_gb=-1,free_gb=,unknown=3,junk");
+        assert_eq!(i.host, HostReading::default());
+        assert_eq!(parse_injected_host("").host, HostReading::default());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn rd_injected_host_has_a_no_heavy_slots_switch() {
+        assert!(parse_injected_host("cpus=4,no_heavy_slots").no_heavy_slots);
+        assert!(parse_injected_host("no_heavy_slots").no_heavy_slots);
+        assert!(!parse_injected_host("cpus=4").no_heavy_slots);
+    }
+
+    fn object(json: &str) -> serde_json::Map<String, serde_json::Value> {
+        serde_json::from_str::<serde_json::Value>(json)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .clone()
+    }
+
+    fn plain(json: &str) -> FileView {
+        FileView::Plain {
+            bytes: json.as_bytes().to_vec(),
+            object: object(json),
+        }
+    }
+
+    fn files(limits: FileView, earlier: FileView, resources: FileView) -> ApplyInputs {
+        ApplyInputs {
+            limits_path: "/slots/limits.json".into(),
+            earlier_path: Some("/earlier/limits.json".into()),
+            resources_path: "/slots/resources.json".into(),
+            limits,
+            earlier,
+            resources,
+        }
+    }
+
+    fn bare() -> ApplyInputs {
+        files(FileView::Absent, FileView::Absent, FileView::Absent)
+    }
+
+    fn action_of(p: &ApplyPlan, key: &str) -> Action {
+        p.changes
+            .iter()
+            .find(|c| c.key == key)
+            .unwrap_or_else(|| panic!("no change for {key}: {p:?}"))
+            .action
+    }
+
+    fn written(p: &ApplyPlan, path: &str) -> Option<serde_json::Value> {
+        p.writes
+            .iter()
+            .find(|w| w.path == Path::new(path))
+            .map(|w| serde_json::from_slice(&w.bytes).unwrap())
+    }
+
+    fn all_three() -> Choice {
+        Choice {
+            slots: Some(SlotsChoice::Auto),
+            min_free_gb: Some(60),
+            test_threads: Some(2),
+            replace: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rd_apply_writes_only_the_keys_that_differ_from_the_values_in_force() {
+        // In force with no files: max 3 (built-in), min_free_gb 50, test_threads 4.
+        let choice = Choice {
+            slots: Some(SlotsChoice::Auto),
+            min_free_gb: Some(heavy_slot::DEFAULT_LIMITS.min_free_gb),
+            test_threads: Some(heavy_slot::DEFAULT_TEST_THREADS as u64),
+            replace: Vec::new(),
+        };
+        let p = build_apply_plan(&choice, &bare());
+        assert_eq!(action_of(&p, KEY_SLOTS), Action::Write);
+        assert_eq!(action_of(&p, KEY_DISK_FLOOR), Action::Same);
+        assert_eq!(action_of(&p, KEY_TEST_THREADS), Action::Same);
+        assert_eq!(p.writes.len(), 1, "{p:?}");
+        assert_eq!(
+            written(&p, "/slots/limits.json"),
+            Some(serde_json::json!({"max": "auto"}))
+        );
+        assert!(p.refusals.is_empty());
+        assert!(p.would_write());
+    }
+
+    #[test]
+    fn rd_apply_a_choice_equal_to_the_values_in_force_writes_nothing() {
+        let choice = Choice {
+            slots: Some(SlotsChoice::Fixed(heavy_slot::DEFAULT_MAX as u64)),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &bare());
+        assert_eq!(action_of(&p, KEY_SLOTS), Action::Same);
+        assert!(p.writes.is_empty());
+        assert!(!p.would_write());
+    }
+
+    #[test]
+    fn rd_apply_keeps_a_value_in_the_file_unless_replace_names_it() {
+        let limits = plain(r#"{"max":2,"min_free_gb":80}"#);
+        let mut choice = Choice {
+            slots: Some(SlotsChoice::Auto),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(
+            &choice,
+            &files(limits.clone(), FileView::Absent, FileView::Absent),
+        );
+        assert_eq!(action_of(&p, KEY_SLOTS), Action::KeepExisting);
+        assert!(p.writes.is_empty(), "{p:?}");
+
+        choice.replace = vec![KEY_SLOTS.into()];
+        let p = build_apply_plan(&choice, &files(limits, FileView::Absent, FileView::Absent));
+        assert_eq!(action_of(&p, KEY_SLOTS), Action::Replace);
+        let change = &p.changes[0];
+        assert_eq!(change.old, Some(serde_json::json!(2)));
+        assert_eq!(change.new, serde_json::json!("auto"));
+        let w = &p.writes[0];
+        assert!(w.replaces_existing);
+        assert_eq!(
+            String::from_utf8(w.bytes.clone()).unwrap(),
+            "{\n  \"max\": \"auto\",\n  \"min_free_gb\": 80\n}\n",
+            "the other key stays and the order stays"
+        );
+    }
+
+    #[test]
+    fn rd_apply_replace_changes_the_named_key_only() {
+        let limits = plain(r#"{"max":2,"min_free_gb":80}"#);
+        let choice = Choice {
+            slots: Some(SlotsChoice::Fixed(4)),
+            min_free_gb: Some(90),
+            replace: vec![KEY_SLOTS.into()],
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &files(limits, FileView::Absent, FileView::Absent));
+        assert_eq!(action_of(&p, KEY_SLOTS), Action::Replace);
+        assert_eq!(action_of(&p, KEY_DISK_FLOOR), Action::KeepExisting);
+        assert_eq!(
+            written(&p, "/slots/limits.json"),
+            Some(serde_json::json!({"max": 4, "min_free_gb": 80}))
+        );
+    }
+
+    #[test]
+    fn rd_apply_refuses_to_lower_the_disk_floor() {
+        let limits = plain(r#"{"min_free_gb":80}"#);
+        let with = |new, replace: &[&str]| {
+            let choice = Choice {
+                min_free_gb: Some(new),
+                replace: replace.iter().map(|s| s.to_string()).collect(),
+                ..Choice::default()
+            };
+            build_apply_plan(
+                &choice,
+                &files(limits.clone(), FileView::Absent, FileView::Absent),
+            )
+        };
+        let p = with(79, &[KEY_DISK_FLOOR]);
+        assert_eq!(action_of(&p, KEY_DISK_FLOOR), Action::Refused);
+        assert!(!p.refusals.is_empty() && p.writes.is_empty(), "{p:?}");
+        assert!(p.refusals[0].contains("lower"), "{:?}", p.refusals);
+        assert!(!p.would_write());
+        assert_eq!(
+            action_of(&with(80, &[]), KEY_DISK_FLOOR),
+            Action::Same,
+            "the floor in force is not lowering"
+        );
+        assert_eq!(
+            action_of(&with(100, &[]), KEY_DISK_FLOOR),
+            Action::KeepExisting
+        );
+        assert_eq!(
+            action_of(&with(100, &[KEY_DISK_FLOOR]), KEY_DISK_FLOOR),
+            Action::Replace
+        );
+    }
+
+    #[test]
+    fn rd_apply_refuses_to_lower_the_built_in_floor_too() {
+        let choice = Choice {
+            min_free_gb: Some(heavy_slot::DEFAULT_LIMITS.min_free_gb - 1),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &bare());
+        assert_eq!(action_of(&p, KEY_DISK_FLOOR), Action::Refused);
+        assert!(!p.would_write());
+    }
+
+    #[test]
+    fn rd_apply_a_refused_key_stops_the_whole_request() {
+        let choice = Choice {
+            slots: Some(SlotsChoice::Auto),
+            min_free_gb: Some(10),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &bare());
+        assert!(!p.would_write());
+        assert!(p.writes.is_empty(), "nothing is written beside a refusal");
+    }
+
+    #[test]
+    fn rd_apply_carries_every_key_of_the_earlier_file_into_a_new_one() {
+        let earlier = plain(r#"{"min_cpu_free_pct":20,"max_load_pct":120,"min_free_gb":70}"#);
+        let choice = Choice {
+            slots: Some(SlotsChoice::Auto),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &files(FileView::Absent, earlier, FileView::Absent));
+        assert!(p.carry_over.would_carry, "{p:?}");
+        assert_eq!(p.carry_over.keys.len(), 3);
+        assert_eq!(
+            p.carry_over.earlier_path.as_deref(),
+            Some(Path::new("/earlier/limits.json"))
+        );
+        assert_eq!(
+            written(&p, "/slots/limits.json"),
+            Some(serde_json::json!({
+                "min_cpu_free_pct": 20, "max_load_pct": 120, "min_free_gb": 70, "max": "auto"
+            })),
+            "every key of the earlier file, then the chosen one"
+        );
+        assert!(!p.writes[0].replaces_existing, "a new file is made");
+
+        // A carried value is in the file now: the choice keeps it unless `--replace` names it,
+        // and a request that changes nothing makes no new file at all.
+        let with_max =
+            || plain(r#"{"min_cpu_free_pct":20,"max_load_pct":120,"min_free_gb":70,"max":2}"#);
+        let p = build_apply_plan(
+            &choice,
+            &files(FileView::Absent, with_max(), FileView::Absent),
+        );
+        assert_eq!(action_of(&p, KEY_SLOTS), Action::KeepExisting);
+        assert!(p.writes.is_empty() && !p.carry_over.would_carry, "{p:?}");
+        let mut choice = choice;
+        choice.replace = vec![KEY_SLOTS.into()];
+        let p = build_apply_plan(
+            &choice,
+            &files(
+                FileView::Absent,
+                plain(r#"{"min_cpu_free_pct":20,"max_load_pct":120,"min_free_gb":70,"max":2}"#),
+                FileView::Absent,
+            ),
+        );
+        assert_eq!(
+            written(&p, "/slots/limits.json"),
+            Some(serde_json::json!({
+                "min_cpu_free_pct": 20, "max_load_pct": 120, "min_free_gb": 70, "max": "auto"
+            }))
+        );
+    }
+
+    #[test]
+    fn rd_apply_the_earlier_floor_is_the_floor_in_force() {
+        // Only the earlier folder has a file: its floor of 70 is in force, so 60 lowers it.
+        let earlier = plain(r#"{"min_free_gb":70}"#);
+        let choice = Choice {
+            min_free_gb: Some(60),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &files(FileView::Absent, earlier, FileView::Absent));
+        assert_eq!(action_of(&p, KEY_DISK_FLOOR), Action::Refused);
+    }
+
+    #[test]
+    fn rd_apply_does_not_carry_when_the_slot_folder_has_a_file() {
+        let choice = Choice {
+            slots: Some(SlotsChoice::Fixed(5)),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(
+            &choice,
+            &files(
+                plain(r#"{"min_free_gb":80}"#),
+                plain(r#"{"max_load_pct":120}"#),
+                FileView::Absent,
+            ),
+        );
+        assert!(!p.carry_over.would_carry);
+        assert_eq!(
+            written(&p, "/slots/limits.json"),
+            Some(serde_json::json!({"min_free_gb": 80, "max": 5})),
+            "the earlier file is not read when the slot folder has its own"
+        );
+    }
+
+    #[test]
+    fn rd_apply_creates_no_limits_file_for_the_test_threads_alone() {
+        let choice = Choice {
+            test_threads: Some(2),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(
+            &choice,
+            &files(
+                FileView::Absent,
+                plain(r#"{"max_load_pct":120}"#),
+                FileView::Absent,
+            ),
+        );
+        assert!(
+            !p.carry_over.would_carry,
+            "no new limits file, so nothing to carry"
+        );
+        assert_eq!(p.writes.len(), 1);
+        assert_eq!(
+            written(&p, "/slots/resources.json"),
+            Some(serde_json::json!({"test_threads": 2}))
+        );
+        assert_eq!(written(&p, "/slots/limits.json"), None);
+    }
+
+    #[test]
+    fn rd_apply_keeps_limits_to_the_keys_older_builds_read() {
+        let p = build_apply_plan(&all_three(), &bare());
+        let limits = written(&p, "/slots/limits.json").expect("a limits write");
+        let keys: Vec<&String> = limits.as_object().unwrap().keys().collect();
+        assert_eq!(keys, [KEY_SLOTS, KEY_DISK_FLOOR]);
+        assert_eq!(
+            written(&p, "/slots/resources.json"),
+            Some(serde_json::json!({"test_threads": 2})),
+            "the threads are saved only in the resources file"
+        );
+    }
+
+    #[test]
+    fn rd_apply_keeps_the_unknown_keys_of_the_resources_file() {
+        let choice = Choice {
+            test_threads: Some(2),
+            replace: vec![KEY_TEST_THREADS.into()],
+            ..Choice::default()
+        };
+        let p = build_apply_plan(
+            &choice,
+            &files(
+                FileView::Absent,
+                FileView::Absent,
+                plain(r#"{"later_key":[1],"test_threads":3}"#),
+            ),
+        );
+        assert_eq!(action_of(&p, KEY_TEST_THREADS), Action::Replace);
+        assert_eq!(
+            written(&p, "/slots/resources.json"),
+            Some(serde_json::json!({"later_key": [1], "test_threads": 2}))
+        );
+    }
+
+    #[test]
+    fn rd_apply_refuses_a_file_it_cannot_use() {
+        let bad = || FileView::Unusable("not a plain file".into());
+        let slots = Choice {
+            slots: Some(SlotsChoice::Auto),
+            ..Choice::default()
+        };
+        let threads = Choice {
+            test_threads: Some(2),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&slots, &files(bad(), FileView::Absent, FileView::Absent));
+        assert!(!p.would_write() && p.writes.is_empty());
+        assert!(
+            p.refusals[0].contains("not a plain file"),
+            "{:?}",
+            p.refusals
+        );
+        // The earlier file only decides when the slot folder has none (REQ-10).
+        let p = build_apply_plan(&slots, &files(FileView::Absent, bad(), FileView::Absent));
+        assert!(!p.would_write() && p.writes.is_empty(), "{p:?}");
+        assert!(!p.refusals.is_empty());
+        let p = build_apply_plan(
+            &slots,
+            &files(plain(r#"{"max":2}"#), bad(), FileView::Absent),
+        );
+        assert!(p.refusals.is_empty(), "the earlier file is not read: {p:?}");
+        // The resources file is a target only for the test threads.
+        let p = build_apply_plan(&threads, &files(FileView::Absent, FileView::Absent, bad()));
+        assert!(!p.would_write() && !p.refusals.is_empty());
+        let p = build_apply_plan(&slots, &files(FileView::Absent, FileView::Absent, bad()));
+        assert!(p.would_write(), "{p:?}");
+    }
+
+    #[test]
+    fn rd_apply_refuses_a_threads_value_the_file_holds_as_text() {
+        let choice = Choice {
+            test_threads: Some(2),
+            replace: vec![KEY_TEST_THREADS.into()],
+            ..Choice::default()
+        };
+        let p = build_apply_plan(
+            &choice,
+            &files(
+                FileView::Absent,
+                FileView::Absent,
+                plain(r#"{"test_threads":"four"}"#),
+            ),
+        );
+        assert!(!p.would_write(), "{p:?}");
+        assert!(p.refusals[0].contains(KEY_TEST_THREADS), "{:?}", p.refusals);
+    }
+
+    #[test]
+    fn rd_digest_covers_the_files_the_paths_and_the_bytes_to_write() {
+        let choice = all_three();
+        let digest_of = |inputs: &ApplyInputs, choice: &Choice| {
+            let p = build_apply_plan(choice, inputs);
+            plan_digest(choice, inputs, &p).expect("a digest")
+        };
+        let base = digest_of(&bare(), &choice);
+        assert!(base.starts_with("sha256:"), "{base}");
+        assert_eq!(base, digest_of(&bare(), &choice), "same input, same digest");
+
+        let mut other_path = bare();
+        other_path.limits_path = "/elsewhere/limits.json".into();
+        assert_ne!(base, digest_of(&other_path, &choice), "where it was read");
+
+        let mut changed = choice.clone();
+        changed.test_threads = Some(3);
+        assert_ne!(base, digest_of(&bare(), &changed), "the bytes to write");
+
+        let with_file = files(
+            plain(r#"{"max_load_pct":120}"#),
+            FileView::Absent,
+            FileView::Absent,
+        );
+        assert_ne!(base, digest_of(&with_file, &choice), "the bytes read now");
+        let other_bytes = files(
+            plain(r#"{"max_load_pct":130}"#),
+            FileView::Absent,
+            FileView::Absent,
+        );
+        assert_ne!(
+            digest_of(&with_file, &choice),
+            digest_of(&other_bytes, &choice)
+        );
+        let with_resources = files(FileView::Absent, FileView::Absent, plain(r#"{"x":1}"#));
+        assert_ne!(base, digest_of(&with_resources, &choice));
+    }
+
+    #[test]
+    fn rd_digest_ignores_a_file_the_choice_does_not_touch() {
+        let slots = Choice {
+            slots: Some(SlotsChoice::Auto),
+            ..Choice::default()
+        };
+        let digest_of = |inputs: &ApplyInputs| {
+            let p = build_apply_plan(&slots, inputs);
+            plan_digest(&slots, inputs, &p).expect("a digest")
+        };
+        assert_eq!(
+            digest_of(&bare()),
+            digest_of(&files(
+                FileView::Absent,
+                FileView::Absent,
+                plain(r#"{"test_threads":3}"#)
+            )),
+            "the resources file is not read for a slot choice"
+        );
+    }
+
+    #[test]
+    fn rd_digest_is_none_for_a_refusal() {
+        let choice = Choice {
+            min_free_gb: Some(1),
+            ..Choice::default()
+        };
+        let p = build_apply_plan(&choice, &bare());
+        assert_eq!(plan_digest(&choice, &bare(), &p), None);
+    }
+
+    #[test]
+    fn rd_choice_parses_the_slot_count() {
+        assert_eq!(Choice::parse_slots("auto"), Ok(SlotsChoice::Auto));
+        assert_eq!(Choice::parse_slots("3"), Ok(SlotsChoice::Fixed(3)));
+        for bad in ["0", "-1", "x", "", "Auto", "1.5"] {
+            assert!(Choice::parse_slots(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn rd_choice_check_refuses_what_cannot_be_applied() {
+        assert!(all_three().check().is_ok());
+        assert!(Choice::default().check().is_ok());
+        let zero_threads = Choice {
+            test_threads: Some(0),
+            ..Choice::default()
+        };
+        assert!(zero_threads.check().is_err());
+        let zero_slots = Choice {
+            slots: Some(SlotsChoice::Fixed(0)),
+            ..Choice::default()
+        };
+        assert!(zero_slots.check().is_err());
+        let unknown = Choice {
+            slots: Some(SlotsChoice::Auto),
+            replace: vec!["nope".into()],
+            ..Choice::default()
+        };
+        assert!(unknown.check().unwrap_err().contains("nope"));
+        let not_chosen = Choice {
+            slots: Some(SlotsChoice::Auto),
+            replace: vec![KEY_DISK_FLOOR.into()],
+            ..Choice::default()
+        };
+        assert!(
+            not_chosen.check().unwrap_err().contains(KEY_DISK_FLOOR),
+            "a key that is not chosen cannot be replaced"
+        );
+    }
+
+    #[test]
+    fn rd_choice_recommended_takes_the_recommendations() {
+        let p = plan(&input(Some(16), Some(128), Some(1000)));
+        let c = Choice::recommended(&p);
+        assert_eq!(c.slots, Some(SlotsChoice::Auto));
+        assert_eq!(c.test_threads, Some(4));
+        assert_eq!(c.min_free_gb, Some(heavy_slot::DEFAULT_LIMITS.min_free_gb));
+        assert!(c.replace.is_empty());
+        let p = plan(&input(None, Some(128), Some(1000)));
+        assert_eq!(
+            Choice::recommended(&p).slots,
+            Some(SlotsChoice::Fixed(1)),
+            "the conservative count is a number, not `auto`"
+        );
+        let mut unsupported = input(Some(16), Some(128), Some(1000));
+        unsupported.heavy_slots_supported = false;
+        assert!(Choice::recommended(&plan(&unsupported)).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rd_read_json_file_tells_absent_plain_and_unusable_apart() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |n: &str| d.path().join(n);
+        assert_eq!(read_json_file(&at("none.json")), FileView::Absent);
+
+        std::fs::write(at("ok.json"), br#"{"max":"auto"}"#).unwrap();
+        match read_json_file(&at("ok.json")) {
+            FileView::Plain { bytes, object } => {
+                assert_eq!(bytes, br#"{"max":"auto"}"#);
+                assert_eq!(object["max"], "auto");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        std::os::unix::fs::symlink(at("ok.json"), at("link.json")).unwrap();
+        assert!(matches!(
+            read_json_file(&at("link.json")),
+            FileView::Unusable(_)
+        ));
+        std::fs::create_dir(at("dir.json")).unwrap();
+        assert!(matches!(
+            read_json_file(&at("dir.json")),
+            FileView::Unusable(_)
+        ));
+        std::fs::write(at("bad.json"), b"{not json").unwrap();
+        assert!(matches!(
+            read_json_file(&at("bad.json")),
+            FileView::Unusable(_)
+        ));
+        std::fs::write(at("array.json"), b"[1]").unwrap();
+        assert!(matches!(
+            read_json_file(&at("array.json")),
+            FileView::Unusable(_)
+        ));
+        std::fs::write(at("big.json"), vec![b' '; 5000]).unwrap();
+        assert!(matches!(
+            read_json_file(&at("big.json")),
+            FileView::Unusable(_)
+        ));
+        let before = std::fs::read_dir(d.path()).unwrap().count();
+        let _ = read_json_file(&at("none.json"));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), before);
     }
 }
