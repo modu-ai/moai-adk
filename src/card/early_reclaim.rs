@@ -14,7 +14,7 @@
 //! rule stays as it was. The proof writes nothing; the ledger transaction that uses it re-checks
 //! the holder and the generation ([`crate::ledger::reservation::reclaim_early`]).
 
-use super::dispatch::{worktree_gate, worktree_gate_or_handover};
+use super::dispatch::{worktree_gate_keeping_commits, worktree_gate_or_handover};
 use crate::host_wake::{
     host_config_dir, host_records_of, process_state, HostProcess, ProcessState,
 };
@@ -131,14 +131,58 @@ fn prove(
                 .to_string(),
         );
     };
-    // The holder's recorded host process has exited: the launcher proofs are not read at all.
-    // Everything else, a process that still runs included, is judged by them as before.
+    let gone = holder_gone(project, cur, now, host)?;
+    worktree_proofs(project, cur, worktree, &gone.name, gone.exited)
+}
+
+/// What shows the holder gone: the registry entry name of a holder whose launcher exited, or
+/// the recorded host process that exited.
+struct Gone<'a> {
+    name: String,
+    exited: Option<&'a HostProcess>,
+}
+
+/// The liveness half of [`prove`], with no look at the worktree. The holder's recorded host
+/// process has exited: the launcher proofs are not read at all. Everything else, a process that
+/// still runs included, is judged by them as before.
+fn holder_gone<'a>(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: Option<&'a HostProcess>,
+) -> Result<Gone<'a>, String> {
     let exited = host.filter(|h| process_exit_proven(project, cur, now, h));
     let name = match exited {
         Some(_) => String::new(),
         None => launcher_proofs(project, cur, now)?,
     };
-    worktree_proofs(project, cur, worktree, &name, exited)
+    Ok(Gone { name, exited })
+}
+
+/// The proof that the holder of `cur` is gone, as the event detail: the same two shapes the early
+/// reclaim and the leader's release record (`launcher-exited` or `host-process-exited`), with no
+/// word about the worktree. `card rescue` asks for it while the lease runs, since the worktree is
+/// what it is about to read and change (SPEC-20261209-card-rescue-wip REQ-2). `Err` names the
+/// first missing part.
+pub(super) fn holder_gone_detail(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: Option<&HostProcess>,
+) -> Result<Value, String> {
+    let gone = holder_gone(project, cur, now, host)?;
+    Ok(match gone.exited {
+        Some(host) => json!({
+            "liveness": "host-process-exited",
+            "host_process": host.to_json(),
+        }),
+        None => json!({
+            "liveness": "launcher-exited",
+            "session_name": gone.name,
+            "live_file": true,
+            "registry_lease_ended": true,
+        }),
+    })
 }
 
 /// Whether the host process the holder recorded has exited and nothing else shows the holder
@@ -233,15 +277,17 @@ fn worktree_proofs(
     name: &str,
     exited: Option<&HostProcess>,
 ) -> Result<Proof, String> {
-    // The clean-or-gone gate every takeover passes: a path that exists with uncommitted or
-    // unpushed work, or that cannot be told apart from "gone", is refused.
+    // The gate every takeover passes: a path that exists with uncommitted work, or that cannot be
+    // told apart from "gone", is refused.
     // A holder whose recorded process exited hands its uncommitted changes and unpushed commits
-    // over in place (SPEC-20261206-lane-restart-takeover REQ-8); every other proof stands, and the
-    // takeover of `card reclaim` and `card take` keeps the strict gate (REQ-9).
+    // over in place (SPEC-20261206-lane-restart-takeover REQ-8). A holder whose launcher exited
+    // hands over its unpushed commits in place, which a lane never pushes, and still refuses an
+    // uncommitted change: `card rescue` commits it first (SPEC-20261209-card-rescue-wip REQ-11,
+    // REQ-12). The takeover of `card take` keeps the strict gate.
     let handover = if exited.is_some() {
         worktree_gate_or_handover(project, Some(worktree))
     } else {
-        worktree_gate(project, Some(worktree)).map(|()| None)
+        worktree_gate_keeping_commits(project, Some(worktree))
     }
     .map_err(|e| e.replace("card conflict in ", ""))?;
     let path = Path::new(worktree);
@@ -296,19 +342,25 @@ fn worktree_proofs(
             detail,
         });
     }
+    let mut detail = json!({
+        "liveness": "launcher-exited",
+        "session_name": name,
+        "live_file": true,
+        "registry_lease_ended": true,
+        "worktree": shape,
+        "processes_in_worktree": 0,
+    });
+    // Commits that stay in the worktree are named, and the release marks the worktree and branch
+    // as handed over (SPEC-20261209-card-rescue-wip REQ-11).
+    if let Some(handed) = handed {
+        detail["handover"] = handed;
+    }
     Ok(Proof {
         holder: cur.holder.clone(),
         text: format!(
             "early reclaim: launcher exited (session {name}); worktree {shape}; no process in it"
         ),
-        detail: json!({
-            "liveness": "launcher-exited",
-            "session_name": name,
-            "live_file": true,
-            "registry_lease_ended": true,
-            "worktree": shape,
-            "processes_in_worktree": 0,
-        }),
+        detail,
     })
 }
 
@@ -330,7 +382,7 @@ fn is_regenerable_ignored(state: &str, entry: &str) -> bool {
 
 /// Whether the worktree `path` is on the branch the reservation names: a handover is only made
 /// for work on that branch. `Err` names what is missing or could not be read.
-fn on_reserved_branch(path: &Path, reserved: Option<&str>) -> Result<(), String> {
+pub(super) fn on_reserved_branch(path: &Path, reserved: Option<&str>) -> Result<(), String> {
     let Some(reserved) = reserved.filter(|b| !b.is_empty()) else {
         return Err(
             "the reservation records no branch, so the work in the worktree cannot be tied to \

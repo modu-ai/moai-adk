@@ -399,8 +399,10 @@ fn refused_without_the_liveness_proof() {
     drop(held);
 }
 
-/// AC-3 (REQ-3): a worktree with an uncommitted change, one with an unpushed commit and a
-/// reservation that records no worktree each leave the live lease refused.
+/// AC-3 (REQ-3), SPEC-20261209-card-rescue-wip AC-7 (REQ-12): a worktree with an uncommitted
+/// change leaves the live lease refused, and the refusal names `card rescue`; the same work
+/// committed is handed over with the launcher proof as `kept_commits`; and a reservation that
+/// records no worktree is refused.
 #[test]
 fn refused_without_the_worktree_proof() {
     let w = world();
@@ -409,13 +411,19 @@ fn refused_without_the_worktree_proof() {
     let before = w.dump();
 
     fs::write(w.wt.join("new.txt"), "x\n").unwrap();
-    w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    assert!(m.contains("holds 1 uncommitted change(s)"), "{m}");
+    assert!(
+        m.contains("card rescue"),
+        "the refusal names the way out: {m}"
+    );
     git_in(&w.wt, &["add", "new.txt"]);
     git_in(&w.wt, &["commit", "-q", "-m", "second"]);
-    w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
-    git_in(&w.wt, &["push", "-q", "origin", "main"]);
-    // Pushed and clean again: the same reclaim now goes through.
-    result(&w.reclaim(&sid(2), &card, "1"));
+    // Committed, on no remote, with the proof that the holder is gone: the commit stays in the
+    // worktree for the new holder and the answer names it.
+    let got = result(&w.reclaim(&sid(2), &card, "1"));
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
 
     // No worktree recorded: nothing shows that no work is left.
     let other = w.taken(&sid(3), None, "src/nowt/");
@@ -1244,30 +1252,45 @@ fn commits_inside_the_integration_branch_do_not_stop_an_early_reclaim() {
     assert_eq!(got["reservation"]["generation"], json!(2));
 }
 
-/// AC-13 (REQ-13), N and N+1: four contained commits pass, a fifth that is not in the
-/// integration branch refuses and the count names exactly that one; once it lands there too the
-/// same reclaim goes through.
+/// AC-13 (REQ-13), N and N+1, SPEC-20261209-card-rescue-wip AC-6 (REQ-11): four contained
+/// commits are no work, a fifth that is not in the integration branch is handed over with the
+/// launcher proof and `kept_commits` counts exactly that one.
 #[test]
-fn one_commit_outside_the_integration_branch_still_stops_an_early_reclaim() {
+fn one_commit_outside_the_integration_branch_is_kept_by_an_early_reclaim() {
     let w = world();
     w.commit_profile(&flow_profile("m-flow", Some("integ")));
-    let card = w.taken(&sid(1), Some(&w.wt), "src/outside/");
+    let card = w.taken_on(&sid(1), Some(&w.wt), "src/outside/", "lane");
     w.register_gone(NAME, &sid(1));
     w.lane_commits(4);
     git_in(&w.wt, &["branch", "integ", "HEAD"]);
     commit_file(&w.wt, "lane-5.txt");
     assert_eq!(w.ahead_of_remotes(), "5");
+    let head = common::git::git(&w.wt, &["rev-parse", "HEAD"]);
+
+    let got = result(&w.reclaim(&sid(2), &card, "1"));
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
+    assert_eq!(got["kept_commits"]["ids"], json!([head.trim()]), "{got}");
+}
+
+/// SPEC-20261209-card-rescue-wip AC-7 (REQ-13): with the proof missing (the launcher of the
+/// holder still runs) a live lease keeps refusing unpushed commits, with the text it always had
+/// and no word about `card rescue`: nothing is uncommitted.
+#[test]
+fn a_missing_proof_keeps_the_refusal_over_unpushed_commits() {
+    let w = world();
+    let card = w.taken(&sid(1), Some(&w.wt), "src/alive/");
+    // A registry entry with no launcher record is never proven gone.
+    w.register(NAME, Some(&sid(1)));
+    commit_file(&w.wt, "second.txt");
     let before = w.dump();
 
-    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
     assert!(
         m.contains("holds 0 uncommitted change(s) and 1 unpushed commit(s)"),
         "{m}"
     );
-
-    git_in(&w.wt, &["branch", "-f", "integ", "HEAD"]);
-    let got = result(&w.reclaim(&sid(2), &card, "1"));
-    assert_eq!(got["reservation"]["generation"], json!(2));
+    assert!(!m.contains("card rescue"), "{m}");
 }
 
 /// AC-13 (REQ-13): without a usable integration branch every commit that is on no
@@ -1300,17 +1323,13 @@ fn without_a_usable_integration_branch_an_early_reclaim_counts_every_unpushed_co
         if let Some(p) = &profile {
             w.commit_profile(p);
         }
-        let card = w.taken(&sid(1), Some(&w.wt), "src/unusable/");
+        let card = w.taken_on(&sid(1), Some(&w.wt), "src/unusable/", "lane");
         w.register_gone(NAME, &sid(1));
         w.lane_commits(4);
         // A local branch with those commits exists, but the profile does not name it.
         git_in(&w.wt, &["branch", "integ", "HEAD"]);
-        let before = w.dump();
-        let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
-        assert!(
-            m.contains("holds 0 uncommitted change(s) and 4 unpushed commit(s)"),
-            "{label}: {m}"
-        );
+        let got = result(&w.reclaim(&sid(2), &card, "1"));
+        assert_eq!(got["kept_commits"]["count"], json!(4), "{label}: {got}");
     }
 }
 
@@ -1422,27 +1441,20 @@ fn the_project_folders_integration_branch_counts_when_the_worktree_profile_has_n
     assert_eq!(got["reservation"]["generation"], json!(2));
 }
 
-/// AC-13 (REQ-13), N and N+1 for the same shape: four contained commits pass, one more that is
-/// outside the integration branch refuses and the count names exactly that one.
+/// AC-13 (REQ-13), N and N+1 for the same shape: four contained commits are no work, one more
+/// that is outside the integration branch is kept and `kept_commits` counts exactly that one.
 #[test]
-fn one_commit_outside_the_project_folders_integration_branch_still_stops_an_early_reclaim() {
+fn one_commit_outside_the_project_folders_integration_branch_is_kept_by_an_early_reclaim() {
     let w = world();
     w.commit_profile(&plain_profile());
-    let card = w.taken(&sid(1), Some(&w.wt), "src/projectoutside/");
+    let card = w.taken_on(&sid(1), Some(&w.wt), "src/projectoutside/", "lane");
     w.register_gone(NAME, &sid(1));
     w.mflow_project("integ");
     w.lane_commits(4);
     git_in(&w.wt, &["branch", "integ", "HEAD"]);
     commit_file(&w.wt, "lane-5.txt");
-    let before = w.dump();
 
-    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
-    assert!(
-        m.contains("holds 0 uncommitted change(s) and 1 unpushed commit(s)"),
-        "{m}"
-    );
-
-    git_in(&w.wt, &["branch", "-f", "integ", "HEAD"]);
     let got = result(&w.reclaim(&sid(2), &card, "1"));
-    assert_eq!(got["reservation"]["generation"], json!(2));
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
 }
