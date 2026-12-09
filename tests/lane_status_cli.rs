@@ -185,7 +185,9 @@ fn decisions() -> Value {
 
 fn git(dir: &Path, args: &[&str]) {
     let status = common::git::command()
-        .args(args)
+        // `fs::canonicalize` hands back verbatim `\\?\` paths on Windows and git refuses them
+        // as command arguments; the strip is a no-op on unix.
+        .args(args.iter().map(|arg| common::git::plain(arg)))
         .current_dir(dir)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")

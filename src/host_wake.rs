@@ -568,7 +568,9 @@ mod tests {
     /// shape, its mode set explicitly (the audit's N8 and item 12: never the
     /// real /tmp/cc-socks folder, never the umask's default). The Drop
     /// removes the folder, panic or not.
+    #[cfg(unix)]
     struct SockFolder(std::path::PathBuf);
+    #[cfg(unix)]
     impl SockFolder {
         fn new(tag: &str) -> Self {
             let path = std::path::Path::new("/tmp")
@@ -586,6 +588,7 @@ mod tests {
             self.0.join(name).display().to_string()
         }
     }
+    #[cfg(unix)]
     impl Drop for SockFolder {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -609,6 +612,7 @@ mod tests {
     /// The registry listing reads one JSON per live session (measured shape):
     /// the name answers, a socket path binds an inbox, a session without one
     /// does not, and an unreadable folder answers with the folder named.
+    #[cfg(unix)]
     #[test]
     fn the_registry_listing_reads_names_and_inboxes() {
         let socks = SockFolder::new("listing");

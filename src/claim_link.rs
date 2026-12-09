@@ -956,6 +956,17 @@ mod probe_tests {
         assert!(!names_no_git_directory("path unavailable"));
     }
 
+    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+    /// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
+    /// command argument, so the runner below strips it before spawning; the prefixes never
+    /// occur on unix, so this is a no-op there by construction.
+    fn plain(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+
     /// `git` with the fixture guards; returns trimmed stdout, panics on failure.
     pub(super) fn git(dir: &Path, args: &[&str]) -> String {
         let mut cmd = std::process::Command::new("git");
@@ -974,7 +985,7 @@ mod probe_tests {
             .env("LC_ALL", "C")
             .arg("-C")
             .arg(dir)
-            .args(args)
+            .args(args.iter().map(|arg| plain(arg)))
             .output()
             .unwrap();
         assert!(

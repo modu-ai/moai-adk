@@ -86,7 +86,11 @@ struct Fixture {
 impl Fixture {
     fn new(conflict: bool, attributes: bool) -> Self {
         let dir = tempfile::TempDir::new().unwrap();
-        let base = fs::canonicalize(dir.path()).unwrap();
+        // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the
+        // verbatim form as a command argument, so the fixture strips it (a no-op on unix).
+        let base = PathBuf::from(common::git::plain(
+            &fs::canonicalize(dir.path()).unwrap().to_string_lossy(),
+        ));
         let project = base.join("project");
         let home = base.join("home");
         let tmp = base.join("tmp");

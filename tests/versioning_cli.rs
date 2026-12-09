@@ -767,6 +767,8 @@ fn a_worktree_with_relative_pointers_reads_the_main_repositorys_tags() {
 /// Audit N6 and its surviving mutant: a tag name that is not short, plain text never
 /// reaches the output, and it does not take the place of a tag that is.
 #[test]
+// Unconstructible on Windows: the fixture writes tag files named with '<', '>', tab and CR (decision 141).
+#[cfg(unix)]
 fn hostile_tag_names_never_reach_the_output() {
     let home = TempHome::new();
     let root = TempDir::new().unwrap();

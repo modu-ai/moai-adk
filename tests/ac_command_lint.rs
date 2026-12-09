@@ -321,8 +321,15 @@ fn the_read_counter_sees_each_read_and_the_bounds_catch_a_second_read_or_a_stray
     let (report, opened) = lint_counted(&root);
     assert!(report.ok(), "{}", report.text());
     assert_eq!((report.files, report.targets), (1, 1));
-    let doc_path = format!("{root}/{}", doc("a.md"));
-    assert_eq!(opened, vec![doc_path.clone(), format!("{root}/tests/t.rs")]);
+    // The recorded opens carry the platform's separator; build the expectations with joins.
+    let doc_path = Path::new(&root).join(doc("a.md")).display().to_string();
+    assert_eq!(
+        opened,
+        vec![
+            doc_path.clone(),
+            Path::new(&root).join("tests/t.rs").display().to_string()
+        ]
+    );
     assert!(repeated_opens(&opened, report.targets).is_empty());
     assert!(outside_opens(&opened, &root).is_empty());
 

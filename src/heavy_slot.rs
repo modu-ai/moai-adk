@@ -4677,7 +4677,13 @@ mod build_folder_tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
-    /// Paths under a root that does not exist, so they stay as written.
+    /// Paths under a root that does not exist, so they stay as written. The Windows shape is
+    /// drive-lettered, because a leading `/` resolves against the current drive there and gets
+    /// rewritten; a drive that carries no such folder keeps the value as written too. Whether
+    /// the notes match on Windows is confirmed by the next Windows run (decision 141 trail).
+    #[cfg(windows)]
+    const R: &str = r"Q:\nonexistent-moai-c82";
+    #[cfg(not(windows))]
     const R: &str = "/nonexistent-moai-c82";
 
     fn here() -> Here {
@@ -4731,13 +4737,15 @@ mod build_folder_tests {
             "{n}"
         );
         assert!(
-            n.contains("inside the retired home build root /nonexistent-moai-c82/h/.moai/build;"),
+            n.contains(&format!(
+                "inside the retired home build root {R}/h/.moai/build;"
+            )),
             "{n}"
         );
         // As resolved: written by the real path of the root.
         let real = format!("{R}/real/moai/build/repo-two");
         let n = note(&real).expect("a value written by the resolved root");
-        assert!(n.contains("/nonexistent-moai-c82/real/moai/build;"), "{n}");
+        assert!(n.contains(&format!("{R}/real/moai/build;")), "{n}");
     }
 
     #[test]

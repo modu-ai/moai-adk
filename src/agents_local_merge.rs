@@ -2114,15 +2114,29 @@ mod tests {
         ));
     }
 
+    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+    /// `fs::canonicalize` hands back the verbatim form on Windows; a path spelled into file
+    /// text is the plain form a user writes, so the tests embed the stripped form and the
+    /// prefixes never occur on unix — a no-op there by construction.
+    fn plain(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+
     /// The `claude-md` preview asks this about a line after the original may be gone.
     #[test]
     fn a_line_imports_an_original_whether_or_not_the_file_is_there() {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = fs::canonicalize(tmp.path()).unwrap();
+        // The import line is spelled the way a user writes it: without the verbatim `\\?\`
+        // prefix Windows `fs::canonicalize` adds to `root`.
+        let spelled = plain(&root.display().to_string());
         for (line, rel) in [
-            (format!("@{}/AGENTS.md", root.display()), "CLAUDE.md"),
+            (format!("@{spelled}/AGENTS.md"), "CLAUDE.md"),
             (
-                format!("see @{}/AGENTS.local.md here", root.display()),
+                format!("see @{spelled}/AGENTS.local.md here"),
                 "CLAUDE.local.md",
             ),
             ("@../AGENTS.md".to_string(), ".claude/CLAUDE.md"),
@@ -2132,7 +2146,7 @@ mod tests {
             assert!(line_imports_an_original(&line, rel, &root), "{line:?}");
         }
         for line in [
-            format!("@{}/docs/AGENTS.md", root.display()),
+            format!("@{spelled}/docs/AGENTS.md"),
             "`@AGENTS.md`".to_string(),
             "@docs/AGENTS.md".to_string(),
         ] {

@@ -2976,7 +2976,10 @@ mod tests {
                 "-c",
                 "commit.gpgsign=false",
             ])
-            .args(args)
+            // Windows verbatim `\\?\` paths are refused as git arguments; plain() is a
+            // no-op on unix. The worktree path itself stays canonicalized: the product
+            // answers it back in the same form.
+            .args(args.iter().map(|arg| plain(arg)))
             .current_dir(&main);
             crate::identity::scrub_git_env(&mut cmd);
             assert!(cmd.status().unwrap().success(), "{args:?}");
@@ -3003,6 +3006,17 @@ mod tests {
         assert_eq!(read(1_048_575), 1_048_575);
         assert_eq!(read(1_048_576), 1_048_576);
         assert_eq!(read(1_048_577), 1_048_576);
+    }
+
+    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+    /// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
+    /// command argument, so the fixture runners below strip their arguments before spawning;
+    /// the prefixes never occur on unix, so this is a no-op there by construction.
+    fn plain(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
     }
 
     /// `git init -b main` for a test repository, scrubbed like every git call in `src/`
@@ -3036,7 +3050,10 @@ mod tests {
                 "-c",
                 "user.email=fixture@example.invalid",
             ])
-            .args(args)
+            // Windows verbatim `\\?\` paths are refused as git arguments; plain() is a
+            // no-op on unix. The worktree path itself stays canonicalized: the product
+            // answers it back in the same form.
+            .args(args.iter().map(|arg| plain(arg)))
             .current_dir(dir);
             crate::identity::scrub_git_env(&mut cmd);
             assert!(cmd.status().unwrap().success(), "{args:?}");
@@ -5461,6 +5478,8 @@ mod cache_key_tests {
 
     /// REQ-5: the cache goes under an absolute `TMPDIR`, under `/tmp` when it is unset or
     /// empty, and nowhere when it is relative.
+    // The premises are unix shapes (`TMPDIR`, `/tmp`, `/var/folders`); decision 137 B.
+    #[cfg(unix)]
     #[test]
     fn the_cache_base_refuses_a_relative_tmpdir() {
         assert_eq!(cache_base(None), Some(PathBuf::from("/tmp")));

@@ -5,8 +5,10 @@
 //! real binary in a temporary folder with a temporary HOME; nothing is sent to any terminal.
 mod common;
 
+#[cfg(unix)]
 use moai_cli::usage_limit::{record, Window};
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -14,6 +16,7 @@ use std::process::{Command, Stdio};
 
 const BIN: &str = crate::common::MOAI_BIN;
 /// 2026-11-19T00:00:00Z.
+#[cfg(unix)]
 const NOW: i64 = 1_795_046_400;
 const NOW_TEXT: &str = "2026-11-19T00:00:00Z";
 
@@ -586,6 +589,7 @@ fn lane_screen_reset_a_time_outside_the_years_1970_to_9999_in_utc_is_unknown() {
 
 /// A lane HOME whose usage record holds `windows`, kept in the cache folder of the `TMPDIR`
 /// `tmpdir` (the reader's `TMPDIR`: [`run_in`] gives it its `home` argument).
+#[cfg(unix)]
 fn home_with(tmpdir: &Path, windows: &[(&str, f64, i64)]) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let map: BTreeMap<String, Window> = windows
@@ -604,6 +608,7 @@ fn home_with(tmpdir: &Path, windows: &[(&str, f64, i64)]) -> tempfile::TempDir {
     home
 }
 
+#[cfg(unix)]
 #[test]
 fn lane_screen_reset_the_lane_home_record_beats_the_screen_text() {
     let resets_at = NOW + 5 * 3600 + 7;
@@ -633,6 +638,7 @@ fn lane_screen_reset_the_lane_home_record_beats_the_screen_text() {
     assert_eq!(r.result()["reset"]["unknown"], json!(true));
 }
 
+#[cfg(unix)]
 #[test]
 fn lane_screen_reset_a_window_that_is_not_at_its_limit_is_not_the_reset() {
     let cwd = tempfile::tempdir().unwrap();

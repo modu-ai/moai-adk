@@ -729,7 +729,6 @@ mod tests {
         for name in [
             plain.clone(),
             notes.clone(),
-            format!("{prefix}x\ny"),
             format!("{prefix}\u{202e}z"),
             format!("{prefix}a b"),
             format!("{prefix}{}", "a".repeat(MAX_ASIDE_SUFFIX + 1)),
@@ -738,6 +737,13 @@ mod tests {
         }
         let mut want = vec![plain, notes];
         want.sort();
+        // A control character cannot exist in a Windows name (os error 123), so the newline
+        // entry is created on unix only; the listing's plain-name filter is still exercised
+        // everywhere by the direction character, the space and the overlong name (decision 141).
+        #[cfg(unix)]
+        {
+            fs::create_dir(tmp.path().join(format!("{prefix}x\ny"))).unwrap();
+        }
         assert_eq!(asides(tmp.path()), want);
     }
 

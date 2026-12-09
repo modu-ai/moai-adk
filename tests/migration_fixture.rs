@@ -472,6 +472,9 @@ fn generic_token_content_must_be_excluded() {
         d.path().join(".moai-cli/imports/lang.json").is_file()
     );
 }
+
+// Spawns /usr/bin/mkfifo to build the fixture; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn fifo_and_traversal_are_rejected_before_read() {
     let (d, h, s) = audit_fixture();

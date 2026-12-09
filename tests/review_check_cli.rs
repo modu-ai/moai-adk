@@ -435,6 +435,8 @@ fn a_title_cannot_forge_the_machine_line() {
 
 /// Pre-audit N1: a `|` in a file name cannot break the table either.
 #[test]
+// Unconstructible on Windows: the fixture writes a file named a|b.rs (decision 141).
+#[cfg(unix)]
 fn a_path_with_a_pipe_cannot_break_the_table() {
     let (tmp, _) = repo();
     let repo_dir = tmp.path().join("repo");

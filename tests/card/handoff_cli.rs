@@ -4,9 +4,10 @@
 //! real binary against a real repository and a linked worktree. Live GitHub round trips
 //! are not_run (the built-in comment probe is exercised through RecordedTransport only).
 use crate::common;
-use moai_cli::claim::{
-    is_active, is_key, ClaimRecord, Journal, Owner, SpecRef, TaskRef, WorktreeId,
-};
+use moai_cli::claim::{is_key, ClaimRecord, Journal, Owner, SpecRef, TaskRef, WorktreeId};
+// The liveness tests that use `is_active` read `ps` and spawn /bin/sleep; decision 137 B.
+#[cfg(unix)]
+use moai_cli::claim::is_active;
 use moai_cli::contract;
 use moai_cli::forge::policy::{format_utc, Clock};
 use moai_cli::forge::transport::{Exchange, RecordedTransport};
@@ -239,6 +240,8 @@ fn publish_effect(operation_id: &str, marker: &str, state: &str) -> Value {
 
 // ---- liveness (REQ-06B-02) ----
 
+// Spawns /bin/sleep and reads `ps` output; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn liveness_reads_pid_and_start_time() {
     let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
@@ -308,6 +311,8 @@ fn liveness_ps_failure_is_indeterminate_not_dead() {
 
 /// #2349 (f) end to end: a failing `ps` must not let `claim-handoff` take over a live
 /// owner without `--force-explicit`; the owner process keeps running.
+// The live owner comes from /bin/sleep and `ps`; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn claim_handoff_with_failing_ps_stays_pending() {
     let tmp = tempfile::tempdir().unwrap();
@@ -352,6 +357,8 @@ fn claim_handoff_with_failing_ps_stays_pending() {
 
 // ---- handoff gate and transition (REQ-06B-01..05) ----
 
+// The live owner comes from /bin/sleep and `ps`; decision 137 B.
+#[cfg(unix)]
 fn live_sleep_owner() -> (Owner, std::process::Child, String) {
     let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
     let pid = child.id();
@@ -372,6 +379,8 @@ fn live_sleep_owner() -> (Owner, std::process::Child, String) {
     )
 }
 
+// The live owner comes from /bin/sleep and `ps`; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn handoff_requires_explicit_when_alive() {
     let tmp = tempfile::tempdir().unwrap();

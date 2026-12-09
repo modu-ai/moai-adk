@@ -321,7 +321,12 @@ mod tests {
             fs::create_dir_all(dir).unwrap();
             let file = dir.join(name);
             fs::write(&file, b"report").unwrap();
-            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
         };
         // `big` holds one file more than the reports `max_files` threshold; `small` holds a few
         // files of the same past-archive age under its own limit. The count comes from the
@@ -394,7 +399,12 @@ mod tests {
         for i in 0..=limit {
             let file = reports.join(format!("day-{i:04}.md"));
             fs::write(&file, b"report").unwrap();
-            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
         }
 
         let opts = Options::new(

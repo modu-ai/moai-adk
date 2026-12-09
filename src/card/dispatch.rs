@@ -1615,6 +1615,18 @@ mod tests {
         }
     }
 
+    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+    /// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
+    /// command argument (`remote add origin` reads it as a host name), so the runner below
+    /// strips it before spawning; the prefixes never occur on unix, so this is a no-op there
+    /// by construction.
+    fn plain(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+
     /// One git command in `dir` with a fixture identity; the test fails when git does.
     fn fixture_git(dir: &Path, args: &[&str]) {
         let mut cmd = std::process::Command::new("git");
@@ -1634,7 +1646,7 @@ mod tests {
             ])
             .arg("-C")
             .arg(dir)
-            .args(args)
+            .args(args.iter().map(|arg| plain(arg)))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .output()

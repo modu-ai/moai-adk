@@ -45,14 +45,6 @@ fn signed(subject: &str) -> String {
     )
 }
 
-fn git_executable() -> PathBuf {
-    let path = std::env::var_os("PATH").expect("PATH");
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|p| p.is_file())
-        .expect("a git on PATH")
-}
-
 fn envelope(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
@@ -152,7 +144,7 @@ impl World {
         all.extend_from_slice(args);
         all.extend_from_slice(&["--project", &self.p]);
         let mut cmd: Command = self.home.command(&all);
-        cmd.env("MOAI_GIT_BIN", git_executable());
+        cmd.env("MOAI_GIT_BIN", common::git::git_executable());
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
         }
