@@ -487,7 +487,7 @@ fn ignored_selected(
     rules: &[Rule],
     named: &mut Vec<Value>,
 ) -> Result<Vec<String>, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args([
         "ls-files",
         "--others",

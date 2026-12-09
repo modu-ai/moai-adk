@@ -1748,7 +1748,7 @@ fn count_secrets(project: &Path, limit: u64) -> (u64, bool) {
 /// when the project is not a git checkout or the status cannot be read.
 fn git_states(project: &Path) -> Option<Vec<(String, &'static str)>> {
     fs::symlink_metadata(project.join(".git")).ok()?;
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -2006,7 +2006,7 @@ fn stopped_walk_reason(project: &Path, limit: u64) -> String {
 /// `<project>/<rel>`; `None` when the project is a git checkout whose worktree list cannot be
 /// read. A folder that is not a git checkout has no registered worktrees.
 fn registered_worktrees_under(project: &Path, rel: &str) -> Option<usize> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -4543,7 +4543,7 @@ fn git_in(
     args: &[&str],
     paths: &[String],
 ) -> std::io::Result<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("--no-optional-locks")
         .arg("-C")

@@ -461,7 +461,7 @@ fn is_local_url(url: &str) -> bool {
 /// A read-only `git -C <dir> <args>` lookup with the inherited git environment scrubbed, stdin
 /// closed and stderr dropped; `None` when git cannot be started.
 fn git_lookup(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("-C")
         .arg(dir)
@@ -591,7 +591,7 @@ fn remote_is_on_this_computer(rest: &[String], global: &[String], dir: Option<&P
     if is_local_url(remote) {
         return !url_is_rewritten(dir, remote);
     }
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let Ok(out) = cmd
         .arg("-C")
@@ -2608,7 +2608,7 @@ fn email_of(ident: &str) -> Option<String> {
 /// `git var <name>` in `dir` with the inherited git environment scrubbed, so the probe reads
 /// the identity the repository's configuration gives; `None` on any failure.
 fn git_ident(dir: &Path, name: &str) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")
@@ -3493,7 +3493,7 @@ fn reports_git(
     args: &[&str],
     overrides: &[(String, &str)],
 ) -> Option<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     // Set after the scrub, which removes the numbered pairs. A pair carries a name that holds
     // `=`, which `-c` would split.
@@ -4296,7 +4296,7 @@ mod tests {
         // do not matter here, so only that version is compared.
         // Every git spawn runs with a scrubbed environment (#2337, tests/git_env_scrub.rs).
         let git = |args: &[&str]| {
-            let mut cmd = std::process::Command::new("git");
+            let mut cmd = std::process::Command::new(crate::program::resolve("git"));
             cmd.args(args);
             crate::identity::scrub_git_env(&mut cmd);
             cmd.output()
@@ -4726,7 +4726,7 @@ mod tests {
 
     /// Runs git in `dir` with the inherited git environment scrubbed, as every test spawn does.
     fn push_confirm_git(dir: &Path, args: &[&str]) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd.arg("-C").arg(dir).args(args).output().unwrap();
         assert!(
