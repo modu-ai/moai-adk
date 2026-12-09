@@ -609,6 +609,7 @@ mod tests {
     /// The registry listing reads one JSON per live session (measured shape):
     /// the name answers, a socket path binds an inbox, a session without one
     /// does not, and an unreadable folder answers with the folder named.
+    #[cfg(unix)]
     #[test]
     fn the_registry_listing_reads_names_and_inboxes() {
         let socks = SockFolder::new("listing");

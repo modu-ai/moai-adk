@@ -239,6 +239,8 @@ fn publish_effect(operation_id: &str, marker: &str, state: &str) -> Value {
 
 // ---- liveness (REQ-06B-02) ----
 
+// Spawns /bin/sleep and reads `ps` output; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn liveness_reads_pid_and_start_time() {
     let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
@@ -308,6 +310,8 @@ fn liveness_ps_failure_is_indeterminate_not_dead() {
 
 /// #2349 (f) end to end: a failing `ps` must not let `claim-handoff` take over a live
 /// owner without `--force-explicit`; the owner process keeps running.
+// The live owner comes from /bin/sleep and `ps`; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn claim_handoff_with_failing_ps_stays_pending() {
     let tmp = tempfile::tempdir().unwrap();
@@ -372,6 +376,8 @@ fn live_sleep_owner() -> (Owner, std::process::Child, String) {
     )
 }
 
+// The live owner comes from /bin/sleep and `ps`; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn handoff_requires_explicit_when_alive() {
     let tmp = tempfile::tempdir().unwrap();

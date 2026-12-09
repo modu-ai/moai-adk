@@ -2253,6 +2253,8 @@ fn an_unsupported_platform_stops_with_the_supported_list_and_writes_nothing() {
 
 // ---- the script's own form -----------------------------------------------------------------
 
+// Parses the script with /bin/sh -n; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn the_script_parses_as_posix_sh() {
     let r = Command::new("/bin/sh")

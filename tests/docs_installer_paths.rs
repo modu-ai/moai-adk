@@ -703,6 +703,8 @@ fn the_question_source_sentence_matches_the_installer() {
 /// What `detect_hosts` of the script leaves in `HOSTS` with `home` as HOME, a PATH of the empty
 /// folder `bin` (no `claude` command) and `CLAUDE_CONFIG_DIR` as given. The shell is
 /// `/bin/sh`; the script text is written outside `home`.
+// Runs the detect script through /bin/sh; decision 137 B.
+#[cfg(unix)]
 fn detected_hosts(
     function: &str,
     home: &std::path::Path,
@@ -742,6 +744,8 @@ fn detected_hosts(
 }
 
 // REQ-10, REQ-11, AC-6.
+// Runs the detect script through /bin/sh; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn the_installer_host_detection_follows_the_claude_config_dir() {
     the_function_extractor_finds_what_it_should();

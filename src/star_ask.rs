@@ -277,6 +277,8 @@ mod tests {
     }
 
     /// A read-only home reports the write refusal with its reason.
+    // The read-only fixture uses unix permission bits (chmod); decision 137 B.
+    #[cfg(unix)]
     #[test]
     fn a_read_only_home_reports_the_refusal() {
         let home = home();

@@ -387,6 +387,9 @@ mod tests {
         ("refuse-unreadable", "cannot be read", "읽을 수 없어요"),
     ];
 
+    // The refusal shapes include a symlinked `.moai`, which the Windows fixture cannot build
+    // (unix-only links; C-893 bundle G10 under decision 137 B).
+    #[cfg(unix)]
     #[test]
     fn the_refusal_says_nothing_was_written_and_names_the_way_out() {
         for (shape, english, korean) in WAYS {

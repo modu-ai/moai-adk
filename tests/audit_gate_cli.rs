@@ -258,6 +258,8 @@ fn unread(name: &'static str, envelope: &'static str, gate_exit: i32) -> Scenari
 /// gate error posts `failure` too and exits 1 (audit N1 — an earlier success must not survive a
 /// broken gate run). SPEC-20261130-ci-python-removal: no Python is called, and an answer that is
 /// not exactly one JSON document with `ok: true` and a state is a failure.
+// Needs /usr/bin/jq, the program the workflow step reads the gate's answer with; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn the_workflow_step_posts_the_status_the_gate_decides() {
     assert!(
