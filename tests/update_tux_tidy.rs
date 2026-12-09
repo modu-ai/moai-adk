@@ -93,7 +93,25 @@ fn age(p: &Path) {
         }
     }
     let t = SystemTime::now() - Duration::from_secs(3 * 86_400);
-    fs::File::open(p).unwrap().set_modified(t).unwrap();
+    // A write handle cannot open a directory on Unix and a read handle cannot set the time on
+    // Windows, so each side takes the handle its platform opens.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::File::options()
+            .write(true)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(p).unwrap().set_modified(t).unwrap();
+    }
 }
 
 /// A HOME with the candidates `files` (a folder with one file of that many bytes) and `empty`

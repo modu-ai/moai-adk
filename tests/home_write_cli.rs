@@ -4166,7 +4166,25 @@ fn tidy_home() -> TempHome {
     // Children first, so a folder keeps its age.
     for rel in ["cache/v1/bin", "cache/v1", "cache"] {
         let at = home.path().join(MOAI_DIR).join(rel);
-        fs::File::open(at).unwrap().set_modified(past).unwrap();
+        // A write handle cannot open a directory on Unix and a read handle cannot set the time
+        // on Windows, so each side takes the handle its platform opens.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+            const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            fs::File::options()
+                .write(true)
+                .custom_flags(BACKUP_SEMANTICS)
+                .open(&at)
+                .unwrap()
+                .set_modified(past)
+                .unwrap();
+        }
+        #[cfg(not(windows))]
+        {
+            fs::File::open(&at).unwrap().set_modified(past).unwrap();
+        }
     }
     home
 }

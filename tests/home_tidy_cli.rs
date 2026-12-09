@@ -93,9 +93,31 @@ fn result(out: &Out) -> Value {
     v["result"].clone()
 }
 
+/// Writes `t` as the modified time of a file or a directory. A write handle cannot open a
+/// directory on Unix and a read handle cannot set the time on Windows, so each side takes the
+/// handle its platform opens.
+fn set_mtime(p: &Path, t: SystemTime) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::File::options()
+            .write(true)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(p).unwrap().set_modified(t).unwrap();
+    }
+}
+
 fn set_age(p: &Path, days: u64) {
-    let t = SystemTime::now() - Duration::from_secs(days * DAY);
-    fs::File::open(p).unwrap().set_modified(t).unwrap();
+    set_mtime(p, SystemTime::now() - Duration::from_secs(days * DAY));
 }
 
 /// Gives `p` and everything under it the age `days` (children first, so a folder keeps it).
@@ -1970,7 +1992,9 @@ fn protected_a_folder_swapped_for_a_link_is_not_followed_at_removal() {
                     .unwrap()
                     .modified()
                     .unwrap();
-                fs::File::open(target.join("tool.sh"))
+                fs::File::options()
+                    .write(true)
+                    .open(target.join("tool.sh"))
                     .unwrap()
                     .set_modified(time)
                     .unwrap();
@@ -2400,8 +2424,7 @@ fn age_hours(p: &Path, hours: u64) {
             age_hours(&e.unwrap().path(), hours);
         }
     }
-    let t = SystemTime::now() - Duration::from_secs(hours * 3_600);
-    fs::File::open(p).unwrap().set_modified(t).unwrap();
+    set_mtime(p, SystemTime::now() - Duration::from_secs(hours * 3_600));
 }
 
 /// A repository outside HOME with a Go `pre-commit` hook and its hash file.
