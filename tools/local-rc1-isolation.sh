@@ -34,29 +34,29 @@ run() { local name="$1"; shift; "$BIN" "$@" > "$OUT/$name.json" 2> "$OUT/$name.e
 # --- project leg: project-plan -> project-apply (SETUP, profile) ---
 printf '{"schema_version":2,"project_id":"kit-demo","purpose":"Try moai rc.1 locally","tools":["Rust"],"development_methods":["TDD"],"hosts":["claude","codex"],"interview_revision":"kit-1"}' > "$OUT/project-request.json"
 run project-plan project-plan "$P" < "$OUT/project-request.json"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); json.dump(v["result"],open(sys.argv[2],"w"))' "$OUT/project-plan.json" "$OUT/project-plan.result.json" 2>/dev/null
-PD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_digest"])' "$OUT/project-plan.result.json" 2>/dev/null)"
+jq '.result' "$OUT/project-plan.json" > "$OUT/project-plan.result.json" 2>/dev/null
+PD="$(jq -r '.plan_digest // empty' "$OUT/project-plan.result.json" 2>/dev/null)"
 run project-apply project-apply "$P" --plan-digest "$PD" --permission-reference kit-isolation < "$OUT/project-plan.result.json"
 
 # --- project leg: generation-plan -> generation-apply (custom workflow + AGENTS.md block) ---
 WORKFLOW_REF=".moai-cli/workflows/kit-demo/"
 printf '{"protocol_version":1,"language":"en","workflow_reference":"%s","local_file":"none","workflow_id":"kit-demo","native_roles":[],"skill_projections":[]}' "$WORKFLOW_REF" > "$OUT/generation-request.json"
 run generation-plan generation-plan "$P" < "$OUT/generation-request.json"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); json.dump(v["result"],open(sys.argv[2],"w"))' "$OUT/generation-plan.json" "$OUT/generation-plan.result.json" 2>/dev/null
-GD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_digest"])' "$OUT/generation-plan.result.json" 2>/dev/null)"
+jq '.result' "$OUT/generation-plan.json" > "$OUT/generation-plan.result.json" 2>/dev/null
+GD="$(jq -r '.plan_digest // empty' "$OUT/generation-plan.result.json" 2>/dev/null)"
 run generation-apply generation-apply "$P" --plan-digest "$GD" --permission-reference kit-isolation < "$OUT/generation-plan.result.json"
 
 # --- project leg: agents-plan -> agents-apply (re-sync the block, same workflow_reference) ---
 printf '{"protocol_version":1,"language":"en","workflow_reference":"%s","local_file":"none"}' "$WORKFLOW_REF" > "$OUT/agents-request.json"
 run agents-plan agents-plan "$P" < "$OUT/agents-request.json"
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); json.dump(v["result"],open(sys.argv[2],"w"))' "$OUT/agents-plan.json" "$OUT/agents-plan.result.json" 2>/dev/null
-AD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_digest"])' "$OUT/agents-plan.result.json" 2>/dev/null)"
+jq '.result' "$OUT/agents-plan.json" > "$OUT/agents-plan.result.json" 2>/dev/null
+AD="$(jq -r '.plan_digest // empty' "$OUT/agents-plan.result.json" 2>/dev/null)"
 run agents-apply agents-apply "$P" --plan-digest "$AD" --permission-reference kit-isolation < "$OUT/agents-plan.result.json"
 
 # --- home leg: update-plan -> update-apply -> recovery-plan ---
 run update-plan update-plan "$H" "$REPO/skills/moai" < /dev/null
-python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); json.dump(v["result"],open(sys.argv[2],"w"))' "$OUT/update-plan.json" "$OUT/update-plan.result.json" 2>/dev/null
-UD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["plan_digest"])' "$OUT/update-plan.result.json" 2>/dev/null)"
+jq '.result' "$OUT/update-plan.json" > "$OUT/update-plan.result.json" 2>/dev/null
+UD="$(jq -r '.plan_digest // empty' "$OUT/update-plan.result.json" 2>/dev/null)"
 run update-apply update-apply "$H" "$REPO/skills/moai" --plan-digest "$UD" --permission-reference kit-isolation < "$OUT/update-plan.result.json"
 run recovery-plan recovery-plan "$H" < /dev/null
 
