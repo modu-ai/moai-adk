@@ -1,14 +1,14 @@
 ---
 title: 명령어
-description: 도움말 그룹별 전체 moai 명령어, 도움말 목록에서 옮겨 적음. 어느 페이지가 무엇을 설명하는지의 색인도 함께.
+description: 도움말 목록에서 옮겨 적은, 도움말 그룹별 전체 moai 명령어와 어느 페이지가 무엇을 설명하는지의 색인.
 sidebar:
   order: 2
-source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
+source_blob: "113f04f5fc8377b9c57c2a6b277368211518200a"
 ---
 
-이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 들어 있어서, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
+이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다. 같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 들어 있어서, 이 페이지와 도움말이 어긋날 수 없습니다. 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)과 `moai --help`에 있습니다.
 
-프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬(`moai card`)에 있고, GitHub는 릴리스와 CI, 릴리스 게이트를 맡습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. 자세한 내용은 [GitHub](/ko/reference/github/)를 참고하세요.
+프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬(`moai card`)에 있고, GitHub는 릴리스와 CI, 릴리스 게이트를 맡습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. 자세한 내용은 [GitHub](/ko/reference/github/)을 참고하세요.
 
 ## 시작
 
@@ -109,7 +109,6 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `home-archive-revert` | 이전 HOME 상태 폴더의 보관을 되돌립니다 |
 | `host-wake` | 호스트 어댑터로 웨이크를 한 번 수행합니다 |
 | `star-ask` | GitHub 스타를 정중히 요청합니다 |
-| `participation` | 개선 참여 답을 보거나 바꿉니다 |
 | `worktree-move-plan` | 이 클론의 워크트리 이동을 미리 봅니다 |
 | `worktree-move-apply` | 미리 본 워크트리들을 옮깁니다 |
 | `update-plan` | 갱신이 호스트 사본에 쓰는 것을 미리 봅니다 |
@@ -330,15 +329,13 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 
 ## 어느 페이지가 무엇을 설명하나
 
-각 그룹은 이 가이드의 다음 페이지에 대응합니다.
-
 | 그룹 | 설명하는 페이지 |
 | --- | --- |
-| 시작 | [세션](/ko/setup/sessions/): 실행 옵션, 역할, 세션 이름 |
+| 시작 | [세션](/ko/setup/sessions/) — 실행 옵션, 역할, 세션 이름 |
 | 프로젝트 | [프로젝트 설정](/ko/workflow/project-setup/) (project, agents, generation, language), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (spec, tdd), [카드](/ko/workflow/cards/) (card, ledger, card-import, card-summary), [문서](/ko/workflow/docs/) (docs), [Claude Code와 git 설정](/ko/setup/host-settings/) (claude-settings, secret-deny, hooks, git-hooks, go-hooks, go-settings, agents-merge), [Go 세대에서 옮기기](/ko/start/migrate-from-go/) (claude-md), [GitHub](/ko/reference/github/) (github, project-ci, labels), [검사](/ko/workflow/verify/) (check, project-check), [코드 인덱스와 검색](/ko/setup/code-map/) (index-build), [문제 진단](/ko/help/diagnose/) (check-tree) |
 | 업데이트와 이동 | [업데이트와 복구](/ko/setup/update/) (update, update-plan, update-apply, recovery, apply-recover), [Go 세대에서 옮기기](/ko/start/migrate-from-go/) (go-state, go-residue, home-state, home-retire, home-archive, layout, migrate, skills-legacy), [정리](/ko/help/cleanup/) (cleanup, tidy, reports-move), [워크트리](/ko/setup/worktrees/) (worktree-move) |
 | 키 | [키와 모델](/ko/setup/keys-and-models/) |
 | 진단 | [문제 진단](/ko/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, improve), [정리](/ko/help/cleanup/) (optimize-plan), [워크트리](/ko/setup/worktrees/) (worktree-report), [설치](/ko/start/install/) (install-inspect) |
 | 레인과 리더 | [리더와 레인 세션](/ko/workflow/team/) (leader, lane, goal, session, flow), [세션](/ko/setup/sessions/) (usage-limit), [리뷰와 머지](/ko/workflow/review-and-merge/) (audit-claim, audit-gate, release-audit-summary, trailers, bundle, gate), [GitHub](/ko/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [검사](/ko/workflow/verify/) (heavy-slot), [설치](/ko/start/install/) (build-number) |
 | 검사 | [검사](/ko/workflow/verify/) (repo-scans, flake, parity-check, run-verify), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (plan-admit), [리뷰와 머지](/ko/workflow/review-and-merge/) (review-package, review-check) |
-| 내부 | [코드 인덱스와 검색](/ko/setup/code-map/) (index-query, atlas, search, context), [파일과 폴더](/ko/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (plan-admit), [워크트리](/ko/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [정리](/ko/help/cleanup/) (hygiene), [Claude Code와 git 설정](/ko/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [문제 진단](/ko/help/diagnose/) (snapshot-describe), [검사](/ko/workflow/verify/) (cost-report) |
+| 내부 | [코드 인덱스와 검색](/ko/setup/code-map/) (index-query, atlas, search, context), [파일과 폴더](/ko/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [워크트리](/ko/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [정리](/ko/help/cleanup/) (hygiene), [Claude Code와 git 설정](/ko/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [문제 진단](/ko/help/diagnose/) (snapshot-describe), [검사](/ko/workflow/verify/) (cost-report) |

@@ -5,9 +5,7 @@ sidebar:
   order: 4
 ---
 
-`moai statusline` is the command that draws the Claude Code status line. Claude Code passes the session information on standard input, the command prints up to three lines of raw text, and Claude Code shows them as they are. The first line says who the session is and where it stands, the second says the two versions and the card flow, and the third says the usage limits. An empty line is dropped and the lines after it move up by one.
-
-This is what it looks like when the project ledger has open cards (on a narrow terminal each line shrinks to the widest form that fits):
+`moai statusline` is the command that draws the Claude Code status line. Claude Code passes the session information on standard input, the command prints up to three lines of raw text, and Claude Code shows them as they are. The first line says who the session is and where it stands, the second says the two versions and the card flow, and the third says the usage limits. An empty line is dropped and the lines after it move up by one. This is what it looks like when the project ledger has open cards (on a narrow terminal each line shrinks to the widest form that fits):
 
 ```text
 🧠 Opus high·t | 📡 anthropics/claude-code, 📮 46 🔀 0 | 🅱️ main | 🔗 #1234 pending
@@ -52,17 +50,13 @@ An item with no input drops out whole, with its separator. As the width shrinks,
 | `⛔ <n>` / `🙋 <n>` | Cards waiting for a decision / HOLD cards nobody has taken back yet. A card that was taken back or closed by merging is counted nowhere | When there is at least one of each. It stays at every width |
 | `✋ <n> (<icon> <card>)` | n cards that went past their reference time for their situation and need a hand, and the first of them (the icon is that card's stage). It counts the same cards as the suggestions of `moai card stats` | When there is at least one. It stays at every width |
 
-What the flow items mean:
-
 - `📋`: cards that were made and wait their turn.
 - `🚀`: cards a lane is working on. A card whose lease ended without being handed back is counted here too.
 - `👀`: cards that were submitted and are in review.
 - `⏳`: cards that passed review or were landed.
 - `✅`: cards landed or closed today.
 
-When the notes of the ledger cannot be read, the flow shows only as `📋 <n> 🚀 <n>` and guesses nothing. Draft cards are not on this line.
-
-The order when it narrows: the Claude Code version, then the MoAI version (with the update mark), then the left items of the flow (`📋` first, `✅` last). The `☑️ ⛔ 🙋 ✋` next to the flow stay at every width.
+When the notes of the ledger cannot be read, the flow shows only as `📋 <n> 🚀 <n>` and guesses nothing. Draft cards are not on this line. The order when it narrows: the Claude Code version, then the MoAI version (with the update mark), then the left items of the flow (`📋` first, `✅` last). The `☑️ ⛔ 🙋 ✋` next to the flow stay at every width.
 
 ## Line 3: the limits
 
@@ -73,9 +67,7 @@ The order when it narrows: the Claude Code version, then the MoAI version (with 
 | `🔋 7D <n>%` | The share used of the 7-day usage window | When the window exists. `n/a` when the share is unknown |
 | `💰 <n>.nn` | The cost up to this session (dollars, two decimals) | Only when the input has neither 5H nor 7D, and only below one million dollars |
 
-The numbers and bars say the share used. The battery icon turns to `🪫` above 70% used, and the bar fills as many of its 10 cells as the share used. The filled cells are green up to 30%, yellow up to 50%, peach up to 70% and red above. The number carries the same information, so it reads without the colors.
-
-5H and 7D can carry a reset countdown after them: `(6d 21h)`, `(1h 30m)` or `(0m)`, where 1 to 59 seconds show as `(0m)`. A window past its reset drops out of the line, and a window with an abnormally long countdown gets none.
+The numbers and bars say the share used. The battery icon turns to `🪫` above 70% used, and the bar fills as many of its 10 cells as the share used. The filled cells are green up to 30%, yellow up to 50%, peach up to 70% and red above. The number carries the same information, so it reads without the colors. 5H and 7D can carry a reset countdown after them: `(6d 21h)`, `(1h 30m)` or `(0m)`, where 1 to 59 seconds show as `(0m)`. A window past its reset drops out of the line, and a window with an abnormally long countdown gets none.
 
 ## Where to turn it on and off
 
@@ -91,13 +83,9 @@ statusline:
 ```
 
 - `theme`: the color theme. The default is `catppuccin-mocha`, and the light theme is `catppuccin-latte`.
-- `padding`: the same number as the inner padding of the `statusLine` setting of Claude Code. It is used in the width calculation.
+- `padding`: the same number as the inner padding of the `statusLine` setting of Claude Code ([Claude Code and git settings](/setup/host-settings/) shows how the `statusLine` key is merged into the project's settings). It is used in the width calculation.
 - `segments`: one switch per item. The keys are `model`, `effort_thinking`, `github`, `git_branch`, `worktree`, `pr`, `context`, `usage_5h`, `usage_7d`, `cost`, `claude_version`, `moai_version` and `cards`. A key not in the list is read as on. `.moai/statusline.local.yaml` wins over this file.
 
 ## Where the data comes from
 
 The card counts are counted from the project ledger, read only, and the Issue and pull request counts are read from a cached query (the refresh runs on its own after the render ends, so the line never waits). The git numbers are counted from local ref files alone and ask the remote nothing. When the input carries a subagent list (`tasks`), the command answers one JSONL line per agent instead of a status line.
-
-## Where to go next
-
-[Claude Code and git settings](/setup/host-settings/) shows how the `statusLine` key is merged into the project's settings, and [Commands](/reference/commands/) lists `statusline` with its help.

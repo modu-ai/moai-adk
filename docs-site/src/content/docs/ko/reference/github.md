@@ -3,14 +3,12 @@ title: GitHub
 description: moai 명령어가 GitHub에서 하는 일. 템플릿, CI 워크플로 파일, 라벨, 릴리스 풀 리퀘스트와 그 audit 상태, Issue 클레임. GitHub는 릴리스와 CI, 릴리스 게이트를 싣고, 카드 장부는 로컬에 있습니다.
 sidebar:
   order: 1
-source_blob: "4c6c9cfb48344622a740cfd041e8e79217d54526"
+source_blob: "90e99eae8bd00758baae4de1eef22c842a861ee7"
 ---
 
-MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이트를 맡는 것입니다. GitHub는 카드 장부가 아닙니다. 카드는 프로젝트의 로컬 카드 장부에 있습니다([카드](/ko/workflow/cards/) 참고). 카드의 본문, 기준, 노트, 예약이 그 카드의 상태이고, 레인은 `moai card take`로 카드를 가져갑니다.
+MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이트를 맡는 것입니다. GitHub는 일 장부가 아닙니다. 일 장부는 프로젝트의 로컬 카드 장부입니다([카드](/ko/workflow/cards/) 참고). 카드의 본문, 기준, 노트, 예약이 그 카드의 상태이고, 레인은 `moai card take`로 카드를 가져갑니다.
 
-이 저장소에서는 실제 릴리스만 GitHub에 닿습니다. 사람이 검증된 로컬 팁에서 만든 브랜치 하나, `release/v{head}.{yearweek}.{n}`을 푸시합니다. CI가 실행되는 것은 이 푸시뿐입니다. 릴리스 풀 리퀘스트 하나가 `v4`를 대상으로 올라갑니다. 이 풀 리퀘스트는 `audit-gate`와 `check-guard` 두 체크를 시작하고, 커밋을 하나도 쓰지 않은 세션의 독립 리뷰를 받습니다. 풀 리퀘스트를 카드나 레인마다 올리지 않고, 통합 브랜치로의 푸시는 GitHub에서 아무것도 실행하지 않습니다.
-
-따라서 이 페이지의 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다.
+이 저장소에서는 실제 릴리스만 GitHub에 닿습니다. 사람이 검증된 로컬 팁에서 만든 브랜치 하나, `release/v{head}.{yearweek}.{n}`을 푸시합니다. CI가 실행되는 것은 이 푸시뿐입니다. 릴리스 풀 리퀘스트 하나가 `v4`를 대상으로 올라갑니다. 이 풀 리퀘스트는 `audit-gate`와 `check-guard` 두 체크를 시작하고, 커밋을 하나도 쓰지 않은 세션의 독립 리뷰를 받습니다([리뷰와 머지](/ko/workflow/review-and-merge/) 참고). 풀 리퀘스트를 카드나 레인마다 올리지 않고, 통합 브랜치로의 푸시는 GitHub에서 아무것도 실행하지 않습니다. 이 페이지의 명령어들이 다루는 풀 리퀘스트는 바로 그 릴리스 풀 리퀘스트입니다.
 
 이 페이지의 거의 모든 명령어는 읽기 전용이거나 미리보기를 거쳐 씁니다. 읽기는 GET만 씁니다. 쓰기는 plan → apply 쌍으로 나가거나(**plan**은 미리보기를 출력하고 아무것도 쓰지 않습니다. **apply**는 정확히 미리 본 집합을, 미리보기의 다이제스트와 함께만 씁니다) 보내기 전에 의도로 기록됩니다.
 
@@ -43,13 +41,9 @@ MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이�
 - `moai queue-free <PROJECT>`는 레인이 가져갈 수 있는 열린 카드를 GitHub에서 GET으로만 읽어 나열합니다. 열린 Issue는 모두 다음 버킷 중 하나에 들어갑니다. `free`, `expired`, `unjudged`, `reserved`, `claimed`, `held`, `epics`, `blocked`입니다. `moai queue-query <PROJECT>`는 리더가 고정한 Issue 댓글에서 머지 트레인을 읽습니다.
 - `moai close-check --repo <OWNER/REPO> <ISSUE>`는 가장 최근의 `CLOSE-TABLE #<n>` 댓글을 바탕으로 Issue를 닫아도 되는지 답합니다. 답은 `close`, `keep_open`, `no_table`, `already_closed`, `uncertain`입니다. 아무것도 쓰지 않습니다.
 
-## 시간과 대기
+## 시간, 대기, 풀 리퀘스트 본문
 
-`moai card-times`는 표준 입력의 요청에서 카드 1~50개와 그 풀 리퀘스트의 서버 시각을 읽습니다. 각 단계는 `observed`(서버 시각), `absent`, `unknown` 중 하나이고, 구간은 양 끝이 모두 observed일 때만 길이를 가집니다. `moai wait --repo <OWNER/REPO> <KIND>`는 GitHub에서 조건이 성립할 때까지 기다립니다. 조건은 `ci`(헤드의 모든 워크플로 실행이 끝남), `comment`(새 댓글, 선택적으로 접두 줄 포함), `pr`(풀 리퀘스트가 그 헤드를 벗어났거나 닫힘)입니다. 시간 초과 시 `matched: false`로 답합니다.
-
-## 풀 리퀘스트 본문
-
-`moai pr-body-render <PROJECT>`는 클레임의 풀 리퀘스트 본문을 렌더링합니다. refs, 정확한 SHA, 체크 결과, 작업 마커가 들어갑니다. `moai pr-confirm <PROJECT>`는 풀 리퀘스트의 확인 응답을 기록합니다. `pr_create` 의도를 확정하고 클레임 기록을 `pr_ready`로 옮깁니다.
+`moai card-times`는 표준 입력의 요청에서 카드 1~50개와 그 풀 리퀘스트의 서버 시각을 읽습니다. 각 단계는 `observed`(서버 시각), `absent`, `unknown` 중 하나이고, 구간은 양 끝이 모두 observed일 때만 길이를 가집니다. `moai wait --repo <OWNER/REPO> <KIND>`는 GitHub에서 조건이 성립할 때까지 기다립니다. 조건은 `ci`(헤드의 모든 워크플로 실행이 끝남), `comment`(새 댓글, 선택적으로 접두 줄 포함), `pr`(풀 리퀘스트가 그 헤드를 벗어났거나 닫힘)입니다. 시간 초과 시 `matched: false`로 답합니다. `moai pr-body-render <PROJECT>`는 클레임의 풀 리퀘스트 본문을 렌더링합니다. refs, 정확한 SHA, 체크 receipt, 작업 마커가 들어갑니다. `moai pr-confirm <PROJECT>`는 풀 리퀘스트의 확인 응답을 기록합니다. `pr_create` 의도를 확정하고 클레임 기록을 `pr_ready`로 옮깁니다.
 
 ## 외부 쓰기
 
@@ -58,7 +52,3 @@ MoAI에서 GitHub의 역할은 좁습니다. 릴리스와 CI, 릴리스 게이�
 ## forge 도우미
 
 **forge**는 호스팅되는 저장소 쪽, 여기서는 GitHub을 가리키는 MoAI의 이름입니다. `moai forge-read <PROJECT>`는 Issue와 댓글을 작업으로 읽습니다(GET만). `moai forge-links-probe <PROJECT>`는 서브 이슈와 의존성 API가 한 Issue에 답하는지 살피고 링크를 계획합니다. API 쓰기 의도이거나 `Parent:`와 `Blocked-By:` 본문 줄입니다. `moai forge-report`는 한 실행의 Issue에 그 실행의 보고 댓글 하나를 만들거나 갱신합니다. 큰 출력은 본문에 싣지 않고 아티팩트 참조로 대신합니다.
-
-## 다음으로
-
-[카드](/ko/workflow/cards/)는 로컬 카드 장부를, [리뷰와 머지](/ko/workflow/review-and-merge/)는 릴리스 풀 리퀘스트가 읽는 판정을 내는 독립 리뷰를 설명합니다.

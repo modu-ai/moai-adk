@@ -1,21 +1,14 @@
 ---
 title: Agentic coding tips
-description: A parallel-sessions example — one leader window, several agent windows, and a browser review in between.
+description: A walkthrough of parallel work — one leader window, several lanes in their own worktrees, and a review by a session that wrote none of it.
 sidebar:
   order: 3
 ---
 
-## Parallel development across several sessions, reviewed in the browser
+This is what the flow looks like once your environment and permissions are set up — MoAI sets none of it up for you, and nothing on this page runs by itself.
 
-This is an example of what the flow looks like once your environment and permissions are set up — MoAI does not set any of it up for you, and nothing on this page runs by itself.
+One window becomes the leader (`moai cc -l`, session `leader-<project name>`) and each of the others becomes a lane (`moai cc -a`, session `agent-<english name>`). The leader hands one card to one lane by a cross-session message; the card carries the acceptance criteria the change will be judged by. Each lane works in its own worktree, writes only inside its card's scope, and only commits — a lane never pushes and never opens a pull request.
 
-One window is the leader (`moai cc -l`, session `leader-<project name>`) and each of the others is a lane (`moai cc -a`, session `agent-<english name>`). From there the flow runs in parallel:
+When a lane finishes, it submits its head commit in a READY note. A session that wrote none of the change then reads that exact head against the criteria and records the verdict — the author never audits. The leader lands the audited heads on the local integration branch, one at a time or two to four together in one batch, and a card closes when its head lands. Several lanes can work several cards in the same afternoon; each change is still read by someone who did not write it, and the branch moves once per landing.
 
-1. the leader hands each card to a lane by a cross-session message; the card carries the acceptance criteria it will be judged by;
-2. the lanes implement in parallel, each in its own worktree, with write scopes that do not overlap, and only commit — a lane never pushes and never opens a pull request;
-3. each lane submits its head commit in a READY note, and a session other than its author reviews that exact head — the finished pages and changes can be looked at in a browser;
-4. the leader lands the audited heads on the local integration branch, one head at a time or 2 to 4 together.
-
-![The Orca screen with one leader window and four agent windows side by side](../../../assets/orca-parallel-sessions.png)
-
-*Labels added; contents hidden.*
+Where to go next: [Leader and lane sessions](/workflow/team/) is the round that moves cards, and [Cards](/workflow/cards/) is the ledger the cards live in.
