@@ -480,3 +480,242 @@ fn failure_of_a_draft_that_cannot_be_recorded_keeps_the_exit_code() {
     assert_eq!(screen.code, Some(101), "{}", screen.text);
     assert_eq!(w.creates(), 0);
 }
+
+/// AC-3 (REQ-2, REQ-3, REQ-8, REQ-26, REQ-27): the end of `moai update` at a terminal asks the
+/// participation question once, just before the closing notice, and records what the answer
+/// means. The release layout is a temporary HOME where one scripted `--confirm` applied
+/// everything, so the next `moai update` ends "all up to date".
+mod update {
+    use super::{common, FILE};
+    use common::pty::{Screen, Terminal};
+    use common::CleanEnv as _;
+    use serde_json::Value;
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+    use tempfile::TempDir;
+
+    const QUESTION_EN: &str = "Take part in improving MoAI?";
+    const QUESTION_KO: &str = "사용자 개선 참여에 동의할까요?";
+    const DOCS: &str = "Read the official documentation:";
+
+    struct Installed {
+        _tmp: TempDir,
+        home: PathBuf,
+        exe: PathBuf,
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let target = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() {
+                copy_tree(&e.path(), &target);
+            } else {
+                fs::copy(e.path(), target).unwrap();
+            }
+        }
+    }
+
+    fn piped(fx: &Installed, args: &[&str]) -> Value {
+        let mut cmd = Command::new(&fx.exe);
+        cmd.args(args)
+            .clean_env()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &fx.home)
+            .env("LC_ALL", "C")
+            .current_dir(&fx.home);
+        let out = common::pty::output_within(&mut cmd, None);
+        let v: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|_| panic!("no envelope: {}", String::from_utf8_lossy(&out.stdout)));
+        assert_eq!(v["ok"], true, "{v}");
+        v["result"].clone()
+    }
+
+    fn release_layout() -> Installed {
+        let tmp = TempDir::new().unwrap();
+        let home = fs::canonicalize(tmp.path()).unwrap().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let version = moai_cli::home_root::path(&home).join("versions/a");
+        fs::create_dir_all(version.join("bin")).unwrap();
+        let cli = version.join("bin/moai-cli");
+        common::copy_executable(Path::new(common::MOAI_BIN), &cli);
+        let exe = version.join("bin/moai");
+        fs::hard_link(&cli, &exe).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
+        copy_tree(&repo.join("skills/moai"), &version.join("skills/moai"));
+        copy_tree(&repo.join("agents"), &version.join("agents"));
+        Installed {
+            _tmp: tmp,
+            home,
+            exe,
+        }
+    }
+
+    /// A release layout where `moai update` ends "all up to date", and no answer is recorded.
+    fn installed() -> Installed {
+        let fx = release_layout();
+        let preview = piped(&fx, &["update", "--json"]);
+        let digest = preview["plan_digest"].as_str().unwrap().to_string();
+        let applied = piped(&fx, &["update", "--confirm", &digest, "--json"]);
+        assert_eq!(applied["mode"], "applied", "{applied}");
+        // A saved model setting keeps the model step shut, so no other question stands between
+        // the rows and the participation question.
+        let launcher = moai_cli::update_models::settings_path(&fx.home);
+        fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+        fs::write(
+            &launcher,
+            r#"{"launcher":{"models":{"claude":{"model":"claude-opus-5-5","effort":"high"}}}}"#,
+        )
+        .unwrap();
+        // Receipts carry second-resolution timestamps.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert!(
+            !recorded_file(&fx).exists(),
+            "fixture: nothing recorded yet"
+        );
+        fx
+    }
+
+    fn recorded_file(fx: &Installed) -> PathBuf {
+        moai_cli::home_root::path(&fx.home).join(FILE)
+    }
+
+    fn recorded(fx: &Installed) -> Option<String> {
+        fs::read_to_string(recorded_file(fx)).ok()
+    }
+
+    /// `moai <args>` a person watches: every stream at a terminal, no colour, wide.
+    fn watched(fx: &Installed, args: &[&str], env: &[(&str, &str)]) -> Terminal {
+        let mut t = Terminal::new(&fx.exe)
+            .args(args)
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &fx.home)
+            .env("NO_COLOR", "1")
+            .env("COLUMNS", "200")
+            .cwd(&fx.home);
+        if !env.iter().any(|(k, _)| *k == "LC_ALL") {
+            t = t.env("LC_ALL", "C");
+        }
+        for (k, v) in env {
+            t = t.env(*k, *v);
+        }
+        t
+    }
+
+    fn position(screen: &Screen, needle: &str) -> usize {
+        screen
+            .text
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} is not on the screen:\n{}", screen.text))
+    }
+
+    /// The question comes once, after the rows and before the notice; Enter, `y` and `yes` in any
+    /// case record on, every other answer records off, and the end of input records nothing.
+    #[test]
+    fn update_asks_once_before_the_notice_and_records_the_answer() {
+        for (answer, want) in [
+            (&b"\n"[..], Some("on")),
+            (b"y\n", Some("on")),
+            (b"YES\n", Some("on")),
+            (b"  Yes  \n", Some("on")),
+            (b"n\n", Some("off")),
+            (b"no\n", Some("off")),
+            (b"maybe\n", Some("off")),
+            (b"\x04", None),
+        ] {
+            let fx = installed();
+            let screen = watched(&fx, &["update"], &[]).answer(answer).run();
+            let case = format!("answer {answer:?}");
+            assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
+            assert_eq!(screen.text.matches(QUESTION_EN).count(), 1, "{case}");
+            assert!(
+                position(&screen, QUESTION_EN) < position(&screen, DOCS),
+                "{case}: the question comes before the notice:\n{}",
+                screen.text
+            );
+            match (want, recorded(&fx)) {
+                (Some(word), Some(file)) => assert!(
+                    file.contains(&format!("\"enabled\":{}", word == "on")),
+                    "{case}: {file}"
+                ),
+                (None, None) => {}
+                (want, got) => panic!("{case}: wanted {want:?}, the file holds {got:?}"),
+            }
+            // The question is asked once: the next run has an answer, or asks again after EOF.
+            if want.is_some() {
+                let again = watched(&fx, &["update"], &[]).run();
+                assert!(!again.text.contains(QUESTION_EN), "{case}: {}", again.text);
+            }
+        }
+    }
+
+    /// REQ-26: the question and the notice speak the language the notice settled.
+    #[test]
+    fn update_asks_in_the_language_of_the_notice() {
+        let fx = installed();
+        let screen = watched(&fx, &["update"], &[("MOAI_LANG", "ko")])
+            .answer(b"\n")
+            .run();
+        assert!(
+            position(&screen, QUESTION_KO) < position(&screen, "공식 문서는"),
+            "{}",
+            screen.text
+        );
+        assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
+    }
+
+    /// REQ-3, REQ-8, REQ-10: nothing is asked and nothing is written when an answer is there,
+    /// when the run is no person's, or when the update did not end finished.
+    #[test]
+    fn update_asks_nothing_when_it_must_not() {
+        // An answer is already recorded: it stays and no question is asked.
+        let fx = installed();
+        piped(&fx, &["participation", "off"]);
+        let screen = watched(&fx, &["update"], &[]).run();
+        assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
+        assert!(screen.text.contains(DOCS), "{}", screen.text);
+        assert!(recorded(&fx).unwrap().contains("\"enabled\":false"));
+
+        // Runs that are no person's, each in a HOME with no answer.
+        let fx = installed();
+        let silent: [(&str, &[&str], Vec<(&str, &str)>, bool); 6] = [
+            ("pipe", &["update"], vec![], true),
+            ("--json", &["update", "--json"], vec![], false),
+            ("quiet", &["update"], vec![("MOAI_OUTPUT", "quiet")], false),
+            ("CI", &["update"], vec![("CI", "1")], false),
+            ("CLAUDECODE", &["update"], vec![("CLAUDECODE", "1")], false),
+            (
+                "agent child",
+                &["update"],
+                vec![("CLAUDE_CODE_CHILD_SESSION", "1")],
+                false,
+            ),
+        ];
+        for (case, args, env, no_terminal_stdin) in silent {
+            let mut t = watched(&fx, args, &env);
+            if no_terminal_stdin {
+                t = t.stdin_not_a_terminal();
+            }
+            let screen = t.run();
+            assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
+            assert!(
+                !screen.text.contains(QUESTION_EN),
+                "{case}: {}",
+                screen.text
+            );
+            assert_eq!(recorded(&fx), None, "{case}");
+        }
+
+        // A run that ends with a question left to the person is not finished: an apply answered
+        // with no ends without the notice and without the participation question.
+        let fx = release_layout();
+        let screen = watched(&fx, &["update"], &[]).answer(b"n\n").run();
+        assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
+        assert!(!screen.text.contains(DOCS), "{}", screen.text);
+        assert_eq!(recorded(&fx), None);
+    }
+}

@@ -252,10 +252,16 @@ pub fn consent_question(lang: &str) -> &'static str {
     }
 }
 
+/// Whether the question would be asked: no answer is recorded and the HOME state folder is there
+/// to hold one.
+pub fn consent_wanted(home: &Path) -> bool {
+    matches!(read(home), Ok(None)) && crate::home_root::path(home).is_dir()
+}
+
 /// Asks the participation question once: only when no answer is recorded, and records nothing at
 /// the end of input. The caller has checked that the run is interactive.
 pub fn ask_consent(home: &Path, lang: &str, input: &mut dyn BufRead, out: &mut dyn Write) {
-    if !matches!(read(home), Ok(None)) || !crate::home_root::path(home).is_dir() {
+    if !consent_wanted(home) {
         return;
     }
     let _ = write!(out, "{}", consent_question(lang));

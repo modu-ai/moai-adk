@@ -3441,10 +3441,11 @@ fn run_program() -> ExitCode {
         Ok(_) if hook_mode => ExitCode::SUCCESS,
         Ok(result) if screens => {
             let view = moai_cli::update_tux::view_for(moai_cli::ui::Stream::Stdout);
-            print!(
-                "{}",
-                moai_cli::update_tux::screen(&result, moai_cli::update_tux::asked(), &view)
-            );
+            moai_cli::update_tux::show(&moai_cli::update_tux::screen(
+                &result,
+                moai_cli::update_tux::asked(),
+                &view,
+            ));
             // The screen shows what was done and how to undo it; a part left undone exits 1.
             if moai_cli::update::part_left_undone(&result) {
                 ExitCode::from(1)

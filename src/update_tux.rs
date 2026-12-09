@@ -109,6 +109,35 @@ thread_local! {
         const { std::cell::Cell::new(None) };
     /// The apply of this thread passed over a file the result does not name.
     static LEFT_IN_PLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the closing notice starts in the last screen text of this thread.
+    static NOTICE_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Prints a screen text. Where the text carries the closing notice, the participation question
+/// (SPEC-20261208-improvement-participation REQ-2, REQ-26) is asked just before it, when the run
+/// is a person's and no answer is recorded yet.
+pub fn show(text: &str) {
+    use std::io::Write;
+    let at = NOTICE_AT
+        .with(std::cell::Cell::get)
+        .filter(|i| text.is_char_boundary(*i));
+    let (Some(at), Some(code)) = (at, NOTICE_LANGUAGE.with(std::cell::Cell::get)) else {
+        print!("{text}");
+        return;
+    };
+    print!("{}", &text[..at]);
+    let args: Vec<String> = std::env::args().collect();
+    let person = crate::participation::Run::of_this_process(&args, false).interactive();
+    if let (true, Ok(home)) = (person, crate::key_vault::home()) {
+        if crate::participation::consent_wanted(&home) {
+            println!();
+            let stdin = std::io::stdin();
+            let mut out = std::io::stdout();
+            crate::participation::ask_consent(&home, code, &mut stdin.lock(), &mut out);
+            let _ = out.flush();
+        }
+    }
+    print!("{}", &text[at..]);
 }
 
 /// The notice language a language tag stands for: the part before the first `-`, `_`, `.` or
@@ -2597,6 +2626,7 @@ impl Out<'_> {
         if !nothing_waits(v) {
             return;
         }
+        NOTICE_AT.with(|c| c.set(Some(self.buf.len())));
         self.blank();
         for line in notice_lines(code) {
             self.buf.push_str(line);
@@ -2805,6 +2835,7 @@ pub fn question(preview: &Value, view: &View) -> String {
 
 /// The screen printed on stdout when the command ends.
 pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
+    NOTICE_AT.with(|c| c.set(None));
     if result["mode"].as_str() == Some("applied") {
         return applied(result, view);
     }
