@@ -616,9 +616,14 @@ enum Action {
     /// case and a `:<12hex>` worktree suffix are ignored), and when the card is not in review. A
     /// `ready` card takes the assignment only for the reviewer of a PASS verdict of the card
     /// (`conflict` for any other identity); no other state does.
+    /// Refused too (`conflict`, reason `commit_author`) when the identity wrote a commit of the
+    /// card's READY range (a `Moai-Session` trailer in `base..head`); a range whose authors cannot
+    /// be read refuses nothing and the answer carries a `warnings` line instead.
     /// Refused too when the value is not a session identity, a lane name such as `agent-4`
     /// included: a session id (hex digits and dashes, 8 to 64 characters), optionally followed
     /// by `:` and 12 hex digits. Nothing is written then.
+    /// `card review` and `card submit` assign the first candidate of `card auditor-candidates` by
+    /// themselves (event actor `auto`); this command is for the leader's own pick.
     Assign {
         /// The card, `C-12`.
         card: String,
@@ -632,6 +637,28 @@ enum Action {
         #[arg(long, default_value = ".")]
         project: PathBuf,
         /// The HOME to use (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Reads the ledger only. List the lanes that may audit a card, and why the others may not
+    ///
+    /// Reads the ledger only. The ledger is opened read-only and nothing is written. Prints
+    /// `candidates` (a lane, its session and its `open_assigned` count, fewest open reviews first,
+    /// then by lane name), `excluded` (each other registered agent lane with the first reason:
+    /// `lease_ended`, `no_session_id`, `author`, `commit_author`, `no_ready_range`,
+    /// `range_unreadable` or `busy`), the card's READY `range`, and `assigned`, the auditor it has.
+    /// A lane is judged by all its sessions: one that ever held the card's reservation (any
+    /// generation, status or reclaim) or wrote a commit of the READY range is never a candidate. It
+    /// is the same rule `card review` uses to assign an auditor by itself and the one
+    /// `card orchestrate plan` lists under `audit`.
+    #[command(name = "auditor-candidates")]
+    AuditCandidates {
+        /// The card, `C-12`.
+        card: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
     },
@@ -2152,6 +2179,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => moai_cli::card::roles::assign(&project, &resolve_home(home)?, &card, &auditor, &by),
+        Action::AuditCandidates {
+            card,
+            project,
+            home,
+        } => moai_cli::card::auditor_candidates::candidates(&project, &resolve_home(home)?, &card),
         Action::Spec {
             card,
             spec,
