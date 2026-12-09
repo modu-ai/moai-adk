@@ -1078,6 +1078,8 @@ fn claim_journal_torn_write_recovers() {
 }
 
 #[test]
+// Unconstructible on Windows: the precondition needs a real symlink, and a junction is not one to symlink_metadata (decision 141).
+#[cfg(unix)]
 fn claim_symlink_journal_rejected() {
     let tmp = tempfile::tempdir().unwrap();
     let real = tmp.path().join("claims-real");

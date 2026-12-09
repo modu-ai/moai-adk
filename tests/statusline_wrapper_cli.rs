@@ -16,6 +16,8 @@
 //! forbids opening it. The wrapper's static form (one `command -v`, no sourcing, no
 //! temporary file) stays pinned by `only_moai_cli_is_looked_up_on_path…`.
 
+#![cfg(unix)]
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};

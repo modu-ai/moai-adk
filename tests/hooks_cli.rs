@@ -2245,6 +2245,8 @@ fn green_lock_bash_reads_dash_names_after_double_dash() {
 /// still protected when the word is written as it is: the word is read literally as well as
 /// matched as a pattern.
 #[test]
+// Unconstructible on Windows: the fixture writes files named with '*' and '?' (decision 141).
+#[cfg(unix)]
 fn green_lock_bash_reads_locked_names_with_pattern_characters() {
     let repo = GreenRepo::new("green");
     repo.lock_only(&[
