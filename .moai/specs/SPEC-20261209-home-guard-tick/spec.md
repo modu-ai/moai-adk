@@ -1,9 +1,11 @@
 ---
 id: SPEC-20261209-home-guard-tick
 title: "HOME 가드가 Linux에서 HOME 쓰기를 놓쳐요: find -newer가 같은 시계 틱에 쓴 파일을 못 봐요"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-09, basis: "USER-DECISION C-909 — 리더가 위임 결정 131(결정 로그 152행)으로 승인, moai spec show의 digest를 직접 읽어 확인", digest: "sha256:23ffd91436f3f73fc452b5b58892d2e4f1a6b551a01005b516f77544e7abf17b"}
 revision: 1
 created: 2026-12-09
+parent: null
 ---
 
 # HOME 가드가 Linux에서 HOME 쓰기를 놓쳐요: find -newer가 같은 시계 틱에 쓴 파일을 못 봐요
@@ -21,6 +23,11 @@ none: 사용자 문서 변화는 없다. 래퍼의 계약(시작 줄 주석)과 
 - 가드를 약하게 만드는 방식(허용 목록 추가, 검사 생략)은 하지 않는다(카드 금지, 리더 디스패치).
 - 기준 파일보다 오래된 시각으로 일부러 쓰는 파일(backdated write)을 잡는 확장은 이 카드 밖이다(틱 대기로도 못 잡는 별개 구멍).
 - macOS에서 Linux 결과를 주장하지 않는다: Linux 증거는 CI 로그 또는 Linux 실행 기록으로 낸다.
+
+## Interview
+
+- Q1: 이 변경을 승인할 것인가 — ref 생성 뒤 틱 대기, 상한 2초 소진 시 기존 비교(가드 약화 없음), tier 2? → A: 승인. 위임 결정 131로 리더가 기록했어요(USER-DECISION C-909 노트, 결정 로그 152행; digest sha256:23ffd91436f3f73fc452b5b58892d2e4f1a6b551a01005b516f77544e7abf17b를 리더가 `moai spec show`로 직접 읽어 확인).
+- Q2: Linux 실측 증거는 어떻게 낼 것인가? → A: 컨테이너 실행 기록 또는 다음 release run의 linux 체크 로그. Mac에서 Linux 결과를 주장하지 않는다(리더 디스패치).
 
 ## Requirements
 
