@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261209-lane-name-resume
 title: "Restarting a lane resumes the name and session of a finished lane that still holds a card"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+approval:
+  by: user
+  at: 2026-12-09
+  basis: "사용자 선택(리더 채팅, 위임 결정 131), 결정 로그 147행, 카드 노트 13850: 기본값대로 승인(Q1~Q4), head 2ddfe406e0b38b21f59fea5327a0caa9db43dbc0"
+  digest: sha256:44cd2c5f5d987b0ad8b66748a99951c0efb52f1c8a6f4a6a46b10737354177af
 ---
 
 # Restarting a lane resumes the name and session of a finished lane that still holds a card
@@ -72,6 +77,7 @@ resuming agent-priscilla (session 0f1e…, card C-<번호> review) from its ende
 4. 런처 조립: `src/session/machine_names.rs`와 `src/main.rs`에 done-워크트리 거절 → 자격 훑기(하나면 이어받기, 둘 이상이면 거절) → 오늘의 후보 경로 순으로 넣고, 역할 시작의 설정 폴더 한 줄과 dry-run 계획을 더해요.
 5. 설정 폴더 기록·경고: `src/ops/session_register.rs`가 항목에 호출자의 `CLAUDE_CONFIG_DIR`(절대)을 적고, `src/lane_registry.rs`의 `lane_check`가 호출자 폴더와 비교해 답과 한 줄 경고를 내요.
 6. `cargo fmt --all` 뒤 `moai check affected --card` 영수증, 가드 뮤턴트(러너 이름·자격 근거), READY.
+7. 위험 경로 실측(리더 요청, READY 전): 임시 HOME과 임시 저장소에서 실제 `moai` 바이너리로 세 가지를 돌려요 — 끝난 레인 하나(자동 이어받기 한 줄), 끝난 레인 둘(목록 거절), done 카드 워크트리에서의 시작(거절). 결과는 SPEC Result에 적어요.
 
 ## Risks
 
