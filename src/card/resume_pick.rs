@@ -69,15 +69,17 @@ pub fn refusal_lines(candidates: &[Candidate]) -> String {
 
 /// The ledger of the project the folder `project` belongs to, opened read-only, the way
 /// [`crate::lane_registry::held_lane_names`] opens it. `Ok(None)` when the project has no
-/// profile or no ledger (no cards to read); `Err` names what could not be read.
-fn open_ledger(project: &Path) -> Result<Option<crate::ledger::ReadLedger>, String> {
+/// profile or no ledger (no cards to read); `Err` names what could not be read. `home`
+/// names the HOME the ledger lives under; `None` resolves it from the environment, the way
+/// the launcher runs.
+fn open_ledger_at(project: &Path, home: Option<&Path>) -> Result<Option<crate::ledger::ReadLedger>, String> {
     let ledger = |why: String| format!("card ledger cannot be read: {why}");
-    let root =
-        crate::lane_registry::worktree_of(project).map_or_else(|| project.to_path_buf(), PathBuf::from);
+    let root = crate::lane_registry::worktree_of(project)
+        .map_or_else(|| project.to_path_buf(), PathBuf::from);
     let Some(id) = crate::project_id::read(&root).map_err(ledger)? else {
         return Ok(None);
     };
-    let home = crate::ledger::command::resolve_home(None).map_err(ledger)?;
+    let home = crate::ledger::command::resolve_home(home.map(PathBuf::from)).map_err(ledger)?;
     match crate::ledger::open_read_only(&home, &id) {
         Ok(opened) => Ok(Some(opened)),
         Err(crate::ledger::LedgerError::Absent) => Ok(None),
@@ -90,12 +92,18 @@ fn open_ledger(project: &Path) -> Result<Option<crate::ledger::ReadLedger>, Stri
 /// holder session answers gone to the launcher-exit proof, and the holder's registry name is
 /// a valid session name. The whole registry is judged once first, so an unreadable one is
 /// `Err` naming it — never a silent no (REQ-2). Reads only.
-pub fn scan(project: &Path, _now: i64) -> Result<Pick, String> {
+pub fn scan(project: &Path, now: i64) -> Result<Pick, String> {
+    scan_at(project, None, now)
+}
+
+/// [`scan`] with the ledger HOME named, for a caller that runs outside the launcher's
+/// environment (the card tests judge a fixture ledger this way).
+pub fn scan_at(project: &Path, home: Option<&Path>, _now: i64) -> Result<Pick, String> {
     // `_now` stays in the signature because the callers judge at one moment; the
     // qualification itself is the launcher-exit proof alone and does not read the registry
     // lease (D-1).
     crate::lane_registry::session_entries(project)?;
-    let Some(opened) = open_ledger(project)? else {
+    let Some(opened) = open_ledger_at(project, home)? else {
         return Ok(Pick::None);
     };
     let mut stmt = opened
@@ -152,7 +160,7 @@ pub fn scan(project: &Path, _now: i64) -> Result<Pick, String> {
 /// refusal needs its record. Reads only.
 pub fn finished_worktree_conflict(project: &Path) -> Option<(String, String)> {
     let running = crate::lane_registry::running_worktree()?;
-    let Some(opened) = open_ledger(project).ok()? else {
+    let Some(opened) = open_ledger_at(project, None).ok()? else {
         return None;
     };
     let mut stmt = opened

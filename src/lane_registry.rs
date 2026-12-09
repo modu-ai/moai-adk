@@ -1008,7 +1008,9 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         Err(e) => Some(e),
     };
     match is_live(&dir, name, now) {
-        Ok(true) => attach_mismatch(json!({"status": "lane", "name": name, "basis": "registry_lease"})),
+        Ok(true) => {
+            attach_mismatch(json!({"status": "lane", "name": name, "basis": "registry_lease"}))
+        }
         Ok(false) => not_lane(lock_error.unwrap_or_else(|| {
             "no live lock of this name is held and no registry entry of it has a running lease"
                 .into()
@@ -1042,7 +1044,10 @@ fn entry_config_dir_of(dir: &Path, name: &str) -> Option<String> {
         let Some(recorded) = v["config_dir"].as_str() else {
             continue;
         };
-        if best.as_ref().is_none_or(|(lease, _)| item.entry.lease_until > *lease) {
+        if best
+            .as_ref()
+            .is_none_or(|(lease, _)| item.entry.lease_until > *lease)
+        {
             best = Some((item.entry.lease_until, recorded.to_string()));
         }
     }

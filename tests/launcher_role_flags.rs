@@ -986,11 +986,18 @@ mod config_folder {
             assert!(seen.is_some(), "{flag}: the host ran");
             let stderr = String::from_utf8_lossy(&out.stderr);
             let pin = pinned_folder(&f).display().to_string();
-            let lines: Vec<&str> = stderr.lines().filter(|l| l.contains(&pin)).collect();
+            let lines: Vec<&str> = stderr
+                .lines()
+                .filter(|l| l.starts_with("moai: config folder "))
+                .collect();
             assert_eq!(
                 lines.len(),
                 1,
                 "one stderr line names the resolved folder: {stderr:?}"
+            );
+            assert!(
+                lines[0].contains(&pin),
+                "the folder line names the pin: {stderr:?}"
             );
         }
     }
@@ -1041,29 +1048,36 @@ mod config_folder {
     }
 
     /// AC-9 (REQ-10): a configuration folder that cannot be resolved prints the reason in the
-    /// line's place, and the launch goes on.
+    /// line's place, and the line itself stops nothing: the launch goes on to its own checks,
+    /// which answer as they did before — an empty or relative `CLAUDE_CONFIG_DIR` is refused
+    /// by the user-scope settings gate, the refusal it already gave before this change.
     #[test]
-    fn an_unresolvable_folder_prints_the_reason_and_continues() {
+    fn an_unresolvable_folder_prints_the_reason_and_todays_refusal_stands() {
         let f = Fixture::new("unresolvableproj");
         let mut cmd = f.command(&["cc", "-l"]);
         // Beside `MOAI_ACCOUNT_HOME` naming the temporary HOME, a relative
-        // `CLAUDE_CONFIG_DIR` is refused by the resolver (`host_home::variable_dir`).
+        // `CLAUDE_CONFIG_DIR` is refused by the resolver (`host_home::variable_dir`) and
+        // by the settings gate after it.
         cmd.env("MOAI_ACCOUNT_HOME", f.home.path())
             .env("CLAUDE_CONFIG_DIR", "claude-config-relative");
         let out = cmd.output().unwrap();
-        assert!(out.status.success(), "{}", text(&out));
-        let seen = fs::read_to_string(&f.args_file)
-            .ok()
-            .map(|s| s.lines().map(str::to_string).collect::<Vec<_>>());
-        assert!(seen.is_some(), "the host started: {}", text(&out));
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
         let stderr = String::from_utf8_lossy(&out.stderr);
+        let reason = stderr
+            .lines()
+            .find(|l| l.starts_with("moai: config folder cannot be resolved"))
+            .unwrap_or_else(|| panic!("the line names the reason: {stderr:?}"));
         assert!(
-            stderr.lines().any(|l| l.contains("CLAUDE_CONFIG_DIR")),
-            "the line names the reason: {stderr:?}"
+            reason.contains("CLAUDE_CONFIG_DIR"),
+            "the reason names the variable: {reason}"
         );
         assert!(
-            !stderr.contains(&folder(&f)),
+            !reason.contains(&folder(&f)),
             "no folder is named where the reason stands: {stderr:?}"
+        );
+        assert!(
+            stderr.contains("user-scope claude settings refused"),
+            "the refusal is today's settings gate, not the line: {stderr:?}"
         );
     }
 

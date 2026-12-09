@@ -473,6 +473,7 @@ mod resume_pick {
         fn launch(&self, args: &[&str]) -> Command {
             let mut cmd = Command::new(crate::common::MOAI_BIN);
             cmd.args(args)
+                .current_dir(&self.project)
                 .env("HOME", self.home())
                 .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
                 .env(
@@ -887,7 +888,13 @@ mod resume_pick {
         let mut l = moai_cli::ledger::open_write(&f.home(), PROJECT_ID).unwrap();
         l.with_write_tx(|tx, _| {
             tx.execute_batch(&format!(
-                "UPDATE card SET state = '{state}', closed_at = unixepoch() WHERE card_id = {id};"
+                "UPDATE card_ac SET status = 'met', evidence_ref = 'test' WHERE card_id = {id}; \
+                 INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES ('card.landed:{id}:test', unixepoch(), 'test', {id}, 'card.landed', '{{}}'); \
+                 UPDATE card SET state = 'ready' WHERE card_id = {id}; \
+                 UPDATE card SET state = 'active' WHERE card_id = {id}; \
+                 UPDATE card SET state = 'review' WHERE card_id = {id}; \
+                 UPDATE card SET state = '{state}', closed_at = unixepoch() WHERE card_id = {id};"
             ))?;
             Ok(())
         })

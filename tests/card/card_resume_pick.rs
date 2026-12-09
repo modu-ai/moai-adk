@@ -173,7 +173,8 @@ fn the_pick_answers_one_where_the_launcher_exit_proof_answers_gone() {
         "the registry lease still runs: {} > {now}",
         trace.lease_until
     );
-    let pick = resume_pick::scan(&w.project, now).expect("the scan reads the ledger");
+    let pick = resume_pick::scan_at(&w.project, Some(w.home.path()), now)
+        .expect("the scan reads the ledger");
     match pick {
         Pick::One(c) => {
             assert_eq!(c.card, card, "the qualifying card is named");
@@ -201,7 +202,8 @@ fn a_held_launcher_lock_is_not_gone_and_not_offered() {
         Liveness::Alive,
         "the lock held keeps the holder alive"
     );
-    let pick = resume_pick::scan(&w.project, now).expect("the scan reads the ledger");
+    let pick = resume_pick::scan_at(&w.project, Some(w.home.path()), now)
+        .expect("the scan reads the ledger");
     assert!(
         matches!(pick, Pick::None),
         "an alive holder is never offered: {pick:?}"
@@ -221,7 +223,8 @@ fn a_session_register_only_session_never_qualifies() {
     let (live, live_file) = w.proof_inputs(&sid(1));
     assert_eq!(live, Liveness::LauncherExited, "no lock is held");
     assert!(!live_file, "no launcher lock file exists");
-    let pick = resume_pick::scan(&w.project, now).expect("the scan reads the ledger");
+    let pick = resume_pick::scan_at(&w.project, Some(w.home.path()), now)
+        .expect("the scan reads the ledger");
     assert!(
         matches!(pick, Pick::None),
         "a session without a launcher lock file never qualifies: {pick:?}"
@@ -232,6 +235,7 @@ fn a_session_register_only_session_never_qualifies() {
 #[test]
 fn a_ledger_with_no_held_reservation_picks_none() {
     let w = world();
-    let pick = resume_pick::scan(&w.project, w.now()).expect("the scan reads the ledger");
+    let pick = resume_pick::scan_at(&w.project, Some(w.home.path()), w.now())
+        .expect("the scan reads the ledger");
     assert!(matches!(pick, Pick::None), "no card, no pick: {pick:?}");
 }

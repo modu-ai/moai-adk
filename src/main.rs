@@ -1301,8 +1301,7 @@ fn launch(
     if o.agent {
         let here = std::env::current_dir()
             .map_err(|_| "the current directory is unreadable".to_string())?;
-        if let Some((card, state)) =
-            moai_cli::card::resume_pick::finished_worktree_conflict(&here)
+        if let Some((card, state)) = moai_cli::card::resume_pick::finished_worktree_conflict(&here)
         {
             return Err(format!(
                 "cannot start a lane here: {card} ({state}) recorded this folder as its reservation worktree"
@@ -1370,9 +1369,9 @@ fn launch(
     // names the reason in that line's place, and the launch goes on. A dry run prints the
     // same line (REQ-11), and the resolution writes nothing.
     if first_input.is_some() {
-        match moai_cli::home_workdir::home().and_then(|home| {
-            moai_cli::host_home::resolve(moai_cli::host_home::Host::Claude, &home)
-        }) {
+        match moai_cli::home_workdir::home()
+            .and_then(|home| moai_cli::host_home::resolve(moai_cli::host_home::Host::Claude, &home))
+        {
             Ok(dir) => eprintln!("moai: config folder {}", dir.display()),
             Err(reason) => eprintln!("moai: config folder cannot be resolved: {reason}"),
         }
