@@ -33,7 +33,7 @@ Each point below is something the `moai` command or the skill does today; the co
 - **Parallel work without collisions.** One card is held by one session in its own worktree, with a write scope that is checked before every write.
 - **Cost and host choice.** `moai cc` starts Claude Code; `moai glm` starts the same session on z.ai GLM, with keys kept in moai's own key vault.
 - **A code map.** `moai index-build` builds an index of the repository that the skill uses to find code.
-- **Your language.** The conversation language is one of English, 한국어, 日本語 or 中文, chosen at install or with `moai language-setup`; everything the commands print stays English.
+- **Your language.** The conversation language is one of English, 한국어, 日本語 or 中文, chosen at install (a menu or `--language`) and asked again when a project's profile is set up; everything the commands print stays English.
 
 ## How it works
 
