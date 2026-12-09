@@ -246,3 +246,150 @@ fn ac3_names_prints_the_names_of_this_project() {
     assert!(!out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("git repository"), "{}", text(&out));
 }
+
+/// SPEC-20261209-lane-name-resume AC-7, AC-8 (REQ-7, REQ-8): every newly written registry
+/// entry records the caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute),
+/// and `session-register --lane-check` on a lane whose recorded folder differs from the
+/// caller's names the mismatch in the answer and prints one line that says messages cannot
+/// reach that lane; the caller's own folder, and an entry recorded without a folder, say
+/// nothing.
+mod config_dir {
+    use super::*;
+
+    /// Two absolute configuration folders of the fixture, `a` and `b`.
+    fn config_folders(f: &Fixture) -> (PathBuf, PathBuf) {
+        let a = f._root.path().join("config-a");
+        let b = f._root.path().join("config-b");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        (a, b)
+    }
+
+    /// Runs `session-register` with the caller's configuration folder set. Under the
+    /// temporary HOME the relocation variable counts only beside `MOAI_ACCOUNT_HOME` naming
+    /// that HOME (`host_home::resolve`), so both go into the environment.
+    fn run_with_config(f: &Fixture, args: &[&str], config_dir: &Path) -> (Output, Value) {
+        let mut cmd = Command::new(common::MOAI_BIN);
+        cmd.arg("session-register")
+            .args(args)
+            .current_dir(&f.repo)
+            .clean_env()
+            .env("HOME", &f.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("MOAI_ACCOUNT_HOME", &f.home)
+            .env("CLAUDE_CONFIG_DIR", config_dir);
+        let out = cmd.output().unwrap();
+        let v = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out, v)
+    }
+
+    /// The entry file written for `name`.
+    fn entry_of(f: &Fixture, name: &str) -> PathBuf {
+        moai_cli::lane_registry::entry_file(&f.sessions(), name)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| panic!("no entry for {name}"))
+    }
+
+    /// Every string value in `v`, at any depth.
+    fn string_values(v: &Value) -> Vec<&str> {
+        match v {
+            Value::String(s) => vec![s.as_str()],
+            Value::Array(a) => a.iter().flat_map(string_values).collect(),
+            Value::Object(o) => o.values().flat_map(string_values).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Rewrites the entry file without the recorded configuration folder: what an entry
+    /// written before the folder was recorded looks like.
+    fn drop_recorded_config_folder(file: &Path, folder: &str) {
+        let mut entry: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        if let Some(map) = entry.as_object_mut() {
+            let doomed: Vec<String> = map
+                .iter()
+                .filter(|(_, v)| v.as_str() == Some(folder))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for k in doomed {
+                map.remove(&k);
+            }
+        }
+        fs::write(file, serde_json::to_vec(&entry).unwrap()).unwrap();
+    }
+
+    /// AC-7 (REQ-7): a newly written registry entry records the caller's resolved
+    /// configuration folder, the absolute `CLAUDE_CONFIG_DIR` of the registering session.
+    #[test]
+    fn ac7_a_new_entry_records_the_callers_config_folder() {
+        let f = Fixture::new("demo");
+        let (a, _) = config_folders(&f);
+        let (out, _) = run_with_config(
+            &f,
+            &["--name", "demo-agent-ben", f.repo.to_str().unwrap()],
+            &a,
+        );
+        assert!(out.status.success(), "{}", text(&out));
+        let entry: Value =
+            serde_json::from_str(&fs::read_to_string(entry_of(&f, "demo-agent-ben")).unwrap())
+                .unwrap();
+        assert!(
+            string_values(&entry).contains(&a.to_str().unwrap()),
+            "the entry records the caller's folder: {entry}"
+        );
+    }
+
+    /// AC-8 (REQ-8): a lane whose recorded configuration folder differs from the caller's
+    /// names the mismatch in the answer and prints the line that says messages cannot reach
+    /// it; the caller's own folder, and an entry recorded without a folder, say nothing.
+    #[test]
+    fn ac8_a_lane_check_names_a_config_folder_mismatch() {
+        let f = Fixture::new("demo");
+        let (a, b) = config_folders(&f);
+        let (out, _) = run_with_config(
+            &f,
+            &["--name", "demo-agent-ben", f.repo.to_str().unwrap()],
+            &a,
+        );
+        assert!(out.status.success(), "{}", text(&out));
+        let entry_file = entry_of(&f, "demo-agent-ben");
+        let (a_s, b_s) = (a.to_str().unwrap(), b.to_str().unwrap());
+
+        // Another folder on the caller's side: the mismatch is named, the line printed.
+        let (out, v) = run_with_config(&f, &["--lane-check", "demo-agent-ben"], &b);
+        assert!(out.status.success(), "{}", text(&out));
+        let said = text(&out);
+        assert!(
+            said.contains("메시지가 닿지 않아요"),
+            "the warning line: {said}"
+        );
+        assert!(
+            string_values(&v).contains(&a_s) || string_values(&v).contains(&b_s),
+            "the answer names the mismatch: {v}"
+        );
+
+        // The caller's own folder: no warning.
+        let (out, v) = run_with_config(&f, &["--lane-check", "demo-agent-ben"], &a);
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(
+            !text(&out).contains("메시지가 닿지 않아요"),
+            "the same folder warns nothing: {}",
+            text(&out)
+        );
+        assert!(
+            !string_values(&v).contains(&b_s),
+            "no other folder is named: {v}"
+        );
+
+        // An entry recorded without a folder (written before the field existed): no warning.
+        drop_recorded_config_folder(&entry_file, a_s);
+        let (out, _) = run_with_config(&f, &["--lane-check", "demo-agent-ben"], &b);
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(
+            !text(&out).contains("메시지가 닿지 않아요"),
+            "an entry without a folder warns nothing: {}",
+            text(&out)
+        );
+    }
+}

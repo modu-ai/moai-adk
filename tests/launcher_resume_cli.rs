@@ -382,3 +382,608 @@ fn a_lane_resume_by_a_lane_name_keeps_that_name() {
     let at = argv.iter().position(|a| a == "--name").expect("--name");
     assert_eq!(argv[at + 1], "agent-resume-by-name", "{v}");
 }
+
+/// SPEC-20261209-lane-name-resume: `moai cc -a` resumes the one lane that still holds a card
+/// whose holder session its launcher has ended (AC-1), skips the pick when the ledger or the
+/// registry cannot be read (AC-2), refuses two qualifying cards with the exact command for
+/// each (AC-3), keeps today's candidate path when none qualifies (AC-4) and refuses a start in
+/// a finished card's recorded worktree (AC-5). Every fixture is a temporary git project with a
+/// temporary HOME; a stand-in claude records a real launch.
+mod resume_pick {
+    use super::*;
+
+    /// The environment variable that names the holder session to the `card` commands.
+    const HOLDER: &str = "CLAUDE_CODE_SESSION_ID";
+    /// The project id of the fixtures' ledger.
+    const PROJECT_ID: &str = "resume-demo";
+
+    /// A well-formed host session id for `n`.
+    fn sid(n: u64) -> String {
+        format!("{n:08x}-0000-4000-8000-{n:012x}")
+    }
+
+    struct Fixture {
+        /// The canonical fixture root: canonicalized so the worktree a `card take` records
+        /// and git's `--show-toplevel` spell one path.
+        base: PathBuf,
+        _root: tempfile::TempDir,
+        project: PathBuf,
+        home_dir: tempfile::TempDir,
+        stub_dir: tempfile::TempDir,
+        /// The argv log the stand-in claude appends to.
+        args_log: PathBuf,
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            // The prefix names no word an assertion searches for (`resume` included): an
+            // error line that quotes a fixture path must never match a text assert.
+            let root = tempfile::Builder::new()
+                .prefix("pick-fx-")
+                .tempdir()
+                .unwrap();
+            let base = fs::canonicalize(root.path()).unwrap();
+            let project = base.join(name);
+            fs::create_dir_all(&project).unwrap();
+            common::git::git_in(&project, &["init", "-q", "-b", "main"]);
+            common::git::git_in(&project, &["commit", "-q", "--allow-empty", "-m", "init"]);
+            // The launcher reads the project id from the profile and the ledger from the HOME.
+            let state = project.join(moai_cli::PROJECT_STATE_DIR);
+            fs::create_dir_all(&state).unwrap();
+            fs::write(
+                state.join("project.yaml"),
+                format!("{{\"schema_version\":2,\"project_id\":\"{PROJECT_ID}\"}}\n"),
+            )
+            .unwrap();
+            let home_dir = tempfile::TempDir::new().unwrap();
+            let home = home_dir.path().join("home");
+            fs::create_dir_all(&home).unwrap();
+            moai_cli::ledger::register(&home, PROJECT_ID).unwrap();
+            let stub_dir = tempfile::TempDir::new().unwrap();
+            stand_in(stub_dir.path());
+            let args_log = stub_dir.path().join("argv.log");
+            Fixture {
+                base,
+                _root: root,
+                project,
+                home_dir,
+                stub_dir,
+                args_log,
+            }
+        }
+
+        fn home(&self) -> PathBuf {
+            self.home_dir.path().join("home")
+        }
+
+        fn stub(&self) -> PathBuf {
+            self.stub_dir.path().to_path_buf()
+        }
+
+        fn sessions(&self) -> PathBuf {
+            moai_cli::session::agent_seq_dir(&self.project).unwrap()
+        }
+
+        fn ledger_db(&self) -> PathBuf {
+            moai_cli::ledger::location::ledger_path(&self.home(), PROJECT_ID).unwrap()
+        }
+
+        /// A `moai` launcher run in the fixture project, with the stand-in host first on PATH
+        /// and no holder session id of its own.
+        fn launch(&self, args: &[&str]) -> Command {
+            let mut cmd = Command::new(crate::common::MOAI_BIN);
+            cmd.args(args)
+                .env("HOME", self.home())
+                .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
+                .env(
+                    "PATH",
+                    format!(
+                        "{}:{}",
+                        self.stub().display(),
+                        std::env::var("PATH").unwrap()
+                    ),
+                )
+                .env_remove(HOLDER)
+                .env_remove("CODEX_THREAD_ID");
+            cmd
+        }
+
+        /// `--dry-run` in `cwd`: the composed plan as JSON, the launcher's stderr beside it.
+        fn dry_at(&self, cwd: &Path, args: &[&str]) -> (i32, Value, String) {
+            let out = self.launch(args).current_dir(cwd).output().unwrap();
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+                panic!(
+                    "no json: {} {}",
+                    String::from_utf8_lossy(&out.stderr),
+                    String::from_utf8_lossy(&out.stdout)
+                )
+            });
+            (
+                out.status.code().unwrap_or(-1),
+                v,
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+            )
+        }
+
+        fn dry(&self, args: &[&str]) -> (i32, Value, String) {
+            self.dry_at(&self.project, args)
+        }
+
+        /// Git worktrees of the fixture project, one per name.
+        fn worktrees(&self, names: &[&str]) -> Vec<PathBuf> {
+            names
+                .iter()
+                .map(|n| {
+                    let wt = self.base.join(n);
+                    common::git::git_in(
+                        &self.project,
+                        &["worktree", "add", "-q", wt.to_str().unwrap()],
+                    );
+                    wt
+                })
+                .collect()
+        }
+    }
+
+    fn text(out: &std::process::Output) -> String {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+
+    /// `moai card <args>` against the fixture's ledger, run in `cwd`, as `session` when given.
+    fn card(f: &Fixture, cwd: &Path, session: Option<&str>, args: &[&str]) -> std::process::Output {
+        let mut all = vec!["card"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--project", f.project.to_str().unwrap()]);
+        let mut cmd = Command::new(crate::common::MOAI_BIN);
+        cmd.args(&all)
+            .current_dir(cwd)
+            .env("HOME", f.home())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env_remove("CODEX_THREAD_ID");
+        match session {
+            Some(s) => {
+                cmd.env(HOLDER, s);
+            }
+            None => {
+                cmd.env_remove(HOLDER);
+            }
+        }
+        cmd.output().expect("moai runs")
+    }
+
+    fn card_result(f: &Fixture, cwd: &Path, session: Option<&str>, args: &[&str]) -> Value {
+        let out = card(f, cwd, session, args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["ok"], json!(true), "{v}");
+        v["result"].clone()
+    }
+
+    /// Adds, readies and takes one card as holder `sid(n)`, run outside any git worktree so
+    /// no worktree is recorded; the card's name (`C-1`, `C-2`, ...) comes back.
+    fn taken_card(f: &Fixture, n: u64) -> String {
+        taken_card_in(f, n, &f.base)
+    }
+
+    /// The same, run in `cwd`: a `card take` there records `cwd` as the reservation's
+    /// worktree (SPEC-20261125-card-take-records-worktree).
+    fn taken_card_in(f: &Fixture, n: u64, cwd: &Path) -> String {
+        let added = card_result(
+            f,
+            &f.base,
+            None,
+            &[
+                "add", "--title", "t", "--scope", "tests/", "--ac", "fixture",
+            ],
+        );
+        let name = added["name"].as_str().unwrap().to_string();
+        card_result(f, &f.base, None, &["ready", &name]);
+        card_result(f, cwd, Some(&sid(n)), &["take", &name]);
+        name
+    }
+
+    /// `moai session-register --name <name>` as host session `session`.
+    fn register_session(f: &Fixture, name: &str, session: &str) {
+        let out = Command::new(crate::common::MOAI_BIN)
+            .arg("session-register")
+            .arg(&f.project)
+            .args(["--name", name])
+            .current_dir(&f.base)
+            .env("HOME", f.home())
+            .env(HOLDER, session)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env_remove("CODEX_THREAD_ID")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    }
+
+    /// A holder whose launcher has ended: registered under `name`, its `.live` file left in
+    /// the sessions folder with nobody holding the lock, and the registry lease still
+    /// running — the resume does not wait for the lease (D-1).
+    fn ended_holder(f: &Fixture, name: &str, session: &str) {
+        register_session(f, name, session);
+        fs::write(f.sessions().join(format!("{name}.live")), b"").unwrap();
+    }
+
+    /// Holds every launcher name's lock except the names in `skip` and `keep`, so today's
+    /// fresh pick has exactly the names in `keep` left to take; the files stay locked while
+    /// the returned handles live.
+    fn hold_names_except(f: &Fixture, skip: &[&str], keep: &[&str]) -> Vec<fs::File> {
+        moai_cli::session::AGENT_NAMES
+            .iter()
+            .map(|n| format!("agent-{n}"))
+            .filter(|name| !skip.contains(&name.as_str()) && !keep.contains(&name.as_str()))
+            .map(|name| moai_cli::session::lock_named_live(&f.sessions(), &name).unwrap())
+            .collect()
+    }
+
+    /// The one stderr line that names the resumed card, its state and the holder name.
+    fn assert_resume_line(stderr: &str, card: &str, state: &str, holder: &str) {
+        let lines: Vec<&str> = stderr.lines().filter(|l| l.contains(holder)).collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "one stderr line names the resume: {stderr:?}"
+        );
+        let line = lines[0];
+        assert!(line.contains(card), "the line names the card: {line}");
+        assert!(line.contains(state), "the line names the state: {line}");
+    }
+
+    /// AC-1 (REQ-1): exactly one qualifying card — a `held` reservation whose holder session's
+    /// launcher has ended (lock file present, unlocked) under a valid holder name — is resumed
+    /// with the holder's name and session id in the `-a` shape, one stderr line naming the
+    /// card, its state and the holder name.
+    #[test]
+    fn one_qualifying_card_is_resumed_with_its_name_and_session() {
+        let f = Fixture::new("resumeproj");
+        let card = taken_card(&f, 1);
+        assert_eq!(card, "C-1");
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(v["name"], json!("agent-priscilla"), "{stderr}");
+        let argv = argv_of(&v);
+        let at = argv
+            .iter()
+            .position(|a| a == "--resume")
+            .unwrap_or_else(|| panic!("no --resume: {stderr}"));
+        assert_eq!(
+            argv[at + 1],
+            sid(1),
+            "the holder session id is resumed: {stderr}"
+        );
+        assert!(
+            argv.contains(&"--dangerously-skip-permissions".to_string()),
+            "the `-a` role shape is kept: {stderr}"
+        );
+        assert!(
+            !argv.iter().any(|a| a == "/moai agent"),
+            "a resumed conversation takes no first input: {stderr}"
+        );
+        assert_resume_line(&stderr, "C-1", "active", "agent-priscilla");
+    }
+
+    /// AC-1 (REQ-1): a real launch with the stand-in host resumes the same conversation.
+    #[test]
+    fn a_real_launch_resumes_the_qualifying_card() {
+        let f = Fixture::new("realresumeproj");
+        let card = taken_card(&f, 1);
+        assert_eq!(card, "C-1");
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let out = f.launch(&["cc", "-a"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        let log = fs::read_to_string(&f.args_log).unwrap();
+        let argv: Vec<String> = log.lines().map(str::to_string).collect();
+        let at = argv
+            .iter()
+            .position(|a| a == "--resume")
+            .unwrap_or_else(|| panic!("no --resume: {log}"));
+        assert_eq!(
+            argv[at + 1],
+            sid(1),
+            "the holder session id is resumed: {log}"
+        );
+        assert!(
+            argv.windows(2)
+                .any(|w| w[0] == "--name" && w[1] == "agent-priscilla"),
+            "the holder name is the session name: {log}"
+        );
+        assert!(
+            argv.contains(&"--dangerously-skip-permissions".to_string()),
+            "the `-a` role shape is kept: {log}"
+        );
+        assert!(
+            !argv.iter().any(|a| a == "/moai agent"),
+            "a resumed conversation takes no first input: {log}"
+        );
+        assert_resume_line(
+            &String::from_utf8_lossy(&out.stderr),
+            "C-1",
+            "active",
+            "agent-priscilla",
+        );
+    }
+
+    /// The one stderr line that names the skipped resume pick and what could not be read:
+    /// the pick named (`resume`) beside the unreadable thing (`ledger` or the registry).
+    fn assert_skip_line(stderr: &str, unreadable: &str) {
+        let line = stderr
+            .lines()
+            .find(|l| {
+                let low = l.to_lowercase();
+                low.contains("resume") && low.contains(unreadable)
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "a stderr line names the skipped resume pick and the {unreadable}: {stderr:?}"
+                )
+            });
+        assert!(
+            line.to_lowercase().contains(unreadable),
+            "the line names what could not be read: {line}"
+        );
+    }
+
+    /// AC-2 (REQ-2): a ledger that cannot be read skips the resume pick, names what could not
+    /// be read on one stderr line, and plans the name the way today does.
+    #[test]
+    fn an_unreadable_ledger_skips_the_pick_and_names_it() {
+        let f = Fixture::new("ledgerproj");
+        taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        fs::write(f.ledger_db(), b"not a ledger").unwrap();
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-noah"),
+            "today's candidate path: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        assert_skip_line(&stderr, "ledger");
+    }
+
+    /// AC-2 (REQ-2): a registry that cannot be read skips the resume pick the same way.
+    #[test]
+    fn an_unreadable_registry_skips_the_pick_and_names_it() {
+        let f = Fixture::new("registryproj");
+        taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        // One entry that cannot be read breaks the registry scan (a name outside the
+        // launcher's own candidate list, so the fresh pick stays reachable).
+        fs::write(f.sessions().join("zz-unreadable.json"), "{not json").unwrap();
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-noah"),
+            "today's candidate path: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        assert_skip_line(&stderr, "registr");
+    }
+
+    /// AC-3 (REQ-3): two qualifying cards refuse the launch with one line per card naming the
+    /// card, its state, the holder name and the holder session id, and the exact command to
+    /// run; nothing is started.
+    #[test]
+    fn two_qualifying_cards_are_listed_and_nothing_starts() {
+        let f = Fixture::new("twoproj");
+        let first = taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let second = taken_card(&f, 2);
+        ended_holder(&f, "agent-noah", &sid(2));
+        assert_eq!(&first, "C-1");
+        assert_eq!(&second, "C-2");
+        let out = f.launch(&["cc", "-a"]).output().unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+        assert!(
+            !f.args_log.exists(),
+            "nothing is started: {}",
+            fs::read_to_string(&f.args_log).unwrap_or_default()
+        );
+        let said = text(&out);
+        for (card, holder, name) in [
+            ("C-1", sid(1), "agent-priscilla"),
+            ("C-2", sid(2), "agent-noah"),
+        ] {
+            let line = said
+                .lines()
+                .find(|l| l.contains(card))
+                .unwrap_or_else(|| panic!("no line names {card}: {said}"));
+            assert!(line.contains("active"), "the state is named: {line}");
+            assert!(
+                line.contains(&holder),
+                "the holder session id is named: {line}"
+            );
+            assert!(line.contains(name), "the holder name is named: {line}");
+            let command = format!("moai cc -a -r {holder} --name {name}");
+            assert!(
+                said.contains(&command),
+                "the exact command is listed: {said}"
+            );
+        }
+    }
+
+    /// AC-4 (REQ-4): a card whose holder session is alive — its launcher lock is held — is
+    /// never offered, and the launch plans a name the way today does.
+    #[test]
+    fn an_alive_holder_is_never_offered_and_todays_path_runs() {
+        let f = Fixture::new("aliveproj");
+        taken_card(&f, 1);
+        register_session(&f, "agent-priscilla", &sid(1));
+        let holder_lock =
+            moai_cli::session::lock_named_live(&f.sessions(), "agent-priscilla").unwrap();
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-noah"),
+            "today's candidate path: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        drop(holder_lock);
+    }
+
+    /// AC-4 (REQ-1, REQ-4): a session registered without a launcher lock file never had a
+    /// launcher, so it is never proven gone and never offered.
+    #[test]
+    fn a_session_registered_without_a_launcher_is_never_offered() {
+        let f = Fixture::new("nolockproj");
+        taken_card(&f, 1);
+        register_session(&f, "agent-priscilla", &sid(1));
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-noah"),
+            "today's candidate path: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+    }
+
+    /// Ends the live lease of `card`'s reservation, the way a lapsed lease ends.
+    fn end_lease(f: &Fixture, card: &str) {
+        let id: i64 = card.trim_start_matches("C-").parse().unwrap();
+        let mut l = moai_cli::ledger::open_write(&f.home(), PROJECT_ID).unwrap();
+        l.with_write_tx(|tx, _| {
+            tx.execute_batch(&format!(
+                "UPDATE reservation SET lease_until = unixepoch() - 60 \
+                 WHERE status = 'held' AND card_id = {id};"
+            ))?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Leaves `card` in `state` directly: no command moves a taken card to `done` without its
+    /// landing gates, and the launcher must judge the recorded worktree whatever put the card
+    /// there (the fixture pattern of `tests/card/card_add_similar_cli.rs`).
+    fn set_card_state(f: &Fixture, card: &str, state: &str) {
+        let id: i64 = card.trim_start_matches("C-").parse().unwrap();
+        let mut l = moai_cli::ledger::open_write(&f.home(), PROJECT_ID).unwrap();
+        l.with_write_tx(|tx, _| {
+            tx.execute_batch(&format!(
+                "UPDATE card SET state = '{state}', closed_at = unixepoch() WHERE card_id = {id};"
+            ))?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// The one line of a refusal that names `card`.
+    fn line_naming<'a>(said: &'a str, card: &str) -> &'a str {
+        said.lines()
+            .find(|l| l.contains(card))
+            .unwrap_or_else(|| panic!("the refusal names {card}: {said}"))
+    }
+
+    /// AC-5 (REQ-5): a `-a` start in the worktree a done card recorded is refused with the
+    /// card and its state named and starts nothing; another worktree of the same project
+    /// starts as always.
+    #[test]
+    fn a_start_in_a_done_cards_worktree_is_refused_and_another_folder_starts() {
+        let f = Fixture::new("doneproj");
+        let wts = f.worktrees(&["wt-done", "wt-free"]);
+        let card = taken_card_in(&f, 1, &wts[0]);
+        set_card_state(&f, &card, "done");
+        let out = f
+            .launch(&["cc", "-a"])
+            .current_dir(&wts[0])
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+        let said = text(&out);
+        let line = line_naming(&said, &card);
+        assert!(line.contains("done"), "the state is named: {line}");
+        assert!(
+            !f.args_log.exists(),
+            "nothing is started: {}",
+            fs::read_to_string(&f.args_log).unwrap_or_default()
+        );
+        let (code, v, stderr) = f.dry_at(&wts[1], &["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            v["name"].as_str().unwrap_or("").starts_with("agent-"),
+            "another folder is unaffected: {stderr}"
+        );
+    }
+
+    /// AC-5 (REQ-5): the worktree a withdrawn card recorded refuses a `-a` start too.
+    #[test]
+    fn a_start_in_a_withdrawn_cards_worktree_is_refused() {
+        let f = Fixture::new("withdrawproj");
+        let wts = f.worktrees(&["wt-w"]);
+        let card_name = taken_card_in(&f, 1, &wts[0]);
+        end_lease(&f, &card_name);
+        let out = card(
+            &f,
+            &f.base,
+            None,
+            &[
+                "withdraw", &card_name, "--reason", "dropped", "--by", "leader",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        let out = f
+            .launch(&["cc", "-a"])
+            .current_dir(&wts[0])
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+        let said = text(&out);
+        let line = line_naming(&said, &card_name);
+        assert!(line.contains("withdrawn"), "the state is named: {line}");
+    }
+
+    /// AC-5 (REQ-5): the worktree a folded card recorded refuses a `-a` start too.
+    #[test]
+    fn a_start_in_a_folded_cards_worktree_is_refused() {
+        let f = Fixture::new("foldproj");
+        let wts = f.worktrees(&["wt-f"]);
+        let target = taken_card_in(&f, 1, &wts[0]);
+        let folded = taken_card_in(&f, 2, &wts[0]);
+        end_lease(&f, &folded);
+        let out = card(
+            &f,
+            &f.base,
+            None,
+            &[
+                "fold", &folded, "--into", &target, "--reason", "dup", "--by", "leader",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        let out = f
+            .launch(&["cc", "-a"])
+            .current_dir(&wts[0])
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+        let said = text(&out);
+        let line = line_naming(&said, &folded);
+        assert!(line.contains("folded"), "the state is named: {line}");
+    }
+}
