@@ -258,13 +258,19 @@ class GitlinkSafety(unittest.TestCase):
                 new="pub fn other() -> u32 { 8 }"))
             # Only this fixture's Cargo collaborator poisons the clone. Keep
             # the common harness unchanged and let it record real clone state.
+            poisoned = support.FAKE_CARGO.replace(
+                'mode = os.environ.get("FAKE_MODE", "killed")',
+                '(p / "vendor/clone-note").write_bytes('
+                'b"UNCOMMITTED CLONE GITLINK BYTES\\n")\n'
+                'mode = os.environ.get("FAKE_MODE", "killed")')
             cargo = case.bin / "cargo"
-            cargo.write_text("#!" + sys.executable + "\n" +
-                             support.FAKE_CARGO.replace(
-                                 'mode = os.environ.get("FAKE_MODE", "killed")',
-                                 '(p / "vendor/clone-note").write_bytes('
-                                 'b"UNCOMMITTED CLONE GITLINK BYTES\\n")\n'
-                                 'mode = os.environ.get("FAKE_MODE", "killed")'))
+            cargo.write_text("#!" + sys.executable + "\n" + poisoned)
+            if os.name == "nt":
+                # The .bat shim (card C-910) runs the shared payload file, not the `cargo`
+                # script, so the poison has to land in the payload too, or Windows never
+                # poisons the clone and the run completes where it must block (card C-913;
+                # the deadline fixture rewrites its payload the same way).
+                (case.bin / "fake_cargo_payload.py").write_text(poisoned)
             out, report = self.invoke(case)
             self.assertNotEqual(out.returncode, 0, report)
             self.assertEqual(report["status"], "blocked", report)
