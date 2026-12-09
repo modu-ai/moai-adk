@@ -508,16 +508,6 @@ pub fn canonical(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    /// Compares paths by components, so the fixtures' `/`-spelled expectations hold against
-    /// every platform's separator.
-    fn same_paths(got: &[PathBuf], want: &[&str]) -> bool {
-        got.len() == want.len()
-            && got
-                .iter()
-                .zip(want.iter())
-                .all(|(g, w)| g.components().eq(Path::new(*w).components()))
-    }
-
     #[test]
     fn rules_are_off_unless_enabled_and_well_formed() {
         let home = Path::new("/home/u");
@@ -586,12 +576,16 @@ mod tests {
              [hooks.primary_checkout]\nenabled = true\nrepos = [\"/no/such/repo/./a\"]\nallow_commands = [\"  git switch main  \"]\n",
             home,
         );
-        assert!(same_paths(
-            &c.outside.unwrap().allow,
-            &["/home/u/.claude", "/home/u", "/tmp/y"]
-        ));
+        assert_eq!(
+            c.outside.unwrap().allow,
+            vec![
+                PathBuf::from("/home/u/.claude"),
+                PathBuf::from("/home/u"),
+                PathBuf::from("/tmp/y")
+            ]
+        );
         let p = c.primary.unwrap();
-        assert!(same_paths(&p.repos, &["/no/such/repo/a"]));
+        assert_eq!(p.repos, vec![PathBuf::from("/no/such/repo/a")]);
         assert_eq!(p.allow_commands, vec!["git switch main".to_string()]);
         // #2878 E2: absent means none.
         assert!(p.deny_commits_on.is_empty());

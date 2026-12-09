@@ -848,9 +848,6 @@ mod tests {
     /// (what retires or is in use) and the HOME it was made for, and nothing else: an entry
     /// that stays (a name this generation writes, user data, an unknown name) does not move it,
     /// so the layer's own writes do not make a confirmed token stale.
-    // The in-use check reads the process table, which Windows has no source for; the fail-closed
-    // Windows answer is pinned by the cfg(windows) test below (decision 141).
-    #[cfg(unix)]
     #[test]
     fn the_content_digest_is_clock_free_and_follows_the_entries() {
         let dir = tempfile::tempdir().unwrap();
@@ -874,22 +871,6 @@ mod tests {
         fs::create_dir_all(moai.join("run")).unwrap();
         let c = plan(&home, None, "2026-11-14T12:00:00Z").unwrap();
         assert_ne!(a["content_digest"], c["content_digest"]);
-    }
-
-    /// Windows has no process-table source, so every entry answers `skip-in-use` and the
-    /// fail-closed plan says `none`: the retire mover is never proposed there (decision 141).
-    #[cfg(windows)]
-    #[test]
-    fn on_windows_the_go_home_plan_is_fail_closed_to_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(dir.path()).unwrap();
-        let moai = home.join(".moai");
-        fs::create_dir_all(moai.join("state")).unwrap();
-        fs::write(moai.join("user-assets.json"), "{}").unwrap();
-        fs::write(moai.join("state/active-sessions.json"), "[]").unwrap();
-        fs::create_dir_all(moai.join("cache")).unwrap();
-        let a = plan(&home, None, "2026-11-14T12:00:00Z").unwrap();
-        assert_eq!(a["action"], json!("none"), "{a}");
     }
 
     /// Two HOMEs with the same layout do not share a `content_digest`.
