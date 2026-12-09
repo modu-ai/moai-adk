@@ -6,9 +6,9 @@ sidebar:
 source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 ---
 
-이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
+이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 들어 있어서, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
 
-프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬 카드 장부(`moai card`)이고, GitHub는 릴리스와 CI, 릴리스 게이트를 실습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. [GitHub](/ko/reference/github/)를 보세요.
+프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬(`moai card`)에 있고, GitHub는 릴리스와 CI, 릴리스 게이트를 맡습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. 자세한 내용은 [GitHub](/ko/reference/github/)를 참고하세요.
 
 ## 시작
 
@@ -25,7 +25,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `project-plan` | 프로젝트 프로파일을 미리 봅니다 |
 | `project-apply` | 미리 본 프로젝트 프로파일을 씁니다 |
 | `project-update-plan` | 프로젝트 갱신 전체를 하나의 보기로 미리 봅니다 |
-| `project-update-decline` | 갱신의 선택 단계를 사양하거나 다시 묻습니다 |
+| `project-update-decline` | 갱신의 선택 단계를 거절하거나 다시 묻습니다 |
 | `project-update-keep` | 보류된 단계의 프로젝트 파일을 그대로 두고 표시를 지웁니다 |
 | `project-update-leftovers-apply` | 이전 세대의 잔여물을 백업으로 보관합니다 |
 | `project-update-leftovers-revert` | 보관한 잔여물을 원래대로 돌려 놓습니다 |
@@ -33,7 +33,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `language-setup` | 쓰는 언어를 항목별로 고릅니다 |
 | `language-set` | 대화 언어를 HOME에 기록합니다 |
 | `index-build` | 코드 맵 인덱스를 만듭니다 |
-| `check-tree` | 추적되는 MoAI 폴더가 실은 것을 경고합니다 |
+| `check-tree` | 추적되는 MoAI 폴더에 든 것을 경고합니다 |
 | `check` | 변경이 깰 수 있는 검사를 골라 돌립니다 |
 | `ledger-status` | 프로젝트 카드 장부의 상태를 보여 줍니다 |
 | `card` | 프로젝트의 로컬 카드를 다룹니다 |
@@ -107,7 +107,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `home-archive-plan` | 이전 HOME 상태 폴더의 보관을 미리 봅니다 |
 | `home-archive-apply` | 이전 HOME 상태 폴더를 ~/.moai/archive 아래로 보관합니다 |
 | `home-archive-revert` | 이전 HOME 상태 폴더의 보관을 되돌립니다 |
-| `host-wake` | 호스트 어댑터로 웨이크 한 번을 수행합니다 |
+| `host-wake` | 호스트 어댑터로 웨이크를 한 번 수행합니다 |
 | `star-ask` | GitHub 스타를 정중히 요청합니다 |
 | `participation` | 개선 참여 답을 보거나 바꿉니다 |
 | `worktree-move-plan` | 이 클론의 워크트리 이동을 미리 봅니다 |
@@ -173,7 +173,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `worktree-report` | 워크트리가 쓰는 공간을 보고합니다 |
 | `optimize-plan` | 비울 수 있는 공간을 미리 봅니다 |
 | `baseline-inventory` | 체크아웃의 베이스라인 사실을 나열합니다 |
-| `improve-signals` | 프로젝트의 관찰된 문제를 세어진 클래스로 읽습니다 |
+| `improve-signals` | 프로젝트의 관찰된 문제를 개수를 센 클래스로 읽습니다 |
 | `improve-plan` | 프로젝트 스킬이나 에이전트 파일의 교훈을 계획합니다 |
 | `improve-note` | 관찰된 문제 하나를 프로젝트 노트 파일에 덧붙입니다 |
 | `improve-eval` | 기록된 실행을 평가 케이스와 비교해 판정합니다 |
@@ -244,7 +244,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `audit-gate` | PR 헤드가 자기 티어에 필요한 리뷰를 갖췄는지 판정합니다 |
 | `release-audit-summary` | 릴리스 범위의 판정을 하나의 PR 코멘트로 모읍니다 |
 | `trailers` | 커밋의 아이덴티티 트레일러를 출력합니다 |
-| `trailer-check` | 트레일러가 빠졌거나 모양이 틀린 커밋을 보고합니다 |
+| `trailer-check` | 트레일러가 빠졌거나 형식이 틀린 커밋을 보고합니다 |
 | `bundle` | READY 헤드들로 NeXT-Flow 번들을 조립합니다 |
 | `build-number` | 다음 설치 빌드 번호를 내어 줍니다 |
 | `audit-clone-plan` | 독립 리뷰 클론을 미리 봅니다 |
@@ -277,7 +277,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `pr-self-audit-check` | 풀 리퀘스트 본문의 Self-Audit 절을 검사합니다 |
 | `flake-classify` | CI 로그 두 개에서 flaky 검사를 분류합니다 |
 | `flake-record` | 분류된 flaky 검사를 그 이슈에 기록합니다 |
-| `audit-delta` | 부모 둘짜리 머지와 그 재생을 비교합니다 |
+| `audit-delta` | 부모가 둘인 머지와 그 재생을 비교합니다 |
 | `audit-reduce` | 후보 하나의 독립 리뷰를 돌립니다 |
 | `parity-check` | 템플릿과 그 생성 파일을 비교합니다 |
 | `plan-admit` | 계획을 실행에 받아들입니다 |
@@ -293,12 +293,12 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `manifest-merge-driver` | 스킬 소스 매니페스트의 git 머지 드라이버입니다 |
 | `skill-manifest` | 스킬 패키지의 소스 매니페스트를 검사하거나 다시 씁니다 |
 | `forge-read` | GitHub 이슈와 코멘트를 작업으로 읽습니다 |
-| `forge-links-probe` | GitHub 서브이슈와 의존성 API를 살핍니다 |
+| `forge-links-probe` | GitHub 서브이슈와 의존성 API를 살펴봅니다 |
 | `forge-report` | 실행의 보고 코멘트를 만들거나 갱신합니다 |
 | `forge-audit-status` | 리뷰 커밋 상태를 SHA에 올립니다 |
 | `index-query` | 코드 맵 인덱스를 질의합니다 |
 | `atlas-map` | 코드 맵을 보여 줍니다 |
-| `atlas-graph` | 심볼 하나에서 코드 그래프를 걸어 내려갑니다 |
+| `atlas-graph` | 심볼 하나에서 코드 그래프를 따라 탐색합니다 |
 | `atlas-tag-scan` | MOAI와 MX 태그 마커를 스캔합니다 |
 | `search` | 경로와 심볼, 텍스트를 검색합니다 |
 | `context-bundle` | 파일 범위를 다이제스트와 함께 묶습니다 |
@@ -306,8 +306,8 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `decision-record` | 실행에 결정 기록 하나를 덧붙입니다 |
 | `cost-report` | 실행 `receipt`의 비용 항목을 합산합니다 |
 | `snapshot-describe` | 프로젝트의 HEAD와 추적 변경을 기술합니다 |
-| `package-inspect` | 스킬 패키지의 다이제스트를 살핍니다 |
-| `package-resolve` | 프로젝트가 어느 스킬 패키지를 쓰는지 풀어 봅니다 |
+| `package-inspect` | 스킬 패키지의 다이제스트를 보여 줍니다 |
+| `package-resolve` | 프로젝트가 어느 스킬 패키지를 쓰는지 찾습니다 |
 | `project-skill-plan` | moai 스킬의 프로젝트 사본을 미리 봅니다 |
 | `project-skill-apply` | moai 스킬을 프로젝트로 복사합니다 |
 | `project-skill-revert` | 프로젝트 스킬 사본 하나를 되돌립니다 |
@@ -319,9 +319,9 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `worktree-gc-apply` | 미리 본 워크트리를 제거하거나 축소합니다 |
 | `worktree-remove-plan` | 지울 수 있는 워크트리를 미리 봅니다 |
 | `worktree-remove-apply` | 확인한 워크트리를 지웁니다 |
-| `branch-gc-plan` | 머지되어 쓸모없어진 로컬 브랜치의 삭제를 미리 봅니다 |
+| `branch-gc-plan` | 머지되어 더 쓰지 않는 로컬 브랜치의 삭제를 미리 봅니다 |
 | `branch-gc-apply` | 미리 본 로컬 브랜치를 지웁니다 |
-| `worktree-slot` | seed의 빌드 출력으로 따뜻하게 시작하는 고정 워크트리 슬롯입니다 |
+| `worktree-slot` | seed의 빌드 출력으로 워밍업된 상태에서 시작하는 고정 워크트리 슬롯입니다 |
 | `worktree-new` | 기본 체크아웃에 레인 워크트리를 만들고 검증합니다 |
 | `worktree-install-plan` | 범위를 정해 둔 패키지 설치를 미리 봅니다 |
 | `hygiene-plan` | 보관 폴더로 옮길 수 있는 것을 미리 봅니다 |
@@ -330,7 +330,7 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 
 ## 어느 페이지가 무엇을 설명하나
 
-그룹들은 이 가이드의 페이지들에 대응합니다:
+각 그룹은 이 가이드의 다음 페이지에 대응합니다.
 
 | 그룹 | 설명하는 페이지 |
 | --- | --- |

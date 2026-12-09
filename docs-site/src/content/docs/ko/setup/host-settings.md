@@ -6,7 +6,7 @@ sidebar:
 source_blob: "a162fb6519188a6e96e6130cf2ea91122ce1a76c"
 ---
 
-MoAI는 호스트 설정을 조용히 고치지 않습니다. 프로젝트나 HOME에 설치하는 모든 것(설정 키, **훅**(호스트가 정해진 시점에 실행하는 작은 명령어), git 훅, `~/.claude`의 라우팅 규칙과 출력 스타일)은 관리 대상 조각이고, 모든 관리 대상 조각은 같은 형태를 따릅니다. **plan**은 쓰기를 미리 보여 주고 아무것도 쓰지 않습니다. **apply**는 미리 본 집합을 그대로, 미리보기의 다이제스트나 토큰이 있을 때만 씁니다. **revert**는 apply 하나를 그 **receipt**(apply가 무엇을 발행했는지 남기는 기록)로 되돌립니다.
+MoAI는 호스트 설정을 조용히 고치지 않습니다. 프로젝트나 HOME에 설치하는 모든 것(설정 키, **훅**(호스트가 정해진 시점에 실행하는 작은 명령어), git 훅, `~/.claude`의 라우팅 규칙과 출력 스타일)은 관리 대상 조각이고, 모든 관리 대상 조각은 같은 방식으로 움직입니다. **plan**은 쓰기를 미리 보여 주기만 하고 아무것도 쓰지 않습니다. **apply**는 미리 본 내용 그대로, 미리보기의 다이제스트나 토큰이 있을 때만 씁니다. **revert**는 apply 한 번을 그 **receipt**(apply가 무엇을 발행했는지 남기는 기록)로 되돌립니다.
 
 ```mermaid
 flowchart TD
@@ -14,13 +14,13 @@ flowchart TD
     apply --> revert["revert 명령어<br/>apply 하나를 되돌림<br/>receipt로"]
 ```
 
-조각은 쓰는 위치로 나뉩니다. 프로젝트 조각은 프로젝트의 `.claude/settings.json`과 `.git/hooks/`에, HOME 조각은 `~/.claude/`에 들어갑니다. 대부분의 apply는 `--permission-reference`를 받습니다. 쓰기의 근거가 된 사용자 승인을 기록하려고 여러분이 넘기는 참조이며, 기록만 되고 검증되지는 않습니다.
+조각은 쓰는 위치로 나뉩니다. 프로젝트 조각은 프로젝트의 `.claude/settings.json`과 `.git/hooks/`에, HOME 조각은 `~/.claude/`에 들어갑니다. 대부분의 apply는 `--permission-reference`를 받습니다. 쓰기의 근거가 된 사용자 승인을 기록하려고 넘기는 참조이며, 기록만 할 뿐 검증하지는 않습니다.
 
 ## 프로젝트 설정
 
 ### Claude Code 설정 키
 
-`moai claude-settings-plan <project>`는 관리 대상 키(`outputStyle`, `statusLine`, `permissions`, `env`, `model`)를 프로젝트의 `.claude/settings.json`에 3-way 머지하는 것을 미리 봅니다. 다른 키를 지정한 요청은 거부됩니다. `--scope local`은 같은 키를 대신 `.claude/settings.local.json`에 계획합니다(Claude Code가 연결된 워크트리의 세션을 위해 함께 읽는 파일). `--keep-owned`는 요청에 이름이 없는 MoAI 소유 키를 소유한 값으로 유지하므로, 키 하나를 설정해도 다른 키가 사라지지 않습니다. `moai claude-settings-apply`가 미리 본 내용을 씁니다. 충돌 plan은 확인 토큰을 내놓고, 그 토큰으로 기존 파일을 설정 백업 폴더에 보관한 뒤 여러분이 확인하면 충돌하는 키를 교체합니다.
+`moai claude-settings-plan <project>`는 관리 대상 키(`outputStyle`, `statusLine`, `permissions`, `env`, `model`)를 프로젝트의 `.claude/settings.json`에 3-way 머지로 반영하는 내용을 미리 보여 줍니다. 다른 키를 지정한 요청은 거부됩니다. `--scope local`을 주면 같은 키를 `.claude/settings.local.json`에 대신 계획합니다. 연결된 워크트리의 세션을 위해 Claude Code가 함께 읽는 파일입니다. `--keep-owned`는 요청에 이름이 없는 MoAI 소유 키를 원래 소유한 값 그대로 두므로, 키 하나를 설정해도 다른 키가 사라지지 않습니다. `moai claude-settings-apply`가 미리 본 내용을 씁니다. 충돌이 있는 plan은 확인 토큰을 내놓습니다. 여러분이 확인하면 기존 파일을 설정 백업 폴더에 보관한 뒤 충돌하는 키를 교체합니다.
 
 ### 키 파일의 Read 거부 규칙
 
@@ -28,17 +28,17 @@ flowchart TD
 
 ### MoAI 훅 집합
 
-`moai hooks-plan --host claude <project>`는 Claude Code용 MoAI 훅 집합을 미리 보고, `moai hooks-apply`는 미리보기의 다이제스트와 함께 그것을 씁니다. 이 집합은 호스트의 훅 이벤트를 MoAI 러너에 연결합니다. 도구 호출을 실행 전에 검사하는 **PreToolUse** 가드(금지 경로 검사가 그 일부입니다. [프로젝트 설정](/ko/workflow/project-setup/) 참고), 세션 시작 검사, 그리고 observe와 검증 이벤트입니다. 설치된 설정이 부르는 일은 내부 명령어 둘이 합니다. `moai hook-receipt`는 호스트의 훅 입력에서 receipt 한 줄을 기록하고, `moai hook-dispatch`는 MoAI 훅 업무 하나를 실행해 호스트의 네이티브 응답을 출력합니다. 직접 실행할 일은 거의 없습니다. `moai hooks-revert --receipt <id>`는 확인된 업데이트 하나가 적용한 훅 계층을 그 receipt로 되돌립니다.
+`moai hooks-plan --host claude <project>`는 Claude Code용 MoAI 훅 집합을 미리 보고, `moai hooks-apply`는 미리보기의 다이제스트와 함께 그것을 씁니다. 이 집합은 호스트의 훅 이벤트를 MoAI 러너에 연결하며, 연결 대상은 도구 호출을 실행 전에 검사하는 **PreToolUse** 가드(금지 경로 검사가 그 일부입니다. [프로젝트 설정](/ko/workflow/project-setup/) 참고), 세션 시작 검사, observe와 검증 이벤트입니다. 설치된 설정이 호출하는 일은 내부 명령어 둘이 맡습니다. `moai hook-receipt`는 호스트의 훅 입력에서 receipt 한 줄을 기록하고, `moai hook-dispatch`는 MoAI 훅 업무 하나를 실행해 호스트의 네이티브 응답을 출력합니다. 직접 실행할 일은 거의 없습니다. `moai hooks-revert --receipt <id>`는 확인된 업데이트 하나가 적용한 훅 계층을 그 receipt로 되돌립니다.
 
-알아 둘 업데이트 규칙이 하나 있습니다. `moai update`는 설치된 훅 집합을 다시 쓰지만, 훅이 없는 곳에는 설치하지 않습니다. 훅 집합을 앞서 설치한 프로젝트는 `hooks-plan`과 `hooks-apply`(또는 `moai update`)를 다시 실행해 새 훅 집합을 받습니다.
+알아 둘 업데이트 규칙이 하나 있습니다. `moai update`는 설치된 훅 집합을 다시 쓰지만, 훅이 없는 곳에는 설치하지 않습니다. 훅 집합을 이미 설치한 프로젝트는 `hooks-plan`과 `hooks-apply`(또는 `moai update`)를 다시 실행해 새 훅 집합을 받습니다.
 
 ### Git 훅
 
-`moai git-hooks-plan <project>`는 MoAI가 `.git/hooks/`에서 관리하는 git 훅을 미리 봅니다. 해시 파일과 헤더로 알아보는 Go 세대 훅은 은퇴시키고, 출하된 Rust 훅 텍스트는 비어 있는 이름에 설치하며, MoAI 표시가 없는 훅은 바이트 단위로 그대로 둡니다. `moai git-hooks-apply --confirm-git-hooks <token>`은 그 미리보기를 정확히 수행합니다. 은퇴한 훅은 `.git/hooks/moai-retired-<stamp>/`로 옮기고 지우지 않습니다. `moai git-hooks-revert <stamp>`는 그 훅을 되돌려 놓습니다(이 기능이 설치했거나 원래 없던 훅 위에만).
+`moai git-hooks-plan <project>`는 MoAI가 `.git/hooks/`에서 관리하는 git 훅을 미리 봅니다. 해시 파일과 헤더로 식별한 Go 세대 훅은 은퇴시키고, 배포된 Rust 훅 텍스트는 비어 있는 이름에 설치하며, MoAI 표시가 없는 훅은 바이트 단위로 그대로 둡니다. `moai git-hooks-apply --confirm-git-hooks <token>`은 그 미리보기 내용을 그대로 수행합니다. 은퇴한 훅은 `.git/hooks/moai-retired-<stamp>/`로 옮기고 지우지 않습니다. `moai git-hooks-revert <stamp>`는 그 훅을 되돌리되, 덮어쓰는 것은 이 기능이 설치했거나 원래 없던 훅뿐입니다.
 
 ### Go 세대 정리
 
-Go 세대 조각이 남아 있는 프로젝트를 정리하는 명령어 쌍이 둘 있습니다. `moai go-hooks-plan`과 `go-hooks-apply`는 `.claude/hooks/moai/*` 스크립트를 실행하는 훅 항목을 교체합니다(스크립트는 보관하고 지우지 않으며, 다른 도구의 항목이 있으면 plan이 막힙니다). `moai go-settings-plan`과 `go-settings-apply`는 `.claude/settings.json`에서 Go의 `.moai/` 참조를 정리합니다. Go 스크립트를 정확히 가리키는 상태 줄이나 plans 디렉터리는 정리하고, 한 글자라도 다른 값은 여러분의 것이므로 이름만 알려 줍니다. 각각 `revert`가 있습니다. 이 정리는 Go 세대에서 벗어나는 작업에 속합니다. [Go 세대에서 옮기기](/ko/start/migrate-from-go/)를 참고하세요.
+Go 세대 조각이 남아 있는 프로젝트를 정리하는 명령어 쌍이 둘 있습니다. `moai go-hooks-plan`과 `go-hooks-apply`는 `.claude/hooks/moai/*` 스크립트를 실행하는 훅 항목을 교체합니다(스크립트는 보관하고 지우지 않으며, 다른 도구의 항목이 있으면 plan이 막힙니다). `moai go-settings-plan`과 `go-settings-apply`는 `.claude/settings.json`에서 Go의 `.moai/` 참조를 정리합니다. Go 스크립트를 정확히 가리키는 상태 줄이나 plans 디렉터리는 정리하고, 한 글자라도 다른 값은 여러분의 것이므로 이름만 알려 줍니다. 각각 `revert`가 있습니다. 이 정리는 Go 세대에서 옮겨 가는 작업의 일부입니다. [Go 세대에서 옮기기](/ko/start/migrate-from-go/)를 참고하세요.
 
 ### AGENTS.local.md 머지
 
@@ -60,12 +60,12 @@ Go 세대 조각이 남아 있는 프로젝트를 정리하는 명령어 쌍이 
 
 ## 상태 줄
 
-`moai statusline`은 표준 입력의 세션 JSON으로 Claude Code 상태 줄을 그립니다. Claude Code가 이 명령어의 stdout을 그대로 보여 주므로, JSON 봉투 대신 날 텍스트를 출력하는 유일한 MoAI 명령어입니다. 항상 exit 0으로 끝납니다. 상태 줄에는 MoAI 버전 항목이 있고, `moai_version` 옵션으로 끌 수 있습니다. 모든 항목은 [상태 줄](/ko/reference/statusline/)에서 설명합니다.
+`moai statusline`은 표준 입력의 세션 JSON으로 Claude Code 상태 줄을 그립니다. Claude Code가 이 명령어의 stdout을 그대로 보여 주기 때문에, JSON 봉투 대신 일반 텍스트를 출력하는 유일한 MoAI 명령어입니다. 항상 exit 0으로 끝납니다. 상태 줄에는 MoAI 버전 항목이 있고, `moai_version` 옵션으로 끌 수 있습니다. 모든 항목은 [상태 줄](/ko/reference/statusline/)에서 설명합니다.
 
 ## 훅 거부가 설정을 가리킬 때
 
-설정을 지목하는 훅 거부는 HOME 상태 폴더의 훅 설정 파일 `~/.moai/hook-config.toml`을 가리킵니다. 머신에 예전 `~/.moai/config` 파일만 있으면 거부는 대신 거기에 설정을 쓰라고 알려 줍니다. 이 파일로 켜는 규칙(프로젝트 밖 쓰기, 공유 체크아웃 보호 등)은 [프로젝트 설정](/ko/workflow/project-setup/)에 나와 있습니다.
+훅 거부가 설정을 언급하면 HOME 상태 폴더의 훅 설정 파일 `~/.moai/hook-config.toml`을 가리킵니다. 이 머신에 예전 `~/.moai/config` 파일만 있으면, 거부 메시지가 그 파일에 설정을 쓰라고 안내합니다. 이 파일로 켜는 규칙(프로젝트 밖 쓰기, 공유 체크아웃 보호 등)은 [프로젝트 설정](/ko/workflow/project-setup/)에 나와 있습니다.
 
 ## 다음으로 볼 곳
 
-[업데이트와 복구](/ko/setup/update/)는 이 조각들을 새로 고치는 업데이트이고, [프로젝트 설정](/ko/workflow/project-setup/)은 훅 집합이 읽는 프로젝트 프로파일입니다.
+[업데이트와 복구](/ko/setup/update/)는 이 조각들을 새로 고치는 방법을, [프로젝트 설정](/ko/workflow/project-setup/)은 훅 집합이 읽는 프로젝트 프로파일을 설명합니다.
