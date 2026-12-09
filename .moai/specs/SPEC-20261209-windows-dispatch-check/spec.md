@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261209-windows-dispatch-check
 title: "Windows 고침을 빨리 확인하는 수동 워크플로"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
 branch: spec/windows-dispatch-check-20261209
+approval: {by: user, at: 2026-12-09, basis: "승인 대상은 결정 137A의 수동 Windows 확인 워크플로와 그 추천값 D-1~D-6(candidate-target 재사용 거절, ref 검증의 git rev-parse --verify 정규화, 의존성 캐시 저장 켬, 시간 제한 90분, nextest 값은 release.yml 그대로, 로그 파일 이름 미고정)이에요. 사용자 위임 결정 131·137에 따라 리더가 head ffea08370ff78d60b57ee055b5a73c5a107a6ea5의 approval_digest를 moai spec show로 직접 읽고 승인했어요(결정 로그 140행, 카드 노트 note:898:USER-DECISION 13825). digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:7ee73bfbe388325ef51093adfafa17134b8a00b8121b73a3225329c77a31cf32"}
 ---
 
 # Windows 고침을 빨리 확인하는 수동 워크플로
