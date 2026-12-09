@@ -494,7 +494,8 @@
         "tests/home_write_cli.rs (package copy)",
         "tests/host_home_cli.rs (plans hash skills/moai and agents/)",
         "tests/update_run_receipt_cli.rs (package copy)",
-        "tests/update_closing_commit.rs (all 4)"
+        "tests/update_closing_commit.rs (all 4)",
+        "tests/participation_cli.rs (package copy)"
       ],
       "test_targets": [
         "agent_defs_package",
@@ -510,7 +511,8 @@
         "update_keys_cli",
         "update_run_receipt_cli",
         "update_switch_cli",
-        "update_user_layer_cli"
+        "update_user_layer_cli",
+        "participation_cli"
       ],
       "rules": [
         "tests/agent_defs_package.rs",
@@ -528,7 +530,8 @@
         "tests/update_run_receipt_cli.rs",
         "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
-        "tests/update_closing_commit.rs"
+        "tests/update_closing_commit.rs",
+        "tests/participation_cli.rs"
       ],
       "scope": [
         {
@@ -2341,13 +2344,15 @@
         "workflow_size_budget",
         "worktree_include_guard",
         "worktree_new_cli",
-        "worktree_place_cli"
+        "worktree_place_cli",
+        "participation_cli"
       ],
       "checks": [
         "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
         "cargo test --offline --locked --test home_routing_rules a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan",
         "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form",
-        "cargo test --offline --locked --test self_package_cli embedded_package_digest_equals_source_tree"
+        "cargo test --offline --locked --test self_package_cli embedded_package_digest_equals_source_tree",
+        "cargo test --offline --locked --test participation_cli"
       ],
       "rules": [
         "tests/agent_defs_package.rs",
@@ -2478,7 +2483,8 @@
         "tests/repo_scans_table.rs",
         "tests/claude_code_cli.rs",
         "tests/home_routing_rules.rs",
-        "tests/spec_cli.rs"
+        "tests/spec_cli.rs",
+        "tests/participation_cli.rs"
       ],
       "scope": [
         {
