@@ -980,19 +980,78 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         }
         Err(e) => return not_lane(format!("session registry folder cannot be read: {e}")),
     }
+    // SPEC-20261209-lane-name-resume REQ-8: a lane whose entry was written from another
+    // configuration folder than the caller's cannot be reached by cross-session messages, so
+    // the answer names the mismatch and one line says so — on the `live_lock` lanes as much
+    // as on the `registry_lease` ones. An entry recorded without a folder (written before
+    // REQ-7), an unreadable one and an unresolvable caller warn nothing.
+    let attach_mismatch = |mut answer: Value| -> Value {
+        if answer["status"] == "lane" {
+            match (entry_config_dir_of(&dir, name), caller_config_dir()) {
+                (Some(recorded), Some(caller)) if recorded != caller => {
+                    eprintln!(
+                        "moai: {name} is registered from another config folder ({recorded}); 메시지가 닿지 않아요"
+                    );
+                    answer["config_dir_mismatch"] =
+                        json!({ "recorded": recorded, "caller": caller });
+                }
+                _ => {}
+            }
+        }
+        answer
+    };
     let lock_error = match crate::session::live_lock_held(&dir.join(format!("{name}.live"))) {
-        Ok(true) => return json!({"status": "lane", "name": name, "basis": "live_lock"}),
+        Ok(true) => {
+            return attach_mismatch(json!({"status": "lane", "name": name, "basis": "live_lock"}))
+        }
         Ok(false) => None,
         Err(e) => Some(e),
     };
     match is_live(&dir, name, now) {
-        Ok(true) => json!({"status": "lane", "name": name, "basis": "registry_lease"}),
+        Ok(true) => {
+            attach_mismatch(json!({"status": "lane", "name": name, "basis": "registry_lease"}))
+        }
         Ok(false) => not_lane(lock_error.unwrap_or_else(|| {
             "no live lock of this name is held and no registry entry of it has a running lease"
                 .into()
         })),
         Err(e) => not_lane(e),
     }
+}
+
+/// The caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute), when this
+/// process's environment resolves one (SPEC-20261209-lane-name-resume REQ-8).
+fn caller_config_dir() -> Option<String> {
+    let home = crate::home_workdir::home().ok()?;
+    crate::host_home::resolve(crate::host_home::Host::Claude, &home)
+        .ok()
+        .map(|dir| dir.display().to_string())
+}
+
+/// The `config_dir` recorded in the entry of `name` (SPEC-20261209-lane-name-resume REQ-7),
+/// longest lease first, the tie-break [`registered_entry_of`] uses. `None` when no readable
+/// entry of the name carries a folder — an entry written before REQ-7 warns nothing (REQ-8).
+fn entry_config_dir_of(dir: &Path, name: &str) -> Option<String> {
+    let found = scan_by_name(dir, name).ok()?;
+    let mut best: Option<(i64, String)> = None;
+    for item in found {
+        let Ok(text) = fs::read_to_string(&item.file) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(recorded) = v["config_dir"].as_str() else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(lease, _)| item.entry.lease_until > *lease)
+        {
+            best = Some((item.entry.lease_until, recorded.to_string()));
+        }
+    }
+    best.map(|(_, recorded)| recorded)
 }
 
 /// Release `name` held by `instance` (before a lane's session is cleared), so the next
@@ -1472,6 +1531,15 @@ pub fn register_with(
         "lease_until": lease_until,
         "registered_at": now,
     });
+    // SPEC-20261209-lane-name-resume REQ-7: the caller's resolved configuration folder rides
+    // along in every entry this call writes, so `--lane-check` can warn when the reader's
+    // folder differs from the lane's and messages cannot reach it. A caller whose folder
+    // cannot be resolved records none.
+    if let Ok(home) = crate::home_workdir::home() {
+        if let Ok(folder) = crate::host_home::resolve(crate::host_home::Host::Claude, &home) {
+            entry["config_dir"] = json!(folder.display().to_string());
+        }
+    }
     // A renewal of a live leader entry keeps the mode when the caller gives none.
     if let Some(m) = mode.or(live_leader.then_some("leader")) {
         entry["mode"] = json!(m);
