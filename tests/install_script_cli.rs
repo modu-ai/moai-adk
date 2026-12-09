@@ -3146,9 +3146,18 @@ fn finished_installs_end_with_the_notice(pwsh: Option<&Path>) {
     }
     // A Go `moai` that was moved aside leaves no command waiting.
     let (f, _) = home_fixture();
-    let mut g = go_on_path(&f, true);
+    let g = go_fixture(&f, pwsh);
+    let shown = go_terminal_install(&f, &g, pwsh);
+    assert!(!g.shim.exists(), "the Go moai was not moved: {shown}");
+    assert_notice("en", &shown);
+}
+
+/// A Go `moai` first on PATH in a folder of the fixture; for PowerShell the paths carry the real
+/// names of the folders, which it compares.
+#[cfg(unix)]
+fn go_fixture(f: &Fixture, pwsh: Option<&Path>) -> GoOnPath {
+    let mut g = go_on_path(f, true);
     if pwsh.is_some() {
-        // PowerShell compares the paths by their real names.
         let tmp = f._tmp.path().to_string_lossy().into_owned();
         let real = fs::canonicalize(f._tmp.path())
             .expect("real tmp")
@@ -3159,9 +3168,7 @@ fn finished_installs_end_with_the_notice(pwsh: Option<&Path>) {
         g.dir = swap(&g.dir);
         g.path = g.path.replace(&tmp, &real);
     }
-    let shown = go_terminal_install(&f, &g, pwsh);
-    assert!(!g.shim.exists(), "the Go moai was not moved: {shown}");
-    assert_notice("en", &shown);
+    g
 }
 
 /// AC-2, AC-3: a run that is piped, refused, failed, without Claude Code, with something left in
@@ -3213,6 +3220,24 @@ fn unfinished_installs_show_no_notice(pwsh: Option<&Path>) {
     ] {
         let (f, _) = home_fixture();
         assert_no_notice(case, &screen_of(terminal_install(&f, pwsh, &args, &extra)));
+    }
+    // A Go `moai` in a folder the person cannot write to is asked about and stays where it is,
+    // with the command to move it printed: a command is waiting, so there is no notice.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let (f, _) = home_fixture();
+        let g = go_fixture(&f, pwsh);
+        fs::set_permissions(&g.dir, fs::Permissions::from_mode(0o555)).expect("lock the folder");
+        // A user who can write anyway (root) makes this case meaningless: the lock is not one.
+        let locked = fs::write(g.dir.join(".probe"), b"x").is_err();
+        let shown = go_terminal_install(&f, &g, pwsh);
+        fs::set_permissions(&g.dir, fs::Permissions::from_mode(0o755)).expect("unlock the folder");
+        if locked {
+            assert!(g.shim.exists(), "the Go moai was moved: {shown}");
+            assert_no_notice("a Go moai in a folder that cannot be written", &shown);
+        } else {
+            eprintln!("not_run: this user can write a folder with mode 0555");
+        }
     }
     // No Claude Code: no `claude` command and no folder of it.
     let f = fixture();

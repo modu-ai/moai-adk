@@ -195,16 +195,12 @@ fn notice_lines(code: &str) -> [&'static str; 4] {
 }
 
 /// Whether the screen of `v` ends with nothing left to do: no command still to confirm, nothing
-/// held back by the backup folder, no model step that failed and no conflict left in place
-/// (REQ-4). The rows and the head of each screen decide the rest.
+/// held back by the backup folder, no model step that failed and no file the apply passed over
+/// without naming it (REQ-4). A file in conflict is a row of the screen, so the rows and the
+/// head of each screen decide the rest.
 fn nothing_waits(v: &Value) -> bool {
     let flag_waits =
         |key: &str, result: &str| v[key]["apply_flag"].as_str().is_some() && v[result].is_null();
-    let conflict_offered = v["plan"]["hosts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|h| h["conflict_replace"]["apply_flag"].as_str().is_some());
     let backup_blocked = [&v["plan"]["hosts"], &v["routing"]["hosts"]]
         .into_iter()
         .filter_map(|list| list.as_array())
@@ -220,7 +216,6 @@ fn nothing_waits(v: &Value) -> bool {
         || flag_waits("go_aside", "go_aside_result")
         || flag_waits("git_hooks", "git_hooks_result")
         || tidy::waiting(v)
-        || conflict_offered
         || backup_blocked
         || v["models"]["state"].as_str() == Some("error")
         || !(cleanup_ok(v) && home_ok(v) && switch_ok(v) && git_hooks_ok(v) && tidy::ok(v))
