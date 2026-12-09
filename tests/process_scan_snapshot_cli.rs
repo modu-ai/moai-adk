@@ -235,7 +235,11 @@ struct GcFixture {
 
 fn gc_fixture() -> GcFixture {
     let dir = tempfile::TempDir::new().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the verbatim
+    // form as a command argument, so the fixture strips it (a no-op on unix).
+    let base = PathBuf::from(git::plain(
+        &fs::canonicalize(dir.path()).unwrap().to_string_lossy(),
+    ));
     let root = base.join("repo");
     let home = base.join("home");
     fs::create_dir_all(&root).unwrap();
@@ -288,7 +292,9 @@ fn gc_fixture() -> GcFixture {
         .unwrap();
         fs::write(p.join("target/debug/.cargo-lock"), "").unwrap();
         fs::write(p.join("target/debug/deps/lib.rlib"), vec![7u8; 4096]).unwrap();
-        wts[i] = fs::canonicalize(&p).unwrap();
+        // Re-canonicalized on purpose; the strip keeps it comparable with the paths the
+        // product lists (git spells plain paths) on Windows too.
+        wts[i] = PathBuf::from(git::plain(&fs::canonicalize(&p).unwrap().to_string_lossy()));
     }
     GcFixture {
         _dir: dir,

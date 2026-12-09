@@ -29,7 +29,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "-c",
             "user.name=test",
         ])
-        .args(args)
+        // `fs::canonicalize` hands back verbatim `\\?\` paths on Windows and git refuses them
+        // as command arguments; the strip is a no-op on unix.
+        .args(args.iter().map(|arg| common::git::plain(arg)))
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")

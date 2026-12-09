@@ -78,13 +78,30 @@ pub struct GitOut {
     pub stderr: String,
 }
 
+/// Strips a Windows verbatim path prefix from one command argument: `\\?\UNC\server\share\…`
+/// becomes `\\server\share\…` and `\\?\C:\…` becomes `C:\…`. `fs::canonicalize` hands back the
+/// verbatim form on Windows and git rejects it as a command argument (`fatal: could not create
+/// leading directories of '//?/C:/…'`, `hostname contains invalid characters` for a remote), so
+/// the runners below strip it before anything is spawned. The prefixes never occur on unix, so
+/// this is a no-op there by construction.
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+pub fn plain(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        return rest.to_string();
+    }
+    path.to_string()
+}
+
 /// Runs git with the fixture guards and returns the raw outcome. No assertion —
 /// for call sites that inspect the outcome themselves (tolerant probes, clones
 /// whose failure is reported with context).
 #[allow(dead_code)] // adopted incrementally as test files convert to the helper
 pub fn git_raw(dir: &Path, args: &[&str]) -> GitOut {
     let out = command()
-        .args(args)
+        .args(args.iter().map(|arg| plain(arg)))
         .current_dir(dir)
         .stdin(Stdio::null())
         .output()
@@ -119,7 +136,9 @@ pub fn git_ok(dir: &Path, args: &[&str]) {
 #[allow(dead_code)] // adopted incrementally as test files convert to the helper
 pub fn git_pinned(dir: &Path, args: &[&str], date: Option<&str>) {
     let mut cmd = command();
-    cmd.args(args).current_dir(dir).stdin(Stdio::null());
+    cmd.args(args.iter().map(|arg| plain(arg)))
+        .current_dir(dir)
+        .stdin(Stdio::null());
     if let Some(d) = date {
         cmd.env("GIT_AUTHOR_DATE", format!("{d} +0000"))
             .env("GIT_COMMITTER_DATE", format!("{d} +0000"));
@@ -149,7 +168,7 @@ pub fn git_in(dir: &std::path::Path, args: &[&str]) {
         .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .arg("-C")
         .arg(dir)
-        .args(args)
+        .args(args.iter().map(|arg| plain(arg)))
         .output()
         .unwrap();
     assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
