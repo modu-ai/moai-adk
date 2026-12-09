@@ -111,7 +111,7 @@ fn null_device() -> &'static str {
 /// paths, alternate stores and tracing. Never mutate the process environment or cwd.
 /// Also used by `review-package` (#2614), whose bytes must not depend on the caller.
 pub(crate) fn command(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
