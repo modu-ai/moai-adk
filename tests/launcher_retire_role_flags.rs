@@ -50,6 +50,23 @@ fn launcher(dir: &Path, home: &Path, args: &[&str]) -> Command {
         .clean_env()
         .env("HOME", home)
         .env("ANTHROPIC_AUTH_TOKEN", "dummy-token-for-tests");
+    // clean_env() clears PATH, and the launcher refuses a launch whose PATH has no git on
+    // it ("git is not installed (not found on PATH)") — on Windows there is no POSIX-style
+    // default search path to fall back to, which is how the Windows check leg lost these
+    // dry runs (card C-913). Hand the child the machine's git directory, the same way the
+    // stub cases hand over their stub dir.
+    let git_dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    cmd.env("PATH", git_dir);
+    if cfg!(windows) {
+        // Git's children need SystemRoot for their Winsock/crypto start-up (the card C-910
+        // lesson about Windows-essential variables); every other variable stays cleared.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", root);
+        }
+    }
     cmd
 }
 
