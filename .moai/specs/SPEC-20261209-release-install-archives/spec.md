@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261209-release-install-archives
 title: "릴리스 워크플로가 설치 스크립트용 아카이브를 만들어요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-09
 branch: spec/release-install-archives-20261209
+approval: {by: user, at: 2026-12-09, basis: "개정 2의 승인 대상은 사용자 결정 124(개정 1을 기본값으로 승인), 125(릴리스 CI에서 한 OS의 check가 실패해도 나머지가 끝까지 돌게 하고 집계 ci는 하나라도 실패면 failure), 126(Windows check 시간 제한 60분에서 90분)이에요. 개정 1과 다른 점은 Windows check timeout 90, 세 check 독립과 집계 ci 실패 규칙을 고정하는 테스트, Q6 build 정책 기본값(세 check가 모두 통과해야 build, 지금 동작 그대로)이에요. Q6은 사용자가 고른 것이 아니라 동작을 바꾸지 않는 보수적 기본값이라 리더가 받아들였어요(결정 로그 127행, 카드 노트 note:885:USER-DECISION 13734). 대상은 draft 커밋 8248eb97d8449292778e49b070ceb30b23c75acf이고, digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:4c6fd3bb9d280863b319ecc0943520f977d5b7ce131a3ff5e6607cb739c0c3e5"}
 ---
 
 # 릴리스 워크플로가 설치 스크립트용 아카이브를 만들어요
