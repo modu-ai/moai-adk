@@ -101,4 +101,16 @@ REQ-4가 이번 변경에서 고치는 곳: `src/ops/bundle.rs`의 help 문구 �
 
 ## Result
 
-(구현 뒤에 채워요.)
+브랜치 `spec/next-flow-rename-20261209`에서 구현됐어요(SPEC 리비전 3 기준; 마지막 구현 커밋은 `9e80a8c24eb6775392369bb6b759b19678fac27a`이고 이 Result 문서 커밋이 그 뒤를 따라요).
+
+- REQ-1·REQ-2·REQ-3: `src/profile.rs`의 `plan_in`이 미리 보기 프로필에서 `work_flow.flow`를 `migrate_flow`로 정규화하고, `compute_delta`가 저장 값 `m-flow`와 계획 값 `next-flow`의 조합을 `flow_migration` 헬퍼로 MoAI 소유 이관으로 분류해 사용자 편집과 다르게 `Apply`로 처리해요(사용자 편집 키의 판단은 기존 `decide` 경로 유지). 읽는 명령은 프로필을 재작성하지 않아요(기존 AC-2 고정 유지).
+- REQ-4: `src/ops/bundle.rs`의 help 두 곳, `src/claude.rs`의 문서 주석 두 곳, `skills/moai/references/internal/interview.md` 62행이 옛 이름 없이 NeXT-Flow로 쓰였어요. 예외는 흐름 목록의 옛 값 문장(64행) 한 곳이에요.
+- REQ-5: `src/bundle/build.rs`의 `bundle_refs`가 `next-flow/`·`m-flow/` 두 접두어를 읽고 `number()`가 `next-flow/bundle-<date>-<n>`을 만들어요. 옛 브랜치가 같은 날짜의 번호를 점유하고 존재하는 브랜치는 이름 바꾸기·삭제 없이 그대로예요. 테스트 두 개가 고정해요.
+- REQ-6: `tests/flow_name_scan.rs`가 스킬 마크다운의 옛 이름 두 표기(`M-Flow`·`m-flow`)를 흐름 목록 옛 값 문장 한 줄 외 금지로 확장하고 심은 사례 두 개를 검사해요.
+- REQ-7: 이 저장소 `.moai/project.yaml`이 `"flow": "next-flow"`를 저장해요.
+
+검증: RED→GREEN을 관측했어요 — RED 커밋 `e12cd05cfa81fae9f6b757f6a2c539702639f99c`에서 nextest 4 run 3 failed(`Moai-Phase: red`), 이관 커밋 `26938a8d777145c5ed028dab8c68fc4531a9d540` 적용 뒤 4 run 4 passed. 결함 수정 뒤 named runs 30/30(card_done_mflow 25개·lane_run pick round-trip 1개·flow_rename 4개). READY 수신증은 `moai check affected --card` PASS(base `821d5987ac28292a11b0e510ad5665da2b8c3da9`, head `9e80a8c24eb6775392369bb6b759b19678fac27a`, 여섯 단계 exit 0 — 카드 노트 13923).
+
+고친 결함: 이관이 처음엔 baseline 없는(사용자 편집) 프로필의 apply를 "user-edited keys (work_flow)" conflict로 막았어요. `flow_migration` 분기가 이관을 사용자 편집이 아니라 `Apply`로 분류하게 고쳐졌어요 — 감사(카드 노트 13925)가 사용자 값 덮어쓰기가 없음과 멱등(한 번만)을 확인했어요.
+
+not_run: 실제 Windows·Linux 실행과 실제 `bundle build`의 원격 전송 흐름(테스트는 임시 폴더 위의 CLI 실행만).

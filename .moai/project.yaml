@@ -92,5 +92,8 @@
     "skills/moai/references/source-manifest.json",
     "docs/design-review/appendix/operations/card.md",
     "tests/fixtures/help/*.txt"
-  ]
+  ],
+  "lane_run": {
+    "default": "nonstop"
+  }
 }
