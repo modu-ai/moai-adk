@@ -9,15 +9,21 @@
 //! temporary HOME and a project inside it; the fixture JSON is written under that HOME, never
 //! into the repository's real `.moai/evals/` data.
 //!
-//! @cc:later the prompt builder (run) and the findings reader and scorer (score) arrive in
-//! later slices of the SPEC; their tests are added here as those slices land. The stub-wording
-//! assertions of the valid-set test are tightened by the slice that makes the behaviour real.
+//! The `run` prompt builder is tested here too (REQ-1..REQ-3, REQ-8): one prompt file per
+//! case and per control with the content pieces its kind needs, no answer key in any of
+//! them, the output folder refused before the first write when it cannot be written, and a
+//! record whose ref the repository does not hold named, skipped and counted. The fixture
+//! repository is the project folder itself, made through the `common::git` helpers.
+//!
+//! @cc:later the findings reader and scorer (score) arrive in the last slice of the SPEC;
+//! its tests are added here when it lands. The score stub-wording assertions below are
+//! tightened by that slice.
 
 mod common;
 
 use common::home::TempHome;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 struct World {
@@ -25,10 +31,14 @@ struct World {
     project: PathBuf,
 }
 
-/// Ref-shaped placeholders: this slice checks no ref (the missing-ref slice does); the fixture
-/// rows only carry the fields.
+/// Ref-shaped placeholders for the reader-refusal tests: those refusals happen before any
+/// ref is checked, so the shape is all they need. The tests that expect prompts to be
+/// written use the fixture repository's real shas ([`World::fixture_refs`]).
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const BASE: &str = "2222222222222222222222222222222222222222";
+
+/// A well-formed sha the fixture repository does not hold: REQ-8's missing ref.
+const BOGUS: &str = "0011223344556677889900112233445566778899";
 
 /// An audit case with every field its kind needs (REQ-4), plus the `bug` extra the real rows
 /// carry: extra fields stay allowed (REQ-4 says carry, not carry only).
@@ -64,6 +74,26 @@ fn style_control(id: &str) -> Value {
         "text": "AUDIT head 40273f92 verdict: PASS",
         "why": "a protocol line stays as written",
     })
+}
+
+/// The audit record `id` (case or control through `record`) with its `head` and `base` set
+/// to the given refs: the fixture repository's real shas where the test expects prompts, the
+/// bogus sha where it expects a missing ref.
+fn audit_refs(mut record: Value, id: &str, head: &str, base: &str) -> Value {
+    debug_assert_eq!(record["id"], json!(id));
+    record["head"] = json!(head);
+    record["base"] = json!(base);
+    record
+}
+
+/// The audit case `id` with its refs set to `head` and `base`.
+fn audit_case_refs(id: &str, head: &str, base: &str) -> Value {
+    audit_refs(audit_case(id), id, head, base)
+}
+
+/// The audit control `id` with its refs set to `head` and `base`.
+fn audit_control_refs(id: &str, head: &str, base: &str) -> Value {
+    audit_refs(audit_control(id), id, head, base)
 }
 
 impl World {
@@ -142,6 +172,43 @@ impl World {
         );
     }
 
+    /// Makes the project folder itself the fixture repository (`git init`, two commits) and
+    /// returns their shas as `(head, base)` — the second commit on top of the first. The ref
+    /// check runs in the project folder (`--project`), so the repository under test is this
+    /// one, made through the `common::git` helpers like every fixture repository.
+    fn fixture_refs(&self) -> (String, String) {
+        common::git::git_in(&self.project, &["init", "-b", "main"]);
+        std::fs::write(self.project.join("f.txt"), "one\n").unwrap();
+        common::git::git_in(&self.project, &["add", "f.txt"]);
+        common::git::git_in(&self.project, &["commit", "-m", "one"]);
+        let base = common::git::git(&self.project, &["rev-parse", "HEAD"]);
+        std::fs::write(self.project.join("f.txt"), "one\ntwo\n").unwrap();
+        common::git::git_in(&self.project, &["add", "f.txt"]);
+        common::git::git_in(&self.project, &["commit", "-m", "two"]);
+        let head = common::git::git(&self.project, &["rev-parse", "HEAD"]);
+        (head, base)
+    }
+
+    /// The audit set whole with every `head` and `base` the fixture repository holds: the
+    /// shape `run` writes prompts for.
+    fn valid_audit_refed(&self, head: &str, base: &str) {
+        self.put(
+            "audit",
+            "cases-tuning.json",
+            &json!([audit_case_refs("pr1-b1", head, base)]).to_string(),
+        );
+        self.put(
+            "audit",
+            "cases-heldout.json",
+            &json!([audit_case_refs("pr2-b1", head, base)]).to_string(),
+        );
+        self.put(
+            "audit",
+            "controls.json",
+            &json!([audit_control_refs("ctl-1", head, base)]).to_string(),
+        );
+    }
+
     /// The style set whole: cases and controls, no id shared.
     fn valid_style(&self) {
         self.put(
@@ -154,6 +221,12 @@ impl World {
             "controls.json",
             &json!([style_control("ctl-one")]).to_string(),
         );
+    }
+
+    /// The text of the prompt file `<id>.md` in the output folder `out`.
+    fn prompt(&self, out: &str, id: &str) -> String {
+        let path = PathBuf::from(out).join(format!("{id}.md"));
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {}", path.display(), e))
     }
 }
 
@@ -204,6 +277,34 @@ fn refused(out: &Output, words: &[&str]) {
         "{}",
         text(out)
     );
+}
+
+/// `run` wrote: exit 0, an envelope named `eval` with `ok: true`; returns the result object
+/// for the report assertions.
+fn wrote(out: &Output) -> Value {
+    assert_eq!(out.status.code(), Some(0), "{}", text(out));
+    let v: Value = serde_json::from_slice(&out.stdout).expect("a JSON envelope");
+    assert_eq!(v["operation"], json!("eval"), "{v}");
+    assert_eq!(v["ok"], json!(true), "{v}");
+    v["result"].clone()
+}
+
+/// Every file under `dir` (a link counts as an entry and is never followed), sorted.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if std::fs::symlink_metadata(&p).unwrap().file_type().is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// `run` takes the output folder on `--out`: the line is accepted for both sets (D-4).
@@ -351,15 +452,194 @@ fn a_missing_set_folder_refuses_naming_the_folder() {
     }
 }
 
-/// A valid set of both shapes passes the reader and reaches the honest stub refusal: the
-/// check that every other refusal here is the reader's answer and not the shell's.
+/// AC-1 (REQ-1): `run` writes one prompt file per case and per control of the set, named
+/// `<id>.md` in the set's file order, and the report carries the written count, the file
+/// names, no missing ref and `writes: true`.
 #[test]
-fn a_valid_set_reaches_the_stub_refusal() {
+fn run_writes_a_prompt_file_per_case_and_control() {
+    let w = World::new();
+    let (head, base) = w.fixture_refs();
+    w.valid_audit_refed(&head, &base);
+    w.valid_style();
+    let out = w.out("audit");
+    let r = wrote(&w.run_set("audit"));
+    assert_eq!(r["written"], json!(3), "{r}");
+    assert_eq!(
+        r["files"],
+        json!(["pr1-b1.md", "pr2-b1.md", "ctl-1.md"]),
+        "{r}"
+    );
+    assert_eq!(r["missing_ref"], json!([]), "{r}");
+    assert_eq!(r["writes"], json!(true), "{r}");
+    for id in ["pr1-b1", "pr2-b1", "ctl-1"] {
+        w.prompt(&out, id);
+    }
+    let out = w.out("style");
+    let r = wrote(&w.run_set("style"));
+    assert_eq!(r["written"], json!(2), "{r}");
+    assert_eq!(r["files"], json!(["ko-one.md", "ctl-one.md"]), "{r}");
+    assert_eq!(r["missing_ref"], json!([]), "{r}");
+    assert_eq!(r["writes"], json!(true), "{r}");
+    for id in ["ko-one", "ctl-one"] {
+        w.prompt(&out, id);
+    }
+}
+
+/// AC-1 (REQ-1): the audit prompt names the case id, the pull request, the exact `head` and
+/// `base` refs and the repository they live in — the project folder, usable even when the
+/// command was given a relative `--project`. The control prompt carries the same pieces.
+#[test]
+fn the_audit_prompt_names_the_id_pr_head_base_and_repository() {
+    let w = World::new();
+    let (head, base) = w.fixture_refs();
+    w.valid_audit_refed(&head, &base);
+    let out = w.out("audit");
+    wrote(&w.run_set("audit"));
+    let repository = std::fs::canonicalize(&w.project).unwrap();
+    let repository = repository.to_str().unwrap();
+    for (id, pr) in [("pr1-b1", "3200"), ("pr2-b1", "3200"), ("ctl-1", "3201")] {
+        let body = w.prompt(&out, id);
+        for piece in [id, pr, head.as_str(), base.as_str(), repository] {
+            assert!(
+                body.contains(piece),
+                "the prompt of {id} lacks {piece}:\n{body}"
+            );
+        }
+    }
+}
+
+/// AC-1 (REQ-1): the style prompt carries the `translationese` sentence of a case, the
+/// control `text` of a control, and the language beside each.
+#[test]
+fn the_style_prompt_carries_the_sentence_and_the_language() {
+    let w = World::new();
+    w.valid_style();
+    let out = w.out("style");
+    wrote(&w.run_set("style"));
+    let body = w.prompt(&out, "ko-one");
+    for piece in ["ko-one", "ko", "시험을 돌려서 확인했어요"] {
+        assert!(
+            body.contains(piece),
+            "the case prompt lacks {piece}:\n{body}"
+        );
+    }
+    let body = w.prompt(&out, "ctl-one");
+    for piece in ["ctl-one", "ko", "AUDIT head 40273f92 verdict: PASS"] {
+        assert!(
+            body.contains(piece),
+            "the control prompt lacks {piece}:\n{body}"
+        );
+    }
+}
+
+/// AC-3 (REQ-3): no prompt file carries an answer key — the audit case's `answer_key`
+/// sentence and the style case's `polished` sentence appear in no file of either output
+/// folder.
+#[test]
+fn no_answer_key_or_polished_sentence_reaches_a_prompt_file() {
+    const AUDIT_KEY: &str = "the guard never blocks the delete";
+    const POLISHED: &str = "테스트를 돌려서 확인했어요";
+    let w = World::new();
+    let (head, base) = w.fixture_refs();
+    w.valid_audit_refed(&head, &base);
+    w.valid_style();
+    for set in ["audit", "style"] {
+        let out = w.out(set);
+        wrote(&w.run_set(set));
+        let files = files_under(Path::new(&out));
+        assert!(!files.is_empty(), "the {set} run wrote no prompt");
+        for file in files {
+            let body = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                !body.contains(AUDIT_KEY),
+                "{} carries the answer key",
+                file.display()
+            );
+            assert!(
+                !body.contains(POLISHED),
+                "{} carries the polished sentence",
+                file.display()
+            );
+        }
+    }
+}
+
+/// AC-2 (REQ-2): an output folder that cannot be written refuses naming the folder before
+/// any prompt file is written — the refusal touches nothing in the HOME.
+#[test]
+fn an_unwritable_output_folder_refuses_naming_it_before_any_prompt() {
     let w = World::new();
     w.valid_audit();
     w.valid_style();
-    refused(&w.run_set("audit"), &["not built yet", "prompt builder"]);
-    refused(&w.run_set("style"), &["not built yet", "prompt builder"]);
+    // The output folder's place is taken by a regular file: nothing can be written there.
+    let blocked = PathBuf::from(w.out("audit"));
+    std::fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+    std::fs::write(&blocked, "a file where the prompts folder belongs").unwrap();
+    let before = w.home.snapshot();
+    refused(&w.run_set("audit"), &[blocked.to_str().unwrap()]);
+    assert_eq!(w.home.snapshot(), before, "the refusal wrote nothing");
+    assert!(blocked.is_file(), "the file stays as it was");
+}
+
+/// AC-6 (REQ-8): a case whose `base` ref the repository does not hold is named
+/// `<id>:base`, skipped with no prompt written for it, counted as `missing_ref` — and the
+/// records whose refs the repository holds still write.
+#[test]
+fn a_case_with_a_base_ref_the_repository_does_not_hold_is_skipped_and_counted() {
+    let w = World::new();
+    let (head, base) = w.fixture_refs();
+    w.put(
+        "audit",
+        "cases-tuning.json",
+        &json!([audit_case_refs("pr1-b1", &head, BOGUS)]).to_string(),
+    );
+    w.put("audit", "cases-heldout.json", &json!([]).to_string());
+    w.put(
+        "audit",
+        "controls.json",
+        &json!([audit_control_refs("ctl-1", &head, &base)]).to_string(),
+    );
+    let out = PathBuf::from(w.out("audit"));
+    let r = wrote(&w.run_set("audit"));
+    assert_eq!(r["missing_ref"], json!(["pr1-b1:base"]), "{r}");
+    assert_eq!(r["written"], json!(1), "{r}");
+    assert_eq!(r["files"], json!(["ctl-1.md"]), "{r}");
+    assert!(w.prompt(out.to_str().unwrap(), "ctl-1").contains("ctl-1"));
+    assert!(
+        !out.join("pr1-b1.md").exists(),
+        "the skipped case wrote no prompt"
+    );
+}
+
+/// AC-6 (REQ-8): the same on the `head` side: `<id>:head` named, the record skipped, the
+/// count in the report, and no prompt file under the output folder.
+#[test]
+fn a_case_with_a_head_ref_the_repository_does_not_hold_names_it_head() {
+    let w = World::new();
+    let (_, base) = w.fixture_refs();
+    w.put(
+        "audit",
+        "cases-tuning.json",
+        &json!([audit_case_refs("pr1-b1", BOGUS, &base)]).to_string(),
+    );
+    w.put("audit", "cases-heldout.json", &json!([]).to_string());
+    w.put("audit", "controls.json", &json!([]).to_string());
+    let out = PathBuf::from(w.out("audit"));
+    let r = wrote(&w.run_set("audit"));
+    assert_eq!(r["missing_ref"], json!(["pr1-b1:head"]), "{r}");
+    assert_eq!(r["written"], json!(0), "{r}");
+    assert_eq!(r["files"], json!([]), "{r}");
+    assert!(files_under(&out).is_empty(), "no prompt was written");
+}
+
+/// The score stub: a valid set of both shapes still refuses `score` with the honest stub —
+/// the check that the reader refusals above are the reader's answer and not the shell's.
+/// (`run` no longer reaches a stub: its prompts are the tests above.)
+#[test]
+fn a_valid_set_reaches_the_score_stub_refusal() {
+    let w = World::new();
+    w.valid_audit();
+    w.valid_style();
     refused(&w.score_set("audit"), &["not built yet"]);
     refused(&w.score_set("style"), &["not built yet"]);
 }

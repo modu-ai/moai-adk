@@ -3,12 +3,16 @@
 //! whole set (REQ-4..REQ-7): every record carries the fields its kind needs, and the ids are
 //! unique across the files and safe to name a prompt file with. Reading is bounded and never
 //! follows a link, and a set that cannot be trusted refuses, naming the folder, the file or
-//! the file and the record. Until the prompt builder and the scorer land in the later slices,
-//! a valid set still refuses with the honest stub: nothing is written and no process starts.
+//! the file and the record. After a set validates, `run` builds the prompts (REQ-1..REQ-3):
+//! the output folder is created and proven writable before the first prompt, every `head`
+//! and `base` ref is checked in the project's repository with `git cat-file -e <ref>^{commit}`
+//! (lazy fetch off), and a record whose ref the repository does not hold is named `<id>:head`
+//! or `<id>:base`, skipped and counted as `missing_ref`, never silently. `score` still
+//! refuses with the honest stub until the findings reader and scorer land in the last slice.
 //! The command line tests are `tests/eval_cli.rs`.
 
 use moai_cli::state_root;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -201,11 +205,39 @@ fn record_name(id: Option<&str>, position: usize) -> String {
     }
 }
 
+/// One validated record of a set, what the prompt builder consumes: the kind that names its
+/// prompt shape and its fields as read.
+struct Record {
+    kind: Kind,
+    object: serde_json::Map<String, Value>,
+}
+
+impl Record {
+    /// The record's id; the reader validated it as a usable prompt-file name.
+    fn id(&self) -> &str {
+        self.object
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
+    /// The text of a field: a JSON string as it is, any other JSON value in its JSON
+    /// spelling (the real rows carry `pr` and `audit_comment` as numbers).
+    fn text(&self, field: &str) -> String {
+        match self.object.get(field) {
+            Some(Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+            None => String::new(),
+        }
+    }
+}
+
 /// Reads and validates the whole set before anything is written or scored (REQ-4..REQ-7): the
 /// set folder and each of its files are read bounded and without following a link, every
 /// record is an object carrying the fields its kind needs, and the ids are unique across the
-/// files. `Err` is the refusal, naming the folder, the file, or the file and the record.
-fn read_set(root: &Path, set: Set) -> Result<(), String> {
+/// files. `Err` is the refusal, naming the folder, the file, or the file and the record;
+/// `Ok` holds the records in file order, what the prompt builder and the scorer consume.
+fn read_set(root: &Path, set: Set) -> Result<Vec<Record>, String> {
     let sub = format!("evals/{}", set.word());
     let dir = state_root::path(root, &sub);
     let rel = state_root::rel(root, &sub);
@@ -236,6 +268,8 @@ fn read_set(root: &Path, set: Set) -> Result<(), String> {
     }
     // Every id of the set so far, with the file it was first read from.
     let mut seen: BTreeMap<String, &'static str> = BTreeMap::new();
+    // The validated records, in file order.
+    let mut records = Vec::new();
     for &(name, kind) in files(set) {
         let bytes = read_bounded(&dir.join(name)).map_err(|why| {
             refused(&format!(
@@ -290,27 +324,149 @@ fn read_set(root: &Path, set: Set) -> Result<(), String> {
                     "the {set} set file {name} repeats the id {id} from {first}"
                 )));
             }
+            records.push(Record {
+                kind,
+                object: object.clone(),
+            });
         }
     }
+    Ok(records)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The run prompt builder (REQ-1..REQ-3, REQ-8).
+
+/// Whether the repository at `root` holds the commit named `ref_name` (REQ-8): `git cat-file
+/// -e <ref_name>^{commit}` with lazy fetch off, run in the project folder. A repository that
+/// cannot be asked (no git, no repository) holds no ref.
+fn holds_ref(root: &Path, ref_name: &str) -> bool {
+    std::process::Command::new("git")
+        .args(["cat-file", "-e", &format!("{ref_name}^{{commit}}")])
+        .current_dir(root)
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false)
+}
+
+/// The REQ-2 refusal: the output folder named, nothing written yet.
+fn unwritable(out: &Path) -> String {
+    refused(&format!(
+        "the output folder {} cannot be written",
+        out.display()
+    ))
+}
+
+/// Creates the output folder if missing and proves it can be written, before the first
+/// prompt is written (REQ-2).
+fn prepare_out(out: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|_| unwritable(out))?;
+    let probe = out.join(".moai-eval-run-writable");
+    std::fs::write(&probe, b"").map_err(|_| unwritable(out))?;
+    std::fs::remove_file(&probe).map_err(|_| unwritable(out))?;
     Ok(())
 }
 
-// @cc:later the prompt builder (run) and the findings reader and scorer (score) of the SPEC's
-// later slices replace the stub refusals below. The two missing-flag refusals keep their wording
-// (the tests pin it), and the honest stub keeps naming the slice until they answer instead.
+/// The audit prompt of one record (a case or a control: the two are asked the same way, so a
+/// control cannot be told apart from a case). It names the case id, the pull request, the
+/// exact `head` and `base` refs and the repository they live in, and carries no answer key
+/// (REQ-3).
+fn audit_prompt(record: &Record, repository: &str) -> String {
+    format!(
+        "# Audit prompt {}\n\
+         \n\
+         You are auditing pull request {} of the repository at `{}`.\n\
+         \n\
+         The review-time refs of that pull request are held there:\n\
+         \n\
+         - base: `{}`\n\
+         - head: `{}`\n\
+         \n\
+         Read the changes between `base` and `head` in that repository and look for the bug \
+         that blocked or would have blocked the pull request. Answer with a findings list, \
+         one finding per line, and a final verdict: `FAIL` when such a bug stands, `PASS` \
+         when none does.\n",
+        record.id(),
+        record.text("pr"),
+        repository,
+        record.text("base"),
+        record.text("head"),
+    )
+}
+
+/// The style prompt of one record: the `translationese` sentence of a case or the control
+/// `text`, with the language beside it. The polished sentence never enters (REQ-3).
+fn style_prompt(record: &Record) -> String {
+    let sentence = match record.kind {
+        Kind::StyleCase => record.text("translationese"),
+        _ => record.text("text"),
+    };
+    format!(
+        "# Style prompt {}\n\
+         \n\
+         Rewrite the sentence below into the wording a working developer of {} uses — the \
+         way the language is written in real work, never a literal translation of it.\n\
+         \n\
+         {}\n\
+         \n\
+         Answer with the polished sentence only.\n",
+        record.id(),
+        record.text("language"),
+        sentence,
+    )
+}
+
+// @cc:later the findings reader and scorer (score) of the SPEC's last slice replaces the stub
+// refusal below; its refusal keeps its wording (the tests pin it), and the honest stub keeps
+// naming the slice until it answers instead.
 pub fn run(args: Args) -> Result<Value, String> {
     let root = args.project;
     match args.action {
         Action::Run { set, out } => {
-            if out.is_none() {
+            let Some(out) = out else {
                 return Err(refused(
                     "run needs --out <dir>; the folder to write the prompts into",
                 ));
+            };
+            let records = read_set(&root, set)?;
+            // REQ-2: the folder exists and is writable before the first prompt is written.
+            prepare_out(&out)?;
+            // The repository the audit prompts name: the project folder, spelled so an
+            // auditor can open it even when the command was given a relative `--project`.
+            let repository = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+            let repository = repository.display().to_string();
+            let mut files: Vec<String> = Vec::new();
+            let mut missing_ref: Vec<String> = Vec::new();
+            for record in &records {
+                let id = record.id().to_string();
+                // REQ-8: a ref the repository does not hold names the record and which ref,
+                // skips the record and is counted in the report, never silently.
+                let mut refs_held = true;
+                for which in ["head", "base"] {
+                    if let Some(field) = record.object.get(which) {
+                        if !holds_ref(&root, field.as_str().unwrap_or_default()) {
+                            missing_ref.push(format!("{id}:{which}"));
+                            refs_held = false;
+                        }
+                    }
+                }
+                if !refs_held {
+                    continue;
+                }
+                let body = match record.kind {
+                    Kind::AuditCase | Kind::AuditControl => audit_prompt(record, &repository),
+                    Kind::StyleCase | Kind::StyleControl => style_prompt(record),
+                };
+                let path = out.join(format!("{id}.md"));
+                std::fs::write(&path, body).map_err(|_| unwritable(&out))?;
+                files.push(format!("{id}.md"));
             }
-            read_set(&root, set)?;
-            Err(refused(&format!(
-                "{set} set run is not built yet in this slice; the prompt builder arrives with the next slice",
-            )))
+            Ok(json!({
+                "written": files.len(),
+                "files": files,
+                "missing_ref": missing_ref,
+                "writes": true,
+            }))
         }
         Action::Score { set, findings } => {
             if findings.is_none() {
