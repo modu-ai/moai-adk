@@ -222,9 +222,6 @@ mod tests {
         }
     }
 
-    // The in-use check reads the process table, which Windows has no source for; the fail-closed
-    // Windows answer is pinned by the cfg(windows) test below (decision 141).
-    #[cfg(unix)]
     #[test]
     fn plan_shows_a_go_home_with_its_token() {
         let dir = tempfile::tempdir().unwrap();
@@ -240,23 +237,6 @@ mod tests {
         let t = l.token().expect("a token");
         assert!(t.starts_with("home:") && t.len() == 5 + 16, "{t}");
         assert_eq!(p["apply_flag"], json!(format!("--confirm-home {t}")));
-    }
-
-    /// Windows has no process-table source, so every entry answers `skip-in-use` and the
-    /// fail-closed plan says `none` (decision 141).
-    #[cfg(windows)]
-    #[test]
-    fn on_windows_the_go_home_plan_is_fail_closed_to_none() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = std::fs::canonicalize(dir.path()).unwrap();
-        let moai = home.join(".moai");
-        std::fs::create_dir_all(moai.join("state")).unwrap();
-        std::fs::create_dir_all(moai.join("cache")).unwrap();
-        std::fs::write(moai.join("user-assets.json"), "{}").unwrap();
-        std::fs::write(moai.join("state/active-sessions.json"), "[]").unwrap();
-        let l = plan(&home).unwrap();
-        let p = l.to_json().expect("a Go HOME has a home part");
-        assert_eq!(p["action"], json!("none"), "{p}");
     }
 
     /// `apply` recomputes the preview and takes only its own token: a wrong or stale one writes

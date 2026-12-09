@@ -295,12 +295,7 @@ mod tests {
         for i in 0..n {
             let file = dir.join(format!("day-{i:04}.md"));
             fs::write(&file, b"r").unwrap();
-            fs::File::options()
-                .write(true)
-                .open(&file)
-                .unwrap()
-                .set_modified(then)
-                .unwrap();
+            fs::File::open(&file).unwrap().set_modified(then).unwrap();
         }
     }
 
