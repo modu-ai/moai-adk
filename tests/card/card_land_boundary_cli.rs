@@ -1197,7 +1197,10 @@ fn card_land_boundary_git_calls_of_land() {
         w.recorded(session, &args, &[], None)
     };
 
-    // A stale head.
+    // A stale head whose join is clean: the command builds the join, wide-checks it in a private
+    // worktree through the seam check program and lands it as the registered leader
+    // (SPEC-20261209-land-join-shared-files); a session that is not the leader's is refused
+    // before the join is built.
     let w = World::new();
     w.assert_recorder_sees_the_planted_key();
     let card = w.review_card("apps/a/", None);
@@ -1205,8 +1208,37 @@ fn card_land_boundary_git_calls_of_land() {
     w.point("integ", &tip);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
     let (out, calls) = land(&w, None, &card, &head, false);
-    assert!(refusal(&out).1.contains("stale_base"), "{}", said(&out));
-    text.push_str(&w.rendered("refusal: stale_base", &calls, &[]));
+    assert!(
+        refusal(&out)
+            .1
+            .contains("only the registered leader session"),
+        "{}",
+        said(&out)
+    );
+    text.push_str(&w.rendered(
+        "refusal: the internal join needs the leader session",
+        &calls,
+        &[],
+    ));
+    w.pass(&card, &head, false);
+    let check = w.script("land-join-check.sh", "#!/bin/sh\nexit 0\n");
+    let (out, calls) = w.recorded(
+        Some(S_LEAD),
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[("MOAI_TEST_LAND_CHECK", check.into_os_string())],
+        None,
+    );
+    let r = result(&out);
+    assert_eq!(&r["moved"], &json!(true), "{}", said(&out));
+    assert_eq!(&r["closed"], &json!(true), "{r}");
+    let join = r["join"].as_str().unwrap_or_default().to_string();
+    assert_eq!(git(&w.project, &["rev-parse", "refs/heads/integ"]), join);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        tip,
+        "the join's first parent is the tip"
+    );
+    text.push_str(&w.rendered("success: the internal join of a stale head", &calls, &[]));
 
     // A dated SPEC, a head that changes the scan table, `integ` checked out in a worktree.
     let w = World::new();

@@ -420,12 +420,13 @@ pub(crate) fn confirm_leader(project: &Path, session: Option<&str>, now: i64) ->
     leader_reason(project, session, now, "land-batch")
 }
 
-/// The one leader gate of the card commands that move the integration branch for more than one
-/// card: [`confirm_leader`] for `land-batch` and `land-sync`. `what` is the command's name
-/// (`land-batch`, `land-sync`); it starts the refusal (`card <what> refused: ...`) and picks what
-/// only the leader may do there. The gate binds mode, a live lease and the session, and reads no
-/// entry name (SPEC-20261203-release-leader-name D-1); the four causes and their words are the
-/// same for both.
+/// The one leader gate of the card commands that move the integration branch beyond the head a
+/// card submitted: [`confirm_leader`] for `land-batch` and `land-sync`, and the internal join of
+/// a single `card land` (SPEC-20261209-land-join-shared-files REQ-5). `what` is the command's
+/// name (`land-batch`, `land-sync`, `land`); it starts the refusal (`card <what> refused: ...`)
+/// and picks what only the leader may do there. The gate binds mode, a live lease and the
+/// session, and reads no entry name (SPEC-20261203-release-leader-name D-1); the four causes and
+/// their words are the same for all.
 pub(super) fn leader_reason(
     project: &Path,
     session: Option<&str>,
@@ -436,6 +437,7 @@ pub(super) fn leader_reason(
     let does = match what {
         "land-batch" => "lands a batch",
         "land-sync" => "syncs a branch",
+        "land" => "lands a card by its internal join",
         _ => "runs this command",
     };
     let Some(me) = session else {
@@ -564,11 +566,18 @@ fn session_trailers(project: &Path, session: Option<&str>) -> String {
     text
 }
 
-/// The message of the join commit of `item`: named for the SPEC of its card, or for the head
-/// alone when the card names none. Never a card number.
-fn join_message(project: &Path, session: Option<&str>, branch: &str, item: &Item) -> String {
-    let head = short(&item.head);
-    match &item.spec {
+/// The message of a join commit of `head` (12 digits shown) that lands for `spec`: named for the
+/// SPEC, or for the head alone when there is none. Never a card number. The one form the batch's
+/// joins and the single land's internal join use (SPEC-20261209-land-join-shared-files D-4).
+pub(super) fn join_message(
+    project: &Path,
+    session: Option<&str>,
+    branch: &str,
+    spec: Option<&str>,
+    head: &str,
+) -> String {
+    let head = short(head);
+    match spec {
         Some(spec) => format!(
             "merge(next-flow): {spec} into {branch}, head {head}\n\n{}",
             trailers(project, session, spec)
@@ -644,7 +653,7 @@ fn join(
                 continue;
             }
         };
-        let message = join_message(project, session, branch, item);
+        let message = join_message(project, session, branch, item.spec.as_deref(), &item.head);
         let commit = landcore::commit_tree(project, &tree, &cursor, &item.head, &message)
             .map_err(|why| {
                 format!(
@@ -1223,6 +1232,8 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         by: req.by,
                         keep_open: false,
                         audited: cand.joined.then_some(cand.item.head.as_str()),
+                        check_cmd: None,
+                        internal_join: false,
                     },
                     scans_covered,
                 );
@@ -1386,6 +1397,8 @@ fn refused_by_landing(
             by: req.by,
             keep_open: false,
             audited: cand.joined.then_some(cand.item.head.as_str()),
+            check_cmd: None,
+            internal_join: false,
         };
         match super::land_preflight(project, home, &cand.item.name, &one, &parent, scans_covered) {
             Ok(_) => parent = cand.commit.clone(),

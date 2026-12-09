@@ -561,8 +561,11 @@ fn the_join_commit_message_names_the_spec() {
         "{message}"
     );
     assert!(message.contains("Moai-Verified: none"), "{message}");
+    // The SPEC id holds "C-" inside "SPEC-…", so look for a card number outside it, the way
+    // the batch's join message test does.
+    let without_spec = message.replace(PLAIN_SPEC, "");
     assert!(
-        !message.contains("C-"),
+        !without_spec.contains("C-1") && !without_spec.contains("C-2"),
         "a card number in the join message: {message}"
     );
     // A card that names no SPEC is named by its head alone.
@@ -583,7 +586,7 @@ fn the_join_commit_message_names_the_spec() {
         "{message2}"
     );
     assert!(
-        !message2.contains("C-"),
+        !message2.contains("C-1") && !message2.contains("C-2"),
         "a card number in the join message: {message2}"
     );
 }
@@ -663,6 +666,15 @@ fn a_tip_that_moved_under_the_join_refuses_without_a_second_join() {
     assert_eq!(w.card_state(&card), state);
     assert_eq!(w.events(&card, "card.landed"), 0);
     assert_eq!(w.events(&card, "card.finish"), 0);
+
+    // The moved branch becomes the one the ledger expects, the way the winner of the
+    // compare-and-swap leaves it: the fixture lands `other` for a second card (an on-tip
+    // landing, no check of its own), so the drift gate accepts the branch there and the rerun
+    // below is not refused as drift.
+    w.point("integ", &tip);
+    let card2 = w.review_card("apps/b/", None);
+    w.pass(&card2, &other);
+    result(&w.land(Some(S_LEAD), &card2, &other, &[]));
 
     // A run of the same call again builds the join on the new tip and lands it.
     let r = result(&w.land(Some(S_LEAD), &card, &head, &env));

@@ -749,12 +749,16 @@ fn ac4_a_stale_candidate_lands_its_clean_join_in_one_call() {
     );
 
     // The tip only on a second parent: its first-parent line is another history, and its clean
-    // join lands the same way.
+    // join lands the same way. The head carries a change of its own beyond the merge of its
+    // parents: a merge that holds only the clean merge of its parents counts as no authored
+    // work, so a PASS could not cover it (the authors of the head would be unknown).
     let w = World::new();
     w.register_leader();
     w.join_check_env();
     let card = w.review_card(&["one"]);
-    let second = commit_with(&w.project, &w.head, &[&w.head, &w.tip], "the tip merged in");
+    let lane = w.lane_adding("notes/second.md", S_A);
+    let ahead = put_on(&w.project, &lane, "notes/third.md", "third\n");
+    let second = commit_with(&w.project, &ahead, &[&lane, &w.tip], "the tip merged in");
     w.pass_of(&card, &second);
     let got = result(&w.land_as(Some(S_LEAD), &card, &second));
     assert_eq!(got["moved"], json!(true), "{got}");
