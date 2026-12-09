@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-drop-python-check-step
 title: "검사 세트에서 Python unittest 단계와 python 슬롯을 걷어내기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/drop-python-check-step-20261210
+approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 14121(결정 로그 160행): 사용자 위임 결정 131과 사용자 결정 157('옮긴 뒤 배포')에 따라 리더가 이 head의 SPEC을 승인했어요. 승인 digest는 리더가 워크트리 c924-drop-python-step의 head 0dbddb4c54768228e071e75bfc32c006deff61a0 spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 이 블록으로 옮겨 적었어요.", digest: "sha256:7fb712d872bd219a1a23aad2a9d50bbf5a11e122d5681ac6a207c0cbd0418e17"}
 ---
 
 # 검사 세트에서 Python unittest 단계와 python 슬롯을 걷어내기
