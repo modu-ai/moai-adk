@@ -561,10 +561,9 @@ mod tests {
     fn diagnostic_lines_parse() {
         let root = Path::new("/p");
         let d = parse_line("src/a.rs:3:7: error[E0425]: cannot find x", root).unwrap();
-        assert_eq!(
-            (d.path.as_str(), d.line, d.col, d.severity.as_str()),
-            ("src/a.rs", 3, Some(7), "error")
-        );
+        assert_eq!((d.line, d.col, d.severity.as_str()), (3, Some(7), "error"));
+        // The parsed path carries the platform's separator; compare by components.
+        assert_eq!(Path::new(d.path.as_str()), Path::new("src/a.rs"));
         assert_eq!(d.message, "cannot find x");
         let d = parse_line("a.py:1:8: F401 `os` imported but unused", root).unwrap();
         assert_eq!(

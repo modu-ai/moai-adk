@@ -9,6 +9,9 @@ const CLT: &str = "/Library/Developer/CommandLineTools";
 
 /// AUDIT #2704 B1: a child started with a cleared environment still gets the developer folder,
 /// so moai-cli's git calls in `env_clear` tests skip the license check too.
+// The env-printing child is `/usr/bin/env`, a unix program; what `clean_env` passes a
+// Windows child is pinned when a Windows run can measure it (C-897 READY note).
+#[cfg(unix)]
 #[test]
 fn a_cleared_child_environment_keeps_the_developer_dir() {
     let out = Command::new("/usr/bin/env")
@@ -82,8 +85,12 @@ fn the_environment_scan_reads_area_folders_and_skips_helper_and_data() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, format!("fn f() {{ c{needle}; }}\n")).unwrap();
     }
+    // The scanner reports paths in the platform's shape; compare with `/` everywhere.
     assert_eq!(
-        files_clearing_the_environment(dir.path(), &needle),
+        files_clearing_the_environment(dir.path(), &needle)
+            .iter()
+            .map(|p| p.replace('\\', "/"))
+            .collect::<Vec<_>>(),
         ["repo/git_a.rs", "top.rs"]
     );
 }

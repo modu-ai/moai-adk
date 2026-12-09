@@ -107,7 +107,14 @@ fn the_scan_flags_an_unscrubbed_spawn_and_accepts_a_scrubbed_one() {
     .unwrap();
     let (missing, seen) = unscrubbed_git_spawns(&src);
     assert_eq!(seen, 2);
-    assert_eq!(missing, vec!["src/bad.rs:2".to_string()]);
+    // The scanner reports paths in the platform's shape; compare with `/` everywhere.
+    assert_eq!(
+        missing
+            .iter()
+            .map(|m| m.replace('\\', "/"))
+            .collect::<Vec<_>>(),
+        ["src/bad.rs:2"]
+    );
 }
 
 #[cfg(unix)]

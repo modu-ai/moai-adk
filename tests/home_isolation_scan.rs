@@ -521,6 +521,9 @@ fn the_ledger_library_has_no_external_call_names() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+// The env-printing child is `/usr/bin/env` or `env`, unix programs; what `clean_env` passes
+// a Windows child is pinned when a Windows run can measure it (C-897 READY note).
+#[cfg(unix)]
 #[test]
 fn a_temp_home_child_sees_only_the_temp_home() {
     let home = TempHome::new();

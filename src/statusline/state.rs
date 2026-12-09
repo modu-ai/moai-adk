@@ -5478,6 +5478,8 @@ mod cache_key_tests {
 
     /// REQ-5: the cache goes under an absolute `TMPDIR`, under `/tmp` when it is unset or
     /// empty, and nowhere when it is relative.
+    // The premises are unix shapes (`TMPDIR`, `/tmp`, `/var/folders`); decision 137 B.
+    #[cfg(unix)]
     #[test]
     fn the_cache_base_refuses_a_relative_tmpdir() {
         assert_eq!(cache_base(None), Some(PathBuf::from("/tmp")));

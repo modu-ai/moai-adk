@@ -855,7 +855,7 @@ fn refs_meaning_is_in_exactly_one_shipped_text() {
     let holders: Vec<String> = shipped_texts()
         .into_iter()
         .filter(|(_, text)| text.contains(MEANING))
-        .map(|(path, _)| path)
+        .map(|(path, _)| path.replace('\\', "/"))
         .collect();
     assert_eq!(holders, [format!("skills/moai/{FLOW_REF}")]);
 }

@@ -980,7 +980,12 @@ mod tests {
         assert_eq!(first["written"], true);
         assert_eq!(first["reason"], Value::Null);
         assert_eq!(first["code"], "ja");
-        assert_eq!(first["path"], file.display().to_string());
+        // The recorded path carries the platform's separator; compare by components.
+        assert_eq!(
+            std::path::Path::new(first["path"].as_str().unwrap()),
+            file,
+            "{first}"
+        );
         assert_eq!(
             std::fs::read(&file).unwrap(),
             b"language:\n  conversation_language: ja\n"
