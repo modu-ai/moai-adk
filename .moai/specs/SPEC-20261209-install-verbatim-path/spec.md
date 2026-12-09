@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261209-install-verbatim-path
 title: "Windows 설치 기록의 verbatim 경로 접두 제거"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+approval: {by: user, at: 2026-12-09, basis: "사용자 위임 결정 131로 추천값 승인(리더 USER-DECISION, 결정 로그 153행)", digest: "sha256:2ddf680c99769d4ade784971e6225b796f6dae074f54356eedab0524e9a8564b"}
 ---
 
 # Windows 설치 기록의 verbatim 경로 접두 제거
