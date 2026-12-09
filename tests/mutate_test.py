@@ -445,7 +445,13 @@ class MutationCLI(unittest.TestCase):
         self.assertEqual(self.git("diff", "HEAD", cwd=workspace), b"")
         self.assertEqual(len(mutation["targets"]), len(targets))
         for result, call in zip(mutation["targets"], calls):
-            self.assertEqual(result["argv"], ["cargo"] + call["argv"])
+            # The runner records the cargo it actually spawned: tools/mutate.py resolves it
+            # with shutil.which so the fake the fixture puts on PATH is the one that runs
+            # (card C-910), and the record is that full stub path on every OS — `…/bin/cargo`
+            # on POSIX (macOS release leg) and `…\bin\cargo.BAT` on Windows (card C-913).
+            stub = self.bin / ("cargo.bat" if os.name == "nt" else "cargo")
+            self.assertEqual(os.path.normcase(result["argv"][0]), os.path.normcase(str(stub)))
+            self.assertEqual(result["argv"][1:], call["argv"])
             self.assertEqual(result["status"], "FAILED")
             self.assertEqual((result["passed"], result["failed"], result["exit"]), (1, 1, 101))
             self.assertIn("test result: FAILED", result["stdout"])
