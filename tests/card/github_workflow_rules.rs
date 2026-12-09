@@ -4,7 +4,8 @@
 //! the file when it refuses; each test runs it on the checked-in files and on broken copies.
 //! Everything is read offline: nothing here shows how GitHub evaluates an expression, what a
 //! token may do or how a run ends. Text that later changes to the workflows and scripts edit
-//! sits in the tests ending in `_pinned_text`.
+//! sits in the tests ending in `_pinned_text`. The set also pins the manual windows-check
+//! dispatch workflow, which nothing starts on its own.
 
 use crate::github_yaml_read::{
     crlf, file_text, hidden_breaks_are_refused, not_allowed, read, Yaml,
@@ -28,16 +29,18 @@ const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
 const RELEASE: &str = ".github/workflows/release.yml";
+const WINDOWS_CHECK: &str = ".github/workflows/windows-check.yml";
 const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 5] = [
+const WORKFLOWS: [&str; 6] = [
     "audit-gate.yml",
     "candidate-target.yml",
     "check-guard.yml",
     "moai-label-sync.yml",
     "release.yml",
+    "windows-check.yml",
 ];
 
 /// The only write scopes a workflow may hold, as (file, job, scope).
@@ -273,7 +276,7 @@ fn decided_set(dir: &str, names: &[String]) -> Checked {
 }
 
 #[test]
-fn workflow_set_is_exactly_the_decided_five() {
+fn workflow_set_is_exactly_the_decided_workflows() {
     let names = workflow_names();
     decided_set(WORKFLOW_DIR, &names).unwrap();
     let mut extra = names.clone();
@@ -1495,6 +1498,500 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
     }
 }
 
+// ---- the manual windows check ----
+
+/// The dispatch starts only by hand, with the read-only scope, and publishes nothing: the same
+/// ban the release path holds, so the manual run leaves nothing behind.
+fn windows_check_is_started_only_by_hand(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "on", &["workflow_dispatch"])?;
+    no_release_secret_or_write(file, text)
+}
+
+/// The dispatch inputs are exactly the branch-or-commit to check out and the nextest filter.
+fn windows_check_inputs_are_ref_and_filter(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    keys_are(
+        file,
+        &flow,
+        "on.workflow_dispatch.inputs",
+        &["filter", "ref"],
+    )?;
+    is(
+        file,
+        &flow,
+        "on.workflow_dispatch.inputs.ref.required",
+        &Yaml::Bool(true),
+    )?;
+    is_text(
+        file,
+        &flow,
+        "on.workflow_dispatch.inputs.ref.type",
+        "string",
+    )?;
+    is_text(
+        file,
+        &flow,
+        "on.workflow_dispatch.inputs.filter.default",
+        "",
+    )?;
+    is_text(
+        file,
+        &flow,
+        "on.workflow_dispatch.inputs.filter.type",
+        "string",
+    )
+}
+
+/// One job: the pinned windows runner, its 90-minute limit, read-only permissions, bash and no
+/// auto-cancel, so a newer dispatch never cancels an older run.
+fn windows_check_job_shape(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "jobs", &["check"])?;
+    is_text(file, &flow, "jobs.check.runs-on", "windows-2025")?;
+    is(file, &flow, "jobs.check.timeout-minutes", &Yaml::Int(90))?;
+    let job = at(file, &flow, "jobs.check")?;
+    need(
+        job.get("permissions").and_then(Yaml::map).is_some(),
+        file,
+        "job `check` states no permissions mapping of its own",
+    )?;
+    is_map(
+        file,
+        &flow,
+        "jobs.check.permissions",
+        &[("contents", s("read"))],
+    )?;
+    is_text(file, &flow, "jobs.check.defaults.run.shell", "bash")?;
+    no_concurrency(file, &flow)
+}
+
+/// The job checks the dispatch's ref out first and refuses to build anything but that commit:
+/// the input is resolved with `git rev-parse --verify` so a branch and a 40-hex compare equally.
+fn windows_check_checks_out_the_input(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let steps = seq_at(file, &flow, "jobs.check.steps")?;
+    let checkout = steps
+        .first()
+        .ok_or_else(|| format!("{file}: job `check` has no step"))?;
+    need(
+        pinned_to_sha(uses_of(checkout), "actions/checkout"),
+        file,
+        "the first step is not the pinned checkout",
+    )?;
+    is_map(
+        file,
+        checkout,
+        "with",
+        &[
+            ("ref", s("${{ inputs.ref }}")),
+            ("persist-credentials", Yaml::Bool(false)),
+            ("fetch-depth", Yaml::Int(0)),
+        ],
+    )?;
+    let pinned = step(file, steps, "Checked out the pinned commit")?.1;
+    is_map(file, pinned, "env", &[("PINNED", s("${{ inputs.ref }}"))])?;
+    let run = run_of(file, pinned)?;
+    has(
+        file,
+        run,
+        "git rev-parse --verify --quiet \"$PINNED^{commit}\"",
+    )?;
+    has(file, run, "[ \"$head\" != \"$pinned\" ]")?;
+    has(file, run, "exit 1")
+}
+
+/// Every tool is the reviewed literal, its archive compared before it is unpacked, the toolchain
+/// retried three times, and the dependency cache keeps saving on (D-3).
+fn windows_check_installs_the_pinned_tools(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let steps = seq_at(file, &flow, "jobs.check.steps")?;
+    let ripgrep = run_of(file, step(file, steps, "Install and verify ripgrep")?.1)?;
+    has(
+        file,
+        ripgrep,
+        "d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1",
+    )?;
+    need(
+        index_of(file, ripgrep, "\"$actual\" != \"$sum\"")?
+            < index_of(file, ripgrep, "tar.exe -xf")?,
+        file,
+        "ripgrep is unpacked before its checksum is compared",
+    )?;
+    let toolchain = run_of(
+        file,
+        step(file, steps, "Toolchain (rust-toolchain.toml)")?.1,
+    )?;
+    has(file, toolchain, "for attempt in 1 2 3")?;
+    has(file, toolchain, "rustup toolchain uninstall")?;
+    is_text(
+        file,
+        step(file, steps, "Dependency cache")?.1,
+        "uses",
+        "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+    )?;
+    // Repeated dispatches of the same branch read the cache again, so saving stays on: nothing
+    // turns it off with `save-if` (D-3).
+    need(!text.contains("save-if"), file, "holds `save-if` (D-3)")?;
+    let nextest_step = step(file, steps, NEXTEST_STEP)?.1;
+    is_text(file, nextest_step, "env.ASSET", "x86_64-pc-windows-msvc")?;
+    is_text(
+        file,
+        nextest_step,
+        "env.SUM",
+        "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
+    )?;
+    let nextest = run_of(file, nextest_step)?;
+    for needle in ["version=0.9.151", "cargo-nextest.exe"] {
+        has(file, nextest, needle)?;
+    }
+    need(
+        index_of(file, nextest, "\"$actual\" != \"$SUM\"")? < index_of(file, nextest, "tar xzf")?,
+        file,
+        "nextest is unpacked before its checksum is compared",
+    )?;
+    has(file, nextest, "cargo-nextest ${version}")?;
+    has(file, nextest, "is expected, but the installed version is")
+}
+
+/// The job builds with the lockfile first, then runs nextest with the pinned prefix on both the
+/// filtered and the unfiltered arm, failing on the step's own exit code.
+fn windows_check_builds_then_runs_the_filtered_tests(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let steps = seq_at(file, &flow, "jobs.check.steps")?;
+    let build = run_of(file, step(file, steps, "Build")?.1)?;
+    has(file, build, "cargo build --locked")?;
+    let check = run_of(file, step(file, steps, "Check set")?.1)?;
+    let prefix = "RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast";
+    let runs = check.matches(prefix).count();
+    need(
+        runs == 2,
+        file,
+        format!("{runs} runs of the pinned prefix, not 2"),
+    )?;
+    has(file, check, "[ -n \"$NEXTEST_FILTER\" ]")?;
+    has(file, check, "-E \"$NEXTEST_FILTER\"")?;
+    has(file, check, "exit \"${PIPESTATUS[0]}\"")?;
+    // The record step reads what `tee` writes here; the log file name itself stays unpinned (D-6).
+    has(file, check, "| tee ")
+}
+
+/// Whatever the check step did, the counts are recorded and the last step refuses a run where
+/// compiling happened but not every test passed.
+fn windows_check_counts_and_refuses_an_empty_run(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let job = at(file, &flow, "jobs.check")?;
+    let steps = seq_at(file, job, "steps")?;
+    for name in ["Record result", "Tests ran"] {
+        is_text(file, step(file, steps, name)?.1, "if", "${{ always() }}")?;
+    }
+    need(
+        steps
+            .last()
+            .and_then(|step| step.get("name"))
+            .and_then(Yaml::str)
+            == Some("Tests ran"),
+        file,
+        "`Tests ran` is not the last step",
+    )?;
+    let ran = run_of(file, step(file, steps, "Tests ran")?.1)?;
+    has(file, ran, "case \"$RUN_N\"")?;
+    has(file, ran, "compiling is not a pass")?;
+    let record = run_of(file, step(file, steps, "Record result")?.1)?;
+    // The counts come from the nextest `Summary [` line, parsed like candidate-target's record
+    // step; the log file name itself stays unpinned (D-6).
+    has(file, record, "Summary \\[")?;
+    for output in ["sha=", "tests_run=", "tests_passed=", "tests_skipped="] {
+        has(file, record, output)?;
+    }
+    Ok(())
+}
+
+/// `text` with the toolchain step moved in front of the checkout, so the checkout is not first.
+fn toolchain_moved_before_the_checkout(text: &str) -> String {
+    let start = text
+        .find("      - name: Toolchain (rust-toolchain.toml)\n")
+        .expect("the Toolchain step");
+    let end = text
+        .find("      # Saving stays on")
+        .expect("the comment after the Toolchain step");
+    let block = &text[start..end];
+    let rest = format!("{}{}", &text[..start], &text[end..]);
+    let at = rest
+        .find("      - uses: actions/checkout@")
+        .expect("the checkout step");
+    format!("{}{}{}", &rest[..at], block, &rest[at..])
+}
+
+// SPEC-20261209-windows-dispatch-check AC-1 (REQ-1, REQ-20).
+#[test]
+fn windows_check_is_started_only_by_hand_and_publishes_nothing() {
+    let text = repo(WINDOWS_CHECK);
+    holds(
+        WINDOWS_CHECK,
+        &text,
+        windows_check_is_started_only_by_hand,
+        &[
+            ("on:\n", "on:\n  push:\n", "`on` has the keys"),
+            ("on:\n", "on:\n  pull_request:\n", "`on` has the keys"),
+            ("on:\n", "on:\n  workflow_call:\n", "`on` has the keys"),
+            (
+                "permissions:\n  contents: read\n\njobs",
+                "permissions:\n  contents: write\n\njobs",
+                "`permissions`",
+            ),
+        ],
+    );
+    for (added, why) in [
+        ("      - run: gh api x\n", "holds `gh api`"),
+        ("# GITHUB_TOKEN\n", "reads a secret or a token"),
+    ] {
+        refused(
+            windows_check_is_started_only_by_hand(WINDOWS_CHECK, &format!("{text}{added}")),
+            WINDOWS_CHECK,
+            why,
+        );
+    }
+}
+
+// SPEC-20261209-windows-dispatch-check AC-2 (REQ-2).
+#[test]
+fn windows_check_inputs_are_ref_and_filter_only() {
+    holds(
+        WINDOWS_CHECK,
+        &repo(WINDOWS_CHECK),
+        windows_check_inputs_are_ref_and_filter,
+        &[
+            (
+                "required: true",
+                "required: false",
+                "`on.workflow_dispatch.inputs.ref.required`",
+            ),
+            (
+                "default: \"\"",
+                "default: all tests",
+                "`on.workflow_dispatch.inputs.filter.default`",
+            ),
+        ],
+    );
+}
+
+// SPEC-20261209-windows-dispatch-check AC-3 (REQ-3, REQ-4, REQ-5).
+#[test]
+fn windows_check_job_shape_is_one_bash_job_on_windows_2025() {
+    holds(
+        WINDOWS_CHECK,
+        &repo(WINDOWS_CHECK),
+        windows_check_job_shape,
+        &[
+            (
+                "windows-2025",
+                "windows-latest",
+                "`jobs.check.runs-on`",
+            ),
+            (
+                "timeout-minutes: 90",
+                "timeout-minutes: 30",
+                "`jobs.check.timeout-minutes`",
+            ),
+            (
+                "jobs:\n",
+                "jobs:\n  other:\n    runs-on: x\n",
+                "`jobs` has the keys",
+            ),
+            (
+                "    permissions:\n",
+                "    allowances:\n",
+                "no permissions mapping",
+            ),
+            ("jobs:\n", "concurrency: x\n\njobs:\n", "has concurrency"),
+            (
+                "shell: bash",
+                "shell: sh",
+                "`jobs.check.defaults.run.shell`",
+            ),
+        ],
+    );
+}
+
+// SPEC-20261209-windows-dispatch-check AC-4 (REQ-6, REQ-7).
+#[test]
+fn windows_check_checks_out_the_input_and_fails_on_a_mismatch() {
+    let text = repo(WINDOWS_CHECK);
+    holds(
+        WINDOWS_CHECK,
+        &text,
+        windows_check_checks_out_the_input,
+        &[
+            (
+                "persist-credentials: false",
+                "persist-credentials: true",
+                "`with`",
+            ),
+            ("fetch-depth: 0", "fetch-depth: 1", "`with`"),
+            (
+                "PINNED: ${{ inputs.ref }}",
+                "PINNED: ${{ github.sha }}",
+                "`env`",
+            ),
+            (
+                "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "actions/checkout@v7",
+                "the first step is not the pinned checkout",
+            ),
+            (
+                "git rev-parse --verify --quiet \"$PINNED^{commit}\"",
+                "pinned=\"$PINNED\"",
+                "no `git rev-parse --verify",
+            ),
+            ("[ \"$head\" != \"$pinned\" ]", "false", "no `[ \"$head\""),
+        ],
+    );
+    refused(
+        windows_check_checks_out_the_input(
+            WINDOWS_CHECK,
+            &toolchain_moved_before_the_checkout(&text),
+        ),
+        WINDOWS_CHECK,
+        "the first step is not the pinned checkout",
+    );
+}
+
+// SPEC-20261209-windows-dispatch-check AC-5 (REQ-8, REQ-9, REQ-10, REQ-11, REQ-12).
+#[test]
+fn windows_check_installs_the_pinned_tools_and_keeps_saving_on() {
+    holds(
+        WINDOWS_CHECK,
+        &repo(WINDOWS_CHECK),
+        windows_check_installs_the_pinned_tools,
+        &[
+            (
+                "d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1",
+                "0000",
+                "no `d0f534",
+            ),
+            (
+                "actual=\"$(sha256sum \"${work}/archive.zip\"",
+                "/c/Windows/System32/tar.exe -xf early\n            actual=\"$(sha256sum \"${work}/archive.zip\"",
+                "ripgrep is unpacked before",
+            ),
+            (
+                "\"$actual\" != \"$sum\"",
+                "1 = 0",
+                "no `\"$actual\" != \"$sum\"`",
+            ),
+            (
+                "version=0.9.151",
+                "version=0.9.150",
+                "no `version=0.9.151`",
+            ),
+            (
+                "e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b",
+                "e51bdb4b00005548f335381b287378edb244318fac65ae0adaf6b9e69298246b",
+                "`env.SUM`",
+            ),
+            (
+                "version=0.9.151\n",
+                "version=0.9.151\n          tar xzf early\n",
+                "nextest is unpacked before",
+            ),
+            (
+                "x86_64-pc-windows-msvc",
+                "x86_64-pc-windows-gnu",
+                "`env.ASSET`",
+            ),
+            (
+                "is expected, but the installed version is",
+                "is wrong",
+                "no `is expected",
+            ),
+            (
+                "        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3\n",
+                "        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3\n        with:\n          save-if: false\n",
+                "holds `save-if`",
+            ),
+            (
+                "for attempt in 1 2 3",
+                "for attempt in 1 2",
+                "no `for attempt in 1 2 3`",
+            ),
+        ],
+    );
+}
+
+// SPEC-20261209-windows-dispatch-check AC-6 (REQ-13, REQ-14).
+#[test]
+fn windows_check_builds_then_runs_the_filtered_tests_in_both_arms() {
+    holds(
+        WINDOWS_CHECK,
+        &repo(WINDOWS_CHECK),
+        windows_check_builds_then_runs_the_filtered_tests,
+        &[
+            (
+                "cargo build --locked",
+                "echo skip build",
+                "no `cargo build --locked`",
+            ),
+            (
+                "RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast -E",
+                "cargo nextest run --offline --locked --no-fail-fast -E",
+                "runs of the pinned prefix",
+            ),
+            (
+                "[ -n \"$NEXTEST_FILTER\" ]",
+                "true",
+                "no `[ -n \"$NEXTEST_FILTER\" ]`",
+            ),
+            (
+                "-E \"$NEXTEST_FILTER\"",
+                "-E 'x'",
+                "no `-E \"$NEXTEST_FILTER\"`",
+            ),
+            (
+                "exit \"${PIPESTATUS[0]}\"",
+                "exit 0",
+                "no `exit \"${PIPESTATUS[0]}\"`",
+            ),
+        ],
+    );
+}
+
+// SPEC-20261209-windows-dispatch-check AC-7 (REQ-15, REQ-16, REQ-17).
+#[test]
+fn windows_check_counts_and_refuses_an_empty_run_even_when_the_check_fails() {
+    let text = repo(WINDOWS_CHECK);
+    holds(
+        WINDOWS_CHECK,
+        &text,
+        windows_check_counts_and_refuses_an_empty_run,
+        &[
+            (
+                "        id: record\n        if: ${{ always() }}",
+                "        id: record\n        if: ${{ success() }}",
+                "`if`",
+            ),
+            (
+                "      - name: Tests ran\n        if: ${{ always() }}",
+                "      - name: Tests ran\n        if: ${{ success() }}",
+                "`if`",
+            ),
+            (
+                "compiling is not a pass",
+                "nothing ran",
+                "no `compiling is not a pass`",
+            ),
+        ],
+    );
+    refused(
+        windows_check_counts_and_refuses_an_empty_run(
+            WINDOWS_CHECK,
+            &format!("{text}      - name: After\n        run: true\n"),
+        ),
+        WINDOWS_CHECK,
+        "is not the last step",
+    );
+}
+
 // ---- check-guard ----
 
 fn check_guard_judges_from_the_base(file: &str, text: &str) -> Checked {
@@ -1960,6 +2457,17 @@ fn text_rules() -> Vec<TextRule> {
         ),
         on(CANDIDATE_TARGET, windows_tools_are_checksummed_first),
         on(CANDIDATE_TARGET, no_release_secret_or_write),
+        on(WINDOWS_CHECK, windows_check_is_started_only_by_hand),
+        on(WINDOWS_CHECK, windows_check_inputs_are_ref_and_filter),
+        on(WINDOWS_CHECK, windows_check_job_shape),
+        on(WINDOWS_CHECK, windows_check_checks_out_the_input),
+        on(WINDOWS_CHECK, windows_check_installs_the_pinned_tools),
+        on(
+            WINDOWS_CHECK,
+            windows_check_builds_then_runs_the_filtered_tests,
+        ),
+        on(WINDOWS_CHECK, windows_check_counts_and_refuses_an_empty_run),
+        on(WINDOWS_CHECK, values_reach_scripts_through_env),
         on(CHECK_GUARD, check_guard_judges_from_the_base),
         on(CHECK_GUARD, check_guard_runs_its_script_once),
         on(CHECK_GUARD, gh_json_fields_are_known),
