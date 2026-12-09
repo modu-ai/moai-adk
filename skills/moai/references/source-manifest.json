@@ -152,7 +152,7 @@
       }
     },
     "references/internal/build-slots.md": {
-      "sha256": "c47d16594ef31817ba08a8fc0a4a291b504a251411167597226c45c91532ff23",
+      "sha256": "936fc4b65a96a6b42f0302e665ce9da2a697aa3b5859b72e15c3e88ff0faf655",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-build-slots",
@@ -632,7 +632,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "c37dc26568cf274042eed5fd76199016e09bfb45bbe398fcec5c04a17f4ba818",
+      "sha256": "d96b610d8e59d7adb82498a6ae47a46002fcf08d8c19c80a9dd8c083e8be42be",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",

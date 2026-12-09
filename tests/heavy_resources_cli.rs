@@ -3113,3 +3113,132 @@ fn res_ac10_an_inherited_slot_prints_the_settings_line_too() {
     assert!(inner.contains("test-threads=2 (resources.json)"), "{inner}");
     assert_eq!(inner, settings, "the inherited caller says the same");
 }
+
+/// The route text of `/moai project`, read from the checkout at run time.
+fn project_route() -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/project.md"),
+    )
+    .unwrap()
+}
+
+/// The one line of the route that holds the resource step of SPEC-20261128-resource-defaults.
+fn resource_step(route: &str) -> &str {
+    route
+        .lines()
+        .find(|l| l.starts_with("6c. **Offer the machine's resource defaults"))
+        .expect("project.md has the 6c resource step")
+}
+
+// SPEC-20261128-resource-defaults AC-11 (REQ-17): the route step shows the values with their
+// basis and label, asks between the recommended values (first) and the user's own numbers, and
+// sits between the steps 6b and 7, renumbering nothing.
+#[test]
+fn res_ac11_the_route_step_offers_the_recommended_values_first_and_the_own_numbers_second() {
+    let route = project_route();
+    let step = resource_step(&route);
+    for needle in [
+        "`moai resource-plan <project>`",
+        "`measured`",
+        "`unverified_estimate`",
+        "`moai resource-apply <project> --plan-digest <plan_digest> --permission-reference <ref>`",
+        "`plan_digest`",
+        "their own numbers",
+    ] {
+        assert!(
+            step.contains(needle),
+            "the resource step lacks `{needle}`: {step}"
+        );
+    }
+    let recommended = step
+        .find("\"This computer's recommended values (Recommended)\"")
+        .expect("the recommended option label");
+    let own = step
+        .find("\"Set the values myself\"")
+        .expect("the own-numbers option label");
+    assert!(
+        recommended < own,
+        "the recommended option comes first: {step}"
+    );
+    let line_of = |marker: &str| {
+        route
+            .lines()
+            .position(|l| l.starts_with(marker))
+            .expect(marker)
+    };
+    let deny = line_of("6b. **Offer the read deny rules");
+    let resource = line_of("6c. **Offer the machine's resource defaults");
+    let map = line_of("7. **Offer the code map.**");
+    assert!(
+        deny < resource && resource < map,
+        "the resource step sits between 6b and 7, renumbering nothing"
+    );
+}
+
+// SPEC-20261128-resource-defaults AC-11 (REQ-17): one ask per differing value already in the
+// file, `--replace` for the keys the user chose to replace, and the apply writes only the
+// chosen keys and never lowers the disk floor in force.
+#[test]
+fn res_ac11_the_route_step_asks_once_for_each_differing_value_and_applies_only_the_pick() {
+    let route = project_route();
+    let step = resource_step(&route);
+    for needle in [
+        "asked once per key",
+        "differs from the pick",
+        "whether to replace it",
+        "--replace",
+        "only the chosen keys",
+        "never lowers the disk floor in force",
+    ] {
+        assert!(
+            step.contains(needle),
+            "the resource step lacks `{needle}`: {step}"
+        );
+    }
+}
+
+// SPEC-20261128-resource-defaults AC-11 (REQ-18): a declined or unanswered question and a
+// non-interactive session call no apply command and save nothing; the apply refuses under `CI`.
+#[test]
+fn res_ac11_the_route_step_applies_nothing_when_the_question_is_declined_unanswered_or_not_interactive(
+) {
+    let route = project_route();
+    let step = resource_step(&route);
+    for needle in [
+        "declined",
+        "unanswered",
+        "a session that is not interactive",
+        "call no apply command",
+        "`CI` is set",
+    ] {
+        assert!(
+            step.contains(needle),
+            "the resource step lacks `{needle}`: {step}"
+        );
+    }
+}
+
+// SPEC-20261128-resource-defaults AC-11: the final report and the Completion Check name the
+// outcomes of the resource step.
+#[test]
+fn res_ac11_the_final_report_and_the_completion_check_name_the_resource_outcomes() {
+    let route = project_route();
+    let report = route
+        .lines()
+        .find(|l| l.starts_with("Final report: before the final report, show one table"))
+        .expect("project.md has the final report paragraph");
+    assert!(
+        report.contains("the machine's resource defaults"),
+        "the final report table does not name the resource defaults: {report}"
+    );
+    let completion = route
+        .lines()
+        .find(|l| l.starts_with("The applied profile's digest matches the approved plan"))
+        .expect("project.md has the Completion Check paragraph");
+    for needle in ["resource step of 6c", "saved nothing"] {
+        assert!(
+            completion.contains(needle),
+            "the Completion Check lacks `{needle}`: {completion}"
+        );
+    }
+}
