@@ -241,17 +241,23 @@ fn check_path(path: &Path) -> Result<()> {
             return Err(invalid("message path traversal refused"));
         }
         current.push(part.as_os_str());
+        // A prefix or root names a volume or device and can never be a symlink; stat'ing
+        // `\\?\C:` fails with a non-NotFound OS error (analysis note 13802, bundle G6).
+        if matches!(part, Component::Prefix(_) | Component::RootDir) {
+            continue;
+        }
         match fs::symlink_metadata(&current) {
             Ok(m) if m.file_type().is_symlink() => {
                 return Err(invalid("message symlink path refused"))
             }
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(err(Kind::Io, "message path unavailable")),
+            Err(e) => return Err(err(Kind::Io, &format!("message path unavailable: {e}"))),
         }
     }
     Ok(())
 }
+#[cfg(unix)]
 fn sync_directory(path: &Path) -> Result<()> {
     let result = fs::File::open(path).and_then(|f| f.sync_all());
     #[cfg(all(test, unix))]
@@ -259,6 +265,14 @@ fn sync_directory(path: &Path) -> Result<()> {
     result.map_err(|_| err(Kind::Io, "message directory sync failed"))?;
     #[cfg(all(test, unix))]
     durability_tests::synced(path);
+    Ok(())
+}
+/// The directory-entry sync is a Unix durability step: Windows FlushFileBuffers on a
+/// directory handle fails, so per decision 137 B the sync runs on Unix only and is a
+/// no-op elsewhere.
+#[cfg(not(unix))]
+fn sync_directory(path: &Path) -> Result<()> {
+    let _ = path;
     Ok(())
 }
 fn directories(project: &Path) -> Result<PathBuf> {
@@ -1659,5 +1673,65 @@ mod author_filter_tests {
         // A body that only mentions a marker further down is not a message comment.
         let quoted = format!("quoted:\n{}", body("dispatch", false));
         assert_eq!(publication_event(&quoted), None);
+    }
+}
+
+#[cfg(test)]
+mod path_check_tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn temp() -> TempDir {
+        // Canonicalize first: on macOS the default temp root sits behind a symlink
+        // (/var -> /private/var), which check_path refuses by design.
+        TempDir::new_in(fs::canonicalize(std::env::temp_dir()).unwrap()).unwrap()
+    }
+
+    /// SPEC-20261209-windows-product-bugs AC-2 (REQ-3): the ParentDir traversal refusal
+    /// survives the prefix/root skip unchanged.
+    #[test]
+    fn a_parent_dir_component_is_refused() {
+        let error = check_path(Path::new("../escape")).unwrap_err();
+        assert_eq!(error.message, "message path traversal refused");
+    }
+
+    /// SPEC-20261209-windows-product-bugs AC-2 (REQ-3): the symlink refusal survives the
+    /// prefix/root skip unchanged.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_component_is_refused() {
+        let dir = temp();
+        let target = dir.path().join("target");
+        fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("link")).unwrap();
+        let error = check_path(&dir.path().join("link").join("child")).unwrap_err();
+        assert_eq!(error.message, "message symlink path refused");
+    }
+
+    /// SPEC-20261209-windows-product-bugs AC-2 (REQ-3): existing prefixes stay accepted
+    /// and missing components stay non-errors.
+    #[test]
+    fn an_absolute_path_with_existing_and_missing_components_is_accepted() {
+        let dir = temp();
+        check_path(&dir.path().join("missing-child").join("leaf")).unwrap();
+    }
+
+    /// SPEC-20261209-windows-product-bugs AC-2 (REQ-3): a verbatim `\\?\C:` prefix is
+    /// skipped, not stat'd — a prefix names a volume or device, never a symlink
+    /// candidate. Compiles on every host; it executes on Windows only.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_prefix_path_is_accepted_without_statting_the_prefix() {
+        let path = PathBuf::from(r"\\?\").join(std::env::temp_dir());
+        check_path(&path).unwrap();
+    }
+
+    /// SPEC-20261209-windows-product-bugs AC-2 (REQ-4): the directory sync is a no-op
+    /// that reports Ok outside Unix. Compiles on every host; it executes on Windows
+    /// only.
+    #[cfg(windows)]
+    #[test]
+    fn sync_directory_reports_ok_on_windows() {
+        sync_directory(&std::env::temp_dir()).unwrap();
     }
 }

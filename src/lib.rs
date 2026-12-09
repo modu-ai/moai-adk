@@ -449,8 +449,9 @@ pub(crate) fn secret_shaped(s: &str) -> bool {
         _ => lower.contains(shape),
     })
 }
-// Digest v1: sorted UTF-8 relative file paths and bytes, each framed by a u64 big-endian length.
-// Symlinks and special files are rejected. This is content integrity, not publisher trust.
+// Digest v1: sorted relative file paths (components joined with `/`) and bytes, each framed by a
+// u64 big-endian length. Symlinks and special files are rejected. This is content integrity, not
+// publisher trust.
 pub fn package_digest(root: &Path) -> Result<String> {
     if fs::symlink_metadata(root)
         .map_err(|_| "package unavailable")?
@@ -506,11 +507,24 @@ pub fn package_digest(root: &Path) -> Result<String> {
     h.update(b"moai-package-tree-v1\0");
     let mut total = 0;
     for rel in files {
-        let raw = rel.to_str().ok_or("non UTF-8 package path")?;
-        if raw.contains('\\') {
-            return Err("nonportable package path".into());
+        // Digest v1 names are built from the path's components joined with `/`, so the
+        // Windows `\` separator stops refusing every package; a component that itself
+        // contains `\` (a Unix file name) is still refused as nonportable.
+        let mut name = String::new();
+        for part in rel.components() {
+            let part = match part {
+                std::path::Component::Normal(part) => part,
+                _ => return Err("nonportable package path".into()),
+            };
+            let part = part.to_str().ok_or("non UTF-8 package path")?;
+            if part.contains('\\') {
+                return Err("nonportable package path".into());
+            }
+            if !name.is_empty() {
+                name.push('/');
+            }
+            name.push_str(part);
         }
-        let name = raw.replace('\\', "/");
         let bytes = read(&root.join(&rel))?.ok_or("package file disappeared")?;
         total += bytes.len();
         if total > 16 * 1024 * 1024 {
@@ -522,6 +536,37 @@ pub fn package_digest(root: &Path) -> Result<String> {
         h.update(bytes);
     }
     Ok(format!("sha256:{:x}", h.finalize()))
+}
+
+#[cfg(test)]
+mod package_digest_tests {
+    use super::*;
+
+    /// REQ-2: a component that itself contains `\` — a Unix file name — is still refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_with_a_literal_backslash_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("SKILL.md"), "x").unwrap();
+        std::fs::create_dir(root.path().join("references")).unwrap();
+        std::fs::write(root.path().join("references").join("weird\\name.md"), "x").unwrap();
+        let error = package_digest(root.path()).unwrap_err();
+        assert_eq!(error, "nonportable package path");
+    }
+
+    /// REQ-1: a normal package tree digests and is stable. Runs on Windows only; the
+    /// cross-compile check keeps it compiling on this host.
+    #[cfg(windows)]
+    #[test]
+    fn a_normal_package_digests_and_is_stable() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("SKILL.md"), "x").unwrap();
+        std::fs::create_dir(root.path().join("references")).unwrap();
+        std::fs::write(root.path().join("references").join("a.md"), "x").unwrap();
+        let first = package_digest(root.path()).unwrap();
+        let second = package_digest(root.path()).unwrap();
+        assert_eq!(first, second);
+    }
 }
 
 pub fn resolve(root: &Path, repo: Option<&Path>, user: Option<&Path>) -> Result<Value> {

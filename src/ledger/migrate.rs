@@ -287,7 +287,10 @@ fn make_backup(from: &Path, to: &Path) -> Result<(), LedgerError> {
         src.execute("VACUUM INTO ?1", [to_text])
             .map_err(|e| e.to_string())?;
         drop(src);
-        std::fs::File::open(to)
+        // Windows `FlushFileBuffers` needs write access, so a read-handle sync fails with os error 5
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(to)
             .and_then(|f| f.sync_all())
             .map_err(|e| e.to_string())
     })();
