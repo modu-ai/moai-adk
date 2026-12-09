@@ -127,7 +127,20 @@ struct LaunchOpts {
     agent: bool,
     /// Session name (none by default; `-l` names it `leader-<project name>`, `-a` takes a name chosen
     /// at random among the free `agent-<english name>`; with a role flag this name replaces those and is held on this machine the same way).
-    #[arg(long)]
+    /// `-n` is the short form of `--name`; when one run spells a name with both spellings, both
+    /// must spell the same one.
+    // The two spellings are collected as occurrences and collapsed by `collapsed_session_name`,
+    // because clap's default `Set` action would silently keep the last value.
+    #[arg(
+        short = 'n',
+        long = "name",
+        value_name = "NAME",
+        action = clap::ArgAction::Append
+    )]
+    name_occurrences: Vec<String>,
+    /// The one session name the launch reads, collapsed from `name_occurrences` at the top of
+    /// `launch` (SPEC-20261210-launcher-name-ownership REQ-2); no parsed argument fills it.
+    #[arg(skip)]
     name: Option<String>,
     /// Main model (default `opus`).
     #[arg(long)]
@@ -1186,9 +1199,17 @@ enum Command {
         role: String,
         #[arg(long, default_value = "claude")]
         host: String,
-        /// Session display name, e.g. leader or agent-3 (passed as `--name`).
-        #[arg(long)]
-        name: String,
+        /// Session display name, e.g. leader or agent-3 (passed as `--name`). `-n` is the short
+        /// form of `--name`; when one run spells a name with both spellings, both must spell the
+        /// same one (SPEC-20261210-launcher-name-ownership REQ-2).
+        #[arg(
+            short = 'n',
+            long = "name",
+            value_name = "NAME",
+            action = clap::ArgAction::Append,
+            required = true
+        )]
+        name: Vec<String>,
         #[arg(long, default_value = "opus")]
         model: String,
         #[arg(long, default_value = "medium")]
@@ -1232,6 +1253,23 @@ fn plan_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     moai_cli::contract::typed_json(&bytes)
 }
 
+/// The one session name the `-n`/`--name` occurrences of a launcher run name
+/// (SPEC-20261210-launcher-name-ownership REQ-2): none when neither spelling came, the one name
+/// when both spell the same, and a refusal naming the flag pair when they spell two. clap's
+/// default `Set` action would silently keep the last value, so both spellings are collected as
+/// occurrences and collapsed here.
+fn collapsed_session_name(names: &[String]) -> Result<Option<String>, String> {
+    match names {
+        [] => Ok(None),
+        [only] => Ok(Some(only.clone())),
+        [first, rest @ ..] if rest.iter().all(|n| n == first) => Ok(Some(first.clone())),
+        _ => Err(
+            "`-n` and `--name` name two different sessions: give the same name to both, or only one"
+                .into(),
+        ),
+    }
+}
+
 /// Builds the session request for the launcher syntax (REQ-00F-01..04): a plain host session
 /// with no role (#2053), or, with `-l` or `-a`, a named session in the bypass whose first input
 /// is `/moai leader` or `/moai agent` (SPEC-20261125-agent-team-session-names, reversing the
@@ -1243,6 +1281,10 @@ fn launch(
     prompt: Option<String>,
 ) -> Result<serde_json::Value, String> {
     use moai_cli::session::{launch_settings, AdvisorSource};
+    // SPEC-20261210-launcher-name-ownership REQ-2: the `-n` short form and `--name` must spell
+    // one name; the refusal happens before anything else reads the name, so a disagreeing run
+    // starts nothing.
+    o.name = collapsed_session_name(&o.name_occurrences)?;
     // REQ-12: both role flags, or a PROMPT beside one, are refused before anything starts.
     if o.leader && o.agent {
         return Err("`-l` (--leader) and `-a` (--agent) cannot be used together: start one session for each".into());
@@ -1628,6 +1670,10 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     "host {host} is not available on `session`; use `moai cc|glm`"
                 ));
             }
+            // SPEC-20261210-launcher-name-ownership REQ-2: `-n` is the short form here too, and
+            // the two spellings of one run must spell one name. The field is required, so the
+            // collapse always names one.
+            let name = collapsed_session_name(&name)?.expect("`session` requires `--name`");
             session_launch(
                 &SessionRequest {
                     role: Some(role),

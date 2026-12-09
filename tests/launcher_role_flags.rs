@@ -651,6 +651,72 @@ fn ac6_the_launcher_help_names_the_four_flags() {
     }
 }
 
+/// AC-1 (SPEC-20261210-launcher-name-ownership REQ-1, REQ-2): `-n` is the short form of
+/// `--name` on both launchers and plans the same session name.
+#[test]
+fn ac1_short_n_names_the_same_session_as_the_long_form() {
+    let f = Fixture::new("shortnproj");
+    for host in ["cc", "glm"] {
+        let (code, short, said) = f.dry(&[host, "-n", "agent-probe-check"]);
+        assert_eq!(code, 0, "{host} -n: {said}");
+        let (code, long, said) = f.dry(&[host, "--name", "agent-probe-check"]);
+        assert_eq!(code, 0, "{host} --name: {said}");
+        assert_eq!(
+            short["name"], long["name"],
+            "{host}: the short form plans the same session name"
+        );
+        assert_eq!(short["name"], "agent-probe-check", "{host}");
+        assert!(
+            pair(&argv(&short), "--name", "agent-probe-check"),
+            "{host}: the host still receives `--name`: {short}"
+        );
+    }
+    // REQ-1 names the legacy `session` command too: its `-n` names the same session.
+    let (code, v, said) = f.dry(&["session", "-n", "agent-probe-check"]);
+    assert_eq!(code, 0, "legacy session -n: {said}");
+    assert_eq!(v["name"], "agent-probe-check", "{said}");
+    assert!(
+        pair(&argv(&v), "--name", "agent-probe-check"),
+        "the host still receives `--name`: {v}"
+    );
+}
+
+/// AC-1 (REQ-2): `-n` and `--name` carrying two different names in one run are refused before
+/// anything starts, with one line naming both spellings.
+#[test]
+fn ac1_short_n_and_long_name_disagreeing_are_refused_in_one_line() {
+    let f = Fixture::new("shortdisagree");
+    let (code, _, said) = f.dry(&["cc", "-n", "agent-a", "--name", "agent-b"]);
+    assert_ne!(
+        code, 0,
+        "a disagreement of the two spellings is refused: {said}"
+    );
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 1, "one refusal line: {said:?}");
+    assert!(lines[0].contains("`-n`"), "the short form is named: {said}");
+    assert!(
+        lines[0].contains("`--name`"),
+        "the long form is named: {said}"
+    );
+}
+
+/// AC-1 (REQ-2): `-n` and `--name` spelling the same name in one run are accepted, and the
+/// launch plans that name once.
+#[test]
+fn ac1_short_n_and_long_name_spelling_one_name_are_accepted() {
+    let f = Fixture::new("shortagree");
+    let (code, v, said) = f.dry(&["cc", "-n", "agent-a", "--name", "agent-a"]);
+    assert_eq!(code, 0, "equal spellings are accepted: {said}");
+    assert_eq!(v["name"], "agent-a", "{said}");
+    let a = argv(&v);
+    assert_eq!(
+        a.iter().filter(|x| x.as_str() == "--name").count(),
+        1,
+        "one `--name` reaches the host: {a:?}"
+    );
+    assert!(pair(&a, "--name", "agent-a"), "{a:?}");
+}
+
 impl Fixture {
     /// Writes the user launcher settings file the launcher reads from the temporary HOME.
     fn user_launcher(&self, text: &str) {

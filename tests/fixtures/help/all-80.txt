@@ -373,11 +373,13 @@ Options:
                            list that no other session on this machine holds),
                            the permission bypass unless `--permissions` is
                            given, and the first input `/moai agent`
-      --name <NAME>        Session name (none by default; `-l` names it
+  -n, --name <NAME>        Session name (none by default; `-l` names it
                            `leader-<project name>`, `-a` takes a name chosen at
                            random among the free `agent-<english name>`; with a
                            role flag this name replaces those and is held on
-                           this machine the same way)
+                           this machine the same way). `-n` is the short form of
+                           `--name`; when one run spells a name with both
+                           spellings, both must spell the same one
       --model <MODEL>      Main model (default `opus`)
       --effort <EFFORT>    Effort (default `medium` on `cc` and `glm`)
       --key <NAME>         Use the named glm key for this launch only, ignoring
