@@ -190,6 +190,31 @@ fn open_assignments(conn: &Connection, except: i64) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Every session the card was ever offered to: each `card.offer` event's `to`, a cancelled one
+/// included. An offer moves no reservation row, so the reservation rows never name these sessions;
+/// the rule counts them as authors all the same (SPEC-20261209-auditor-auto-assign REQ-2, AC-2).
+pub(super) fn offered_to(conn: &Connection, card_id: i64) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT json_extract(payload, '$.to') FROM event \
+              WHERE card_id = ?1 AND kind = 'card.offer' \
+                AND json_type(payload, '$.to') = 'text'",
+        )
+        .map_err(db)?;
+    let rows = stmt
+        .query_map([card_id], |r| r.get::<_, String>(0))
+        .map_err(db)?;
+    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+}
+
+/// The sessions that count as authors of the card: every reservation holder of every generation
+/// and status, and every session the card was offered to.
+fn author_sessions(conn: &Connection, card_id: i64) -> Result<Vec<String>> {
+    let mut out = workflow::reservation_holders(conn, card_id).map_err(|e| e.to_string())?;
+    out.extend(offered_to(conn, card_id)?);
+    Ok(out)
+}
+
 /// The holders of reservations that hold a card other than `except` now.
 fn holders_elsewhere(conn: &Connection, except: i64) -> Result<Vec<String>> {
     let statuses = HOLDING
@@ -249,7 +274,7 @@ pub fn evaluate(
             return Ok(ev);
         }
     };
-    let holders = workflow::reservation_holders(conn, card_id).map_err(|e| e.to_string())?;
+    let holders = author_sessions(conn, card_id)?;
     let elsewhere = holders_elsewhere(conn, card_id)?;
     let open = open_assignments(conn, card_id)?;
     for entry in entries
@@ -432,14 +457,14 @@ pub fn auto_assign(project: &Path, home: &Path, card_id: i64) -> Result<Value> {
                 Ok(None) => {}
                 Err(e) => return Ok(Err(e)),
             }
-            let holders = match workflow::reservation_holders(tx, card_id) {
+            let holders = match author_sessions(tx, card_id) {
                 Ok(h) => h,
-                Err(e) => return Ok(Err(e.to_string())),
+                Err(e) => return Ok(Err(e)),
             };
             if holders.iter().any(|h| same_identity(h, &session)) {
                 return Ok(Err(format!(
-                    "card conflict in auto-assign: {session} held {name}, and an auditor is never \
-                     one of its authors; nothing was written"
+                    "card conflict in auto-assign: {session} held or was offered {name}, and an \
+                     auditor is never one of its authors; nothing was written"
                 )));
             }
             let payload = json!({"auditor": session, "by": AUTO_BY, "lane": lane});

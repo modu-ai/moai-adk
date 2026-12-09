@@ -103,4 +103,23 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요.)
+구현 헤드 `8903e04f2a`(기준 `db5aae1e64`)예요. 후보 규칙은 `src/card/auditor_candidates.rs`의 `evaluate` 한 곳에만 있고, 세 곳이 그걸 읽어요.
+
+- `card auditor-candidates <카드>`: 후보와 제외된 레인(첫 번째 이유)을 보여 주고 아무것도 쓰지 않아요(`writes: false`).
+- `card review`·`card submit`: READY 뒤 첫 후보를 `auto`로 배정해요(`card.audit_assigned`, 한 번만). 이미 배정됐거나 후보가 없으면 쓰지 않고 이유(`auditor.reason`)만 답해요.
+- `card orchestrate plan`: 감사 요청마다 후보 레인 목록이나 배정된 감사자를 보여 주고, 후보가 없으면 `attention`에 `audit_unassigned`와 레인별 이유를 올려요.
+- `card assign`: 범위의 커밋을 쓴 세션은 `commit_author`로 거절해요. 범위를 읽을 수 없으면 거절하지 않고 `warnings`로 알려요.
+
+검증(제가 이 헤드에서 직접 돌린 것):
+
+- `cargo test --offline --locked --test card -- card_auditor_candidates_cli card_roles_cli orchestrate_cli` → exit 0, 72개 통과(AC-1~8 테스트 포함, 오늘의 사례는 `ac2_the_holder_of_generation_one_never_reviews_generation_two`).
+- `cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0.
+- `card` 테스트 크레이트 전체와 가드 뮤턴트 열 개는 구현 에이전트가 돌렸다고 보고한 것이고 제가 다시 돌리지 않았어요(READY 노트에 줄을 그대로 옮겨요).
+
+결정과 남은 것:
+
+- READY 범위가 없는 카드는 `no_ready_range`로 모든 레인이 제외돼요(REQ-5의 빈 후보와 맞춰요).
+- 가짜 40자리 헤드를 쓰는 기존 `orchestrate_cli` 테스트는 범위를 읽을 수 없어 `range_unreadable`이 되므로, 기대값이 비어 있던 테스트 하나(`landed_a_head_inside_the_tip_…`)가 이제 두 개의 `audit_unassigned`를 기대해요.
+- offer는 이벤트만 쓰고 예약 행을 만들지 않아요. 구현 에이전트의 첫 구현은 그래서 offer만 받고 수락하지 않은 레인을 후보로 남겼고, AC-2 문구와 어긋났어요. 제가 읽어서 찾아 고쳤어요: `card.offer` 이벤트의 `to`(취소된 offer 포함)를 `author`로 세고, `card assign`도 같은 이유로 거절해요(`ac2_a_lane_that_was_offered_…`, `ac6_assign_of_a_session_the_card_was_offered_to_…`; 가드를 끈 뮤턴트에서 앞의 테스트가 exit 101로 실패하는 걸 봤어요).
+- 리더 브리프(`src/leader_brief.rs`)는 모르는 `attention` 종류를 무시해서 `audit_unassigned`가 아직 거기에는 안 보여요. 범위 밖이라 `docs/later.md` 후보로 남겨요.
+- D-2의 `free` 정의에서는 READY를 내고 `held_for_review`로 기다리는 레인도 `busy`라서 후보 풀이 좁을 수 있어요. 승인된 결정이라 그대로 두고, 실제 후보 수는 새 빌드를 설치한 뒤 `card auditor-candidates`로 읽어요(이 레인은 설치된 빌드가 옛 것이라 아직 읽지 못했어요).

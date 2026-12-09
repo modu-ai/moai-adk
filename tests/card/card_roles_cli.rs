@@ -420,6 +420,39 @@ fn ac6_assign_of_a_commit_author_is_refused_and_a_free_non_author_is_assigned() 
     assert_eq!(payload["auditor"], json!(S_E), "{payload}");
 }
 
+/// AC-6 (REQ-2, REQ-6): a session the card was offered to is refused as an author although it
+/// never accepted and no reservation row names it (an offer is an event only).
+#[test]
+fn ac6_assign_of_a_session_the_card_was_offered_to_is_refused_as_author() {
+    let w = World::new();
+    let name = w.review_card();
+    let head = w.commit_by(S_D);
+    w.ready_note(&name, &w.head, &head);
+    let id: i64 = name.trim_start_matches("C-").parse().unwrap();
+    {
+        let l = ledger::open_write(w.home.path(), "demo").unwrap();
+        l.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES ('test-offer-1', 400, ?1, ?2, 'card.offer', ?3)",
+                rusqlite::params![S_D, id, json!({"holder": S_D, "to": S_E}).to_string()],
+            )
+            .unwrap();
+    }
+    let before = w.events();
+    for who in [
+        S_E.to_string(),
+        S_E.to_uppercase(),
+        format!("{S_E}:ba9876543210"),
+    ] {
+        let message = refusal(&w.assign("leader", &name, &who));
+        assert!(message.contains("offered"), "{who}: {message}");
+        assert!(message.contains("author"), "{who}: {message}");
+        assert_eq!(w.events(), before, "{who}: an event was written");
+    }
+    assert_eq!(w.count("card.audit_assigned"), 0);
+}
+
 /// AC-6 (REQ-6): a commit that is outside the READY range (before its base) does not make its
 /// author a refused auditor.
 #[test]

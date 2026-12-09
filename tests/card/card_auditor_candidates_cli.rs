@@ -266,6 +266,24 @@ impl World {
         );
     }
 
+    /// A `card.offer` event of the card: the holder offered it to `to`, who never accepted, so no
+    /// reservation row names `to` (an offer moves no reservation row).
+    fn offer_event(&self, card: i64, to: &str, kind: &str) {
+        let n = self.keys.get() + 1;
+        self.keys.set(n);
+        self.sql(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, 400, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                format!("test-offer-{n}"),
+                S_AUTHOR,
+                card,
+                kind,
+                json!({"holder": S_AUTHOR, "generation": 1, "to": to}).to_string()
+            ],
+        );
+    }
+
     /// A `card.audit_assigned` event of the card naming `auditor`.
     fn assign_event(&self, card: i64, auditor: &str) {
         let n = self.keys.get() + 1;
@@ -413,6 +431,39 @@ fn ac2_a_lane_with_a_reservation_row_of_the_card_in_any_status_is_excluded_as_au
         "{answer}"
     );
     assert_eq!(lanes(&answer["candidates"]), vec!["agent-4"], "{answer}");
+}
+
+/// AC-2 (REQ-2): a lane that was offered the card is an author although it never accepted, so no
+/// reservation row names it: an offer is an event only. A cancelled offer excludes it as well, and
+/// an offer of another card does not.
+#[test]
+fn ac2_a_lane_that_was_offered_the_card_is_excluded_as_author_without_a_reservation_row() {
+    let w = World::new();
+    let head = w.commit(None);
+    w.card(1, "review");
+    w.reserve(1, 1, S_AUTHOR, "held_for_review");
+    w.card(2, "active");
+    w.reserve(2, 1, S_AUTHOR, "held");
+    w.ready(1, &w.base, &head);
+    w.offer_event(1, S_ONE, "card.offer");
+    w.offer_event(1, S_TWO, "card.offer");
+    w.offer_event(1, S_TWO, "card.offer_cancel");
+    w.offer_event(2, S_THREE, "card.offer");
+    w.lane("agent-1", S_ONE);
+    w.lane("agent-2", S_TWO);
+    w.lane("agent-3", S_THREE);
+    w.lane("agent-4", S_FOUR);
+    let answer = w.answer(1);
+    assert_eq!(
+        reasons(&answer),
+        vec![pair("agent-1", "author"), pair("agent-2", "author")],
+        "{answer}"
+    );
+    assert_eq!(
+        lanes(&answer["candidates"]),
+        vec!["agent-3", "agent-4"],
+        "{answer}"
+    );
 }
 
 // ---- ac1: free lanes, order, busy -------------------------------------------------------------

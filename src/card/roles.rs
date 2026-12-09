@@ -247,6 +247,21 @@ pub fn assign(
                      of its authors; nothing was written"
                 )));
             }
+            // An offer moves no reservation row, yet the session it names is an author for the
+            // candidate rule (reason `author`; SPEC-20261209-auditor-auto-assign REQ-2, REQ-6).
+            let offered = match auditor_candidates::offered_to(tx, card_id) {
+                Ok(o) => o,
+                Err(e) => return Ok(Err(e)),
+            };
+            if offered
+                .iter()
+                .any(|o| crate::trailers::same_identity(o, auditor))
+            {
+                return Ok(Err(format!(
+                    "card conflict in assign: {name} was offered to {auditor}, and an auditor is \
+                     never one of its authors (reason: author); nothing was written"
+                )));
+            }
             // The auditor never wrote a commit of the range under review (reason `commit_author`;
             // SPEC-20261209-auditor-auto-assign REQ-6). Authors that could not be read refuse
             // nothing: the answer warns instead.
