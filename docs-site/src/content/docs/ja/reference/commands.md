@@ -3,7 +3,7 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
+source_blob: "01e8fe5cab911cf96e5b75a2c71fdf9172606642"
 ---
 
 このページはコマンドの全一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています(同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にプレースホルダー版として置かれているので、ページとヘルプがずれることはあり得ません)。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます — 起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
@@ -222,6 +222,8 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `usage-limit` | Report how close the usage limits are |
 | `heavy-slot-acquire` | Run a heavy command in a machine-wide slot |
 | `heavy-slot-status` | List the heavy-run slots held now |
+| `resource-plan` | Preview the resource defaults of this machine |
+| `resource-apply` | Save the chosen resource defaults |
 | `goal-show` | Show the standing goal of this clone |
 | `goal-plan` | Preview a change of the standing goal |
 | `goal-apply` | Write a previewed change of the standing goal |

@@ -3,7 +3,7 @@ title: 명령어
 description: 도움말 그룹별 전체 moai 명령어, 도움말 목록에서 옮겨 적음. 어느 페이지가 무엇을 설명하는지의 색인도 함께.
 sidebar:
   order: 2
-source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
+source_blob: "01e8fe5cab911cf96e5b75a2c71fdf9172606642"
 ---
 
 이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
@@ -222,6 +222,8 @@ source_blob: "e9d2bdad0d5aaa54b3afb2ca2c04e0e12e63a107"
 | `usage-limit` | 사용량 한도가 얼마나 다가왔는지 보고합니다 |
 | `heavy-slot-acquire` | 무거운 명령어를 머신 전체 슬롯에서 돌립니다 |
 | `heavy-slot-status` | 지금 잡혀 있는 무거운 실행 슬롯을 나열합니다 |
+| `resource-plan` | 이 머신의 자원 기본값을 미리 봅니다 |
+| `resource-apply` | 고른 자원 기본값을 저장합니다 |
 | `goal-show` | 이 클론의 상시 목표를 보여 줍니다 |
 | `goal-plan` | 상시 목표의 변경을 미리 봅니다 |
 | `goal-apply` | 미리 본 상시 목표 변경을 씁니다 |

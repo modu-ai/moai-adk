@@ -221,6 +221,8 @@ Some commands in the Project, Lane and leader and Internal groups read or write 
 | `usage-limit` | Report how close the usage limits are |
 | `heavy-slot-acquire` | Run a heavy command in a machine-wide slot |
 | `heavy-slot-status` | List the heavy-run slots held now |
+| `resource-plan` | Preview the resource defaults of this machine |
+| `resource-apply` | Save the chosen resource defaults |
 | `goal-show` | Show the standing goal of this clone |
 | `goal-plan` | Preview a change of the standing goal |
 | `goal-apply` | Write a previewed change of the standing goal |
