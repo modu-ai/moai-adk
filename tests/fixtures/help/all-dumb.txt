@@ -307,6 +307,8 @@ Options:
                            same way)
       --model <MODEL>      Main model (default `opus`)
       --effort <EFFORT>    Effort (default `medium` on `cc` and `glm`)
+      --key <NAME>         Use the named glm key for this launch only, ignoring the project's bound
+                           list; the value is read from the vault, never printed
       --advisor [<MODEL>]  Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id);
                            `opus` when the model is left out. None by default, also with `-a`; the
                            user setting `launcher.advisor` can turn it on. May bill to usage credits
