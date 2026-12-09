@@ -43,8 +43,20 @@ const PUBLIC_FILES: &[&str] = &[
 /// sha256 of `LICENSE` (Apache-2.0, recognised by GitHub as `Apache-2.0`).
 const LICENSE_SHA256: &str = "955dae34deb3b002225a6e3fee61c7b7570b289a8a6957f78cf8cf4da2102707";
 
-/// URLs that may carry a query string (referral or sponsor codes). Exact match only.
-const ALLOWED_QUERY_URLS: &[&str] = &["https://z.ai/subscribe?ic=1NDV03BGWU"];
+/// URLs that may carry a query string (referral, sponsor, badge and chart parameters). Exact
+/// match only.
+const ALLOWED_QUERY_URLS: &[&str] = &[
+    "https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw",
+    "https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&theme=dark&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw",
+    "https://img.shields.io/badge/Claude%20Code-D97757?style=flat",
+    "https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white",
+    "https://img.shields.io/badge/docs-adk.mo.ai.kr-08C?style=flat",
+    "https://img.shields.io/badge/license-Apache--2.0-08C?style=flat",
+    "https://img.shields.io/badge/macOS%20arm64%20%7C%20Linux%20x86__64%20%7C%20Windows%20x86__64-4493F8?style=flat",
+    "https://img.shields.io/github/stars/modu-ai/moai-adk?style=flat&label=%E2%98%85&color=08C",
+    "https://www.star-history.com/?type=date&repos=modu-ai%2Fmoai-adk",
+    "https://z.ai/subscribe?ic=1NDV03BGWU",
+];
 
 /// Decisions that are still on HOLD must stay visible as placeholders.
 const PLACEHOLDERS: &[(&str, &str)] = &[
