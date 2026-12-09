@@ -1,48 +1,41 @@
 ---
-title: 체크
-description: 변경이 깨뜨릴 수 있는 체크를 고르고, 돌리고, 통과한 것을 기록합니다.
+title: 검증
+description: 전체 스위트가 아니라, 이 변경이 깰 수 있는 검사만 돌리고 체크 결과를 쥡니다.
 sidebar:
   order: 5
-source_blob: "d0721f16af327a338376fd79abd1963232e20364"
+source_blob: "848e80c116a2f607b98a6f04d7c50057c707e0a4"
 ---
 
-변경 뒤에 던질 질문은 "전체 스위트가 통과했는가"가 아니라 "이 범위가 무엇을 깨뜨릴 수 있는가"입니다. `moai check affected <base>..<head>`가 그 답을 냅니다. 범위가 깨뜨릴 수 있는 테스트, 스캔, `cargo fmt`, `git diff --check`, `cargo clippy`를 골라 헤비 슬롯 하나 안에서 돌립니다. 결과는 체크 결과, 곧 모든 단계의 종료 코드가 담긴 요약 한 줄이며, 변경과 함께 전달됩니다.
+변경 뒤에 서서 전체 스위트를 도는 것은 느리고, "전부 통과"는 엉뚱한 질문에 답합니다. 질문은 **이 범위가 무엇을 깰 수 있는가**입니다. 한 명령이 딱 그것만 골라 돌립니다:
 
-## check affected
-
-```mermaid
-flowchart TD
-    range["변경 범위<br/>base..head"] --> pick["check affected가 고르는 것<br/>테스트, 스캔, fmt, diff 체크, clippy"]
-    pick --> slot["머신 전체에서 하나의<br/>슬롯 아래 실행"]
-    slot --> receipt["체크 결과<br/>요약 줄, 단계별 종료 코드, result=PASS 또는 FAIL"]
+```sh
+moai check affected <base>..<head>
 ```
 
-`moai check affected --list <range>`는 아무것도 돌리지 않고 선택만 보여 줍니다. 체크아웃이 헤드에 있고 수정된 추적 파일이 없어야 하며, 그렇지 않으면 아무것도 실행되지 않습니다. 단계 하나가 실패하면 `--keep-going`을 주지 않는 한 이후 단계는 시작하지 않습니다.
+## 체크 결과
 
-쓰이는 세트는 둘입니다. `--card` 변형인 `moai check affected --card <base>..<head>`가 제출에 첨부되는 세트입니다. 범위가 바꾸거나 이름으로 언급하는 대상으로 좁히며, 좁혀진 실행의 요약 줄에는 `selection=card`가 적힙니다. 옵션 없는 명령은 전체 세트를 고르고, 카드마다가 아니라 랜딩 묶음마다 한 번 돌립니다(`moai card land-batch`가 헤드들을 합친 결과에서 돌립니다). `--lane` 실행은 더 좁은 부분 집합이므로 READY 노트의 체크 결과로 쓸 수 없습니다.
+`moai check affected <base>..<head>`가 그 범위가 깰 수 있는 테스트·스캔·`cargo fmt`·`git diff --check`·`cargo clippy`를 골라 하나의 heavy slot 안에서 돌립니다. 답은 체크 결과입니다: 모든 단계의 종료 코드를 실은 요약 한 줄, `result=PASS` 또는 `result=FAIL`로 끝나며, 변경과 함께 다닙니다. `--list`는 아무것도 돌리지 않고 선택만 보여 줍니다. 체크아웃은 헤드에 있어야 하고 수정된 트래킹 파일이 없어야 하며, 한 단계가 실패하면 `--keep-going`을 주지 않은 한 뒤 단계는 시작하지 않습니다.
 
-요약은 그 헤드의 체크 폴더(빌드 폴더 안의 `check-affected-<head>`) 아래 `summary.txt`로 기록됩니다. `moai card note`는 그 헤드의 워크트리에, 옵션 없는 실행이나 `--card` 실행이 남긴 `result=PASS`가 담긴 그 파일이 있을 때만 READY 노트를 기록합니다. `Cargo.toml`이 없고 프로필에 선언된 체크도 없는 저장소는 `PASS`가 아니라 `result=not_run`을 받고, 명령은 종료 코드 1로 끝납니다.
+## --card 변형
 
-## 헤비 슬롯
+`moai check affected --card <base>..<head>`는 그 범위가 바꾸거나 이름 대는 대상으로 좁힙니다 — 요약 줄이 `selection=card`라고 말합니다 — 그리고 제출이 이 실행의 체크 결과를 실어 갑니다. 맨 명령은 전체 세트를 돌리고, 카드마다가 아니라 랜딩 배치당 한 번입니다. `--lane` 실행은 더 좁은 부분집합이고 READY 노트의 체크 결과가 아닙니다. 요약은 빌드 폴더의 `check-affected-<head12>` 아래 `summary.txt`로 쓰입니다. `Cargo.toml`도 없고 선언된 검사도 없는 저장소는 `result=not_run`을 받지, 절대 `PASS`가 아니고, 종료 코드 1으로 끝납니다.
 
-무거운 명령은 **머신 전체 슬롯**(기본적으로 머신의 모든 세션을 통틀어 한 번에 최대 세 개의 무거운 작업만 돌게 하는 락이며, 호출자의 `--max`는 자기 실행의 수를 낮추기만 할 수 있습니다) 안에서 돌기 때문에 병렬 세션이 한꺼번에 몰려 머신에 과부하를 일으키지 않습니다. `moai heavy-slot-acquire --name <lane> --max <n> -- <command>`는 슬롯이 날 때까지 기다렸다가 얻어 그 안에서 명령을 돌리고, 시간 제한(기본 3600초)이 지나면 명령을 끝냅니다. `moai heavy-slot-status`는 지금 잡힌 슬롯을 머신의 부하와 남은 디스크 공간과 함께 나열합니다.
+## heavy slot
 
-## 프로젝트가 선언한 체크
+무거운 실행은 기계 전체의 슬롯 몇 개 중 하나를 잡아, 병렬 세션이 이 박스를 짓밟지 않게 합니다. 한계는 슬롯 폴더의 `limits.json`에서 옵니다: 기본 슬롯 3개, 최소 여유 디스크 50GB, 시간 제한 3600초 — 시간을 넘긴 실행은 프로세스 그룹째 종료되고 wrapper는 124로 끝납니다. 플래그는 한계를 낮출 수만 있고 올릴 수는 없습니다. `moai heavy-slot-acquire --name <lane> -- <명령>`이 슬롯을 기다렸다가 그 안에서 명령을 돌리고, `moai heavy-slot-status`가 지금 잡힌 슬롯과 부하·여유 디스크를 나열합니다.
 
-`moai project-check`는 프로젝트 프로필에 저장된 체크 명령을 선언된 순서대로 돌립니다. 앞 단계가 실패해도 모든 단계가 돌고, 답은 `summary` 줄 하나와 `result=PASS` 또는 `result=FAIL`로 끝납니다. 선언된 체크가 없는 프로젝트는 설명과 함께 거절됩니다.
+## 프로젝트 선언 검사
 
-## 실행 재검증, 저장소 전체 스캔
+`moai project-check`가 프로젝트 프로파일에 저장된 검사 명령을 선언된 순서로 돌립니다. 앞 단계가 실패해도 모든 단계가 돌고, 답은 요약 한 줄, `result=PASS` 또는 `result=FAIL`로 끝납니다. 선언된 검사가 없는 프로젝트는 설명과 함께 거부됩니다.
 
-`moai run-verify`는 실행에 고정된 검증을 다시 확인합니다. 승인된 검증 명령을 다시 돌려 체크 결과를 반환하며, 이전 기록을 그대로 믿지 않습니다. `moai repo-scans --refs <tip> <head>`는 머지가 먼저 돌려야 하는 저장소 전체 스캔 테스트를 나열합니다. 트리 전체를 읽는 이 스캔은 카드 하나의 범위 선택으로는 골라지지 않으므로 랜딩 쪽에서 이름을 지정해 요청합니다.
+## 재검증, 저장소 스캔, flaky
 
-## 플레이키 테스트
-
-`moai flake-classify`는 CI 로그 둘, 곧 실패한 실행의 로그와 같은 헤드를 나중에 다시 돌린 실행의 로그로 플레이키 테스트를 분류합니다. 처음에 실패하고 나중에 통과한 테스트(플레이키), 둘 다 실패한 테스트, 나중 로그에 없는 테스트를 나열합니다. 다시 돌려서 통과한 것은 수정이 아니라 분류의 증거입니다. `moai flake-record`는 각 플레이키 테스트를 추적하는 열린 GitHub 이슈에 코멘트를 달고, 열린 이슈가 없으면 `[flake] <test>` 이슈를 새로 만들며, 권한 참조가 필요합니다.
+`moai run-verify`는 실행의 고정된 검증 명령을 다시 돌리고 체크 결과를 돌려주며, 이전 기록을 믿지 않습니다. `moai repo-scans --refs <tip> <head>`는 머지가 먼저 돌려야 할 저장소 전체 스캔 테스트를 나열합니다 — 카드 하나의 범위 선택은 절대 잡지 않는, 트리 전체를 읽는 스캔들입니다. `moai flake-classify`가 두 개의 CI 로그에서 flaky 테스트를 분류합니다: 먼저 실패하고 나중에 통과하면 flaky, 둘 다 실패면 여전히 실패, 나중 로그에 없으면 그것도 나열합니다. 초록으로 돌아온 재실행은 수정이 아닙니다. `moai flake-record`가 각 flaky 테스트를 추적하는 이슈에 코멘트하거나 열린 이슈가 없으면 `[flake] <테스트>`를 만들고, 이 쓰기에는 운영자의 permission reference를 받습니다.
 
 ## 템플릿과 비용
 
-`moai parity-check`는 템플릿과 그것이 만든 파일을 비교합니다. 생성기의 출력이 템플릿에서 어긋나면 그 차이를 숨기지 않고 지목합니다. `moai cost-report`는 실행 결과의 비용 항목을 합산하므로, 묶음의 검증 비용은 느낌이 아니라 결과에서 읽은 숫자가 됩니다.
+`moai parity-check`는 템플릿과 생성 파일 사이의 어긋남을 이름으로 밝힙니다. `moai cost-report`는 실행 체크 결과의 비용 항목을 합산합니다.
 
-## 다음으로
+## 다음은
 
-이 페이지가 만드는 체크 결과가 제출에 첨부됩니다. [카드](/ko/workflow/cards/)는 그것이 어디에 인용되는지 보여 주고, [리뷰와 머지](/ko/workflow/review-and-merge/)는 그것을 읽는 리뷰를 설명합니다.
+[Cards](/workflow/cards/)는 체크 결과가 인용되는 곳이고, [Review and merge](/workflow/review-and-merge/)는 그것을 읽는 리뷰입니다.

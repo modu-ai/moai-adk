@@ -1,47 +1,40 @@
 ---
 title: Checks
-description: Pick the checks a change can break, run them, and record what passed.
+description: Run the checks your change can break, not the whole suite, and keep the receipt.
 sidebar:
   order: 5
 ---
 
-After a change, the question is not "did the full suite pass" but "what can this range break". `moai check affected <base>..<head>` answers it: it picks the tests, the scans, `cargo fmt`, `git diff --check` and `cargo clippy` that the range can break, and runs them under one heavy slot. The result is a receipt, one summary line with the exit code of every step, that travels with the change.
+After a change, running the whole suite is slow, and "everything passed" answers the wrong question. The question is **what can this range break**. One command picks and runs just that:
 
-## check affected
-
-```mermaid
-flowchart TD
-    range["A change range<br/>base..head"] --> pick["check affected picks<br/>tests, scans, fmt, diff check, clippy"]
-    pick --> slot["Run under one<br/>machine-wide slot"]
-    slot --> receipt["Receipt<br/>summary line, exit code of each step, result=PASS or FAIL"]
+```sh
+moai check affected <base>..<head>
 ```
 
-`moai check affected --list <range>` shows the selection without running anything. The checkout must be at the head with no modified tracked file, or nothing runs. After a failed step no later step starts, unless `--keep-going` is given.
+## The receipt
 
-Two sets are in use. The `--card` variant, `moai check affected --card <base>..<head>`, is the one a submission carries: it narrows to the targets the range changes or names, and a narrowed run's summary line says `selection=card`. The bare command selects the full set and is run once for a batch of landings, not once per card (`moai card land-batch` runs it on the join of the heads). A `--lane` run is a narrower subset and is no receipt for a READY note.
+`moai check affected <base>..<head>` picks the tests, the scans, `cargo fmt`, `git diff --check` and `cargo clippy` that the range can break, and runs them under one heavy slot. The answer is the receipt: one summary line with the exit code of every step, ending in `result=PASS` or `result=FAIL`, and it travels with the change. `--list` shows the selection without running anything. The checkout must sit at the head with no modified tracked file, and after a failed step no later step starts unless `--keep-going`.
 
-The summary is written to `summary.txt` under the check folder of the head (`check-affected-<head>` in the build folder). `moai card note` keeps a READY note only when the worktree at that head holds that file with `result=PASS` from a bare or `--card` run. A repository with no `Cargo.toml` and no checks declared in its profile gets `result=not_run`, never `PASS`, and the command exits 1.
+## The --card variant
+
+`moai check affected --card <base>..<head>` narrows the set to the targets the range changes or names — its summary line says `selection=card` — and a submission carries this run's receipt. The bare command runs the full set, once for a batch of landings, not once per card. A `--lane` run is a narrower subset and is no receipt for a READY note. The summary is written to `summary.txt` under `check-affected-<head12>` in the build folder. A repository with no `Cargo.toml` and no declared checks gets `result=not_run`, never `PASS`, and exits 1.
 
 ## The heavy slot
 
-Heavy commands run in a **machine-wide slot** (a lock that lets at most three heavy jobs run at a time across every session on the machine by default; a caller's `--max` can only lower the count for its own runs), so parallel sessions do not stampede the box. `moai heavy-slot-acquire --name <lane> --max <n> -- <command>` waits for a slot and runs the command inside it, ending it after the time limit (3600 seconds by default), and `moai heavy-slot-status` lists the slots held now with the machine's load and free disk space.
+Heavy runs take one of a few machine-wide slots so parallel sessions do not stampede the box. The limits come from `limits.json` in the slot folder: by default 3 slots, 50 GB minimum free disk, and a 3600 s time limit — a run past its time limit is ended with its process group and the wrapper exits 124. A flag can only tighten a limit, never raise it. `moai heavy-slot-acquire --name <lane> -- <command>` waits for a slot and runs the command inside it; `moai heavy-slot-status` lists the slots held now with load and free disk.
 
 ## Project-declared checks
 
-`moai project-check` runs the check commands saved in the project's profile, in the declared order. Every step runs even when an earlier one failed, and the answer ends in one `summary` line and `result=PASS` or `result=FAIL`. A project with no declared checks is refused with an explanation.
+`moai project-check` runs the check commands saved in the project's profile, in the declared order. Every step runs even when an earlier one failed, and the answer ends in one summary line, `result=PASS` or `result=FAIL`. A project with no declared checks is refused with an explanation.
 
-## Re-checking a run, repo-wide scans
+## Re-check, repo scans, flaky tests
 
-`moai run-verify` re-checks a run's pinned verification: it runs the approved verification commands again and returns a receipt, instead of trusting the earlier record. `moai repo-scans --refs <tip> <head>` lists the repo-wide scan tests a merge must run first: the scans that read the whole tree, which no single card's range selection would pick up, so the landing side asks for them by name.
-
-## Flaky tests
-
-`moai flake-classify` classifies flaky tests from two CI logs: the log of a failed run and the log of a later run of the same head. It lists the tests that failed first and passed later (flaky), failed in both, or are absent from the later log. A rerun that turns green is not a fix; it is evidence for the classification. `moai flake-record` comments on the open GitHub issue that tracks each flaky test, or creates `[flake] <test>` when none is open, and needs a permission reference.
+`moai run-verify` re-runs a run's pinned verification commands and returns a receipt, instead of trusting the earlier record. `moai repo-scans --refs <tip> <head>` lists the repo-wide scan tests a merge must run first — the scans that read the whole tree, which no card's range picks up. `moai flake-classify` classifies flaky tests from two CI logs: failed first and passed later means flaky, failed in both means still failing, absent from the later log is listed too. A rerun that turns green is not a fix. `moai flake-record` comments on the issue that tracks each flaky test or creates `[flake] <test>` when none is open, and takes the operator's permission reference for these writes.
 
 ## Templates and cost
 
-`moai parity-check` compares a template and its generated files: when a generator's output drifts from its template, this names the gap instead of letting it hide. `moai cost-report` sums the cost items of run receipts, so a batch's verification cost is a number read from receipts, not a feeling.
+`moai parity-check` names the drift between a template and its generated files. `moai cost-report` sums the cost items of run receipts.
 
 ## Where to go next
 
-The receipt this page produces is what a submission carries. [Cards](/workflow/cards/) shows where it is quoted, and [Review and merge](/workflow/review-and-merge/) is the review that reads it.
+[Cards](/workflow/cards/) is where the receipt is quoted, and [Review and merge](/workflow/review-and-merge/) is the review that reads it.
