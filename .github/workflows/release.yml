@@ -193,7 +193,7 @@ jobs:
       sha: ${{ needs.plan.outputs.sha }}
       target: linux-x86_64
       runner: ubuntu-24.04
-      timeout: 30
+      timeout: 90
       nextest_asset: x86_64-unknown-linux-gnu
       nextest_sha256: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
 
