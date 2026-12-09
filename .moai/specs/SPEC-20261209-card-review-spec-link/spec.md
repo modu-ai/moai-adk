@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261209-card-review-spec-link
 title: "tier 2 카드의 SPEC 연결 누락을 READY·리뷰 단계에서 막아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-09
+approval: {by: user, at: 2026-12-09, basis: "사용자 위임(결정 131)에 따라 리더가 추천대로 승인: 결정 로그 132행, 카드 노트 13746 (D-1 card spec-gate, D-3 단일 card land 안 막음, D-4 거절 바로 켬, D-5 승인 안 된 SPEC도 거절)", digest: "sha256:1b283b923918058a40b48e5826ce164bc9be04433a8a7ec43f0b78ec2928a42c"}
 ---
 
 # tier 2 카드의 SPEC 연결 누락을 READY·리뷰 단계에서 막아요
