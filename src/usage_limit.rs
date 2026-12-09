@@ -308,9 +308,11 @@ mod tests {
         fn tmpdir(&self) -> Option<&str> {
             self.tmp.path().to_str()
         }
+        #[cfg(unix)]
         fn record(&self, w: BTreeMap<String, Window>) -> Result<bool, String> {
             record(self.path(), self.tmpdir(), w, NOW)
         }
+        #[cfg(unix)]
         fn evaluate(&self, now: i64) -> Value {
             evaluate(self.path(), self.tmpdir(), now)
         }
@@ -328,6 +330,7 @@ mod tests {
         }
         w
     }
+    #[cfg(unix)]
     fn put(home: &Place, five: Option<Window>, seven: Option<Window>) {
         home.record(windows(five, seven)).unwrap();
     }

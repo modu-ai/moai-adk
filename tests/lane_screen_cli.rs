@@ -14,6 +14,7 @@ use std::process::{Command, Stdio};
 
 const BIN: &str = crate::common::MOAI_BIN;
 /// 2026-11-19T00:00:00Z.
+#[cfg(unix)]
 const NOW: i64 = 1_795_046_400;
 const NOW_TEXT: &str = "2026-11-19T00:00:00Z";
 
@@ -586,6 +587,7 @@ fn lane_screen_reset_a_time_outside_the_years_1970_to_9999_in_utc_is_unknown() {
 
 /// A lane HOME whose usage record holds `windows`, kept in the cache folder of the `TMPDIR`
 /// `tmpdir` (the reader's `TMPDIR`: [`run_in`] gives it its `home` argument).
+#[cfg(unix)]
 fn home_with(tmpdir: &Path, windows: &[(&str, f64, i64)]) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let map: BTreeMap<String, Window> = windows
