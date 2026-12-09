@@ -376,3 +376,23 @@ fn work_flow_plan_judges_the_same_flow_across_the_migration() {
         "work-flow-plan judges the same flow and the same integration branch across the migration"
     );
 }
+
+/// SPEC-20261209-next-flow-rename AC-1 (REQ-4): the visible help names no old flow name —
+/// `moai --help` and a subcommand's help print neither the stored value nor the display name.
+#[test]
+fn help_never_names_the_old_flow_name() {
+    let top = run(&["--help"], b"");
+    let sub = run(&["bundle", "--help"], b"");
+    for (args, out) in [("--help", &top), ("bundle --help", &sub)] {
+        assert!(out.status.success(), "{args}: {}", text(out));
+        let shown = text(out);
+        assert!(
+            !shown.contains("m-flow"),
+            "{args} prints the stored old value: {shown}"
+        );
+        assert!(
+            !shown.contains("M-Flow"),
+            "{args} prints the old display name: {shown}"
+        );
+    }
+}
