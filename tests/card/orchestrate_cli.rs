@@ -1255,7 +1255,20 @@ fn landed_a_head_inside_the_tip_is_neither_audited_nor_dispatched_nor_queued() {
         queued(&plan),
         vec![("C-4".to_string(), "event".to_string())]
     );
-    assert!(plan["attention"].as_array().unwrap().is_empty(), "{plan}");
+    // The two audit requests name a base that is no commit (`ready_note` writes a fake one), so
+    // no lane can be judged and each is listed as unassigned (SPEC-20261209-auditor-auto-assign
+    // REQ-8); nothing else waits for anyone.
+    let attention: Vec<(&str, &str)> = plan["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| (a["kind"].as_str().unwrap(), a["card"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        attention,
+        vec![("audit_unassigned", "C-2"), ("audit_unassigned", "C-6")],
+        "{plan}"
+    );
     assert_eq!(
         refs,
         git(&w.project, &["for-each-ref"]),
@@ -1551,4 +1564,207 @@ fn text_help_and_plan_hold_no_key_shaped_text_and_no_outside_path() {
             assert!(!body.contains(needle), "{name} holds {needle}");
         }
     }
+}
+
+// ---- auditor_ (SPEC-20261209-auditor-auto-assign, AC-8: REQ-8) --------------------------------
+
+impl World {
+    /// A READY note of `card` that names a real range.
+    fn range_note(&self, card: i64, base: &str, head: &str) {
+        self.note(
+            card,
+            "agent-1",
+            &format!("LANE-READY-INTEGRATION C-{card} head={head}\nbase={base}\nchecks passed"),
+        );
+    }
+
+    /// A `card.audit_assigned` event of the card naming `auditor`.
+    fn assignment(&self, card: i64, auditor: &str) {
+        self.sql(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, 500, 'leader', ?2, 'card.audit_assigned', ?3)",
+            rusqlite::params![
+                format!("test-assignment-{card}-{auditor}"),
+                card,
+                json!({"auditor": auditor, "by": "leader"}).to_string()
+            ],
+        );
+    }
+
+    fn assignment_events(&self) -> i64 {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row(
+                "SELECT count(*) FROM event WHERE kind = 'card.audit_assigned'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+}
+
+/// The attention items of `kind`.
+fn attention_of<'a>(plan: &'a Value, kind: &str) -> Vec<&'a Value> {
+    plan["attention"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["kind"] == json!(kind))
+        .collect()
+}
+
+#[test]
+fn auditor_ac8_every_lane_an_author_or_busy_assigns_nothing_and_the_plan_lists_each_reason() {
+    let w = world();
+    let p = w.project_str();
+    let base = w.commit("base");
+    let head = w.commit("the change");
+    w.lane("agent-1", S_ONE);
+    w.lane("agent-2", S_TWO);
+    w.card(1, "research", "ready", "p1", &["docs/a.md"]);
+    w.card(2, "research", "active", "p1", &["docs/b.md"]);
+    w.reserve(2, 1, S_TWO, "held");
+    let taken = w.run(Some(S_ONE), &["card", "take", "C-1", "--project", &p]);
+    assert_eq!(taken.status.code(), Some(0), "{}", text(&taken));
+    w.range_note(1, &base, &head);
+    let reviewed = w.run(
+        Some(S_ONE),
+        &[
+            "card",
+            "review",
+            "C-1",
+            "--generation",
+            "1",
+            "--project",
+            &p,
+        ],
+    );
+    let review = result(&reviewed);
+    assert_eq!(review["auditor"]["assigned"], json!(null), "{review}");
+    assert_eq!(
+        review["auditor"]["reason"],
+        json!("no_candidate"),
+        "{review}"
+    );
+    assert_eq!(w.assignment_events(), 0, "no assignment event");
+
+    let plan = w.plan();
+    let items = attention_of(&plan, "audit_unassigned");
+    assert_eq!(items.len(), 1, "{plan}");
+    let item = items[0];
+    assert_eq!(item["card"], json!("C-1"));
+    assert_eq!(item["head"], json!(head));
+    assert_eq!(item["base"], json!(base));
+    assert_eq!(item["reason"], json!("no_candidate"));
+    assert_eq!(
+        item["excluded"],
+        json!([
+            {"lane": "agent-1", "reason": "author"},
+            {"lane": "agent-2", "reason": "busy"},
+        ]),
+        "{item}"
+    );
+    assert_eq!(item["answer"], json!(null));
+    assert!(
+        item["answered_at"]
+            .as_str()
+            .unwrap()
+            .contains("card assign"),
+        "{item}"
+    );
+    assert_eq!(
+        item["key"],
+        json!(format!("attention:audit_unassigned:C-1:{head}"))
+    );
+    let audits = actions_of(&plan, "audit");
+    assert_eq!(audits.len(), 1, "{plan}");
+    assert_eq!(audits[0]["candidates"], json!([]), "{plan}");
+    assert!(audits[0].get("assigned").is_none(), "{plan}");
+}
+
+#[test]
+fn auditor_an_audit_request_names_its_candidates_in_rule_order() {
+    let w = world();
+    let base = w.commit("base");
+    let head = w.commit("the change");
+    w.lane("agent-1", S_ONE);
+    w.lane("agent-2", S_TWO);
+    w.lane("agent-3", S_THREE);
+    w.card(1, "research", "review", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_ONE, "held_for_review");
+    w.range_note(1, &base, &head);
+    // agent-2 already has an open assignment, so agent-3 comes first.
+    w.card(5, "research", "review", "p1", &["docs/e.md"]);
+    w.reserve(5, 1, S_AUDITOR, "held_for_review");
+    w.assignment(5, S_TWO);
+    let plan = w.plan();
+    let audits = actions_of(&plan, "audit");
+    assert_eq!(audits.len(), 1, "{plan}");
+    assert_eq!(
+        audits[0]["candidates"],
+        json!(["agent-3", "agent-2"]),
+        "{plan}"
+    );
+    assert!(audits[0].get("assigned").is_none(), "{plan}");
+    assert!(attention_of(&plan, "audit_unassigned").is_empty(), "{plan}");
+    assert_eq!(
+        w.plan_as(None, &[]).stdout,
+        w.plan_as(None, &[]).stdout,
+        "two plans of an unchanged state agree"
+    );
+}
+
+#[test]
+fn auditor_an_assigned_card_shows_its_auditor_and_needs_no_attention() {
+    let w = world();
+    let base = w.commit("base");
+    let head = w.commit("the change");
+    w.lane("agent-1", S_ONE);
+    w.card(1, "research", "review", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_ONE, "held_for_review");
+    w.range_note(1, &base, &head);
+    w.assignment(1, S_AUDITOR);
+    let plan = w.plan();
+    let audits = actions_of(&plan, "audit");
+    assert_eq!(audits.len(), 1, "{plan}");
+    assert_eq!(audits[0]["assigned"], json!(S_AUDITOR), "{plan}");
+    assert!(audits[0].get("candidates").is_none(), "{plan}");
+    assert!(attention_of(&plan, "audit_unassigned").is_empty(), "{plan}");
+}
+
+#[test]
+fn auditor_an_unreadable_registry_lists_the_card_as_unassigned_with_the_reason() {
+    let w = world();
+    let base = w.commit("base");
+    let head = w.commit("the change");
+    w.card(1, "research", "review", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_ONE, "held_for_review");
+    w.range_note(1, &base, &head);
+    let sessions = w.sessions_dir();
+    fs::create_dir_all(sessions.parent().unwrap()).unwrap();
+    fs::write(&sessions, "not a folder").unwrap();
+    let plan = w.plan();
+    assert_eq!(attention_of(&plan, "registry").len(), 1, "{plan}");
+    let items = attention_of(&plan, "audit_unassigned");
+    assert_eq!(items.len(), 1, "{plan}");
+    assert_eq!(items[0]["reason"], json!("registry_unread"), "{plan}");
+    assert_eq!(items[0]["excluded"], json!([]), "{plan}");
+}
+
+#[test]
+fn auditor_a_range_git_cannot_read_lists_the_card_as_unassigned_as_range_unreadable() {
+    let w = world();
+    w.lane("agent-1", S_ONE);
+    w.card(1, "research", "review", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_TWO, "held_for_review");
+    w.ready_note(1, HEAD_A);
+    let plan = w.plan();
+    let items = attention_of(&plan, "audit_unassigned");
+    assert_eq!(items.len(), 1, "{plan}");
+    assert_eq!(items[0]["reason"], json!("range_unreadable"), "{plan}");
+    assert_eq!(
+        items[0]["excluded"],
+        json!([{"lane": "agent-1", "reason": "range_unreadable"}]),
+        "{plan}"
+    );
 }

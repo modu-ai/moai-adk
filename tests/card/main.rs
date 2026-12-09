@@ -10,6 +10,7 @@ mod board_bundle_link_cli;
 mod card_add_similar_cli;
 mod card_add_spec_cli;
 mod card_adopt_cli;
+mod card_auditor_candidates_cli;
 mod card_cli;
 mod card_criterion_add_cli;
 mod card_dispatch_cli;

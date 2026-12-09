@@ -11,6 +11,7 @@
 //! The verdict row itself is written by `card verdict` (`super::verdict`, SPEC-20261123-landing-
 //! reads-verdict); this module only reads the roles that command and `card assign` rely on.
 
+use super::auditor_candidates;
 use super::command::open_for_write;
 use super::input::{self, CardRef};
 use crate::ledger::workflow::{AUDIT_ASSIGNED_KIND, LEADER_BY};
@@ -28,7 +29,7 @@ fn sql_err(e: rusqlite::Error) -> String {
 }
 
 /// The card id a reference names; a source-number reference is not accepted here.
-fn card_id_of(action: &str, reference: &str) -> Result<i64> {
+pub(super) fn card_id_of(action: &str, reference: &str) -> Result<i64> {
     match input::parse_ref(reference).map_err(|e| format!("card {action} refused: {e}"))? {
         CardRef::Id(n) => Ok(n),
         CardRef::SourceNumber(_) => Err(format!(
@@ -71,7 +72,7 @@ fn newest(conn: &Connection, card_id: i64, kind: &str) -> Result<Option<(Value, 
 }
 
 /// The assigned auditor of the card, if any.
-fn auditor_of(conn: &Connection, card_id: i64) -> Result<Option<String>> {
+pub(super) fn auditor_of(conn: &Connection, card_id: i64) -> Result<Option<String>> {
     Ok(newest(conn, card_id, ASSIGNED)?
         .and_then(|(p, _)| p["auditor"].as_str().map(str::to_string)))
 }
@@ -103,7 +104,7 @@ pub fn roles_of_shown(project: &Path, home: &Path, shown: &Value) -> Result<Valu
 }
 
 /// The state of the card, or the refusal for a card that is not there.
-fn state_of(conn: &Connection, action: &str, card_id: i64) -> Result<String> {
+pub(super) fn state_of(conn: &Connection, action: &str, card_id: i64) -> Result<String> {
     conn.query_row(
         "SELECT state FROM card WHERE card_id = ?1",
         [card_id],
@@ -130,6 +131,24 @@ fn identity_ok(word: &str) -> bool {
 /// through `trailers::same_identity`) could never match it (SPEC-20261122-card-roles REQ-8).
 fn session_identity_ok(word: &str) -> bool {
     crate::trailers::value_shape(&word.to_ascii_lowercase()) != crate::trailers::Shape::Bad
+}
+
+/// Inserts one `card.audit_assigned` event of `card_id` as `actor`; the newest one wins. The one
+/// insert of `card assign` and of the automatic assignment (SPEC-20261209-auditor-auto-assign).
+pub(super) fn insert_assignment(
+    tx: &Connection,
+    now: i64,
+    card_id: i64,
+    actor: &str,
+    payload: &Value,
+) -> std::result::Result<i64, LedgerError> {
+    let key = ledger::new_event_key(tx, ASSIGNED, Some(card_id))?;
+    tx.execute(
+        "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![key, now, actor, card_id, ASSIGNED, payload.to_string()],
+    )?;
+    Ok(tx.last_insert_rowid())
 }
 
 /// `card assign C-n --auditor ID --by leader`: one `card.audit_assigned` row for a card in review,
@@ -168,6 +187,20 @@ pub fn assign(
         ));
     }
     let (id, mut writer) = open_for_write(project, home)?;
+    // The commit authors of the card's READY range, read before the write transaction so that
+    // git never runs while the ledger is locked; a card with no READY range has none to check.
+    let range = auditor_candidates::ready_range(writer.conn(), card_id)?.map(|r| {
+        let authors = auditor_candidates::commit_authors(project, &r);
+        (r, authors)
+    });
+    let mut warnings: Vec<String> = Vec::new();
+    if let Some((r, Err(why))) = &range {
+        warnings.push(format!(
+            "commit authors of {}..{} not checked: {why}",
+            r.base.as_deref().unwrap_or("?"),
+            r.head
+        ));
+    }
     let event_id = writer
         .with_write_tx(|tx, now| {
             let state = match state_of(tx, "assign", card_id) {
@@ -214,26 +247,35 @@ pub fn assign(
                      of its authors; nothing was written"
                 )));
             }
-            let key = ledger::new_event_key(tx, ASSIGNED, Some(card_id))?;
-            tx.execute(
-                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    key,
-                    now,
-                    by,
-                    card_id,
-                    ASSIGNED,
-                    json!({"auditor": auditor, "by": by}).to_string()
-                ],
-            )?;
-            Ok(Ok(tx.last_insert_rowid()))
+            // The auditor never wrote a commit of the range under review (reason `commit_author`;
+            // SPEC-20261209-auditor-auto-assign REQ-6). Authors that could not be read refuse
+            // nothing: the answer warns instead.
+            if let Some((r, Ok(authors))) = &range {
+                if authors
+                    .iter()
+                    .any(|a| crate::trailers::same_identity(a, auditor))
+                {
+                    return Ok(Err(format!(
+                        "card conflict in assign: {auditor} wrote commits of the review range \
+                         {}..{} of {name} (reason: commit_author), and an auditor is never one \
+                         of the authors of the change; nothing was written",
+                        r.base.as_deref().unwrap_or("?"),
+                        r.head
+                    )));
+                }
+            }
+            let payload = json!({"auditor": auditor, "by": by});
+            Ok(Ok(insert_assignment(tx, now, card_id, by, &payload)?))
         })
         .map_err(|e| e.to_string())??;
-    Ok(json!({
+    let mut answer = json!({
         "action": "assign", "project_id": id, "name": name, "auditor": auditor, "by": by,
         "event_id": event_id, "written": true, "writes": true,
-    }))
+    });
+    if !warnings.is_empty() {
+        answer["warnings"] = json!(warnings);
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]

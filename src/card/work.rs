@@ -15,6 +15,7 @@
 //! [`HostConnector`] the caller hands in: `src/ledger` never reaches a host. The holder is
 //! checked before the host is asked, so a refused caller causes no request.
 
+use super::auditor_candidates;
 use super::command::{actor, open_for_write, ABSENT_HINT};
 use super::dispatch::{checked_scope, reservation_json, DEFAULT_LEASE_SECS};
 use super::input::{self, CardRef};
@@ -726,6 +727,23 @@ pub fn review_keeping_with_hold(
                 input::card_name(card_id),
                 input::card_name(card_id)
             )]);
+        }
+    }
+    // The third step: one auditor for the card, by the candidate rule
+    // (SPEC-20261209-auditor-auto-assign REQ-7). It never fails the review: a refusal to assign is
+    // an answer (`auditor.reason`) and an error is one more warning.
+    match auditor_candidates::auto_assign(project, home, card_id) {
+        Ok(assigned) => answer["auditor"] = assigned,
+        Err(e) => {
+            let warning = format!(
+                "{}: the review is recorded but no auditor was assigned ({e}); the leader assigns \
+                 one with `card assign`",
+                input::card_name(card_id)
+            );
+            match answer["warnings"].as_array_mut() {
+                Some(list) => list.push(json!(warning)),
+                None => answer["warnings"] = json!([warning]),
+            }
         }
     }
     Ok(answer)

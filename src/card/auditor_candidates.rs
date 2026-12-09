@@ -1,0 +1,457 @@
+//! The candidate rule for a card's auditor (SPEC-20261209-auditor-auto-assign). One function,
+//! [`evaluate`], says which registered agent lane may audit a card and why another may not; three
+//! callers read it: `card auditor-candidates` ([`candidates`], read only), `card assign` (the
+//! `commit_author` check of `roles::assign`, through [`ready_range`] and [`commit_authors`]) and
+//! the automatic assignment `card review` makes after a READY ([`auto_assign`]). The plan of
+//! `card orchestrate plan` calls [`evaluate`] for each audit request.
+//!
+//! The rule reads ledger rows, the lane registry and one read-only `git log` of the READY range.
+//! The host's idle or busy display is never read: a lane is free when the ledger says it holds no
+//! card, the same definition `card orchestrate plan` uses for `free`.
+
+use super::command::open_for_write;
+use super::input;
+use super::orchestrate::{hands_back, held_by, hex40_after, lane_key, HOLDING, NOTE_READ_CHARS};
+use super::roles;
+use crate::lane_registry::{self, SessionEntry};
+use crate::ledger::workflow::{self, AUDIT_ASSIGNED_KIND, VERDICT_KIND};
+use crate::ledger::{self, LedgerError};
+use crate::trailers::same_identity;
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// The event actor and `by` of an assignment the ledger makes by itself.
+const AUTO_BY: &str = "auto";
+/// The `Moai-Session` trailer key of a commit.
+const TRAILER_KEY: &str = "Moai-Session";
+
+fn db(e: rusqlite::Error) -> String {
+    LedgerError::from(e).to_string()
+}
+
+/// The READY range of a card: the head its newest hand-back note names, and its base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Range {
+    pub head: String,
+    pub base: Option<String>,
+}
+
+/// A lane that may audit the card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub lane: String,
+    pub session: String,
+    /// Cards in `review` assigned to the lane (any of its sessions) that have no verdict yet.
+    pub open_assigned: usize,
+}
+
+/// A lane the rule excluded, with the first reason that applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Excluded {
+    pub lane: String,
+    pub session: Option<String>,
+    pub reason: &'static str,
+}
+
+/// What the rule says about one card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evaluation {
+    pub card_id: i64,
+    pub range: Option<Range>,
+    /// `no_ready_range` when the card has no READY range.
+    pub range_note: Option<&'static str>,
+    /// Why the commit authors of the range could not be read.
+    pub range_error: Option<String>,
+    pub candidates: Vec<Candidate>,
+    pub excluded: Vec<Excluded>,
+    /// The auditor of the card's newest `card.audit_assigned` event.
+    pub assigned: Option<String>,
+    /// Why the registry could not be read; no lane is judged then.
+    pub registry_error: Option<String>,
+}
+
+impl Evaluation {
+    /// Why a card with no candidate has none: the registry, the range or the lanes.
+    pub fn unassigned_reason(&self) -> &'static str {
+        if self.registry_error.is_some() {
+            "registry_unread"
+        } else if self.range_error.is_some() {
+            "range_unreadable"
+        } else if self.range.is_none() {
+            "no_ready_range"
+        } else {
+            "no_candidate"
+        }
+    }
+}
+
+/// The newest hand-back note (`LANE-READY-INTEGRATION`, `REPAIRED` or `READY`) of the card that
+/// names a head: that head and its base. The same notes, read the same way, as the plan's
+/// `ready_heads`.
+pub(super) fn ready_range(conn: &Connection, card_id: i64) -> Result<Option<Range>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT substr(body, 1, ?2) FROM card_note \
+              WHERE card_id = ?1 AND origin = 'local' \
+                AND (body LIKE '%READY%' OR body LIKE '%REPAIRED%') \
+              ORDER BY note_id",
+        )
+        .map_err(db)?;
+    let rows = stmt
+        .query_map(rusqlite::params![card_id, NOTE_READ_CHARS as i64], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(db)?;
+    let mut out = None;
+    for row in rows {
+        let body = row.map_err(db)?;
+        if !hands_back(&body) {
+            continue;
+        }
+        // The newest note wins; a note with no head names nothing and hides no older one.
+        if let Some(head) = hex40_after(&body, "head=") {
+            out = Some(Range {
+                head,
+                base: hex40_after(&body, "base="),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The sessions named by a `Moai-Session` trailer of a non-merge commit of `base..head`, once
+/// each. A range with no base, a git that fails or a base that is no commit is an error that says
+/// why; nothing is ever guessed.
+pub(super) fn commit_authors(project: &Path, range: &Range) -> Result<Vec<String>> {
+    let Some(base) = range.base.as_deref() else {
+        return Err("the READY note names no base".to_string());
+    };
+    let out = crate::audit_delta::command(project)
+        .arg("log")
+        .arg("--no-merges")
+        .arg(format!(
+            "--format=%(trailers:key={TRAILER_KEY},valueonly,unfold,separator=%x03)"
+        ))
+        .arg(format!("{base}..{}", range.head))
+        .arg("--")
+        .output()
+        .map_err(|e| format!("git cannot run ({:?})", e.kind()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git log of {base}..{} failed: {}",
+            range.head,
+            crate::identity::failure_summary(&out.stderr)
+        ));
+    }
+    let mut authors: Vec<String> = Vec::new();
+    for value in String::from_utf8_lossy(&out.stdout).split(['\u{3}', '\n']) {
+        let value = value.trim();
+        if !value.is_empty() && !authors.iter().any(|a| a == value) {
+            authors.push(value.to_string());
+        }
+    }
+    Ok(authors)
+}
+
+/// The auditor of the card's newest `card.audit_assigned` event, if any.
+pub(super) fn assigned_auditor(conn: &Connection, card_id: i64) -> Result<Option<String>> {
+    roles::auditor_of(conn, card_id)
+}
+
+/// The auditors of the cards in `review` other than `except` whose newest assignment has no
+/// verdict yet: one entry per such card.
+fn open_assignments(conn: &Connection, except: i64) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.payload FROM event e \
+              WHERE e.kind = ?1 \
+                AND e.card_id IN (SELECT card_id FROM card WHERE state = 'review' AND card_id <> ?2) \
+                AND e.event_id = (SELECT max(event_id) FROM event \
+                                   WHERE card_id = e.card_id AND kind = ?1) \
+                AND NOT EXISTS (SELECT 1 FROM event v WHERE v.card_id = e.card_id AND v.kind = ?3)",
+        )
+        .map_err(db)?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params![AUDIT_ASSIGNED_KIND, except, VERDICT_KIND],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(db)?;
+    let mut out = Vec::new();
+    for row in rows {
+        let payload: Value = serde_json::from_str(&row.map_err(db)?).unwrap_or(Value::Null);
+        if let Some(auditor) = payload["auditor"].as_str() {
+            out.push(auditor.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// The holders of reservations that hold a card other than `except` now.
+fn holders_elsewhere(conn: &Connection, except: i64) -> Result<Vec<String>> {
+    let statuses = HOLDING
+        .iter()
+        .map(|s| format!("'{s}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT holder FROM reservation WHERE card_id <> ?1 AND status IN ({statuses})"
+        ))
+        .map_err(db)?;
+    let rows = stmt
+        .query_map([except], |r| r.get::<_, String>(0))
+        .map_err(db)?;
+    rows.collect::<std::result::Result<Vec<_>, _>>().map_err(db)
+}
+
+/// THE candidate rule. `entries` is what `lane_registry::session_entries` answered and `now` the
+/// ledger clock (`SELECT unixepoch()`). Each registered agent lane is a candidate or is excluded
+/// by its first matching reason, in this order: `lease_ended`, `no_session_id`, `author` (any
+/// session of the lane holds or ever held a reservation of the card, in any generation and
+/// status), `commit_author` (any session of the lane wrote a commit of the READY range),
+/// `no_ready_range` or `range_unreadable` (the range is missing, or its commit authors could not
+/// be read), `busy` (any session of the lane holds another card). Candidates come fewest open
+/// assignments first, then in lane name order; the excluded list is in lane name order.
+pub fn evaluate(
+    project: &Path,
+    conn: &Connection,
+    card_id: i64,
+    now: i64,
+    entries: &std::result::Result<Vec<SessionEntry>, String>,
+) -> Result<Evaluation> {
+    let assigned = assigned_auditor(conn, card_id)?;
+    let range = ready_range(conn, card_id)?;
+    let (range_note, range_error, commit_by) = match &range {
+        None => (Some("no_ready_range"), None, None),
+        Some(r) => match commit_authors(project, r) {
+            Ok(authors) => (None, None, Some(authors)),
+            Err(why) => (None, Some(why), None),
+        },
+    };
+    let mut ev = Evaluation {
+        card_id,
+        range,
+        range_note,
+        range_error,
+        candidates: Vec::new(),
+        excluded: Vec::new(),
+        assigned,
+        registry_error: None,
+    };
+    let entries = match entries {
+        Ok(list) => list,
+        Err(e) => {
+            ev.registry_error = Some(e.clone());
+            return Ok(ev);
+        }
+    };
+    let holders = workflow::reservation_holders(conn, card_id).map_err(|e| e.to_string())?;
+    let elsewhere = holders_elsewhere(conn, card_id)?;
+    let open = open_assignments(conn, card_id)?;
+    for entry in entries
+        .iter()
+        .filter(|e| e.mode.as_deref() == Some("agent"))
+    {
+        let mut sessions: Vec<String> = entry.session.iter().cloned().collect();
+        sessions.extend(entry.previous_sessions.iter().cloned());
+        let is_holder = sessions
+            .iter()
+            .any(|s| holders.iter().any(|h| same_identity(h, s)));
+        let wrote_commit = commit_by.as_ref().is_some_and(|authors| {
+            sessions
+                .iter()
+                .any(|s| authors.iter().any(|a| same_identity(a, s)))
+        });
+        let reason: Option<&'static str> = if entry.lease_until <= now {
+            Some("lease_ended")
+        } else if entry.session.is_none() {
+            Some("no_session_id")
+        } else if is_holder {
+            Some("author")
+        } else if wrote_commit {
+            Some("commit_author")
+        } else if ev.range.is_none() {
+            Some("no_ready_range")
+        } else if ev.range_error.is_some() {
+            Some("range_unreadable")
+        } else if elsewhere.iter().any(|h| held_by(&sessions, h)) {
+            Some("busy")
+        } else {
+            None
+        };
+        match (reason, &entry.session) {
+            (Some(reason), session) => ev.excluded.push(Excluded {
+                lane: entry.name.clone(),
+                session: session.clone(),
+                reason,
+            }),
+            (None, Some(session)) => ev.candidates.push(Candidate {
+                lane: entry.name.clone(),
+                session: session.clone(),
+                open_assigned: open.iter().filter(|a| held_by(&sessions, a)).count(),
+            }),
+            // A lane with no session id is excluded above.
+            (None, None) => {}
+        }
+    }
+    ev.candidates
+        .sort_by_key(|c| (c.open_assigned, lane_key(&c.lane)));
+    ev.excluded.sort_by_key(|e| lane_key(&e.lane));
+    Ok(ev)
+}
+
+/// The assigned auditor with the lane it belongs to and the state of that lane's registry lease:
+/// `live`, `ended`, or `not_registered` (no entry names the session, or the registry is unread).
+fn assigned_json(
+    ev: &Evaluation,
+    entries: &std::result::Result<Vec<SessionEntry>, String>,
+    now: i64,
+) -> Value {
+    let Some(session) = &ev.assigned else {
+        return Value::Null;
+    };
+    let found = entries.as_ref().ok().and_then(|list| {
+        list.iter().find(|e| {
+            let mut sessions: Vec<String> = e.session.iter().cloned().collect();
+            sessions.extend(e.previous_sessions.iter().cloned());
+            held_by(&sessions, session)
+        })
+    });
+    match found {
+        Some(e) => json!({
+            "session": session, "lane": e.name,
+            "lease": if e.lease_until > now { "live" } else { "ended" },
+        }),
+        None => json!({"session": session, "lane": null, "lease": "not_registered"}),
+    }
+}
+
+/// The answer of `card auditor-candidates` for an evaluation; `assigned` is the object of the
+/// assigned auditor ([`assigned_json`]).
+pub fn evaluation_json(ev: &Evaluation, assigned: Value, registry: Value) -> Value {
+    json!({
+        "card_id": ev.card_id,
+        "range": ev.range.as_ref().map(|r| json!({"head": r.head, "base": r.base})),
+        "range_note": ev.range_note,
+        "range_error": ev.range_error,
+        "candidates": ev.candidates.iter()
+            .map(|c| json!({"lane": c.lane, "session": c.session, "open_assigned": c.open_assigned}))
+            .collect::<Vec<_>>(),
+        "excluded": ev.excluded.iter()
+            .map(|e| json!({"lane": e.lane, "session": e.session, "reason": e.reason}))
+            .collect::<Vec<_>>(),
+        "assigned": assigned,
+        "registry": registry,
+        "writes": false,
+    })
+}
+
+/// `card auditor-candidates <card>`: the candidates, each excluded lane with its reason and the
+/// assigned auditor. Reads only: the ledger is opened read-only and nothing is written.
+pub fn candidates(project: &Path, home: &Path, reference: &str) -> Result<Value> {
+    let card_id = roles::card_id_of("auditor-candidates", reference)?;
+    let id = ledger::command::project_id_of(project)?;
+    let reader = ledger::open_read_only(home, &id).map_err(|e| match e {
+        LedgerError::Absent => super::command::ABSENT_HINT.to_string(),
+        other => other.to_string(),
+    })?;
+    let conn = reader.conn();
+    roles::state_of(conn, "auditor-candidates", card_id)?;
+    let now: i64 = conn
+        .query_row("SELECT unixepoch()", [], |r| r.get(0))
+        .map_err(db)?;
+    let entries = lane_registry::session_entries(project);
+    let ev = evaluate(project, conn, card_id, now, &entries)?;
+    let registry = match &ev.registry_error {
+        None => json!("read"),
+        Some(why) => json!(format!("unread: {why}")),
+    };
+    let mut answer = evaluation_json(&ev, assigned_json(&ev, &entries, now), registry);
+    answer["action"] = json!("auditor-candidates");
+    answer["project_id"] = json!(id);
+    answer["name"] = json!(input::card_name(card_id));
+    Ok(answer)
+}
+
+/// The automatic assignment after a READY (`card review`, `card submit`): at most one
+/// `card.audit_assigned` event, for the first candidate, as actor `auto`. It writes nothing and
+/// answers why when the card already has an auditor (`already_assigned`), the registry cannot be
+/// read (`registry_unread`), the card has no READY range (`no_ready_range`) or no lane may audit
+/// it (`no_candidate`, with the excluded lanes). The write re-checks, in its own transaction, that
+/// the card is in `review`, has no assignment yet and that the session never held the card.
+pub fn auto_assign(project: &Path, home: &Path, card_id: i64) -> Result<Value> {
+    let skip = |reason: &str| json!({"assigned": null, "reason": reason});
+    let (_id, mut writer) = open_for_write(project, home)?;
+    let conn = writer.conn();
+    let now: i64 = conn
+        .query_row("SELECT unixepoch()", [], |r| r.get(0))
+        .map_err(db)?;
+    let entries = lane_registry::session_entries(project);
+    let ev = evaluate(project, conn, card_id, now, &entries)?;
+    if ev.assigned.is_some() {
+        return Ok(skip("already_assigned"));
+    }
+    if ev.registry_error.is_some() {
+        return Ok(skip("registry_unread"));
+    }
+    if ev.range.is_none() {
+        return Ok(skip("no_ready_range"));
+    }
+    let Some(first) = ev.candidates.first() else {
+        let mut answer = skip("no_candidate");
+        answer["excluded"] = json!(ev
+            .excluded
+            .iter()
+            .map(|e| json!({"lane": e.lane, "reason": e.reason}))
+            .collect::<Vec<_>>());
+        if let Some(why) = &ev.range_error {
+            answer["range_error"] = json!(why);
+        }
+        return Ok(answer);
+    };
+    let (lane, session) = (first.lane.clone(), first.session.clone());
+    let name = input::card_name(card_id);
+    let written = writer
+        .with_write_tx(|tx, now| {
+            let state = match roles::state_of(tx, "auto-assign", card_id) {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
+            if state != "review" {
+                return Ok(Err(format!(
+                    "card conflict in auto-assign: {name} is {state}; an auditor is assigned to a \
+                     card in `review`; nothing was written"
+                )));
+            }
+            match roles::auditor_of(tx, card_id) {
+                Ok(Some(_)) => return Ok(Ok(None)),
+                Ok(None) => {}
+                Err(e) => return Ok(Err(e)),
+            }
+            let holders = match workflow::reservation_holders(tx, card_id) {
+                Ok(h) => h,
+                Err(e) => return Ok(Err(e.to_string())),
+            };
+            if holders.iter().any(|h| same_identity(h, &session)) {
+                return Ok(Err(format!(
+                    "card conflict in auto-assign: {session} held {name}, and an auditor is never \
+                     one of its authors; nothing was written"
+                )));
+            }
+            let payload = json!({"auditor": session, "by": AUTO_BY, "lane": lane});
+            Ok(Ok(Some(roles::insert_assignment(
+                tx, now, card_id, AUTO_BY, &payload,
+            )?)))
+        })
+        .map_err(|e| e.to_string())??;
+    Ok(match written {
+        Some(event_id) => json!({
+            "assigned": session, "lane": lane, "by": AUTO_BY, "event_id": event_id,
+        }),
+        None => skip("already_assigned"),
+    })
+}
