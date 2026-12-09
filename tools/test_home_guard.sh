@@ -40,6 +40,29 @@ touch -a -t 200001010000 "$d/.moai/user-assets.json" "$d/.moai/language.yaml" \
 ref=$(mktemp "$t/moai-test-home-ref.XXXXXX") || exit 70
 trap 'rm -rf "$d"; rm -f "$ref"' EXIT
 
+# The comparison needs a write made during the test to be strictly newer than the reference
+# (`find -newer`), but Linux stamps files with a coarse clock: a file written in the same tick
+# as the reference carries the same mtime and would be missed, so the guard would let a HOME
+# write through. Wait until a freshly made probe is strictly newer than the reference — that
+# proves the clock has moved past the reference stamp — before the test starts. The probe is a
+# mktemp file beside the reference (never inside the guarded HOME, unique per wrapper run), and
+# a bounded wait that the clock never passes reports itself on the log path and proceeds with
+# the existing comparison, which is never weaker than running it unwaited.
+probe=$(mktemp "$t/moai-test-home-tick.XXXXXX") || probe=
+waited=0
+if [ -n "$probe" ]; then
+  trap 'rm -rf "$d"; rm -f "$ref" "$probe"' EXIT
+  while [ "$waited" -lt 50 ]; do
+    [ -n "$(find "$probe" -newer "$ref" 2>/dev/null)" ] && break
+    waited=$((waited + 1))
+    sleep 0.01 2>/dev/null || {
+      sleep 1
+      break
+    }
+    : > "$probe" 2>/dev/null || :
+  done
+fi
+
 # cargo and rustup keep finding their toolchain where they found it before HOME was replaced.
 if [ -n "${HOME:-}" ]; then
   ch="${CARGO_HOME:-$HOME/.cargo}"
@@ -93,6 +116,9 @@ detail_body() {
   refm=$(st_time m "$ref")
   refm=${refm:-none}
   key="$bin:$name"
+  # The tick wait that ran before the test (its rounds, empty when the wait block itself is
+  # gone): a record a guard test reads, so removing the wait fails a test on every host.
+  printf 'HOME-GUARD-DETAIL: kind=ref_tick waited=%s\n' "${waited:-}"
   printf '%s\n' "$hit_list" | while IFS= read -r h; do
     [ -n "$h" ] || continue
     rel=${h#"$d"}

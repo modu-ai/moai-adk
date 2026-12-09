@@ -96,6 +96,29 @@ fn enforce_fails_a_test_that_writes_into_its_home() {
     assert!(stderr(&out).contains("HOME-GUARD:"), "{}", stderr(&out));
 }
 
+/// SPEC-20261209-home-guard-tick: the wrapper waits for the coarse clock to tick past the
+/// reference stamp before it starts the test — on Linux a write inside the same tick shares
+/// the reference's mtime and slips past `find -newer`, which needs strictly newer. The
+/// `kind=ref_tick` log line records the wait rounds; its presence is what a mutant that
+/// removes the wait fails on every host.
+#[test]
+fn the_ref_tick_wait_is_recorded_and_a_stray_write_is_caught() {
+    let g = Guard::new();
+    let log = g.tmp.path().join("guard.log");
+    let out = g.run(Some("enforce"), Some(&log), r#"echo x > "$HOME/stray.txt""#);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let log_text = fs::read_to_string(&log).unwrap();
+    let line = log_text
+        .lines()
+        .find(|l| l.contains("HOME-GUARD-DETAIL: kind=ref_tick waited="))
+        .unwrap_or_else(|| panic!("no ref_tick line: {log_text}"));
+    let waited = field(line, "waited").unwrap_or_else(|| panic!("no waited value: {line}"));
+    assert!(
+        !waited.is_empty() && waited.chars().all(|c| c.is_ascii_digit()),
+        "waited is not a number: {line}"
+    );
+}
+
 #[test]
 fn enforce_fails_a_test_that_removes_a_decoy() {
     let g = Guard::new();
