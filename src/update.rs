@@ -3434,17 +3434,13 @@ pub fn update_command_full(
     // SPEC-20261208-star-notice REQ-11: a run that draws screens takes the language of its
     // closing notice from the settings it reads anyway; a run that prints the envelope sets none.
     crate::update_tux::set_left_in_place(false);
-    crate::update_tux::set_notice_language(
-        crate::update_tux::human()
-            .then(|| {
-                crate::update_tux::notice_language(
-                    &|name| std::env::var(name).ok(),
-                    &std::env::current_dir().unwrap_or_default(),
-                    home,
-                )
-            })
-            .as_deref(),
-    );
+    crate::update_tux::set_notice_language(crate::update_tux::human().then(|| {
+        crate::update_tux::notice_language(
+            &|name| std::env::var(name).ok(),
+            &std::env::current_dir().unwrap_or_default(),
+            home,
+        )
+    }));
     let scripted = confirm.is_some()
         || confirm_cleanup.is_some()
         || confirm_home.is_some()
