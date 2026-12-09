@@ -3896,6 +3896,21 @@ fn hold_slot(
         crate::heavy_slot::hold_ordered(&folder, max, name, &command, limits, &mut log, front)
             .map_err(i32::from)?;
     let _ = writeln!(log, "{}", held.taken_line(name));
+    // SPEC-20261128-resource-defaults REQ-16: the settings line follows the taken line in the
+    // log (stdout is the JSON answer). The test step reads the folder's own `resources.json`
+    // (`saved_test_threads`, no short folder), so `short` is false here.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
+    let _ = writeln!(
+        log,
+        "{}",
+        crate::heavy_slot::settings_line(
+            &folder,
+            false,
+            max,
+            &limits,
+            crate::heavy_slot::project_main(&cwd).as_deref(),
+        )
+    );
     Ok((held, max))
 }
 

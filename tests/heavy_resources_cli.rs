@@ -1532,11 +1532,13 @@ fn said(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).to_string()
 }
 
-/// The lines of stderr that speak of `resources.json`.
+/// The lines of stderr that speak of `resources.json`: what the tools say about the file
+/// itself. The settings line (the res_ac10 tests) names the file as the source of the
+/// threads a run applies; it is not commentary about the file.
 fn resources_lines(out: &Output) -> Vec<String> {
     said(out)
         .lines()
-        .filter(|l| l.contains(RESOURCES_FILE))
+        .filter(|l| l.contains(RESOURCES_FILE) && !l.contains("heavy-slot: settings "))
         .map(str::to_string)
         .collect()
 }
@@ -2751,4 +2753,363 @@ fn res_ac9_a_leader_full_run_keeps_its_two_slots_where_the_same_run_without_one_
         !log.contains("slot 1 taken by check-affected"),
         "the run without the leader session kept two slots: {log}"
     );
+}
+
+// AC-10 (REQ-16): one line right after the taken line names the settings a slot run applies
+// and where each came from. The taken line itself stays byte for byte as it was, and the new
+// line is a separate line on the channel the site already uses: stderr for the wrapper, the
+// slot log for `check affected`, `check fast` and `audit-prep`.
+
+/// The taken line of `name` (taken or inherited) and the settings line that follows it: the
+/// two lines of `text`, taken first, failing when the settings line is not right behind.
+fn taken_then_settings(text: &str, name: &str) -> (String, String) {
+    let lines: Vec<&str> = text.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.contains(name) && (l.contains("taken by") || l.contains("it inherited")))
+        .unwrap_or_else(|| panic!("no taken line for {name} in\n{text}"));
+    let settings = lines
+        .get(at + 1)
+        .filter(|l| l.starts_with("heavy-slot: settings "))
+        .unwrap_or_else(|| panic!("no settings line after {:?} in\n{text}", lines[at]));
+    (lines[at].to_string(), settings.to_string())
+}
+
+/// One wrapper run of `n` in `cwd` with `flags` and `env`, running `script`: its output.
+fn run_in(
+    n: &Narrow,
+    cwd: &std::path::Path,
+    flags: &[&str],
+    env: &[(&str, &str)],
+    script: &str,
+) -> Output {
+    n.command()
+        .envs(env.iter().copied())
+        .current_dir(cwd)
+        .arg("heavy-slot-acquire")
+        .args(flags)
+        .args(["--name", "ac10", "--dir"])
+        .arg(n.slots())
+        .args(["--", "/bin/sh", "-c", script])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// A fake `cargo` (it answers the `nextest --version` probe) and `rustfmt`, every call logged
+/// to `$FAKE_CALLS`: the folder (kept alive by the caller) and the `PATH` value.
+fn ac10_fakes() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let cargo = "#!/bin/sh\n\
+        echo \"$*\" >> \"$FAKE_CALLS\"\n\
+        if [ \"$1 $2\" = \"nextest --version\" ]; then echo 'cargo-nextest 0.9.0'; fi\n\
+        exit 0\n";
+    for (name, text) in [("cargo", cargo), ("rustfmt", "#!/bin/sh\nexit 0\n")] {
+        let path = dir.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let git_dir = Command::new("sh")
+        .args(["-c", "dirname \"$(command -v git)\""])
+        .output()
+        .unwrap();
+    let path = format!(
+        "{}:{}:/usr/bin:/bin",
+        dir.path().display(),
+        String::from_utf8_lossy(&git_dir.stdout).trim()
+    );
+    (dir, path)
+}
+
+/// The `check fast` fixture of the floor tests: a repository whose base commit carries every
+/// ledger file and whose second commit changes one document, so the run has a range to check.
+fn fast_repo() -> (tempfile::TempDir, String) {
+    use common::git::{git, git_ok};
+    use moai_cli::check_fast::{self, Entry};
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git_ok(p, &["init", "-q", "-b", "main"]);
+    git_ok(p, &["config", "user.email", "t@example.invalid"]);
+    git_ok(p, &["config", "user.name", "t"]);
+    write_file(p, "Cargo.toml", b"[package]\nname = \"fixture\"\n");
+    write_file(p, "README.md", b"fixture\n");
+    write_file(
+        p,
+        "tests/areas.toml",
+        b"[areas]\ncard = [\"card\"]\nspec = [\"check\", \"repo\"]\n\n[solo]\nfiles = []\n",
+    );
+    let mut lib = String::new();
+    for e in check_fast::LEDGER {
+        match e {
+            Entry::Target(name) => write_file(p, &format!("tests/{name}.rs"), b"fn main() {}\n"),
+            Entry::Tests(name, fns) => {
+                let text: String = fns.iter().map(|f| format!("fn {f}() {{}}\n")).collect();
+                write_file(p, &format!("tests/{name}.rs"), text.as_bytes());
+            }
+            Entry::Lib(path) => {
+                lib.push_str(&format!(
+                    "fn {}() {{}}\n",
+                    path.rsplit("::").next().unwrap()
+                ));
+            }
+        }
+    }
+    write_file(p, "src/check_affected.rs", lib.as_bytes());
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "base"]);
+    let base = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    write_file(p, "docs/note.md", b"a note\n");
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "change"]);
+    let head = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    (dir, format!("{base}..{head}"))
+}
+
+#[test]
+fn res_ac10_a_taken_slot_prints_the_settings_right_after_the_taken_line() {
+    let n = Narrow::new(Some(&capped(json!(1))));
+    let out = n.alone(&n.repo, "true");
+    let (taken, settings) = taken_then_settings(&said(&out), "alone");
+    // The taken line is byte for byte the documented one; the settings line follows it. The
+    // profile caps the slots at 1, so the only slot of the range is slot 0.
+    assert_eq!(taken, "heavy-slot: slot 0 taken by alone", "{taken}");
+    assert_eq!(
+        settings,
+        format!(
+            "heavy-slot: settings slots=3 (limits.json) cap=1 (profile) floor=50GB (default) test-threads=4 (default) build-jobs={} (slot-derived)",
+            heavy_slot::build_jobs_cap(3)
+        ),
+        "{}",
+        said(&out)
+    );
+    assert!(!settings.contains(" exited "), "{settings}");
+}
+
+#[test]
+fn res_ac10_the_sources_name_the_file_the_flag_or_the_default_that_decided() {
+    let n = Narrow::new(Some(&capped(json!(1))));
+    // The saved threads decide, and the limits file's floor wins over the caller's looser
+    // flag, while the caller's tighter `--max` wins over the file's slot count.
+    write_file(&n.slots(), RESOURCES_FILE, br#"{"test_threads":2}"#);
+    write_file(
+        &n.slots(),
+        heavy_slot::LIMITS_FILE,
+        br#"{"max":3,"min_free_gb":70}"#,
+    );
+    let out = run_in(
+        &n,
+        &n.repo,
+        &["--max", "2", "--min-free-gb", "60"],
+        &[],
+        "true",
+    );
+    assert!(out.status.success(), "{}", said(&out));
+    let (_, settings) = taken_then_settings(&said(&out), "ac10");
+    assert_eq!(
+        settings,
+        format!(
+            "heavy-slot: settings slots=2 (--max) cap=1 (profile) floor=70GB (limits.json) test-threads=2 (resources.json) build-jobs={} (slot-derived)",
+            heavy_slot::build_jobs_cap(2)
+        ),
+        "{}",
+        said(&out)
+    );
+    // A looser `--max` leaves the file's count in force: the file is named.
+    let out = run_in(&n, &n.repo, &["--max", "9"], &[], "true");
+    let (_, settings) = taken_then_settings(&said(&out), "ac10");
+    assert!(settings.contains("slots=3 (limits.json)"), "{settings}");
+    assert!(settings.contains("floor=70GB (limits.json)"), "{settings}");
+    // The caller's own variable wins and is named, nextest's first; a value that carries the
+    // words of an exit line is printed without them.
+    let out = run_in(
+        &n,
+        &n.repo,
+        &[],
+        &[("NEXTEST_TEST_THREADS", "7 exited 8")],
+        "true",
+    );
+    let (_, settings) = taken_then_settings(&said(&out), "ac10");
+    assert!(
+        settings.contains("test-threads=7 ended 8 (NEXTEST_TEST_THREADS)"),
+        "{settings}"
+    );
+    assert!(!settings.contains(" exited "), "{settings}");
+    // Outside a repository the project cap cannot be told.
+    let plain = n.root.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let out = run_in(&n, &plain, &[], &[], "true");
+    let (_, settings) = taken_then_settings(&said(&out), "ac10");
+    assert!(settings.contains("cap=none (unknown)"), "{settings}");
+    assert!(!settings.contains("profile"), "{settings}");
+}
+
+#[test]
+fn res_ac10_check_affected_writes_the_settings_line_after_the_taken_line() {
+    let (n, range) = Narrow::with_project();
+    let tools = check_tools();
+    let (out, logs) = full_check(&n, &tools, &range, None);
+    assert!(out.status.success(), "{} / {}", printed(&out), said(&out));
+    let log = read_text(&logs.join("heavy-slot.log"));
+    let (taken, settings) = taken_then_settings(&log, "check-affected");
+    assert_eq!(taken, "heavy-slot: slot 0 taken by check-affected", "{log}");
+    assert_eq!(
+        settings,
+        format!(
+            "heavy-slot: settings slots=2 (--max) cap=1 (profile) floor=50GB (default) test-threads=4 (default) build-jobs={} (slot-derived)",
+            heavy_slot::build_jobs_cap(2)
+        ),
+        "{log}"
+    );
+    assert!(!settings.contains(" exited "), "{log}");
+}
+
+#[test]
+fn res_ac10_check_fast_writes_the_settings_line_after_the_taken_line() {
+    let (repo, range) = fast_repo();
+    let slots = tempfile::tempdir().unwrap();
+    write_file(
+        slots.path(),
+        heavy_slot::LIMITS_FILE,
+        br#"{"max":2,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    );
+    let (_tools, path) = ac10_fakes();
+    let home = tempfile::tempdir().unwrap();
+    let out_dir = repo.path().join("check-fast-out");
+    let log = repo.path().join("calls.log");
+    let out = Command::new(EXE)
+        .clean_env()
+        .env("HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("PATH", &path)
+        .env("FAKE_CALLS", &log)
+        .env("MOAI_TEST_MACHINE", ROOMY)
+        .args(["check", "fast", &range, "--dir"])
+        .arg(repo.path())
+        .arg("--slot-dir")
+        .arg(slots.path())
+        .arg("--out")
+        .arg(&out_dir)
+        .current_dir(repo.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "{e}: {} / {}",
+            String::from_utf8_lossy(&out.stdout),
+            said(&out)
+        )
+    });
+    assert_eq!(v["ok"], true, "{v} / {}", said(&out));
+    let log = read_text(&out_dir.join("heavy-slot.log"));
+    let (taken, settings) = taken_then_settings(&log, "check-fast");
+    assert_eq!(taken, "heavy-slot: slot 0 taken by check-fast", "{log}");
+    assert_eq!(
+        settings,
+        format!(
+            "heavy-slot: settings slots=2 (limits.json) cap=none (unknown) floor=0GB (limits.json) test-threads=4 (default) build-jobs={} (slot-derived)",
+            heavy_slot::build_jobs_cap(2)
+        ),
+        "{log}"
+    );
+    assert!(!settings.contains(" exited "), "{log}");
+}
+
+#[test]
+fn res_ac10_audit_prep_writes_the_settings_line_after_the_taken_line() {
+    // The audit-prep fixture of the floor tests: a one-commit repository and a fake `cargo`.
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    write_file(&root, "Cargo.toml", b"[package]\nname = \"x\"\n");
+    write_file(&root, "src/lib.rs", b"// a\n");
+    write_file(&root, ".gitignore", b"/target/\n/.claude/\n");
+    common::git::git_ok(&root, &["init", "-q", "-b", "main"]);
+    common::git::git_ok(&root, &["config", "user.email", "t@example.invalid"]);
+    common::git::git_ok(&root, &["config", "user.name", "t"]);
+    common::git::git_ok(&root, &["add", "-A"]);
+    common::git::git_ok(&root, &["commit", "-q", "-m", "one"]);
+    let head = common::git::git(&root, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    let slots = tempfile::tempdir().unwrap();
+    write_file(
+        slots.path(),
+        heavy_slot::LIMITS_FILE,
+        br#"{"max":2,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+    );
+    let (tools, path) = ac10_fakes();
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(EXE)
+        .clean_env()
+        .env("HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .env("PATH", &path)
+        .env("CARGO", tools.path().join("cargo"))
+        .env("FAKE_CALLS", tools.path().join("calls.log"))
+        .env("MOAI_TEST_MACHINE", ROOMY)
+        .args(["audit-prep", "C-1", "--head", &head, "--project"])
+        .arg(&root)
+        .arg("--slot-dir")
+        .arg(slots.path())
+        .current_dir(&root)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{} / {}",
+        String::from_utf8_lossy(&out.stdout),
+        said(&out)
+    );
+    let log =
+        read_text(&root.join(".claude/worktrees/audit-1/target/audit-prep-C-1.heavy-slot.log"));
+    let (taken, settings) = taken_then_settings(&log, "audit-prep");
+    assert_eq!(taken, "heavy-slot: slot 0 taken by audit-prep", "{log}");
+    assert_eq!(
+        settings,
+        format!(
+            "heavy-slot: settings slots=2 (limits.json) cap=none (unknown) floor=0GB (limits.json) test-threads=4 (default) build-jobs={} (slot-derived)",
+            heavy_slot::build_jobs_cap(2)
+        ),
+        "{log}"
+    );
+    assert!(!settings.contains(" exited "), "{log}");
+}
+
+#[test]
+fn res_ac10_an_inherited_slot_prints_the_settings_line_too() {
+    // No limits file: the defaults are named. The outer holder takes a slot, the inner caller
+    // inherits it, and both print the same settings line right after their own taken line.
+    let w = World::new();
+    w.put(&w.slot_dir(), RESOURCES_FILE, r#"{"test_threads":2}"#);
+    let mut c = slot_command(&w, None, &[]);
+    c.current_dir(&w.project)
+        .args(["--", "/usr/bin/env", "-u", "NEXTEST_TEST_THREADS"])
+        .args(["-u", "RUST_TEST_THREADS", EXE])
+        .args(["heavy-slot-acquire", "--name", "inner", "--"])
+        .args(["/bin/sh", "-c", SHOW_THREADS]);
+    let out = c.output().unwrap();
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("it inherited"), "{}", said(&out));
+    let (taken, settings) = taken_then_settings(&said(&out), "res-ac8");
+    assert_eq!(
+        taken,
+        "heavy-slot: slot 1 taken by res-ac8",
+        "{}",
+        said(&out)
+    );
+    assert_eq!(
+        settings,
+        format!(
+            "heavy-slot: settings slots=3 (default) cap=none (unknown) floor=50GB (default) test-threads=2 (resources.json) build-jobs={} (slot-derived)",
+            heavy_slot::build_jobs_cap(3)
+        ),
+        "{}",
+        said(&out)
+    );
+    let (_, inner) = taken_then_settings(&said(&out), "inner");
+    assert!(inner.contains("test-threads=2 (resources.json)"), "{inner}");
+    assert_eq!(inner, settings, "the inherited caller says the same");
 }

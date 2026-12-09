@@ -420,6 +420,105 @@ pub fn narrowed_offer(
     }
 }
 
+/// The settings line a slot run records (SPEC-20261128-resource-defaults REQ-16, AC-10): one
+/// line on the channel the taken line went to, naming the slot count, the project cap, the
+/// disk floor, the test threads and the build jobs the run applies, each with the source that
+/// decided it. `max` and `limits` are the effective values the caller resolved, so a tighter
+/// `--max` and a looser `--min-free-gb` are already in them; `folder` is the slot folder the
+/// run took its slot from and `short` is [`resources_folder`]'s argument, so the named
+/// `resources.json` is the one the run reads; `main` is the project's main checkout for the cap
+/// ([`narrowed_offer`] reads the same profile), `None` outside a repository. A source that
+/// cannot be told is `unknown` and the run goes on. The documented taken line stays byte for
+/// byte as it was: this line is a separate one after it.
+/// @cc:proves SPEC-20261128-resource-defaults AC-10 — the `res_ac10_` tests of
+/// tests/heavy_resources_cli.rs pin this line byte for byte at the four sites.
+pub fn settings_line(
+    folder: &Path,
+    short: bool,
+    max: usize,
+    limits: &Limits,
+    main: Option<&Path>,
+) -> String {
+    // The slot count and the floor the file (or the default) gives, so the line can name which
+    // side won: a value below the base is the caller's own, else the file's or the default's.
+    let file = read_limits_file(folder).ok().flatten();
+    let (base_max, base_limits, _) = effective(file.as_ref(), None, None, None, None);
+    let slots_source = if max < base_max {
+        "--max"
+    } else if file.is_some() {
+        LIMITS_FILE
+    } else {
+        "default"
+    };
+    let floor_source = if limits.min_free_gb > base_limits.min_free_gb {
+        "--min-free-gb"
+    } else if file.as_ref().is_some_and(|f| f.min_free_gb.is_some()) {
+        LIMITS_FILE
+    } else {
+        "default"
+    };
+    // The project cap: a value the hold applies is the profile's; 0, a missing key, a missing
+    // or unreadable profile and no repository leave the cap untold (`unknown`).
+    let (cap, cap_source) = match main.map(crate::profile::project_resources_max_slots) {
+        Some(Ok(Some(n))) if n > 0 => (n.to_string(), "profile"),
+        _ => ("none".to_string(), "unknown"),
+    };
+    // The test threads exactly as the run applies them: a variable the caller set wins and is
+    // named (nextest's first), else the saved value, else the default.
+    use crate::resource_defaults::{self as saved, SavedThreads};
+    let (threads, threads_source) = if saved::test_thread_var_set(|k| std::env::var_os(k)) {
+        // The first variable the caller set (nextest's first): its value and its name.
+        saved::TEST_THREAD_VARS
+            .iter()
+            .find_map(|name| {
+                std::env::var_os(name)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| (v.to_string_lossy().into_owned(), *name))
+            })
+            .unwrap_or((String::new(), saved::TEST_THREAD_VARS[0]))
+    } else {
+        match saved::saved_test_threads(&resources_folder(folder, short)) {
+            SavedThreads::Saved(n) => (n.to_string(), "resources.json"),
+            SavedThreads::Absent | SavedThreads::Unusable(_) => {
+                (DEFAULT_TEST_THREADS.to_string(), "default")
+            }
+        }
+    };
+    // The build jobs the command gets: a `CARGO_BUILD_JOBS` that holds a value the slot share
+    // does not give is the caller's own and is named; the value an outer holder injects is
+    // exactly that share, so a holder under one names the slot rule too.
+    let share = build_jobs_cap(max).to_string();
+    let (jobs, jobs_source) =
+        match std::env::var_os(saved::BUILD_JOBS_VAR).filter(|v| !v.is_empty()) {
+            Some(v) if v.to_string_lossy().into_owned() != share => {
+                (v.to_string_lossy().into_owned(), saved::BUILD_JOBS_VAR)
+            }
+            _ => (share, "slot-derived"),
+        };
+    // A value that carries the words of an exit line prints without them: the same squeeze as
+    // [`narrowed_offer`]'s unused line, on every value this line names.
+    let said = |value: &str| {
+        value
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(" exited ", " ended ")
+    };
+    format!(
+        "heavy-slot: settings slots={} ({}) cap={} ({}) floor={}GB ({}) test-threads={} ({}) build-jobs={} ({})",
+        said(&max.to_string()),
+        slots_source,
+        said(&cap),
+        cap_source,
+        said(&limits.min_free_gb.to_string()),
+        floor_source,
+        said(&threads),
+        threads_source,
+        said(&jobs),
+        jobs_source,
+    )
+}
+
 /// The slot kept for the landing (SPEC-20261206-slot-share REQ-5): the top slot, `machine_max - 1`,
 /// when the machine has two or more slots; `None` for one slot or for 0 (the `--short` folder),
 /// where nothing is kept back. [`offered_range`] is the rule a hold follows; this is the value
@@ -3274,7 +3373,20 @@ mod sys {
             Err(code) => return code,
         };
         eprintln!("{}", held.taken_line(name));
+        // SPEC-20261128-resource-defaults REQ-16: the settings line follows the taken line on
+        // the same channel (stderr — stdout stays COMMAND's own), taken or inherited alike, and
+        // names what `run_holding` below applies.
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
+        eprintln!(
+            "{}",
+            super::settings_line(
+                folder,
+                held.is_short(),
+                max,
+                &limits,
+                super::project_main(&cwd).as_deref(),
+            )
+        );
         run_holding(held, name, command, &cwd, folder, max, time_limit)
     }
 
