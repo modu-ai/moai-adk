@@ -223,6 +223,23 @@ pub(crate) fn merge_tree(project: &Path, first: &str, second: &str) -> Raw {
     )
 }
 
+/// The merge tree of `first` and `second` with the names of the conflicting files only, raw: exit
+/// 1 is a conflict, and the lines after the tree id up to the empty line are the file names
+/// (`card overlap`, SPEC-20261209-card-overlap-merge-tree REQ-4).
+pub(crate) fn merge_tree_names(project: &Path, first: &str, second: &str) -> Raw {
+    git(
+        project,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            first,
+            second,
+        ],
+    )
+}
+
 /// The merge tree of `first` and `second`, as text.
 pub(crate) fn merge_tree_text(project: &Path, first: &str, second: &str) -> Text {
     git_text(

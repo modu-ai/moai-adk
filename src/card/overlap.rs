@@ -128,7 +128,7 @@ pub(crate) enum Merge {
 /// The merge judgment of `first` and `second`: status 0 is clean, 1 is a conflict with the paths
 /// of its conflicted file info, any other status is unjudged with git's first line.
 pub(crate) fn judge_merge(project: &Path, first: &str, second: &str) -> Merge {
-    let out = match landcore::merge_tree(project, first, second) {
+    let out = match landcore::merge_tree_names(project, first, second) {
         Ok(out) => out,
         Err(why) => return Merge::Unjudged(why),
     };
@@ -144,22 +144,17 @@ pub(crate) fn judge_merge(project: &Path, first: &str, second: &str) -> Merge {
     }
 }
 
-/// The paths of the conflicted file info of a merge-tree answer: the lines after the tree id, up
-/// to the first empty line, each `<mode> <object> <stage><separator><path>`; a path with three
-/// stages is named once.
+/// The paths of a `--name-only` merge-tree answer: the lines after the tree id, up to the first
+/// empty line, one file name each (git names a file once however many stages conflict, and quotes
+/// a name with unusual characters, which is shown as git printed it).
 fn conflict_paths(stdout: &str) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
     for line in stdout.lines().skip(1) {
         if line.is_empty() {
             break;
         }
-        let mut parts = line.splitn(4, [' ', '\t']);
-        if let (Some(_), Some(_), Some(_), Some(path)) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        {
-            if !paths.iter().any(|p| p == path) {
-                paths.push(path.to_string());
-            }
+        if !paths.iter().any(|p| p == line) {
+            paths.push(line.to_string());
         }
     }
     paths
@@ -463,15 +458,14 @@ pub(crate) fn join_note(project: &Path, tip: &str, head: &str) -> String {
 mod tests {
     use super::*;
 
-    /// REQ-4: the conflicted file info of a merge-tree answer, as git prints it (a tab before the
-    /// path), names each path once and stops at the empty line before the messages.
+    /// REQ-4: a `--name-only` merge-tree answer names each path once and stops at the empty line
+    /// before the messages.
     #[test]
-    fn conflict_paths_reads_the_conflicted_file_info() {
+    fn conflict_paths_reads_the_names_only_answer() {
         let text = "0123456789abcdef0123456789abcdef01234567\n\
-                    100644 1111111111111111111111111111111111111111 1\tsrc/a.rs\n\
-                    100644 2222222222222222222222222222222222222222 2\tsrc/a.rs\n\
-                    100644 3333333333333333333333333333333333333333 3\tsrc/a.rs\n\
-                    100644 4444444444444444444444444444444444444444 2\tdocs/has space.md\n\
+                    src/a.rs\n\
+                    src/a.rs\n\
+                    docs/has space.md\n\
                     \n\
                     CONFLICT (content): Merge conflict in src/a.rs\n";
         assert_eq!(
@@ -481,7 +475,7 @@ mod tests {
         // A clean answer is the tree id alone.
         assert!(conflict_paths("0123456789abcdef0123456789abcdef01234567\n").is_empty());
         // Nothing past the first empty line is a path.
-        assert!(conflict_paths("tree\n\n100644 aa 1\tnot-a-path\n").is_empty());
+        assert!(conflict_paths("tree\n\nnot-a-path\n").is_empty());
     }
 
     /// REQ-3: the files two lists hold, sorted and once.
