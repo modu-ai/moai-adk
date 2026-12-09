@@ -276,38 +276,21 @@ mod tests {
         assert_eq!(std::fs::read_dir(&earlier).unwrap().count(), 0);
     }
 
-    /// A read-only home reports the write refusal with its reason.
-    // The read-only fixture uses unix permission bits (chmod); decision 137 B.
-    #[cfg(unix)]
+    /// A refused write reports its reason. The marker path is pre-filled with a folder, so the
+    /// marker write fails the same way on every platform (a chmod'ed folder would only stop
+    /// the write on unix).
     #[test]
     fn a_read_only_home_reports_the_refusal() {
         let home = home();
-        // Create the folder and its marker, then remove the marker and make
-        // the folder read-only: the second write must be refused.
         dismiss_star_ask(home.path()); // creates the folder and the marker
-        #[cfg(unix)]
         let state = crate::home_root::path(home.path());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            // Remove the marker while the folder is still writable.
-            std::fs::remove_file(state.join("star-ask-dismissed")).unwrap();
-            let mut perms = std::fs::metadata(&state).unwrap().permissions();
-            perms.set_mode(0o555);
-            std::fs::set_permissions(&state, perms).unwrap();
-        }
+        std::fs::remove_file(state.join("star-ask-dismissed")).unwrap();
+        std::fs::create_dir(state.join("star-ask-dismissed")).unwrap();
         match dismiss_star_ask(home.path()) {
             WriteOutcome::WriteRefused(reason) => {
                 assert!(reason.contains("cannot be written"), "{reason}");
             }
             other => panic!("expected a refusal, got {other:?}"),
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mut perms = std::fs::metadata(&state).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(&state, perms).unwrap();
         }
     }
 
