@@ -1514,10 +1514,10 @@ mod plain_windows_path_tests {
             plain_windows_path(r"C:\Users\me\AppData\Local\Temp\moai.exe")
         );
         assert!(super::valid_binary_path(
-            &plain_windows_path(r"\\?\C:\Users\me\AppData\Local\Temp\moai.exe").to_string()
+            plain_windows_path(r"\\?\C:\Users\me\AppData\Local\Temp\moai.exe").as_ref()
         ));
         assert!(super::valid_binary_path(
-            &plain_windows_path(r"\\?\UNC\srv\share\moai.exe").to_string()
+            plain_windows_path(r"\\?\UNC\srv\share\moai.exe").as_ref()
         ));
     }
 }
