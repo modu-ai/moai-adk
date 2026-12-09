@@ -892,24 +892,73 @@ fn strs(list: &[String]) -> Vec<&str> {
 
 // ---- refusals (AC-1) --------------------------------------------------------------------------
 
+/// The stale_base refusal keeps its kind and its join judgment for a conflicting or unjudgeable
+/// head, and a clean stale head is no refusal any more: one call lands the join it builds,
+/// covered by the head's PASS (SPEC-20261209-land-join-shared-files AC-3, AC-7). The clean clause
+/// runs through the seam check program as the registered leader session.
 #[test]
 fn card_land_boundary_land_stale_base_keeps_its_kind_and_text() {
     let w = World::new();
     let card = w.review_card("apps/a/", None);
+    // A conflicting head: both sides add notes/x.md with different content.
+    let tip = w.lane(&w.c0, &[("notes/x.md", "one\ntwo\nthree\n")]);
+    w.point("integ", &tip);
+    let head = w.lane(&w.c0, &[("notes/x.md", "one\nRIGHT\nthree\n")]);
+    let (kind, message) = refusal(&w.land(None, &card, &head));
+    assert_eq!(kind, "conflict");
+    assert!(message.contains("stale_base"), "{message}");
+    assert!(
+        message.contains("(join: conflict in notes/x.md)"),
+        "{message}"
+    );
+    // A git that refuses merge-tree the way an old git does (usage error, status 129).
+    let old = w.script(
+        "old-git.sh",
+        &format!(
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = merge-tree ]; then\n    echo 'usage: \
+             git merge-tree <base-tree> <branch1> <branch2>' >&2\n    exit 129\n  fi\ndone\nexec \
+             '{}' \"$@\"\n",
+            real_git().display()
+        ),
+    );
+    let (kind, message) = refusal(&w.card_by(
+        &old,
+        None,
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[],
+        None,
+    ));
+    assert_eq!(kind, "conflict");
+    assert!(message.contains("(join: unjudged"), "{message}");
+    assert!(message.contains("129"), "{message}");
+    // A clean stale head: the command lands the join it builds in one call.
     let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
     w.point("integ", &tip);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
+    w.pass(&card, &head, false);
+    let check = w.script("land-check.sh", "#!/bin/sh\nexit 0\n");
+    let r = result(&w.card_by(
+        &real_git(),
+        Some(S_LEAD),
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[("MOAI_TEST_LAND_CHECK", check.into_os_string())],
+        None,
+    ));
+    assert_eq!(&r["moved"], &json!(true), "{r}");
+    assert_eq!(&r["closed"], &json!(true), "{r}");
+    let join = r["join"]
+        .as_str()
+        .expect("the answer names the join commit");
+    assert_eq!(git(&w.project, &["rev-parse", "refs/heads/integ"]), join);
     assert_eq!(
-        refusal(&w.land(None, &card, &head)),
-        pair(
-            "conflict",
-            format!(
-                "card conflict in landing: stale_base: the integration tip {tip} is not on the \
-                 first-parent line of {head}: a merge with the tip as its first parent passes — \
-                 from a fresh worktree at the tip run `git merge --no-ff <head>`, then land that \
-                 merge head (join: clean); nothing was changed"
-            )
-        )
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        tip,
+        "the join's first parent is the tip"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        head,
+        "the join's second parent is the head"
     );
 }
 

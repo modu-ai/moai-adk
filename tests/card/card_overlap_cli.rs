@@ -754,8 +754,10 @@ fn a_conflicting_head_is_dropped_naming_the_paths_and_the_card() {
     );
 }
 
-/// AC-10 (REQ-11, REQ-12): the `stale_base` refusal says whether the join of the tip and the head
-/// is clean, conflicts in which paths, or could not be judged, before any work tree exists.
+/// AC-3 (REQ-3) of SPEC-20261209-land-join-shared-files, on the join judgment of
+/// SPEC-20261209-card-overlap-merge-tree (REQ-11, REQ-12): a conflicting or unjudgeable head
+/// keeps today's `stale_base` refusal with its judgment, named before any work tree exists, and
+/// a clean stale head is no refusal any more — the command lands the join it builds in one call.
 #[test]
 fn stale_base_names_the_join_before_a_worktree_exists() {
     let w = World::new();
@@ -772,16 +774,11 @@ fn stale_base_names_the_join_before_a_worktree_exists() {
             extra,
         ))
     };
-    // The tip moved on a file the head did not change.
-    let moved = w.commit_on(&w.c0, &[("b.txt", "first\ntwo\nthree\n")]);
-    w.point("integ", &moved);
-    let message = land(&[]);
-    assert!(message.contains("stale_base:"), "{message}");
-    assert!(message.contains("(join: clean)"), "{message}");
-    // The tip moved on the same line.
+    // The tip moved on the same line: the refusal keeps today's judgment.
     let clash = w.commit_on(&w.c0, &[("conflict.txt", "one\nright\nthree\n")]);
     w.point("integ", &clash);
     let message = land(&[]);
+    assert!(message.contains("stale_base:"), "{message}");
     assert!(
         message.contains("(join: conflict in conflict.txt)"),
         "{message}"
@@ -791,4 +788,33 @@ fn stale_base_names_the_join_before_a_worktree_exists() {
     let message = land(&[("MOAI_GIT_BIN", old.as_path())]);
     assert!(message.contains("(join: unjudged"), "{message}");
     assert!(message.contains("129"), "{message}");
+    // The tip moved on a file the head did not change: the command lands its clean join, covered
+    // by the PASS of the head, through the seam check program as the registered leader (the
+    // internal join refuses any other session before it builds).
+    let moved = w.commit_on(&w.c0, &[("b.txt", "first\ntwo\nthree\n")]);
+    w.point("integ", &moved);
+    w.pass(&card, &head);
+    let check = w.scripts.path().join("land-join-check.sh");
+    common::write_executable(&check, "#!/bin/sh\nexit 0\n");
+    let answer = result(&w.card_with(
+        Some(S_LEAD),
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[("MOAI_TEST_LAND_CHECK", check.as_path())],
+    ));
+    assert_eq!(answer["moved"], json!(true), "{answer}");
+    assert_eq!(answer["closed"], json!(true), "{answer}");
+    let join = answer["join"]
+        .as_str()
+        .expect("the answer names the join commit");
+    assert_eq!(git(&w.project, &["rev-parse", "refs/heads/integ"]), join);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        moved,
+        "the join's first parent is the tip"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        head,
+        "the join's second parent is the head"
+    );
 }
