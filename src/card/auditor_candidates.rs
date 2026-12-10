@@ -113,9 +113,12 @@ pub(super) fn ready_range(conn: &Connection, card_id: i64) -> Result<Option<Rang
         }
         // The newest note wins; a note with no head names nothing and hides no older one.
         if let Some(head) = hex40_after(&body, "head=") {
+            // Both base forms the hand-back notes carry: the hand-written `base=<40hex>` and
+            // the `base: <40hex>` line `card submit` writes (C-942) — either one names the
+            // range, so the candidates answer from the same note the receipt judges.
             out = Some(Range {
                 head,
-                base: hex40_after(&body, "base="),
+                base: hex40_after(&body, "base=").or_else(|| hex40_after(&body, "base: ")),
             });
         }
     }
