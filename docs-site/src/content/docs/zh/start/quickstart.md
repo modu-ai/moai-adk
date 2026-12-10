@@ -3,7 +3,7 @@ title: 快速开始
 description: 从全新安装到第一个修改落地 — 启动一个会话，把一张卡片跑完一圈，并弄清每条更新命令各自改动什么。
 sidebar:
   order: 0
-source_blob: "290b159fb96129d6e1555740b43290754e0c31f8"
+source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
 ---
 
 从全新安装到第一个修改落地：启动一个会话，让一个修改跟着一张卡片跑一圈，并弄清每条更新命令各自改动什么。
@@ -36,6 +36,8 @@ source_blob: "290b159fb96129d6e1555740b43290754e0c31f8"
 ## 卡片跑一圈
 
 一个修改从 add 到落地的提交，穿过一张卡片。先运行 `/moai project` — 它创建项目的 profile 并登记台账。然后，在你的项目里：
+
+这一圈以卡片工作流 NeXT-Flow 为前提：`moai card submit` 从 profile 的 `work_flow` 读取集成分支，设置了其他工作流时会拒绝交接卡片。当 `/moai project` 询问项目采用哪种 git 工作流时，请选择 NeXT-Flow（即“多个 AI 代理同时工作”的流程）；已设置好的 profile 则在 `.moai/project.yaml` 中把 `work_flow.flow` 改为 `next-flow`。
 
 ```sh
 moai card add --title "Add a greeting module" --ac "The module prints a greeting" --scope src/

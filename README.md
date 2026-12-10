@@ -58,6 +58,8 @@ With the binary installed, three steps take you from there to your first landed 
 2. In that session, set the project up: `/moai project`.
 3. Run one change through a card: `moai card add --title "Add a greeting module"`, `moai card ready C-1`, `moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`.
 
+These steps are NeXT-Flow, MoAI's card flow — `moai card submit` refuses to hand a card in while the profile's `work_flow` names another flow, so pick NeXT-Flow when `/moai project` asks for the git work flow (an already-set profile changes in `.moai/project.yaml`, `work_flow.flow: next-flow`).
+
 The step-by-step page — launcher options, a full card lap, and which update command touches what — is the [Quickstart](https://adk.mo.ai.kr/start/quickstart/) page on the docs site.
 
 ## First run

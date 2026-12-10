@@ -3,7 +3,7 @@ title: クイックスタート
 description: 新規インストールから最初の変更のランディングまで — セッションを始め、カードを一周し、どのアップデートコマンドが何に触れるかを区別します。
 sidebar:
   order: 0
-source_blob: "290b159fb96129d6e1555740b43290754e0c31f8"
+source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
 ---
 
 新規インストールから最初の変更がランディングされるまで:セッションを始め、ひとつの変更をカードで一周し、どのアップデートコマンドが何に触れるかを区別します。
@@ -36,6 +36,8 @@ source_blob: "290b159fb96129d6e1555740b43290754e0c31f8"
 ## カードを一周する
 
 ひとつの変更は、add からランディングされたコミットまで、ひとつのカードを通って進みます。まず `/moai project` を実行します — プロファイルを作り、台帳を登録します。そのあと、プロジェクトで:
+
+この一周は、カードのフロー NeXT-Flow を前提とします。`moai card submit` は統合ブランチをプロファイルの `work_flow` から読むため、別のフローが設定されているとカードの引き渡しを拒否します。`/moai project` が git ワークフローを尋ねたら NeXT-Flow（複数の AI エージェントが同時に作業するときの流れ）を選び、すでに設定済みのプロファイルは `.moai/project.yaml` の `work_flow.flow` を `next-flow` に変更します。
 
 ```sh
 moai card add --title "Add a greeting module" --ac "The module prints a greeting" --scope src/

@@ -201,6 +201,22 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     }
 
     // ---- 3. the range, the tier and the paths outside the scope ------------------------------
+    // The hand-in runs on NeXT-Flow (card C-971): a profile that names another flow stops here
+    // with the way back, instead of the bare branch refusal. A profile that cannot be read, or
+    // names no work_flow, falls through: `landed::integration_branch` refuses below, as it did.
+    if let Ok((profile, _)) = crate::profile::read_profile(project) {
+        if let Some(w) = profile
+            .work_flow
+            .filter(|w| !crate::profile::is_local_flow(&w.flow))
+        {
+            return Err(refuse(format!(
+                "the profile's work_flow is `{}`, not NeXT-Flow; the hand-in runs on NeXT-Flow, \
+                 so pick NeXT-Flow when `/moai project` asks for the git work flow, or set \
+                 `work_flow.flow: next-flow` in `.moai/project.yaml`, then submit again",
+                w.flow
+            )));
+        }
+    }
     let integration = landed::integration_branch(project).map_err(refuse)?;
     let base = git_out(&worktree, &["merge-base", &integration, &head]).map_err(|e| {
         refuse(format!(

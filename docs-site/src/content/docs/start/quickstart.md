@@ -36,6 +36,8 @@ Run `moai cc` in your project folder (or `moai glm` for a z.ai GLM session): one
 
 One change moves through one card, from the add to a landed commit. Run `/moai project` first — it creates the profile and registers the ledger. Then, in your project:
 
+The lap runs on NeXT-Flow, MoAI's card flow — `moai card submit` refuses to hand a card in while the profile's `work_flow` names another flow, because the integration branch is read from it. When `/moai project` asks for the git work flow, pick NeXT-Flow (the "several AI agents work at the same time" option); to change an already-set profile, edit `.moai/project.yaml` (`work_flow.flow: next-flow`).
+
 ```sh
 moai card add --title "Add a greeting module" --ac "The module prints a greeting" --scope src/
 moai card ready C-1

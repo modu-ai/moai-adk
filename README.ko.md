@@ -56,6 +56,8 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 2. 세션 안에서 프로젝트를 설정합니다: `/moai project`.
 3. 변경 하나를 카드로 한 바퀴 돌립니다: `moai card add --title "Add a greeting module"`, `moai card ready C-1`, `moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`.
 
+이 단계는 카드 흐름 NeXT-Flow입니다. `moai card submit`은 프로필의 `work_flow`가 다른 흐름을 가리키면 카드를 넘기기를 거절하므로, `/moai project`가 git 워크 플로를 물으면 NeXT-Flow를 고릅니다(이미 설정한 프로필은 `.moai/project.yaml`의 `work_flow.flow`를 `next-flow`로 바꿉니다).
+
 런처 옵션, 카드 한 바퀴 전체, 어떤 업데이트 명령이 무엇을 건드리는지는 문서 사이트의 [빠른 시작](https://adk.mo.ai.kr/start/quickstart/) 페이지에 있습니다.
 
 ## 첫 실행
