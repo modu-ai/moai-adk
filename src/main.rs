@@ -331,6 +331,25 @@ enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
+    /// Run the smoke harness in a temporary world
+    ///
+    /// Boots the built binary (default: $CARGO_TARGET_DIR/debug/moai, else target/debug/moai)
+    /// in an empty temporary HOME and a temporary git project, prints one trace line per step
+    /// and ends with `smoke: <area> pass|fail steps=<n> ...` (exit 0 / 1; 2 = usage). It never
+    /// reads or writes the real HOME. Details: tools/smoke/run.sh.
+    Smoke {
+        /// install | update | project | launcher | all
+        area: String,
+        /// The moai binary under test
+        #[arg(long, value_name = "PATH")]
+        bin: Option<PathBuf>,
+        /// The checkout holding skills/ and agents/
+        #[arg(long, value_name = "ROOT")]
+        repo: Option<PathBuf>,
+        /// Keep the temporary root
+        #[arg(long)]
+        keep: bool,
+    },
     /// List the open cards a lane may take
     ///
     /// List the open cards a lane may take (#2675): typed JSON `{schema_version, owner, repo}`
@@ -1550,13 +1569,15 @@ fn launch(
 fn operation(command: &Command) -> Option<&'static str> {
     use Command::*;
     Some(match command {
-        // Not envelope operations: the launchers, and the raw-text statusline (#2350).
+        // Not envelope operations: the launchers, the smoke harness, and the raw-text
+        // statusline (#2350).
         Cc(_)
         | Glm(_)
         | Session { .. }
         | Statusline { .. }
         | KeyHelper { .. }
         | LaneEnv { .. }
+        | Smoke { .. }
         | PrSelfAuditCheck { .. } => return None,
         Op(op) => op.operation(),
         ApplyRecover { .. } => "apply.recover",
@@ -2270,6 +2291,8 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
         Command::HeavySlotAcquire { .. } => {
             Err("heavy-slot-acquire is answered before internal dispatch".into())
         }
+        // Answered in `main` before internal dispatch (no envelope, the harness's exit code).
+        Command::Smoke { .. } => Err("smoke is answered before internal dispatch".into()),
         Command::HeavySlotStatus { dir } => {
             let dir = match dir {
                 Some(d) => d,
@@ -3493,6 +3516,19 @@ fn run_program() -> ExitCode {
     if let Some(Command::LaneEnv { lane, base }) = &cli.command {
         return lane_env(lane, base.as_deref());
     }
+    if let Some(Command::Smoke {
+        area,
+        bin,
+        repo,
+        keep,
+    }) = &cli.command
+    {
+        // No contract envelope: the harness prints its own trace and exits with its own code
+        // (the heavy-slot-acquire shape). Answered before the auto-update block, whose stderr
+        // notice would otherwise corrupt the trace.
+        let code = moai_cli::smoke::run(area, bin.as_deref(), repo.as_deref(), *keep);
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
     // SPEC-20261204-auto-install-update (REQ-1, REQ-4): a user-facing run schedules the
     // once-a-day background check without waiting on it, and a version the check installed
     // names itself with the `/moai update` command on the next run, on stderr so the JSON
@@ -3822,11 +3858,12 @@ mod tests {
         }
     }
     /// Raw-text subcommands outside the envelope (#2350); documented in interfaces.md.
-    const RAW_OUTPUT: [&str; 4] = [
+    const RAW_OUTPUT: [&str; 5] = [
         "statusline",
         "pr-self-audit-check",
         "lane-env",
         "key-helper",
+        "smoke",
     ];
 
     /// Card C-67 S1 (SPEC-20261117-headver-version AC-3): the build version is HeadVer
