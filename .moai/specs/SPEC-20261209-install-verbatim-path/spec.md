@@ -30,6 +30,7 @@ Windows 사용자: `moai update`와 스킬 설치(프로젝트 복사 포함)가
 ## Scope
 
 - write: `src/install.rs`
+- write: `src/audit_delta.rs` (the helper's second product site — the canonicalize outputs it hands to git; C-893 R-E)
 
 ## Plan
 
@@ -42,3 +43,8 @@ Windows 사용자: `moai update`와 스킬 설치(프로젝트 복사 포함)가
 ## Interview
 
 - none: 배차의 두 확인 질문(다른 경로를 같은 것으로 보게 하는지, 검증 약화)에 REQ-1의 "한 번, 시작에서만"과 REQ-2의 "같은 위치는 하나의 문자열"로 답하며, 리더가 결정 131로 추천값 승인하기로 한 절차라 열린 질문이 없었다.
+
+## Result
+
+- `install.rs` 슬라이스: `plain_windows_path` 헬퍼와 `plan_receipt` 적용을 승인 digest `2ddf680c…`와 같은 head에서 구현했고, AC-1의 단위 테스트가 맥에서 통과했어요.
+- `audit_delta.rs` 재사용 슬라이스(C-893 R-E, head `093e41b8ca945a5a3a4360c7ac5720b60a197c70`, base `cfbd493f36d431c0b5f3df465de3a169c199adbe`): Windows에서 canonicalize 출력이 verbatim인 채 git 인자로 들어가 `git init --bare --template`의 mkdir이 실패했어요(릴리스 run 48398445067, 8건). 이 파일의 canonicalize 출력 다섯 곳(project·objects_dir·temp_root·common·worktree)을 공유 헬퍼로 정규화하고 헬퍼를 `pub(crate)`으로 열었어요(REQ-1의 접두 규칙과 REQ-2의 한 문자열 규칙을 그대로 재사용). 검증: `cargo check --locked --offline --target x86_64-pc-windows-msvc`(check affected의 windows_clippy와 같은 CC·AR stand-ins) 통과, `cargo nextest run --locked --offline --test audit_delta_cli` 13/13 통과(맥). Windows 실측은 다음 세 OS 측정까지 not_run이에요.
