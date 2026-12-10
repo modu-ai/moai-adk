@@ -1275,26 +1275,48 @@ fn launch(
         return Err("a PROMPT cannot be given with `-l` or `-a`: those hand the host the first input themselves, and instructions arrive as a message".into());
     }
     // A resumed lane keeps the name it had (C-745): the launcher never picks one for a
-    // conversation that already has a name. A `--resume` value that is a lane name says it; an
-    // id, the picker and `--continue` do not, so the person gives `--name`. A leader needs
-    // neither: its name follows from the project.
+    // conversation that already has a name. A resume value that is a lane name is that name;
+    // a session id takes the lane name the session registry records for it (REQ-2,
+    // SPEC-20261210-lane-start-many-ended-holders) — only an id no entry names is refused,
+    // with the reason. A registry that cannot be read keeps today's refusal (the safe side).
+    // The picker and `--continue` still need `--name`: nothing there names the conversation.
     if let (true, None, Some(resume)) = (o.agent, &o.name, &resume) {
         use moai_cli::session::Resume;
-        let form = match resume {
-            Resume::Id(id)
-                if id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
-                    && moai_cli::lane_registry::valid_name(id) =>
-            {
+        let cli = if host == "glm" { "glm" } else { "cc" };
+        let keeps_name = |id: &str| {
+            id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
+                && moai_cli::lane_registry::valid_name(id)
+        };
+        let refusal: Option<String> = match resume {
+            Resume::Id(id) if keeps_name(id) => {
                 o.name = Some(id.clone());
                 None
             }
-            Resume::Id(id) => Some(format!("-r {id}")),
-            Resume::Picker => Some("-r".into()),
-            Resume::Continue => Some("-c".into()),
+            Resume::Id(id) => {
+                let here = std::env::current_dir()
+                    .map_err(|_| "the current directory is unreadable".to_string())?;
+                match moai_cli::lane_registry::name_of_session(&here, id) {
+                    Ok(Some(name)) => {
+                        o.name = Some(name);
+                        None
+                    }
+                    Ok(None) => Some(format!(
+                        "a resumed lane keeps its own name and no registry entry names session {id}: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had"
+                    )),
+                    Err(_) => Some(format!(
+                        "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had"
+                    )),
+                }
+            }
+            Resume::Picker => Some(format!(
+                "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r --name agent-<name>` with the name that conversation had"
+            )),
+            Resume::Continue => Some(format!(
+                "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -c --name agent-<name>` with the name that conversation had"
+            )),
         };
-        if let Some(form) = form {
-            let cli = if host == "glm" { "glm" } else { "cc" };
-            return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had"));
+        if let Some(why) = refusal {
+            return Err(why);
         }
     }
     // SPEC-20261209-lane-name-resume: what a `-a` launch reads of the card ledger before it
@@ -1311,10 +1333,12 @@ fn launch(
                 "cannot start a lane here: {card} ({state}) recorded this folder as its reservation worktree"
             ));
         }
-        // REQ-1, REQ-3, REQ-4 (D-1, D-2, D-6): a `-a` launch with no `--name` and no resume
-        // option resumes the one qualifying card, refuses two or more naming each, and plans
-        // a fresh name when there is none. A ledger or registry that cannot be read skips the
-        // pick with one stderr line and plans a fresh name (REQ-2).
+        // REQ-1, REQ-3, REQ-4, REQ-6 (D-1, D-2, D-6): a `-a` launch with no `--name` and no
+        // resume option resumes the one qualifying card, plans a fresh name over two or more
+        // with one counted notice naming the count, the resume command and the first few
+        // cards (never one line per card without a bound), and plans a fresh name when there
+        // is none. A ledger or registry that cannot be read skips the pick with one stderr
+        // line and plans a fresh name (REQ-2).
         if o.name.is_none() && resume.is_none() {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1326,7 +1350,13 @@ fn launch(
                     resume = Some(moai_cli::session::Resume::Id(candidate.holder));
                 }
                 Ok(moai_cli::card::resume_pick::Pick::Many(candidates)) => {
-                    return Err(moai_cli::card::resume_pick::refusal_lines(&candidates));
+                    // REQ-1: the ended holders do not block the launch — the fresh name below
+                    // plans itself; the notice is the only thing the many adds.
+                    let cli = if host == "glm" { "glm" } else { "cc" };
+                    eprintln!(
+                        "{}",
+                        moai_cli::card::resume_pick::many_notice_lines(&candidates, cli)
+                    );
                 }
                 Ok(moai_cli::card::resume_pick::Pick::None) => {}
                 Err(why) => {
