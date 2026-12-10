@@ -57,7 +57,7 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1430
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261210-card-check-actions/**`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-target.yml`, `src/card/**`, `src/main.rs`, `src/hook_guards.rs`, `CLAUDE.md`, `skills/moai/references/flows/next-flow.md`, `tests/workflow_ci_steps.rs`, `tests/**` (the tests of the new command, the guard and the project interview)
+- write: `.moai/specs/SPEC-20261210-card-check-actions/**`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-target.yml`, `src/card/**`, `src/main.rs`, `src/hook_guards.rs`, `src/hook_engine.rs`, `src/profile.rs` (the `card_check` key, through a line lease), `skills/moai/references/source-manifest.json` (the sha256 of the edited reference), `CLAUDE.md`, `skills/moai/references/flows/next-flow.md`, `tests/workflow_ci_steps.rs`, `tests/**` (the tests of the new command, the guard and the project interview)
 - read-only: `.moai/project.yaml`의 스키마 문서, `src/profile.rs`(work_flow 읽는 곳의 참조), GitHub Actions 문서
 - forbidden: NeXT·release/**·v4·main의 푸시 허용, 보호 훅의 완화, 증거 없는 PASS, 게이트 완화, 이 카드 범위 밖 파일
 
@@ -91,4 +91,14 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1430
 
 ## Result
 
-(구현 뒤에 채워요.)
+슬라이스 1~3 구현 완료(커밋 099b945c2d, 247ce45c4d, f009cbc110, 보강 ac40de90f8). 기준 8(`/moai project` 질문)은 결정 200으로 C-961에 이관해요.
+
+- REQ-1: `.github/workflows/candidate.yml`(`candidate card check`, Linux 24.04, `candidate/**` push만, 범위는 브랜치 이름에서 읽고 head·조상 관계를 확인, `check affected --card`, 수신증을 artifact `card-check`로 남김). 실측 run 48577420036이 푸시로 시작해 같은 shape의 수신증(`runner=actions-linux`)을 만들었어요. 그 run은 새 테스트 파일의 가드 없는 git 호출을 `ac_command_lint`로 잡아 FAIL이었고, 고친 뒤 다시 돌린 run은 카드 노트에 적어요.
+- REQ-2: `moai card ci-check <card> --generation <g> [--timeout] [--base]`(`src/card/ci_check.rs`): 레인 세션·카드 보유(generation)·`card_check` 설정을 순서대로 확인한 뒤 `candidate/<card>-<head12>-from-<base12>`로 푸시, 해당 run을 기다려 요약을 `target/check-affected-<head12>/summary.txt`(`runner=actions-linux`가 `result=` 앞)로 받아요. `card submit`·`land-batch`는 코드 변경 없이 그 파일을 읽어요(D-2).
+- REQ-3: `src/hook_guards.rs`의 `lane_push_guard`(훅 `tool_preflight_deny`에서 호출): 레지스트리가 live `agent` 항목으로 가진 세션은 `git push origin <ref>:candidate/<name>`만 허용하고 강제·삭제·태그·다른 원격·glob·허용 목록 밖 옵션·`GIT_CONFIG*`·`GIT_DIR` 줄을 거절해요. 레인이 아닌 세션은 판정하지 않아요. 프로젝트·레지스트리를 읽지 못하면 레인으로 판정(fail-closed). guard-mutant 10건 모두 exit 100(`target/c960/mutants.txt`).
+- REQ-4: run이 끝나거나 대기가 멈추면 푸시한 브랜치를 지워요. 실측 뒤 `git ls-remote --heads origin 'candidate/*'`가 비어 있어요.
+- REQ-5: 워크플로 파일이 푸시한 트리에 없거나 run이 없거나 수신증이 쓸 수 없거나 GitHub에 닿지 않거나 시간이 넘으면 이유를 말하고 로컬 `check affected --card`로 폴백해요(세션 id 제거). PASS는 수신증이 있을 때만 나가요.
+- REQ-6: CLAUDE.md Flow 5·Verify와 `next-flow.md`가 결정 199와 같게 바뀌었고 `source-manifest.json`의 sha256도 맞췄어요(텍스트 테스트 `repo_claude_md`).
+- REQ-7: `work_flow.card_check: local|actions`(기본 local)를 `src/profile.rs`가 검증해요. 이 저장소의 `.moai/project.yaml`에는 설치된 구버전이 알 수 없는 키로 프로필을 거절하므로, 새 moai 설치 뒤 한 줄로 켜요(리더 소관).
+
+남은 위험: git alias나 `git config`로 원격을 바꾸는 우회는 클라이언트 훅으로 완전히 막을 수 없어요. 근본 해결은 원격 쪽 규칙(브랜치 보호·rulesets)이에요.
