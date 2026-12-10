@@ -31,8 +31,8 @@ branch: spec/tty-success-text-20261210
 - REQ-1: IF stdout is a terminal and `--json` is absent, THEN a successful `moai` command shall print human-readable text on stdout (what was done, the key values, the command to run next) and no JSON envelope.
 - REQ-2 (REQ-1): IF the command has no hand-written terminal text, THEN the common output layer shall render a default readable text from the result's keys and values (table or list) and never the raw JSON.
 - REQ-3: IF stdout is a pipe or a file, or `--json` is given, THEN a successful command shall print the JSON envelope byte-identical to the output this change replaces.
-- REQ-4: IF `MOAI_OUTPUT` is set to `plain` or `quiet`, THEN the terminal text shall honour that mode the way the JSON path honours it today.
-- REQ-5: IF the terminal language (`ui_lang`) is not the default, THEN the terminal text shall be written in that language.
+- REQ-4: IF `MOAI_OUTPUT` is set to `plain` or `quiet`, THEN the terminal text shall honour that mode as `ui_summary::output_mode` defines them today (plain: no colour and no non-ASCII symbols; quiet: no human text on stdout).
+- REQ-5: IF the terminal text is rendered, THEN it shall take its language from the existing `ui_lang(stream)` path (English-only today, by the recorded user decision), reading no language source of its own.
 - REQ-6: The test suite shall read every subcommand from the clap command tree and run each command's read-only form in a test terminal (a pseudo terminal or a debug-build-only test switch).
 - REQ-7 (REQ-6): IF a subcommand's stdout in the test terminal contains `{"protocol_version"`, or a new subcommand has no read-only form registered for the walk, THEN the test shall fail.
 
@@ -52,17 +52,18 @@ branch: spec/tty-success-text-20261210
 
 ## Plan
 
-1. PLAN에서 열린 사실을 확정해요: `--json` 플래그가 main dispatch에 담기는 자리, `ui_lang`·`MOAI_OUTPUT`의 현재 읽는 경로, 테스트 터미널 방식(script(1) 의사 터미널 vs 디버그 전용 스위치) — 리더 측정 스크립트 `target/leader/tty-output-probe.sh`는 참고만(기본 체크아웃, 읽기 전용).
+1. PLAN에서 구현 자리를 확정해요. 리서치로 확정된 사실(2026-12-10): 상위 `--json` 필드는 없고 `--json`은 `LaunchOpts`(숨김, src/main.rs:172-174)와 `Update`(src/main.rs:989-991)에만 있어요; 성공 봉투는 src/main.rs:3571 한 곳에서 무조건 찍히고 플래그는 `run_internal`로 넘어가지 않아요; 오류 갈래는 raw argv에서 `--json`을 다시 읽어요(`errors_are_human`, src/main.rs:2848-2851); `moai update`는 tty에서 screens 갈래(src/main.rs:3521-3526)가 이미 가로채요. `ui_lang`은 영어 고정(src/ui.rs:400-407), `MOAI_OUTPUT`은 `ui_summary::output_mode`(src/ui_summary.rs:410-424). 테스트 터미널도 확정: `tests/common/pty.rs`의 openpty 헬퍼(C-805의 tests/cli_usage_terminal.rs가 템플릿) — script(1)도 디버그 스위치도 없어요.
 2. 공용 출력 층 한 곳(src/main.rs의 `Ok(result)` 갈래)에서 규칙을 정해요: `wants_human(--json)`이면 기본 글 렌더러로, 아니면 오늘의 봉투 그대로.
-3. 기본 글 렌더러를 `ui_text.rs`에 만들어요: 결과의 키·값을 읽기 쉬운 표·목록으로, 터미널 언어와 `MOAI_OUTPUT`을 지켜요.
-4. `tests/cli_success_terminal.rs`: clap 트리 순회(각 하위 명령의 읽기 전용 형태 등록 테이블), 터미널 실행에서 `{"protocol_version"` 부정, 파이프 골든 비교, `--json`·`MOAI_OUTPUT` 케이스.
+3. 기본 글 렌더러를 `ui_text.rs`에 만들어요: 결과의 키·값을 읽기 쉬운 표·목록으로. 언어는 `ui_lang(stream)`(Painter 경로)만 따르고 `MOAI_OUTPUT`은 `ui_summary::output_mode`로 읽어요(quiet이면 글 자체를 내지 않음). `MOAI_LANG`·프로필·로캘을 새로 읽지 않아요 — `ui_lang`은 기록된 사용자 결정으로 영어 고정이에요(src/ui.rs:400-407, 리서치 2026-12-10).
+4. `tests/cli_success_terminal.rs`: `tests/cli_usage_terminal.rs`를 그대로 닮은 템플릿으로(`#![cfg(unix)]`, `common::pty`의 `Terminal`·`piped`·`stdout_on_terminal`) clap 트리 순회(각 하위 명령의 읽기 전용 형태 등록 테이블), 터미널 실행에서 `{"protocol_version"` 부정, 파이프 골든 비교, `--json`·`MOAI_OUTPUT` 케이스.
 5. `cargo fmt --all` → `moai check affected --card <base>..<head>` → `moai card submit`으로 READY를 냅니다.
 
 ## Risks
 
 - 파이프 출력의 바이트 동일성이 깨질 수 있어요 — 봉투 생성 코드(contract::success)는 그대로 두고 터미널 갈래만 갈라요; AC-3의 골든 비교가 고정해요.
 - clap 트리 순회가 플래그가 꼭 필요한 명령(인수 없이는 실패하는 명령)을 만날 수 있어요 — 각 명령의 읽기 전용 형태를 테스트 테이블에 명시해 등록해요; 새 명령은 등록이 없으면 REQ-7로 실패해요.
-- script(1) 의사 터미널 테스트가 플랫폼마다 다르게 동작할 수 있어요 — PLAN에서 의사 터미널과 디버그 전용 스위치 중 검증된 쪽을 고정해요.
+- script(1) 의사 터미널 테스트가 플랫폼마다 다르게 동작할 수 있어요 — script(1)은 쓰지 않아요: 이 저장소의 정착 패턴은 `tests/common/pty.rs`(libc::openpty, Linux와 macOS가 같은 케이스를 돌림)예요. 긴 터미널 출력의 바이트 정확 단정은 `\r`을 지우고 비교해요(macOS가 꽉 찬 출력 큐에서 `\r\r\n`을 낸 실측이 있어요, tests/help_english_terminal_cli.rs:86-88); 터미널 stdin에서 답을 기다리는 명령은 60초 kill 규칙에 걸리므로 순회 표의 읽기 전용 형태는 stdin을 읽지 않는 명령만 담아요.
+- `ui_lang`이 영어 고정이라는 점을 몰르고 렌더러가 `MOAI_LANG`이나 로캘을 새로 읽으면 기록된 사용자 결정(사람 출력은 영어만)을 되살려 무너뜨려요 — REQ-5가 렌더러의 언어원을 `ui_lang` 하나로 고정해요.
 
 ## Interview
 
@@ -73,6 +74,8 @@ branch: spec/tty-success-text-20261210
 
 - D-1: 터미널 판정은 `launcher_terminal::wants_human(--json)` 한 곳으로 정해요 — 명령별 판단 금지(카드 본문).
 - D-2: 명령별 손글씨가 이미 있는 곳(`is_summary_op`의 네 명령, 런처)은 유지하고, 나머지는 `ui_text.rs`의 기본 렌더러(키·값 표·목록)로 통일해요 — JSON 원문은 터미널에 그대로 내지 않아요(카드 본문).
+- D-3: `MOAI_OUTPUT=quiet`인 터미널 성공 출력은 사람 글을 내지 않아요(오늘 quiet이 요약·화면을 끄는 것과 같은 의미) — 파이프·`--json`의 봉투는 quiet과 무관하게 오늘과 같아요.
+- D-4: 렌더러의 언어는 `ui_lang(stream)` 하나(오늘은 영어 고정, 기록된 사용자 결정)만 따르고 `MOAI_LANG`·프로필·로캘을 읽지 않아요(리서치 2026-12-10, src/ui.rs:400-407).
 
 ## Result
 
