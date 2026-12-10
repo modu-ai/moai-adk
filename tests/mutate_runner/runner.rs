@@ -3103,7 +3103,10 @@ pub fn execute(spec: &Path, report: &mut Value) -> Result<(), Error> {
             ));
         }
         let owned = std::fs::canonicalize(Path::new(&value))?;
-        if !owned.ancestors().any(|a| a == owned_root) {
+        // Python's `owned_root not in owned.parents` excludes the path itself, so
+        // CARGO_TARGET_DIR equal to source target/ is refused; Rust's ancestors()
+        // includes it, hence the skip(1).
+        if !owned.ancestors().skip(1).any(|a| a == owned_root) {
             return Err(Error::Blocked(
                 "CARGO_TARGET_DIR must resolve strictly below source target/".into(),
             ));
