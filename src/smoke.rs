@@ -1339,8 +1339,8 @@ fn project_apply(run: &mut Run) -> Result<(), StepError> {
     )?;
     run.envelope(&done)?;
     let profiles = [
-        run.proj.join(".moai-cli").join("project.yaml"),
-        run.proj.join(".moai").join("project.yaml"),
+        run.proj.join(crate::project_state!("project.yaml")),
+        run.proj.join(crate::fixed_state!("project.yaml")),
     ];
     if !profiles.iter().any(|profile| profile.is_file()) {
         return Err(StepError::Failed(
