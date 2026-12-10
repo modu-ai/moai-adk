@@ -30,7 +30,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2): the helper strips the device and UNC prefixes once, leaves every other text alone, and a real canonical temporary directory comes back as a path that takes a slash join · verify: `cargo test --locked --lib canonical_plain`
-- AC-2 (REQ-1): the project and agents apply flows run end to end on a root given in canonical form · verify: `cargo test --locked --test verbatim_root_paths`
+- AC-2 (REQ-1): the project and agents apply flows run end to end on a root given in canonical form · verify: `cargo test --locked --test project_verbatim_root_paths`
 - AC-3 (REQ-3): the metadata refusal names the path and keeps the `target metadata unavailable` prefix · verify: `cargo test --locked --lib target_metadata_message`
 - AC-4 (REQ-1): a Windows release check shows no `target metadata unavailable` failure · verify: `manual: the next release run's windows-x86_64 check log holds no "os error 123" line`
 
@@ -39,7 +39,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/apply.rs`
 - write: `src/generation.rs`
 - write: `src/profile.rs`
-- write: `tests/verbatim_root_paths.rs`
+- write: `tests/project_verbatim_root_paths.rs`
 
 ## Plan
 

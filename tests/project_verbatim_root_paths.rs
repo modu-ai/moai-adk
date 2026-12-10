@@ -8,6 +8,7 @@
 mod common;
 use common::git::{git_ok, path_env};
 use common::CleanEnv;
+use moai_cli::state_root;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -108,10 +109,10 @@ fn the_project_flow_writes_the_profile_and_its_baseline_under_a_canonical_root()
     let fx = Project::new();
     let plan = fx.ok("project-plan", &[], &profile());
     fx.apply("project-apply", &plan);
-    let state = fx.root.join(".moai");
+    let state = state_root::path(&fx.root, "");
     assert!(state.join("project.yaml").is_file(), "profile not written");
     assert!(
-        state.join("manifests/profile-baseline.json").is_file(),
+        state_root::path(&fx.root, "manifests/profile-baseline.json").is_file(),
         "profile baseline not written"
     );
     // A second plan reads both back through the slash-joined state paths.
@@ -131,7 +132,7 @@ fn the_agents_flow_writes_its_manifest_under_a_canonical_root() {
     let agents = fx.ok("agents-plan", &[], &request);
     fx.apply("agents-apply", &agents);
     assert!(
-        fx.root.join(".moai/manifests/generation.json").is_file(),
+        state_root::path(&fx.root, "manifests/generation.json").is_file(),
         "generation manifest not written"
     );
 }
