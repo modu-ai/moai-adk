@@ -497,7 +497,15 @@ pub fn land_preflight(
     parent: &str,
     scans_by_run: bool,
 ) -> Result<Value> {
-    land_inner(project, home, reference, req, Some(parent), scans_by_run, None)
+    land_inner(
+        project,
+        home,
+        reference,
+        req,
+        Some(parent),
+        scans_by_run,
+        None,
+    )
 }
 
 /// `card land --preflight` (SPEC-20261206-land-preflight REQ-5, REQ-6): every refusal of [`land`]
@@ -532,7 +540,15 @@ pub fn land_preview_with_resolve_tree(
                 "the integration tip cannot be read ({why})"
             )))
         })?;
-    match land_inner(project, home, reference, req, Some(&tip), false, resolve_tree) {
+    match land_inner(
+        project,
+        home,
+        reference,
+        req,
+        Some(&tip),
+        false,
+        resolve_tree,
+    ) {
         Ok(mut answer) => {
             // A card that is already done with this head is answered as done by the landing, and
             // nothing would land: the preview says so instead of promising a landing.

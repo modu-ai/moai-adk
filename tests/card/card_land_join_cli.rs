@@ -1022,13 +1022,7 @@ fn a_resolution_join_is_built_checked_and_refused_until_its_own_verdict() {
     let since = w.last_event();
 
     let err = w
-        .resolve(
-            Some(S_LEAD),
-            &card,
-            &head,
-            Some(&tree),
-            Some(&check),
-        )
+        .resolve(Some(S_LEAD), &card, &head, Some(&tree), Some(&check))
         .expect_err("the resolution join is refused until its own verdict");
     // The refusal names the join commit, the own-verdict rule and the landing call.
     let join = named_commit(&err, "card land --head ");
@@ -1090,7 +1084,11 @@ fn a_resolution_join_is_built_checked_and_refused_until_its_own_verdict() {
     assert_eq!(log.trim(), format!("{tip}..{join}"), "{log}");
     // Nothing else was written: the branch and the ledger stand.
     assert_eq!(w.integ(), tip, "the refused call moved integ");
-    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(
+        w.card_state(&card),
+        state,
+        "the refused call moved the card"
+    );
     assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
     assert_eq!(w.events(&card, "card.landed"), 0);
 }
@@ -1126,7 +1124,11 @@ fn a_failed_wide_check_refuses_the_resolution_join_before_any_write() {
     assert_eq!(log.trim(), format!("{tip}..{join}"), "{log}");
     // Nothing was written.
     assert_eq!(w.integ(), tip, "the refused call moved integ");
-    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(
+        w.card_state(&card),
+        state,
+        "the refused call moved the card"
+    );
     assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
 }
 
@@ -1183,10 +1185,7 @@ fn a_resolution_join_needs_the_registered_leader_session() {
     let err = w
         .resolve(None, &card, &head, Some(&tree), Some(&check))
         .expect_err("a sessionless call refuses");
-    assert!(
-        err.contains("only the registered leader session"),
-        "{err}"
-    );
+    assert!(err.contains("only the registered leader session"), "{err}");
     // A session that is not the registered leader entry's.
     let err = w
         .resolve(Some(S_A), &card, &head, Some(&tree), Some(&check))
@@ -1208,7 +1207,11 @@ fn a_resolution_join_needs_the_registered_leader_session() {
 
     // Nothing was written and no check ran.
     assert_eq!(w.integ(), tip, "the refused call moved integ");
-    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(
+        w.card_state(&card),
+        state,
+        "the refused call moved the card"
+    );
     assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
     assert!(
         !checklog.exists(),
