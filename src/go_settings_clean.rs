@@ -822,13 +822,40 @@ struct Receipt {
     keys: Vec<String>,
 }
 
-fn receipts_dir(root: &Path) -> PathBuf {
-    crate::state_root::path(root, "receipts")
+/// The folder a go-settings receipt is written into and read back from, resolved for `root`
+/// (SPEC-20261210-update-go-settings-no-moai-cli D-1): the resolver's `receipts` place while its
+/// parent is a real folder — an existing earlier state folder keeps the receipts exactly where
+/// they are (REQ-3) — and otherwise the fallback under `.moai/`, so a project whose earlier
+/// folder never existed keeps never seeing one (REQ-1, REQ-8). The resolve never creates a
+/// folder; [`new_receipt_dir`] refuses when even the fallback's parent is missing (REQ-2).
+pub fn receipts_dir(root: &Path) -> PathBuf {
+    let resolved = crate::state_root::path(root, "receipts");
+    let parent_holds = resolved
+        .parent()
+        .is_some_and(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()));
+    if parent_holds {
+        resolved
+    } else {
+        root.join(crate::state_root::MOAI_DIR).join("receipts")
+    }
 }
 
 fn new_receipt_dir(root: &Path) -> Result<(String, PathBuf)> {
     let receipts = receipts_dir(root);
-    crate::claude::refuse_symlink_dir(&crate::state_root::path(root, ""))?;
+    let parent = receipts
+        .parent()
+        .ok_or_else(|| "no state folder to hold the receipt; nothing was written".to_string())?
+        .to_path_buf();
+    // Nothing is written through a link, and the folder that is to hold the receipt must be
+    // there already: the apply never creates a state folder for the receipt's sake, because a
+    // `.moai/` that holds only the receipt would classify as `unknown` and ruin the project's
+    // generation verdict (SPEC-20261210-update-go-settings-no-moai-cli D-1, REQ-2).
+    // @cc:careful create_dir_all below may deepen only inside that folder; give it a parent of
+    // its own and this write starts creating `.moai-cli/` again.
+    crate::claude::refuse_symlink_dir(&parent)?;
+    if !fs::symlink_metadata(&parent).is_ok_and(|m| m.is_dir()) {
+        return Err("no state folder to hold the receipt; nothing was written".into());
+    }
     fs::create_dir_all(&receipts).map_err(|_| "receipt folder unavailable")?;
     crate::claude::refuse_symlink_dir(&receipts)?;
     let nanos = std::time::SystemTime::now()
@@ -965,13 +992,17 @@ pub fn revert(project: &Path, receipt_id: &str, permission: &str) -> Result<Valu
         return Err("unknown receipt id".into());
     }
     let root = fs::canonicalize(project).map_err(|_| "project directory unavailable")?;
-    let dir = receipts_dir(&root).join(receipt_id);
-    for d in [
-        crate::state_root::path(&root, ""),
-        receipts_dir(&root),
-        dir.clone(),
-    ] {
-        crate::claude::refuse_symlink_dir(&d)?;
+    let receipts = receipts_dir(&root);
+    let dir = receipts.join(receipt_id);
+    // The checks follow the folder the receipt is actually read from — the same resolution the
+    // apply wrote under — not the resolver's own answer for the state folder
+    // (SPEC-20261210-update-go-settings-no-moai-cli D-1).
+    let parent = receipts
+        .parent()
+        .ok_or_else(|| "no state folder to hold the receipt".to_string())?
+        .to_path_buf();
+    for d in [&parent, &receipts, &dir] {
+        crate::claude::refuse_symlink_dir(d)?;
     }
     let bytes =
         crate::claude::read_existing(&dir.join("receipt.json"))?.ok_or("receipt not found")?;

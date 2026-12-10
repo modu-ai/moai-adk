@@ -197,9 +197,19 @@ fn the_three() -> Vec<(String, String)> {
     .to_vec()
 }
 
+/// The receipts place the product resolves for this project, relative to the project root
+/// (SPEC-20261210-update-go-settings-no-moai-cli D-1: wherever the receipt actually goes).
+fn receipts_rel(fx: &GoFx) -> String {
+    moai_cli::go_settings_clean::receipts_dir(&fx.root)
+        .strip_prefix(&fx.root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// The receipt folders of the go-settings clean-ups in the project.
 fn receipts(fx: &GoFx) -> Vec<String> {
-    let dir = fx.root.join(".moai-cli/receipts");
+    let dir = fx.root.join(receipts_rel(fx));
     let Ok(read) = fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -213,9 +223,11 @@ fn receipts(fx: &GoFx) -> Vec<String> {
 }
 
 fn receipt_status(fx: &GoFx, id: &str) -> String {
-    let v: Value =
-        serde_json::from_slice(&read(fx, &format!(".moai-cli/receipts/{id}/receipt.json")))
-            .unwrap();
+    let v: Value = serde_json::from_slice(&read(
+        fx,
+        &format!("{}/{id}/receipt.json", receipts_rel(fx)),
+    ))
+    .unwrap();
     v["status"].as_str().unwrap().to_string()
 }
 
@@ -620,7 +632,7 @@ fn the_kept_copy_and_its_folders_are_owner_only() {
     let out = apply(&fx, &p);
     assert_eq!(out["ok"], json!(true), "{out}");
     let id = receipts(&fx).remove(0);
-    let base = format!(".moai-cli/receipts/{id}");
+    let base = format!("{}/{id}", receipts_rel(&fx));
     assert_eq!(mode_of(&fx, &base), 0o700, "receipt folder");
     assert_eq!(
         mode_of(&fx, &format!("{base}/before")),
@@ -658,7 +670,7 @@ fn the_kept_copy_stays_out_of_git_without_the_managed_block() {
             !status.contains("receipts"),
             "git would offer the kept copy ({root_ignore:?}):\n{status}"
         );
-        let kept = format!(".moai-cli/receipts/{id}/before/settings.json");
+        let kept = format!("{}/{id}/before/settings.json", receipts_rel(&fx));
         let r = common::git::git_raw(&fx.root, &["check-ignore", "-q", &kept]);
         assert!(r.success, "git does not ignore {kept} ({root_ignore:?})");
     }
@@ -949,7 +961,7 @@ fn revert_restores_the_exact_bytes_and_refuses_after_a_change() {
     assert_eq!(
         read(
             &fx,
-            &format!(".moai-cli/receipts/{id}/before/settings.json")
+            &format!("{}/{id}/before/settings.json", receipts_rel(&fx))
         ),
         original
     );
@@ -1245,7 +1257,7 @@ fn a_pending_receipt_is_not_reverted() {
     let fx = shape_g();
     let out = apply(&fx, &plan(&fx));
     let id = out["result"]["receipt"].as_str().unwrap().to_string();
-    let path = format!(".moai-cli/receipts/{id}/receipt.json");
+    let path = format!("{}/{id}/receipt.json", receipts_rel(&fx));
     let mut r: Value = serde_json::from_slice(&read(&fx, &path)).unwrap();
     r["status"] = json!("pending");
     fx.write(&path, &r.to_string());

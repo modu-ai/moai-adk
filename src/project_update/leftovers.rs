@@ -346,6 +346,18 @@ fn real_dir(root: &Path, rel: &str) -> bool {
     fs::symlink_metadata(root.join(rel)).is_ok_and(|m| m.is_dir())
 }
 
+/// REQ-6: the earlier state folder asks its question only while it holds an entry — a read
+/// that proves it empty takes it off the survey (an empty `.moai-cli/` an interrupted update
+/// leaves behind must not reopen the update). A folder that cannot be read stays listed
+/// (REQ-7): a blank the survey cannot prove empty is never hidden. An entry that itself
+/// cannot be read is an entry too.
+fn holds_an_entry(dir: &Path) -> bool {
+    match fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(_) => true,
+    }
+}
+
 /// REQ-3 to REQ-6: why a folder cannot be archived, `Ok` when it can.
 fn judge_folder(root: &Path, kind: Kind, rel: &str) -> Result<(), String> {
     if kind == Kind::Aside
@@ -549,7 +561,9 @@ pub fn survey(root: &Path, generation: &str) -> Vec<Item> {
     }
     let mut out = Vec::new();
     let earlier = state_root::EARLIER_PROJECT_DIR;
-    if real_dir(root, earlier) {
+    // The same survey builds the plan and the apply, so one guard keeps the two digests in
+    // step (SPEC-20261210-update-go-settings-no-moai-cli D-3).
+    if real_dir(root, earlier) && holds_an_entry(&root.join(earlier)) {
         out.push(folder_item(root, Kind::Earlier, earlier));
     }
     for name in asides(root) {
