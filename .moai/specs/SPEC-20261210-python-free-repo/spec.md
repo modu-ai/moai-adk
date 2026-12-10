@@ -85,4 +85,12 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1413
 
 ## Result
 
-(구현 뒤에 채워요.)
+첫 슬라이스(세 파일)가 브랜치 `spec/python-free-repo-20261210`의 head `3562c8b2e4…`까지 구현됐어요(SPEC 리비전 1 승인, 노트 14133·결정 로그 165행). 둘째 슬라이스(REQ-4와 REQ-6, REQ-5의 일부)는 이관 카드(C-843·C-920~C-924) 랜딩 뒤 리더가 안내하는 새 base에서 진행 예정이에요.
+
+- REQ-1(라벨 동기화, 커밋 `3562c8b2e4`): plan job의 diff 단계를 jq·sed·awk·grep으로 재작성했어요 — `actions/setup-python`·PyYAML 설치·`python - <<'PY'` 히어독 제거, 요약 표와 `create=` 출력 형식 유지, apply job과 트리거·권한·이벤트는 그대로(고정 테스트 파일 미변경). 로컬 검증(가상 원격 JSON 시딩): reused 25행(원본과 같은 순회 대상), added 12행(시딩 상태에서 present 2·differs 1·missing 10), `create=`가 10개 항목의 JSON 배열, 빈 경우 `create=[]` 형태 확인.
+- REQ-2(benchmark, 커밋 `22d11bf0b6`): 세 `python3 - <<'PYEOF'` 블록을 bash·jq·awk로 재작성했어요. 타이밍은 bash `time` 키워드 + `TIMEFORMAT='%6R'`(마이크로초 정밀 — 이 머신의 bash에 EPOCHREALTIME이 없는 것을 첫 실측에서 발견), 백분위는 jq(nearest-rank — 첫 실측에서 slurp 플래그 누락을 발견), bytes/LOC는 `cat | wc`에 awk로 천 단위 콤마 유지. `bash scripts/benchmark.sh 4 1` 실측: 세 표 모두 원본 형식과 같은 출력.
+- REQ-3(isolation, 커밋 `94e5d658dc`): `python3 -I -c` 여덟 곳을 jq로 교체 — `.result` 복사 네 곳(`jq '.result'`), `plan_digest` 네 곳(`jq -r '.plan_digest // empty'`, 키 없을 때 빈 값 유지). 스크립트의 `grep -c python3` = 0, `bash -n` 통과.
+- REQ-4·REQ-6: 둘째 슬라이스에서 수행 예정 — 이관 카드 랜딩 뒤 새 base에서 project.yaml 표기 제거와 저장소 전체 python 호출 0개 증거를 남겨요.
+- REQ-5: 첫 슬라이스 대상 테스트는 변경 불필요가 확인됐어요(고정 테스트 파일 미변경, label-sync의 트리거·권한·이벤트 규칙 보존). 나머지는 둘째 슬라이스에서.
+
+not_run: `moai check affected --card` 전체 실행과 나머지 단계는 이 Result 커밋 뒤 READY 흐름에서 돌려요. 실제 GitHub 러너에서의 label-sync 실행(CI)은 이 카드의 검증 밖이에요.
