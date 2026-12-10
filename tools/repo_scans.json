@@ -3743,6 +3743,31 @@
         }
       ],
       "rejects": "a host script verdict that no longer fails what it failed (#2014, #2291)"
+    },
+    {
+      "id": "card-scope-glob-expansion",
+      "tests": [
+        "tests/card/card_take_scope_cli.rs::a_wide_glob_scope_is_refused_at_the_take"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card a_wide_glob_scope_is_refused_at_the_take"
+      ],
+      "rules": [
+        "tests/card/card_take_scope_cli.rs",
+        "src/card/take_scope.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/"
+        },
+        {
+          "prefix": "src/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a tree shape the card scope's glob expansion misses or miscounts (the entry limit and the concrete-paths ask)"
     }
   ]
 }
