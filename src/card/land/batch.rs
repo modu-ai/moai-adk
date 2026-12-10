@@ -1246,7 +1246,11 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 scans_covered = cov.all_bare;
                                 Round::Skip
                             } else {
-                                reused_now = join_chosen.selection.rust.len() - delta.len();
+                                reused_now = join_chosen
+                                    .selection
+                                    .rust
+                                    .len()
+                                    .saturating_sub(delta.len());
                                 ran_now = delta.len();
                                 Round::Delta(crate::check_affected::Selection {
                                     rust: delta,
@@ -1613,6 +1617,17 @@ fn cover(
                 if let Some(entry) = refused {
                     cov.refused.push(entry);
                     stop_receipts = true;
+                }
+                // REQ-3: the head's own targets run even when a qualified head's selection
+                // also covers them: they join the forced set, a join included, so a head
+                // with no qualified receipt never lands on another head's evidence alone.
+                let range = format!("{}..{}", parent, cand.commit);
+                if let Ok((_, sel)) = crate::check_affected::choice_for(
+                    work,
+                    &range,
+                    crate::check_affected::Pick::Full,
+                ) {
+                    cov.forced.extend(sel.rust);
                 }
             }
             (Some(q), refused) => {

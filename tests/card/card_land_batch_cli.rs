@@ -3343,3 +3343,48 @@ impl World {
         vec![(c1, h1), (c2, h2)]
     }
 }
+
+/// AC-8 (REQ-3, auditor note 14357): a head without any receipt forces its own targets even
+/// when a qualified head's selection also covers them: the two heads change different files
+/// that select the same test target — the target's own file for the covered head, a src
+/// module whose area the target's name carries for the uncovered one — so the covered set
+/// alone would empty the delta, and the delta runs the shared target anyway.
+#[test]
+fn ac8_an_unqualified_head_forces_its_own_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    let c1 = w.review_card("apps/1/");
+    let h1 = w.lane("tests/alpha.rs", "#[test] fn a() {}\n");
+    w.pass(&c1, &h1);
+    let c2 = w.review_card("apps/2/");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "src/alpha.rs",
+        "pub fn alpha() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c2, &h2);
+    let cards = vec![(c1, h1), (c2, h2)];
+    // Only the first head has a receipt, and its card set covers the one target the
+    // second head's own change selects too.
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    assert!(test_step.contains("--test alpha"), "{test_step}");
+    assert_eq!(r["runs"][0]["delta"], json!(1), "{r}");
+    assert_eq!(r["runs"][0]["ran"], json!(1), "{r}");
+    assert_eq!(r["runs"][0]["reused"], json!(0), "{r}");
+    assert_eq!(r["ran"], json!(1), "{r}");
+}
