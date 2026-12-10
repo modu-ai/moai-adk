@@ -2113,12 +2113,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             if landed_unfinished {
                 let id = moai_cli::project_id::read(&project)?
                     .ok_or_else(|| "no project profile: no cards".to_string())?;
-                let ledger = moai_cli::ledger::open_read_only(&home, &id)
-                    .map_err(|e| e.to_string())?;
-                listed["landed_awaiting"] = serde_json::json!(
-                    moai_cli::ledger::workflow::landed_awaiting(ledger.conn())
-                        .map_err(|e| e.to_string())?
-                );
+                let ledger =
+                    moai_cli::ledger::open_read_only(&home, &id).map_err(|e| e.to_string())?;
+                listed["landed_awaiting"] =
+                    serde_json::json!(moai_cli::ledger::workflow::landed_awaiting(ledger.conn())
+                        .map_err(|e| e.to_string())?);
             }
             Ok(listed)
         }
