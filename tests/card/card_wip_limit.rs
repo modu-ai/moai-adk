@@ -1120,56 +1120,113 @@ fn audit_head_ac2_a_verdict_on_the_current_head_hides_the_card() {
         (w, c, judged, unjudged)
     };
 
-    // PASS, FAIL, and two reviewers who disagree, in both orders.
-    judged_world(&[(7, "pass")]);
-    judged_world(&[(7, "fail")]);
-    judged_world(&[(7, "pass"), (8, "fail")]);
-    judged_world(&[(7, "fail"), (8, "pass")]);
+    // The ten units share nothing (each builds its own world in its own temporary HOME), so
+    // they run side by side; every assertion stays inside its own unit thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // PASS, FAIL, and two reviewers who disagree, in both orders.
+        handles.push((
+            "pass on a".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "pass")]);
+            }),
+        ));
+        handles.push((
+            "fail on a".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "fail")]);
+            }),
+        ));
+        handles.push((
+            "pass, then 8 fail".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "pass"), (8, "fail")]);
+            }),
+        ));
+        handles.push((
+            "fail, then 8 pass".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "fail"), (8, "pass")]);
+            }),
+        ));
 
-    for (word, later) in [("pass", "fail"), ("fail", "pass")] {
-        // A later verdict on another head.
-        let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
-        verdict(&w, &c, 8, &judged, &c.b, later);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged],
-            "{word} on a, then {later} on b"
-        );
+        for (word, later) in [("pass", "fail"), ("fail", "pass")] {
+            // A later verdict on another head.
+            handles.push((
+                format!("{word} on a, then {later} on b"),
+                s.spawn(move || {
+                    let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
+                    verdict(&w, &c, 8, &judged, &c.b, later);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged],
+                        "{word} on a, then {later} on b"
+                    );
+                }),
+            ));
 
-        // A later note by the leader or of kind `decision` that names another head.
-        let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
-        let quoted = hand_back_line(&judged, &c.b);
-        note_by(&w, &judged, "report", "leader", &quoted);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged.clone()],
-            "{word}, then a leader note"
-        );
-        note_by(&w, &judged, "decision", "lane", &quoted);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged],
-            "{word}, then a decision note"
-        );
+            // A later note by the leader or of kind `decision` that names another head.
+            handles.push((
+                format!("{word}, then the notes"),
+                s.spawn(move || {
+                    let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
+                    let quoted = hand_back_line(&judged, &c.b);
+                    note_by(&w, &judged, "report", "leader", &quoted);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged.clone()],
+                        "{word}, then a leader note"
+                    );
+                    note_by(&w, &judged, "decision", "lane", &quoted);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged],
+                        "{word}, then a decision note"
+                    );
+                }),
+            ));
 
-        // The same head handed back again, after a reopen and by a `REPAIRED` note in review.
-        let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
-        lane_step(&w, "reopen", &judged, "1");
-        hand_back(&w, &judged, &c.a);
-        lane_step(&w, "review", &judged, "1");
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged.clone()],
-            "{word}, then head a again after a reopen"
+            // The same head handed back again, after a reopen and by a `REPAIRED` note in review.
+            handles.push((
+                format!("{word}, then head a again"),
+                s.spawn(move || {
+                    let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
+                    lane_step(&w, "reopen", &judged, "1");
+                    hand_back(&w, &judged, &c.a);
+                    lane_step(&w, "review", &judged, "1");
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged.clone()],
+                        "{word}, then head a again after a reopen"
+                    );
+                    let repaired = format!("REPAIRED {judged} head={}", c.a);
+                    note_by(&w, &judged, "report", "lane", &repaired);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged],
+                        "{word}, then a REPAIRED note of head a"
+                    );
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (label, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{label}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing unit(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        let repaired = format!("REPAIRED {judged} head={}", c.a);
-        note_by(&w, &judged, "report", "lane", &repaired);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged],
-            "{word}, then a REPAIRED note of head a"
-        );
-    }
+    });
 }
 
 /// SPEC-20261126-audit-needed-current-head AC-3 (REQ-3): a card whose current head cannot be
