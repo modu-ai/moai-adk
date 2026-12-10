@@ -913,6 +913,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "copies the named skills/moai package and the agents folder beside it into the temporary version folder it builds (the release layout its update runs read); the checked-in package is never opened",
     ),
     (
+        "tests/workflow_ci_steps.rs",
+        &["src/check_guard.rs"],
+        "the name is list data of PROTECTED_BEFORE (the pin compares the protected list with the gate floor), never opened",
+    ),
+    (
         "tests/worktree_cli.rs",
         &["src/lib.rs"],
         "path names in the overlap lists",
