@@ -405,6 +405,8 @@ Lane and leader
                                    machine-wide slot
   heavy-slot-status                List the heavy-run slots
                                    held now
+  smoke                            Run the smoke harness in
+                                   a temporary world
   goal-show                        Show the standing goal of
                                    this clone
   goal-plan                        Preview a change of the

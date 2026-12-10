@@ -237,6 +237,7 @@ pub const GROUPS: &[Group] = &[
             ("usage-limit", false),
             ("heavy-slot-acquire", false),
             ("heavy-slot-status", false),
+            ("smoke", false),
             ("goal-show", false),
             ("goal-plan", false),
             ("goal-apply", false),
@@ -666,6 +667,10 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("usage-limit", &["usage-limit ~"]),
     ("heavy-slot-acquire", &["heavy-slot-acquire --name agent-1 -- cargo test"]),
     ("heavy-slot-status", &["heavy-slot-status"]),
+    (
+        "smoke",
+        &["smoke install --bin target/debug/moai", "smoke all --keep"],
+    ),
     ("goal-show", &["goal-show ."]),
     ("goal-plan", &["goal-plan --request <request> .", "goal-apply --request <request> --plan-digest <digest> ."]),
     ("goal-apply", &["goal-apply --request <request> --plan-digest <digest> ."]),

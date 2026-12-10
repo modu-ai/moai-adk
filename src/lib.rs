@@ -186,6 +186,9 @@ pub mod settings_write;
 pub mod shim_check;
 pub mod skill_manifest;
 pub mod skills_legacy;
+// The smoke harness (SPEC-20261210-rust-smoke-harness): a lib module, so its unit tests run
+// under the `--lib` filter.
+pub mod smoke;
 pub mod spec;
 pub mod spec_close;
 pub mod spec_doc;
