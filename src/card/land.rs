@@ -808,19 +808,15 @@ fn land_inner(
                 None,
                 run.scans_covered,
             )?;
-            // The answer names the join, the original head and the run record (REQ-10). The
-            // record carries the kept failed-detail folder of a failed run beside its log line,
-            // the way the batch's record does; a passing run kept no folder, so its record is
-            // today's (SPEC-20261210-land-join-private-worktree REQ-8, REQ-10).
-            let mut record = json!({
+            // The answer names the join, the original head and the run record (REQ-10). A failed
+            // run never gets here: its refusal above names the kept failed-detail folder, so the
+            // record of a landed join is today's (SPEC-20261210-land-join-private-worktree REQ-8).
+            let record = json!({
                 "range": format!("{tip}..{join}"),
                 "exit": run.exit,
                 "log": run.log.to_string_lossy(),
                 "scans_covered": run.scans_covered,
             });
-            if run.exit != 0 {
-                record["logs"] = json!(run.logs.as_ref().map(|p| p.to_string_lossy()));
-            }
             answer["join"] = json!(join);
             answer["join_of"] = json!(req.head);
             answer["runs"] = json!([record]);
