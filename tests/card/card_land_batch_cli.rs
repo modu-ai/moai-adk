@@ -3577,3 +3577,53 @@ fn ac8_an_unqualified_head_forces_its_own_targets() {
     assert_eq!(r["runs"][0]["reused"], json!(0), "{r}");
     assert_eq!(r["ran"], json!(1), "{r}");
 }
+
+/// C-974: one head without a receipt, and two heads changing the same file: the same-file
+/// rule must EXTEND the forced set, not replace it — the unqualified head's target stays
+/// forced and runs beside the shared file's, though the qualified receipts' selections
+/// cover both. With the assignment the rule wiped the REQ-3 extend, and the unqualified
+/// head landed on another head's evidence alone.
+#[test]
+fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    // h1: tests/beta.rs, no receipt — REQ-3 extends its target into the forced set.
+    let c1 = w.review_card("apps/1/");
+    let h1 = w.lane("tests/beta.rs", "#[test] fn b() {}\n");
+    w.pass(&c1, &h1);
+    // h2 and h3 both change tests/alpha.rs: the same-file rule fires, and both carry
+    // qualified card receipts whose selections cover alpha and beta.
+    let c2 = w.review_card("apps/2/");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "tests/alpha.rs",
+        "#[test] fn a() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c2, &h2);
+    w.receipt(&h2, &World::summary(&h2, &w.c0, " selection=card"));
+    let c3 = w.review_card("apps/3/");
+    let h3 = put_on(
+        &w.project,
+        &h2,
+        "tests/alpha.rs",
+        "#[test] fn a() {}\n#[test] fn c() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c3, &h3);
+    w.receipt(&h3, &World::summary(&h3, &h2, " selection=card"));
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let cards = vec![(c1, h1), (c2, h2), (c3, h3)];
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 3, "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    // The unqualified head's target runs beside the shared file's: the extend kept it.
+    assert!(test_step.contains("--test beta"), "{test_step}");
+    assert!(test_step.contains("--test alpha"), "{test_step}");
+}
