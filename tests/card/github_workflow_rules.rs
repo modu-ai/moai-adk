@@ -2087,7 +2087,7 @@ fn check_guard_runs_its_script_once(file: &str, text: &str) -> Checked {
     let runs: Vec<&str> = steps
         .iter()
         .filter_map(|step| step.get("run").and_then(Yaml::str))
-        .filter(|run| run.contains("python3 tools/check_guard.py"))
+        .filter(|run| run.contains("./target/debug/moai check-guard"))
         .collect();
     need(
         runs.len() == 1,
@@ -2105,13 +2105,13 @@ fn check_guard_workflow_judges_from_the_base_checkout_pinned_text() {
         check_guard_runs_its_script_once,
         &[
             (
-                "python3 tools/check_guard.py \\",
+                "./target/debug/moai check-guard \\",
                 "python3 guard.py \\",
                 "the guard runs 0 times",
             ),
             (
                 "          gh pr view \"$PR_NUMBER\" --repo \"$REPO\" --json body",
-                "          python3 tools/check_guard.py\n          gh pr view \"$PR_NUMBER\" --repo \"$REPO\" --json body",
+                "          ./target/debug/moai check-guard\n          gh pr view \"$PR_NUMBER\" --repo \"$REPO\" --json body",
                 "the guard runs 2 times",
             ),
             (

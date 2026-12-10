@@ -1105,11 +1105,13 @@ const NEW_SOURCES: [&str; 4] = [
     "src/ops/gate_candidate_summary.rs",
 ];
 
-/// The lists as they were before this change: nothing may leave them.
+/// The lists as they were before the swap: the protected list's tools/check_guard.py entry
+/// was replaced by src/check_guard.rs (SPEC-20261210-rust-check-guard D-2), and nothing may
+/// leave the list silently.
 const PROTECTED_BEFORE: [&str; 16] = [
     ".github/workflows/**",
     "tools/ci_scope.py",
-    "tools/check_guard.py",
+    "src/check_guard.rs",
     "tools/protected_checks.json",
     "src/gate*.rs",
     "src/test_weakening.rs",

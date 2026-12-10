@@ -1,6 +1,6 @@
 # check-guard (C-97, SPEC-20261119-check-guard): a pull request cannot weaken the checks
 # that judge it. The protected path list lives in tools/protected_checks.json ON THE BASE
-# BRANCH; this job checks out the base commit and runs THAT copy of tools/check_guard.py,
+# BRANCH; this job checks out the base commit and runs the moai binary built from it,
 # so a PR never executes or reads its own copy of the rule (the audit-gate.yml precedent:
 # the gate is built from the base commit for the same reason).
 #
