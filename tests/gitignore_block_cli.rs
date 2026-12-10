@@ -2086,7 +2086,7 @@ impl Fx {
             "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = '{word}' ]; then\n    echo 'fatal: stub refuses {word}' >&2\n    exit {code}\n  fi\ndone\nexec /usr/bin/git \"$@\"\n"
         );
         common::write_executable(&dir.join("git"), &script);
-        *self.path.borrow_mut() = common::git::path_env_with(&[&dir]);
+        *self.path.borrow_mut() = common::git::path_env_with(&[dir]);
     }
 
     /// A `PATH` with no `git` on it.

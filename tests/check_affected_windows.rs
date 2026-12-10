@@ -921,7 +921,7 @@ fn windows_only_type_error_fails_the_step() {
     let cargo_home = tempfile::tempdir().unwrap();
     let mut cmd = moai_check(&fx, slots.path(), out.path(), home.path());
     common::cargo::without_wrapper(&mut cmd);
-    cmd.env("PATH", common::git::path_env_with(&[&bin]))
+    cmd.env("PATH", common::git::path_env_with(&[bin]))
         .env("CARGO_HOME", cargo_home.path());
     for name in [
         "CARGO_TARGET_DIR",

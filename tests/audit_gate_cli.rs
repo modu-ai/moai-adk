@@ -435,7 +435,7 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
             .args(["--noprofile", "--norc", "-eo", "pipefail"])
             .arg(&script)
             .clean_env()
-            .env("PATH", common::git::path_env_with(&[&bin]))
+            .env("PATH", common::git::path_env_with(&[bin]))
             .env("GH_TOKEN", "fixture-token")
             .env("PR_NUMBER", "9")
             .env("PR_HEAD", H)

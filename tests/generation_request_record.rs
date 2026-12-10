@@ -1104,7 +1104,7 @@ fn first_launch(fx: &Fx) -> String {
     let out = Command::new(EXE)
         .args(["cc", "--name", "lane-1"])
         .current_dir(&fx.root)
-        .env("PATH", common::git::path_env_with(&[&bin]))
+        .env("PATH", common::git::path_env_with(&[bin]))
         .env("HOME", &fx.home)
         .env("USERPROFILE", &fx.home)
         .env("MOAI_TEST_HOST_MARKER", fx.home.join("host-started"))

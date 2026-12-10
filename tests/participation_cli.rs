@@ -72,7 +72,7 @@ impl World {
     }
 
     fn path_with_gh(&self) -> String {
-        common::git::path_env_with(&[&self.gh])
+        common::git::path_env_with(&[self.gh])
     }
 
     /// `moai <args>` with pipes, as a script runs it.

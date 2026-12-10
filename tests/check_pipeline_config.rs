@@ -39,7 +39,7 @@ fn path_with_git() -> String {
         .parent()
         .expect("the resolved git executable has a parent directory")
         .to_path_buf();
-    common::git::path_env_with(&[&dir])
+    common::git::path_env_with(&[dir])
 }
 
 /// REQ-8: in a repository whose only integration branch is the local `v4` and that has

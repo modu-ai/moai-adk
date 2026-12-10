@@ -509,7 +509,7 @@ fn run_lines(home: &Path, bin: &Path, lines: &Value) {
             .args(["-c", line])
             .clean_env()
             .env("HOME", home)
-            .env("PATH", common::git::path_env_with(&[&bin]))
+            .env("PATH", common::git::path_env_with(&[bin]))
             .current_dir(home)
             .output()
             .unwrap();
