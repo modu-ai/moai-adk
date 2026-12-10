@@ -1138,6 +1138,11 @@ finish() {
     "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
     PATH_SHOWN=""
     go_aside
+    # The language is recorded once the Go edition's file has been moved aside (go_aside
+    # above): a Go-era HOME state folder refuses every HOME write, so recording it before
+    # that move only printed a warning and left the language unrecorded. Still before the
+    # closing notice, so the last screen lines stay the notice.
+    record_language
     if [ -z "$PATH_SHOWN" ]; then
         case ":$PATH:" in
             *":$LINK_DIR:"*) ;;
@@ -1251,7 +1256,6 @@ main() {
     inspect
     place
     link_commands
-    record_language
     go_aside_ask
     install_skill
     finish

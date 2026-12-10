@@ -117,6 +117,12 @@ case "$1" in
     ;;
   --version) echo "moai @VERSION@ (rust)" ;;
   language-set)
+    # C-948: while the Go shim the guard names still sits on the file system, a HOME write is
+    # refused (what a real Go-era state folder does to `moai language-set --home`).
+    if [ -n "${FAKE_LANG_GUARD:-}" ] && [ -e "$FAKE_LANG_GUARD" ]; then
+      printf '{"ok":false,"error":{"kind":"internal","message":"refused while the Go edition owns the home"}}\n'
+      exit 1
+    fi
     if [ -n "${FAKE_LOG:-}" ]; then { for a in "$@"; do printf '%s\n' "$a"; done; echo --; } >> "$FAKE_LOG"; fi
     for a in "$@"; do :; done
     root="${FAKE_STATE_ROOT:-$state_root}"
@@ -1738,6 +1744,47 @@ fn the_ps1_installer_changes_nothing_under_pwsh_without_yes() {
     assert!(r.stdout.contains("was not changed"), "{}", r.text());
     assert!(r.stdout.contains("Move-Item -LiteralPath"), "{}", r.text());
     assert!(!r.stdout.contains("[y/N]"), "{}", r.text());
+}
+
+/// C-948 (the fourth criterion): with a Go `moai` first on PATH — a Go-era home — the install
+/// records the conversation language without the "could not record" warning: the recording
+/// runs after `finish` moved the Go file aside, when the home no longer refuses a write.
+#[test]
+fn the_language_is_recorded_after_the_go_file_moved_aside() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let g = go_on_path(&f, true);
+    // The Go shim doubles as the guard: the fake language-set refuses while it still
+    // exists — what a real Go-era state folder does to a HOME write.
+    let first = g.shim.to_string_lossy().into_owned();
+    let guard = g.shim.to_string_lossy().into_owned();
+    let r = f.run_sh_env(
+        &["--yes", "--language", "en"],
+        &[
+            ("FAKE_GEN", "go"),
+            ("FAKE_FIRST_PATH", first.as_str()),
+            ("FAKE_LANG_GUARD", guard.as_str()),
+            ("PATH", g.path.as_str()),
+        ],
+    );
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(
+        !g.shim.exists(),
+        "the Go moai moved aside: {:?}",
+        g.backups()
+    );
+    assert!(
+        f.language_file().exists(),
+        "the language is recorded once the Go file is gone: {}",
+        r.text()
+    );
+    assert!(
+        !r.stdout.contains("Could not record"),
+        "no could-not-record warning: {}",
+        r.stdout
+    );
 }
 
 /// AC-8 (REQ-9): the PowerShell installer carries the same flow and the same name rule. This
