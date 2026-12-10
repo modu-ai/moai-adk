@@ -2,5 +2,6 @@
 //! port of the Python `tools/mutate.py` library surface, `smoke` proves the
 //! core pieces on this host. The ported Python test modules join as later
 //! `mod` items of this crate.
+mod mutate_compiler_test;
 mod runner;
 mod smoke;
