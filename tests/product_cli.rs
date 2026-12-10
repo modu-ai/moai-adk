@@ -1239,7 +1239,10 @@ fn launcher_default_claude() {
         (v["host"].clone(), v["role"].clone()),
         (json!("claude"), Value::Null)
     );
-    assert_eq!(v["env_keys"], json!([]));
+    assert_eq!(
+        v["env_keys"],
+        json!(["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"])
+    );
     let v = launched(&launcher(&["cc", "--name", "lane-1", "--dry-run"], None));
     assert_eq!(
         v["argv"],
@@ -1372,6 +1375,7 @@ fn launcher_glm_requires_token_name_only() {
     assert_eq!(
         v["env_keys"],
         json!([
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_BASE_URL",
             "API_TIMEOUT_MS",
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -1380,7 +1384,6 @@ fn launcher_glm_requires_token_name_only() {
             "ANTHROPIC_DEFAULT_FABLE_MODEL",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_AUTH_TOKEN",
             "Z_AI_API_KEY"
         ])
