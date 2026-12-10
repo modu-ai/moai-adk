@@ -410,13 +410,17 @@ pub(crate) fn plain_absolute(path: &Path) -> PathBuf {
 }
 
 /// [`plain_absolute`]'s string-level half, without the canonicalize: the verbatim
-/// prefixes stripped, everything else as it was.
+/// prefixes stripped, everything else as it was. A path whose bytes are not UTF-8
+/// carries no verbatim prefix (the prefix is ASCII), so it goes back exactly as it
+/// was instead of through a lossy string.
 pub(crate) fn plain_of(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
+    let Some(text) = path.as_os_str().to_str() else {
+        return path.to_path_buf();
+    };
     let stripped = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         format!(r"\\{rest}")
     } else {
-        text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+        text.strip_prefix(r"\\?\").unwrap_or(text).to_string()
     };
     PathBuf::from(stripped)
 }
@@ -440,6 +444,17 @@ mod plain_of_tests {
             plain_of(std::path::Path::new("/tmp/w/a.txt")),
             PathBuf::from("/tmp/w/a.txt")
         );
+    }
+
+    /// A path with non-UTF-8 bytes has no verbatim prefix, so it must come back with
+    /// its bytes exactly as they were — never through a lossy string.
+    #[cfg(unix)]
+    #[test]
+    fn plain_of_keeps_a_non_utf8_path_exactly_as_it_was() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let raw = std::path::Path::new(OsStr::from_bytes(b"/tmp/w/\xff\xfe.txt"));
+        assert_eq!(plain_of(raw), raw.to_path_buf());
     }
 }
 
