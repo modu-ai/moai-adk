@@ -1233,9 +1233,10 @@ fn gate_the_checker_lists_keep_their_entries() {
 // follows it by SPEC-20261209-release-install-archives, revision 2), and every target prints the
 // same four environment values right after the checkout of the pinned commit.
 
-/// The `timeout` the release workflow gives each target check, and the build job's limit: the
-/// macOS check gets 90 minutes (SPEC-20261208-release-check-macos-limit) and the Windows check
-/// 90 as well (SPEC-20261209-release-install-archives, revision 2); Linux keeps 30.
+/// The `timeout` the release workflow gives each target check, and the build job's limit: all
+/// three target checks get 90 minutes (macOS by SPEC-20261208-release-check-macos-limit, Windows
+/// by SPEC-20261209-release-install-archives revision 2, and Linux raised to match by card C-917
+/// after release run 48398445067's Linux check job hit the 30-minute limit mid-set).
 #[test]
 fn release_gives_the_macos_and_windows_checks_ninety_minutes() {
     let (_, doc) = workflow(RELEASE);
@@ -1247,7 +1248,7 @@ fn release_gives_the_macos_and_windows_checks_ninety_minutes() {
             .unwrap_or_else(|| panic!("release.yml has no job {name}"))
     };
     for (name, minutes) in [
-        ("check-linux-x86_64", 30),
+        ("check-linux-x86_64", 90),
         ("check-macos-arm64", 90),
         ("check-windows-x86_64", 90),
     ] {
