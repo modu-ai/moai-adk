@@ -3,7 +3,7 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "3d7bb103b8d8e3e829d15cb6b134d3e22e14bfce"
+source_blob: "8b80e134f7b9599df59b1d6546e4457722ee5d91"
 ---
 
 このページはコマンドの完全な一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています。同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にも置かれていて（プレースホルダー版とセットです）、このページとヘルプがずれることはあり得ません。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます。その起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
