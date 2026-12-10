@@ -2,6 +2,11 @@
 //! break and runs them. Temporary git repositories and fake `cargo`, `python3` and `rustfmt`
 //! scripts only: the real tools, the real HOME and the machine's heavy slots are never used.
 //! The fake `python3` is there to show that no step calls it.
+//!
+//! The fakes are extensionless `#!/bin/sh` scripts, which Windows cannot start: a test that needs
+//! a fake tool to run and succeed is `#[cfg(unix)]` (as the sibling check-affected files are), and
+//! the helpers only those tests use are allowed to sit unused on Windows (C-977).
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -392,6 +397,7 @@ fn a_folder_inside_the_repository_reads_the_repository_root() {
 /// The step logs go below the caller's build folder, never into a `target/` of the repository,
 /// and no step calls `python3` (SPEC-20261123-rust-scans-before-ready REQ-3).
 #[test]
+#[cfg(unix)]
 fn the_step_logs_go_to_the_callers_target_folder_and_no_step_calls_python() {
     let fx = Fixture::new(false, &[("src/update_models.rs", "// b\n")]);
     let tools = Tools::new(&["cargo", "python3", "rustfmt"]);
@@ -440,6 +446,7 @@ fn a_project_without_a_scan_list_says_scans_none() {
 // SPEC-20261124-ready-receipt-followup AC-4: a `--lane` run says so in its summary line, right
 // after `scans=`, and a bare run writes the line as before.
 #[test]
+#[cfg(unix)]
 fn the_summary_line_says_a_lane_run() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let slots = slot_dir();
@@ -486,6 +493,7 @@ fn list_reads_only_and_shows_the_selection() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_failed_step_with_keep_going_does_not_stop_the_rest_and_the_summary_says_fail() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let tools = Tools::new(&["cargo", "python3", "rustfmt"]);
@@ -561,6 +569,7 @@ fn keys(line: &str) -> Vec<&str> {
 /// summary names the first failed one right before the result and has no word for a step that
 /// did not run.
 #[test]
+#[cfg(unix)]
 fn a_failed_cheap_step_stops_before_the_heavy_steps() {
     let fx = Fixture::new(
         true,
@@ -618,6 +627,7 @@ fn a_failed_cheap_step_stops_before_the_heavy_steps() {
 /// REQ-1 with the three kinds of cheap step: a real trailing-space `git diff --check` failure,
 /// an operation-file format check whose program cannot start (127) and a real `bash -n` failure.
 #[test]
+#[cfg(unix)]
 fn every_kind_of_cheap_failure_stops_the_run() {
     let slots = slot_dir();
     let slot = slots.path().to_string_lossy().to_string();
@@ -661,6 +671,7 @@ fn every_kind_of_cheap_failure_stops_the_run() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_program_that_cannot_start_is_127_and_a_refused_slot_keeps_its_code() {
     let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// b\n")]);
     // No fake `rustfmt` on the path: the step cannot start.
@@ -794,6 +805,7 @@ const OPS_FIX: &str = "cargo fmt --all && rustfmt --edition 2021 src/ops/alpha.r
 /// The one command `--list` names formats the changed `src/ops` files too, so a lane that ran it
 /// once passes `ops_rustfmt` on its first run.
 #[test]
+#[cfg(unix)]
 fn the_listed_format_command_passes_ops_rustfmt_on_the_first_run() {
     let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// UNFORMATTED\n")]);
     let tools = formatting_tools();
@@ -815,6 +827,7 @@ fn the_listed_format_command_passes_ops_rustfmt_on_the_first_run() {
 /// An unformatted `src/ops` file still fails `ops_rustfmt`; the step's log and record name the
 /// command that fixes it, and the check itself changes no file.
 #[test]
+#[cfg(unix)]
 fn an_unformatted_ops_file_still_fails_and_the_log_names_the_fix() {
     let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// UNFORMATTED\n")]);
     let tools = formatting_tools();
@@ -853,6 +866,7 @@ fn a_failed_fmt_step_names_the_fix() {
 
 /// A changed path the shell would read is quoted, so the printed command runs nothing else.
 #[test]
+#[cfg(unix)]
 fn the_format_command_quotes_a_path_the_shell_would_read() {
     let odd = "src/ops/a'$(touch pwned).rs";
     let fx = Fixture::new(false, &[(odd, "// UNFORMATTED\n")]);
@@ -873,6 +887,7 @@ fn the_format_command_quotes_a_path_the_shell_would_read() {
 /// nextest `test` step gets `-j 4` and no other step does, and libtest gets `RUST_TEST_THREADS=4`
 /// on the `test` step alone.
 #[test]
+#[cfg(unix)]
 fn the_summary_names_the_thread_cap_and_only_the_test_step_gets_it() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let slots = slot_dir();
@@ -923,6 +938,7 @@ fn the_summary_names_the_thread_cap_and_only_the_test_step_gets_it() {
 /// REQ-1: a knob the caller set is kept — no `-j` over nextest's, no env over libtest's — and the
 /// summary shows the caller's value.
 #[test]
+#[cfg(unix)]
 fn a_thread_knob_the_caller_set_is_kept() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let slots = slot_dir();
