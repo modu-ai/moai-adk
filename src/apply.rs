@@ -68,13 +68,20 @@ pub fn relative_ok(s: &str) -> bool {
 }
 
 pub fn root_of(root: &Path) -> Result<PathBuf> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = canonical_plain(root).map_err(|_| "project directory unavailable")?;
     if !root.is_dir() {
         return Err("project must be a directory".into());
     }
-    Ok(plain_root(root))
+    Ok(root)
+}
+
+/// `canonicalize` with the Windows verbatim prefix stripped (SPEC-20261210-windows-plain-root):
+/// every place that resolves a project root and then joins repo-relative forward-slash targets
+/// onto it uses this one helper, because a verbatim path with a `/` in it is a syntax error for
+/// the Windows metadata calls (os error 123). The same location either way; on macOS and Linux
+/// the canonical path comes back exactly as it arrived.
+pub(crate) fn canonical_plain(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize().map(plain_root)
 }
 
 /// The Windows verbatim prefixes a canonical path can carry, stripped exactly once at the
@@ -111,6 +118,11 @@ fn plain_root(root: PathBuf) -> PathBuf {
 /// Resolves a repo-relative target and refuses symlinks on the target or any ancestor
 /// below the project root (moved from agents.rs, messages unchanged).
 pub fn target(root: &Path, rel: &str) -> Result<PathBuf> {
+    // A root that reaches here still verbatim (a caller that canonicalized it on its own, or a
+    // test that handed in a canonical temporary folder) would turn the slash in `rel` into
+    // os error 123 on Windows (SPEC-20261210-windows-plain-root REQ-1).
+    let root = plain_root(root.to_path_buf());
+    let root = root.as_path();
     let path = root.join(rel);
     let mut cursor = path.clone();
     loop {
@@ -120,7 +132,7 @@ pub fn target(root: &Path, rel: &str) -> Result<PathBuf> {
             }
             Ok(_) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(format!("target metadata unavailable ({e})")),
+            Err(e) => return Err(metadata_unavailable(&e, &cursor)),
         }
         match cursor.parent() {
             Some(parent) if parent.starts_with(root) && parent != root => cursor = parent.into(),
@@ -173,8 +185,16 @@ fn read_within(path: &Path, limit: u64, named_size: bool) -> Result<Option<Vec<u
             .map(Some)
             .map_err(|_| "target read failed".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("target metadata unavailable ({e})")),
+        Err(e) => Err(metadata_unavailable(&e, path)),
     }
+}
+
+/// The refusal of a target whose metadata cannot be read: the system error and, since the
+/// Windows os error 123 run could not say where it happened, the path that failed
+/// (SPEC-20261210-windows-plain-root REQ-3). The `target metadata unavailable` prefix is what
+/// `contract::classify` reads as an `io` error.
+pub(crate) fn metadata_unavailable(e: &std::io::Error, path: &Path) -> String {
+    format!("target metadata unavailable ({e}) at {}", path.display())
 }
 
 fn cross_device(e: &std::io::Error) -> bool {
@@ -1613,6 +1633,60 @@ mod tests {
         assert_eq!(
             plain_root_text(r"C:\Users\x\project"),
             r"C:\Users\x\project"
+        );
+    }
+
+    /// SPEC-20261210-windows-plain-root AC-1: a real canonical directory comes back in the
+    /// plain form, so a repo-relative forward-slash target joined onto it is "not found" and
+    /// never a syntax error (os error 123 on a verbatim path). The same location as the
+    /// canonical path on every OS.
+    #[test]
+    fn canonical_plain_returns_a_root_that_takes_a_slash_join() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonical_plain(dir.path()).unwrap();
+        assert!(
+            !root.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix kept: {root:?}"
+        );
+        let missing = root.join("manifests/profile-baseline.json");
+        let err = fs::symlink_metadata(&missing).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{err}");
+        assert_eq!(
+            root.canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+        assert!(canonical_plain(&dir.path().join("absent")).is_err());
+    }
+
+    /// SPEC-20261210-windows-plain-root AC-1: `target` hands back a path without the verbatim
+    /// prefix even when its root arrives with one, so the slash targets stay valid on Windows.
+    #[test]
+    fn canonical_plain_target_keeps_no_verbatim_prefix_when_the_root_arrives_with_one() {
+        let verbatim = Path::new(r"\\?\C:\moai-test-root-that-does-not-exist");
+        let path = target(verbatim, "manifests/profile-baseline.json").unwrap();
+        assert!(
+            !path.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix kept: {path:?}"
+        );
+        assert!(path.ends_with("profile-baseline.json"));
+    }
+
+    /// SPEC-20261210-windows-plain-root AC-3: the refusal names the path and still reads as `io`.
+    #[test]
+    fn target_metadata_message_names_the_path_and_keeps_the_io_classification() {
+        let error = std::io::Error::from_raw_os_error(5);
+        let message = metadata_unavailable(&error, Path::new("project/manifests/profile.json"));
+        assert!(
+            message.starts_with("target metadata unavailable ("),
+            "{message}"
+        );
+        assert!(
+            message.contains("project/manifests/profile.json"),
+            "{message}"
+        );
+        assert_eq!(
+            crate::contract::classify(&message),
+            crate::contract::Kind::Io
         );
     }
 }

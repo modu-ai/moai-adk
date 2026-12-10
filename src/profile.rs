@@ -870,9 +870,7 @@ fn validate(p: &Profile) -> Result<()> {
 /// Resolves a path under `.moai-cli/` and refuses symlinks on the state directory or
 /// the path itself.
 fn state_path(root: &Path, rel: &str) -> Result<PathBuf> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     if !root.is_dir() {
         return Err("project must be a directory".into());
     }
@@ -885,7 +883,7 @@ fn state_path(root: &Path, rel: &str) -> Result<PathBuf> {
             }
             Ok(_) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(format!("target metadata unavailable ({e})")),
+            Err(e) => return Err(crate::apply::metadata_unavailable(&e, path)),
         }
     }
     Ok(full)
@@ -906,9 +904,7 @@ pub const PROFILE_MISSING: &str = "project profile missing";
 /// marker may be missing, e.g. a worktree where the marker is ignored by git); otherwise the
 /// layout's own folder, exactly as before.
 fn read_dir(root: &Path) -> Result<&'static str> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     let own = crate::state_root::dir(&root);
     let regular = |dir: &str| {
         let folder = root.join(dir);
@@ -975,8 +971,7 @@ fn read_target(root: &Path) -> Result<PathBuf> {
     let own = target(root)?;
     let dir = read_dir(root)?;
     if dir == crate::state_root::MOAI_DIR && crate::state_root::dir(root) != dir {
-        Ok(root
-            .canonicalize()
+        Ok(crate::apply::canonical_plain(root)
             .map_err(|_| "project directory unavailable")?
             .join(dir)
             .join("project.yaml"))
@@ -1012,9 +1007,7 @@ fn profile_bytes(root: &Path) -> Result<Option<Vec<u8>>> {
 /// else refuses the read, naming both files and both ids (the delta audit's N3). One profile,
 /// or two that agree, is fine; a rust layout owns `.moai` outright and has no twin to check.
 fn mixed_layout_ids(root: &Path) -> Result<()> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     // A rust layout owns `.moai` outright: the earlier folder is legacy data, not a twin, and
     // the check lives only where both files exist (the mixed branch of `read_dir`).
     if crate::state_root::dir(&root) == crate::state_root::MOAI_DIR {
@@ -1062,7 +1055,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
             .map(Some)
             .map_err(|_| "target read failed".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("target metadata unavailable ({e})")),
+        Err(e) => Err(crate::apply::metadata_unavailable(&e, path)),
     }
 }
 fn read_baseline(root: &Path) -> Result<Option<Value>> {
