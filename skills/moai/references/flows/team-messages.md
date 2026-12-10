@@ -11,7 +11,7 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 | Dispatch | leader | agent | `DISPATCH <card> ready head=<integration tip>` and the scope; the instruction lives in the message, never after `/moai agent` |
 | Question | agent | leader | `QUESTION <card> blocked head=<its head>`; the same text is a `LANE-BLOCKED kind=decision` note on the card |
 | Answer | leader | agent | `ANSWER <card> <state> head=<its head>`; the decision is a note on the card |
-| Audit request | leader | auditor agent | `AUDIT-REQUEST <card> ready head=<head to audit>`, the caps and the check result to cite |
+| Audit request | ledger event | auditor agent | no message: the `card.audit_assigned` event that `card submit` (or the leader's `card assign`) writes wakes `moai card wait --as reviewer`; the head, the caps and the check result to cite are in the card's READY note |
 | Verdict | auditor agent | leader | `VERDICT <card> <pass or fail> head=<audited head>`; the verdict is recorded with `moai card verdict` |
 | Repair request | leader | author agent | `REPAIR <card> fail head=<audited head>`; the findings are a note on the card |
 | Landing notice | leader | agents concerned | `LANDED <card> landed head=<landed head>` after `moai card land` answered |

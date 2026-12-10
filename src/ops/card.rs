@@ -1111,24 +1111,36 @@ enum Action {
     /// finds the ledger busy counts as a poll that found nothing, and the timeout is counted from
     /// before the first read of the ledger. A wait started in the background with `&` from a
     /// shell that is not interactive ignores SIGINT (Ctrl-C); end it with SIGTERM
-    /// (`kill <pid>`).
+    /// (`kill <pid>`). With `--as reviewer` it waits for no note: it ends on the ledger event
+    /// that assigns an audit to this session (the one `card submit` writes), whatever the
+    /// card, and `--since` is then an event id (`--since 0` lists the assignments still open).
     Wait {
         /// A card to watch, `C-<n>` or `#<number>` as `card show` reads it (repeat, or join with
-        /// commas).
-        #[arg(long = "card", required = true, value_delimiter = ',')]
+        /// commas). Not with `--as`.
+        #[arg(
+            long = "card",
+            required_unless_present = "role",
+            conflicts_with = "role",
+            value_delimiter = ','
+        )]
         cards: Vec<String>,
+        /// Wait as a role for the events that call it, not for notes: `reviewer` (an audit
+        /// assigned to this session, the session id from `CLAUDE_CODE_SESSION_ID`).
+        #[arg(long = "as", value_parser = moai_cli::card::wait::role_arg)]
+        role: Option<String>,
         /// The longest wait: `<n>`, `<n>s`, `<n>m` or `<n>h`, 1 second to 12 hours.
         #[arg(long, value_parser = moai_cli::card::wait::timeout_arg)]
         timeout: u64,
         /// The time between two polls, written as `--timeout` is: 1 to 300 seconds (default 15).
         #[arg(long, value_parser = moai_cli::card::wait::every_arg)]
         every: Option<u64>,
-        /// Return only notes with a larger note id (default: the largest note id at the start).
+        /// Return only notes with a larger note id (default: the largest note id at the start);
+        /// with `--as`, only events with a larger event id.
         #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
         since: Option<i64>,
         /// Leave out the notes this author wrote, for example the lane's own name (repeat for
-        /// more).
-        #[arg(long = "not-author")]
+        /// more). Not with `--as`.
+        #[arg(long = "not-author", conflicts_with = "role")]
         not_authors: Vec<String>,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
@@ -2480,6 +2492,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         ),
         Action::Wait {
             cards,
+            role,
             timeout,
             every,
             since,
@@ -2495,6 +2508,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 every_secs: every.unwrap_or(moai_cli::card::wait::EVERY_DEFAULT_SECS),
                 since,
                 not_authors: &not_authors,
+                role: role.as_deref(),
             },
         ),
         Action::Note {

@@ -8,6 +8,10 @@
 //! with all of them (`outcome: "note"`); the timeout ends it with none (`outcome: "timeout"`).
 //! Nothing is printed while it waits, and nothing is written. The judgement is [`matching`], a
 //! function of plain rows, so its edges are tested without a ledger; [`wait`] reads the rows.
+//!
+//! `--as reviewer` is the event form of the same wait: it names no card and ends on the ledger
+//! event that calls the caller (the audit assignment `card submit` writes), see [`wait_as`]. The
+//! mark is then an event id, and [`assigned_to`] is the plain-row judgement.
 
 use super::input::{self, CardRef};
 use crate::ledger::{self, LedgerError};
@@ -107,13 +111,57 @@ pub fn matching<'a>(
 
 /// What `card wait` was asked, after the command line read it.
 pub struct WaitRequest<'a> {
-    /// The card names, `C-<n>` or `#<source number>`; at least one.
+    /// The card names, `C-<n>` or `#<source number>`; at least one, and none with `role`.
     pub cards: &'a [String],
     pub timeout_secs: u64,
     pub every_secs: u64,
-    /// The start mark; `None` takes the largest note id in the ledger.
+    /// The start mark; `None` takes the largest note id (or, with `role`, event id) in the ledger.
     pub since: Option<i64>,
     pub not_authors: &'a [String],
+    /// `--as <role>`: wait for the ledger events a role is called by, not for notes on cards
+    /// ([`ROLES`]).
+    pub role: Option<&'a str>,
+}
+
+/// The roles `--as` takes. A reviewer is called by the assignment of an audit
+/// (SPEC-20261209-auditor-auto-assign writes it at `card submit`, `card assign` overwrites it).
+pub const ROLES: &[&str] = &["reviewer"];
+
+/// `--as`: one of [`ROLES`], a usage error otherwise (as [`timeout_arg`]).
+pub fn role_arg(text: &str) -> Result<String> {
+    if ROLES.contains(&text) {
+        Ok(text.to_string())
+    } else {
+        Err(format!("write one of: {}", ROLES.join(", ")))
+    }
+}
+
+/// A `card.audit_assigned` event above the mark, as a poll reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssignedRow {
+    pub event_id: i64,
+    pub card_id: i64,
+    /// The one who wrote the assignment: `auto` at a submit, a session for `card assign`.
+    pub actor: String,
+    pub at: i64,
+    /// The session the audit was assigned to.
+    pub auditor: String,
+    /// The card's state now.
+    pub state: String,
+}
+
+/// The assignments that call `session`: above `mark`, naming it as the auditor (through the
+/// identity rule of the verdict writer, so a session id with or without its worktree key), on a
+/// card that is still in `review`. `rows` come in any order; the answer is by event id.
+pub fn assigned_to<'a>(rows: &'a [AssignedRow], session: &str, mark: i64) -> Vec<&'a AssignedRow> {
+    let mut found: Vec<&AssignedRow> = rows
+        .iter()
+        .filter(|row| row.event_id > mark)
+        .filter(|row| row.state == "review")
+        .filter(|row| crate::trailers::same_identity(&row.auditor, session))
+        .collect();
+    found.sort_by_key(|row| row.event_id);
+    found
 }
 
 fn refused(why: impl std::fmt::Display) -> String {
@@ -213,6 +261,60 @@ fn poll(home: &Path, project_id: &str, mark: i64) -> Result<Vec<Row>> {
     }
 }
 
+/// One poll for a reviewer: the assignments above `mark` that are still the card's newest and
+/// that no verdict followed (an audit that was judged needs no wake). Only the columns a wake
+/// prints leave the database. A ledger another process holds past [`POLL_BUSY`] is a poll that
+/// found nothing, as in [`poll`].
+fn poll_assigned(home: &Path, project_id: &str, mark: i64) -> Result<Vec<AssignedRow>> {
+    let read = || -> std::result::Result<Vec<AssignedRow>, LedgerError> {
+        let ledger = ledger::open::open_read_only_within(home, project_id, POLL_BUSY)?;
+        let mut stmt = ledger.conn().prepare(
+            "SELECT e.event_id, e.card_id, e.actor, e.at, \
+                    COALESCE(json_extract(e.payload, '$.auditor'), ''), c.state \
+               FROM event e JOIN card c ON c.card_id = e.card_id \
+              WHERE e.kind = ?1 AND e.event_id > ?2 \
+                AND NOT EXISTS (SELECT 1 FROM event n WHERE n.card_id = e.card_id \
+                                   AND n.kind = ?1 AND n.event_id > e.event_id) \
+                AND NOT EXISTS (SELECT 1 FROM event v WHERE v.card_id = e.card_id \
+                                   AND v.kind = ?3 AND v.event_id > e.event_id) \
+              ORDER BY e.event_id",
+        )?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![
+                    crate::ledger::workflow::AUDIT_ASSIGNED_KIND,
+                    mark,
+                    crate::ledger::workflow::VERDICT_KIND
+                ],
+                |r| {
+                    Ok(AssignedRow {
+                        event_id: r.get(0)?,
+                        card_id: r.get(1)?,
+                        actor: r.get(2)?,
+                        at: r.get(3)?,
+                        auditor: r.get(4)?,
+                        state: r.get(5)?,
+                    })
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    match read() {
+        Ok(rows) => Ok(rows),
+        Err(LedgerError::Busy) => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The session id of the caller, when the host gives one (as `card take` reads it).
+fn caller_session() -> Option<String> {
+    std::env::var("CLAUDE_CODE_SESSION_ID")
+        .or_else(|_| std::env::var("CODEX_THREAD_ID"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// The clock the wait reads and sleeps on. The command uses [`SystemClock`]; a test drives the
 /// wait with a clock it moves by hand, so what it checks about time is a count and not a measure.
 trait Clock {
@@ -297,8 +399,13 @@ pub fn wait(project: &Path, home: &Path, request: &WaitRequest) -> Result<Value>
     if !(1..=EVERY_MAX_SECS).contains(&request.every_secs) {
         return Err(refused("--every must be 1 to 300 seconds"));
     }
+    if let Some(role) = request.role {
+        return wait_as(project, home, request, role, caller_session().as_deref());
+    }
     if request.cards.is_empty() {
-        return Err(refused("name at least one card with --card"));
+        return Err(refused(
+            "name at least one card with --card, or a role with --as",
+        ));
     }
     let refs = request
         .cards
@@ -372,9 +479,153 @@ pub fn wait(project: &Path, home: &Path, request: &WaitRequest) -> Result<Value>
     }))
 }
 
+/// `card wait --as reviewer --timeout T [--every S] [--since N]`: the ledger event that calls the
+/// caller to audit a card, printed once. A reviewer holds no card, so it names none: the wait ends
+/// on the first `card.audit_assigned` event above the mark that names this session and is still
+/// the card's newest assignment, with no verdict after it (`outcome: "event"`; `timeout` with
+/// none). The mark is an event id (`--since`, else the largest event id at the start; `--since 0`
+/// lists every assignment still open for this session). Reads only, and needs no message tool: the
+/// event is the one `card submit` writes. It refuses a card name and `--not-author`, which belong
+/// to the note wait.
+fn wait_as(
+    project: &Path,
+    home: &Path,
+    request: &WaitRequest,
+    role: &str,
+    session: Option<&str>,
+) -> Result<Value> {
+    if !ROLES.contains(&role) {
+        return Err(refused(format!("--as takes one of: {}", ROLES.join(", "))));
+    }
+    if !request.cards.is_empty() || !request.not_authors.is_empty() {
+        return Err(refused(
+            "--as waits for the events that call a role: leave out --card and --not-author",
+        ));
+    }
+    let Some(session) = session else {
+        return Err(refused(
+            "--as needs the caller's session: the host sets CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID",
+        ));
+    };
+    if request.since.is_some_and(|n| n < 0) {
+        return Err(refused("--since must be 0 or more"));
+    }
+    let id = ledger::command::project_id_of(project)?;
+    let waited = run_wait(
+        &SystemClock,
+        Duration::from_secs(request.timeout_secs),
+        Duration::from_secs(request.every_secs),
+        || {
+            let ledger = ledger::open_read_only(home, &id).map_err(|e| match e {
+                LedgerError::Absent => super::command::ABSENT_HINT.to_string(),
+                other => other.to_string(),
+            })?;
+            match request.since {
+                Some(n) => Ok(n),
+                None => ledger
+                    .conn()
+                    .query_row("SELECT COALESCE(MAX(event_id), 0) FROM event", [], |r| {
+                        r.get(0)
+                    })
+                    .map_err(db),
+            }
+        },
+        |mark| {
+            let rows = poll_assigned(home, &id, *mark)?;
+            Ok(assigned_to(&rows, session, *mark)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<AssignedRow>>())
+        },
+    )?;
+    let mark = waited.start;
+    let rows = waited.rows;
+    let waited = waited.waited.as_secs();
+    // The head and base the audit is of come from the card's READY note, read once after the wake.
+    let ranges: Vec<Option<(String, Option<String>)>> = if rows.is_empty() {
+        Vec::new()
+    } else {
+        let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+        rows.iter()
+            .map(|row| {
+                super::auditor_candidates::ready_range(ledger.conn(), row.card_id)
+                    .ok()
+                    .flatten()
+                    .map(|r| (r.head, r.base))
+            })
+            .collect()
+    };
+    let items: Vec<Value> = rows
+        .iter()
+        .zip(ranges)
+        .map(|(row, range)| {
+            json!({
+                "card": input::card_name(row.card_id), "card_id": row.card_id,
+                "event_id": row.event_id, "kind": crate::ledger::workflow::AUDIT_ASSIGNED_KIND,
+                "actor": row.actor, "auditor": row.auditor, "created_at": row.at,
+                "head": range.as_ref().map(|r| r.0.clone()),
+                "base": range.as_ref().and_then(|r| r.1.clone()),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "action": "wait", "project_id": id, "role": role, "session": session,
+        "outcome": if items.is_empty() { "timeout" } else { "event" },
+        "mark": mark, "waited_secs": waited, "count": items.len(), "items": items,
+        "writes": false,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assigned(event_id: i64, card_id: i64, auditor: &str, state: &str) -> AssignedRow {
+        AssignedRow {
+            event_id,
+            card_id,
+            actor: "auto".to_string(),
+            at: 0,
+            auditor: auditor.to_string(),
+            state: state.to_string(),
+        }
+    }
+
+    const ME: &str = "11111111-2222-3333-4444-555555555555";
+    const OTHER: &str = "66666666-7777-8888-9999-000000000000";
+
+    #[test]
+    fn an_assignment_calls_only_the_named_session_on_a_card_in_review_above_the_mark() {
+        let rows = [
+            assigned(5, 1, ME, "review"),
+            assigned(6, 2, OTHER, "review"),
+            assigned(7, 3, ME, "ready"),
+            assigned(8, 4, ME, "review"),
+        ];
+        let ids = |mark: i64| -> Vec<i64> {
+            assigned_to(&rows, ME, mark)
+                .into_iter()
+                .map(|r| r.event_id)
+                .collect()
+        };
+        assert_eq!(ids(0), vec![5, 8]);
+        assert_eq!(ids(5), vec![8]);
+        assert_eq!(ids(8), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn the_worktree_key_of_an_assigned_identity_still_names_the_session() {
+        let rows = [assigned(5, 1, &format!("{ME}:0123456789ab"), "review")];
+        assert_eq!(assigned_to(&rows, ME, 0).len(), 1);
+        assert!(assigned_to(&rows, OTHER, 0).is_empty());
+    }
+
+    #[test]
+    fn a_role_word_is_checked_before_the_ledger_is_read() {
+        assert_eq!(role_arg("reviewer").unwrap(), "reviewer");
+        assert!(role_arg("auditor").is_err());
+        assert!(role_arg("").is_err());
+    }
 
     fn row(card_id: i64, note_id: i64, author: &str, line: &str, done: bool) -> Row {
         Row {

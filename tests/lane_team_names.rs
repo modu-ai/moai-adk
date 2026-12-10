@@ -240,7 +240,7 @@ fn the_message_table_and_its_rules_are_in_the_reference_file() {
         "| Dispatch | leader | agent |",
         "| Question | agent | leader |",
         "| Answer | leader | agent |",
-        "| Audit request | leader | auditor agent |",
+        "| Audit request | ledger event | auditor agent |",
         "| Verdict | auditor agent | leader |",
         "| Repair request | leader | author agent |",
         "| Landing notice | leader | agents concerned |",
