@@ -331,11 +331,11 @@ pub fn access_default(host: &str) -> Access {
 }
 /// The environment that points Claude Code at z.ai GLM. The set follows the Go tool's
 /// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout, the model each Claude alias maps
-/// to, the 1M context window of those models (Claude Code assumes 200K for an id it does not
-/// know) and the switch that strips Anthropic beta headers the proxy rejects. The opus, sonnet
+/// to and the 1M context window of those models (Claude Code assumes 200K for an id it does not
+/// know). The opus, sonnet
 /// and fable aliases map to `glm-5.4[1m]` by the user decision of 2026-11-23
 /// (SPEC-20261123-glm-54-model); haiku stays `glm-5.3-flash`, as no 5.4 flash model was named.
-pub const GLM_ENV: [(&str, &str); 9] = [
+pub const GLM_ENV: [(&str, &str); 8] = [
     ("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic"),
     ("API_TIMEOUT_MS", "3000000"),
     ("ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
@@ -344,8 +344,15 @@ pub const GLM_ENV: [(&str, &str); 9] = [
     ("ANTHROPIC_DEFAULT_FABLE_MODEL", "glm-5.4[1m]"),
     ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
     ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
-    ("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1"),
 ];
+
+/// The one environment pair every launch passes to its host process, whatever the host
+/// (`cc` or `glm`) and whatever the shape (plain, `-l`, `-a`; card C-938, decision log 174):
+/// Claude Code suppresses the experimental beta headers it sends to the Anthropic API, the
+/// ones proxy gateways and Bedrock or Vertex endpoints answer with 400s (official CHANGELOG
+/// entries 2.1.81, 2.1.123, 2.1.287, 2.1.319 and 2.1.328, read 2026-12-10 11:08 KST,
+/// sha256 533b0e861146…). `1` overrides any value the caller's environment carries.
+pub const HOST_ENV: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")];
 /// The z.ai MCP server reads the same key under this name; the launcher passes it along.
 pub const GLM_MCP_KEY_VAR: &str = "Z_AI_API_KEY";
 /// Taken from the caller's environment, else from a key file (#2359). The value is passed to
@@ -1196,7 +1203,7 @@ fn compose_resolved(
         });
         }
     }
-    let mut env_keys: Vec<&str> = Vec::new();
+    let mut env_keys: Vec<&str> = HOST_ENV.iter().map(|(k, _)| *k).collect();
     let mut key_source: Option<String> = None;
     // The moved-folder warning of the glm arm (REQ-5, REQ-6 of
     // SPEC-20261202-key-cli-usability): set only when the launch's own vault read fell
@@ -1387,6 +1394,10 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
             crate::glm_settings::Shell::host(),
         );
     }
+    // The host env every launch passes (card C-938, REQ-1): the pair list above holds `1`,
+    // and an `env` write lands after the child inherited the caller's environment, so a
+    // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses.
+    command.envs(HOST_ENV);
     let status = command
         .status()
         .map_err(|e| format!("cannot start {}: {e}", argv[0]))?;
