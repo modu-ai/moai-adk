@@ -158,11 +158,26 @@ pub fn scan_at(project: &Path, home: Option<&Path>, _now: i64) -> Result<Pick, S
 }
 
 /// The finished card whose recorded reservation worktree is the running folder's git worktree
-/// top: `done`, or a `hold` card a withdraw or a fold closed (REQ-5, D-3). `None` when no
+/// top: `done`, or a `hold` card a withdraw or a fold closed (REQ-5, D-3). The primary
+/// checkout of the repository never conflicts (SPEC-20261210-lane-start-primary-checkout
+/// REQ-1): lanes start there by default, and a done card that recorded it (the mo.ai.kr
+/// incident) must not block every start. `None` when no
 /// record matches, when the folder is no git worktree, or when the ledger cannot be read — a
 /// refusal needs its record. Reads only.
 pub fn finished_worktree_conflict(project: &Path) -> Option<(String, String)> {
     let running = crate::lane_registry::running_worktree()?;
+    // The primary checkout never conflicts (REQ-1): the judgment is git's own — the worktree
+    // whose git dir is the git common dir — through the repository's own helpers, and a
+    // judgment that cannot be made keeps today's refusal (REQ-2, the safe side).
+    let primary = crate::worktree_slot::common_dir(project)
+        .ok()
+        .and_then(|common| crate::worktree_slot::primary_of(&common).ok());
+    if primary
+        .as_deref()
+        .is_some_and(|primary| crate::worktree_slot::same(Path::new(running.as_str()), primary))
+    {
+        return None;
+    }
     let opened = open_ledger_at(project, None).ok()??;
     let mut stmt = opened
         .conn()
