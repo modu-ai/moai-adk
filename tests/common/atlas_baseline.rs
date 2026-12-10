@@ -232,7 +232,7 @@ pub fn load_inputs(root: &Path) -> Result<(Value, Files, Value), String> {
         if absolute
             || parts.len() < 2
             || parts[0] != "src"
-            || parts.iter().any(|part| *part == "..")
+            || parts.contains(&"..")
             || name.contains('\\')
             || posix_str(&parts, absolute) != *name
         {

@@ -111,7 +111,7 @@ pub fn select_answers(
             a["edge_id"]
                 .as_str()
                 .unwrap_or("")
-                .cmp(&b["edge_id"].as_str().unwrap_or(""))
+                .cmp(b["edge_id"].as_str().unwrap_or(""))
         });
         for edge in edges {
             // A returned node alone is not evidence of a connection to the query.
