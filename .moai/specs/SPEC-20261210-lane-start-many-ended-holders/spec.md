@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-lane-start-many-ended-holders
 title: "A lane start plans a fresh name over two or more ended holders, resumes by session id without a name, and never judges a running host as ended"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 선택(리더 채팅, 위임 결정 131, 긴급 수정 요청), 결정 로그 171행, 카드 노트 14154: 전부 기본값대로 승인, head 0c4f013a5e5f06d4b5f8301346e1e33091c5494c"
+  digest: sha256:f62c9af5ff4ce51283a5a4d9df0b457c37bd589b6330f2e607a0da3b3f002b33
 ---
 
 # A lane start plans a fresh name over two or more ended holders, resumes by session id without a name, and never judges a running host as ended
