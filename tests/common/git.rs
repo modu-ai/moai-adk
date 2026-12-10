@@ -119,7 +119,7 @@ fn path_tail() -> Vec<PathBuf> {
     vec![
         git_dir,
         root.join("System32"),
-        root,
+        root.clone(),
         root.join("System32").join("Wbem"),
         root.join("System32").join("WindowsPowerShell").join("v1.0"),
     ]
