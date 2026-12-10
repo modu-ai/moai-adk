@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-early-card-gates
 title: "card take and scope judge the range early: wide globs are refused, overlaps name the blocker, and a tier 2 floor path asks for the SPEC first"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 선택(리더 채팅, 사용자 결정 202-2·위임 결정 131), 결정 로그 204행, 카드 노트 14275: 전부 기본값대로 승인, head 1bcf16e4bc08ab2e195f7ef9d2bcaa1f78671ccd"
+  digest: sha256:ecfd5b506eb387bce79705d9d49c0fe3b03b5c34b35f47da986fb49247676f4b
 ---
 
 # card take and scope judge the range early: wide globs are refused, overlaps name the blocker, and a tier 2 floor path asks for the SPEC first
