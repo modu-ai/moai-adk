@@ -76,3 +76,14 @@ approval:
 | D-2 | `-r <세션 id>`의 재개 이름은 세션 등록부(session·previous_sessions)의 등록 이름이에요; 등록부에 없는 id만 이유를 적고 거절해요 | 리더 디스패치 기본값(기준 2); 등록부가 레인 이름의 진실이에요 | `--name` 요구로 되돌려요 |
 | D-3 | 런처 종료 증명이 호스트 세션 기록의 pid를 함께 봐요 — `process_exit_proven`과 같은 판정, 읽기 실패는 보수 쪽 | 리더 디스패치 기본값(기준 3); 호스트가 도는 동안 세션은 끝나지 않았어요 | 검사를 빼요 |
 | D-4 | 안내 문구는 실제 실행한 런처를 적어요(glm이면 moai glm); 문구 함수가 런처 이름을 인자로 받아요 | 리더 디스패치 기본값(기준 4) | 고정 문구로 되돌려요 |
+
+## Result
+
+- 수정 head: `2f31382e8624cfbb13ba25ff270ee0ffb7be64b0` (브랜치 `spec/lane-start-many-ended-holders-20261210`, 승인 전사 커밋은 `a30d5a9a2d13bbedda90750a4e2b0fc47adfe40d`, 초안은 `0c4f013a5e5f06d4b5f8301346e1e33091c5494c`). 변경은 SPEC 파일과 `src/main.rs`, `src/card/resume_pick.rs`, `src/card/early_reclaim.rs`, `src/lane_registry.rs`, `tests/launcher_resume_cli.rs`예요.
+- AC-1: met — RED 먼저: 두 끝난 보유자 픽스처에서 이름 없는 `-a` 드라이런이 매 카드 한 줄씩 나열해 거절(오늘 동작). 수정 뒤 `two_ended_holders_start_a_fresh_name_with_a_counted_notice` PASS: exit 0, 새 이름 `agent-lydia` 계획, 첫 줄이 "2 ended holders"와 재개 명령 `moai cc -a -r <sid>`을 적고 목록에 C-1·C-2를 적어요.
+- AC-2: met — RED: `a_resume_by_session_id_takes_the_registry_name`(오늘은 `--name` 요구 거절). GREEN: 등록부 이름 `agent-priscilla`로 재개, `--resume <sid>` 유지. `a_resume_by_an_unregistered_id_is_refused_with_the_reason` GREEN: 등록부에 없는 id는 "no registry entry names session sess-unknown" 이유로 거절, 아무것도 시작 안 해요.
+- AC-3: met — RED: `a_running_host_process_keeps_the_holder_from_the_pick`(오늘은 살아 있는 호스트도 후보로 재개). GREEN: pid가 도는 호스트 기록이 있으면 후보에서 빠지고 새 이름 `agent-noah`로 계획돼요. `an_unreadable_host_records_folder_is_never_a_proof` GREEN: 읽을 수 없는 records 폴더는 증명이 아니에요(안전 쪽).
+- AC-4: met — `many_ended_holders_bound_the_listing_to_the_first_few` PASS: 5명의 끝난 보유자에서 첫 줄이 "5"를 적고 목록은 C-1·C-2·C-3만(C-4·C-5는 없어요).
+- AC-5: met — `env -u CLAUDE_CODE_SESSION_ID moai check affected --card f3200811a4d1c23892a35c3d64ec40439bdf2ed5..2f31382e8624cfbb13ba25ff270ee0ffb7be64b0` → `check-affected base=2cce5a279749 head=2f31382e8624 targets=67 scans=listed:17 selection=card card_by=area:lane,module:card_early_reclaim,module:card_resume_pick,module:lane_registry,units:card::early_reclaim,units:card::resume_pick,units:lane_registry test-threads=5 diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0 test=0 base_from=f3200811a4d1 scan_s=7s fast_s=304s slow_s=42s result=PASS`(수신증 `target/check-affected-2f31382e8624`, 재사용 줄 없음). 선정에는 launcher_role_flags·launcher_resume_cli·session_lane_check_cli가 들어왔고 launcher_machine_names_cli는 선정 밖이라 heavy slot으로 따로: 11 passed, exit 0. `launcher_resume_cli` 전체 28 passed(RED 확인 포함).
+- AC-6: met — `the_notice_names_the_launcher_that_runs` PASS: glm 드라이런의 첫 줄이 `moai glm -a -r <sid>`를 적고 `moai cc` 문구는 없어요.
+- 남은 것: 카드 기준 6(설치본에서 기본 체크아웃의 `--dry-run`이 끝난 보유자 둘 이상일 때 새 이름을 계획)은 리더가 새 설치본(빌드 115 이상) 설치 뒤 확인하는 몫이라 레인 증거 밖이에요.
