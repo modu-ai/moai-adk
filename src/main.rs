@@ -127,7 +127,21 @@ struct LaunchOpts {
     agent: bool,
     /// Session name (none by default; `-l` names it `leader-<project name>`, `-a` takes a name chosen
     /// at random among the free `agent-<english name>`; with a role flag this name replaces those and is held on this machine the same way).
-    #[arg(long)]
+    /// `-n` is the short form of `--name`; when one run spells a name with both spellings, both
+    /// must spell the same one.
+    // The two spellings are collected as occurrences and collapsed by `collapsed_session_name`,
+    // because clap's default `Set` action would silently keep the last value.
+    #[arg(
+        id = "name",
+        short = 'n',
+        long = "name",
+        value_name = "NAME",
+        action = clap::ArgAction::Append
+    )]
+    name_occurrences: Vec<String>,
+    /// The one session name the launch reads, collapsed from `name_occurrences` at the top of
+    /// `launch` (SPEC-20261210-launcher-name-ownership REQ-2); no parsed argument fills it.
+    #[arg(skip)]
     name: Option<String>,
     /// Main model (default `opus`).
     #[arg(long)]
@@ -1241,9 +1255,17 @@ enum Command {
         role: String,
         #[arg(long, default_value = "claude")]
         host: String,
-        /// Session display name, e.g. leader or agent-3 (passed as `--name`).
-        #[arg(long)]
-        name: String,
+        /// Session display name, e.g. leader or agent-3 (passed as `--name`). `-n` is the short
+        /// form of `--name`; when one run spells a name with both spellings, both must spell the
+        /// same one (SPEC-20261210-launcher-name-ownership REQ-2).
+        #[arg(
+            short = 'n',
+            long = "name",
+            value_name = "NAME",
+            action = clap::ArgAction::Append,
+            required = true
+        )]
+        name: Vec<String>,
         #[arg(long, default_value = "opus")]
         model: String,
         #[arg(long, default_value = "medium")]
@@ -1287,6 +1309,23 @@ fn plan_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     moai_cli::contract::typed_json(&bytes)
 }
 
+/// The one session name the `-n`/`--name` occurrences of a launcher run name
+/// (SPEC-20261210-launcher-name-ownership REQ-2): none when neither spelling came, the one name
+/// when both spell the same, and a refusal naming the flag pair when they spell two. clap's
+/// default `Set` action would silently keep the last value, so both spellings are collected as
+/// occurrences and collapsed here.
+fn collapsed_session_name(names: &[String]) -> Result<Option<String>, String> {
+    match names {
+        [] => Ok(None),
+        [only] => Ok(Some(only.clone())),
+        [first, rest @ ..] if rest.iter().all(|n| n == first) => Ok(Some(first.clone())),
+        _ => Err(
+            "`-n` and `--name` name two different sessions: give the same name to both, or only one"
+                .into(),
+        ),
+    }
+}
+
 /// Builds the session request for the launcher syntax (REQ-00F-01..04): a plain host session
 /// with no role (#2053), or, with `-l` or `-a`, a named session in the bypass whose first input
 /// is `/moai leader` or `/moai agent` (SPEC-20261125-agent-team-session-names, reversing the
@@ -1298,6 +1337,15 @@ fn launch(
     prompt: Option<String>,
 ) -> Result<serde_json::Value, String> {
     use moai_cli::session::{launch_settings, AdvisorSource};
+    // SPEC-20261210-launcher-name-ownership REQ-2: the `-n` short form and `--name` must spell
+    // one name; the refusal happens before anything else reads the name, so a disagreeing run
+    // starts nothing.
+    o.name = collapsed_session_name(&o.name_occurrences)?;
+    // SPEC-20261210-launcher-name-ownership REQ-10: the name the caller gave themselves, read
+    // before any resume handling derives or picks one — only a `--name`/`-n` spelling renames
+    // a resumed conversation's registry entry; a lane-shaped resume id and the automatic pick
+    // do not.
+    let explicit_name = o.name.clone();
     // REQ-12: both role flags, or a PROMPT beside one, are refused before anything starts.
     if o.leader && o.agent {
         return Err("`-l` (--leader) and `-a` (--agent) cannot be used together: start one session for each".into());
@@ -1355,11 +1403,15 @@ fn launch(
                         o.name = Some(name);
                         None
                     }
+                    // REQ-10 (SPEC-20261210-launcher-name-ownership): an id resume can rename
+                    // the conversation's registry entry by naming a different free name; the
+                    // picker and `--continue` name no conversation the launcher could look up,
+                    // so for them only the recorded name works.
                     Ok(None) => Some(format!(
-                        "a resumed lane keeps its own name and no registry entry names session {id}: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had"
+                        "a resumed lane keeps its own name and no registry entry names session {id}: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had, or another free name to rename its registry entry"
                     )),
                     Err(_) => Some(format!(
-                        "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had"
+                        "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had, or another free name to rename its registry entry"
                     )),
                 }
             }
@@ -1424,7 +1476,9 @@ fn launch(
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
     // or `agent-<name>`, and the name is looked up machine-wide without making anything (REQ-5,
     // REQ-8); the claim itself is made further down, after every refusal that takes no lock. A
-    // `--name` beside a role flag is looked up the same way (D-3).
+    // `--name` beside a role flag is looked up the same way (D-3). The name is also refused when
+    // its ownership record names another project (SPEC-20261210-launcher-name-ownership REQ-6,
+    // REQ-8).
     let mut alternatives: Vec<String> = Vec::new();
     let machine_wide = first_input.is_some();
     if machine_wide {
@@ -1433,16 +1487,42 @@ fn launch(
             .map_err(|_| "the current directory is unreadable".to_string())?;
         let home = moai_cli::home_workdir::home()?;
         let plan = match o.name.take() {
-            Some(name) => plan_fixed(&home, &name)?,
-            None if o.leader => plan_fixed(&home, &moai_cli::session::leader_session_name(&here))?,
+            Some(name) => plan_fixed(&home, &here, &name)?,
+            None if o.leader => {
+                plan_fixed(&home, &here, &moai_cli::session::leader_session_name(&here))?
+            }
             None => {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs() as i64);
                 let picked = moai_cli::session::agent_candidates(&here, now)?;
-                plan_lane(&home, without_holder_names(&here, picked)?)?
+                plan_lane(&home, &here, without_holder_names(&here, picked)?)?
             }
         };
+        // SPEC-20261210-launcher-name-ownership REQ-10, REQ-11 (AC-5): a `-a` resume that names
+        // the conversation with an explicit `--name`/`-n` different from the name its registry
+        // entry records renames that entry and resumes under the new name — the card
+        // reservation is the ownership, not the name (D-5), so the ledger is untouched. A new
+        // name another project owns or a launcher holds refused above in `plan_fixed` without
+        // renaming (REQ-11); one another entry of this clone holds, and a name the registry
+        // rules refuse, refuse in the rename itself, also without renaming. Only an id resume
+        // names a conversation the launcher can look up (the picker and `--continue` do not),
+        // a resume no entry records has no recorded name to compare, and the dry run renames
+        // nothing, like every write of a launch.
+        if o.agent && !o.dry_run && explicit_name.is_some() {
+            if let Some(moai_cli::session::Resume::Id(id)) = &resume {
+                if let Ok(recorded) = moai_cli::lane_registry::launcher_trace_of_session(&here, id)
+                {
+                    if recorded.name != plan.name {
+                        moai_cli::lane_registry::rename_session(&here, id, &plan.name)?;
+                        eprintln!(
+                            "moai: renamed {} to {} (the card reservation stays)",
+                            recorded.name, plan.name
+                        );
+                    }
+                }
+            }
+        }
         // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME
         // refuses the launch here, before the first launch initializes the folder. A preview and
         // a name that takes no lock answer as before.
@@ -1716,6 +1796,10 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     "host {host} is not available on `session`; use `moai cc|glm`"
                 ));
             }
+            // SPEC-20261210-launcher-name-ownership REQ-2: `-n` is the short form here too, and
+            // the two spellings of one run must spell one name. The field is required, so the
+            // collapse always names one.
+            let name = collapsed_session_name(&name)?.expect("`session` requires `--name`");
             session_launch(
                 &SessionRequest {
                     role: Some(role),
