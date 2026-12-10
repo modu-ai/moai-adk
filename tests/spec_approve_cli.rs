@@ -1,0 +1,580 @@
+//! `moai spec approve` (SPEC-20261210-spec-approve): the leader gate (REQ-3), the digest
+//! recomputed from the SPEC as of `--head` (REQ-1), and the one invocation that writes the
+//! USER-DECISION note, the decisions-log row and the approval block (REQ-2), then `--apply`,
+//! which inserts the block into the working-tree SPEC.
+//!
+//! Every test runs on a temporary HOME and a throwaway git repository: `git init` first, its
+//! `.git` checked before anything else, `GIT_DIR` removed, and the ledger, the registry and the
+//! log are all inside the temporary HOME's own tree. The real HOME and the real repository are
+//! never read or written.
+#![cfg(unix)]
+
+mod common;
+
+use common::home::TempHome;
+use moai_cli::ledger;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
+/// The registered leader session and another session that holds no leader entry.
+const S_LEADER: &str = "11111111-0000-4000-8000-000000000001";
+const S_OTHER: &str = "22222222-0000-4000-8000-000000000002";
+const ID: &str = "SPEC-20261210-approve-demo";
+/// The leader entry's name: `leader-<project name>` (`session-register --names`).
+const LEADER_NAME: &str = "leader-demo";
+/// This repository's configured decisions-log path (SPEC Non-goals).
+const LOG_REL: &str = "docs/decisions-2026-11-08.md";
+/// The decision basis the tests quote, as the leader quotes the user's chat.
+const BASIS: &str = "사용자 결정 202-3(SPEC 승인을 명령 하나로)";
+
+const SPEC: &str = "---\n\
+id: SPEC-20261210-approve-demo\n\
+title: \"Approve demo\"\n\
+status: draft\n\
+revision: 1\n\
+created: 2026-12-10\n\
+branch: task/spec-approve-demo\n\
+---\n\
+\n\
+# Approve demo\n\
+\n\
+## Intent\n\
+\n\
+명령 하나가 승인 기록을 쓰는 일을 검증하는 픽스처예요.\n\
+\n\
+## Docs\n\
+\n\
+none: the command's own help is the user document; no README behaviour changes\n\
+\n\
+## Requirements\n\
+\n\
+- REQ-1: `moai spec approve` shall recompute the approval digest from the file as of the given head and proceed only when it equals the given digest · failure: on a mismatch the command refuses, prints both values, and writes nothing\n\
+- REQ-2 (REQ-1): IF the digests match, THEN one invocation shall write the card note, the decisions-log row and the approval block · failure: a failure of any one write aborts the rest with their states named\n\
+- REQ-3 (REQ-1): IF the caller is not the registered leader or the decision basis is missing, THEN the command shall refuse before recomputing anything · failure: none\n\
+\n\
+## Acceptance\n\
+\n\
+- AC-1 (REQ-1): a matching digest writes all three records; a different one prints both values and writes nothing · verify: cargo nextest run --locked --offline --test spec_approve_cli\n\
+- AC-2 (REQ-2): the apply form inserts the block and the digest of `spec show` still matches · verify: cargo nextest run --locked --offline --test spec_approve_cli\n\
+- AC-3 (REQ-3): a non-leader session and a missing decision basis are refused before any recomputation · verify: cargo nextest run --locked --offline --test spec_approve_cli\n\
+\n\
+## Scope\n\
+\n\
+- write: src/spec_doc.rs\n\
+- write: src/main.rs\n\
+- forbidden: .github/**\n\
+\n\
+## Plan\n\
+\n\
+1. 테스트를 먼저 쓰고, 그다음 명령을 만들어요.\n\
+\n\
+## Interview\n\
+\n\
+- Q1: 이 SPEC을 승인하나요? → A: 승인(픽스처 승인, 결정 202-3의 예시 행)\n";
+
+const LOG: &str = "# 사용자 결정 기록 (2026-11-08)\n\
+\n\
+| 시각(KST) | 주제 | 결정 | 적용 Issue | 비고 |\n\
+| --- | --- | --- | --- | --- |\n\
+| 09:0x(12-09) | 첫 결정 | 픽스처의 첫 행 | #1 | 테스트 |\n";
+
+/// `(exit code, envelope)` of `moai spec ARGS --project P` as `session`.
+fn spec(world: &World, session: &str, args: &[&str]) -> (Option<i32>, Value) {
+    let out = world.spec_out(session, args);
+    (out.status.code(), envelope(&out))
+}
+
+fn envelope(out: &Output) -> Value {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "stdout is not JSON ({e}): {} / {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+/// Asserts the success envelope and unwraps its `result`.
+fn result(out: &Output) -> Value {
+    assert_eq!(out.status.code(), Some(0), "{}", text(out));
+    let v = envelope(out);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    v["result"].clone()
+}
+
+/// Asserts the refusal envelope (exit 1) and returns the error message.
+fn refusal(out: &Output) -> String {
+    assert_eq!(out.status.code(), Some(1), "{}", text(out));
+    let v = envelope(out);
+    assert_eq!(v["ok"], json!(false), "{v}");
+    v["error"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{} / {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+/// `git` in `dir` as a fixture author, with no git variable of the caller's environment.
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = common::git::command()
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+struct World {
+    home: TempHome,
+    project: PathBuf,
+    /// The commit the fixture's files are at; the head `spec approve` reads.
+    head: String,
+    /// The `approval_digest` `spec show` prints for the committed SPEC.
+    digest: String,
+    /// The card the approval names.
+    card: String,
+}
+
+impl World {
+    fn new() -> Self {
+        let home = TempHome::new();
+        let project = home.project("demo");
+        // Throwaway world, verified: the git folder exists before anything runs in it.
+        git(&project, &["init", "-q", "-b", "main"]);
+        assert!(project.join(".git").exists(), "git init made no .git");
+        ledger::register(home.path(), "demo").unwrap();
+        let spec_path = project
+            .join(moai_cli::spec_doc::SPECS_DIR)
+            .join(ID)
+            .join("spec.md");
+        fs::create_dir_all(spec_path.parent().unwrap()).unwrap();
+        fs::write(&spec_path, SPEC).unwrap();
+        fs::create_dir_all(project.join("docs")).unwrap();
+        fs::write(project.join(LOG_REL), LOG).unwrap();
+        git(&project, &["add", "-A"]);
+        git(&project, &["commit", "-q", "-m", "fixture: spec and log"]);
+        let head = git(&project, &["rev-parse", "HEAD"]);
+        // The committed tree is clean, so `decision append` accepts the log and the working
+        // tree's digest equals the head's.
+        let status = git(&project, &["status", "--porcelain"]);
+        assert!(status.is_empty(), "fixture tree is not clean: {status}");
+        // The card the approval names. `card add` answers its name.
+        let added = result(&Self::moai(
+            &home,
+            None,
+            &[
+                "card",
+                "add",
+                "--title",
+                "approve the spec",
+                "--scope",
+                "src/",
+                "--ac",
+                "it works",
+                "--project",
+                project.to_str().unwrap(),
+            ],
+        ));
+        let card = added["name"].as_str().unwrap().to_string();
+        // The registered leader entry: `session-register --mode leader` as the leader session.
+        let out = Self::moai(
+            &home,
+            Some(S_LEADER),
+            &[
+                "session-register",
+                project.to_str().unwrap(),
+                "--name",
+                LEADER_NAME,
+                "--mode",
+                "leader",
+            ],
+        );
+        assert!(out.status.success(), "session-register: {}", text(&out));
+        // The digest the leader quotes: `spec show` on the clean tree at `head`.
+        let (_, shown) = Self::spec_cli(&home, S_LEADER, &project, &["show", ID]);
+        assert_eq!(shown["ok"], json!(true), "{shown}");
+        let digest = shown["result"]["spec"]["approval_digest"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(digest.starts_with("sha256:"), "{digest}");
+        World {
+            home,
+            project,
+            head,
+            digest,
+            card,
+        }
+    }
+
+    fn moai(home: &TempHome, session: Option<&str>, args: &[&str]) -> Output {
+        let mut cmd: Command = home.command(args);
+        cmd.env_remove(SESSION_VAR)
+            .env_remove("CODEX_THREAD_ID")
+            .stdin(Stdio::null());
+        if let Some(s) = session {
+            cmd.env(SESSION_VAR, s);
+        }
+        cmd.output().expect("run moai")
+    }
+
+    fn spec_cli(home: &TempHome, session: &str, project: &Path, args: &[&str]) -> (Output, Value) {
+        let p = project.to_str().unwrap();
+        let mut all = vec!["spec"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--project", p]);
+        let out = Self::moai(home, Some(session), &all);
+        let v = envelope(&out);
+        (out, v)
+    }
+
+    fn p(&self) -> String {
+        self.project.to_str().unwrap().to_string()
+    }
+
+    /// `moai spec approve … --project P` as `session`, with the given digest.
+    fn approve(&self, session: &str, digest: &str, extra: &[&str]) -> Output {
+        let p = self.p();
+        let mut args = vec![
+            "spec",
+            "approve",
+            ID,
+            "--card",
+            &self.card,
+            "--head",
+            &self.head,
+            "--digest",
+            digest,
+            "--decision",
+            BASIS,
+            "--project",
+            &p,
+        ];
+        args.extend_from_slice(extra);
+        Self::moai(&self.home, Some(session), &args)
+    }
+
+    fn spec_out(&self, session: &str, args: &[&str]) -> Output {
+        let p = self.p();
+        let mut all = vec!["spec"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--project", &p]);
+        Self::moai(&self.home, Some(session), &all)
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn notes(&self) -> i64 {
+        self.count("SELECT count(*) FROM card_note")
+    }
+
+    fn last_note_body(&self) -> String {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row(
+                "SELECT body FROM card_note ORDER BY note_id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    fn log_bytes(&self) -> Vec<u8> {
+        fs::read(self.project.join(LOG_REL)).unwrap()
+    }
+
+    fn spec_bytes(&self) -> Vec<u8> {
+        fs::read(
+            self.project
+                .join(moai_cli::spec_doc::SPECS_DIR)
+                .join(ID)
+                .join("spec.md"),
+        )
+        .unwrap()
+    }
+
+    /// A digest value that is well formed and wrong: `sha256:` plus 64 hex digits.
+    fn other_digest(&self) -> String {
+        let hex = self.digest.trim_start_matches("sha256:");
+        let flipped: String = hex
+            .chars()
+            .map(|c| if c == '0' { '1' } else { '0' })
+            .collect();
+        assert_ne!(flipped, hex);
+        format!("sha256:{flipped}")
+    }
+}
+
+/// The first line the note must carry: card, SPEC, revision, the digest, and the shape the
+/// flow's messages match (`USER-DECISION <card> <SPEC-ID> rev <n> approved — approval_digest …`).
+fn user_decision_line(card: &str, rev: u32, digest: &str) -> String {
+    format!("USER-DECISION {card} {ID} rev {rev} approved — approval_digest {digest}")
+}
+
+/// SPEC-20261210-spec-approve AC-1: on a digest that matches the head's, one invocation writes
+/// the USER-DECISION note, one decisions-log row and the approval block text.
+#[test]
+fn ac1_matching_digest_writes_note_log_and_block() {
+    let w = World::new();
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    let r = result(&out);
+    assert_eq!(r["action"], json!("approve"), "{r}");
+    assert_eq!(r["approval_digest"], json!(w.digest), "{r}");
+    // The card note: one row, kind decision, the fixed first line, the basis under it.
+    assert_eq!(w.notes(), notes + 1, "one note was written");
+    let body = w.last_note_body();
+    let line = user_decision_line(&w.card, 1, &w.digest);
+    assert!(
+        body.starts_with(&format!("{line}\n")),
+        "the note's first line is the USER-DECISION line: {body}"
+    );
+    assert!(body.contains(&format!("- 근거: {BASIS}")), "{body}");
+    // The decisions log: exactly one row appended after the fixture's row, and it names the
+    // digest, the card and the basis.
+    let new_log = w.log_bytes();
+    assert!(
+        new_log.starts_with(&log) && new_log.len() > log.len(),
+        "the log grew at its end"
+    );
+    let added = String::from_utf8(new_log[log.len()..].to_vec()).unwrap();
+    assert_eq!(added.matches('\n').count(), 1, "one row: {added}");
+    assert!(added.starts_with("| "), "{added}");
+    assert!(added.contains(&w.digest), "{added}");
+    assert!(added.contains(&w.card), "{added}");
+    assert!(added.contains(BASIS), "{added}");
+    // The approval block in the answer: the one frontmatter line the lane's SPEC takes, with
+    // the digest and the basis inside. `at` is a clock value, so only its shape is pinned.
+    let block = r["approval_block"].as_str().unwrap().to_string();
+    assert!(
+        block.starts_with("approval: {by: user, at: ") && block.ends_with("}"),
+        "{block}"
+    );
+    assert!(block.contains(&format!("basis: \"{BASIS}\"")), "{block}");
+    assert!(
+        block.contains(&format!("digest: \"{}\"", w.digest)),
+        "{block}"
+    );
+    // The answer names the apply command the lane runs next.
+    assert_eq!(
+        r["apply_command"],
+        json!(format!("moai spec approve --apply {ID} --card {}", w.card)),
+        "{r}"
+    );
+    // Nothing touched the SPEC file or the note count beyond what the run wrote.
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// SPEC-20261210-spec-approve AC-1: on a digest that differs from the head's, the command
+/// refuses, prints both values, and writes nothing — no note, no log row, no block.
+#[test]
+fn ac1_a_mismatch_prints_both_digests_and_writes_nothing() {
+    let w = World::new();
+    let wrong = w.other_digest();
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    let out = w.approve(S_LEADER, &wrong, &[]);
+    let message = refusal(&out);
+    assert!(
+        message.contains(&w.digest),
+        "both values printed: {message}"
+    );
+    assert!(message.contains(&wrong), "both values printed: {message}");
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// SPEC-20261210-spec-approve AC-3: a session the registered leader entry does not name is
+/// refused before anything is recomputed — it learns nothing about the digest state, and a
+/// wrong digest changes nothing about that answer.
+#[test]
+fn ac3_a_non_leader_is_refused_before_any_recompute() {
+    let w = World::new();
+    let wrong = w.other_digest();
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    for digest in [&w.digest, wrong.as_str()] {
+        let out = w.approve(S_OTHER, digest, &[]);
+        let message = refusal(&out);
+        assert!(
+            message.contains(LEADER_NAME),
+            "the refusal names the gate: {message}"
+        );
+        assert!(
+            !message.contains("sha256:"),
+            "a non-leader learns nothing about digest state: {message}"
+        );
+    }
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// SPEC-20261210-spec-approve AC-3: a call without `--decision` is refused (a usage error,
+/// exit 2) before anything runs, and nothing is written.
+#[test]
+fn ac3_a_missing_decision_is_refused() {
+    let w = World::new();
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    let p = w.p();
+    let out = World::moai(
+        &w.home,
+        Some(S_LEADER),
+        &[
+            "spec",
+            "approve",
+            ID,
+            "--card",
+            &w.card,
+            "--head",
+            &w.head,
+            "--digest",
+            &w.digest,
+            "--project",
+            &p,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    let v = envelope(&out);
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// SPEC-20261210-spec-approve AC-2: `--apply` inserts the approval block into the working-tree
+/// SPEC, and `spec show` afterwards recomputes the same approval digest (covered as
+/// `decisions`). A second apply changes nothing.
+#[test]
+fn ac2_apply_inserts_the_block_and_show_keeps_the_digest() {
+    let w = World::new();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    let r = result(&out);
+    let block = r["approval_block"].as_str().unwrap().to_string();
+    let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(apply["ok"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["action"], json!("apply"), "{apply}");
+    assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
+    let file = w.spec_bytes();
+    let file = String::from_utf8(file).unwrap();
+    assert!(
+        file.contains(&format!("{block}\n")),
+        "the block is in the frontmatter: {file}"
+    );
+    // `spec show` after the insertion: same approval digest, the record covered as decisions.
+    let (_, shown) = World::spec_cli(&w.home, S_OTHER, &w.project, &["show", ID]);
+    assert_eq!(shown["result"]["spec"]["approval_digest"], json!(w.digest));
+    assert_eq!(
+        shown["result"]["spec"]["approval"]["digest"],
+        json!(w.digest)
+    );
+    assert_eq!(
+        shown["result"]["spec"]["approval_covers"],
+        json!("decisions"),
+        "{shown}"
+    );
+    // Applying again writes nothing: the record is already the block.
+    let (_, again) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(again["ok"], json!(true), "{again}");
+    assert_eq!(again["result"]["applied"], json!(false), "{again}");
+    let after = String::from_utf8(w.spec_bytes()).unwrap();
+    assert_eq!(after, file, "the second apply changed nothing");
+}
+
+/// SPEC-20261210-spec-approve AC-2: `--apply` refuses when the working tree's recomputed digest
+/// no longer matches the recorded one, and writes nothing.
+#[test]
+fn ac2_apply_refuses_when_the_tree_no_longer_matches() {
+    let w = World::new();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    result(&out);
+    let before = w.spec_bytes();
+    // An uncovered-looking edit still moves the digest: one word more in REQ-1's behavior.
+    let changed = String::from_utf8(before.clone()).unwrap().replacen(
+        "equals the given digest ·",
+        "equals the given digest exactly ·",
+        1,
+    );
+    assert_ne!(changed, String::from_utf8(before.clone()).unwrap());
+    let changed_bytes = changed.into_bytes();
+    fs::write(
+        w.project
+            .join(moai_cli::spec_doc::SPECS_DIR)
+            .join(ID)
+            .join("spec.md"),
+        &changed_bytes,
+    )
+    .unwrap();
+    let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    let message = {
+        let out_status = apply["ok"].as_bool();
+        assert_eq!(out_status, Some(false), "{apply}");
+        apply["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(message.contains(&w.digest), "both values named: {message}");
+    // Untouched by the refused apply: the file is byte-identical to what this test itself
+    // wrote just before it, `before` being only the pre-edit baseline of that write.
+    assert_eq!(w.spec_bytes(), changed_bytes, "the SPEC file is untouched");
+}
+
+/// SPEC-20261210-spec-approve AC-2: `--apply` without `--card` finds the approval note through
+/// the card that names the SPEC (`card spec`); with no link it refuses and names the way out.
+#[test]
+fn apply_finds_the_note_through_the_card_link() {
+    let w = World::new();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    let r = result(&out);
+    let block = r["approval_block"].as_str().unwrap().to_string();
+    // No card names the SPEC yet: the apply refuses and says to pass --card.
+    let (_, none) = spec(&w, S_OTHER, &["approve", "--apply", ID]);
+    assert_eq!(none["ok"], json!(false), "{none}");
+    let message = none["error"]["message"].as_str().unwrap().to_string();
+    assert!(message.contains("--card"), "{message}");
+    // The card names the SPEC (`card spec <card> <id>`), and the plain apply finds the note
+    // through the link: the block lands, and `spec show` keeps the digest.
+    let card_spec = World::moai(
+        &w.home,
+        Some(S_OTHER),
+        &["card", "spec", &w.card, ID, "--project", &w.p()],
+    );
+    assert!(card_spec.status.success(), "{}", text(&card_spec));
+    let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID]);
+    assert_eq!(apply["ok"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
+    let file = String::from_utf8(w.spec_bytes()).unwrap();
+    assert!(file.contains(&format!("{block}\n")), "{file}");
+    let (_, shown) = World::spec_cli(&w.home, S_OTHER, &w.project, &["show", ID]);
+    assert_eq!(shown["result"]["spec"]["approval_digest"], json!(w.digest));
+}

@@ -177,6 +177,47 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Records the user's approval of one SPEC, or applies the recorded block
+    ///
+    /// Records the user's approval of one SPEC in one invocation (SPEC-20261210-spec-approve).
+    /// Without `--apply` the calling session must be the registered leader (`session-register
+    /// --mode leader`); the command then recomputes the SPEC's `approval_digest` from the file
+    /// as of `--head`, compares it with `--digest`, and on a match appends one row to the
+    /// user-decisions log and writes the `USER-DECISION` note on `--card`; the answer carries
+    /// the approval block text and the `--apply` command that inserts it. A digest mismatch,
+    /// a non-leader session or a missing `--decision` refuses and writes nothing; the gate runs
+    /// first, so a non-leader learns nothing about the digest state. With `--apply` the approval
+    /// note is found through the card (the one given, else every card that names the SPEC), the
+    /// working tree's digest is compared with the recorded one, and the approval block is
+    /// inserted into the SPEC's frontmatter; a second apply changes nothing.
+    Approve {
+        /// The SPEC id.
+        id: String,
+        /// The card the approval is recorded on (C-number). Required without `--apply`.
+        #[arg(long, required_unless_present = "apply")]
+        card: Option<String>,
+        /// The 40-hex commit the digest was read at. Required without `--apply`.
+        #[arg(long, required_unless_present = "apply")]
+        head: Option<String>,
+        /// The `approval_digest` `spec show` printed for that head. Required without `--apply`.
+        #[arg(long, required_unless_present = "apply")]
+        digest: Option<String>,
+        /// The decision basis, quoted from the user's chat. Required without `--apply`.
+        #[arg(long, required_unless_present = "apply")]
+        decision: Option<String>,
+        /// Insert the recorded approval block into the working-tree SPEC.
+        #[arg(long)]
+        apply: bool,
+        /// The user-decisions log the approval row is appended to, relative to the project root.
+        #[arg(long, default_value = "docs/decisions-2026-11-08.md")]
+        log: PathBuf,
+        /// The project folder.
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME whose ledger is written and read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
 }
 
 pub const OPERATION: &str = "spec";
@@ -250,6 +291,28 @@ pub fn run(args: Args) -> Result<Value, String> {
             generation,
             home: home.as_deref(),
             get: |name: &str| std::env::var(name).ok(),
+        }),
+        Action::Approve {
+            id,
+            card,
+            head,
+            digest,
+            decision,
+            apply,
+            log,
+            project,
+            home,
+        } => moai_cli::spec::approve::run(&moai_cli::spec::approve::Request {
+            project: &project,
+            id: &id,
+            card: card.as_deref(),
+            head: head.as_deref(),
+            digest: digest.as_deref(),
+            basis: decision.as_deref(),
+            log: &log,
+            home: home.as_deref(),
+            apply,
+            session: moai_cli::lane_registry::running_session().as_deref(),
         }),
     }
 }
