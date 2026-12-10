@@ -50,7 +50,7 @@ fn fx() -> Fx {
 fn env_for(home: &Path, extra: &[(&str, &str)]) -> Env {
     env_with(
         &[
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", &common::git::path_env()),
             ("HOME", home.to_str().unwrap()),
             ("LANG", "en_US.UTF-8"),
             ("TERM", "xterm-256color"),
@@ -223,7 +223,7 @@ fn a_korean_project_profile_keeps_the_english_summary() {
     fs::create_dir_all(&fake).unwrap();
     fs::write(fake.join("claude"), "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(fake.join("claude"), fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:/usr/bin:/bin", fake.display());
+    let path = common::git::path_env_with(&[&fake]);
     let cc = piped_with(
         BIN,
         &project,
@@ -385,7 +385,7 @@ fn capture_error(name: &str, home: &Path, tty: bool, exe: &str, extra: &[(&str, 
     all.extend_from_slice(extra);
     let env = env_with(
         &[
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", &common::git::path_env()),
             ("HOME", home.to_str().unwrap()),
             ("LANG", "en_US.UTF-8"),
             ("TERM", "xterm-256color"),

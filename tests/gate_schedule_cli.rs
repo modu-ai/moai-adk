@@ -45,8 +45,8 @@ fn run_with(
     bin_first: Option<&Path>,
 ) -> (i32, Value) {
     let path = match bin_first {
-        Some(b) => format!("{}:/usr/bin:/bin", b.display()),
-        None => "/usr/bin:/bin".into(),
+        Some(b) => common::git::path_env_with(&[b]),
+        None => common::git::path_env(),
     };
     // A flag given in `extra` replaces the fixed one.
     let fixed: Vec<&str> = FIXED
@@ -509,7 +509,7 @@ fn run_lines(home: &Path, bin: &Path, lines: &Value) {
             .args(["-c", line])
             .clean_env()
             .env("HOME", home)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", common::git::path_env_with(&[&bin]))
             .current_dir(home)
             .output()
             .unwrap();

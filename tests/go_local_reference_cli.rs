@@ -157,7 +157,7 @@ impl Fx {
         let mut child = self
             .home
             .command(args)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .envs(envs.iter().copied())
             .stdin(Stdio::piped())

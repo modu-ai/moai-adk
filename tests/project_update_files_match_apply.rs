@@ -63,7 +63,7 @@ impl Fx {
             .args(args)
             .clean_env()
             .env("HOME", &self.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

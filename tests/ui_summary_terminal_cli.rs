@@ -32,7 +32,7 @@ fn fx() -> Fx {
 
 fn env_of(home: &Path, extra: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = vec![
-        ("PATH".into(), "/usr/bin:/bin".into()),
+        ("PATH".into(), common::git::path_env()),
         ("HOME".into(), home.display().to_string()),
         ("LANG".into(), "en_US.UTF-8".into()),
         ("TERM".into(), "xterm-256color".into()),

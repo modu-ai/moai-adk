@@ -42,7 +42,7 @@ impl Fx {
             _tmp: tmp,
             root,
             home,
-            path: std::cell::RefCell::new("/usr/bin:/bin".to_string()),
+            path: std::cell::RefCell::new(common::git::path_env()),
         };
         git_ok(&fx.root, &["init", "-q", "-b", "main"]);
         let mut profile = json!({
@@ -2086,7 +2086,7 @@ impl Fx {
             "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = '{word}' ]; then\n    echo 'fatal: stub refuses {word}' >&2\n    exit {code}\n  fi\ndone\nexec /usr/bin/git \"$@\"\n"
         );
         common::write_executable(&dir.join("git"), &script);
-        *self.path.borrow_mut() = format!("{}:/usr/bin:/bin", dir.display());
+        *self.path.borrow_mut() = common::git::path_env_with(&[&dir]);
     }
 
     /// A `PATH` with no `git` on it.

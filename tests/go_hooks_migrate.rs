@@ -502,7 +502,7 @@ fn fake_moai(line: &str) -> (tempfile::TempDir, String) {
         &bin.join("moai"),
         &format!("#!/bin/sh\nprintf '%s\\n' '{line}'\n"),
     );
-    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let path = common::git::path_env_with(&[&bin]);
     (dir, path)
 }
 
@@ -570,7 +570,7 @@ fn no_moai_on_path_or_one_inside_the_project_still_applies() {
     fs::create_dir_all(&bin).unwrap();
     common::write_executable(&bin.join("moai"), "#!/bin/sh\necho moai-adk v3.2.1\n");
     let plan = go_hooks::plan(&root, None).unwrap();
-    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let path = common::git::path_env_with(&[&bin]);
     let out = go_hooks::apply_in(
         &root,
         None,

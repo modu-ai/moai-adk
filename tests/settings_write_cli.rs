@@ -83,7 +83,7 @@ impl World {
             .env("USERPROFILE", &self.home)
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.root.join("bin").display()),
+                common::git::path_env_with(&[&self.root.join("bin")]),
             )
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")

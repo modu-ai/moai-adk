@@ -322,7 +322,7 @@ fn the_settings_are_shown_as_text_and_no_command_is_run_to_apply_them() {
     assert_eq!(fs::read_to_string(&calls).unwrap(), "gh \ncurl \n");
     fs::remove_file(&calls).unwrap();
 
-    let search = format!("{}:/usr/bin:/bin", bin.path().display());
+    let search = common::git::path_env_with(&[bin.path()]);
     let env = [("PATH", search.as_str())];
     let mut answers = profile("github-flow");
     answers["ci"]["strict"] = json!("block");

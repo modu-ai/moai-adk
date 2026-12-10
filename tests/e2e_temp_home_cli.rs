@@ -80,7 +80,7 @@ impl World {
         let mut cmd = Command::new(&self.exe);
         cmd.args(args)
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", &self.home)
             .env("MOAI_ACCOUNT_HOME", &self.home)
             .env("LC_ALL", "C")

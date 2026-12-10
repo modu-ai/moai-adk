@@ -134,27 +134,27 @@ fn modern() -> World {
 
 impl World {
     fn dir(&self, name: &str) -> String {
-        format!("{}:/usr/bin:/bin", self.root.join(name).display())
+        common::git::path_env_with(&[&self.root.join(name)])
     }
     fn rust(&self) -> String {
         self.dir("rust")
     }
     /// A PATH with no `moai` on it.
     fn none(&self) -> String {
-        "/usr/bin:/bin".to_string()
+        common::git::path_env()
     }
     /// A PATH whose `moai` is inside the project (never run).
     fn inside(&self) -> String {
         let dir = self.project.join("bin");
         install_fake(&dir, RUST_FAKE);
-        format!("{}:/usr/bin:/bin", dir.display())
+        common::git::path_env_with(&[&dir])
     }
     /// A PATH whose `moai` is a copy of the binary under test.
     fn real(&self) -> String {
         let dir = self.root.join("real");
         fs::create_dir_all(&dir).unwrap();
         common::copy_executable(Path::new(common::MOAI_BIN), &dir.join("moai"));
-        format!("{}:/usr/bin:/bin", dir.display())
+        common::git::path_env_with(&[&dir])
     }
     fn path(&self, rel: &str) -> PathBuf {
         self.project.join(rel)

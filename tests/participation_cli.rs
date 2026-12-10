@@ -72,7 +72,7 @@ impl World {
     }
 
     fn path_with_gh(&self) -> String {
-        format!("{}:/usr/bin:/bin", self.gh.display())
+        common::git::path_env_with(&[&self.gh])
     }
 
     /// `moai <args>` with pipes, as a script runs it.
@@ -81,7 +81,7 @@ impl World {
             .args(args)
             .clean_env()
             .env("HOME", &self.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .current_dir(&self.project)
             .stdin(Stdio::null())
             .output()
@@ -524,7 +524,7 @@ mod update {
         let mut cmd = Command::new(&fx.exe);
         cmd.args(args)
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", &fx.home)
             .env("LC_ALL", "C")
             .current_dir(&fx.home);
@@ -592,7 +592,7 @@ mod update {
     fn watched(fx: &Installed, args: &[&str], env: &[(&str, &str)]) -> Terminal {
         let mut t = Terminal::new(&fx.exe)
             .args(args)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", &fx.home)
             .env("NO_COLOR", "1")
             .env("COLUMNS", "200")

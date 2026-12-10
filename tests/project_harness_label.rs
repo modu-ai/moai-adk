@@ -58,7 +58,7 @@ fn plan() -> Value {
         .args(["project-update-plan", root.to_str().unwrap()])
         .clean_env()
         .env("HOME", &home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()

@@ -36,7 +36,7 @@ impl Fx {
     fn env(&self, extra: &[(&str, &str)]) -> Env {
         env_with(
             &[
-                ("PATH", "/usr/bin:/bin"),
+                ("PATH", &common::git::path_env()),
                 ("HOME", self.home.to_str().unwrap()),
                 ("LANG", "en_US.UTF-8"),
                 ("TERM", "xterm-256color"),

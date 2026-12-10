@@ -550,7 +550,7 @@ fn run_flags(
     );
     let mut cmd = Command::new(crate::common::MOAI_BIN);
     cmd.clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -1121,7 +1121,7 @@ fn run_flags_with_file(f: &Fixture, obs: Value, flags: &[&str]) -> Value {
     fs::create_dir_all(&home).unwrap();
     let out = Command::new(crate::common::MOAI_BIN)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -1146,7 +1146,7 @@ fn run_flags_with_file(f: &Fixture, obs: Value, flags: &[&str]) -> Value {
 fn help_shows_the_observations_shape_and_an_example() {
     let out = Command::new(crate::common::MOAI_BIN)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .args(["lane-safe-to-reset", "--help"])
         .output()
         .unwrap();

@@ -80,7 +80,7 @@ fn plan(fx: &Fx, limit: Option<usize>) -> Value {
     // The binary runs through a temporary HOME with a clean environment, never the real one.
     let home = TempHome::new();
     let mut cmd = home.command(&["go-state-plan", fx.root.to_str().unwrap()]);
-    cmd.env("PATH", "/usr/bin:/bin").env("LC_ALL", "C");
+    cmd.env("PATH", common::git::path_env()).env("LC_ALL", "C");
     if let Some(n) = limit {
         cmd.env("MOAI_TEST_UNRECORDED_LIMIT", n.to_string());
     }

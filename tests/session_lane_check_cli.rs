@@ -50,7 +50,7 @@ impl Fixture {
             .current_dir(&self.repo)
             .clean_env()
             .env("HOME", &self.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
             .unwrap();
@@ -239,7 +239,7 @@ fn ac3_names_prints_the_names_of_this_project() {
         .current_dir(plain.path())
         .clean_env()
         .env("HOME", &f.home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CEILING_DIRECTORIES", plain.path().parent().unwrap())
         .output()
         .unwrap();
@@ -275,7 +275,7 @@ mod config_dir {
             .current_dir(&f.repo)
             .clean_env()
             .env("HOME", &f.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("MOAI_ACCOUNT_HOME", &f.home)
             .env("CLAUDE_CONFIG_DIR", config_dir);
