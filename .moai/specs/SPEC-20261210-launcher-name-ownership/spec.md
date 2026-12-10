@@ -84,3 +84,21 @@ approval: {by: user, at: 2026-12-10, basis: "사용자가 직접 요청한 수�
 | D-3 | plan_fixed도 소유를 검사해 명시적 이름도 다른 프로젝트 소유면 거절 | 기준 2의 목적(새로 겹치는 일 금지)은 수동 이름에도 적용되어야 성립; 재명명 재개가 실제 길 | plan_fixed를 잠금만 검사로 되돌림 |
 | D-4 | `-n`은 세션 이름 인자에만(cc·glm·레거시 session); 키 명령의 `--name`은 키 이름이라 제외 | 기준 1의 "런처 명령"은 세션 이름을 이름 붙이는 명령; 키 이름은 다른 개념 | 레거시 session에서 `-n`을 뺌 |
 | D-5 | 재명명 재개는 등록부 항목의 세션 이름만 바꾸고 카드 예약은 그대로 둔다 | 기준 3("소유는 예약이지 이름이 아니에요") | 재명명 대신 재개 거절 유지로 되돌림 |
+
+## Result
+
+구현은 계획 1~4단계를 이 브랜치의 커밋 여섯 개로 진행했다(순서대로): `b4367a37a920`(SPEC 초안), `2f95306369c4`(승인 기록 이관), `ffca2c7efe93`(1단계 — `-n` 단축형, REQ-2 동시 입력 검사, 도움말·골든), `5d859f5bbe2d`(2~3단계 — 소유 기록, plan_lane·plan_fixed 소유 검사, pid·시각을 알려주는 거절 문구), `b92457a32495`(4단계 — 등록부 이름 변경과 재명명 재개 연결), `0ccc98570202`(도움말 수정 — clap 인자 id를 `name`으로 고정하고 `-n` 한국어 문구 유지).
+
+- AC-1: met — `cargo test --offline --locked --test launcher_role_flags` 26 passed. `-n` 단축형과 `-n`+`--name` 동시 입력 거절을 고정한다.
+- AC-2: met — `cargo test --offline --locked --test help_layout` 14 passed(골든 갱신 후). 공유 골든 `tests/fixtures/help`는 `moai card line-lease … --path tests/fixtures/help -- env MOAI_HELP_GOLDEN_WRITE=1 cargo test --test help_layout`(exit 0)로 갱신했다.
+- AC-3: met — `cargo test --offline --locked --test launcher_machine_names_cli` 16 passed. 레드 퍼스트: 구현 전 6개 실패를 기록했다.
+- AC-4: met — 같은 `launcher_machine_names_cli` 16 passed. 소유·잠금 거절 메시지가 프로젝트·pid·시각과 재개 길을 이름붙인다.
+- AC-5: met — `cargo test --offline --locked --test session_lane_check_cli` 13 passed(이 중 6개가 이번 재명명 재개 테스트). 레드 퍼스트: 적색 실행 두 번.
+- AC-6: met — 첫 실행은 테스트 단계에서 FAILED(`help_rules::the_moved_groups_read_korean_in_their_help`: 도움말의 `occurrences` 필드가 clap 인자 id를 함께 바꿔 한국어 도움말 조회가 깨짐)였고, 인자 id를 `name`으로 고정한 수정(커밋 `0ccc98570202`) 뒤 재실행에서 PASS. 요약 줄: `check-affected base=bee208867e29 head=0ccc98570202 targets=57 scans=listed:1 selection=card … diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0 test=0 rerun_of=…/check-affected-b92457a32495 scan_s=11s fast_s=348s slow_s=102s rerun_unrun=slow result=PASS`(전체 줄은 `target/check-affected-0ccc98570202/summary.txt`).
+
+레인이 다시 돌린 확인도 모두 통과했다: `launcher_role_flags` 26, `launcher_machine_names_cli` 16, `session_lane_check_cli` 13, `home_write_scan` 37 — 전부 exit 0; clippy(`--all-targets`, `-D warnings`)도 exit 0.
+
+남은 것:
+- Windows·Linux 실측은 이 SPEC의 비목표(Non-goals)로 다음 릴리스 실행에서 측정한다 — 이번 제출 시점에 not_run으로 남겨 둔다(리더 지시).
+- 소유 기록의 해제·이전 명령은 아직 없다(SPEC 비목표 — 별도 카드). 코드에 `@cc:later`(src/session/machine_names.rs:171)로 표기했다.
+- 소유 기록이 이름 풀을 프로젝트 간에 나눠 갖는 문제의 원인 해결(소유 수명 또는 해제·이전 명령)은 docs/later.md에 기록됐고, 별도 카드로 열린다.
