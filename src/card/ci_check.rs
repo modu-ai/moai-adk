@@ -70,6 +70,8 @@ const MAX_POLL_FAILURES: u32 = 3;
 const MAX_SUMMARY_BYTES: u64 = 4096;
 /// How deep the summary finder walks into the downloaded artifacts.
 const SUMMARY_DEPTH: usize = 8;
+/// The folder of the receipt folder that holds the downloaded run artifacts.
+const DOWNLOAD_DIR: &str = "actions-artifacts";
 /// The remote the push goes to: the one the card's candidate branch lives on. The landing's
 /// push-remote rules do not apply to a `candidate/**` name.
 const REMOTE: &str = "origin";
@@ -492,12 +494,27 @@ fn build_receipt(
     owner: &str,
     repo: &str,
     run_id: u64,
+    conclusion: &str,
     out: &Path,
     head: &str,
 ) -> Result<String> {
-    download_artifacts(gh_bin, owner, repo, run_id, out)?;
-    let summary = find_summary(out)?;
+    // The artifacts go to a folder of their own that this call empties first, so the summary
+    // read is always the run's: a receipt that an earlier local check left in `out` is never
+    // taken for it.
+    let downloaded = out.join(DOWNLOAD_DIR);
+    if downloaded.exists() {
+        fs::remove_dir_all(&downloaded)
+            .map_err(|e| format!("cannot clear {}: {e}", downloaded.display()))?;
+    }
+    download_artifacts(gh_bin, owner, repo, run_id, &downloaded)?;
+    let summary = find_summary(&downloaded)?;
     let line = insert_runner_word(&summary, RUNNER_WORD)?;
+    // A run that did not succeed never yields a PASS receipt.
+    if conclusion != "success" && line.split(' ').any(|w| w == "result=PASS") {
+        return Err(format!(
+            "the run {run_id} concluded `{conclusion}` but its summary says result=PASS"
+        ));
+    }
     let named = line
         .split(' ')
         .find_map(|w| w.strip_prefix("head="))
@@ -947,7 +964,7 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
     match stop {
         Stop::Completed { run, conclusion } => {
             let run_id = run["id"].as_u64().unwrap_or(0);
-            match build_receipt(&gh_bin, &owner, &repo, run_id, &out, &head) {
+            match build_receipt(&gh_bin, &owner, &repo, run_id, &conclusion, &out, &head) {
                 Ok(line) => {
                     // REQ-4: the run ended, pass or fail; the branch goes.
                     let deleted = delete_branch(project, &branch);
@@ -1269,7 +1286,7 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
-        let line = build_receipt(gh.to_str().unwrap(), "o", "r", 7, &out, HEAD).unwrap();
+        let line = build_receipt(gh.to_str().unwrap(), "o", "r", 7, "success", &out, HEAD).unwrap();
         assert!(line.contains(" runner=actions-linux result=PASS"), "{line}");
         assert!(
             line.starts_with("check-affected base=fedcba098765"),
@@ -1280,7 +1297,11 @@ mod tests {
             format!("{line}\n")
         );
         // The step logs the artifact carried stay in the same folder (REQ-2).
-        assert!(out.join("card-check").is_dir(), "{:?}", fs::read_dir(&out));
+        assert!(
+            out.join(DOWNLOAD_DIR).join("card-check").is_dir(),
+            "{:?}",
+            fs::read_dir(&out)
+        );
     }
 
     /// A run whose artifact summary names another head is no receipt of this head: the line is
@@ -1298,7 +1319,8 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
-        let why = build_receipt(gh.to_str().unwrap(), "o", "r", 7, &out, HEAD).unwrap_err();
+        let why =
+            build_receipt(gh.to_str().unwrap(), "o", "r", 7, "success", &out, HEAD).unwrap_err();
         assert!(why.contains("ffffffffffff"), "{why}");
     }
 
@@ -1313,8 +1335,54 @@ mod tests {
         fs::write(&gh, "#!/bin/sh\nexit 0\n").unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
-        let why = build_receipt(gh.to_str().unwrap(), "o", "r", 7, &out, HEAD).unwrap_err();
+        let why =
+            build_receipt(gh.to_str().unwrap(), "o", "r", 7, "success", &out, HEAD).unwrap_err();
         assert!(why.contains("no summary.txt"), "{why}");
+    }
+
+    /// A receipt an earlier local check left in the folder is never read for the run: a run that
+    /// uploaded nothing is no receipt even beside a PASS summary of the same head, and the
+    /// run's own summary wins over it.
+    #[cfg(unix)]
+    #[test]
+    fn a_receipt_left_in_the_folder_is_not_the_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = dir.path().join("gh");
+        let out = dir.path().join("out");
+        fs::create_dir_all(&out).unwrap();
+        let stale = format!(
+            "check-affected base=fedcba098765 head={} targets=1 test=0 result=PASS\n",
+            short(HEAD)
+        );
+        fs::write(out.join("summary.txt"), &stale).unwrap();
+        fs::write(&gh, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let why =
+            build_receipt(gh.to_str().unwrap(), "o", "r", 7, "success", &out, HEAD).unwrap_err();
+        assert!(why.contains("no summary.txt"), "{why}");
+    }
+
+    /// A run that did not succeed never gives a PASS receipt, whatever its summary says.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_run_with_a_pass_summary_is_no_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let gh = dir.path().join("gh");
+        let out = dir.path().join("out");
+        fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\ndir=\nprev=\nfor a in \"$@\"; do\n  if [ \"$prev\" = \"--dir\" ]; then dir=\"$a\"; fi\n  prev=\"$a\"\ndone\nmkdir -p \"$dir/card-check\"\nprintf 'check-affected base=fedcba098765 head={} targets=1 test=0 result=PASS\\n' > \"$dir/card-check/summary.txt\"\n",
+                short(HEAD)
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let why =
+            build_receipt(gh.to_str().unwrap(), "o", "r", 7, "failure", &out, HEAD).unwrap_err();
+        assert!(why.contains("concluded `failure`"), "{why}");
     }
 
     #[test]
