@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-card-check-actions
 title: "카드 검사를 GitHub Actions로 돌리기: candidate/** 푸시 → Linux 카드 검사 → 로컬 수신증 모양의 결과"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/card-check-actions-20261210
+approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 14307(결정 로그 206행): 권한 변경이라 사용자가 리더 채팅에서 직접 승인(2026-12-10 21:07 KST)하고 사용자 결정 199이 함께 근거예요. 승인 digest는 리더가 워크트리 c960-actions-card-check의 head 75bae864dc45fa7e76bf75f5428bca2e9502fd74 spec.md로 `moai spec show`를 돌려 읽은 값이고, 작성 레인이 같은 head에서 같은 값을 다시 읽어 이 블록으로 옮겨 적었어요.", digest: "sha256:3ba53f803a23b2cc186c214f58acf0b06c01e34396e432d6fa235ca822bf3c0e"}
 ---
 
 # 카드 검사를 GitHub Actions로 돌리기: candidate/** 푸시 → Linux 카드 검사 → 로컬 수신증 모양의 결과
