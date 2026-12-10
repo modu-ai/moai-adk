@@ -594,7 +594,7 @@ fn a_failing_df_refuses() {
     let df = bin.join("df");
     fs::write(&df, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&df, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = common::git::path_env_with(&[bin]);
+    let path = common::git::path_env_with(&[&bin]);
     for args in [
         vec!["plan"],
         vec!["ensure", "lane-10", "--at", r.head.as_str()],
