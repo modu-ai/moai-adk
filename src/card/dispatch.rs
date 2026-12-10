@@ -395,7 +395,7 @@ pub fn scope(
                 {
                     return Ok(Err(take_scope::floor_refusal(
                         &input::card_name(card_id),
-                        &[entry.clone()],
+                        std::slice::from_ref(entry),
                     )));
                 }
             }
