@@ -106,4 +106,22 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-승인 전이에요(결과는 SYNC에서 채워요).
+구현과 검증이 끝났어요(rev 1, 승인 digest는 그대로예요).
+
+**구현**
+- `src/card/land/batch.rs`: 배치·stale_base 조인의 private 작업트리를 시스템 temp 하위 실행 폴더 `moai-land-workshop-<무작위>/<join12>-<n>`에 만들어요(REQ-1). 실행·슬롯 로그와 실패 상세 폴더(`<join12>-<n>-failed`)는 계속 `<project>/target/land-batch/`에 남고(REQ-2, REQ-3), 다른 볼륨이라 rename이 막히면 복사 후 작업장 쪽을 지워요(REQ-4).
+- 락파일 표(`bun.lock`·`bun.lockb`→`bun install --frozen-lockfile`, `package-lock.json`→`npm ci`, `pnpm-lock.yaml`→`pnpm install --frozen-lockfile`, `yarn.lock`→`yarn install --immutable`)로 작업장 루트에서 의존성을 설치해요. 새로 만들거나 교체한 작업장마다 한 번, heavy slot을 쥔 채 검사 앞에서 돌려요(REQ-5, REQ-7). 락파일이 없으면 설치 단계가 없고, 도구가 없거나 실패하면 `check_not_started`로 거절하며 아무것도 랜딩하지 않아요(REQ-6). 테스트 전용 대체 경로 `MOAI_TEST_LAND_INSTALL`은 debug 빌드에서만 읽어요.
+- 검사 프로그램과 설치 단계는 `run_logged` 한 곳으로 프로세스를 시작해요(landing 경계 스캔이 파일당 프로세스 시작 하나만 허용해요).
+- `src/card/land.rs`와 배치의 검사 실패 거절 문구·실행 기록이 실패 폴더 경로를 함께 이름 짓고(REQ-8), 작업장 폴더는 실행이 끝날 때 자기 폴더만 지워요(REQ-9). 오늘의 land 검사들은 그대로 통과해요(REQ-10).
+- 테스트: `tests/card/land_join_place_cli.rs` 11개(workshop 2·resolution 2·install 4·refusal 2·cleanup 1), 모듈 선언은 `tests/card/main.rs`. 기존 핀·하네스·골든 6개는 새 작업장 경로 `<workshop>/<idN:12>-<n>`로 갱신했어요(의도 변경 없음).
+
+**검증(head `41b3609e5c`, base `341e4a3e1f`)**
+- `moai check affected --card`: `selection=card`, targets=152, diff_check·fmt·ledger·clippy·windows_clippy 모두 0, 테스트 2370/2370 통과, `result=PASS`.
+- AC-1~4: 위 `land_join_place_cli::workshop_`·`resolution_`·`install_`·`refusal_`·`cleanup_` 11개가 통과해요. AC-5: `card_land` 필터가 통과해요.
+
+**not_run**
+- 실제 다른 볼륨(EXDEV) 복사+삭제, Windows temp 경로, 실제 bun·npm·pnpm·yarn 설치, 첫 실제 node 프로젝트 랜딩에서 TSCONFIG_ERROR 재발 여부(리더가 첫 랜딩에서 확인해요).
+
+**남은 일(별도 카드 후보)**
+- `Checker::release`가 `git worktree remove --force` 실패를 무시해, 실패하면 temp에 작업장 폴더가 남아요.
+- `card land-sync` 거절 문구는 범위 밖이에요.
