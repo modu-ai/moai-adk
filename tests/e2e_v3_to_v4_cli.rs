@@ -376,6 +376,20 @@ fn walk_project(w: &V3World) -> Walked {
             applied.push((name, ran.result()));
             continue;
         }
+        // A leftover the update itself cannot decide (an earlier-generation folder it did not
+        // remove) is a question to the user; the user's answer here is the printed remove
+        // command.
+        let leftover = plan["leftovers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item["action"].is_array());
+        if let Some(item) = leftover {
+            let pseudo = json!({ "apply": { "argv": item["action"] } });
+            let ran = run_printed(w, &format!("leftover-{round}"), &pseudo).ok();
+            applied.push(("leftover".to_string(), ran.result()));
+            continue;
+        }
         let profile_open = steps_of(&plan)
             .into_iter()
             .any(|s| s["step"] == "profile" && s["state"] == "needs_decision");
@@ -642,6 +656,23 @@ fn unusable_manifest_ends_unchanged(mode: ManifestMode) {
     pending.expect("C-950", walked.stuck.is_none(), || {
         walked.stuck.clone().unwrap_or_default()
     });
+    // C-949: red until that card lands. A project `.mcp.json` of exactly the v3 shape is retired
+    // even without a manifest, so no `moai mcp-server` entry is left.
+    let project_entry = read_json(&w.project.join(".mcp.json"))
+        .as_ref()
+        .and_then(moai_mcp_entry);
+    pending.expect(
+        "C-949",
+        project_entry
+            .as_deref()
+            .is_none_or(|e| !e.contains("mcp-server")),
+        || {
+            format!(
+                "the project .mcp.json still has mcpServers.moai = `{}`",
+                project_entry.clone().unwrap_or_default()
+            )
+        },
+    );
     pending.finish();
 }
 
