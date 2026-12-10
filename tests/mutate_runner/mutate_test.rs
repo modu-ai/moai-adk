@@ -1214,15 +1214,24 @@ fn inherited_git_redirects_cannot_mutate_or_select_another_repository() {
     let mut cmd =
         std::process::Command::new(std::env::current_exe().expect("current test executable"));
     cmd.args([
-        "inherited_git_redirects_cannot_mutate_or_select_another_repository",
+        // --exact matches the full test path, so the filter must be the module
+        // path: a bare name matches 0 tests and exits 0, which makes this a
+        // hollow pass (observed on this host).
+        "mutate_test::inherited_git_redirects_cannot_mutate_or_select_another_repository",
         "--exact",
         "--nocapture",
     ])
     .env("MUTATE_TEST_INJECTED_GIT_ENV", "1");
-    let status = cmd.status().expect("re-exec the harness");
+    let out = cmd.output().expect("re-exec the harness");
     assert!(
-        status.success(),
-        "the isolated-env child harness failed: {status}"
+        out.status.success(),
+        "the isolated-env child harness failed: {}",
+        out.status
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("1 passed;"),
+        "the child must run exactly this one test, saw: {}",
+        String::from_utf8_lossy(&out.stdout)
     );
 }
 
