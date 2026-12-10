@@ -95,7 +95,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "9030cc9dcd623e723e947ea7c862c59437297f9d57e9030755bd86621e14df22",
+      "sha256": "50179c49d6da3ea66463ec0f31bdb3a80e1b6282a357d328df256496e6dd08fb",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
