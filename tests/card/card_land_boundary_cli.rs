@@ -167,13 +167,15 @@ const LAND_AGAIN_KEYS: &str =
     "action already_done by card_id closed head moved name project_id state writes";
 
 const BATCH_KEYS: &str = "action branch checks_run dropped dropped[0].card dropped[0].head \
-    dropped[0].reason dropped[1].card dropped[1].head dropped[1].reason landed \
+    dropped[0].reason dropped[1].card dropped[1].head dropped[1].reason landings_until_full landed \
     landed[0].candidate landed[0].card landed[0].closed landed[0].head landed[0].moved \
     landed[1].candidate landed[1].card landed[1].closed landed[1].head landed[1].moved not_run \
-    receipts_refused receipts_used runs runs[0].cards runs[0].exit runs[0].log runs[0].logs runs[0].logs_note \
-    runs[0].range runs[0].scans_covered runs[1].cards runs[1].exit runs[1].log runs[1].range \
-    runs[1].scans_covered runs[2].cards runs[2].exit runs[2].log runs[2].logs runs[2].logs_note \
-    runs[2].range runs[2].scans_covered stopped writes";
+    ran receipts_refused receipts_used reused runs \
+    runs[0].cards runs[0].exit runs[0].log runs[0].logs runs[0].logs_note runs[0].ran \
+    runs[0].range runs[0].reused runs[0].scans_covered runs[1].cards runs[1].exit runs[1].log \
+    runs[1].ran runs[1].range runs[1].reused runs[1].scans_covered runs[2].cards runs[2].exit \
+    runs[2].log runs[2].logs runs[2].logs_note runs[2].ran runs[2].range runs[2].reused \
+    runs[2].scans_covered stopped writes";
 
 /// A moved sync and an already done one; only the moved one has the remote copy and a run.
 const SYNC_KEYS: &str = "action already_synced branch closed_previous from from_tip merge moved \

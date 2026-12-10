@@ -171,9 +171,60 @@ impl World {
         w
     }
 
+    /// [`World::new`] with another profile: the cadence tests drive `full_set_every` through it.
+    fn with_profile(profile: &[u8]) -> Self {
+        let w = World::bare(None, profile);
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
+    /// [`World::new`] whose repository names a package in its manifest, so a run's test step
+    /// names the targets it runs (`--test <target>`): the delta tests read which targets the
+    /// fake cargo ran.
+    fn with_package() -> Self {
+        let w = World::bare_inner(
+            None,
+            PROFILE,
+            b"[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+            false,
+        );
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
+    /// [`World::new`] for a project with no Rust stack: no root `Cargo.toml`, and the profile —
+    /// with its declared checks — committed, so a private worktree at the join reads the same
+    /// stack the primary checkout does. `full_set_every` goes into the committed profile.
+    fn with_declared_checks(full_set_every: Option<u32>) -> Self {
+        let mut profile = String::from(
+            "{\"schema_version\": 2, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+             \"tools\": [\"TypeScript\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \
+             \"checks\": [{\"id\": \"test\", \"command\": \"echo run >> \\\"$DECLARED_LOG\\\"\"}], \
+             \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"",
+        );
+        if let Some(n) = full_set_every {
+            profile.push_str(&format!(", \"full_set_every\": {n}"));
+        }
+        profile.push_str("}}");
+        let w = World::bare_inner(None, profile.as_bytes(), b"", true);
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
     /// A world with no leader registered. `table` is the content of `tools/repo_scans.json` in the
     /// first commit (none: no table), `profile` the project profile.
     fn bare(table: Option<&str>, profile: &[u8]) -> Self {
+        World::bare_inner(table, profile, b"[workspace]\n", false)
+    }
+
+    /// [`World::bare`] with the manifest given (`empty`: no root `Cargo.toml`) and, when
+    /// `track_profile`, the profile committed as part of the first commit.
+    fn bare_inner(
+        table: Option<&str>,
+        profile: &[u8],
+        manifest: &[u8],
+        track_profile: bool,
+    ) -> Self {
         let home = TempHome::new();
         let project = home.project("demo");
         ledger::register(home.path(), "demo").unwrap();
@@ -186,7 +237,14 @@ impl World {
         fs::write(project.join("a.txt"), "a\n").unwrap();
         // A root `Cargo.toml` makes the fixture a Rust repository, so a wide `check affected` run
         // plans the (fake) cargo steps instead of the profile's declared checks.
-        fs::write(project.join("Cargo.toml"), "[workspace]\n").unwrap();
+        if !manifest.is_empty() {
+            fs::write(project.join("Cargo.toml"), manifest).unwrap();
+        }
+        if track_profile {
+            let cfg = project.join(moai_cli::project_state!("project.yaml"));
+            fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            fs::write(&cfg, profile).unwrap();
+        }
         // The SPEC every fixture card names: a card is landed only when its SPEC is in the tip.
         let made = home
             .command(&[
@@ -211,7 +269,14 @@ impl World {
             String::from_utf8_lossy(&made.stdout)
         );
         fs::write(&spec_file, filled(&fs::read_to_string(&spec_file).unwrap())).unwrap();
-        git(&project, &["add", "a.txt", "Cargo.toml", ".moai/specs"]);
+        if manifest.is_empty() {
+            git(&project, &["add", "a.txt", ".moai/specs"]);
+        } else {
+            git(&project, &["add", "a.txt", "Cargo.toml", ".moai/specs"]);
+        }
+        if track_profile {
+            git(&project, &["add", ".moai/project.yaml"]);
+        }
         if let Some(text) = table {
             fs::create_dir_all(project.join("tools")).unwrap();
             fs::write(project.join("tools/repo_scans.json"), text).unwrap();
@@ -2336,15 +2401,89 @@ impl World {
         fs::write(&file, format!("{line}\n")).unwrap();
         file
     }
+
+    /// Seeds the full-set record the batch's own full PASS writes (REQ-4), so the cadence counts
+    /// the landings after it and the delta rule decides the next batch. The row's head names no
+    /// real commit: the cadence reads only the row's kind and pick.
+    fn full_set_record(&self) {
+        let line = format!(
+            "check-affected base={} head=bbbbbbbbbbbb targets=0 scans=none test-threads=4 \
+             diff_check=0 fmt=0 test=0 result=PASS",
+            &self.c0[..12]
+        );
+        let out = self.scripts.path().join("seeded-record");
+        fs::create_dir_all(&out).unwrap();
+        let answer = moai_cli::card::land::runner_row::record_full(
+            &self.project,
+            self.home.path(),
+            &out,
+            &line,
+        );
+        assert_eq!(answer["written"], json!(true), "{answer}");
+    }
+
+    /// How many `check.run` rows name a full-set run (`pick: "full"`).
+    fn full_set_rows(&self) -> usize {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM event WHERE kind = 'check.run' \
+                 AND json_extract(payload, '$.pick') = 'full'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap() as usize
+    }
+
+    /// The lines the fake cargo logged, one per cargo step it ran.
+    fn cargo_calls(&self, log: &Path) -> Vec<String> {
+        fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Two stacked cards whose heads add Rust test targets: the first adds `tests/alpha.rs`, the
+    /// second adds `tests/beta.rs` — or, with `same`, changes `tests/alpha.rs` again. Each head
+    /// carries its PASS. Returns `(card, head)` for both.
+    fn test_stack(&self, same: bool) -> Vec<(String, String)> {
+        let c1 = self.review_card("apps/1/");
+        let h1 = self.lane("tests/alpha.rs", "#[test] fn a() {}\n");
+        self.pass(&c1, &h1);
+        let c2 = self.review_card("apps/2/");
+        let h2 = if same {
+            put_on(
+                &self.project,
+                &h1,
+                "tests/alpha.rs",
+                "#[test] fn a() {}\n#[test] fn b() {}\n",
+                &signed("the lane change", S_A),
+            )
+        } else {
+            put_on(
+                &self.project,
+                &h1,
+                "tests/beta.rs",
+                "#[test] fn b() {}\n",
+                &signed("the lane change", S_A),
+            )
+        };
+        self.pass(&c2, &h2);
+        vec![(c1, h1), (c2, h2)]
+    }
 }
 
-/// REQ-15: two stacked heads, each with the full-run PASS receipt of its lane on the commit before
-/// it, land with no check run — also in enforce mode, where the receipts cover the scans.
+/// REQ-15, SPEC-20261210-land-delta: two stacked heads, each with the full-run PASS receipt of
+/// its lane on the commit before it, land with no check run — also in enforce mode, where the
+/// receipts cover the scans. The full-set record is seeded first: with none in the ledger the
+/// cadence runs the full set on the first batch (REQ-4), whatever the receipts cover.
 #[test]
 fn receipt_a_stack_with_full_run_receipts_lands_without_a_check() {
     let w = enforcing();
     let cards = w.stack();
     let c0 = w.c0.clone();
+    w.full_set_record();
     let files = [
         w.receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, "")),
         w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, "")),
@@ -2949,5 +3088,258 @@ fn suspect_a_set_without_the_suspect_that_fails_again_puts_it_back() {
     assert_eq!(dropped, bad, "{r}");
     for head in [&cards[1].1, &cards[3].1] {
         assert!(!w.is_ancestor(head, &w.integ()));
+    }
+}
+
+// ---- SPEC-20261210-land-delta --------------------------------------------------------------------
+
+/// AC-1 (REQ-1, REQ-3): two heads with qualified card-set receipts whose card ranges cover the
+/// join's targets: the batch runs no check at all — the fake cargo is never called — and lands
+/// every head; the answer names what was reused and what ran, and how many landings remain until
+/// the next full set.
+#[test]
+fn ac1_receipts_covering_the_join_run_nothing_and_the_answer_counts_it() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(false);
+    // A card receipt at each head: the summary names the range the card set ran.
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    w.receipt(
+        &cards[1].1,
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(0), "{r}");
+    assert!(w.ranges().is_empty(), "no check ran: {:?}", w.ranges());
+    assert!(
+        w.cargo_calls(&cargo).is_empty(),
+        "no cargo step ran: {:?}",
+        w.cargo_calls(&cargo)
+    );
+    // The join selection names two targets: both reused from the receipts, none run.
+    assert_eq!(r["reused"], json!(2), "{r}");
+    assert_eq!(r["ran"], json!(0), "{r}");
+    assert_eq!(r["landings_until_full"], json!(3), "{r}");
+    let used = r["receipts_used"].as_array().unwrap();
+    assert_eq!(used.len(), 2, "{r}");
+    assert_eq!(used[0]["kind"], json!("card"), "{r}");
+    assert_eq!(used[1]["kind"], json!("card"), "{r}");
+    assert_eq!(w.state(&cards[0].0), "done", "{r}");
+    assert_eq!(w.state(&cards[1].0), "done", "{r}");
+}
+
+/// AC-2 (REQ-2): two heads changing the same file: the target that file selects runs again even
+/// though both receipts cover it — the join merges their changes, so no receipt's run saw the
+/// tree that lands.
+#[test]
+fn ac2_two_heads_on_one_file_run_its_target_again() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(true);
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    w.receipt(
+        &cards[1].1,
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    assert!(test_step.contains("--test alpha"), "{test_step}");
+    assert!(!test_step.contains("--test beta"), "{test_step}");
+    let run = &r["runs"][0];
+    assert_eq!(run["delta"], json!(1), "{r}");
+    assert_eq!(run["reused"], json!(0), "{r}");
+    assert_eq!(run["ran"], json!(1), "{r}");
+    assert_eq!(r["reused"], json!(0), "{r}");
+    assert_eq!(r["ran"], json!(1), "{r}");
+}
+
+/// AC-7 (REQ-9): a delta run claims no scan coverage: its `runs` entry names `delta` and carries
+/// `scans_covered: false`, so the tier 2 scan steps keep coming from the verdict receipts.
+#[test]
+fn ac7_a_delta_run_claims_no_scan_coverage() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(true);
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    w.receipt(
+        &cards[1].1,
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+    );
+    w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let run = &r["runs"][0];
+    assert_eq!(run["scans_covered"], json!(false), "{r}");
+    assert!(run["delta"].is_u64(), "the run names its delta: {r}");
+    // A full run would have carried the scans; the delta never does.
+    assert_ne!(run["delta"], json!(0), "{r}");
+}
+
+/// AC-4 (REQ-3): a head without any receipt runs its targets — the covered head's target stays
+/// out, the uncovered one runs, and the landing never rests on an unconfirmed receipt.
+#[test]
+fn ac4_a_head_without_a_receipt_runs_its_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(false);
+    // Only the first head has a receipt; the second's targets are uncovered.
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    assert!(test_step.contains("--test beta"), "{test_step}");
+    assert!(!test_step.contains("--test alpha"), "{test_step}");
+    assert_eq!(r["runs"][0]["delta"], json!(1), "{r}");
+    assert_eq!(r["reused"], json!(1), "{r}");
+    assert_eq!(r["ran"], json!(1), "{r}");
+}
+
+/// AC-3 (REQ-4): the cadence. With no full-set record the first batch runs the full set and
+/// records it; the landings after it count; a delta batch moves the count without writing a
+/// record; when the count reaches the period the next batch runs the full set again and records
+/// it. The period here is 3, driven through `work_flow.full_set_every`.
+#[test]
+fn ac3_the_cadence_runs_the_full_set_every_nth_landing() {
+    let w = World::with_profile(
+        b"{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\", \"full_set_every\": 3}}",
+    );
+    w.fake_cargo();
+    w.slots(2);
+    // The first batch: no full-set record, so the full set runs and is recorded.
+    let first = w.test_stack(false);
+    let r = w.batch_wide(&first);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["runs"][0]["delta"].is_null(), "a full run: {r}");
+    assert_eq!(w.full_set_rows(), 1, "{r}");
+    assert_eq!(r["landings_until_full"], json!(1), "{r}");
+    // The second batch: two landings are recorded, below the period, so the delta runs — and no
+    // second record is written.
+    let second = w.test_stack(false);
+    let r = w.batch_wide(&second);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert_eq!(r["runs"][0]["delta"], json!(0), "{r}");
+    assert_eq!(
+        w.full_set_rows(),
+        1,
+        "a delta batch records no full set: {r}"
+    );
+    // The third batch: the count reached the period, so the full set runs and is recorded again.
+    let third = w.test_stack(false);
+    let r = w.batch_wide(&third);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["runs"][0]["delta"].is_null(), "a full run: {r}");
+    assert_eq!(w.full_set_rows(), 2, "{r}");
+}
+
+/// AC-6 (REQ-6, REQ-7): a project with no Rust stack follows the same delta rule through the same
+/// selection machinery, and `work_flow.full_set_every` drives its cadence: with the period 1
+/// every landing runs the full declared checks and records the full set.
+#[test]
+fn ac6_a_non_rust_project_follows_the_same_rule_and_the_period_drives_it() {
+    // The same delta rule: qualified card receipts cover the join, so no check runs.
+    let w = World::with_declared_checks(None);
+    w.full_set_record();
+    w.slots(2);
+    let log = w.scripts.path().join("declared-a.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("DECLARED_LOG", log.clone().into_os_string()));
+    let cards = [w.review_card("apps/1/"), w.review_card("apps/2/")];
+    let h1 = w.lane("app.py", "print(1)\n");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "app2.py",
+        "print(2)\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&cards[0], &h1);
+    w.pass(&cards[1], &h2);
+    w.receipt(&h1, &World::summary(&h1, &w.c0, " selection=card"));
+    w.receipt(&h2, &World::summary(&h2, &h1, " selection=card"));
+    let pairs: Vec<(String, String)> = vec![(cards[0].clone(), h1), (cards[1].clone(), h2)];
+    let r = w.batch_wide(&pairs);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(0), "{r}");
+    assert!(
+        !fs::read_to_string(&log).unwrap_or_default().contains("run"),
+        "no declared check ran: {:?}",
+        fs::read_to_string(&log)
+    );
+    // The period: with full_set_every 1 every landing runs the full declared checks and records
+    // the full set — once per batch, however many heads it lands.
+    let w = World::with_declared_checks(Some(1));
+    w.slots(2);
+    let log = w.scripts.path().join("declared-b.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("DECLARED_LOG", log.clone().into_os_string()));
+    let first = w.test_stack_of_app_files();
+    let r = w.batch_wide(&first);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["runs"][0]["delta"].is_null(), "a full run: {r}");
+    assert_eq!(w.full_set_rows(), 1, "{r}");
+    let second = w.test_stack_of_app_files();
+    let r = w.batch_wide(&second);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert_eq!(w.full_set_rows(), 2, "{r}");
+    // The declared check ran once per full run, in the tree that lands.
+    let ran = fs::read_to_string(&log).unwrap_or_default().lines().count();
+    assert_eq!(ran, 2, "the declared check ran once per full run");
+}
+
+impl World {
+    /// [`World::test_stack`] for the non-Rust fixture: two stacked cards whose heads add `.py`
+    /// files, each with its PASS.
+    fn test_stack_of_app_files(&self) -> Vec<(String, String)> {
+        let c1 = self.review_card("apps/1/");
+        let h1 = self.lane("app.py", "print(1)\n");
+        self.pass(&c1, &h1);
+        let c2 = self.review_card("apps/2/");
+        let h2 = put_on(
+            &self.project,
+            &h1,
+            "app2.py",
+            "print(2)\n",
+            &signed("the lane change", S_A),
+        );
+        self.pass(&c2, &h2);
+        vec![(c1, h1), (c2, h2)]
     }
 }

@@ -12,10 +12,17 @@
 //!    `--preflight` stops at this step and answers `would_land`, `dropped` and `unjudged` for
 //!    every head ([`preview`], SPEC-20261206-land-preflight);
 //! 3. the check runs on the last join, in the one private worktree of the batch that each run
-//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). On PASS the heads
-//!    land in order, each by its own compare-and-swap; the tip has moved, so what is still pending
-//!    is joined and checked again. A tip that moved between the run and the landing sends the same
-//!    set through step 1 again;
+//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). What it runs is
+//!    the delta rule of SPEC-20261210-land-delta: the full join set when the landings since the
+//!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
+//!    exists, else only the part of the join selection that the moving heads' qualified receipts
+//!    do not cover — a qualified receipt is the head's bare full-run PASS or its card-set PASS
+//!    (`selection=card`) with its base an ancestor and the ledger's runner row confirming the
+//!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
+//!    When the receipts cover every join target, no check runs. On PASS the heads land in order,
+//!    each by its own compare-and-swap; the tip has moved, so what is still pending is joined and
+//!    checked again. A tip that moved between the run and the landing sends the same set through
+//!    step 1 again;
 //! 4. on FAIL a set of one head drops that head. The log folder of the failed run is kept under
 //!    `target/land-batch/`; when its failing tests belong to the file one head changed
 //!    ([`check::suspect_of`]), the set without that head runs once, and a passing set lands and
@@ -37,7 +44,9 @@
 //!   type;
 //! - a wide run that passed on the last join leaves a summary line in its private worktree; a
 //!   full-selection PASS line of that join covers the scans the merge tree needs, so the heads land
-//!   in enforce mode without a scan receipt of their own ([`receipt_covers`]);
+//!   in enforce mode without a scan receipt of their own ([`receipt_covers`]). A delta run never
+//!   covers the scans (SPEC-20261210-land-delta REQ-9): only a full join run does, and the batch's
+//!   own full PASS is the ledger's next full-set record ([`Checker::run`], REQ-4);
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
@@ -48,6 +57,7 @@ use crate::landcore;
 use crate::ledger::workflow::{self, LEADER_BY};
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -485,9 +495,10 @@ pub(super) fn leader_reason(
 }
 
 /// Whether `line` is the summary of a full wide run of `last`: a `check-affected` line that names
-/// the head `last` (12 hex digits), ends in `result=PASS` and carries no `selection=` word (a
-/// `--card` or `--lane` run checked a part). Such a run ran every listed scan on the tree that
-/// lands, so its receipt covers the scans of the heads it holds (SPEC D-11).
+/// the head `last` (12 hex digits), ends in `result=PASS`, carries no `selection=` word (a
+/// `--card` or `--lane` run checked a part) and no `delta=` word (the landing batch's narrowed
+/// run checked a part too, SPEC-20261210-land-delta REQ-9). Such a run ran every listed scan on
+/// the tree that lands, so its receipt covers the scans of the heads it holds (SPEC D-11).
 pub(super) fn receipt_covers(line: &str, last: &str) -> bool {
     let line = line.strip_suffix('\n').unwrap_or(line);
     if line.contains('\n') {
@@ -500,6 +511,17 @@ pub(super) fn receipt_covers(line: &str, last: &str) -> bool {
             .any(|w| w.strip_prefix("head=") == Some(short(last)))
         && words.last() == Some(&"result=PASS")
         && !words.iter().any(|w| w.starts_with("selection="))
+        && !words.iter().any(|w| w.starts_with("delta="))
+}
+
+/// Whether a summary line names a landing batch's delta run: the `delta=` word the narrowed run
+/// writes on its own line (SPEC-20261210-land-delta REQ-9). Such a line is no receipt of any
+/// kind — it ran a part, and its own word says so.
+fn delta_line(line: &str) -> bool {
+    line.strip_suffix('\n')
+        .unwrap_or(line)
+        .split(' ')
+        .any(|w| w.starts_with("delta="))
 }
 
 /// Writes the summary line of an in-process run where `moai check affected` writes it for its
@@ -693,7 +715,13 @@ pub(super) struct Run {
 /// without an answer.
 pub(super) struct Checker<'a> {
     project: &'a Path,
+    /// The ledger's HOME the batch's own full-set PASS is recorded in
+    /// (SPEC-20261210-land-delta REQ-4); `None` records nothing, for the one private run of
+    /// `card land` and `card land-sync`, which is no batch record.
+    home: Option<&'a Path>,
     work: Option<PathBuf>,
+    /// The join `work` is checked out at: a place for the same join is no git call at all.
+    placed: Option<String>,
     slot: Option<crate::heavy_slot::Held>,
     /// The seconds the batch queued for its slot, recorded with the first run that used it.
     slot_wait: Option<u64>,
@@ -701,10 +729,12 @@ pub(super) struct Checker<'a> {
 }
 
 impl<'a> Checker<'a> {
-    pub(super) fn new(project: &'a Path) -> Self {
+    pub(super) fn new(project: &'a Path, home: Option<&'a Path>) -> Self {
         Checker {
             project,
+            home,
             work: None,
+            placed: None,
             slot: None,
             slot_wait: None,
             env_set: false,
@@ -756,11 +786,26 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// The private worktree at `last`, placed without running anything: the tree the batch
+    /// re-derives the coverage of its receipts on, and the tree the check runs on
+    /// (SPEC-20261210-land-delta REQ-1). A run reuses what this placed.
+    fn worktree(&mut self, last: &str, number: usize) -> Result<PathBuf> {
+        let base = self.project.join("target").join("land-batch");
+        std::fs::create_dir_all(&base)
+            .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
+        self.place(&base, last, number)
+    }
+
     /// The private worktree at `last`: the first check makes it, each later one moves it (REQ-5);
-    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6).
+    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6). A place for
+    /// the join it already sits at is no git call: the coverage read and the run share it.
     fn place(&mut self, base: &Path, last: &str, number: usize) -> Result<PathBuf> {
         if let Some(work) = self.work.clone() {
+            if self.placed.as_deref() == Some(last) {
+                return Ok(work);
+            }
             if landcore::worktree::move_detached(&work, last).is_ok() {
+                self.placed = Some(last.to_string());
                 return Ok(work);
             }
             let text = work.to_string_lossy().to_string();
@@ -773,6 +818,7 @@ impl<'a> Checker<'a> {
         landcore::worktree::add_detached(self.project, &text, last).map_err(|why| {
             format!("check_not_started: the private worktree cannot be made: {why}")
         })?;
+        self.placed = Some(last.to_string());
         self.work = Some(work.clone());
         Ok(work)
     }
@@ -788,6 +834,7 @@ impl<'a> Checker<'a> {
             self.env_set = false;
         }
         self.slot = None;
+        self.placed = None;
         let work = self.work.take()?;
         let text = work.to_string_lossy().to_string();
         let _ = landcore::worktree::remove(self.project, &text);
@@ -797,13 +844,16 @@ impl<'a> Checker<'a> {
 
     /// Run the check on `last` in the private worktree of the batch. `Err` means the check could
     /// not start; an exit code other than 0 is a FAIL, and the log folder of a failed run is moved
-    /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9).
+    /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9). A `delta`
+    /// selection narrows the in-process run to exactly those targets
+    /// (SPEC-20261210-land-delta REQ-1); `None` runs the full join set.
     pub(super) fn run(
         &mut self,
         check: Option<&Path>,
         tip: &str,
         last: &str,
         number: usize,
+        delta: Option<&crate::check_affected::Selection>,
     ) -> Result<Run> {
         let project = self.project;
         let base = project.join("target").join("land-batch");
@@ -848,7 +898,13 @@ impl<'a> Checker<'a> {
             }
             None => {
                 let opts = wide_options();
-                match crate::check_affected::run_timed(&work, &range, &opts) {
+                let started = match delta {
+                    Some(sel) => {
+                        crate::check_affected::run_timed_delta(&work, &range, &opts, Some(sel))
+                    }
+                    None => crate::check_affected::run_timed(&work, &range, &opts),
+                };
+                match started {
                     Ok((answer, mut times)) => {
                         let summary = answer["summary"].as_str().unwrap_or_default();
                         let _ = std::fs::write(&log, format!("{summary}\n"));
@@ -859,6 +915,18 @@ impl<'a> Checker<'a> {
                             times.slot_wait_sec = slot_wait;
                         }
                         record_times(&log, times);
+                        // REQ-4: the batch's own full PASS is the ledger's next full-set record; a
+                        // delta run records none. A row that cannot be written changes no result.
+                        if delta.is_none() && answer["result"] == "PASS" {
+                            if let (Some(home), Some(out)) = (self.home, answer["out"].as_str()) {
+                                let _ = super::runner_row::record_full(
+                                    project,
+                                    home,
+                                    Path::new(out),
+                                    summary,
+                                );
+                            }
+                        }
                         Ok(i32::from(answer["result"] != "PASS"))
                     }
                     Err(why) => Err(format!("check_not_started: {why}")),
@@ -866,8 +934,10 @@ impl<'a> Checker<'a> {
             }
         };
         // The receipt of the run is read before the worktree goes (SPEC D-11). Only this program's own
-        // wide run covers the scans (REQ-20): a replaced check program may write any line.
+        // wide run covers the scans (REQ-20): a replaced check program may write any line, and a
+        // delta run claims no scan coverage at all (REQ-9).
         let scans_covered = check.is_none()
+            && delta.is_none()
             && matches!(result, Ok(0))
             && read_run_receipt(&work, last).is_some_and(|line| receipt_covers(&line, last));
         // A failed run keeps its log folder before the worktree moves on or goes (REQ-9, REQ-10).
@@ -886,7 +956,8 @@ impl<'a> Checker<'a> {
 }
 
 /// One check in a private worktree of its own, removed when the check ended: what `card land-sync`
-/// needs, a single run with nothing to carry over.
+/// needs, a single run with nothing to carry over. No full-set record: one head's check is no
+/// batch record (SPEC-20261210-land-delta REQ-4).
 pub(super) fn run_check(
     project: &Path,
     check: Option<&Path>,
@@ -894,8 +965,8 @@ pub(super) fn run_check(
     last: &str,
     number: usize,
 ) -> Result<Run> {
-    let mut checker = Checker::new(project);
-    let run = checker.run(check, tip, last, number);
+    let mut checker = Checker::new(project, None);
+    let run = checker.run(check, tip, last, number, None);
     let _ = checker.finish();
     run
 }
@@ -1057,7 +1128,11 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     // The lane receipts that qualified but that the ledger does not confirm, with the reason
     // (SPEC-20261206-batch-runner-row REQ-3).
     let mut receipts_refused: Vec<Value> = Vec::new();
-    let mut checker = Checker::new(project);
+    // The join targets the receipts reused and the ones the batch ran, over every check of the
+    // batch (SPEC-20261210-land-delta REQ-5).
+    let mut reused_total = 0usize;
+    let mut ran_total = 0usize;
+    let mut checker = Checker::new(project, Some(home));
 
     'outer: while !pending.is_empty() {
         // The heads this round checks, in landing order, and the head left out of the set for the
@@ -1091,55 +1166,139 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 }
             }
             let mut scans_covered = false;
-            // A set whose every head has the full-run PASS receipt of its lane on the commit it
-            // lands on needs no new check (SPEC-20261206-batch-landing-reuse REQ-15); any other
-            // set is checked as before (REQ-16).
             let mut used_now: Vec<Value> = Vec::new();
-            let reused = if moves {
-                let (used, refused) = receipts_cover(project, home, &tip, &cands);
-                for entry in refused {
-                    if !receipts_refused.contains(&entry) {
-                        receipts_refused.push(entry);
-                    }
-                }
-                used
-            } else {
-                None
-            };
+            // What this round's check does (SPEC-20261210-land-delta REQ-1 to REQ-4): the full
+            // join set when the landings recorded since the ledger's newest full-set record
+            // reach the period or no record exists; else only the delta of the join selection
+            // that the qualified receipts do not cover, with the targets a file two or more
+            // moving heads changed forced back in; nothing at all when every target is covered.
+            enum Round {
+                /// No branch move: nothing to check.
+                Still,
+                /// Every join target is covered: no check runs, as the whole-set skip of
+                /// SPEC-20261206-batch-landing-reuse did, now per target.
+                Skip,
+                /// The full join set: the cadence said so, or the join selection cannot be read.
+                Full,
+                /// The named delta of the join selection.
+                Delta(crate::check_affected::Selection),
+            }
+            let mut reused_now = 0usize;
+            let mut ran_now = 0usize;
             let mut failed_logs: Option<PathBuf> = None;
-            let exit = if let Some(used) = reused {
-                used_now = used;
-                scans_covered = true;
-                0
-            } else if moves {
-                match checker.run(req.check_cmd, &tip, &last, runs.len() + 1) {
-                    Ok(run) => {
-                        let mut record = json!({
-                            "cards": set.iter().map(|i| i.name.clone()).collect::<Vec<_>>(),
-                            "range": format!("{tip}..{last}"),
-                            "exit": run.exit,
-                            "log": run.log.to_string_lossy(),
-                            "scans_covered": run.scans_covered,
-                        });
-                        if run.exit != 0 {
-                            record["logs"] = json!(run.logs.as_ref().map(|p| p.to_string_lossy()));
-                            if let Some(note) = &run.logs_note {
-                                record["logs_note"] = json!(note);
-                            }
-                        }
-                        runs.push(record);
-                        scans_covered = run.scans_covered;
-                        failed_logs = run.logs;
-                        run.exit
-                    }
+            let round = if !moves {
+                Round::Still
+            } else {
+                let number = runs.len() + 1;
+                // The tree of the join: the coverage is re-derived on it, so the delta matches
+                // what a run on the join would pick (REQ-1).
+                let work = match checker.worktree(&last, number) {
+                    Ok(work) => work,
                     Err(why) => {
                         stopped = json!({"code": "check_not_started", "why": why});
                         break 'outer;
                     }
+                };
+                let join_range = format!("{tip}..{last}");
+                // What a run on the join would pick, with the same function the run uses (REQ-1).
+                let join = crate::check_affected::choose_facts(
+                    &work,
+                    &join_range,
+                    crate::check_affected::Pick::Full,
+                );
+                let forced_full = match landings_after_full_record(home, project) {
+                    None => true,
+                    Some(n) => n >= full_set_every(project) as usize,
+                };
+                match join {
+                    // The join selection cannot be read: the wide check runs as before, and its
+                    // own answer names what could not be read.
+                    Err(_) => Round::Full,
+                    Ok((join_facts, _, join_chosen)) => {
+                        ran_now = join_chosen.selection.rust.len();
+                        // The receipts are read whatever the cadence decided, so a file that
+                        // stands as a receipt without the ledger's row is named
+                        // (SPEC-20261206-batch-runner-row REQ-3) whether the check runs or not.
+                        let cov = cover(project, home, &tip, &cands, &work, &join_facts);
+                        for refused in cov.refused {
+                            if !receipts_refused.contains(&refused) {
+                                receipts_refused.push(refused);
+                            }
+                        }
+                        if forced_full {
+                            // The cadence said so: the wide check runs and no receipt stands in.
+                            Round::Full
+                        } else {
+                            used_now = cov.used;
+                            let mut delta: BTreeSet<String> = join_chosen
+                                .selection
+                                .rust
+                                .difference(&cov.covered)
+                                .cloned()
+                                .collect();
+                            delta.extend(cov.forced);
+                            if cov.all_qualified && delta.is_empty() {
+                                // Every join target is covered: no check runs, as the whole-set
+                                // skip did, now per target. Only bare full-run receipts stand in
+                                // for the scans (REQ-9).
+                                reused_now = join_chosen.selection.rust.len();
+                                ran_now = 0;
+                                scans_covered = cov.all_bare;
+                                Round::Skip
+                            } else {
+                                reused_now = join_chosen.selection.rust.len() - delta.len();
+                                ran_now = delta.len();
+                                Round::Delta(crate::check_affected::Selection {
+                                    rust: delta,
+                                    ..join_chosen.selection.clone()
+                                })
+                            }
+                        }
+                    }
                 }
-            } else {
-                0
             };
+            let exit = match round {
+                Round::Still | Round::Skip => 0,
+                Round::Full | Round::Delta(_) => {
+                    let narrowed = match &round {
+                        Round::Delta(sel) => Some(sel),
+                        _ => None,
+                    };
+                    match checker.run(req.check_cmd, &tip, &last, runs.len() + 1, narrowed) {
+                        Ok(run) => {
+                            let mut record = json!({
+                                "cards": set.iter().map(|i| i.name.clone()).collect::<Vec<_>>(),
+                                "range": format!("{tip}..{last}"),
+                                "exit": run.exit,
+                                "log": run.log.to_string_lossy(),
+                                "scans_covered": run.scans_covered,
+                                "reused": reused_now,
+                                "ran": ran_now,
+                            });
+                            if let Round::Delta(sel) = &round {
+                                record["delta"] = json!(sel.rust.len());
+                            }
+                            if run.exit != 0 {
+                                record["logs"] =
+                                    json!(run.logs.as_ref().map(|p| p.to_string_lossy()));
+                                if let Some(note) = &run.logs_note {
+                                    record["logs_note"] = json!(note);
+                                }
+                            }
+                            runs.push(record);
+                            scans_covered = run.scans_covered;
+                            failed_logs = run.logs;
+                            run.exit
+                        }
+                        Err(why) => {
+                            stopped = json!({"code": "check_not_started", "why": why});
+                            break 'outer;
+                        }
+                    }
+                }
+            };
+            reused_total += reused_now;
+            ran_total += ran_now;
             if exit != 0 {
                 if set.len() == 1 {
                     let item = set[0].clone();
@@ -1294,12 +1453,20 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         ));
     }
     let worktree_left = checker.finish();
+    // REQ-5: what the batch reused from receipts and what it ran, and the landings left before
+    // the next full set — read from the ledger of this moment, after the batch's own landings.
+    let until_full = match landings_after_full_record(home, project) {
+        None => 0,
+        Some(n) => (full_set_every(project) as usize).saturating_sub(n),
+    };
     let mut answer = json!({
         "action": "land-batch", "branch": branch,
         "landed": landed_cards, "dropped": dropped, "not_run": not_run,
         "runs": runs, "checks_run": runs.len(), "stopped": stopped,
         "receipts_used": receipts_used,
         "receipts_refused": receipts_refused,
+        "reused": reused_total, "ran": ran_total,
+        "landings_until_full": until_full,
         "writes": !landed_cards.is_empty(),
     });
     // A private worktree that could not be removed is named, so it is not lost (REQ-8).
@@ -1314,55 +1481,267 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     Ok(answer)
 }
 
-/// The receipts that stand in for a check of `cands` landed on `tip`, or `None` when the check must
-/// run (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16). Every head that moves the branch must
-/// stand on the commit before it in the chain (it is no join) and have the full-run PASS receipt
-/// of its lane ([`ready_receipt::full_pass_receipt`]) whose base is that commit: the tip for the
-/// first, the commit of the head before for the next. A head the tip already holds needs none.
-/// One entry per receipt used: the card, the head, the base and the file.
-///
-/// A file the lane wrote is reused only when the ledger holds the row of the check runner for its
-/// head with the digest of the file's line ([`super::runner_row::confirms`], SPEC-20261206-batch-
-/// runner-row REQ-1 to REQ-3). A file that qualifies but is not confirmed leaves the check to run
-/// and is named in the second answer with the reason.
-fn receipts_cover(
+/// The full-set period: `work_flow.full_set_every` of the profile, 5 without the key or without
+/// the `work_flow` block (SPEC-20261210-land-delta REQ-6; the profile validation refuses 0). A
+/// profile that cannot be read gives the default: the branch read refused such a project already.
+fn full_set_every(project: &Path) -> u32 {
+    crate::profile::read_profile(project)
+        .ok()
+        .and_then(|(p, _)| p.work_flow)
+        .and_then(|w| w.full_set_every)
+        .unwrap_or(5)
+}
+
+/// The `card.landed` events recorded after the ledger's newest `check.run` row that names a
+/// full-set run (`pick: "full"`, SPEC-20261210-land-delta REQ-4), or `None` when no such row
+/// exists. The batch runs the full join set when the count reaches the period or there is no row;
+/// a delta run records no row, so the delta batches only let their landings count. A ledger that
+/// cannot be read is no record: the full set runs. Read at the moment of the call, never cached.
+fn landings_after_full_record(home: &Path, project: &Path) -> Option<usize> {
+    let read = || -> std::result::Result<Option<usize>, String> {
+        let id = crate::ledger::command::project_id_of(project).map_err(|e| e.to_string())?;
+        let ledger = crate::ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+        let last: Option<i64> = ledger
+            .conn()
+            .query_row(
+                "SELECT MAX(event_id) FROM event WHERE kind = ?1 \
+                 AND json_extract(payload, '$.pick') = 'full'",
+                [super::runner_row::KIND],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let Some(last) = last else {
+            return Ok(None);
+        };
+        let count: i64 = ledger
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM event WHERE kind = 'card.landed' AND event_id > ?1",
+                [last],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Some(usize::try_from(count.max(0)).unwrap_or(0)))
+    };
+    read().ok().flatten()
+}
+
+/// Which receipt a head qualified on (SPEC-20261210-land-delta REQ-1).
+enum ReceiptKind {
+    /// The bare full-run PASS receipt of the lane (`ready_receipt::full_pass_receipt`): the
+    /// head's own range ran the whole set on the commit before it.
+    Bare,
+    /// The card-set PASS receipt of the head (`receipt::card_set_receipt`, a `selection=card`
+    /// line): the head's own range ran the part its card selection names.
+    Card,
+}
+
+/// A qualified receipt of one moving head: its kind, the base its summary line names and the file.
+struct Qualified {
+    kind: ReceiptKind,
+    base: String,
+    file: PathBuf,
+}
+
+/// What the moving heads' qualified receipts cover and what is left to run on the join
+/// (SPEC-20261210-land-delta REQ-1 to REQ-3).
+struct Coverage {
+    /// One entry per receipt that qualified, in landing order, for the answer's `receipts_used`.
+    used: Vec<Value>,
+    /// Receipts that read as receipts but that the ledger does not confirm, with the reason
+    /// (SPEC-20261206-batch-runner-row REQ-3).
+    refused: Vec<Value>,
+    /// The union of the join targets the receipts' own ranges select, re-derived on the join tree.
+    covered: BTreeSet<String>,
+    /// The join targets a file that two or more moving heads changed forces back (REQ-2).
+    forced: BTreeSet<String>,
+    /// Whether every moving head holds a qualified receipt. One without one covers nothing
+    /// (REQ-3): its own targets run.
+    all_qualified: bool,
+    /// Whether every qualified receipt is a bare full-run receipt: only such a stand-in covers
+    /// the scans, as the whole-set skip of SPEC-20261206-batch-landing-reuse always did (REQ-9).
+    all_bare: bool,
+}
+
+/// The receipts of the moving heads of `cands` that qualify, and the join targets they cover,
+/// re-derived on the join tree `work` with the facts `join` of the join range
+/// (SPEC-20261210-land-delta REQ-1): a bare receipt covers every join target that the range its
+/// summary names selects over the full pick, a card receipt the part the card pick names there;
+/// a head with no qualified receipt, a join included, covers nothing (REQ-3). The targets a file
+/// two or more moving heads changed come back as forced (REQ-2): the join merges their changes,
+/// so no receipt's run saw the tree that lands. Nothing runs; every read failure leaves the head
+/// without its receipt. The refusals are read whatever the cadence decided, and the first ledger
+/// refusal ends the receipt read: the heads after it stay unqualified, so their targets run.
+fn cover(
     project: &Path,
     home: &Path,
     tip: &str,
     cands: &[Candidate],
-) -> (Option<Vec<Value>>, Vec<Value>) {
+    work: &Path,
+    join: &crate::check_affected::Facts,
+) -> Coverage {
     let mut parent = tip.to_string();
-    let mut used = Vec::new();
-    let mut refused = Vec::new();
+    let mut files_of: Vec<BTreeSet<String>> = Vec::new();
+    let mut cov = Coverage {
+        used: Vec::new(),
+        refused: Vec::new(),
+        covered: BTreeSet::new(),
+        forced: BTreeSet::new(),
+        all_qualified: true,
+        all_bare: true,
+    };
+    let mut stop_receipts = false;
     for cand in cands {
         if !landed_moves(project, &cand.commit, tip) {
             continue;
         }
-        if cand.joined {
-            return (None, refused);
-        }
-        let Ok((base, file)) = crate::card::ready_receipt::full_pass_receipt(project, &cand.commit)
-        else {
-            return (None, refused);
+        // The head's own changed files, for the same-file rule (REQ-2). Every moving head counts,
+        // a join included: its changes are in the join tree.
+        files_of.push(head_files(project, &parent, &cand.commit));
+        let qualified = if stop_receipts {
+            (None, None)
+        } else if cand.joined {
+            // A join commit is made by this batch: no receipt can exist for it yet.
+            (None, None)
+        } else {
+            receipt_of(project, home, cand, &parent)
         };
-        if !parent.starts_with(&base) {
-            return (None, refused);
+        match qualified {
+            (None, refused) => {
+                cov.all_qualified = false;
+                cov.all_bare = false;
+                if let Some(entry) = refused {
+                    cov.refused.push(entry);
+                    stop_receipts = true;
+                }
+            }
+            (Some(q), refused) => {
+                if let Some(entry) = refused {
+                    cov.refused.push(entry);
+                    stop_receipts = true;
+                }
+                if !matches!(q.kind, ReceiptKind::Bare) {
+                    cov.all_bare = false;
+                }
+                // The join targets the receipt's own run covered, re-derived on the join tree
+                // with the same function a run picks with (REQ-1). A card receipt counts only
+                // when the choice on the join tree stays card: a range the choice would widen
+                // is no evidence for the part it names.
+                let pick = match q.kind {
+                    ReceiptKind::Bare => crate::check_affected::Pick::Full,
+                    ReceiptKind::Card => crate::check_affected::Pick::Card,
+                };
+                let range = format!("{}..{}", q.base, cand.commit);
+                match crate::check_affected::choice_for(work, &range, pick) {
+                    Ok((landed, sel)) if landed == pick => cov.covered.extend(sel.rust),
+                    _ => {
+                        cov.all_qualified = false;
+                        cov.all_bare = false;
+                    }
+                }
+                cov.used.push(json!({
+                    "card": cand.item.name, "head": cand.commit, "base": q.base,
+                    "receipt": q.file.to_string_lossy(),
+                    "kind": match q.kind {
+                        ReceiptKind::Bare => "full",
+                        ReceiptKind::Card => "card",
+                    },
+                }));
+            }
         }
-        let confirmed = match std::fs::read_to_string(&file) {
-            Ok(line) => super::runner_row::confirms(project, home, short(&cand.commit), &line),
-            Err(_) => Err(super::runner_row::NO_ROW),
-        };
-        if let Err(why) = confirmed {
-            refused.push(json!({"card": cand.item.name, "head": cand.commit, "why": why}));
-            return (None, refused);
-        }
-        used.push(json!({
-            "card": cand.item.name, "head": cand.commit, "base": base,
-            "receipt": file.to_string_lossy(),
-        }));
         parent = cand.commit.clone();
     }
-    ((!used.is_empty()).then_some(used), refused)
+    // REQ-2: a file two or more moving heads changed marks every join target whose selection
+    // names it as forced, receipts or not.
+    let mut seen: BTreeSet<&String> = BTreeSet::new();
+    let shared: Vec<&String> = files_of
+        .iter()
+        .flat_map(|files| files.iter())
+        .filter(|f| !seen.insert(f))
+        .collect();
+    if !shared.is_empty() {
+        let shared: Vec<String> = shared.into_iter().cloned().collect();
+        cov.forced = crate::check_affected::targets_of(join, &shared);
+    }
+    cov
+}
+
+/// The files `base..head` changes, as the same-file rule reads them (REQ-2); a range that cannot
+/// be read names no file.
+fn head_files(project: &Path, base: &str, head: &str) -> BTreeSet<String> {
+    landcore::changed_names(project, base, head)
+        .map(|text| {
+            text.split('\0')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The receipt of `cand` that qualifies (SPEC-20261210-land-delta REQ-1), read in landing order:
+/// first the bare full-run PASS receipt of the lane, whose base must be `parent` (the commit
+/// before it in the chain, the tip for the first) — today's qualification of
+/// SPEC-20261206-batch-landing-reuse REQ-15; then the card-set PASS receipt of the head, a
+/// `selection=card` line whose base is any ancestor of the head. Either way the line names no
+/// `delta=` word and the ledger's runner row confirms it (SPEC-20261206-batch-runner-row REQ-1).
+/// The second answer names a file that reads as a receipt but that the ledger does not confirm;
+/// the head is unqualified either way.
+fn receipt_of(
+    project: &Path,
+    home: &Path,
+    cand: &Candidate,
+    parent: &str,
+) -> (Option<Qualified>, Option<Value>) {
+    let head12 = short(&cand.commit);
+    let entry = |why| json!({"card": cand.item.name, "head": cand.commit, "why": why});
+    // The receipt's own line, when the file holds one that names no delta run.
+    let line_of = |file: &Path| -> Option<String> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let line = text.strip_suffix('\n').unwrap_or(text.as_str()).to_string();
+        (!delta_line(&line)).then_some(line)
+    };
+    let confirmed = |line: &str| super::runner_row::confirms(project, home, head12, line);
+    if let Ok((base, file)) = crate::card::ready_receipt::full_pass_receipt(project, &cand.commit) {
+        if parent.starts_with(&base) {
+            return match line_of(&file) {
+                Some(line) => match confirmed(&line) {
+                    Ok(()) => (
+                        Some(Qualified {
+                            kind: ReceiptKind::Bare,
+                            base,
+                            file,
+                        }),
+                        None,
+                    ),
+                    Err(why) => (None, Some(entry(why))),
+                },
+                None => (None, None),
+            };
+        }
+    }
+    let Ok((file, base)) = super::receipt::card_set_receipt(project, &cand.commit) else {
+        return (None, None);
+    };
+    // A card receipt is a `selection=card` line: a bare line that is no chain receipt either way
+    // is no card receipt.
+    let Some(line) = line_of(&file) else {
+        return (None, None);
+    };
+    if !line.split(' ').any(|w| w == "selection=card") {
+        return (None, None);
+    }
+    match confirmed(&line) {
+        Ok(()) => (
+            Some(Qualified {
+                kind: ReceiptKind::Card,
+                base,
+                file,
+            }),
+            None,
+        ),
+        Err(why) => (None, Some(entry(why))),
+    }
 }
 
 /// A head left out of the set for the estimate run (SPEC-20261206-batch-landing-reuse REQ-11): the
@@ -1430,10 +1809,11 @@ mod tests {
         assert!(matches!(opts.pick, crate::check_affected::Pick::Full));
     }
 
-    /// SPEC-20261124-card-select-batch-land REQ-24: the `Verify` section of `CLAUDE.md` and the
-    /// flow reference say that the READY receipt is the card set, that the wide set runs once per
-    /// batch in `card land-batch`, and that the full run every five landings stays. The texts are
-    /// compiled in, so the check reads no file at run time.
+    /// SPEC-20261124-card-select-batch-land REQ-24, SPEC-20261210-land-delta: the `Verify`
+    /// section of `CLAUDE.md` and the flow reference say that the READY receipt is the card set,
+    /// that the batch check in `card land-batch` runs only the delta the qualified card receipts
+    /// do not cover, and that the full set runs every Nth landing by `work_flow.full_set_every`.
+    /// The texts are compiled in, so the check reads no file at run time.
     #[test]
     fn the_verify_section_and_the_flow_reference_name_the_new_order() {
         let docs = [
@@ -1447,7 +1827,7 @@ mod tests {
             for needle in [
                 "check affected --card",
                 "card land-batch",
-                "every five landings",
+                "work_flow.full_set_every",
             ] {
                 assert!(text.contains(needle), "{file} does not say `{needle}`");
             }
@@ -1488,6 +1868,27 @@ mod tests {
         assert!(!full.contains("selection="), "{full}");
         assert!(receipt_covers(&full, LAST), "{full}");
         assert!(receipt_covers(&format!("{full}\n"), LAST));
+    }
+
+    /// SPEC-20261210-land-delta REQ-9: the summary of the batch's delta run names `delta=` and
+    /// covers nothing — the scans of a landing come only from a full join run. The word is read
+    /// as a failed step by the receipt readers too, so a delta line is no receipt of any kind.
+    #[test]
+    fn a_delta_summary_covers_nothing_and_is_no_receipt() {
+        use crate::check_affected::Pick;
+        let full = made(Pick::Full, LAST, true);
+        let delta = crate::check_flaky::with_words(&full, &["delta=3".to_string()]);
+        assert!(delta.contains(" delta=3 "), "{delta}");
+        assert!(delta.ends_with("result=PASS"), "{delta}");
+        assert!(!receipt_covers(&delta, LAST), "{delta}");
+        // The card-set receipt reader refuses the line the same way: the delta word is no step
+        // and no count the readers know.
+        assert!(
+            crate::card::ready_receipt::passed_run_base(&delta, LAST, true).is_err(),
+            "{delta}"
+        );
+        assert!(delta_line(&delta), "{delta}");
+        assert!(!delta_line(&full));
     }
 
     #[test]

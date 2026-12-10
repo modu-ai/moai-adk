@@ -42,14 +42,34 @@ fn word<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 /// put in the run's answer (`written`, or the reason none was); a failure never changes the result
 /// of the run it follows.
 pub fn record(project: &Path, home: &Path, out: &Path, summary: &str) -> Value {
+    record_with(project, home, out, summary, None)
+}
+
+/// [`record`] for the landing batch's own full-set PASS (SPEC-20261210-land-delta REQ-4): the
+/// payload names `pick: "full"`, the mark the cadence reader counts landings after. Rows without
+/// the mark — the runner's own rows, which name no pick — are no full-set records.
+pub fn record_full(project: &Path, home: &Path, out: &Path, summary: &str) -> Value {
+    record_with(project, home, out, summary, Some("full"))
+}
+
+fn record_with(
+    project: &Path,
+    home: &Path,
+    out: &Path,
+    summary: &str,
+    pick: Option<&str>,
+) -> Value {
     let line = summary.strip_suffix('\n').unwrap_or(summary);
     let (Some(head), Some(base)) = (word(line, "head"), word(line, "base")) else {
         return json!({"written": false, "why": "the summary line names no head or no base"});
     };
     let digest = line_digest(line);
-    let payload = json!({
+    let mut payload = json!({
         "head": head, "base": base, "summary_digest": digest, "out": out.to_string_lossy(),
     });
+    if let Some(pick) = pick {
+        payload["pick"] = json!(pick);
+    }
     let key = format!("{KIND}:{head}:{digest}");
     let wrote = crate::card::command::open_for_write(project, home).and_then(|(_, mut ledger)| {
         ledger
