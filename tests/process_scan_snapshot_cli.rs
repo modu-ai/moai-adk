@@ -312,7 +312,7 @@ fn gc_run(fx: &GcFixture, args: &[String], stub_dir: Option<&Path>, env: &[(&str
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null");
     if let Some(stub) = stub_dir {
-        c.env("PATH", common::git::path_env_with(&[&stub]));
+        c.env("PATH", common::git::path_env_with(&[stub]));
     }
     for (k, v) in env {
         c.env(k, v);
@@ -519,7 +519,7 @@ fn busy_after_the_first_read(stub: &Path, busy: &Path) {
 #[cfg(unix)]
 fn home_json(home: &TempHome, stub: &Path, args: &[&str]) -> Value {
     let mut c = home.command(args);
-    c.env("PATH", common::git::path_env_with(&[&stub]));
+    c.env("PATH", common::git::path_env_with(&[stub]));
     c.env(common::PROCESS_TABLE_SWITCH, "real");
     let out = c.output().unwrap();
     serde_json::from_slice(&out.stdout)
