@@ -28,6 +28,13 @@ const HANG: Duration = Duration::from_secs(240);
 /// process that still holds it (a command that leads a group of its own, which the group kill
 /// does not reach) must not hold the test.
 const PIPE_GRACE: Duration = Duration::from_secs(10);
+/// The ceiling for waiting for the child's "waiting for CPU headroom" line: 20x the worst
+/// measured wrapper startup (2.9 s, five sibling tests, load ~35, card C-941 note 14193),
+/// below the file's HANG so the hang guard stays the outer bound, below the fast profile's
+/// 300 s nextest limit so a broken gate fails under this test's own name, and below the
+/// product's CPU_WAIT_CAP = 300 s so the hold cannot already be released by the cap when the
+/// `!started` assertion runs.
+const WAIT_LINE: Duration = Duration::from_secs(60);
 
 /// Reads `pipe` to its end on a thread of its own; the receiver answers what was read.
 fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
@@ -47,12 +54,61 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<
     rx
 }
 
+/// Reads `pipe` to its end on a thread of its own and answers two receivers: the first gets
+/// every completed line (`\n` boundary) as a lossy String the moment it arrives, so a caller
+/// can wait for a marker while the wrapper still runs; the second gets the full bytes at the
+/// end, the same payload `drain` returns. `None` yields one empty bytes send.
+fn drain_with_lines(
+    pipe: Option<impl Read + Send + 'static>,
+) -> (
+    std::sync::mpsc::Receiver<String>,
+    std::sync::mpsc::Receiver<Vec<u8>>,
+) {
+    let (lines_tx, lines_rx) = std::sync::mpsc::channel();
+    let (bytes_tx, bytes_rx) = std::sync::mpsc::channel();
+    match pipe {
+        Some(mut p) => {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                let mut buf = [0u8; 8192];
+                let mut start = 0;
+                loop {
+                    match p.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            bytes.extend_from_slice(&buf[..n]);
+                            while let Some(pos) = bytes[start..].iter().position(|&b| b == b'\n') {
+                                let end = start + pos;
+                                let _ = lines_tx
+                                    .send(String::from_utf8_lossy(&bytes[start..end]).into_owned());
+                                start = end + 1;
+                            }
+                        }
+                    }
+                }
+                let _ = bytes_tx.send(bytes);
+            });
+        }
+        None => {
+            let _ = bytes_tx.send(Vec::new());
+        }
+    }
+    (lines_rx, bytes_rx)
+}
+
 /// A spawned wrapper in a process group of its own. Whatever happens to the test — a failed
 /// assertion, a hang — the whole group (the wrapper and the command it started) is killed on
 /// drop, so no holder loop outlives the test (an earlier run left orphans looping for hours).
 struct Spawned {
     child: Option<Child>,
     group: i32,
+    /// Live stdout subscription after `stdout_lines`. A `Receiver` is not `Clone`, so the
+    /// caller owns the lines handle this pair came from; the lines slot parked here is a dead
+    /// receiver, and `finish` reads only the bytes slot.
+    stdout_tee: Option<(
+        std::sync::mpsc::Receiver<String>,
+        std::sync::mpsc::Receiver<Vec<u8>>,
+    )>,
 }
 
 fn spawn(mut c: Command) -> Spawned {
@@ -62,6 +118,7 @@ fn spawn(mut c: Command) -> Spawned {
     Spawned {
         child: Some(child),
         group,
+        stdout_tee: None,
     }
 }
 
@@ -73,6 +130,19 @@ fn kill_group(group: i32) {
 impl Spawned {
     fn id(&self) -> u32 {
         self.child.as_ref().unwrap().id()
+    }
+
+    /// Subscribes to the child's stdout live: completed lines arrive on the returned receiver
+    /// while the wrapper still runs. The tee keeps the bytes handle so `finish` still collects
+    /// the full output. Tests that never call this behave exactly as before.
+    fn stdout_lines(&mut self) -> std::sync::mpsc::Receiver<String> {
+        let (lines, bytes) = drain_with_lines(self.child.as_mut().unwrap().stdout.take());
+        // A `Receiver` is not `Clone`: the caller owns the live lines handle, so the tee parks
+        // a dead receiver in its lines slot and keeps the bytes handle for `finish`.
+        let (dead_tx, dead_rx) = std::sync::mpsc::channel::<String>();
+        drop(dead_tx);
+        self.stdout_tee = Some((dead_rx, bytes));
+        lines
     }
 
     /// Waits for the wrapper (bounded by the hang guard), kills what is left of its group, and
@@ -96,7 +166,11 @@ impl Spawned {
         // started leads a group of its own, so the kill above may not reach it, and it keeps
         // the pipe open for as long as it runs.
         let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
-        let stdout = out.recv_timeout(PIPE_GRACE).unwrap_or_default();
+        let stdout = match self.stdout_tee.take() {
+            // The live subscription holds the lines handle; the tee answers the full bytes.
+            Some((_, bytes)) => bytes.recv_timeout(PIPE_GRACE).unwrap_or_default(),
+            None => out.recv_timeout(PIPE_GRACE).unwrap_or_default(),
+        };
         let stderr = err.recv_timeout(PIPE_GRACE).unwrap_or_default();
         Output {
             status,
@@ -3578,9 +3652,24 @@ fn a_caller_waits_while_the_load_is_over_the_limit_and_runs_once_it_falls() {
     c.env("MOAI_TEST_MACHINE", format!("@{}", machine.display()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let run = spawn(c);
-    // The caller could take a slot, so the load holds it: it has not started a second later.
-    std::thread::sleep(Duration::from_millis(1500));
+    let mut run = spawn(c);
+    // The caller could take a slot, so the load holds it: the gate proves itself engaged by
+    // printing the hold line while load 40.0 still stands, which makes the started-absence
+    // assert below a confirmed judgement instead of a race against the child's startup.
+    let lines = run.stdout_lines();
+    let start = Instant::now();
+    loop {
+        match lines.recv_timeout(WAIT_LINE.saturating_sub(start.elapsed())) {
+            Ok(line) if line.contains("waiting for CPU headroom") => break,
+            Ok(_) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!(
+                "the wrapper printed no \"waiting for CPU headroom\" line within {WAIT_LINE:?}"
+            ),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the wrapper ended without a \"waiting for CPU headroom\" line")
+            }
+        }
+    }
     assert!(
         !started.exists(),
         "the command started under a load over the limit"
