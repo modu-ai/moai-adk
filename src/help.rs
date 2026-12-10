@@ -698,7 +698,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         "check-guard",
         &[
             "check-guard --list tools/protected_checks.json --files files.txt --body body.md",
-            "check-guard --list tools/protected_checks.json --files files.txt --body body.md --summary summary.md --pr 9 --repo owner/name --label \"self-modifying check\"",
+            "check-guard --list tools/protected_checks.json --files files.txt --body body.md --summary summary.md --pr 9 --repo owner/name",
         ],
     ),
     (
