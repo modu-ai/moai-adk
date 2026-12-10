@@ -2413,7 +2413,7 @@ fn pick_refused(up: &Up, args: &[&str], causes: &[&str]) {
 fn update_at_terminal(up: &Up) -> Terminal {
     Terminal::new(&up.exe)
         .args(["update"])
-        .env("PATH", &search())
+        .env("PATH", search())
         .env("HOME", &up.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")
