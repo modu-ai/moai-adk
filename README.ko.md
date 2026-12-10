@@ -40,7 +40,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 ### 이 머신에 이미 v3가 있을 때
 
-PATH의 첫 `moai`가 v3이면 설치 스크립트는 질문을 두 번 하고, 각 질문에는 예를 고르면 하는 일을 함께 보여 줍니다. 하나는 돌고 있는 v3 프로세스를 SIGTERM으로만 멈추고(SIGKILL은 쓰지 않습니다) v3 파일을 `moai.v3-backup-<UTC>`로 이름을 바꾸는 일이고, 다른 하나는 Go 세대의 `~/.moai`를 백업으로 옮기는 일입니다. 아무것도 지우지 않고 각 단계를 되돌리는 명령을 출력합니다. 자세한 내용과 v3의 `moai update`를 통한 다른 방법은 [v3.x에서 v4.x로 마이그레이션](docs-site/src/content/docs/ko/start/migrate-from-go.md)에 있습니다.
+PATH의 첫 `moai`가 v3이면 설치 스크립트는 질문을 두 번 하고, 각 질문에는 예를 고르면 하는 일을 함께 보여 줍니다. 하나는 돌고 있는 v3 프로세스를 SIGTERM으로만 멈추고(SIGKILL은 쓰지 않습니다) v3 파일을 `moai.v3-backup-<UTC>`로 이름을 바꾸는 일이고, 다른 하나는 Go 세대의 `~/.moai`를 백업으로 옮기는 일입니다. 아무것도 지우지 않고 각 단계를 되돌리는 명령을 출력합니다. 자세한 내용과, v3의 `moai update`는 v4를 가져오지 않고 v4는 새 설치로만 받는다는 설명은 [v3.x에서 v4.x로 마이그레이션](docs-site/src/content/docs/ko/start/migrate-from-go.md)에 있습니다.
 
 ### z.ai GLM으로 비용 줄이기
 

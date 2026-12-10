@@ -42,7 +42,7 @@ Until the first v4 release ships, the site serves the Go edition's installer, so
 
 ### If this machine already has v3
 
-When the first `moai` on your PATH is v3, the installer asks two questions, each showing what a yes will do: stop the running v3 processes with SIGTERM (never SIGKILL) and rename the v3 file to `moai.v3-backup-<UTC>`, and move the Go-generation `~/.moai` into a backup. It deletes nothing and prints the command that undoes each step; the details, and the other way in through a v3 `moai update`, are in [Migrating from v3.x to v4.x](docs-site/src/content/docs/start/migrate-from-go.md).
+When the first `moai` on your PATH is v3, the installer asks two questions, each showing what a yes will do: stop the running v3 processes with SIGTERM (never SIGKILL) and rename the v3 file to `moai.v3-backup-<UTC>`, and move the Go-generation `~/.moai` into a backup. It deletes nothing and prints the command that undoes each step; the details, and why a v3 `moai update` does not bring v4 (v4 comes only from a new install), are in [Migrating from v3.x to v4.x](docs-site/src/content/docs/start/migrate-from-go.md).
 
 ### Lower the cost with z.ai GLM
 

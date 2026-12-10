@@ -40,7 +40,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 ### このマシンにすでに v3 がある場合
 
-PATH で最初に見つかる `moai` が v3 のとき、インストーラーは質問を 2 回行います。どの質問も、「はい」のときに何が起きるかを見せてからたずねます。1 つ目は、動いている v3 のプロセスを SIGTERM で止めること（SIGKILL は使いません）、そして v3 のファイルを `moai.v3-backup-<UTC>` に名前変更することです。2 つ目は、Go 世代の `~/.moai` をバックアップへ移すことです。インストーラーは何も削除せず、各ステップを元に戻すコマンドを表示します。詳細と、v3 の `moai update` を使うもう 1 つの道筋は、[v3.x から v4.x へのマイグレーション](docs-site/src/content/docs/ja/start/migrate-from-go.md)にあります。
+PATH で最初に見つかる `moai` が v3 のとき、インストーラーは質問を 2 回行います。どの質問も、「はい」のときに何が起きるかを見せてからたずねます。1 つ目は、動いている v3 のプロセスを SIGTERM で止めること（SIGKILL は使いません）、そして v3 のファイルを `moai.v3-backup-<UTC>` に名前変更することです。2 つ目は、Go 世代の `~/.moai` をバックアップへ移すことです。インストーラーは何も削除せず、各ステップを元に戻すコマンドを表示します。詳細と、v3 の `moai update` は v4 を取得せず v4 は新規インストールからだけ入るという説明は、[v3.x から v4.x へのマイグレーション](docs-site/src/content/docs/ja/start/migrate-from-go.md)にあります。
 
 ### z.ai GLM でコストを下げる
 
