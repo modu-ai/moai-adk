@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-spec-approve
 title: "SPEC 승인을 명령 하나로: moai spec approve"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: task/spec-approve-20261210
+approval: {by: user, at: 2026-12-10, basis: "사용자 결정 202-3(SPEC 승인을 명령 하나로; 리더 USER-DECISION 노트 14271, 결정 로그 203행)", digest: "sha256:cc8fdfb73dea52a61bf312e97e571202eb4d7283fa1fc95992b9519e0c5c5cd5"}
 ---
 
 # SPEC 승인을 명령 하나로: moai spec approve
@@ -57,4 +58,4 @@ none: 제품 명령 하나가 생기는 일이에요. 사용자 문서나 README
 
 ## Interview
 
-- (draft — 승인 전)
+- Q1: SPEC 승인의 digest 재계산·USER-DECISION 노트·결정 로그·승인 블록을 명령 하나로 묶는 이 SPEC을 승인하나요? → A: 승인(사용자 결정 202-3, 결정 로그 203행 — USER-DECISION 노트 14271의 digest가 이 head에서 같음).
