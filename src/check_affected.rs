@@ -1544,6 +1544,59 @@ pub fn choose_with_registry(
     }
 }
 
+/// The read and the choice a run of `range` with `pick` makes on the checkout `dir`, before any
+/// step runs: [`read_facts`], then [`choose_with_registry`] and the SPEC `verify:` targets. The
+/// run and every caller that re-derives a selection call this one function, so a re-derived
+/// selection is what the run would have picked (SPEC-20261210-land-delta REQ-1). Reads git and
+/// the files only.
+pub(crate) fn choose_facts(
+    dir: &Path,
+    range: &str,
+    pick: Pick,
+) -> Result<(Facts, Result<CrateNames>, Chosen)> {
+    let facts = read_facts(dir, range)?;
+    command_rules_readable(&facts)?;
+    let names = crate_names(&facts.root);
+    let mut chosen = choose_with_registry(
+        lib_of(&names),
+        pick,
+        &facts.changed,
+        &facts.tests,
+        facts.scan_list.as_deref(),
+        facts.areas_text.as_deref(),
+        facts.registry.as_ref(),
+        host_os(),
+    );
+    // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
+    add_spec_targets(&facts, chosen.pick, &mut chosen.selection);
+    Ok((facts, names, chosen))
+}
+
+/// [`choose_facts`] with the pick the choice landed on: the selection a run with `pick` would
+/// execute (SPEC-20261210-land-delta REQ-1, the batch's re-derived coverage), and the pick the
+/// choice made — a card request whose range the choice widens to the full set names it, and a
+/// caller that trusts a card receipt only when the choice stays card reads the pick beside the
+/// selection.
+pub(crate) fn choice_for(dir: &Path, range: &str, pick: Pick) -> Result<(Pick, Selection)> {
+    choose_facts(dir, range, pick).map(|(_, _, chosen)| (chosen.pick, chosen.selection))
+}
+
+/// The targets of `facts`' tree that `paths` reach, the way the full pick of a range that changed
+/// exactly `paths` picks them. The batch marks the join targets that a file two or more moving
+/// heads changed as forced (SPEC-20261210-land-delta REQ-2). Reads nothing.
+pub(crate) fn targets_of(facts: &Facts, paths: &[String]) -> BTreeSet<String> {
+    let names = crate_names(&facts.root);
+    select_pick_in(
+        lib_of(&names),
+        Pick::Full,
+        paths,
+        &facts.tests,
+        facts.scan_list.as_deref(),
+        host_os(),
+    )
+    .rust
+}
+
 /// The answer fields a `--card` request adds: `card_wide` (`{reason, paths}` or null),
 /// `card_ignored_words`, and for a card set `card_by` and `card_picks` (`[{path, by}]`).
 fn card_fields(chosen: &Chosen, answer: &mut serde_json::Value) {
@@ -3957,7 +4010,7 @@ pub fn run_with(
                 .to_string(),
         );
     }
-    run_measured(dir, range, opts, keep_going, &mut Times::default())
+    run_measured(dir, range, opts, keep_going, &mut Times::default(), None)
 }
 
 /// REQ-5: whether the wide set is refused here. The session registry of the clone is where a
@@ -3988,8 +4041,21 @@ fn wide_set_refused(dir: &Path) -> bool {
 
 /// [`run_with`] without `--keep-going`, with what the run measured.
 pub fn run_timed(dir: &Path, range: &str, opts: &RunOptions) -> Result<(serde_json::Value, Times)> {
+    run_timed_delta(dir, range, opts, None)
+}
+
+/// [`run_timed`] with a caller's pre-computed selection: the run executes exactly those targets
+/// instead of the pick's own (SPEC-20261210-land-delta REQ-1, the landing batch's delta). The
+/// summary line names `delta=<targets>` so no reader takes the narrowed run for a full one; the
+/// options' other meanings (`--full` reads and writes no reuse record) stand as they are.
+pub fn run_timed_delta(
+    dir: &Path,
+    range: &str,
+    opts: &RunOptions,
+    delta: Option<&Selection>,
+) -> Result<(serde_json::Value, Times)> {
     let mut times = Times::default();
-    let answer = run_measured(dir, range, opts, false, &mut times)?;
+    let answer = run_measured(dir, range, opts, false, &mut times, delta)?;
     Ok((answer, times))
 }
 
@@ -4288,9 +4354,9 @@ fn run_measured(
     opts: &RunOptions,
     keep_going: bool,
     times: &mut Times,
+    delta: Option<&Selection>,
 ) -> Result<serde_json::Value> {
-    let mut facts = read_facts(dir, range)?;
-    command_rules_readable(&facts)?;
+    let (mut facts, names, chosen) = choose_facts(dir, range, opts.pick)?;
     let base_given = fork_point(&mut facts);
     let dir = facts.root.as_path();
     let at = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
@@ -4313,22 +4379,11 @@ fn run_measured(
     let refresh = refresh_changed(dir, &facts.present);
     // The test threads do not depend on the slot count; the one function gives the cap.
     let threads = crate::heavy_slot::parallelism_here(1).test_threads;
-    let names = crate_names(&facts.root);
-    let mut chosen = choose_with_registry(
-        lib_of(&names),
-        opts.pick,
-        &facts.changed,
-        &facts.tests,
-        facts.scan_list.as_deref(),
-        facts.areas_text.as_deref(),
-        facts.registry.as_ref(),
-        host_os(),
-    );
     let pick = chosen.pick;
-    // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
-    // The run answer keeps its keys: only the `--list` answer counts the unread SPEC texts.
-    add_spec_targets(&facts, pick, &mut chosen.selection);
-    let sel = chosen.selection.clone();
+    // A caller's pre-computed selection (the landing batch's delta, SPEC-20261210-land-delta
+    // REQ-1) replaces the pick's own: the run executes exactly those targets. The pick stays as
+    // it is, so the line keeps its shape and the `delta=` word marks the narrowing (below).
+    let sel = delta.map_or_else(|| chosen.selection.clone(), |d| d.clone());
     let target = target_dir(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
     let range3 = format!("{}...{}", facts.base, facts.head);
     let out = opts
@@ -4336,14 +4391,16 @@ fn run_measured(
         .clone()
         .unwrap_or_else(|| target.join(format!("check-affected-{}", short(&facts.head))));
     // SPEC-20261125-check-affected-rerun: what an earlier failed run of this project lets this run
-    // skip. A moved head selects the targets of the diff between the two heads instead.
+    // skip. A moved head selects the targets of the diff between the two heads instead. A caller's
+    // pre-computed selection is not replaced: the run executes exactly those targets.
     let rerun = crate::check_flaky::plan(dir, &facts, pick, opts.full, &out);
     // The selection of a plain run of this range: a test group the earlier run never started runs
     // on it, not on the narrowed one (SPEC-20261208-rerun-runs-unrun-groups D-1).
     let plain_sel = sel.clone();
-    let sel = match &rerun {
-        crate::check_flaky::Mode::Moved { selection, .. } => selection.clone(),
-        _ => sel,
+    let sel = match (&rerun, delta) {
+        (_, Some(d)) => d.clone(),
+        (crate::check_flaky::Mode::Moved { selection, .. }, None) => selection.clone(),
+        (_, None) => sel,
     };
     let tuned = |mut steps: Vec<Step>| {
         steps
@@ -4419,7 +4476,11 @@ fn run_measured(
     // of the S2 slice): the toolchain fingerprint is a rustc read, so two runs of different
     // language runtimes would share one key and a PASS could be reused wrongly.
     let stack_is_rust = facts.stack == Stack::Rust;
-    let mut reuse_off_reason = (!stack_is_rust && !opts.full).then(|| {
+    // A narrowed run reads and writes no record either: its evidence is the batch's own, and a
+    // record keyed with the pick's word would stand for a set the run did not run
+    // (SPEC-20261210-land-delta REQ-9).
+    let reuse_off = opts.full || delta.is_some();
+    let mut reuse_off_reason = (!stack_is_rust && !reuse_off).then(|| {
         format!(
             "reuse off: no toolchain fingerprint for {}",
             if facts.detected.is_empty() {
@@ -4432,7 +4493,7 @@ fn run_measured(
     // A plan with a heavy step reads the records after its cheap steps passed (in the loop
     // below), so a failing cheap step never waits on another run's lock; a plan with none reads
     // them here, as before.
-    let mut reuse = if opts.full || has_heavy || !stack_is_rust {
+    let mut reuse = if reuse_off || has_heavy || !stack_is_rust {
         Reuse::Off
     } else {
         reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
@@ -4535,7 +4596,7 @@ fn run_measured(
         // seat is requested; only a run that has such a record probes the runner here (the
         // probe is a cargo start), and a run with none asks the seat first and probes under it.
         if i == cheap {
-            if !opts.full && stack_is_rust {
+            if !reuse_off && stack_is_rust {
                 reuse = reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick);
             }
             if stack_is_rust
@@ -4807,6 +4868,12 @@ fn run_measured(
     }
     let mut extra = rerun.words(kept.as_deref());
     extra.extend(group_words.iter().cloned());
+    // SPEC-20261210-land-delta REQ-9: a narrowed run names what it is on its own line — the
+    // count of the targets it ran — so no reader of the line takes it for the full set. The
+    // word is no step and no receipt: `receipt_covers` and `passed_run_base` refuse it.
+    if delta.is_some() {
+        extra.push(format!("delta={}", sel.rust.len()));
+    }
     if !flaky.is_empty() {
         extra.push(format!("flaky={}", flaky.len()));
     }

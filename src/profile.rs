@@ -386,6 +386,12 @@ pub struct WorkFlowSettings {
     /// profile that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs_gate: Option<String>,
+    /// How many landings after the last full-set PASS record run the whole check set again
+    /// (SPEC-20261210-land-delta REQ-4, user decision 197): no key means 5. As with
+    /// `sync_sources`, an installed moai older than this field refuses a profile that holds
+    /// the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_set_every: Option<u32>,
 }
 
 impl WorkFlowSettings {
@@ -777,6 +783,12 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: sync_sources {why}; no values were logged"
             ));
+        }
+        if w.full_set_every == Some(0) {
+            return Err(
+                "invalid work_flow setting: full_set_every is at least 1; no values were logged"
+                    .into(),
+            );
         }
     }
     if let Some(r) = &p.lane_run {
@@ -2010,6 +2022,7 @@ mod tests {
                 wip_limit: None,
                 sync_sources: None,
                 docs_gate: None,
+                full_set_every: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),

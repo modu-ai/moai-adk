@@ -93,7 +93,7 @@ Each row is one rule or one group of lines of `CLAUDE.md` as it stood at `b3ba2b
 | R-87 | 139 | bundles stay small; a failing head is dropped (now a 2 to 4 head landing batch, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «A landing batch is 2 to 4 audited heads» |
 | R-88 | 140 | recurring problems change the source (recursive self-improvement; now the RSI item and a one-line later list, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «Recursive self-improvement (RSI)» |
 | R-89 | 141 | clear after every card; `LANE-DONE` as the last line; `/clear` only when the ledger shows done or released | moved | docs/leader-rules.md | «Clear after every card» |
-| R-90 | 142 | the whole Rust suite every five landings | kept | CLAUDE.md | «every five landings on the integration tip» |
+| R-90 | 142 | the whole Rust suite every five landings | kept-corrected | CLAUDE.md | «The full set runs every Nth landing» |
 | R-91 | 143 | a reservation lease defaults to four hours; expiry is displayed only | moved-corrected | docs/leader-rules.md | «Lease: a card reservation lasts four hours» |
 | R-92 | 147 | the integration gate ruleset requires a PR, the `moai/audit` status and no force-push; author, auditor and integrator differ | kept-corrected | CLAUDE.md | «Ruleset `RC1 integration gate (v2026.11.0)` (id 26791615, read 2026-11-23)» |
 | R-93 | 147 | author, auditor and lander of one change are three different sessions | kept | CLAUDE.md | «The author, the auditor and the lander of one change are three different sessions» |

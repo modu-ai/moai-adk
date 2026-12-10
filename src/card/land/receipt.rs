@@ -125,8 +125,13 @@ fn judge_line(line: &str, head: &str) -> std::result::Result<String, String> {
 }
 
 /// The card-set receipt of `head`: the file and the base its run began at, read from a worktree
-/// that has `head` as its HEAD, or in words what each such worktree lacked.
-fn card_set_receipt(project: &Path, head: &str) -> std::result::Result<(PathBuf, String), String> {
+/// that has `head` as its HEAD, or in words what each such worktree lacked. The landing batch
+/// reads the same reader for its per-head qualification (SPEC-20261210-land-delta REQ-1), so the
+/// batch and this route cannot disagree about a line.
+pub(super) fn card_set_receipt(
+    project: &Path,
+    head: &str,
+) -> std::result::Result<(PathBuf, String), String> {
     let worktrees = worktrees_at(project, head)?;
     let mut seen = Vec::new();
     for wt in &worktrees {
