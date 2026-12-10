@@ -874,3 +874,160 @@ fn shared_files_absent_changes_nothing() {
         assert!(!message.contains("line-lease"), "{message}");
     }
 }
+
+/// C-962 (REQ-1): a glob scope that expands past the entry limit is refused at the take,
+/// with the limit and the ask for concrete paths.
+#[test]
+fn a_wide_glob_scope_is_refused_at_the_take() {
+    let w = world();
+    // The tree the glob expands: 21 files under tests/, one past the entry limit.
+    for n in 0..21 {
+        let p = PathBuf::from(&w.project).join(format!("tests/gen{n}.rs"));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "// fixture\n").unwrap();
+    }
+    let name = w.empty_card("wide");
+    let out = w.card(Some(S_A), &["take", &name, "--scope", "tests/*.rs"]);
+    let message = refusal(&out);
+    assert!(message.contains("20"), "the limit is named: {message}");
+    assert!(
+        message.contains("tests/*.rs"),
+        "the refused entry is named: {message}"
+    );
+    assert!(
+        message.to_lowercase().contains("concrete"),
+        "the ask for concrete paths is in the refusal: {message}"
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM reservation WHERE status = 'held'"),
+        0,
+        "nothing was reserved"
+    );
+}
+
+/// C-962 (REQ-4): a tier 2 floor path in the scope is refused at the take while the card
+/// names no approved SPEC — the paths are named, never discovered at submit.
+#[test]
+fn a_floor_path_scope_is_refused_without_an_approved_spec() {
+    let w = world();
+    let name = w.empty_card("floor");
+    let out = w.card(Some(S_A), &["take", &name, "--scope", "install/install.sh"]);
+    let message = refusal(&out);
+    assert!(
+        message.contains("install/install.sh"),
+        "the floor path is named: {message}"
+    );
+    assert!(
+        message.contains("SPEC"),
+        "the refusal names the SPEC: {message}"
+    );
+}
+
+/// C-962 (REQ-2): an overlap of the take names the other card, its holder and the lease end
+/// on one warning line, and says it is not a refusal.
+#[test]
+fn an_overlap_names_the_card_its_holder_and_the_lease() {
+    let w = world();
+    let first = w.empty_card("first");
+    result(&w.card(Some(S_A), &["take", &first, "--scope", "src/a.rs"]));
+    let second = w.empty_card("second");
+    let took = result(&w.card(Some(S_B), &["take", &second, "--scope", "src/a.rs"]));
+    let warnings: Vec<String> = took["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap().to_string())
+        .collect();
+    let line = warnings
+        .iter()
+        .find(|l| l.contains("overlaps card C-"))
+        .unwrap_or_else(|| panic!("an overlap warning: {warnings:?}"));
+    assert!(line.contains(&first), "the blocking card is named: {line}");
+    assert!(line.contains(S_A), "the holder is named: {line}");
+    assert!(
+        line.contains("lease ends"),
+        "the lease end is named: {line}"
+    );
+    assert!(
+        line.contains("not a refusal"),
+        "the line says it is not a refusal: {line}"
+    );
+}
+
+/// C-962 (REQ-3): a card whose stored scope holds a wide glob is warned about it at the take,
+/// and the data does not change.
+#[test]
+fn a_wide_glob_scope_of_an_open_card_is_warned_not_changed() {
+    let w = world();
+    let name = w.empty_card("wide open");
+    let id = name.trim_start_matches("C-");
+    w.sql(&format!(
+        "UPDATE card SET write_scope = '[\"tests/*.rs\"]' WHERE card_id = {id};"
+    ));
+    let took = result(&w.card(Some(S_A), &["take", &name]));
+    let warnings: Vec<String> = took["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap().to_string())
+        .collect();
+    let line = warnings
+        .iter()
+        .find(|l| l.contains("wide glob"))
+        .unwrap_or_else(|| panic!("a wide-glob warning: {warnings:?}"));
+    assert!(line.contains("tests/*.rs"), "{line}");
+    assert_eq!(
+        took["reservation"]["write_scope"],
+        json!(["tests/*.rs"]),
+        "the scope is left as it is: {took}"
+    );
+}
+
+/// C-962 (REQ-1, review note 14336): the add judges the glob too — a wide one is refused
+/// at the add, before a card exists.
+#[test]
+fn a_wide_glob_scope_is_refused_at_the_add() {
+    let w = world();
+    for n in 0..21 {
+        let p = PathBuf::from(&w.project).join(format!("tests/gen{n}.rs"));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "// fixture\n").unwrap();
+    }
+    let out = w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "wide",
+            "--ac",
+            "fixture",
+            "--scope",
+            "tests/*.rs",
+        ],
+    );
+    let message = refusal(&out);
+    assert!(message.contains("20"), "the limit is named: {message}");
+    assert!(
+        message.contains("tests/*.rs"),
+        "the entry is named: {message}"
+    );
+}
+
+/// C-962 (review note 14336): the walk skips the build folder — a glob on those names
+/// matches nothing, whatever they hold.
+#[test]
+fn the_walk_skips_the_build_folder() {
+    let w = world();
+    for n in 0..25 {
+        let p = PathBuf::from(&w.project).join(format!("target/gen{n}.rs"));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "// fixture\n").unwrap();
+    }
+    let name = w.empty_card("skip");
+    let took = result(&w.card(Some(S_A), &["take", &name, "--scope", "target/*.rs"]));
+    assert_eq!(
+        took["reservation"]["write_scope"],
+        json!(["target/*.rs"]),
+        "the skipped folder matched nothing: {took}"
+    );
+}

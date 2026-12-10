@@ -832,7 +832,7 @@ fn days_in_month(year: i64, month: i64) -> i64 {
 }
 
 /// `2026-11-27T09:05:03Z` for an epoch second.
-fn iso_utc(epoch: i64) -> String {
+pub(crate) fn iso_utc(epoch: i64) -> String {
     let (y, mo, d) = civil_from_days(epoch.div_euclid(86_400));
     let secs = epoch.rem_euclid(86_400);
     format!(

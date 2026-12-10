@@ -535,6 +535,13 @@ fn insert_card(
     // The reservation limits too (64 entries, 512 characters each), so the card can be taken
     // with its own scope (card C-53 audit N4).
     super::dispatch::checked_scope("add", req.scope)?;
+    // C-962 (REQ-1): a glob that expands past the entry limit is refused at the add — the
+    // card carries its own scope, and a wide one must not wait for a take to be refused.
+    for entry in req.scope {
+        if super::take_scope::over_entry_limit(entry, project) {
+            return Err(super::take_scope::wide_glob_refusal("add", entry));
+        }
+    }
     let by = actor(req.by, "add")?;
     // What the caller said about the cards it knows look alike, checked before the ledger opens.
     let named = differs.map(similar::Differs::check).transpose()?;
