@@ -22,6 +22,8 @@ const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 /// The registered leader session and another session that holds no leader entry.
 const S_LEADER: &str = "11111111-0000-4000-8000-000000000001";
 const S_OTHER: &str = "22222222-0000-4000-8000-000000000002";
+/// A third session that takes the leader entry over with `session-register --continue`.
+const S_TAKEOVER: &str = "33333333-0000-4000-8000-000000000003";
 const ID: &str = "SPEC-20261210-approve-demo";
 /// The leader entry's name: `leader-<project name>` (`session-register --names`).
 const LEADER_NAME: &str = "leader-demo";
@@ -164,6 +166,16 @@ struct World {
 
 impl World {
     fn new() -> Self {
+        Self::build(false)
+    }
+
+    /// This repository's own shape: `docs/` is git-ignored, so the decisions log on disk is
+    /// present but untracked at HEAD. Every other step is the same world.
+    fn new_untracked_log() -> Self {
+        Self::build(true)
+    }
+
+    fn build(gitignored_docs: bool) -> Self {
         let home = TempHome::new();
         let project = home.project("demo");
         // Throwaway world, verified: the git folder exists before anything runs in it.
@@ -178,11 +190,16 @@ impl World {
         fs::write(&spec_path, SPEC).unwrap();
         fs::create_dir_all(project.join("docs")).unwrap();
         fs::write(project.join(LOG_REL), LOG).unwrap();
+        if gitignored_docs {
+            // The real repository ignores `/docs/`, so its decisions log is a working-copy
+            // file no commit carries.
+            fs::write(project.join(".gitignore"), "/docs/\n").unwrap();
+        }
         git(&project, &["add", "-A"]);
         git(&project, &["commit", "-q", "-m", "fixture: spec and log"]);
         let head = git(&project, &["rev-parse", "HEAD"]);
-        // The committed tree is clean, so `decision append` accepts the log and the working
-        // tree's digest equals the head's.
+        // The committed tree is clean, so the working tree's digest equals the head's; the
+        // git-ignored variant's untracked log never shows in status either.
         let status = git(&project, &["status", "--porcelain"]);
         assert!(status.is_empty(), "fixture tree is not clean: {status}");
         // The card the approval names. `card add` answers its name.
@@ -577,4 +594,91 @@ fn apply_finds_the_note_through_the_card_link() {
     assert!(file.contains(&format!("{block}\n")), "{file}");
     let (_, shown) = World::spec_cli(&w.home, S_OTHER, &w.project, &["show", ID]);
     assert_eq!(shown["result"]["spec"]["approval_digest"], json!(w.digest));
+}
+
+/// SPEC-20261210-spec-approve AC-1, this repository's own shape: `docs/` is git-ignored, so
+/// the decisions log is on disk but untracked at HEAD. The approval still writes the note,
+/// one working-copy log row and the block answer, and carries no git side effect — nothing
+/// is staged or tracked by the run.
+#[test]
+fn ac1_an_untracked_log_still_writes_the_row_to_the_working_copy() {
+    let w = World::new_untracked_log();
+    // Fixture precondition: the log is on disk and no commit carries it.
+    assert!(w.project.join(LOG_REL).exists(), "the log is on disk");
+    assert_eq!(git(&w.project, &["ls-files", "--", LOG_REL]), "");
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    let r = result(&out);
+    assert_eq!(r["action"], json!("approve"), "{r}");
+    // The answer names the path that wrote the row: the plain working-copy append.
+    assert_eq!(r["log"]["mode"], json!("applied-untracked"), "{r}");
+    assert_eq!(w.notes(), notes + 1, "one note was written");
+    let body = w.last_note_body();
+    let line = user_decision_line(&w.card, 1, &w.digest);
+    assert!(
+        body.starts_with(&format!("{line}\n")),
+        "the note's first line is the USER-DECISION line: {body}"
+    );
+    assert!(body.contains(&format!("- 근거: {BASIS}")), "{body}");
+    // The row: appended after the fixture's row, one line, naming digest, card and basis —
+    // the same row format a tracked log gets.
+    let new_log = w.log_bytes();
+    assert!(
+        new_log.starts_with(&log) && new_log.len() > log.len(),
+        "the log grew at its end"
+    );
+    let added = String::from_utf8(new_log[log.len()..].to_vec()).unwrap();
+    assert_eq!(added.matches('\n').count(), 1, "one row: {added}");
+    assert!(added.starts_with("| "), "{added}");
+    assert!(added.contains(&w.digest), "{added}");
+    assert!(added.contains(&w.card), "{added}");
+    assert!(added.contains(BASIS), "{added}");
+    // The plain file append has no git side effect: the tree stays clean.
+    assert_eq!(
+        git(&w.project, &["status", "--porcelain"]),
+        "",
+        "nothing staged or tracked"
+    );
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// SPEC-20261210-spec-approve AC-3, the gate's session scope: an entry names its CURRENT
+/// session only, the same scope `card land-batch`'s leader_reason keeps. A session the entry
+/// lists in `previous_sessions` — an earlier session of the same lane name — is refused like
+/// any other peer, and learns nothing about the digest state.
+#[test]
+fn ac3_an_earlier_leader_session_is_refused_like_any_peer() {
+    let w = World::new();
+    // A third session takes the leader entry over (`session-register --continue`, the leader
+    // restart path): the entry now names S_TAKEOVER in `session` and keeps S_LEADER first in
+    // `previous_sessions`.
+    let continued = World::moai(
+        &w.home,
+        Some(S_TAKEOVER),
+        &[
+            "session-register",
+            &w.p(),
+            "--continue",
+            "--name",
+            LEADER_NAME,
+            "--mode",
+            "leader",
+        ],
+    );
+    assert!(continued.status.success(), "continue: {}", text(&continued));
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    // The caller is the entry's earlier session, with the digest that matches the head.
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    let message = refusal(&out);
+    assert!(
+        message.contains(LEADER_NAME),
+        "the refusal names the gate: {message}"
+    );
+    assert!(
+        !message.contains("sha256:"),
+        "an earlier session learns nothing about digest state: {message}"
+    );
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
 }
