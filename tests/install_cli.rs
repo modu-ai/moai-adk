@@ -1058,7 +1058,13 @@ fn install_ps1_reads_the_same_tag_family_when_pwsh_exists() {
     let probe_home = TempDir::new().unwrap();
     let probe = Command::new("pwsh")
         .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
-        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
+        .env(
+            "PATH",
+            common::git::path_env_with(&[
+                std::path::Path::new("/usr/local/bin"),
+                std::path::Path::new("/opt/homebrew/bin"),
+            ]),
+        )
         .env("HOME", probe_home.path())
         .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
         .stdin(Stdio::null())
@@ -1386,7 +1392,13 @@ fn ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exis
     let probe_home = TempDir::new().unwrap();
     let probe = Command::new("pwsh")
         .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
-        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
+        .env(
+            "PATH",
+            common::git::path_env_with(&[
+                std::path::Path::new("/usr/local/bin"),
+                std::path::Path::new("/opt/homebrew/bin"),
+            ]),
+        )
         .env("HOME", probe_home.path())
         .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
         .stdin(Stdio::null())

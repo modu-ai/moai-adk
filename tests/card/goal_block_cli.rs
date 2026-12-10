@@ -47,7 +47,7 @@ fn invoke(fixture: &Value) -> Result<Value, Failed> {
     let home = tempfile::tempdir().unwrap();
     let env = env_with(
         &[
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", common::git::path_env().as_str()),
             ("HOME", home.path().to_str().unwrap()),
             ("LANG", "en_US.UTF-8"),
         ],
