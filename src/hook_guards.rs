@@ -447,15 +447,72 @@ fn create_only_lease_push(rest: &[String]) -> bool {
 }
 
 /// Whether a path or `file://` URL names a place on this computer: `/…` (not `//…`), `./…`,
-/// `../…`, `file:///…` and `file://localhost/…`. A `~`, a drive letter, a `host:path` and every
-/// network scheme are not read as local.
+/// `../…`, `file:///…` and `file://localhost/…`, and on Windows a drive path (`C:\…`, `C:/…`)
+/// in its plain or verbatim (`\\?\C:\…`) spelling. A `~`, a share (`\\host\share`, also
+/// verbatim), a `host:path` and every network scheme are not read as local.
 fn is_local_url(url: &str) -> bool {
+    is_local_url_on(url, cfg!(windows))
+}
+
+/// [`is_local_url`] for a platform given as an argument, so every platform's reading is tested
+/// everywhere (SPEC-20261210-windows-hook-verdicts REQ-1). A drive path is read only where
+/// `windows` is true: elsewhere git reads `C:/x` as a network `host:path`, so the question
+/// about it stays. The word is normalized with the shared helper of the receipt checks before
+/// the test ([`plain_path_word`]), so the verbatim spelling is the plain one; a share stays a
+/// network place whatever its spelling.
+pub fn is_local_url_on(url: &str, windows: bool) -> bool {
     if let Some(rest) = url.strip_prefix("file://") {
         return rest.starts_with('/') && !rest.starts_with("//") || rest.starts_with("localhost/");
     }
-    (url.starts_with('/') && !url.starts_with("//"))
+    if (url.starts_with('/') && !url.starts_with("//"))
         || url.starts_with("./")
         || url.starts_with("../")
+    {
+        return true;
+    }
+    windows && is_drive_path(&plain_path_word(url, true))
+}
+
+/// Whether `path` is a Windows drive path: one ASCII letter, `:` and a separator (`C:\x`,
+/// `C:/x`). `C:x` is relative to a drive's own folder and names no place of its own.
+fn is_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// A command word with the Windows verbatim prefix removed (`\\?\C:\x` as `C:\x`,
+/// `\\?\UNC\srv\sh` as `\\srv\sh`), through the one helper the receipt checks use, when
+/// `windows` says the platform has that prefix; every other word, and every word elsewhere, is
+/// as written (SPEC-20261210-windows-hook-verdicts REQ-2). The two spellings of one place so
+/// reach the same verdict.
+pub fn plain_path_word(word: &str, windows: bool) -> std::borrow::Cow<'_, str> {
+    if windows {
+        crate::install::plain_windows_path(word)
+    } else {
+        std::borrow::Cow::Borrowed(word)
+    }
+}
+
+/// A lexical path split at its first component that holds a wildcard (`*`, `?`, `[`): the fixed
+/// part before it and the components from it on. Only a name can be a pattern; the root and a
+/// Windows drive or verbatim prefix (`\\?\C:`, whose `?` is no wildcard) always stay in the
+/// fixed part (SPEC-20261210-windows-hook-verdicts REQ-2).
+pub fn split_glob_path(lexical: &Path) -> (PathBuf, Vec<String>) {
+    let mut fixed = PathBuf::new();
+    let mut rest: Vec<String> = Vec::new();
+    for component in lexical.components() {
+        let text = component.as_os_str().to_string_lossy().into_owned();
+        let pattern = matches!(component, Component::Normal(_)) && text.contains(['*', '?', '[']);
+        if rest.is_empty() && !pattern {
+            fixed.push(component.as_os_str());
+        } else {
+            rest.push(text);
+        }
+    }
+    (fixed, rest)
 }
 
 /// A read-only `git -C <dir> <args>` lookup with the inherited git environment scrubbed, stdin
@@ -1765,16 +1822,8 @@ fn locked_inside(word: &str, cwd: &Path) -> Vec<String> {
 /// wildcard is resolved like any path.
 fn locked_matching(word: &str, cwd: &Path) -> Vec<String> {
     let lexical = crate::hook_config::normalize(&cwd.join(word));
-    let mut fixed = PathBuf::new();
-    let mut rest: Vec<String> = Vec::new();
-    for component in lexical.components() {
-        let text = component.as_os_str().to_string_lossy().into_owned();
-        if rest.is_empty() && !text.contains(['*', '?', '[']) {
-            fixed.push(component.as_os_str());
-        } else {
-            rest.push(text);
-        }
-    }
+    // The first wildcard name splits the path; a root or a drive or verbatim prefix never does.
+    let (fixed, rest) = split_glob_path(&lexical);
     let resolved = crate::hook_config::canonical(&fixed);
     let Some((top, record)) = green_record(&resolved) else {
         return Vec::new();
@@ -1900,8 +1949,10 @@ pub fn bash_lock_guard(command: &str, cwd: &Path) -> Option<&'static str> {
     let mut paths: Vec<String> = Vec::new();
     let mut collect = |words: Vec<String>, removal: bool| {
         for word in words {
-            // The word as written (the tokenizer has already removed quotes and backslashes),
-            // then each spelling its braces open to.
+            // The word as written (the tokenizer has already removed quotes and backslashes; a
+            // quoted Windows verbatim spelling `\\?\C:\…` is read as its plain path, REQ-2 of
+            // SPEC-20261210-windows-hook-verdicts), then each spelling its braces open to.
+            let word = plain_path_word(&word, cfg!(windows)).into_owned();
             let mut spellings = vec![word.clone()];
             for spelled in expand_braces(&word) {
                 if !spellings.contains(&spelled) {
@@ -4736,9 +4787,34 @@ mod tests {
         );
     }
 
+    /// `path` as one shell word the command reader keeps as written: it removes backslashes the
+    /// way a POSIX shell does, so a Windows path is spelled plain with forward slashes
+    /// (`\\?\C:\x\y` as `C:/x/y`); elsewhere the path is that word already.
+    fn push_confirm_shell_path(path: &Path) -> String {
+        let text = path.to_str().unwrap();
+        if cfg!(windows) {
+            text.strip_prefix(r"\\?\")
+                .unwrap_or(text)
+                .replace('\\', "/")
+        } else {
+            text.to_string()
+        }
+    }
+
+    /// The `file://` URL of a shell word (`file:///srv/x.git`, `file:///C:/x/y.git`), with
+    /// `host` between the slashes when it is given.
+    fn push_confirm_file_url(host: &str, shell_path: &str) -> String {
+        if shell_path.starts_with('/') {
+            format!("file://{host}{shell_path}")
+        } else {
+            format!("file://{host}/{shell_path}")
+        }
+    }
+
     /// A temporary work tree `repo` with remotes on a bare repository next to it, on the network
     /// and rewritten to the network (`insteadOf`, a push URL), and the absolute path of the bare
-    /// repository.
+    /// repository as a shell word ([`push_confirm_shell_path`]). The remotes that name the bare
+    /// repository keep the path as the file system spells it (on Windows the verbatim form).
     fn push_confirm_repo() -> (tempfile::TempDir, PathBuf, String) {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
@@ -4746,13 +4822,14 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         push_confirm_git(&root, &["init", "-q", "--bare", "bare.git"]);
         push_confirm_git(&root, &["init", "-q", "repo"]);
-        let bare = bare.to_str().unwrap().to_string();
+        let spelled = bare.to_str().unwrap().to_string();
+        let bare = push_confirm_shell_path(&bare);
         for (name, url) in [
-            ("loc", bare.as_str()),
+            ("loc", spelled.as_str()),
             ("net", "https://example.invalid/x.git"),
             ("ssh", "git@example.invalid:x.git"),
             ("rewritten", "rewritten-base/x.git"),
-            ("pushnet", bare.as_str()),
+            ("pushnet", spelled.as_str()),
         ] {
             push_confirm_git(&repo, &["remote", "add", name, url]);
         }
@@ -4789,8 +4866,11 @@ mod tests {
             format!("git push -f {bare} feature"),
             "git push -f ../bare.git feature".to_string(),
             "git push -f ./bare.git feature".to_string(),
-            format!("git push -f file://{bare} feature"),
-            format!("git push -f file://localhost{bare} feature"),
+            format!("git push -f {} feature", push_confirm_file_url("", &bare)),
+            format!(
+                "git push -f {} feature",
+                push_confirm_file_url("localhost", &bare)
+            ),
         ] {
             assert_eq!(at(&cmd), None, "asked: {cmd}");
         }
@@ -4887,7 +4967,7 @@ mod tests {
     fn push_confirm_remote_written_path_is_judged_by_insteadof() {
         let (_tmp, repo, bare) = push_confirm_repo();
         let root = repo.parent().unwrap();
-        let prefix = format!("{}/", root.display());
+        let prefix = format!("{}/", push_confirm_shell_path(root));
         let cmd = format!("git push -f {bare} feature");
         let at = |c: &str| bash_confirm_at(c, Some(&repo));
         // The repository has an `insteadOf` rule, but not one that begins this path.
@@ -4904,7 +4984,8 @@ mod tests {
                 push_confirm_git(&repo, &["config", "--unset-all", key]);
             }
             // A rule whose value begins the path asks, whole path or only its first folder.
-            for value in [prefix.as_str(), bare.as_str(), "/"] {
+            // The whole path, its first folder, and its first character (`/`, or a drive letter).
+            for value in [prefix.as_str(), bare.as_str(), &bare[..1]] {
                 push_confirm_git(&repo, &["config", key, value]);
                 assert_eq!(
                     at(&cmd),
