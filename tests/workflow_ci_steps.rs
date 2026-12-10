@@ -115,13 +115,14 @@ fn assert_refused(done: &Done, operation: &str, code: i32, message: &str) {
     assert_eq!(done.output, "", "{done:?}");
 }
 
-// --- scope: the workflows run Python only to install ------------------------------------------
+// --- scope: the workflows run no Python -------------------------------------------------------
 
-/// The only Python a script of these workflows may start is the install of the package the
-/// remaining unittest step needs (AC-2).
+/// No script of these workflows runs `python` any more: the setup-python and PyYAML steps are
+/// gone (SPEC-20261210-drop-python-check-step REQ-4) and the unittest step is gone from
+/// `tools/local_check.sh` (REQ-1). A line naming `python` fails the check unless it is a
+/// comment.
 #[test]
-fn scope_the_workflows_run_python_only_to_install() {
-    let mut installs = 0;
+fn scope_no_workflow_script_runs_python() {
     for file in [RELEASE, CANDIDATE_TARGET, AUDIT_GATE] {
         let (_, doc) = workflow(file);
         for (name, job) in jobs(&doc) {
@@ -129,19 +130,14 @@ fn scope_the_workflows_run_python_only_to_install() {
                 assert_ne!(word(step, &["shell"]), Some("python"), "{file} {name}");
                 for line in script_of(step).split('\n') {
                     let line = line.trim_start();
-                    if line.starts_with('#') || !line.contains("python") {
-                        continue;
-                    }
                     assert!(
-                        line.starts_with("python -m pip install "),
+                        line.starts_with('#') || !line.contains("python"),
                         "{file} {name}: {line}"
                     );
-                    installs += 1;
                 }
             }
         }
     }
-    assert_eq!(installs, 1, "candidate-target.yml installs PyYAML");
 }
 
 #[test]

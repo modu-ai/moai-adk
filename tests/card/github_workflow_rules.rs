@@ -407,8 +407,11 @@ fn every_action_is_pinned_to_a_commit_sha() {
 
 fn check_set_runs_nextest_and_doc_tests(file: &str, text: &str) -> Checked {
     let text = &file_text(file, text)?;
+    // SPEC-20261210-drop-python-check-step REQ-8: the test step reads the optional
+    // `MOAI_LOCAL_CHECK_TEST_FILTER` (CI sets it on the non-macOS runners), so the line opens
+    // with a double-quoted script and the pins below stop before the filter expansion.
     for start in [
-        "step heavy test bash -c 'RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ",
+        "step heavy test bash -c \"RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ",
         "step heavy doctest bash -c 'RUST_MIN_STACK=8388608 cargo test --offline --locked --doc ",
     ] {
         need(
@@ -484,20 +487,27 @@ fn rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch() {
     }
 }
 
-fn check_set_runs_the_python_tests(file: &str, text: &str) -> Checked {
+// SPEC-20261210-drop-python-check-step REQ-1, REQ-6: the unittest step is gone from the check
+// set, so the rule that used to require it now refuses it — no step may run the leftover
+// tests/*.py or any other `python3` command.
+fn check_set_runs_no_python_tests(file: &str, text: &str) -> Checked {
     let script = &file_text(file, text)?;
-    has(file, script, "unittest discover -v -s tests -p '*_test.py'")
+    lacks(file, script, "unittest discover")
 }
 
 #[test]
 fn rc_ci_reports_the_rc_ci_check_on_prs_to_the_integration_branch_pinned_text() {
     let script = repo(LOCAL_CHECK);
-    check_set_runs_the_python_tests(LOCAL_CHECK, &script).unwrap();
-    let without = broken(&script, "unittest discover", "unittest");
+    check_set_runs_no_python_tests(LOCAL_CHECK, &script).unwrap();
+    let with = broken(
+        &script,
+        "step light diff-check",
+        "step python unittest bash -c 'python3 -m unittest discover -v -s tests -p '*_test.py'\nstep light diff-check",
+    );
     refused(
-        check_set_runs_the_python_tests(LOCAL_CHECK, &without),
+        check_set_runs_no_python_tests(LOCAL_CHECK, &with),
         LOCAL_CHECK,
-        "no `unittest discover",
+        "holds `unittest discover",
     );
 }
 
@@ -2439,7 +2449,7 @@ fn text_rules() -> Vec<TextRule> {
         on(AUDIT_GATE, actions_pinned),
         on(LOCAL_CHECK, check_set_runs_nextest_and_doc_tests),
         on(LOCAL_CHECK, check_set_script_runs_the_commands),
-        on(LOCAL_CHECK, check_set_runs_the_python_tests),
+        on(LOCAL_CHECK, check_set_runs_no_python_tests),
         on(LABEL_SYNC, label_sync_is_a_dry_run),
         on(RELEASE, no_dropped_platform),
         on(RELEASE, supported_platforms_named),

@@ -8,10 +8,10 @@
 #   LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh  print the steps and the final line, run nothing
 #
 # Steps: fetch, test (cargo-nextest), doctest, clippy, fmt, fmt-ops (rustfmt on src/ops/*.rs,
-# which `cargo fmt` does not reach), unittest, diff-check.
+# which `cargo fmt` does not reach), diff-check.
 # Skipped, because they set up the CI machine rather than check the tree: checkout, the
-# docs-only scope step (tools/ci_scope.py; a local run always takes the full set), Python
-# 3.12 + PyYAML, ripgrep, the Rust toolchain (rust-toolchain.toml), the dependency cache,
+# docs-only scope step (tools/ci_scope.py; a local run always takes the full set), ripgrep,
+# the Rust toolchain (rust-toolchain.toml), the dependency cache,
 # the cargo-nextest download, and the step-summary header and macOS-only case table that
 # the workflow writes itself. Locally these must already be installed.
 #
@@ -67,22 +67,23 @@
 #                           exit is recorded as before); the default stops at the first failure
 #   LOCAL_CHECK_LEG         the CI check-matrix leg (SPEC-20261119-ci-check-set-legs): unset or
 #                           empty keeps today's single full set; `nextest` runs exactly fetch,
-#                           test, doctest; `rest` exactly fetch, clippy, fmt, fmt-ops, unittest,
+#                           test, doctest; `rest` exactly fetch, clippy, fmt, fmt-ops,
 #                           diff-check; any other value exits 2 before any step runs, and so
 #                           does any set value outside CI — candidate mode, or in-place without
 #                           GITHUB_ACTIONS=true (the full set is the only local evidence; legs
 #                           are CI's in-place parallelism)
+#   MOAI_LOCAL_CHECK_TEST_FILTER (empty by default): a cargo-nextest filterset the test step
+#                           passes as `-E`. CI sets it on the non-macOS runners to leave out
+#                           the two development-tool targets that directly run `python3`
+#                           (`atlas_three_arm`, `search_atlas` — SPEC-20261210-drop-python-check-step
+#                           REQ-8); a local run, and the macOS runner, leave it empty and run
+#                           the full set.
 #   GITHUB_STEP_SUMMARY     when set, one `| step | command | exit |` row per step is appended
 #   MOAI_HEAVY_SLOT_MAX (default 3), MOAI_HEAVY_SLOT_MIN_FREE_GB (default 50),
 #   MOAI_HEAVY_SLOT_NAME (default local-check): when `moai heavy-slot-acquire` exists, the
 #                           heavy cargo steps (test, doctest, clippy) each run in one of the
 #                           machine's heavy slots (leader decision 2026-11-14 12:37Z; #2930
 #                           replaces these with a configured value). Without it they run directly.
-#   MOAI_PYTHON_SLOT_MAX (default 2), MOAI_PYTHON_SLOT_DIR (default
-#                           ${XDG_CACHE_HOME:-$HOME/.cache}/moai-cli/python-slots): the unittest
-#                           step runs in a python slot, a slot folder apart from the cargo slots,
-#                           so a whole discover never holds a cargo slot. Without `moai
-#                           heavy-slot-acquire` it runs directly, as before.
 #   CARGO_INCREMENTAL is always 0 here (card C-82: incremental output was 2.9 of a 4.2 GiB test
 #                           build); CARGO_TARGET_DIR is the caller's, normally unset, so a build
 #                           uses the checked folder's own `target/`.
@@ -159,17 +160,6 @@ fi
 slot_max="${MOAI_HEAVY_SLOT_MAX:-3}"
 slot_min_free="${MOAI_HEAVY_SLOT_MIN_FREE_GB:-50}"
 slot_name="${MOAI_HEAVY_SLOT_NAME:-local-check}"
-# The whole Python discover (38 minutes under load) waits in a slot folder of its own, so it
-# never holds one of the cargo slots (SPEC-20261119-python-slot-pre-ready).
-py_slot_max="${MOAI_PYTHON_SLOT_MAX:-2}"
-py_slot_dir="${MOAI_PYTHON_SLOT_DIR:-}"
-if [ -z "$py_slot_dir" ]; then
-  if [ -n "${XDG_CACHE_HOME:-}" ]; then
-    py_slot_dir="$XDG_CACHE_HOME/moai-cli/python-slots"
-  elif [ -n "${HOME:-}" ]; then
-    py_slot_dir="$HOME/.cache/moai-cli/python-slots"
-  fi
-fi
 
 use_slot=0
 if command -v moai >/dev/null 2>&1 && moai heavy-slot-acquire --help >/dev/null 2>&1; then
@@ -387,7 +377,7 @@ if [ "$mode" = candidate ] && [ "$stopped" = 0 ]; then
   fi
 fi
 
-# step heavy|python|light <label> <command>...
+# step heavy|light <label> <command>...
 step() {
   local weight="$1" label="$2"
   shift 2
@@ -398,13 +388,6 @@ step() {
   if [ "$weight" = heavy ] && [ "$use_slot" = 1 ]; then
     moai heavy-slot-acquire --max "$slot_max" --min-free-gb "$slot_min_free" \
       --name "$slot_name" -- "$@" || code=$?
-  elif [ "$weight" = python ] && [ "$use_slot" = 1 ] && [ -z "$py_slot_dir" ]; then
-    # No folder can be named: never fall back to the cargo slot folder; say so and run directly.
-    echo "tools/local_check.sh: no python slot folder (MOAI_PYTHON_SLOT_DIR, XDG_CACHE_HOME and HOME are all empty); step $label runs without a slot" >&2
-    "$@" || code=$?
-  elif [ "$weight" = python ] && [ "$use_slot" = 1 ]; then
-    moai heavy-slot-acquire --dir "$py_slot_dir" --max "$py_slot_max" \
-      --min-free-gb "$slot_min_free" --name "${slot_name}-py" -- "$@" || code=$?
   else
     "$@" || code=$?
   fi
@@ -440,7 +423,12 @@ fi
 # not run doc-tests, so `cargo test --doc` runs them right after. The logs (ignored by
 # .gitignore `*.log`) feed the workflow's macOS-only case table.
 if on_leg "nextest"; then
-  step heavy test bash -c 'RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast 2>&1 | tee ci-test.log; exit "${PIPESTATUS[0]}"'
+  # SPEC-20261210-drop-python-check-step REQ-8: CI sets MOAI_LOCAL_CHECK_TEST_FILTER on the
+  # non-macOS runners to leave out the two development-tool targets that directly run
+  # `python3` (atlas_three_arm, search_atlas); a local run, and the macOS runner, leave it
+  # empty and run the full set. The filter rides inside the script's own quoting, so the
+  # expression reaches nextest as one argument.
+  step heavy test bash -c "RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ${MOAI_LOCAL_CHECK_TEST_FILTER:+-E '$MOAI_LOCAL_CHECK_TEST_FILTER'} 2>&1 | tee ci-test.log; exit \"\${PIPESTATUS[0]}\""
 fi
 if on_leg "nextest"; then
   step heavy doctest bash -c 'RUST_MIN_STACK=8388608 cargo test --offline --locked --doc 2>&1 | tee ci-doctest.log; exit "${PIPESTATUS[0]}"'
@@ -461,14 +449,6 @@ fi
 # edition (Cargo.toml). With no file the pattern reaches rustfmt as is, and that fails.
 if on_leg "rest"; then
   step light fmt-ops bash -c 'rustfmt --check --edition 2021 src/ops/*.rs'
-fi
-if on_leg "rest"; then
-  # SPEC-20261209-windows-local-check-steps REQ-3/4/5: one hung test once spent 51 minutes here
-  # and the whole job was canceled (run 48272763164). Where a timeout command exists it bounds
-  # the whole discovery at 3000 s (the loaded discover is ~38 min) and its exit — 124 on
-  # expiry — is the step exit, with no masking; without one the step runs as before and says
-  # so once.
-  step python unittest bash -c "if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"\${PIPESTATUS[0]}\"; else echo 'tools/local_check.sh: no timeout command; step unittest runs without the 3000 s bound' >&2; python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"\${PIPESTATUS[0]}\"; fi"
 fi
 if on_leg "rest"; then
   step light diff-check git diff --check "${diff_range}"
