@@ -66,3 +66,27 @@ audit-delta 사용자: 이제 `card land`가 만든 조인 커밋도 그대로 �
 ## Interview
 
 - Q1: 반대 순서([pass_head, tip])도 계속 받아들일 것인가? → A: 받는다(D-1) — 기존 소비자가 있을 수 있고 비교는 순서와 무관이라 받아들이는 쪽이 게이트를 좁히지 않아요. 승인은 위임 결정 131이 아니라 사용자의 직접 선택이었어요("승인 (Recommended)", 결정 로그 209; USER-DECISION C-929 노트 14405, digest sha256:5ae5c784…를 리더가 직접 읽어 확인).
+
+## Result
+
+2026-12-11, 이 워크트리(`.claude/worktrees/c929-audit-delta-parents`, 브랜치 `spec/audit-delta-parents-20261211`, head 6dda2e0c92fd4caed7a3759de2218a3ce005486b — `git rev-parse HEAD`로 직접 읽어 적었어요)에서 측정했어요. `src/audit_delta.rs`의 2-parent 검사가 {tip, pass_head} 집합만 검사해 두 순서를 모두 받아들여요 — card land의 조인(첫 부모 팁)도, 기존 순서도 통과하고(REQ-1), ParentMismatch 코드·메시지는 그대로로 엉뚱한 조합만 거절해요(REQ-2). `@cc:careful` 주석이 D-1과 card land 조인 순서 근거를 못박아요. `src/ops/audit_delta.rs`의 도움말 문서 주석이 두 순서와 정본(팁이 첫 부모)을 이름대요(REQ-3). 리플레이 비교·수신증·판정 형식은 불변이에요.
+
+테스트: `tests/audit_delta_cli.rs`의 뒤집힌 순서 핀을 재고정(reversed_actual_parents_are_preserved_and_accepted_without_refusal — 부모 보존 단언 유지), card land 순서 신설(card_land_join_order_tip_first_pass_head_second_passes_the_parent_check), 엉뚱한 부모 양쪽 슬롯 핀 신설(one_matching_parent_and_a_stranger_are_still_refused_as_parent_mismatch), 기존 not-merge·octopus 핀은 무수정 통과했어요.
+
+측정한 검증(명령과 결과 그대로):
+
+1. `cargo nextest run --locked --offline --test audit_delta_cli` → `Summary: 15 tests run: 15 passed, 0 skipped`, exit 0 (heavy slot, 최종 트리; clippy 수정 후 재실행)
+2. `cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0 (첫 실행은 nonminimal_bool 거절로 exit 101 — clippy 제안대로 불린 그룹화로 고친 뒤 통과)
+3. `cargo fmt --all` → 변경 없음
+4. TDD red 증거: 테스트만 선적용 시 재고정 핀 둘이 구 코드에서 FAILED(exit 100) — "audit-delta must compute pure_merge" 단언이 옛 거절을 잡아요
+
+- AC-1: met — card land 순서 통과(신설 테스트)
+- AC-2: met — 기존 순서 계속 통과(재고정 핀)
+- AC-3: met — not-merge·octopus·엉뚱한 부모 거절 유지(기존·신설 핀)
+- AC-4: met — 도움말 diff(`src/ops/audit_delta.rs:9-11`의 세 줄이 두 순서와 정본을 이름대요)
+
+남는 것(비차단, 후속 후보): ParentMismatch 메시지가 여전히 "…in that order"라 오늘의 두 순서 허용과 어울리지 않는 문구 정밀도 — 수신증·판정 형식 불변(SPEC Non-goals)이라 이 카드에서 고치지 않아요.
+
+승인 경위: 승인은 위임 결정 131이 아니라 사용자의 직접 선택이었어요("승인 (Recommended)", 결정 로그 209; USER-DECISION 노트 14405, sha256:5ae5c784…를 리더가 직접 읽어 확인) — 승인 전 구현 커밋은 없어요(SPEC 커밋 뒤 첫 구현 커밋).
+
+범위 확장: SPEC 경로와 `src/ops/audit_delta.rs`(도움말 — 카드 범위 밖에서 확장, rev 7)이 스코프 확장으로 들어왔어요.
