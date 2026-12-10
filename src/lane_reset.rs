@@ -311,26 +311,15 @@ pub fn valid_lane(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
-/// Strips the Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
-/// `fs::canonicalize` hands the verbatim form back on Windows and git rejects it as a
-/// command argument; the session_cwd observation is canonicalized before it is compared,
-/// so the folder it names reaches the spawn stripped. The prefixes never occur on unix,
-/// so this is a no-op there by construction.
-fn plain_dir(dir: &Path) -> String {
-    let text = dir.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
-}
-
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("git");
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(plain_dir(dir))
+        // The verbatim prefix `fs::canonicalize` answers on Windows is one git refuses
+        // as a command argument; a path without the prefix keeps its own bytes.
+        .arg(crate::identity::plain_of(dir))
         .args(args)
         .output()
         .ok()?;

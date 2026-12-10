@@ -1394,20 +1394,9 @@ fn split_entries(raw: &str, status: bool) -> Vec<String> {
 /// One read-only git command in `dir`, its output when it exits 0, else the reason: how git
 /// ended and the first line it wrote (REQ-18). The file monitor is switched off for every read:
 /// a read gains nothing from a watcher, and a hook that does not exist would make git write two
-/// `fatal:` lines on every read (REQ-20, D-11).
-/// Strips the Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
-/// `fs::canonicalize` hands the verbatim form back on Windows and git rejects it as a
-/// command argument (the reservation's worktree folder is stored canonicalized), so every
-/// `-C` folder is stripped before the spawn; the prefixes never occur on unix, so this is
-/// a no-op there by construction.
-fn plain_dir(dir: &Path) -> String {
-    let text = dir.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
-}
-
+/// `fatal:` lines on every read (REQ-20, D-11). The `-C` folder is spelled plain
+/// ([`crate::identity::plain_of`]): the verbatim prefix `fs::canonicalize` answers on Windows
+/// is one git refuses as a command argument, and a path without the prefix keeps its own bytes.
 fn git_run(dir: &Path, args: &[&str]) -> std::result::Result<std::process::Output, String> {
     // `MOAI_GIT_BIN` names the git program for a runner whose child carries no `PATH`
     // (the same seam as `MOAI_FORGE_GH_BIN`); everyone else spawns `git`.
@@ -1418,7 +1407,7 @@ fn git_run(dir: &Path, args: &[&str]) -> std::result::Result<std::process::Outpu
         .args(["-c", "core.fsmonitor=false"])
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(plain_dir(dir))
+        .arg(crate::identity::plain_of(dir))
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()

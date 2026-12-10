@@ -398,6 +398,51 @@ fn ask_git(
     }))
 }
 
+/// `fs::canonicalize` hands the verbatim form back on Windows (`\\?\C:\…`, `\\?\UNC\…`),
+/// and verbatim paths reject mixed separators on joins while git rejects the verbatim
+/// spelling as a command argument — the two Windows failure classes of the release runs
+/// (`target metadata unavailable`, `could not create leading directories`). Every absolute
+/// path a canonicalize produces for further use goes through this: the prefix is stripped,
+/// everything else is the canonical path as it was. On unix the prefixes never occur, so
+/// this is the canonical path unchanged.
+pub(crate) fn plain_absolute(path: &Path) -> PathBuf {
+    plain_of(&fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// [`plain_absolute`]'s string-level half, without the canonicalize: the verbatim
+/// prefixes stripped, everything else as it was.
+pub(crate) fn plain_of(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    let stripped = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(&text).to_string()
+    };
+    PathBuf::from(stripped)
+}
+
+#[cfg(test)]
+mod plain_of_tests {
+    use super::plain_of;
+    use std::path::PathBuf;
+
+    #[test]
+    fn plain_of_strips_the_windows_verbatim_prefixes_and_leaves_the_rest() {
+        assert_eq!(
+            plain_of(std::path::Path::new(r"\\?\C:\w\a.txt")),
+            PathBuf::from(r"C:\w\a.txt")
+        );
+        assert_eq!(
+            plain_of(std::path::Path::new(r"\\?\UNC\host\share\w")),
+            PathBuf::from(r"\\host\share\w")
+        );
+        assert_eq!(
+            plain_of(std::path::Path::new("/tmp/w/a.txt")),
+            PathBuf::from("/tmp/w/a.txt")
+        );
+    }
+}
+
 /// SPEC-20261126-card-next-speed AC-6: what one [`with_memo`] scope reuses and what it asks again.
 /// Whether git was asked again shows in the answer: the repository is broken (or made) between the
 /// two calls. No call here is given the environment HOME.
