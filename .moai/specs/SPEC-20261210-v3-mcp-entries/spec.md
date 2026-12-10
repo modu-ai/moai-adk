@@ -97,4 +97,45 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요.)
+코드 head `f78339d5eb5b93066e9670148c7486eeaeae283e`(브랜치 `spec/v3-mcp-entries-20261210`, base `1a84435aad`)에서 확인했어요. 아래 증거는 모두 이 head의 빌드로 돌린 결과예요.
+
+### 만든 것
+
+- 새 라이브러리 `src/go_mcp.rs`: `moai` 멤버의 바이트 범위만 잘라내고, 잘라낸 결과를 다시 파싱해 "원본에서 그 멤버만 빠진 값"과 같을 때만 증명해요. plan·apply·revert, receipt, `update_part`가 여기에 있어요.
+- 새 명령 `go-mcp-plan`, `go-mcp-apply`, `go-mcp-revert`(`src/ops/go_mcp_{plan,apply,revert}.rs`): 모두 `--target project|user`가 필수예요. 도움말 행과 골든 파일 4개도 더했어요.
+- `src/project_update.rs`: `project-update-plan`의 마지막 선택 백업 단계 `go-mcp`.
+- `src/update.rs`: `moai update` 미리보기의 읽기 전용 `go_mcp` 부분. `plan_digest`와 `confirm_with`는 바뀌지 않아요(D-3).
+- `skills/moai/workflows/update.md`의 경로 안내와 `source-manifest.json`의 체크섬, `tests/home_write_scan.rs`의 receipts_parent 행.
+- v3 모양은 정확히 `command == "moai"`, `args == ["mcp-server"]`이고 다른 키가 없는 값이에요. 이 값은 스스로를 증명해서, 매니페스트가 없거나 깨진 프로젝트도 정리해요(테스트 `project_step_without_a_manifest_retires_the_exact_v3_shape`, `project_step_with_a_broken_manifest_still_lists_the_entry`). 그 밖의 모양은 파일과 이름만 목록에 보이고 건드리지 않아요(D-4).
+
+### Acceptance
+
+각 `verify:` 명령을 적힌 그대로 heavy slot 하나에서 돌렸고 모두 exit 0이에요(로그 `target/c949/verify_ac1.log` ~ `verify_ac10.log`, 요약 `target/c949/verify_all.log`).
+
+- AC-1: met — `plan_` 3개 통과, exit 0
+- AC-2: met — `held_` 2개 통과, exit 0
+- AC-3: met — `other_entries_` 2개 통과, exit 0
+- AC-4: met — `apply_` 4개 통과(256KiB 넘는 임시 HOME `.claude.json` 포함), exit 0
+- AC-5: met — `refused_` 4개 통과, exit 0
+- AC-6: met — `revert_` 3개 통과, exit 0
+- AC-7: met — `revert_refused_` 2개 통과, exit 0
+- AC-8: met — `project_step_` 7개 통과, exit 0
+- AC-9: met — `update_preview_` 4개 통과, exit 0
+- AC-10: met — `dangerous_` 1개 통과, exit 0 (링크, 쓰기 금지 폴더, 적용 도중 바뀐 파일, 실제 바이너리, 임시 HOME)
+
+### 그 밖의 검증
+
+- 라이브러리 테스트 `go_mcp::` 31/31 통과, `home_write_scan` 37/37 통과, 고정된 update 바이너리 테스트 152/152 통과(단계별 로그 `target/c949/step6_*.log`). 단계마다 clippy와 fmt는 exit 0이에요.
+- 가드 뮤턴트: 한 hunk짜리 20개를 돌렸고 전부 exit 100(잡힘)이에요. 살아남은 것은 없어요. 줄은 `target/c949/guard-mutants.txt`에 있어요. 마지막 재읽기 비교(`src/go_mcp.rs:837`)를 지워도 메시지만 달라져요. `publish_replace_limited(path, Some(before), ...)`가 쓰기를 여전히 거절하므로 그 비교는 두 번째 가드예요.
+- 아직 안 돌렸어요(not_run): `check affected --card`. READY note가 그 결과를 실어요.
+
+### 남은 것
+
+- `go_mcp_cli`가 nextest의 `spawning-moai` 그룹과 `tests/spawn_cap_test.rs`의 USERS에 없어요(둘 다 이 SPEC의 Scope 밖).
+- `src/project_update/guide.rs`와 `project-update-plan`의 `undo_order`에 `go-mcp` 행이 없어요.
+- `<home>/.claude.json`이 링크이면 `moai update` 미리보기에 `go_mcp` 부분이 보이지 않아요(`go-mcp-plan --target user`는 `held`로 답해요).
+- `home_env_readers`가 ops의 `home_from_env`에 대해 관찰 전용 줄 셋을 출력해요.
+- "잘라낸 결과를 증명하지 못함"은 라이브러리 테스트(잘못된 cut 매개변수)만 있고 CLI 테스트는 없어요.
+- 실행 중인 Claude Code 세션이 `<home>/.claude.json`을 다시 쓰므로, 사용자 대상 apply 전에 다른 세션을 닫아야 해요(경로 안내 문서에 적었어요).
+- 이전 PATH shim 작업 카드는 landing 뒤에 읽고 남은 것이 있는지 기록해요.
+- landing 뒤 리더가 skill의 사용자 사본을 새로 맞춰요.
