@@ -170,7 +170,10 @@ impl World {
         git(&project, &["init", "-q", "-b", "main"]);
         assert!(project.join(".git").exists(), "git init made no .git");
         ledger::register(home.path(), "demo").unwrap();
-        let spec_path = project.join(".moai/specs").join(ID).join("spec.md");
+        let spec_path = project
+            .join(moai_cli::spec_doc::SPECS_DIR)
+            .join(ID)
+            .join("spec.md");
         fs::create_dir_all(spec_path.parent().unwrap()).unwrap();
         fs::write(&spec_path, SPEC).unwrap();
         fs::create_dir_all(project.join("docs")).unwrap();
@@ -311,7 +314,13 @@ impl World {
     }
 
     fn spec_bytes(&self) -> Vec<u8> {
-        fs::read(self.project.join(".moai/specs").join(ID).join("spec.md")).unwrap()
+        fs::read(
+            self.project
+                .join(moai_cli::spec_doc::SPECS_DIR)
+                .join(ID)
+                .join("spec.md"),
+        )
+        .unwrap()
     }
 
     /// A digest value that is well formed and wrong: `sha256:` plus 64 hex digits.
@@ -518,7 +527,10 @@ fn ac2_apply_refuses_when_the_tree_no_longer_matches() {
     assert_ne!(changed, String::from_utf8(before.clone()).unwrap());
     let changed_bytes = changed.into_bytes();
     fs::write(
-        w.project.join(".moai/specs").join(ID).join("spec.md"),
+        w.project
+            .join(moai_cli::spec_doc::SPECS_DIR)
+            .join(ID)
+            .join("spec.md"),
         &changed_bytes,
     )
     .unwrap();
