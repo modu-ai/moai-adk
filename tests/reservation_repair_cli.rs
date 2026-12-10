@@ -589,7 +589,13 @@ impl World {
         // branch (its `Moai-Session` trailer names S_A, the session that finishes).
         git(
             &self.project,
-            &["commit", "-q", "--allow-empty", "-m", &signed("the landed head")],
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                &signed("the landed head"),
+            ],
         );
         let head = git(&self.project, &["rev-parse", "integ"]);
         result(&self.card(None, &["landed", &card, "--head", &head, "--by", "user"]));
@@ -674,7 +680,8 @@ fn a_released_card_closes_when_its_criterion_is_measured_met() {
     ));
     assert_eq!(finished["closed"], json!(true), "{finished}");
     assert_eq!(
-        finished["released"], json!(false),
+        finished["released"],
+        json!(false),
         "no held reservation to release: {finished}"
     );
     assert_eq!(w.shown(&card)["state"], json!("done"));
@@ -722,7 +729,15 @@ fn release_landed_releases_only_the_landed_review_cards() {
     let landed = w.landed_review_card("c953landed");
     assert_eq!(w.held_reservations_of(&landed), 1);
     let (unlanded, unlanded_gen) = w.taken("c953unlanded");
-    w.card(Some(S_A), &["review", &unlanded, "--generation", &unlanded_gen.to_string()]);
+    w.card(
+        Some(S_A),
+        &[
+            "review",
+            &unlanded,
+            "--generation",
+            &unlanded_gen.to_string(),
+        ],
+    );
     assert_eq!(w.held_reservations_of(&unlanded), 1);
     let released = result(&w.card(None, &["release-landed", "--by", "leader"]));
     assert_eq!(released["count"], json!(1), "{released}");
