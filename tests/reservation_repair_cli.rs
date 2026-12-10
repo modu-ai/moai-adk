@@ -580,9 +580,9 @@ fn repair_refusals_write_nothing() {
 
 impl World {
     /// A card taken, sent to review with its paths given back, and recorded as landed (the
-    /// `card.landed` event), then released the way the landing releases it — the
-    /// landed-but-unfinished shape decision 202-1 leaves behind. Returns the card name.
-    fn released_review_card(&mut self, branch: &str) -> String {
+    /// `card.landed` event) while its reservation row stays `held` — the
+    /// landed-but-unfinished shape the 23 review cards hold today. Returns the card name.
+    fn landed_review_card(&mut self, branch: &str) -> String {
         let (card, _gen) = self.taken(branch);
         result(&self.card(Some(S_A), &["review", &card, "--generation", "1"]));
         // The head the finish reads authors from: one signed commit on the integration
@@ -612,6 +612,14 @@ impl World {
                 "the fixture's own green run",
             ],
         ));
+        card
+    }
+
+    /// A [`landed_review_card`] whose reservation a landing released — the state
+    /// SPEC-20261210-landed-reservations REQ-4 leaves behind (the card open, no held
+    /// reservation).
+    fn released_review_card(&mut self, branch: &str) -> String {
+        let card = self.landed_review_card(branch);
         let id: i64 = card.trim_start_matches("C-").parse().unwrap();
         let mut l = ledger::open_write(self.home.path(), "demo").unwrap();
         l.with_write_tx(|tx, now| {
@@ -703,4 +711,66 @@ fn a_failed_verification_is_recorded_as_a_new_card_without_a_reservation() {
     assert_eq!(shown["criteria"][0]["status"], json!("open"));
     assert_eq!(w.held_reservations_of(&card), 0);
     assert_eq!(w.shown(&follow_up)["state"], json!("draft"));
+}
+
+/// C-953 (REQ-8): the leader's one-shot command releases the held reservation of the
+/// review card that carries a landed record and leaves the unlanded one untouched — that
+/// is the refusal of its release.
+#[test]
+fn release_landed_releases_only_the_landed_review_cards() {
+    let mut w = World::new();
+    let landed = w.landed_review_card("c953landed");
+    assert_eq!(w.held_reservations_of(&landed), 1);
+    let (unlanded, unlanded_gen) = w.taken("c953unlanded");
+    w.card(Some(S_A), &["review", &unlanded, "--generation", &unlanded_gen.to_string()]);
+    assert_eq!(w.held_reservations_of(&unlanded), 1);
+    let released = result(&w.card(None, &["release-landed", "--by", "leader"]));
+    assert_eq!(released["count"], json!(1), "{released}");
+    assert_eq!(
+        released["released"][0]["card"],
+        json!(landed.clone()),
+        "{released}"
+    );
+    assert_eq!(
+        w.held_reservations_of(&landed),
+        0,
+        "the landed card is released"
+    );
+    assert_eq!(
+        w.held_reservations_of(&unlanded),
+        1,
+        "the unlanded card keeps its reservation"
+    );
+    // Without the leader word the command refuses and writes nothing.
+    let before = w.dump();
+    let out = w.card(None, &["release-landed", "--by", "user"]);
+    assert_eq!(out.status.code(), Some(1), "{}", {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    assert_eq!(w.dump(), before, "a refusal writes nothing");
+    // The landed card's own reservation is gone, so a second run releases nothing.
+    let again = result(&w.card(None, &["release-landed", "--by", "leader"]));
+    assert_eq!(again["count"], json!(0), "{again}");
+}
+
+/// C-953 (REQ-3): the leader listing's `--landed-unfinished` group names the review cards
+/// that carry a landed record and still hold open criteria, with the landed head and the
+/// open-criteria count.
+#[test]
+fn the_leader_listing_shows_the_landed_unfinished_group() {
+    let mut w = World::new();
+    let landed = w.released_review_card("c953group");
+    let (open, _gen) = w.taken("c953openactive");
+    let _ = open;
+    let listed = result(&w.card(None, &["list", "--landed-unfinished"]));
+    let group = &listed["landed_awaiting"];
+    let rows = group.as_array().expect("the group is an array");
+    assert_eq!(rows.len(), 1, "only the landed review card: {group}");
+    assert_eq!(rows[0]["card"], json!(landed.clone()), "{group}");
+    assert!(rows[0]["landed_head"].as_str().is_some(), "{group}");
+    assert_eq!(rows[0]["open_criteria"], json!(1), "{group}");
 }
