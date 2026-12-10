@@ -633,13 +633,17 @@ fn id_ok(target: Target, id: &str) -> bool {
 
 /// Creates `path`, failing when it exists, with mode 0700 on unix.
 fn create_new_private_dir(path: &Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
+        let mut builder = std::fs::DirBuilder::new();
         builder.mode(0o700);
+        builder.create(path)
     }
-    builder.create(path)
+    #[cfg(not(unix))]
+    {
+        std::fs::DirBuilder::new().create(path)
+    }
 }
 
 /// Makes the receipt folder of a new apply: every folder on the way is a real folder (a link is
