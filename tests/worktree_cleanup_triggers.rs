@@ -83,12 +83,14 @@ impl Repo {
 
     /// A search path with no `moai` on it and the run's own git first. `/usr/bin/git` alone is
     /// the developer folder's git on macOS; the release runner's one queued a delete twice.
+    /// The platform tail keeps a git findable on Windows too, where the POSIX literal left
+    /// every spawn without one (card C-918).
     fn bare_path(&self) -> String {
         if cfg!(unix) {
             let bin = self.root.with_file_name("bin");
-            format!("{}:/usr/bin:/bin", bin.display())
+            common::git::path_env_with(&[&bin])
         } else {
-            "/usr/bin:/bin".to_string()
+            common::git::path_env()
         }
     }
 

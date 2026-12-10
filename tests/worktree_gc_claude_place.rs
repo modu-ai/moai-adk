@@ -750,7 +750,7 @@ fn cargo_ok(bin: &Path, state: &Path, wt: &Path, args: &[&str]) {
     let out = common::cargo::cargo_at(bin.join("cargo"))
         .args(args)
         .current_dir(wt)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("PATH", common::git::path_env_with(&[&bin]))
         .env("HOME", state.join("home"))
         .env("CARGO_HOME", state.join("cargo-home"))
         .env_remove("CARGO_TARGET_DIR")
