@@ -2679,6 +2679,7 @@ pub fn apply_settled(
 /// paths stay listed as `skip`, and no worktree outside the folder is listed. The `cap` block
 /// reports against `max_worktrees`; the envelope stays read-only and its `plan_digest` binds
 /// the `remove` set.
+#[allow(clippy::too_many_arguments)]
 pub fn plan_remove_place(
     project: &Path,
     integration_ref: &str,
@@ -2718,6 +2719,7 @@ pub fn plan_remove_place(
 /// in the repository and its outcome is reported in the answer's `prune` key, and the
 /// per-entry results stand whatever the prune did. With no removal the key says `ran: false`
 /// and no prune runs.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_remove_place(
     project: &Path,
     integration_ref: &str,
