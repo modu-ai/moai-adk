@@ -34,11 +34,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install PyYAML
-        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
       - name: Read remote labels
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,33 +41,74 @@ jobs:
       - name: Diff against the manifest (dry run)
         id: diff
         run: |
-          python - <<'PY'
-          import json, os, yaml
-          manifest = yaml.safe_load(open(".github/moai/labels.yml", encoding="utf-8"))
-          remote = {l["name"]: l for l in json.load(open(os.environ["RUNNER_TEMP"] + "/remote-labels.json"))}
-          rows, create = [], []
-          for name in (n for group in manifest["reused"].values() for n in group):
-              rows.append(("reused", name, "present" if name in remote else "MISSING (reused labels are never created here)"))
-          for item in manifest["added"]:
-              have = remote.get(item["name"])
-              if have is None:
-                  create.append({k: item[k] for k in ("name", "color", "description")})
-                  state = "missing (created only by a manual apply run)"
-              elif (have["color"].lower(), have["description"]) != (item["color"].lower(), item["description"]):
-                  state = "differs (left unchanged: no edits)"
-              else:
-                  state = "present"
-              rows.append(("added", item["name"], state))
-          for item in manifest["proposed_not_created"]:
-              rows.append(("proposed", item["name"], "present remotely" if item["name"] in remote else "not created (by design)"))
-          text = ["## moai-label-sync (dry run)", "", "| group | label | state |", "| --- | --- | --- |"]
-          text += [f"| {g} | `{n}` | {s} |" for g, n, s in rows]
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
-              fh.write("\n".join(text) + "\n")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              fh.write("create=" + json.dumps(create, ensure_ascii=False) + "\n")
-          print("\n".join(text))
-          PY
+          manifest=".github/moai/labels.yml"
+          remote="$RUNNER_TEMP/remote-labels.json"
+          create_file="$RUNNER_TEMP/create-items.jsonl"
+          : > "$create_file"
+          remote_names="$RUNNER_TEMP/remote-names.txt"
+          jq -r '.[].name' "$remote" > "$remote_names"
+          {
+            printf '%s\n' "## moai-label-sync (dry run)" ""
+            printf '%s\n' "| group | label | state |" "| --- | --- | --- |"
+            # reused: present or missing only (reused labels are never created here).
+            sed -n '/^reused:/,/^added:/p' "$manifest" | sed -n 's/^    - //p' | while read -r name; do
+              if grep -qxF "$name" "$remote_names"; then
+                state="present"
+              else
+                state="MISSING (reused labels are never created here)"
+              fi
+              printf '%s\n' "| reused | \`$name\` | $state |"
+            done
+            # added: present, differs (left unchanged: no edits) or missing
+            # (created only by a manual apply run). Missing items are collected
+            # for the `create` output, one JSON object per line.
+            awk '
+              /^added:/ { in_added = 1; next }
+              /^proposed_not_created:/ { in_added = 0 }
+              in_added && /^  - name:/ {
+                if (name != "") print name "\t" color "\t" desc
+                name = $0; sub(/^  - name: */, "", name); color = ""; desc = ""
+                next
+              }
+              in_added && /^    color:/ { color = $0; sub(/^    color: */, "", color); next }
+              in_added && /^    description:/ {
+                desc = $0; sub(/^    description: */, "", desc)
+                gsub(/^"*/, "", desc); gsub(/"$/, "", desc); next
+              }
+              END { if (name != "") print name "\t" color "\t" desc }
+            ' "$manifest" | while IFS="$(printf '\t')" read -r name color desc; do
+              if grep -qxF "$name" "$remote_names"; then
+                remote_color="$(jq -r --arg n "$name" '(map(select(.name == $n))[0].color) // ""' "$remote")"
+                remote_desc="$(jq -r --arg n "$name" '(map(select(.name == $n))[0].description) // ""' "$remote")"
+                have="$(jq -n --arg c "$remote_color" --arg d "$remote_desc" '[$c | ascii_downcase, $d]')"
+                want="$(jq -n --arg c "$color" --arg d "$desc" '[$c | ascii_downcase, $d]')"
+                if [ "$have" = "$want" ]; then
+                  state="present"
+                else
+                  state="differs (left unchanged: no edits)"
+                fi
+              else
+                state="missing (created only by a manual apply run)"
+                jq -cn --arg name "$name" --arg color "$color" --arg description "$desc" \
+                  '{name: $name, color: $color, description: $description}' >> "$create_file"
+              fi
+              printf '%s\n' "| added | \`$name\` | $state |"
+            done
+            # proposed: documented, never created here; the section is empty today.
+            sed -n '/^proposed_not_created:/,/^not_used:/p' "$manifest" | sed -n 's/^  - //p' | while read -r name; do
+              if grep -qxF "$name" "$remote_names"; then
+                state="present remotely"
+              else
+                state="not created (by design)"
+              fi
+              printf '%s\n' "| proposed | \`$name\` | $state |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$create_file" ]; then
+            printf 'create=%s\n' "$(jq -sc '.' "$create_file")" >> "$GITHUB_OUTPUT"
+          else
+            printf 'create=%s\n' "[]" >> "$GITHUB_OUTPUT"
+          fi
 
   apply:
     needs: plan
