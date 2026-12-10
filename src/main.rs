@@ -3723,11 +3723,12 @@ mod tests {
         }
     }
     /// Raw-text subcommands outside the envelope (#2350); documented in interfaces.md.
-    const RAW_OUTPUT: [&str; 4] = [
+    const RAW_OUTPUT: [&str; 5] = [
         "statusline",
         "pr-self-audit-check",
         "lane-env",
         "key-helper",
+        "smoke",
     ];
 
     /// Card C-67 S1 (SPEC-20261117-headver-version AC-3): the build version is HeadVer
