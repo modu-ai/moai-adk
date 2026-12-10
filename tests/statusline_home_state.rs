@@ -402,12 +402,23 @@ fn moai_result(
     tmpdir: impl AsRef<std::ffi::OsStr>,
     input: &str,
 ) -> serde_json::Value {
-    let mut child = Command::new(crate::common::MOAI_BIN)
+    let mut builder = Command::new(crate::common::MOAI_BIN);
+    builder
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", moai_result_search_path())
         .env("TMPDIR", tmpdir)
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    if cfg!(windows) {
+        // A fully stripped child loses the system variables Windows programs take for
+        // granted; the record's cache-folder creation is one of them. Carry the two
+        // system variables a minimal Windows environment cannot lose.
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        builder
+            .env("SystemRoot", &sys)
+            .env("SystemDrive", format!("{}\\", sys.chars().next().unwrap()));
+    }
+    let mut child = builder
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -429,6 +440,20 @@ fn moai_result(
     });
     assert_eq!(v["ok"], true, "{v}");
     v["result"].clone()
+}
+
+/// The minimal search path the spawned `moai` may have: the POSIX pair on Unix; on Windows
+/// the system folders, because `/usr/bin:/bin` names nothing a Windows program can use.
+fn moai_result_search_path() -> String {
+    if cfg!(unix) {
+        "/usr/bin:/bin".to_string()
+    } else {
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        format!(
+            "{}\\System32;{}\\System32\\WindowsPowerShell\\v1.0",
+            sys, sys
+        )
+    }
 }
 
 /// AC-5: a render with a percentage the record does not hold writes the record in the cache
