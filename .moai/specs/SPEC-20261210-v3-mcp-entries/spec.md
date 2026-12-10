@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-v3-mcp-entries
 title: "Retire the v3 moai mcp-server entry from .mcp.json and ~/.claude.json, preview first, backed up and revertable"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 위임(결정 로그 131)과 사용자 결정 184, 결정 로그 187행, 카드 노트 14205: REQ-1~REQ-9·AC 전부·D-1~D-5 그대로 승인, head 4b999966d0054beeefcdfe1c1d49c82784228ea7"
+  digest: sha256:a950d7b6a2ec7ca4f02bdc82af3d9cbc0f67df7234b5457af45f553867dff27c
 ---
 
 # Retire the v3 moai mcp-server entry from .mcp.json and ~/.claude.json, preview first, backed up and revertable
@@ -75,6 +80,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `publish_replace`의 기본 읽기 한도가 256KiB인데 실제 `~/.claude.json`은 이 기계에서 431821바이트예요 — 한도를 올린 변형을 써요(16 MiB 상한).
 - 바이트 보존 삭제는 저장소에 선례가 없어요 — 결과를 다시 파싱해 증명하지 못하면 쓰지 않고 `held`로 멈춰요.
 - `.mcp.json`은 git이 추적하는 파일일 수 있어요 — 작업 트리만 바꾸고 커밋은 사용자 몫이에요; 백업은 git에 들어가지 않는 상태 폴더에 둬요.
+
+## Interview
+
+- none: 모든 기본값은 리더 디스패치(2026-12-10)가 정했어요 — 정확히 v3 모양인 항목만, 프로젝트는 `/moai update`의 Go 단계에서, 사용자 파일은 `moai update` 사용자 단계에서, 미리보기 먼저·백업·되돌리기 가능.
 
 ## Decisions
 
