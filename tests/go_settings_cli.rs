@@ -1490,13 +1490,16 @@ fn launcher_named_moai_and_the_earlier_name_are_both_named_when_held() {
     assert_eq!(settings(&fx), go_settings());
 }
 
+/// The new state folder name, from the resolvers' constant.
+const NEW_DIR: &str = moai_cli::PROJECT_STATE_DIR;
+
 /// The v3 go markers without a usable manifest: the config pair alone (the route fixture of
-/// SPEC-20261210-v3-no-manifest), so the project is the Go generation's with no
-/// `.moai/manifest.json` at all.
+/// SPEC-20261210-v3-no-manifest), so the project is the Go generation's with no manifest file
+/// at all.
 fn go_config_markers(fx: &GoFx) {
-    fx.write(".moai/config/config.yaml", "user: {}\n");
+    fx.write(&format!("{NEW_DIR}/config/config.yaml"), "user: {}\n");
     fx.write(
-        ".moai/config/sections/system.yaml",
+        &format!("{NEW_DIR}/config/sections/system.yaml"),
         "moai:\n  version: v3.2.1\n",
     );
 }
@@ -1513,7 +1516,7 @@ fn shape_no_manifest() -> GoFx {
 fn shape_broken_manifest() -> GoFx {
     let fx = base_fx();
     go_config_markers(&fx);
-    fx.write(".moai/manifest.json", "not json");
+    fx.write(&format!("{NEW_DIR}/manifest.json"), "not json");
     fx.write(SETTINGS, &go_settings().to_string());
     fx
 }
@@ -1536,7 +1539,7 @@ fn assert_leftovers_add_no_question(plan: &Value, name: &str) {
 
 /// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-1, REQ-6, REQ-8): the three v3
 /// shapes an update meets — no manifest, a broken one, and the normal one — end the backup
-/// steps with no `.moai-cli/` folder (the receipt is written where the state already is), and
+/// steps with no earlier state folder (the receipt is written where the state already is), and
 /// the leftovers list adds no question of its own, so `all_unchanged` follows the steps alone.
 #[test]
 fn the_three_v3_shapes_leave_no_earlier_folder_behind() {
@@ -1558,7 +1561,7 @@ fn the_three_v3_shapes_leave_no_earlier_folder_behind() {
         // No earlier folder was made, and the leftovers hold no question of their own.
         assert!(
             !fx.root.join(EARLIER_PROJECT_DIR).exists(),
-            "{name}: the receipt made .moai-cli/"
+            "{name}: the receipt made {EARLIER_PROJECT_DIR}/"
         );
         let plan = fx.update_plan();
         assert_eq!(
@@ -1572,10 +1575,10 @@ fn the_three_v3_shapes_leave_no_earlier_folder_behind() {
 }
 
 /// SPEC-20261210-update-go-settings-no-moai-cli AC-3 (REQ-4, REQ-5, REQ-10, REQ-11, D-2): the
-/// receipt survives the go-state move at `.moai/receipts/go-settings-<id>/` with its before
+/// receipt survives the go-state move in the new state folder's receipts with its before
 /// copy, the Go backup holds no receipts copy, no receipt folder is a restore candidate, the
 /// go-settings revert succeeds against the carried receipt, and after the go-state revert the
-/// go-settings revert finds the receipt again — with no `.moai-cli/` ever made.
+/// go-settings revert finds the receipt again — with no earlier state folder ever made.
 #[test]
 fn the_receipt_is_carried_through_the_go_state_move_and_back() {
     let fx = shape_g();
@@ -1600,7 +1603,7 @@ fn the_receipt_is_carried_through_the_go_state_move_and_back() {
     let backup = out["result"]["backup"].as_str().unwrap().to_string();
 
     // The carried receipt holds its before copy; the Go backup holds no receipts copy.
-    let carried = format!(".moai/receipts/{id}/before/settings.json");
+    let carried = format!("{NEW_DIR}/receipts/{id}/before/settings.json");
     assert!(fx.root.join(&carried).is_file(), "{carried} is missing");
     assert!(!fx.root.join(".moai-backup/receipts").exists());
     // The go-settings revert succeeds against the carried receipt.
@@ -1627,7 +1630,7 @@ fn the_receipt_is_carried_through_the_go_state_move_and_back() {
     );
     assert!(
         !fx.root.join(EARLIER_PROJECT_DIR).exists(),
-        "the carried receipt made .moai-cli/"
+        "the carried receipt made {EARLIER_PROJECT_DIR}/"
     );
     // The go-settings revert finds the receipt again: it answers "nothing to revert", never
     // "receipt not found".
@@ -1644,17 +1647,18 @@ fn earlier_tree(fx: &GoFx) -> BTreeMap<PathBuf, Node> {
 }
 
 /// SPEC-20261210-update-go-settings-no-moai-cli AC-2 (REQ-3, REQ-9): on a project whose
-/// `.moai-cli/` already exists — an old build's receipt included — the apply keeps every entry
-/// that was there byte for byte, and the only additions are the new receipt's own entries.
+/// the earlier state folder already exists — an old build's receipt included — the apply keeps
+/// every entry that was there byte for byte, and the only additions are the new receipt's own
+/// entries.
 #[test]
 fn an_apply_on_an_existing_moai_cli_changes_nothing_already_there() {
     let fx = shape_h();
     fx.write(
-        ".moai-cli/receipts/go-settings-1-0/receipt.json",
+        &format!("{EARLIER_PROJECT_DIR}/receipts/go-settings-1-0/receipt.json"),
         "{\"schema_version\":1,\"id\":\"go-settings-1-0\",\"status\":\"reverted\"}\n",
     );
     fx.write(
-        ".moai-cli/receipts/go-settings-1-0/before/settings.json",
+        &format!("{EARLIER_PROJECT_DIR}/receipts/go-settings-1-0/before/settings.json"),
         "{}\n",
     );
     let before = earlier_tree(&fx);
@@ -1710,15 +1714,15 @@ fn an_apply_on_an_existing_moai_cli_changes_nothing_already_there() {
     );
 }
 
-/// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-2): with neither `.moai/` nor
-/// `.moai-cli/` on the disk there is no folder a receipt may go into, so the apply refuses and
+/// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-2): with neither state folder on
+/// the disk there is no folder a receipt may go into, so the apply refuses and
 /// the tree keeps exactly its bytes — no folder is created to hold a receipt.
 #[test]
 fn an_apply_with_nowhere_to_keep_the_receipt_writes_nothing() {
     let fx = shape_g();
     let digest = plan(&fx)["plan_digest"].as_str().unwrap().to_string();
     // Both state folders are gone: the receipt has no parent to be written into.
-    fs::remove_dir_all(fx.root.join(".moai")).unwrap();
+    fs::remove_dir_all(fx.root.join(NEW_DIR)).unwrap();
     assert!(!fx.root.join(EARLIER_PROJECT_DIR).exists());
     let before = fx.tree();
     let text = error_text(&apply_with(&fx, &digest, REF, &[]));
@@ -1726,7 +1730,10 @@ fn an_apply_with_nowhere_to_keep_the_receipt_writes_nothing() {
     assert_eq!(fx.tree(), before, "the apply wrote something");
     assert!(
         !fx.root.join(EARLIER_PROJECT_DIR).exists(),
-        "the receipt made .moai-cli/"
+        "the receipt made {EARLIER_PROJECT_DIR}/"
     );
-    assert!(!fx.root.join(".moai").exists(), "the receipt made .moai/");
+    assert!(
+        !fx.root.join(NEW_DIR).exists(),
+        "the receipt made {NEW_DIR}/"
+    );
 }

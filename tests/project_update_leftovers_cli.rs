@@ -1530,7 +1530,7 @@ fn leftover_revert_refuses_an_archive_that_differs_from_the_receipt() {
 
 /// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-6): an earlier folder that holds no
 /// entries is no leftover. It asks no question, so `all_unchanged` stays true — the empty
-/// `.moai-cli/` an interrupted update leaves behind must not reopen the update.
+/// earlier state folder an interrupted update leaves behind must not reopen the update.
 #[test]
 fn an_empty_earlier_folder_is_no_leftover() {
     let fx = settled();
