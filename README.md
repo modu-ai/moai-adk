@@ -48,7 +48,7 @@ When the first `moai` on your PATH is v3, the installer asks two questions, each
 
 > 💡 **z.ai GLM recommended**: signing up via [this referral link](https://z.ai/subscribe?ic=1NDV03BGWU) grants bonus tokens. The referral link and the referral credit it earns are used for moai-adk open-source development. Free models (GLM-4.7-Flash, GLM-4.5-Flash) exist too; see the [z.ai pricing](https://docs.z.ai/guides/overview/pricing).
 
-MoAI ADK runs Claude Code, which you install yourself and connect to your Claude account or to another provider such as GLM; sign-in stays with Claude Code. A provider key you choose to use is kept in moai's own key vault (`moai key-set glm`). `key-use` binds a project to a named key, `key-which` shows which key a launch uses, and `key-list` lists stored keys and their bound projects.
+MoAI ADK runs Claude Code, which you install yourself and connect to your Claude account or to another provider such as GLM; sign-in stays with Claude Code. A provider key you choose to use is kept in moai's own key vault (`moai key-set glm`). `key-use` binds a project to one key or a rotation (`moai key-use glm a,b` — every new launch picks the next name), `moai glm --key <name>` runs a single launch on exactly that key, `key-which` shows which key a launch takes, and `key-list` lists stored keys and their bound projects. When GLM answers 429, the inner code picks the fix: `[1302]` is the concurrency limit — wait a moment and relaunch, spreading parallel sessions over keys; `[1308]` is that key's 5-hour usage limit — resume the session on another key or wait for the reset (z.ai's peak hours run on UTC+8; see the [documentation](https://adk.mo.ai.kr/setup/keys-and-models/)).
 
 ## First run
 

@@ -3,7 +3,7 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "113f04f5fc8377b9c57c2a6b277368211518200a"
+source_blob: "3d7bb103b8d8e3e829d15cb6b134d3e22e14bfce"
 ---
 
 このページはコマンドの完全な一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています。同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にも置かれていて（プレースホルダー版とセットです）、このページとヘルプがずれることはあり得ません。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます。その起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
@@ -152,8 +152,8 @@ source_blob: "113f04f5fc8377b9c57c2a6b277368211518200a"
 | `key-set` | プロバイダーキーを保管します |
 | `key-status` | キーを表示せずに確認します |
 | `key-remove` | 保管したキーを削除します |
-| `key-use` | このプロジェクトの GLM キーを選びます |
-| `key-which` | このフォルダーからの起動がどの glm キーを使うかを答えます |
+| `key-use` | このプロジェクトの GLM キー、または名前のローテーションを紐付けます |
+| `key-which` | 起動がどのキーを取るかと、ローテーションの次の選択を答えます |
 | `key-list` | 保管済みの名前付き glm キーと、そのバインド先プロジェクトを一覧します |
 | `key-helper` | Claude Code 用に保管したプロバイダーキーを表示します |
 | `key-import-plan` | 古いキーファイルの取り込みをプレビューします |

@@ -1,6 +1,6 @@
 ---
 title: Keys and models
-description: Store GLM keys in the vault, bind projects to them, see which key a launch takes, and re-record after a folder move.
+description: Store GLM keys in the vault, bind projects to a key or a rotation, see which key a launch takes, handle a 429, and re-record after a folder move.
 sidebar:
   order: 2
 ---
@@ -15,11 +15,11 @@ GLM keys live in moai's own key vault on this machine (`~/.moai/vault`). Key nam
 
 ## Bind a project
 
-Run `moai key-use glm work` in the project folder: the project then uses the key stored as `work`. `moai key-use glm --clear` removes the binding; it does not delete the stored key.
+Run `moai key-use glm work` in the project folder: the project then uses the key stored as `work`. A comma-separated list binds a rotation: `moai key-use glm a,b` makes every new `moai glm` launch pick the next name in the list (a, b, a, …), and a running session never changes its key — the pick happens at launch. `moai key-status glm` shows the bound names and the next pick. `moai key-use glm --clear` removes the binding; it does not delete the stored key.
 
 ## Which key a launch uses
 
-`moai key-which glm` names the key a `moai glm` launch from the current folder takes, and where it comes from. The pick order:
+`moai key-which glm` names the key a `moai glm` launch from the current folder takes, and where it comes from. `moai glm --key <name>` overrides the pick order for that launch alone: it uses exactly that named key and leaves the rotation's turn record unchanged (a `moai cc` launch with `--key` refuses — a named key is a GLM feature). The pick order:
 
 1. The `ANTHROPIC_AUTH_TOKEN` environment variable — when it is set, the launch takes it and the vault is not read; `key-which glm` also names the vault pick the variable bypasses
 2. The name bound to the project (`moai key-use glm`)
@@ -27,6 +27,10 @@ Run `moai key-use glm work` in the project folder: the project then uses the key
 4. The shared entry (`moai key-set glm --shared`)
 
 A launch that picks a project's bound name stops when that key is absent or unreadable — it never falls through to another key. Re-record the key or set the shared key before launching.
+
+## When a launch is rate-limited (429)
+
+GLM answers HTTP 429 with an inner code, and the code picks the fix. `[1302]` is the concurrency limit: another session or request holds the same key at that moment, and the credits are not the problem — wait a moment and relaunch, and spread parallel lanes over keys with a rotation. `[1308]` is the 5-hour usage limit of that key, reached; each key's 5-hour cycle runs on its own, so resume the session on another key (`moai glm -a -r <session id> --name agent-<name> --key <other name>` continues the conversation on the new key) or wait for the cycle to reset. z.ai's peak hours are Mon–Fri 14:00–18:00 UTC+8 and the reset times follow that clock, per the [z.ai developer documentation](https://docs.z.ai/devpack/overview) and its [FAQ](https://docs.z.ai/devpack/faq).
 
 ## The moved-folder warning
 
