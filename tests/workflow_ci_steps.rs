@@ -1462,7 +1462,7 @@ fn candidate_reads_the_range_from_the_branch_name() {
         let out = Command::new("/bin/bash")
             .args(["--noprofile", "--norc", "-c", &script])
             .current_dir(dir.path())
-            .env_clear()
+            .clean_env()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("BRANCH", branch)
             .env("PUSHED", pushed)
