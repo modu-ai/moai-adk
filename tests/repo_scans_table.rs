@@ -142,6 +142,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/eval_cli.rs",
         "read_dir walks only the prompt output folders under the temporary HOME it built; CARGO_MANIFEST_DIR names only the tracked eval-set folder the set READMEs are read from, which the reads-moai-state and reads-root-files scans name",
     ),
+    (
+        "tests/smoke_harness_cli.rs",
+        "runs the named tools/smoke/run.sh as a child process (the harness under test, one named root file); read_dir walks only the temporary folders it builds (the decoy HOME of its before/after snapshot and a leftover run root its cleanup removes); the checked-in tree is never walked",
+    ),
 ];
 
 /// What marks a Rust file as walking the tree: it names the repository root and uses one of these.
@@ -936,6 +940,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/build_commit_cli.rs",
         &["skills/moai"],
         "writes the named skills/moai package into its temporary home (the world fixture); the checked-in package is never opened",
+    ),
+    (
+        "tests/smoke_harness_cli.rs",
+        &["tools"],
+        "`tools` is the folder of the harness under test: run.sh comes from repo_root().join(\"tools\").join(\"smoke\").join(\"run.sh\") and the test runs that one named script as a child process (bash <run.sh>) with a caller env of only PATH and the decoy HOME; nothing else of the checked-in tree is opened or written into the temporary folders it builds",
     ),
 ];
 
