@@ -51,7 +51,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 ## Landing
 
 - A card lands exactly once, by the lander: the leader session, the command's only caller. The command is `moai card land <card> --head <40 hex> --by leader` (`flows/landing-release`).
-- READY check result: `check affected --card`. The batch check in `card land-batch` runs only the delta that the moving heads' qualified card receipts do not cover (two heads changing one file run it again); the full set runs every Nth landing (default 5, `work_flow.full_set_every`).
+- READY check: `check affected --card`; `card land-batch` runs the delta card receipts leave; the full set per N landings (`work_flow.full_set_every`).
 - When the tip is not on the first-parent line of the head the command refuses with `stale_base` and changes nothing. The lander then merges the lane's head onto the tip in its own worktree, with the tip as the first parent, and lands that merge. It is there only to commit the merge and start its check, leaves by `ExitWorktree(keep)` and runs `card land`, notes, messages and the rest from the primary checkout.
 - Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a check-result step `scan:<id>` of the PASS for `moai card land`.
 - The protection hook is git's `reference-transaction` hook, which runs `moai card guard`. It refuses every create, move and delete of the integration branch that the landing command did not announce, renames and copies onto its name included. Land with `moai card land`; never look for a way around the hook.
