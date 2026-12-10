@@ -74,9 +74,10 @@ impl Fx {
 /// and one card. Everything after this runs inside the fixture.
 fn ledger_fx() -> Fx {
     let f = fx();
-    std::fs::create_dir_all(f.dir.join(".moai")).unwrap();
+    let state = f.dir.join(moai_cli::PROJECT_STATE_DIR);
+    std::fs::create_dir_all(&state).unwrap();
     std::fs::write(
-        f.dir.join(".moai/project.yaml"),
+        state.join("project.yaml"),
         "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
     )
     .unwrap();
@@ -171,7 +172,13 @@ const CARD_SHOW_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":
 
 const SESSION_NAMES_GOLDEN: &str = r#"{"protocol_version":1,"operation":"session.register","ok":true,"result":{"action":"session.names","project":"demo","leader":"leader-demo","agent_prefix":"agent-","earlier":{"leader":"demo-leader","agent_prefix":"demo-agent-"},"writes":false}}"#;
 
-const SPEC_SHOW_GOLDEN: &str = r#"{"protocol_version":1,"operation":"spec","ok":true,"result":{"action":"show","path":".moai/specs/SPEC-20261210-walk/spec.md","spec":{"id":"SPEC-20261210-walk","id_form":"new","title":"Walk fixture","status":"draft","status_as":"draft","status_legacy":false,"revision":1,"created":"2026-12-10","parent":null,"approval":null,"unknown_keys":[],"form":"minimal","sections":["Intent","Docs","Requirements","Acceptance","Scope","Plan"],"requirements":[{"id":"REQ-1","number":1,"line":25,"kind":"gears","refs":[],"trigger":true,"failure_none":false,"text":"When <trigger>, the <subject> shall <behavior>."},{"id":"REQ-2","number":2,"line":26,"kind":"unwanted","refs":["REQ-1"],"trigger":false,"failure_none":false,"text":"IF <the step REQ-1 needs fails>, THEN the <subject> shall <safe behavior>."}],"acceptance":[{"id":"AC-1","number":1,"line":30,"refs":["REQ-1","REQ-2"],"text":"<observable result that shows REQ-1 and REQ-2 hold>","verify":"<command that checks it>","manual":null,"unknown":null}],"scope":{"write":["<path the change writes>"],"read_only":[],"forbidden":[]},"result":[],"digest":"sha256:34838c410cd334701ae49286c6cfed68043c6870d5e46a932c6174405f5343c4","approval_digest":"sha256:5753d936a412e54cae9c3fcc802230dd9aea4c91869bab1f908d89f13cd5747a","approval_covers":null,"findings":[{"code":"placeholder","severity":"warning","line":25,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":26,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":30,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":34,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":38,"message":"template text `<…>` still to fill; fill it before approval"}]},"local_cards":{"local":true,"ledger":"ready","count":0,"cards":[]}}}"#;
+/// `spec show`'s envelope today; `{STATE}` is the state folder's name, taken from the crate's
+/// constant at runtime and never spelled in this file.
+const SPEC_SHOW_GOLDEN_TEMPLATE: &str = r#"{"protocol_version":1,"operation":"spec","ok":true,"result":{"action":"show","path":"{STATE}/specs/SPEC-20261210-walk/spec.md","spec":{"id":"SPEC-20261210-walk","id_form":"new","title":"Walk fixture","status":"draft","status_as":"draft","status_legacy":false,"revision":1,"created":"2026-12-10","parent":null,"approval":null,"unknown_keys":[],"form":"minimal","sections":["Intent","Docs","Requirements","Acceptance","Scope","Plan"],"requirements":[{"id":"REQ-1","number":1,"line":25,"kind":"gears","refs":[],"trigger":true,"failure_none":false,"text":"When <trigger>, the <subject> shall <behavior>."},{"id":"REQ-2","number":2,"line":26,"kind":"unwanted","refs":["REQ-1"],"trigger":false,"failure_none":false,"text":"IF <the step REQ-1 needs fails>, THEN the <subject> shall <safe behavior>."}],"acceptance":[{"id":"AC-1","number":1,"line":30,"refs":["REQ-1","REQ-2"],"text":"<observable result that shows REQ-1 and REQ-2 hold>","verify":"<command that checks it>","manual":null,"unknown":null}],"scope":{"write":["<path the change writes>"],"read_only":[],"forbidden":[]},"result":[],"digest":"sha256:34838c410cd334701ae49286c6cfed68043c6870d5e46a932c6174405f5343c4","approval_digest":"sha256:5753d936a412e54cae9c3fcc802230dd9aea4c91869bab1f908d89f13cd5747a","approval_covers":null,"findings":[{"code":"placeholder","severity":"warning","line":25,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":26,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":30,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":34,"message":"template text `<…>` still to fill; fill it before approval"},{"code":"placeholder","severity":"warning","line":38,"message":"template text `<…>` still to fill; fill it before approval"}]},"local_cards":{"local":true,"ledger":"ready","count":0,"cards":[]}}}"#;
+
+fn spec_show_golden() -> String {
+    SPEC_SHOW_GOLDEN_TEMPLATE.replace("{STATE}", moai_cli::PROJECT_STATE_DIR)
+}
 
 /// The one refusal envelope a fixture can pin exactly modulo the build path: a debug build has
 /// no skill package beside it, so `update` refuses and names `<target>/skills/moai`.
@@ -287,7 +294,7 @@ fn pipe_golden_spec_show_is_todays_bytes() {
         &["spec", "show", "SPEC-20261210-walk"],
     );
     assert_eq!(p.code, Some(0), "{} {}", p.stdout, p.stderr);
-    assert_eq!(p.stdout.trim_end(), SPEC_SHOW_GOLDEN, "today's bytes");
+    assert_eq!(p.stdout.trim_end(), spec_show_golden(), "today's bytes");
 }
 
 /// AC-3: `update --json`'s pipe bytes are today's bytes modulo the build path the refusal names.
