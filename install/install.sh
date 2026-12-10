@@ -524,7 +524,7 @@ install_skill() {
     case "$preview" in
         *'"nothing_to_apply":true'*)
             if [ -z "$home_token" ]; then
-                # A blocked host is not "up to date" (card C-948): the script names what is
+                # A blocked host is not "up to date": the script names what is
                 # blocked, why, and the exact command that finishes it — never a success line.
                 if printf '%s' "$preview" | grep -q '"preflight":"blocked"'; then
                     print_error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
