@@ -3194,8 +3194,7 @@ pub fn release_landed(w: &mut WriteLedger, by: &str) -> Result<Value, LedgerErro
             .map_err(LedgerError::from)?;
         let mut released = Vec::new();
         for row in rows {
-            let (card_id, holder, generation, reservation_id) =
-                row.map_err(LedgerError::from)?;
+            let (card_id, holder, generation, reservation_id) = row.map_err(LedgerError::from)?;
             tx.execute(
                 "UPDATE reservation SET status = 'released', updated_at = ?1 \
                  WHERE reservation_id = ?2",

@@ -1596,9 +1596,8 @@ pub fn release_at_landing(
                 "card_state": "review", "reason": "landed", "head": head,
             }),
         )?;
-        let reservation = load_reservation(tx, card_id, generation)?.ok_or_else(|| {
-            LedgerError::Sql("the released reservation cannot be read".into())
-        })?;
+        let reservation = load_reservation(tx, card_id, generation)?
+            .ok_or_else(|| LedgerError::Sql("the released reservation cannot be read".into()))?;
         Ok(Some(reservation))
     })
 }

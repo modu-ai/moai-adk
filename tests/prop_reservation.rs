@@ -360,13 +360,8 @@ fn a_landing_releases_the_reservation_and_keeps_the_card_open() {
         .unwrap();
     // The landing release: the landed head is its own authority — no holder fence, no lease
     // check, the leader that landed the head is the by.
-    let released = reservation::release_at_landing(
-        &mut world.w,
-        card,
-        "leader",
-        &"a".repeat(40),
-    )
-    .unwrap();
+    let released =
+        reservation::release_at_landing(&mut world.w, card, "leader", &"a".repeat(40)).unwrap();
     let r = released.expect("the held reservation is released");
     assert_eq!(r.status, "released");
     assert_eq!(r.holder, "s0");
@@ -375,11 +370,9 @@ fn a_landing_releases_the_reservation_and_keeps_the_card_open() {
         .with_write_tx(|tx, _| {
             // REQ-5: the card stays `review` with its criterion — no `ready` flip.
             let state: String = tx
-                .query_row(
-                    "SELECT state FROM card WHERE card_id = ?1",
-                    [card],
-                    |r| r.get::<_, String>(0),
-                )
+                .query_row("SELECT state FROM card WHERE card_id = ?1", [card], |r| {
+                    r.get::<_, String>(0)
+                })
                 .unwrap();
             assert_eq!(state, "review");
             let open: i64 = tx
@@ -403,12 +396,7 @@ fn a_landing_releases_the_reservation_and_keeps_the_card_open() {
         })
         .unwrap();
     // Idempotent: a second landing release releases nothing.
-    let again = reservation::release_at_landing(
-        &mut world.w,
-        card,
-        "leader",
-        &"a".repeat(40),
-    )
-    .unwrap();
+    let again =
+        reservation::release_at_landing(&mut world.w, card, "leader", &"a".repeat(40)).unwrap();
     assert!(again.is_none(), "nothing left to release: {again:?}");
 }
