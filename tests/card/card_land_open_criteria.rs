@@ -563,88 +563,147 @@ fn card_verdict_stores_only_a_hold_it_can_keep() {
     assert_eq!(w.events(&card, "card.verdict"), 2);
 
     // A stored `open` that is no list of positive numbers is no verdict: the head has no PASS.
-    for stored in [json!("1"), json!(["1"]), json!([1.5]), json!([0])] {
-        let w = World::new();
-        let card = w.review_card("apps/a/", 1);
-        let head = w.lane("notes/a.md");
-        w.insert_event(
-            &card,
-            S_AUD,
-            "card.verdict",
-            &json!({"head": head, "base": w.c0, "verdict": "pass", "tier": 0,
-                    "evidence": "hand written", "receipt": null, "reviewer": S_AUD,
-                    "open": stored}),
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for stored in [json!("1"), json!(["1"]), json!([1.5]), json!([0])] {
+            let named = stored.to_string();
+            handles.push((
+                named,
+                s.spawn(move || {
+                    let w = World::new();
+                    let card = w.review_card("apps/a/", 1);
+                    let head = w.lane("notes/a.md");
+                    w.insert_event(
+                        &card,
+                        S_AUD,
+                        "card.verdict",
+                        &json!({"head": head, "base": w.c0, "verdict": "pass", "tier": 0,
+                            "evidence": "hand written", "receipt": null, "reviewer": S_AUD,
+                            "open": stored}),
+                    );
+                    let why = refusal(&w.land(&card, &head, &[]));
+                    assert!(why.contains("no_pass"), "{stored}: {why}");
+                    assert_eq!(w.integ(), w.c0, "{stored}");
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        let why = refusal(&w.land(&card, &head, &[]));
-        assert!(why.contains("no_pass"), "{stored}: {why}");
-        assert_eq!(w.integ(), w.c0, "{stored}");
-    }
+    });
 }
 
 /// REQ-3: a verdict recorded after a held landing, on the landed merge or on the audited head,
 /// does not drop the hold on a rerun; a newer PASS of the held head without `--open` releases it.
 #[test]
 fn a_rerun_after_a_later_verdict_keeps_the_hold() {
-    for (on_merge, word) in [(true, "fail"), (true, "pass"), (false, "fail")] {
-        let case = format!("on_merge={on_merge} {word}");
-        let w = World::new();
-        let card = w.review_card("apps/a/", 2);
-        let (audited, merge) = w.merge_on_a_moved_tip();
-        let held_event = w.pass(&card, &audited, S_AUD, &[2]);
-        let held = json!([{"seq": 2, "reviewer": S_AUD, "event": held_event}]);
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (on_merge, word) in [(true, "fail"), (true, "pass"), (false, "fail")] {
+            let case = format!("on_merge={on_merge} {word}");
+            handles.push((
+                case.clone(),
+                s.spawn(move || {
+                    let w = World::new();
+                    let card = w.review_card("apps/a/", 2);
+                    let (audited, merge) = w.merge_on_a_moved_tip();
+                    let held_event = w.pass(&card, &audited, S_AUD, &[2]);
+                    let held = json!([{"seq": 2, "reviewer": S_AUD, "event": held_event}]);
 
-        let first = result(&w.land(&card, &merge, &[]));
-        assert_eq!(first["held"], held, "{case}: {first}");
-        assert_eq!(first["closed"], json!(false), "{case}: {first}");
-        assert_eq!(w.integ(), merge, "{case}");
+                    let first = result(&w.land(&card, &merge, &[]));
+                    assert_eq!(first["held"], held, "{case}: {first}");
+                    assert_eq!(first["closed"], json!(false), "{case}: {first}");
+                    assert_eq!(w.integ(), merge, "{case}");
 
-        let later = if on_merge { &merge } else { &audited };
-        let later = result(&w.verdict(&card, later, S_AUD, word, &[]))["event"]
-            .as_i64()
-            .unwrap();
+                    let later = if on_merge { &merge } else { &audited };
+                    let later = result(&w.verdict(&card, later, S_AUD, word, &[]))["event"]
+                        .as_i64()
+                        .unwrap();
 
-        let again = result(&w.land(&card, &merge, &[]));
-        assert_eq!(again["closed"], json!(false), "{case}: {again}");
-        assert_eq!(again["held"], held, "{case}: {again}");
-        assert_eq!(again["met"], json!([]), "{case}: {again}");
-        assert_ne!(w.state(&card), "done", "{case}");
-        assert_eq!(w.statuses(&card), ["open", "open"], "{case}");
-        let why = refusal(&w.land(&card, &merge, &["--met", "2=ref"]));
-        assert!(why.contains("criterion 2"), "{case}: {why}");
-        assert_eq!(w.events(&card, "card.finish"), 0, "{case}");
+                    let again = result(&w.land(&card, &merge, &[]));
+                    assert_eq!(again["closed"], json!(false), "{case}: {again}");
+                    assert_eq!(again["held"], held, "{case}: {again}");
+                    assert_eq!(again["met"], json!([]), "{case}: {again}");
+                    assert_ne!(w.state(&card), "done", "{case}");
+                    assert_eq!(w.statuses(&card), ["open", "open"], "{case}");
+                    let why = refusal(&w.land(&card, &merge, &["--met", "2=ref"]));
+                    assert!(why.contains("criterion 2"), "{case}: {why}");
+                    assert_eq!(w.events(&card, "card.finish"), 0, "{case}");
 
-        // The release lets the card close, on a verdict recorded now and never on the PASS that
-        // held: the newest verdict of the head the check reads, so a FAIL on the merge refuses
-        // until the merge is passed again.
-        let release = w.pass(&card, &audited, S_AUD, &[]);
-        let relied = match (on_merge, word) {
-            (true, "fail") => {
-                let why = refusal(&w.land(&card, &merge, &[]));
-                assert!(why.contains("verdict_fail"), "{case}: {why}");
-                assert_ne!(w.state(&card), "done", "{case}");
-                w.pass(&card, &merge, S_AUD, &[])
+                    // The release lets the card close, on a verdict recorded now and never on the
+                    // PASS that held: the newest verdict of the head the check reads, so a FAIL on
+                    // the merge refuses until the merge is passed again.
+                    let release = w.pass(&card, &audited, S_AUD, &[]);
+                    let relied = match (on_merge, word) {
+                        (true, "fail") => {
+                            let why = refusal(&w.land(&card, &merge, &[]));
+                            assert!(why.contains("verdict_fail"), "{case}: {why}");
+                            assert_ne!(w.state(&card), "done", "{case}");
+                            w.pass(&card, &merge, S_AUD, &[])
+                        }
+                        (true, _) => later,
+                        (false, _) => release,
+                    };
+                    let released = result(&w.land(
+                        &card,
+                        &merge,
+                        &["--met", "1=ref one", "--met", "2=ref two"],
+                    ));
+                    assert_eq!(released["closed"], json!(true), "{case}: {released}");
+                    assert!(released.get("held").is_none(), "{case}: {released}");
+                    assert_eq!(
+                        released["verdict"]["event"],
+                        json!(relied),
+                        "{case}: {released}"
+                    );
+                    // The evidence is what the call named: the verdict never writes one (C-833).
+                    let evidence: Vec<Option<String>> =
+                        w.criteria(&card).into_iter().map(|c| c.1).collect();
+                    assert_eq!(
+                        evidence,
+                        [Some("ref one".to_string()), Some("ref two".to_string())],
+                        "{case}: {released}"
+                    );
+                    assert_eq!(w.state(&card), "done", "{case}");
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
             }
-            (true, _) => later,
-            (false, _) => release,
-        };
-        let released =
-            result(&w.land(&card, &merge, &["--met", "1=ref one", "--met", "2=ref two"]));
-        assert_eq!(released["closed"], json!(true), "{case}: {released}");
-        assert!(released.get("held").is_none(), "{case}: {released}");
-        assert_eq!(
-            released["verdict"]["event"],
-            json!(relied),
-            "{case}: {released}"
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        // The evidence is what the call named: the verdict never writes one (C-833).
-        let evidence: Vec<Option<String>> = w.criteria(&card).into_iter().map(|c| c.1).collect();
-        assert_eq!(
-            evidence,
-            [Some("ref one".to_string()), Some("ref two".to_string())],
-            "{case}: {released}"
-        );
-        assert_eq!(w.state(&card), "done", "{case}");
-    }
+    });
 }
 
 /// REQ-5: a held criterion marked met after the landing is open again on a rerun, and the

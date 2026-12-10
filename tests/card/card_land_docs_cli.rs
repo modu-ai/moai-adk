@@ -534,48 +534,76 @@ fn a_card_without_a_spec_is_not_judged() {
 /// what `enforce` would have said.
 #[test]
 fn observe_and_no_key_land_with_the_would_be_refusal() {
-    for gate in [Some("observe"), None] {
-        let (w, card, text) = world(NEW, None);
-        let spec = spec_path(ID);
-        let at = inbox_path(ID);
-        w.gate(gate);
-        let land = |changes: Vec<Change<'_>>, code: Option<&str>| {
-            let head = w.head(&changes);
-            let got = result(&w.slice(&card, &head));
-            assert_eq!(w.integ(), head, "{gate:?} {got}");
-            match code {
-                Some(code) => {
-                    assert_eq!(got["docs_would_refuse"]["code"], json!(code), "{got}");
-                    let why = got["docs_would_refuse"]["why"].as_str().unwrap();
-                    assert!(why.contains(ID), "{got}");
-                }
-                None => assert!(got.get("docs_would_refuse").is_none(), "{got}"),
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for gate in [Some("observe"), None] {
+            let name = format!("{gate:?}");
+            handles.push((
+                name,
+                s.spawn(move || {
+                    let (w, card, text) = world(NEW, None);
+                    let spec = spec_path(ID);
+                    let at = inbox_path(ID);
+                    w.gate(gate);
+                    let land = |changes: Vec<Change<'_>>, code: Option<&str>| {
+                        let head = w.head(&changes);
+                        let got = result(&w.slice(&card, &head));
+                        assert_eq!(w.integ(), head, "{gate:?} {got}");
+                        match code {
+                            Some(code) => {
+                                assert_eq!(got["docs_would_refuse"]["code"], json!(code), "{got}");
+                                let why = got["docs_would_refuse"]["why"].as_str().unwrap();
+                                assert!(why.contains(ID), "{got}");
+                            }
+                            None => assert!(got.get("docs_would_refuse").is_none(), "{got}"),
+                        }
+                    };
+                    let code = |n: &'static str| Change::File("src/login.rs", n);
+                    land(
+                        vec![code("// 1\n"), Change::File(&spec, &text)],
+                        Some("docs_missing"),
+                    );
+                    let short = spec_text(ID, NEW, Some("none: short"));
+                    land(
+                        vec![code("// 2\n"), Change::File(&spec, &short)],
+                        Some("docs_reason_short"),
+                    );
+                    let text = spec_text(ID, NEW, Some(TEXT));
+                    w.write_spec(ID, &text);
+                    let inbox = w.inbox(ID);
+                    land(
+                        vec![code("// 3\n"), Change::File(&spec, &text)],
+                        Some("docs_inbox_absent"),
+                    );
+                    let stale = inbox.replace("usual password", "old password");
+                    land(
+                        vec![code("// 4\n"), Change::File(&at, &stale)],
+                        Some("docs_inbox_differs"),
+                    );
+                    land(vec![code("// 5\n"), Change::File(&at, &inbox)], None);
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
             }
-        };
-        let code = |n: &'static str| Change::File("src/login.rs", n);
-        land(
-            vec![code("// 1\n"), Change::File(&spec, &text)],
-            Some("docs_missing"),
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        let short = spec_text(ID, NEW, Some("none: short"));
-        land(
-            vec![code("// 2\n"), Change::File(&spec, &short)],
-            Some("docs_reason_short"),
-        );
-        let text = spec_text(ID, NEW, Some(TEXT));
-        w.write_spec(ID, &text);
-        let inbox = w.inbox(ID);
-        land(
-            vec![code("// 3\n"), Change::File(&spec, &text)],
-            Some("docs_inbox_absent"),
-        );
-        let stale = inbox.replace("usual password", "old password");
-        land(
-            vec![code("// 4\n"), Change::File(&at, &stale)],
-            Some("docs_inbox_differs"),
-        );
-        land(vec![code("// 5\n"), Change::File(&at, &inbox)], None);
-    }
+    });
 }
 
 #[test]
