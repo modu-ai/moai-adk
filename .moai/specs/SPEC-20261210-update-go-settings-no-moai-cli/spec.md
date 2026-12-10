@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-update-go-settings-no-moai-cli
 title: "update의 go-settings가 .moai-cli/를 새로 만들지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/update-go-settings-no-moai-cli-20261210
+approval: {by: user, at: 2026-12-11, basis: "사용자 선택 2026-12-11 01:53 KST, 리더 채팅에서 직접 물음 '승인 (Recommended)'; 결정 로그 208행, USER-DECISION 노트 14384", digest: "sha256:6ec9fc35082a777cdc9f145514e6d4a5b6a1e12437994e0686440d89d5914399"}
 ---
 
 # update의 go-settings가 .moai-cli/를 새로 만들지 않아요
