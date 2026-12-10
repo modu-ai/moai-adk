@@ -2022,6 +2022,7 @@ mod tests {
                 wip_limit: None,
                 sync_sources: None,
                 docs_gate: None,
+                full_set_every: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
