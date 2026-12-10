@@ -171,6 +171,23 @@ impl Fx {
         self.run(&args, &[])
     }
 
+    /// The `project-update-plan` answer for the project (its `result`), with the whole fixture
+    /// compared before and after: the preview must write nothing.
+    fn update_plan(&self) -> Value {
+        let before = snapshot(&self.base);
+        let args = [
+            "project-update-plan".to_string(),
+            self.project.display().to_string(),
+        ];
+        let plan = ok(&self.run(&args, &[])).clone();
+        assert_eq!(
+            snapshot(&self.base),
+            before,
+            "project-update-plan wrote something"
+        );
+        plan
+    }
+
     fn apply(&self, target: &str, digest: &str, perm: &str, envs: &[(&str, &str)]) -> Run {
         let mut args: Vec<String> = [
             "go-mcp-apply",
@@ -772,6 +789,303 @@ fn refused_without_a_target_for_all_three_ops() {
         assert!(!r.success, "{args:?} must fail without --target");
         assert!(r.stderr.contains("--target"), "{args:?}: {}", r.stderr);
         assert_eq!(snapshot(&fx.base), before, "{args:?}: nothing was written");
+    }
+}
+
+// ---- project-update-plan: the go-mcp step, AC-8 ----
+
+/// The backup phase of a project with no `.mcp.json` entry to retire.
+const BACKUP_STEPS: [&str; 4] = ["go-settings", "go-state", "reports", "go-residue"];
+
+/// The `moai` entry with another argument: the user's own.
+const OTHER_ARGS: &str =
+    r#"{"mcpServers":{"moai":{"command":"moai","args":["serve"]},"context7":{"command":"npx"}}}"#;
+
+/// The v3 value with an `env` member added; its value is a marker no answer may print.
+const WITH_ENV: &str = r#"{"mcpServers":{"moai":{"command":"moai","args":["mcp-server"],"env":{"KEY":"secret-marker-1"}}}}"#;
+
+/// The v3 value twice: the plan holds a file that repeats a key.
+const REPEATED_KEY: &str = r#"{"mcpServers":{"moai":{"command":"moai","args":["mcp-server"]},"moai":{"command":"moai","args":["mcp-server"]}}}"#;
+
+/// The step names of the backup phase, in order.
+fn backup_names(plan: &Value) -> Vec<String> {
+    plan["phases"]
+        .as_array()
+        .expect("plan has phases")
+        .iter()
+        .find(|p| p["phase"] == json!("backup"))
+        .expect("plan has a backup phase")["steps"]
+        .as_array()
+        .expect("the backup phase has steps")
+        .iter()
+        .map(|s| s["step"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The `go-mcp` step of the plan.
+fn go_mcp_step(plan: &Value) -> &Value {
+    plan["phases"]
+        .as_array()
+        .expect("plan has phases")
+        .iter()
+        .flat_map(|p| p["steps"].as_array().into_iter().flatten())
+        .find(|s| s["step"] == json!("go-mcp"))
+        .unwrap_or_else(|| panic!("no go-mcp step: {:?}", backup_names(plan)))
+}
+
+#[test]
+fn project_step_appears_only_with_a_moai_entry() {
+    // AC-8: no `.mcp.json`, one without a `moai` member, one that cannot be read as JSON and a
+    // link all leave the step list as it was.
+    let context7_only = r#"{"mcpServers":{"context7":{"command":"npx"}}}"#;
+    for (why, text) in [
+        ("no .mcp.json", None),
+        ("no moai member", Some(context7_only)),
+        ("no mcpServers", Some("{}")),
+        ("not JSON", Some("this is not json")),
+    ] {
+        let fx = match text {
+            Some(t) => Fx::with_mcp(t),
+            None => Fx::new(),
+        };
+        let plan = fx.update_plan();
+        assert_eq!(backup_names(&plan), BACKUP_STEPS, "{why}");
+    }
+    let fx = Fx::new();
+    fs::write(fx.base.join("elsewhere.json"), TEMPLATE).unwrap();
+    symlink(fx.base.join("elsewhere.json"), fx.mcp()).unwrap();
+    assert_eq!(backup_names(&fx.update_plan()), BACKUP_STEPS, "a link");
+
+    // A `moai` member of any shape lists the step, last of the backup steps, `optional`.
+    let mut with_step = BACKUP_STEPS.to_vec();
+    with_step.push("go-mcp");
+    for (why, text) in [
+        ("v3 value", TEMPLATE),
+        ("args first", ARGS_FIRST),
+        ("other args", OTHER_ARGS),
+        ("env added", WITH_ENV),
+        ("repeated key", REPEATED_KEY),
+    ] {
+        let fx = Fx::with_mcp(text);
+        let plan = fx.update_plan();
+        assert_eq!(backup_names(&plan), with_step, "{why}");
+        assert_eq!(go_mcp_step(&plan)["state"], json!("optional"), "{why}");
+    }
+}
+
+#[test]
+fn project_step_retire_prints_the_apply_command_with_the_plans_digest() {
+    // AC-8: the printed digest is the digest `go-mcp-plan --target project` answers for the
+    // same bytes, and it follows the bytes.
+    for (why, text, after) in [
+        ("template", TEMPLATE, TEMPLATE_AFTER),
+        ("args first", ARGS_FIRST, ARGS_FIRST_AFTER),
+    ] {
+        let fx = Fx::with_mcp(text);
+        let digest = fx.digest("project");
+        let plan = fx.update_plan();
+        let step = go_mcp_step(&plan);
+        assert_eq!(step["state"], json!("optional"), "{why}: {step}");
+        assert_eq!(step["next"], json!("none"), "{why}: {step}");
+        assert_eq!(step["plan_digest"], json!(digest), "{why}: {step}");
+        assert_eq!(step["preview"]["action"], json!("retire"), "{why}: {step}");
+        assert_eq!(
+            step["apply"]["argv"],
+            json!([
+                "moai",
+                "go-mcp-apply",
+                "--target",
+                "project",
+                "--plan-digest",
+                digest,
+                "--permission-reference",
+                "<permission-reference>",
+                fx.project.display().to_string(),
+            ]),
+            "{why}: {step}"
+        );
+        assert_eq!(step["apply"]["stdin"], Value::Null, "{why}: {step}");
+        assert_eq!(
+            step["preview"]["files"],
+            json!([
+                {"path": ".mcp.json", "action": "update"},
+                {"path": moai_cli::state_root::rel(&fx.project, "backups/<UTC>"),
+                 "action": "create"},
+            ]),
+            "{why}: {step}"
+        );
+        assert_eq!(
+            step["preview"]["file_sha256"],
+            json!(sha(text.as_bytes())),
+            "{why}: {step}"
+        );
+
+        // The printed command runs as printed once the placeholder is filled in.
+        let args: Vec<String> = step["apply"]["argv"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|a| match a.as_str().unwrap() {
+                "<permission-reference>" => REF.to_string(),
+                other => other.to_string(),
+            })
+            .collect();
+        let out = fx.run(&args, &[]);
+        assert_eq!(ok(&out)["state"], json!("applied"), "{why}: {}", out.v);
+        assert_eq!(fs::read(fx.mcp()).unwrap(), after.as_bytes(), "{why}");
+    }
+
+    // The digest follows the file: other bytes, another digest, the library plan's own.
+    let (one, two) = (Fx::with_mcp(TEMPLATE), Fx::with_mcp(ARGS_FIRST));
+    let digest = |fx: &Fx| {
+        go_mcp_step(&fx.update_plan())["plan_digest"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_ne!(digest(&one), digest(&two));
+    assert_eq!(digest(&two), two.digest("project"));
+}
+
+#[test]
+fn project_step_held_and_other_entries_print_no_apply_command() {
+    // AC-8: a `held` file and an entry that is not the v3 value are listed and print no command.
+    let fx = Fx::with_mcp(REPEATED_KEY);
+    let plan = fx.update_plan();
+    let step = go_mcp_step(&plan);
+    assert_eq!(step["state"], json!("optional"), "{step}");
+    assert_eq!(step["apply"], Value::Null, "{step}");
+    assert_eq!(step["plan_digest"], Value::Null, "{step}");
+    assert_eq!(step["preview"]["action"], json!("held"), "{step}");
+    assert_eq!(step["preview"]["reason"], json!("repeats a key"), "{step}");
+    assert_eq!(step["preview"]["file"], json!(".mcp.json"), "{step}");
+    assert_eq!(step["preview"]["files"], json!([]), "{step}");
+    assert!(!step.to_string().contains("go-mcp-apply"), "{step}");
+
+    // An entry that is not the v3 value: file and name only, never its value.
+    for (why, text) in [("other args", OTHER_ARGS), ("env added", WITH_ENV)] {
+        let fx = Fx::with_mcp(text);
+        let plan = fx.update_plan();
+        let step = go_mcp_step(&plan);
+        assert_eq!(step["state"], json!("optional"), "{why}: {step}");
+        assert_eq!(step["apply"], Value::Null, "{why}: {step}");
+        assert_eq!(step["plan_digest"], Value::Null, "{why}: {step}");
+        assert_eq!(step["preview"]["action"], json!("none"), "{why}: {step}");
+        assert_eq!(step["preview"]["file"], json!(".mcp.json"), "{why}: {step}");
+        assert_eq!(
+            step["preview"]["others"],
+            json!([{"file": ".mcp.json", "name": "moai"}]),
+            "{why}: {step}"
+        );
+        assert_eq!(step["preview"]["files"], json!([]), "{why}: {step}");
+        let printed = step.to_string();
+        for never in ["go-mcp-apply", "serve", "secret-marker-1", "mcp-server"] {
+            assert!(!printed.contains(never), "{why}: {never} in {step}");
+        }
+    }
+}
+
+#[test]
+fn project_step_waits_for_an_earlier_backup_command() {
+    // The command is printed only while no earlier backup step has one: a Go-made
+    // `plansDirectory` makes `go-settings` ready, so the go-mcp step lists the retire and waits.
+    let fx = Fx::with_mcp(TEMPLATE);
+    // The Go generation's state folder, spelled at run time (the state-folder literal scan).
+    let go_dir = format!(".{}", "moai");
+    let settings = format!(r#"{{"model":"opus","plansDirectory":"{go_dir}/plans"}}"#);
+    let section = format!("{go_dir}/config/sections/a.yaml");
+    fs::create_dir_all(fx.project.join(&go_dir).join("config/sections")).unwrap();
+    fs::create_dir_all(fx.project.join(".claude")).unwrap();
+    fs::write(fx.project.join(&section), "a: 1\n").unwrap();
+    fs::write(fx.project.join(".claude/settings.json"), &settings).unwrap();
+    let hash = |t: &str| sha(t.as_bytes());
+    fs::write(
+        fx.project.join(&go_dir).join("manifest.json"),
+        json!({"version": "v3.2.1-rc.6", "files": {
+            section: {"provenance": "template_managed",
+                "template_hash": hash("a: 1\n"), "deployed_hash": hash("a: 1\n"),
+                "current_hash": hash("a: 1\n")},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let plan = fx.update_plan();
+    let settings_step = plan["phases"][0]["steps"][0].clone();
+    assert_eq!(settings_step["step"], json!("go-settings"), "{plan}");
+    assert!(settings_step["apply"].is_object(), "{settings_step}");
+    let step = go_mcp_step(&plan);
+    assert_eq!(step["state"], json!("optional"), "{step}");
+    assert_eq!(step["preview"]["action"], json!("retire"), "{step}");
+    assert_eq!(step["apply"], Value::Null, "{step}");
+    assert_eq!(step["preview"]["files"], json!([]), "{step}");
+    assert!(!step.to_string().contains("go-mcp-apply"), "{step}");
+}
+
+#[test]
+fn project_step_without_a_manifest_retires_the_exact_v3_shape() {
+    // The exact v3 value is its own proof: no Go manifest is needed, so `go-residue` surveys
+    // nothing here and the step is still listed, prints the library plan's digest in its
+    // command, and the printed command cuts the one member.
+    let fx = Fx::with_mcp(TEMPLATE);
+    assert!(!moai_cli::state_root::path(&fx.project, "").exists());
+    let digest = fx.digest("project");
+    let plan = fx.update_plan();
+    assert_eq!(backup_names(&plan).last().unwrap(), "go-mcp", "{plan}");
+    let step = go_mcp_step(&plan);
+    assert_eq!(step["state"], json!("optional"), "{step}");
+    assert_eq!(step["plan_digest"], json!(digest), "{step}");
+    let argv = step["apply"]["argv"].as_array().expect("a printed command");
+    assert_eq!(argv[1], json!("go-mcp-apply"), "{step}");
+    assert_eq!(argv[5], json!(digest), "{step}");
+    let args: Vec<String> = argv
+        .iter()
+        .skip(1)
+        .map(|a| match a.as_str().unwrap() {
+            "<permission-reference>" => REF.to_string(),
+            other => other.to_string(),
+        })
+        .collect();
+    let out = fx.run(&args, &[]);
+    assert_eq!(ok(&out)["state"], json!("applied"), "{}", out.v);
+    assert_eq!(fs::read(fx.mcp()).unwrap(), TEMPLATE_AFTER.as_bytes());
+}
+
+#[test]
+fn project_step_with_a_broken_manifest_still_lists_the_entry() {
+    // A Go manifest that does not parse leaves `go-residue` and `go-state` to say what they
+    // say; the `go-mcp` step does not read it and is listed all the same.
+    let go_dir = format!(".{}", "moai");
+    for (why, text) in [("v3 value", TEMPLATE), ("other args", OTHER_ARGS)] {
+        let fx = Fx::with_mcp(text);
+        fs::create_dir_all(fx.project.join(&go_dir)).unwrap();
+        fs::write(fx.project.join(&go_dir).join("manifest.json"), "{not json").unwrap();
+        let plan = fx.update_plan();
+        assert_eq!(
+            backup_names(&plan).last().unwrap(),
+            "go-mcp",
+            "{why}: {plan}"
+        );
+        let step = go_mcp_step(&plan);
+        assert_eq!(step["state"], json!("optional"), "{why}: {step}");
+        let retire = text == TEMPLATE;
+        assert_eq!(step["apply"].is_object(), retire, "{why}: {step}");
+    }
+}
+
+#[test]
+fn project_step_writes_nothing() {
+    // AC-8: the preview reads `.mcp.json` and creates no state folder, receipt or backup; it
+    // also leaves the file's bytes and the HOME as they were (`update_plan` compares the whole
+    // fixture before and after).
+    for text in [TEMPLATE, OTHER_ARGS, REPEATED_KEY] {
+        let fx = Fx::with_mcp(text);
+        fx.update_plan();
+        assert_eq!(fs::read(fx.mcp()).unwrap(), text.as_bytes());
+        assert_eq!(fx.receipt_ids("project"), Vec::<String>::new());
+        assert!(fx.receipt_ids("user").is_empty());
+        let state = moai_cli::state_root::path(&fx.project, "");
+        assert!(!state.exists(), "a state folder appeared: {state:?}");
     }
 }
 
