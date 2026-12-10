@@ -3750,7 +3750,7 @@
         "tests/card/card_take_scope_cli.rs::a_wide_glob_scope_is_refused_at_the_take"
       ],
       "checks": [
-        "cargo test --offline --locked --test card a_wide_glob_scope_is_refused_at_the_take"
+        "cargo test --offline --locked --test card card_take_scope_cli::a_wide_glob_scope_is_refused_at_the_take"
       ],
       "rules": [
         "tests/card/card_take_scope_cli.rs",
