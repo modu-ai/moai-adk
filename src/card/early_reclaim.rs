@@ -245,6 +245,23 @@ pub(super) fn holder_launcher_exit_proof(
             ));
         }
     }
+    // The host process the session runs now keeps the proof off (REQ-3,
+    // SPEC-20261210-lane-start-many-ended-holders), the way [`process_exit_proven`] reads it:
+    // a readable record whose pid runs — or whose start cannot be compared — is a session
+    // that did not end. A records folder that cannot be read proves nothing (the safe side),
+    // so it is an `Err` too.
+    let records =
+        crate::host_wake::host_records_of(&crate::host_wake::host_config_dir(), holder)
+            .map_err(|e| format!("the host session records cannot be read, never a proof: {e}"))?;
+    if records.iter().any(|r| {
+        r.start
+            .as_deref()
+            .is_none_or(|start| process_state(r.pid, start) != ProcessState::Exited)
+    }) {
+        return Err(format!(
+            "the holder session {name}'s host process is still running"
+        ));
+    }
     // The lookup above answers `launcher-exited` for every session that has no `.live` file:
     // one registered with `session-register` alone (a pane of a session manager, a plain `claude`) never had a
     // launcher, and is not gone for that. The launcher counts only when its lock file exists

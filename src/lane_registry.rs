@@ -446,6 +446,18 @@ pub fn session_entries(project: &Path) -> Result<Vec<SessionEntry>, String> {
     Ok(out)
 }
 
+/// The lane name whose registry entry names the host session id `session` — the entry whose
+/// `session` (or one of its `previous_sessions`) records it (SPEC-20261210-lane-start-many-ended-holders
+/// REQ-2). `Ok(None)` when no entry names it; `Err` when the registry cannot be read, so the
+/// caller keeps today's refusal instead of guessing a name. Reads only.
+pub fn name_of_session(project: &Path, session: &str) -> Result<Option<String>, String> {
+    Ok(session_entries(project)?.into_iter().find_map(|entry| {
+        let names_it = entry.session.as_deref() == Some(session)
+            || entry.previous_sessions.iter().any(|s| s == session);
+        names_it.then_some(entry.name)
+    }))
+}
+
 /// What a reader of the whole registry folder finds
 /// (SPEC-20261125-wip-limit-live-lock-lanes REQ-1, REQ-5).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

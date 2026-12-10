@@ -4,8 +4,9 @@
 //! ([`super::early_reclaim::holder_launcher_exit_proof`], the registry lease not looked at,
 //! D-1) under a valid holder name: none, one or many, each with the card, its state, the
 //! holder name, the holder session id and the worktree the reservation recorded. The launcher
-//! resumes the one, refuses the launch naming every one of the many, and plans a fresh name
-//! when there is none (REQ-1, REQ-3, REQ-4). [`finished_worktree_conflict`] answers the
+//! resumes the one, plans a fresh name over the many with one counted notice
+//! ([`many_notice_lines`], REQ-1, REQ-4), and plans a fresh name when there is none
+//! (REQ-1, REQ-3, REQ-4). [`finished_worktree_conflict`] answers the
 //! finished card (`done`, withdrawn or folded) whose recorded reservation worktree is the
 //! running folder, which refuses a `-a` start there (REQ-5, D-3).
 //!
@@ -51,19 +52,29 @@ pub fn resumed_line(candidate: &Candidate) -> String {
     )
 }
 
-/// The launcher's refusal for two or more qualifying cards (REQ-3): one line per card that
-/// names the card, its state, the holder name, the holder session id and the exact command to
-/// start that one.
-pub fn refusal_lines(candidates: &[Candidate]) -> String {
-    let lines: Vec<String> = candidates
-        .iter()
-        .map(|c| {
-            format!(
-                "moai: {} ({}) is still held by {} (session {}): start the one you mean yourself with `moai cc -a -r {} --name {}`",
-                c.card, c.state, c.holder_name, c.holder, c.holder, c.holder_name
-            )
-        })
-        .collect();
+/// The bound of the per-card listing in the many-ended-holders notice (REQ-4): the first
+/// few cards, never one line per card without a bound.
+pub const MANY_LISTED: usize = 3;
+
+/// The launcher's notice for two or more qualifying cards (REQ-1, REQ-4, REQ-6): the launch
+/// goes on to plan a fresh name, and this stderr notice names the count of ended holders,
+/// the exact command that resumes one of them — under the launcher the person actually ran
+/// (`cc` or `glm`) — and the first few cards. Reads nothing.
+pub fn many_notice_lines(candidates: &[Candidate], launcher: &str) -> String {
+    let mut lines = Vec::new();
+    if let Some(first) = candidates.first() {
+        lines.push(format!(
+            "moai: {} ended holders hold cards here: resume one yourself with `moai {launcher} -a -r {}`, or keep this fresh name",
+            candidates.len(),
+            first.holder,
+        ));
+    }
+    for c in candidates.iter().take(MANY_LISTED) {
+        lines.push(format!(
+            "moai: {} ({}) is still held by {} (session {})",
+            c.card, c.state, c.holder_name, c.holder
+        ));
+    }
     lines.join("\n")
 }
 
