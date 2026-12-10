@@ -48,6 +48,16 @@ PATH의 첫 `moai`가 v3이면 설치 스크립트는 질문을 두 번 하고, 
 
 MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Code는 사용자의 Claude 계정이나 GLM 같은 다른 공급자에 연결해 씁니다. 로그인은 Claude Code가 맡습니다. GLM 키처럼 사용자가 고른 공급자 키는 moai의 자체 키 보관소에 둡니다(`moai key-set glm`). `key-use`는 프로젝트를 키 하나 또는 회전 목록에 묶습니다(`moai key-use glm a,b` — 새 실행마다 목록에서 다음 이름을 고릅니다), `moai glm --key <name>`은 단 한 번의 실행을 정확히 그 키로 돌리고, `key-which`는 실행이 어느 키를 가져가는지 보여 주며, `key-list`는 저장된 키와 묶인 프로젝트를 보여 줍니다. GLM이 429로 답하면 안쪽 코드가 처방을 고릅니다. `[1302]`는 동시 접속 한도이므로 잠시 뒤 다시 띄우고, 평행하게 도는 세션을 키 여러 개에 나눠 담습니다. `[1308]`은 그 키의 5시간 사용량 한도이므로 세션을 다른 키로 다시 띄우거나 초기화를 기다립니다(z.ai의 피크 시간대는 UTC+8 기준입니다. [문서](https://adk.mo.ai.kr/ko/setup/keys-and-models/)를 참고하세요).
 
+## 빠른 시작
+
+바이너리를 설치했다면 첫 변경이 랜딩되기까지 세 단계입니다.
+
+1. 프로젝트 폴더에서 세션을 시작합니다: `moai cc`(z.ai GLM 세션이면 `moai glm`).
+2. 세션 안에서 프로젝트를 설정합니다: `/moai project`.
+3. 변경 하나를 카드로 한 바퀴 돌립니다: `moai card add --title "Add a greeting module"`, `moai card ready C-1`, `moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`.
+
+런처 옵션, 카드 한 바퀴 전체, 어떤 업데이트 명령이 무엇을 건드리는지는 문서 사이트의 [빠른 시작](https://adk.mo.ai.kr/start/quickstart/) 페이지에 있습니다.
+
 ## 첫 실행
 
 설치 스크립트는 마지막에 다음 단계를 이 순서로 출력합니다.
