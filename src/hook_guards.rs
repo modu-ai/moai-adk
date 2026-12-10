@@ -6068,7 +6068,9 @@ mod tests {
         }
         // The wrapper finds no lane entry for a session id the registry does not hold.
         let dir = tempfile::tempdir().unwrap();
-        let init = std::process::Command::new("git")
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
+        crate::identity::scrub_git_env(&mut init);
+        let init = init
             .args(["init", "-q"])
             .arg(dir.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
