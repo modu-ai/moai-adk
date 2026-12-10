@@ -18,6 +18,8 @@
 //! `mock.patch` of the remover is unreachable through the command line, and it pins REQ-14's
 //! removal-failure path, which no weaker CLI test can reach.
 
+mod common;
+use common::CleanEnv;
 use std::collections::BTreeMap;
 use std::fs;
 #[cfg(unix)]
@@ -163,7 +165,7 @@ fn smoke(args: &[&str], home: &str, extra_env: &[(&str, &str)]) -> Output {
     Command::new("bash")
         .arg(run_sh())
         .args(args)
-        .env_clear()
+        .clean_env()
         .env("PATH", path)
         .env("HOME", home)
         .envs(extra_env.iter().copied())
@@ -925,7 +927,7 @@ fn ac4_a_terminated_run_removes_its_root_and_says_it_was_interrupted() {
         .arg("install")
         .arg("--bin")
         .arg(binary.to_str().unwrap())
-        .env_clear()
+        .clean_env()
         .env("PATH", path)
         .env("HOME", decoy.home())
         .stdin(Stdio::null())
