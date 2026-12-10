@@ -1220,4 +1220,16 @@ mod tests {
         );
         assert_eq!(out["b"], m["b"]);
     }
+
+    /// SPEC-20261210-update-go-settings-no-moai-cli REQ-2: with no state folder to hold it, the
+    /// receipt folder is not made — the call refuses and the project keeps exactly its bytes.
+    /// Through the command line a project with no state folder reads as nothing to clean, so
+    /// only a direct call reaches this refusal.
+    #[test]
+    fn a_receipt_is_never_given_a_state_folder_to_live_in() {
+        let root = tempfile::tempdir().unwrap();
+        let err = new_receipt_dir(root.path()).unwrap_err();
+        assert!(err.contains("nothing was written"), "{err}");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 }

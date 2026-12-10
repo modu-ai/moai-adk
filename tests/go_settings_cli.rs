@@ -1713,27 +1713,3 @@ fn an_apply_on_an_existing_moai_cli_changes_nothing_already_there() {
         "{made:?}"
     );
 }
-
-/// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-2): with neither state folder on
-/// the disk there is no folder a receipt may go into, so the apply refuses and
-/// the tree keeps exactly its bytes — no folder is created to hold a receipt.
-#[test]
-fn an_apply_with_nowhere_to_keep_the_receipt_writes_nothing() {
-    let fx = shape_g();
-    let digest = plan(&fx)["plan_digest"].as_str().unwrap().to_string();
-    // Both state folders are gone: the receipt has no parent to be written into.
-    fs::remove_dir_all(fx.root.join(NEW_DIR)).unwrap();
-    assert!(!fx.root.join(EARLIER_PROJECT_DIR).exists());
-    let before = fx.tree();
-    let text = error_text(&apply_with(&fx, &digest, REF, &[]));
-    assert!(!text.is_empty(), "{text}");
-    assert_eq!(fx.tree(), before, "the apply wrote something");
-    assert!(
-        !fx.root.join(EARLIER_PROJECT_DIR).exists(),
-        "the receipt made {EARLIER_PROJECT_DIR}/"
-    );
-    assert!(
-        !fx.root.join(NEW_DIR).exists(),
-        "the receipt made {NEW_DIR}/"
-    );
-}

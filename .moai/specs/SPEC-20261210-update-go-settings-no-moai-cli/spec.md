@@ -84,27 +84,30 @@ approval: {by: user, at: 2026-12-11, basis: "사용자 선택 2026-12-11 01:53 K
 
 ## Result
 
-- 측정 머리: 59e55e72f1135112b644f0b25334b4cc3addb4f7 (`git rev-parse HEAD`, 기준 11fa6e813e67)
+- 측정 기준: 11fa6e813e67 (제출 head와 체크 결과는 카드 노트가 가져요)
 - 바뀐 경로:
   - `src/go_settings_clean.rs`: `receipts_dir`가 공개 함수가 되었고 존재 가드를 가져요. 이전 상태 폴더는 그 부모가 실재하는 폴더일 때만 쓰고, 아니면 새 상태 폴더를 써요. `new_receipt_dir`는 두 부모가 모두 없으면 아무것도 쓰지 않고 거절해요.
   - `src/go_state.rs`: `restore_excluded`가 `receipts`를 제외해요. `apply_moving_folder`는 `<go_backup>/receipts`를 `.moai/receipts`로 한 번의 rename으로 옮기고, 이동 행의 새 종류 "carried"로 기록해요(기존 대상 위에는 덮어쓰지 않아요). `read_receipt`·`revert_plan`·`revert`가 carried 행을 다루고, 되돌리기는 엔트리를 먼저 되감은 뒤 rust-aside rename을 되감아요.
   - `src/project_update/leftovers.rs`: `holds_an_entry` 보조 함수를 추가했어요. survey는 이전 상태 폴더에 항목이 있을 때만 목록에 올리고, 읽을 수 없는 폴더는 목록에 남겨요.
-  - `tests/go_settings_cli.rs`: 고정 경로 보조 함수가 `go_settings_clean::receipts_dir`를 써요. 새 테스트 `the_three_v3_shapes_leave_no_earlier_folder_behind`, `the_receipt_is_carried_through_the_go_state_move_and_back`, `an_apply_on_an_existing_moai_cli_changes_nothing_already_there`, `an_apply_with_nowhere_to_keep_the_receipt_writes_nothing`을 추가했어요.
+  - `tests/go_settings_cli.rs`: 고정 경로 보조 함수가 `go_settings_clean::receipts_dir`를 써요. 새 테스트 `the_three_v3_shapes_leave_no_earlier_folder_behind`, `the_receipt_is_carried_through_the_go_state_move_and_back`, `an_apply_on_an_existing_moai_cli_changes_nothing_already_there`를 추가했어요.
+  - `src/go_settings_clean.rs`의 단위 테스트 `a_receipt_is_never_given_a_state_folder_to_live_in`: 상태 폴더가 없으면 `new_receipt_dir`가 거절하고 아무것도 만들지 않아요(REQ-2). 명령줄로는 상태 폴더가 없는 프로젝트가 "고칠 것 없음"으로 읽혀 이 거절에 닿지 않아서, 직접 호출로 고정해요.
   - `tests/project_update_leftovers_cli.rs`: `an_empty_earlier_folder_is_no_leftover`, `a_non_empty_earlier_folder_is_still_a_leftover`, `an_unreadable_earlier_folder_is_still_a_leftover`를 추가했어요.
   - `tests/update_end_to_end_cli.rs`: `may_stay_behind`가 `.moai/receipts`도 허용하고, `shape_g`·`shape_h`·`the_earlier_state_folder_is_stated_once_the_state_lives_in_moai`의 기대가 "빈 이전 폴더는 leftover가 아니고, 항목이 있는 폴더는 여전히 leftover"로 바뀌었어요. 이 파일은 구현 중에 Scope의 write 목록과 카드 범위에 더했어요(새 동작을 따르는 기대 3개와 되돌리기 허용 헬퍼만 갱신).
   - `src/project_update.rs`는 변경하지 않았어요(D-4).
 - 검증(각각 heavy slot 안에서 `cargo test --locked --offline --test <name>`):
-  - `go_settings_cli`: 37 passed, 0 failed (의도한 RED 둘이 GREEN이 됐어요)
+  - `go_settings_cli`: 36 passed, 0 failed (의도한 RED 둘이 GREEN이 됐어요)
   - `project_update_leftovers_cli`: 18 passed
   - `go_state_cli`: 84 passed
   - `update_end_to_end_cli`: 10 passed (위의 기대 3개 갱신 뒤)
   - `home_write_scan`: 37 passed
   - `path_root_direct_sites`: 20 passed
+  - `cargo test --locked --offline --lib a_receipt_is_never_given_a_state_folder_to_live_in`: 1 passed
+  - 가드 변이(가드 코드를 빼고 그 테스트만 실행, 모두 exit 101로 실패): 부모 폴더 부재 거절(`a_receipt_is_never_given_a_state_folder_to_live_in`), 읽을 수 없는 폴더를 목록에서 뺌(`an_unreadable_earlier_folder_is_still_a_leftover`), 항목이 있는 폴더를 목록에서 뺌(`a_non_empty_earlier_folder_is_still_a_leftover`), 영수증 자리가 기존 이전 폴더를 무시함(`an_apply_on_an_existing_moai_cli_changes_nothing_already_there`)
   - `cargo clippy --offline --locked --all-targets -- -D warnings`: exit 0
   - `cargo fmt --all --check`: 변경 없음(깨끗)
-- AC-1: met — manifest 없음·깨짐·정상 v3 모양 모두 update 단계 뒤 `.moai-cli/`가 없고(원래 없던 경우) `all_unchanged`가 true예요. 근거는 `the_three_v3_shapes_leave_no_earlier_folder_behind`(`go_settings_cli` 37 passed)와 `an_empty_earlier_folder_is_no_leftover`(`project_update_leftovers_cli` 18 passed)예요.
-- AC-2: met — 원래 `.moai-cli/`가 있던 프로젝트에서 apply 전후 나무 비교로 기존 항목의 삭제·수정이 0이에요. 근거는 `an_apply_on_an_existing_moai_cli_changes_nothing_already_there`(`go_settings_cli` 37 passed)예요.
-- AC-3: met — go-settings apply 뒤 go-state apply를 거쳐도 영수증이 `.moai/receipts/`에 남고 `.moai-backup`에는 receipts가 없으며, `go-settings-revert`가 성공하고 go-state 되돌리기 뒤에도 영수증을 다시 찾아요. 근거는 `the_receipt_is_carried_through_the_go_state_move_and_back`(`go_settings_cli` 37 passed)와 `go_state_cli` 84 passed예요. 두 상태 폴더가 모두 없을 때의 거절(REQ-2)은 `an_apply_with_nowhere_to_keep_the_receipt_writes_nothing`이 고정해요.
+- AC-1: met — manifest 없음·깨짐·정상 v3 모양 모두 update 단계 뒤 `.moai-cli/`가 없고(원래 없던 경우) `all_unchanged`가 true예요. 근거는 `the_three_v3_shapes_leave_no_earlier_folder_behind`(`go_settings_cli` 36 passed)와 `an_empty_earlier_folder_is_no_leftover`(`project_update_leftovers_cli` 18 passed)예요.
+- AC-2: met — 원래 `.moai-cli/`가 있던 프로젝트에서 apply 전후 나무 비교로 기존 항목의 삭제·수정이 0이에요. 근거는 `an_apply_on_an_existing_moai_cli_changes_nothing_already_there`(`go_settings_cli` 36 passed)예요.
+- AC-3: met — go-settings apply 뒤 go-state apply를 거쳐도 영수증이 `.moai/receipts/`에 남고 `.moai-backup`에는 receipts가 없으며, `go-settings-revert`가 성공하고 go-state 되돌리기 뒤에도 영수증을 다시 찾아요. 근거는 `the_receipt_is_carried_through_the_go_state_move_and_back`(`go_settings_cli` 36 passed)와 `go_state_cli` 84 passed예요. 두 상태 폴더가 모두 없을 때의 거절(REQ-2)은 단위 테스트 `a_receipt_is_never_given_a_state_folder_to_live_in`이 고정해요(통합 테스트로 쓴 첫 판은 거절을 빼도 통과해 가드를 못 고정해서 지웠어요).
 - AC-4: met — 읽을 수 없는 이전 폴더는 여전히 leftover로 나와요. 근거는 `an_unreadable_earlier_folder_is_still_a_leftover`(`project_update_leftovers_cli` 18 passed)예요. 항목이 있는 폴더가 계속 목록에 나오는 것은 `a_non_empty_earlier_folder_is_still_a_leftover`가 고정해요.
 - READY 체크 결과(`moai check affected --card`)는 카드 노트에 둬요.
 - 실행하지 않은 것(not_run): Windows와 Linux 실행은 CI에서만 해요. Docker는 쓰지 않아요.
