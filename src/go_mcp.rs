@@ -322,8 +322,6 @@ fn read_target(path: &Path) -> Read {
 }
 
 /// What a plan found and, for a retire, the bytes the apply would write.
-// Step 3 (apply and revert) is the first to read `path`, `before` and `after`.
-#[allow(dead_code)]
 pub(crate) struct Planned {
     pub(crate) json: Value,
     pub(crate) path: PathBuf,
@@ -481,7 +479,14 @@ fn plan_inner(target: Target, base: &Path) -> Result<Planned> {
 /// `<home>/.claude.json` and needs `home`. The project folder is not required to differ from
 /// the home folder, unlike `hooks::project_root`.
 pub fn plan(target: Target, project: &Path, home: Option<&Path>) -> Result<Value> {
-    let base = match target {
+    let base = base_of(target, project, home)?;
+    plan_inner(target, &base).map(|p| p.json)
+}
+
+/// The canonical folder the target file lies in: the project folder (`Project`) or the home
+/// folder (`User`). A folder that is missing or not a folder is refused.
+fn base_of(target: Target, project: &Path, home: Option<&Path>) -> Result<PathBuf> {
+    Ok(match target {
         Target::Project => project
             .canonicalize()
             .ok()
@@ -494,8 +499,441 @@ pub fn plan(target: Target, project: &Path, home: Option<&Path>) -> Result<Value
                 .filter(|p| p.is_dir())
                 .ok_or("home directory unavailable")?
         }
+    })
+}
+
+// ---- apply and revert (step 3) ----
+
+/// The record of one retire. It holds digests and the caller's permission reference, never a
+/// byte of the file (the original bytes are the backup next to it).
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    schema_version: u32,
+    id: String,
+    /// `project` or `user`.
+    target: String,
+    plan_digest: String,
+    permission_reference: String,
+    /// `pending`, `applied`, `rolled_back` or `reverted`.
+    status: String,
+    before_sha256: String,
+    after_sha256: Option<String>,
+}
+
+/// The backup and the receipt may hold or point at a token: owner-only.
+const PRIVATE_FILE: u32 = 0o600;
+
+const PERMISSION_NEEDED: &str = "permission reference required; nothing was written";
+
+/// Where one receipt lies: its folder, the receipt file and the backup of the original bytes.
+struct Place {
+    id: String,
+    dir: PathBuf,
+    receipt: PathBuf,
+    backup: PathBuf,
+}
+
+/// The folder that holds every receipt of `target`: the backup area of the project's state
+/// folder, or the receipt area of the home state folder (SPEC D-5).
+fn receipts_parent(target: Target, base: &Path) -> PathBuf {
+    match target {
+        Target::Project => crate::state_root::path(base, "backups"),
+        Target::User => crate::home_root::path(base).join("receipts"),
+    }
+}
+
+/// The place of receipt `id`. A project receipt is named by its UTC stamp, as the backups of
+/// `go-residue` are; a user receipt by `go-mcp-<nanos>-<n>`.
+fn place_of(target: Target, base: &Path, id: &str) -> Place {
+    let dir = receipts_parent(target, base).join(id);
+    let (receipt, backup) = match target {
+        Target::Project => (
+            dir.join("go-mcp-receipt.json"),
+            dir.join("go-mcp").join(".mcp.json"),
+        ),
+        Target::User => (
+            dir.join("receipt.json"),
+            dir.join("before").join("claude.json"),
+        ),
     };
-    plan_inner(target, &base).map(|p| p.json)
+    Place {
+        id: id.to_string(),
+        dir,
+        receipt,
+        backup,
+    }
+}
+
+/// Whether `id` has the shape of a receipt id of `target`; nothing else is joined to a path.
+fn id_ok(target: Target, id: &str) -> bool {
+    match target {
+        Target::Project => crate::state_root::utc_stamp(id),
+        Target::User => {
+            id.starts_with("go-mcp-")
+                && id.len() <= 64
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }
+    }
+}
+
+/// Creates `path`, failing when it exists, with mode 0700 on unix.
+fn create_new_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+/// Makes the receipt folder of a new apply: every folder on the way is a real folder (a link is
+/// refused) and a new one is private; the last folder is new. Called only after the plan passed,
+/// so a `none`, `held` or stale answer creates nothing.
+fn new_place(target: Target, base: &Path) -> Result<Place> {
+    let parent = receipts_parent(target, base);
+    let rel = parent
+        .strip_prefix(base)
+        .ok()
+        .and_then(Path::to_str)
+        .ok_or("receipt folder unavailable; nothing was written")?;
+    crate::go_state::make_private_dirs(base, rel)
+        .map_err(|e| format!("receipt folder unavailable ({e}); nothing was written"))?;
+    crate::claude::refuse_symlink_dir(&parent)?;
+    match target {
+        Target::Project => {
+            // The first stamp, from now on, whose folder is new: two applies in one second keep
+            // two receipts.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            for i in 0..120 {
+                let stamp = crate::baseline::utc_from_epoch(now + i).replace(['-', ':'], "");
+                let place = place_of(target, base, &stamp);
+                if create_new_private_dir(&place.dir).is_ok() {
+                    return Ok(place);
+                }
+            }
+            Err("no free receipt stamp in the next two minutes; nothing was written".into())
+        }
+        Target::User => {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            for n in 0..16 {
+                let place = place_of(target, base, &format!("go-mcp-{nanos}-{n}"));
+                if create_new_private_dir(&place.dir).is_ok() {
+                    return Ok(place);
+                }
+            }
+            Err("receipt id unavailable; nothing was written".into())
+        }
+    }
+}
+
+/// Writes the receipt: created owner-only the first time, replaced afterwards.
+fn save(place: &Place, receipt: &Receipt) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(receipt).map_err(|_| "encode failed")?;
+    bytes.push(b'\n');
+    match read_target(&place.receipt) {
+        Read::Missing => {
+            crate::apply::publish_exclusive_mode(&place.receipt, &bytes, Some(PRIVATE_FILE))
+        }
+        Read::Bytes(old) => crate::apply::publish_replace_limited(
+            &place.receipt,
+            Some(&old),
+            &bytes,
+            crate::apply::RECEIPT_LIMIT,
+        ),
+        Read::Refused(why) => Err(format!("the receipt {why}")),
+    }
+}
+
+/// Marks a receipt whose apply wrote nothing to the target `rolled_back` (best effort: the
+/// reason is the answer either way) and returns the reason.
+fn rolled_back(place: &Place, receipt: &mut Receipt, reason: String) -> String {
+    receipt.status = "rolled_back".into();
+    match save(place, receipt) {
+        Ok(()) => reason,
+        Err(e) => format!("{reason}; the receipt could not be marked rolled_back ({e})"),
+    }
+}
+
+/// Retires the v3 `moai` entry from the target file after the user confirmed the plan whose
+/// digest is `plan_digest`. The plan is made again first: a stale digest, a `held` plan or a
+/// missing permission reference writes nothing, and a `none` plan answers `unchanged`. Before
+/// the file is replaced the original bytes are saved as a backup next to a `pending` receipt
+/// and both are read back; the file is read once more right before the replace, and a link or
+/// other bytes than the plan's stop the apply with the file as it is. The receipt ends
+/// `applied`, or `rolled_back` when the file was not written.
+pub fn apply(
+    target: Target,
+    project: &Path,
+    home: Option<&Path>,
+    plan_digest: &str,
+    permission: &str,
+) -> Result<Value> {
+    #[cfg(debug_assertions)]
+    if std::env::var("MOAI_TEST_FAULT").as_deref() == Ok("go_mcp_edit_after_plan") {
+        return apply_inner(
+            target,
+            project,
+            home,
+            plan_digest,
+            permission,
+            Some(&append_one_byte),
+        );
+    }
+    apply_inner(target, project, home, plan_digest, permission, None)
+}
+
+/// Test seam: `MOAI_TEST_FAULT=go_mcp_edit_after_plan` appends one byte to the target after the
+/// fresh plan, as a running Claude Code rewriting its file would. Debug builds only.
+#[cfg(debug_assertions)]
+fn append_one_byte(path: &Path) {
+    use std::io::Write as _;
+    if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(path) {
+        let _ = file.write_all(b"\n");
+    }
+}
+
+/// [`apply`] with the test seam `tamper`, run after the fresh plan and the saved backup and
+/// before the last re-check of the target.
+fn apply_inner(
+    target: Target,
+    project: &Path,
+    home: Option<&Path>,
+    plan_digest: &str,
+    permission: &str,
+    tamper: Option<&dyn Fn(&Path)>,
+) -> Result<Value> {
+    if !crate::contract::permission_reference_ok(permission) {
+        return Err(PERMISSION_NEEDED.into());
+    }
+    let base = base_of(target, project, home)?;
+    if target == Target::User {
+        crate::home_write::check(&base)?;
+    }
+    let planned = plan_inner(target, &base)?;
+    if planned.json["plan_digest"].as_str() != Some(plan_digest) {
+        return Err("stale or altered plan; re-preview required".into());
+    }
+    match planned.json["action"].as_str() {
+        Some("retire") => {}
+        Some("none") => return Ok(json!({"state": "unchanged", "writes": []})),
+        _ => {
+            return Err(format!(
+                "the plan is held: {}; nothing was written",
+                planned.json["reason"].as_str().unwrap_or("not shown")
+            ))
+        }
+    }
+    let (Some(before), Some(after)) = (planned.before.as_deref(), planned.after.as_deref()) else {
+        return Err("the plan has no file bytes; nothing was written".into());
+    };
+    let path = planned.path.as_path();
+    let file = target.file();
+
+    // The backup and the pending receipt, read back before the target is touched.
+    let place = new_place(target, &base)?;
+    let keep = place.backup.parent().ok_or("receipt folder unavailable")?;
+    create_new_private_dir(keep).map_err(|_| "receipt folder unavailable; nothing was written")?;
+    if target == Target::Project {
+        // The backup may hold a token: the folder keeps itself out of git.
+        crate::apply::publish_exclusive_mode(
+            &place.dir.join(".gitignore"),
+            b"*\n",
+            Some(PRIVATE_FILE),
+        )
+        .map_err(|_| "receipt .gitignore refused; nothing was written")?;
+    }
+    crate::apply::publish_exclusive_mode(&place.backup, before, Some(PRIVATE_FILE))
+        .map_err(|e| format!("the backup could not be saved ({e}); nothing was written"))?;
+    let mut receipt = Receipt {
+        schema_version: 1,
+        id: place.id.clone(),
+        target: target.name().to_string(),
+        plan_digest: plan_digest.to_string(),
+        permission_reference: permission.to_string(),
+        status: "pending".into(),
+        before_sha256: crate::digest(before),
+        after_sha256: None,
+    };
+    save(&place, &receipt)
+        .map_err(|e| format!("the receipt could not be saved ({e}); nothing was written"))?;
+    let backup_ok = matches!(read_target(&place.backup), Read::Bytes(b) if b == before);
+    let receipt_ok = std::fs::read(&place.receipt)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Receipt>(&b).ok())
+        .is_some_and(|r| r.id == receipt.id && r.status == "pending");
+    if !(backup_ok && receipt_ok) {
+        let why = "the backup or the receipt does not read back; nothing was written";
+        return Err(rolled_back(&place, &mut receipt, why.into()));
+    }
+
+    if let Some(tamper) = tamper {
+        tamper(path);
+    }
+
+    // The last look, right before the replace: a link or other bytes stop the apply.
+    match read_target(path) {
+        Read::Bytes(now) if now == before => {}
+        Read::Bytes(_) | Read::Missing => {
+            let why = format!("{file} changed since the plan; nothing was written");
+            return Err(rolled_back(&place, &mut receipt, why));
+        }
+        Read::Refused(why) => {
+            let why = format!("{file} {why}; nothing was written");
+            return Err(rolled_back(&place, &mut receipt, why));
+        }
+    }
+    if let Err(e) = crate::apply::publish_replace_limited(path, Some(before), after, FILE_LIMIT) {
+        // A failed replace leaves the file as it was. If our bytes are there after all they go;
+        // other bytes are someone else's change and stay.
+        let note = match read_target(path) {
+            Read::Bytes(now) if now == before => "everything was put back".to_string(),
+            Read::Bytes(now) if now == after => {
+                match crate::apply::publish_replace_limited(path, Some(after), before, FILE_LIMIT) {
+                    Ok(()) => "everything was put back".to_string(),
+                    Err(e2) => {
+                        return Err(format!(
+                            "{file} was not written cleanly ({e}) and could not be put back \
+                             ({e2}); the receipt stays pending; compare {file} with the backup \
+                             in the receipt folder by hand"
+                        ))
+                    }
+                }
+            }
+            _ => "the file changed meanwhile and was left as it is".to_string(),
+        };
+        let why = format!("{file} was not written ({e}); {note}");
+        return Err(rolled_back(&place, &mut receipt, why));
+    }
+
+    // Both files read back before the receipt says `applied`.
+    let landed = matches!(read_target(path), Read::Bytes(b) if b == after);
+    let kept = matches!(read_target(&place.backup), Read::Bytes(b) if b == before);
+    if !(landed && kept) {
+        return Err(format!(
+            "{file} was written but it or the backup does not read back; the receipt stays \
+             pending; compare {file} with the backup in the receipt folder by hand"
+        ));
+    }
+    receipt.after_sha256 = Some(crate::digest(after));
+    receipt.status = "applied".into();
+    save(&place, &receipt).map_err(|e| {
+        format!(
+            "{file} was written but the receipt could not be marked applied ({e}); the receipt \
+             stays pending; to undo, put the backup in the receipt folder back by hand"
+        )
+    })?;
+    let undo = match target {
+        Target::Project => format!(
+            "to undo: moai go-mcp-revert --target project --receipt {} \
+             --permission-reference <ref> <project>",
+            place.id
+        ),
+        Target::User => format!(
+            "to undo: moai go-mcp-revert --target user --receipt {} --permission-reference <ref>",
+            place.id
+        ),
+    };
+    Ok(json!({
+        "state": "applied",
+        "target": target.name(),
+        "removed": [ENTRY],
+        "receipt": place.id,
+        "host_loaded": "not_run",
+        "next_actions": [undo],
+    }))
+}
+
+/// Puts the original bytes of an applied retire back while the target file still holds the bytes
+/// the apply wrote. A receipt that is pending, `rolled_back`, `reverted` or unknown, another
+/// target's receipt, a changed file or a backup that does not match writes nothing.
+pub fn revert(
+    target: Target,
+    project: &Path,
+    home: Option<&Path>,
+    receipt: &str,
+    permission: &str,
+) -> Result<Value> {
+    if !crate::contract::permission_reference_ok(permission) {
+        return Err(PERMISSION_NEEDED.into());
+    }
+    let base = base_of(target, project, home)?;
+    if target == Target::User {
+        crate::home_write::check(&base)?;
+    }
+    if !id_ok(target, receipt) {
+        return Err("unknown receipt id".into());
+    }
+    let place = place_of(target, &base, receipt);
+    let parent = receipts_parent(target, &base);
+    let state = parent.parent().unwrap_or(&base).to_path_buf();
+    for folder in [&state, &parent, &place.dir] {
+        crate::claude::refuse_symlink_dir(folder)?;
+    }
+    let bytes = match read_target(&place.receipt) {
+        Read::Bytes(b) => b,
+        Read::Missing => return Err("receipt not found".into()),
+        Read::Refused(_) => return Err("receipt is unreadable".into()),
+    };
+    let mut r: Receipt = serde_json::from_slice(&bytes).map_err(|_| "receipt is unreadable")?;
+    if r.id != receipt {
+        return Err("receipt is unreadable".into());
+    }
+    let file = target.file();
+    if r.target != target.name() {
+        return Err(format!(
+            "the receipt belongs to the {} target; nothing was written",
+            r.target
+        ));
+    }
+    if r.status == "pending" {
+        return Err(format!(
+            "the receipt is pending: an apply was interrupted; compare {file} with the backup \
+             in the receipt folder by hand; nothing was written"
+        ));
+    }
+    if r.status != "applied" {
+        return Err(format!("the receipt is {}; nothing to revert", r.status));
+    }
+    let after_sha = r.after_sha256.clone().ok_or("receipt is unreadable")?;
+    let path = base.join(file);
+    let now = match read_target(&path) {
+        Read::Bytes(b) if crate::digest(&b) == after_sha => b,
+        Read::Bytes(_) => {
+            return Err(format!(
+                "{file} changed since the apply; nothing was written"
+            ))
+        }
+        Read::Missing => {
+            return Err(format!(
+                "{file} changed since the apply (it is gone); nothing was written"
+            ))
+        }
+        Read::Refused(why) => return Err(format!("{file} {why}; nothing was written")),
+    };
+    let old = match read_target(&place.backup) {
+        Read::Bytes(b) if crate::digest(&b) == r.before_sha256 => b,
+        _ => return Err("the backup does not match the receipt; nothing was written".into()),
+    };
+    crate::apply::publish_replace_limited(&path, Some(&now), &old, FILE_LIMIT)
+        .map_err(|e| format!("{file} was not written ({e}); nothing was changed"))?;
+    if !matches!(read_target(&path), Read::Bytes(b) if b == old) {
+        return Err(format!(
+            "{file} was written but does not read back; the receipt stays applied"
+        ));
+    }
+    r.status = "reverted".into();
+    save(&place, &r).map_err(|e| {
+        format!("{file} was put back but the receipt could not be marked reverted ({e})")
+    })?;
+    Ok(json!({"state": "reverted", "receipt": receipt, "target": target.name()}))
 }
 
 #[cfg(test)]
@@ -1168,5 +1606,707 @@ mod tests {
             fs::read(home.path().join(".claude.json")).unwrap(),
             text.as_bytes()
         );
+    }
+
+    // ---- apply and revert (step 3) ----
+
+    /// A permission reference the contract accepts.
+    const REF: &str = "test-permission-reference";
+
+    /// The two targets with the folders their plan reads: (project argument, home argument).
+    fn args_of(target: Target, dir: &Path) -> (PathBuf, Option<PathBuf>) {
+        match target {
+            Target::Project => (dir.to_path_buf(), None),
+            Target::User => (PathBuf::from("/unused"), Some(dir.to_path_buf())),
+        }
+    }
+
+    /// A folder holding the target file of `target` with `text`.
+    fn folder_with(target: Target, text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(target.file()), text).unwrap();
+        dir
+    }
+
+    fn plan_digest_of(target: Target, dir: &Path) -> String {
+        let (project, home) = args_of(target, dir);
+        plan(target, &project, home.as_deref()).unwrap()["plan_digest"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn apply_in(target: Target, dir: &Path, digest: &str) -> Result<Value> {
+        let (project, home) = args_of(target, dir);
+        apply(target, &project, home.as_deref(), digest, REF)
+    }
+
+    /// A plan and its apply, which must succeed.
+    fn apply_ok(target: Target, dir: &Path) -> Value {
+        let digest = plan_digest_of(target, dir);
+        apply_in(target, dir, &digest).expect("the apply succeeds")
+    }
+
+    fn revert_in(target: Target, dir: &Path, id: &str) -> Result<Value> {
+        let (project, home) = args_of(target, dir);
+        revert(target, &project, home.as_deref(), id, REF)
+    }
+
+    /// The receipt file and the backup file of receipt `id`, as the layout of the SPEC (D-5) says.
+    fn receipt_files(target: Target, dir: &Path, id: &str) -> (PathBuf, PathBuf) {
+        let base = dir.canonicalize().unwrap();
+        match target {
+            Target::Project => {
+                let folder = crate::state_root::path(&base, "backups").join(id);
+                (
+                    folder.join("go-mcp-receipt.json"),
+                    folder.join("go-mcp").join(".mcp.json"),
+                )
+            }
+            Target::User => {
+                let folder = crate::home_root::path(&base).join("receipts").join(id);
+                (
+                    folder.join("receipt.json"),
+                    folder.join("before").join("claude.json"),
+                )
+            }
+        }
+    }
+
+    /// The id of the one receipt a failed apply left.
+    fn only_receipt_id(target: Target, dir: &Path) -> String {
+        let base = dir.canonicalize().unwrap();
+        let folder = match target {
+            Target::Project => crate::state_root::path(&base, "backups"),
+            Target::User => crate::home_root::path(&base).join("receipts"),
+        };
+        let names: Vec<String> = fs::read_dir(&folder)
+            .unwrap_or_else(|_| panic!("no receipt folder {}", folder.display()))
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names.len(),
+            1,
+            "one receipt in {}: {names:?}",
+            folder.display()
+        );
+        names.into_iter().next().unwrap()
+    }
+
+    fn receipt_value(path: &Path) -> Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+
+    fn set_receipt_field(path: &Path, key: &str, value: Value) {
+        let mut v = receipt_value(path);
+        v[key] = value;
+        fs::write(path, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn apply_user_file_above_256_kib_leaves_only_the_member_cut() {
+        let home = tempfile::tempdir().unwrap();
+        let padding = "x".repeat(300 * 1024);
+        let before = format!(
+            "{{\n  \"padding\": \"{padding}\",\n  \"mcpServers\": {{\n    \"moai\": {{\"command\": \"moai\", \"args\": [\"mcp-server\"]}},\n    \"context7\": {{\"command\": \"npx\"}}\n  }}\n}}\n"
+        );
+        let expected = format!(
+            "{{\n  \"padding\": \"{padding}\",\n  \"mcpServers\": {{\n    \"context7\": {{\"command\": \"npx\"}}\n  }}\n}}\n"
+        );
+        assert!(
+            before.len() > 256 * 1024,
+            "the file is above the 256 KiB limit"
+        );
+        let file = home.path().join(".claude.json");
+        fs::write(&file, &before).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let digest = plan_digest_of(Target::User, home.path());
+
+        let r = apply_ok(Target::User, home.path());
+        assert_eq!(fs::read(&file).unwrap(), expected.as_bytes());
+        assert_eq!(r["state"], json!("applied"), "{r}");
+        assert_eq!(r["target"], json!("user"), "{r}");
+        assert_eq!(r["removed"], json!(["moai"]), "{r}");
+        assert_eq!(r["host_loaded"], json!("not_run"), "{r}");
+        let id = r["receipt"].as_str().unwrap().to_string();
+        assert!(id.starts_with("go-mcp-"), "{id}");
+        let next = r["next_actions"][0].as_str().unwrap();
+        assert!(
+            next.contains(&format!("moai go-mcp-revert --target user --receipt {id}")),
+            "{next}"
+        );
+
+        let (receipt, backup) = receipt_files(Target::User, home.path(), &id);
+        assert_eq!(fs::read(&backup).unwrap(), before.as_bytes(), "backup");
+        let rv = receipt_value(&receipt);
+        assert_eq!(rv["status"], json!("applied"), "{rv}");
+        assert_eq!(rv["target"], json!("user"), "{rv}");
+        assert_eq!(rv["id"], json!(id), "{rv}");
+        assert_eq!(rv["plan_digest"], json!(digest), "{rv}");
+        assert_eq!(rv["permission_reference"], json!(REF), "{rv}");
+        assert_eq!(rv["before_sha256"], json!(crate::digest(before.as_bytes())));
+        assert_eq!(
+            rv["after_sha256"],
+            json!(crate::digest(expected.as_bytes()))
+        );
+        // The receipt holds digests only, never a byte of the file.
+        assert!(!rv.to_string().contains("context7"), "{rv}");
+        #[cfg(unix)]
+        {
+            assert_eq!(mode_of(&file), 0o600, "the file keeps its mode");
+            assert_eq!(mode_of(&backup), 0o600, "backup mode");
+            assert_eq!(mode_of(&receipt), 0o600, "receipt mode");
+            assert_eq!(mode_of(receipt.parent().unwrap()), 0o700, "receipt folder");
+        }
+    }
+
+    #[test]
+    fn apply_project_backup_holds_the_original_bytes_and_receipt_is_applied() {
+        let dir = project_with(TEMPLATE);
+        let digest = plan_digest_of(Target::Project, dir.path());
+        let r = apply_ok(Target::Project, dir.path());
+        assert_eq!(
+            fs::read(dir.path().join(".mcp.json")).unwrap(),
+            TEMPLATE_AFTER.as_bytes()
+        );
+        assert_eq!(r["state"], json!("applied"), "{r}");
+        assert_eq!(r["target"], json!("project"), "{r}");
+        assert_eq!(r["removed"], json!(["moai"]), "{r}");
+        let id = r["receipt"].as_str().unwrap().to_string();
+        assert!(crate::state_root::utc_stamp(&id), "{id}");
+        let next = r["next_actions"][0].as_str().unwrap();
+        assert!(
+            next.contains(&format!(
+                "moai go-mcp-revert --target project --receipt {id}"
+            )),
+            "{next}"
+        );
+
+        let (receipt, backup) = receipt_files(Target::Project, dir.path(), &id);
+        assert_eq!(fs::read(&backup).unwrap(), TEMPLATE.as_bytes(), "backup");
+        let rv = receipt_value(&receipt);
+        assert_eq!(rv["status"], json!("applied"), "{rv}");
+        assert_eq!(rv["target"], json!("project"), "{rv}");
+        assert_eq!(rv["plan_digest"], json!(digest), "{rv}");
+        assert_eq!(
+            rv["before_sha256"],
+            json!(crate::digest(TEMPLATE.as_bytes()))
+        );
+        assert_eq!(
+            rv["after_sha256"],
+            json!(crate::digest(TEMPLATE_AFTER.as_bytes()))
+        );
+        // The backup may hold a token, so a `.gitignore` of `*` keeps the folder out of git.
+        assert_eq!(
+            fs::read(receipt.parent().unwrap().join(".gitignore")).unwrap(),
+            b"*\n"
+        );
+        #[cfg(unix)]
+        {
+            assert_eq!(mode_of(&backup), 0o600, "backup mode");
+            assert_eq!(mode_of(&receipt), 0o600, "receipt mode");
+            assert_eq!(mode_of(receipt.parent().unwrap()), 0o700, "stamp folder");
+        }
+        // The folder holds nothing else of this apply: no temporary file is left in the project.
+        let names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.ends_with(".tmp")),
+            "no temporary file: {names:?}"
+        );
+    }
+
+    #[test]
+    fn refused_stale_digest() {
+        const STALE: &str = "stale or altered plan; re-preview required";
+        for target in [Target::Project, Target::User] {
+            // A digest that is none of the plan's.
+            let dir = folder_with(target, TEMPLATE);
+            let before = snapshot(dir.path());
+            assert_eq!(
+                apply_in(target, dir.path(), "sha256:0000"),
+                Err(STALE.to_string()),
+                "{target:?}: wrong digest"
+            );
+            assert_eq!(snapshot(dir.path()), before, "{target:?}: nothing written");
+
+            // The file changed after the plan, and the new bytes retire as well.
+            let digest = plan_digest_of(target, dir.path());
+            let other = TEMPLATE.replace("500", "501");
+            fs::write(dir.path().join(target.file()), &other).unwrap();
+            let before = snapshot(dir.path());
+            assert_eq!(
+                apply_in(target, dir.path(), &digest),
+                Err(STALE.to_string()),
+                "{target:?}: file changed after the plan"
+            );
+            assert_eq!(snapshot(dir.path()), before, "{target:?}: nothing written");
+            assert_eq!(
+                fs::read(dir.path().join(target.file())).unwrap(),
+                other.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn refused_permission_reference() {
+        const NEEDED: &str = "permission reference required; nothing was written";
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let digest = plan_digest_of(target, dir.path());
+            let before = snapshot(dir.path());
+            let (project, home) = args_of(target, dir.path());
+            for bad in ["", "   ", "null", "placeholder", "line\nbreak"] {
+                let e = apply(target, &project, home.as_deref(), &digest, bad).unwrap_err();
+                assert!(e.contains(NEEDED), "{target:?}: apply {bad:?}: {e}");
+                let e = revert(target, &project, home.as_deref(), "go-mcp-1-0", bad).unwrap_err();
+                assert!(e.contains(NEEDED), "{target:?}: revert {bad:?}: {e}");
+                assert_eq!(snapshot(dir.path()), before, "{target:?}: {bad:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn refused_file_changed_since_plan() {
+        let dir = project_with(TEMPLATE);
+        let digest = plan_digest_of(Target::Project, dir.path());
+        // A byte appended between the fresh plan and the replace.
+        let tamper = |path: &Path| {
+            let mut bytes = fs::read(path).unwrap();
+            bytes.push(b'\n');
+            fs::write(path, bytes).unwrap();
+        };
+        let e = apply_inner(
+            Target::Project,
+            dir.path(),
+            None,
+            &digest,
+            REF,
+            Some(&tamper),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("changed since the plan; nothing was written"),
+            "{e}"
+        );
+        let tampered = format!("{TEMPLATE}\n");
+        assert_eq!(
+            fs::read(dir.path().join(".mcp.json")).unwrap(),
+            tampered.as_bytes(),
+            "the changed file stays as it is"
+        );
+        let id = only_receipt_id(Target::Project, dir.path());
+        let (receipt, backup) = receipt_files(Target::Project, dir.path(), &id);
+        assert_eq!(receipt_value(&receipt)["status"], json!("rolled_back"));
+        assert_eq!(fs::read(backup).unwrap(), TEMPLATE.as_bytes());
+        // Nothing was reverted either: there is nothing applied to undo.
+        let e = revert_in(Target::Project, dir.path(), &id).unwrap_err();
+        assert!(e.contains("rolled_back"), "{e}");
+    }
+
+    #[test]
+    fn refused_go_generation_home_writes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let base = home.path().canonicalize().unwrap();
+        // A HOME whose state folder holds the Go generation's session state, built the way
+        // the tests of `home_write` build their Go HOME.
+        let state = crate::home_root::path(&base);
+        fs::create_dir_all(state.join("state")).unwrap();
+        fs::write(state.join("state").join("active-sessions.json"), "[]").unwrap();
+        fs::write(home.path().join(".claude.json"), TEMPLATE).unwrap();
+        let refused = crate::home_write::check(&base).expect_err("the fixture is a Go HOME");
+        assert!(!refused.to_string().is_empty());
+
+        let digest = plan_digest_of(Target::User, home.path());
+        let before = snapshot(home.path());
+        assert_eq!(
+            apply_in(Target::User, home.path(), &digest),
+            Err(String::from(refused)),
+            "the answer is the HOME write check's"
+        );
+        assert_eq!(snapshot(home.path()), before, "nothing written");
+        assert_eq!(
+            fs::read(home.path().join(".claude.json")).unwrap(),
+            TEMPLATE.as_bytes()
+        );
+        // The revert asks the same question.
+        let refused = crate::home_write::check(&base).expect_err("the fixture is a Go HOME");
+        assert_eq!(
+            revert_in(Target::User, home.path(), "go-mcp-1-0"),
+            Err(String::from(refused))
+        );
+        assert_eq!(snapshot(home.path()), before, "revert wrote nothing");
+    }
+
+    #[test]
+    fn refused_none_and_held_create_no_receipt() {
+        let v3_other = r#"{"mcpServers":{"moai":{"command":"moai","args":["mcp-server","--x"]}}}"#;
+        let only = r#"{"mcpServers":{"context7":{"command":"npx"}}}"#;
+        let unchanged = json!({"state": "unchanged", "writes": []});
+        for target in [Target::Project, Target::User] {
+            // `none`: no file, no entry, an entry that is not the v3 value.
+            let empty = tempfile::tempdir().unwrap();
+            let digest = plan_digest_of(target, empty.path());
+            assert_eq!(
+                apply_in(target, empty.path(), &digest),
+                Ok(unchanged.clone())
+            );
+            assert!(snapshot(empty.path()).is_empty(), "{target:?}: no file");
+            for text in [only, v3_other] {
+                let dir = folder_with(target, text);
+                let before = snapshot(dir.path());
+                let digest = plan_digest_of(target, dir.path());
+                assert_eq!(
+                    apply_in(target, dir.path(), &digest),
+                    Ok(unchanged.clone()),
+                    "{target:?}: {text}"
+                );
+                assert_eq!(snapshot(dir.path()), before, "{target:?}: {text}");
+            }
+            // `held`: the reason is named and nothing is created.
+            let repeated = format!(r#"{{"mcpServers":{{"moai":{V3},"moai":{V3}}}}}"#);
+            for (text, reason) in [
+                (repeated.as_str(), "repeats a key"),
+                ("[1]", "is not a JSON object"),
+            ] {
+                let dir = folder_with(target, text);
+                let before = snapshot(dir.path());
+                let digest = plan_digest_of(target, dir.path());
+                assert_eq!(
+                    apply_in(target, dir.path(), &digest),
+                    Err(format!("the plan is held: {reason}; nothing was written")),
+                    "{target:?}: {text}"
+                );
+                assert_eq!(snapshot(dir.path()), before, "{target:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn revert_puts_the_original_bytes_back() {
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let digest = plan_digest_of(target, dir.path());
+            let file = dir.path().join(target.file());
+            let r = apply_ok(target, dir.path());
+            let id = r["receipt"].as_str().unwrap().to_string();
+            assert_eq!(fs::read(&file).unwrap(), TEMPLATE_AFTER.as_bytes());
+
+            let back = revert_in(target, dir.path(), &id).expect("the revert succeeds");
+            assert_eq!(
+                back,
+                json!({"state": "reverted", "receipt": id, "target": target.name()}),
+                "{target:?}"
+            );
+            assert_eq!(fs::read(&file).unwrap(), TEMPLATE.as_bytes(), "{target:?}");
+            let (receipt, backup) = receipt_files(target, dir.path(), &id);
+            assert_eq!(receipt_value(&receipt)["status"], json!("reverted"));
+            assert_eq!(fs::read(backup).unwrap(), TEMPLATE.as_bytes());
+            // The same file plans to the same retire again.
+            assert_eq!(plan_digest_of(target, dir.path()), digest, "{target:?}");
+            // A second revert has nothing to undo.
+            let e = revert_in(target, dir.path(), &id).unwrap_err();
+            assert!(
+                e.contains("the receipt is reverted; nothing to revert"),
+                "{e}"
+            );
+            assert_eq!(fs::read(&file).unwrap(), TEMPLATE.as_bytes(), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn revert_refused_after_the_file_changed() {
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let id = apply_ok(target, dir.path())["receipt"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let file = dir.path().join(target.file());
+            let edited = format!("{TEMPLATE_AFTER}\n");
+            fs::write(&file, &edited).unwrap();
+            let before = snapshot(dir.path());
+            let e = revert_in(target, dir.path(), &id).unwrap_err();
+            assert!(
+                e.contains("changed since the apply; nothing was written"),
+                "{target:?}: {e}"
+            );
+            assert_eq!(snapshot(dir.path()), before, "{target:?}: nothing written");
+            assert_eq!(fs::read(&file).unwrap(), edited.as_bytes());
+            let (receipt, _) = receipt_files(target, dir.path(), &id);
+            assert_eq!(receipt_value(&receipt)["status"], json!("applied"));
+        }
+    }
+
+    #[test]
+    fn revert_refused_pending_receipt() {
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let id = apply_ok(target, dir.path())["receipt"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let (receipt, _) = receipt_files(target, dir.path(), &id);
+            set_receipt_field(&receipt, "status", json!("pending"));
+            let before = snapshot(dir.path());
+            let e = revert_in(target, dir.path(), &id).unwrap_err();
+            assert!(
+                e.contains("pending") && e.contains("nothing was written"),
+                "{target:?}: {e}"
+            );
+            assert_eq!(snapshot(dir.path()), before, "{target:?}: nothing written");
+            assert_eq!(
+                fs::read(dir.path().join(target.file())).unwrap(),
+                TEMPLATE_AFTER.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn revert_refused_rolled_back_receipt() {
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let id = apply_ok(target, dir.path())["receipt"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let (receipt, _) = receipt_files(target, dir.path(), &id);
+            for status in ["rolled_back", "weird"] {
+                set_receipt_field(&receipt, "status", json!(status));
+                let before = snapshot(dir.path());
+                let e = revert_in(target, dir.path(), &id).unwrap_err();
+                assert!(
+                    e.contains(&format!("the receipt is {status}; nothing to revert")),
+                    "{target:?}: {e}"
+                );
+                assert_eq!(snapshot(dir.path()), before, "{target:?}: {status}");
+            }
+            // A receipt that does not exist, and a receipt that is not readable.
+            let unknown = match target {
+                Target::Project => "20200101T000000Z",
+                Target::User => "go-mcp-1-0",
+            };
+            let e = revert_in(target, dir.path(), unknown).unwrap_err();
+            assert!(e.contains("receipt not found"), "{target:?}: {e}");
+            fs::write(&receipt, b"not json").unwrap();
+            let e = revert_in(target, dir.path(), &id).unwrap_err();
+            assert!(e.contains("receipt is unreadable"), "{target:?}: {e}");
+            assert_eq!(
+                fs::read(dir.path().join(target.file())).unwrap(),
+                TEMPLATE_AFTER.as_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn revert_refused_a_receipt_of_the_other_target() {
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let id = apply_ok(target, dir.path())["receipt"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let (receipt, _) = receipt_files(target, dir.path(), &id);
+            let other = match target {
+                Target::Project => Target::User,
+                Target::User => Target::Project,
+            };
+            set_receipt_field(&receipt, "target", json!(other.name()));
+            let before = snapshot(dir.path());
+            let e = revert_in(target, dir.path(), &id).unwrap_err();
+            assert!(
+                e.contains(&format!("belongs to the {} target", other.name()))
+                    && e.contains("nothing was written"),
+                "{target:?}: {e}"
+            );
+            assert_eq!(snapshot(dir.path()), before, "{target:?}");
+        }
+        // An id of the other target's shape is no id of this one.
+        let dir = folder_with(Target::Project, TEMPLATE);
+        let stamp = apply_ok(Target::Project, dir.path())["receipt"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let e = revert_in(Target::User, dir.path(), &stamp).unwrap_err();
+        assert!(e.contains("unknown receipt id"), "{e}");
+        for bad in ["", "..", "../x", "go-mcp-/../x", "go-mcp-1-0/x"] {
+            for target in [Target::Project, Target::User] {
+                let e = revert_in(target, dir.path(), bad).unwrap_err();
+                assert!(e.contains("unknown receipt id"), "{target:?} {bad:?}: {e}");
+            }
+        }
+        assert_eq!(
+            fs::read(dir.path().join(".mcp.json")).unwrap(),
+            TEMPLATE_AFTER.as_bytes()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangerous_link_target_is_never_written_through() {
+        use std::os::unix::fs::symlink;
+        // A link that is there before the plan: the plan is held and the apply writes nothing.
+        for target in [Target::Project, Target::User] {
+            let dir = tempfile::tempdir().unwrap();
+            let real = dir.path().join("real.json");
+            fs::write(&real, TEMPLATE).unwrap();
+            symlink(&real, dir.path().join(target.file())).unwrap();
+            let digest = plan_digest_of(target, dir.path());
+            let before = snapshot(dir.path());
+            assert_eq!(
+                apply_in(target, dir.path(), &digest),
+                Err("the plan is held: is a link; nothing was written".to_string()),
+                "{target:?}"
+            );
+            assert_eq!(snapshot(dir.path()), before, "{target:?}: nothing created");
+            assert_eq!(fs::read(&real).unwrap(), TEMPLATE.as_bytes(), "{target:?}");
+        }
+        // A link swapped in between the fresh plan and the replace.
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let real = dir.path().join("real.json");
+            fs::write(&real, TEMPLATE).unwrap();
+            let digest = plan_digest_of(target, dir.path());
+            let swap = |path: &Path| {
+                fs::remove_file(path).unwrap();
+                symlink(&real, path).unwrap();
+            };
+            let (project, home) = args_of(target, dir.path());
+            let e = apply_inner(target, &project, home.as_deref(), &digest, REF, Some(&swap))
+                .unwrap_err();
+            assert!(
+                e.contains("is a link") && e.contains("nothing was written"),
+                "{target:?}: {e}"
+            );
+            assert_eq!(fs::read(&real).unwrap(), TEMPLATE.as_bytes(), "{target:?}");
+            assert!(
+                fs::symlink_metadata(dir.path().join(target.file()))
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{target:?}: the link is still a link"
+            );
+            let id = only_receipt_id(target, dir.path());
+            let (receipt, _) = receipt_files(target, dir.path(), &id);
+            assert_eq!(receipt_value(&receipt)["status"], json!("rolled_back"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangerous_read_only_folder_loses_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        /// Gives the folder its write bit back, so the temporary folder can be removed.
+        struct Writable(PathBuf);
+        impl Drop for Writable {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+        for target in [Target::Project, Target::User] {
+            let dir = folder_with(target, TEMPLATE);
+            let base = dir.path().canonicalize().unwrap();
+            // The state folder exists and stays writable; the folder around the target is not.
+            let state = match target {
+                Target::Project => crate::state_root::path(&base, ""),
+                Target::User => crate::home_root::path(&base),
+            };
+            fs::create_dir(&state).unwrap();
+            let digest = plan_digest_of(target, dir.path());
+            let _writable = Writable(dir.path().to_path_buf());
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+            if fs::File::create(dir.path().join("probe")).is_ok() {
+                eprintln!("skipped {target:?}: this process can write into a 0555 folder");
+                continue;
+            }
+            let e = apply_in(target, dir.path(), &digest).unwrap_err();
+            assert!(
+                e.contains("was not written") && e.contains("everything was put back"),
+                "{target:?}: {e}"
+            );
+            assert_eq!(
+                fs::read(dir.path().join(target.file())).unwrap(),
+                TEMPLATE.as_bytes(),
+                "{target:?}: the file is as it was"
+            );
+            let id = only_receipt_id(target, dir.path());
+            let (receipt, backup) = receipt_files(target, dir.path(), &id);
+            assert_eq!(
+                receipt_value(&receipt)["status"],
+                json!("rolled_back"),
+                "{target:?}"
+            );
+            assert_eq!(fs::read(backup).unwrap(), TEMPLATE.as_bytes());
+        }
+    }
+
+    #[test]
+    fn dangerous_file_changed_during_apply_loses_nothing() {
+        // A running Claude Code rewrites `.claude.json` between the plan and the replace.
+        let home = home_folder();
+        let digest = plan_digest_of(Target::User, home.path());
+        let rewritten = format!(r#"{{"tokens":"fresh","mcpServers":{{"moai":{V3}}}}}"#);
+        let rewrite = |path: &Path| fs::write(path, &rewritten).unwrap();
+        let e = apply_inner(
+            Target::User,
+            Path::new("/unused"),
+            Some(home.path()),
+            &digest,
+            REF,
+            Some(&rewrite),
+        )
+        .unwrap_err();
+        assert!(
+            e.contains("changed since the plan; nothing was written"),
+            "{e}"
+        );
+        assert_eq!(
+            fs::read(home.path().join(".claude.json")).unwrap(),
+            rewritten.as_bytes(),
+            "the rewritten file keeps its bytes exactly"
+        );
+        let id = only_receipt_id(Target::User, home.path());
+        let (receipt, backup) = receipt_files(Target::User, home.path(), &id);
+        assert_eq!(receipt_value(&receipt)["status"], json!("rolled_back"));
+        assert_eq!(fs::read(backup).unwrap(), TEMPLATE.as_bytes());
+
+        // The file removed between the plan and the replace: it stays removed.
+        let home = home_folder();
+        let digest = plan_digest_of(Target::User, home.path());
+        let remove = |path: &Path| fs::remove_file(path).unwrap();
+        let e = apply_inner(
+            Target::User,
+            Path::new("/unused"),
+            Some(home.path()),
+            &digest,
+            REF,
+            Some(&remove),
+        )
+        .unwrap_err();
+        assert!(e.contains("nothing was written"), "{e}");
+        assert!(
+            fs::symlink_metadata(home.path().join(".claude.json")).is_err(),
+            "the file is not brought back or created"
+        );
+        let id = only_receipt_id(Target::User, home.path());
+        let (receipt, _) = receipt_files(Target::User, home.path(), &id);
+        assert_eq!(receipt_value(&receipt)["status"], json!("rolled_back"));
+    }
+
+    /// A temporary HOME whose `.claude.json` is the v3 template.
+    fn home_folder() -> tempfile::TempDir {
+        folder_with(Target::User, TEMPLATE)
     }
 }
