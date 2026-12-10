@@ -753,163 +753,287 @@ fn pass_review_ac1_a_passed_review_card_leaves_room_and_is_listed_apart() {
 /// PASS, every reviewer's newest verdict on it is PASS and the card's newest verdict is PASS.
 #[test]
 fn pass_review_ac2_only_a_head_that_is_still_passed_leaves_the_count() {
-    // No verdict: beside a passed card, a card handed back without a verdict counts.
-    let (w, c, passed) = passed_world();
-    let unjudged = handed_back(&w, "src/unjudged/", &c.b);
-    assert_counted(&w, &unjudged, 1);
-    assert_passed(&w, &passed, &c.a);
-    verdict(&w, &c, 7, &unjudged, &c.b, "pass");
-    assert_passed(&w, &unjudged, &c.b);
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // No verdict: beside a passed card, a card handed back without a verdict counts.
+        handles.push((
+            "no verdict",
+            s.spawn(|| {
+                let (w, c, passed) = passed_world();
+                let unjudged = handed_back(&w, "src/unjudged/", &c.b);
+                assert_counted(&w, &unjudged, 1);
+                assert_passed(&w, &passed, &c.a);
+                verdict(&w, &c, 7, &unjudged, &c.b, "pass");
+                assert_passed(&w, &unjudged, &c.b);
+            }),
+        ));
 
-    // A FAIL after a PASS on the head.
-    let (w, c, card) = passed_world();
-    verdict(&w, &c, 7, &card, &c.a, "fail");
-    assert_counted(&w, &card, 1);
+        // A FAIL after a PASS on the head.
+        handles.push((
+            "a FAIL after a PASS on the head",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                verdict(&w, &c, 7, &card, &c.a, "fail");
+                assert_counted(&w, &card, 1);
+            }),
+        ));
 
-    // One reviewer's FAIL, then another's PASS: the newest verdict is PASS, one reviewer's is not.
-    let (w, c, card) = passed_world();
-    verdict(&w, &c, 8, &card, &c.a, "fail");
-    assert_counted(&w, &card, 1);
-    verdict(&w, &c, 7, &card, &c.a, "pass");
-    assert_counted(&w, &card, 1);
-    verdict(&w, &c, 8, &card, &c.a, "pass");
-    assert_passed(&w, &card, &c.a);
+        // One reviewer's FAIL, then another's PASS: the newest verdict is PASS, one reviewer's
+        // is not.
+        handles.push((
+            "one reviewer's FAIL, then another's PASS",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                verdict(&w, &c, 8, &card, &c.a, "fail");
+                assert_counted(&w, &card, 1);
+                verdict(&w, &c, 7, &card, &c.a, "pass");
+                assert_counted(&w, &card, 1);
+                verdict(&w, &c, 8, &card, &c.a, "pass");
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
 
-    // A PASS on the head, then a FAIL on another head.
-    let (w, c, card) = passed_world();
-    verdict(&w, &c, 8, &card, &c.b, "fail");
-    assert_counted(&w, &card, 1);
+        // A PASS on the head, then a FAIL on another head.
+        handles.push((
+            "a PASS on the head, then a FAIL on another head",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                verdict(&w, &c, 8, &card, &c.b, "fail");
+                assert_counted(&w, &card, 1);
+            }),
+        ));
 
-    // A PASS on another head only: the PASS names `b`, then the card is handed back with `a`.
-    let w = world(None);
-    let c = commits(&w);
-    w.lane("agent-1", &sid(1));
-    let card = handed_back(&w, "src/other/", &c.b);
-    verdict(&w, &c, 7, &card, &c.b, "pass");
-    assert_passed(&w, &card, &c.b);
-    hand_back(&w, &card, &c.a);
-    assert_counted(&w, &card, 1);
+        // A PASS on another head only: the PASS names `b`, then the card is handed back with
+        // `a`.
+        handles.push((
+            "a PASS on another head only",
+            s.spawn(|| {
+                let w = world(None);
+                let c = commits(&w);
+                w.lane("agent-1", &sid(1));
+                let card = handed_back(&w, "src/other/", &c.b);
+                verdict(&w, &c, 7, &card, &c.b, "pass");
+                assert_passed(&w, &card, &c.b);
+                hand_back(&w, &card, &c.a);
+                assert_counted(&w, &card, 1);
+            }),
+        ));
 
-    // A PASS on the head, then a PASS on another head: still left out for the current head.
-    let (w, c, card) = passed_world();
-    verdict(&w, &c, 8, &card, &c.b, "pass");
-    assert_passed(&w, &card, &c.a);
+        // A PASS on the head, then a PASS on another head: still left out for the current head.
+        handles.push((
+            "a PASS on the head, then a PASS on another head",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                verdict(&w, &c, 8, &card, &c.b, "pass");
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
+
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// SPEC-20261126-wip-limit-pass-review AC-3 (REQ-2, REQ-3): the current head is the one the newest
 /// hand-back note names, and only while that note is newer than every reopen, take and reclaim.
 #[test]
 fn pass_review_ac3_only_the_head_of_the_current_hand_back_counts_as_passed() {
-    // Reopened and handed back with another head.
-    let (w, c, card) = passed_world();
-    lane_step(&w, "reopen", &card, "1");
-    hand_back(&w, &card, &c.b);
-    lane_step(&w, "review", &card, "1");
-    assert_counted(&w, &card, 1);
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // Reopened and handed back with another head.
+        handles.push((
+            "reopened and handed back with another head",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                lane_step(&w, "reopen", &card, "1");
+                hand_back(&w, &card, &c.b);
+                lane_step(&w, "review", &card, "1");
+                assert_counted(&w, &card, 1);
+            }),
+        ));
 
-    // Reopened and sent to review without a note (`card.reopen` alone follows the note).
-    let (w, c, card) = passed_world();
-    lane_step(&w, "reopen", &card, "1");
-    lane_step(&w, "review", &card, "1");
-    assert_counted(&w, &card, 1);
-    hand_back(&w, &card, &c.a);
-    assert_passed(&w, &card, &c.a);
+        // Reopened and sent to review without a note (`card.reopen` alone follows the note).
+        handles.push((
+            "reopened and sent to review without a note",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                lane_step(&w, "reopen", &card, "1");
+                lane_step(&w, "review", &card, "1");
+                assert_counted(&w, &card, 1);
+                hand_back(&w, &card, &c.a);
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
 
-    // Released, taken again and sent to review without a note (`reserve` alone follows the note).
-    // The leader releases no card whose newest verdict is PASS, so a FAIL comes first and the
-    // PASS is recorded again after the new review.
-    let (w, c, card) = passed_world();
-    verdict(&w, &c, 8, &card, &c.a, "fail");
-    assert_counted(&w, &card, 1);
-    end_lease(&w, &card);
-    w.leader("leader", &sid(9));
-    result(&w.card(
-        Some(&sid(9)),
-        &[
-            "release",
-            &card,
-            "--generation",
-            "1",
-            "--by",
-            "leader",
-            "--reason",
-            "the lane gave the card up",
-        ],
-    ));
-    result(&w.take(&sid(1), &card));
-    lane_step(&w, "review", &card, "2");
-    verdict(&w, &c, 8, &card, &c.a, "pass");
-    assert_counted(&w, &card, 1);
-    hand_back(&w, &card, &c.a);
-    assert_passed(&w, &card, &c.a);
+        // Released, taken again and sent to review without a note (`reserve` alone follows the
+        // note). The leader releases no card whose newest verdict is PASS, so a FAIL comes
+        // first and the PASS is recorded again after the new review.
+        handles.push((
+            "released and sent to review without a note",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                verdict(&w, &c, 8, &card, &c.a, "fail");
+                assert_counted(&w, &card, 1);
+                end_lease(&w, &card);
+                w.leader("leader", &sid(9));
+                result(&w.card(
+                    Some(&sid(9)),
+                    &[
+                        "release",
+                        &card,
+                        "--generation",
+                        "1",
+                        "--by",
+                        "leader",
+                        "--reason",
+                        "the lane gave the card up",
+                    ],
+                ));
+                result(&w.take(&sid(1), &card));
+                lane_step(&w, "review", &card, "2");
+                verdict(&w, &c, 8, &card, &c.a, "pass");
+                assert_counted(&w, &card, 1);
+                hand_back(&w, &card, &c.a);
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
 
-    // Reclaimed in review (`card.reclaim` alone follows the note).
-    let (w, c, card) = passed_world();
-    end_lease(&w, &card);
-    result(&w.card(
-        Some(&sid(1)),
-        &[
-            "reclaim",
-            &card,
-            "--generation",
-            "1",
-            "--by",
-            "leader",
-            "--reason",
-            "the lease ended while the card waited",
-        ],
-    ));
-    assert_counted(&w, &card, 1);
-    hand_back(&w, &card, &c.a);
-    assert_passed(&w, &card, &c.a);
+        // Reclaimed in review (`card.reclaim` alone follows the note).
+        handles.push((
+            "reclaimed in review",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                end_lease(&w, &card);
+                result(&w.card(
+                    Some(&sid(1)),
+                    &[
+                        "reclaim",
+                        &card,
+                        "--generation",
+                        "1",
+                        "--by",
+                        "leader",
+                        "--reason",
+                        "the lease ended while the card waited",
+                    ],
+                ));
+                assert_counted(&w, &card, 1);
+                hand_back(&w, &card, &c.a);
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
 
-    // No hand-back note: beside a passed card, a card with a PASS and no note counts; the note
-    // is all it lacks.
-    let (w, c, passed) = passed_world();
-    let bare = w.ready_card("src/bare/");
-    result(&w.take(&sid(1), &bare));
-    lane_step(&w, "review", &bare, "1");
-    verdict(&w, &c, 7, &bare, &c.b, "pass");
-    assert_counted(&w, &bare, 1);
-    assert_passed(&w, &passed, &c.a);
-    hand_back(&w, &bare, &c.b);
-    assert_passed(&w, &bare, &c.b);
+        // No hand-back note: beside a passed card, a card with a PASS and no note counts; the
+        // note is all it lacks.
+        handles.push((
+            "no hand-back note",
+            s.spawn(|| {
+                let (w, c, passed) = passed_world();
+                let bare = w.ready_card("src/bare/");
+                result(&w.take(&sid(1), &bare));
+                lane_step(&w, "review", &bare, "1");
+                verdict(&w, &c, 7, &bare, &c.b, "pass");
+                assert_counted(&w, &bare, 1);
+                assert_passed(&w, &passed, &c.a);
+                hand_back(&w, &bare, &c.b);
+                assert_passed(&w, &bare, &c.b);
+            }),
+        ));
 
-    // The newest hand-back note does not parse: the older, passed one is not read.
-    let (w, _c, card) = passed_world();
-    let unparsed = hand_back_line(&card, "nothex");
-    note_by(&w, &card, "report", "lane", &unparsed);
-    assert_counted(&w, &card, 1);
+        // The newest hand-back note does not parse: the older, passed one is not read.
+        handles.push((
+            "the newest hand-back note does not parse",
+            s.spawn(|| {
+                let (w, _c, card) = passed_world();
+                let unparsed = hand_back_line(&card, "nothex");
+                note_by(&w, &card, "report", "lane", &unparsed);
+                assert_counted(&w, &card, 1);
+            }),
+        ));
 
-    // The newest hand-back note has no `card.note` event: it cannot be placed after the take.
-    let (w, c, card) = passed_world();
-    sql(
-        &w,
-        &format!(
-            "INSERT INTO card_note (card_id, kind, author, body, created_at) \
-             VALUES ({}, 'report', 'lane', '{}', unixepoch())",
-            card_id(&card),
-            hand_back_line(&card, &c.a)
-        ),
-    );
-    assert_counted(&w, &card, 1);
+        // The newest hand-back note has no `card.note` event: it cannot be placed after the
+        // take.
+        handles.push((
+            "the newest hand-back note has no card.note event",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                sql(
+                    &w,
+                    &format!(
+                        "INSERT INTO card_note (card_id, kind, author, body, created_at) \
+                     VALUES ({}, 'report', 'lane', '{}', unixepoch())",
+                        card_id(&card),
+                        hand_back_line(&card, &c.a)
+                    ),
+                );
+                assert_counted(&w, &card, 1);
+            }),
+        ));
 
-    // A later note by the leader, of kind `decision` or without a marker changes nothing.
-    let (w, c, card) = passed_world();
-    let quoted = hand_back_line(&card, &c.b);
-    note_by(&w, &card, "report", "leader", &quoted);
-    assert_passed(&w, &card, &c.a);
-    note_by(&w, &card, "decision", "lane", &quoted);
-    assert_passed(&w, &card, &c.a);
-    note_by(&w, &card, "comment", "lane", "PLAN wait for the landing");
-    assert_passed(&w, &card, &c.a);
+        // A later note by the leader, of kind `decision` or without a marker changes nothing.
+        handles.push((
+            "a later note by the leader",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                let quoted = hand_back_line(&card, &c.b);
+                note_by(&w, &card, "report", "leader", &quoted);
+                assert_passed(&w, &card, &c.a);
+                note_by(&w, &card, "decision", "lane", &quoted);
+                assert_passed(&w, &card, &c.a);
+                note_by(&w, &card, "comment", "lane", "PLAN wait for the landing");
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
 
-    // The same head handed back again after a reopen keeps its PASS.
-    let (w, c, card) = passed_world();
-    lane_step(&w, "reopen", &card, "1");
-    hand_back(&w, &card, &c.a);
-    lane_step(&w, "review", &card, "1");
-    assert_passed(&w, &card, &c.a);
+        // The same head handed back again after a reopen keeps its PASS.
+        handles.push((
+            "the same head handed back again after a reopen",
+            s.spawn(|| {
+                let (w, c, card) = passed_world();
+                lane_step(&w, "reopen", &card, "1");
+                hand_back(&w, &card, &c.a);
+                lane_step(&w, "review", &card, "1");
+                assert_passed(&w, &card, &c.a);
+            }),
+        ));
+
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// SPEC-20261126-wip-limit-pass-review AC-4 (REQ-5): a verdict row that cannot be read beside a
@@ -1120,56 +1244,113 @@ fn audit_head_ac2_a_verdict_on_the_current_head_hides_the_card() {
         (w, c, judged, unjudged)
     };
 
-    // PASS, FAIL, and two reviewers who disagree, in both orders.
-    judged_world(&[(7, "pass")]);
-    judged_world(&[(7, "fail")]);
-    judged_world(&[(7, "pass"), (8, "fail")]);
-    judged_world(&[(7, "fail"), (8, "pass")]);
+    // The ten units share nothing (each builds its own world in its own temporary HOME), so
+    // they run side by side; every assertion stays inside its own unit thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // PASS, FAIL, and two reviewers who disagree, in both orders.
+        handles.push((
+            "pass on a".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "pass")]);
+            }),
+        ));
+        handles.push((
+            "fail on a".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "fail")]);
+            }),
+        ));
+        handles.push((
+            "pass, then 8 fail".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "pass"), (8, "fail")]);
+            }),
+        ));
+        handles.push((
+            "fail, then 8 pass".to_string(),
+            s.spawn(|| {
+                judged_world(&[(7, "fail"), (8, "pass")]);
+            }),
+        ));
 
-    for (word, later) in [("pass", "fail"), ("fail", "pass")] {
-        // A later verdict on another head.
-        let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
-        verdict(&w, &c, 8, &judged, &c.b, later);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged],
-            "{word} on a, then {later} on b"
-        );
+        for (word, later) in [("pass", "fail"), ("fail", "pass")] {
+            // A later verdict on another head.
+            handles.push((
+                format!("{word} on a, then {later} on b"),
+                s.spawn(move || {
+                    let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
+                    verdict(&w, &c, 8, &judged, &c.b, later);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged],
+                        "{word} on a, then {later} on b"
+                    );
+                }),
+            ));
 
-        // A later note by the leader or of kind `decision` that names another head.
-        let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
-        let quoted = hand_back_line(&judged, &c.b);
-        note_by(&w, &judged, "report", "leader", &quoted);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged.clone()],
-            "{word}, then a leader note"
-        );
-        note_by(&w, &judged, "decision", "lane", &quoted);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged],
-            "{word}, then a decision note"
-        );
+            // A later note by the leader or of kind `decision` that names another head.
+            handles.push((
+                format!("{word}, then the notes"),
+                s.spawn(move || {
+                    let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
+                    let quoted = hand_back_line(&judged, &c.b);
+                    note_by(&w, &judged, "report", "leader", &quoted);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged.clone()],
+                        "{word}, then a leader note"
+                    );
+                    note_by(&w, &judged, "decision", "lane", &quoted);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged],
+                        "{word}, then a decision note"
+                    );
+                }),
+            ));
 
-        // The same head handed back again, after a reopen and by a `REPAIRED` note in review.
-        let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
-        lane_step(&w, "reopen", &judged, "1");
-        hand_back(&w, &judged, &c.a);
-        lane_step(&w, "review", &judged, "1");
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged.clone()],
-            "{word}, then head a again after a reopen"
+            // The same head handed back again, after a reopen and by a `REPAIRED` note in review.
+            handles.push((
+                format!("{word}, then head a again"),
+                s.spawn(move || {
+                    let (w, c, judged, unjudged) = judged_world(&[(7, word)]);
+                    lane_step(&w, "reopen", &judged, "1");
+                    hand_back(&w, &judged, &c.a);
+                    lane_step(&w, "review", &judged, "1");
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged.clone()],
+                        "{word}, then head a again after a reopen"
+                    );
+                    let repaired = format!("REPAIRED {judged} head={}", c.a);
+                    note_by(&w, &judged, "report", "lane", &repaired);
+                    assert_eq!(
+                        audit_names(&w, &sid(3)),
+                        vec![unjudged],
+                        "{word}, then a REPAIRED note of head a"
+                    );
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (label, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{label}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing unit(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        let repaired = format!("REPAIRED {judged} head={}", c.a);
-        note_by(&w, &judged, "report", "lane", &repaired);
-        assert_eq!(
-            audit_names(&w, &sid(3)),
-            vec![unjudged],
-            "{word}, then a REPAIRED note of head a"
-        );
-    }
+    });
 }
 
 /// SPEC-20261126-audit-needed-current-head AC-3 (REQ-3): a card whose current head cannot be
@@ -1274,49 +1455,77 @@ fn audit_head_ac4_a_card_with_an_unreadable_verdict_row_is_listed() {
         "a readable row written by hand"
     );
 
-    let mut not_listed = Vec::new();
-    let mut expect_listed = |case: String, w: &World, card: &str| {
-        let got = audit_names(w, &sid(3));
-        if got != vec![card.to_string()] {
-            not_listed.push(format!("{case}: {got:?}"));
+    // The defect cases share nothing (each builds its own worlds in their own temporary HOMEs),
+    // so they run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // No verdict word, a word that is no verdict, no head.
+        for (defect, field, value) in [
+            ("no verdict word", "verdict", None),
+            ("the word maybe", "verdict", Some(json!("maybe"))),
+            ("no head", "head", None),
+        ] {
+            handles.push((
+                defect,
+                s.spawn(move || {
+                    let mut not_listed = Vec::new();
+                    let mut expect_listed = |case: String, w: &World, card: &str| {
+                        let got = audit_names(w, &sid(3));
+                        if got != vec![card.to_string()] {
+                            not_listed.push(format!("{case}: {got:?}"));
+                        }
+                    };
+                    let unreadable = |c: &Commits| {
+                        let mut payload = by_hand(c);
+                        match &value {
+                            Some(v) => payload[field] = v.clone(),
+                            None => {
+                                payload.as_object_mut().unwrap().remove(field);
+                            }
+                        }
+                        payload
+                    };
+
+                    let (w, c, card) = unjudged();
+                    verdict_row(&w, &card, &unreadable(&c));
+                    expect_listed(format!("{defect}, alone"), &w, &card);
+
+                    let (w, c, card) = unjudged();
+                    verdict(&w, &c, 7, &card, &c.a, "pass");
+                    assert_eq!(audit_names(&w, &sid(3)), Vec::<String>::new(), "pass on a");
+                    verdict_row(&w, &card, &unreadable(&c));
+                    expect_listed(format!("{defect}, beside a PASS on the head"), &w, &card);
+
+                    let (w, c, card) = unjudged();
+                    verdict_row(&w, &card, &unreadable(&c));
+                    verdict(&w, &c, 7, &card, &c.a, "pass");
+                    expect_listed(format!("{defect}, before a later PASS"), &w, &card);
+
+                    assert!(
+                        not_listed.is_empty(),
+                        "a verdict row cannot be read, yet the card is not listed: {not_listed:#?}"
+                    );
+                }),
+            ));
         }
-    };
-    // No verdict word, a word that is no verdict, no head.
-    for (defect, field, value) in [
-        ("no verdict word", "verdict", None),
-        ("the word maybe", "verdict", Some(json!("maybe"))),
-        ("no head", "head", None),
-    ] {
-        let unreadable = |c: &Commits| {
-            let mut payload = by_hand(c);
-            match &value {
-                Some(v) => payload[field] = v.clone(),
-                None => {
-                    payload.as_object_mut().unwrap().remove(field);
-                }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
             }
-            payload
-        };
-
-        let (w, c, card) = unjudged();
-        verdict_row(&w, &card, &unreadable(&c));
-        expect_listed(format!("{defect}, alone"), &w, &card);
-
-        let (w, c, card) = unjudged();
-        verdict(&w, &c, 7, &card, &c.a, "pass");
-        assert_eq!(audit_names(&w, &sid(3)), Vec::<String>::new(), "pass on a");
-        verdict_row(&w, &card, &unreadable(&c));
-        expect_listed(format!("{defect}, beside a PASS on the head"), &w, &card);
-
-        let (w, c, card) = unjudged();
-        verdict_row(&w, &card, &unreadable(&c));
-        verdict(&w, &c, 7, &card, &c.a, "pass");
-        expect_listed(format!("{defect}, before a later PASS"), &w, &card);
-    }
-    assert!(
-        not_listed.is_empty(),
-        "a verdict row cannot be read, yet the card is not listed: {not_listed:#?}"
-    );
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// SPEC-20261126-audit-needed-current-head AC-5 (REQ-5): the session that holds a resubmitted

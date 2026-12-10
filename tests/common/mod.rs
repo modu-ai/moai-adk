@@ -9,6 +9,7 @@ pub mod pty;
 pub mod screens;
 use moai_cli::forge::transport::{Exchange, HttpRequest, HttpResponse};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// The `moai` executable this build produced: the public name every test runs (#2792 R4).
 /// One place names it, so a later rename touches this line and not every test.
@@ -254,6 +255,40 @@ pub fn copy_executable(src: &Path, dest: &Path) {
     #[cfg(not(unix))]
     {
         std::fs::copy(src, dest).unwrap();
+    }
+}
+
+/// Waits until the wall-clock second is strictly later than the second of `t`, polling
+/// every 25 ms. Receipts and ledger events carry second-resolution timestamps, so a test
+/// that records an event and then starts a child that must read it as older waits for the
+/// clock to pass it instead of sleeping a fixed 1.1 s: the property (the next read sits in
+/// a later second) is identical and the cost is only the real gap. A clock that cannot be
+/// read falls back to the old fixed sleep; 10 s without the second advancing is a panic.
+#[allow(dead_code)] // only the participation tests wait out the recorded second
+pub fn wait_second_after(t: SystemTime) {
+    let started = SystemTime::now();
+    loop {
+        let now = SystemTime::now();
+        match now.duration_since(t) {
+            // The clock sits before `t` (it went backwards past it): the fixed sleep waits
+            // long enough whatever the clock did, so keep it as the fallback.
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(1100));
+                return;
+            }
+            Ok(elapsed) => {
+                if elapsed >= Duration::from_secs(1) {
+                    return;
+                }
+            }
+        }
+        if let Ok(waited) = now.duration_since(started) {
+            assert!(
+                waited < Duration::from_secs(10),
+                "wait_second_after: 10 s without the clock passing the recorded second"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 

@@ -1420,10 +1420,12 @@ fn the_earlier_test_machine_name_is_not_read() {
 /// information only. A machine without those readings (Linux) keeps the swap rule.
 #[test]
 fn macos_is_judged_on_memory_pressure_not_swap() {
-    let m = tempfile::tempdir().unwrap();
-    let ran = m.path().join("ran");
-    let touch = format!("touch '{}'", ran.display());
-    for (machine, file, extra, starts, says) in [
+    // The rows share nothing: each row gets its own tempdir with its own `ran` marker, so
+    // they run side by side and no row reads another row's marker; every assertion stays
+    // inside its own row thread.
+    // @cc:careful a new row must keep its own tempdir and `ran` marker path — a shared
+    // marker lets a parallel row read another row's `ran`.
+    let rows = [
         // The measured machine of 2026-11-17 starts.
         (
             "free_gb=1000,swap_pct=99,pressure=2,mem_free_pct=37",
@@ -1571,43 +1573,70 @@ fn macos_is_judged_on_memory_pressure_not_swap() {
             true,
             &[][..],
         ),
-    ] {
-        let _ = fs::remove_file(&ran);
-        let d = tempfile::tempdir().unwrap();
-        let slots = d.path().join("slots");
-        if let Some(body) = file {
-            fs::create_dir_all(&slots).unwrap();
-            fs::write(slots.join("limits.json"), body).unwrap();
+    ];
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (machine, file, extra, starts, says) in rows {
+            handles.push((
+                machine,
+                s.spawn(move || {
+                    let d = tempfile::tempdir().unwrap();
+                    let ran = d.path().join("ran");
+                    let slots = d.path().join("slots");
+                    if let Some(body) = file {
+                        fs::create_dir_all(&slots).unwrap();
+                        fs::write(slots.join("limits.json"), body).unwrap();
+                    }
+                    let touch = format!("touch '{}'", ran.display());
+                    let mut c = Command::new(EXE);
+                    c.env("MOAI_TEST_MACHINE", machine)
+                        .args([
+                            "heavy-slot-acquire",
+                            "--max",
+                            "1",
+                            "--name",
+                            "lane-p",
+                            "--dir",
+                        ])
+                        .arg(&slots)
+                        .args(extra)
+                        .args(["--", "sh", "-c", &touch]);
+                    let out = run(c);
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    for want in says {
+                        assert!(err.contains(want), "{machine} {extra:?}: {err}");
+                    }
+                    if starts {
+                        assert_eq!(out.status.code(), Some(0), "{machine}: {}", text(&out));
+                        assert!(ran.exists(), "{machine}");
+                        assert!(!err.contains("swap use"), "{machine}: {err}");
+                    } else {
+                        assert_eq!(out.status.code(), Some(75), "{machine}: {}", text(&out));
+                        assert!(err.contains("lane-p not started"), "{machine}: {err}");
+                        assert!(!ran.exists(), "{machine}: ran anyway");
+                        assert!(!slots.join("slot-0").exists(), "{machine}: slot written");
+                    }
+                }),
+            ));
         }
-        let mut c = Command::new(EXE);
-        c.env("MOAI_TEST_MACHINE", machine)
-            .args([
-                "heavy-slot-acquire",
-                "--max",
-                "1",
-                "--name",
-                "lane-p",
-                "--dir",
-            ])
-            .arg(&slots)
-            .args(extra)
-            .args(["--", "sh", "-c", &touch]);
-        let out = run(c);
-        let err = String::from_utf8_lossy(&out.stderr);
-        for want in says {
-            assert!(err.contains(want), "{machine} {extra:?}: {err}");
+        let mut failed = Vec::new();
+        for (machine, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{machine}: {detail}"));
+            }
         }
-        if starts {
-            assert_eq!(out.status.code(), Some(0), "{machine}: {}", text(&out));
-            assert!(ran.exists(), "{machine}");
-            assert!(!err.contains("swap use"), "{machine}: {err}");
-        } else {
-            assert_eq!(out.status.code(), Some(75), "{machine}: {}", text(&out));
-            assert!(err.contains("lane-p not started"), "{machine}: {err}");
-            assert!(!ran.exists(), "{machine}: ran anyway");
-            assert!(!slots.join("slot-0").exists(), "{machine}: slot written");
-        }
-    }
+        assert!(
+            failed.is_empty(),
+            "{} failing row(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// A slot folder with only `limits.json` in it (the folder the next caller reads).
@@ -1704,7 +1733,7 @@ fn limited(slots: &Path, machine: &str, flags: &[&str], ran: &Path) -> Command {
 fn a_limits_file_beside_the_slots_wins_when_stricter() {
     let m = tempfile::tempdir().unwrap();
     let ran = m.path().join("ran");
-    for (file, flags, refused, starts, says) in [
+    let pairs = [
         // The file's 50 GB beats the caller's 0.
         (
             r#"{"min_free_gb":50}"#,
@@ -1737,35 +1766,67 @@ fn a_limits_file_beside_the_slots_wins_when_stricter() {
             "free_gb=1000,swap_pct=80",
             "swap use 81% is above 80%",
         ),
-    ] {
-        let (_d, slots) = limits_dir(file);
-        let _ = fs::remove_file(&ran);
-        let out = run(limited(&slots, refused, flags, &ran));
-        assert_eq!(
-            out.status.code(),
-            Some(75),
-            "{file} {flags:?}: {}",
-            text(&out)
-        );
+    ];
+    // The pairs share nothing (each pair builds its own slots folder and its own `ran`
+    // marker), so they run side by side; the refused run and the passing run of one pair
+    // share that pair's folder, so they stay serial inside their thread.
+    // @cc:careful the two runs of a pair share the pair's slots folder and marker and must
+    // stay in one thread; only whole pairs are independent.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (file, flags, refused, starts, says) in pairs {
+            handles.push((
+                (file, flags),
+                s.spawn(move || {
+                    let (_d, slots) = limits_dir(file);
+                    let pair = tempfile::tempdir().unwrap();
+                    let ran = pair.path().join("ran");
+                    let out = run(limited(&slots, refused, flags, &ran));
+                    assert_eq!(
+                        out.status.code(),
+                        Some(75),
+                        "{file} {flags:?}: {}",
+                        text(&out)
+                    );
+                    assert!(
+                        text(&out).contains(says),
+                        "{file} {flags:?}: {}",
+                        text(&out)
+                    );
+                    assert!(!ran.exists(), "{file} {flags:?}: ran anyway");
+                    assert!(
+                        !slots.join("slot-0").exists(),
+                        "{file} {flags:?}: slot written"
+                    );
+                    let out = run(limited(&slots, starts, flags, &ran));
+                    assert_eq!(
+                        out.status.code(),
+                        Some(0),
+                        "{file} {flags:?}: {}",
+                        text(&out)
+                    );
+                    assert!(ran.exists(), "{file} {flags:?}: did not run");
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for ((file, flags), h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{file} {flags:?}: {detail}"));
+            }
+        }
         assert!(
-            text(&out).contains(says),
-            "{file} {flags:?}: {}",
-            text(&out)
+            failed.is_empty(),
+            "{} failing pair(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        assert!(!ran.exists(), "{file} {flags:?}: ran anyway");
-        assert!(
-            !slots.join("slot-0").exists(),
-            "{file} {flags:?}: slot written"
-        );
-        let out = run(limited(&slots, starts, flags, &ran));
-        assert_eq!(
-            out.status.code(),
-            Some(0),
-            "{file} {flags:?}: {}",
-            text(&out)
-        );
-        assert!(ran.exists(), "{file} {flags:?}: did not run");
-    }
+    });
     // A file looser than the caller's flag says so on stderr and uses the file's value.
     let (_d, slots) = limits_dir(r#"{"min_free_gb":50}"#);
     let out = run(limited(&slots, ROOMY, &["--min-free-gb", "0"], &ran));
@@ -3466,46 +3527,78 @@ fn without_sccache_on_the_path_the_slot_starts_nothing() {
 /// no wrapper reaches any of them, while the same command without one does.
 #[test]
 fn a_release_profile_build_in_any_spelling_does_not_get_the_wrapper() {
-    for flags in [
-        vec!["--release"],
-        vec!["-r"],
-        vec!["--profile", "release"],
-        vec!["--profile=release"],
-        vec!["--profile", "dist"],
-    ] {
-        let tools = cache_tools();
-        let env_log = tools.path().join("cargo.env");
-        let d = tempfile::tempdir().unwrap();
-        let mut command = vec!["cargo", "build"];
-        command.extend(flags.iter().copied());
-        let mut c = acquire(d.path(), "1", "user", &command);
-        let real_path = std::env::var_os("PATH").unwrap_or_default();
-        let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
-        c.env("PATH", fake);
-        let out = run(c);
-        assert!(out.status.success(), "{flags:?}: {}", text(&out));
-        assert_eq!(
-            wrapper_of(&env_log),
-            None,
-            "a release build in {flags:?} got the wrapper"
-        );
+    // The same command without the release spelling keeps the cache: the refusal is
+    // about the profile, not about the build command. Its assertions are identical in
+    // every spelling, so this control runs once, outside the loop.
+    let tools = cache_tools();
+    let env_log = tools.path().join("cargo.env");
+    let d = tempfile::tempdir().unwrap();
+    let mut c = acquire(d.path(), "1", "user", &["cargo", "build"]);
+    let real_path = std::env::var_os("PATH").unwrap_or_default();
+    let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+    c.env("PATH", fake);
+    let out = run(c);
+    assert!(out.status.success(), "{}", text(&out));
+    let wrapper = wrapper_of(&env_log).expect("the plain build lost the wrapper");
+    assert!(
+        wrapper.contains(&tools.path().join("sccache").display().to_string()),
+        "the plain build lost the wrapper path: {wrapper}"
+    );
 
-        // The same command without the release spelling keeps the cache: the refusal is
-        // about the profile, not about the build command.
-        let tools = cache_tools();
-        let env_log = tools.path().join("cargo.env");
-        let d = tempfile::tempdir().unwrap();
-        let mut c = acquire(d.path(), "1", "user", &["cargo", "build"]);
-        let fake = format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
-        c.env("PATH", fake);
-        let out = run(c);
-        assert!(out.status.success(), "{}", text(&out));
-        let wrapper = wrapper_of(&env_log).expect("the plain build lost the wrapper");
+    // The spellings share nothing (each builds its own cache tools and slot folder), so
+    // they run side by side; every assertion stays inside its own case thread.
+    // @cc:careful a spelling case must keep its own cache_tools() and slot folder: the
+    // stand-in cargo writes its environment dump under its own tempdir.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for flags in [
+            vec!["--release"],
+            vec!["-r"],
+            vec!["--profile", "release"],
+            vec!["--profile=release"],
+            vec!["--profile", "dist"],
+        ] {
+            handles.push((
+                flags.clone(),
+                s.spawn(move || {
+                    let tools = cache_tools();
+                    let env_log = tools.path().join("cargo.env");
+                    let d = tempfile::tempdir().unwrap();
+                    let mut command = vec!["cargo", "build"];
+                    command.extend(flags.iter().copied());
+                    let mut c = acquire(d.path(), "1", "user", &command);
+                    let real_path = std::env::var_os("PATH").unwrap_or_default();
+                    let fake =
+                        format!("{}:{}", tools.path().display(), real_path.to_string_lossy());
+                    c.env("PATH", fake);
+                    let out = run(c);
+                    assert!(out.status.success(), "{flags:?}: {}", text(&out));
+                    assert_eq!(
+                        wrapper_of(&env_log),
+                        None,
+                        "a release build in {flags:?} got the wrapper"
+                    );
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (flags, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{flags:?}: {detail}"));
+            }
+        }
         assert!(
-            wrapper.contains(&tools.path().join("sccache").display().to_string()),
-            "the plain build lost the wrapper path: {wrapper}"
+            failed.is_empty(),
+            "{} failing release spelling(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-    }
+    });
 }
 
 /// AC-9 (REQ-1, REQ-4, REQ-5, REQ-9, REQ-12 of SPEC-20261206-slot-share): the module documentation

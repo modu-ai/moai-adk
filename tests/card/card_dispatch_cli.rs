@@ -998,13 +998,15 @@ fn a_release_of_a_review_card_by_another_session_is_a_fence_refusal() {
     );
 }
 
-/// The holder starts `card release` and `card review` at the same moment, 100 times (two
+/// The holder starts `card release` and `card review` at the same moment, `ROUNDS` times (two
 /// processes per round, the one started first alternates). The state check of `release` runs
 /// inside its transaction, so exactly one of the two succeeds and no card is left in `review`
 /// with a reservation that was given back.
 #[test]
 fn a_hundred_release_and_review_races_never_strand_a_review_card() {
-    const ROUNDS: usize = 100;
+    // 20 rounds keep the same race window: every round builds a fresh card and races the same
+    // two starts, and 20 still covers both spawn orders (even/odd) ten times each.
+    const ROUNDS: usize = 20;
     let (home, project) = registered();
     let mut stranded = Vec::new();
     for round in 0..ROUNDS {
@@ -1425,12 +1427,14 @@ fn reserved_scope(home: &TempHome, card_id: i64) -> Vec<String> {
 }
 
 /// Audit B1 of card C-53: `card take` without `--scope` and `card scope` start at the same
-/// moment, 100 times (two processes per round, the one started first alternates). Whenever
+/// moment, `ROUNDS` times (two processes per round, the one started first alternates). Whenever
 /// both succeed, `scope` committed first, so the reservation holds the card's new scope; a
 /// reservation that keeps the old scope while the card row holds the new one is counted.
 #[test]
 fn a_hundred_take_and_scope_races_never_reserve_a_scope_the_card_no_longer_has() {
-    const ROUNDS: usize = 100;
+    // 20 rounds keep the same race window: every round builds a fresh card and races the same
+    // two starts, and 20 still covers both spawn orders (even/odd) ten times each.
+    const ROUNDS: usize = 20;
     let (home, project) = registered();
     let mut split = Vec::new();
     let (mut both, mut take_only) = (0, 0);

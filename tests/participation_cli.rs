@@ -561,6 +561,7 @@ mod update {
         let preview = piped(&fx, &["update", "--json"]);
         let digest = preview["plan_digest"].as_str().unwrap().to_string();
         let applied = piped(&fx, &["update", "--confirm", &digest, "--json"]);
+        let applied_at = std::time::SystemTime::now();
         assert_eq!(applied["mode"], "applied", "{applied}");
         // A saved model setting keeps the model step shut, so no other question stands between
         // the rows and the participation question.
@@ -572,7 +573,7 @@ mod update {
         )
         .unwrap();
         // Receipts carry second-resolution timestamps.
-        std::thread::sleep(std::time::Duration::from_millis(1100));
+        common::wait_second_after(applied_at);
         assert!(
             !recorded_file(&fx).exists(),
             "fixture: nothing recorded yet"
@@ -617,8 +618,8 @@ mod update {
     /// case record on, every other answer records off, and the end of input records nothing.
     #[test]
     fn update_asks_once_before_the_notice_and_records_the_answer() {
-        for (answer, want) in [
-            (&b"\n"[..], Some("on")),
+        let cases: [(&[u8], Option<&str>); 8] = [
+            (b"\n", Some("on")),
             (b"y\n", Some("on")),
             (b"YES\n", Some("on")),
             (b"  Yes  \n", Some("on")),
@@ -626,31 +627,62 @@ mod update {
             (b"no\n", Some("off")),
             (b"maybe\n", Some("off")),
             (b"\x04", None),
-        ] {
-            let fx = installed();
-            let screen = watched(&fx, &["update"], &[]).answer(answer).run();
-            let case = format!("answer {answer:?}");
-            assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
-            assert_eq!(screen.text.matches(QUESTION_EN).count(), 1, "{case}");
+        ];
+        // The cases share nothing (each builds its own fixture in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for (answer, want) in cases {
+                handles.push((
+                    answer,
+                    s.spawn(move || {
+                        let fx = installed();
+                        let screen = watched(&fx, &["update"], &[]).answer(answer).run();
+                        let case = format!("answer {answer:?}");
+                        assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
+                        assert_eq!(screen.text.matches(QUESTION_EN).count(), 1, "{case}");
+                        assert!(
+                            position(&screen, QUESTION_EN) < position(&screen, DOCS),
+                            "{case}: the question comes before the notice:\n{}",
+                            screen.text
+                        );
+                        match (want, recorded(&fx)) {
+                            (Some(word), Some(file)) => assert!(
+                                file.contains(&format!("\"enabled\":{}", word == "on")),
+                                "{case}: {file}"
+                            ),
+                            (None, None) => {}
+                            (want, got) => {
+                                panic!("{case}: wanted {want:?}, the file holds {got:?}")
+                            }
+                        }
+                        // The question is asked once: the next run has an answer, or asks again
+                        // after EOF.
+                        if want.is_some() {
+                            let again = watched(&fx, &["update"], &[]).run();
+                            assert!(!again.text.contains(QUESTION_EN), "{case}: {}", again.text);
+                        }
+                    }),
+                ));
+            }
+            let mut failed = Vec::new();
+            for (answer, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("answer {answer:?}: {detail}"));
+                }
+            }
             assert!(
-                position(&screen, QUESTION_EN) < position(&screen, DOCS),
-                "{case}: the question comes before the notice:\n{}",
-                screen.text
+                failed.is_empty(),
+                "{} failing answer case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
             );
-            match (want, recorded(&fx)) {
-                (Some(word), Some(file)) => assert!(
-                    file.contains(&format!("\"enabled\":{}", word == "on")),
-                    "{case}: {file}"
-                ),
-                (None, None) => {}
-                (want, got) => panic!("{case}: wanted {want:?}, the file holds {got:?}"),
-            }
-            // The question is asked once: the next run has an answer, or asks again after EOF.
-            if want.is_some() {
-                let again = watched(&fx, &["update"], &[]).run();
-                assert!(!again.text.contains(QUESTION_EN), "{case}: {}", again.text);
-            }
-        }
+        });
     }
 
     /// REQ-26: the question and the notice speak the language the notice settled.
@@ -681,50 +713,81 @@ mod update {
     /// when the run is no person's, or when the update did not end finished.
     #[test]
     fn update_asks_nothing_when_it_must_not() {
-        // An answer is already recorded: it stays and no question is asked.
-        let fx = installed();
-        piped(&fx, &["participation", "off"]);
-        let screen = watched(&fx, &["update"], &[]).run();
-        assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
-        assert!(screen.text.contains(DOCS), "{}", screen.text);
-        assert!(recorded(&fx).unwrap().contains("\"enabled\":false"));
-
-        // Runs that are no person's, each in a HOME with no answer.
-        let fx = installed();
-        let silent: [SilentCase; 6] = [
-            ("pipe", &["update"], vec![], true),
-            ("--json", &["update", "--json"], vec![], false),
-            ("quiet", &["update"], vec![("MOAI_OUTPUT", "quiet")], false),
-            ("CI", &["update"], vec![("CI", "1")], false),
-            ("CLAUDECODE", &["update"], vec![("CLAUDECODE", "1")], false),
-            (
-                "agent child",
-                &["update"],
-                vec![("CLAUDE_CODE_CHILD_SESSION", "1")],
-                false,
-            ),
-        ];
-        for (case, args, env, no_terminal_stdin) in silent {
-            let mut t = watched(&fx, args, &env);
-            if no_terminal_stdin {
-                t = t.stdin_not_a_terminal();
+        // The units share nothing (each builds its own fixture in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own unit thread.
+        std::thread::scope(|s| {
+            // An answer is already recorded: it stays and no question is asked.
+            let recorded_stays = s.spawn(|| {
+                let fx = installed();
+                piped(&fx, &["participation", "off"]);
+                let screen = watched(&fx, &["update"], &[]).run();
+                assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
+                assert!(screen.text.contains(DOCS), "{}", screen.text);
+                assert!(recorded(&fx).unwrap().contains("\"enabled\":false"));
+            });
+            // Runs that are no person's, each in a HOME with no answer of its own.
+            let silent: [SilentCase; 6] = [
+                ("pipe", &["update"], vec![], true),
+                ("--json", &["update", "--json"], vec![], false),
+                ("quiet", &["update"], vec![("MOAI_OUTPUT", "quiet")], false),
+                ("CI", &["update"], vec![("CI", "1")], false),
+                ("CLAUDECODE", &["update"], vec![("CLAUDECODE", "1")], false),
+                (
+                    "agent child",
+                    &["update"],
+                    vec![("CLAUDE_CODE_CHILD_SESSION", "1")],
+                    false,
+                ),
+            ];
+            let mut handles = vec![("recorded answer stays", recorded_stays)];
+            for (case, args, env, no_terminal_stdin) in silent {
+                handles.push((
+                    case,
+                    s.spawn(move || {
+                        let fx = installed();
+                        let mut t = watched(&fx, args, &env);
+                        if no_terminal_stdin {
+                            t = t.stdin_not_a_terminal();
+                        }
+                        let screen = t.run();
+                        assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
+                        assert!(
+                            !screen.text.contains(QUESTION_EN),
+                            "{case}: {}",
+                            screen.text
+                        );
+                        assert_eq!(recorded(&fx), None, "{case}");
+                    }),
+                ));
             }
-            let screen = t.run();
-            assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
-            assert!(
-                !screen.text.contains(QUESTION_EN),
-                "{case}: {}",
-                screen.text
-            );
-            assert_eq!(recorded(&fx), None, "{case}");
-        }
+            // A run that ends with a question left to the person is not finished: an apply answered
+            // with no ends without the notice and without the participation question.
+            let unfinished = s.spawn(|| {
+                let fx = release_layout();
+                let screen = watched(&fx, &["update"], &[]).answer(b"n\n").run();
+                assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
+                assert!(!screen.text.contains(DOCS), "{}", screen.text);
+                assert_eq!(recorded(&fx), None);
+            });
+            handles.push(("unfinished apply", unfinished));
 
-        // A run that ends with a question left to the person is not finished: an apply answered
-        // with no ends without the notice and without the participation question.
-        let fx = release_layout();
-        let screen = watched(&fx, &["update"], &[]).answer(b"n\n").run();
-        assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
-        assert!(!screen.text.contains(DOCS), "{}", screen.text);
-        assert_eq!(recorded(&fx), None);
+            let mut failed = Vec::new();
+            for (case, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{case}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing unit(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 }

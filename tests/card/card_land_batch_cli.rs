@@ -1213,63 +1213,90 @@ fn clean_merge(w: &World, ours: &str, side: &str) -> String {
 /// the other card or on an earlier commit of it, and the other card's file lands.
 #[test]
 fn specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped() {
-    let mut problems = Vec::new();
-    for on_the_head in [true, false] {
-        for specless_first in [false, true] {
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (on_the_head, specless_first) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
             let label = format!("on_the_head={on_the_head} specless_first={specless_first}");
-            let w = World::new();
-            let a = w.review_card("apps/a/");
-            let b = w.review_card_linked("apps/b/", None);
-            let other = w.review_card("apps/other/");
-            let floor = w.lane("src/gate_fixture.rs", "ok\n");
-            let h_a = put_on(
-                &w.project,
-                &floor,
-                "notes/a.md",
-                "ok\n",
-                &signed("the lane change", S_A),
-            );
-            let stood_on = if on_the_head { &h_a } else { &floor };
-            let undo = commit_tree_of(&w, &w.c0, &[stood_on], "take the floor change back");
-            let h_b = put_on(
-                &w.project,
-                &undo,
-                "notes/b.md",
-                "ok\n",
-                &signed("the lane change", S_A),
-            );
-            let h_other = w.lane("notes/other.md", "ok\n");
-            w.pass(&a, &h_a);
-            w.pass(&b, &h_b);
-            w.pass(&other, &h_other);
-            let check = w.script("check.sh", CHECK);
-            let mut pairs = vec![(a.as_str(), h_a.as_str()), (b.as_str(), h_b.as_str())];
-            if specless_first {
-                pairs.reverse();
-            }
-            pairs.push((other.as_str(), h_other.as_str()));
-            let r = result(&w.batch(&pairs, &check));
-            let reason = r["dropped"][0]["reason"].as_str().unwrap_or_default();
-            let dropped_ok = r["dropped"].as_array().map(Vec::len) == Some(1)
-                && r["dropped"][0]["card"] == json!(&b)
-                && reason.contains("changes tier 2 floor paths")
-                && reason.contains(FLOOR_JOIN);
-            let files = git(&w.project, &["ls-tree", "-r", "--name-only", &w.integ()]);
-            if !dropped_ok {
-                problems.push(format!("{label}: dropped {}", r["dropped"]));
-            }
-            if !files.lines().any(|f| f == "src/gate_fixture.rs") {
-                problems.push(format!("{label}: the floor file is not on the branch"));
-            }
-            if w.state(&b) == "done" {
-                problems.push(format!("{label}: the card with no SPEC was closed"));
-            }
-            if w.state(&a) != "done" || w.state(&other) != "done" {
-                problems.push(format!("{label}: a card with a SPEC did not land: {r}"));
+            handles.push((
+                label.clone(),
+                s.spawn(move || {
+                    let mut problems = Vec::new();
+                    let w = World::new();
+                    let a = w.review_card("apps/a/");
+                    let b = w.review_card_linked("apps/b/", None);
+                    let other = w.review_card("apps/other/");
+                    let floor = w.lane("src/gate_fixture.rs", "ok\n");
+                    let h_a = put_on(
+                        &w.project,
+                        &floor,
+                        "notes/a.md",
+                        "ok\n",
+                        &signed("the lane change", S_A),
+                    );
+                    let stood_on = if on_the_head { &h_a } else { &floor };
+                    let undo = commit_tree_of(&w, &w.c0, &[stood_on], "take the floor change back");
+                    let h_b = put_on(
+                        &w.project,
+                        &undo,
+                        "notes/b.md",
+                        "ok\n",
+                        &signed("the lane change", S_A),
+                    );
+                    let h_other = w.lane("notes/other.md", "ok\n");
+                    w.pass(&a, &h_a);
+                    w.pass(&b, &h_b);
+                    w.pass(&other, &h_other);
+                    let check = w.script("check.sh", CHECK);
+                    let mut pairs = vec![(a.as_str(), h_a.as_str()), (b.as_str(), h_b.as_str())];
+                    if specless_first {
+                        pairs.reverse();
+                    }
+                    pairs.push((other.as_str(), h_other.as_str()));
+                    let r = result(&w.batch(&pairs, &check));
+                    let reason = r["dropped"][0]["reason"].as_str().unwrap_or_default();
+                    let dropped_ok = r["dropped"].as_array().map(Vec::len) == Some(1)
+                        && r["dropped"][0]["card"] == json!(&b)
+                        && reason.contains("changes tier 2 floor paths")
+                        && reason.contains(FLOOR_JOIN);
+                    let files = git(&w.project, &["ls-tree", "-r", "--name-only", &w.integ()]);
+                    if !dropped_ok {
+                        problems.push(format!("{label}: dropped {}", r["dropped"]));
+                    }
+                    if !files.lines().any(|f| f == "src/gate_fixture.rs") {
+                        problems.push(format!("{label}: the floor file is not on the branch"));
+                    }
+                    if w.state(&b) == "done" {
+                        problems.push(format!("{label}: the card with no SPEC was closed"));
+                    }
+                    if w.state(&a) != "done" || w.state(&other) != "done" {
+                        problems.push(format!("{label}: a card with a SPEC did not land: {r}"));
+                    }
+                    assert!(problems.is_empty(), "{}", problems.join("\n"));
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (label, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{label}: {detail}"));
             }
         }
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1): a SPEC-less head whose branch merged an
@@ -1823,26 +1850,53 @@ fn scans_the_wide_run_of_this_program_covers_the_scans_and_lands_every_head() {
 /// failed summary cover no scan, so enforce mode refuses each head for the missing scan receipt.
 #[test]
 fn scans_a_check_without_a_full_pass_summary_covers_nothing() {
-    for (why, script) in [
-        ("no summary", CHECK.to_string()),
-        (
-            "a card run",
-            summary_script(" selection=card scans=listed:1", "PASS"),
-        ),
-        ("a failed run", summary_script(" scans=listed:1", "FAIL")),
-    ] {
-        let w = enforcing();
-        let cards = w.three(None);
-        let before = w.integ();
-        let check = w.script("check.sh", &script);
-        let r = result(&w.batch(&pairs(&cards), &check));
-        assert!(r["landed"].as_array().unwrap().is_empty(), "{why}: {r}");
-        assert_eq!(names(&r["dropped"]).len(), 3, "{why}: {r}");
-        for (card, _) in &cards {
-            assert!(reason_of(&r, card).contains("scans_missing"), "{why}: {r}");
+    // The cases share nothing (each builds its own enforce-mode world in its own temporary
+    // HOME), so they run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (why, script) in [
+            ("no summary", CHECK.to_string()),
+            (
+                "a card run",
+                summary_script(" selection=card scans=listed:1", "PASS"),
+            ),
+            ("a failed run", summary_script(" scans=listed:1", "FAIL")),
+        ] {
+            handles.push((
+                why,
+                s.spawn(move || {
+                    let w = enforcing();
+                    let cards = w.three(None);
+                    let before = w.integ();
+                    let check = w.script("check.sh", &script);
+                    let r = result(&w.batch(&pairs(&cards), &check));
+                    assert!(r["landed"].as_array().unwrap().is_empty(), "{why}: {r}");
+                    assert_eq!(names(&r["dropped"]).len(), 3, "{why}: {r}");
+                    for (card, _) in &cards {
+                        assert!(reason_of(&r, card).contains("scans_missing"), "{why}: {r}");
+                    }
+                    assert_eq!(w.integ(), before, "{why}");
+                }),
+            ));
         }
-        assert_eq!(w.integ(), before, "{why}");
-    }
+        let mut failed = Vec::new();
+        for (why, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{why}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// REQ-22 (audit N6): the check program has no flag; the command line refuses `--check-cmd`.
@@ -2118,40 +2172,94 @@ mod floor_bases {
     /// whichever merge base git names first.
     #[test]
     fn card_land_refuses_a_floor_change_one_merge_base_hides() {
-        for hidden in [false, true] {
-            let w = World::new();
-            let card = w.review_card("apps/two/");
-            let (tip, head) = criss_cross(&w, hidden);
-            pass_without_receipt(&w, &card, &head);
-            let (code, answer) = land(&w, &card, &tip, &head);
-            assert_ne!(code, Some(0), "hidden={hidden}: {answer}");
-            assert!(answer.contains("tier 2"), "hidden={hidden}: {answer}");
-            assert_eq!(w.integ(), tip, "hidden={hidden}");
-            assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
-            assert_eq!(w.state(&card), "review", "hidden={hidden}");
-        }
+        // The cases share nothing (each builds its own world in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for hidden in [false, true] {
+                handles.push((
+                    format!("hidden={hidden}"),
+                    s.spawn(move || {
+                        let w = World::new();
+                        let card = w.review_card("apps/two/");
+                        let (tip, head) = criss_cross(&w, hidden);
+                        pass_without_receipt(&w, &card, &head);
+                        let (code, answer) = land(&w, &card, &tip, &head);
+                        assert_ne!(code, Some(0), "hidden={hidden}: {answer}");
+                        assert!(answer.contains("tier 2"), "hidden={hidden}: {answer}");
+                        assert_eq!(w.integ(), tip, "hidden={hidden}");
+                        assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
+                        assert_eq!(w.state(&card), "review", "hidden={hidden}");
+                    }),
+                ));
+            }
+            let mut failed = Vec::new();
+            for (name, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{name}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 
     /// `card land-batch` drops that head for the same reason and lands the other one.
     #[test]
     fn land_batch_drops_a_floor_change_one_merge_base_hides() {
-        for hidden in [false, true] {
-            let w = World::new();
-            let card = w.review_card("apps/two/");
-            let named = w.review_card("apps/named/");
-            let (_tip, head) = criss_cross(&w, hidden);
-            let other = w.lane("notes/named.md", "ok\n");
-            pass_without_receipt(&w, &card, &head);
-            w.pass(&named, &other);
-            let check = w.script("check.sh", CHECK);
-            let r = result(&w.batch(&[(&card, &head), (&named, &other)], &check));
-            let dropped = r["dropped"].to_string();
-            assert!(dropped.contains(&card), "hidden={hidden}: {r}");
-            assert!(dropped.contains("tier 2"), "hidden={hidden}: {r}");
-            assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
-            assert_eq!(w.state(&card), "review", "hidden={hidden}");
-            assert_eq!(w.state(&named), "done", "hidden={hidden}: {r}");
-        }
+        // The cases share nothing (each builds its own world in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for hidden in [false, true] {
+                handles.push((
+                    format!("hidden={hidden}"),
+                    s.spawn(move || {
+                        let w = World::new();
+                        let card = w.review_card("apps/two/");
+                        let named = w.review_card("apps/named/");
+                        let (_tip, head) = criss_cross(&w, hidden);
+                        let other = w.lane("notes/named.md", "ok\n");
+                        pass_without_receipt(&w, &card, &head);
+                        w.pass(&named, &other);
+                        let check = w.script("check.sh", CHECK);
+                        let r = result(&w.batch(&[(&card, &head), (&named, &other)], &check));
+                        let dropped = r["dropped"].to_string();
+                        assert!(dropped.contains(&card), "hidden={hidden}: {r}");
+                        assert!(dropped.contains("tier 2"), "hidden={hidden}: {r}");
+                        assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
+                        assert_eq!(w.state(&card), "review", "hidden={hidden}");
+                        assert_eq!(w.state(&named), "done", "hidden={hidden}: {r}");
+                    }),
+                ));
+            }
+            let mut failed = Vec::new();
+            for (name, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{name}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 
     /// The same refusal when a rename on the tip carries the head's edit into a floor path.
@@ -2215,23 +2323,50 @@ mod floor_bases {
     /// What the floor answers for it depends on the base git names; both answers are recorded here.
     #[test]
     fn a_continuation_head_is_judged_by_the_merge_base_git_names() {
-        for names_t1 in [true, false] {
-            let w = World::new();
-            let card = w.review_card("apps/two/");
-            let (tip, head) = continuation(&w, names_t1);
-            pass_without_receipt(&w, &card, &head);
-            let (code, answer) = land(&w, &card, &tip, &head);
-            if names_t1 {
-                assert_eq!(code, Some(0), "{answer}");
-                assert_eq!(w.state(&card), "done");
-                assert_eq!(file_on_integ(&w, "notes/z.md"), "z");
-            } else {
-                assert_ne!(code, Some(0), "{answer}");
-                assert!(answer.contains("tier 2"), "{answer}");
-                assert_eq!(w.integ(), tip);
+        // The cases share nothing (each builds its own world in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for names_t1 in [true, false] {
+                handles.push((
+                    format!("names_t1={names_t1}"),
+                    s.spawn(move || {
+                        let w = World::new();
+                        let card = w.review_card("apps/two/");
+                        let (tip, head) = continuation(&w, names_t1);
+                        pass_without_receipt(&w, &card, &head);
+                        let (code, answer) = land(&w, &card, &tip, &head);
+                        if names_t1 {
+                            assert_eq!(code, Some(0), "{answer}");
+                            assert_eq!(w.state(&card), "done");
+                            assert_eq!(file_on_integ(&w, "notes/z.md"), "z");
+                        } else {
+                            assert_ne!(code, Some(0), "{answer}");
+                            assert!(answer.contains("tier 2"), "{answer}");
+                            assert_eq!(w.integ(), tip);
+                        }
+                        assert_eq!(file_on_integ(&w, FLOOR), "t", "names_t1={names_t1}");
+                    }),
+                ));
             }
-            assert_eq!(file_on_integ(&w, FLOOR), "t", "names_t1={names_t1}");
-        }
+            let mut failed = Vec::new();
+            for (name, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{name}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 }
 
@@ -2398,19 +2533,46 @@ fn receipt_a_receipt_that_does_not_qualify_leaves_the_check_to_run() {
             w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
         }),
     ];
-    for (name, make) in cases {
-        let w = World::new();
-        let cards = w.stack();
-        make(&w, &cards);
-        let check = w.script("check.sh", CHECK);
-        let r = result(&w.batch(&pairs(&cards), &check));
-        assert_eq!(names(&r["landed"]).len(), 2, "{name}: {r}");
-        assert_eq!(r["checks_run"], json!(1), "{name}: {r}");
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (name, make) in cases {
+            handles.push((
+                name,
+                s.spawn(move || {
+                    let w = World::new();
+                    let cards = w.stack();
+                    make(&w, &cards);
+                    let check = w.script("check.sh", CHECK);
+                    let r = result(&w.batch(&pairs(&cards), &check));
+                    assert_eq!(names(&r["landed"]).len(), 2, "{name}: {r}");
+                    assert_eq!(r["checks_run"], json!(1), "{name}: {r}");
+                    assert!(
+                        r["receipts_used"].as_array().unwrap().is_empty(),
+                        "{name}: {r}"
+                    );
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
         assert!(
-            r["receipts_used"].as_array().unwrap().is_empty(),
-            "{name}: {r}"
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-    }
+    });
 }
 
 /// REQ-16: a tip that is not the base of the first receipt leaves the check to run: the heads are
@@ -2764,20 +2926,27 @@ fn slot_a_refused_slot_stops_the_batch_and_lands_nothing() {
 /// without `--min-free-gb`; the batch used to fix 50 and ignore the file.
 #[test]
 fn the_wide_check_floor_follows_limits_json() {
-    // (floor the file names, free disk in GB, whether the check starts)
-    for (file_floor, free_gb, starts) in [
-        (Some(0), 41, true),
-        (Some(45), 46, true),
-        (Some(45), 41, false),
-        (None, 49, false),
-        (None, 50, true),
-    ] {
-        let w = World::new();
-        let cards = w.two();
-        w.fake_cargo();
-        let slots = w.slots(2);
-        let file = slots.join(moai_cli::heavy_slot::LIMITS_FILE);
-        match file_floor {
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // (floor the file names, free disk in GB, whether the check starts)
+        for (file_floor, free_gb, starts) in [
+            (Some(0), 41, true),
+            (Some(45), 46, true),
+            (Some(45), 41, false),
+            (None, 49, false),
+            (None, 50, true),
+        ] {
+            handles.push((
+                format!("file {file_floor:?}, free {free_gb} GB"),
+                s.spawn(move || {
+                    let w = World::new();
+                    let cards = w.two();
+                    w.fake_cargo();
+                    let slots = w.slots(2);
+                    let file = slots.join(moai_cli::heavy_slot::LIMITS_FILE);
+                    match file_floor {
             Some(floor) => fs::write(
                 &file,
                 json!({
@@ -2788,20 +2957,40 @@ fn the_wide_check_floor_follows_limits_json() {
             .unwrap(),
             None => fs::remove_file(&file).unwrap(),
         }
-        w.extra_env.borrow_mut().push((
-            "MOAI_TEST_MACHINE",
-            format!("free_gb={free_gb},swap_pct=0").into(),
-        ));
-        let r = w.batch_wide(&cards);
-        let said = format!("file {file_floor:?}, free {free_gb} GB: {r}");
-        let refused = r["stopped"]["code"] == json!("check_not_started");
-        assert_eq!(!refused, starts, "{said}");
-        if starts {
-            assert!(!r["runs"].as_array().unwrap().is_empty(), "{said}");
-        } else {
-            assert!(r["landed"].as_array().unwrap().is_empty(), "{said}");
+                    w.extra_env.borrow_mut().push((
+                        "MOAI_TEST_MACHINE",
+                        format!("free_gb={free_gb},swap_pct=0").into(),
+                    ));
+                    let r = w.batch_wide(&cards);
+                    let said = format!("file {file_floor:?}, free {free_gb} GB: {r}");
+                    let refused = r["stopped"]["code"] == json!("check_not_started");
+                    assert_eq!(!refused, starts, "{said}");
+                    if starts {
+                        assert!(!r["runs"].as_array().unwrap().is_empty(), "{said}");
+                    } else {
+                        assert!(r["landed"].as_array().unwrap().is_empty(), "{said}");
+                    }
+                }),
+            ));
         }
-    }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// REQ-9: the log folder of a failed check stays under the primary `target/land-batch/` after the

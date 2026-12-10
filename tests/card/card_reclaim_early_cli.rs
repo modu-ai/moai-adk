@@ -463,20 +463,51 @@ fn the_reclaim_help_says_when_unpushed_commits_stop_the_takeover() {
 /// the takeover gate would let it pass and the ledger would refuse with another sentence.
 #[test]
 fn a_reservation_that_is_not_held_goes_through_the_strict_gate() {
-    for status in ["held_for_review", "expired_candidate"] {
-        let w = world();
-        let card = w.taken(&sid(1), Some(&w.wt), "src/status/");
-        fs::write(w.wt.join("new.txt"), "x\n").unwrap();
-        git_in(&w.wt, &["add", "new.txt"]);
-        git_in(&w.wt, &["commit", "-q", "-m", "second"]);
-        w.sql(&format!(
-            "UPDATE reservation SET status = '{status}', lease_until = unixepoch() - 5 \
-             WHERE status = 'held'"
-        ));
-        let before = w.dump();
-        let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
-        assert!(m.contains("worktree dirty"), "{status}: {m}");
-    }
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for status in ["held_for_review", "expired_candidate"] {
+            handles.push((
+                status,
+                s.spawn(move || {
+                    let w = world();
+                    let card = w.taken(&sid(1), Some(&w.wt), "src/status/");
+                    fs::write(w.wt.join("new.txt"), "x\n").unwrap();
+                    git_in(&w.wt, &["add", "new.txt"]);
+                    git_in(&w.wt, &["commit", "-q", "-m", "second"]);
+                    w.sql(&format!(
+                    "UPDATE reservation SET status = '{status}', lease_until = unixepoch() - 5 \
+                     WHERE status = 'held'"
+                ));
+                    let before = w.dump();
+                    let m = w.refused_and_unchanged(
+                        w.reclaim(&sid(2), &card, "1"),
+                        "1 unpushed",
+                        &before,
+                    );
+                    assert!(m.contains("worktree dirty"), "{status}: {m}");
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// AC-4 (REQ-4): a process whose working folder is inside the worktree leaves the live lease
