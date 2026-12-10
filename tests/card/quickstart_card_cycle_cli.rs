@@ -9,10 +9,8 @@
 
 #![cfg(unix)]
 
-mod common;
-
-use common::home::TempHome;
-use common::CleanEnv;
+use crate::common::home::TempHome;
+use crate::common::CleanEnv;
 use moai_cli::ledger;
 use serde_json::{json, Value};
 use std::fs;
@@ -34,13 +32,13 @@ fn lap() -> (TempHome, PathBuf, PathBuf) {
     let home = TempHome::new();
     let project = home.project("demo");
     ledger::register(home.path(), "demo").unwrap();
-    common::git::git_ok(&project, &["init", "-q"]);
+    crate::common::git::git_ok(&project, &["init", "-q"]);
     // The profile the CLI writes stays untracked on disk; the bootstrap commit carries an
     // ordinary file so `git worktree add` has a tip.
     std::fs::write(project.join("demo.md"), b"demo\n").unwrap();
-    common::git::git_in(&project, &["add", "demo.md"]);
-    common::git::git_in(&project, &["commit", "-m", "fixture: the demo project"]);
-    common::git::git_in(
+    crate::common::git::git_in(&project, &["add", "demo.md"]);
+    crate::common::git::git_in(&project, &["commit", "-m", "fixture: the demo project"]);
+    crate::common::git::git_in(
         &project,
         &[
             "worktree",
@@ -58,7 +56,7 @@ fn lap() -> (TempHome, PathBuf, PathBuf) {
 /// defaults to `.`), the temporary HOME holds the ledger, the session id names the holder. The
 /// environment carries nothing else of this machine.
 fn run(home: &TempHome, project: &Path, args: &[&str]) -> Output {
-    let mut cmd = Command::new(common::MOAI_BIN);
+    let mut cmd = Command::new(crate::common::MOAI_BIN);
     cmd.args(args)
         .current_dir(project)
         .clean_env()
@@ -231,8 +229,8 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
     // The page's "edit the file, commit on the branch": the module is committed on the taken
     // branch, in the taken worktree, so the hand-in's precondition (clean worktree, HEAD at the
     // branch tip) is what a reader's own lap would hold.
-    common::git::git_in(&worktree, &["add", "src/greeting.rs"]);
-    common::git::git_in(&worktree, &["commit", "-m", "Add a greeting module"]);
+    crate::common::git::git_in(&worktree, &["add", "src/greeting.rs"]);
+    crate::common::git::git_in(&worktree, &["commit", "-m", "Add a greeting module"]);
 
     // `moai card criterion C-1 1 --generation 1 --met --evidence "test run"`
     let criterion = result(&run(
