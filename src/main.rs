@@ -814,6 +814,36 @@ enum Command {
         #[arg(long, value_name = "BODY.md")]
         file: Option<PathBuf>,
     },
+    /// Judge a pull request against the protected check list
+    ///
+    /// Ported from tools/check_guard.py (SPEC-20261210-rust-check-guard): the verdict
+    /// JSON on stdout is raw, not the envelope, and the exit codes are the guard's own —
+    /// 0 pass, 1 fail or fail-safe, 2 usage — so the CI job's contract is the Python
+    /// checker's, byte for byte. The protected list comes from the base checkout's copy;
+    /// the job builds this binary from the same commit.
+    CheckGuard {
+        /// The base checkout's protected_checks.json
+        #[arg(long, value_name = "LIST.json")]
+        list: Option<PathBuf>,
+        /// Changed paths, one per line (old and new names)
+        #[arg(long, value_name = "FILES.txt")]
+        files: Option<PathBuf>,
+        /// The pull request body text
+        #[arg(long, value_name = "BODY.md")]
+        body: Option<PathBuf>,
+        /// Markdown summary path (the check-run summary)
+        #[arg(long, value_name = "SUMMARY.md")]
+        summary: Option<PathBuf>,
+        /// PR number, for the label
+        #[arg(long, value_name = "N")]
+        pr: Option<String>,
+        /// owner/name, for the label
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Label name; give --pr and --repo with it
+        #[arg(long, value_name = "LABEL")]
+        label: Option<String>,
+    },
     /// Render the Claude Code status line
     ///
     /// Render the Claude Code status line from the session JSON on stdin (#2350). The one
@@ -1323,34 +1353,52 @@ fn launch(
         return Err("a PROMPT cannot be given with `-l` or `-a`: those hand the host the first input themselves, and instructions arrive as a message".into());
     }
     // A resumed lane keeps the name it had (C-745): the launcher never picks one for a
-    // conversation that already has a name. A `--resume` value that is a lane name says it; an
-    // id, the picker and `--continue` do not, so the person gives `--name`. A leader needs
-    // neither: its name follows from the project.
+    // conversation that already has a name. A resume value that is a lane name is that name;
+    // a session id takes the lane name the session registry records for it (REQ-2,
+    // SPEC-20261210-lane-start-many-ended-holders) — only an id no entry names is refused,
+    // with the reason. A registry that cannot be read keeps today's refusal (the safe side).
+    // The picker and `--continue` still need `--name`: nothing there names the conversation.
     if let (true, None, Some(resume)) = (o.agent, &o.name, &resume) {
         use moai_cli::session::Resume;
-        let form = match resume {
-            Resume::Id(id)
-                if id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
-                    && moai_cli::lane_registry::valid_name(id) =>
-            {
+        let cli = if host == "glm" { "glm" } else { "cc" };
+        let keeps_name = |id: &str| {
+            id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
+                && moai_cli::lane_registry::valid_name(id)
+        };
+        let refusal: Option<String> = match resume {
+            Resume::Id(id) if keeps_name(id) => {
                 o.name = Some(id.clone());
                 None
             }
-            Resume::Id(id) => Some(format!("-r {id}")),
-            Resume::Picker => Some("-r".into()),
-            Resume::Continue => Some("-c".into()),
+            Resume::Id(id) => {
+                let here = std::env::current_dir()
+                    .map_err(|_| "the current directory is unreadable".to_string())?;
+                match moai_cli::lane_registry::name_of_session(&here, id) {
+                    Ok(Some(name)) => {
+                        o.name = Some(name);
+                        None
+                    }
+                    // REQ-10 (SPEC-20261210-launcher-name-ownership): an id resume can rename
+                    // the conversation's registry entry by naming a different free name; the
+                    // picker and `--continue` name no conversation the launcher could look up,
+                    // so for them only the recorded name works.
+                    Ok(None) => Some(format!(
+                        "a resumed lane keeps its own name and no registry entry names session {id}: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had, or another free name to rename its registry entry"
+                    )),
+                    Err(_) => Some(format!(
+                        "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had, or another free name to rename its registry entry"
+                    )),
+                }
+            }
+            Resume::Picker => Some(format!(
+                "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r --name agent-<name>` with the name that conversation had"
+            )),
+            Resume::Continue => Some(format!(
+                "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -c --name agent-<name>` with the name that conversation had"
+            )),
         };
-        if let Some(form) = form {
-            let cli = if host == "glm" { "glm" } else { "cc" };
-            // REQ-10: an id resume can rename the conversation's registry entry by naming a
-            // different free name; the picker and `--continue` name no conversation the
-            // launcher could look up, so for them only the recorded name works.
-            let rename = if matches!(resume, moai_cli::session::Resume::Id(_)) {
-                ", or another free name to rename its registry entry"
-            } else {
-                ""
-            };
-            return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had{rename}"));
+        if let Some(why) = refusal {
+            return Err(why);
         }
     }
     // SPEC-20261209-lane-name-resume: what a `-a` launch reads of the card ledger before it
@@ -1367,10 +1415,12 @@ fn launch(
                 "cannot start a lane here: {card} ({state}) recorded this folder as its reservation worktree"
             ));
         }
-        // REQ-1, REQ-3, REQ-4 (D-1, D-2, D-6): a `-a` launch with no `--name` and no resume
-        // option resumes the one qualifying card, refuses two or more naming each, and plans
-        // a fresh name when there is none. A ledger or registry that cannot be read skips the
-        // pick with one stderr line and plans a fresh name (REQ-2).
+        // REQ-1, REQ-3, REQ-4, REQ-6 (D-1, D-2, D-6): a `-a` launch with no `--name` and no
+        // resume option resumes the one qualifying card, plans a fresh name over two or more
+        // with one counted notice naming the count, the resume command and the first few
+        // cards (never one line per card without a bound), and plans a fresh name when there
+        // is none. A ledger or registry that cannot be read skips the pick with one stderr
+        // line and plans a fresh name (REQ-2).
         if o.name.is_none() && resume.is_none() {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1382,7 +1432,13 @@ fn launch(
                     resume = Some(moai_cli::session::Resume::Id(candidate.holder));
                 }
                 Ok(moai_cli::card::resume_pick::Pick::Many(candidates)) => {
-                    return Err(moai_cli::card::resume_pick::refusal_lines(&candidates));
+                    // REQ-1: the ended holders do not block the launch — the fresh name below
+                    // plans itself; the notice is the only thing the many adds.
+                    let cli = if host == "glm" { "glm" } else { "cc" };
+                    eprintln!(
+                        "{}",
+                        moai_cli::card::resume_pick::many_notice_lines(&candidates, cli)
+                    );
                 }
                 Ok(moai_cli::card::resume_pick::Pick::None) => {}
                 Err(why) => {
@@ -1580,6 +1636,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         ApplyRecover { .. } => "apply.recover",
         AuditClaim => "audit.claim",
         AuditClonePlan { .. } => "audit.clone.plan",
+        CheckGuard { .. } => "check.guard",
         ClaimAcquire { .. } => "claim.acquire",
         ClaimHandoff { .. } => "claim.handoff",
         ClaimLink { .. } => "claim.link",
@@ -3134,6 +3191,45 @@ fn lane_env(lane: &str, base: Option<&std::path::Path>) -> ExitCode {
     }
 }
 
+/// The missing-required-option usage: one line on stdout, exit 2 (#3223 B1, the Python
+/// checker's mirrored usage contract).
+fn check_guard_usage() -> ExitCode {
+    println!(
+        "usage: moai check-guard --list LIST --files FILES --body BODY \
+         [--summary PATH] [--pr N --repo OWNER/NAME --label LABEL]"
+    );
+    ExitCode::from(2)
+}
+
+/// Runs the guard and carries its outcome out: the bare JSON verdict line on stdout, the
+/// summary write (a failure changes nothing — the stdout verdict stays authoritative),
+/// the usage line, and the guard's own exit code. The `gh` runner is the real child
+/// process; when `gh` itself cannot start, the label is recorded as failed with the
+/// reason and the verdict stands.
+fn check_guard_main(opts: moai_cli::check_guard::Options) -> ExitCode {
+    let outcome = moai_cli::check_guard::run(&opts, &|args: &[String]| {
+        let out = std::process::Command::new("gh").args(args).output();
+        match out {
+            Ok(o) => (
+                o.status.code().unwrap_or(1),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr),
+            ),
+            Err(e) => (1, format!("gh could not start: {e}")),
+        }
+    });
+    if let Some(line) = &outcome.usage {
+        println!("{line}");
+    }
+    if let Some(line) = &outcome.stdout {
+        println!("{line}");
+    }
+    if let Some((path, text)) = &outcome.summary {
+        let _ = std::fs::write(path, text);
+    }
+    ExitCode::from(u8::try_from(outcome.exit).unwrap_or(1))
+}
+
 fn pr_self_audit_check(reaudit: bool, file: Option<&std::path::Path>) -> ExitCode {
     use std::io::IsTerminal as _;
     let body = match file {
@@ -3439,6 +3535,32 @@ fn run_program() -> ExitCode {
     }
     if let Some(Command::PrSelfAuditCheck { reaudit, file }) = &cli.command {
         return pr_self_audit_check(*reaudit, file.as_deref());
+    }
+    if let Some(Command::CheckGuard {
+        list,
+        files,
+        body,
+        summary,
+        pr,
+        repo,
+        label,
+    }) = &cli.command
+    {
+        // The required options are checked here, not in clap: a missing one prints the
+        // usage line on stdout (the Python checker mirrored argparse's stderr there,
+        // #3223 B1) and exits 2.
+        let (Some(list), Some(files), Some(body)) = (list, files, body) else {
+            return check_guard_usage();
+        };
+        return check_guard_main(moai_cli::check_guard::Options {
+            list: list.clone(),
+            files: files.clone(),
+            body: body.clone(),
+            summary: summary.clone(),
+            pr: pr.clone(),
+            repo: repo.clone(),
+            label: label.clone(),
+        });
     }
     if let Some(Command::KeyHelper { provider }) = &cli.command {
         return key_helper(provider);

@@ -63,6 +63,11 @@ flate2 = { version = "=1.1.10", default-features = false, features = ["rust_back
 # Already locked transitively; O_NONBLOCK prevents FIFO opens from waiting.
 libc = "=0.2.189"
 
+[target.'cfg(windows)'.dependencies]
+# The heavy slot's free-disk check on Windows (SPEC use in src/worktree_slot.rs): version and
+# features are chosen inside the versions the lock already carries, so no lock change.
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
 # Dev and test builds keep only line tables in their debug info (user decision 2026-11-21):
 # backtraces still carry file names and line numbers, while variable and type info is dropped,
 # so the .o files and the incremental cache stay small and stop feeding fseventsd tens of

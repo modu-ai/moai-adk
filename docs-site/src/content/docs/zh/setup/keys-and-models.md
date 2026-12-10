@@ -1,9 +1,9 @@
 ---
 title: 密钥与模型
-description: 把 GLM 密钥存入保险库，把项目绑定到密钥，查看一次启动会使用哪个密钥，并在文件夹移动后重新记录。
+description: 把 GLM 密钥存入保险库，把项目绑定到一个密钥或一个轮换列表，查看一次启动会使用哪个密钥，处理 429，并在文件夹移动后重新记录。
 sidebar:
   order: 2
-source_blob: "41724532c3665822ced870fe8f75cdde7181926d"
+source_blob: "9cb0eff38469ba99d0be5acfbfd18108aacca0a3"
 ---
 
 `moai glm` 在 z.ai GLM 上运行一个 Claude Code 会话，每个 GLM 会话都需要密钥。如果你被密钥卡住，本页用几条命令帮你解除：存入密钥（`key-set`）、把项目绑定到它（`key-use`）、查看一次启动会使用哪个密钥（`key-which`），以及检查或列出已存的内容（`key-status`、`key-list`）；文件夹被移动的修法见下文。如果你要注册 z.ai，可以使用[推荐链接](https://z.ai/subscribe?ic=1NDV03BGWU)；它带来的推荐额度用于资助 moai-adk 的开源开发。z.ai 也有免费模型（GLM-4.7-Flash、GLM-4.5-Flash）；参见 [z.ai 定价](https://docs.z.ai/guides/overview/pricing)。
@@ -16,11 +16,11 @@ GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中�
 
 ## 绑定项目
 
-在项目文件夹里运行 `moai key-use glm work`：该项目之后使用以 `work` 存入的密钥。`moai key-use glm --clear` 移除绑定；它不删除已存入的密钥。
+在项目文件夹里运行 `moai key-use glm work`：该项目之后使用以 `work` 存入的密钥。逗号分隔的列表绑定的就是一个轮换。`moai key-use glm a,b` 让每次新的 `moai glm` 启动挑选列表里的下一个名称（a, b, a, …），而运行中的会话绝不更换密钥 — 挑选发生在启动时。`moai key-status glm` 显示绑定的名称和下一个挑选。`moai key-use glm --clear` 移除绑定；它不删除已存入的密钥。
 
 ## 一次启动使用哪个密钥
 
-`moai key-which glm` 会说明从当前文件夹启动 `moai glm` 时使用哪个密钥，以及它来自哪里。选择顺序：
+`moai key-which glm` 会说明从当前文件夹启动 `moai glm` 时使用哪个密钥，以及它来自哪里。`moai glm --key <name>` 仅为这一次启动覆盖选择顺序：它恰好使用那个具名密钥，并保持轮换的轮次记录不变（带 `--key` 的 `moai cc` 启动会被拒绝 — 具名密钥是 GLM 的功能）。选择顺序：
 
 1. 环境变量 `ANTHROPIC_AUTH_TOKEN` — 设置了它，启动就使用它，不读取保险库；`key-which glm` 还会说明被该变量绕过的保险库选择
 2. 绑定到项目的名称（`moai key-use glm`）
@@ -28,6 +28,10 @@ GLM 密钥保存在本机 moai 自己的密钥保险库（`~/.moai/vault`）中�
 4. 共享条目（`moai key-set glm --shared`）
 
 选中项目绑定名称的启动，在该密钥不存在或无法读取时会停止 — 它绝不回退到别的密钥。启动之前，先重新记录该密钥，或设置共享密钥。
+
+## 启动被限流（429）时
+
+GLM 以 HTTP 429 应答时带着一个内部代码，由这个代码决定对策。`[1302]` 是并发数上限：那一刻是另一个会话或请求占着同一个密钥，额度并不是问题 — 稍等片刻后重新启动，并用轮换把并行通道分散到多个密钥上。`[1308]` 是该密钥的 5 小时用量上限已到达；每个密钥的 5 小时周期各自独立运行，所以在另一个密钥上恢复会话（`moai glm -a -r <session id> --name agent-<name> --key <other name>` 在新密钥上继续同一段对话），或等待周期重置。z.ai 的高峰时段是周一至周五 14:00–18:00 UTC+8，重置时间也按这个时钟，见 [z.ai 开发者文档](https://docs.z.ai/devpack/overview)及其 [FAQ](https://docs.z.ai/devpack/faq)。
 
 ## 文件夹被移动的警告
 

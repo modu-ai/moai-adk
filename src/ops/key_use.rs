@@ -3,7 +3,7 @@
 //! bundle of names; each new launch takes the next name of the bundle and a running session
 //! never switches its key (SPEC-20261209-glm-key-rotation).
 
-/// Choose this project's GLM key
+/// Bind this project's GLM key, or a rotation of names
 ///
 /// Record in the vault that this project uses the glm key stored under a name with
 /// `moai key-set glm --name <name>`, or remove that record with `--clear`. The record stays on

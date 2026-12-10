@@ -134,6 +134,7 @@ fn roleless_glm_keeps_the_token_check() {
     assert_eq!(
         v["env_keys"],
         json!([
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_BASE_URL",
             "API_TIMEOUT_MS",
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -142,7 +143,6 @@ fn roleless_glm_keeps_the_token_check() {
             "ANTHROPIC_DEFAULT_FABLE_MODEL",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_AUTH_TOKEN",
             "Z_AI_API_KEY"
         ])

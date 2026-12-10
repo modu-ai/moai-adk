@@ -913,6 +913,62 @@ fn bible_ac5_help_says_the_name_is_chosen_at_random() {
 /// line's place when the folder cannot be resolved and goes on, and a dry run prints the same
 /// plan — the resume pick and the configuration-folder line included — while making no folder,
 /// no file, no lock, and starting no host.
+/// Card C-938 (decision log 174, REQ-1): every launch shape — plain, `-l`, `-a`, both
+/// hosts — carries `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` in its host env list.
+#[test]
+fn every_launch_shape_passes_the_host_env() {
+    let f = Fixture::new("envproj");
+    for args in [
+        &["cc"][..],
+        &["glm"],
+        &["cc", "-l"],
+        &["glm", "-l"],
+        &["cc", "-a"],
+        &["glm", "-a"],
+    ] {
+        let (code, v, said) = f.dry(args);
+        assert_eq!(code, 0, "{args:?}: {said}");
+        assert!(
+            v["env_keys"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")),
+            "{args:?}: {}",
+            v["env_keys"]
+        );
+    }
+}
+
+/// Card C-938 (REQ-1): a real launch overrides a value the caller's environment carries —
+/// the host process sees the launcher's `1`, not the caller's `0`.
+#[test]
+fn the_real_launch_overrides_the_callers_host_env_value() {
+    let f = Fixture::new("envoverproj");
+    // The stub claude is rewritten for this test only: it records the one env value the
+    // host process actually saw.
+    let env_file = f.stub.path().join("host-env");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS\" >> '{}'\nexit 0\n",
+        env_file.display()
+    );
+    let path = f.stub.path().join("claude");
+    fs::write(&path, script).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut cmd = f.command(&["cc"]);
+    cmd.env("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "0");
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let seen = fs::read_to_string(&env_file).unwrap();
+    assert_eq!(
+        seen.trim(),
+        "1",
+        "the launcher's 1 overrides the caller's 0"
+    );
+}
+
 mod config_folder {
     use super::*;
 

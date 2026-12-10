@@ -410,6 +410,10 @@ mod resume_pick {
         project: PathBuf,
         home_dir: tempfile::TempDir,
         stub_dir: tempfile::TempDir,
+        /// The host config dir every launch runs against: its `sessions/` folder is the only
+        /// place the host-process proof reads (REQ-3), pinned so a real machine's records
+        /// never leak into a judgment.
+        host_dir: tempfile::TempDir,
         /// The argv log the stand-in claude appends to.
         args_log: PathBuf,
     }
@@ -441,6 +445,7 @@ mod resume_pick {
             moai_cli::ledger::register(&home, PROJECT_ID).unwrap();
             let stub_dir = tempfile::TempDir::new().unwrap();
             stand_in(stub_dir.path());
+            let host_dir = tempfile::TempDir::new().unwrap();
             let args_log = stub_dir.path().join("argv.log");
             Fixture {
                 base,
@@ -448,6 +453,7 @@ mod resume_pick {
                 project,
                 home_dir,
                 stub_dir,
+                host_dir,
                 args_log,
             }
         }
@@ -468,6 +474,11 @@ mod resume_pick {
             moai_cli::ledger::location::ledger_path(&self.home(), PROJECT_ID).unwrap()
         }
 
+        /// The host config dir the launches run against.
+        fn host(&self) -> PathBuf {
+            self.host_dir.path().to_path_buf()
+        }
+
         /// A `moai` launcher run in the fixture project, with the stand-in host first on PATH
         /// and no holder session id of its own.
         fn launch(&self, args: &[&str]) -> Command {
@@ -475,6 +486,7 @@ mod resume_pick {
             cmd.args(args)
                 .current_dir(&self.project)
                 .env("HOME", self.home())
+                .env("CLAUDE_CONFIG_DIR", self.host_dir.path())
                 .env("ANTHROPIC_AUTH_TOKEN", TEST_TOKEN)
                 .env(
                     "PATH",
@@ -610,6 +622,19 @@ mod resume_pick {
     fn ended_holder(f: &Fixture, name: &str, session: &str) {
         register_session(f, name, session);
         fs::write(f.sessions().join(format!("{name}.live")), b"").unwrap();
+    }
+
+    /// One host session record naming `session` with the given pid: the shape
+    /// `<config dir>/sessions/<pid>.json` the host-process proof reads. No `procStart`,
+    /// which the proof itself reads as "cannot be compared" — the safe side.
+    fn host_record(f: &Fixture, session: &str, pid: u32) {
+        let dir = f.host().join("sessions");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(format!("{pid}.json")),
+            format!("{{\"sessionId\":\"{session}\",\"pid\":{pid}}}"),
+        )
+        .unwrap();
     }
 
     /// Holds every launcher name's lock except the names in `skip` and `keep`, so today's
@@ -779,11 +804,12 @@ mod resume_pick {
         assert_skip_line(&stderr, "registr");
     }
 
-    /// AC-3 (REQ-3): two qualifying cards refuse the launch with one line per card naming the
-    /// card, its state, the holder name and the holder session id, and the exact command to
-    /// run; nothing is started.
+    /// AC-1/AC-4 (REQ-1, REQ-4): two qualifying cards do not refuse the launch — a fresh
+    /// name is planned and started, the first stderr line names the count of ended holders
+    /// and the exact command that resumes one of them, and the per-card listing starts with
+    /// the first cards.
     #[test]
-    fn two_qualifying_cards_are_listed_and_nothing_starts() {
+    fn two_ended_holders_start_a_fresh_name_with_a_counted_notice() {
         let f = Fixture::new("twoproj");
         let first = taken_card(&f, 1);
         ended_holder(&f, "agent-priscilla", &sid(1));
@@ -791,32 +817,89 @@ mod resume_pick {
         ended_holder(&f, "agent-noah", &sid(2));
         assert_eq!(&first, "C-1");
         assert_eq!(&second, "C-2");
-        let out = f.launch(&["cc", "-a"]).output().unwrap();
-        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
-        assert!(
-            !f.args_log.exists(),
-            "nothing is started: {}",
-            fs::read_to_string(&f.args_log).unwrap_or_default()
+        let _locked = hold_names_except(&f, &["agent-priscilla", "agent-noah"], &["agent-lydia"]);
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-lydia"),
+            "a fresh name is planned: {stderr}"
         );
-        let said = text(&out);
-        for (card, holder, name) in [
-            ("C-1", sid(1), "agent-priscilla"),
-            ("C-2", sid(2), "agent-noah"),
-        ] {
-            let line = said
-                .lines()
-                .find(|l| l.contains(card))
-                .unwrap_or_else(|| panic!("no line names {card}: {said}"));
-            assert!(line.contains("active"), "the state is named: {line}");
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        let first_line = stderr.lines().next().unwrap_or_default();
+        assert!(
+            first_line.contains("2") && first_line.contains("ended holders"),
+            "the count of ended holders is named: {first_line}"
+        );
+        let command = format!("moai cc -a -r {}", sid(1));
+        assert!(
+            first_line.contains(&command),
+            "the first line names the exact resume command: {first_line}"
+        );
+        let line = line_naming(&stderr, "C-1");
+        assert!(
+            line.contains("agent-priscilla"),
+            "the listing names the holder: {line}"
+        );
+        let line = line_naming(&stderr, "C-2");
+        assert!(
+            line.contains("agent-noah"),
+            "the listing names the holder: {line}"
+        );
+    }
+
+    /// AC-4 (REQ-4): the per-card listing keeps to the first few cards — five ended holders
+    /// name the count of all five, list the first three and stop there.
+    #[test]
+    fn many_ended_holders_bound_the_listing_to_the_first_few() {
+        let f = Fixture::new("manypproj");
+        let holders = [
+            ("agent-priscilla", 1u64),
+            ("agent-noah", 2u64),
+            ("agent-lydia", 3u64),
+            ("agent-esther", 4u64),
+            ("agent-ruth", 5u64),
+        ];
+        for (name, n) in &holders {
+            taken_card(&f, *n);
+            ended_holder(&f, name, &sid(*n));
+        }
+        let _locked = hold_names_except(
+            &f,
+            &[
+                "agent-priscilla",
+                "agent-noah",
+                "agent-lydia",
+                "agent-esther",
+                "agent-ruth",
+            ],
+            &["agent-sarah"],
+        );
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-sarah"),
+            "a fresh name is planned: {stderr}"
+        );
+        let first_line = stderr.lines().next().unwrap_or_default();
+        assert!(
+            first_line.contains("5") && first_line.contains("ended holders"),
+            "the count names all five: {first_line}"
+        );
+        for card in ["C-1", "C-2", "C-3"] {
             assert!(
-                line.contains(&holder),
-                "the holder session id is named: {line}"
+                stderr.lines().any(|l| l.contains(card)),
+                "the listing keeps the first three: {card}: {stderr}"
             );
-            assert!(line.contains(name), "the holder name is named: {line}");
-            let command = format!("moai cc -a -r {holder} --name {name}");
+        }
+        for card in ["C-4", "C-5"] {
             assert!(
-                said.contains(&command),
-                "the exact command is listed: {said}"
+                !stderr.lines().any(|l| l.contains(card)),
+                "the listing is bounded: {card} is not listed: {stderr}"
             );
         }
     }
@@ -864,6 +947,119 @@ mod resume_pick {
             !argv_of(&v).contains(&"--resume".to_string()),
             "nothing is resumed: {stderr}"
         );
+    }
+
+    /// AC-2 (REQ-2): `-a -r <session id>` with no `--name` resumes under the lane name the
+    /// session registry records for that session id.
+    #[test]
+    fn a_resume_by_session_id_takes_the_registry_name() {
+        let f = Fixture::new("byidproj");
+        taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        let (code, v, stderr) = f.dry(&["cc", "-a", "-r", &sid(1)]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-priscilla"),
+            "the registry's lane name is the resume name: {stderr}"
+        );
+        let argv = argv_of(&v);
+        let at = argv
+            .iter()
+            .position(|a| a == "--resume")
+            .unwrap_or_else(|| panic!("no --resume: {stderr}"));
+        assert_eq!(argv[at + 1], sid(1), "the session id is resumed: {stderr}");
+    }
+
+    /// AC-2 (REQ-5): a session id no registry entry names is refused with the reason named,
+    /// and starts nothing.
+    #[test]
+    fn a_resume_by_an_unregistered_id_is_refused_with_the_reason() {
+        let f = Fixture::new("noidproj");
+        let out = f
+            .launch(&["cc", "-a", "-r", "sess-unknown", "--dry-run"])
+            .output()
+            .unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+        let said = text(&out);
+        assert!(
+            said.contains("no registry entry names session sess-unknown"),
+            "the reason is named: {said}"
+        );
+        assert!(
+            !f.args_log.exists(),
+            "nothing is started: {}",
+            fs::read_to_string(&f.args_log).unwrap_or_default()
+        );
+    }
+
+    /// AC-3 (REQ-3): a holder whose host session record runs is never proven ended — it does
+    /// not reach the resume pick, so the launch plans a fresh name and resumes nothing.
+    #[test]
+    fn a_running_host_process_keeps_the_holder_from_the_pick() {
+        let f = Fixture::new("hostproj");
+        taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        host_record(&f, &sid(1), std::process::id());
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-noah"),
+            "a running host is no ended holder: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+    }
+
+    /// AC-3 (REQ-3): a records folder that cannot be read is no proof either — the safe side
+    /// keeps the holder out of the pick.
+    #[test]
+    fn an_unreadable_host_records_folder_is_never_a_proof() {
+        let f = Fixture::new("hostreadproj");
+        taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        fs::write(f.host().join("sessions"), b"not a folder").unwrap();
+        let _locked = hold_names_except(&f, &["agent-priscilla"], &["agent-noah"]);
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-noah"),
+            "an unreadable records folder proves nothing: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+    }
+
+    /// AC-6 (REQ-6): the notice names the launcher actually run — a glm launch says
+    /// `moai glm` and never `moai cc`.
+    #[test]
+    fn the_notice_names_the_launcher_that_runs() {
+        let f = Fixture::new("glmlaunch");
+        taken_card(&f, 1);
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let second = taken_card(&f, 2);
+        assert_eq!(&second, "C-2");
+        ended_holder(&f, "agent-noah", &sid(2));
+        let _locked = hold_names_except(&f, &["agent-priscilla", "agent-noah"], &["agent-lydia"]);
+        let (code, v, stderr) = f.dry(&["glm", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            stderr.contains(&format!("moai glm -a -r {}", sid(1))),
+            "the command names glm: {stderr}"
+        );
+        assert!(
+            !stderr.contains("moai cc"),
+            "no cc guidance on a glm launch: {stderr}"
+        );
+        assert_eq!(v["name"], json!("agent-lydia"), "{stderr}");
     }
 
     /// Ends the live lease of `card`'s reservation, the way a lapsed lease ends.
@@ -992,5 +1188,21 @@ mod resume_pick {
         let said = text(&out);
         let line = line_naming(&said, &folded);
         assert!(line.contains("folded"), "the state is named: {line}");
+    }
+
+    /// AC-1 (REQ-1): the primary checkout of a repository is never refused as a done card's
+    /// worktree — lanes that start in the default checkout keep starting (the mo.ai.kr
+    /// incident: a done card there had recorded the default checkout itself).
+    #[test]
+    fn a_start_in_the_primary_checkout_is_not_refused() {
+        let f = Fixture::new("primaryproj");
+        let card = taken_card_in(&f, 1, &f.project);
+        set_card_state(&f, &card, "done");
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            v["name"].as_str().unwrap_or("").starts_with("agent-"),
+            "a name is planned in the primary checkout: {stderr}"
+        );
     }
 }

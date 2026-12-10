@@ -993,6 +993,12 @@ exit 0
         let base_text = String::from_utf8(out.stdout).unwrap();
         assert_eq!(base_text.matches(windows_limit).count(), 1);
         let base_text = base_text.replacen(windows_limit, &windows_limit.replace("60", "90"), 1);
+        // The Linux check limit rises to 90 minutes as well, with the Windows and macOS checks:
+        // the second line of the base text that is meant to differ.
+        let linux_limit =
+            "      target: linux-x86_64\n      runner: ubuntu-24.04\n      timeout: 30\n";
+        assert_eq!(base_text.matches(linux_limit).count(), 1);
+        let base_text = base_text.replacen(linux_limit, &linux_limit.replace("30", "90"), 1);
         // The header comment is the one part that is rewritten: both texts start at `name:`.
         let from_name = |text: &str| -> Vec<String> {
             let lines: Vec<&str> = text.lines().collect();

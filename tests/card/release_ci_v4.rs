@@ -18,12 +18,14 @@ const OLD_BRANCH: &str = "v2026.11.0";
 /// cargo-nextest asset (stem, sha256) each check passes to `candidate-target.yml`. The values are
 /// the ones the candidate verification used before the release run took it over, except the macOS
 /// timeout, which SPEC-20261208-release-check-macos-limit raised to 90, and the Windows timeout,
-/// which SPEC-20261209-release-install-archives (revision 2) raised to 90.
+/// which SPEC-20261209-release-install-archives (revision 2) raised to 90. The Linux timeout is
+/// also 90 now, raised with the others after release run 48398445067's Linux check job was
+/// cancelled at the 30-minute limit mid-set.
 const TARGETS: [(&str, &str, i64, &str, &str); 3] = [
     (
         "linux-x86_64",
         "ubuntu-24.04",
-        30,
+        90,
         "x86_64-unknown-linux-gnu",
         "1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4",
     ),

@@ -286,6 +286,7 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     ("src/ops/gate", FloorClass::Gates),
     ("src/flow.rs", FloorClass::Gates),
     ("src/card/land", FloorClass::Gates),
+    ("src/check_guard", FloorClass::Gates),
     ("src/hook", FloorClass::Secrets),
     ("src/ops/hook", FloorClass::Secrets),
     ("src/go_hooks", FloorClass::Secrets),
