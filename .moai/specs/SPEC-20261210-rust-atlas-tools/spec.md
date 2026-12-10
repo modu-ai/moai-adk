@@ -114,4 +114,24 @@ All checks are Rust tests; the frozen fixtures are read from the checkout and co
 
 ## Result
 
-(구현 뒤 작성)
+2026-12-10, 이 워크트리(`.claude/worktrees/c921-rust-atlas`, 브랜치 `spec/rust-atlas-tools-20261210`)에서 측정했어요. 슬라이스 순서: RED(`44efc3b42a`, 19테스트 전부 스터브 실패 관측 — `target/c921/red-table.md`) → 헬푸 이식(`fc60c19f1c`) → 린트 둘(`542e18b2b8`) → fmt(`d792d03b2b`) → 하네스 재연결 + Python 삭제(`3425d2b307`, +11/−1012). RED 슬라이스와 초록 슬라이스의 초반은 moai-impl 서브에이전트가, 이후는 레인이 직접 마쳤어요(죽은 서브에이전트 인계 — 노트 14235, 14249).
+
+- REQ-1·2(baseline 헬퍼): `tests/common/atlas_baseline.rs` — load_inputs 검증·rg 측정 빌드·9키 검사·심판이 지운 도구와 같은 의미로 이식됐고 rg 해석은 `shutil.which` 의미(POSIX PATH 실행 비트, Windows PATHEXT, bare 폴백)예요. rg 실패는 진단과 함께 거절하고 아무것도 쓰지 않아요(C-910 규칙, AC-10 테스트가 못박음).
+- REQ-3·4(3-실험통로 헬퍼): `tests/common/atlas_three_arm.rs` — 세 통로·literal-evidence-v1 선택·통로별 심판·같은 산출물 파일, 생략·범위 이탈·세대 불일치·시드 상한은 지운 도구의 거절 그대로예요. `run_with_ops`의 RunInputs 시암이 지운 Python mock 경계를 주입으로 옮겨 파이프라인 테스트가 judge만 교체해요(oracle은 들어가지 않아요).
+- REQ-5(메서드 대응): Python 메서드 19개(10+9)에 Rust 테스트 19개(10+9)가 이름 단위 1:1로 대응하고 대응 없는 메서드는 없어요. skip·`#[ignore]`·게이트 완화 없음. 두 포트 모두 `#![cfg(unix)]`라 Windows에서는 컴파일되지 않아요 — 지운 Python은 Windows에서 실행되다 실패했었어요(C-913), 그래서 "실행 후 실패"가 "컴파일 제외"로 바뀐 것이고 Linux·Windows 증거는 첫 릴리스 실행이에요(AC-17).
+- REQ-6(하네스 재연결): `tests/search_atlas.rs`는 python3 심판 스폰 대신 `common::atlas_baseline::judge`를 부르고, `tests/atlas_three_arm.rs`의 42-태스크 하네스는 `common::atlas_three_arm::run`을 불러요. 재연결 검증: `cargo nextest run --locked --offline --test atlas_three_arm --test search_atlas` → `Summary [62.7s] 2 tests run: 2 passed` exit 0(target/c921/rewire-run.txt).
+- REQ-7(살아 있는 참조): 지운 경로의 남은 언급은 포트 파일의 출처 주석("ported from `tools/atlas_baseline.py`" 등)과 스캔 표의 죽은 프리픽스 행(`tools/repo_scans.json` — prefix 매칭이 죽은 경로를 용인, `tests/repo_scans_table.rs:570-575`)뿐이에요. 호출자·스캔·문서의 살아 있는 참조는 0건이에요.
+- REQ-8(C-706 가드 제거): `tests/atlas_three_arm.rs::the_suite_python_spawns_leave_no_pycache_in_the_worktree`를 지웠어요 — 주체(두 하네스 파일의 python3 스폰과 tools import)가 이 슬라이스에서 사라져 빈 통과가 되기 전에 제거했어요(D-4). `graph_evidence_changes_selection_not_only_invocation_counts`도 같은 이유로 지워졌어요 — 주체인 `tests/atlas_three_arm_selection_test.py`가 삭제되어 9개 Rust 테스트(`tests/atlas_three_arm_selection.rs`)가 그 자리를 가져요.
+- REQ-9(재생성 시암): `the_committed_baseline_matches_a_fresh_build`가 committed `baseline.json`과 fresh 빌드를 비교하고 `MOAI_ATLAS_BASELINE_WRITE=1`일 때만 다시 써요(하우스 golden 시암 형태).
+- REQ-10(측정 경로): 이 실험의 측정은 Rust 테스트와 CI만으로 남아요 — moai 서브커맨드 없음(D-1), 손으로 돌리는 Python 없음.
+
+측정한 검증(명령과 결과 그대로):
+
+1. `cargo nextest run --locked --offline --test atlas_baseline --test atlas_three_arm_selection` → `Summary [4.0s] 19 tests run: 19 passed, 0 skipped`, exit 0 (heavy slot, target/c921/nextest-green.log)
+2. `cargo clippy --locked --offline --all-targets -- -D warnings` → exit 0 (heavy slot, target/c921/clippy-direct.txt, 최종 트리)
+3. `cargo fmt --all` 후 `cargo fmt --all -- --check` → exit 0
+4. `cargo nextest run --locked --offline --test atlas_three_arm --test search_atlas` → `Summary [62.7s] 2 tests run: 2 passed` exit 0 (heavy slot, target/c921/rewire-run.txt)
+
+- AC-1: met(1번 + 시암) · AC-2~10: met(1·4번, 포트 테스트들이 지운 메서드의 동작을 못박음) · AC-11·12: met(1번의 selection 대상) · AC-13: met(4번) · AC-14: met(위 REQ-7 관찰) · AC-15: met(위 REQ-8 기록) · AC-16: met(1번) · AC-17: not_run — 첫 릴리스 실행의 Linux·Windows가 측정해요(카드 기준 4는 submit에서 열어 둠).
+
+not_run: `moai check affected --card <base>..<head>`는 결정 182에 따라 v4 카드 검사가 대기열에 없을 때 READY 흐름에서 돌려요(결정 192 — 이 카드는 v4를 막지 않아요).
