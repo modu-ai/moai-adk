@@ -658,7 +658,7 @@ fn workshop_the_wide_run_works_outside_the_checkout_and_keeps_the_logs_in_the_pr
         "echo \"run pwd=$(pwd)\" >> \"$WORK_LOG\"\nif [ -e apps/www/poison.html ]; then exit 1; fi",
     );
     w.slots(2);
-    let cards = vec![
+    let cards = [
         w.review_card("apps/0/", Some(SPEC)),
         w.review_card("apps/1/", Some(SPEC)),
     ];
