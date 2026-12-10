@@ -230,7 +230,25 @@ impl World {
                 .unwrap(),
             project,
             git_bin: RefCell::new(git_executable()),
-            extra_env: RefCell::new(Vec::new()),
+            // `card land` makes the join commit with `git commit-tree` inside the moai process,
+            // and CI runs that process with no git identity ("Author identity unknown", Linux
+            // run 48516141268, ac4 and ac50): the fixture gives the process one, the way this
+            // file's own `git` calls carry `-c user.name` and `-c user.email`.
+            extra_env: RefCell::new(vec![
+                ("GIT_AUTHOR_NAME".to_string(), "fixture".to_string()),
+                (
+                    "GIT_AUTHOR_EMAIL".to_string(),
+                    "fixture@example.invalid".to_string(),
+                ),
+                ("GIT_COMMITTER_NAME".to_string(), "fixture".to_string()),
+                (
+                    "GIT_COMMITTER_EMAIL".to_string(),
+                    "fixture@example.invalid".to_string(),
+                ),
+                // The criterion names this exact environment: no global git identity, the way
+                // the CI runner's git looks. The variables above answer for the identity.
+                ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+            ]),
             profile: RefCell::new(MFLOW_PROFILE.to_vec()),
             head,
             tip,

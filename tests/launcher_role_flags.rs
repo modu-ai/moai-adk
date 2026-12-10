@@ -908,7 +908,9 @@ mod config_folder {
     /// The project id of the dry-run fixture's ledger.
     const PROJECT_ID: &str = "config-folder-demo";
     /// What the stub host prints, so the merged terminal text tells the host's output from
-    /// the launcher's lines.
+    /// the launcher's lines. Only the macOS-only terminal tests read it, so the constant
+    /// carries their cfg — Linux clippy counts it dead_code otherwise (C-969).
+    #[cfg(target_os = "macos")]
     const MARK: &str = "STUB-HOST-RAN";
 
     /// The resolved configuration folder of the fixture HOME: the relocation variable does
