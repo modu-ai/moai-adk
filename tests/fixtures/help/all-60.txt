@@ -447,6 +447,9 @@ Lane and leader
   audit-gate                       Decide whether a PR head
                                    has the audit its tier
                                    needs
+  check-guard                      Judge a pull request
+                                   against the protected
+                                   check list
   release-audit-summary            Gather a release range's
                                    verdicts into one PR
                                    comment
