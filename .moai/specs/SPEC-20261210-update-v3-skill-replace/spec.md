@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-update-v3-skill-replace
 title: "The guided backup-replace of an unmanaged skills/moai runs from the command the preview spells, and a blocked host never reads as up to date"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 선택(리더 채팅, 사용자 결정 184·위임 결정 131), 결정 로그 201행, 카드 노트 14268: 전부 기본값대로 승인, head 337eb66c7b594501a4e6f33d4b382eccfccaaf81"
+  digest: sha256:754ca370582b24a5bada4d5ebb676acb4846d0b5878272004e77630bfa1c8453
 ---
 
 # The guided backup-replace of an unmanaged skills/moai runs from the command the preview spells, and a blocked host never reads as up to date
@@ -55,8 +60,7 @@ Go-era `skills/moai`를 가진 사람에게: `moai update` 미리 보기가 알�
 
 ## Interview
 
-- Q1: 왜 구현 커밋이 승인보다 먼저 있나요? → A: 레인이 등급을 tier 1으로 잘못 판단해(SPEC 없이 진행하라는 디스패치 기준) 구현 커밋 4개와 check affected 수신증을 먼저 만들었어요. submit 게이트가 tier 2 바닥 경로(install.sh, src/update.rs)를 가리키며 처음 SPEC을 요구했고(카드 노트 14266), 되돌리면 수신증·재현 증거를 잃어 그대로 두고 소급 승인을 요청해요. later.md에 같은 원인(card take가 tier 2 바닥 경로를 볼 때 SPEC 요구)이 기록돼 있어요.
-- none: 다른 질문은 없었어요 — 모든 기본값은 리더 디스패치와 사용자 결정 184·131이 정했어요.
+- Q1: 왜 구현 커밋이 승인보다 먼저 있나요? → A: 레인이 등급을 tier 1으로 잘못 판단해(SPEC 없이 진행하라는 디스패치 기준) 구현 커밋 4개와 check affected 수신증을 먼저 만들었어요. submit 게이트가 tier 2 바닥 경로(install.sh, src/update.rs)를 가리키며 처음 SPEC을 요구했고(카드 노트 14266), 되돌리면 수신증·재현 증거를 잃어 그대로 두고 소급 승인을 요청해요. later.md에 같은 원인(card take가 tier 2 바닥 경로를 볼 때 SPEC 요구)이 기록돼 있어요. 다른 질문은 없었어요 — 모든 기본값은 리더 디스패치와 사용자 결정 184·131이 정했어요.
 
 ## Decisions
 
