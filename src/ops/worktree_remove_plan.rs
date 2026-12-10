@@ -31,6 +31,14 @@ pub struct Args {
     /// The worktree cap the `cap` block reports against (default 25).
     #[arg(long, default_value_t = moai_cli::worktree_slot::MAX_WORKTREES)]
     max_worktrees: usize,
+    /// C-856 (REQ-1): the `next_cursor` of an earlier plan — this plan is the page after
+    /// that candidate, so the pages walk the whole folder one confirm at a time.
+    #[arg(long)]
+    cursor: Option<String>,
+    /// C-856 (REQ-1): the most candidates this page examines; past it the rest are `skip`
+    /// and the answer names the page (cursor and remaining) for the next round.
+    #[arg(long)]
+    max_checked: Option<usize>,
 }
 
 pub const OPERATION: &str = "worktree.remove.plan";
@@ -43,14 +51,23 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         std::time::Duration::from_millis(args.budget_ms),
         args.now_unix,
         args.max_worktrees,
+        args.cursor.as_deref(),
+        args.max_checked,
     )?;
     // guard-repoint stale_answer style: the apply line is ready-made, with a placeholder
     // where the reference of the user's confirmation goes. The digest it names is the plan's
-    // own, so the apply refuses unless the repository is still the previewed one.
+    // own, so the apply refuses unless the repository is still the previewed one. The cursor
+    // rides along (C-856 REQ-1): the apply bounds its recomputation to this page.
+    let cursor_part = args
+        .cursor
+        .as_deref()
+        .map(|c| format!("--cursor {c} "))
+        .unwrap_or_default();
     answer["apply"] = serde_json::Value::String(format!(
-        "moai worktree-remove-apply --integration-ref {} --plan-digest {} \
+        "moai worktree-remove-apply --integration-ref {} {}--plan-digest {} \
          --permission-reference <the user's confirmation reference> {}",
         args.integration_ref,
+        cursor_part,
         answer["plan_digest"].as_str().unwrap_or_default(),
         args.project.display(),
     ));

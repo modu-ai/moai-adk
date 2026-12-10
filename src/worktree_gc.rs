@@ -2686,6 +2686,8 @@ pub fn plan_remove_place(
     budget: Duration,
     now_unix: Option<u64>,
     max_worktrees: usize,
+    cursor: Option<&str>,
+    max_checked: Option<usize>,
 ) -> Result<Value> {
     plan_settled(
         project,
@@ -2696,10 +2698,13 @@ pub fn plan_remove_place(
         false,
         // Not `claude_place_only`: that filter lists direct children only, and the preview must
         // keep the folder's fixed slots and deeper paths visible (D-8). `remove_place` scopes
-        // the listing to the folder itself.
+        // the listing to the folder itself. C-856 (REQ-1): the cursor and the check cap make
+        // the plan a page — the answer names what it examined and what is left.
         &Pace {
             remove_place: true,
             max_worktrees: Some(max_worktrees),
+            cursor: cursor.map(str::to_string),
+            max_checked,
             ..Pace::default()
         },
         &[],
@@ -2719,6 +2724,8 @@ pub fn apply_remove_place(
     recent: Duration,
     budget: Duration,
     now_unix: Option<u64>,
+    cursor: Option<&str>,
+    max_checked: Option<usize>,
     plan_digest: &str,
     permission_reference: &str,
 ) -> Result<Value> {
@@ -2728,8 +2735,13 @@ pub fn apply_remove_place(
         recent,
         budget,
         now_unix,
+        // C-856 (SPEC-20261210-cleanup-pages REQ-2): the plan's next_cursor and check cap
+        // bound the recomputation to the page the user confirmed — the apply examines that
+        // page, not a fresh page the budget might land on.
         &Pace {
             remove_place: true,
+            cursor: cursor.map(str::to_string),
+            max_checked,
             ..Pace::default()
         },
         &[],

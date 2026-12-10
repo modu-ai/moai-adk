@@ -236,6 +236,31 @@ impl Fx {
         self.apply_digest(plan, &digest, table)
     }
 
+    /// The apply of `plan` with the plan's own code, from `cursor` (card C-856, REQ-2): the
+    /// recomputation is bounded to that page and carries the page's check cap.
+    fn apply_with_cursor(&self, plan: &Value, table: &str, cursor: Option<&str>) -> Value {
+        let at = plan["now_unix"].as_u64().unwrap().to_string();
+        let mut args = vec![
+            "worktree-remove-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            at.as_str(),
+            "--max-checked",
+            "1",
+        ];
+        if let Some(cursor) = cursor {
+            args.push("--cursor");
+            args.push(cursor);
+        }
+        args.push("--plan-digest");
+        args.push(plan["plan_digest"].as_str().unwrap());
+        args.push("--permission-reference");
+        args.push("fixture-approved");
+        self.moai(&args, table)
+    }
+
     /// Takes a new card; `extra` names what its reservation records.
     fn take(&self, extra: &[&str]) {
         let project = self.project.to_str().unwrap();
@@ -544,4 +569,52 @@ fn keeps_fixed_slots_and_deeper_paths_preserved() {
     assert!(deeper.join("deeper.txt").is_file(), "{applied}");
     assert!(fx.registered(&slot), "{applied}");
     assert!(fx.registered(&deeper), "{applied}");
+}
+
+/// C-856 (REQ-1, REQ-2): the plan names the page it ends on (`remaining`, `next_cursor`) and
+/// `worktree-remove-apply --cursor` re-plans from that cursor — each page is its own plan,
+/// its own confirm and its own apply; the trim of the confirmed page goes with it (REQ-3).
+#[test]
+fn the_apply_takes_the_cursor_and_the_plan_walks_pages() {
+    let f = fixture();
+    let a = f.landed_with_build("gc-pages-a");
+    let b = f.landed_with_build("gc-pages-b");
+    age(&a, 30);
+    age(&b, 30);
+    let table = "empty";
+    // Page one: a check cap of one leaves the second candidate as a named page.
+    let p1 = f.plan_with(table, &["--max-checked", "1"]);
+    assert!(
+        p1["remaining"].as_i64().unwrap_or(0) > 0,
+        "the page names what is left: {p1}"
+    );
+    let cursor = p1["next_cursor"].as_str().unwrap_or_default().to_string();
+    assert!(!cursor.is_empty(), "the page names its cursor: {p1}");
+    // The apply of the first page carries the page's check cap: the recomputation compares
+    // the same page, so the digest matches.
+    let applied = f.apply_with_cursor(&p1, table, None);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert!(
+        !a.exists(),
+        "the first page removed its candidate: {applied}"
+    );
+    assert!(
+        b.exists(),
+        "the second page waits for its own plan: {applied}"
+    );
+    // Page two: the plan from the cursor examines the remaining candidate.
+    let p2 = f.plan_with(table, &["--cursor", &cursor, "--max-checked", "1"]);
+    assert!(
+        p2["candidates"]
+            .as_array()
+            .is_some_and(|cs: &Vec<Value>| !cs.is_empty()),
+        "the cursor page plans the rest: {p2}"
+    );
+    // The apply of the page takes the cursor too: the recomputation stays on the page.
+    let applied2 = f.apply_with_cursor(&p2, table, Some(&cursor));
+    assert_eq!(applied2["ok"], json!(true), "{applied2}");
+    assert!(
+        !b.exists(),
+        "the second page removed its candidate: {applied2}"
+    );
 }

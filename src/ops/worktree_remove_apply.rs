@@ -13,6 +13,10 @@ use std::path::PathBuf;
 /// `git worktree prune` once when at least one entry was removed. `--permission-reference`
 /// is the reference of the user's confirmation of the list; the leader runs this command
 /// on the user's own machine only after that confirmation.
+///
+/// C-856 (SPEC-20261210-cleanup-pages REQ-2): `--cursor` takes the plan's `next_cursor` and
+/// bounds the recomputation to that page, so the apply examines the page the user confirmed
+/// instead of starting over and landing on a different page.
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,
@@ -22,6 +26,14 @@ pub struct Args {
     recent_minutes: u64,
     #[arg(long, default_value_t = moai_cli::worktree_gc::DEFAULT_BUDGET_MS)]
     budget_ms: u64,
+    /// The plan's `next_cursor` (SPEC-20261210-cleanup-pages REQ-2): recompute from that
+    /// candidate onward — the same page the user confirmed.
+    #[arg(long)]
+    cursor: Option<String>,
+    /// C-856 (REQ-2): the check cap the confirmed plan ran with — the recomputation must
+    /// carry it, so the digest compares the same page.
+    #[arg(long)]
+    max_checked: Option<usize>,
     /// Test seam: the current time in Unix seconds instead of the clock.
     #[arg(long, hide = true)]
     now_unix: Option<u64>,
@@ -42,6 +54,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         std::time::Duration::from_secs(args.recent_minutes.saturating_mul(60)),
         std::time::Duration::from_millis(args.budget_ms),
         args.now_unix,
+        args.cursor.as_deref(),
+        args.max_checked,
         &args.plan_digest,
         // Absent is refused by the shared validation, in the house wording, before the
         // recomputed plan or any write (SPEC-20261201-worktree-remove-confirm REQ-6, AC-3).
