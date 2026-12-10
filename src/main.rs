@@ -132,6 +132,7 @@ struct LaunchOpts {
     // The two spellings are collected as occurrences and collapsed by `collapsed_session_name`,
     // because clap's default `Set` action would silently keep the last value.
     #[arg(
+        id = "name",
         short = 'n',
         long = "name",
         value_name = "NAME",
