@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-cleanup-pages
 title: "worktree-remove-plan and apply share a page, and the build-folder trim runs by the same page"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+approval:
+  by: user
+  at: 2026-12-11
+  basis: "사용자 선택(리더 채팅 — 리더가 사용자에게 직접 물어 승인받음, 사용자 결정 60), 결정 로그 207행, 카드 노트 14381: 전부 기본값대로 승인(명령 수정까지 — 실제 삭제 실행은 랜딩 뒤 리더가 별도 확인), head 86b2e4b4df0c615b89fff89ac0c489daeccf6074"
+  digest: sha256:95cf906bf2c140f49d6b1df8b85d09406bdfc2b93bd7ac7223f396a937e396db
 ---
 
 # worktree-remove-plan and apply share a page, and the build-folder trim runs by the same page
