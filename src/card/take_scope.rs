@@ -296,6 +296,13 @@ fn return_matches(
         }
         let path = entry.path();
         if path.is_dir() {
+            // The walk skips the folders a repo scope never means: the build folder, git
+            // internals and the worktree folder — their tens of thousands of files eat the
+            // visit cap before the entry limit of a real glob is seen (review note 14336).
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name == "target" || name == ".git" || name == ".claude" {
+                continue;
+            }
             return_matches(root, &path, pattern, matches, visited);
         } else {
             let rel = path
@@ -340,6 +347,51 @@ pub fn floor_refusal(card: &str, paths: &[String]) -> String {
          an approved SPEC; link the approved SPEC first with `moai card spec {card} <SPEC-ID>`",
         paths.join("; ")
     )
+}
+
+/// The one warning line per overlap of a take or a widening (card C-962 REQ-2): the other
+/// card, its holder and the lease end, and that this is not a refusal — two lanes mistook the
+/// overlap of C-843's wide glob for one and waited. A pair caused by a wide glob of the own
+/// scope says so. The gate stays `no-file-locks`: the take and the widening are made.
+pub fn overlap_warnings(
+    card: &str,
+    overlaps: &[crate::ledger::reservation::Overlap],
+    scope: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for o in overlaps {
+        let wide = scope.iter().any(|s| glob_shaped(s));
+        let reason = if wide {
+            "; the overlap comes from a wide glob — concrete paths would narrow it"
+        } else {
+            ""
+        };
+        out.push(format!(
+            "{card}: it overlaps card C-{card_id} ({theirs}) — held by {holder}, lease ends \
+             {when}; overlaps are not a refusal (no file locks){reason}",
+            card_id = o.other_card,
+            theirs = o.theirs,
+            holder = o.holder,
+            when = crate::card::input::iso_utc(o.lease_until),
+            reason = reason,
+        ));
+    }
+    out
+}
+
+/// The warning about a scope that already holds a wide glob (card C-962 REQ-3): an open card
+/// that has one is left as it is — the answer says so and no data changes.
+pub fn wide_glob_warnings(card: &str, scope: &[String]) -> Vec<String> {
+    scope
+        .iter()
+        .filter(|s| glob_shaped(s))
+        .map(|s| {
+            format!(
+                "{card}: the scope holds a wide glob (`{s}`); it is left as it is — write \
+                 concrete paths when this card is next taken or widened"
+            )
+        })
+        .collect()
 }
 
 /// `list` with each entry once (the first place kept), and the entries that were there again.

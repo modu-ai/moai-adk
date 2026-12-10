@@ -413,6 +413,17 @@ pub fn scope(
                 touch_card(tx, card_id)?;
                 let rev = card_rev(tx, card_id)?;
                 let overlaps = reservation::overlaps(tx, now, card_id, &widened.added)?;
+                // C-962 (REQ-2, REQ-3): the same human lines a take carries — the overlaps are
+                // not a refusal, and a wide glob the reservation holds is left as it is.
+                let mut warnings = take_scope::overlap_warnings(
+                    &input::card_name(card_id),
+                    &overlaps,
+                    &widened.added,
+                );
+                warnings.extend(take_scope::wide_glob_warnings(
+                    &input::card_name(card_id),
+                    &widened.reservation.write_scope,
+                ));
                 return Ok(Ok(json!({
                     "state": state, "held": true,
                     "generation": widened.reservation.generation,
@@ -420,6 +431,7 @@ pub fn scope(
                     "from": widened.from, "write_scope": widened.reservation.write_scope,
                     "added": widened.added, "reason": reason, "rev": rev,
                     "overlaps": overlaps_json(&overlaps),
+                    "warnings": warnings,
                 })));
             }
             if state != "draft" && state != "ready" {
@@ -713,6 +725,18 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
     // The take is made whatever other cards reserve; the overlaps are only reported.
     let overlaps = reservation::overlaps(ledger.conn(), r.acquired_at, card_id, &r.write_scope)
         .map_err(|e| e.to_string())?;
+    // C-962 (REQ-2): one human line per overlap — the other card, its holder and the lease
+    // end, and that this is not a refusal (two lanes mistook the overlap for one and waited).
+    warnings.extend(take_scope::overlap_warnings(
+        &input::card_name(card_id),
+        &overlaps,
+        &r.write_scope,
+    ));
+    // C-962 (REQ-3): a wide glob the reservation already holds is left as it is and named.
+    warnings.extend(take_scope::wide_glob_warnings(
+        &input::card_name(card_id),
+        &r.write_scope,
+    ));
     // The cards in review gave their scope back, so `overlaps` cannot name them; the files their
     // branches changed can (SPEC-20261209-card-overlap-merge-tree REQ-9).
     let landing = super::overlap::landing_overlaps(project, ledger.conn(), card_id, &r.write_scope);

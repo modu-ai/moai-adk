@@ -608,3 +608,61 @@ fn scope_refusal_for_a_shared_file_keeps_the_line_lease_command() {
     );
     assert!(!message.contains("card scope"), "{message}");
 }
+
+/// C-962 (REQ-5): the widening branch judges the added entries the same way a take does —
+/// a wide glob and a tier 2 floor path without an approved SPEC are both refused there.
+#[test]
+fn a_widening_refuses_a_wide_glob_and_a_floor_path() {
+    let w = world();
+    // The tree the glob expands: 21 files under tests/, one past the entry limit.
+    for n in 0..21 {
+        let p = std::path::PathBuf::from(&w.project).join(format!("tests/gen{n}.rs"));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, "// fixture\n").unwrap();
+    }
+    let name = w.held(S_A, "widen gates", &["src/a.rs"]);
+    let (_, message) = refusal(&w.card(
+        Some(S_A),
+        &[
+            "scope",
+            &name,
+            "--scope",
+            "src/a.rs",
+            "--scope",
+            "tests/*.rs",
+            "--by",
+            "agent-x",
+            "--reason",
+            "fixture",
+            "--generation",
+            "1",
+        ],
+    ));
+    assert!(message.contains("20"), "the limit is named: {message}");
+    assert!(
+        message.contains("tests/*.rs"),
+        "the entry is named: {message}"
+    );
+    let (_, message) = refusal(&w.card(
+        Some(S_A),
+        &[
+            "scope",
+            &name,
+            "--scope",
+            "src/a.rs",
+            "--scope",
+            "install/install.sh",
+            "--by",
+            "agent-x",
+            "--reason",
+            "fixture",
+            "--generation",
+            "1",
+        ],
+    ));
+    assert!(
+        message.contains("install/install.sh"),
+        "the floor path is named: {message}"
+    );
+    assert!(message.contains("SPEC"), "the SPEC ask is named: {message}");
+}
