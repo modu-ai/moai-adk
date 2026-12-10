@@ -1527,3 +1527,56 @@ fn leftover_revert_refuses_an_archive_that_differs_from_the_receipt() {
     assert_eq!(fs::read_to_string(original.join("note.txt")).unwrap(), note);
     assert_eq!(receipt_state(&fx, &stamp), "reverted");
 }
+
+/// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-6): an earlier folder that holds no
+/// entries is no leftover. It asks no question, so `all_unchanged` stays true — the empty
+/// `.moai-cli/` an interrupted update leaves behind must not reopen the update.
+#[test]
+fn an_empty_earlier_folder_is_no_leftover() {
+    let fx = settled();
+    fs::create_dir(fx.root.join(EARLIER_PROJECT_DIR)).unwrap();
+    let plan = fx.update_plan();
+    assert_steps_settled(&plan);
+    assert_eq!(plan["leftovers"], json!([]), "{plan}");
+    assert_eq!(plan["all_unchanged"], json!(true), "{plan}");
+}
+
+/// SPEC-20261210-update-go-settings-no-moai-cli AC-1 (REQ-6, the miss direction): an earlier
+/// folder with an entry in it is still a leftover with its archive action.
+#[test]
+fn a_non_empty_earlier_folder_is_still_a_leftover() {
+    let fx = settled();
+    fx.write(&format!("{EARLIER_PROJECT_DIR}/a.txt"), "one");
+    let plan = fx.update_plan();
+    assert_steps_settled(&plan);
+    let l = entry(&plan, &earlier());
+    assert!(l.get("action").is_some(), "{l}");
+    assert_eq!(plan["all_unchanged"], json!(false), "{plan}");
+}
+
+/// SPEC-20261210-update-go-settings-no-moai-cli AC-4 (REQ-7): an earlier folder that cannot be
+/// read is still listed — a blank the survey cannot prove empty is never hidden. The folder's
+/// own mode is restored right after the plan, so the temporary project stays removable.
+#[test]
+fn an_unreadable_earlier_folder_is_still_a_leftover() {
+    let fx = settled();
+    fs::create_dir(fx.root.join(EARLIER_PROJECT_DIR)).unwrap();
+    fs::set_permissions(
+        fx.root.join(EARLIER_PROJECT_DIR),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    // The tree-walking helpers cannot cross the folder, so the plan runs bare.
+    let v = fx.run(&["project-update-plan", fx.p()]);
+    fs::set_permissions(
+        fx.root.join(EARLIER_PROJECT_DIR),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let plan = v["result"].clone();
+    assert_steps_settled(&plan);
+    let l = entry(&plan, &earlier());
+    assert_eq!(plan["all_unchanged"], json!(false), "{plan}");
+    assert!(l["fact"].as_str().is_some_and(|s| !s.is_empty()), "{l}");
+}
