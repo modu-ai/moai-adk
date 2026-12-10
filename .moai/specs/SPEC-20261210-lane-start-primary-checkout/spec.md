@@ -67,3 +67,12 @@ SPEC-20261209-lane-name-resume의 REQ-5가 끝난 카드가 예약 기록한 작
 | D-1 | 기본 체크아웃(실행 폴더 = primary_of(common_dir))에서는 끝난 카드 예약 기록이 있어도 거절하지 않아요 | 리더 디스패치 기본값(2026-12-10 06:39 KST); 기본 체크아웃은 레인 시작의 기본 자리예요(mo.ai.kr 사건) | 검사를 다시 거절로 되돌려요 |
 | D-2 | 주 작업트리 판정은 기존 헬퍼(common_dir·primary_of·same)로 하고, 판정 실패 시에는 안전 쪽(오늘의 거절)을 유지해요 | 리더 디스패치 기본값; "git이 알려주는 대로", "판정을 못 하면 안전 쪽" | 자체 판정으로 바꿔요 |
 | D-3 | 연결 작업트리의 거절은 그대로 유지해요 | 리더 디스패치 기본값; 카드 전용 작업트리의 오래된 기록은 여전히 막을 가치가 있어요 | 기본 체크아웃과 함께 거절을 풀어요 |
+
+## Result
+
+- 수정 head: `3ffc824bb8d052973956ad6473f04c2d5984f6bc` (브랜치 `spec/lane-start-primary-checkout-20261210`, base `341e4a3e1fb3`). 변경은 `src/card/resume_pick.rs`(주 작업트리 스킵)와 `tests/launcher_resume_cli.rs`(새 테스트 1개)뿐이에요.
+- AC-1: met — RED 먼저 확인: 수정 전 나무에서 `cargo nextest run --locked --offline --test launcher_resume_cli resume_pick::a_start_in_the_primary_checkout_is_not_refused`가 1 failed(오늘의 거절). 수정 뒤 같은 대상이 PASS로.
+- AC-2: met — 연결 작업트리 거절 테스트 3개(`a_start_in_a_done_cards_worktree_is_refused_and_another_folder_starts`, `a_start_in_a_withdrawn_cards_worktree_is_refused`, `a_start_in_a_folded_cards_worktree_is_refused`)가 GREEN에서 그대로 통과. `resume_pick::` 전체 11 passed.
+- AC-3: met — 코드 판독(커밋 `3ffc824bb8d0`): 판정은 `common_dir(...).ok()` → `primary_of(...).ok()` 체인이라 git 호출이 실패하면 `primary`가 `None`이고 `is_some_and`가 거짓 — 기존 거절 갈래가 그대로 남아요.
+- 검증: `env -u CLAUDE_CODE_SESSION_ID moai check affected --card 341e4a3e1fb35a204428fee4a1f0c5d96c2affcf..3ffc824bb8d052973956ad6473f04c2d5984f6bc` → `check-affected base=341e4a3e1fb3 head=3ffc824bb8d0 targets=25 scans=listed:16 selection=card card_by=module:card_resume_pick,units:card::resume_pick test-threads=5 diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0 test=0 scan_s=12s fast_s=98s slow_s=55s result=PASS`, 수신증 `target/check-affected-3ffc824bb8d0`, 재사용 줄 없음.
+- 남은 것: 카드 기준 4(설치본에서 mo.ai.kr 기본 체크아웃 `--dry-run` 비거절)는 리더가 새 빌드 설치 뒤 확인하는 몫이라 레인 증거 밖이에요.
