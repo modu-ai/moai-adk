@@ -1246,11 +1246,8 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 scans_covered = cov.all_bare;
                                 Round::Skip
                             } else {
-                                reused_now = join_chosen
-                                    .selection
-                                    .rust
-                                    .len()
-                                    .saturating_sub(delta.len());
+                                reused_now =
+                                    join_chosen.selection.rust.len().saturating_sub(delta.len());
                                 ran_now = delta.len();
                                 Round::Delta(crate::check_affected::Selection {
                                     rust: delta,
