@@ -918,7 +918,7 @@ fn the_home_part_retires_the_go_session_registry_of_a_mixed_home() {
         let out = Command::new(&exe)
             .args(args)
             .clean_env()
-            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("PATH", common::git::path_env_sbin())
             .env("HOME", &home)
             .env("LC_ALL", "C")
             .current_dir(&home)

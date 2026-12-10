@@ -49,10 +49,7 @@ fn ctx(platform_root: &Path) -> RunContext {
 /// credential, a nested-session marker, and the record path the stand-in writes to.
 fn parent_env(fixtures: &Path, record: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([
-        (
-            "PATH".to_string(),
-            common::git::path_env_with(&[fixtures]),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[fixtures])),
         ("HOME".to_string(), "/tmp".to_string()),
         ("ANTHROPIC_API_KEY".to_string(), SECRET.to_string()),
         ("CLAUDECODE".to_string(), "1".to_string()),
@@ -78,10 +75,7 @@ printf '%s' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"s
 /// assert on the built argv without starting the run.
 fn standin_env(fixtures: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([
-        (
-            "PATH".to_string(),
-            common::git::path_env_with(&[fixtures]),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[fixtures])),
         ("HOME".to_string(), "/tmp".to_string()),
     ])
 }

@@ -202,7 +202,7 @@ fn this_build_writes_nothing_below_a_temporary_home() {
             .args(args)
             .clean_env()
             .env("HOME", &w.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .current_dir(&w.home)
             .output()
             .unwrap();

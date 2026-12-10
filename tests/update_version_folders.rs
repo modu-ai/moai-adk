@@ -99,7 +99,7 @@ fn run(exe: &Path, home: &Path, args: &[&str], stdin: Option<&Value>) -> Output 
         .args(args)
         .clean_env()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

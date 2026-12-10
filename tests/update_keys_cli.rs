@@ -88,7 +88,7 @@ fn command(f: &Fixture, cwd: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(&f.exe);
     c.args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &f.home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")

@@ -405,7 +405,7 @@ mod terminal {
         let mut cmd = Command::new(&fx.exe);
         cmd.args(args)
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", &fx.home)
             .env("LC_ALL", "C")
             .current_dir(&fx.home);
@@ -429,7 +429,7 @@ mod terminal {
     fn watched(fx: &Installed, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Terminal {
         let mut t = Terminal::new(&fx.exe)
             .args(args)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", &fx.home)
             .env("NO_COLOR", "1")
             .env("COLUMNS", "200")

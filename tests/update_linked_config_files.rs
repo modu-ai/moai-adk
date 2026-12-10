@@ -97,7 +97,7 @@ fn op(f: &Fixture, folder: Option<&Path>, args: &[&str]) -> (bool, Value) {
     let out = Command::new(EXE)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &f.home)
         .env("MOAI_ACCOUNT_HOME", &f.home)
         .env("LC_ALL", "C")

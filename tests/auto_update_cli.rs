@@ -894,7 +894,7 @@ fn a_newer_release_installs_its_whole_version_before_the_link_switches() {
     let installed = folder.join("bin").join(launcher());
     let next = home
         .command_for(&installed, &["update"])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home.path())
         .output()

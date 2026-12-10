@@ -63,10 +63,7 @@ fn fx() -> Fx {
 /// The environment of a run: `first` leads PATH, a temporary HOME, English locale and a terminal.
 fn env_of(fx: &Fx, first: &Path, extra: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut env = vec![
-        (
-            "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", first.display()),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[first])),
         ("HOME".to_string(), fx.home.display().to_string()),
         ("LANG".to_string(), "en_US.UTF-8".to_string()),
         ("TERM".to_string(), "xterm-256color".to_string()),

@@ -216,7 +216,7 @@ fn installed() -> Installed {
 fn run(home: &TempHome, exe: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = home
         .command_for(exe, args)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home.path())
         .stdin(Stdio::piped())
@@ -745,7 +745,7 @@ fn git(home: &TempHome, dir: &Path, args: &[&str]) {
     all.extend_from_slice(args);
     let out = home
         .command_for("git", &all)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(dir)
@@ -1551,7 +1551,7 @@ fn committed_repo(home: &TempHome, repo: &Path, files: &[(String, &str)]) {
 fn head_of(home: &TempHome, repo: &Path) -> String {
     let out = home
         .command_for("git", &["rev-parse", "HEAD"])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .current_dir(repo)
         .output()
         .unwrap();
@@ -2841,7 +2841,7 @@ impl Case {
 
     fn command(&self, home: &TempHome, exe: &Path, args: &[&str]) -> std::process::Command {
         let mut cmd = home.command_for(exe, args);
-        cmd.env("PATH", "/usr/bin:/bin")
+        cmd.env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .envs(self.envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .current_dir(&self.cwd);
@@ -2991,10 +2991,7 @@ fn stub_host(case: &mut Case, project: PathBuf) {
         "#!/bin/sh\nprintf started > \"$MOAI_TEST_HOST_MARKER\"\nexit 0\n",
     );
     case.envs.extend([
-        (
-            "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", bin.display()),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[&bin])),
         (
             "MOAI_TEST_HOST_MARKER".to_string(),
             project.join("host-started").display().to_string(),
@@ -3525,7 +3522,7 @@ fn hook_project(home: &TempHome) -> (TempDir, PathBuf) {
 fn dispatch(home: &TempHome, project: &Path, event: &str, input: &Value) -> Output {
     let mut child = home
         .command(&["hook-dispatch", "--host", "claude", "--event", event])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .current_dir(project)

@@ -16,7 +16,7 @@ fn run(args: &[&str]) -> Output {
         .current_dir(home.path())
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .output()
         .unwrap()
 }

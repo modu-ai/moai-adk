@@ -743,7 +743,7 @@ fn the_moai_skill_follows_claude_config_dir_and_names_no_second_skill_folder() {
         cmd.env("HOME", &w.base)
             .env("MOAI_ACCOUNT_HOME", &w.base)
             .env("CLAUDE_CONFIG_DIR", &conf)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .current_dir(&w.base)
             .stdin(std::process::Stdio::null());
         cmd.output().expect("run moai")

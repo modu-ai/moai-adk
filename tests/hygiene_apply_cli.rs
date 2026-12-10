@@ -525,7 +525,7 @@ fn run_stub(
         .env("HOME", &fx.home)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
-        .env("PATH", format!("{}:/usr/bin:/bin", stub.display()))
+        .env("PATH", common::git::path_env_with(&[&stub]))
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .output()

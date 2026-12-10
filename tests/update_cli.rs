@@ -884,7 +884,7 @@ fn tux_piped(fx: &Tux, args: &[&str]) -> std::process::Output {
     let child = Command::new(&fx.exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .current_dir(&fx.home)
@@ -912,7 +912,7 @@ fn tux_envelope(out: &std::process::Output) -> Value {
 /// colour.
 fn terminal_env(mut t: common::pty::Terminal, fx: &Tux) -> common::pty::Terminal {
     t = t
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

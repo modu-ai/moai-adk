@@ -67,10 +67,7 @@ impl Fixture {
             .clean_env()
             .env("HOME", self.home.path())
             .env("ANTHROPIC_AUTH_TOKEN", TOKEN)
-            .env(
-                "PATH",
-                common::git::path_env_with(&[self.stub.path()]),
-            );
+            .env("PATH", common::git::path_env_with(&[self.stub.path()]));
         cmd
     }
 

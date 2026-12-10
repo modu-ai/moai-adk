@@ -27,7 +27,6 @@ use tempfile::TempDir;
 const BIN: &str = crate::common::MOAI_BIN;
 const PERMISSION: &str = "test-permission-ref";
 const LEDGER: &str = "check-flaky.jsonl";
-const TOOL_PATH: &str = "/usr/bin:/bin";
 const STAMP: &str = "20261126T000000Z";
 /// REQ-1 and D-5: the preview names at most this many files.
 const NAMED: usize = 20;
@@ -53,7 +52,7 @@ impl Project {
             _tmp: tmp,
             base,
             root,
-            path: TOOL_PATH.to_string(),
+            path: common::git::path_env(),
         }
     }
 
@@ -96,7 +95,7 @@ impl Project {
         );
         fs::write(bin.join("git"), script).unwrap();
         fs::set_permissions(bin.join("git"), fs::Permissions::from_mode(0o755)).unwrap();
-        self.path = format!("{}:{TOOL_PATH}", bin.display());
+        self.path = common::git::path_env_with(&[&bin]);
     }
 
     /// A `PATH` that holds no program at all.

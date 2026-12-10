@@ -39,7 +39,7 @@ fn plan(exe: &Path, home: &Path) -> Value {
     let out = Command::new(exe)
         .args(["bin-names-plan", "--home", home.to_str().unwrap()])
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .current_dir(home)
         .stdin(Stdio::null())
         .output()

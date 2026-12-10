@@ -99,7 +99,7 @@ fn run_in(
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .env("GIT_CEILING_DIRECTORIES", home)

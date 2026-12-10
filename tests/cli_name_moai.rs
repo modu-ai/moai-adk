@@ -290,8 +290,8 @@ fn a_go_moai_first_on_path_is_the_wrong_generation_and_no_hook_is_written() {
         ),
     );
     common::copy_executable(std::path::Path::new(MOAI), &rust.join("moai"));
-    let go_first = format!("{}:{}:/usr/bin:/bin", go.display(), rust.display());
-    let rust_first = format!("{}:{}:/usr/bin:/bin", rust.display(), go.display());
+    let go_first = common::git::path_env_with(&[&go, &rust]);
+    let rust_first = common::git::path_env_with(&[&rust, &go]);
 
     let run = |path: &str, args: &[&str]| -> (Option<i32>, serde_json::Value) {
         let out = Command::new(MOAI)

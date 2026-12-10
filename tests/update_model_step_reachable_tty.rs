@@ -84,7 +84,7 @@ fn installed_like_the_installer() -> Fx {
 fn base_command(fx: &Fx, program: &str) -> Command {
     let mut cmd = Command::new(program);
     cmd.clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")
