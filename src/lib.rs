@@ -27,6 +27,7 @@ pub mod check_affected;
 pub mod check_fast;
 pub mod check_fix;
 pub mod check_flaky;
+pub mod check_guard;
 pub mod check_tree;
 pub mod claim;
 pub mod claim_cache;

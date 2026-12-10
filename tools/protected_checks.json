@@ -4,7 +4,7 @@
   "protected": [
     ".github/workflows/**",
     "tools/ci_scope.py",
-    "tools/check_guard.py",
+    "src/check_guard.rs",
     "tools/protected_checks.json",
     "src/gate*.rs",
     "src/ops/gate_ci_superseded.rs",

@@ -49,10 +49,9 @@ const CLEANED: [&str; 16] = [
 ];
 
 /// Names of moai-adk's own development scripts and repository, which a user does not have.
-const DEV_WORDS: [&str; 9] = [
+const DEV_WORDS: [&str; 8] = [
     "moai-adk repository",
     "local_check.sh",
-    "check-guard",
     "M-Flow",
     "tools/self_check.sh",
     "tools/source_manifest.py",

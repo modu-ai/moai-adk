@@ -800,6 +800,36 @@ enum Command {
         #[arg(long, value_name = "BODY.md")]
         file: Option<PathBuf>,
     },
+    /// Judge a pull request against the protected check list
+    ///
+    /// Ported from tools/check_guard.py (SPEC-20261210-rust-check-guard): the verdict
+    /// JSON on stdout is raw, not the envelope, and the exit codes are the guard's own —
+    /// 0 pass, 1 fail or fail-safe, 2 usage — so the CI job's contract is the Python
+    /// checker's, byte for byte. The protected list comes from the base checkout's copy;
+    /// the job builds this binary from the same commit.
+    CheckGuard {
+        /// The base checkout's protected_checks.json
+        #[arg(long, value_name = "LIST.json")]
+        list: Option<PathBuf>,
+        /// Changed paths, one per line (old and new names)
+        #[arg(long, value_name = "FILES.txt")]
+        files: Option<PathBuf>,
+        /// The pull request body text
+        #[arg(long, value_name = "BODY.md")]
+        body: Option<PathBuf>,
+        /// Markdown summary path (the check-run summary)
+        #[arg(long, value_name = "SUMMARY.md")]
+        summary: Option<PathBuf>,
+        /// PR number, for the label
+        #[arg(long, value_name = "N")]
+        pr: Option<String>,
+        /// owner/name, for the label
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Label name; give --pr and --repo with it
+        #[arg(long, value_name = "LABEL")]
+        label: Option<String>,
+    },
     /// Render the Claude Code status line
     ///
     /// Render the Claude Code status line from the session JSON on stdin (#2350). The one
@@ -1526,6 +1556,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         ApplyRecover { .. } => "apply.recover",
         AuditClaim => "audit.claim",
         AuditClonePlan { .. } => "audit.clone.plan",
+        CheckGuard { .. } => "check.guard",
         ClaimAcquire { .. } => "claim.acquire",
         ClaimHandoff { .. } => "claim.handoff",
         ClaimLink { .. } => "claim.link",
@@ -3076,6 +3107,45 @@ fn lane_env(lane: &str, base: Option<&std::path::Path>) -> ExitCode {
     }
 }
 
+/// The missing-required-option usage: one line on stdout, exit 2 (#3223 B1, the Python
+/// checker's mirrored usage contract).
+fn check_guard_usage() -> ExitCode {
+    println!(
+        "usage: moai check-guard --list LIST --files FILES --body BODY \
+         [--summary PATH] [--pr N --repo OWNER/NAME --label LABEL]"
+    );
+    ExitCode::from(2)
+}
+
+/// Runs the guard and carries its outcome out: the bare JSON verdict line on stdout, the
+/// summary write (a failure changes nothing — the stdout verdict stays authoritative),
+/// the usage line, and the guard's own exit code. The `gh` runner is the real child
+/// process; when `gh` itself cannot start, the label is recorded as failed with the
+/// reason and the verdict stands.
+fn check_guard_main(opts: moai_cli::check_guard::Options) -> ExitCode {
+    let outcome = moai_cli::check_guard::run(&opts, &|args: &[String]| {
+        let out = std::process::Command::new("gh").args(args).output();
+        match out {
+            Ok(o) => (
+                o.status.code().unwrap_or(1),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr),
+            ),
+            Err(e) => (1, format!("gh could not start: {e}")),
+        }
+    });
+    if let Some(line) = &outcome.usage {
+        println!("{line}");
+    }
+    if let Some(line) = &outcome.stdout {
+        println!("{line}");
+    }
+    if let Some((path, text)) = &outcome.summary {
+        let _ = std::fs::write(path, text);
+    }
+    ExitCode::from(u8::try_from(outcome.exit).unwrap_or(1))
+}
+
 fn pr_self_audit_check(reaudit: bool, file: Option<&std::path::Path>) -> ExitCode {
     use std::io::IsTerminal as _;
     let body = match file {
@@ -3381,6 +3451,32 @@ fn run_program() -> ExitCode {
     }
     if let Some(Command::PrSelfAuditCheck { reaudit, file }) = &cli.command {
         return pr_self_audit_check(*reaudit, file.as_deref());
+    }
+    if let Some(Command::CheckGuard {
+        list,
+        files,
+        body,
+        summary,
+        pr,
+        repo,
+        label,
+    }) = &cli.command
+    {
+        // The required options are checked here, not in clap: a missing one prints the
+        // usage line on stdout (the Python checker mirrored argparse's stderr there,
+        // #3223 B1) and exits 2.
+        let (Some(list), Some(files), Some(body)) = (list, files, body) else {
+            return check_guard_usage();
+        };
+        return check_guard_main(moai_cli::check_guard::Options {
+            list: list.clone(),
+            files: files.clone(),
+            body: body.clone(),
+            summary: summary.clone(),
+            pr: pr.clone(),
+            repo: repo.clone(),
+            label: label.clone(),
+        });
     }
     if let Some(Command::KeyHelper { provider }) = &cli.command {
         return key_helper(provider);
