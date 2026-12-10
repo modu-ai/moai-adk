@@ -90,7 +90,7 @@ fn ledger_fx() -> Fx {
             "-c",
             "user.name=fixture",
             "-c",
-            "user.email=fixture@example.com",
+            "user.email=fixture@example.invalid",
             "commit",
             "-q",
             "-m",
