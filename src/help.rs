@@ -257,6 +257,7 @@ pub const GROUPS: &[Group] = &[
             ("audit-claim", false),
             ("audit-verdict-line", false),
             ("audit-gate", false),
+            ("check-guard", false),
             ("release-audit-summary", false),
             ("trailers", false),
             ("trailer-check", false),
@@ -692,6 +693,13 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     (
         "audit-gate",
         &["audit-gate < input.json", "audit-gate --require-pass < input.json"],
+    ),
+    (
+        "check-guard",
+        &[
+            "check-guard --list tools/protected_checks.json --files files.txt --body body.md",
+            "check-guard --list tools/protected_checks.json --files files.txt --body body.md --summary summary.md --pr 9 --repo owner/name --label \"self-modifying check\"",
+        ],
     ),
     (
         "release-audit-summary",
