@@ -1107,7 +1107,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         if entry.file_type()?.is_dir() {
             copy_tree(&entry.path(), &dest)?;
         } else {
-            std::fs::copy(&entry.path(), &dest)?;
+            std::fs::copy(entry.path(), &dest)?;
         }
     }
     Ok(())
