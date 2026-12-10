@@ -12,7 +12,7 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 | Question | agent | leader | `QUESTION <card> blocked head=<its head>`; the same text is a `LANE-BLOCKED kind=decision` note on the card |
 | Answer | leader | agent | `ANSWER <card> <state> head=<its head>`; the decision is a note on the card |
 | Audit request | ledger event | auditor agent | no message: the `card.audit_assigned` event that `card submit` (or the leader's `card assign`) writes wakes `moai card wait --as reviewer`; the head, the caps and the check result to cite are in the card's READY note |
-| Verdict | auditor agent | leader | `VERDICT <card> <pass or fail> head=<audited head>`; the verdict is recorded with `moai card verdict` |
+| Verdict | auditor agent | leader | no message: `moai card verdict` writes the `card.verdict` event, and a PASS on a card in review wakes the leader's `moai card wait --as leader`, which names the card and the head |
 | Repair request | leader | author agent | `REPAIR <card> fail head=<audited head>`; the findings are a note on the card |
 | Landing notice | leader | agents concerned | `LANDED <card> landed head=<landed head>` after `moai card land` answered |
 | Completion | agent | leader | `LANE-DONE <card> <state> head=<its head> (<name>)` where the state is READY, REPAIRED, AUDIT PASS, AUDIT FAIL or BLOCKED; once, after the note |

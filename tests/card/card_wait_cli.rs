@@ -672,6 +672,35 @@ impl World {
             .unwrap();
     }
 
+    /// A verdict event of `word` (`pass` or `fail`) on `head`, as `card verdict` writes it for the
+    /// columns the leader's wait reads.
+    fn verdict(&self, key: &str, card: i64, word: &str, head: &str) {
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        let payload = json!({"verdict": word, "head": head}).to_string();
+        w.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES (?1, 1, 'reviewer-session', ?2, 'card.verdict', ?3)",
+                rusqlite::params![key, card, payload],
+            )
+            .unwrap();
+    }
+
+    /// `card wait --as leader …`, started without a session id: the leader's wait needs none.
+    fn spawn_leader(&self, extra: &[&str]) -> Child {
+        let mut tail: Vec<&str> = vec!["--as", "leader"];
+        tail.extend_from_slice(extra);
+        let args = self.wait_args(&tail);
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut cmd = self.home.command(&argv);
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start moai card wait --as leader")
+    }
+
     /// `card wait --as reviewer …` as the session `session` (none: a host that gives no id).
     fn spawn_reviewer(&self, session: Option<&str>, extra: &[&str]) -> Child {
         let mut tail: Vec<&str> = vec!["--as", "reviewer"];
@@ -763,6 +792,69 @@ fn since_zero_lists_the_open_assignments_and_a_verdict_or_a_newer_assignment_clo
     assert_eq!(r["outcome"], json!("timeout"), "{r}");
     assert_eq!(r["items"], json!([]), "{r}");
     assert_eq!(r["count"], json!(0), "{r}");
+}
+
+#[test]
+fn a_pass_verdict_ends_the_leaders_wait_and_a_fail_or_a_card_not_in_review_does_not() {
+    let w = world();
+    w.review_card(1, "passes");
+    w.review_card(2, "fails");
+    let started = Instant::now();
+    let mut child = w.spawn_leader(&["--timeout", "50s", "--every", "1s"]);
+    // The wait fixes its event mark when it starts: it gets a head start, then a FAIL is written
+    // and the wait gets polls to ignore it before the PASS that joins the queue.
+    std::thread::sleep(Duration::from_millis(1500));
+    w.verdict("verdict-2", 2, "fail", HEAD);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "a FAIL must not end the leader's wait"
+    );
+    w.verdict("verdict-1", 1, "pass", HEAD);
+    let out = finish(child, started + HARD_LIMIT);
+    let r = result(&out);
+    assert_eq!(r["action"], json!("wait"), "{r}");
+    assert_eq!(r["role"], json!("leader"), "{r}");
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(r["count"], json!(1), "{r}");
+    let got = &r["items"][0];
+    assert_eq!(got["card"], json!("C-1"), "{got}");
+    assert_eq!(got["kind"], json!("card.verdict"), "{got}");
+    assert_eq!(got["head"], json!(HEAD), "{got}");
+    assert!(
+        got["event_id"].as_i64().unwrap() > r["mark"].as_i64().unwrap(),
+        "{r}"
+    );
+}
+
+#[test]
+fn since_zero_lists_the_passes_waiting_and_a_newer_fail_or_a_reopen_takes_one_out() {
+    let w = world();
+    w.review_card(1, "waiting");
+    w.review_card(2, "failed after its pass");
+    w.review_card(3, "reopened after its pass");
+    w.verdict("v-1", 1, "pass", HEAD);
+    w.verdict("v-2a", 2, "pass", HEAD);
+    w.verdict("v-2b", 2, "fail", BASE);
+    w.verdict("v-3", 3, "pass", HEAD);
+    {
+        let wr = ledger::open_write(w.home.path(), "demo").unwrap();
+        wr.conn()
+            .execute("UPDATE card SET state = 'active' WHERE card_id = 3", [])
+            .unwrap();
+    }
+    let child = w.spawn_leader(&["--since", "0", "--timeout", "50s"]);
+    let out = finish(child, Instant::now() + HARD_LIMIT);
+    let r = result(&out);
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    let cards: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["card"].as_str().unwrap())
+        .collect();
+    assert_eq!(cards, vec!["C-1"], "{r}");
 }
 
 #[test]
