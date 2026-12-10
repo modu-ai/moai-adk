@@ -16,7 +16,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 ## A lane
 
 - Work in a worktree under the project's `.claude/worktrees`, on its own branch; never in the primary checkout.
-- A lane only commits: no push, no pull request and no merge of a moved integration tip.
+- A lane only commits: no push except a plain `candidate/**` branch (its card check on GitHub Actions, `moai card ci-check`, when `work_flow.card_check` is `actions`), no pull request and no merge of a moved integration tip.
 - A lane submits two things and nothing else: its head commit and the base its checks ran on, by `moai card submit <card> --generation <g>`. Its note starts `LANE-READY-INTEGRATION <card> head=<40 hex>` and names the base below it. Before checks, run the `format_command` of `moai check affected --list <range>`.
 - At tier 2 the READY note carries one line per new guard test: `guard-mutant: <test> | <code removed or flipped> | exit <n>`, where `<n>` is the non-zero exit code the test gave on a copy without the guarded code, or `guard-mutant: none | <reason>` when the change adds no guard test; the lane runs each mutant once before READY. Below tier 2 none is asked for. `moai bundle check` lists a missing, unreadable or `exit 0` line as a warning.
 - Work cap: one card check at a time machine-wide, one landing check beside it; at `busy` or with a bottleneck card open, take no new card and help check and land.
