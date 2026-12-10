@@ -20,9 +20,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::BufRead;
 #[cfg(unix)]
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
