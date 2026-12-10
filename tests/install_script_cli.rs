@@ -3595,6 +3595,16 @@ fn participation_is_asked_and_recorded(pwsh: Option<&Path>) {
         (b"maybe\n", Some("off")),
         (b"\x04", None),
     ] {
+        // Ctrl-D closes the input only where the host closes it: install.ps1 says so itself (the
+        // note above `Read-Answer`), and pwsh on Linux keeps waiting at the question, so the case
+        // hung until the pty helper killed it at three limits of wall. The end-of-input rule is
+        // still run by the sh installer on every machine and by pwsh on macOS.
+        if answer == b"\x04".as_slice() && pwsh.is_some() && cfg!(target_os = "linux") {
+            eprintln!("not_run: Ctrl-D at the question under pwsh on Linux (the host does not close the input)");
+            continue;
+        }
+        // The case is named on stderr first: the pty helper's own panic does not say which it ran.
+        eprintln!("participation answer {answer:?}");
         let (f, _) = home_fixture();
         let case = format!("answer {answer:?}");
         let screen = without_escapes(&screen_of(
