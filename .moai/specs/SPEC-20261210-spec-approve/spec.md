@@ -1,0 +1,60 @@
+---
+id: SPEC-20261210-spec-approve
+title: "SPEC 승인을 명령 하나로: moai spec approve"
+status: draft
+revision: 1
+created: 2026-12-10
+branch: task/spec-approve-20261210
+---
+
+# SPEC 승인을 명령 하나로: moai spec approve
+
+## Intent
+
+레인의 결정 요청 140건 중 74건(53%, 장부 7일)이 SPEC 승인 왕복이었어요. 지금 절차는 다섯 단계(초안 커밋 → 리더가 `moai spec show`로 digest 직접 읽기 → 결정 로그 한 줄 → USER-DECISION 노트 → 레인이 승인 블록을 손으로 옮겨 적고 커밋)이고, 옮겨 적는 단계에서 digest가 어긋나면 승인이 무효가 돼요. 명령 하나가 digest 재계산·노트·결정 로그·승인 블록을 한 번에 처리해 왕복과 손 복사를 없애요.
+
+## Docs
+
+none: 제품 명령 하나가 생기는 일이에요. 사용자 문서나 README의 동작은 바뀌지 않고, 결정 로그의 표 형식은 지금 명령(`decision append`)이 쓰는 것과 같아요.
+
+## Non-goals
+
+- 승인 기록 권한의 변경. 리더 세션만 쓸 수 있고 사용자 결정 근거가 필수라는 지금 게이트는 그대로예요(피어 메시지는 승인이 아님).
+- 결정 로그 파일 경로의 변경. 이 저장소의 설정된 경로(`docs/decisions-2026-11-08.md`)를 그대로 쓰고, 명령은 지금의 `decision append` 해석을 재사용해요.
+- 승인 블록 형식의 변경. frontmatter의 `approval:` 한 줄과 digest 도메인(`approval@2`)은 지금 `moai spec show`가 읽는 것과 같아요.
+
+## Requirements
+
+- REQ-1: `moai spec approve <SPEC-ID> --card <card> --head <40 hex> --digest <sha256:…> --decision <basis>` shall recompute the SPEC's `approval_digest` from the file as of `--head` and proceed only when it equals `--digest`. · failure: on a mismatch the command refuses, prints both values, and writes nothing — no note, no log row, no block.
+- REQ-2 (REQ-1): IF the digests match, THEN one invocation shall write all three records — the `USER-DECISION` note on the card (naming the card, the digest and the decision basis), one row appended to the user-decisions log, and the approval block text in its answer for the lane to insert with `moai spec approve --apply <SPEC-ID>`, which writes the block into the SPEC file in the working tree. · failure: a failure of any one write aborts the rest with their states named, and `--apply` refuses when the working tree's digest no longer matches the recorded one.
+- REQ-3 (REQ-1): IF the calling session is not the registered leader, or `--decision` is missing, THEN the command shall refuse before recomputing anything. · failure: none — the gate runs first, so a non-leader invocation writes nothing and learns nothing about the digest state.
+
+## Acceptance
+
+- AC-1 (REQ-1): 같은 head에서 계산한 digest와 같은 값이면 세 기록이 써지고, 다른 값이면 두 digest를 출력하며 카드·로그·SPEC 어디에도 써지지 않는다 · verify: `cargo nextest run --locked --offline --test spec_approve_cli`
+- AC-2 (REQ-2): `--apply`가 승인 블록을 작업트리 SPEC에 넣고, 블록 삽입 후 `moai spec show`의 approval_digest가 승인 때의 값과 같다 · verify: `cargo nextest run --locked --offline --test spec_approve_cli`
+- AC-3 (REQ-3): 리더가 아닌 세션과 `--decision` 없는 호출은 재계산 전에 거절된다(guard-mutant 대상) · verify: `cargo nextest run --locked --offline --test spec_approve_cli`
+
+## Scope
+
+- write: `src/spec.rs` (the `spec approve` and `spec approve --apply` subcommands)
+- write: `src/spec_doc.rs` (the digest recomputation from a git object, if the in-tree reader is not enough)
+- write: `src/main.rs` (subcommand wiring; a profile shared file, written through `moai card line-lease`)
+- write: `tests/spec_approve_cli.rs`
+- read-only: `src/ops/decision_append.rs` internals reused for the log row
+- forbidden: any change to the approval gate's authority rules, `.github/**`, remote settings
+
+## Plan
+
+1. `spec approve`(리더 게이트 → digest 재계산·비교 → 노트·로그·블록)와 `spec approve --apply`(작업트리 SPEC에 블록 삽입)을 순서로 구현해요.
+2. AC-1~AC-3의 CLI 테스트를 먼저 써서 레드를 관측한 뒤 그린으로 만들어요(leader 게이트와 digest 불일치는 guard-mutant로 하나씩 검증).
+3. Windows 실측은 다음 세 OS 측정에서; 그 전까지 not_run.
+
+## Risks
+
+- 승인 경로라 게이트를 약화하는 어떤 지름길도 FAIL이에요. 리더 게이트와 digest 불일치 거절 각각을 guard-mutant로 관측해요.
+- decisions-log의 동시 쓰기: 지금 `decision append`의 파일 잠금을 재사용해요.
+
+## Interview
+
+- (draft — 승인 전)
