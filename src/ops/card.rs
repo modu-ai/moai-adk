@@ -1559,6 +1559,14 @@ enum Action {
         /// Judge the landing only: every refusal up to the first write, no check, nothing written.
         #[arg(long)]
         preflight: bool,
+        /// The tree a human resolved for a conflicting merge (SPEC-20261210): the call
+        /// builds the resolution join with commit-tree plumbing, wide-checks it in a
+        /// private worktree and refuses until the join holds its own recorded PASS verdict
+        /// (`card verdict --head <join>` by a session that did not author the resolution);
+        /// then `card land --head <join>` lands it. The resolved tree is made outside this
+        /// command with read-tree, hash-object, update-index and write-tree (see the card).
+        #[arg(long)]
+        resolve_tree: Option<String>,
         /// The project folder (its profile holds the project id and the integration branch).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -2733,6 +2741,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             by,
             keep_open,
             preflight,
+            resolve_tree,
             project,
             home,
         } => {
@@ -2749,19 +2758,46 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 check_cmd: check_cmd.as_deref(),
                 internal_join: true,
             };
-            if preflight {
-                // Judged only: nothing is written, so there is no remote copy to make.
-                moai_cli::card::land::land_preview(&project, &resolve_home(home)?, &card, &request)
-            } else {
-                let mut landed =
-                    moai_cli::card::land::land(&project, &resolve_home(home)?, &card, &request)?;
-                // The remote copy never fails the landing; its state rides in the answer.
-                let copy = moai_cli::card::remote_copy::copy(&project, "land");
-                if let serde_json::Value::Object(map) = &mut landed {
-                    map.insert("remote_copy".to_string(), copy.json());
+            let landed = match resolve_tree.as_deref() {
+                Some(tree) if preflight => moai_cli::card::land::land_preview_with_resolve_tree(
+                    &project,
+                    &resolve_home(home)?,
+                    &card,
+                    &request,
+                    Some(tree),
+                )?,
+                Some(tree) => moai_cli::card::land::land_with_resolve_tree(
+                    &project,
+                    &resolve_home(home)?,
+                    &card,
+                    &request,
+                    Some(tree),
+                )?,
+                None if preflight => {
+                    // Judged only: nothing is written, so there is no remote copy to make.
+                    moai_cli::card::land::land_preview(
+                        &project,
+                        &resolve_home(home)?,
+                        &card,
+                        &request,
+                    )?
                 }
-                Ok(landed)
-            }
+                None => {
+                    let mut landed = moai_cli::card::land::land(
+                        &project,
+                        &resolve_home(home)?,
+                        &card,
+                        &request,
+                    )?;
+                    // The remote copy never fails the landing; its state rides in the answer.
+                    let copy = moai_cli::card::remote_copy::copy(&project, "land");
+                    if let serde_json::Value::Object(map) = &mut landed {
+                        map.insert("remote_copy".to_string(), copy.json());
+                    }
+                    landed
+                }
+            };
+            Ok(landed)
         }
         Action::LandBatch {
             pairs,
