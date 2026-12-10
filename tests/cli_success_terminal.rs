@@ -2847,7 +2847,7 @@ fn a_plain_terminal_row_prints_ascii_text() {
     };
     assert_eq!(out.code, Some(0), "{}", out.text);
     assert!(
-        out.text.chars().all(|c| c.is_ascii()),
+        out.text.is_ascii(),
         "non-ASCII output under MOAI_OUTPUT=plain: {}",
         out.text
     );
@@ -2888,7 +2888,7 @@ fn a_korean_setting_reads_the_same_english_text() {
     };
     assert_eq!(out.code, Some(0), "{}", out.text);
     assert!(
-        out.text.chars().all(|c| c.is_ascii()),
+        out.text.is_ascii(),
         "the terminal text is not English under MOAI_LANG=ko: {}",
         out.text
     );

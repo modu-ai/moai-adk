@@ -1280,7 +1280,7 @@ mod tests {
             {"name": "C-1", "state": "draft"}, {"name": "C-2", "state": "open"}],
             "next": "run key-list", "deep": {"x": {"y": 1}}});
         let text = success_text("key.list", &value, &p, 60);
-        assert!(text.chars().all(|c| c.is_ascii()), "{text}");
+        assert!(text.is_ascii(), "{text}");
         assert!(!text.contains('\x1b'), "{text}");
     }
 }
