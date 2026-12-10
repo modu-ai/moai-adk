@@ -1,7 +1,8 @@
 ---
 id: SPEC-20261211-audit-delta-parents
 title: "audit-delta가 card land의 조인 부모 순서(팁이 첫 부모)도 받아들여요"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-11, basis: "USER-DECISION C-929 — 리더가 사용자의 직접 선택(결정 로그 209, USER-DECISION 노트 14405)으로 승인, moai spec show의 digest를 직접 읽어 확인", digest: "sha256:5ae5c784bd27fd2851625e0bda01cc4e6800394c5ea8622d542d1a9f4fc1b5ff"}
 revision: 1
 created: 2026-12-11
 parent: null
@@ -64,4 +65,4 @@ audit-delta 사용자: 이제 `card land`가 만든 조인 커밋도 그대로 �
 
 ## Interview
 
-- Q1: 반대 순서([pass_head, tip])도 계속 받아들일 것인가? → A: 받는다(D-1) — 기존 소비자가 있을 수 있고 비교는 순서와 무관이라 받아들이는 쪽이 게이트를 좁히지 않아요. 대기 중(승인 요청 노트에서 digest로 확인).
+- Q1: 반대 순서([pass_head, tip])도 계속 받아들일 것인가? → A: 받는다(D-1) — 기존 소비자가 있을 수 있고 비교는 순서와 무관이라 받아들이는 쪽이 게이트를 좁히지 않아요. 승인은 위임 결정 131이 아니라 사용자의 직접 선택이었어요("승인 (Recommended)", 결정 로그 209; USER-DECISION C-929 노트 14405, digest sha256:5ae5c784…를 리더가 직접 읽어 확인).
