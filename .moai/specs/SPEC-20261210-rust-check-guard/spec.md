@@ -77,3 +77,30 @@ CI 관리자: check-guard 잡이 더 이상 `python3`를 쓰지 않는다. 워�
 
 - Q1: 이 이식을 승인할 것인가 — 같은 인자·JSON·요약·종료 코드 계약, base 커밋 빌드 호출(audit-gate.yml 선례), 24개 테스트 이식, 보호 목록 항목 교체(.py → src/check_guard.rs)? → A: 승인. 위임 결정 131과 사용자 결정 157("옮긴 뒤 배포")으로 리더가 기록했어요(USER-DECISION C-922 노트, 결정 로그 159행; digest sha256:e1bf4b8b…를 리더가 직접 읽어 확인).
 - Q2: 워크플로가 설치본이 아니라 base 커밋 빌드를 쓰는 이유는? → A: 워크플로 머리 주석의 원칙 — PR이 자기 사본의 규칙을 실행·열람하지 못하게 하기 위함이고, audit-gate.yml이 같은 방식을 이미 쓴다(SPEC Docs·D-1).
+
+## Result
+
+2026-12-10, 이 워크트리(`.claude/worktrees/c922-rust-check-guard`, 브랜치 `spec/rust-check-guard-20261210`, head 56712c1f9f39bb58d80af76f62de43bb551177d4)에서 측정했어요. tools/check_guard.py(247줄)를 `moai check-guard` 서브커맨드로 옮겼어요 — src/check_guard.rs(신설, 378줄), src/main.rs CLI 연결, tests/check_guard_cli.rs(신설, 495줄). Python 파일 둘을 지웠어요(tools/check_guard.py 247줄, tests/check_guard_test.py 325줄; 24개 테스트 메서드는 이름을 옮긴 Rust 테스트로 전부 이식했고 skip·#[ignore]는 없어요). .github/workflows/check-guard.yml은 `python3 tools/check_guard.py` 호출을 base 커밋 빌드(`cargo build --locked --bin moai`)의 `./target/debug/moai check-guard`로 교체했어요(audit-gate.yml 선례, D-1). tools/protected_checks.json 항목을 tools/check_guard.py에서 src/check_guard.rs로 교체했고, src/gate.rs의 FLOOR_CLASSES에 ("src/check_guard", FloorClass::Gates)를 추가했어요(보호 목록과 TIER2_PREFIXES 정합, D-2).
+
+측정한 검증(명령과 결과 그대로):
+
+1. `cargo test --locked --offline --test check_guard_cli` → `test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s`, exit 0 (heavy slot)
+2. `cargo test --locked --offline --test card github_workflow_rules` → `test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 2003 filtered out`, exit 0 (워크플로 핀 갱신 후)
+3. `cargo test --locked --offline --test workflow_ci_steps gate_the_checker` → `test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 49 filtered out`, exit 0 (보호 목록 핀 갱신 후)
+4. `cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0 (heavy slot)
+5. `git diff --check` → 출력 없음
+
+- AC-1: met — 같은 옵션·JSON 판정·Markdown 요약 계약이 위 1번 실행에서 통과해요
+- AC-2: met — 종료 코드 계약(0·1·2)이 위 1번 실행에서 통과해요
+- AC-3: met — fail-safe 네 갈래(목록·경로·제어문자·본문)가 절대 통과하지 않는다는 위 1번 실행에서 통과해요
+- AC-4: met — 워크플로가 "Build moai from the base commit" 스텝의 `cargo build --locked --bin moai`로 빌드한 `./target/debug/moai check-guard`를 같은 인자로 부르고 `python3 tools/check_guard.py` 호출은 없어요(이 워크트리 head에서 워크플로 파일을 읽어 확인); 워크플로 핀 갱신 후 위 2번, 보호 목록 핀 갱신 후 위 3번도 통과했어요
+- AC-5: met — 24 passed(위 1번); tests/check_guard_cli.rs에 skip·#[ignore] 없음
+- AC-6: met — 보호 경로 변경 + 선언 없음·하위 선언의 거절이 위 1번 실행에서 통과해요
+- AC-7: met — 레이블 실패가 판정을 뒤집지 않는다는 위 1번 실행에서 통과해요
+- AC-8: met — tools/check_guard.py와 tests/check_guard_test.py가 없고 tools/protected_checks.json에 src/check_guard.rs가 있으며 tools/check_guard.py 항목은 없어요(이 워크트리에서 직접 확인)
+
+남은 것(열어 둠): 카드 기준 4 — 다음 릴리스 실행과 PR의 check-guard 잡이 새 명령으로 통과하는 것은 CI 실측이 필요해서 이 카드에서 열어 둬요(READY receipt와 릴리스 CI에서 잼).
+
+범위 밖으로 남는 낡은 참조(이 카드가 고치지 않음 — 후속 정리 카드 대상): SPEC Scope 밖인 tools/review_checklist.json의 checker-changes 트리거와 tools/repo_scans.json의 reads-workflow-ci-steps 스캔 scope에 남은 `tools/check_guard.py` prefix(삭제된 파일을 가리킴 — 어떤 파일도 더는 맞지 않음), src/gate.rs FLOOR_CLASSES의 ("tools/check_guard.py", Gates) 항목(삭제된 파일 — SPEC D-2가 요구하지 않아 유지).
+
+승인 경위: 승인 digest는 리더가 직접 읽었어요(카드 노트 14120, 2026-12-10 06:59 KST, sha256:e1bf4b8b…) — 승인 전 구현 커밋은 없어요(첫 구현 커밋 07:24:21 KST).
