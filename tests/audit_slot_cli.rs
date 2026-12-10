@@ -125,6 +125,16 @@ impl Repo {
         cmd.current_dir(&self.root)
             .args(args)
             .args(["--project", self.root.to_str().unwrap()]);
+        // The free-disk floor reads this machine's real disk, so a test that is not about
+        // the floor injects a floor of 0 and never depends on the host. A test about the
+        // floor passes its own `--min-free-percent`.
+        let adds_a_slot = matches!(
+            (op, args.first()),
+            ("audit-slot", Some(&"prep")) | ("worktree-slot", Some(&"ensure"))
+        );
+        if adds_a_slot && !args.contains(&"--min-free-percent") {
+            cmd.args(["--min-free-percent", "0"]);
+        }
         // `prep` and `done` name a holder; the tests act as one auditor unless they name another.
         if op == "audit-slot"
             && matches!(args.first(), Some(&"prep") | Some(&"done"))
