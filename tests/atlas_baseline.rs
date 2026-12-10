@@ -98,6 +98,7 @@ fn row_mut<'a>(tasks: &'a mut [Value], id: &str) -> &'a mut Value {
 }
 
 /// `text` inside single quotes, for the wrapper script's shell.
+#[cfg_attr(windows, allow(dead_code))] // the POSIX wrapper spells it; the .bat shim quotes inline
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
