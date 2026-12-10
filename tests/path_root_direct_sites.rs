@@ -111,7 +111,7 @@ const SPELLINGS: [&str; 2] = ["PROJECT_STATE_DIR", ".moai-cli"];
 /// file may spell it less often and still pass; a file that is not here, or spells it more
 /// often, fails the scan. A spelling that is deliberate (a read of the earlier folder, the
 /// resolver, the move) is added here by a card whose scope names this file.
-const BASELINE: [(&str, usize); 17] = [
+const BASELINE: [(&str, usize); 18] = [
     ("agents.rs", 5),
     ("apply.rs", 1),
     ("bin_names.rs", 1),
@@ -127,6 +127,7 @@ const BASELINE: [(&str, usize); 17] = [
     ("ops/star_ask.rs", 1),
     ("project_detect.rs", 3),
     ("project_update.rs", 3),
+    ("smoke.rs", 1),
     ("state_root.rs", 6),
     ("update.rs", 1),
 ];
