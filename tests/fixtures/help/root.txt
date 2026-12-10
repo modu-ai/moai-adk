@@ -16,7 +16,7 @@ Commands
     key-set              Store a provider key
     key-status           Check a key without showing it
     key-remove           Remove a stored key
-    key-use              Choose this project's GLM key
+    key-use              Bind this project's GLM key, or a rotation of names
   Diagnose
     doctor               Check the MoAI part of your Claude Code setup
     install-inspect      Show the installed MoAI

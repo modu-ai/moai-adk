@@ -166,9 +166,10 @@ Keys
   key-set                          Store a provider key
   key-status                       Check a key without showing it
   key-remove                       Remove a stored key
-  key-use                          Choose this project's GLM key
-  key-which                        Say which glm key a launch from this folder
-                                   uses
+  key-use                          Bind this project's GLM key, or a rotation of
+                                   names
+  key-which                        Say which key a launch takes and the
+                                   rotation's next pick
   key-list                         List the stored named glm keys and their
                                    bound projects
   key-helper                       Print the stored provider key for Claude Code

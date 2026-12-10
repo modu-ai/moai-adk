@@ -3,7 +3,7 @@ title: 命令
 description: 按帮助分组列出全部 moai 命令，从帮助列表誊录，并附上哪个页面讲解什么的索引。
 sidebar:
   order: 2
-source_blob: "113f04f5fc8377b9c57c2a6b277368211518200a"
+source_blob: "3d7bb103b8d8e3e829d15cb6b134d3e22e14bfce"
 ---
 
 本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致。同一份列表也保存在仓库的 `tests/fixtures/help/all.txt`（占位版本），因此本页与帮助不会互相漂移。要查看任何命令的选项和示例，请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 用于启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。
@@ -152,8 +152,8 @@ source_blob: "113f04f5fc8377b9c57c2a6b277368211518200a"
 | `key-set` | 保存一个提供商密钥 |
 | `key-status` | 检查一个密钥而不显示它 |
 | `key-remove` | 移除已保存的密钥 |
-| `key-use` | 选择这个项目的 GLM 密钥 |
-| `key-which` | 说明从这个文件夹启动会使用哪个 glm 密钥 |
+| `key-use` | 绑定这个项目的 GLM 密钥，或名称的轮换列表 |
+| `key-which` | 说明启动会取用哪个密钥，以及轮换的下一个挑选 |
 | `key-list` | 列出已保存的命名 glm 密钥及其绑定的项目 |
 | `key-helper` | 为 Claude Code 打印已保存的提供商密钥 |
 | `key-import-plan` | 预览导入旧的密钥文件 |

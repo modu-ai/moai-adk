@@ -46,7 +46,7 @@ PATH의 첫 `moai`가 v3이면 설치 스크립트는 질문을 두 번 하고, 
 
 > 💡 **z.ai GLM 추천**: [이 레퍼럴 링크](https://z.ai/subscribe?ic=1NDV03BGWU)로 z.ai에 가입하면 보너스 토큰을 받습니다. 이 레퍼럴 링크와 그로 얻는 레퍼럴 크레딧은 moai-adk 오픈소스 개발에 쓰입니다. 무료 모델(GLM-4.7-Flash, GLM-4.5-Flash)도 있으니 [z.ai 요금제](https://docs.z.ai/guides/overview/pricing)를 참고하세요.
 
-MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Code는 사용자의 Claude 계정이나 GLM 같은 다른 공급자에 연결해 씁니다. 로그인은 Claude Code가 맡습니다. GLM 키처럼 사용자가 고른 공급자 키는 moai의 자체 키 보관소에 둡니다(`moai key-set glm`). `key-use`는 프로젝트를 이름 붙은 키에 묶고, `key-which`는 실행이 어느 키를 쓰는지 보여 주며, `key-list`는 저장된 키와 묶인 프로젝트를 보여 줍니다.
+MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Code는 사용자의 Claude 계정이나 GLM 같은 다른 공급자에 연결해 씁니다. 로그인은 Claude Code가 맡습니다. GLM 키처럼 사용자가 고른 공급자 키는 moai의 자체 키 보관소에 둡니다(`moai key-set glm`). `key-use`는 프로젝트를 키 하나 또는 회전 목록에 묶습니다(`moai key-use glm a,b` — 새 실행마다 목록에서 다음 이름을 고릅니다), `moai glm --key <name>`은 단 한 번의 실행을 정확히 그 키로 돌리고, `key-which`는 실행이 어느 키를 가져가는지 보여 주며, `key-list`는 저장된 키와 묶인 프로젝트를 보여 줍니다. GLM이 429로 답하면 안쪽 코드가 처방을 고릅니다. `[1302]`는 동시 접속 한도이므로 잠시 뒤 다시 띄우고, 평행하게 도는 세션을 키 여러 개에 나눠 담습니다. `[1308]`은 그 키의 5시간 사용량 한도이므로 세션을 다른 키로 다시 띄우거나 초기화를 기다립니다(z.ai의 피크 시간대는 UTC+8 기준입니다. [문서](https://adk.mo.ai.kr/ko/setup/keys-and-models/)를 참고하세요).
 
 ## 첫 실행
 

@@ -3,7 +3,7 @@ title: 会话
 description: 用 moai cc 和 moai glm 启动会话，了解 leader 与通道两种角色、启动器默认值和用量限制。
 sidebar:
   order: 1
-source_blob: "a1996d4e0573d74872ac514a544af75767f1e8b7"
+source_blob: "9f5649237068bf7fef646f83bdd2d2f3cfb10dc0"
 ---
 
 MoAI 在 Claude Code 内把 plan → 实现 → 真实验证 → 来自另一个会话的独立评审 → 落地串成一条流程。**会话**就是项目文件夹里的一段 Claude Code 对话。`moai cc` 启动一个，`moai glm` 在 z.ai GLM 上启动一个（同一个 Claude Code，指向 GLM），它需要环境变量或 moai 保险库里的密钥（见 [密钥与模型](/zh/setup/keys-and-models/)）。会话担任两种角色之一：**leader** 负责监督、转达和落地，一条**通道**在自己的工作树里处理一张卡片 — 同一项改动的作者、评审者和落地者是三个不同的会话。
@@ -42,6 +42,7 @@ flowchart TB
 - `--permissions`：保留权限提示 — 不传任何权限标志，宿主以它自己的设置所选的模式启动。没有它时，普通启动按宿主的模式开始：`cc` 为 auto 模式，`glm` 为绕过；带角色的启动（`-l`、`-a`）则以绕过模式启动。用户设置 `launcher.role_access` 为每次启动设定 `auto`、`full` 或 `prompt`。
 - `--advisor [<MODEL>]`：在 Claude 宿主上为高难度推理准备的第二个模型：`fable`、`opus`、`sonnet` 或完整的 `claude-*` id，省略时为 `opus`。默认没有，带 `-a` 时也一样；设置 `launcher.advisor` 把它打开，`--no-advisor` 覆盖该设置。可能计入用量额度。
 - `-r`、`--resume [<id>]`：按 id 或名称继续一个会话；不带值时打开宿主的会话选择界面。`-c`、`--continue` 继续当前文件夹里最近的一次对话；两个同时给出会被拒绝。通道用 `moai glm -a -r agent-ruth` 继续自己的对话；不是该通道名称的值，以及带 `-a` 时不带值的 `-r` 或 `-c`，都会被拒绝，并给出要重发的确切命令。leader 用 `moai cc -l -r <id>` 继续。
+- `--key <NAME>`：让本次启动恰好使用那个具名的 glm 密钥 — 轮换的轮次记录保持不变，下一次普通启动从原处继续挑选。这也是被 429 卡住的通道换到另一个密钥上恢复的方式：`moai glm -a -r agent-<name> --key <other key>` 在新密钥上继续同一段对话。这些代码的含义见[密钥与模型](/zh/setup/keys-and-models/)。
 - 继续的会话不会再收到 `/moai agent` 或 `/moai leader` 这条输入 — 它的对话里已经有角色了。模式、effort、顾问和密钥 helper 的选择与新启动相同；`--dry-run` 也会显示继续用的命令。
 
 ## 会话名与注册表

@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-/// Say which glm key a launch from this folder uses
+/// Say which key a launch takes and the rotation's next pick
 ///
 /// Report the source `moai glm` would take the key from here, with the name for a named key,
 /// or the reason it would stop. The key itself is never shown.
