@@ -713,7 +713,9 @@ fn go_state_preview_step(
 /// Earlier state that stays where it is although nothing moves (#2953 F1): `go-state-plan`
 /// leaves everything for a `state_root` verdict other than `go`/`none`, and for Go or
 /// `.moai-cli/` state it cannot move (settings naming `.moai/`, a worktree or nested checkout
-/// inside, no usable Go manifest). The user decides; `interrupted` waits for their revert.
+/// inside). The user decides; `interrupted` waits for their revert. A Go state with no usable
+/// manifest moves on the whole-folder route (SPEC-20261210-v3-no-manifest); when this step
+/// still sees no moving plan, its reason names that route (REQ-6).
 fn tied(
     root: &Path,
     plan: &go_state::GoStatePlan,
@@ -744,8 +746,14 @@ fn tied(
             ),
         )),
         "go" => {
-            let mut why = held(state_root::MOAI_DIR)
-                .unwrap_or_else(|| "no usable Go manifest, so nothing is proven tool-made".into());
+            let mut why = held(state_root::MOAI_DIR).unwrap_or_else(|| {
+                // SPEC-20261210-v3-no-manifest REQ-6: where the dead end answered, the step
+                // names the recovery route instead: the preview offers the whole-folder move.
+                "no usable Go manifest; the read-only preview `moai go-state-plan` offers the \
+                 whole-folder recovery route: the .moai/ moves to the Go backup and a fresh \
+                 .moai/ holds the user-data folders copied from it"
+                    .into()
+            });
             // #2936 L1: name the file and keys that hold the folder, and what to do next.
             // #2936 L2a: the go-settings step above cleans the values the Go tool wrote.
             if why.starts_with("settings reference .moai/") {
