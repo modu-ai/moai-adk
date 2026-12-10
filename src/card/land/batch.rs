@@ -12,7 +12,11 @@
 //!    `--preflight` stops at this step and answers `would_land`, `dropped` and `unjudged` for
 //!    every head ([`preview`], SPEC-20261206-land-preflight);
 //! 3. the check runs on the last join, in the one private worktree of the batch that each run
-//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). On PASS the heads
+//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). The worktree
+//!    stands in a per-run workshop folder under the system temp, never inside the primary
+//!    checkout (SPEC-20261210-land-join-private-worktree REQ-1), so no module resolution of the
+//!    check reaches the primary checkout's own dependencies by walking up. The join tree's own
+//!    dependencies are installed at the workshop root before the check. On PASS the heads
 //!    land in order, each by its own compare-and-swap; the tip has moved, so what is still pending
 //!    is joined and checked again. A tip that moved between the run and the landing sends the same
 //!    set through step 1 again;
@@ -686,14 +690,20 @@ pub(super) struct Run {
 }
 
 /// What one batch keeps across its checks (SPEC-20261206-batch-landing-reuse): the heavy slot of
-/// its in-process checks, taken once with the queue's front place, and the one private worktree
-/// under `<project>/target/land-batch/`, which each later check moves to its join so that the
-/// build folder of the earlier check carries over. Both go back when the batch ends: the explicit
-/// [`Checker::finish`] says what stayed, and dropping the value on an error path does the same
-/// without an answer.
+/// its in-process checks, taken once with the queue's front place, and the one private worktree,
+/// which each later check moves to its join so that the build folder of the earlier check carries
+/// over. The worktree stands in a per-run workshop folder under the system temp
+/// (SPEC-20261210-land-join-private-worktree REQ-1); the folder goes when the batch ends, and
+/// only what the batch created inside it is removed (REQ-9). Both go back when the batch ends:
+/// the explicit [`Checker::finish`] says what stayed, and dropping the value on an error path
+/// does the same without an answer.
 pub(super) struct Checker<'a> {
     project: &'a Path,
     work: Option<PathBuf>,
+    /// The workshop folder of this run, under the system temp: the parent of the private
+    /// worktree. It is made when the first worktree is placed and removed, its content
+    /// included, when the batch ends (REQ-1, REQ-9).
+    workshop: Option<tempfile::TempDir>,
     slot: Option<crate::heavy_slot::Held>,
     /// The seconds the batch queued for its slot, recorded with the first run that used it.
     slot_wait: Option<u64>,
@@ -705,6 +715,7 @@ impl<'a> Checker<'a> {
         Checker {
             project,
             work: None,
+            workshop: None,
             slot: None,
             slot_wait: None,
             env_set: false,
@@ -757,24 +768,42 @@ impl<'a> Checker<'a> {
     }
 
     /// The private worktree at `last`: the first check makes it, each later one moves it (REQ-5);
-    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6).
-    fn place(&mut self, base: &Path, last: &str, number: usize) -> Result<PathBuf> {
+    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6). The worktree
+    /// stands in this run's workshop folder under the system temp, never inside the primary
+    /// checkout, so nothing the check resolves through upward traversal is the checkout's
+    /// (SPEC-20261210-land-join-private-worktree REQ-1). The second answer says the worktree was
+    /// newly made or replaced, so its dependencies are installed once per placement (REQ-7).
+    fn place(&mut self, last: &str, number: usize) -> Result<(PathBuf, bool)> {
         if let Some(work) = self.work.clone() {
             if landcore::worktree::move_detached(&work, last).is_ok() {
-                return Ok(work);
+                return Ok((work, false));
             }
             let text = work.to_string_lossy().to_string();
             let _ = landcore::worktree::remove(self.project, &text);
             let _ = landcore::worktree::prune(self.project);
             self.work = None;
         }
-        let work = base.join(format!("{}-{number}", short(last)));
+        let workshop = match self.workshop.as_ref() {
+            Some(dir) => dir.path().to_path_buf(),
+            None => {
+                let dir = tempfile::Builder::new()
+                    .prefix("moai-land-workshop-")
+                    .tempdir()
+                    .map_err(|e| {
+                        format!("check_not_started: the workshop folder cannot be made: {e}")
+                    })?;
+                let path = dir.path().to_path_buf();
+                self.workshop = Some(dir);
+                path
+            }
+        };
+        let work = workshop.join(format!("{}-{number}", short(last)));
         let text = work.to_string_lossy().to_string();
         landcore::worktree::add_detached(self.project, &text, last).map_err(|why| {
             format!("check_not_started: the private worktree cannot be made: {why}")
         })?;
         self.work = Some(work.clone());
-        Ok(work)
+        Ok((work, true))
     }
 
     /// Removes the private worktree. `Some(folder)` names a folder that stayed (REQ-8).
@@ -792,7 +821,13 @@ impl<'a> Checker<'a> {
         let text = work.to_string_lossy().to_string();
         let _ = landcore::worktree::remove(self.project, &text);
         let _ = landcore::worktree::prune(self.project);
-        std::fs::symlink_metadata(&work).is_ok().then_some(text)
+        let left = std::fs::symlink_metadata(&work).is_ok().then_some(text);
+        // The workshop folder itself goes with everything it still holds, before the answer is
+        // made; only this run's own folder is removed, nothing outside it
+        // (SPEC-20261210-land-join-private-worktree REQ-9). A workshop that could not be emptied
+        // (a worktree that stayed) is the folder the answer names above.
+        self.workshop = None;
+        left
     }
 
     /// Run the check on `last` in the private worktree of the batch. `Err` means the check could
@@ -812,13 +847,24 @@ impl<'a> Checker<'a> {
         if check.is_none() && self.slot.is_none() {
             self.take_slot(&base, last)?;
         }
-        let work = self.place(&base, last, number)?;
+        let (work, fresh) = self.place(last, number)?;
         let log = base.join(format!("{}-{number}.log", short(last)));
         let range = format!("{tip}..{last}");
         let slot_wait = self.slot_wait.take();
+        // The dependencies of a workshop that was just made or replaced: installed at its root,
+        // inside the held slot, before the check (SPEC-20261210-land-join-private-worktree
+        // REQ-5, REQ-7). A refusal here is `check_not_started` and nothing lands (REQ-6).
+        if fresh {
+            install_dependencies(&work, &log)?;
+        }
         let result = match check {
             Some(program) => {
-                let file = std::fs::File::create(&log)
+                // The log may already hold the install of this run, so the check's own output
+                // is appended, never truncated (REQ-5).
+                let file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&log)
                     .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()));
                 match file {
                     Err(e) => Err(e),
@@ -851,7 +897,7 @@ impl<'a> Checker<'a> {
                 match crate::check_affected::run_timed(&work, &range, &opts) {
                     Ok((answer, mut times)) => {
                         let summary = answer["summary"].as_str().unwrap_or_default();
-                        let _ = std::fs::write(&log, format!("{summary}\n"));
+                        append_log(&log, &format!("{summary}\n"));
                         record_summary(&answer);
                         // The check inherited the slot the batch took, so its own wait is none; the
                         // first run records the wait of the batch for it.
@@ -900,6 +946,94 @@ pub(super) fn run_check(
     run
 }
 
+/// Appends `text` to `log`, creating it. A run log may already hold the install of the same run
+/// (REQ-5), and a log that cannot be written never changes a result.
+fn append_log(log: &Path, text: &str) {
+    use std::io::Write;
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    let _ = written;
+}
+
+/// The tool and its arguments for the package-manager lockfile at the root of the join tree
+/// (SPEC-20261210-land-join-private-worktree REQ-5): the first lockfile of the table wins. A tree
+/// with none at its root (a Rust-only project) gets no install step.
+fn install_command(root: &Path) -> Option<(&'static str, &'static str, &'static [&'static str])> {
+    const TABLE: &[(&str, &str, &[&str])] = &[
+        ("bun.lock", "bun", &["install", "--frozen-lockfile"]),
+        ("bun.lockb", "bun", &["install", "--frozen-lockfile"]),
+        ("package-lock.json", "npm", &["ci"]),
+        ("pnpm-lock.yaml", "pnpm", &["install", "--frozen-lockfile"]),
+        ("yarn.lock", "yarn", &["install", "--immutable"]),
+    ];
+    TABLE
+        .iter()
+        .find(|(lock, _, _)| root.join(lock).is_file())
+        .map(|(lock, tool, args)| (*lock, *tool, *args))
+}
+
+/// The tests' seam for the install command (REQ-5): the one place that reads it, and a release
+/// build does not read the variable at all, like the check seams of `ops/card.rs`. The command
+/// line has no flag for it. When it names a program, that program replaces the whole install
+/// command, arguments included, and runs at the workshop root.
+fn install_seam() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("MOAI_TEST_LAND_INSTALL").map(PathBuf::from)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+/// Installs the join tree's dependencies at the workshop root `work`, before the check, while the
+/// batch holds its heavy slot (REQ-5, REQ-7). The output goes beside the check's into the run
+/// log. A tool that cannot start or exits non-zero refuses the run as `check_not_started`,
+/// naming the tool the lockfile names and the error; nothing is landed (REQ-6). A tree with no
+/// lockfile at its root is installed by no step.
+fn install_dependencies(work: &Path, log: &Path) -> Result<()> {
+    let Some((lock, tool, args)) = install_command(work) else {
+        return Ok(());
+    };
+    let program = install_seam().unwrap_or_else(|| PathBuf::from(tool));
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()))?;
+    let again = file
+        .try_clone()
+        .map_err(|e| format!("check_not_started: {e}"))?;
+    let status = Command::new(&program)
+        .args(args)
+        .current_dir(work)
+        .stdin(Stdio::null())
+        .stdout(file)
+        .stderr(again)
+        .status()
+        .map_err(|e| {
+            format!(
+                "check_not_started: the join tree holds {lock}, and the install with {tool} \
+                 does not start: {e}; nothing was landed"
+            )
+        })?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(code) => Err(format!(
+            "check_not_started: the join tree holds {lock}, and the install with {tool} \
+             exited {code}; nothing was landed"
+        )),
+        None => Err(format!(
+            "check_not_started: the join tree holds {lock}, and the install with {tool} \
+             ended as {status}; nothing was landed"
+        )),
+    }
+}
+
 impl Drop for Checker<'_> {
     /// An error path leaves the batch without [`Checker::finish`]: the worktree and the slot still
     /// go back.
@@ -909,8 +1043,11 @@ impl Drop for Checker<'_> {
 }
 
 /// Moves the log folder of the failed run of `last` out of the private worktree to a free name
-/// under `base`, which is under the primary checkout's `target/land-batch/`. The answer is the new
-/// path, or why there is none.
+/// under `base`, which is under the primary checkout's `target/land-batch/`. The worktree now
+/// stands outside the checkout, so a rename can cross a device; when it does, the folder is
+/// copied into place and deleted from the workshop
+/// (SPEC-20261210-land-join-private-worktree REQ-4). The answer is the new path, or why there is
+/// none.
 fn keep_logs(
     work: &Path,
     base: &Path,
@@ -931,10 +1068,49 @@ fn keep_logs(
         }
         return match std::fs::rename(&from, &to) {
             Ok(()) => (Some(to), None),
+            Err(e) if cross_device(&e) => match copy_tree(&from, &to) {
+                Ok(()) => match std::fs::remove_dir_all(&from) {
+                    Ok(()) => (Some(to), None),
+                    Err(e) => (
+                        Some(to),
+                        Some(format!(
+                            "the log folder was copied into place, and its original in the \
+                             workshop cannot be deleted: {e}"
+                        )),
+                    ),
+                },
+                Err(e) => (
+                    None,
+                    Some(format!("the log folder cannot be copied into place: {e}")),
+                ),
+            },
             Err(e) => (None, Some(format!("the log folder cannot be moved: {e}"))),
         };
     }
     (None, Some("no free name for the log folder".to_string()))
+}
+
+/// Whether `e` is the error a rename gives when it would cross a device: `EXDEV` (Linux/macOS
+/// errno 18) or `ERROR_NOT_SAME_DEVICE` (Windows 17), as `apply.rs` reads it.
+fn cross_device(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(18) | Some(17))
+}
+
+/// Copies the folder `from` to `to`, folders and files included, for the cross-device fallback of
+/// [`keep_logs`]. A link is copied by its target's content, so a link whose target cannot be read
+/// fails the copy, and the note names it.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(&entry.path(), &dest)?;
+        }
+    }
+    Ok(())
 }
 
 fn entry(item: &Item, why: Option<&str>) -> Value {
@@ -1144,10 +1320,18 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 if set.len() == 1 {
                     let item = set[0].clone();
                     pending.retain(|p| p.name != item.name);
+                    // The kept failed-detail folder is named beside the record's log line, so
+                    // the details a TSCONFIG_ERROR class of failure holds are found without
+                    // guessing (SPEC-20261210-land-join-private-worktree REQ-8, D-3).
+                    let kept = match failed_logs.as_ref() {
+                        Some(folder) => format!("; its kept folder is {}", folder.display()),
+                        None => String::new(),
+                    };
                     dropped.push(entry(
                         &item,
                         Some(&format!(
-                            "check_failed: the check exited {exit} on the join of this head alone"
+                            "check_failed: the check exited {exit} on the join of this head \
+                             alone{kept}"
                         )),
                     ));
                     continue 'outer;
@@ -1769,5 +1953,50 @@ mod tests {
         let dir = registry(&[]);
         let text = leader_reason(dir.path(), None, 500, "land-sync").unwrap_err();
         assert!(!text.contains("land-batch"), "{text}");
+    }
+
+    /// SPEC-20261210-land-join-private-worktree REQ-4: the copy of the cross-device fallback
+    /// takes the whole folder tree, and a run that left the workshop's folder empty-handed leaves
+    /// nothing behind.
+    #[test]
+    fn the_log_folder_copy_takes_folders_files_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("check-affected-x");
+        std::fs::create_dir_all(from.join("nested/deeper")).unwrap();
+        std::fs::write(from.join("06-test.log"), "the log\n").unwrap();
+        std::fs::write(
+            from.join("nested/deeper/summary.txt"),
+            "check-affected ...\n",
+        )
+        .unwrap();
+        let to = dir.path().join("kept-failed");
+        copy_tree(&from, &to).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(to.join("06-test.log")).unwrap(),
+            "the log\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.join("nested/deeper/summary.txt")).unwrap(),
+            "check-affected ...\n"
+        );
+        // A copy into an occupied name fails rather than mixing the two folders.
+        assert!(copy_tree(&from, &to.join("06-test.log")).is_err());
+        // A source that is not a folder fails; the note would name it.
+        assert!(copy_tree(&to.join("06-test.log"), &dir.path().join("nope")).is_err());
+    }
+
+    /// SPEC-20261210-land-join-private-worktree REQ-4: the cross-device test names exactly the
+    /// two errnos of a rename across devices, and no other error.
+    #[test]
+    fn the_cross_device_test_names_the_two_rename_errnos_only() {
+        for code in [18, 17] {
+            let e = std::io::Error::from_raw_os_error(code);
+            assert!(cross_device(&e), "errno {code} is a cross-device rename");
+        }
+        for code in [13, 2, 20, 21] {
+            let e = std::io::Error::from_raw_os_error(code);
+            assert!(!cross_device(&e), "errno {code} is not");
+        }
+        assert!(!cross_device(&std::io::Error::other("not an errno")));
     }
 }

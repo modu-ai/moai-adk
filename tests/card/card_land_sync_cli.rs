@@ -1156,7 +1156,9 @@ fn ac4_a_replaced_check_program_gives_not_full_pass_even_with_a_pass_line() {
 }
 
 /// AC-4: the full-selection PASS of the command's own in-process wide run lets the move happen:
-/// the cargo steps ran once each, in a folder under `target/`, and the branch is the merge.
+/// the cargo steps ran once each, in the join's private worktree in the run's temp workshop,
+/// never in the checkout (SPEC-20261210-land-join-private-worktree REQ-1), and the branch is
+/// the merge.
 #[test]
 fn ac4_the_wide_run_of_the_command_itself_lets_the_move_happen() {
     let w = World::new();
@@ -1172,9 +1174,14 @@ fn ac4_the_wide_run_of_the_command_itself_lets_the_move_happen() {
         "{:?}",
         w.cargo_calls()
     );
+    // @cc:proves the wide run happens in the join's private worktree, in the per-run
+    // `moai-land-workshop-` folder under the system temp, and in no step in the checkout.
     assert!(
-        w.cargo_calls().iter().all(|l| l.contains("/target/")),
-        "the check ran in the checkout and not in a private worktree: {:?}",
+        w.cargo_calls()
+            .iter()
+            .all(|l| l.contains("moai-land-workshop-") && !l.contains(&w.p)),
+        "the wide run ran in the join's private worktree in the run's temp workshop, outside \
+         the checkout: {:?}",
         w.cargo_calls()
     );
     assert!(!w.worktrees().contains("land-sync"), "{}", w.worktrees());
