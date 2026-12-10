@@ -33,7 +33,7 @@
 use super::reservation::{self, FenceError, Reservation};
 use super::{LedgerError, WriteLedger};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// The kinds a note can have (the schema's list).
 pub const NOTE_KINDS: [&str; 4] = ["decision", "report", "observation", "comment"];
@@ -3120,4 +3120,118 @@ fn card_rev(conn: &Connection, card_id: i64) -> Result<i64, LedgerError> {
             r.get(0)
         })?,
     )
+}
+
+/// SPEC-20261210-landed-reservations REQ-3: the review-state cards that carry a landed
+/// record (a `card.landed` event) and still hold open criteria — the "landed, awaiting
+/// verification" group the leader reads. Each row names the card, the head its newest
+/// `card.landed` event recorded and its open-criteria count. Reads only.
+pub fn landed_awaiting(conn: &Connection) -> Result<Vec<Value>, LedgerError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT c.card_id, c.title, \
+                    (SELECT json_extract(e.payload, '$.head') FROM event e \
+                     WHERE e.card_id = c.card_id AND e.kind = 'card.landed' \
+                       AND json_type(e.payload, '$.head') = 'text' \
+                     ORDER BY e.event_id DESC LIMIT 1), \
+                    (SELECT count(*) FROM card_ac a \
+                     WHERE a.card_id = c.card_id AND a.status = 'open') \
+             FROM card c \
+             WHERE c.state = 'review' \
+               AND EXISTS (SELECT 1 FROM event e2 \
+                           WHERE e2.card_id = c.card_id AND e2.kind = 'card.landed') \
+               AND EXISTS (SELECT 1 FROM card_ac a2 \
+                           WHERE a2.card_id = c.card_id AND a2.status = 'open') \
+             ORDER BY c.card_id",
+        )
+        .map_err(LedgerError::from)?;
+    let rows = stmt
+        .query_map([], |r| {
+            let card_id: i64 = r.get(0)?;
+            let title: String = r.get(1)?;
+            let head: Option<String> = r.get(2)?;
+            let open: i64 = r.get(3)?;
+            Ok(json!({
+                "card": format!("C-{card_id}"),
+                "title": title,
+                "landed_head": head,
+                "open_criteria": open,
+            }))
+        })
+        .map_err(LedgerError::from)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(LedgerError::from)
+}
+
+/// SPEC-20261210-landed-reservations REQ-8: one command for the leader that releases the
+/// held reservation of every review-state card carrying a landed record — the landed head
+/// is each release's own authority, exactly like [`reservation::release_at_landing`]. A
+/// review card without a landed record is not touched (that is the refusal of its
+/// release). One transaction: every release commits together or nothing does.
+pub fn release_landed(w: &mut WriteLedger, by: &str) -> Result<Value, LedgerError> {
+    w.with_write_tx(|tx, now| {
+        let mut stmt = tx
+            .prepare(
+                "SELECT c.card_id, r.holder, r.generation, r.reservation_id \
+                 FROM card c JOIN reservation r ON r.card_id = c.card_id \
+                 WHERE c.state = 'review' AND r.status = 'held' \
+                   AND r.generation = (SELECT MAX(r2.generation) FROM reservation r2 \
+                                       WHERE r2.card_id = c.card_id) \
+                   AND EXISTS (SELECT 1 FROM event e \
+                               WHERE e.card_id = c.card_id AND e.kind = 'card.landed') \
+                 ORDER BY c.card_id",
+            )
+            .map_err(LedgerError::from)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(LedgerError::from)?;
+        let mut released = Vec::new();
+        for row in rows {
+            let (card_id, holder, generation, reservation_id) =
+                row.map_err(LedgerError::from)?;
+            tx.execute(
+                "UPDATE reservation SET status = 'released', updated_at = ?1 \
+                 WHERE reservation_id = ?2",
+                params![now, reservation_id],
+            )
+            .map_err(LedgerError::from)?;
+            let head: Option<String> = tx
+                .query_row(
+                    "SELECT json_extract(payload, '$.head') FROM event \
+                     WHERE card_id = ?1 AND kind = 'card.landed' \
+                       AND json_type(payload, '$.head') = 'text' \
+                     ORDER BY event_id DESC LIMIT 1",
+                    [card_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(LedgerError::from)?
+                .flatten();
+            reservation::add_event(
+                tx,
+                now,
+                by,
+                card_id,
+                "release",
+                &json!({
+                    "generation": generation, "holder": holder,
+                    "card_state": "review", "reason": "landed", "head": head,
+                }),
+            )?;
+            released.push(json!({
+                "card": format!("C-{card_id}"),
+                "holder": holder,
+                "generation": generation,
+                "landed_head": head,
+            }));
+        }
+        Ok(json!({"released": released, "count": released.len(), "by": by}))
+    })
 }
