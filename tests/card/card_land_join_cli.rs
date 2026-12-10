@@ -13,6 +13,8 @@
 
 use crate::common;
 use common::home::TempHome;
+use moai_cli::card::land::{self, LandRequest};
+use moai_cli::contract::{classify, Kind};
 use moai_cli::ledger;
 use moai_cli::spec_doc;
 use rusqlite::Connection;
@@ -74,6 +76,15 @@ fn refusal(out: &Output) -> (String, String) {
         v["error"]["kind"].as_str().unwrap().to_string(),
         v["error"]["message"].as_str().unwrap().to_string(),
     )
+}
+
+/// The 40-hex commit an in-process refusal names right after `needle`.
+fn named_commit(message: &str, needle: &str) -> String {
+    let at = message
+        .find(needle)
+        .unwrap_or_else(|| panic!("the refusal names {needle:?}: {message}"))
+        + needle.len();
+    message[at..at + 40].to_string()
 }
 
 fn spec_text(id: &str) -> String {
@@ -257,26 +268,41 @@ impl World {
         path
     }
 
+    /// The seam check program that passes, as a path for the in-process calls.
+    fn ok_script(&self) -> PathBuf {
+        self.script("ok-check.sh", "#!/bin/sh\nexit 0\n")
+    }
+
     /// The seam check program that passes, as the variable the landing reads.
     fn ok_check_env(&self) -> Vec<(&'static str, OsString)> {
-        let check = self.script("ok-check.sh", "#!/bin/sh\nexit 0\n");
-        vec![("MOAI_TEST_LAND_CHECK", check.into_os_string())]
+        vec![("MOAI_TEST_LAND_CHECK", self.ok_script().into_os_string())]
+    }
+
+    /// The seam check program that exits 3, as a path.
+    fn red_script(&self) -> PathBuf {
+        self.script("red-check.sh", "#!/bin/sh\nexit 3\n")
     }
 
     /// The seam check program that exits 3.
     fn red_check_env(&self) -> Vec<(&'static str, OsString)> {
-        let check = self.script("red-check.sh", "#!/bin/sh\nexit 3\n");
-        vec![("MOAI_TEST_LAND_CHECK", check.into_os_string())]
+        vec![("MOAI_TEST_LAND_CHECK", self.red_script().into_os_string())]
     }
 
     /// The seam check program that records each run's range in `log` and passes: how many wide
     /// checks a call ran, so a second join in the same call shows itself.
-    fn counting_check(&self, log: &Path) -> Vec<(&'static str, OsString)> {
-        let check = self.script(
+    fn counting_script(&self, log: &Path) -> PathBuf {
+        self.script(
             "counting-check.sh",
             &format!("#!/bin/sh\necho \"$1\" >> '{}'\nexit 0\n", log.display()),
-        );
-        vec![("MOAI_TEST_LAND_CHECK", check.into_os_string())]
+        )
+    }
+
+    /// [`Self::counting_script`] as the variable the landing reads.
+    fn counting_check(&self, log: &Path) -> Vec<(&'static str, OsString)> {
+        vec![(
+            "MOAI_TEST_LAND_CHECK",
+            self.counting_script(log).into_os_string(),
+        )]
     }
 
     /// A git that moves `integ` to `commit` before every real `update-ref`, then runs the real
@@ -465,6 +491,120 @@ impl World {
             "evidence": "the fixture's evidence", "receipt": Value::Null, "reviewer": S_AUD,
         });
         self.insert_event(card, S_AUD, "card.verdict", verdict);
+    }
+
+    // ---- the resolution fixtures (SPEC-20261210-land-join-shared-lander) ----------------------
+
+    /// A conflicting stale pair: `integ` and a submitted head that both rewrite
+    /// `notes/shared.md` differently from the first commit. Returns `(tip, head)`.
+    fn conflict_pair(&self) -> (String, String) {
+        let tip = self.lane(&self.c0, &[("notes/shared.md", "the tip's line\n")]);
+        self.point("integ", &tip);
+        let head = self.lane(&self.c0, &[("notes/shared.md", "the head's line\n")]);
+        (tip, head)
+    }
+
+    /// One index-scoped git call in the project folder: the plumbing the fixtures build trees
+    /// with, without touching the checkout.
+    fn index_git(&self, index: &Path, args: &[&str]) -> String {
+        let out = common::git::command()
+            .current_dir(&self.project)
+            .args(args)
+            .env("GIT_INDEX_FILE", index)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// The unmerged tree `git merge-tree --write-tree` prints for a conflicting pair (exit 1,
+    /// the tree on its first line): what the flag must not be (REQ-8).
+    fn unmerged_tree(&self, tip: &str, head: &str) -> String {
+        let out = common::git::command()
+            .current_dir(&self.project)
+            .args(["merge-tree", "--write-tree", "--no-messages", tip, head])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "the fixture pair conflicts");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .to_string()
+    }
+
+    /// A resolved tree for a conflicting pair, by the SPEC's recipe: the unmerged tree read into
+    /// a temporary index, the conflicted `path` replaced by a blob of `content`, `write-tree`.
+    fn resolved_tree(&self, tip: &str, head: &str, path: &str, content: &str) -> String {
+        let unmerged = self.unmerged_tree(tip, head);
+        let index = self.scripts.path().join("resolved-index");
+        let blob_file = self.scripts.path().join("resolved-blob");
+        self.index_git(&index, &["read-tree", &unmerged]);
+        fs::write(&blob_file, content).unwrap();
+        let blob = git(
+            &self.project,
+            &["hash-object", "-w", blob_file.to_str().unwrap()],
+        );
+        let entry = format!("100644,{blob},{path}");
+        self.index_git(&index, &["update-index", "--add", "--cacheinfo", &entry]);
+        let tree = self.index_git(&index, &["write-tree"]);
+        fs::remove_file(&index).unwrap();
+        tree
+    }
+
+    /// The clean merge tree of a pair that does not conflict: what the flag names for nothing
+    /// (REQ-8, the join is clean).
+    fn clean_tree(&self, tip: &str, head: &str) -> String {
+        let merged = git(&self.project, &["merge-tree", "--write-tree", tip, head]);
+        merged.lines().next().unwrap().trim().to_string()
+    }
+
+    /// `card land --resolve-tree <tree>` in this process: the CLI flag is wired in a later
+    /// step, so the tests carry the same `LandRequest` the command builds plus the flag's value.
+    fn resolve(
+        &self,
+        session: Option<&str>,
+        card: &str,
+        head: &str,
+        tree: Option<&str>,
+        check: Option<&Path>,
+    ) -> std::result::Result<Value, String> {
+        let req = LandRequest {
+            session,
+            head,
+            met: &[],
+            generation: None,
+            by: "leader",
+            keep_open: false,
+            audited: None,
+            check_cmd: check,
+            internal_join: true,
+        };
+        land::land_with_resolve_tree(&self.project, self.home.path(), card, &req, tree)
+    }
+
+    /// [`Self::resolve`] as `--preflight`: judged only, nothing written.
+    fn resolve_preview(
+        &self,
+        session: Option<&str>,
+        card: &str,
+        head: &str,
+        tree: Option<&str>,
+        check: Option<&Path>,
+    ) -> std::result::Result<Value, String> {
+        let req = LandRequest {
+            session,
+            head,
+            met: &[],
+            generation: None,
+            by: "leader",
+            keep_open: false,
+            audited: None,
+            check_cmd: check,
+            internal_join: true,
+        };
+        land::land_preview_with_resolve_tree(&self.project, self.home.path(), card, &req, tree)
     }
 }
 
@@ -858,5 +998,347 @@ fn the_preview_names_the_join_it_would_land() {
     assert!(
         message.contains("(join: conflict in notes/tip.md)"),
         "{message}"
+    );
+}
+
+// ---- SPEC-20261210-land-join-shared-lander: the resolution join ---------------------------------
+
+/// SPEC-20261210-land-join-shared-lander AC-1 (REQ-1, REQ-2, REQ-4, REQ-12): a conflicting stale
+/// head whose call carries `--resolve-tree` has the join built from the named tree (first parent
+/// the tip, second the head, the tree the flag names), the seam wide check runs once on the
+/// join's own range, and the refusal names the join commit, `card verdict --head <join>` by a
+/// session that did not author the resolution, and the landing call — with the message in the
+/// batch join form naming the SPEC plus the one resolution line, and the branch and the ledger
+/// standing.
+#[test]
+fn a_resolution_join_is_built_checked_and_refused_until_its_own_verdict() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", Some(PLAIN_SPEC));
+    let (tip, head) = w.conflict_pair();
+    let tree = w.resolved_tree(&tip, &head, "notes/shared.md", "resolved by both lanes\n");
+    let checklog = w.scripts.path().join("check.log");
+    let check = w.counting_script(&checklog);
+    let state = w.card_state(&card);
+    let since = w.last_event();
+
+    let err = w
+        .resolve(
+            Some(S_LEAD),
+            &card,
+            &head,
+            Some(&tree),
+            Some(&check),
+        )
+        .expect_err("the resolution join is refused until its own verdict");
+    // The refusal names the join commit, the own-verdict rule and the landing call.
+    let join = named_commit(&err, "card land --head ");
+    assert_ne!(join, tip);
+    assert_ne!(join, head);
+    assert!(err.contains("card verdict --head "), "{err}");
+    assert_eq!(
+        &named_commit(&err, "card verdict --head "),
+        &join,
+        "the verdict is asked for the join itself: {err}"
+    );
+    assert!(err.contains("did not author"), "{err}");
+    assert_eq!(classify(&err), Kind::InvalidInput, "{err}");
+
+    // The join commit: first parent the tip, second the head, the tree the flag named.
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        tip,
+        "the join's first parent is the tip"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        head,
+        "the join's second parent is the head"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^{{tree}}")]),
+        tree,
+        "the join's tree is the flag's value"
+    );
+    // REQ-12: the message names the SPEC in the batch join form plus the resolution line, and
+    // never a card number.
+    let message = git(&w.project, &["log", "-1", "--format=%B", &join]);
+    assert_eq!(
+        message.lines().next().unwrap(),
+        format!(
+            "merge(next-flow): {PLAIN_SPEC} into integ, head {}",
+            &head[..12]
+        ),
+        "{message}"
+    );
+    assert!(message.contains("conflict resolution"), "{message}");
+    assert!(
+        message.contains(&format!("Moai-Spec: {PLAIN_SPEC}")),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!("Moai-Session: {S_LEAD}:")),
+        "{message}"
+    );
+    let without_spec = message.replace(PLAIN_SPEC, "");
+    assert!(
+        !without_spec.contains("C-1") && !without_spec.contains("C-2"),
+        "a card number in the join message: {message}"
+    );
+    // REQ-2: the wide check ran once, on the join's own range.
+    let log = fs::read_to_string(&checklog).unwrap();
+    assert_eq!(log.lines().count(), 1, "one wide check: {log}");
+    assert_eq!(log.trim(), format!("{tip}..{join}"), "{log}");
+    // Nothing else was written: the branch and the ledger stand.
+    assert_eq!(w.integ(), tip, "the refused call moved integ");
+    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
+    assert_eq!(w.events(&card, "card.landed"), 0);
+}
+
+/// SPEC-20261210-land-join-shared-lander AC-2 (REQ-3): a seam wide check that exits 3 makes the
+/// call refuse with `check_failed` and the exit code named, and the branch and the ledger are
+/// untouched; the one check that ran was the join's own.
+#[test]
+fn a_failed_wide_check_refuses_the_resolution_join_before_any_write() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let (tip, head) = w.conflict_pair();
+    let tree = w.resolved_tree(&tip, &head, "notes/shared.md", "resolved\n");
+    let checklog = w.scripts.path().join("check.log");
+    let check = w.script(
+        "red-counting-check.sh",
+        &format!(
+            "#!/bin/sh\necho \"$1\" >> '{log}'\nexit 3\n",
+            log = checklog.display()
+        ),
+    );
+    let state = w.card_state(&card);
+    let since = w.last_event();
+
+    let err = w
+        .resolve(Some(S_LEAD), &card, &head, Some(&tree), Some(&check))
+        .expect_err("the failed wide check refuses");
+    assert!(err.contains("check_failed"), "{err}");
+    assert!(err.contains("exited 3"), "{err}");
+    // The check ran once, on the join the refusal names.
+    let join = named_commit(&err, "resolution join ");
+    let log = fs::read_to_string(&checklog).unwrap();
+    assert_eq!(log.trim(), format!("{tip}..{join}"), "{log}");
+    // Nothing was written.
+    assert_eq!(w.integ(), tip, "the refused call moved integ");
+    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
+}
+
+/// SPEC-20261210-land-join-shared-lander AC-3 (REQ-5): once another session has recorded a PASS
+/// verdict of the resolution join, the follow-up call `card land --head <join>` lands it the way
+/// every on-tip head lands today — the branch moves to the join, the card closes at the join
+/// head, and the verdict the landing read is the join's own.
+#[test]
+fn a_resolution_join_lands_on_its_own_verdict() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let (tip, head) = w.conflict_pair();
+    let tree = w.resolved_tree(&tip, &head, "notes/shared.md", "resolved\n");
+    let check = w.ok_script();
+    // Call one: the join is built, wide checked, and refused until a verdict of its own.
+    let err = w
+        .resolve(Some(S_LEAD), &card, &head, Some(&tree), Some(&check))
+        .expect_err("call one refuses");
+    let join = named_commit(&err, "card land --head ");
+
+    // Another session records the join's own PASS.
+    w.pass(&card, &join);
+    let verdict_event = w.last_event();
+
+    // Call two: today's on-tip landing, no new code.
+    let r = result(&w.land(Some(S_LEAD), &card, &join, &[]));
+    assert_eq!(&r["moved"], &json!(true), "{r}");
+    assert_eq!(&r["closed"], &json!(true), "{r}");
+    assert_eq!(r["head"], json!(join), "{r}");
+    assert_eq!(w.integ(), join, "the branch moved to the join");
+    assert_eq!(w.card_state(&card), "done");
+    assert_eq!(w.payload(&card, "card.landed")["head"], json!(join), "{r}");
+    // The verdict the landing read is the join's own.
+    assert_eq!(r["verdict"]["event"], json!(verdict_event), "{r}");
+    assert_eq!(r["verdict"]["reviewer"], json!(S_AUD), "{r}");
+}
+
+/// SPEC-20261210-land-join-shared-lander AC-4 (REQ-6, REQ-7): a call of the resolution path from
+/// a session that is not the registered leader entry — no session id at all, a lane session, or
+/// a lane session with a disqualified tree — ends in the leader refusal before the join is
+/// built; nothing is written and no check runs.
+#[test]
+fn a_resolution_join_needs_the_registered_leader_session() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let (tip, head) = w.conflict_pair();
+    let tree = w.resolved_tree(&tip, &head, "notes/shared.md", "resolved\n");
+    let checklog = w.scripts.path().join("check.log");
+    let check = w.counting_script(&checklog);
+    let state = w.card_state(&card);
+    let since = w.last_event();
+
+    // No session id at all.
+    let err = w
+        .resolve(None, &card, &head, Some(&tree), Some(&check))
+        .expect_err("a sessionless call refuses");
+    assert!(
+        err.contains("only the registered leader session"),
+        "{err}"
+    );
+    // A session that is not the registered leader entry's.
+    let err = w
+        .resolve(Some(S_A), &card, &head, Some(&tree), Some(&check))
+        .expect_err("a lane's call refuses");
+    assert!(
+        err.contains("not the session of the registered leader entry"),
+        "{err}"
+    );
+    // The gate precedes the tree validation: a disqualified tree in a lane's call still ends in
+    // the leader refusal, so nothing is built either way (REQ-7).
+    let err = w
+        .resolve(Some(S_A), &card, &head, Some(&head), Some(&check))
+        .expect_err("a lane's call with a bad tree refuses");
+    assert!(
+        err.contains("not the session of the registered leader entry"),
+        "{err}"
+    );
+    assert!(!err.contains("not a tree object"), "{err}");
+
+    // Nothing was written and no check ran.
+    assert_eq!(w.integ(), tip, "the refused call moved integ");
+    assert_eq!(w.card_state(&card), state, "the refused call moved the card");
+    assert_eq!(w.last_event(), since, "the refused call wrote a ledger row");
+    assert!(
+        !checklog.exists(),
+        "a wide check ran before the leader gate: {}",
+        fs::read_to_string(&checklog).unwrap_or_default()
+    );
+}
+
+/// SPEC-20261210-land-join-shared-lander AC-5 (REQ-8): a flag that does not qualify — on a clean
+/// join, naming a commit instead of a tree object, or naming the unmerged merge-tree result —
+/// refuses with the reason named before anything is built; the branch and the ledger stand and
+/// no check runs.
+#[test]
+fn a_disqualified_resolution_refuses_before_anything_is_built() {
+    let w = World::new();
+    let checklog = w.scripts.path().join("check.log");
+    let check = w.counting_script(&checklog);
+
+    // A clean join: there is nothing to resolve.
+    let card = w.review_card("apps/a/", None);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
+    let clean = w.clean_tree(&tip, &head);
+    let state = w.card_state(&card);
+    let since = w.last_event();
+    let err = w
+        .resolve(Some(S_LEAD), &card, &head, Some(&clean), Some(&check))
+        .expect_err("a clean join refuses the flag");
+    assert!(err.contains("is clean"), "{err}");
+    assert!(err.contains("nothing to resolve"), "{err}");
+    assert_eq!(w.integ(), tip, "the clean join landed anyway");
+    assert_eq!(w.card_state(&card), state, "the call closed the card");
+    assert_eq!(w.last_event(), since, "the call wrote a ledger row");
+
+    // A conflicting pair: the flag names the head commit, which is no tree object.
+    let card2 = w.review_card("apps/b/", None);
+    let (tip2, head2) = w.conflict_pair();
+    let state2 = w.card_state(&card2);
+    let since2 = w.last_event();
+    let err = w
+        .resolve(Some(S_LEAD), &card2, &head2, Some(&head2), Some(&check))
+        .expect_err("a commit is no tree");
+    assert!(err.contains("is not a tree object"), "{err}");
+    assert_eq!(w.integ(), tip2, "the refused call moved integ");
+    assert_eq!(w.card_state(&card2), state2, "the call moved the card");
+    assert_eq!(w.last_event(), since2, "the call wrote a ledger row");
+
+    // The flag names the unmerged merge-tree result: the markers were not resolved.
+    let unmerged = w.unmerged_tree(&tip2, &head2);
+    let err = w
+        .resolve(Some(S_LEAD), &card2, &head2, Some(&unmerged), Some(&check))
+        .expect_err("the unmerged tree refuses");
+    assert!(err.contains("conflict markers"), "{err}");
+    assert_eq!(w.integ(), tip2, "the refused call moved integ");
+    assert_eq!(w.card_state(&card2), state2, "the call moved the card");
+    assert_eq!(w.last_event(), since2, "the call wrote a ledger row");
+    assert!(
+        !checklog.exists(),
+        "a wide check ran on a disqualified tree: {}",
+        fs::read_to_string(&checklog).unwrap_or_default()
+    );
+}
+
+/// SPEC-20261210-land-join-shared-lander AC-6 (REQ-9, REQ-10): the preview of a conflicting
+/// stale head whose call carries a qualifying tree answers the refusal the landing gives, with
+/// the join named, no check run and nothing written; a flag REQ-8 refuses answers the same
+/// refusal the landing gives, byte for byte.
+#[test]
+fn the_preview_names_the_resolution_join_and_runs_no_check() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let (tip, head) = w.conflict_pair();
+    let tree = w.resolved_tree(&tip, &head, "notes/shared.md", "resolved\n");
+    let checklog = w.scripts.path().join("check.log");
+    let check = w.counting_script(&checklog);
+    let state = w.card_state(&card);
+    let since = w.last_event();
+
+    // REQ-9: the preview names the resolution join and the rule, and runs no check.
+    let err = w
+        .resolve_preview(Some(S_LEAD), &card, &head, Some(&tree), Some(&check))
+        .expect_err("the preview refuses like the landing");
+    let join = named_commit(&err, "card land --head ");
+    assert_ne!(join, tip);
+    assert_ne!(join, head);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        tip,
+        "the join's first parent is the tip"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        head,
+        "the join's second parent is the head"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^{{tree}}")]),
+        tree,
+        "the join's tree is the flag's value"
+    );
+    assert!(err.contains("card verdict --head "), "{err}");
+    assert_eq!(w.integ(), tip, "the preview moved the branch");
+    assert_eq!(w.card_state(&card), state, "the preview wrote the ledger");
+    assert_eq!(w.last_event(), since, "the preview wrote a ledger row");
+    assert!(
+        !checklog.exists(),
+        "the preview ran the wide check: {}",
+        fs::read_to_string(&checklog).unwrap_or_default()
+    );
+
+    // REQ-10: a disqualified flag answers the same refusal the landing gives, and builds nothing.
+    let unmerged = w.unmerged_tree(&tip, &head);
+    let preview = w
+        .resolve_preview(Some(S_LEAD), &card, &head, Some(&unmerged), Some(&check))
+        .expect_err("the preview refuses the unmerged tree");
+    let landing = w
+        .resolve(Some(S_LEAD), &card, &head, Some(&unmerged), Some(&check))
+        .expect_err("the landing refuses the unmerged tree");
+    assert_eq!(
+        preview, landing,
+        "the same refusal the landing gives, byte for byte"
+    );
+    assert!(preview.contains("conflict markers"), "{preview}");
+    assert_eq!(w.integ(), tip, "the calls moved the branch");
+    assert_eq!(w.card_state(&card), state, "the calls wrote the ledger");
+    assert_eq!(w.last_event(), since, "the calls wrote a ledger row");
+    assert!(
+        !checklog.exists(),
+        "a wide check ran on a preview or a disqualified tree: {}",
+        fs::read_to_string(&checklog).unwrap_or_default()
     );
 }
