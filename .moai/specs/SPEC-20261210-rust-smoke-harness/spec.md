@@ -110,4 +110,57 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(draft — 승인·구현 뒤 채워요)
+브랜치 `spec/rust-smoke-harness-20261210` 위에서 Plan 1~5가 head `ad91068dfa47b932e84f72a718ccea28e7b388f2`까지 들어왔고(이 워크트리에서 `git rev-parse HEAD`로 직접 읽음), 6이 이 Result예요.
+
+**바뀐 경로**(`git diff --name-status`, 분기점 대비 관찰):
+
+- 신규: `src/smoke.rs`(하니스 본체와 단위 테스트), `tests/smoke_harness_cli.rs`(명령 행 테스트 19개), `.moai/specs/SPEC-20261210-rust-smoke-harness/spec.md`(초안·승인 문서)
+- Scope write 목록대로: `src/main.rs`(`Smoke` 변형과 배선), `tools/smoke/run.sh`(인터페이스 유지, `exec "$MOAI_SMOKE_BIN" smoke "$@"`로 위임)
+- 삭제: `tools/smoke/smoke.py`, `tests/smoke_harness_test.py`(REQ-18)
+- 공유 파일은 card line-lease로 썼어요: `src/lib.rs`(모드 선언 한 줄 — `pub mod smoke;`와 그 안내 주석), `src/help.rs`(도움말 두 곳 — GROUPS의 `smoke` 항목, EXAMPLES의 `smoke` 예제), 도움말 골든 픽스처 넷(`tests/fixtures/help/all.txt`, `all-60.txt`, `all-80.txt`, `all-dumb.txt` — 문서화된 golden-write로 재생성)
+
+**23 메서드 ↔ Rust 테스트 대응표**(Python 메서드 이름은 지운 `tests/smoke_harness_test.py`에서, Rust 테스트 이름은 포트된 파일에서 그대로 읽었어요):
+
+| Python 메서드 | Rust 테스트 | 위치 |
+| --- | --- | --- |
+| FailureTest.test_a_binary_that_fails_stops_at_its_first_step | ac1_a_binary_that_fails_stops_at_its_first_step | tests/smoke_harness_cli.rs |
+| FailureTest.test_an_answer_that_is_not_the_expected_json_names_the_step_and_shows_it | ac1_an_answer_that_is_not_the_expected_json_names_the_step_and_shows_it | tests/smoke_harness_cli.rs |
+| FailureTest.test_a_binary_of_the_wrong_generation_fails_the_version_step | ac1_a_binary_of_the_wrong_generation_fails_the_version_step | tests/smoke_harness_cli.rs |
+| FailureTest.test_an_install_inspection_that_writes_into_the_home_is_a_failure | ac1_an_install_inspection_that_writes_into_the_home_is_a_failure | tests/smoke_harness_cli.rs |
+| FailureTest.test_a_host_that_gets_no_terminal_fails_the_launcher_step | ac1_a_host_that_gets_no_terminal_fails_the_launcher_step | tests/smoke_harness_cli.rs |
+| FailureTest.test_a_host_that_sees_another_home_fails_the_launcher_step | ac1_a_host_that_sees_another_home_fails_the_launcher_step | tests/smoke_harness_cli.rs |
+| FailureTest.test_an_update_preview_that_writes_into_the_home_is_a_failure | ac1_an_update_preview_that_writes_into_the_home_is_a_failure | tests/smoke_harness_cli.rs |
+| FailureTest.test_a_new_folder_or_link_in_the_home_counts_as_a_write | ac1_a_new_folder_or_link_in_the_home_counts_as_a_write | tests/smoke_harness_cli.rs |
+| FailureTest.test_an_error_the_harness_did_not_expect_is_a_failed_step_with_the_final_line | ac1_an_error_the_harness_did_not_expect_is_a_failed_step_with_the_final_line | tests/smoke_harness_cli.rs |
+| IsolationTest.test_a_step_gets_only_the_harness_path_and_its_own_tmpdir | ac2_a_step_gets_only_the_harness_path_and_its_own_tmpdir | tests/smoke_harness_cli.rs |
+| IsolationTest.test_an_install_inspection_that_names_a_state_root_outside_the_home_fails | ac2_an_install_inspection_that_names_a_state_root_outside_the_home_fails | tests/smoke_harness_cli.rs |
+| IsolationTest.test_no_step_sees_the_callers_home_or_environment | ac2_no_step_sees_the_callers_home_or_environment | tests/smoke_harness_cli.rs |
+| IsolationTest.test_a_temp_base_inside_the_callers_home_is_refused_before_anything_is_created | ac2_a_temp_base_inside_the_callers_home_is_refused_before_anything_is_created | tests/smoke_harness_cli.rs |
+| IsolationTest.test_there_is_no_option_that_points_a_step_at_a_home | ac2_there_is_no_option_that_points_a_step_at_a_home | tests/smoke_harness_cli.rs |
+| IdentityTest.test_inside_compares_file_identity_not_spelling | smoke_inside_compares_file_identity_not_spelling | src/smoke.rs |
+| IdentityTest.test_a_temp_base_is_refused_in_every_spelling_of_the_home | smoke_a_temp_base_is_refused_in_every_spelling_of_the_home | src/smoke.rs |
+| IdentityTest.test_the_real_home_is_both_home_and_the_account_entry | smoke_the_real_home_is_both_home_and_the_account_entry | src/smoke.rs |
+| UsageTest.test_an_unknown_area_is_a_usage_error | ac4_an_unknown_area_is_a_usage_error | tests/smoke_harness_cli.rs |
+| UsageTest.test_a_missing_or_non_executable_binary_is_a_usage_error | ac4_a_missing_or_non_executable_binary_is_a_usage_error | tests/smoke_harness_cli.rs |
+| UsageTest.test_the_temporary_root_is_removed_and_kept_with_keep | ac4_the_temporary_root_is_removed_and_kept_with_keep | tests/smoke_harness_cli.rs |
+| UsageTest.test_a_folder_a_step_locked_does_not_keep_the_root_alive | ac4_a_folder_a_step_locked_does_not_keep_the_root_alive | tests/smoke_harness_cli.rs |
+| UsageTest.test_a_terminated_run_removes_its_root_and_says_it_was_interrupted | ac4_a_terminated_run_removes_its_root_and_says_it_was_interrupted | tests/smoke_harness_cli.rs |
+| UsageTest.test_a_root_that_cannot_be_removed_is_named_and_fails_the_run | 테스트 없음 — 아래 이유 | — |
+
+23번째 메서드(`UsageTest.test_a_root_that_cannot_be_removed_is_named_and_fails_the_run`)는 설계로 커버해요: 그 테스트가 모의로 잡은 제거기 지점(`mock.patch`)은 명령 행에서 닿지 않고, REQ-14의 제거 실패 경로는 `remove_root`의 주입 가능한 제거기(D-4)가 고정 지점이에요 — 더 약한 CLI 테스트는 쓰지 않았어요. 메서드 이름과 이유를 여기 적은 것이 기준 2의 대안이에요.
+
+**기준 상태**(요약 줄은 모두 구현 슬라이스가 heavy slot에서 돌려 보고한 값이에요 — 이 Result를 쓰는 문서 세션은 cargo를 다시 돌리지 않았어요):
+
+- AC-1~AC-4: met — `--test smoke_harness_cli` 전체 실행이 `19 tests run: 19 passed`(ac1_* 9 = AC-1, ac2_* 5 = AC-2, ac4_* 5 = AC-4), lib 필터(AC-3의 verify 명령 `cargo nextest run --locked --offline --no-tests=fail --lib -E 'test(/smoke_/)'`)는 `3 passed`.
+- AC-5: met — 위 19+3 테스트가 단계 이름과 단계 안 검사를 함께 단언해요(verify 문대로 별도 명령은 없어요).
+- AC-6: met(대체 명령) — Acceptance의 verify 명령 `cargo nextest run --locked --offline --test github_workflow_rules`는 그 이름의 테스트 타깃이 없어 안 돌아가요(테스트들은 `tests/card/github_workflow_rules.rs`, `card` 테스트 크레이트 안). 실제로 돌아간 명령: `moai heavy-slot-acquire --name moai-impl-c923 -- cargo nextest run --locked --offline --no-tests=fail --test card -E 'test(/github_workflow_rules/)'` → `40 tests run: 40 passed`. 승인 문을 편집하지 않으므로 Acceptance의 verify는 그대로 두고 이 Result가 대체 명령을 기록해요.
+- AC-7: met — `git ls-files tools/smoke tests` 관찰: tools/smoke 아래는 `tools/smoke/run.sh`만 남고, smoke 이름의 추적 파일은 `tests/smoke_harness_cli.rs`와 `tools/smoke/run.sh`뿐이에요(`git ls-files tests tools/smoke | grep -i smoke`). `tools/`와 `tests/`에서 python3로 하니스를 부르는 줄은 없어요(`grep -rn "python3" tools tests | grep -i smoke` → 매치 없음; smoke 관련 Python 언급은 포트 테스트 파일의 주석뿐).
+- AC-8: not_run(이 맥) — 첫 슬라이스는 그 head에서 windows-msvc 컴파일이 초록이었어요(구현 슬라이스 보고). 두 번째 슬라이스의 재실행은 이 카드의 코드에 닿기 전에 libsqlite3-sys의 번들 C 안에서 실패했어요(sccache+clang 툴체인). 그래서 이 head 기준의 이 맥 컴파일 증명은 없어요 — 기준은 계획대로 다음 릴리스 실행의 CI 실측으로 재요(기준 4를 열어 둠, Plan 6의 `card submit --keep-open 4`), READY가 이 빠짐을 실어요.
+- 아직 남은 것: READY의 기준 검사(`moai check affected --card <base>..<head>`)는 레인의 다음 단계라 아직 안 돌았어요(not_run).
+
+**읽을 사람이 알아야 할 바뀐 점**:
+
+- pty는 유닉스에서 libc `openpty`+fork/exec이고, unsafe 면을 최소로 줄여 모든 unsafe 블록에 SAFETY 주석을 두었어요(`src/smoke.rs` — 승인 노트가 예고한 리더 리뷰 포인트).
+- 포트 과정에서 포트 픽스처 결함 하나를 고쳤어요: Python `Path.resolve()`처럼 존재하는 앞부분만 푸는 느슨한 해석(`resolve_loose`)을 테스트 쪽에 두었고 `src/`는 손대지 않았어요.
+- `run.sh`는 문서된 인터페이스와 호출 줄을 유지하고 `MOAI_SMOKE_BIN`으로 Rust 명령에 위임해요.
+- AC-6의 verify 명령은 Acceptance에 쓰인 그대로예요(승인 문 미편집) — 이 Result가 실제로 돌아간 대체 명령을 기록해요.
