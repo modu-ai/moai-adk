@@ -5,6 +5,12 @@
 //! or its host ends, however it ends, so no stale entry stays behind. The body of a lock file
 //! (name, project, process id, time) is information for the refusal message only; the lock decides.
 //!
+//! The first claim of a name also writes a permanent ownership record `<name>.owner` beside the
+//! lock, with the owning project and the recorded time and no path (D-7 of the SPEC). A record
+//! naming another project is never overwritten: it gates the name for every other project on
+//! this machine, whether its lock is live or not (SPEC-20261210-launcher-name-ownership REQ-4,
+//! REQ-5). No release of an ownership record exists yet.
+//!
 //! A probe (`--dry-run`) asks for a shared lock and lets go at once: it creates no folder, no file
 //! and no lock. The lock files stay (R-5 of the SPEC): at most the names of the launcher's list
 //! plus one leader file per project name.
@@ -18,9 +24,14 @@ const FOLDER: &str = "session-names";
 /// Why a name was not given.
 #[derive(Debug)]
 pub enum Refusal {
-    /// Another launcher holds the name (or its lock cannot be judged); the project it recorded,
-    /// when that could be read.
-    Held { project: Option<String> },
+    /// Another launcher holds the name, or the ownership record names another project, or the
+    /// lock cannot be judged: the project that holds or owns it, when that could be read, with
+    /// the process id and the start time the lock body names.
+    Held {
+        project: Option<String>,
+        pid: Option<String>,
+        time: Option<u64>,
+    },
     /// The folder or the lock file cannot be used: the reason.
     Unusable(String),
 }
@@ -67,6 +78,30 @@ fn holder_project(path: &Path) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+/// The lock body's `pid=` and `time=` lines, read the same filtered way as the project: the
+/// process id reduced to its digits, the start time as the seconds of its epoch. A body that
+/// cannot be read, or a line it does not name, leaves the field empty.
+fn holder_pid_and_time(path: &Path) -> (Option<String>, Option<u64>) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return (None, None);
+    };
+    let pid = text
+        .lines()
+        .find_map(|l| l.strip_prefix("pid="))
+        .map(|l| {
+            l.chars()
+                .filter(|c| c.is_ascii_digit())
+                .take(64)
+                .collect::<String>()
+        })
+        .filter(|p| !p.is_empty());
+    let time = text
+        .lines()
+        .find_map(|l| l.strip_prefix("time="))
+        .and_then(|l| l.trim().parse::<u64>().ok());
+    (pid, time)
+}
+
 /// A machine-wide lock held until it is dropped.
 #[derive(Debug)]
 pub struct Claim {
@@ -74,8 +109,9 @@ pub struct Claim {
 }
 
 /// Takes the exclusive machine-wide lock of `name` for the launcher of `project` (REQ-4, REQ-6,
-/// REQ-7). The folder and the file are made when absent; a link, or anything that is not a plain
-/// folder or file, is refused before it is opened.
+/// REQ-7) and writes or reads the ownership record of `name` (SPEC-20261210 REQ-4, REQ-5). The
+/// folder and the files are made when absent; a link, or anything that is not a plain folder or
+/// file, is refused before it is opened.
 pub fn claim(home: &Path, name: &str, project: &str) -> Result<Claim, Refusal> {
     if !crate::lane_registry::valid_name(name) {
         return Err(Refusal::Unusable(
@@ -93,6 +129,8 @@ pub fn claim(home: &Path, name: &str, project: &str) -> Result<Claim, Refusal> {
     })?;
     let path = dir.join(format!("{name}.live"));
     super::refuse_unless_regular(&path).map_err(Refusal::Unusable)?;
+    let owner = dir.join(format!("{name}.owner"));
+    super::refuse_unless_regular(&owner).map_err(Refusal::Unusable)?;
     let unusable =
         || Refusal::Unusable(format!("session name lock {} unavailable", path.display()));
     let file = OpenOptions::new()
@@ -105,16 +143,45 @@ pub fn claim(home: &Path, name: &str, project: &str) -> Result<Claim, Refusal> {
     match file.try_lock() {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
+            let (pid, time) = holder_pid_and_time(&path);
             return Err(Refusal::Held {
                 project: holder_project(&path),
-            })
+                pid,
+                time,
+            });
         }
         Err(fs::TryLockError::Error(_)) => return Err(unusable()),
     }
-    // REQ-6: information only. A failed write leaves the lock held and the launch goes on.
+    // @cc:careful this gate must stay under the exclusive lock it follows: the lock serializes
+    // the claims of one name, so the first claim of a name is the one that takes the ownership
+    // and a record naming another project is never overwritten. SPEC-20261210 REQ-5: the
+    // ownership record is the gate, not information — the claim refuses with the owning
+    // project named, before the launch goes on.
+    if let Some(other) = holder_project(&owner).filter(|other| other.as_str() != project) {
+        let (pid, time) = holder_pid_and_time(&path);
+        return Err(Refusal::Held {
+            project: Some(other),
+            pid,
+            time,
+        });
+    }
+    // An absent, empty or same-project record is written or refreshed, with the same time the
+    // body gets (REQ-4). A failed owner write is information only, as the body write below:
+    // the lock is held and the launch goes on.
+    // @cc:later no release or transfer of an ownership record exists yet (a non-goal of the
+    // SPEC); until one lands a record gates its name for every other project for good.
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    if let Ok(mut owner_file) = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&owner)
+    {
+        let _ = owner_file.write_all(format!("project={project}\ntime={secs}\n").as_bytes());
+    }
+    // REQ-6: information only. A failed write leaves the lock held and the launch goes on.
     let body = format!(
         "name={name}\nproject={project}\npid={}\ntime={secs}\n",
         std::process::id()
@@ -126,17 +193,41 @@ pub fn claim(home: &Path, name: &str, project: &str) -> Result<Claim, Refusal> {
     Ok(Claim { _file: file })
 }
 
-/// Whether `name` could be claimed now, without making anything (REQ-8). A lock file it cannot
-/// judge answers `Held`; a folder it cannot use answers `Unusable`.
-pub fn probe(home: &Path, name: &str) -> Result<(), Refusal> {
+/// Whether `name` could be claimed now by `project`, without making anything (REQ-8). An
+/// ownership record of another project (SPEC-20261210 REQ-6), or a lock file or record that
+/// cannot be judged, answers `Held`; a folder it cannot use answers `Unusable`.
+pub fn probe(home: &Path, name: &str, project: &str) -> Result<(), Refusal> {
     let dir = folder(home);
     if !folder_exists(&dir).map_err(Refusal::Unusable)? {
         return Ok(());
     }
     let path = dir.join(format!("{name}.live"));
-    let taken = || Refusal::Held { project: None };
+    let taken = || Refusal::Held {
+        project: None,
+        pid: None,
+        time: None,
+    };
     if super::refuse_unless_regular(&path).is_err() {
         return Err(taken());
+    }
+    // SPEC-20261210 REQ-6: the ownership record gates the name whether its lock is live or
+    // not. A record that names another project answers Held with that project; a record that
+    // cannot be judged answers Held like a lock that cannot be judged, and is never read (a
+    // link is not followed).
+    let owner = dir.join(format!("{name}.owner"));
+    let owner_guard = super::refuse_unless_regular(&owner);
+    let foreign = if owner_guard.is_ok() {
+        holder_project(&owner).filter(|other| other.as_str() != project)
+    } else {
+        None
+    };
+    if foreign.is_some() || owner_guard.is_err() {
+        let (pid, time) = holder_pid_and_time(&path);
+        return Err(Refusal::Held {
+            project: foreign,
+            pid,
+            time,
+        });
     }
     let file = match OpenOptions::new().read(true).open(&path) {
         Ok(f) => f,
@@ -145,21 +236,61 @@ pub fn probe(home: &Path, name: &str) -> Result<(), Refusal> {
     };
     match file.try_lock_shared() {
         Ok(()) => Ok(()),
-        Err(fs::TryLockError::WouldBlock) => Err(Refusal::Held {
-            project: holder_project(&path),
-        }),
+        Err(fs::TryLockError::WouldBlock) => {
+            let (pid, time) = holder_pid_and_time(&path);
+            Err(Refusal::Held {
+                project: holder_project(&path),
+                pid,
+                time,
+            })
+        }
         Err(fs::TryLockError::Error(_)) => Err(taken()),
     }
 }
 
-/// The refusal text of a name another launcher holds (REQ-5).
-pub fn held_message(name: &str, project: Option<&str>) -> String {
+/// The seconds of an epoch as an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), by the
+/// civil-from-days calendar reckoning; no time-zone database is read, so the stamp is the same
+/// on every machine and the epoch in the body decides it.
+fn iso8601_utc(secs: u64) -> String {
+    let (hour, min, sec) = ((secs / 3_600) % 24, (secs / 60) % 60, secs % 60);
+    let z = (secs / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if month <= 2 { y + 1 } else { y };
+    format!("{y:04}-{month:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
+}
+
+/// The refusal text of a name another launcher holds or another project owns (REQ-9): the
+/// project the lock body or the ownership record names, with the process id and the start time
+/// the body names when it has them, and both ways past it in the text — stopping that session,
+/// or resuming under another registry name, which changes the registry name and leaves the
+/// card reservation alone.
+pub fn held_message(
+    name: &str,
+    project: Option<&str>,
+    pid: Option<&str>,
+    time: Option<u64>,
+) -> String {
     let who = project.map_or_else(
         || "another session".to_string(),
         |p| format!("a session of project {p}"),
     );
+    let facts = match (pid, time) {
+        (Some(pid), Some(time)) => format!(" (pid {pid}, started {})", iso8601_utc(time)),
+        (Some(pid), None) => format!(" (pid {pid})"),
+        (None, Some(time)) => format!(" (started {})", iso8601_utc(time)),
+        (None, None) => String::new(),
+    };
     format!(
-        "{name} is already held by {who} on this machine: stop that session, or name this one with `--name <name>`"
+        "{name} is already held by {who} on this machine{facts}: stop that session, or resume \
+         yours with `--name agent-<other>` (the registry name changes, the card reservation \
+         stays)"
     )
 }
 
@@ -179,16 +310,21 @@ pub struct Plan {
 
 fn refusal_text(name: &str, why: Refusal) -> String {
     match why {
-        Refusal::Held { project } => held_message(name, project.as_deref()),
+        Refusal::Held { project, pid, time } => {
+            held_message(name, project.as_deref(), pid.as_deref(), time)
+        }
         Refusal::Unusable(reason) => reason,
     }
 }
 
 /// A name that is fixed (`-l`, or `--name` beside a role flag): refused when another launcher
-/// holds it. A name the registry rejects is left to the launcher's own check (REQ-5, D-3).
-pub fn plan_fixed(home: &Path, name: &str) -> Result<Plan, String> {
+/// holds it, or when the ownership record names another project (SPEC-20261210 REQ-8) — no
+/// live lock is needed for that refusal. A name the registry rejects is left to the launcher's
+/// own check (REQ-5, D-3).
+pub fn plan_fixed(home: &Path, here: &Path, name: &str) -> Result<Plan, String> {
     if crate::lane_registry::valid_name(name) {
-        probe(home, name).map_err(|why| refusal_text(name, why))?;
+        let project = super::project_name(here);
+        probe(home, name, &project).map_err(|why| refusal_text(name, why))?;
     }
     Ok(Plan {
         name: name.to_string(),
@@ -225,12 +361,14 @@ pub fn without_holder_names(here: &Path, candidates: Vec<String>) -> Result<Vec<
 }
 
 /// A lane name chosen from `candidates` (in the launcher's seeded order): the first that no
-/// launcher of the machine holds; the ones after it are kept for a race at the claim (REQ-1, REQ-2).
-pub fn plan_lane(home: &Path, candidates: Vec<String>) -> Result<Plan, String> {
+/// launcher of the machine holds and that no other project owns (SPEC-20261210 REQ-6); the
+/// ones after it are kept for a race at the claim (REQ-1, REQ-2).
+pub fn plan_lane(home: &Path, here: &Path, candidates: Vec<String>) -> Result<Plan, String> {
+    let project = super::project_name(here);
     let count = candidates.len();
     let mut free: Vec<String> = Vec::new();
     for name in candidates {
-        match probe(home, &name) {
+        match probe(home, &name, &project) {
             Ok(()) => free.push(name),
             Err(Refusal::Held { .. }) => {}
             Err(Refusal::Unusable(reason)) => return Err(reason),

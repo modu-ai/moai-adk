@@ -1381,7 +1381,9 @@ fn launch(
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
     // or `agent-<name>`, and the name is looked up machine-wide without making anything (REQ-5,
     // REQ-8); the claim itself is made further down, after every refusal that takes no lock. A
-    // `--name` beside a role flag is looked up the same way (D-3).
+    // `--name` beside a role flag is looked up the same way (D-3). The name is also refused when
+    // its ownership record names another project (SPEC-20261210-launcher-name-ownership REQ-6,
+    // REQ-8).
     let mut alternatives: Vec<String> = Vec::new();
     let machine_wide = first_input.is_some();
     if machine_wide {
@@ -1390,14 +1392,16 @@ fn launch(
             .map_err(|_| "the current directory is unreadable".to_string())?;
         let home = moai_cli::home_workdir::home()?;
         let plan = match o.name.take() {
-            Some(name) => plan_fixed(&home, &name)?,
-            None if o.leader => plan_fixed(&home, &moai_cli::session::leader_session_name(&here))?,
+            Some(name) => plan_fixed(&home, &here, &name)?,
+            None if o.leader => {
+                plan_fixed(&home, &here, &moai_cli::session::leader_session_name(&here))?
+            }
             None => {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs() as i64);
                 let picked = moai_cli::session::agent_candidates(&here, now)?;
-                plan_lane(&home, without_holder_names(&here, picked)?)?
+                plan_lane(&home, &here, without_holder_names(&here, picked)?)?
             }
         };
         // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME
