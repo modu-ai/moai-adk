@@ -203,29 +203,28 @@ fn source_boundaries(project: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !path.is_absolute() {
         return Err(malformed("relative common directory"));
     }
-    let common = plain(
-        fs::canonicalize(path)
-            .map_err(|e| format!("audit delta I/O failed: cannot resolve common directory: {e}"))?,
-    );
-    let worktree =
-        if bare {
-            None
-        } else {
-            let raw = git(
-                project,
-                &["rev-parse", "--path-format=absolute", "--show-toplevel"],
-            )?;
-            let raw = raw
-                .strip_suffix(b"\n")
-                .ok_or_else(|| malformed("worktree root output"))?;
-            let path = Path::new(text(raw)?);
-            if !path.is_absolute() {
-                return Err(malformed("relative worktree root"));
-            }
-            Some(plain(fs::canonicalize(path).map_err(|e| {
-                format!("audit delta I/O failed: cannot resolve worktree root: {e}")
-            })?))
-        };
+    let common =
+        plain(fs::canonicalize(path).map_err(|e| {
+            format!("audit delta I/O failed: cannot resolve common directory: {e}")
+        })?);
+    let worktree = if bare {
+        None
+    } else {
+        let raw = git(
+            project,
+            &["rev-parse", "--path-format=absolute", "--show-toplevel"],
+        )?;
+        let raw = raw
+            .strip_suffix(b"\n")
+            .ok_or_else(|| malformed("worktree root output"))?;
+        let path = Path::new(text(raw)?);
+        if !path.is_absolute() {
+            return Err(malformed("relative worktree root"));
+        }
+        Some(plain(fs::canonicalize(path).map_err(|e| {
+            format!("audit delta I/O failed: cannot resolve worktree root: {e}")
+        })?))
+    };
     Ok((common, worktree))
 }
 
@@ -581,11 +580,10 @@ pub fn inspect(project: &Path, request: Request) -> Result<Report> {
             .map_err(|e| format!("audit delta I/O failed: cannot resolve project: {e}"))?,
     );
     let (common, worktree) = source_boundaries(&project)?;
-    let objects_dir = plain(
-        fs::canonicalize(common.join("objects")).map_err(|e| {
+    let objects_dir =
+        plain(fs::canonicalize(common.join("objects")).map_err(|e| {
             format!("audit delta I/O failed: cannot resolve object directory: {e}")
-        })?,
-    );
+        })?);
     let objects = alternates_path(&objects_dir)?;
     let temp_root = plain(
         fs::canonicalize(std::env::temp_dir())
