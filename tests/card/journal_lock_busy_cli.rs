@@ -61,18 +61,67 @@ fn git_repo(dir: &Path) {
 /// `tests/claim_cli.rs`. The busy cases themselves must never reach `gh`: their stub
 /// exits loudly instead, so a busy answer that got past the lock cannot pass.
 fn claim_stub(dir: &Path) -> PathBuf {
-    let script = "#!/bin/sh\n# claim test stub for gh api (stateful: read-your-writes)\ncase \"$*\" in\n  *per_page=100*)\n    if [ -f \"$CLAIM_STUB_DIR/posted\" ]; then printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[{\"id\":%s,\"author_association\":\"MEMBER\",\"body\":\"%s\"}]' \"${CLAIM_STUB_ID:-4242}\" \"$CLAIM_STUB_BODY\";\n    else printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[]'; fi;;\n  *)\n    : > \"$CLAIM_STUB_DIR/posted\"\n    printf 'HTTP/2.0 201 Created\\r\\n\\r\\n{\"id\":%s}' \"${CLAIM_STUB_ID:-4242}\";;\nesac\n";
-    let path = dir.join("gh-stub");
-    common::write_executable(&path, script);
-    path
+    // Windows cannot start an extension-less script, so there the stub is a `.cmd`. The
+    // transport's arguments start with `-`, which PowerShell's `-File` mode rejects, so
+    // the batch only writes the argument line to a file and the script reads its
+    // arguments from that file (the pattern claim_cli.rs introduced).
+    #[cfg(windows)]
+    {
+        let ps1 = dir.join("gh-stub.ps1");
+        std::fs::write(
+            &ps1,
+            r#"$a = Get-Content (Join-Path $PSScriptRoot 'gh-stub.args') -Raw
+$id = if ($env:CLAIM_STUB_ID) { $env:CLAIM_STUB_ID } else { '4242' }
+if ($a -match 'per_page=100') {
+  if (Test-Path (Join-Path $env:CLAIM_STUB_DIR 'posted')) {
+    $body = if ($env:CLAIM_STUB_BODY) { $env:CLAIM_STUB_BODY } else { '' }
+    [Console]::Out.Write("HTTP/2.0 200 OK`r`n`r`n[{`"id`":$id,`"author_association`":`"MEMBER`",`"body`":`"$body`"}]")
+  } else {
+    [Console]::Out.Write("HTTP/2.0 200 OK`r`n`r`n[]")
+  }
+} else {
+  New-Item -ItemType File -Force (Join-Path $env:CLAIM_STUB_DIR 'posted') | Out-Null
+  [Console]::Out.Write("HTTP/2.0 201 Created`r`n`r`n{`"id`":$id}")
+}
+"#,
+        )
+        .unwrap();
+        let path = dir.join("gh-stub.cmd");
+        std::fs::write(
+            &path,
+            "@echo off\r\n(echo %*) > \"%~dp0gh-stub.args\"\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0gh-stub.ps1\"\r\n",
+        )
+        .unwrap();
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        let script = "#!/bin/sh\n# claim test stub for gh api (stateful: read-your-writes)\ncase \"$*\" in\n  *per_page=100*)\n    if [ -f \"$CLAIM_STUB_DIR/posted\" ]; then printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[{\"id\":%s,\"author_association\":\"MEMBER\",\"body\":\"%s\"}]' \"${CLAIM_STUB_ID:-4242}\" \"$CLAIM_STUB_BODY\";\n    else printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[]'; fi;;\n  *)\n    : > \"$CLAIM_STUB_DIR/posted\"\n    printf 'HTTP/2.0 201 Created\\r\\n\\r\\n{\"id\":%s}' \"${CLAIM_STUB_ID:-4242}\";;\nesac\n";
+        let path = dir.join("gh-stub");
+        common::write_executable(&path, script);
+        path
+    }
 }
 
 /// A `gh` stub that fails loudly: any journal-writing op that got past a held lock shows
 /// up as a transport failure instead of a busy envelope.
 fn loud_gh(dir: &Path) -> PathBuf {
-    let path = dir.join("gh-loud");
-    common::write_executable(&path, "#!/bin/sh\n# busy cases must never reach gh\necho \"gh reached while the lock was held\" >&2\nexit 64\n");
-    path
+    #[cfg(windows)]
+    {
+        let path = dir.join("gh-loud.cmd");
+        std::fs::write(
+            &path,
+            "@echo off\r\necho gh reached while the lock was held 1>&2\r\nexit /b 64\r\n",
+        )
+        .unwrap();
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        let path = dir.join("gh-loud");
+        common::write_executable(&path, "#!/bin/sh\n# busy cases must never reach gh\necho \"gh reached while the lock was held\" >&2\nexit 64\n");
+        path
+    }
 }
 
 fn acquire_request(lease_until: &str, session: &str) -> String {
