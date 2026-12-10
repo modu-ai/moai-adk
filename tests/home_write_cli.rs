@@ -2991,7 +2991,7 @@ fn stub_host(case: &mut Case, project: PathBuf) {
         "#!/bin/sh\nprintf started > \"$MOAI_TEST_HOST_MARKER\"\nexit 0\n",
     );
     case.envs.extend([
-        ("PATH".to_string(), common::git::path_env_with(&[bin])),
+        ("PATH".to_string(), common::git::path_env_with(&[&bin])),
         (
             "MOAI_TEST_HOST_MARKER".to_string(),
             project.join("host-started").display().to_string(),

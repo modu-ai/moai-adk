@@ -327,7 +327,7 @@ fn ac5_a_read_back_that_does_not_match_fails_and_names_the_path() {
         r.home
             .command(&["worktree-new"])
             .args(["lane-a", "--branch", BRANCH])
-            .env("PATH", common::git::path_env_with(&[shim]))
+            .env("PATH", common::git::path_env_with(&[&shim]))
             .current_dir(&r.root)
             .output()
             .expect("run moai"),
