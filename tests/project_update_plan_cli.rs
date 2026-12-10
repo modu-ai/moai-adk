@@ -705,18 +705,38 @@ fn the_settings_hold_names_the_keys_and_the_settings_step_does_not_say_current()
 }
 
 /// #2936 L1 (audit mutant M8): the "held by" note belongs to the `settings reference .moai/`
-/// block only. A Go project whose `.moai/` stays for another reason (here: no usable Go
-/// manifest) keeps that reason as it is, although a settings key names `.moai/`.
+/// block only. A Go project whose `.moai/` stays for another reason — here a git worktree
+/// registered under it — keeps that reason as it is, without the note and without the
+/// settings keys. (SPEC-20261210-v3-no-manifest: with no usable manifest a settings file that
+/// names `.moai/` now holds the folder itself, so this note belongs there; the pin keeps the
+/// note off every other hold.)
 #[test]
 fn the_held_by_note_is_only_for_the_settings_reference_block() {
+    let id = [
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+    ];
     let fx = Fx::new();
     fx.write(".moai/config/config.yaml", "user: {}\n");
-    fx.write(
-        ".claude/settings.json",
-        r#"{"statusLine":{"type":"command","command":".moai/status.sh"}}"#,
-    );
+    let git = |args: &[&str]| {
+        let mut all: Vec<&str> = id.to_vec();
+        all.extend_from_slice(args);
+        common::git::git(&fx.root, &all)
+    };
+    git(&["init", "-q", "-b", "main"]);
+    fx.write("README.md", "r\n");
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "init"]);
+    let wt = fx.root.join(".moai/worktrees/a");
+    git(&["worktree", "add", "-q", "-b", "a", wt.to_str().unwrap()]);
     let plan = fx.plan();
-    assert_tied(&plan, "blocked", "no usable Go manifest");
+    assert_tied(
+        &plan,
+        "blocked",
+        "git worktree(s) are registered under .moai/",
+    );
     let reason = step(&plan, "go-state")["reason"].as_str().unwrap();
     assert!(!reason.contains("held by"), "{reason}");
     assert!(!reason.contains("statusLine"), "{reason}");
@@ -888,8 +908,11 @@ fn go_state_tied_blocked() {
     fn unknown(fx: &Fx) {
         fx.write(".moai/notes.txt", "mine\n");
     }
-    fn no_manifest(fx: &Fx) {
+    // A nested checkout (a folder holding a `.git` entry, not the project's own worktree)
+    // under `.moai/`: a hold the recovery route keeps (SPEC-20261210-v3-no-manifest REQ-2).
+    fn nested_inside(fx: &Fx) {
         fx.write(".moai/config/config.yaml", "user: {}\n");
+        fx.write(".moai/vendor/repo/.git/HEAD", "ref: refs/heads/main\n");
     }
     fn settings_reference(fx: &Fx) {
         let body = "a: 1\n";
@@ -914,7 +937,7 @@ fn go_state_tied_blocked() {
         (linked, ""),
         (mixed, "state_root `mixed`"),
         (unknown, "state_root `unknown`"),
-        (no_manifest, "no usable Go manifest"),
+        (nested_inside, "nested checkout(s)"),
         (settings_reference, "settings reference .moai/"),
     ];
     for (make, needle) in cases {
@@ -922,6 +945,36 @@ fn go_state_tied_blocked() {
         make(&fx);
         assert_tied(&fx.plan(), "blocked", needle);
     }
+}
+
+/// SPEC-20261210-v3-no-manifest REQ-6 (card criterion 2): a Go state whose markers stand but
+/// whose manifest is missing or unreadable is offered the whole-folder route — `needs_decision`
+/// naming `go-state-apply`, with the route's guidance in the preview — where the dead end
+/// answered `blocked`.
+#[test]
+fn a_go_state_without_a_usable_manifest_gets_the_route_step() {
+    let fx = Fx::new();
+    fx.write(".moai/config/config.yaml", "user: {}\n");
+    let plan = fx.plan();
+    let go = step(&plan, "go-state");
+    assert_eq!(go["state"], json!("needs_decision"), "{go}");
+    let argv = go["apply"]["argv"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the route step prints its command: {go}"));
+    assert_eq!(argv[1], json!("go-state-apply"), "{go}");
+    assert!(
+        go["preview"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w
+                .as_str()
+                .unwrap()
+                .contains("the plan moves the whole .moai/ folder to the Go backup")),
+        "{go}"
+    );
+    let reason = go["reason"].as_str().unwrap();
+    assert!(!reason.contains("no usable Go manifest"), "{reason}");
 }
 
 /// #2953 F2: the personal-file choice comes from the manifest — `none`, `tracked` and

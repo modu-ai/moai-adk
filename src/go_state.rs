@@ -2521,8 +2521,15 @@ fn moved_reason(name: &str, no_go_proof: bool) -> String {
 /// link stays and is never followed; this generation's file (its managed section) stays; one
 /// with both a managed section and Go proof is a conflict the user decides; a file the
 /// manifest records `user_created` stays. `.claude/settings.local.json` stays in place and
-/// only a copy goes into the backup (O3).
-fn plan_root_files(project: &Path, recorded: &HashMap<String, Entry>) -> Vec<RootFile> {
+/// only a copy goes into the backup (O3). `unproven_moves` says whether a file without any
+/// proof may still move (the proven route moves it to the backup as D-M1 says and the install
+/// step writes a new one); on the no-manifest route nothing is proven tool-made, so an
+/// unproven file stays (SPEC-20261210-v3-no-manifest).
+fn plan_root_files(
+    project: &Path,
+    recorded: &HashMap<String, Entry>,
+    unproven_moves: bool,
+) -> Vec<RootFile> {
     let mut out = Vec::new();
     let row =
         |path: &str, sha: String, action: &str, reason: &str, class: &str, proof: &str| RootFile {
@@ -2588,8 +2595,17 @@ fn plan_root_files(project: &Path, recorded: &HashMap<String, Entry>) -> Vec<Roo
                 "this generation's file (managed section); it stays",
                 "rust",
             )
-        } else {
+        } else if unproven_moves || proof != "none" {
             ("move", moved.as_str(), "instructions")
+        } else {
+            // SPEC-20261210-v3-no-manifest: on the no-manifest route nothing is proven
+            // tool-made, so a root file without its own proof stays where it is; the whole
+            // `.moai/` backup and the revert carry the state, not this file.
+            (
+                "leave",
+                "no usable manifest: nothing is proven tool-made, so it stays",
+                "instructions",
+            )
         };
         out.push(row(name, digest(&bytes), action, reason, class, proof));
     }
@@ -3422,17 +3438,20 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
     let mut items = Vec::new();
     let (version, recorded) = match manifest {
         Some(m) => (Some(m.version), m.files),
-        None => {
-            warnings.push(format!(
-                "no usable Go manifest at {MANIFEST}: nothing is proven tool-made, so nothing moves"
-            ));
-            (None, HashMap::new())
-        }
+        None => (None, HashMap::new()),
     };
-    // The `.moai/` folder item. Only with a usable manifest (nothing is proven otherwise),
-    // only a real folder (a linked `.moai` was refused by the manifest read above), and
-    // never while either settings file names a path under `.moai/` (decision 2: what the
-    // settings reference stays, fail-closed; cleanup is #2581).
+    // SPEC-20261210-v3-no-manifest: the route opens on the Go markers alone when the manifest
+    // is missing or unreadable. Nothing is proven file by file there, so `recorded` stays
+    // empty and no `.claude/`, `.agents/` or `.codex/` item may grow from it; the plan offers
+    // the whole-folder backup instead (the item below, the restores and the fresh `.moai/`).
+    // @cc:careful every guard downstream of `checked` (settings hold, worktrees, nested
+    // checkouts, state_block) is shared with the proven route and must stay fail-closed here.
+    let markers = crate::state_root::go_markers(&project.join(MOAI_DIR));
+    let manifest_less = version.is_none() && !markers.is_empty();
+    // The `.moai/` folder item. With a usable manifest, or on the no-manifest route (the
+    // markers above), only a real folder (a linked `.moai` was refused by the manifest read
+    // above), and never while either settings file names a path under `.moai/` (decision 2:
+    // what the settings reference stays, fail-closed; cleanup is #2581).
     let folder_is_dir = fs::symlink_metadata(project.join(MOAI_DIR))
         .map(|m| m.is_dir())
         .unwrap_or(false);
@@ -3448,7 +3467,7 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
         .collect();
     // Moving `.moai/` also moves every git worktree registered under it, and git then loses
     // them (their recorded paths no longer exist). Unreadable means "maybe": stay.
-    let checked = version.is_some() && folder_is_dir;
+    let checked = (version.is_some() || manifest_less) && folder_is_dir;
     // The status line command `go-settings-apply` writes into the project settings runs the
     // launcher under HOME, so it does not name this folder.
     let names_folder = |file: &str, text: &str| {
@@ -3512,12 +3531,20 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
         && worktrees_inside == Some(0)
         && nested_inside == Some(0)
         && state_block.is_none();
-    if version.is_some() && folder_is_dir {
+    if checked {
         items.push(new_item(
             MOAI_DIR,
             if folder_moves { "move" } else { "leave" },
             if folder_moves {
-                "the Go .moai/ folder as a whole (decision 1, #2561 comment 6831345102)".into()
+                if manifest_less {
+                    format!(
+                        "no usable manifest: nothing is proven file by file, so the whole \
+                         {MOAI_DIR}/ moves to the Go backup and a fresh {MOAI_DIR}/ holds the \
+                         user-data folders copied from it"
+                    )
+                } else {
+                    "the Go .moai/ folder as a whole (decision 1, #2561 comment 6831345102)".into()
+                }
             } else if referenced_by_settings {
                 let way = match &local_references {
                     None => String::new(),
@@ -3556,6 +3583,23 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             },
             "go_folder",
         ));
+    }
+    // The no-manifest answer, once the folder's own decision is known: on the route it names
+    // the recovery the preview offers (SPEC-20261210-v3-no-manifest REQ-1, card criterion 4);
+    // in every other manifest-less case — no markers at all, or the folder held below — it
+    // stays the dead end it always was. Pushed here so the warning order does not change.
+    if version.is_none() {
+        warnings.push(if folder_moves {
+            format!(
+                "no usable Go manifest at {MANIFEST}: the plan moves the whole {MOAI_DIR}/ folder \
+                 to the Go backup and a fresh {MOAI_DIR}/ holds the user-data folders copied \
+                 from it; the revert brings the original folder back byte for byte"
+            )
+        } else {
+            format!(
+                "no usable Go manifest at {MANIFEST}: nothing is proven tool-made, so nothing moves"
+            )
+        });
     }
     let go_backup = if fs::symlink_metadata(project.join(crate::state_root::GO_BACKUP)).is_err() {
         crate::state_root::GO_BACKUP
@@ -3764,7 +3808,7 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
         (
             Some(go_backup.to_string()),
             state_moves,
-            plan_root_files(&project, &recorded),
+            plan_root_files(&project, &recorded, !manifest_less),
             left,
         )
     } else {

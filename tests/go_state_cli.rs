@@ -293,27 +293,50 @@ fn a_worktreeinclude_that_copies_secrets_is_reported_and_left_alone() {
     assert!(!has(&plan(&Fx::new()), ".worktreeinclude"));
 }
 
+/// #2561: neither a manifest nor any Go marker — nothing is proven tool-made, so nothing
+/// moves and the dead-end answer stays (SPEC-20261210-v3-no-manifest leaves this case where
+/// it was; only a state with Go markers opens the route).
 #[test]
-fn without_a_valid_manifest_nothing_moves() {
-    for body in [
-        None,
-        Some("not json"),
-        Some(r#"{"version":"v3","files":[]}"#),
-    ] {
+fn without_a_manifest_or_markers_nothing_moves() {
+    let fx = Fx::new();
+    fx.write(".moai/config/a.yaml", "a\n");
+    let p = plan(&fx);
+    assert_eq!(p["items"], json!([]), "{p}");
+    assert!(
+        p["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("no usable Go manifest")),
+        "{p}"
+    );
+}
+
+/// SPEC-20261210-v3-no-manifest REQ-1: a `manifest.json` that is on disk but not usable is
+/// still Go state — `go_markers` counts the file itself — so the whole-folder route fires
+/// instead of the dead end.
+#[test]
+fn an_unusable_manifest_offers_the_whole_folder_route() {
+    for body in ["not json", r#"{"version":"v3","files":[]}"#] {
         let fx = Fx::new();
         fx.write(".moai/config/a.yaml", "a\n");
-        if let Some(b) = body {
-            fx.write(".moai/manifest.json", b);
-        }
+        fx.write(".moai/manifest.json", body);
         let p = plan(&fx);
-        assert_eq!(p["items"], json!([]), "{body:?}: {p}");
+        assert_eq!(
+            action(&p, ".moai"),
+            (
+                "move",
+                "no usable manifest: nothing is proven file by file, so the whole .moai/ moves \
+                 to the Go backup and a fresh .moai/ holds the user-data folders copied from it"
+            ),
+            "{body}: {p}"
+        );
         assert!(
-            p["warnings"]
-                .as_array()
+            p["warnings"].as_array().unwrap().iter().any(|w| w
+                .as_str()
                 .unwrap()
-                .iter()
-                .any(|w| w.as_str().unwrap().contains("no usable Go manifest")),
-            "{p}"
+                .contains("the plan moves the whole .moai/ folder to the Go backup")),
+            "{body}: {p}"
         );
     }
 }
