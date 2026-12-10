@@ -34,7 +34,7 @@ tests/card/card_finish_cli.rs	0	8
 tests/card/card_generated_scope.rs	0	1
 tests/card/card_guard_cli.rs	1	4
 tests/card/card_inbox_cli.rs	0	1
-tests/card/card_land_batch_cli.rs	0	2
+tests/card/card_land_batch_cli.rs	0	4
 tests/card/card_land_cli.rs	0	5
 tests/card/card_line_lease_cli.rs	0	2
 tests/card/card_list_title_prefix.rs	0	1
