@@ -530,12 +530,10 @@ fn triggers_every_workflow_file_is_judged_here() {
         ],
         "a new workflow needs a trigger rule in this module first"
     );
-    for gone in ["ci.yml"] {
-        assert!(
-            !Path::new(ROOT).join(WORKFLOW_DIR).join(gone).exists(),
-            "{gone} came back"
-        );
-    }
+    assert!(
+        !Path::new(ROOT).join(WORKFLOW_DIR).join("ci.yml").exists(),
+        "ci.yml came back"
+    );
 }
 
 // ---- the old branch name (REQ-10) ----
