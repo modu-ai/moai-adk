@@ -53,11 +53,14 @@ const CI_LINUX_STEPS: [(&str, &str); 8] = [
         "bash -c RUST_MIN_STACK=8388608 cargo test --offline --locked --doc 2>&1 | tee ci-doctest.log; exit \"${PIPESTATUS[0]}\"",
     ),
     ("clippy", "cargo clippy --offline --locked --all-targets -- -D warnings"),
-    ("fmt", "cargo fmt --check"),
+    (
+        "fmt",
+        "bash -c git ls-files -z -- \"*.rs\" \":!src/ops/*\" \":!experiments/*\" | xargs -0 -n 40 rustfmt --check --edition 2021",
+    ),
     ("fmt-ops", "bash -c rustfmt --check --edition 2021 src/ops/*.rs"),
     (
         "unittest",
-        "bash -c python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"",
+        "bash -c if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"; else echo 'tools/local_check.sh: no timeout command; step unittest runs without the 3000 s bound' >&2; python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"; fi",
     ),
     ("diff-check", "git diff --check BASE...HEAD"),
 ];
@@ -393,6 +396,10 @@ impl FakeRepo {
         fs::write(repo.join("README.md"), "one\n").unwrap();
         // as the repository's own
         fs::write(repo.join(".gitignore"), "*.log\n").unwrap();
+        // one tracked .rs file, so the batched fmt step's xargs runs rustfmt with a real
+        // path on every flavor (BSD xargs skips an empty input; GNU runs it with none)
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(repo.join("src/lib.rs"), "pub fn one() -> u32 {\n    1\n}\n").unwrap();
         for args in [
             &["init", "-q"][..],
             &["add", "-A"][..],
@@ -519,7 +526,7 @@ fn real_run_executes_the_same_steps_in_order() {
             "cargo nextest run --offline --locked --no-fail-fast",
             "cargo test --offline --locked --doc",
             "cargo clippy --offline --locked --all-targets -- -D warnings",
-            "cargo fmt --check",
+            "rustfmt --check --edition 2021 src/lib.rs",
             // No src/ops/ in the fake repository, so bash passes the pattern through as is.
             "rustfmt --check --edition 2021 src/ops/*.rs",
             "python3 -m unittest discover -v -s tests -p *_test.py",
@@ -670,7 +677,7 @@ fn a_leg_stops_at_its_own_first_failure_and_keep_going_runs_all_of_it() {
         [
             "cargo fetch --locked",
             "cargo clippy --offline --locked --all-targets -- -D warnings",
-            "cargo fmt --check",
+            "rustfmt --check --edition 2021 src/lib.rs",
             "rustfmt --check --edition 2021 src/ops/*.rs",
             "python3 -m unittest discover -v -s tests -p *_test.py",
         ]
@@ -690,7 +697,7 @@ fn only_the_unittest_step_uses_the_python_slot_with_the_default_folder_and_limit
     assert_eq!(python.len(), 1, "{python:?}");
     assert_eq!(cargo.len(), 3, "{cargo:?}"); // test, doctest, clippy keep the heavy slot
     let prefix = format!(
-        "heavy-slot-acquire --dir {} --max 2 --min-free-gb 50 --name local-check-py -- bash -c python3 -m unittest discover",
+        "heavy-slot-acquire --dir {} --max 2 --min-free-gb 50 --name local-check-py -- bash -c if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover",
         default_dir.display()
     );
     assert!(python[0].starts_with(&prefix), "{}", python[0]);
@@ -1085,7 +1092,7 @@ fn the_step_uses_the_crate_edition() {
             .count(),
         1
     );
-    assert_eq!(script.matches("rustfmt --check").count(), 1);
+    assert_eq!(script.matches("rustfmt --check").count(), 2);
 }
 
 #[test]
@@ -1197,7 +1204,12 @@ impl CandidateRepo {
             &root,
             &["remote", "add", "origin", origin.to_str().unwrap()],
         );
-        for (name, text) in [("README.md", "one\ntwo\n"), (".gitignore", "*.log\n")] {
+        fs::create_dir_all(repo.join("src")).unwrap();
+        for (name, text) in [
+            ("README.md", "one\ntwo\n"),
+            (".gitignore", "*.log\n"),
+            ("src/lib.rs", "pub fn one() -> u32 {\n    1\n}\n"),
+        ] {
             fs::write(repo.join(name), text).unwrap();
         }
         git_in(&repo, &root, &["add", "-A"]);
@@ -2032,7 +2044,7 @@ fn candidate_mode_runs_the_same_steps_as_ci() {
             "cargo nextest",
             "cargo test",
             "cargo clippy",
-            "cargo fmt",
+            "rustfmt --check",
             "rustfmt --check",
             "python3 -m",
         ]
