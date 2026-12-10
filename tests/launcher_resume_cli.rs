@@ -855,7 +855,7 @@ mod resume_pick {
     /// landing writes (C-953), while the reservation row stays `held` with its paths given
     /// back — the landed-card-holds-a-reservation shape today's ledger leaves behind.
     fn landed_review_card(f: &Fixture, n: u64) -> String {
-        let card = taken_card(&f, n);
+        let card = taken_card(f, n);
         card_result(
             f,
             &f.base,
