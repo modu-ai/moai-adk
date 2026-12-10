@@ -47,7 +47,7 @@ CI 관리자: check-guard 잡이 더 이상 `python3`를 쓰지 않는다. 워�
 
 ## Scope
 
-- write: `src/check_guard.rs`(신설), CLI 연결 `src/main.rs`(공유 파일이면 `card line-lease`), `.github/workflows/check-guard.yml`, `tools/protected_checks.json`, `src/gate.rs`(TIER2_PREFIXES 정합), `tests/check_guard_cli.rs`(신설), `tools/check_guard.py`(삭제), `tests/check_guard_test.py`(삭제), `.moai/specs/SPEC-20261210-rust-check-guard/`
+- write: `src/check_guard.rs`(신설), CLI 연결 `src/main.rs`(공유 파일이면 `card line-lease`), `.github/workflows/check-guard.yml`, `tools/protected_checks.json`, `src/gate.rs`(TIER2_PREFIXES 정합), `tests/check_guard_cli.rs`(신설), `tools/check_guard.py`(삭제), `tests/check_guard_test.py`(삭제), `.moai/specs/SPEC-20261210-rust-check-guard/`, `skills/moai/references/audit.md`(tier 2 목록 정합), `skills/moai/references/source-manifest.json`(공유 파일 — `card line-lease`로 씀), `src/help.rs`(공유 파일 — `card line-lease`로 씀)
 - read-only: `tools/ci_scope.py`(fail-safe 선례), `.github/workflows/audit-gate.yml`(빌드 선례), `src/gate.rs`의 parse_body_tier
 - forbidden: `tools/protected_checks.json`의 보호 내용 변경, ruleset·필수 검사 이름, 테스트 skip·게이트 완화, Python 실행
 
@@ -102,5 +102,7 @@ CI 관리자: check-guard 잡이 더 이상 `python3`를 쓰지 않는다. 워�
 남은 것(열어 둠): 카드 기준 4 — 다음 릴리스 실행과 PR의 check-guard 잡이 새 명령으로 통과하는 것은 CI 실측이 필요해서 이 카드에서 열어 둬요(READY receipt와 릴리스 CI에서 잼).
 
 범위 밖으로 남는 낡은 참조(이 카드가 고치지 않음 — 후속 정리 카드 대상): SPEC Scope 밖인 tools/review_checklist.json의 checker-changes 트리거와 tools/repo_scans.json의 reads-workflow-ci-steps 스캔 scope에 남은 `tools/check_guard.py` prefix(삭제된 파일을 가리킴 — 어떤 파일도 더는 맞지 않음), src/gate.rs FLOOR_CLASSES의 ("tools/check_guard.py", Gates) 항목(삭제된 파일 — SPEC D-2가 요구하지 않아 유지).
+
+두 번째 묶음(head 3287339292에서 측정, 2026-12-10): 카드 전체 검사(check affected --card)가 이식 뒤 남은 핀 여덟 개를 짚었고 모두 이 카드 범위 안에서 고쳤어요 — `check-guard`를 연산 맵(`check.guard`)과 도움말 표·예시에 넣고 about 줄을 규칙(60자 이하)에 맞췄어요(src/main.rs, src/help.rs는 공유 파일이라 `card line-lease`로 썼어요); usage 테스트가 바이너리를 임시 HOME으로 돌리게 했어요(tests/check_guard_cli.rs); 텍스트 인용 스캔의 DEV_WORDS에서 "check-guard"를 뺐어요 — 배포되는 서브커맨드의 이름은 개발 스크립트 이름이 아니라는 audit-gate 선례를 따른 결정이고, 이에 따라 앞서 임시로 넣었던 PENDING 두 행은 되돌렸어요(tests/cli_text_citations.rs); 스킬의 audit 계약 tier 2 목록에 `src/check_guard`를 넣고 핀되지 않은 산문 한 문장을 줄여 8,192바이트 예산을 지켰어요(skills/moai/references/audit.md), `moai skill-manifest write`로 source-manifest.json의 sha256을 다시 계산했어요. 예시 파서가 공백으로만 나누는 것에 맞춰 예시에서 따옴표 값을 뺐어요(help_rules::every_example_parses). 검증: `cargo nextest run --locked --offline --bin moai --test cli_text_citations --test next_flow_skill_scan --test source_manifest_facts -E 'test(help_rules) | test(every_subcommand_word_maps_to_one_operation) | binary(=cli_text_citations) | binary(=next_flow_skill_scan) | binary(=source_manifest_facts)'` → `Summary [   7.982s] 109 tests run: 109 passed, 57 skipped`, exit 0; `moai skill-manifest write` → PASS, changed [references/audit.md].
 
 승인 경위: 승인 digest는 리더가 직접 읽었어요(카드 노트 14120, 2026-12-10 06:59 KST, sha256:e1bf4b8b…) — 승인 전 구현 커밋은 없어요(첫 구현 커밋 07:24:21 KST).
