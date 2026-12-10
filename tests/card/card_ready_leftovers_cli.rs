@@ -16,7 +16,6 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const SESSION: &str = "aaaaaaaa-0000-4000-8000-0000000000a1";
@@ -297,9 +296,15 @@ fn the_shared_checkout_is_read_without_changing_it() {
     // An old ignored folder: what is listed for it is decided by what lies below it.
     fs::create_dir_all(w.project.join("keep/sub")).unwrap();
     fs::write(w.project.join("keep/sub/old.bin"), "x").unwrap();
-    std::thread::sleep(Duration::from_millis(2100));
+    // The reservation must land in a strictly later second than the old files' mtimes, so wait
+    // the real gap out instead of a fixed sleep.
+    let old_files_written_at = std::time::SystemTime::now();
+    common::wait_second_after(old_files_written_at);
     let lane = w.take(&card);
-    std::thread::sleep(Duration::from_millis(2100));
+    // The new files must be strictly newer than the reservation; the ledger clock counts
+    // seconds, so wait the real gap out instead of a fixed sleep.
+    let taken_at = std::time::SystemTime::now();
+    common::wait_second_after(taken_at);
     // New in the primary checkout after the reservation: listed.
     fs::write(w.project.join("new_untracked.txt"), "x").unwrap();
     fs::write(w.project.join("cache.log"), "x").unwrap();

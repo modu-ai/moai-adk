@@ -15,7 +15,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
-use std::time::Duration;
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
@@ -534,8 +533,10 @@ fn the_order_puts_review_before_active() {
         result(&w.card(Some(&who), &["review", name, "--generation", "1"]));
     };
     review(&early, 3);
-    // The ledger clock counts seconds.
-    std::thread::sleep(Duration::from_millis(1100));
+    let first_review_at = std::time::SystemTime::now();
+    // The ledger clock counts seconds: the second review must land in a strictly later second
+    // than the first, so wait the real gap out instead of a fixed sleep.
+    common::wait_second_after(first_review_at);
     review(&late, 2);
 
     let answer = w.overlap(&[]);
