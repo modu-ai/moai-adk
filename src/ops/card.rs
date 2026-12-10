@@ -2759,31 +2759,36 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 internal_join: true,
             };
             let landed = match resolve_tree.as_deref() {
-                Some(tree) if preflight => {
-                    moai_cli::card::land::land_preview_with_resolve_tree(
-                        &project,
-                        &resolve_home(home)?,
-                        &card,
-                        &request,
-                        Some(tree),
-                    )?
-                }
-                Some(tree) => {
-                    moai_cli::card::land::land_with_resolve_tree(
-                        &project,
-                        &resolve_home(home)?,
-                        &card,
-                        &request,
-                        Some(tree),
-                    )?
-                }
+                Some(tree) if preflight => moai_cli::card::land::land_preview_with_resolve_tree(
+                    &project,
+                    &resolve_home(home)?,
+                    &card,
+                    &request,
+                    Some(tree),
+                )?,
+                Some(tree) => moai_cli::card::land::land_with_resolve_tree(
+                    &project,
+                    &resolve_home(home)?,
+                    &card,
+                    &request,
+                    Some(tree),
+                )?,
                 None if preflight => {
                     // Judged only: nothing is written, so there is no remote copy to make.
-                    moai_cli::card::land::land_preview(&project, &resolve_home(home)?, &card, &request)?
+                    moai_cli::card::land::land_preview(
+                        &project,
+                        &resolve_home(home)?,
+                        &card,
+                        &request,
+                    )?
                 }
                 None => {
-                    let mut landed =
-                        moai_cli::card::land::land(&project, &resolve_home(home)?, &card, &request)?;
+                    let mut landed = moai_cli::card::land::land(
+                        &project,
+                        &resolve_home(home)?,
+                        &card,
+                        &request,
+                    )?;
                     // The remote copy never fails the landing; its state rides in the answer.
                     let copy = moai_cli::card::remote_copy::copy(&project, "land");
                     if let serde_json::Value::Object(map) = &mut landed {
