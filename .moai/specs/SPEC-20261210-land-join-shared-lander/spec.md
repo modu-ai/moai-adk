@@ -1,11 +1,16 @@
 ---
 id: SPEC-20261210-land-join-shared-lander
 title: "충돌 있는 머지도 규칙 안에서 랜딩하게요: card land --resolve-tree 결합 조인"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/land-join-shared-lander-20261210
 parent: SPEC-20261209-land-join-shared-files
+approval:
+  by: leader
+  at: 2026-12-10
+  basis: "USER-DECISION 노트 14231 + 결정 로그 190행: 사용자 위임 결정 131과 사용자 결정 189('C-951 v4에 넣고 예외 유지')로 리더가 rev 1을 승인했어요. 리더가 head e65366e85b2b23f290547acb4b3e89ee483f6667의 작업트리에서 moai spec show로 digest를 직접 읽었고 레인 agent-peter가 같은 값을 다시 읽어 옮겨 적었어요. 결정 185·189 예외는 이 SPEC이 랜딩하는 시점에 끝나요(결정 190)."
+  digest: "sha256:a2c570bf2f136302ac51e24d313b68ef84dadfcd90030ffca5c8053033705d3a"
 ---
 
 # 충돌 있는 머지도 규칙 안에서 랜딩하게요: card land --resolve-tree 결합 조인
