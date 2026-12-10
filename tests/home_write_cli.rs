@@ -3465,9 +3465,21 @@ fn ready_slice4_row(label: &str, home: &TempHome, package: &Installed) -> Result
                 "the host did not start",
             )?;
             let names = moai_cli::home_workdir::root(home.path()).join("session-names");
+            // SPEC-20261210-launcher-name-ownership REQ-4: one claimed name leaves two files in
+            // the folder — the `.live` lock and the `.owner` record — so the folder entry count
+            // for one claimed session is two, not one.
+            let entries: Vec<String> = match fs::read_dir(&names) {
+                Ok(d) => d
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            let locks = entries.iter().filter(|e| e.ends_with(".live")).count();
+            let records = entries.iter().filter(|e| e.ends_with(".owner")).count();
             expect(
-                fs::read_dir(names).map(|d| d.count()).unwrap_or(0) == 1,
-                "no machine name lock",
+                locks == 1 && records == 1,
+                &format!("no machine name lock (locks {locks}, records {records}: {entries:?})"),
             )
         }
         _ => {
