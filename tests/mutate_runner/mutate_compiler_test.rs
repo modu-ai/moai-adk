@@ -104,7 +104,7 @@ struct CompilerFixture {
 /// is found where the runner's no-follow `program::resolve` answers a bare
 /// name. Only the test's own tool lookup uses this; the runner's argv stays
 /// whatever the committed `validate` builds, and the child PATH finds cargo.
-fn which(name: &str) -> Option<PathBuf> {
+pub(crate) fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|dir| dir.join(name))
