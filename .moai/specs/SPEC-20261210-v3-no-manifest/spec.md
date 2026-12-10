@@ -1,7 +1,8 @@
 ---
 id: SPEC-20261210-v3-no-manifest
 title: "manifest 없는 v3 프로젝트의 회복 경로: 통째 백업 후 새 .moai/"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-10, basis: "USER-DECISION C-950 — 리더가 위임 결정 131(결정 로그 186)과 사용자 결정 184로 승인, moai spec show의 digest를 직접 읽어 확인", digest: "sha256:a7dedf29570dae2be10649a01879b76ac02efc029a3ca7f4439d29fb607c93e5"}
 revision: 1
 created: 2026-12-10
 parent: null
@@ -63,5 +64,5 @@ go-state 사용자: `moai go-state-plan` 미리보기가 오늘의 막다른 글
 
 ## Interview
 
-- Q1: 리더 기본값(통째 백업 → 새 `.moai/` → 사용자 데이터 복사, `.claude/`는 목록만, 미리보기 먼저·되돌리기 가능)을 그대로 승인할 것인가? → A: 대기 중(승인 요청 노트에서 digest로 확인).
+- Q1: 리더 기본값(통째 백업 → 새 `.moai/` → 사용자 데이터 복사, `.claude/`는 목록만, 미리보기 먼저·되돌리기 가능)을 그대로 승인할 것인가? → A: 승인. 위임 결정 131과 사용자 결정 184("v3 이전 🔴 다섯 개를 v4 배포를 막는 일로 넣어라")으로 리더가 기록했어요(USER-DECISION C-950 노트 14198, 결정 로그 186; digest sha256:a7dedf29…를 리더가 직접 읽어 확인). REQ-2의 fail-closed 보호 유지와 Non-goals의 unknown 제외도 승인 판단에 들었어요.
 - Q2: 이 경로가 게이트를 완화하지 않는 근거는? → A: proven 경로의 fail-closed 보호(설정 참조·워크트리·중첩 체크아웃)를 no-manifest 경로가 그대로 검사하고(REQ-2), 표식 유무와 무관하게 원본은 통째 보존되며 되돌리기가 바이트 단위로 돌려놓는다(REQ-5).
