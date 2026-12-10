@@ -84,3 +84,31 @@ parent: null
 
 - Q1: 이 설계(커버리지 재계산, 장부 주기 카운터, 릴리스 전체 유지, 주기 키)를 승인할 것인가? → A: 승인. 위임 결정 131과 사용자 결정 197("차이만 + 주기적 전체")으로 리더가 기록했어요(USER-DECISION C-956 노트 14258, 결정 로그 198; digest sha256:a2f39851…를 리더가 직접 읽어 확인). REQ-3의 증거 가드·REQ-4의 주기·REQ-8의 릴리스 전체 유지가 결정 197과 같은지 리더가 확인했어요.
 - Q2: 왜 수신증 줄에 덮은 대상을 적지 않는가? → A: 요약 줄은 오늘 개수만 담고 그 형태를 읽는 소비자가 많아요; 선택 재계산은 읽기만 하는 싸고 결정론적 경로라 D-1로 정했어요.
+
+## Result
+
+2026-12-10, 이 워크트리(`.claude/worktrees/c956-land-delta`, 브랜치 `task/land-delta-20261210`, head 60ff5f22792cfc7b16754ea455f8f3f96a51e281)에서 측정했어요. `src/card/land/batch.rs`가 이동 head별로 수신증 자격을 따져요(bare 전체 실행 + parent 체인 + 장부 확인, 또는 selection=card 수신증 + base 조상 + 장부 확인) — 커버리지는 각 수신증의 자기 범위 선택을 조인 트리에서 재계산해 합쳐요(실행이 쓰는 같은 선택 파이프라인), 두 개 이상 head가 함께 바꾼 파일이 고르는 조인 대상은 강제로 다시 돌아요. 실행은 델타만 돌아요(`run_timed_delta` — RunOptions 확장 대신 전용 진입점을 택한 설계 편차: 다른 RunOptions 리터럴이 있는 `src/ops/check.rs`가 카드 범위 밖이라서요). 주기 카운터는 장부의 `check.run` pick=full 행 이후 `card.landed` 수를 세요(`work_flow.full_set_every` 기본 5, 기록 부재 시 전체), 배치의 전체 PASS가 pick=full 행을 남겨요(`src/card/land/runner_row.rs`의 `record_full`), 답변에는 재사용·실행·landings_until_full이 있고 델타 실행은 scans_covered를 주장하지 않아요. `src/check_affected.rs`는 선택 재계산 읽기 경로(choose_facts/choice_for/targets_of)와 좁힌 실행을 얻고, 요약 줄에 delta=<n> 단어가 붙어요(델타 경로만). `src/card/land/receipt.rs`의 card_set_receipt는 pub(super)가 됐어요. CLAUDE.md Verify 58-59행과 skills/moai/references/flows/next-flow.md 54행을 결정 197 문구로 다시 썼어요(붙어 있던 다음 불릿도 분리). tests/fixtures/land_boundary/land_batch_git_calls.txt 골든을 재생성했어요 — 추가된 git 호출은 전부 읽기 전용(rev-parse·merge-base --is-ancestor·diff --name-only)과 재배치된 private-worktree 호출이에요.
+
+테스트: `tests/card/card_land_batch_cli.rs`에 ac1~ac7(기준·REQ 이름) 6개 신설 + World 변형(with_package·with_profile·with_declared_checks)·full_set_record 헬퍼, `tests/card/card_land_boundary_cli.rs`의 BATCH_KEYS에 답변 필드를 더했어요. 기존 수신증 자격 테스트들은 수정 없이 통과해요.
+
+측정한 검증(명령과 결과 그대로):
+
+1. `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli)'` → `Summary [ 153.681s] 69 tests run: 69 passed, 1980 skipped`, exit 0 (heavy slot)
+2. `cargo nextest run --locked --offline --no-fail-fast --test card -E 'test(card_land_join_cli) or test(card_land_sync_cli) or test(card_land_boundary_cli) or test(card_ready_receipt_cli)'` → `Summary [  36.744s] 69 tests run: 69 passed, 1980 skipped`, exit 0 (heavy slot)
+3. `cargo nextest run --locked --offline --test card -E 'test(check_affected_cli) or (defaults_cli) or (exit_code) or (selection) or (rerun) or (non_rust) or (touch)'` → 93 passed, exit 0 (run_measured 리팩터링의 동작 동일 증명)
+4. `cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0 (초기화 수정 뒤 최종 트리, heavy slot)
+5. `cargo fmt --all` → 멱등 확인
+
+- AC-1: met — 수신증 커버 대상 미재실행 + 답변 카운트
+- AC-2: met — 같은 파일 강제 재실행 — ac2
+- AC-3: met — 주기: 전체→델타→전체, 기록 행 수 증가 — ac3
+- AC-4: met — 수신증 없는 head 자기 대상 실행 — ac4
+- AC-5: met — 문서 재작성 + 릴리스 CI 절 불변
+- AC-6: met — 비 Rust 프로젝트 동일 규칙 + full_set_every 주기 — ac6
+- AC-7: met — 델타가 스캔 커버리지 주장 안 함 — ac7
+
+not_run: 리터럴 형태의 카드별 타깃 명령은 이 트리에 없어요(card 영역 크레이트 → `--test card -E` 형태로 동일 테스트 실행). lib 단위 테스트와 문서 핀 테스트는 초기화 오류 수정 전에는 컴파일이 막혔고, 수정 뒤 READY check에서 실측돼요.
+
+범위 확장·리스: SPEC 경로(rev 10), tests/fixtures/land_boundary/land_batch_git_calls.txt(골든 재생성), 공유 파일 line-lease — src/profile.rs 두 번(52d55cd9d7의 키, 1fa8466dca의 초기화 수정)과 skills/moai/references/source-manifest.json(6d23b33e86).
+
+승인 경위: 승인 digest는 리더가 직접 읽었어요(USER-DECISION 노트 14258, 결정 로그 198, sha256:a2f39851…) — 승인 전 구현 커밋은 없어요(SPEC 커밋 뒤 첫 구현 커밋).
