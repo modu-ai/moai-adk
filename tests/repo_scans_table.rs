@@ -1265,7 +1265,9 @@ fn the_more_readers_in_the_live_tree_are_found() {
     // Tails, not whole paths: this file is a reader itself, and a whole tracked path spelled here
     // would need an exemption of its own (and a state-folder literal moves the literal baseline).
     for (file, tail) in [
-        ("tests/atlas_three_arm.rs", "tools"),
+        // The atlas port's candidate rows spell the frozen corpus's virtual src paths
+        // (C-921); the fixtures folder walk is the EXEMPT row's reason.
+        ("tests/atlas_baseline.rs", "src/ontology.rs"),
         ("tests/ui_summary_terminal_cli.rs", "skills/moai"),
         ("tests/e2e_temp_home_cli.rs", "skills/moai"),
     ] {
