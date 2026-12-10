@@ -13,7 +13,8 @@
 //!
 //! A probe (`--dry-run`) asks for a shared lock and lets go at once: it creates no folder, no file
 //! and no lock. The lock files stay (R-5 of the SPEC): at most the names of the launcher's list
-//! plus one leader file per project name.
+//! plus one leader file per project name — each claimed name now holds its `.live` lock and its
+//! `.owner` record, two files per name (SPEC-20261210-launcher-name-ownership REQ-4).
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
