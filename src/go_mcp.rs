@@ -5,22 +5,23 @@
 //! project's `.mcp.json` and, when the user picked the user scope, in `~/.claude.json`. The
 //! v4 binary has no `mcp-server` command, so that entry can only fail to start.
 //!
-//! This step holds the pure part, which reads and writes nothing:
+//! Steps 1 and 2 hold the part that reads and writes nothing:
 //!
 //! - [`is_v3_shape`] recognises exactly the value the Go tool wrote;
 //! - `cut_member` removes one member of a nested object by its byte range, so every other byte
 //!   of the file (indentation, line endings, the other servers) stays as it was; the repository
 //!   has no such cut, and re-encoding the file (as `go_settings_clean` does) would rewrite them;
 //! - `proven` accepts a cut only when the result, parsed again, is the original value minus that
-//!   one member and no object repeats a key.
+//!   one member and no object repeats a key;
+//! - [`plan`] reads one target file and answers what a retire would do (`retire`, `none` or
+//!   `held`) without writing anything.
 //!
 //! A file the scanner does not fully understand (a comment, a BOM, trailing bytes, an unclosed
 //! object, nesting beyond [`MAX_DEPTH`]) is refused with `None`, never guessed at.
 
-// Nothing outside the tests calls the cut and the proof yet; step 2 (plan, apply, revert) does.
-#![allow(dead_code)] // removed in step 2
-
-use serde_json::Value;
+use crate::Result;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
 
 /// The server name the v3 tool registered under `mcpServers`.
 pub const ENTRY: &str = "moai";
@@ -252,6 +253,249 @@ pub(crate) fn proven(before: &[u8], after: &[u8]) -> bool {
         .and_then(Value::as_object_mut)
         .and_then(|servers| servers.shift_remove(ENTRY));
     removed.is_some() && expected == got
+}
+
+/// The largest file the plan reads; a bigger one is held, never read in part.
+pub const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+
+/// Which file a plan is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Target {
+    /// `<project>/.mcp.json`
+    Project,
+    /// `<home>/.claude.json`
+    User,
+}
+
+impl Target {
+    /// The word the plan, the receipt and the command line use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Target::Project => "project",
+            Target::User => "user",
+        }
+    }
+
+    /// The file name under the project folder (`Project`) or the home folder (`User`).
+    pub fn file(self) -> &'static str {
+        match self {
+            Target::Project => ".mcp.json",
+            Target::User => ".claude.json",
+        }
+    }
+}
+
+/// What reading the target file found.
+enum Read {
+    Missing,
+    /// The file is not read; the text says why, as the plan's `reason`.
+    Refused(&'static str),
+    Bytes(Vec<u8>),
+}
+
+/// Reads `path` whole, never through a link and never past [`FILE_LIMIT`].
+fn read_target(path: &Path) -> Read {
+    use std::io::Read as _;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Read::Missing,
+        Err(_) => return Read::Refused("cannot be read"),
+    };
+    if meta.file_type().is_symlink() {
+        return Read::Refused("is a link");
+    }
+    if !meta.is_file() {
+        return Read::Refused("is not a regular file");
+    }
+    if meta.len() > FILE_LIMIT {
+        return Read::Refused("is larger than 16 MiB");
+    }
+    // The read is bounded as well, so a file that grew after the check above is held, not read.
+    let mut bytes = Vec::new();
+    let read =
+        std::fs::File::open(path).and_then(|f| f.take(FILE_LIMIT + 1).read_to_end(&mut bytes));
+    match read {
+        Ok(_) if bytes.len() as u64 > FILE_LIMIT => Read::Refused("is larger than 16 MiB"),
+        Ok(_) => Read::Bytes(bytes),
+        Err(_) => Read::Refused("cannot be read"),
+    }
+}
+
+/// What a plan found and, for a retire, the bytes the apply would write.
+// Step 3 (apply and revert) is the first to read `path`, `before` and `after`.
+#[allow(dead_code)]
+pub(crate) struct Planned {
+    pub(crate) json: Value,
+    pub(crate) path: PathBuf,
+    pub(crate) before: Option<Vec<u8>>,
+    pub(crate) after: Option<Vec<u8>>,
+}
+
+/// What the file's bytes say.
+struct Verdict {
+    action: &'static str,
+    reason: &'static str,
+    /// A `moai` entry that is not the v3 value is there.
+    other_moai: bool,
+    /// The cut that the proof accepted; only for a retire.
+    after: Option<Vec<u8>>,
+}
+
+impl Verdict {
+    fn new(action: &'static str, reason: &'static str) -> Verdict {
+        Verdict {
+            action,
+            reason,
+            other_moai: false,
+            after: None,
+        }
+    }
+}
+
+/// Test seam: `MOAI_TEST_FAULT=go_mcp_bad_cut` makes the planned cut drop one byte too many, so
+/// that the proof refuses it. Debug builds only.
+fn fault_bad_cut() -> bool {
+    #[cfg(debug_assertions)]
+    if std::env::var("MOAI_TEST_FAULT").as_deref() == Ok("go_mcp_bad_cut") {
+        return true;
+    }
+    false
+}
+
+/// Judges the bytes of a target file that was read.
+fn judge(bytes: &[u8], bad_cut: bool) -> Verdict {
+    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(bytes) else {
+        return Verdict::new("held", "is not a JSON object");
+    };
+    if crate::go_settings_clean::repeats_a_key(bytes) {
+        return Verdict::new("held", "repeats a key");
+    }
+    let Some(entry) = top
+        .get("mcpServers")
+        .and_then(Value::as_object)
+        .and_then(|servers| servers.get(ENTRY))
+    else {
+        return Verdict::new("none", "no moai entry");
+    };
+    if !is_v3_shape(entry) {
+        return Verdict {
+            other_moai: true,
+            ..Verdict::new("none", "the moai entry is not the v3 value")
+        };
+    }
+    let unproven = Verdict::new("held", "the cut could not be proven");
+    let Some(mut after) = cut_member(bytes, &["mcpServers", ENTRY]) else {
+        return unproven;
+    };
+    if bad_cut {
+        // Drop the last closing brace: the result no longer parses.
+        if let Some(at) = after.iter().rposition(|&c| c == b'}') {
+            after.remove(at);
+        }
+    }
+    if !proven(bytes, &after) {
+        return unproven;
+    }
+    Verdict {
+        after: Some(after),
+        ..Verdict::new("retire", "the moai entry is the v3 value")
+    }
+}
+
+/// The plan for the file `base.join(target.file())`. `base` is the canonical project folder
+/// (`Project`) or the home folder (`User`). `bad_cut` is the test seam (see [`fault_bad_cut`]).
+fn plan_inner_with(target: Target, base: &Path, bad_cut: bool) -> Result<Planned> {
+    let path = base.join(target.file());
+    let (verdict, before) = match read_target(&path) {
+        Read::Missing => {
+            let reason = match target {
+                Target::Project => "no .mcp.json",
+                Target::User => "no .claude.json",
+            };
+            (Verdict::new("none", reason), None)
+        }
+        Read::Refused(why) => (Verdict::new("held", why), None),
+        Read::Bytes(bytes) => (judge(&bytes, bad_cut), Some(bytes)),
+    };
+    let file_sha256 = before.as_deref().map(crate::digest);
+    let result_sha256 = verdict.after.as_deref().map(crate::digest);
+    let bound = json!({
+        "target": target.name(),
+        "file_sha256": file_sha256,
+        "action": verdict.action,
+        "result_sha256": result_sha256,
+    });
+    let plan_digest = crate::digest(&serde_json::to_vec(&bound).map_err(|_| "encode failed")?);
+    // The file and the name only, never the entry's value.
+    let others: Vec<Value> = if verdict.other_moai {
+        vec![json!({"file": target.file(), "name": ENTRY})]
+    } else {
+        Vec::new()
+    };
+    let next_actions: Vec<String> = match (verdict.action, target) {
+        ("retire", Target::Project) => vec![String::from(
+            "run `moai go-mcp-apply --target project --plan-digest <plan_digest> \
+             --permission-reference <ref> <project>` after the user confirmed",
+        )],
+        ("retire", Target::User) => vec![String::from(
+            "run `moai go-mcp-apply --target user --plan-digest <plan_digest> \
+             --permission-reference <ref>` after the user confirmed",
+        )],
+        _ => Vec::new(),
+    };
+    let mut json = json!({
+        "target": target.name(),
+        "path": path.display().to_string(),
+        "action": verdict.action,
+        "reason": verdict.reason,
+        "others": others,
+        "file_sha256": file_sha256,
+        "result_sha256": result_sha256,
+        "plan_digest": plan_digest,
+        "writes": false,
+    });
+    if target == Target::User {
+        json["notice"] = json!(
+            "close open Claude Code sessions before applying: a running session rewrites this \
+             file and can bring the entry back"
+        );
+    }
+    json["next_actions"] = json!(next_actions);
+    Ok(Planned {
+        json,
+        path,
+        before,
+        after: verdict.after,
+    })
+}
+
+fn plan_inner(target: Target, base: &Path) -> Result<Planned> {
+    plan_inner_with(target, base, fault_bad_cut())
+}
+
+/// What retiring the v3 `moai` entry from the target file would do. Reads only.
+///
+/// `action` is `retire` (the entry is exactly the v3 value and the cut is proven), `none` (no
+/// file, no `moai` entry, or an entry that is the user's own) or `held` (the file cannot be
+/// edited safely; `reason` says why). `Project` reads `<project>/.mcp.json`; `User` reads
+/// `<home>/.claude.json` and needs `home`. The project folder is not required to differ from
+/// the home folder, unlike `hooks::project_root`.
+pub fn plan(target: Target, project: &Path, home: Option<&Path>) -> Result<Value> {
+    let base = match target {
+        Target::Project => project
+            .canonicalize()
+            .ok()
+            .filter(|p| p.is_dir())
+            .ok_or("project directory unavailable")?,
+        Target::User => {
+            let home = home.ok_or("HOME is not set; pass --home")?;
+            home.canonicalize()
+                .ok()
+                .filter(|p| p.is_dir())
+                .ok_or("home directory unavailable")?
+        }
+    };
+    plan_inner(target, &base).map(|p| p.json)
 }
 
 #[cfg(test)]
@@ -613,6 +857,316 @@ mod tests {
         assert!(
             !proven(top_dup.as_bytes(), br#"{"x":1,"x":2,"mcpServers":{}}"#),
             "top-level repeat"
+        );
+    }
+
+    // ---- plan (step 2): reads, never writes ----
+
+    use std::fs;
+
+    /// A project folder holding `.mcp.json` with `text`.
+    fn project_with(text: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(".mcp.json"), text).unwrap();
+        dir
+    }
+
+    fn plan_project(dir: &Path) -> Value {
+        plan(Target::Project, dir, None).expect("the plan answers")
+    }
+
+    /// A plan answers `action` and `reason`, always carries `writes: false`, and never lists the
+    /// file's value.
+    fn assert_answer(p: &Value, action: &str, reason: &str, why: &str) {
+        assert_eq!(p["action"], json!(action), "{why}: {p}");
+        assert_eq!(p["reason"], json!(reason), "{why}: {p}");
+        assert_eq!(p["writes"], json!(false), "{why}: {p}");
+        assert!(p["others"].is_array(), "{why}: others is an array: {p}");
+        assert!(p["next_actions"].is_array(), "{why}: {p}");
+    }
+
+    /// Every entry below `root`: relative path, kind and bytes.
+    fn snapshot(root: &Path) -> Vec<(String, &'static str, Vec<u8>)> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(String, &'static str, Vec<u8>)>) {
+            let mut names: Vec<_> = fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            names.sort();
+            for p in names {
+                let rel = p.strip_prefix(root).unwrap().display().to_string();
+                let meta = fs::symlink_metadata(&p).unwrap();
+                if meta.is_dir() {
+                    out.push((rel, "dir", Vec::new()));
+                    walk(root, &p, out);
+                } else if meta.file_type().is_symlink() {
+                    out.push((rel, "link", Vec::new()));
+                } else {
+                    out.push((rel, "file", fs::read(&p).unwrap()));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    #[test]
+    fn plan_retire_for_both_key_orders_and_template_shape() {
+        let args_first = r#"{"mcpServers":{"moai":{"args":["mcp-server"],"command":"moai"},"context7":{"command":"npx"}}}"#;
+        let args_first_after = r#"{"mcpServers":{"context7":{"command":"npx"}}}"#;
+        let cases = [
+            ("template, command first", TEMPLATE, TEMPLATE_AFTER),
+            ("args first, one line", args_first, args_first_after),
+        ];
+        for (why, text, expected_after) in cases {
+            let dir = project_with(text);
+            let p = plan_project(dir.path());
+            assert_answer(&p, "retire", "the moai entry is the v3 value", why);
+            assert_eq!(p["target"], json!("project"), "{why}");
+            assert!(
+                p["plan_digest"]
+                    .as_str()
+                    .is_some_and(|d| d.starts_with("sha256:")),
+                "{why}: plan_digest present: {p}"
+            );
+            assert_eq!(
+                p["file_sha256"],
+                json!(crate::digest(text.as_bytes())),
+                "{why}"
+            );
+            assert_eq!(
+                p["result_sha256"],
+                json!(crate::digest(expected_after.as_bytes())),
+                "{why}"
+            );
+            assert_eq!(p["others"], json!([]), "{why}");
+            assert!(p.get("notice").is_none(), "{why}: project has no notice");
+            let next = p["next_actions"].as_array().unwrap();
+            assert_eq!(next.len(), 1, "{why}: {p}");
+            assert!(
+                next[0]
+                    .as_str()
+                    .unwrap()
+                    .contains("moai go-mcp-apply --target project --plan-digest"),
+                "{why}: {p}"
+            );
+            // The bytes the apply would write are kept, and the file itself is untouched.
+            let base = dir.path().canonicalize().unwrap();
+            let planned = plan_inner(Target::Project, &base).unwrap();
+            assert_eq!(
+                planned.after.as_deref(),
+                Some(expected_after.as_bytes()),
+                "{why}"
+            );
+            assert_eq!(planned.before.as_deref(), Some(text.as_bytes()), "{why}");
+            assert_eq!(planned.path, base.join(".mcp.json"), "{why}");
+            assert_eq!(
+                fs::read(dir.path().join(".mcp.json")).unwrap(),
+                text.as_bytes(),
+                "{why}: the file is unchanged on disk"
+            );
+        }
+    }
+
+    #[test]
+    fn held_missing_link_not_object_repeated_key_oversize_unprovable() {
+        // A missing file is `none`.
+        let dir = tempfile::tempdir().unwrap();
+        let p = plan_project(dir.path());
+        assert_answer(&p, "none", "no .mcp.json", "missing");
+        assert_eq!(p["file_sha256"], Value::Null, "missing");
+
+        // A link to a real file is held and never followed.
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let real = dir.path().join("real.json");
+            fs::write(&real, TEMPLATE).unwrap();
+            std::os::unix::fs::symlink(&real, dir.path().join(".mcp.json")).unwrap();
+            let p = plan_project(dir.path());
+            assert_answer(&p, "held", "is a link", "link");
+            assert_eq!(p["file_sha256"], Value::Null, "link");
+            assert!(p["plan_digest"].is_string(), "link");
+        }
+
+        // A folder where the file belongs.
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join(".mcp.json")).unwrap();
+        let p = plan_project(dir.path());
+        assert_answer(&p, "held", "is not a regular file", "folder");
+
+        // Text that is not a JSON object.
+        for (why, text) in [("array", "[1]"), ("empty", ""), ("bom", "\u{feff}{}")] {
+            let p = plan_project(project_with(text).path());
+            assert_answer(&p, "held", "is not a JSON object", why);
+            assert_eq!(
+                p["file_sha256"],
+                json!(crate::digest(text.as_bytes())),
+                "{why}"
+            );
+        }
+
+        // A repeated key, here the entry itself.
+        let repeated = format!(r#"{{"mcpServers":{{"moai":{V3},"moai":{V3}}}}}"#);
+        let p = plan_project(project_with(&repeated).path());
+        assert_answer(&p, "held", "repeats a key", "repeated key");
+        assert_eq!(p["result_sha256"], Value::Null, "repeated key");
+
+        // The size limit at its edge: FILE_LIMIT bytes pass, one more is held unread.
+        let padded = |len: u64| {
+            let mut text = TEMPLATE.to_string();
+            text.push_str(&" ".repeat(len as usize - text.len()));
+            text
+        };
+        let p = plan_project(project_with(&padded(FILE_LIMIT)).path());
+        assert_answer(&p, "retire", "the moai entry is the v3 value", "N bytes");
+        let over = project_with(&padded(FILE_LIMIT + 1));
+        let p = plan_project(over.path());
+        assert_answer(&p, "held", "is larger than 16 MiB", "N+1 bytes");
+        assert_eq!(p["file_sha256"], Value::Null, "N+1 bytes");
+
+        // A cut that cannot be proven: the seam makes the cut drop one byte too many.
+        let dir = project_with(TEMPLATE);
+        let base = dir.path().canonicalize().unwrap();
+        let planned = plan_inner_with(Target::Project, &base, true).unwrap();
+        assert_answer(
+            &planned.json,
+            "held",
+            "the cut could not be proven",
+            "unprovable",
+        );
+        assert!(planned.after.is_none(), "unprovable keeps no result");
+        assert_eq!(planned.json["result_sha256"], Value::Null, "unprovable");
+        // The same file without the seam retires.
+        assert_eq!(plan_project(dir.path())["action"], json!("retire"));
+
+        // The two ways a plan cannot even start.
+        assert_eq!(
+            plan(Target::User, dir.path(), None),
+            Err("HOME is not set; pass --home".to_string())
+        );
+        let gone = dir.path().join("no-such-folder");
+        assert_eq!(
+            plan(Target::Project, &gone, None),
+            Err("project directory unavailable".to_string())
+        );
+    }
+
+    #[test]
+    fn other_entries_args_differ_env_added_other_name() {
+        let differ = r#"{"mcpServers":{"moai":{"command":"moai","args":["mcp-server","--debug"]},"context7":{"command":"npx"}}}"#;
+        let env_added = r#"{"mcpServers":{"moai":{"command":"moai","args":["mcp-server"],"env":{"TOKEN":"s3cret"}}}}"#;
+        for (why, text) in [("args differ", differ), ("env added", env_added)] {
+            let dir = project_with(text);
+            let p = plan_project(dir.path());
+            assert_answer(&p, "none", "the moai entry is not the v3 value", why);
+            // Listed by file and name only.
+            assert_eq!(
+                p["others"],
+                json!([{"file": ".mcp.json", "name": "moai"}]),
+                "{why}"
+            );
+            assert_eq!(p["next_actions"], json!([]), "{why}");
+            assert_eq!(p["result_sha256"], Value::Null, "{why}");
+            assert_eq!(
+                p["file_sha256"],
+                json!(crate::digest(text.as_bytes())),
+                "{why}"
+            );
+            let shown = p.to_string();
+            for secret in ["mcp-server", "--debug", "TOKEN", "s3cret", "args"] {
+                assert!(
+                    !shown.contains(secret),
+                    "{why}: the plan shows {secret}: {shown}"
+                );
+            }
+            assert_eq!(
+                fs::read(dir.path().join(".mcp.json")).unwrap(),
+                text.as_bytes()
+            );
+        }
+
+        // The user file names itself `.claude.json`.
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join(".claude.json"), differ).unwrap();
+        let p = plan(Target::User, home.path(), Some(home.path())).unwrap();
+        assert_answer(&p, "none", "the moai entry is not the v3 value", "user");
+        assert_eq!(
+            p["others"],
+            json!([{"file": ".claude.json", "name": "moai"}])
+        );
+
+        // Only another server: nothing to retire and nothing to list.
+        let only = r#"{"mcpServers":{"context7":{"command":"npx"}}}"#;
+        let p = plan_project(project_with(only).path());
+        assert_answer(&p, "none", "no moai entry", "only context7");
+        assert_eq!(p["others"], json!([]));
+        // No `mcpServers` at all.
+        let p = plan_project(project_with(r#"{"a":1}"#).path());
+        assert_answer(&p, "none", "no moai entry", "no mcpServers");
+    }
+
+    #[test]
+    fn plan_writes_nothing_and_digest_changes_with_the_bytes() {
+        let dir = project_with(TEMPLATE);
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        fs::write(dir.path().join("sub/other.txt"), b"keep").unwrap();
+        let before = snapshot(dir.path());
+        let first = plan_project(dir.path());
+        assert_eq!(first["action"], json!("retire"));
+        // The same bytes plan to the same digest, wherever the file lies.
+        let again = plan_project(project_with(TEMPLATE).path());
+        assert_eq!(first["plan_digest"], again["plan_digest"], "same bytes");
+        // One changed byte plans to another digest.
+        let other = plan_project(project_with(&TEMPLATE.replace("500", "501")).path());
+        assert_eq!(other["action"], json!("retire"));
+        assert_ne!(first["plan_digest"], other["plan_digest"], "other bytes");
+        assert_ne!(first["file_sha256"], other["file_sha256"], "other bytes");
+        // The same file read as the user file is bound to its target.
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join(".claude.json"), TEMPLATE).unwrap();
+        let user = plan(Target::User, dir.path(), Some(home.path())).unwrap();
+        assert_eq!(user["file_sha256"], first["file_sha256"]);
+        assert_ne!(user["plan_digest"], first["plan_digest"], "target is bound");
+        // Neither plan wrote or created anything.
+        assert_eq!(snapshot(dir.path()), before, "the tree is unchanged");
+        assert_eq!(
+            snapshot(home.path()).len(),
+            1,
+            "only .claude.json is in the home"
+        );
+    }
+
+    #[test]
+    fn plan_user_target_reads_a_file_above_256_kib() {
+        let home = tempfile::tempdir().unwrap();
+        let padding = "x".repeat(300 * 1024);
+        let text = format!(
+            "{{\n  \"padding\": \"{padding}\",\n  \"mcpServers\": {{\n    \"moai\": {{\"command\": \"moai\", \"args\": [\"mcp-server\"]}}\n  }}\n}}\n"
+        );
+        assert!(text.len() > 256 * 1024);
+        fs::write(home.path().join(".claude.json"), &text).unwrap();
+        let p = plan(Target::User, Path::new("/unused"), Some(home.path())).unwrap();
+        assert_answer(
+            &p,
+            "retire",
+            "the moai entry is the v3 value",
+            "user, large",
+        );
+        assert_eq!(p["target"], json!("user"));
+        assert!(p["path"].as_str().unwrap().ends_with(".claude.json"), "{p}");
+        assert_eq!(p["file_sha256"], json!(crate::digest(text.as_bytes())));
+        assert_eq!(
+            p["notice"],
+            json!("close open Claude Code sessions before applying: a running session rewrites this file and can bring the entry back")
+        );
+        let next = p["next_actions"][0].as_str().unwrap();
+        assert!(next.contains("--target user"), "{next}");
+        assert!(!next.contains("<project>"), "{next}");
+        assert_eq!(
+            fs::read(home.path().join(".claude.json")).unwrap(),
+            text.as_bytes()
         );
     }
 }
