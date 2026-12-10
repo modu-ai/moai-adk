@@ -2993,8 +2993,14 @@ fn usage_error(e: clap::Error) -> ExitCode {
 /// are scanned for the exact word `--json`; a word the user typed is only read here, never
 /// printed (the key-leak rule of SPEC-20261201-key-vault-leaks).
 fn errors_are_human(argv: &[String]) -> bool {
-    let asked_json = argv.iter().skip(1).any(|w| w == "--json");
-    moai_cli::launcher_terminal::wants_human(asked_json)
+    moai_cli::launcher_terminal::wants_human(argv_asks_json(argv))
+}
+
+/// SPEC-20261210-tty-success-text: whether the raw command line asked for `--json` — the exact
+/// word anywhere after `argv[0]`, the same scan the error path makes. A typed word is only
+/// read here, never printed.
+fn argv_asks_json(argv: &[String]) -> bool {
+    argv.iter().skip(1).any(|w| w == "--json")
 }
 
 /// The near option clap suggests for an unknown option-shaped argument (`--share` typed,
@@ -3074,6 +3080,25 @@ fn settings_request(
 /// The painter for the stderr error frame: S2's per-stream color decision (#2803).
 fn stderr_painter() -> moai_cli::ui::Painter {
     moai_cli::ui::Painter::for_stream(moai_cli::ui::Stream::Stderr, moai_cli::ui::ColorFlag::Auto)
+}
+
+/// The painter for the stdout success text (SPEC-20261210-tty-success-text): the stdout twin
+/// of [`stderr_painter`], with the ASCII symbol set. The success screen is the English text
+/// the terminal contract pins (`tests/cli_success_terminal.rs` holds every glyph ASCII under
+/// every locale — the rule the error frame keeps by carrying no symbol at all), so symbols
+/// ride as their ASCII words while color still follows the stream.
+// @cc:careful `unicode: false` is on purpose: `Painter::for_stream` alone emits `◆ → ✓` under
+// a UTF-8 locale and breaks the all-ASCII terminal contract the success tests pin; switch it
+// only together with those tests.
+fn stdout_painter() -> moai_cli::ui::Painter {
+    let painter = moai_cli::ui::Painter::for_stream(
+        moai_cli::ui::Stream::Stdout,
+        moai_cli::ui::ColorFlag::Auto,
+    );
+    moai_cli::ui::Painter {
+        unicode: false,
+        ..painter
+    }
 }
 
 /// An operation failure on stderr (card #2804, D2 §4): the error frame with its next step on a
@@ -3786,14 +3811,37 @@ fn run_program() -> ExitCode {
             } else {
                 ExitCode::SUCCESS
             };
-            // Human summary on stderr only when stderr is a terminal (#2805); the envelope
-            // below is printed unchanged either way.
+            // Human summary on stderr only when stderr is a terminal (#2805). SPEC-20261210-
+            // tty-success-text: stdout is human text on a terminal without --json (REQ-1);
+            // a pipe, a file or --json keeps the envelope byte for byte (REQ-3), and
+            // `MOAI_OUTPUT` bends only the terminal text (D-3).
             moai_cli::ui_summary::maybe_print(op, &result, |name| {
                 Cli::command()
                     .get_subcommands()
                     .any(|c| c.get_name() == name)
             });
-            println!("{}", contract::success(op, result));
+            if moai_cli::launcher_terminal::wants_human(argv_asks_json(command_argv())) {
+                match moai_cli::ui_summary::output_mode(std::env::var_os("MOAI_OUTPUT").as_deref())
+                {
+                    moai_cli::ui_summary::OutputMode::Quiet => {}
+                    mode => {
+                        let painter = match mode {
+                            moai_cli::ui_summary::OutputMode::Plain => moai_cli::ui::Painter::plain()
+                                .with_lang(moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stdout)),
+                            _ => stdout_painter(),
+                        };
+                        let columns = moai_cli::ui::width(
+                            moai_cli::ui::Stream::Stdout,
+                            &moai_cli::ui::Env::from_process(),
+                        )
+                        .unwrap_or(moai_cli::ui_summary::DEFAULT_WIDTH);
+                        let text = moai_cli::ui_text::success_text(op, &result, &painter, columns);
+                        println!("{}", text.trim_end());
+                    }
+                }
+            } else {
+                println!("{}", contract::success(op, result));
+            }
             exit
         }
         Err(e) if hook_mode => {
