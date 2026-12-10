@@ -851,6 +851,99 @@ mod resume_pick {
         );
     }
 
+    /// A taken card sent to review and recorded as landed: the `card.landed` event the
+    /// landing writes (C-953), while the reservation row stays `held` with its paths given
+    /// back — the landed-card-holds-a-reservation shape today's ledger leaves behind.
+    fn landed_review_card(f: &Fixture, n: u64) -> String {
+        let card = taken_card(&f, n);
+        card_result(
+            f,
+            &f.base,
+            Some(&sid(n)),
+            &["review", &card, "--generation", "1"],
+        );
+        let head = common::git::git(&f.project, &["rev-parse", "HEAD"]);
+        card_result(
+            f,
+            &f.base,
+            None,
+            &["landed", &card, "--head", &head, "--by", "user"],
+        );
+        card
+    }
+
+    /// C-953 (REQ-1): a review card whose head landed — the `card.landed` event — is not a
+    /// resume candidate: the ended holder's held reservation stays, but the launch plans a
+    /// fresh name and no ended-holders notice appears (REQ-2).
+    #[test]
+    fn a_landed_review_card_is_not_a_resume_candidate() {
+        let f = Fixture::new("landedproj");
+        let card = landed_review_card(&f, 1);
+        assert_eq!(card, "C-1");
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        assert!(
+            !stderr.contains("ended holders"),
+            "no ended-holders notice for a landed card: {stderr}"
+        );
+    }
+
+    /// C-953 (REQ-2): with a landed card and two unlanded ones all held by ended holders, the
+    /// notice counts and lists only the two unlanded ones.
+    #[test]
+    fn the_notice_counts_only_the_unlanded_candidates() {
+        let f = Fixture::new("landedcount");
+        let landed = landed_review_card(&f, 1);
+        assert_eq!(landed, "C-1");
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        let open = taken_card(&f, 2);
+        assert_eq!(open, "C-2");
+        ended_holder(&f, "agent-noah", &sid(2));
+        let open2 = taken_card(&f, 3);
+        assert_eq!(open2, "C-3");
+        ended_holder(&f, "agent-tess", &sid(3));
+        let _locked = hold_names_except(
+            &f,
+            &["agent-priscilla", "agent-noah", "agent-tess"],
+            &["agent-lydia"],
+        );
+        let (code, v, stderr) = f.dry(&["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-lydia"),
+            "a fresh name is planned: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        let first_line = stderr.lines().next().unwrap_or_default();
+        assert!(
+            first_line.contains("2") && first_line.contains("ended holders"),
+            "the count names only the unlanded holders: {first_line}"
+        );
+        let line = line_naming(&stderr, "C-2");
+        assert!(
+            line.contains("agent-noah"),
+            "the listing names the unlanded holder: {line}"
+        );
+        let line = line_naming(&stderr, "C-3");
+        assert!(
+            line.contains("agent-tess"),
+            "the listing names the other unlanded holder: {line}"
+        );
+        assert!(
+            !stderr.contains("C-1"),
+            "the landed card is not counted or listed: {stderr}"
+        );
+    }
+
     /// AC-4 (REQ-4): the per-card listing keeps to the first few cards — five ended holders
     /// name the count of all five, list the first three and stop there.
     #[test]

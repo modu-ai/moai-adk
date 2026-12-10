@@ -103,9 +103,11 @@ fn open_ledger_at(
 
 /// The launcher-side resume pick over the held reservations (REQ-1, REQ-3, REQ-4, REQ-6).
 /// A card qualifies when its `held` reservation sits under an `active` or `review` card, the
-/// holder session answers gone to the launcher-exit proof, and the holder's registry name is
-/// a valid session name. The whole registry is judged once first, so an unreadable one is
-/// `Err` naming it — never a silent no (REQ-2). Reads only.
+/// card carries no landed record (no `card.landed` event — SPEC-20261210-landed-reservations
+/// REQ-1: a landed card's remaining criteria are the leader's to close, not a lane's to
+/// resume), the holder session answers gone to the launcher-exit proof, and the holder's
+/// registry name is a valid session name. The whole registry is judged once first, so an
+/// unreadable one is `Err` naming it — never a silent no (REQ-2). Reads only.
 pub fn scan(project: &Path, now: i64) -> Result<Pick, String> {
     scan_at(project, None, now)
 }
@@ -126,6 +128,8 @@ pub fn scan_at(project: &Path, home: Option<&Path>, _now: i64) -> Result<Pick, S
             "SELECT r.card_id, c.state, r.holder, r.worktree \
              FROM reservation r JOIN card c ON c.card_id = r.card_id \
              WHERE r.status = 'held' AND c.state IN ('active', 'review') \
+               AND NOT EXISTS (SELECT 1 FROM event le \
+                               WHERE le.card_id = c.card_id AND le.kind = 'card.landed') \
              ORDER BY r.card_id",
         )
         .map_err(|e| format!("card ledger cannot be read: {e}"))?;
