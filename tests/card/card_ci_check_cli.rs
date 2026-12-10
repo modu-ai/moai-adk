@@ -60,7 +60,7 @@ fn world() -> World {
 }
 
 fn git_out(dir: &std::path::Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
+    let out = common::git::command()
         .args([
             "-c",
             "user.name=fixture",

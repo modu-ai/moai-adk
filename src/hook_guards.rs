@@ -1038,6 +1038,11 @@ fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'
     if pushes.is_empty() || !is_lane() {
         return None;
     }
+    // A lane's push line may not carry git's own config or repository variables: they can
+    // rewrite the remote, the refspec or the repository the parser judged.
+    if command.contains("GIT_CONFIG") || command.contains("GIT_DIR") {
+        return Some(LANE_PUSH);
+    }
     pushes
         .iter()
         .any(|(global, rest)| !candidate_only_push(global, rest))
@@ -1045,10 +1050,11 @@ fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'
 }
 
 /// SPEC-20261210-card-check-actions REQ-3 (D-6): a session that the session registry holds as
-/// a lane (`agent` mode, live) pushes only a plain `candidate/**` branch; a Bash line with any
-/// other push by that session is refused. A session that is no lane, a session with no
-/// well-formed id, and an unreadable registry are not judged here (the push rules that stood
-/// before this one still apply to them).
+/// a lane (an `agent` entry that is live, whatever other entry the same session holds) pushes
+/// only a plain `candidate/**` branch; a Bash line with any other push by that session is
+/// refused. A session that is no lane and a session with no well-formed id are not judged here
+/// (the push rules that stood before this one still apply to them); an unreadable registry or
+/// project is judged as a lane's push, never as no lane.
 ///
 /// @cc:careful this rule only narrows what a lane may push; it never allows a push the other
 /// push rules refuse. A rule that widened it past `candidate/<name>` (a force marker, a
@@ -1056,19 +1062,18 @@ fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'
 /// leader's push.
 pub fn lane_push_guard(command: &str, write_dir: &Path, session_ids: &[String]) -> Option<String> {
     lane_push_verdict(command, || {
+        // Fail closed: a push line whose project or registry cannot be read is judged as a
+        // lane's push; a session that proves no lane only ever has a readable registry.
         let Some(project) = work_tree_top(write_dir) else {
-            return false;
+            return !session_ids.is_empty();
         };
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs() as i64)
             .unwrap_or_default();
-        session_ids.iter().any(|id| {
-            matches!(
-                crate::card::ci_check::lane_mode(&project, id, now),
-                Ok(Some("agent"))
-            )
-        })
+        session_ids
+            .iter()
+            .any(|id| crate::card::ci_check::lane_entry_live(&project, id, now).unwrap_or(true))
     })
     .map(str::to_string)
 }
@@ -6063,11 +6068,42 @@ mod tests {
         }
         // The wrapper finds no lane entry for a session id the registry does not hold.
         let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(init.success());
         let ids = vec!["00000000-0000-4000-8000-000000000000".to_string()];
         assert_eq!(
             lane_push_guard("git push origin HEAD:NeXT", dir.path(), &ids),
             None
+        );
+        // Fail closed: no readable project under the folder is a lane's push, not no lane.
+        let bare = tempfile::tempdir().unwrap();
+        assert!(lane_push_guard("git push origin HEAD:NeXT", bare.path(), &ids).is_some());
+        // A session with no id is never judged.
+        assert_eq!(
+            lane_push_guard("git push origin HEAD:NeXT", bare.path(), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn lane_push_refuses_git_config_and_repository_variables() {
+        for line in [
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=x git push origin HEAD:candidate/c-1",
+            "GIT_DIR=/elsewhere git push origin HEAD:candidate/c-1",
+            "GIT_CONFIG_PARAMETERS=\"'push.default=matching'\" git push origin HEAD:candidate/c-1",
+        ] {
+            assert!(lane_push_verdict(line, || true).is_some(), "{line}");
+            assert!(lane_push_verdict(line, || false).is_none(), "{line}");
+        }
+        assert!(
+            lane_push_verdict("git push origin HEAD:candidate/c-1", || true).is_none(),
+            "the plain candidate push stays allowed"
         );
     }
 }

@@ -623,6 +623,23 @@ pub(crate) fn lane_mode(
     })
 }
 
+/// Whether any live entry that names this session holds the mode `agent`, whatever other mode
+/// an entry of the same session holds. The push guard uses this reading, so a lane that also
+/// writes a `leader` entry for its own session id is still a lane. An unreadable registry is an
+/// error, never a "no".
+pub(crate) fn lane_entry_live(
+    project: &Path,
+    session: &str,
+    now: i64,
+) -> std::result::Result<bool, String> {
+    let entries = crate::lane_registry::session_entries(project)?;
+    Ok(entries.iter().any(|e| {
+        (e.session.as_deref() == Some(session) || e.previous_sessions.iter().any(|s| s == session))
+            && e.lease_until > now
+            && e.mode.as_deref() == Some("agent")
+    }))
+}
+
 /// The `work_flow.card_check` and `work_flow.integration_branch` of the project profile, read
 /// from the raw profile bytes: a missing (or unreadable) profile is the default `false` and no
 /// branch. `true` only when the setting is exactly `actions`.

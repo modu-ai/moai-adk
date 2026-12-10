@@ -1435,7 +1435,7 @@ fn candidate_reads_the_range_from_the_branch_name() {
         .expect("the range step");
     let dir = tempfile::TempDir::new().unwrap();
     let git = |args: &[&str]| -> String {
-        let out = Command::new("git")
+        let out = common::git::command()
             .args([
                 "-c",
                 "user.name=fixture",

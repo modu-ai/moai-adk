@@ -25,7 +25,7 @@ fn repo() -> Repo {
     let root = fs::canonicalize(tmp.path()).unwrap().join("demo");
     fs::create_dir_all(root.join("home")).unwrap();
     let git = |args: &[&str]| {
-        let out = Command::new("git")
+        let out = common::git::command()
             .args([
                 "-c",
                 "user.name=fixture",
