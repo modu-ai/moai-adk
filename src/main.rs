@@ -800,7 +800,7 @@ enum Command {
         #[arg(long, value_name = "BODY.md")]
         file: Option<PathBuf>,
     },
-    /// Judge a pull request against the base branch's protected check list
+    /// Judge a pull request against the protected check list
     ///
     /// Ported from tools/check_guard.py (SPEC-20261210-rust-check-guard): the verdict
     /// JSON on stdout is raw, not the envelope, and the exit codes are the guard's own —
@@ -1521,12 +1521,12 @@ fn operation(command: &Command) -> Option<&'static str> {
         | Statusline { .. }
         | KeyHelper { .. }
         | LaneEnv { .. }
-        | PrSelfAuditCheck { .. }
-        | CheckGuard { .. } => return None,
+        | PrSelfAuditCheck { .. } => return None,
         Op(op) => op.operation(),
         ApplyRecover { .. } => "apply.recover",
         AuditClaim => "audit.claim",
         AuditClonePlan { .. } => "audit.clone.plan",
+        CheckGuard { .. } => "check.guard",
         ClaimAcquire { .. } => "claim.acquire",
         ClaimHandoff { .. } => "claim.handoff",
         ClaimLink { .. } => "claim.link",

@@ -480,8 +480,10 @@ fn label_flags_absent_means_no_label_call() {
 /// argparse's stderr there) and the exit code is the command's own.
 #[test]
 fn usage_exit_2_when_a_required_option_is_missing() {
+    let home = TempDir::new().unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_moai"))
         .args(["check-guard", "--files", "docs/a.md"])
+        .env("HOME", home.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(2));
