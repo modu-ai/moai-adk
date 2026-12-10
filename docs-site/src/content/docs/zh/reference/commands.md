@@ -3,7 +3,7 @@ title: 命令
 description: 按帮助分组列出全部 moai 命令，从帮助列表誊录，并附上哪个页面讲解什么的索引。
 sidebar:
   order: 2
-source_blob: "3d7bb103b8d8e3e829d15cb6b134d3e22e14bfce"
+source_blob: "8b80e134f7b9599df59b1d6546e4457722ee5d91"
 ---
 
 本页是完整的命令列表，分组方式与 `moai help --all` 的输出完全一致。同一份列表也保存在仓库的 `tests/fixtures/help/all.txt`（占位版本），因此本页与帮助不会互相漂移。要查看任何命令的选项和示例，请运行 `moai <command> --help`。`moai cc` 和 `moai glm` 用于启动会话 — 它们的启动选项见[会话](/zh/setup/sessions/)和 `moai --help`。

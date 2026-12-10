@@ -48,6 +48,16 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 Claude 账号或 GLM 这样的其他提供方；登录由 Claude Code 负责。你选择使用的提供方密钥（例如 GLM 密钥）保存在 moai 自己的密钥库里（`moai key-set glm`）。`key-use` 把项目绑定到一个密钥或一个轮换列表（`moai key-use glm a,b` — 每次新启动都会挑选列表里的下一个名称），`moai glm --key <name>` 让单次启动恰好使用那个密钥，`key-which` 显示某次启动会取用哪个密钥，`key-list` 列出已保存的密钥及其绑定的项目。GLM 以 429 应答时，由内部代码决定对策：`[1302]` 是并发数上限 — 稍等片刻后重新启动，并把并行运行的会话分散到多个密钥上；`[1308]` 是该密钥的 5 小时用量上限 — 在另一个密钥上恢复会话，或等待重置（z.ai 的高峰时段按 UTC+8 计算；参见[文档](https://adk.mo.ai.kr/zh/setup/keys-and-models/)）。
 
+## 快速开始
+
+装好二进制后，三步就能走到第一项改动的落地：
+
+1. 在项目目录中启动会话：`moai cc`（z.ai GLM 会话用 `moai glm`）。
+2. 在会话中完成项目设置：`/moai project`。
+3. 让一项改动用卡片跑一圈：`moai card add --title "Add a greeting module"`、`moai card ready C-1`、`moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`。
+
+启动器选项、卡片一圈的完整流程、每条更新命令分别改什么，见文档站点的[快速开始](https://adk.mo.ai.kr/start/quickstart/)。
+
 ## 首次运行
 
 安装脚本结束时会按以下顺序打印后续步骤：

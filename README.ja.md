@@ -48,6 +48,16 @@ PATH で最初に見つかる `moai` が v3 のとき、インストーラーは
 
 MoAI ADK はユーザー自身がインストールした Claude Code を実行し、Claude Code は自分の Claude アカウントか、GLM などの別のプロバイダーに接続します。サインインは Claude Code 側で行います。GLM キーのように、ユーザーが使うことを選んだプロバイダーのキーは、moai 独自のキー保管庫に保存します（`moai key-set glm`）。`key-use` はプロジェクトを 1 つのキーまたはローテーションに結び付け（`moai key-use glm a,b` — 新しい起動のたびにリストの次の名前を選びます）、`moai glm --key <name>` は 1 回の起動をちょうどそのキーで実行し、`key-which` は起動がどのキーを使うかを表示し、`key-list` は保存済みのキーと結び付いたプロジェクトを一覧表示します。GLM が 429 で応答するときは、内部コードが対処を選びます。`[1302]` は同時実行の上限なので、少し待ってから再起動し、並行して走るセッションをキーに分散させます。`[1308]` はそのキーの 5 時間の使用量上限なので、セッションを別のキーで再開するか、リセットを待ちます（z.ai のピーク時間帯は UTC+8 基準です。[ドキュメント](https://adk.mo.ai.kr/ja/setup/keys-and-models/)を参照してください）。
 
+## クイックスタート
+
+バイナリをインストールしたら、最初の変更がランディングされるまで 3 ステップです。
+
+1. プロジェクトのフォルダーでセッションを開始します：`moai cc`（z.ai GLM セッションなら `moai glm`）。
+2. セッションの中でプロジェクトをセットアップします：`/moai project`。
+3. ひとつの変更をカードで一周させます：`moai card add --title "Add a greeting module"`、`moai card ready C-1`、`moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`。
+
+ランチャーのオプション、カード一周の全手順、どのアップデートコマンドが何に触れるかは、ドキュメントサイトの[クイックスタート](https://adk.mo.ai.kr/start/quickstart/)にあります。
+
 ## 初回実行
 
 インストーラーは最後に、次の手順をこの順番で表示します。

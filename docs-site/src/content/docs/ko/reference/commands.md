@@ -3,7 +3,7 @@ title: 명령어
 description: 도움말 목록에서 옮겨 적은, 도움말 그룹별 전체 moai 명령어와 어느 페이지가 무엇을 설명하는지의 색인.
 sidebar:
   order: 2
-source_blob: "3d7bb103b8d8e3e829d15cb6b134d3e22e14bfce"
+source_blob: "8b80e134f7b9599df59b1d6546e4457722ee5d91"
 ---
 
 이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다. 같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 들어 있어서, 이 페이지와 도움말이 어긋날 수 없습니다. 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)과 `moai --help`에 있습니다.
