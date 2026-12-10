@@ -35,8 +35,11 @@ fn lap() -> (TempHome, PathBuf, PathBuf) {
     let project = home.project("demo");
     ledger::register(home.path(), "demo").unwrap();
     common::git::git_ok(&project, &["init", "-q"]);
-    common::git::git_in(&project, &["add", ".moai/project.yaml"]);
-    common::git::git_in(&project, &["commit", "-m", "fixture: the project profile"]);
+    // The profile the CLI writes stays untracked on disk; the bootstrap commit carries an
+    // ordinary file so `git worktree add` has a tip.
+    std::fs::write(project.join("demo.md"), b"demo\n").unwrap();
+    common::git::git_in(&project, &["add", "demo.md"]);
+    common::git::git_in(&project, &["commit", "-m", "fixture: the demo project"]);
     common::git::git_in(
         &project,
         &[
