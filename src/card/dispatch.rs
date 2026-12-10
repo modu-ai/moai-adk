@@ -376,6 +376,29 @@ pub fn scope(
                     return Ok(Err(refused));
                 }
             }
+            // C-962 (REQ-1, REQ-4, REQ-5): the widening branch judges the added entries the
+            // same way a take does — a wide glob or a tier 2 floor path without an approved
+            // SPEC is refused before the write.
+            let has_approved = match spec_link::kind_and_spec(tx, card_id)? {
+                Some((kind, Some(id))) => {
+                    let (state, _) =
+                        spec_link::status(project, &input::card_name(card_id), &kind, Some(&id));
+                    state["approved"] == json!(true)
+                }
+                _ => false,
+            };
+            for entry in &new {
+                if take_scope::over_entry_limit(entry, project) {
+                    return Ok(Err(take_scope::wide_glob_refusal("scope", entry)));
+                }
+                if !has_approved && !take_scope::floor_paths(std::slice::from_ref(entry)).is_empty()
+                {
+                    return Ok(Err(take_scope::floor_refusal(
+                        &input::card_name(card_id),
+                        &[entry.clone()],
+                    )));
+                }
+            }
             if holder.is_some() && (state == "active" || state == "review") {
                 let Some(reason) = reason.as_deref() else {
                     return Ok(Err(format!(
@@ -514,6 +537,15 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
     if let Some(given) = &given {
         take_scope::refuse_shared("take", &input::card_name(card_id), &shared, given)?;
     }
+    // C-962 (REQ-1): a glob that expands past the entry limit is refused before the ledger is
+    // opened for write.
+    if let Some(given) = &given {
+        for entry in given {
+            if take_scope::over_entry_limit(entry, project) {
+                return Err(take_scope::wide_glob_refusal("take", entry));
+            }
+        }
+    }
     let (id, mut ledger) = open_for_write(project, home)?;
     // A card that is not there has no SPEC; `reserve` answers `card not found` for it.
     let linked = spec_link::kind_and_spec(ledger.conn(), card_id)
@@ -528,6 +560,17 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
         return Err(format!(
             "card take refused: --require-approved-spec: {why}; nothing was taken"
         ));
+    }
+    // C-962 (REQ-4): a tier 2 floor path is refused while the card names no approved SPEC —
+    // the same judgment submit makes, seen at the take.
+    if let Some(given) = &given {
+        let floors = take_scope::floor_paths(given);
+        if !floors.is_empty() && spec["approved"] != json!(true) {
+            return Err(take_scope::floor_refusal(
+                &input::card_name(card_id),
+                &floors,
+            ));
+        }
     }
     // A `ready` card without a counted criterion is refused here; a missing card, a card in
     // another state and a held card keep the refusal `reserve` gives them.

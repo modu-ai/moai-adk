@@ -874,3 +874,51 @@ fn shared_files_absent_changes_nothing() {
         assert!(!message.contains("line-lease"), "{message}");
     }
 }
+
+/// C-962 (REQ-1): a glob scope that expands past the entry limit is refused at the take,
+/// with the limit and the ask for concrete paths.
+#[test]
+fn a_wide_glob_scope_is_refused_at_the_take() {
+    let w = world();
+    // The tree the glob expands: 21 files under tests/, one past the entry limit.
+    for n in 0..21 {
+        let p = PathBuf::from(&w.project).join(format!("tests/gen{n}.rs"));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "// fixture\n").unwrap();
+    }
+    let name = w.empty_card("wide");
+    let out = w.card(Some(S_A), &["take", &name, "--scope", "tests/*.rs"]);
+    let message = refusal(&out);
+    assert!(message.contains("20"), "the limit is named: {message}");
+    assert!(
+        message.contains("tests/*.rs"),
+        "the refused entry is named: {message}"
+    );
+    assert!(
+        message.to_lowercase().contains("concrete"),
+        "the ask for concrete paths is in the refusal: {message}"
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM reservation WHERE status = 'held'"),
+        0,
+        "nothing was reserved"
+    );
+}
+
+/// C-962 (REQ-4): a tier 2 floor path in the scope is refused at the take while the card
+/// names no approved SPEC — the paths are named, never discovered at submit.
+#[test]
+fn a_floor_path_scope_is_refused_without_an_approved_spec() {
+    let w = world();
+    let name = w.empty_card("floor");
+    let out = w.card(Some(S_A), &["take", &name, "--scope", "install/install.sh"]);
+    let message = refusal(&out);
+    assert!(
+        message.contains("install/install.sh"),
+        "the floor path is named: {message}"
+    );
+    assert!(
+        message.contains("SPEC"),
+        "the refusal names the SPEC: {message}"
+    );
+}
