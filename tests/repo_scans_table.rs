@@ -957,8 +957,8 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     ),
     (
         "tests/repo_local_check.rs",
-        &[".gitignore", "README.md", "tools"],
-        "all three are written into the temporary repositories its fake repository builds (`create_dir_all`, `fs::write`, then `git add` there); its real reads (tools/local_check.sh, Cargo.toml, src/ops) are named by the local-check-ported-to-rust scan",
+        &[".gitignore", "README.md", "tools", "src/lib.rs"],
+        "all four are written into the temporary repositories its fake repository builds (`create_dir_all`, `fs::write`, then `git add` there) — src/lib.rs so the batched fmt step's xargs records a real path; its real reads (tools/local_check.sh, Cargo.toml, src/ops) are named by the local-check-ported-to-rust scan",
     ),
 ];
 
