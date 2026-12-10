@@ -52,10 +52,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2, REQ-3, REQ-4): 배치와 stale_base 조인의 private 작업트리가 시스템 temp 하위 실행 폴더에 만들어지고(`<project>/target/land-batch/` 아래 아님), 실행·슬롯 로그와 `-failed` 폴더는 `<project>/target/land-batch/`에 남으며, 다른 볼륨일 때 복사+삭제가 일어난다 · verify: `cargo nextest run --locked --offline --test land_join_place_cli -E 'test(workshop_)'`
-- AC-2 (REQ-5, REQ-6, REQ-7): node 계열 픽스처(위로 올라가는 해석 프루브)에서 조인 검사가 작업장의 자기 의존성으로 통과하고 기본 체크아웃의 옛 의존성만 닿으면 실패하는 쌍이 고정된다. 락파일 없는 트리는 설치 없이 통과하고, 설치 도구가 없거나 실패하면 `check_not_started`로 거절된다. skip·게이트 완화 없음 · verify: `cargo nextest run --locked --offline --test land_join_place_cli -E 'test(resolution_) or test(install_)'`
-- AC-3 (REQ-8): 검사 실패 거절 문구와 실행 기록이 로그 파일 줄에 더해 `-failed` 폴더 경로를 이름 짓는다 · verify: `cargo nextest run --locked --offline --test land_join_place_cli -E 'test(refusal_)'`
-- AC-4 (REQ-9): 정리 코드가 throwaway 작업장(일반 폴더, 링크, 빌드 결과물 포함)을 실제로 지우고 밖은 무변경이다(dangerous path — READY가 이 실행을 인용한다) · verify: `cargo nextest run --locked --offline --test land_join_place_cli -E 'test(cleanup_)'`
+- AC-1 (REQ-1, REQ-2, REQ-3, REQ-4): 배치와 stale_base 조인의 private 작업트리가 시스템 temp 하위 실행 폴더에 만들어지고(`<project>/target/land-batch/` 아래 아님), 실행·슬롯 로그와 `-failed` 폴더는 `<project>/target/land-batch/`에 남으며, 다른 볼륨일 때 복사+삭제가 일어난다 · verify: `cargo nextest run --locked --offline --test card -E 'test(land_join_place_cli::workshop_)'`
+- AC-2 (REQ-5, REQ-6, REQ-7): node 계열 픽스처(위로 올라가는 해석 프루브)에서 조인 검사가 작업장의 자기 의존성으로 통과하고 기본 체크아웃의 옛 의존성만 닿으면 실패하는 쌍이 고정된다. 락파일 없는 트리는 설치 없이 통과하고, 설치 도구가 없거나 실패하면 `check_not_started`로 거절된다. skip·게이트 완화 없음 · verify: `cargo nextest run --locked --offline --test card -E 'test(land_join_place_cli::resolution_) or test(land_join_place_cli::install_)'`
+- AC-3 (REQ-8): 검사 실패 거절 문구와 실행 기록이 로그 파일 줄에 더해 `-failed` 폴더 경로를 이름 짓는다 · verify: `cargo nextest run --locked --offline --test card -E 'test(land_join_place_cli::refusal_)'`
+- AC-4 (REQ-9): 정리 코드가 throwaway 작업장(일반 폴더, 링크, 빌드 결과물 포함)을 실제로 지우고 밖은 무변경이다(dangerous path — READY가 이 실행을 인용한다) · verify: `cargo nextest run --locked --offline --test card -E 'test(land_join_place_cli::cleanup_)'`
 - AC-5 (REQ-10): 오늘의 land 검사들이 그대로 통과한다 · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land)'`
 - AC-6 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-5, REQ-6, REQ-7, REQ-8, REQ-9, REQ-10): READY의 넓은 검사가 그린이다 · verify: `moai check affected --card <base>..<head>` (bare로 한 번)
 
@@ -63,10 +63,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - write: `src/card/land/batch.rs` (workshop base 분리, 설치 단계, keep_logs의 복사+삭제, batch 거절 문구와 실행 기록)
 - write: `src/card/land.rs` (stale_base 조인 거절 문구와 실행 기록이 `-failed` 폴더를 이름 짓기, :776, :806-811)
-- write: `tests/land_join_place_cli.rs` (새 파일, 이 SPEC의 모든 테스트; `mod common;` 재사용)
+- write: `tests/card/land_join_place_cli.rs` (새 파일, 이 SPEC의 모든 테스트; card 영역 크레이트의 모듈이라 `use crate::common;`로 공용 도우미를 재사용해요 — 처음엔 `tests/land_join_place_cli.rs`로 썼다가 카드 검사의 test_tables 단계가 card 영역 규칙으로 되돌려 옮겼어요)
+- write: `tests/card/main.rs` (`mod land_join_place_cli;` 한 줄)
+- write: `tests/card/card_land_batch_cli.rs`, `tests/card/card_land_sync_cli.rs`, `tests/card/card_land_boundary_cli.rs`, `tests/fixtures/land_boundary/land_git_calls.txt`, `tests/fixtures/land_boundary/land_batch_git_calls.txt`, `tests/fixtures/land_boundary/land_sync_git_calls.txt` (옛 작업장 경로를 못박던 핀·하니스·골든을 새 위치로 갱신 — 단언 의도는 그대로, AC-5)
 - write: `.moai/specs/SPEC-20261210-land-join-private-worktree/**`
-- read-only: `src/landcore/worktree.rs` (add_detached·move_detached·remove·prune 그대로), `src/card/land/sync.rs` (문구 오늘 모양), `src/check_affected.rs`, `src/apply.rs` (cross_device 선례), `tests/common/**`, `tests/card/**` (고침 없음)
-- forbidden: `src/card/land/sync.rs` 수정(카드 쓰기 범위 밖), `src/landcore/**` 수정, `tests/card/**` 수정(다른 레인이 쥔 파일), 원격 설정 그 무엇이든, Docker
+- read-only: `src/landcore/worktree.rs` (add_detached·move_detached·remove·prune 그대로), `src/card/land/sync.rs` (문구 오늘 모양), `src/check_affected.rs`, `src/apply.rs` (cross_device 선례), `tests/common/**`
+- forbidden: `src/card/land/sync.rs` 수정(카드 쓰기 범위 밖), `src/landcore/**` 수정, 위에 적은 것 말고 `tests/card/**`의 다른 파일 수정(다른 레인이 쥔 파일), 원격 설정 그 무엇이든, Docker
 
 ## Plan
 

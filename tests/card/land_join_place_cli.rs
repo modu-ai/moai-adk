@@ -13,8 +13,7 @@
 //! sees which tree the module resolution of the check lands in.
 #![cfg(unix)]
 
-mod common;
-
+use crate::common;
 use common::home::TempHome;
 use moai_cli::ledger;
 use moai_cli::spec_doc;
