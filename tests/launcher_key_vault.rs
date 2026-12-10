@@ -133,10 +133,7 @@ fn host_token(home: &Path) -> String {
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let out = bin(home)
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", bin_dir.path().display()),
-        )
+        .env("PATH", common::git::path_env_with(&[bin_dir.path()]))
         .args(["glm"])
         .output()
         .unwrap();

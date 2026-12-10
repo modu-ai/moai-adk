@@ -25,7 +25,6 @@ use tempfile::TempDir;
 
 /// The folder under HOME the operations tidy, named once through the product's constant.
 const MOAI: &str = moai_cli::home_root::MOAI_DIR;
-const SEARCH: &str = "/usr/bin:/bin";
 const LANGS: [Lang; 2] = [Lang::En, Lang::Ko];
 /// Wide enough that no sentence wraps: a content assertion is not about layout.
 const WIDE: usize = 1_000;
@@ -172,7 +171,7 @@ fn command(up: &Up, args: &[&str]) -> Value {
         .args(args)
         .arg("--json")
         .clean_env()
-        .env("PATH", SEARCH)
+        .env("PATH", common::git::path_env())
         .env("HOME", &up.home)
         .env("LC_ALL", "C")
         .current_dir(&up.home);
@@ -857,7 +856,7 @@ fn terminal(up: &Up, args: &[String]) -> String {
     let shown = Terminal::new(&up.exe)
         .args(["update"])
         .args(args)
-        .env("PATH", SEARCH)
+        .env("PATH", common::git::path_env())
         .env("HOME", &up.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

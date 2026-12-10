@@ -1619,7 +1619,7 @@ const SETTINGS: &str = ".claude/settings.json";
 /// A PATH whose first `moai` is this build, which a plan that rewrites an installed set needs.
 fn path_with_this_build() -> String {
     let dir = Path::new(common::MOAI_BIN).parent().unwrap();
-    format!("{}:/usr/bin:/bin", dir.display())
+    common::git::path_env_with(&[dir])
 }
 
 fn hooks_command(home: &TempHome, project: &Path, verb: &str, more: &[&str]) -> Output {

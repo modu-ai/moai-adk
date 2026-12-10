@@ -52,7 +52,7 @@ fn bare_version(home: &TempHome, version: &str) -> (PathBuf, PathBuf) {
 /// `moai <args>` from `exe` in the temporary HOME, with a clean environment.
 fn run(home: &TempHome, exe: &Path, args: &[&str]) -> Output {
     home.command_for(exe, args)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home.path())
         .output()

@@ -143,12 +143,10 @@ fn write_stub(dir: &Path, mark: &Path) {
 }
 
 fn stub_path(stub: &Path) -> String {
-    if cfg!(windows) {
-        // Windows searches with `;` and System32 supplies cmd.exe, which runs the .cmd stub.
-        format!("{};C:\\Windows\\System32", stub.display())
-    } else {
-        format!("{}:/usr/bin:/bin", stub.display())
-    }
+    // The stub folder first; the platform tail (`common::git::path_env_with`) then carries the
+    // machine's git, and on Windows the `;` separator and the System32 folders cmd.exe needs
+    // to run the .cmd stub.
+    common::git::path_env_with(&[stub])
 }
 
 /// Every file and folder under `dir`, relative, sorted; `.git` is listed as one entry only

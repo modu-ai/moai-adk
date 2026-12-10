@@ -47,7 +47,7 @@ fn stub_lsof(dir: &Path, log: &Path) {
 }
 
 fn plan(home: &TempHome, stub_dir: &Path, env: &[(&str, &str)]) -> Value {
-    let path = format!("{}:/usr/bin:/bin", stub_dir.display());
+    let path = common::git::path_env_with(&[stub_dir]);
     let mut c = home.command(&[
         "home-state-plan",
         "--home",

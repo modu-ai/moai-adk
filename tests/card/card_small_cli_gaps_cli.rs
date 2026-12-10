@@ -50,7 +50,7 @@ impl Fixture {
             .current_dir(&self.repo)
             .clean_env()
             .env("HOME", &self.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .output()
             .unwrap();

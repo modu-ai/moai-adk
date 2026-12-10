@@ -47,8 +47,9 @@ fn fx() -> Fx {
 }
 
 fn env_of(fx: &Fx, extra: &[(&str, &str)]) -> Vec<(String, String)> {
+    let path = common::git::path_env();
     let mut env: Vec<(String, String)> = [
-        ("PATH", "/usr/bin:/bin"),
+        ("PATH", path.as_str()),
         ("HOME", fx.home.to_str().unwrap()),
         ("LANG", "en_US.UTF-8"),
         ("TERM", "xterm-256color"),

@@ -410,15 +410,11 @@ struct Ran {
 #[cfg(unix)]
 fn moai_check(root: &Path, tools: &Path, slots: &Path, args: &[&str], fail_ledger: bool) -> Ran {
     use std::process::{Command, Stdio};
-    let git_dir = Command::new("sh")
-        .args(["-c", "dirname \"$(command -v git)\""])
-        .output()
-        .unwrap();
-    let path = format!(
-        "{}:{}:/usr/bin:/bin",
-        tools.display(),
-        String::from_utf8_lossy(&git_dir.stdout).trim()
-    );
+    let git_dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    let path = common::git::path_env_with(&[tools, &git_dir]);
     let home = tempfile::tempdir().unwrap();
     let mut cmd = Command::new(common::MOAI_BIN);
     cmd.arg("check").args(args).arg("--dir").arg(root);

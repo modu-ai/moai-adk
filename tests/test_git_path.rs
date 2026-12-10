@@ -10,6 +10,7 @@
 //
 // On Linux and Windows the body is empty (the work is compiled in only for macOS), so those
 // platforms keep today's behaviour whatever this file holds.
+mod common;
 #[test]
 fn tests_resolve_git_without_the_xcrun_shim() {
     #[cfg(target_os = "macos")]
@@ -79,7 +80,7 @@ mod setup_script {
         std::fs::write(&script, SCRIPT).unwrap();
         let env_file = root.join("nextest.env");
         std::fs::write(&env_file, "").unwrap();
-        let path = format!("{}:/usr/bin:/bin", root.join("front").display());
+        let path = crate::common::git::path_env_with(&[&root.join("front")]);
         let out = Command::new("/bin/sh")
             .arg(&script)
             .env("PATH", &path)

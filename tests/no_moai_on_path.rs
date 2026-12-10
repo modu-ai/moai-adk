@@ -91,21 +91,19 @@ impl Fixture {
 
     /// PATH without any `moai`, or with the decoy first.
     fn path(&self, with_decoy: bool) -> String {
-        let base = format!("{}:/usr/bin:/bin", self.bin.display());
         if with_decoy {
-            format!("{}:{base}", self.decoy.display())
+            common::git::path_env_with(&[&self.decoy, &self.bin])
         } else {
-            base
+            common::git::path_env_with(&[&self.bin])
         }
     }
 
     /// PATH with the Rust `moai` (what a hook needs), or with the decoy `moai` before it.
     fn hook_path(&self, with_decoy: bool) -> String {
-        let base = format!("{}:{}", self.rust.display(), self.path(false));
         if with_decoy {
-            format!("{}:{base}", self.decoy.display())
+            common::git::path_env_with(&[&self.decoy, &self.rust, &self.bin])
         } else {
-            base
+            common::git::path_env_with(&[&self.rust, &self.bin])
         }
     }
 

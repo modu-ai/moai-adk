@@ -92,7 +92,7 @@ fn fixture() -> Fixture {
     fake(&decoys.join("moai"), "decoy-moai", 0, 0o755);
     let pathbin = base.join("path-bin");
     fs::create_dir(&pathbin).expect("path-bin");
-    let path_value = format!("{}:{}:/usr/bin:/bin", pathbin.display(), decoys.display());
+    let path_value = common::git::path_env_with(&[&pathbin, &decoys]);
     Fixture {
         _tmp: tmp,
         home,

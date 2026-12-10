@@ -3153,7 +3153,7 @@ fn doctor(
     home: &std::path::Path,
     bin: &TempDir,
 ) -> (std::process::Output, Value) {
-    let path = format!("{}:/usr/bin:/bin", bin.path().display());
+    let path = common::git::path_env_with(&[bin.path()]);
     let out = Command::new(crate::common::MOAI_BIN)
         .arg("claude-doctor")
         .arg(project)

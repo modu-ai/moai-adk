@@ -22,7 +22,7 @@ fn run(bin: &str, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     cmd.args(args)
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin");
+        .env("PATH", common::git::path_env());
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -565,7 +565,7 @@ fn on_a_terminal(bin: &str, args: &[&str], env: &[(&str, &str)]) -> String {
     cmd.args(args)
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("TERM", "xterm-256color")
         .env("COLUMNS", "80")
         .stdin(Stdio::null())

@@ -157,7 +157,7 @@ impl Fx {
         cmd.args(args)
             .clean_env()
             .env("HOME", &self.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1662,7 +1662,7 @@ fn apply_with_umask(fx: &Fx, digest: &str, umask: u32) -> Value {
     ])
     .clean_env()
     .env("HOME", &fx.home)
-    .env("PATH", "/usr/bin:/bin")
+    .env("PATH", common::git::path_env())
     .env("LC_ALL", "C")
     .stdin(Stdio::null());
     // SAFETY: the closure only calls `umask`, which is async-signal-safe.
@@ -2546,7 +2546,7 @@ fn install_settings(fx: &Fx, desired: &Value) {
             .args(args)
             .clean_env()
             .env("HOME", &fx.home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

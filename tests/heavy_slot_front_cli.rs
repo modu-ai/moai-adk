@@ -216,15 +216,11 @@ impl Lab {
     }
 
     fn path(&self) -> String {
-        let git_dir = Command::new("sh")
-            .args(["-c", "dirname \"$(command -v git)\""])
-            .output()
-            .unwrap();
-        format!(
-            "{}:{}:/usr/bin:/bin",
-            self.tools.path().display(),
-            String::from_utf8_lossy(&git_dir.stdout).trim()
-        )
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
+        common::git::path_env_with(&[self.tools.path(), &git_dir])
     }
 
     /// The environment every command of a case shares; no session id until a caller sets one.

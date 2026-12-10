@@ -137,7 +137,7 @@ fn run(world: &World, args: &[&str], extra: &[(&str, &str)]) -> Output {
         .clean_env()
         .env("HOME", &world.home)
         .env("USERPROFILE", &world.home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(&world.home)
         .stdin(Stdio::null());
@@ -470,7 +470,7 @@ fn a_same_second_rewrite_still_refuses() {
     let window_bytes = exe_before.clone();
     let screen = Terminal::new(&world.moai)
         .args(["update"])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &world.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

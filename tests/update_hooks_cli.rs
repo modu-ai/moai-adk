@@ -65,7 +65,7 @@ fn setup() -> Fixture {
         home,
         exe,
         project,
-        path: format!("{}:/usr/bin:/bin", bin.display()),
+        path: common::git::path_env_with(&[&bin]),
     }
 }
 

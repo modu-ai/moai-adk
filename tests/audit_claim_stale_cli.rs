@@ -17,7 +17,7 @@ fn run(args: &[&str]) -> (Output, Value) {
         .current_dir(home.path())
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);

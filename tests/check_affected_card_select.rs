@@ -338,15 +338,11 @@ fn fake_path() -> (tempfile::TempDir, String) {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
-    let git_dir = Command::new("sh")
-        .args(["-c", "dirname \"$(command -v git)\""])
-        .output()
-        .unwrap();
-    let path = format!(
-        "{}:{}:/usr/bin:/bin",
-        dir.path().display(),
-        String::from_utf8_lossy(&git_dir.stdout).trim()
-    );
+    let git_dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    let path = common::git::path_env_with(&[dir.path(), &git_dir]);
     (dir, path)
 }
 

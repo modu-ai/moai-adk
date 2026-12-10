@@ -593,7 +593,7 @@ impl Fixture {
         cmd.args(args);
         cmd.clean_env();
         cmd.env("HOME", &self.home);
-        cmd.env("PATH", "/usr/bin:/bin");
+        cmd.env("PATH", common::git::path_env());
         cmd.env("LC_ALL", "C");
         // Outside HOME, so the second-run snapshots do not see it.
         cmd.env("FAKE_LOG", &self.log);
@@ -2853,7 +2853,7 @@ fn home_at_terminal(f: &Fixture, log: &Path, answer: &[u8]) -> common::pty::Scre
             "en".to_string(),
         ])
         .env("HOME", &f.home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .env("FAKE_LOG", &f.log)
         .env("FAKE_UPDATE", "home")
@@ -2899,7 +2899,7 @@ fn the_ps1_installer_confirms_the_home_cleanup_first() {
     cmd.args(["--language", "en", "--yes"]);
     cmd.clean_env();
     cmd.env("HOME", &f.home);
-    cmd.env("PATH", "/usr/bin:/bin");
+    cmd.env("PATH", common::git::path_env());
     cmd.env("LC_ALL", "C");
     cmd.env("FAKE_LOG", &f.log);
     cmd.env("FAKE_UPDATE", "home");
@@ -3047,7 +3047,7 @@ fn install_env(f: &Fixture, extra: &[(&str, &str)]) -> common::pty::Env {
     common::pty::env_with(
         &[
             ("HOME", home.as_str()),
-            ("PATH", "/usr/bin:/bin"),
+            ("PATH", common::git::path_env().as_str()),
             ("LC_ALL", "C"),
             ("FAKE_LOG", log.as_str()),
             ("MOAI_RELEASE_BASE", download.as_str()),

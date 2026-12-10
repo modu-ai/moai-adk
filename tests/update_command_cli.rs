@@ -103,7 +103,7 @@ fn run(exe: &Path, home: &Path, args: &[&str]) -> Output {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home);
@@ -339,7 +339,7 @@ fn no_package_beside_the_binary_is_an_error() {
 fn at_terminal(exe: &Path, home: &Path, args: &[&str]) -> Terminal {
     Terminal::new(exe)
         .args(args)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")
@@ -647,7 +647,7 @@ fn a_yes_piped_without_a_terminal_writes_nothing() {
     let mut cmd = Command::new(&a);
     cmd.arg("update")
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &f.home)
         .env("LC_ALL", "C")
         .current_dir(&f.home);

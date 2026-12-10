@@ -69,7 +69,7 @@ fn run_env(exe: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
     Command::new(exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .envs(env.iter().copied())

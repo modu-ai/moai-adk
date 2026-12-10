@@ -757,15 +757,11 @@ mod cheap_first_support {
 
         /// [`Tools::go`] with `extra` arguments after the fixed ones.
         pub fn go_with(&self, repo: &Repo, fmt_exit: &str, extra: &[&str]) -> Value {
-            let git_dir = Command::new("sh")
-                .args(["-c", "dirname \"$(command -v git)\""])
-                .output()
-                .unwrap();
-            let path = format!(
-                "{}:{}:/usr/bin:/bin",
-                self.dir.path().display(),
-                String::from_utf8_lossy(&git_dir.stdout).trim()
-            );
+            let git_dir = common::git::git_executable()
+                .parent()
+                .expect("the resolved git executable has a parent directory")
+                .to_path_buf();
+            let path = common::git::path_env_with(&[self.dir.path(), &git_dir]);
             let out = Command::new(BIN)
                 .args(["check", "affected", &repo.range, "--card", "--dir"])
                 .arg(repo.root())

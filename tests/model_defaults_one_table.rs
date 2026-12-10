@@ -50,7 +50,7 @@ impl Fixture {
             .args(args)
             .arg("--dry-run")
             .current_dir(self.project.path())
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

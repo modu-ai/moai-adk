@@ -46,6 +46,90 @@ pub fn git_executable() -> PathBuf {
         .expect("a git on PATH")
 }
 
+/// The `PATH` value a test pins on a child so the programs the child starts resolve the same
+/// way on every machine (card C-918): on unix the literal the suite pinned before this
+/// helper, byte for byte; on Windows the folder of the machine's `git` first, then the
+/// Windows system folders, because a POSIX literal leaves every spawn of the child without a
+/// `git` ("git did not start: program not found").
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+pub fn path_env() -> String {
+    path_env_with(&[])
+}
+
+/// The sbin flavor of [`path_env`]: on unix the literal that put the `sbin` folders first,
+/// byte for byte; on Windows the same value as [`path_env`].
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+pub fn path_env_sbin() -> String {
+    path_env_sbin_with(&[])
+}
+
+/// [`path_env`] with `prefixes` joined ahead of it, in order and with the platform's own
+/// separator, so a stub or tool folder still wins over the system folders on every machine.
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+pub fn path_env_with(prefixes: &[&Path]) -> String {
+    joined(prefixes, &path_tail())
+}
+
+/// [`path_env_sbin`] with `prefixes` joined ahead of it (see [`path_env_with`]).
+#[allow(dead_code)] // adopted incrementally as test files convert to the helper
+pub fn path_env_sbin_with(prefixes: &[&Path]) -> String {
+    joined(prefixes, &sbin_path_tail())
+}
+
+fn joined(prefixes: &[&Path], tail: &[PathBuf]) -> String {
+    let all: Vec<PathBuf> = prefixes
+        .iter()
+        .map(|p| p.to_path_buf())
+        .chain(tail.iter().cloned())
+        .collect();
+    std::env::join_paths(&all)
+        .expect("a PATH component holds no separator")
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The system folders behind a pinned child's own folders, in the platform's search order.
+#[cfg(unix)]
+fn path_tail() -> Vec<PathBuf> {
+    vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")]
+}
+
+#[cfg(unix)]
+fn sbin_path_tail() -> Vec<PathBuf> {
+    vec![
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/sbin"),
+    ]
+}
+
+/// Git first, then the folders a Windows child needs: `System32` (the system tools), the
+/// Windows folder itself, `Wbem` and `WindowsPowerShell` (the script hosts a child shells out
+/// to). The launcher fix (card C-913) is the precedent for putting git's folder first.
+#[cfg(windows)]
+fn path_tail() -> Vec<PathBuf> {
+    let git_dir = git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    let root = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+    vec![
+        git_dir,
+        root.join("System32"),
+        root.clone(),
+        root.join("System32").join("Wbem"),
+        root.join("System32").join("WindowsPowerShell").join("v1.0"),
+    ]
+}
+
+#[cfg(windows)]
+fn sbin_path_tail() -> Vec<PathBuf> {
+    path_tail()
+}
+
 /// Whether `path` names a regular file the platform can run; symlinks are followed, like the
 /// per-file copies' `Path::is_file` check did.
 #[allow(dead_code)] // adopted incrementally as test files convert to the helper

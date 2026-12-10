@@ -1058,7 +1058,7 @@ fn run_build(
         .args(args)
         .clean_env()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home)
         .stdin(Stdio::piped())

@@ -362,7 +362,7 @@ impl Fixture {
             .clean_env()
             .env(
                 "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.path().join("bin").display()),
+                common::git::path_env_with(&[&self.dir.path().join("bin")]),
             )
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())

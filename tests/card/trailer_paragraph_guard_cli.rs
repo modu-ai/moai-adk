@@ -26,7 +26,7 @@ fn moai(dir: &Path, args: &[&str]) -> (Option<i32>, Value) {
     cmd.args(args)
         .clean_env()
         .env("HOME", dir)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(dir);
     let out = cmd.output().unwrap();

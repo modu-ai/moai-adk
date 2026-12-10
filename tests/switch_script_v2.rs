@@ -103,7 +103,7 @@ fn run_with(
     cmd.arg(script_path)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", fakes.dir.path())
         .env("MOAI_RUST_BIN", fakes.rust())
         .env("MOAI_GO_BIN", go)
@@ -444,7 +444,7 @@ impl Home {
         cmd.arg("-c")
             .arg(line)
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", self.dir.path())
             .env("PREVIEW", PREVIEW);
         if let Some(s) = stamp {

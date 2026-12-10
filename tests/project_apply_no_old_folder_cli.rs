@@ -63,10 +63,7 @@ impl Fixture {
         let mut c = Command::new(crate::common::MOAI_BIN);
         c.args(args)
             .current_dir(dir)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.bin.path().display()),
-            )
+            .env("PATH", common::git::path_env_with(&[self.bin.path()]))
             .env("HOME", self.home.path())
             .env("USERPROFILE", self.home.path())
             .env("MOAI_TEST_HOST_MARKER", self.home.path().join("started"))

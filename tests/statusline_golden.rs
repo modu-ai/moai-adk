@@ -110,7 +110,7 @@ fn manifest_text(manifest: &Value) -> String {
 }
 
 fn path_var() -> String {
-    std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string())
+    std::env::var("PATH").unwrap_or_else(|_| common::git::path_env())
 }
 
 /// One `git` call in the temporary project, with the fixed author, dates and no config files.
@@ -366,7 +366,7 @@ fn detect_binary_version(binary: &Path) -> Option<String> {
     cmd.clean_env()
         .args(args)
         .current_dir(&root)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", root.join("home"));
     let out = cmd.output().ok()?;
     parse_version_output(out.status.code(), &String::from_utf8_lossy(&out.stdout))
@@ -440,7 +440,7 @@ fn run_case(
         .stdin_text(stdin)
         .stderr_not_a_terminal()
         .limit(RUN_LIMIT)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &home)
         .env("MOAI_HOME", &moai_home)
         .env("TZ", "UTC")

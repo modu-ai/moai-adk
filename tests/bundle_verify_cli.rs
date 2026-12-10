@@ -391,7 +391,7 @@ impl World {
             "--max",
             "2",
         ]);
-        let path = format!("{}:/usr/bin:/bin", self.stub_dir().display());
+        let path = common::git::path_env_with(&[&self.stub_dir()]);
         self.bundle_env(
             &all,
             &[

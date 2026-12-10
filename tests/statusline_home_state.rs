@@ -405,7 +405,7 @@ fn moai_result(
     let mut child = Command::new(crate::common::MOAI_BIN)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("TMPDIR", tmpdir)
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())

@@ -22,7 +22,7 @@ fn moai(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> (Option
     cmd.args(args)
         .clean_env()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(dir);
     for (k, v) in env {

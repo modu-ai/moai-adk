@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 fn sh(script: &str) -> Terminal {
     Terminal::new("/bin/sh")
         .args(["-c", script])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn stdin_text_is_read_by_the_command_and_then_ends() {
 
 #[test]
 fn a_piped_command_reads_its_input_and_returns_both_streams() {
-    let env = common::pty::env_with(&[("PATH", "/usr/bin:/bin")], &[]);
+    let env = common::pty::env_with(&[("PATH", &common::git::path_env())], &[]);
     let dir = std::env::temp_dir();
     let seen = common::pty::piped_with(
         "/bin/sh",
@@ -258,13 +258,13 @@ fn a_big_input_and_a_big_output_do_not_wait_on_each_other() {
     // pipes fill and nobody moves.
     let big = "x".repeat(1 << 20);
     let s = Terminal::new("/bin/cat")
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .stdin_text(&big)
         .stdout_not_a_terminal()
         .limit(Duration::from_secs(20))
         .run();
     assert_eq!(s.stdout.len(), big.len());
-    let env = common::pty::env_with(&[("PATH", "/usr/bin:/bin")], &[]);
+    let env = common::pty::env_with(&[("PATH", &common::git::path_env())], &[]);
     let seen = piped_with("/bin/cat", &std::env::temp_dir(), &env, &[], Some(&big));
     assert_eq!(seen.stdout.len(), big.len());
 }
@@ -275,7 +275,7 @@ fn a_piped_command_that_does_not_end_is_killed_with_its_children() {
     let pidfile = dir.path().join("pid");
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", &with_grandchild(&pidfile, "echo started")])
-        .env("PATH", "/usr/bin:/bin");
+        .env("PATH", common::git::path_env());
     let err = catch_unwind(AssertUnwindSafe(|| {
         output_within_limit(&mut cmd, None, Duration::from_secs(1));
     }))

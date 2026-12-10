@@ -190,7 +190,7 @@ fn host_launch(host: &str, home: &Path, args: &[&str]) -> (tempfile::TempDir, Co
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let mut cmd = bin(home);
-    cmd.env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()));
+    cmd.env("PATH", common::git::path_env_with(&[dir.path()]));
     cmd.arg(host).args(args);
     (dir, cmd)
 }

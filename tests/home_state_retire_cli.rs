@@ -510,7 +510,7 @@ fn path_guidance_lists_the_entries_that_name_the_earlier_folder_and_touches_no_s
     let (_d, home) = earlier_home();
     let rc = fs::read(home.join(".zshrc")).unwrap();
     let named = format!("{}/.moai-cli/path", home.display());
-    let path = format!("{named}:/usr/sbin:/usr/bin:/bin");
+    let path = common::git::path_env_sbin_with(&[Path::new(&named)]);
     let p = plan_with(&home, NOW, &[("PATH", &path)]);
     let entries: Vec<&str> = p["path_entries"]
         .as_array()

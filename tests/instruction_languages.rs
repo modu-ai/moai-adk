@@ -293,7 +293,7 @@ fn ac4_the_first_launch_uses_the_installed_conversation_language() {
         let out = Command::new(crate::common::MOAI_BIN)
             .args(["cc", "--name", "lane-1"])
             .current_dir(&dir)
-            .env("PATH", format!("{}:/usr/bin:/bin", stub.path().display()))
+            .env("PATH", common::git::path_env_with(&[stub.path()]))
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
             .env("ANTHROPIC_AUTH_TOKEN", "moai-test-dummy-not-real")

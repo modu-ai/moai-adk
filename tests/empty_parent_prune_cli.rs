@@ -29,7 +29,7 @@ fn cli(args: &[&str], input: &Value) -> std::process::Output {
         .args(args)
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

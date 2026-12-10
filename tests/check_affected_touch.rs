@@ -58,15 +58,6 @@ fn commit_all(p: &Path, msg: &str) -> String {
     git(p, &["rev-parse", "HEAD"])
 }
 
-/// The directory that holds `git`, for a PATH made of known folders only.
-fn git_dir() -> String {
-    let out = Command::new("sh")
-        .args(["-c", "dirname \"$(command -v git)\""])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
 /// A slot folder whose limits file allows four heavy runs.
 fn slot_dir() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
@@ -98,11 +89,15 @@ struct Run {
 impl Run {
     /// `tools` first on PATH, then `git` and the system's shell tools.
     fn new(tools: &str) -> Run {
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
         Run {
             slots: slot_dir(),
             out: tempfile::tempdir().unwrap(),
             home: tempfile::tempdir().unwrap(),
-            path: format!("{tools}:{}:/usr/bin:/bin", git_dir()),
+            path: common::git::path_env_with(&[Path::new(tools), &git_dir]),
         }
     }
 
@@ -308,7 +303,7 @@ fn a_restore_with_the_old_file_time_is_rebuilt() {
         let mut cmd = common::cargo::cargo_at(bin.join("cargo"));
         cmd.args(args)
             .current_dir(p)
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", common::git::path_env_with(&[&bin]))
             .env("HOME", aux.path().join("home"))
             .env("CARGO_HOME", aux.path().join("cargo-home"))
             .env_remove("CARGO_TARGET_DIR")

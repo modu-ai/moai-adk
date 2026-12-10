@@ -496,7 +496,7 @@ fn cli(args: &[&str], cwd: &Path, home: &Path, stdin: &[u8]) -> (i32, Value) {
         .env("HOME", home)
         // A PATH with no `moai`: the gate (#3004 P4-2) reads the PATH, and the machine's own
         // `moai` must not decide this test.
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

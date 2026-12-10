@@ -79,7 +79,7 @@ impl World {
         let mut args = vec!["doctor", "--project", project, "--managed-dir", managed];
         args.extend_from_slice(extra);
         let mut cmd = self.home.command(&args);
-        cmd.env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
+        cmd.env("PATH", common::git::path_env_with(&[&self.bin]))
             .env("MOAI_ACCOUNT_HOME", self.home.path());
         for (k, v) in env {
             cmd.env(k, v);

@@ -34,7 +34,7 @@ fn run_with_open_stdin(root: &Path, args: &[&str]) -> (Option<i32>, String, Stri
     let mut child = Command::new(common::MOAI_BIN)
         .clean_env()
         .env("HOME", root.join("home"))
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .current_dir(root.join("project"))
         .args(args)
         .stdin(Stdio::piped())

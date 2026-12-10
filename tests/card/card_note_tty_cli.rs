@@ -27,7 +27,7 @@ fn run(stdin_on_terminal: bool, args: &[&str]) -> common::pty::Screen {
     let mut term = Terminal::new(common::MOAI_BIN)
         .args(args)
         .args(["--project", folder, "--home", folder])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", folder)
         .env("LANG", "en_US.UTF-8")
         .cwd(&home)

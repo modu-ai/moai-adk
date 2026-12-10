@@ -20,7 +20,7 @@ const CLT: &str = "/Library/Developer/CommandLineTools";
 fn a_cleared_child_environment_keeps_the_developer_dir() {
     let out = Command::new("/usr/bin/env")
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .output()
         .expect("/usr/bin/env");
     let child = String::from_utf8_lossy(&out.stdout);

@@ -754,7 +754,7 @@ fn run_hook_judges_a_hook_that_ends_before_reading_its_stdin() {
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("chmod");
     // More than a pipe holds, so the write is still going when the hook ends.
     let big = "x".repeat(1 << 20);
-    let (code, stderr, _) = run_hook(&hook, dir.path(), "/usr/bin:/bin", &[], Some(&big));
+    let (code, stderr, _) = run_hook(&hook, dir.path(), &common::git::path_env(), &[], Some(&big));
     assert_eq!(code, 3);
     assert_eq!(stderr.trim(), "verdict");
 }
@@ -931,7 +931,7 @@ fn hook_text_pre_push_passes_a_delete_and_an_absent_moai() {
     let (code, stderr, _stdout) = run_hook(
         &hook,
         &root,
-        "/usr/bin:/bin",
+        &common::git::path_env(),
         &[],
         Some(&format!("refs/heads/main {some} refs/heads/main {zeros}\n")),
     );

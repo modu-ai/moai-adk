@@ -941,7 +941,7 @@ impl Update {
         Command::new(&self.exe)
             .args(args)
             .clean_env()
-            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("PATH", common::git::path_env_sbin())
             .env("HOME", &self.home)
             .env("LC_ALL", "C")
             .current_dir(&self.home)
