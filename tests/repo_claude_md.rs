@@ -211,7 +211,7 @@ fn launcher_role_flags_are_back() {
         &text,
         "CLAUDE.md",
         &[
-            "Start a session with `moai cc|glm`: a plain host session with no role (model `opus`; effort `medium` for `cc`, `high` for `glm`); `--name <name>` names it.",
+            "Start a session with `moai cc|glm`: a plain host session with no role (model `opus`; effort `medium` for both `cc` and `glm`); `--name <name>` names it.",
             "`-l|--leader` and `-a|--agent` are launcher options again (user decision 2026-11-25, `SPEC-20261125-agent-team-session-names`, reversing D-1 of `SPEC-20261124-launcher-retire-role-flags`)",
             // SPEC-20261127-launcher-session-names: `leader-<project name>` and `agent-<english name>`,
             // a name no other session on this machine holds (it replaces the project-prefix names of
