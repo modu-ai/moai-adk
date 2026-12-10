@@ -7,6 +7,9 @@
 //! Each case runs the real binary as a subprocess against a real git repository while this
 //! test process holds `<git common dir>/.moai-cli/claims/.lock`.
 
+// The stub builders call the shared writer only on unix; Windows writes its `.cmd`
+// files with `std::fs` directly, so the import is unix-only.
+#[cfg(not(windows))]
 use crate::common;
 
 use serde_json::{json, Value};
