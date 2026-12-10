@@ -20,9 +20,12 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, Read};
+use std::io::BufRead;
+#[cfg(unix)]
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 /// The worktree root the test binary is built from; `tools/smoke/run.sh` sits under it.
@@ -979,6 +982,7 @@ fn ac4_a_terminated_run_removes_its_root_and_says_it_was_interrupted() {
 }
 
 /// One trace line, read promptly (the harness flushes each line; `readline` there).
+#[cfg(unix)]
 fn read_line(stdout: &mut impl BufRead) -> String {
     let mut line = String::new();
     let read = stdout
