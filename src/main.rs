@@ -1001,6 +1001,12 @@ enum Command {
         /// bytes over them. Repeatable; applied together with --confirm, never alone.
         #[arg(long, value_name = "TOKEN")]
         confirm_conflict_replace: Vec<String>,
+        /// The preview's `plan.hosts[].backup_then_replace.confirm_token` (card C-948): back up the
+        /// whole unmanaged `moai` skill folder of that host into `<state home>/backups/<UTC>-<host>/`
+        /// and then write the package over it. Repeatable; applied together with --confirm, never
+        /// alone.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_backup_replace: Vec<String>,
         /// The preview's `go_aside.confirm_token`: when the first `moai` on PATH is the Go
         /// edition, send SIGTERM once to the processes that run that file (never any other
         /// signal), wait up to 10 seconds and rename the file to `moai.v3-backup-<UTC>` in its
@@ -2354,6 +2360,7 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             confirm_switch,
             confirm_git_hooks,
             confirm_conflict_replace,
+            confirm_backup_replace,
             confirm_go_aside,
             revert_switch,
             allow_older,
@@ -2375,6 +2382,7 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
                 || confirm_switch.is_some()
                 || confirm_git_hooks.is_some()
                 || !confirm_conflict_replace.is_empty()
+                || !confirm_backup_replace.is_empty()
                 || revert_switch.is_some();
             let result = if let Some(token) = confirm_go_aside.as_deref() {
                 // Runs alone: it stops a process, which no screen question may confirm.
@@ -2388,6 +2396,7 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
                     confirm_switch.as_deref(),
                     confirm_git_hooks.as_deref(),
                     &confirm_conflict_replace,
+                    &confirm_backup_replace,
                     confirm_tidy.as_deref(),
                     &tidy_pick,
                     revert_switch.as_deref(),

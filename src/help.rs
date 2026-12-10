@@ -2147,6 +2147,13 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     (
         "update",
+        "confirm_backup_replace",
+        "미리 보기의 `plan.hosts[].backup_then_replace.confirm_token`: 소유 기록이 없는 \
+         그 호스트의 `moai` 스킬 폴더 전체를 `<상태 폴더>/backups/<UTC>-<호스트>/` 에 보관한 뒤 \
+         패키지로 덮음. --confirm 과 함께만 쓰며 여러 번 쓸 수 있음",
+    ),
+    (
+        "update",
         "confirm_go_aside",
         "미리 보기의 `go_aside.confirm_token`: PATH 의 첫 `moai` 가 Go 세대이면 그 파일로 도는 \
          프로세스에 SIGTERM 을 한 번 보내고(다른 신호는 없음) 최대 10초 기다린 뒤 파일을 같은 \

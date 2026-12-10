@@ -2760,6 +2760,7 @@ fn update_command_core(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_backup_replace: &[String],
     confirm_tidy: Option<&str>,
     tidy_pick: &[String],
     allow_older: bool,
@@ -2769,6 +2770,11 @@ fn update_command_core(
     if !confirm_conflict_replace.is_empty() && confirm.is_none() {
         return Err(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
+        );
+    }
+    if !confirm_backup_replace.is_empty() && confirm.is_none() {
+        return Err(
+            "--confirm-backup-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
     // SPEC-20261204-update-progress-tidy REQ-1: the first progress line, before the preview
@@ -3034,13 +3040,35 @@ fn update_command_core(
                 .into(),
         );
     }
+    // C-948: a backup-then-replace token must name an offer of this plan before the first
+    // write; the skills apply does the backup and the replace for its hosts.
+    let backup_tokens: Vec<String> = confirm_backup_replace
+        .iter()
+        .filter(|t| {
+            fresh.skills.hosts.iter().any(|h| {
+                h.backup_then_replace
+                    .as_ref()
+                    .is_some_and(|b| &b.confirm_token == *t)
+            })
+        })
+        .cloned()
+        .collect();
+    if confirm_backup_replace
+        .iter()
+        .any(|t| !backup_tokens.contains(t))
+    {
+        return Err(
+            "confirmation token does not match any backup-then-replace in the plan; nothing written"
+                .into(),
+        );
+    }
     let skills = apply_update_in(
         home,
         &staged,
         &fresh.skills,
         &fresh.skills.plan_digest,
         PERMISSION,
-        &[],
+        &backup_tokens,
         &skill_tokens,
         allow_older,
     )?;
@@ -3321,6 +3349,7 @@ pub fn update_command(
         None,
         None,
         &[],
+        &[],
         None,
         &[],
         None,
@@ -3381,6 +3410,7 @@ pub fn update_command_switch(
         confirm_switch,
         confirm_git_hooks,
         &[],
+        &[],
         None,
         &[],
         revert_switch,
@@ -3392,7 +3422,9 @@ pub fn update_command_switch(
 
 /// [`update_command_switch`] with the conflict replacement tokens
 /// (SPEC-20261125-update-conflict-baseline revision 2): `confirm_conflict_replace` carries the
-/// `--confirm-conflict-replace` tokens, applied together with `confirm` only. `confirm_tidy` and
+/// `--confirm-conflict-replace` tokens, applied together with `confirm` only. `confirm_backup_replace`
+/// carries the `--confirm-backup-replace` tokens of an unmanaged skill folder (card C-948), applied
+/// together with `confirm` only. `confirm_tidy` and
 /// `tidy_pick` are the tidy flags (SPEC-20261128-home-tidy-update-step).
 #[allow(clippy::too_many_arguments)]
 pub fn update_command_full(
@@ -3403,6 +3435,7 @@ pub fn update_command_full(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_backup_replace: &[String],
     confirm_tidy: Option<&str>,
     tidy_pick: &[String],
     revert_switch: Option<&str>,
@@ -3417,6 +3450,7 @@ pub fn update_command_full(
             || confirm_switch.is_some()
             || confirm_git_hooks.is_some()
             || !confirm_conflict_replace.is_empty()
+            || !confirm_backup_replace.is_empty()
             || confirm_tidy.is_some()
             || !tidy_pick.is_empty()
         {
@@ -3447,6 +3481,7 @@ pub fn update_command_full(
         || confirm_switch.is_some()
         || confirm_git_hooks.is_some()
         || !confirm_conflict_replace.is_empty()
+        || !confirm_backup_replace.is_empty()
         || confirm_tidy.is_some()
         || !tidy_pick.is_empty();
     let mut out = update_command_core(
@@ -3457,6 +3492,7 @@ pub fn update_command_full(
         confirm_switch,
         confirm_git_hooks,
         confirm_conflict_replace,
+        confirm_backup_replace,
         confirm_tidy,
         tidy_pick,
         allow_older,

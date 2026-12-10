@@ -524,6 +524,20 @@ install_skill() {
     case "$preview" in
         *'"nothing_to_apply":true'*)
             if [ -z "$home_token" ]; then
+                # A blocked host is not "up to date": the script names what is
+                # blocked, why, and the exact command that finishes it — never a success line.
+                if printf '%s' "$preview" | grep -q '"preflight":"blocked"'; then
+                    print_error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
+                    printf '%s' "$preview" | grep -o '"blocked_reason":"[^"]*"' | sed 's/^"blocked_reason":"\(.*\)"$/  reason: \1/' | head -1
+                    token=$(printf '%s' "$preview" | sed -n 's/.*"apply_flag":"--confirm-backup-replace \([^"]*\)".*/\1/p')
+                    digest=$(printf '%s' "$preview" | grep -o '"plan_digest":"sha256:[0-9a-f]*"' | head -1 | sed 's/.*"plan_digest":"\(.*\)"/\1/')
+                    if [ -n "$token" ] && [ -n "$digest" ]; then
+                        print_info "To finish this host yourself, run:"
+                        echo "  cd $DEST && bin/moai update --confirm $digest --confirm-backup-replace $token"
+                        echo "  (the old folder moves to a dated backup under ~/.moai/backups first; nothing is deleted)"
+                    fi
+                    return 0
+                fi
                 print_success "The MoAI skill and agents are already installed and up to date"
                 SKILL_READY=1
                 return 0
@@ -1124,6 +1138,11 @@ finish() {
     "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
     PATH_SHOWN=""
     go_aside
+    # The language is recorded once the Go edition's file has been moved aside (go_aside
+    # above): a Go-era HOME state folder refuses every HOME write, so recording it before
+    # that move only printed a warning and left the language unrecorded. Still before the
+    # closing notice, so the last screen lines stay the notice.
+    record_language
     if [ -z "$PATH_SHOWN" ]; then
         case ":$PATH:" in
             *":$LINK_DIR:"*) ;;
@@ -1237,7 +1256,6 @@ main() {
     inspect
     place
     link_commands
-    record_language
     go_aside_ask
     install_skill
     finish
