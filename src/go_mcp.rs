@@ -483,6 +483,60 @@ pub fn plan(target: Target, project: &Path, home: Option<&Path>) -> Result<Value
     plan_inner(target, &base).map(|p| p.json)
 }
 
+/// The `go_mcp` part of the `moai update` preview (SPEC-20261210-v3-mcp-entries REQ-9, D-3): what
+/// `<home>/.claude.json` holds of the v3 `moai` entry and, for a `retire` only, the printed
+/// command that retires it. Reads only, never reads the project and never fails the preview.
+///
+/// The part is shown only when the file is a regular file that parses as JSON and holds a
+/// `mcpServers.moai` member of any shape (as the project's `go-mcp` step is): `None` for a missing
+/// file, a link, a file that is not JSON and a file without the member, so most previews keep the
+/// shape they had. A plan that cannot be made at all (the home folder is unavailable) becomes a
+/// `held` part with the reason. The part is no input of the update plan or its digest.
+pub fn update_part(home: &Path) -> Option<Value> {
+    let file = Target::User.file();
+    let planned = match base_of(Target::User, Path::new("."), Some(home))
+        .and_then(|base| plan_inner(Target::User, &base))
+    {
+        Ok(planned) => planned,
+        Err(reason) => {
+            return Some(json!({
+                "file": file,
+                "action": "held",
+                "reason": reason,
+                "others": [],
+                "plan_digest": Value::Null,
+                "writes": false,
+            }));
+        }
+    };
+    let holds_a_moai_member = planned
+        .before
+        .as_deref()
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .is_some_and(|v| v["mcpServers"].get(ENTRY).is_some());
+    if !holds_a_moai_member {
+        return None;
+    }
+    let plan = &planned.json;
+    let mut part = json!({
+        "file": file,
+        "action": plan["action"],
+        "reason": plan["reason"],
+        "others": plan["others"],
+        "plan_digest": plan["plan_digest"],
+        "writes": false,
+        "notice": plan["notice"],
+    });
+    if let (Some("retire"), Some(digest)) = (plan["action"].as_str(), plan["plan_digest"].as_str())
+    {
+        part["command"] = json!(format!(
+            "moai go-mcp-apply --target user --plan-digest {digest} \
+             --permission-reference <permission-reference>"
+        ));
+    }
+    Some(part)
+}
+
 /// The canonical folder the target file lies in: the project folder (`Project`) or the home
 /// folder (`User`). A folder that is missing or not a folder is refused.
 fn base_of(target: Target, project: &Path, home: Option<&Path>) -> Result<PathBuf> {
@@ -2308,5 +2362,39 @@ mod tests {
     /// A temporary HOME whose `.claude.json` is the v3 template.
     fn home_folder() -> tempfile::TempDir {
         folder_with(Target::User, TEMPLATE)
+    }
+
+    #[test]
+    fn update_part_never_fails_the_preview() {
+        // A HOME folder that does not exist becomes a held part with the reason, not an error.
+        let gone = tempfile::tempdir().unwrap();
+        let missing = gone.path().join("no-such-home");
+        let part = update_part(&missing).expect("a held part");
+        assert_eq!(part["action"], json!("held"));
+        assert_eq!(part["reason"], json!("home directory unavailable"));
+        assert_eq!(part["writes"], json!(false));
+        assert!(part.get("command").is_none(), "{part}");
+
+        // A HOME without `.claude.json`, or whose file holds no `moai` member, has no part.
+        assert!(update_part(gone.path()).is_none());
+        let other = folder_with(
+            Target::User,
+            r#"{"mcpServers":{"context7":{"command":"npx"}}}"#,
+        );
+        assert!(update_part(other.path()).is_none());
+
+        // The v3 template is a retire with the command, built on the plan's own digest.
+        let home = home_folder();
+        let digest = plan_digest_of(Target::User, home.path());
+        let part = update_part(home.path()).expect("a retire part");
+        assert_eq!(part["action"], json!("retire"));
+        assert_eq!(part["plan_digest"], json!(digest));
+        assert_eq!(
+            part["command"],
+            json!(format!(
+                "moai go-mcp-apply --target user --plan-digest {digest} \
+                 --permission-reference <permission-reference>"
+            ))
+        );
     }
 }

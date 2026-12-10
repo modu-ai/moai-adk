@@ -2905,6 +2905,11 @@ fn update_command_core(
         if let Some(g) = layer.git_hooks.to_json() {
             out["git_hooks"] = g.clone();
         }
+        // SPEC-20261210-v3-mcp-entries D-3: only a HOME whose `.claude.json` names a `moai`
+        // server shows a read-only `go_mcp` part; it sits outside the plan and its digest.
+        if let Some(g) = crate::go_mcp::update_part(home) {
+            out["go_mcp"] = g;
+        }
         if let Some(t) = &tidy {
             out["tidy"] = summarize_tidy_keeps(t);
         }

@@ -1089,6 +1089,159 @@ fn project_step_writes_nothing() {
     }
 }
 
+// ---- moai update preview: the go_mcp part, AC-9 ----
+
+/// A `~/.claude.json` with an unrelated key, the v3 entry and another server.
+const CLAUDE_V3: &str = r#"{"numStartups":3,"mcpServers":{"moai":{"command":"moai","args":["mcp-server"]},"context7":{"command":"npx"}}}"#;
+
+/// The command `moai update` prints for a retire, typed out; `{}` is the library plan's digest.
+const PRINTED: &str = "moai go-mcp-apply --target user --plan-digest {} --permission-reference \
+                       <permission-reference>";
+
+fn copy_tree(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let p = entry.unwrap().path();
+        let dest = to.join(p.file_name().unwrap());
+        if p.is_dir() {
+            copy_tree(&p, &dest);
+        } else {
+            fs::copy(&p, &dest).unwrap();
+        }
+    }
+}
+
+/// A fixture whose temporary HOME holds a copy of the binary and the real package beside it, as
+/// `moai update` needs them; returns the fixture and the copied binary.
+fn update_fixture() -> (Fx, PathBuf) {
+    let fx = Fx::new();
+    let folder = moai_cli::home_root::path(&fx.home).join("versions/a");
+    fs::create_dir_all(folder.join("bin")).unwrap();
+    let exe = folder.join("bin/moai-cli");
+    common::copy_executable(Path::new(MOAI_BIN), &exe);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    copy_tree(&root.join("skills/moai"), &folder.join("skills/moai"));
+    copy_tree(&root.join("agents"), &folder.join("agents"));
+    (fx, exe)
+}
+
+/// The result of a bare `moai update` (the preview) run with the fixture's temporary HOME.
+fn update_preview(fx: &Fx, exe: &Path) -> Value {
+    let _permit = spawn_cap::acquire();
+    let out = Command::new(exe)
+        .arg("update")
+        .clean_env()
+        .current_dir(&fx.project)
+        .env("HOME", &fx.home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("not JSON: {}", String::from_utf8_lossy(&out.stdout)));
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(v["result"]["mode"], json!("preview"), "{v}");
+    v["result"].clone()
+}
+
+#[test]
+fn update_preview_lists_the_go_mcp_part_for_the_exact_v3_entry() {
+    // AC-9: the exact v3 entry beside another server is a `retire` part with the command, built
+    // on the digest that `go-mcp-plan --target user` answers for the same bytes; the file keeps
+    // its bytes and no receipt is made.
+    let (fx, exe) = update_fixture();
+    fs::write(fx.claude(), CLAUDE_V3).unwrap();
+    let digest = fx.digest("user");
+    let p = update_preview(&fx, &exe);
+    let part = &p["go_mcp"];
+    assert_eq!(part["file"], json!(".claude.json"), "{p}");
+    assert_eq!(part["action"], json!("retire"), "{part}");
+    assert_eq!(part["reason"], json!("the moai entry is the v3 value"));
+    assert_eq!(part["others"], json!([]), "{part}");
+    assert_eq!(part["plan_digest"], json!(digest), "{part}");
+    assert_eq!(part["writes"], json!(false), "{part}");
+    assert_eq!(part["command"], json!(PRINTED.replace("{}", &digest)));
+    let notice = part["notice"].as_str().unwrap_or_default();
+    assert!(notice.contains("close open Claude Code sessions"), "{part}");
+    assert_eq!(fs::read(fx.claude()).unwrap(), CLAUDE_V3.as_bytes());
+    assert!(fx.receipt_ids("user").is_empty());
+}
+
+#[test]
+fn update_preview_lists_a_changed_entry_without_a_command() {
+    // AC-9: an entry that is not the v3 value (other args, an added `env`) is listed by file and
+    // name only, and a file that repeats a key is held; none of them prints a command, and the
+    // `env` value never reaches the answer.
+    for (why, text, action) in [
+        ("other args", OTHER_ARGS, "none"),
+        ("env added", WITH_ENV, "none"),
+        ("repeated key", REPEATED_KEY, "held"),
+    ] {
+        let (fx, exe) = update_fixture();
+        fs::write(fx.claude(), text).unwrap();
+        let p = update_preview(&fx, &exe);
+        let part = &p["go_mcp"];
+        assert_eq!(part["action"], json!(action), "{why}: {part}");
+        assert!(part.get("command").is_none(), "{why}: {part}");
+        assert_eq!(part["writes"], json!(false), "{why}: {part}");
+        assert!(!p.to_string().contains("secret-marker-1"), "{why}: {p}");
+        if action == "none" {
+            assert_eq!(
+                part["others"],
+                json!([{"file": ".claude.json", "name": "moai"}]),
+                "{why}: {part}"
+            );
+        }
+        assert_eq!(fs::read(fx.claude()).unwrap(), text.as_bytes(), "{why}");
+    }
+}
+
+#[test]
+fn update_preview_has_no_part_without_a_claude_json() {
+    // AC-9: like the `git_hooks` part, `go_mcp` is shown only when there is something to show: no
+    // `.claude.json`, one without a `moai` member and one that is not JSON all leave it out.
+    let context7_only = r#"{"mcpServers":{"context7":{"command":"npx"}}}"#;
+    for (why, text) in [
+        ("no .claude.json", None),
+        ("no moai member", Some(context7_only)),
+        ("no mcpServers", Some("{}")),
+        ("not JSON", Some("this is not json")),
+    ] {
+        let (fx, exe) = update_fixture();
+        if let Some(t) = text {
+            fs::write(fx.claude(), t).unwrap();
+        }
+        let p = update_preview(&fx, &exe);
+        assert!(p.get("go_mcp").is_none(), "{why}: {p}");
+    }
+}
+
+#[test]
+fn update_preview_keeps_plan_digest_and_confirm_with() {
+    // AC-9 (guard): the update plan's `plan_digest` and `confirm_with` are the same with and
+    // without the `moai` entry in `.claude.json`; the part is shown beside the digest, never in
+    // it. Both runs use one HOME, so only the entry differs.
+    let (fx, exe) = update_fixture();
+    let without = update_preview(&fx, &exe);
+    assert!(without.get("go_mcp").is_none(), "{without}");
+    fs::write(fx.claude(), CLAUDE_V3).unwrap();
+    let with = update_preview(&fx, &exe);
+    assert_eq!(with["go_mcp"]["action"], json!("retire"), "{with}");
+    let digest = without["plan_digest"].as_str().expect("a plan_digest");
+    assert!(digest.starts_with("sha256:"), "{without}");
+    assert_eq!(with["plan_digest"], json!(digest));
+    assert_eq!(
+        without["confirm_with"],
+        json!(format!("moai update --confirm {digest}")),
+        "{without}"
+    );
+    assert_eq!(with["confirm_with"], without["confirm_with"]);
+    assert_eq!(with["nothing_to_apply"], without["nothing_to_apply"]);
+}
+
 // ---- dangerous path: AC-10 ----
 
 #[test]
