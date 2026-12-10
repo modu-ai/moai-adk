@@ -24,12 +24,13 @@ On Windows `install.ps1` has no polite stop signal to send, so it ends no proces
 
 From v4, `moai update` offers the same for a v3 that is first on PATH, but the stop step applies only with `moai update --confirm-go-aside <token>`: the token is a digest of exactly what the preview showed, so a process that started after the preview makes it stale and you preview again. The confirmed run sends SIGTERM once to each of those processes, waits up to 10 seconds, sends nothing else, names any process that still runs, then renames the file inside its own folder to `moai.v3-backup-<UTC>`. It runs alone, and a plain yes at the terminal question never applies it. On Windows it signals no process. Project folders are not touched, because the installer does not know them: run `moai update` in each project to move its v3 `.moai/` (the plan comes first and writes nothing).
 
-If you update from inside v3 instead, the v3 `moai update` fetches v4, and v4's first run settles itself: it copies itself to `~/.moai/versions/<version>/bin/moai` together with the skill and agents it carries, and links `~/.moai/path/moai` to that copy. The backups v3 made (`moai.backup.<unix>`) are never removed; the output names the newest one and the command that puts it back. Four things stop it short:
+## Updating from inside v3 does not reach v4
 
-- The old path cannot be replaced by a link: v4 stays at the old path, the install still finishes, and the output gives the reason and the command that links it by hand.
-- A path it would write (or a folder above it) is a link, cannot be written, or an installed `bin/moai` of that version differs from the running binary: it writes nothing outside its own stage folder and prints the install command `curl -fsSL https://adk.mo.ai.kr/install.sh | sh`.
-- The link rename fails, or the link read back does not name the new version: the previous `~/.moai/path/moai` stays as it was, only what this run created is removed, and the install command is printed.
-- `~/.moai` still holds v3 files: nothing settles and nothing in `~/.moai` changes. It prints `moai update --confirm-home <token>` together with the install command; that clean-up is the second question's step, described above.
+The v3 `moai update` does not fetch v4. v4 releases are published with `--latest=false`, so the Go edition's updater keeps its own latest, and no update from inside v3 brings v4. v4 comes only from a new install:
+
+1. Run the installer script (`install.sh`; `install.ps1` on Windows). It installs and links v4.
+2. Answer the installer's question about the v3 file on your PATH. A yes stops the v3 processes that run from that file (SIGTERM) and renames the file to `moai.v3-backup-<UTC>`; the section above describes both steps.
+3. Run `moai update` in each project (or `/moai update` in a host session) to move the project's v3 `.moai/` (the plan comes first and writes nothing).
 
 ## The state folder rule
 

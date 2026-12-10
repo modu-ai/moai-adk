@@ -40,7 +40,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 ### 当这台机器上已有 v3 时
 
-如果 PATH 上第一个 `moai` 是 v3，安装脚本会问两个问题，每个问题都先展示回答“是”之后要做的事：用 SIGTERM（从不用 SIGKILL）停止正在运行的 v3 进程，并把 v3 文件重命名为 `moai.v3-backup-<UTC>`；再把 Go 世代的 `~/.moai` 移入备份。它不删除任何东西，并打印撤销每一步的命令。细节，以及经 v3 的 `moai update` 进入的另一条路径，见[从 v3.x 迁移到 v4.x](docs-site/src/content/docs/zh/start/migrate-from-go.md)。
+如果 PATH 上第一个 `moai` 是 v3，安装脚本会问两个问题，每个问题都先展示回答“是”之后要做的事：用 SIGTERM（从不用 SIGKILL）停止正在运行的 v3 进程，并把 v3 文件重命名为 `moai.v3-backup-<UTC>`；再把 Go 世代的 `~/.moai` 移入备份。它不删除任何东西，并打印撤销每一步的命令。细节，以及 v3 的 `moai update` 不会带来 v4、v4 只能通过全新安装得到的说明，见[从 v3.x 迁移到 v4.x](docs-site/src/content/docs/zh/start/migrate-from-go.md)。
 
 ### 用 z.ai GLM 降低成本
 
