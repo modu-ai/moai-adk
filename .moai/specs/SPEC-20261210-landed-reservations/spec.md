@@ -90,4 +90,21 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤 작성)
+2026-12-10~11, 이 워크트리(`.claude/worktrees/c953-landed-releases`, 브랜치 `task/landed-releases-20261210`)에서 측정했어요. 슬라이스: SPEC 초안 `a2b5226854` → 승인 전사 `56b50f4bb5` → 스캔 필터 `5241570233`(진짜 RED 관측 — 랜딩된 카드가 resume되고 공지가 2를 셈) → 랜딩 해제 `34e52cc7f9` → finish/reopen 핀 `d37129edb0` → 리더 명령+묶음 `1540e41581`+`6dc40ca702`(ops/card.rs는 line-lease 창 안에서 편집·커밋) → 테스트 `d8a6845134` → fmt `39688a4a90`+`4d737734fe` → lint `d0a8f6c82b` → **판정-hold 조건** `3323c7104e`.
+
+- REQ-1·2(스캔 필터): `scan`의 후보 질의에 `NOT EXISTS (… kind = 'card.landed')` 한 절 — 랜딩 기록 있는 카드는 이어받을 후보에서 빠지고 공지는 남은 후보만 세어요. 진짜 RED 관측: 수정 전 랜딩된 C-1이 resume되고 공지가 2를 셌어요(target/c953/red-run3.txt).
+- REQ-3(리더 묶음): `card list --landed-unfinished`가 `landed_awaiting` 배열(카드·landed head·열린 기준 수)을 보여요 — `landed_awaiting`은 workflow.rs의 `landed_awaiting` 판독(이벤트 기반, D-1)이에요.
+- REQ-4·5(랜딩 해제): `reservation::release_at_landing`(랜딩 자체가 권한 — 홀더 울타리·리스 검사 없음, 상태 전환 없음, not-held면 None)과 land.rs 성공 경로의 호출 한 자리(리더 지시대로 좁힘). **결정 보강(노트 14407, 선택지 1)**: 판정이 hold-open한 기준이 남으면(`held_open` 비어 있지 않으면) 예약을 유지해요 — 레인의 작업이 남은 카드를 풀면 레인의 기준 표시가 울타리에 걸리는 것을 check affected가 잡아 리더 결정으로 조건을 더했어요.
+- REQ-6·7(마감·기록): 닫힘은 finish의 기존 경로(예약 해제 포함)가 처리하고, **해제된 카드의 마감**을 위해 `done()`에 released-reservation 경로를 더했어요 — 예약이 `released`이고 세대가 최신이면 홀더 울타리 없이 닫아요(REQ-6). FAIL의 기록은 기존 reopen·새 카드 명령으로 남아요(REQ-7 — reopen은 홀더 리스를 요구하므로 해제된 카드의 FAIL은 새 카드 경로가 맞아요).
+- REQ-8(단일 명령): `card release-landed --by leader`(leader 단어 검사, 단일 트랜잭션 대량 해제, 랜딩 기록 없는 카드는 거절·무변경) — 기존 23장이 마이그레이션 없이 이 명령 한 번으로 풀려요.
+- 기준 1·2: `launcher_resume_cli` 31/31(target/c953/green-run3.txt) · 기준 3: `the_leader_listing_shows_the_landed_unfinished_group` · 기준 4·5: `prop_reservation`의 두 테스트 + `reservation_repair_cli`의 두 테스트(마감·새 카드) · 기준 6: `release_landed_releases_only_the_landed_review_cards`.
+
+측정한 검증(명령과 결과 그대로):
+
+1. `cargo nextest run --locked --offline --test launcher_resume_cli` → `Summary [3.4s] 31 tests run: 31 passed` exit 0 (target/c953/green-run3.txt)
+2. `cargo nextest run --locked --offline --test prop_reservation --test reservation_repair_cli --test launcher_resume_cli` → `Summary [8.1s] 52 tests run: 52 passed` exit 0 (target/c953/targets-run.txt)
+3. `cargo clippy --locked --offline --all-targets -- -D warnings` → exit 0 (target/c953/clippy2.txt, needless_borrow 한 건 수정 커밋 `d0a8f6c82b` 뒤)
+4. `cargo fmt --all -- --check` → exit 0
+5. `env -u CLAUDE_CODE_SESSION_ID moai check affected --card 11fa6e813e…..3323c7104e…` → `result=PASS`, targets=174, 모든 단계 exit 0 (target/c953/check-card4b.txt) — 결정 182 조건(대기열에 v4 카드 검사 없음) 충족 시 실행했어요
+
+not_run: Linux·Windows 실측(첫 릴리스 실행), 실제 23장 해제의 운영 실행(리더가 명령을 돌릴 때).
