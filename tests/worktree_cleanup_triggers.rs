@@ -88,7 +88,7 @@ impl Repo {
     fn bare_path(&self) -> String {
         if cfg!(unix) {
             let bin = self.root.with_file_name("bin");
-            common::git::path_env_with(&[bin])
+            common::git::path_env_with(&[&bin])
         } else {
             common::git::path_env()
         }

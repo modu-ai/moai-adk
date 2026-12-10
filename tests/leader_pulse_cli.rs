@@ -29,7 +29,7 @@ fn run(args: &[&str], dir: &Path) -> (i32, Value, String) {
     let out = Command::new(common::MOAI_BIN)
         .clean_env()
         .env("HOME", dir)
-        .env("PATH", common::git::path_env_with(&[bin]))
+        .env("PATH", common::git::path_env_with(&[&bin]))
         .current_dir(dir)
         .args(args)
         .output()

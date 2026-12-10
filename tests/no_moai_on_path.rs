@@ -94,7 +94,7 @@ impl Fixture {
         if with_decoy {
             common::git::path_env_with(&[&self.decoy, &self.bin])
         } else {
-            common::git::path_env_with(&[self.bin])
+            common::git::path_env_with(&[&self.bin])
         }
     }
 

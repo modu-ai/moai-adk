@@ -303,7 +303,7 @@ fn a_restore_with_the_old_file_time_is_rebuilt() {
         let mut cmd = common::cargo::cargo_at(bin.join("cargo"));
         cmd.args(args)
             .current_dir(p)
-            .env("PATH", common::git::path_env_with(&[bin]))
+            .env("PATH", common::git::path_env_with(&[&bin]))
             .env("HOME", aux.path().join("home"))
             .env("CARGO_HOME", aux.path().join("cargo-home"))
             .env_remove("CARGO_TARGET_DIR")
