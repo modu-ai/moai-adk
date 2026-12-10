@@ -90,9 +90,11 @@ tests/codex_question_tool.rs	0	1
 tests/common/cli.rs	2	1
 tests/common/go_project_real_run.rs	1	6
 tests/common/home.rs	1	11
+tests/common/v3_world.rs	0	18
 tests/context_cli.rs	5	5
 tests/doc_reference_boundaries.rs	1	0
 tests/e2e_host_fixture.rs	1	4
+tests/e2e_v3_to_v4_cli.rs	0	4
 tests/edit_diagnostics_cli.rs	2	0
 tests/empty_parent_prune_cli.rs	2	0
 tests/eval_cli.rs	0	1
