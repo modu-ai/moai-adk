@@ -792,25 +792,18 @@ fn child_exec(
     // the image, and every failure path ends in `_exit`, which cannot return.
     unsafe {
         libc::setsid();
-        // Claim the slave as the controlling terminal. Linux's libc exports the TIOCSCTTY
-        // request and its result is checked: a failed claim leaves the child without a
-        // controlling terminal, which is a broken pty — exit 127, the way `pty.fork`'s child
-        // ends on any failure. Darwin's bindings do not export the request, so its header
-        // value (`_IOR('t', 97, int)` in sys/ttycom.h) is used there, and the claim stays
-        // best-effort like CPython's `pty.fork` child (the result is unchecked): the terminal
-        // the step checks for is the pty fd itself, which is a tty whatever the claim did —
-        // measured on this machine, where the claim fails under a slot's detached session and
-        // the ported launcher tests still pass with the claim unchecked.
-        #[cfg(target_os = "linux")]
-        const TIOCSCTTY: libc::c_ulong = libc::TIOCSCTTY;
-        #[cfg(target_os = "macos")]
-        const TIOCSCTTY: libc::c_ulong = 0x40047461;
-        #[cfg(target_os = "linux")]
-        if libc::ioctl(slave, TIOCSCTTY, std::ptr::null_mut::<libc::c_void>()) < 0 {
+        // Claim the slave as the controlling terminal. libc 0.2.189 exports TIOCSCTTY for
+        // Apple too, so both platforms take the request from the bindings. The result is
+        // checked: a failed claim leaves the child without a controlling terminal, which is
+        // a broken pty — exit 127, the way `pty.fork`'s child ends on any failure.
+        let claimed = libc::ioctl(
+            slave,
+            libc::TIOCSCTTY as libc::c_ulong,
+            std::ptr::null_mut::<libc::c_void>(),
+        );
+        if claimed < 0 {
             libc::_exit(127);
         }
-        #[cfg(target_os = "macos")]
-        let _ = libc::ioctl(slave, TIOCSCTTY, std::ptr::null_mut::<libc::c_void>());
         libc::dup2(slave, libc::STDIN_FILENO);
         libc::dup2(slave, libc::STDOUT_FILENO);
         libc::dup2(slave, libc::STDERR_FILENO);
