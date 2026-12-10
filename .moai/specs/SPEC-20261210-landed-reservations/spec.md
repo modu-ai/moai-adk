@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261210-landed-reservations
 title: "랜딩된 카드가 예약을 쥐지 않아요: 랜딩 시 해제와 레인 경고 정리"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
+approval:
+  by: user
+  at: 2026-12-10
+  basis: "사용자 결정 202-1(랜딩이 예약을 해제)과 결정 131의 위임으로 리더가 추천(기본값, 선택지 1)대로 승인했어요: USER-DECISION 노트 14288, 결정 로그 205행. 대상 SPEC-20261210-landed-reservations revision 1, head a2b5226854870ae950259ab2f8937f82c97693a7. 리더가 이 digest를 moai spec show로 직접 읽었고 레인 agent-gideon이 같은 값을 다시 읽어 옮겨 적었어요."
+  digest: "sha256:d332db7a3582bad6e08fac0367d3b8779b2cf2c0a7c4ba7d86707ce43074ddc7"
 ---
 
 # 랜딩된 카드가 예약을 쥐지 않아요: 랜딩 시 해제와 레인 경고 정리
