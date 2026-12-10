@@ -80,7 +80,7 @@ mod setup_script {
         std::fs::write(&script, SCRIPT).unwrap();
         let env_file = root.join("nextest.env");
         std::fs::write(&env_file, "").unwrap();
-        let path = common::git::path_env_with(&[&root.join("front")]);
+        let path = crate::common::git::path_env_with(&[&root.join("front")]);
         let out = Command::new("/bin/sh")
             .arg(&script)
             .env("PATH", &path)
