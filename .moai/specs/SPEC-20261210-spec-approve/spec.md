@@ -59,3 +59,8 @@ none: 제품 명령 하나가 생기는 일이에요. 사용자 문서나 README
 ## Interview
 
 - Q1: SPEC 승인의 digest 재계산·USER-DECISION 노트·결정 로그·승인 블록을 명령 하나로 묶는 이 SPEC을 승인하나요? → A: 승인(사용자 결정 202-3, 결정 로그 203행 — USER-DECISION 노트 14271의 digest가 이 head에서 같음).
+
+## Result
+
+- 구현(head `6e37da1107de0a498cb99248f821c5bace7125b8`, base `12a3d11f1748f94ace3acc767d4e235f054c8334`): `src/ops/spec.rs`에 `Action::Approve`(digest 불일치 시 `--decision` 없는 호출은 clap 사용법 거절로 먼저 걸림)를 더하고 `src/spec.rs`에 승인 모듈을 새로 썼어요 — 리더 게이트(등록된 리더 항목이 호출 세션을 이름하는지, 재계산 전에 실행) → `git show`로 head의 SPEC을 읽어 approval@2 digest 재계산 → 불일치 시 두 값을 출력하고 아무것도 쓰지 않음 → 일치 시 `decision_log::append` 행 + 카드 USER-DECISION 노트(작성자는 리더 항목 이름) + 답에 승인 블록. `--apply`는 카드 링크로 노트를 찾아 작업트리 SPEC의 frontmatter 닫는 울타리 앞에 블록을 넣고, 트리 digest가 움직였으면 거절하며, 두 번째 호출은 applied:false예요. `src/main.rs`·`src/spec_doc.rs` 변경 없음(연산 레지스트럴 해소, digest 코드 재사용).
+- 검증: `cargo nextest run --locked --offline --no-fail-fast --test spec_approve_cli` 7/7 통과(AC-1 두 개, AC-2 셋, AC-3 두 개 + 카드 링크 조회), 기존 `spec_cli` 21/21 유지, `cargo clippy --locked --offline --lib --test spec_approve_cli -- -D warnings` 클린, `cargo fmt --all` 적용. 가드 뮤턴트 두 개 관측: 리더 게이트 반전 → `ac3_a_non_leader_is_refused_before_any_recompute` 실패 exit 100, digest 비교 반전 → `ac1_a_mismatch_prints_both_digests_and_writes_nothing` 실패 exit 100(뮤턴트 후 바이트 복원 확인). Windows 실측은 다음 세 OS 측정까지 not_run(테스트 파일은 #![cfg(unix)]).
