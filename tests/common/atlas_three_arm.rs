@@ -431,9 +431,7 @@ pub fn run_with_ops(
                         .map(|id| (id.to_string(), row["hits"].clone()))
                 })
                 .collect();
-            let rows = report["tasks"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
+            let rows = report["tasks"].as_array().map_or(&[][..], Vec::as_slice);
             if rows
                 .iter()
                 .any(|row| expected.get(row["id"].as_str().unwrap_or("")) != Some(&row["hits"]))
@@ -449,9 +447,7 @@ pub fn run_with_ops(
             format!("{}\n", dump_json(&artifact, 2, false)),
         )
         .map_err(|error| error.to_string())?;
-        let rows = report["tasks"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
+        let rows = report["tasks"].as_array().map_or(&[][..], Vec::as_slice);
         let tool_calls: u64 = counts.values().filter_map(Value::as_u64).sum();
         let citations: usize = rows
             .iter()
