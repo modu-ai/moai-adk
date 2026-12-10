@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-land-join-private-worktree
 title: "조인 검사의 private 작업장을 기본 체크아웃 밖으로 — 자기 의존성 설치와 실패 폴더 경로 안내"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/land-join-private-worktree-20261210
+approval: {by: user, at: 2026-12-10, basis: "승인 대상은 조인 검사 작업장의 기본 체크아웃 밖 이전(시스템 temp 하위 실행별 폴더), 조인 트리 락파일별 자기 의존성 설치, check_failed 거절의 -failed 폴더 경로 이름 짓기, 바뀐 작업장 정리의 dangerous-path throwaway 실행 — 결정 D-1~D-4 전부 기본값이에요. 사용자 위임 결정 131 절차로 리더가 head f36a9a410f03e895ec3aa62e4782556424c95213의 approval_digest를 moai spec show로 직접 읽고 승인했어요(카드 노트 USER-DECISION 14144). digest는 이 head에서 moai spec show로 다시 읽은 approval_digest이며 리더가 읽은 값과 같아요.", digest: "sha256:2865939b7e1bbe5ecbb045d7a357303a076352e3a86ba68ac901a2f40c174cc0"}
 ---
 
 # 조인 검사의 private 작업장을 기본 체크아웃 밖으로 — 자기 의존성 설치와 실패 폴더 경로 안내
