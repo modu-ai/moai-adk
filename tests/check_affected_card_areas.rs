@@ -3,6 +3,9 @@
 //! test. It takes the targets of the path's table area (`tests/areas.toml`), narrows the library
 //! unit tests to the changed module, and keeps every wide path, the bare run and the lane set as
 //! they were. Temporary git repositories and fake `cargo` and `rustfmt` scripts only.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -302,6 +305,7 @@ fn card_areas_replace_the_full_set() {
 /// AC-2 (REQ-3): a module filter that picks nothing inside the area runs the whole area, and no
 /// card selection is empty.
 #[test]
+#[cfg(unix)]
 fn an_empty_module_filter_runs_the_whole_area() {
     // Eleven targets carry the word `check_pipeline`, but none is in the area `spec` that the first word `check` lists.
     let fx = Fixture::with(&["src/check_pipeline.rs"]);
@@ -353,6 +357,7 @@ fn a_path_without_an_area_adds_no_integration_test() {
 /// AC-4 (REQ-5, REQ-6, REQ-7): the library unit tests follow the changed module; with no changed
 /// library module they stay whole.
 #[test]
+#[cfg(unix)]
 fn the_library_unit_tests_follow_the_changed_module() {
     let fx = Fixture::with(&["src/card/work.rs"]);
     let filter = filterset(&affected(&fx, &["--list", "--card"])).expect("a filterset");
@@ -425,6 +430,7 @@ fn wide_paths_keep_the_full_set() {
 
 /// AC-6 (REQ-9, REQ-10): a card run says why its set is narrow, right after `selection=card`.
 #[test]
+#[cfg(unix)]
 fn the_summary_line_names_why_the_set_is_narrow() {
     let (_tools, path) = fake_path();
     let slots = slot_dir();

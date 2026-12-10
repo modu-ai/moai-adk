@@ -6,6 +6,9 @@
 //!
 //! The words that mark a walking or reading test file are built at run time: this file spells none
 //! of them, so the repository scan table asks nothing of it.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use moai_cli::check_fast::{self, Entry};
@@ -364,6 +367,7 @@ fn line_of<'a>(log: &'a str, needle: &str) -> &'a str {
 /// exempt gets one line that names the file and both places to register it; a registered file, an
 /// exempt file and a file that walks nothing get none.
 #[test]
+#[cfg(unix)]
 fn a_new_walking_test_file_missing_from_the_scan_list_stops_before_the_heavy_steps() {
     let changed = [
         file("check_walk_cli", walker()),
@@ -385,6 +389,7 @@ fn a_new_walking_test_file_missing_from_the_scan_list_stops_before_the_heavy_ste
 /// `include_bytes!`, and one that opens a checked-in document by its path, each get a line with the
 /// file and the path when no `always` scan covers it; a file an exemption list keeps out gets none.
 #[test]
+#[cfg(unix)]
 fn a_new_reader_without_an_always_scan_stops_before_the_heavy_steps() {
     let changed = [
         file(
@@ -434,6 +439,7 @@ fn a_new_reader_without_an_always_scan_stops_before_the_heavy_steps() {
 /// planned when only the scan list exists and is not planned without a table or without an added
 /// test file.
 #[test]
+#[cfg(unix)]
 fn a_registered_or_exempt_new_test_file_passes_and_the_step_is_planned_only_with_a_table() {
     let tools = fake_tools();
     let good = [
@@ -485,6 +491,7 @@ fn a_registered_or_exempt_new_test_file_passes_and_the_step_is_planned_only_with
 /// `scans` list stops the run with one line that names the file and the error; a readable list
 /// gives no such line for the same range.
 #[test]
+#[cfg(unix)]
 fn a_scan_list_that_cannot_be_read_stops_before_the_heavy_steps() {
     let fresh = [file("check_plain_cli", "fn main() {}\n".to_string())];
     let broken: [(&str, &[u8]); 3] = [
@@ -545,6 +552,7 @@ fn a_table_with_test_targets_selects_the_same_targets_as_the_listed_command() {
 /// the line for an `always` scan whose rule file `tests/<stem>.rs` no check runs, and the line for
 /// a scan list that cannot be read. The cases are the ones the tests above already print them for.
 #[test]
+#[cfg(unix)]
 fn a_rule_file_without_a_check_names_test_targets() {
     let nocheck = Fixture::new(ALL, &[file("check_nocheck_cli", reader())]);
     let log = stopped_log(&nocheck);

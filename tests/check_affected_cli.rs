@@ -700,6 +700,24 @@ fn a_program_that_cannot_start_is_127_and_a_refused_slot_keeps_its_code() {
     );
 }
 
+/// C-977: the failure class the `cfg(unix)` tests above leave out on Windows. A fake tool that is an
+/// extensionless sh script cannot be started there, so its step ends 127 (a program that cannot
+/// start) and the run stops at the first cheap step, with the fake never having run.
+#[cfg(windows)]
+#[test]
+fn a_fake_tool_that_windows_cannot_start_ends_its_step_127_and_stops_the_run() {
+    let fx = Fixture::new(false, &[("src/update_models.rs", "// b\n")]);
+    let tools = Tools::new(&["cargo", "rustfmt"]);
+    let slots = slot_dir();
+    let slot = slots.path().to_string_lossy().to_string();
+    let (ok, r) = affected(&fx, &["--slot-dir", slot.as_str()], Some((&tools, "")));
+    assert!(ok, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.contains(" fmt=127 "), "{line}");
+    assert!(line.ends_with(" stopped_at=fmt result=FAIL"), "{line}");
+    assert_eq!(tools.calls_text(), "", "the fake cargo must not have run");
+}
+
 #[test]
 fn a_checkout_that_is_not_the_head_runs_nothing() {
     let fx = Fixture::new(false, &[("src/update_models.rs", "// b\n")]);

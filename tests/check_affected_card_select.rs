@@ -2,6 +2,9 @@
 //! change reaches (its changed or added tests, the tests that name a changed module, the touched
 //! scans) and falls back to the full set for a path whose effect is not clear. Temporary git
 //! repositories and fake `cargo` and `rustfmt` scripts only.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -357,6 +360,7 @@ fn slot_dir() -> tempfile::TempDir {
 }
 
 #[test]
+#[cfg(unix)]
 fn receipt_a_card_run_writes_selection_card_and_a_wide_fallback_writes_none() {
     let (_tools, path) = fake_path();
     let slots = slot_dir();

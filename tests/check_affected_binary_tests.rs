@@ -4,6 +4,9 @@
 //! files, a changed file under `tools/` reaches the tests that hold its path, and a test file may
 //! declare a path whose change selects it. The selection is read from the built binary (`--list`)
 //! in temporary git repositories with a temporary HOME; the real repository is only read.
+// C-977: the fake `cargo` of this file is an extensionless sh script that Windows cannot start, so
+// the tests that need it to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use common::home::TempHome;
@@ -571,6 +574,7 @@ fn the_missed_binary_tests_of_this_repository_are_selected() {
 // The two guards of the state folder spelling read every Rust source file, so a change of any one
 // of them can break them while no test names the changed module.
 #[test]
+#[cfg(unix)]
 fn a_source_change_selects_the_state_folder_spelling_guards() {
     let real = Path::new(env!("CARGO_MANIFEST_DIR"));
     let repo = Repo::of_this_repository();
@@ -681,6 +685,7 @@ fn a_tools_change_selects_the_tests_that_name_the_path() {
 
 // SPEC-20261126-affected-binary-tests AC-10
 #[test]
+#[cfg(unix)]
 fn a_source_change_in_a_scan_scope_selects_its_library_tests() {
     let repo = Repo::init();
     // Four scans with a library check, none of whose rule files the changes below touch: a named
@@ -783,6 +788,7 @@ fn every_command_file_is_named_like_a_listed_command() {
 
 // SPEC-20261126-affected-binary-tests AC-11
 #[test]
+#[cfg(unix)]
 fn a_declared_path_change_selects_the_test_that_names_it() {
     let repo = Repo::init();
     let shared = format!("{DECLARATION}data/shared.txt");
