@@ -3826,8 +3826,10 @@ fn run_program() -> ExitCode {
                     moai_cli::ui_summary::OutputMode::Quiet => {}
                     mode => {
                         let painter = match mode {
-                            moai_cli::ui_summary::OutputMode::Plain => moai_cli::ui::Painter::plain()
-                                .with_lang(moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stdout)),
+                            moai_cli::ui_summary::OutputMode::Plain => {
+                                moai_cli::ui::Painter::plain()
+                                    .with_lang(moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stdout))
+                            }
                             _ => stdout_painter(),
                         };
                         let columns = moai_cli::ui::width(

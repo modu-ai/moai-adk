@@ -656,9 +656,7 @@ fn object_table(
     let mut widths: Vec<usize> = heads.iter().map(|h| width(h)).collect();
     for row in rows {
         for (i, h) in heads.iter().enumerate() {
-            widths[i] = widths[i].max(width(&table_cell(
-                row.get(*h).unwrap_or(&Value::Null),
-            )));
+            widths[i] = widths[i].max(width(&table_cell(row.get(*h).unwrap_or(&Value::Null))));
         }
     }
     if widths.iter().sum::<usize>() + gaps > columns {
@@ -686,7 +684,10 @@ fn object_table(
                 Msg::MoreRows,
                 &[
                     ("ellipsis", "..."),
-                    ("count", &(rows.len() - crate::ui_summary::MAX_ROWS).to_string()),
+                    (
+                        "count",
+                        &(rows.len() - crate::ui_summary::MAX_ROWS).to_string(),
+                    ),
                 ],
             ));
             break;
@@ -748,10 +749,7 @@ fn digest_block(result: &Value, painter: &crate::ui::Painter) -> Option<String> 
             crate::ui::Token::Strong,
             &format!("moai {} {}", cmd, painter.text(Msg::SameArguments))
         ),
-        painter.paint(
-            crate::ui::Token::Strong,
-            &format!("--plan-digest {digest}")
-        ),
+        painter.paint(crate::ui::Token::Strong, &format!("--plan-digest {digest}")),
     ))
 }
 
