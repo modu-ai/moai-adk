@@ -1285,6 +1285,11 @@ fn launch(
     // one name; the refusal happens before anything else reads the name, so a disagreeing run
     // starts nothing.
     o.name = collapsed_session_name(&o.name_occurrences)?;
+    // SPEC-20261210-launcher-name-ownership REQ-10: the name the caller gave themselves, read
+    // before any resume handling derives or picks one — only a `--name`/`-n` spelling renames
+    // a resumed conversation's registry entry; a lane-shaped resume id and the automatic pick
+    // do not.
+    let explicit_name = o.name.clone();
     // REQ-12: both role flags, or a PROMPT beside one, are refused before anything starts.
     if o.leader && o.agent {
         return Err("`-l` (--leader) and `-a` (--agent) cannot be used together: start one session for each".into());
@@ -1336,7 +1341,15 @@ fn launch(
         };
         if let Some(form) = form {
             let cli = if host == "glm" { "glm" } else { "cc" };
-            return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had"));
+            // REQ-10: an id resume can rename the conversation's registry entry by naming a
+            // different free name; the picker and `--continue` name no conversation the
+            // launcher could look up, so for them only the recorded name works.
+            let rename = if matches!(resume, moai_cli::session::Resume::Id(_)) {
+                ", or another free name to rename its registry entry"
+            } else {
+                ""
+            };
+            return Err(format!("a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a {form} --name agent-<name>` with the name that conversation had{rename}"));
         }
     }
     // SPEC-20261209-lane-name-resume: what a `-a` launch reads of the card ledger before it
@@ -1404,6 +1417,30 @@ fn launch(
                 plan_lane(&home, &here, without_holder_names(&here, picked)?)?
             }
         };
+        // SPEC-20261210-launcher-name-ownership REQ-10, REQ-11 (AC-5): a `-a` resume that names
+        // the conversation with an explicit `--name`/`-n` different from the name its registry
+        // entry records renames that entry and resumes under the new name — the card
+        // reservation is the ownership, not the name (D-5), so the ledger is untouched. A new
+        // name another project owns or a launcher holds refused above in `plan_fixed` without
+        // renaming (REQ-11); one another entry of this clone holds, and a name the registry
+        // rules refuse, refuse in the rename itself, also without renaming. Only an id resume
+        // names a conversation the launcher can look up (the picker and `--continue` do not),
+        // a resume no entry records has no recorded name to compare, and the dry run renames
+        // nothing, like every write of a launch.
+        if o.agent && !o.dry_run && explicit_name.is_some() {
+            if let Some(moai_cli::session::Resume::Id(id)) = &resume {
+                if let Ok(recorded) = moai_cli::lane_registry::launcher_trace_of_session(&here, id)
+                {
+                    if recorded.name != plan.name {
+                        moai_cli::lane_registry::rename_session(&here, id, &plan.name)?;
+                        eprintln!(
+                            "moai: renamed {} to {} (the card reservation stays)",
+                            recorded.name, plan.name
+                        );
+                    }
+                }
+            }
+        }
         // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME
         // refuses the launch here, before the first launch initializes the folder. A preview and
         // a name that takes no lock answer as before.
