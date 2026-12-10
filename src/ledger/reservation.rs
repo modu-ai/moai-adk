@@ -1561,7 +1561,14 @@ pub fn release_at_landing(
     card_id: i64,
     by: &str,
     head: &str,
+    held_open: &[i64],
 ) -> Result<Option<Reservation>, LedgerError> {
+    // Decision 202-1's letter (note 14407): a landing whose PASS verdict holds criteria
+    // open leaves lane work behind — the reservation stays `held` so the lane can mark its
+    // criteria; only a card whose remaining criteria are verification-only releases.
+    if !held_open.is_empty() {
+        return Ok(None);
+    }
     w.with_write_tx(|tx, now| {
         let generation: i64 = tx
             .query_row(

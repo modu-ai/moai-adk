@@ -1342,10 +1342,17 @@ fn land_inner(
     // criteria remain) releases its held reservation — the landed head is the release's own
     // authority (decision 202-1) — so no other card's take, scope or check collides with the
     // released paths. A closed card's reservation the close released already. A release
-    // error does not undo the landing: the answer names it and the leader reads it.
+    // error does not undo the landing: the answer names it and the leader reads it. A
+    // landing whose verdict holds criteria open keeps the reservation (note 14407: the
+    // lane's work remains) — only a verification-only remainder releases.
     let reservation_release = if !done.closed {
-        match crate::ledger::reservation::release_at_landing(&mut ledger, card_id, req.by, req.head)
-        {
+        match crate::ledger::reservation::release_at_landing(
+            &mut ledger,
+            card_id,
+            req.by,
+            req.head,
+            &held,
+        ) {
             Ok(released) => {
                 json!({ "released": released.is_some(), "error": Value::Null })
             }

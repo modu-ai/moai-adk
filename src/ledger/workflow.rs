@@ -1795,6 +1795,28 @@ pub fn done(
     generation: i64,
     landing: Option<Landing>,
 ) -> Result<Moved, WorkflowError> {
+    // SPEC-20261210-landed-reservations REQ-6: a card whose landing released its reservation
+    // closes without one — the landing is the close's own authority (D-2), so the holder
+    // fence does not apply when the reservation is already `released` and the offered
+    // generation is the card's newest (the same staleness check the fence makes).
+    let released = match reservation::current(w.conn(), card_id)? {
+        Some(r) => r.generation == generation && r.status == "released",
+        None => false,
+    };
+    if released {
+        return w
+            .with_write_tx(|tx, now| {
+                Ok(close_body(
+                    tx,
+                    now,
+                    card_id,
+                    holder,
+                    generation,
+                    landing.as_ref(),
+                ))
+            })
+            .map_err(WorkflowError::from)?;
+    }
     reservation::fenced(
         w,
         "done",
@@ -1803,23 +1825,45 @@ pub fn done(
         generation,
         false,
         |tx, now, _| {
-            let from = card_state(tx, card_id)?;
-            if from != "review" {
-                return Ok(Err(WorkflowError::WrongState {
-                    card_id,
-                    state: from,
-                    needs: "review",
-                    action: "closed",
-                }));
-            }
-            // The three rules of `card_done_guard`, in its order and with its sentences.
-            let count = |sql: &str| -> Result<i64, LedgerError> {
-                Ok(tx.query_row(sql, [card_id], |r| r.get(0))?)
-            };
-            let refusal = if count(
-                "SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'met'",
-            )? == 0
-            {
+            Ok(close_body(
+                tx,
+                now,
+                card_id,
+                holder,
+                generation,
+                landing.as_ref(),
+            ))
+        },
+    )?
+}
+
+/// The close body of [`done`]: the state check, the three close rules, the `done` write and
+/// the reservation release, the `card.done` event and the cleanup request — one transaction's
+/// worth, shared by the holder-fenced close and the released-reservation close.
+fn close_body(
+    tx: &rusqlite::Connection,
+    now: i64,
+    card_id: i64,
+    holder: &str,
+    generation: i64,
+    landing: Option<&Landing>,
+) -> Result<Moved, WorkflowError> {
+    {
+        let from = card_state(tx, card_id)?;
+        if from != "review" {
+            return Err(WorkflowError::WrongState {
+                card_id,
+                state: from,
+                needs: "review",
+                action: "closed",
+            });
+        }
+        // The three rules of `card_done_guard`, in its order and with its sentences.
+        let count = |sql: &str| -> Result<i64, LedgerError> {
+            Ok(tx.query_row(sql, [card_id], |r| r.get(0))?)
+        };
+        let refusal =
+            if count("SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'met'")? == 0 {
                 Some("cannot close: the card has no acceptance criterion that is met")
             } else if count("SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'open'")?
                 > 0
@@ -1828,53 +1872,54 @@ pub fn done(
             } else if landing.is_none()
                 && count(
                     "SELECT count(*) FROM card_link WHERE from_card = ?1 AND kind = 'pr' \
-                     AND state = 'active' AND pr_state = 'merged'",
+                 AND state = 'active' AND pr_state = 'merged'",
                 )? == 0
             {
                 Some("cannot close: no merged pull request is linked")
             } else {
                 None
             };
-            if let Some(why) = refusal {
-                return Ok(Err(WorkflowError::NotClosable(why.to_string())));
-            }
-            tx.execute(
-                "UPDATE card SET state = 'done', closed_at = ?2, updated_at = ?2 WHERE card_id = ?1",
-                params![card_id, now],
-            )?;
-            tx.execute(
-                "UPDATE reservation SET status = 'released', updated_at = ?1 \
-                 WHERE card_id = ?2 AND generation = ?3",
-                params![now, card_id, generation],
-            )?;
-            reservation::add_event(
-                tx,
-                now,
-                holder,
-                card_id,
-                "card.done",
-                &json!({
-                    "from": from, "generation": generation, "closed_at": now,
-                    "mflow": landing.as_ref().map(|l| json!({"head": l.head, "tip": l.tip})),
-                }),
-            )?;
-            // The cleanup request goes in the transaction that closes the card
-            // (SPEC-20261123-cleanup-outbox REQ-1).
-            super::cleanup_outbox::record_request(tx, now, holder, card_id, "done")?;
-            let reservation =
-                reservation::load_reservation(tx, card_id, generation)?.ok_or_else(|| {
-                    LedgerError::Sql("the closed card's reservation cannot be read".into())
-                })?;
-            Ok(Ok(Moved {
-                card_id,
-                from,
-                state: "done".to_string(),
-                rev: card_rev(tx, card_id)?,
-                closed_at: Some(now),
-                reservation,
-            }))
-        },
-    )?
+        if let Some(why) = refusal {
+            return Err(WorkflowError::NotClosable(why.to_string()));
+        }
+        tx.execute(
+            "UPDATE card SET state = 'done', closed_at = ?2, updated_at = ?2 WHERE card_id = ?1",
+            params![card_id, now],
+        )
+        .map_err(|e| LedgerError::Sql(e.to_string()))?;
+        tx.execute(
+            "UPDATE reservation SET status = 'released', updated_at = ?1 \
+             WHERE card_id = ?2 AND generation = ?3",
+            params![now, card_id, generation],
+        )
+        .map_err(|e| LedgerError::Sql(e.to_string()))?;
+        reservation::add_event(
+            tx,
+            now,
+            holder,
+            card_id,
+            "card.done",
+            &json!({
+                "from": from, "generation": generation, "closed_at": now,
+                "mflow": landing.as_ref().map(|l| json!({"head": l.head, "tip": l.tip})),
+            }),
+        )?;
+        // The cleanup request goes in the transaction that closes the card
+        // (SPEC-20261123-cleanup-outbox REQ-1).
+        super::cleanup_outbox::record_request(tx, now, holder, card_id, "done")?;
+        let reservation =
+            reservation::load_reservation(tx, card_id, generation)?.ok_or_else(|| {
+                LedgerError::Sql("the closed card's reservation cannot be read".into())
+            })?;
+        Ok(Moved {
+            card_id,
+            from,
+            state: "done".to_string(),
+            rev: card_rev(tx, card_id)?,
+            closed_at: Some(now),
+            reservation,
+        })
+    }
 }
 
 // ---- finish ------------------------------------------------------------------------------------
