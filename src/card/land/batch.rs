@@ -861,36 +861,11 @@ impl<'a> Checker<'a> {
             Some(program) => {
                 // The log may already hold the install of this run, so the check's own output
                 // is appended, never truncated (REQ-5).
-                let file = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&log)
-                    .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()));
-                match file {
-                    Err(e) => Err(e),
-                    Ok(file) => {
-                        let again = file
-                            .try_clone()
-                            .map_err(|e| format!("check_not_started: {e}"));
-                        match again {
-                            Err(e) => Err(e),
-                            Ok(again) => Command::new(program)
-                                .arg(&range)
-                                .current_dir(&work)
-                                .stdin(Stdio::null())
-                                .stdout(file)
-                                .stderr(again)
-                                .status()
-                                .map(|s| s.code().unwrap_or(1))
-                                .map_err(|e| {
-                                    format!(
-                                        "check_not_started: {} cannot run: {e}",
-                                        program.display()
-                                    )
-                                }),
-                        }
-                    }
-                }
+                run_logged(program, &[range.as_str()], &work, &log).and_then(|started| {
+                    started.map(|s| s.code().unwrap_or(1)).map_err(|e| {
+                        format!("check_not_started: {} cannot run: {e}", program.display())
+                    })
+                })
             }
             None => {
                 let opts = wide_options();
@@ -977,8 +952,8 @@ fn install_command(root: &Path) -> Option<(&'static str, &'static str, &'static 
 
 /// The tests' seam for the install command (REQ-5): the one place that reads it, and a release
 /// build does not read the variable at all, like the check seams of `ops/card.rs`. The command
-/// line has no flag for it. When it names a program, that program replaces the whole install
-/// command, arguments included, and runs at the workshop root.
+/// line has no flag for it. When it names a program, that program replaces the install tool and
+/// runs at the workshop root with the lockfile's arguments.
 fn install_seam() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     {
@@ -988,6 +963,34 @@ fn install_seam() -> Option<PathBuf> {
     {
         None
     }
+}
+
+/// Starts `program` with `args` in `dir`, its output appended to `log` (created when missing), and
+/// waits for it. The one process this file starts, as the landing boundary scan allows: the check
+/// program and the dependency install of the workshop both run through it. The outer `Err` is a
+/// log that cannot be written, the inner one a program that cannot start; each caller words its
+/// own refusal.
+fn run_logged(
+    program: &Path,
+    args: &[&str],
+    dir: &Path,
+    log: &Path,
+) -> Result<std::io::Result<std::process::ExitStatus>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()))?;
+    let again = file
+        .try_clone()
+        .map_err(|e| format!("check_not_started: {e}"))?;
+    Ok(Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(file)
+        .stderr(again)
+        .status())
 }
 
 /// Installs the join tree's dependencies at the workshop root `work`, before the check, while the
@@ -1000,27 +1003,12 @@ fn install_dependencies(work: &Path, log: &Path) -> Result<()> {
         return Ok(());
     };
     let program = install_seam().unwrap_or_else(|| PathBuf::from(tool));
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log)
-        .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()))?;
-    let again = file
-        .try_clone()
-        .map_err(|e| format!("check_not_started: {e}"))?;
-    let status = Command::new(&program)
-        .args(args)
-        .current_dir(work)
-        .stdin(Stdio::null())
-        .stdout(file)
-        .stderr(again)
-        .status()
-        .map_err(|e| {
-            format!(
-                "check_not_started: the join tree holds {lock}, and the install with {tool} \
-                 does not start: {e}; nothing was landed"
-            )
-        })?;
+    let status = run_logged(&program, args, work, log)?.map_err(|e| {
+        format!(
+            "check_not_started: the join tree holds {lock}, and the install with {tool} \
+             does not start: {e}; nothing was landed"
+        )
+    })?;
     match status.code() {
         Some(0) => Ok(()),
         Some(code) => Err(format!(
