@@ -266,6 +266,21 @@ impl World {
         );
     }
 
+    /// A READY note in the exact shape `card submit` writes: `base: <40hex>` on its own
+    /// line, then the branch and tier (src/card/submit.rs).
+    fn ready_submit_form(&self, card: i64, base: &str, head: &str) {
+        self.sql(
+            "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
+             VALUES (?1, 'report', 'agent-1', 'local', ?2, 1000)",
+            rusqlite::params![
+                card,
+                format!(
+                    "LANE-READY-INTEGRATION C-{card} head={head}\nbase: {base}\nbranch: card/x\ntier: 1\nchecks passed"
+                )
+            ],
+        );
+    }
+
     /// A `card.offer` event of the card: the holder offered it to `to`, who never accepted, so no
     /// reservation row names `to` (an offer moves no reservation row).
     fn offer_event(&self, card: i64, to: &str, kind: &str) {
@@ -752,6 +767,58 @@ fn ac5_the_read_command_writes_nothing_and_a_card_without_a_ready_note_says_so()
         "the read command wrote a note"
     );
     assert!(w.assignments(2).is_empty());
+}
+
+/// C-942 (REQ-1, REQ-2): a READY note in the form `card submit` writes — `base: <40hex>` on
+/// its own line — reads the base, so the lanes beside the author come back as candidates
+/// instead of every lane being dropped as `range_unreadable`; the older `base=<40hex>` form
+/// keeps answering the same.
+#[test]
+fn a_submit_form_ready_note_yields_candidates_and_the_equals_form_keeps_working() {
+    let w = World::new();
+    w.lane("agent-1", S_ONE);
+
+    let head = w.commit(None);
+    w.card(1, "review");
+    w.reserve(1, 1, S_AUTHOR, "held_for_review");
+    w.ready_submit_form(1, &w.base, &head);
+    let v = w.answer(1);
+    assert_eq!(
+        v["range_note"],
+        Value::Null,
+        "the submit-form base is read: {v}"
+    );
+    let names: Vec<&str> = v["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["lane"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"agent-1"),
+        "a lane beside the author is a candidate: {v}"
+    );
+
+    let head2 = w.commit(None);
+    w.card(2, "review");
+    w.reserve(2, 1, S_AUTHOR, "held_for_review");
+    w.ready(2, &w.base, &head2);
+    let older = w.answer(2);
+    assert_eq!(
+        older["range_note"],
+        Value::Null,
+        "the older form keeps its base: {older}"
+    );
+    let older_names: Vec<&str> = older["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["lane"].as_str())
+        .collect();
+    assert!(
+        older_names.contains(&"agent-1"),
+        "the older form keeps its candidates: {older}"
+    );
 }
 
 /// AC-5 (REQ-5): the subcommand `moai card auditor-candidates <card>` prints the same answer as the
