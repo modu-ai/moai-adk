@@ -268,8 +268,9 @@ fn normalize_home(canonical_home: &Path, canonical_exe: &Path) -> Result<String>
 /// Windows (SPEC-20261209-install-verbatim-path REQ-1): the device form (`\\?\C:\...`) loses
 /// the prefix, the UNC form (`\\?\UNC\srv\share\...`) keeps its leading double backslash.
 /// Any other path returns unchanged, so the receipt validates ordinary rooted paths and two
-/// spellings of one location strip to one string (REQ-2).
-fn plain_windows_path(path: &str) -> std::borrow::Cow<'_, str> {
+/// spellings of one location strip to one string (REQ-2). Shared with the other product
+/// sites that hand a canonicalized path to git or compare it against one (C-893).
+pub(crate) fn plain_windows_path(path: &str) -> std::borrow::Cow<'_, str> {
     if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
         // The leading two backslashes are the UNC form's own; only `?\UNC\` goes.
         return std::borrow::Cow::Owned(format!(r"\\{rest}"));

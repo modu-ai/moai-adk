@@ -107,6 +107,15 @@ fn null_device() -> &'static str {
     }
 }
 
+/// One canonicalize output as a plain path. On Windows the device/UNC verbatim prefixes
+/// the canonical form carries reach git's own argument handling here (the scratch under a
+/// verbatim temporary root made `git init --bare --template` fail with cannot mkdir —
+/// release run 48398445067, C-893 R-E), so the prefix goes before any path leaves this
+/// file; on POSIX the canonical form has no prefix and the path is unchanged.
+fn plain(path: PathBuf) -> PathBuf {
+    PathBuf::from(crate::install::plain_windows_path(&path.to_string_lossy()).into_owned())
+}
+
 /// Strip all caller Git variables, including object redirects, config injection, exec
 /// paths, alternate stores and tracing. Never mutate the process environment or cwd.
 /// Also used by `review-package` (#2614), whose bytes must not depend on the caller.
@@ -194,8 +203,10 @@ fn source_boundaries(project: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !path.is_absolute() {
         return Err(malformed("relative common directory"));
     }
-    let common = fs::canonicalize(path)
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve common directory: {e}"))?;
+    let common = plain(
+        fs::canonicalize(path)
+            .map_err(|e| format!("audit delta I/O failed: cannot resolve common directory: {e}"))?,
+    );
     let worktree =
         if bare {
             None
@@ -211,9 +222,9 @@ fn source_boundaries(project: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
             if !path.is_absolute() {
                 return Err(malformed("relative worktree root"));
             }
-            Some(fs::canonicalize(path).map_err(|e| {
+            Some(plain(fs::canonicalize(path).map_err(|e| {
                 format!("audit delta I/O failed: cannot resolve worktree root: {e}")
-            })?)
+            })?))
         };
     Ok((common, worktree))
 }
@@ -565,14 +576,21 @@ pub fn inspect(project: &Path, request: Request) -> Result<Report> {
             ));
         }
     }
-    let project = fs::canonicalize(project)
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve project: {e}"))?;
+    let project = plain(
+        fs::canonicalize(project)
+            .map_err(|e| format!("audit delta I/O failed: cannot resolve project: {e}"))?,
+    );
     let (common, worktree) = source_boundaries(&project)?;
-    let objects_dir = fs::canonicalize(common.join("objects"))
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve object directory: {e}"))?;
+    let objects_dir = plain(
+        fs::canonicalize(common.join("objects")).map_err(|e| {
+            format!("audit delta I/O failed: cannot resolve object directory: {e}")
+        })?,
+    );
     let objects = alternates_path(&objects_dir)?;
-    let temp_root = fs::canonicalize(std::env::temp_dir())
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve temporary root: {e}"))?;
+    let temp_root = plain(
+        fs::canonicalize(std::env::temp_dir())
+            .map_err(|e| format!("audit delta I/O failed: cannot resolve temporary root: {e}"))?,
+    );
     // Guard the passed directory itself as well: with `core.worktree` pointing at
     // another folder, --show-toplevel is that folder (not an ancestor of PROJECT)
     // and --git-common-dir is PROJECT/.git, so a temporary root under PROJECT
