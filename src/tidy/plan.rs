@@ -187,11 +187,17 @@ fn entry_item(e: &Entry) -> Planned {
 /// The project of a reports item (D-1): its first path segment under the reports folder
 /// (`reports/<project>/<file>`); `None` for a file directly in the folder.
 fn project_of(path: &str) -> Option<&str> {
-    let (kind, rest) = path.split_once('/')?;
+    project_split(path, std::path::is_separator)
+}
+
+/// [`project_of`] with the separator test given: a plan names its paths with the platform's own
+/// separator, so on Windows `reports\<project>\<file>` splits like the `/` spelling does.
+fn project_split(path: &str, separator: fn(char) -> bool) -> Option<&str> {
+    let (kind, rest) = path.split_once(separator)?;
     if kind != "reports" {
         return None;
     }
-    let (project, rest) = rest.split_once('/')?;
+    let (project, rest) = rest.split_once(separator)?;
     if project.is_empty() || rest.is_empty() {
         None
     } else {
@@ -301,9 +307,26 @@ fn report_item(it: &Item, over: bool, thresholds: &Thresholds, now: u64) -> Plan
 
 #[cfg(test)]
 mod tests {
+    use super::{project_of, project_split};
     use crate::tidy::{run_plan, Options, DEFAULT_ENTRY_LIMIT, DEFAULT_TIME_LIMIT_SECS};
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    /// The project of a report path reads the platform's own separator, so a plan spelled
+    /// `reports\<project>\<file>` on Windows groups by project like the `/` spelling does.
+    #[test]
+    fn the_project_of_a_report_reads_the_separator_of_the_platform() {
+        let windows = |c: char| c == '/' || c == '\\';
+        let unix = |c: char| c == '/';
+        assert_eq!(project_split(r"reports\big\a.md", windows), Some("big"));
+        assert_eq!(project_split("reports/big/a.md", windows), Some("big"));
+        assert_eq!(project_split(r"reports\a.md", windows), None);
+        assert_eq!(project_split(r"other\big\a.md", windows), None);
+        // A backslash is an ordinary name character where it is no separator.
+        assert_eq!(project_split("reports/big/a.md", unix), Some("big"));
+        assert_eq!(project_split(r"reports\big\a.md", unix), None);
+        assert_eq!(project_of("reports/small/n.md"), Some("small"));
+    }
 
     /// SPEC-20261203-update-screen-cleanup AC-1 (REQ-1, D-1): the reports thresholds measure
     /// each project (the first path segment under the folder) apart, so one project over a

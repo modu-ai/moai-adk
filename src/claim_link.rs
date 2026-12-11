@@ -304,9 +304,9 @@ pub fn probe_target(project: &Path, target: &Path, base: &str) -> Result<Probe> 
         ));
     }
     let top = ident["work_tree"].as_str().unwrap_or_default().to_string();
-    let registered = crate::worktree::worktrees(project)?
-        .iter()
-        .any(|e| std::fs::canonicalize(&e.path).is_ok_and(|p| p == Path::new(&top)));
+    let registered = crate::worktree::worktrees(project)?.iter().any(|e| {
+        crate::install::canonical_plain(Path::new(&e.path)).is_ok_and(|p| p == Path::new(&top))
+    });
     if !registered {
         return Err(refuse(
             "not_a_worktree",
@@ -364,7 +364,7 @@ pub fn probe_target(project: &Path, target: &Path, base: &str) -> Result<Probe> 
 /// still resolve, as written otherwise.
 pub fn held_by_other(records: &[ClaimRecord], key: &str, id: &WorktreeId) -> Result<()> {
     let canon = |p: &str| {
-        std::fs::canonicalize(p)
+        crate::install::canonical_plain(Path::new(p))
             .map_or_else(|_| p.to_string(), |c| c.to_string_lossy().into_owned())
     };
     for r in records.iter().filter(|r| r.task_key != key) {
@@ -439,7 +439,7 @@ pub fn mismatch_hint(project: &Path, req: &crate::claim_verify::VerifyRequest) -
         })?;
     let ident = crate::identity::identity_in(project, None).ok()?;
     let this = ident["work_tree"].as_str()?.to_string();
-    let contains = std::fs::canonicalize(&rec.worktree.path)
+    let contains = crate::install::canonical_plain(Path::new(&rec.worktree.path))
         .is_ok_and(|recorded| Path::new(&this).starts_with(recorded));
     if contains {
         return None;

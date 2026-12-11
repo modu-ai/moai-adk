@@ -359,8 +359,13 @@ const SEVERITIES: [&str; 5] = ["error", "warning", "note", "info", "help"];
 
 /// A `path:line[:col]: [severity:] message` line, or `None`.
 pub fn parse_line(line: &str, root: &Path) -> Option<Diagnostic> {
-    let mut parts = line.splitn(4, ':');
-    let path = parts.next()?.trim();
+    // A Windows absolute path starts with `C:\` or `C:/`: its drive colon is no field separator.
+    let drive = drive_prefix_len(line, cfg!(windows));
+    let (head, tail) = line.split_at(drive);
+    let mut parts = tail.splitn(4, ':');
+    let first = parts.next()?;
+    let path = &format!("{head}{first}");
+    let path = path.trim();
     let line_no: u64 = parts.next()?.trim().parse().ok()?;
     let third = parts.next()?;
     let (col, rest) = match third.trim().parse::<u64>() {
@@ -407,6 +412,22 @@ pub fn parse_line(line: &str, root: &Path) -> Option<Diagnostic> {
         severity,
         message: cut_chars(message, MESSAGE_CHARS),
     })
+}
+
+/// The length of a leading drive prefix (`C:` before a `\` or `/`) when `windows`, else 0. Only
+/// a Windows build reads a line this way, so a Unix line keeps its field split.
+fn drive_prefix_len(line: &str, windows: bool) -> usize {
+    let b = line.as_bytes();
+    if windows
+        && b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && matches!(b[2], b'\\' | b'/')
+    {
+        2
+    } else {
+        0
+    }
 }
 
 /// A project-relative path; an absolute path outside the project is not shown.
@@ -556,6 +577,22 @@ fn compose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_prefix_is_skipped_only_when_asked_for_windows() {
+        for line in [r"C:\p\x.ts:2:1: note: n", "c:/p/x.ts:2:1: note: n"] {
+            assert_eq!(drive_prefix_len(line, true), 2, "{line}");
+            // A Unix build never skips: its line splits at the first colon as before.
+            assert_eq!(drive_prefix_len(line, false), 0, "{line}");
+        }
+        for line in ["a.rs:1:1: error: e", "C:x:1:1: e", "C:", "1:\\p:2:1: e", ""] {
+            assert_eq!(drive_prefix_len(line, true), 0, "{line}");
+        }
+        // The split of a Windows-shaped line on a Unix build is unchanged: the path is `C`.
+        if !cfg!(windows) {
+            assert_eq!(parse_line(r"C:\p\x.ts:2:1: note: n", Path::new("/p")), None);
+        }
+    }
 
     #[test]
     fn diagnostic_lines_parse() {
