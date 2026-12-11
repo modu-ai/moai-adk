@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261211-single-session-review
 title: "단일 세션의 리뷰는 에이전트 팀 팀원이 해요: moai가 중립 지시문을 만들고 팀원이 자기 세션 id로 판정해요"
-status: draft
+status: approved
 revision: 3
 created: 2026-12-11
 branch: task/939-single-session-review-20261211
+approval: {by: user, at: 2026-12-11, basis: "리더의 USER-DECISION 노트 14532와 결정 로그 224: 사용자가 리더 채팅에서 직접 승인했고 D-1~D-5는 제안대로예요. 승인 digest는 리더가 노트에 적은 값이고 작성 레인이 같은 head 664bb26da1에서 moai spec show로 같은 값을 읽어 확인하고 옮겨 적었어요.", digest: "sha256:6cf042da64a6ba300a26472a6e3bc04f79e60c079fc89a7ca6b31da02daab0fb"}
 ---
 
 # 단일 세션의 리뷰는 에이전트 팀 팀원이 해요: moai가 중립 지시문을 만들고 팀원이 자기 세션 id로 판정해요
@@ -18,7 +19,7 @@ branch: task/939-single-session-review-20261211
 ## Interview
 
 - Q1: 리더 없는 세션의 리뷰는 어떻게 하나요? → A: 사용자 지시(2026-12-11 13:35 KST) "리더가 없을 경우 자체 리뷰해라. 에이전트 팀 모드로 하기로 하지 않았나?"에 "에이전트 팀 팀원"을 골랐어요. 작성 세션이 팀원을 만들고 팀원이 판정해요(결정 로그 221, 이전 방향인 결정 219의 `claude -p` 세션과 220의 리더 추가는 거둬졌어요).
-- Q2: 에이전트 팀을 어떻게 켜고 권한 모드는 어떻게 하나요? → A: 아직 답이 없어요. Decisions D-1~D-5의 기본값(추천)을 사용자가 확인해요.
+- Q2: 에이전트 팀을 어떻게 켜고 권한 모드는 어떻게 하나요? → A: 사용자가 승인했고 Decisions D-1~D-5는 제안대로예요(결정 로그 224).
 
 ## Docs
 
