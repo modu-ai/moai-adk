@@ -61,6 +61,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod triage;
+
 type Result<T> = std::result::Result<T, String>;
 
 /// The most heads one batch lands (the card says 2 to 4).
@@ -955,6 +957,45 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// What one probe gave (SPEC-20261211-land-batch-triage): its exit and the text its failing tests
+/// are read from.
+pub(super) struct ProbeRun {
+    pub(super) exit: i32,
+    pub(super) text: String,
+}
+
+impl Checker<'_> {
+    /// Runs the check with the test targets `targets` on `join` in the private worktree of the
+    /// batch, which moves to the join like for a check (REQ-4, REQ-11): the delta run of
+    /// SPEC-20261210-land-delta with a selection of nothing but those targets, so the one
+    /// process this file starts is still the check program and the in-process check does the
+    /// rest. A probe is no landing check: its result drops a head and never stands for a
+    /// landing (D-5), and it records no full-set row. `Err` means the probe could not start.
+    pub(super) fn probe(
+        &mut self,
+        check: Option<&Path>,
+        tip: &str,
+        join: &str,
+        seq: usize,
+        targets: &BTreeSet<String>,
+    ) -> Result<ProbeRun> {
+        let selection = crate::check_affected::Selection {
+            rust: targets.clone(),
+            scans: crate::check_affected::Scans::None,
+            areas: std::collections::BTreeMap::new(),
+            units: Vec::new(),
+            whole: BTreeSet::new(),
+            lib_tests: BTreeSet::new(),
+        };
+        let run = self.run(check, tip, join, seq, Some(&selection))?;
+        let text = check::failure_text(run.logs.as_deref(), &run.log).unwrap_or_default();
+        Ok(ProbeRun {
+            exit: run.exit,
+            text,
+        })
+    }
+}
+
 /// One check in a private worktree of its own, removed when the check ended: what `card land-sync`
 /// needs, a single run with nothing to carry over. No full-set record: one head's check is no
 /// batch record (SPEC-20261210-land-delta REQ-4).
@@ -1301,6 +1342,36 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             reused_total += reused_now;
             ran_total += ran_now;
             if exit != 0 {
+                // SPEC-20261211-land-batch-triage: what the failing tests say, read once. A run
+                // whose failures all name the machine is no verdict on a head (REQ-2).
+                let failure = runs
+                    .last()
+                    .and_then(|r| r["log"].as_str())
+                    .and_then(|log| check::failure_text(failed_logs.as_deref(), Path::new(log)));
+                if let Some(text) = failure.as_deref() {
+                    let failed = check::failed_tests(text);
+                    let machine = check::machine_failures(text, &failed);
+                    if !failed.is_empty() && machine.len() == failed.len() {
+                        if let Some(last_run) = runs.last_mut() {
+                            last_run["triage"] = json!({
+                                "failed": triage::show(&failed),
+                                "machine": triage::show(&machine),
+                                "stopped": "check_environment",
+                            });
+                        }
+                        stopped = json!({
+                            "code": "check_environment",
+                            "why": format!(
+                                "every failing test of the check says `{}`: the machine, not a \
+                                 head, failed it, so no head is dropped and nothing landed; free \
+                                 the disk and run the batch again",
+                                check::MACHINE_TEXT
+                            ),
+                            "tests": triage::show(&machine),
+                        });
+                        break 'outer;
+                    }
+                }
                 if set.len() == 1 {
                     let item = set[0].clone();
                     pending.retain(|p| p.name != item.name);
@@ -1345,6 +1416,64 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                             before,
                         });
                         continue;
+                    }
+                }
+                // REQ-4 to REQ-8: no one head owns the failing tests' files, so the failing tests
+                // themselves name the head before the set is halved. The suspect above costs one
+                // check, a probe per head more, so the suspect keeps its place where it names a
+                // head (SPEC-20261206-batch-landing-reuse REQ-11 to REQ-13 stay as they were).
+                if aside.is_none() {
+                    // A log that names no failing test, or a failing test that belongs to no file,
+                    // is no estimate and has nothing to ask a probe about: the set is halved as
+                    // before (REQ-9).
+                    let named = failure.as_deref().filter(|t| {
+                        let failed = check::failed_tests(t);
+                        let machine = check::machine_failures(t, &failed);
+                        let heads: Vec<_> = failed
+                            .into_iter()
+                            .filter(|f| !machine.contains(f))
+                            .collect();
+                        check::every_test_has_a_file(project, &last, &heads)
+                    });
+                    if let Some(text) = named {
+                        match triage::triage(
+                            &mut checker,
+                            project,
+                            req.session,
+                            &branch,
+                            req.check_cmd,
+                            &tip,
+                            &set,
+                            text,
+                            runs.len(),
+                        ) {
+                            triage::Outcome::Environment { why, record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                                stopped = json!({"code": "check_environment", "why": why});
+                                break 'outer;
+                            }
+                            triage::Outcome::Named { drops, record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                                for (item, why) in drops {
+                                    pending.retain(|p| p.name != item.name);
+                                    set.retain(|s| s.name != item.name);
+                                    dropped.push(entry(&item, Some(&why)));
+                                }
+                                if set.is_empty() {
+                                    continue 'outer;
+                                }
+                                continue;
+                            }
+                            triage::Outcome::Fallback { record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                            }
+                        }
                     }
                 }
                 set.truncate(set.len().div_ceil(2));

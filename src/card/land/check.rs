@@ -29,6 +29,7 @@ use crate::ledger::workflow::{self, VerdictEvent};
 use crate::trailers;
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
@@ -651,6 +652,12 @@ fn nextest_failure(line: &str) -> Option<(String, String)> {
 /// The failing tests that the test logs in `folder` report, or `None` when the folder holds no
 /// readable test log.
 pub(super) fn failed_tests_in(folder: &Path) -> Option<Vec<(String, String)>> {
+    test_log_text(folder).map(|text| failed_tests(&text))
+}
+
+/// The text of the test logs in `folder` (every `*test*.log`), or `None` when the folder holds no
+/// readable test log.
+fn test_log_text(folder: &Path) -> Option<String> {
     use std::io::Read;
     let mut text = String::new();
     let mut read_any = false;
@@ -669,7 +676,119 @@ pub(super) fn failed_tests_in(folder: &Path) -> Option<Vec<(String, String)>> {
             text.push('\n');
         }
     }
-    read_any.then(|| failed_tests(&text))
+    read_any.then_some(text)
+}
+
+/// The text a failed run reports its failing tests in (SPEC-20261211-land-batch-triage REQ-1):
+/// the test logs of the kept log folder when there is one, else the run's own log file (the
+/// check program of the test seam writes its tests there). `None` when neither can be read.
+pub(super) fn failure_text(folder: Option<&Path>, log: &Path) -> Option<String> {
+    use std::io::Read;
+    if let Some(text) = folder.and_then(test_log_text) {
+        return Some(text);
+    }
+    let file = std::fs::File::open(log).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_LOG_BYTES).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// What a failing test's output says when the machine, not the head, made it fail: the refusal of
+/// `audit-prep` and the slot to build on a disk under its floor
+/// (`free disk under the floor: limit 10 percent, free 9 percent`).
+pub(super) const MACHINE_TEXT: &str = "free disk under the floor";
+
+/// Whether a trimmed log line is one of nextest's per-test event lines, which end the output
+/// block of the test before it.
+fn nextest_event(line: &str) -> bool {
+    let first = line.split_whitespace().next().unwrap_or("");
+    matches!(
+        first,
+        "TRY"
+            | "FAIL"
+            | "PASS"
+            | "SKIP"
+            | "SLOW"
+            | "LEAK"
+            | "FLAKY"
+            | "TIMEOUT"
+            | "SIGABRT"
+            | "SIGSEGV"
+            | "SIGKILL"
+            | "SIGBUS"
+            | "SIGILL"
+            | "SIGFPE"
+            | "SIGTERM"
+            | "EXECFAIL"
+            | "Starting"
+            | "Summary"
+            | "Canceling"
+            | "Cancelling"
+            | "error:"
+    )
+}
+
+/// The tests of `failed` whose own output carries [`MACHINE_TEXT`] in every output block it has
+/// (SPEC-20261211-land-batch-triage REQ-1). A test with no output block of its own, as the
+/// summary list of failures at the end of a nextest log gives, is a head failure: nothing says
+/// the machine made it fail.
+pub(super) fn machine_failures(log: &str, failed: &[(String, String)]) -> Vec<(String, String)> {
+    use std::collections::BTreeMap;
+    // test -> (output blocks that hold text, blocks that name the machine)
+    let mut seen: BTreeMap<&(String, String), (usize, usize)> = BTreeMap::new();
+    let lines: Vec<&str> = log.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim();
+        let found = nextest_failure(line).and_then(|f| failed.iter().find(|t| **t == f));
+        i += 1;
+        let Some(test) = found else {
+            continue;
+        };
+        let mut block = String::new();
+        while i < lines.len() && !nextest_event(lines[i].trim()) {
+            block.push_str(lines[i]);
+            block.push('\n');
+            i += 1;
+        }
+        if block.trim().is_empty() {
+            continue;
+        }
+        let entry = seen.entry(test).or_insert((0, 0));
+        entry.0 += 1;
+        if block.contains(MACHINE_TEXT) {
+            entry.1 += 1;
+        }
+    }
+    failed
+        .iter()
+        .filter(|t| seen.get(t).is_some_and(|(all, machine)| all == machine))
+        .cloned()
+        .collect()
+}
+
+/// The test targets a probe selects so that it runs the binaries of `failed`
+/// (SPEC-20261211-land-batch-triage REQ-4): the name of `moai::<name>` is a target of its own. The
+/// library and the one binary that runs tests (`moai` and `moai::bin/<name>`) run in every check,
+/// so they add no name. `None` when a binary has no such form, so the batch does not guess which
+/// target to run.
+pub(super) fn probe_targets(failed: &[(String, String)]) -> Option<BTreeSet<String>> {
+    let mut targets: BTreeSet<String> = BTreeSet::new();
+    for (binary, _) in failed {
+        match binary.split_once("::") {
+            None if binary == "moai" => {}
+            Some(("moai", rest)) => match rest.strip_prefix("bin/") {
+                Some(bin) if !bin.is_empty() => {}
+                Some(_) => return None,
+                None if !rest.is_empty() && !rest.contains(['/', ':']) => {
+                    targets.insert(rest.to_string());
+                }
+                None => return None,
+            },
+            _ => return None,
+        }
+    }
+    Some(targets)
 }
 
 /// The paths `head` changed since it left `tip`: against the merge base, so what the tip changed
@@ -716,6 +835,20 @@ fn test_file(project: &Path, commit: &str, binary: &str, test: &str) -> Option<S
     candidates.into_iter().find(|path| exists(path))
 }
 
+/// Whether every test of `failed` belongs to a file of `commit` that [`test_file`] finds. A log
+/// with a test that belongs to no file is no estimate, and the batch halves the set as before
+/// (SPEC-20261206-batch-landing-reuse REQ-12): the triage asks no probe about it either.
+pub(super) fn every_test_has_a_file(
+    project: &Path,
+    commit: &str,
+    failed: &[(String, String)],
+) -> bool {
+    !failed.is_empty()
+        && failed
+            .iter()
+            .all(|(binary, test)| test_file(project, commit, binary, test).is_some())
+}
+
 /// The one head that every failing test points at, or `None`. A test points at a head when the
 /// file it belongs to ([`test_file`], read in `commit`) is among the paths the head changed
 /// (`heads`: the card and the paths of its head). The estimate holds only when every failing test
@@ -760,6 +893,69 @@ pub(super) fn suspect_of(
 #[cfg(test)]
 mod suspect_tests {
     use super::*;
+
+    fn test(binary: &str, name: &str) -> (String, String) {
+        (binary.to_string(), name.to_string())
+    }
+
+    /// SPEC-20261211-land-batch-triage REQ-1: a failing test whose every output block names the
+    /// machine is a machine failure; the list of failures a nextest log ends with has no block of
+    /// its own and counts for nothing.
+    #[test]
+    fn a_test_whose_output_names_the_machine_is_a_machine_failure() {
+        let log = "\
+  TRY 3 FAIL [   0.7s] ( 5/9) moai::audit_prep_cli a_build\n\
+  stderr ───\n\
+    audit-prep refused .claude/worktrees/audit-1: free disk under the floor: limit 10 percent, free 9 percent\n\
+\n\
+  TRY 3 FAIL [   0.1s] ( 6/9) moai::card the_head_one\n\
+  stderr ───\n\
+    assertion failed\n\
+\n\
+  TRY 3 FAIL [   0.7s] ( 5/9) moai::audit_prep_cli a_build\n\
+  TRY 3 FAIL [   0.1s] ( 6/9) moai::card the_head_one\n\
+error: test run failed\n";
+        let failed = failed_tests(log);
+        assert_eq!(failed.len(), 2, "{failed:?}");
+        let machine = machine_failures(log, &failed);
+        assert_eq!(machine, vec![test("moai::audit_prep_cli", "a_build")]);
+    }
+
+    /// A test that fails once with the machine text and once without it is a head failure, and a
+    /// test with no output block at all is too: nothing says the machine made it fail.
+    #[test]
+    fn one_block_without_the_machine_text_makes_a_head_failure() {
+        let log = "\
+  TRY 2 FAIL [   0.7s] moai::x flaky\n\
+    free disk under the floor\n\
+  TRY 3 FAIL [   0.7s] moai::x flaky\n\
+    something else\n\
+  TRY 3 FAIL [   0.7s] moai::x bare\n";
+        let failed = failed_tests(log);
+        assert!(machine_failures(log, &failed).is_empty(), "{failed:?}");
+    }
+
+    /// REQ-4: the probe runs the binaries of the failing tests and no other; a binary it cannot
+    /// name gives no targets at all.
+    #[test]
+    fn the_probe_names_only_the_binaries_of_the_failing_tests() {
+        let failed = vec![
+            test("moai::card", "a::b"),
+            test("moai", "unit::x"),
+            test("moai::card", "c"),
+            test("moai::go_mcp_cli", "d"),
+            test("moai::bin/moai", "e"),
+        ];
+        let got = probe_targets(&failed).unwrap();
+        assert_eq!(
+            got.into_iter().collect::<Vec<_>>(),
+            ["card", "go_mcp_cli"],
+            "the library and the binary run in every check and add no name"
+        );
+        assert_eq!(probe_targets(&[test("other::x", "t")]), None);
+        assert_eq!(probe_targets(&[test("weird", "t")]), None);
+        assert_eq!(probe_targets(&[test("moai::a/b", "t")]), None);
+    }
 
     /// SPEC-20261206-batch-landing-reuse REQ-11: the failing tests are read from nextest lines
     /// (with a retry prefix and the slot column) and from libtest lines, each once.
