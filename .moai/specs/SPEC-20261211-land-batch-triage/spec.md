@@ -107,25 +107,26 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-작성: 2026-12-11 13:21 KST (agent-eve). 구현 head `2677a4e4cf`(SPEC revision 2 승인 `4dcdfb00b2` 위).
+작성: 2026-12-11 14:10 KST (agent-eve). 구현 head `2fd70ec450`(SPEC revision 3 승인 `f14b6549ee` 위, revision 4 문구는 `2c1625b7d4`).
 
 바뀐 곳
-- `src/card/land/check.rs`: 실패 출력 읽기(`failure_text`), 기계 상태 실패 분류(`machine_failures`, 문구 `free disk under the floor`), probe 대상 계산(`probe_targets`).
+- `src/card/land/check.rs`: 실패 출력 읽기(`failure_text`), 기계 상태 실패 분류(`machine_failures`, 문구 `free disk under the floor`), probe 대상 이름(`probe_targets`), 실패한 테스트의 파일 유무(`every_test_has_a_file`). 단위 테스트 3개.
 - `src/card/land/batch/triage.rs`(새 파일): head 단독 probe, 짝 probe, 결과 기록(`triage`).
-- `src/card/land/batch.rs`: 조인 검사 실패 뒤의 분기(`check_environment` 정지, triage 호출, 이름이 안 나오면 오늘의 의심 head 추정과 절반 자르기).
-- `tests/card/card_land_batch_cli.rs`: AC-1~AC-7 테스트 7개. `src/card/land/check.rs` 단위 테스트 3개.
+- `src/card/land/batch.rs`: 조인 검사 실패 뒤의 분기. 순서: 기계 상태만이면 `check_environment` 정지 → 의심 head 하나가 가려지면 오늘 그대로(REQ-13) → 실패한 테스트가 모두 파일이 있으면 probe(REQ-4) → head를 못 가리거나 파일 없는 테스트면 오늘의 절반 자르기(REQ-9). probe는 직접 `cargo`를 띄우지 않고 델타 검사 경로를 좁힌 `Selection`으로 돌려요(랜딩 경계 스캔이 랜딩 파일의 프로세스 실행을 막아요).
+- `tests/card/card_land_batch_cli.rs`: AC-1~AC-7 테스트 7개(가짜 검사 프로그램, 모든 head가 같은 `tests/card/shared.rs`를 더해 한 head의 파일이 아니게 해요).
 
-검증(이 head에서 실제로 실행한 것, heavy slot 안)
-- `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_) or test(card_land_batch_cli::split_)'`: 9개 중 8개 통과, 1개(`triage_mixed_…`)는 테스트 스크립트의 `;` 누락으로 실패(제품 결함 아님). 고친 뒤 `--lib --test card`로 다시 돌려 그 테스트와 단위 테스트 4개(`suspect_tests`) 5개 모두 통과.
-- 새 가드 테스트의 뮤턴트(2개를 한 번에 적용하고 각 테스트를 따로 읽음): 기계 상태 정지 조건을 `false &&`로 막으면 `triage_machine_failure_only_stops_and_drops_nothing`이 실패하고, 짝 실패에서 뒤 head 대신 앞 head를 떨어뜨리면 `triage_pair_failure_drops_the_later_head_and_names_the_earlier`가 실패해요(둘 다 exit 100). 되돌린 뒤 작업 트리는 커밋과 같아요.
-- 컴파일: `cargo check --locked --offline --lib --bin moai` exit 0.
+검증(heavy slot 안에서 실제로 실행한 것)
+- `cargo nextest run --locked --offline --lib --test card --test landcore_boundary_scan -E 'test(card_land_batch_cli) or test(card_land_boundary_cli) or test(suspect_tests) or test(landing_files_start_no_process)'` — 구현 head 코드로 97개 모두 통과(AC-8: 기존 `suspect_*`·`split_*` 포함 수정 없이).
+- 첫 카드 검사(head `d049865d2d`)는 4개 실패(경계 스캔 1, `suspect_*` 2, `card_land_boundary_cli` 1)였고 위 수정으로 모두 고쳤어요. 그 head는 증거가 아니에요.
+- 새 가드 테스트의 뮤턴트(구현 head 이전 `2677a4e4cf`에서 두 개를 한 번에 적용해 각 테스트를 따로 읽음; 두 가드 줄은 그 뒤로 그대로예요): 기계 상태 정지 조건을 `false &&`로 막으면 `triage_machine_failure_only_stops_and_drops_nothing`이, 짝 실패에서 뒤 head 대신 앞 head를 떨어뜨리면 `triage_pair_failure_drops_the_later_head_and_names_the_earlier`가 실패해요(둘 다 exit 100). 되돌린 뒤 작업 트리는 커밋과 같았어요.
+- 카드 검사(`check affected --card`) 결과는 READY 노트가 인용해요.
 
 AC-9(전후 시간) — 일부만 잰 상태예요
 - 전(측정): 묶음 99는 03:41~05:50 KST 2시간 9분, 검사 실행 9번(실행당 약 14분), 그중 5번(2, 6~9)이 `audit-prep` 디스크 문턱 같은 기계 상태 실패였고 C-973 하나만 랜딩했어요.
-- 후(구성 요소만 측정): 같은 모양이면 실행 1번은 같고, 기계 상태 실패는 이제 head를 떨어뜨리지 않으며(전부 기계 상태면 첫 실행 뒤 멈춰요), 남은 head 원인은 실패한 테스트의 바이너리만 돌리는 probe로 가려요. probe 한 번의 실제 시간: `update_screen_words_cli` 바이너리 하나, 부하 30 안팎의 이 머신에서 처음부터 빌드해 6분(그중 테스트 42초). 그래서 head 4개의 단독 probe는 이어 빌드로 몇 분에서 많아야 20분 남짓이고 생존 head의 델타 검사는 오늘과 같은 1번이에요. 합치면 실행 약 2번에 probe 몇 개라서 2시간 9분보다 크게 줄 것으로 보지만, 이 합계는 추정이에요.
-- not_run: 실제 `land-batch`를 같은 모양으로 처음부터 끝까지 돌려 전후를 직접 잰 실험은 하지 않았어요(카드를 실제로 랜딩하게 되고 리더의 슬롯을 길게 점유해서). 가짜 검사 프로그램으로는 실행 횟수만 확인했어요: head 4개 중 1개가 단독 실패하면 조인 1번, probe 4번, 생존 head 검사 1번이에요(`triage_probe_drops_the_one_head_that_fails_alone`).
+- 후: 기계 상태만의 실패는 이제 첫 실행 뒤 멈춰요(14분 안팎). 파일이 둘 이상의 head에 걸린 실패(묶음 99의 모양)는 head마다 좁힌 델타 probe로 가려요. probe 한 번은 fmt·clippy와 라이브러리 단위 테스트를 함께 돌려서 전체 검사보다는 짧고 `cargo nextest` 한 번보다는 길어요. 이 경로의 probe 시간은 재지 않았어요. 앞서 `update_screen_words_cli` 바이너리 하나를 직접 돌린 6분(그중 테스트 42초, 부하 30 안팎, 처음부터 빌드)은 이 경로의 시간이 아니에요.
+- not_run: 실제 `land-batch`를 같은 모양으로 처음부터 끝까지 돌려 전후를 직접 잰 실험(카드를 실제로 랜딩하게 되고 리더의 slot을 오래 점유해서). 가짜 검사 프로그램으로는 호출 횟수만 확인했어요: head 4개 중 1개가 단독 실패하면 조인 1번, probe 4번, 생존 head 검사 1번이에요.
 
 알려진 틈
-- 한 head의 조인에 실패한 테스트의 바이너리가 아직 없으면(다른 head가 추가한 바이너리) cargo가 대상 없음으로 끝나고 그 probe는 head를 지목하지 못해요. 이름이 안 나온 경우 오늘의 절반 자르기로 가므로 head를 잘못 떨어뜨리지는 않지만 시간 이득은 줄어요.
-- `skills/moai/references/flows/next-flow.md`(랜딩 묶음 절)는 바꾸지 않았어요: 이 파일은 템플릿과 소스 매니페스트(공유 파일)에 묶여 있어서 이 카드의 범위 밖 작업이 따라붙어요. 한 줄 보강이 필요하면 별도 카드가 맡아요.
-- 같은 head의 실제 `check affected --card` 결과는 READY 노트가 인용해요.
+- 한 head의 조인에 실패한 테스트의 바이너리가 아직 없으면(다른 head가 추가한 바이너리) 그 probe는 head를 지목하지 못해요. 이름이 안 나온 경우 오늘의 절반 자르기로 가므로 head를 잘못 떨어뜨리지는 않아요.
+- 실패한 테스트가 라이브러리·`bin` 단위 테스트이면 probe는 대상 이름이 없고(모든 검사가 이미 그 테스트를 돌려요) head 단독 probe가 같은 실패를 그대로 재현해요.
+- `skills/moai/references/flows/next-flow.md`(랜딩 묶음 절)는 바꾸지 않았어요: 템플릿과 소스 매니페스트(공유 파일)에 묶여 있어서 이 카드의 범위 밖 작업이 따라붙어요. 한 줄 보강이 필요하면 별도 카드가 맡아요.
