@@ -4,8 +4,8 @@
 //! scored task (retrieval T-*, graph G-*) is searched with its `pattern` as the only literal —
 //! no exact ids or paths, so this measures the lexical step alone. The file set of every task
 //! must equal the committed rg-only baseline (no regression), nothing may be cut by a cap,
-//! and the hit report must pass `tools/atlas_baseline.py --judge` against the committed
-//! thresholds.
+//! and the hit report must pass the ported Rust judge (`common::atlas_baseline::judge`,
+//! SPEC-20261210-rust-atlas-tools) against the committed thresholds.
 mod common;
 
 use serde_json::{json, Value};
@@ -148,18 +148,12 @@ fn c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge() {
     });
     let report_path = root.join("search-report.json");
     fs::write(&report_path, report.to_string()).unwrap();
-    let judged = Command::new("python3")
-        .arg("-I")
-        .arg("-B")
-        .arg(Path::new(MANIFEST).join("tools/atlas_baseline.py"))
-        .arg("--judge")
-        .arg(&report_path)
-        .output()
+    let (data, files, _identity) =
+        crate::common::atlas_baseline::load_inputs(Path::new(MANIFEST)).unwrap();
+    let judged = crate::common::atlas_baseline::judge(&report, &data, &files, &baseline)
         .expect("spawn the atlas judge");
     assert!(
-        judged.status.success(),
-        "judge refused the search report:\n{}{}",
-        String::from_utf8_lossy(&judged.stdout),
-        String::from_utf8_lossy(&judged.stderr)
+        judged["passed"].as_bool().unwrap(),
+        "judge refused the search report:\n{judged}"
     );
 }

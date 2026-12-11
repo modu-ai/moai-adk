@@ -53,6 +53,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "read_dir lists the logs audit-prep left in a slot of its temporary repository; CARGO_MANIFEST_DIR is only text of the test crate it writes there",
     ),
     (
+        "tests/atlas_baseline.rs",
+        "reads the named tests/fixtures/atlas files of the checkout through the ported helper (corpus.json, source_snapshot.json, baseline.json); everything else is the temporary project it builds",
+    ),
+    (
         "tests/base_agents_discovery_record.rs",
         "read_dir copies the named skills/moai and agents folders into a temporary home and lists the profile folder it built; reads no other checked-in tree",
     ),
@@ -932,6 +936,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "all three are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
     ),
     (
+        "tests/atlas_baseline.rs",
+        &["src/lib.rs", "src/ontology.rs", "src/contract.rs", "src/archive.rs"],
+        "rows of the frozen corpus the test writes into its temporary project and compares as data; the real src/ files of the checkout are never opened",
+    ),
+    (
         "tests/worktree_include_copy.rs",
         &["src/worktree.rs"],
         "a write-scope text in a claim record handed to `worktree-apply`, never opened",
@@ -1270,7 +1279,9 @@ fn the_more_readers_in_the_live_tree_are_found() {
     // Tails, not whole paths: this file is a reader itself, and a whole tracked path spelled here
     // would need an exemption of its own (and a state-folder literal moves the literal baseline).
     for (file, tail) in [
-        ("tests/atlas_three_arm.rs", "tools"),
+        // The atlas port's candidate rows spell the frozen corpus's virtual src paths
+        // (C-921); the fixtures folder walk is the EXEMPT row's reason.
+        ("tests/atlas_baseline.rs", "src/ontology.rs"),
         ("tests/ui_summary_terminal_cli.rs", "skills/moai"),
         ("tests/e2e_temp_home_cli.rs", "skills/moai"),
     ] {
