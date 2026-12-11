@@ -1,9 +1,11 @@
 ---
 id: SPEC-20261211-single-session-review
 title: "단일 세션 모드의 리뷰: moai가 별도 리뷰 세션을 띄우고 그 세션이 자기 id로 판정해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+branch: task/939-single-session-review-20261211
+approval: {by: user, at: 2026-12-11, basis: "리더의 USER-DECISION 노트 14517과 결정 로그 219: 사용자가 리더 채팅에서 직접 승인했고 Q1~Q3는 추천안대로예요. 승인 digest는 리더가 노트에 적은 값이고 작성 레인이 같은 head 7fc4be7bf7에서 moai spec show로 같은 값을 읽어 확인하고 옮겨 적었어요.", digest: "sha256:4ffb075f4ce3a9603f747d7abacd853e8408adec1bb9c2b77d93c31629ab2442"}
 ---
 
 # 단일 세션 모드의 리뷰: moai가 별도 리뷰 세션을 띄우고 그 세션이 자기 id로 판정해요
@@ -22,6 +24,12 @@ created: 2026-12-11
 - 리뷰 세션은 작성 세션의 권한 모드를 물려받지 않아요. moai가 `dontAsk` 모드와 좁은 허용 규칙(읽기 전용 `git`, `moai card show`, `moai card verdict`)으로 띄워요. 도움말에 모드와 상한(턴·예산)을 적어요.
 - 예: `moai card review-session <카드>` → `{"verdict":"pass","reviewer_session":"…","head":"…","run":"target/…"}`.
 - 읽은 자료: `src/headless_run.rs`(`build`, `RunRole`), `src/card/verdict.rs`와 `src/ledger/workflow.rs`(`verdict_writer_block`: 예약을 가진 적 있는 세션은 판정 불가), `src/card/submit.rs`(`floor_tier`), `src/session.rs`(`HOST_ENV`), 리뷰 방식 연구 `~/.moai/reports/moai-adk/2026-12-10-review-method-research.md`, `.moai/specs/SPEC-20261122-headless-run-contract/spec.md`.
+
+## Interview
+
+- Q1: 요청자가 저자인 실행을 허용하는 새 `Review` 역할을 둘까요(`Audit`의 거절은 유지)? → A: 허용해요. 작성자는 리뷰 실행을 요청만 하고 판정은 띄운 세션이 쓰며, 작성자의 판정은 계속 거절돼요(결정 로그 219).
+- Q2: 판정이 날 때까지 앞에서 기다릴까요? → A: 기다려요(상한 있음).
+- Q3: 모델 기본값은요? → A: `opus`, `--model`로 바꿔요.
 
 ## Non-goals
 
