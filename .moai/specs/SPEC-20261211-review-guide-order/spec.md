@@ -74,11 +74,11 @@ approval:
 
 ## Result
 
-- 이 슬라이스는 리더의 요청(합류 검사 FAIL: `lane_completion_handshake`가 고정한 문장 6개가 `next-flow.md`에서 빠졌어요)으로 통합 팁 `654737c5c25e66799098891821b179aa96ecf3cb`에서 다시 잘랐어요(브랜치 `card/review-guide-order-20261212`). 이전 브랜치 `card/review-guide-order-20261210`의 순 변경(base `eb1ae256d383`..`a6d9787e8914`)을 한 번에 적용하고, 충돌한 `audit.md` 층 목록과 `next-flow.md`는 팁 쪽 문장을 그대로 두었어요. 팁이 `next-flow.md`에서 고정한 문장 6개는 원문 그대로 되살리고 8192바이트 핀 안에서 다른 줄을 줄였어요.
+- 이 슬라이스는 리더의 요청(합류 검사 FAIL: `lane_completion_handshake`가 고정한 문장 6개가 `next-flow.md`에서 빠졌어요)으로 통합 팁 `654737c5c25e66799098891821b179aa96ecf3cb`에서 다시 잘랐어요(브랜치 `card/review-guide-order-20261212`). 이전 브랜치 `card/review-guide-order-20261210`의 순 변경(base `eb1ae256d383`..`a6d9787e8914`)을 한 번에 적용하고, 충돌한 `audit.md` 층 목록과 `next-flow.md`는 팁 쪽 문장을 그대로 두었어요. `next-flow.md`의 레인·완료 메시지·전환·마지막 흐름 절은 팁의 문장을 그대로 두고(`lane_completion_handshake`가 고정한 문장 16개를 `rg -F`로 확인했어요), 검토 지시문 절만 더했어요. 8192바이트 핀 안에 들이려고 테스트가 고정하지 않은 규칙·랜딩 불릿을 줄였어요.
 - AC-1: met — `workflows/audit.md` 5단계(`Find.`)에 순서 문장과 증거 줄("findings came first", 결함 수)이 있고, `references/audit.md`의 `## Review order`가 같은 순서를 압축해 적어요. `rg -n "findings came first|Review order" …`가 두 파일에서 줄을 찾아요.
 - AC-2: met — `flows/next-flow.md`의 `### Review dispatch (leader to auditor)`가 head·base·제출 노트·수신증 폴더·테스트 상한만 적고 원인 설명·기대 결과는 싣지 않는다고 적어요.
 - AC-3: met — `workflows/audit.md`에 `## Security sweep`(보안 경로 목록과 다섯 질문: 입력 신뢰, 자격 증명 노출, 삭제, 권한 상승, 게이트 우회)이 있고, `references/audit.md`의 `## Review order`가 그 절을 가리켜요.
-- AC-4: met — 크기: `references/audit.md` 8188바이트(핀 8192), `flows/next-flow.md` 8180바이트(핀 8192). 핀 테스트(`next_flow_skill_scan`, `skill_text_citations`, `audit_text_facts`, `skill_text_fixtures`, `lane_completion_handshake`, `leader_route`, `lane_team_names`)는 아래 검사 결과에서 확인해요.
+- AC-4: met — 크기: `references/audit.md` 8188바이트(핀 8192), `flows/next-flow.md` 8162바이트(핀 8192). 핀 테스트(`next_flow_skill_scan`, `skill_text_citations`, `audit_text_facts`, `skill_text_fixtures`, `lane_completion_handshake`, `leader_route`, `lane_team_names`)는 아래 검사 결과에서 확인해요.
 - AC-5: 소스 매니페스트의 세 파일 sha256을 새 내용으로 갱신했어요(줄 잠금 아래에서). 검사 결과는 이 커밋의 카드 체크 요약을 READY 노트가 인용해요.
 - 과정: 이전 슬라이스의 카드 검사가 계약 테스트를 선택하지 않아(`card_by=none`) 합류 검사에서야 `lane_completion_handshake` 실패가 드러났어요. 이번에는 그 테스트와 `leader_route`, `next_flow_skill_scan`, `lane_team_names`를 이름으로 검사에 더해요.
 - 남은 것: tier 2(`skills/moai/workflows/audit.md`) 변경이라 다른 세션의 전체 리뷰가 필요하고, 스킬 사본 동기화는 랜딩 때 리더의 몫이에요.
