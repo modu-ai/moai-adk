@@ -7254,7 +7254,7 @@ mod priority_tests {
         let d = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(d.path()).unwrap();
         let project = base.join("project");
-        let state = project.join(crate::PROJECT_STATE_DIR);
+        let state = project.join(crate::state_root::MOAI_DIR);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(
             state.join("project.yaml"),
@@ -7317,7 +7317,7 @@ mod priority_tests {
         // No profile.
         assert_eq!(rank_of_checkout(&home, &project), None);
         // A profile and no ledger.
-        let state = project.join(crate::PROJECT_STATE_DIR);
+        let state = project.join(crate::state_root::MOAI_DIR);
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(
             state.join("project.yaml"),
