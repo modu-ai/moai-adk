@@ -948,7 +948,7 @@ mod tests {
         let id = WorktreeId::new(
             "/c/.git",
             "/c/.git",
-            &plain(real.to_str().unwrap()),
+            plain(real.to_str().unwrap()),
             "b".repeat(40),
         );
         let err = held_by_other(&[mine.clone(), other], &mine.task_key, &id).unwrap_err();
