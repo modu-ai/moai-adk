@@ -3,6 +3,9 @@
 //! the table); every other change of the registry, an unreadable text and any other wide path give
 //! the full set as before. Temporary git repositories and fake `cargo` and `rustfmt` scripts only;
 //! no file of the checked-in tree is read, so the registry needs no line for this file.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use moai_cli::check_fast::{self, Entry};
@@ -367,6 +370,7 @@ fn slot_dir() -> tempfile::TempDir {
 }
 
 #[test]
+#[cfg(unix)]
 fn the_list_and_a_run_pick_the_same_set() {
     let (_tools, path) = fake_path();
     let slots = slot_dir();

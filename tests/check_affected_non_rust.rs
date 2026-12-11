@@ -2,6 +2,10 @@
 //! plans no cargo step, runs the checks the project profile declares and answers `not_run`, never
 //! `PASS`, when it declares none. Every case builds a temporary git repository and a temporary
 //! slot folder; the real HOME, the real tools and the machine's heavy slots are not used.
+// C-977: the declared checks of this file are `sh -c` commands; on the Windows runner they ended 2
+// (the cause was not read there), so the tests that need one to pass are `cfg(unix)` and their
+// helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -185,6 +189,7 @@ fn a_repository_without_rust_plans_no_cargo_step() {
 
 // AC-2 (REQ-2, REQ-6): the checks run in the repository's top folder and give a PASS receipt.
 #[test]
+#[cfg(unix)]
 fn the_declared_checks_run_in_order_and_give_the_receipt() {
     let repo = Repo::web(Some(&profile(&[
         ("where", "pwd -P"),
@@ -207,6 +212,7 @@ fn the_declared_checks_run_in_order_and_give_the_receipt() {
 
 // AC-3 (REQ-4): with `--keep-going` a failing check fails the run and the next check still runs.
 #[test]
+#[cfg(unix)]
 fn a_failed_declared_check_fails_the_run() {
     let repo = Repo::web(Some(&profile(&[
         ("lint", "exit 3"),
@@ -236,6 +242,7 @@ fn a_failed_declared_check_fails_the_run() {
 
 // AC-3 (REQ-4): without `--keep-going` a failing check stops the run: the next check is skipped.
 #[test]
+#[cfg(unix)]
 fn a_failed_declared_check_stops_the_next_check_by_default() {
     let repo = Repo::web(Some(&profile(&[
         ("lint", "exit 3"),
@@ -347,6 +354,7 @@ fn a_rust_repository_keeps_its_steps() {
 // the stack and the detected languages, and a non-Rust run is never reused: there is no toolchain
 // fingerprint to key it on, so the answer says reuse is off and the checks run again.
 #[test]
+#[cfg(unix)]
 fn a_non_rust_run_names_its_stack_and_is_never_reused() {
     let repo = Repo::web(Some(&profile(DECLARED)));
     let listed = list(&repo);

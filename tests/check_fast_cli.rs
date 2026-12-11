@@ -2,6 +2,9 @@
 //! ledger tests, every one of them, and answers with every failure at once. Temporary git
 //! repositories and a fake `cargo` script only: the real cargo, the real HOME and the machine's
 //! heavy slots are never used.
+// C-977: the fake `cargo` of this file is an extensionless sh script that Windows cannot start, so
+// the tests that need it to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use moai_cli::check_fast::{self, Entry, Options};
@@ -141,6 +144,7 @@ fn labels(v: &Value, key: &str) -> Vec<String> {
 /// AC-1: one failure planted in each of the four kinds of step; the single answer holds all four and
 /// the run does not stop at the first. The fake cargo is never asked for clippy.
 #[test]
+#[cfg(unix)]
 fn check_fast_collects_every_failure() {
     let fx = Fixture::new(&[
         ("docs/spacey.md", b"a line with a trailing space \n"),
@@ -192,6 +196,7 @@ fn check_fast_collects_every_failure() {
 /// A range with nothing wrong passes, so the failures above are the planted ones and not standing
 /// ones, and the answer has no failure to list.
 #[test]
+#[cfg(unix)]
 fn check_fast_passes_a_clean_range() {
     let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
     let tools = tempfile::tempdir().unwrap();
@@ -220,6 +225,7 @@ fn on_spec_branch(fx: &Fixture) {
 /// the ledger step, names the commit and the SPEC id read from the branch, and still runs the
 /// ledger step (every light step runs, then the ledger).
 #[test]
+#[cfg(unix)]
 fn check_fast_trailers_fail_a_spec_range_without_moai_spec() {
     let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
     on_spec_branch(&fx);
@@ -252,6 +258,7 @@ fn check_fast_trailers_fail_a_spec_range_without_moai_spec() {
 /// `trailers` step, and a range without the trailer on another branch lists none either; the
 /// labels of a clean run stay as before.
 #[test]
+#[cfg(unix)]
 fn check_fast_trailers_are_not_listed_for_a_clean_range() {
     let fx = Fixture::new(&[("docs/ok.md", b"fine\n")]);
     let tools = tempfile::tempdir().unwrap();
