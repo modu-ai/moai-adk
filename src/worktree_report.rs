@@ -229,9 +229,13 @@ pub fn parse_worktree_list(text: &str) -> Vec<WorktreeEntry> {
     out
 }
 
-/// `(free, total)` bytes of the file system holding `path`, from POSIX `df -Pk`; `None` off
-/// Unix or when `df` cannot be read.
+/// `(free, total)` bytes of the file system holding `path`: on Unix from POSIX `df -Pk`, on
+/// Windows from `GetDiskFreeSpaceExW` (the user-available bytes over the total, the same pair
+/// `df` prints); `None` on any other platform or when the reading fails.
 pub fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
+    if cfg!(windows) {
+        return windows_disk_bytes(path);
+    }
     if !cfg!(unix) {
         return None;
     }
@@ -252,6 +256,31 @@ pub fn disk_bytes(path: &Path) -> Option<(u64, u64)> {
         })
 }
 
+/// Windows: `(available, total)` bytes of the volume holding `path`, from `GetDiskFreeSpaceExW`
+/// (the same call `worktree_slot::free_percent` uses). `None` when the call refuses.
+#[cfg(windows)]
+fn windows_disk_bytes(path: &Path) -> Option<(u64, u64)> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let (mut available, mut total, mut free_extra) = (0u64, 0u64, 0u64);
+    // SAFETY: `wide` is a nul-terminated wide string and the three outputs are valid u64
+    // locals that live across the call.
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free_extra) };
+    (ok != 0 && total > 0).then_some((available, total))
+}
+
+/// Off Windows the Unix branch of [`disk_bytes`] answers; this one never runs.
+#[cfg(not(windows))]
+fn windows_disk_bytes(_path: &Path) -> Option<(u64, u64)> {
+    None
+}
+
 /// Bytes held by the repository's worktrees (their files plus their `target/`), and whether
 /// the bounded walk was cut short (then the total is a lower bound). Used by the WT-5
 /// warning of `worktree-apply`. `None` when the report cannot run.
@@ -268,13 +297,18 @@ pub fn project_bytes(project: &Path, budget: Duration) -> Option<(u64, bool)> {
 
 /// Free and total bytes of the file system holding `path`, as the report's `disk` object.
 fn disk(path: &Path) -> Value {
-    if !cfg!(unix) {
+    if !cfg!(any(unix, windows)) {
         return json!({"free_bytes": null, "total_bytes": null, "reason": "not measured on this platform"});
     }
     match disk_bytes(path) {
         Some((free, total)) => json!({"free_bytes": free, "total_bytes": total, "reason": null}),
         None => {
-            json!({"free_bytes": null, "total_bytes": null, "reason": "df -Pk unavailable or unreadable"})
+            let reason = if cfg!(windows) {
+                "GetDiskFreeSpaceExW refused"
+            } else {
+                "df -Pk unavailable or unreadable"
+            };
+            json!({"free_bytes": null, "total_bytes": null, "reason": reason})
         }
     }
 }
@@ -482,6 +516,25 @@ pub fn report(project: &Path, tmp_root: &Path, budget: Duration) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The free-space reader answers a real folder on the two platforms that measure it: Unix
+    /// reads `df -Pk`, Windows `GetDiskFreeSpaceExW`; the pair is non-empty and free never
+    /// exceeds total. The Unix answer is the behavior the macOS and Linux runs keep.
+    #[test]
+    fn disk_bytes_reads_a_real_folder_where_the_platform_measures_it() {
+        let dir = tempfile::tempdir().unwrap();
+        if !cfg!(any(unix, windows)) {
+            assert_eq!(disk_bytes(dir.path()), None);
+            return;
+        }
+        let (free, total) = disk_bytes(dir.path()).expect("a temporary folder has a volume");
+        assert!(total > 0 && free > 0 && free <= total, "{free} of {total}");
+        let report = disk(dir.path());
+        // Two readings of a live disk: the report's numbers exist, they need not equal these.
+        assert!(report["free_bytes"].is_u64(), "{report}");
+        assert_eq!(report["total_bytes"], total, "{report}");
+        assert!(report["reason"].is_null(), "{report}");
+    }
 
     #[test]
     fn build_folder_prefix_wins_over_the_audit_pattern() {

@@ -79,8 +79,8 @@ impl Capacity {
     }
 }
 
-/// True when `free` bytes are at or above the floor. An unmeasured free space (`None`: off
-/// Unix, or `df -Pk` failed or was unreadable on Unix) does not block; the answer shows
+/// True when `free` bytes are at or above the floor. An unmeasured free space (`None`: neither
+/// Unix nor Windows, or `df -Pk` / `GetDiskFreeSpaceExW` failed) does not block; the answer shows
 /// `free_bytes: null`.
 pub fn disk_floor_ok(free: Option<u64>, floor: u64) -> bool {
     free.is_none_or(|f| f >= floor)
