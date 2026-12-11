@@ -149,8 +149,8 @@ fn a_home_place_worktree_reads_outside_project() {
         .iter()
         .map(|w| w["path"].as_str().unwrap())
         .collect();
-    // The relative path is printed with the platform's separator (`.moai-cli\worktrees\1-y` on
-    // Windows), so the expectation is joined from components.
+    // The relative path is printed with the platform's separator, so the expectation is joined
+    // from components.
     let inside = Path::new(".moai-cli")
         .join("worktrees")
         .join("1-y")
