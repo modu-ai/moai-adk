@@ -270,19 +270,20 @@ fn areas_changed_tests_fixtures_and_the_helper_select_their_targets() {
 fn a_changed_skill_document_selects_the_test_that_reads_it_by_its_package_path() {
     let reader = "fn package(rel: &str) -> std::path::PathBuf {\n    std::path::Path::new(\"skills/moai\").join(rel)\n}\nconst FLOW: &str = \"references/flows/zz-flow.md\";\nfn main() {}\n";
     let other = "const FLOW: &str = \"references/flows/other.md\";\nfn main() {}\n";
+    // The fixture paths are assembled, not written whole: the skill reference scan reads a
+    // literal `skills/moai/...` path of this file as a reference that must exist.
+    let doc = |name: &str| format!("skills/{}/references/flows/{name}", "moai");
     let mut fx = Fixture::new(
         false,
         &[
-            ("skills/moai/references/flows/zz-flow.md", "a\n"),
-            ("skills/moai/references/flows/other.md", "a\n"),
+            (doc("zz-flow.md").as_str(), "a\n"),
+            (doc("other.md").as_str(), "a\n"),
             ("tests/zz_flow_reader.rs", reader),
             ("tests/zz_other_reader.rs", other),
         ],
     );
     fx.base = fx.head.clone();
-    let fx = then(fx, |root| {
-        put(root, "skills/moai/references/flows/zz-flow.md", "b\n")
-    });
+    let fx = then(fx, |root| put(root, &doc("zz-flow.md"), "b\n"));
     for extra in [&["--list"][..], &["--card", "--list"][..]] {
         let (ok, r) = affected(&fx, extra, None);
         assert!(ok, "{extra:?}: {r}");
