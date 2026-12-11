@@ -90,7 +90,7 @@ Each row is one rule or one group of lines of `CLAUDE.md` as it stood at `b3ba2b
 | R-84 | 137 | cards from a confirmed report wait for the user's confirmation | moved-corrected | docs/leader-rules.md | «Publishes new cards from a report before the user confirms the report» |
 | R-85 | 138 | the leader never invents work, never splits a card between two writers, never lifts a HOLD | kept | CLAUDE.md | «it never invents work outside the ledger» |
 | R-86 | 138 | a duplicate session found after a restart freezes until the operator assigns it | moved | docs/leader-rules.md | «Uses a duplicate session found after a restart» |
-| R-87 | 139 | bundles stay small; a failing head is dropped (now a 2 to 4 head landing batch, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «A landing batch is 2 to 4 audited heads» |
+| R-87 | 139 | bundles stay small; a failing head is dropped (now a 2 to 8 head landing batch, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «A landing batch is 2 to 8 audited heads» |
 | R-88 | 140 | recurring problems change the source (recursive self-improvement; now the RSI item and a one-line later list, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «Recursive self-improvement (RSI)» |
 | R-89 | 141 | clear after every card; `LANE-DONE` as the last line; `/clear` only when the ledger shows done or released | moved | docs/leader-rules.md | «Clear after every card» |
 | R-90 | 142 | the whole Rust suite every five landings | kept-corrected | CLAUDE.md | «The full set runs every Nth landing» |

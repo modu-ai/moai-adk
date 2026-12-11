@@ -676,7 +676,12 @@ impl World {
     /// Three cards with their lane heads, each added and passed; `poison` marks the head (by
     /// index) that carries the file the check script fails on.
     fn three(&self, poison: Option<usize>) -> Vec<(String, String)> {
-        (0..3)
+        self.many(3, poison)
+    }
+
+    /// `n` cards with their lane heads, each added and passed (see [`Self::three`]).
+    fn many(&self, n: usize, poison: Option<usize>) -> Vec<(String, String)> {
+        (0..n)
             .map(|n| {
                 let card = self.review_card(&format!("apps/{n}/"));
                 let (path, content) = if poison == Some(n) {
@@ -1807,7 +1812,7 @@ fn specless_head_with_no_verdict_is_refused_at_preflight_and_the_rest_land() {
 }
 
 #[test]
-fn refuse_a_call_that_is_not_two_to_four_pairs_by_the_leader() {
+fn refuse_a_call_that_is_not_two_to_eight_pairs_by_the_leader() {
     let w = World::new();
     let cards = w.three(None);
     let check = w.script("check.sh", CHECK);
@@ -1832,6 +1837,24 @@ fn refuse_a_call_that_is_not_two_to_four_pairs_by_the_leader() {
     assert_eq!(not_leader.status.code(), Some(1));
     assert_eq!(w.integ(), before);
     assert!(w.ranges().is_empty());
+}
+
+/// SPEC-20261211-land-batch-eight-heads REQ-1, REQ-2: nine pairs are refused with the "2 to 8"
+/// message and nothing runs or moves; eight pairs land, each head by its own landing.
+#[test]
+fn nine_pairs_are_refused_and_eight_pairs_land() {
+    let w = World::new();
+    let cards = w.many(9, None);
+    let check = w.script("check.sh", CHECK);
+    let before = w.integ();
+    let nine = w.batch(&pairs(&cards), &check);
+    assert_eq!(nine.status.code(), Some(1), "{}", said(&nine));
+    assert!(said(&nine).contains("give 2 to 8"), "{}", said(&nine));
+    assert_eq!(w.integ(), before);
+    assert!(w.ranges().is_empty());
+    let r = result(&w.batch(&pairs(&cards)[..8], &check));
+    assert_eq!(names(&r["landed"]).len(), 8, "{r}");
+    assert_eq!(w.state(&cards[8].0), "review");
 }
 
 fn said(out: &Output) -> String {

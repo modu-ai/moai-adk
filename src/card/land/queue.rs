@@ -1,6 +1,6 @@
 //! `moai card land-queue` (SPEC-20261207-lean-checks-auto-landing REQ-4 to REQ-8): the leader
 //! session runs one command that picks, from the cards in `review`, the heads that qualify,
-//! groups them 2 to 4 at a time and lands each group through [`super::batch::land_batch`], so the
+//! groups them 2 to 8 at a time and lands each group through [`super::batch::land_batch`], so the
 //! wide check runs once per group instead of once per card.
 //!
 //! What a head needs to qualify is what the landing itself asks, read before anything is written:
@@ -18,7 +18,7 @@
 //!   `--preflight` judgment, so the queue and the batch cannot disagree about a head.
 //!
 //! A head that does not qualify is left out and printed with its card and the reason; it never
-//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 4 heads and a
+//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads and a
 //! single `card land` skips the wide check, so it waits and is named under `waiting`.
 //!
 //! The queue moves the integration branch only through the landing of the batch (one
@@ -70,7 +70,7 @@ fn exception(card: &str, head: Option<&str>, reason: &str) -> Value {
     }
 }
 
-/// The sizes of the groups for `n` qualifying heads: as few groups as the 4-head cap allows, as
+/// The sizes of the groups for `n` qualifying heads: as few groups as the 8-head cap allows, as
 /// even as possible, never a group of one. `n < 2` gives no group.
 fn group_sizes(n: usize) -> Vec<usize> {
     if n < 2 {
@@ -227,7 +227,7 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
         vec![json!({
             "card": queue[0].name,
             "head": queue[0].head,
-            "reason": "alone: a batch is 2 to 4 heads, so this head waits for a partner",
+            "reason": "alone: a batch is 2 to 8 heads, so this head waits for a partner",
         })]
     } else {
         Vec::new()
@@ -314,9 +314,11 @@ mod tests {
         assert_eq!(group_sizes(1), Vec::<usize>::new());
         assert_eq!(group_sizes(2), vec![2]);
         assert_eq!(group_sizes(4), vec![4]);
-        assert_eq!(group_sizes(5), vec![3, 2]);
-        assert_eq!(group_sizes(8), vec![4, 4]);
-        assert_eq!(group_sizes(9), vec![3, 3, 3]);
+        assert_eq!(group_sizes(5), vec![5]);
+        assert_eq!(group_sizes(8), vec![8]);
+        assert_eq!(group_sizes(9), vec![5, 4]);
+        assert_eq!(group_sizes(16), vec![8, 8]);
+        assert_eq!(group_sizes(17), vec![6, 6, 5]);
         for n in 2..40 {
             let sizes = group_sizes(n);
             assert_eq!(sizes.iter().sum::<usize>(), n);
