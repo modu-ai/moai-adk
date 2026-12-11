@@ -1051,10 +1051,26 @@ fn project_step_without_a_manifest_retires_the_exact_v3_shape() {
     assert_eq!(fs::read(fx.mcp()).unwrap(), TEMPLATE_AFTER.as_bytes());
 }
 
+/// Whether a backup step before `go-mcp` (the go-residue step does not count) has a command to run:
+/// the `go-mcp` command is printed only while none has (`others_pending` in `go_mcp_step`).
+fn earlier_backup_command_pending(plan: &Value) -> bool {
+    plan["phases"]
+        .as_array()
+        .expect("plan has phases")
+        .iter()
+        .flat_map(|p| p["steps"].as_array().into_iter().flatten())
+        .take_while(|s| s["step"] != json!("go-mcp"))
+        .filter(|s| s["step"] != json!("go-residue"))
+        .any(|s| s["apply"].is_object())
+}
+
 #[test]
 fn project_step_with_a_broken_manifest_still_lists_the_entry() {
     // A Go manifest that does not parse leaves `go-residue` and `go-state` to say what they
-    // say; the `go-mcp` step does not read it and is listed all the same.
+    // say; the `go-mcp` step does not read it and is listed all the same. Whether it prints its
+    // command depends on the earlier steps: a Go state with no usable manifest moves on the
+    // whole-folder route (SPEC-20261210-v3-no-manifest), so `go-state` can hold a command of its
+    // own here and the `go-mcp` command then waits for it.
     let go_dir = format!(".{}", "moai");
     for (why, text) in [("v3 value", TEMPLATE), ("other args", OTHER_ARGS)] {
         let fx = Fx::with_mcp(text);
@@ -1069,7 +1085,19 @@ fn project_step_with_a_broken_manifest_still_lists_the_entry() {
         let step = go_mcp_step(&plan);
         assert_eq!(step["state"], json!("optional"), "{why}: {step}");
         let retire = text == TEMPLATE;
-        assert_eq!(step["apply"].is_object(), retire, "{why}: {step}");
+        let waits = earlier_backup_command_pending(&plan);
+        assert_eq!(
+            step["apply"].is_object(),
+            retire && !waits,
+            "{why} (an earlier backup command is pending: {waits}): {step}"
+        );
+        if retire && waits {
+            let reason = step["reason"].as_str().unwrap();
+            assert!(
+                reason.contains("printed after the earlier backup steps have run"),
+                "{why}: {reason}"
+            );
+        }
     }
 }
 
