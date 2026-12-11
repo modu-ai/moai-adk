@@ -68,7 +68,7 @@
       }
     },
     "references/audit.md": {
-      "sha256": "14de621ba23ec2f3e5d031b7b1810207bd482745197d2d0ed1271e7bc7df07ea",
+      "sha256": "e1cae93e6231ac797819f20d804e3306df17e4eafd82972c9a9a84f574093c1d",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
@@ -95,7 +95,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "af2d2f0e8532e689698b2974b1586f23f9232dc1dadd8da489e418fa1a3242ab",
+      "sha256": "4d31b4aa5fb5ba2c1c6564faa7cbfe65789c098d25f6f8c23c8194557297d308",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -596,7 +596,7 @@
       "sha256": "d80421e60bf4ec176542ff2332b98d9e32377cd9a539fda78c9051390b3555fc"
     },
     "workflows/audit.md": {
-      "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
+      "sha256": "0055833d3ad249f3a01999f1d65e1de5292598b86401e9c8ec33546d1084e36b",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",
