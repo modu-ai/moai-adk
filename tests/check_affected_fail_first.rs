@@ -4,6 +4,9 @@
 //! the order changes. None of these tests starts a real check run; one lists tests of a tiny
 //! fixture crate with nextest to show that the two batches are the plain group.
 
+#[path = "common/cargo.rs"]
+mod scratch_cargo;
+
 use moai_cli::card::ready_receipt::full_run_base;
 use moai_cli::check_affected::{
     first_batch_word, first_filter_in, first_parts, test_groups, with_first_groups, GroupReport,
@@ -482,7 +485,7 @@ fn tree_listing(root: &Path) -> Vec<String> {
 /// The tests nextest lists for one group's arguments (`cargo nextest list` with the group's
 /// profile and filtersets), as `binary-id test-name` lines.
 fn listed(dir: &Path, args: &[String]) -> BTreeSet<String> {
-    let mut cmd = std::process::Command::new("cargo");
+    let mut cmd = scratch_cargo::cargo_at(scratch_cargo::cargo_path());
     cmd.current_dir(dir).args([
         "nextest",
         "list",
@@ -499,13 +502,8 @@ fn listed(dir: &Path, args: &[String]) -> BTreeSet<String> {
             i += 1;
         }
     }
-    for k in [
-        "CARGO_TARGET_DIR",
-        "RUSTC_WRAPPER",
-        "CARGO_BUILD_RUSTC_WRAPPER",
-    ] {
-        cmd.env_remove(k);
-    }
+    // The fixture is its own crate: it builds into its own folder, not the outer run's.
+    cmd.env_remove("CARGO_TARGET_DIR");
     let out = cmd.output().unwrap();
     assert!(
         out.status.success(),
