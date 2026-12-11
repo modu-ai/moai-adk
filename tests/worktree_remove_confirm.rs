@@ -236,6 +236,31 @@ impl Fx {
         self.apply_digest(plan, &digest, table)
     }
 
+    /// The apply of `plan` with the plan's own code, from `cursor` (card C-856, REQ-2): the
+    /// recomputation is bounded to that page and carries the page's check cap.
+    fn apply_with_cursor(&self, plan: &Value, table: &str, cursor: Option<&str>) -> Value {
+        let at = plan["now_unix"].as_u64().unwrap().to_string();
+        let mut args = vec![
+            "worktree-remove-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            at.as_str(),
+            "--max-checked",
+            "1",
+        ];
+        if let Some(cursor) = cursor {
+            args.push("--cursor");
+            args.push(cursor);
+        }
+        args.push("--plan-digest");
+        args.push(plan["plan_digest"].as_str().unwrap());
+        args.push("--permission-reference");
+        args.push("fixture-approved");
+        self.moai(&args, table)
+    }
+
     /// Takes a new card; `extra` names what its reservation records.
     fn take(&self, extra: &[&str]) {
         let project = self.project.to_str().unwrap();
@@ -544,4 +569,77 @@ fn keeps_fixed_slots_and_deeper_paths_preserved() {
     assert!(deeper.join("deeper.txt").is_file(), "{applied}");
     assert!(fx.registered(&slot), "{applied}");
     assert!(fx.registered(&deeper), "{applied}");
+}
+
+/// C-856 (REQ-1, REQ-2): the plan names the page it ends on (`remaining`, `next_cursor`) and
+/// `worktree-remove-apply --cursor` re-plans from that cursor — each page is its own plan,
+/// its own confirm and its own apply; the trim of the confirmed page goes with it (REQ-3).
+#[test]
+fn the_apply_takes_the_cursor_and_the_plan_walks_pages() {
+    let f = fixture();
+    // Three candidates: the pages must never touch a candidate outside the page — a third
+    // one distinguishes the cursor from a fresh recomputation that would take it too.
+    let a = f.landed_with_build("gc-pages-a");
+    let b = f.landed_with_build("gc-pages-b");
+    let c = f.landed_with_build("gc-pages-c");
+    age(&a, 30);
+    age(&b, 30);
+    age(&c, 30);
+    let table = "empty";
+    // Page one: a check cap of one leaves the second candidate as a named page.
+    let p1 = f.plan_with(table, &["--max-checked", "1"]);
+    assert!(
+        p1["remaining"].as_i64().unwrap_or(0) > 0,
+        "the page names what is left: {p1}"
+    );
+    let cursor = p1["next_cursor"].as_str().unwrap_or_default().to_string();
+    assert!(!cursor.is_empty(), "the page names its cursor: {p1}");
+    // Page two starts at the cursor **before page one is applied** — the strongest shape of
+    // REQ-2: the cursor page examines the candidate after the cursor (the only `remove` one)
+    // and leaves the page-one candidate as a `budget_spent` skip, never a removal.
+    let p2 = f.plan_with(table, &["--cursor", &cursor, "--max-checked", "1"]);
+    let page_two = p2["candidates"].as_array().unwrap();
+    let removals: Vec<&str> = page_two
+        .iter()
+        .filter(|c| c["action"] == json!("remove"))
+        .map(|c| c["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        removals,
+        [".claude/worktrees/gc-pages-b"],
+        "the cursor page plans only the candidate after the cursor: {p2}"
+    );
+    let page_one_entry = page_two
+        .iter()
+        .find(|c| c["path"].as_str().unwrap().contains("gc-pages-a"))
+        .unwrap_or_else(|| panic!("the page-one candidate is still listed: {p2}"));
+    assert_eq!(
+        page_one_entry["action"],
+        json!("skip"),
+        "the page-one candidate is skipped, not planned: {page_one_entry}"
+    );
+    assert!(
+        page_one_entry["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap() == "budget_spent"),
+        "the skip names the page: {page_one_entry}"
+    );
+    // The apply of the page takes the cursor too: the recomputation stays on the page —
+    // the candidate outside the page (a, c) is never touched.
+    let applied2 = f.apply_with_cursor(&p2, table, Some(&cursor));
+    assert_eq!(applied2["ok"], json!(true), "{applied2}");
+    assert!(
+        !b.exists(),
+        "the second page removed its candidate: {applied2}"
+    );
+    assert!(
+        a.exists(),
+        "the page-one candidate is untouched by the page-two apply: {applied2}"
+    );
+    assert!(
+        c.exists(),
+        "the candidate outside the page is untouched: {applied2}"
+    );
 }
