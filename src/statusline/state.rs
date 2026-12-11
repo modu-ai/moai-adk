@@ -1489,8 +1489,8 @@ struct SessionCache {
 
 impl SessionCache {
     /// `None` without a plain session id, with a relative `TMPDIR` (it would name a folder inside
-    /// the checkout the render runs in), without a folder this user alone may enter, or on a
-    /// platform without Unix modes: every render then asks git.
+    /// the checkout the render runs in), or without a folder this user alone may enter: every
+    /// render then asks git.
     fn open(ctx: &Context, session_id: &str) -> Option<SessionCache> {
         let name = cache_file_name(session_id)?;
         let dir = cache_folder(ctx.var("TMPDIR"))?;
@@ -1640,7 +1640,22 @@ pub(crate) fn private_folder(dir: &Path) -> bool {
             || std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).is_ok())
 }
 
-#[cfg(not(unix))]
+/// The Windows branch: the folder is made when missing and accepted on the plain-folder fact
+/// alone — not a link, a folder. The privacy the unix mode bits guard comes from the profile
+/// folder's inherited ACL; Windows has no mode bits to check or tighten.
+// @cc:careful the Windows acceptance rests on ACL inheritance, not mode bits: a later reader
+// adding a chmod-style tightening here must first name the ACL it checks (the precedent is
+// `src/key_vault.rs:476`: "profile ACL inheritance, no mode bits").
+#[cfg(windows)]
+pub(crate) fn private_folder(dir: &Path) -> bool {
+    if std::fs::symlink_metadata(dir).is_err() {
+        // A render that made it first is as good: the checks below decide.
+        let _ = std::fs::DirBuilder::new().create(dir);
+    }
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_symlink() && meta.is_dir())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn private_folder(_dir: &Path) -> bool {
     false
 }
@@ -1658,7 +1673,14 @@ pub(crate) fn is_private_folder(dir: &Path) -> bool {
     meta.file_type().is_dir() && meta.uid() == me && meta.mode() & 0o077 == 0
 }
 
-#[cfg(not(unix))]
+/// The Windows branch: the same plain-folder fact, judged without making or changing
+/// anything — a link and a non-folder are refused; no mode bits exist to read.
+#[cfg(windows)]
+pub(crate) fn is_private_folder(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_symlink() && meta.is_dir())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn is_private_folder(_dir: &Path) -> bool {
     false
 }

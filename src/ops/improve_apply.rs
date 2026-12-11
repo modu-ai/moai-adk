@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::Read;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -1133,7 +1133,51 @@ fn write_line(path: &Path, line: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(unix))]
+/// The Windows branch: the same checks with the platform's own facts. The open passes
+/// `FILE_FLAG_OPEN_REPARSE_POINT`, so the handle names the link itself when the path is one,
+/// and the reparse attribute on the handle then refuses (the unix `O_NOFOLLOW`). The new file
+/// inherits its folder's ACL; Windows has no mode bits to set.
+#[cfg(windows)]
+fn write_line(path: &Path, line: &str) -> Result<(), String> {
+    use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let refused = |why: &str| format!("improve-apply refused: the state file {why}");
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0200_0000;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .append(true)
+        .create(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|_| refused("cannot be opened"))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| refused("cannot be inspected"))?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(refused("is a symbolic link; it is not followed"));
+    }
+    if !meta.is_file() {
+        return Err(refused("is not a regular file"));
+    }
+    let mut data = Vec::with_capacity(line.len() + 2);
+    if meta.len() > 0 && !ends_with_newline(&file)? {
+        data.push(b'\n');
+    }
+    data.extend_from_slice(line.as_bytes());
+    data.push(b'\n');
+    if meta
+        .len()
+        .checked_add(data.len() as u64)
+        .is_none_or(|total| total > LOG_BYTES)
+    {
+        return Err(refused("would pass 1 MiB"));
+    }
+    file.write_all(&data)
+        .map_err(|_| refused("cannot be written"))?;
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
 fn write_line(_path: &Path, _line: &str) -> Result<(), String> {
     Err("improve-apply refused: this platform is not supported".into())
 }
@@ -1148,6 +1192,21 @@ fn ends_with_newline(file: &std::fs::File) -> Result<bool, String> {
         .len();
     let mut last = [0u8; 1];
     file.read_exact_at(&mut last, len - 1)
+        .map_err(|_| "improve-apply refused: the state file cannot be read".to_string())?;
+    Ok(last[0] == b'\n')
+}
+
+/// The Windows branch: the same tail byte, read through the append handle with `seek_read`
+/// (the unix positioned read; an append handle writes at the end whatever the pointer is).
+#[cfg(windows)]
+fn ends_with_newline(file: &std::fs::File) -> Result<bool, String> {
+    use std::os::windows::fs::FileExt as _;
+    let len = file
+        .metadata()
+        .map_err(|_| "improve-apply refused: the state file cannot be inspected".to_string())?
+        .len();
+    let mut last = [0u8; 1];
+    file.seek_read(&mut last, len - 1)
         .map_err(|_| "improve-apply refused: the state file cannot be read".to_string())?;
     Ok(last[0] == b'\n')
 }

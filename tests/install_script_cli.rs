@@ -774,6 +774,10 @@ fn release_sources_must_be_https_or_file() {
     }
 }
 
+// The help tests that run `install.sh` below are unix-only by nature: `install.sh` is the macOS
+// and Linux installer (Windows uses `install.ps1`, whose wording the text checks here read from
+// the file on every host), and their fixture names the host's installer triple.
+#[cfg(unix)]
 #[test]
 fn help_lists_the_options_and_unknown_options_fail() {
     let f = fixture();
@@ -798,6 +802,7 @@ fn help_lists_the_options_and_unknown_options_fail() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn help_examples_and_channel_name_the_headver_scheme() {
     // SPEC-20261118-headver-install-docs AC-1/AC-2: the help names a HeadVer version, not the
@@ -3458,6 +3463,7 @@ fn star_notice_language_ps1() {
 
 /// The one exception to "MoAI's own messages stay English" is named where that is promised, and
 /// the code of `install.ps1` stays ASCII.
+#[cfg(unix)]
 #[test]
 fn star_notice_is_named_in_the_help_as_the_exception_to_english() {
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -3710,6 +3716,7 @@ fn participation_ps1_is_not_asked_when_it_must_not() {
 }
 
 /// REQ-7 is stated where a person reads it: the help of both scripts says `--yes` never asks.
+#[cfg(unix)]
 #[test]
 fn participation_is_named_in_the_help_beside_yes() {
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");

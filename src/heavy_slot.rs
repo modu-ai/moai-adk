@@ -4671,7 +4671,7 @@ mod memory_tests {
 mod build_folder_tests {
     use super::{build_folder_note, Here};
     use std::ffi::OsStr;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn cmd(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -4732,8 +4732,13 @@ mod build_folder_tests {
         // As written: under `<HOME>/.moai/build`, though the resolved root is elsewhere.
         let written = format!("{R}/h/.moai/build/repo-two");
         let n = note(&written).expect("a value written under the home build root");
+        // The note shows the value in the form it matched it in: the normalized spelling,
+        // whose separator is the platform's (`normalize` rebuilds the path from components).
+        let shown = crate::hook_config::normalize(Path::new(&written))
+            .display()
+            .to_string();
         assert!(
-            n.starts_with(&format!("heavy-slot: CARGO_TARGET_DIR {written} is ")),
+            n.starts_with(&format!("heavy-slot: CARGO_TARGET_DIR {shown} is ")),
             "{n}"
         );
         assert!(
@@ -4750,42 +4755,47 @@ mod build_folder_tests {
 
     #[test]
     fn a_retired_or_foreign_folder_is_named() {
+        // The note joins the own build folder onto the worktree the way the platform does,
+        // and the named roots are spelled as the fixture writes them (`{R}` carries the
+        // platform's own drive form on Windows).
+        let own = PathBuf::from(format!("{R}/r/repo/.claude/worktrees/one"))
+            .join("target")
+            .display()
+            .to_string();
         for (t, says) in [
             (
                 format!("{R}/tmp/moai-rc-target-agent-7"),
-                "the retired per-lane folder",
+                "the retired per-lane folder".to_string(),
             ),
             (
                 format!("{R}/tmp/moai-rc-target-x-a2846"),
-                "the retired per-lane folder",
+                "the retired per-lane folder".to_string(),
             ),
             (
                 format!("{R}/h/.moai/build/repo-two"),
-                "inside the retired home build root /nonexistent-moai-c82/h/.moai/build;",
+                format!("inside the retired home build root {R}/h/.moai/build;"),
             ),
             (
                 format!("{R}/h/.moai/build/repo-one"),
-                "inside the retired home build root",
+                "inside the retired home build root".to_string(),
             ),
             (
                 format!("{R}/r/repo/target"),
-                "inside the worktree /nonexistent-moai-c82/r/repo;",
+                format!("inside the worktree {R}/r/repo;"),
             ),
             (
                 format!("{R}/r/two/target"),
-                "inside the worktree /nonexistent-moai-c82/r/two;",
+                format!("inside the worktree {R}/r/two;"),
             ),
         ] {
             let n = note(Some(&t)).unwrap_or_else(|| panic!("{t}"));
-            assert!(n.contains(says), "{n}");
+            assert!(n.contains(says.as_str()), "{n}");
             assert!(
                 n.starts_with(&format!("heavy-slot: CARGO_TARGET_DIR {t} is ")),
                 "{n}"
             );
             assert!(
-                n.contains(&format!(
-                    "builds in its own target/ ({R}/r/repo/.claude/worktrees/one/target)"
-                )),
+                n.contains(&format!("builds in its own target/ ({own})")),
                 "{n}"
             );
             assert!(n.contains("unset CARGO_TARGET_DIR"), "{n}");

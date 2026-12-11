@@ -20,11 +20,9 @@ type Result<T> = std::result::Result<T, String>;
 pub const DEFAULT_TIMEOUT_SECS: u64 = 1800;
 /// The last bytes kept of each of a step's two output streams: the answer holds the standard
 /// output's last bytes and then the standard error's.
-#[cfg(unix)]
 const OUTPUT_TAIL: usize = 4096;
 /// How long the output of a stopped step may take to close before the run stops waiting for
 /// it. Only a child that left the step's process group can hold it that long.
-#[cfg(unix)]
 const DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub struct Options {
@@ -97,9 +95,13 @@ struct Outcome {
     tail: String,
 }
 
-#[cfg(unix)]
+/// What a missing shell says. The commands a project declares are shell commands, so the run
+/// needs an `sh`: on Windows the one Git for Windows brings. Without it the step fails in plain
+/// words and the result is FAIL, never a pass.
+const NO_SHELL: &str = "the local check needs a Unix shell (`sh`) on PATH; on Windows install \
+                        Git for Windows or put its `sh` on PATH";
+
 fn run_one(root: &Path, command: &str, timeout_secs: u64) -> Outcome {
-    use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
@@ -123,10 +125,16 @@ fn run_one(root: &Path, command: &str, timeout_secs: u64) -> Outcome {
     // out of the checked tree, the same promise every check affected step child carries
     // (C-706). Non-python children ignore it.
     cmd.env("PYTHONDONTWRITEBYTECODE", "1");
-    // The step runs in its own process group, so a stop reaches what the shell started.
-    cmd.process_group(0);
+    // The step runs in its own process group, so a stop reaches what the shell started. On
+    // Windows `stop_tree` ends the shell's descendants instead.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return failed(NO_SHELL.into()),
         Err(_) => return failed("the command could not be started".into()),
     };
     // Each stream is read on its own thread, which says when the stream has closed. The
@@ -163,12 +171,7 @@ fn run_one(root: &Path, command: &str, timeout_secs: u64) -> Outcome {
         }
     };
     if status.is_none() {
-        if let Ok(pid) = i32::try_from(child.id()) {
-            // SAFETY: kill(2) on the process group this function's spawn created.
-            unsafe { libc::kill(-pid, libc::SIGKILL) };
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+        stop_tree(&mut child);
         let stopped = Instant::now();
         while open > 0
             && closing
@@ -195,19 +198,34 @@ fn run_one(root: &Path, command: &str, timeout_secs: u64) -> Outcome {
     }
 }
 
-#[cfg(not(unix))]
-fn run_one(_root: &Path, _command: &str, _timeout_secs: u64) -> Outcome {
-    Outcome {
-        exit: Some(127),
-        timed_out: false,
-        seconds: 0,
-        tail: "the local check needs a Unix shell".into(),
+/// Stops the shell of a step and what it started, then reaps it.
+#[cfg(unix)]
+fn stop_tree(child: &mut std::process::Child) {
+    if let Ok(pid) = i32::try_from(child.id()) {
+        // SAFETY: kill(2) on the process group this function's spawn created.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
     }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Stops the shell of a step and what it started (`taskkill /T` follows the process tree, which
+/// a Windows child has no process group to name), then reaps it.
+#[cfg(not(unix))]
+fn stop_tree(child: &mut std::process::Child) {
+    use std::process::{Command, Stdio};
+    let _ = Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Reads `pipe` on a thread of its own, keeping its last [`OUTPUT_TAIL`] bytes in the
 /// returned buffer as they arrive, and sends on `closed` once the pipe has ended.
-#[cfg(unix)]
 fn reader(
     mut pipe: impl std::io::Read + Send + 'static,
     closed: std::sync::mpsc::Sender<()>,

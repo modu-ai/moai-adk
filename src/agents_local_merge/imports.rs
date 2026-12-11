@@ -120,7 +120,17 @@ fn at_root(
     home: Option<&Path>,
 ) -> Option<&'static str> {
     let path = match path.strip_prefix("~/") {
-        Some(rest) => home?.join(rest),
+        Some(rest) => {
+            // The `~/` tail is written with `/`, as markdown does. Pushed component by
+            // component, it joins with the platform's own separator: inside a verbatim path
+            // (`\\?\C:\…`, the form `fs::canonicalize` hands back on Windows) a `/` is an
+            // ordinary character and not a separator, so a joined tail would not resolve.
+            let mut joined = home?.to_path_buf();
+            for component in Path::new(rest).components() {
+                joined.push(component.as_os_str());
+            }
+            joined
+        }
         None => PathBuf::from(path),
     };
     if !path.is_absolute() {
@@ -745,15 +755,25 @@ mod tests {
     #[test]
     fn an_absolute_path_to_a_root_original_is_an_import_that_stays() {
         let (_tmp, root) = project();
+        // The import names the root as the file system spells it, joined with the platform's
+        // own separator: a `/` glued onto the verbatim path a Windows `fs::canonicalize` hands
+        // back is an ordinary character there and not a separator, so that spelling is no
+        // absolute path a real import line would carry.
         let at = |path: String| find(&path, "CLAUDE.md", &root, &ORIGINALS);
-        let found = at(format!("@{}/AGENTS.md\n", root.display()));
+        let found = at(format!("@{}\n", root.join("AGENTS.md").display()));
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].originals, [LEGACY_TARGET]);
         assert_eq!(found[0].obstacle, Some(ABSOLUTE_PATH));
         // The same file name below the root is another file.
         fs::create_dir(root.join("docs")).unwrap();
-        assert_eq!(at(format!("@{}/docs/AGENTS.md\n", root.display())), []);
-        assert_eq!(at(format!("@{}/OTHER.md\n", root.display())), []);
+        assert_eq!(
+            at(format!(
+                "@{}\n",
+                root.join("docs").join("AGENTS.md").display()
+            )),
+            []
+        );
+        assert_eq!(at(format!("@{}\n", root.join("OTHER.md").display())), []);
         // `~/` is read from the home folder, which is given here and never set.
         let home = root.parent();
         let folder = root.file_name().unwrap().to_str().unwrap();
