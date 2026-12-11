@@ -1,9 +1,8 @@
 ---
 id: SPEC-20261211-land-batch-triage
 title: "랜딩 묶음 조인이 실패하면 실패한 테스트로 원인 head를 먼저 가려요"
-status: approved
-approval: {by: user, at: 2026-12-11, basis: "USER-DECISION C-989 노트 14491 — 사용자가 리더 채팅에서 직접 승인(결정 로그 216, D-2·D-3 포함), 리더가 head 6c990b4486에서 moai spec show의 digest를 직접 읽어 확인", digest: "sha256:d8a2c53f2d81cda5af6e9fbc1e9cf83f2df11b02b65c292f672a477ab6faf863"}
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-11
 parent: null
 ---
@@ -18,7 +17,7 @@ parent: null
 2. 기계 상태 때문에 난 실패가 head의 잘못으로 읽혀요. 실행 2·6·7·8·9의 실패는 전부 `audit_prep_cli` 테스트(여러 개)였고 메시지는 `free disk under the floor: limit 10 percent, free 9 percent`였어요(`b15b7ed251a7-9-failed/07-test.log`). head의 변경과 무관한데 이 실패가 head 하나만의 실행(실행 6·8·9)에서도 나서 세 head가 모두 "check_failed: the check exited 1 on the join of this head alone"로 떨어졌고, 그중 C-963은 그 실행의 실패가 기계 상태뿐이었어요.
 3. 절반 자르기의 각 실행은 head 집합의 델타 전체를 한 자리에서 차례로 돌려요(실행당 약 10~20분).
 
-바꿀 것은 원인 가리는 순서예요. 조인에서 실패한 테스트가 속한 대상만 head 하나씩(필요하면 두 개씩)의 조인에 먼저 돌려 원인 head를 몇 분 안에 가리고, 그 probe들은 heavy slot이 허락하는 만큼 동시에 돌려요. 남은 head의 랜딩 근거는 오늘과 같은 검사 세트가 덮어요: probe는 어떤 head의 랜딩 증거도 되지 않아요.
+바꿀 것은 원인 가리는 순서예요. 조인에서 실패한 테스트가 속한 대상만 head 하나씩(필요하면 두 개씩)의 조인에 먼저 돌려 원인 head를 몇 분 안에 가리고, 그 probe들은 배치의 한 워크트리에서 head를 옮겨 가며 차례로 돌려 빌드를 이어 써요(중첩 실행은 배치의 slot 하나를 함께 쓰므로 워크트리를 나누면 처음부터 빌드만 더해요). 남은 head의 랜딩 근거는 오늘과 같은 검사 세트가 덮어요: probe는 어떤 head의 랜딩 증거도 되지 않아요.
 
 ## Docs
 
@@ -49,7 +48,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-8 (REQ-7): IF no pair fails either, THEN the batch shall take the fallback of REQ-9 and say so in `triage.fallback`.
 - REQ-9: When the triage names no head, the batch shall continue with the rule that holds today (the one-head suspect from the files of the failing tests, else the halving of the set). · failure: none — the rule that holds today is the outcome.
 - REQ-10: When heads remain after the drops, the batch shall run the join check of the remaining set by the rule of `SPEC-20261210-land-delta` before it lands any of them. · failure: none — a failure of that run drops or halves by REQ-9 as before.
-- REQ-11: When more than one probe is due, the batch shall start them at the same time in a private worktree each, up to the number of heavy slots it can take at once, and run the rest one after another. · failure: none — one probe at a time is the lower bound and the same result.
+- REQ-11: When more than one probe is due, the batch shall run them one after another in its own private worktree, which each probe moves to its join so that the build folder carries over. · failure: none — a nested run shares the one heavy slot of the batch, so a second worktree adds a cold build and no capacity.
 - REQ-12: The batch shall record in the run row of the answer the failing tests, the machine failures, each probe's head or pair, its exit and its failing tests, and the seconds the triage took. · failure: none — the record is the outcome.
 
 ## Acceptance
@@ -60,13 +59,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-4 (REQ-7): 어느 head 하나로는 통과하고 둘이 함께일 때만 실패하면 순서가 뒤인 head가 `check_failed_together`로 떨어지고 앞선 head가 이유에 있어요 · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_pair_failure_drops_the_later_head_and_names_the_earlier)'`
 - AC-5 (REQ-10): 남은 head는 probe가 아니라 조인 검사 실행 뒤에야 랜딩하고, 그 실행은 델타 규칙의 대상 집합을 돌려요(probe의 대상 집합만이 아니에요) · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_survivors_land_only_after_the_set_check_of_the_delta_rule)'`
 - AC-6 (REQ-5, REQ-8, REQ-9): probe를 못 돌리거나 짝도 통과하면 오늘의 의심 head 추정과 절반 자르기가 그대로 돌아요 · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_falls_back_to_halving_when_no_probe_names_a_head) or test(card_land_batch_cli::split_a_failing_head_is_found_by_halving_and_the_others_land)'`
-- AC-7 (REQ-11, REQ-12): probe가 동시에 여럿 돌 때 각자 제 작업 폴더를 쓰고 답변의 `triage`가 기록한 값(실패 테스트·probe별 종료·걸린 초)을 담아요 · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_probes_run_in_their_own_worktrees_and_the_answer_records_them)'`
+- AC-7 (REQ-11, REQ-12): probe가 여럿이면 배치의 한 워크트리에서 차례로 돌고(probe마다 다른 작업 폴더를 만들지 않아요) 답변의 `triage`가 기록한 값(실패 테스트·probe별 종료·걸린 초)을 담아요 · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_probes_run_one_after_another_in_the_batch_worktree_and_the_answer_records_them)'`
 - AC-8 (REQ-10): 기존 묶음 테스트가 수정 없이 통과해요 · verify: `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli) or test(card_land_boundary_cli)'`
 - AC-9 (REQ-11, REQ-12): 묶음 99와 같은 모양(head 4개, 그중 둘이 함께일 때만 실패하는 짝과 단독 실패 1개)에서 전후 걸린 시간을 재서 SPEC Result에 적어요 · verify: `manual: SPEC Result의 측정표(전: 묶음 99의 실행 9번 2시간 9분, 후: 같은 픽스처의 triage 초와 확인 실행 초)가 있고 후가 전보다 짧다`
 
 ## Scope
 
-- write: `src/card/land/batch.rs`(실패 뒤 분기, 확인 실행, 대체 경로), `src/card/land/check.rs`(실패 테스트 분류, probe 대상 계산), `src/card/land/triage.rs`(새 파일: probe 실행과 결과), `src/card/land.rs`(모듈 선언·답변 필드), `tests/card/card_land_batch_cli.rs`(AC 테스트와 픽스처), `tests/fixtures/land_boundary/`(골든이 바뀔 때), `skills/moai/references/flows/next-flow.md`(랜딩 묶음 절)
+- write: `src/card/land/batch.rs`(실패 뒤 분기, 확인 실행, 대체 경로), `src/card/land/check.rs`(실패 테스트 분류, probe 대상 계산), `src/card/land/batch/triage.rs`(새 파일: probe 실행과 결과), `src/card/land.rs`(모듈 선언·답변 필드), `tests/card/card_land_batch_cli.rs`(AC 테스트와 픽스처), `tests/fixtures/land_boundary/`(골든이 바뀔 때), `skills/moai/references/flows/next-flow.md`(랜딩 묶음 절)
 - read-only: `src/check_affected.rs`(Selection·좁힌 실행), `src/heavy_slot.rs`(자리 얻기), `src/card/land/receipt.rs`·`runner_row.rs`(수신증 판독), `tests/audit_prep_cli.rs`(기계 상태 문구의 출처)
 - forbidden: 테스트 삭제·skip, probe 결과로 랜딩, 델타·수신증·주기 규칙의 변경, `CLAUDE.md`, 릴리스 워크플로, 공유 파일(`src/lib.rs`·`src/help.rs`·`src/profile.rs`·`tests/areas.toml`·`src/ops/card.rs`)은 필요하면 `card line-lease`로만
 
@@ -74,7 +73,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 1. SPEC 커밋(이 파일) → 승인 요청(digest) → 승인 대기. 승인 전 구현 커밋 없음.
 2. `check.rs`: 실패한 테스트 목록에서 기계 상태 실패를 나누는 읽기 함수(로그의 해당 테스트 출력에서 `free disk under the floor`를 읽어요)와, 실패한 테스트의 대상(바이너리 이름)을 `Selection`으로 만드는 함수.
-3. `triage.rs`: head 하나·두 개의 조인을 개인 작업 폴더에 놓고 좁힌 `Selection`으로 검사를 돌리는 probe, 여럿을 동시에(자리가 허락하는 만큼) 돌리는 실행기, 결과를 `triage` 기록으로.
+3. `batch/triage.rs`: head 하나·두 개의 조인에 실패한 테스트의 테스트 바이너리만 돌리는 probe(배치의 개인 워크트리를 조인으로 옮겨 가며 차례로), 결과를 `triage` 기록으로.
 4. `batch.rs`: 검사가 실패하면 기록과 분류 → 기계 실패만이면 `check_environment`로 멈춤 → probe → 떨어뜨림 → 남은 집합의 확인 실행(오늘의 델타 규칙) → 실패하면 오늘의 대체 경로.
 5. `tests/card/card_land_batch_cli.rs`: AC-1~AC-7 테스트(가짜 검사 프로그램이 head 조합별로 실패하게 만든 임시 프로젝트)와 증거 가드의 guard-mutant.
 6. 같은 묶음 모양 픽스처로 전후 시간 측정 → SPEC Result.
@@ -84,7 +83,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - probe는 대상 일부만 돌리므로 "head 하나로 통과"는 그 head가 안전하다는 증거가 아니에요: 그래서 probe는 떨어뜨리는 데만 쓰고 랜딩 근거는 남은 집합의 확인 실행이 맡아요(REQ-10).
 - 기계 상태 문구가 바뀌면 분류가 비어요: 그 경우 오늘의 경로로 가고(REQ-9) 틀린 head를 떨어뜨리는 일은 오늘과 같아요. 문구는 `tests/audit_prep_cli.rs`가 보는 제품 메시지를 한 곳에서 읽어요.
-- probe를 동시에 돌리면 빌드가 디스크와 CPU를 많이 써요: 자리 수는 heavy slot 제한이 정하고(`allowed_now`), 자리가 없으면 차례로 돌아서 오늘보다 느리지 않아요. 랜딩 맨 위 자리는 그대로 남겨요.
+- probe가 head마다 조인을 옮겨 빌드하므로 한 probe의 이어 빌드가 길어질 수 있어요: probe는 clippy·fmt 단계 없이 실패한 테스트의 바이너리만 빌드하고, 느려져도 오늘의 절반 자르기 실행 한 번보다 짧아요(측정은 AC-9).
 - 짝 probe는 조합이 늘면 비싸요: head는 최대 4개라 짝은 6개이고 3개 이상이 함께일 때만 나는 실패는 대체 경로로 가요(REQ-8).
 
 ## Decisions
@@ -96,6 +95,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | 기계 상태 실패는 head를 떨어뜨리지 않고 묶음을 멈춘다(`check_environment`) | 묶음 99에서 C-963은 디스크 문턱 실패만으로 "단독 실패"로 떨어졌어요; 멈추면 아무것도 잃지 않고 리더가 환경을 고친 뒤 다시 돌려요 | 대신 같은 검사를 한 번 더 돌리면 시간이 오늘만큼 들어요 |
 | D-4 | 오늘의 의심 head 추정과 절반 자르기는 남긴다 | probe가 head를 못 고르는 경우(3개 이상이 함께, 읽을 수 없는 로그)의 안전망이에요 | 대체 경로가 한 번도 안 쓰이면 따로 지워요 |
 | D-5 | probe 결과는 떨어뜨리는 데만 쓰고 랜딩 근거로 쓰지 않는다 | 사용자 지시(게이트를 약하게 하지 않는다)와 `SPEC-20261210-land-delta`의 증거 규칙 | 없음(이 규칙은 풀지 않아요) |
+| D-6 | probe는 배치의 한 워크트리에서 차례로 돌린다(revision 2; revision 1은 동시 실행) | `heavy_slot` REQ-5: 중첩 호출은 바깥 slot을 재사용해서 배치 아래의 probe는 새 slot을 못 얻고, 워크트리를 나누면 처음부터 빌드만 더해요(리더 결정 (a), C-989 노트 14492) | 별도 SPEC으로 배치가 slot을 놓고 probe마다 slot을 자식 프로세스로 잡는 구조를 만들 수 있어요 |
 
 ## Interview
 
