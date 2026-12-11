@@ -144,6 +144,12 @@
 //! `allowed_now` (the slot count, or the number of runs holding a slot while the load is over the
 //! limit, when nobody new starts) and `allowed_reason`.
 //!
+//! Card C-790: every entry of `waiting` also has `reason_kind` and `reason`, one line each, for what
+//! that run waits for: `ready`, `cpu`, `load` (the 1-minute average only; the 5- and 15-minute
+//! ones are never read), `project_cap`, `queue`, `own_max` or `slots_held`; both are `null` when the
+//! limits file cannot be used. The one default slot count is `DEFAULT_MAX`, used only when the
+//! folder has no `limits.json`; a flag never raises it.
+//!
 //! Card C-841 (the follow-up of C-803): a caller whose environment lost [`SLOT_FD_ENV`] but that a
 //! slot's holder started, anywhere below its command, still reuses that slot without queueing
 //! (`kind` `inherited`, no descriptor handed on): [`is_ancestor`] climbs the parents of the caller
@@ -3468,7 +3474,7 @@ mod sys {
     /// take (`null` for a name without one). A waiting file nobody holds locked is a dead waiter
     /// and is not listed; the folder is read through its descriptor, a link in its place lists
     /// none. Reads only (card C-841, C-803 criterion 6).
-    fn waiting_entries(folder: &Path) -> Vec<Value> {
+    fn waiting_entries(folder: &Path, ctx: Option<&ReasonCtx>) -> Vec<Value> {
         let Ok(waiting) = WaitDir::open(&folder.join("waiting"), false) else {
             return Vec::new();
         };
@@ -3477,19 +3483,148 @@ mod sys {
             .map_or(0, |d| d.as_nanos());
         let mut names = waiting.names();
         names.sort();
+        names.retain(|n| {
+            super::waiter_pid(n).is_some() && matches!(is_held_in(&waiting, n), Ok(true))
+        });
+        let reasons = ctx.and_then(|c| wait_reasons(folder, &waiting, &names, c));
         names
-            .into_iter()
-            .filter_map(|n| {
-                let pid = super::waiter_pid(&n)?;
-                matches!(is_held_in(&waiting, &n), Ok(true)).then(|| {
-                    json!({
-                        "pid": pid,
-                        "wait_secs": super::waiter_wait_secs(&n, now_ns),
-                        "max": waiter_max(&n),
-                    })
+            .iter()
+            .map(|n| {
+                let (kind, line) = reasons
+                    .as_ref()
+                    .and_then(|r| r.get(n.as_str()))
+                    .map_or((Value::Null, Value::Null), |(k, l)| (json!(k), json!(l)));
+                json!({
+                    "pid": super::waiter_pid(n),
+                    "wait_secs": super::waiter_wait_secs(n, now_ns),
+                    "max": waiter_max(n),
+                    "reason_kind": kind,
+                    "reason": line,
                 })
             })
             .collect()
+    }
+
+    /// What `heavy-slot-status` needs to tell a waiter what it waits for (card C-790): the
+    /// machine's slot count, the project cap, the 1-minute load reading with its limit and
+    /// percentage, and the CPU reading with its floor. The load rule reads the 1-minute average
+    /// only; the 5- and 15-minute ones are never looked at.
+    pub(super) struct ReasonCtx {
+        pub(super) machine_max: usize,
+        pub(super) cap: usize,
+        pub(super) cores: u64,
+        /// `(load now, limit, percent)` while the load is over its limit.
+        pub(super) load_over: Option<(f64, f64, u64)>,
+        /// `(free percent, floor percent)` while the CPU is below its floor.
+        pub(super) cpu_low: Option<(u64, u64)>,
+    }
+
+    /// For every live waiter in `names` (oldest first) the reason it is still queued, as `(kind,
+    /// one line)`: `ready` (a slot is its to take at the next look), `cpu` or `load` (the machine
+    /// holds it back although a slot is its to take), `project_cap` (its project already holds
+    /// the cap), `queue` (the free slots go to earlier waiters first), `own_max` (every slot of
+    /// its own `--max` is held while the machine has others) or `slots_held` (every slot it may
+    /// use is held). It reads the slots, the waiting notes and the slot records the way the
+    /// waiting run decides ([`share_out`] over the same free slots, notes and project counts),
+    /// and writes nothing; `None` when the folder cannot be read, which leaves the reasons null.
+    fn wait_reasons(
+        folder: &Path,
+        waiting: &WaitDir,
+        names: &[String],
+        ctx: &ReasonCtx,
+    ) -> Option<HashMap<String, (&'static str, String)>> {
+        if ctx.machine_max == 0 || names.is_empty() {
+            return None;
+        }
+        let widest = names
+            .iter()
+            .filter_map(|n| waiter_max(n))
+            .max()
+            .unwrap_or(0)
+            .max(ctx.machine_max);
+        let free = free_slots(folder, widest).ok()?;
+        let counts = held_project_counts(folder, widest, &free);
+        let notes: HashMap<String, super::QueueNote> = names
+            .iter()
+            .map(|n| {
+                let mut bytes = Vec::new();
+                if let Ok(mut f) = open_plain_in(waiting, n, false, false) {
+                    let _ = f.read_to_end(&mut bytes);
+                }
+                (n.clone(), super::parse_queue_note(&bytes))
+            })
+            .collect();
+        let machine = ctx.machine_max;
+        let mut out = HashMap::new();
+        for (ahead, name) in names.iter().enumerate() {
+            let landing = notes.get(name).is_some_and(|n| n.landing);
+            let lane_end = if !landing && machine >= 2 {
+                machine - 1
+            } else {
+                machine
+            };
+            let end = waiter_max(name).unwrap_or(lane_end);
+            let share = share_out(free.clone(), names, &notes, name, &counts, ctx.cap);
+            let usable: Vec<usize> = share.left.iter().copied().filter(|i| *i < end).collect();
+            let answer = if !usable.is_empty() {
+                if share.blocked {
+                    (
+                        "project_cap",
+                        format!(
+                            "its project already holds {} slot(s), the most one project may hold (half of the machine's {machine})",
+                            ctx.cap
+                        ),
+                    )
+                } else if let Some((f, floor)) = ctx.cpu_low {
+                    (
+                        "cpu",
+                        format!(
+                            "cpu free {f}% is below {floor}% ({} cores); a slot is free for it",
+                            ctx.cores
+                        ),
+                    )
+                } else if let Some((l, limit, pct)) = ctx.load_over {
+                    (
+                        "load",
+                        format!(
+                            "the 1-minute load {l:.2} is above {limit:.2} ({pct}% of {} cores); a slot is free for it and no new run starts until the load falls",
+                            ctx.cores
+                        ),
+                    )
+                } else {
+                    (
+                        "ready",
+                        "a slot is free for it and it starts at its next look".to_string(),
+                    )
+                }
+            } else if free.iter().any(|i| *i < end) {
+                (
+                    "queue",
+                    format!("{ahead} earlier waiter(s) take the free slot(s) first, oldest first"),
+                )
+            } else if end < lane_end && free.iter().any(|i| *i >= end && *i < lane_end) {
+                (
+                    "own_max",
+                    format!(
+                        "its own --max {end} is full: all {end} slot(s) it may use are held while the machine has {machine}"
+                    ),
+                )
+            } else if lane_end < machine && free.contains(&lane_end) {
+                (
+                    "slots_held",
+                    format!(
+                        "all {lane_end} slot(s) a lane may use are held; the top slot is kept for the landing"
+                    ),
+                )
+            } else {
+                (
+                    "slots_held",
+                    format!("all {machine} slot(s) of the machine are held"),
+                )
+            };
+            out.insert(name.clone(), answer);
+        }
+        Some(out)
     }
 
     /// The slots held now (their records, each with `alive`) and slot paths that are not plain
@@ -3529,9 +3664,6 @@ mod sys {
         // is a link or a file, or missing, counts zero and nothing behind a link is read.
         let stale_waiting = WaitDir::open(&folder.join("waiting"), false)
             .map_or(0, |w| stale_waiters(&w, "").len());
-        // The callers in the queue now and how long each has waited (card C-841, C-803
-        // criterion 6); a waiting folder that is not a real folder lists none.
-        let waiting_now = waiting_entries(folder);
         // The cap a command under a slot gets, from the slot count of `limits.json` (or the
         // default); `null` when that file cannot be used, since acquire refuses then too.
         // The same slot count is the machine's total (`machine_max`), the slot kept for the landing
@@ -3605,6 +3737,31 @@ mod sys {
                     Value::Null,
                 ),
             };
+        // The callers in the queue now, how long each has waited and what each waits for (card
+        // C-841, C-803 criterion 6, card C-790); a waiting folder that is not a real folder lists
+        // none, and a limits file that cannot be used leaves the reasons `null`.
+        let reason_ctx = limits_read.as_ref().ok().map(|file| {
+            let slots = file.as_ref().map_or(super::DEFAULT_MAX, |f| f.slots());
+            let pct = file
+                .as_ref()
+                .map_or(DEFAULT_LIMITS.max_load_pct, |f| f.load_pct());
+            let floor = file
+                .as_ref()
+                .and_then(|f| f.min_cpu_free_pct)
+                .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
+            let limit = load_limit(cores, pct);
+            ReasonCtx {
+                machine_max: slots,
+                cap: super::project_cap(slots),
+                cores,
+                load_over: match (load1, limit) {
+                    (Some(l), Some(m)) if load_is_over(load1, limit) => Some((l, m, pct)),
+                    _ => None,
+                },
+                cpu_low: cpu_free.filter(|f| *f < floor).map(|f| (f, floor)),
+            }
+        });
+        let waiting_now = waiting_entries(folder, reason_ctx.as_ref());
         let (build_jobs_cap, min_cpu_free_pct, machine_max, reserved_slot, project_cap) =
             match limits_read {
                 Ok(file) => {
