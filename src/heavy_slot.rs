@@ -179,6 +179,15 @@
 //! project that is given a slot counts as one more run of it. Two callers of one project that
 //! look at the same moment can take the cap's last slot together, so a project may briefly hold
 //! one more than the cap (D-7).
+//!
+//! The queue order by card priority: a caller outside the landing queues by the priority of the
+//! card its checkout is reserved for (p0 first, then p1 and p2, then callers without a card
+//! priority) and by arrival inside one priority; the landing keeps its place ahead of all. Only
+//! the first digits of the waiting file's name carry the rank, so every reader keeps sorting the
+//! names as text. A waiter that has queued for the age cap (`AGE_CAP_SECS`) takes the
+//! p0 place and keeps its first arrival, so a long wait never starves a low priority. The
+//! priority only orders the waiters: slot counts, the load rules and the project cap never read
+//! it. `status` lists `priority`, `card`, `reason` and `aged` for each waiter in `waiting`.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};

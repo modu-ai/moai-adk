@@ -4032,3 +4032,595 @@ fn a_short_run_ends_at_the_short_cap_but_a_run_in_the_main_folder_does_not() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(!text(&out).contains("time limit"), "{}", text(&out));
 }
+
+// ---------------------------------------------------------------------------------------------
+// Card C-945: the queue order by card priority (first batch of its tests). Every case injects the
+// rank through the `card` and `priority` keys of `MOAI_TEST_MACHINE`: the debug seam never reads
+// the ledger then, so no case needs a ledger, and every child runs under a temporary HOME. A
+// waiter is observed through its waiting file's name, `status` and the order its command ran in,
+// never through a fixed sleep.
+// ---------------------------------------------------------------------------------------------
+
+/// The machine string of a caller queued for the card `card` with the priority label `priority`.
+fn ranked_machine(card: &str, priority: &str) -> String {
+    format!("{ROOMY},card={card},priority={priority}")
+}
+
+/// A caller on `dir` that runs the shell `script` once it has a slot. `machine` is its whole
+/// `MOAI_TEST_MACHINE`, `cwd` its working folder and `home` its temporary HOME; its output is piped.
+fn queued(
+    dir: &Path,
+    max: &str,
+    name: &str,
+    machine: &str,
+    cwd: &Path,
+    home: &Path,
+    script: &str,
+) -> Spawned {
+    let mut c = acquire(dir, max, name, &["sh", "-c", script]);
+    c.env("MOAI_TEST_MACHINE", machine)
+        .env("HOME", home)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn(c)
+}
+
+/// The names in the `waiting` folder of `dir`, sorted as text, which is the order of the queue.
+fn waiting_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir.join("waiting"))
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The pid a waiting file's name carries (`<stamp>-<pid>-<end>`).
+fn name_pid(name: &str) -> u32 {
+    name.split('-').nth(1).unwrap().parse().unwrap()
+}
+
+/// The waiting file of the waiter whose wrapper has the pid `pid`.
+fn waiting_name_of(dir: &Path, pid: u32) -> String {
+    waiting_names(dir)
+        .into_iter()
+        .find(|n| name_pid(n) == pid)
+        .unwrap_or_else(|| panic!("no waiting file for pid {pid}: {:?}", waiting_names(dir)))
+}
+
+/// The pids `status` lists as waiting, in its order.
+fn status_waiting_pids(dir: &Path) -> Vec<u32> {
+    status(dir)["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["pid"].as_u64().unwrap() as u32)
+        .collect()
+}
+
+/// The lines of the file `path`, empty while it does not exist.
+fn lines_of(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Holds slot 0 of a one-slot caller range on `dir` until `release` exists, and answers once it
+/// runs.
+fn start_holder(dir: &Path, m: &Path, release: &Path) -> Spawned {
+    let started = m.join("holder-started");
+    let mut c = acquire(dir, "1", "holder", &["sh", "-c", &hold(&started, release)]);
+    c.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let holder = spawn(c);
+    wait_for("the holder started", || started.exists());
+    holder
+}
+
+/// Queues one caller per `(tag, machine)` on `dir`, one after the other (each is listed as
+/// waiting before the next starts, so their arrival order is the order given), every command
+/// appending its tag to `order`. Answers the callers with their tags.
+fn queue_in_order<'a>(
+    dir: &Path,
+    m: &Path,
+    order: &Path,
+    callers: &[(&'a str, String)],
+) -> Vec<(&'a str, Spawned)> {
+    let mut started = Vec::new();
+    for (i, (tag, machine)) in callers.iter().enumerate() {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        let c = queued(dir, "1", tag, machine, m, m, &script);
+        started.push((*tag, c));
+        wait_for("the caller is registered", || {
+            waiting_names(dir).len() == i + 1
+        });
+    }
+    started
+}
+
+/// C-945 criterion 1 (C1): on one held slot an unranked waiter arrives first, a p2 waiter second
+/// and a p0 waiter last. The queue lists them p0, p2, unranked, and after the holder ends they run
+/// in that order.
+#[test]
+fn prio_c1_a_later_p0_waiter_runs_before_an_earlier_p2_and_an_unranked_one() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let callers = queue_in_order(
+        d.path(),
+        m.path(),
+        &order,
+        &[
+            ("none", ROOMY.to_string()),
+            ("p2", ranked_machine("C-32", "p2")),
+            ("p0", ranked_machine("C-10", "p0")),
+        ],
+    );
+    wait_for("all three are listed as waiting", || {
+        status_waiting_pids(d.path()).len() == 3
+    });
+    let pid = |tag: &str| callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
+    // The names carry the class, and sorted as text they put p0 first and the unranked last.
+    assert!(waiting_name_of(d.path(), pid("p0")).starts_with("0010"));
+    assert!(waiting_name_of(d.path(), pid("p2")).starts_with("0030"));
+    assert!(waiting_name_of(d.path(), pid("none")).starts_with("01"));
+    let by_name: Vec<u32> = waiting_names(d.path())
+        .iter()
+        .map(|n| name_pid(n))
+        .collect();
+    assert_eq!(by_name, [pid("p0"), pid("p2"), pid("none")]);
+    assert_eq!(
+        status_waiting_pids(d.path()),
+        [pid("p0"), pid("p2"), pid("none")]
+    );
+    assert!(!order.exists(), "a waiter ran while the slot was held");
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    assert_eq!(lines_of(&order), ["p0", "p2", "none"]);
+    assert_eq!(waiting_names(d.path()), Vec::<String>::new());
+}
+
+/// C-945 criterion 1 (C1b): p0 passes p1 and p1 passes p2 whatever their arrival, and two p0
+/// waiters keep their arrival order.
+#[test]
+fn prio_c1b_the_classes_run_p0_then_p1_then_p2_and_a_class_keeps_its_arrival_order() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let callers = queue_in_order(
+        d.path(),
+        m.path(),
+        &order,
+        &[
+            ("p2", ranked_machine("C-32", "p2")),
+            ("p1", ranked_machine("C-21", "p1")),
+            ("p0-first", ranked_machine("C-10", "p0")),
+            ("p0-second", ranked_machine("C-11", "p0")),
+        ],
+    );
+    wait_for("all four are listed as waiting", || {
+        status_waiting_pids(d.path()).len() == 4
+    });
+    let pid = |tag: &str| callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
+    let by_name: Vec<u32> = waiting_names(d.path())
+        .iter()
+        .map(|n| name_pid(n))
+        .collect();
+    assert_eq!(
+        by_name,
+        [pid("p0-first"), pid("p0-second"), pid("p1"), pid("p2")]
+    );
+    for (tag, class) in [("p0-first", "0010"), ("p0-second", "0010"), ("p1", "0020")] {
+        let name = waiting_name_of(d.path(), pid(tag));
+        assert!(name.starts_with(class), "{tag}: {name}");
+    }
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    assert_eq!(lines_of(&order), ["p0-first", "p0-second", "p1", "p2"]);
+}
+
+/// C-945 criterion 2 (C4): the priority orders the waiters and never changes when a slot is free.
+/// On a two-slot machine the top slot is kept for the landing, so a lane caller that asks for two
+/// slots has one: with slot 0 held it waits although slot 1 is free, ranked or not, and starts only
+/// once slot 0 is free.
+#[test]
+fn prio_c4_a_p0_caller_waits_for_the_same_slots_as_an_unranked_one() {
+    for (label, machine) in [
+        ("unranked", ROOMY.to_string()),
+        ("p0", ranked_machine("C-12", "p0")),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let m = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("limits.json"), r#"{"max":2}"#).unwrap();
+        let (started, release, marker) = (
+            m.path().join("holder-started"),
+            m.path().join("release"),
+            m.path().join("ran"),
+        );
+        let mut c = acquire(
+            d.path(),
+            "2",
+            "holder",
+            &["sh", "-c", &hold(&started, &release)],
+        );
+        c.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let holder = spawn(c);
+        wait_for("the holder started", || started.exists());
+        let s = status(d.path());
+        assert_eq!(s["reserved_slot"], 1, "{label}: {s}");
+        assert_eq!(s["held"].as_array().unwrap().len(), 1, "{label}: {s}");
+        assert_eq!(s["held"][0]["slot"], 0, "{label}: {s}");
+
+        let script = format!("touch '{}'", marker.display());
+        let mut caller = queued(
+            d.path(),
+            "2",
+            "caller",
+            &machine,
+            m.path(),
+            m.path(),
+            &script,
+        );
+        // The caller has looked at the slots and says where it stands in the queue.
+        let lines = caller.stdout_lines();
+        let begun = Instant::now();
+        loop {
+            match lines.recv_timeout(WAIT_LINE.saturating_sub(begun.elapsed())) {
+                Ok(line) if line.starts_with("heavy-slot: waiting ") => break,
+                Ok(_) => continue,
+                Err(e) => panic!("{label}: no waiting line from the caller: {e:?}"),
+            }
+        }
+        assert!(!marker.exists(), "{label}: the caller ran with slot 0 held");
+        let s = status(d.path());
+        assert_eq!(
+            s["held"].as_array().unwrap().len(),
+            1,
+            "{label}: the top slot stays free and untaken: {s}"
+        );
+        assert_eq!(s["waiting"].as_array().unwrap().len(), 1, "{label}: {s}");
+        fs::write(&release, "").unwrap();
+        assert!(holder.finish().status.success(), "{label}");
+        let out = caller.finish();
+        assert!(out.status.success(), "{label}: {}", text(&out));
+        assert!(marker.exists(), "{label}: the caller never ran");
+    }
+}
+
+/// C-945 criterion 2 (C5): a p0 waiter is held back like any other while the 1-minute load is over
+/// the limit, keeps its p0 place meanwhile, and runs once the load falls.
+#[test]
+fn prio_c5_a_p0_waiter_is_held_back_while_the_load_is_over_the_limit() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("limits.json"), r#"{"max":"auto"}"#).unwrap();
+    let machine = m.path().join("machine");
+    let p0 = |load: &str| format!("{},card=C-12,priority=p0", sized_machine(load));
+    fs::write(&machine, p0("40.0")).unwrap();
+    let started = m.path().join("started");
+    let script = format!("touch '{}'", started.display());
+    let mut run = queued(
+        d.path(),
+        "1",
+        "loaded-p0",
+        &format!("@{}", machine.display()),
+        m.path(),
+        m.path(),
+        &script,
+    );
+    let lines = run.stdout_lines();
+    let begun = Instant::now();
+    loop {
+        match lines.recv_timeout(WAIT_LINE.saturating_sub(begun.elapsed())) {
+            Ok(line) if line.contains("waiting for CPU headroom") => break,
+            Ok(_) => continue,
+            Err(e) => panic!("no \"waiting for CPU headroom\" line from the p0 waiter: {e:?}"),
+        }
+    }
+    assert!(
+        !started.exists(),
+        "a p0 command started under a load over the limit"
+    );
+    let names = waiting_names(d.path());
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(names[0].starts_with("0010"), "{names:?}");
+    fs::write(&machine, p0("2.0")).unwrap();
+    wait_for("the p0 command started once the load fell", || {
+        started.exists()
+    });
+    let out = run.finish();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(
+        text(&out).contains("waiting for CPU headroom; load 40.00 is above 24.00"),
+        "{}",
+        text(&out)
+    );
+}
+
+/// C-945 criterion 2 (C6): five callers, ranked and unranked, on a machine whose lanes have two
+/// slots: no more than two run at once, two do run together, and all five run. The runs end one at
+/// a time, so each start that follows is observed and counted.
+#[test]
+fn prio_c6_mixed_ranked_and_unranked_callers_never_run_more_than_the_slots_allow() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    // Three slots on the machine: the top one is kept for the landing, so two serve the lanes.
+    fs::write(d.path().join("limits.json"), r#"{"max":3}"#).unwrap();
+    let (log, rel) = (m.path().join("log"), m.path().join("rel"));
+    fs::create_dir(&rel).unwrap();
+    let plan: [(&str, String); 5] = [
+        ("a", ranked_machine("C-30", "p2")),
+        ("b", ROOMY.to_string()),
+        ("c", ranked_machine("C-10", "p0")),
+        ("d", ROOMY.to_string()),
+        ("e", ranked_machine("C-20", "p1")),
+    ];
+    let callers: Vec<(&str, Spawned)> = plan
+        .iter()
+        .map(|(tag, machine)| {
+            let script = format!(
+                "echo '+ {tag}' >> '{log}'; while [ ! -e '{rel}/{tag}' ]; do sleep 0.05; done; echo '- {tag}' >> '{log}'",
+                log = log.display(),
+                rel = rel.display()
+            );
+            (
+                *tag,
+                queued(d.path(), "2", tag, machine, m.path(), m.path(), &script),
+            )
+        })
+        .collect();
+    let starts = |lines: &[String]| lines.iter().filter(|l| l.starts_with("+ ")).count();
+    wait_for("two callers run and three wait", || {
+        starts(&lines_of(&log)) == 2 && status_waiting_pids(d.path()).len() == 3
+    });
+    let mut released: Vec<String> = Vec::new();
+    while released.len() < 5 {
+        let now = lines_of(&log);
+        let running: Vec<String> = now
+            .iter()
+            .filter_map(|l| l.strip_prefix("+ "))
+            .filter(|t| !now.contains(&format!("- {t}")))
+            .map(str::to_string)
+            .collect();
+        assert!(running.len() <= 2, "{running:?} run at once: {now:?}");
+        let pick = running
+            .first()
+            .unwrap_or_else(|| panic!("no run to end: {now:?}"))
+            .clone();
+        fs::write(rel.join(&pick), "").unwrap();
+        released.push(pick.clone());
+        let want_starts = (released.len() + 2).min(5);
+        wait_for("the run ended and the next one started", || {
+            let l = lines_of(&log);
+            l.contains(&format!("- {pick}")) && starts(&l) == want_starts
+        });
+    }
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    // The most runs open at once, read back from the log.
+    let (mut open, mut most) = (0i32, 0i32);
+    for l in lines_of(&log) {
+        open += if l.starts_with("+ ") { 1 } else { -1 };
+        most = most.max(open);
+    }
+    assert_eq!(most, 2, "{:?}", lines_of(&log));
+    assert_eq!(starts(&lines_of(&log)), 5);
+}
+
+/// C-945 criterion 4 (C8): `status` lists the priority, the card and the reason of each waiter:
+/// the reason names the card of a p0 or p1 waiter and says arrival order for an unranked one.
+#[test]
+fn prio_c8_status_shows_priority_card_and_reason_of_each_waiter() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let callers = queue_in_order(
+        d.path(),
+        m.path(),
+        &order,
+        &[
+            ("none", ROOMY.to_string()),
+            ("p1", ranked_machine("C-34", "p1")),
+            ("p0", ranked_machine("C-12", "p0")),
+        ],
+    );
+    let pid = |tag: &str| callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
+    // The ranked waiters' notes are written a moment after their files appear: wait for the cards.
+    wait_for("the two cards are listed", || {
+        let w = status(d.path())["waiting"].clone();
+        w.as_array().is_some_and(|w| {
+            w.len() == 3 && w.iter().filter(|e| e["card"].is_string()).count() == 2
+        })
+    });
+    let s = status(d.path());
+    let waiting = s["waiting"].as_array().unwrap();
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|w| w["pid"].as_u64().unwrap() as u32)
+            .collect::<Vec<_>>(),
+        [pid("p0"), pid("p1"), pid("none")],
+        "{s}"
+    );
+    let of = |tag: &str| {
+        waiting
+            .iter()
+            .find(|w| w["pid"].as_u64() == Some(u64::from(pid(tag))))
+            .unwrap()
+    };
+    for (tag, label, card) in [("p0", "p0", "C-12"), ("p1", "p1", "C-34")] {
+        let w = of(tag);
+        assert_eq!(w["priority"], label, "{w}");
+        assert_eq!(w["card"], card, "{w}");
+        assert_eq!(w["aged"], false, "{w}");
+        let reason = w["reason"].as_str().unwrap();
+        assert!(reason.contains(card) && reason.contains(label), "{reason}");
+    }
+    let none = of("none");
+    assert_eq!(none["priority"], Value::Null, "{none}");
+    assert_eq!(none["card"], Value::Null, "{none}");
+    assert_eq!(none["aged"], false, "{none}");
+    let reason = none["reason"].as_str().unwrap();
+    assert!(reason.contains("arrival order"), "{reason}");
+    assert!(!reason.contains("C-"), "{reason}");
+    // The keys that were there before stay.
+    for w in waiting {
+        assert!(w["wait_secs"].is_u64() && w["max"] == 1, "{w}");
+    }
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+}
+
+/// C-945 criterion 2 (C10): with `MOAI_TEST_MACHINE` set the ledger is never read, so a caller
+/// that runs in a checkout of this repository and names no `card` and `priority` queues unranked
+/// (a name that starts `01`), whatever card the real ledger holds for that checkout. Only the two
+/// keys together, with a priority from p0 to p2, rank it (a name that starts `0010`).
+#[test]
+fn prio_c10_a_machine_without_the_rank_keys_queues_unranked_inside_a_checkout() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let plan: [(&str, String, &str); 5] = [
+        ("no-keys", ROOMY.to_string(), "01"),
+        ("card-only", format!("{ROOMY},card=C-12"), "01"),
+        ("priority-only", format!("{ROOMY},priority=p0"), "01"),
+        ("p3", ranked_machine("C-12", "p3"), "01"),
+        ("card-and-p0", ranked_machine("C-12", "p0"), "0010"),
+    ];
+    let mut callers = Vec::new();
+    for (i, (tag, machine, _)) in plan.iter().enumerate() {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        callers.push((
+            *tag,
+            queued(d.path(), "1", tag, machine, checkout, m.path(), &script),
+        ));
+        wait_for("the caller is registered", || {
+            waiting_names(d.path()).len() == i + 1
+        });
+    }
+    for ((tag, c), (_, _, prefix)) in callers.iter().zip(plan.iter()) {
+        let name = waiting_name_of(d.path(), c.id());
+        assert!(
+            name.starts_with(prefix),
+            "{tag}: {name} should start {prefix}"
+        );
+    }
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    // The ranked one ran first; the rest keep their arrival order.
+    assert_eq!(
+        lines_of(&order),
+        ["card-and-p0", "no-keys", "card-only", "priority-only", "p3"]
+    );
+}
+
+/// C-945 criterion 2 (C11): the note in a ranked waiting file is still the note an older reader
+/// understands: `project` and `landing` as before, read by `parse_queue_note` to the same
+/// `QueueNote` as an unranked waiter of the same checkout gives, with `card` and `priority` added
+/// beside them and nothing else.
+#[test]
+fn prio_c11_a_ranked_note_reads_as_the_same_queue_note_for_an_older_reader() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let mut callers = Vec::new();
+    for (i, (tag, machine)) in [
+        ("none", ROOMY.to_string()),
+        ("p0", ranked_machine("C-12", "p0")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        callers.push((
+            tag,
+            queued(d.path(), "1", tag, &machine, checkout, m.path(), &script),
+        ));
+        wait_for("the caller is registered", || {
+            waiting_names(d.path()).len() == i + 1
+        });
+    }
+    let note_of = |tag: &str| -> (String, Value) {
+        let pid = callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
+        let path = d
+            .path()
+            .join("waiting")
+            .join(waiting_name_of(d.path(), pid));
+        let mut parsed = None;
+        wait_for("the note is written", || {
+            let body = fs::read_to_string(&path).unwrap_or_default();
+            parsed = serde_json::from_str::<Value>(&body).ok().map(|v| (body, v));
+            parsed.is_some()
+        });
+        parsed.unwrap()
+    };
+    let (plain_text, plain) = note_of("none");
+    let (ranked_text, ranked) = note_of("p0");
+    let keys = |v: &Value| -> Vec<String> {
+        let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        k.sort();
+        k
+    };
+    assert_eq!(keys(&plain), ["landing", "project"], "{plain_text}");
+    assert_eq!(
+        keys(&ranked),
+        ["card", "landing", "priority", "project"],
+        "{ranked_text}"
+    );
+    assert_eq!(ranked["card"], "C-12");
+    assert_eq!(ranked["priority"], "p0");
+    assert_eq!(ranked["landing"], false);
+    assert_eq!(ranked["project"], plain["project"], "the same checkout");
+    // The older reader's view: the same project, never the landing.
+    let old_reader = moai_cli::heavy_slot::parse_queue_note(ranked_text.as_bytes());
+    assert_eq!(
+        old_reader,
+        moai_cli::heavy_slot::parse_queue_note(plain_text.as_bytes())
+    );
+    assert_eq!(
+        old_reader,
+        moai_cli::heavy_slot::QueueNote {
+            project: plain["project"]
+                .as_str()
+                .filter(|p| !p.is_empty())
+                .map(str::to_string),
+            landing: false,
+        }
+    );
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+}
