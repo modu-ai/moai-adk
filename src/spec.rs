@@ -630,13 +630,15 @@ pub mod approve {
     use crate::decision_log::{self, AppendRequest};
     use crate::hygiene::utc_date;
     use crate::identity;
-    use crate::lane_registry::{self, SessionEntry};
+    use crate::lane_registry;
     use crate::ledger::{self, command, workflow};
     use crate::program::resolve;
     use crate::spec_doc::{self as sd};
     use serde_json::{json, Value};
+    use sha2::{Digest, Sha256};
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::io::Write;
+    use std::path::{Component, Path, PathBuf};
     use std::process::Command as Process;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -735,25 +737,17 @@ pub mod approve {
         // note's own stamp, so `--apply` rebuilds the block byte for byte.
         let now = now_secs()?;
         // REQ-2, the writes in order. The log row first: its refusal (a dirty tree, a moved
-        // HEAD) leaves nothing written; the note is second, the block is only in the answer.
-        let log = decision_log::append(
-            req.project,
-            req.log,
-            &AppendRequest {
-                protocol_version: contract::PROTOCOL_VERSION,
-                base: head.to_string(),
-                rows: vec![vec![
-                    kst_stamp(now),
-                    format!("SPEC 승인 {} rev {rev}", req.id),
-                    basis.clone(),
-                    format!("C-{card}"),
-                    format!("digest {digest}"),
-                ]],
-            },
-            true,
-            Some(&format!("spec-approve:{}:{digest}", req.id)),
-        )
-        .map_err(|e| {
+        // HEAD, an unreadable file) leaves nothing written; the note is second, the block is
+        // only in the answer.
+        let row = vec![
+            kst_stamp(now),
+            format!("SPEC 승인 {} rev {rev}", req.id),
+            basis.clone(),
+            format!("C-{card}"),
+            format!("digest {digest}"),
+        ];
+        let permission = format!("spec-approve:{}:{digest}", req.id);
+        let log = append_log_row(req.project, req.log, head, &row, &permission).map_err(|e| {
             format!(
                 "spec approve failed: the decisions log refused, so the note was not attempted \
                  and nothing was written: {e}"
@@ -793,7 +787,9 @@ pub mod approve {
             if entry.mode.as_deref() != Some("leader") || entry.lease_until <= now {
                 continue;
             }
-            let names_caller = req.session.is_some_and(|s| names_session(entry, s));
+            // The entry's current session only, the scope `card land-batch` keeps: an earlier
+            // session of the same lane name is a peer like any other.
+            let names_caller = req.session.is_some() && entry.session.as_deref() == req.session;
             if names_caller {
                 return Ok(entry.name.clone());
             }
@@ -812,12 +808,6 @@ pub mod approve {
                 live.join(", ")
             ))
         }
-    }
-
-    /// Whether the entry's own session or one of its earlier sessions is `session`.
-    fn names_session(entry: &SessionEntry, session: &str) -> bool {
-        entry.session.as_deref() == Some(session)
-            || entry.previous_sessions.iter().any(|p| p == session)
     }
 
     /// The decision basis: present, one line, and safe in every place it lands — the note body,
@@ -866,6 +856,177 @@ pub mod approve {
         );
         workflow::add_note(&mut w, card, "decision", leader, req.session, &body, None)
             .map_err(|e| e.to_string())
+    }
+
+    // ---- the decisions log row ----------------------------------------------------------------
+
+    /// Writes the approval's row to the decisions log. A log tracked at HEAD takes the checked
+    /// `decision append` path (HEAD equals `head`, clean file, atomic replace). A log no commit
+    /// carries — this repository keeps `docs/` out of git — takes a plain append to the
+    /// working-copy file instead; that path writes no git state, and its answer says so with
+    /// `mode: applied-untracked`.
+    fn append_log_row(
+        project: &Path,
+        log: &Path,
+        head: &str,
+        row: &[String],
+        permission: &str,
+    ) -> Result<Value> {
+        if log_tracked_at_head(project, log)? {
+            return decision_log::append(
+                project,
+                log,
+                &AppendRequest {
+                    protocol_version: contract::PROTOCOL_VERSION,
+                    base: head.to_string(),
+                    rows: vec![row.to_vec()],
+                },
+                true,
+                Some(permission),
+            );
+        }
+        append_untracked_row(project, log, head, row)
+    }
+
+    /// Whether `HEAD` carries the log path as a blob.
+    fn log_tracked_at_head(project: &Path, log: &Path) -> Result<bool> {
+        let log_str = log
+            .to_str()
+            .ok_or_else(|| "--log must be UTF-8".to_string())?;
+        let mut cmd = Process::new(resolve("git"));
+        identity::scrub_git_env(&mut cmd);
+        let out = cmd
+            .arg("--no-optional-locks")
+            .arg("-C")
+            .arg(project)
+            .arg("cat-file")
+            .arg("-e")
+            .arg(format!("HEAD:{log_str}"))
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()
+            .map_err(|_| "git could not run".to_string())?;
+        Ok(out.status.success())
+    }
+
+    /// Byte offset just after the last row of the log's one table, the place a new row goes.
+    /// Existing rows are never parsed into cells; only the shape is read.
+    fn table_end(text: &str) -> Result<usize> {
+        let is_row = |l: &str| l.trim_start().starts_with('|');
+        let is_separator = |l: &str| {
+            let t = l.trim();
+            t.starts_with('|')
+                && t.ends_with('|')
+                && t.len() > 2
+                && t[1..t.len() - 1].split('|').all(|c| {
+                    let c = c.trim().trim_start_matches(':').trim_end_matches(':');
+                    c.len() >= 3 && c.chars().all(|ch| ch == '-')
+                })
+        };
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let seps: Vec<usize> = (1..lines.len())
+            .filter(|&i| is_separator(lines[i]) && is_row(lines[i - 1]))
+            .collect();
+        if seps.len() != 1 {
+            return Err(format!(
+                "the log must hold exactly one table (found {})",
+                seps.len()
+            ));
+        }
+        let mut last = seps[0];
+        for (i, line) in lines.iter().enumerate().skip(seps[0] + 1) {
+            if !is_row(line) {
+                break;
+            }
+            last = i;
+        }
+        if !lines[last].ends_with('\n') {
+            return Err("the table's last line has no line terminator".into());
+        }
+        Ok(lines[..=last].iter().map(|l| l.len()).sum())
+    }
+
+    /// The plain working-copy append: one row after the table's last row, written through a
+    /// temporary file beside the log and renamed over it, then read back byte for byte.
+    fn append_untracked_row(
+        project: &Path,
+        log: &Path,
+        head: &str,
+        row: &[String],
+    ) -> Result<Value> {
+        if log.as_os_str().is_empty()
+            || !log.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err("--log must be a relative path inside the repository".into());
+        }
+        let root =
+            fs::canonicalize(project).map_err(|_| "the project is unreadable".to_string())?;
+        let mut walk = root.clone();
+        for c in log.components() {
+            walk.push(c);
+            if fs::symlink_metadata(&walk).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err("--log passes through a symlink".into());
+            }
+        }
+        if row
+            .iter()
+            .any(|c| c.chars().any(char::is_control) || c.contains('|'))
+        {
+            return Err("a row cell holds a pipe or a control character".into());
+        }
+        let target = root.join(log);
+        let old = fs::read(&target).map_err(|_| {
+            format!(
+                "the log {} is neither tracked at HEAD nor readable in the working copy",
+                log.display()
+            )
+        })?;
+        let text =
+            String::from_utf8(old.clone()).map_err(|_| "the log is not UTF-8".to_string())?;
+        let at = table_end(&text)?;
+        let line = format!(
+            "| {} |\n",
+            row.iter().map(|c| c.trim()).collect::<Vec<_>>().join(" | ")
+        );
+        let mut new = Vec::with_capacity(old.len() + line.len());
+        new.extend_from_slice(&old[..at]);
+        new.extend_from_slice(line.as_bytes());
+        new.extend_from_slice(&old[at..]);
+        let dir = target
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| root.clone());
+        let tmp = dir.join(format!(".spec-approve-{}.tmp", std::process::id()));
+        let write = (|| -> std::io::Result<()> {
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)?;
+            f.write_all(&new)?;
+            f.sync_all()?;
+            if let Ok(m) = fs::metadata(&target) {
+                fs::set_permissions(&tmp, m.permissions())?;
+            }
+            fs::rename(&tmp, &target)
+        })();
+        if write.is_err() {
+            let _ = fs::remove_file(&tmp);
+            return Err("the log replace failed; the log is unchanged".into());
+        }
+        if fs::read(&target).ok().as_deref() != Some(new.as_slice()) {
+            return Err("the log replace failed: the read-back differs".into());
+        }
+        let log_str = log.to_string_lossy();
+        Ok(json!({
+            "log": log_str,
+            "mode": "applied-untracked",
+            "head": head,
+            "rows_added": 1,
+            "lines_removed": 0,
+            "sha256_before": format!("{:x}", Sha256::digest(&old)),
+            "sha256_after": format!("{:x}", Sha256::digest(&new)),
+            "writes": [log_str],
+            "note": "the log is not tracked at HEAD; the row went to the working-copy file and no git state was written",
+        }))
     }
 
     // ---- the apply form ----------------------------------------------------------------------
