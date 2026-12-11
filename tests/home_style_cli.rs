@@ -453,9 +453,11 @@ fn a_receipt_without_a_folder_reverts_only_in_the_default_folder() {
         .join(&id)
         .join("receipt.json");
     let mut r: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+    // The receipt names the folder without the verbatim prefix `canonicalize` gives `home` on
+    // Windows (a no-op on unix).
     assert_eq!(
         r["config_folder"],
-        json!(home.join(".claude").to_str().unwrap())
+        json!(common::git::plain(home.join(".claude").to_str().unwrap()))
     );
     r.as_object_mut().unwrap().remove("config_folder");
     fs::write(&receipt, serde_json::to_vec_pretty(&r).unwrap()).unwrap();
@@ -654,9 +656,13 @@ fn a_receipt_reverts_only_in_the_config_folder_it_was_applied_in() {
     assert!(!ok, "{v}");
     assert_eq!(v["ok"], json!(false), "{v}");
     assert!(v.get("result").is_none(), "{v}");
-    let text = v.to_string();
+    // The folder as the refusal spells it: Windows may add the verbatim prefix and writes its
+    // own separators, so both sides lose the prefix and take `/` before the comparison (the
+    // same string on unix).
+    let spelled = |s: &str| s.replace(r"\\?\", "").replace('\\', "/");
     assert!(
-        text.contains(second.to_str().unwrap()),
+        spelled(v["error"]["message"].as_str().unwrap())
+            .contains(&spelled(second.to_str().unwrap())),
         "the refusal names the receipt's folder: {v}"
     );
     let after = (

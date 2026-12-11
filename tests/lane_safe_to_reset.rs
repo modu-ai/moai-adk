@@ -7,7 +7,7 @@
 mod common;
 use common::CleanEnv;
 
-use common::git::git_ok;
+use common::git::{git_ok, plain};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,12 @@ use std::process::Command;
 use tempfile::TempDir;
 
 const NOW: &str = "2026-11-13T09:00:00Z";
+
+/// A fixture path as the tool prints it: git lists worktrees without the verbatim prefix
+/// `canonicalize` gives on Windows and with forward slashes. Both rewrites are no-ops on unix.
+fn listed(path: &Path) -> String {
+    plain(path.to_str().unwrap()).replace('\\', "/")
+}
 
 fn g(dir: &Path, args: &[&str]) {
     let mut full = vec![
@@ -208,7 +214,7 @@ fn each_kind_of_left_work_makes_the_lane_not_safe() {
     let r = run(&f, "agent-9", Some(clean_obs(&f)));
     assert_eq!(
         texts(result(&r), "findings"),
-        vec![format!("{}: 1 unpushed commit(s)", f.wt7.display())]
+        vec![format!("{}: 1 unpushed commit(s)", listed(&f.wt7))]
     );
     g(&f.wt7, &["push", "-q", "origin", "issue/7-card"]);
     assert_eq!(
@@ -336,7 +342,7 @@ fn a_dashless_lane_name_in_a_folder_or_branch_still_maps() {
     assert_eq!(result(&r)["verdict"], "not_safe", "{r}");
     assert_eq!(
         texts(result(&r), "findings"),
-        vec![format!("{}: 1 uncommitted change(s)", old.display())]
+        vec![format!("{}: 1 uncommitted change(s)", listed(&old))]
     );
 }
 
@@ -476,7 +482,7 @@ fn old_and_new_place_worktrees_of_a_lane_are_both_checked() {
             .as_array()
             .unwrap()
             .iter()
-            .find(|w| w["path"] == p.to_str().unwrap())
+            .find(|w| w["path"] == listed(p).as_str())
             .unwrap_or_else(|| panic!("no {}: {res}", p.display()))
             .clone()
     };
@@ -490,7 +496,7 @@ fn old_and_new_place_worktrees_of_a_lane_are_both_checked() {
     let r = run(&f, "agent-9", Some(obs));
     assert_eq!(
         texts(result(&r), "findings"),
-        vec![format!("{}: 1 uncommitted change(s)", new_wt.display())]
+        vec![format!("{}: 1 uncommitted change(s)", listed(&new_wt))]
     );
 }
 
