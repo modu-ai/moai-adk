@@ -520,7 +520,12 @@ fn inspect_scratch(repo: &Path, request: Request) -> Result<Report> {
             code: RefusalCode::NotMerge,
             message: "head is not a merge commit".into(),
         }),
-        2 if actual_parents[0] != request.pass_head || actual_parents[1] != request.tip => {
+        // @cc:careful SPEC-20261211-audit-delta-parents D-1: the two parents must be exactly
+        // {tip, pass_head} as a set, in either order; `card land` joins with the tip as the
+        // first parent, and the replay comparison below looks at trees only, not the order.
+        2 if !(actual_parents[0] == request.pass_head && actual_parents[1] == request.tip
+            || actual_parents[0] == request.tip && actual_parents[1] == request.pass_head) =>
+        {
             Some(Refusal {
                 code: RefusalCode::ParentMismatch,
                 message: "head parents are not exactly [pass_head, tip] in that order".into(),
