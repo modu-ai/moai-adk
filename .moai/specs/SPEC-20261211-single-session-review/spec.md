@@ -1,39 +1,57 @@
 ---
 id: SPEC-20261211-single-session-review
-title: "단일 세션의 리뷰는 리더를 추가해서 해요: 제출 답이 리더와 리뷰어 레인을 여는 길을 알려 줘요"
+title: "단일 세션의 리뷰는 에이전트 팀 팀원이 해요: moai가 중립 지시문을 만들고 팀원이 자기 세션 id로 판정해요"
 status: draft
-revision: 2
+revision: 3
 created: 2026-12-11
 branch: task/939-single-session-review-20261211
 ---
 
-# 단일 세션의 리뷰는 리더를 추가해서 해요: 제출 답이 리더와 리뷰어 레인을 여는 길을 알려 줘요
+# 단일 세션의 리뷰는 에이전트 팀 팀원이 해요: moai가 중립 지시문을 만들고 팀원이 자기 세션 id로 판정해요
 
 ## Intent
 
-리더도 레인도 없는 단일 세션에서는 제출(READY)에서 흐름이 끝나고 독립 리뷰가 비어 있어요(리뷰 방식 연구 C-933, 권고 R5). 사용자가 방향을 정했어요(결정 로그 173·174, 그리고 220에서 바꿈): moai가 리뷰용 `claude -p` 세션을 띄우지 않고, "리더 없는 세션은 리더를 추가해서 써요". 리더를 시작하는 길(`moai cc -l`)은 이미 있고, 리더는 리뷰어를 배정하는 길(`card auditor-candidates`, 자동 배정, `card assign`)도 이미 가져요. 판정은 지금처럼 리뷰어가 자기 세션 id로 기록하고 작성 세션은 거절돼요.
+리더도 레인도 없는 단일 세션에서는 제출(READY)에서 흐름이 끝나고 독립 리뷰가 비어 있어요(리뷰 방식 연구 C-933, 권고 R5). 사용자가 방향을 정했어요(결정 로그 173, 그리고 221에서 확정): 리더가 없으면 작성 세션이 Claude Code 에이전트 팀의 팀원(별개 세션)을 만들고, 팀원이 중립 지시문으로 리뷰해서 자기 세션 id로 `card verdict`를 기록해요. 작성 세션이 직접 판정하는 것은 지금처럼 거절돼요(예약을 가진 적 있는 세션은 판정 불가).
 
-없는 것은 "리더가 없다는 사실과 다음에 무엇을 할지"를 단일 세션 사용자에게 알려 주는 일이에요. 지금은 READY 뒤 답에 다음 카드(`next`)만 있고, 리더가 없으면 리뷰가 시작되지 않는다는 말이 없어서 카드는 `review`에서 조용히 서 있어요. 이 SPEC은 제출 답과 에이전트 흐름 문서가 그 사실과 길(리더 한 창, 리뷰어 레인 한 창)을 말하게 하고, 누가 언제 어떻게 리더를 추가하는지는 사용자가 정할 결정 항목(Decisions D-1~D-4)으로 둬요. 근거: 사용자 지시(결정 로그 220)와 카드 기준. 읽는 사람은 단일 세션을 쓰는 사용자예요.
+리뷰어 지시문이 저자의 주장을 싣지 않는 것이 근거가 가장 강해요(arXiv:2603.18740 표 II, C-933 보고서 3절). 그래서 지시문은 moai가 고정 양식으로 만들어요: 카드 기준·SPEC·head·base·diff 명령·검사 결과 폴더·판정 명령 형식만 들어가요. 팀원은 팀을 만든 세션의 대화 이력을 이어받지 않아요(공식 문서, 아래). 이 SPEC의 몫은 두 가지예요: 지시문을 만드는 읽기 명령과, 단일 세션이 그 지시문으로 팀원을 만들게 하는 에이전트 흐름 문서의 한 단락. 읽는 사람은 단일 세션을 쓰는 사용자예요.
 
 ## Interview
 
-- Q1: 리더 없는 세션의 리뷰는 어떻게 하나요? → A: 사용자 지시 "리더없는 세션은 리더가 추가해서 사용"에 따라 moai가 리뷰 세션을 띄우지 않고 리더를 추가해요(결정 로그 220, rev 1의 승인은 거둬졌어요).
-- Q2: 리더를 누가 언제 어떻게 추가하나요? → A: 아직 답이 없어요. Decisions D-1~D-4의 기본값(추천)을 사용자가 확인해요.
+- Q1: 리더 없는 세션의 리뷰는 어떻게 하나요? → A: 사용자 지시(2026-12-11 13:35 KST) "리더가 없을 경우 자체 리뷰해라. 에이전트 팀 모드로 하기로 하지 않았나?"에 "에이전트 팀 팀원"을 골랐어요. 작성 세션이 팀원을 만들고 팀원이 판정해요(결정 로그 221, 이전 방향인 결정 219의 `claude -p` 세션과 220의 리더 추가는 거둬졌어요).
+- Q2: 에이전트 팀을 어떻게 켜고 권한 모드는 어떻게 하나요? → A: 아직 답이 없어요. Decisions D-1~D-5의 기본값(추천)을 사용자가 확인해요.
 
 ## Docs
 
-- 리더가 등록돼 있지 않은 프로젝트에서 `moai card submit`을 하면 답에 `review` 항목이 더해져요: `state: "needs_leader"`, 그리고 사람이 다른 터미널에서 칠 두 줄(`moai cc -l`로 리더, `moai cc -a`로 작성자가 아닌 리뷰어 레인)과 한 줄 설명. moai는 창을 열거나 프로세스를 띄우지 않아요. 리더가 등록돼 있으면 `review` 항목이 없고 답은 오늘과 같아요.
-- 단일 세션은 그 항목을 사용자의 언어로 옮겨 알려 주고, 한 번만 "리더를 추가할까요?"를 물어요. 사용자가 고른 뒤 리더가 `card auditor-candidates`로 리뷰어를 배정하고, 리뷰어가 자기 세션 id로 `moai card verdict`를 기록해요.
-- 예: `moai card submit <카드> --generation 1` → `"review":{"state":"needs_leader","leader":"moai cc -l","reviewer_lane":"moai cc -a"}`.
-- 읽은 자료: `src/card/submit.rs`(제출 답), `src/lane_registry.rs`(`session_entries`, 리더 등록), `src/card/auditor_candidates.rs`와 `.moai/specs/SPEC-20261209-auditor-auto-assign/spec.md`(리뷰어 후보 규칙), `skills/moai/workflows/agent.md` 8번(리더 없음 문장), `CLAUDE.md` Flow 9("리더가 없으면 흐름은 제출에서 끝나요"), 리뷰 방식 연구 `~/.moai/reports/moai-adk/2026-12-10-review-method-research.md`.
+- `moai card review-brief <카드>`는 읽기만 해요. 리더가 등록되지 않은 프로젝트에서, 리뷰 상태(`review`)이고 READY 범위가 tier 0·1인 카드에 대해 팀원에게 줄 중립 지시문(`instruction`)과 팀원을 만들 때 쓸 값(`spawn`: 에이전트 유형 `moai-audit`, 이름, 모델)을 JSON으로 답해요. 이 세션에서 에이전트 팀이 켜져 있는지(`teams.enabled`)와, 꺼져 있으면 켜는 방법도 답해요.
+- 단일 세션은 그 지시문을 한 글자도 바꾸지 않고 팀원의 spawn 프롬프트로 써서 팀원을 만들고, 팀원의 완료 메시지를 기다려 결과를 사용자에게 알려요. 판정은 팀원이 자기 세션 id로 `moai card verdict`로 기록해요. 작성 세션은 판정을 쓰지 않아요.
+- tier 2나 위험 경로(`bundle check`의 floor 목록)는 이 길로 리뷰하지 않아요. 리더가 등록돼 있어도 거절해요. 거절 답은 리더·에이전트 모드(`moai cc -l`, `moai cc -a`)를 안내해요.
+- 예: `moai card review-brief <카드>` → `{"state":"ok","instruction":"…","spawn":{"agent_type":"moai-audit","name":"reviewer-c<n>"},"teams":{"enabled":true}}`.
+- 공식 문서에서 읽은 사실(조사 에이전트가 2026-12-11 13:36~13:37 KST에 해당 페이지와 공식 CHANGELOG.md를 직접 읽었어요. 리더 요청 노트 14525의 질문에 대한 답이에요):
+
+| 사실 | 문서의 문장(짧게) | 출처 |
+| --- | --- | --- |
+| 켜는 법 | "Enable them by setting `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` in your settings.json or environment." / "Agent teams are disabled by default." | code.claude.com/docs/en/agent-teams |
+| 켜면 생기는 일 | "while agent teams are enabled, a subagent that Claude names launches as a teammate, so teams can form even when you didn't ask for one." | agent-teams |
+| 팀원은 `-p`에서 안 만들어짐 | "In non-interactive mode with the `-p` flag, including Agent SDK sessions, Claude doesn't spawn teammates" | agent-teams |
+| 만드는 법 | "Claude launches a teammate when it calls the Agent tool with a `name` while agent teams are enabled" (2.1.178부터 팀 설정 단계 없음) | agent-teams, CHANGELOG.md 2.1.178 |
+| 별개 세션, 대화 이력 안 이어받음 | "Each teammate is a full, independent Claude Code session." / "The lead's conversation history does not carry over." | agent-teams |
+| 권한 모드는 spawn 때 못 정함 | "You can't set per-teammate permission modes at spawn time. A new teammate starts with the lead's mode" | agent-teams (Permissions) |
+| 리뷰어 역할 정의 재사용 | "Spawn a teammate using the security-reviewer agent type to audit the auth module." | agent-teams |
+| 한 세션 한 팀, 중첩 없음 | "No nested teams: teammates cannot spawn their own teammates." | agent-teams (Limitations) |
+| 비용 | "Agent teams add coordination overhead and use significantly more tokens than a single session." | agent-teams, costs |
+| 베타 변수가 하는 일 | "Set to `1` to strip pre-release `anthropic-beta` request headers, the body fields that pair with them, and beta tool-schema fields such as `defer_loading` and `eager_input_streaming` from API requests." | code.claude.com/docs/en/env-vars |
+| 변수가 에이전트 팀을 끄는지 | 찾지 못했어요. 문서·CHANGELOG(2.1.81, 2.1.123, 2.1.287, 2.1.319, 2.1.328)는 이 변수를 API 헤더·본문 필드·MCP 도구 검색·자동 모드 서버 확인에서만 말하고 에이전트 팀을 말하지 않아요. 둘을 함께 켰을 때의 동작은 문서에 없어요 | env-vars, llm-gateway-protocol, CHANGELOG.md |
+
+- 문서에 없는 것(측정으로 확인해야 해요): 팀원의 Bash 도구가 읽는 `CLAUDE_CODE_SESSION_ID`가 팀원 자신의 id인지, 에이전트 팀을 켠 채 `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`을 함께 줄 때 팀원이 만들어지는지, 에이전트 유형의 `tools` 제한이 팀원에게 적용되는지.
+- 읽은 자료(리포): `src/session.rs`(`HOST_ENV`), `src/settings_write.rs`와 `src/claude_settings_merge.rs`(에이전트 팀 변수는 moai가 설정에 쓰지 않는 키로 관찰돼요), `src/card/verdict.rs`와 `src/ledger/workflow.rs`(`verdict_writer_block`), `src/card/auditor_candidates.rs`(`ready_range`), `src/card/land/check.rs`(`floor_tier`), `src/lane_registry.rs`(`session_entries`), `skills/moai/workflows/agent.md`, 리뷰 방식 연구 `~/.moai/reports/moai-adk/2026-12-10-review-method-research.md`.
 
 ## Non-goals
 
-- moai가 `claude -p`나 다른 세션을 띄우는 일은 하지 않아요(rev 1의 설계는 철회됐어요, 결정 로그 220).
-- 창·탭을 여는 일(터미널 앱, tmux, Orca 등 호스트별 방식)은 하지 않아요. 제품은 어떤 터미널 앱에도 의존하지 않아요.
+- moai가 `claude -p`나 별도 세션·창을 띄우지 않아요(결정 219·220은 거둬졌어요). 팀원은 작성 세션의 Claude가 에이전트 팀 기능으로 만들어요.
+- moai가 에이전트 팀 변수를 설정 파일에 쓰지 않아요(설정 쓰기 검사가 그 키를 보호해요). 켜는 일은 사람이 환경에서 해요(D-1).
 - 리더·레인 모드의 리뷰 배정, `card assign`, 자동 배정, `card verdict`, `card land`의 규칙은 바꾸지 않아요.
-- 리뷰어 지시문에서 저자의 서술을 빼는 일(권고 R1)은 리더의 감사 지시 양식이 하는 일이라 이 SPEC 밖이에요.
-- 단일 세션의 랜딩과 릴리스는 이 SPEC 밖이에요.
+- 리뷰어 지시문에서 저자 서술을 빼는 일(권고 R1)은 리더의 감사 지시 양식이 하는 일이라 이 SPEC 밖이에요. 이 SPEC은 팀원 지시문에만 그 원칙을 써요.
+- 단일 세션의 랜딩과 릴리스, tier 2 리뷰는 이 SPEC 밖이에요.
 
 ## Requirements
 
@@ -41,46 +59,57 @@ branch: task/939-single-session-review-20261211
 Rule 1: exactly one `shall` per requirement line; a second behavior goes on its own REQ line (spec check refuses it as req_gears).
 Rule 2: every When requirement needs an IF/THEN requirement that names it in parentheses, or its line ends with "· failure: none — reason" (spec check refuses it as req_failure_path).
 -->
-- REQ-1: When `card submit` records a READY head and no leader is registered for the project, the answer shall carry a `review` object with `state` `needs_leader`. · failure: none — a registry that cannot be read is treated as no leader and the object carries `registry` with the reason.
-- REQ-2: The `review` object shall name the command that starts a leader and the command that starts a reviewer lane, each as one line the person types in another terminal.
-- REQ-3: When a leader is registered, the `card submit` answer shall carry no `review` object. · failure: none — the answer is the one of today.
-- REQ-4: The command shall start no process, open no window and write nothing beyond what `card submit` writes today.
-- REQ-5: The agent workflow text shall tell a session that gets `needs_leader` to relay it in the user's language and ask once whether to add a leader, and to take the next card as before.
-- REQ-6: The `review` object shall state that the reviewer must be a session that never held the card and that the leader assigns it.
-- REQ-7: The help of `card submit` shall describe the `review` object and its two lines.
+- REQ-1: When `card review-brief <card>` is called for a card in `review` whose READY range has tier 0 or 1 and no leader is registered, the command shall answer a fixed-form `instruction` and the `spawn` values of one reviewer teammate. · failure: none — the other cases are REQ-2.
+- REQ-2: IF a leader is registered, the card is not in `review`, the card has no READY range, or the range's tier is 2 or touches a floor path, THEN the command shall refuse with the reason and the leader or agent mode guidance and answer no instruction.
+- REQ-3: The command shall compute the tier from the range's changed paths itself and never read it from a note.
+- REQ-4: The instruction shall come from one template that holds only the card's criteria, the linked SPEC path, the head, the base, the diff command, the check receipt folder and the verdict command form.
+- REQ-5: The instruction shall hold no text of any READY note, any note written by a session that holds or held the card, or any conversation text.
+- REQ-6: The answer shall carry `teams.enabled` read from the session's environment and, when it is off, the sentence that tells the person how to turn agent teams on.
+- REQ-7: The command shall read the ledger and the git folder only and start no process.
+- REQ-8: The agent workflow text shall tell a single session with no leader to spawn the teammate with the instruction unchanged as the spawn prompt, to write no verdict itself and to report the teammate's result to the user. · failure: none — a session that cannot spawn a teammate reports `no_review` and the card stays in `review`.
+- REQ-9: The reviewer teammate shall record its verdict with `moai card verdict` under its own session id.
+- REQ-10 (REQ-9): IF the teammate's session is one that holds or held the card, THEN `card verdict` shall refuse as it does today and the single session reports `no_verdict`.
+- REQ-11: The help of `card review-brief` shall name the tier limit, the leader refusal, the `teams` field and the guidance.
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2, REQ-4): in a fixture project with no leader entry, `card submit` answers `review.state` `needs_leader` with both command lines, and the process list and the ledger event count show nothing started or written beyond today's writes · verify: `cargo test --offline --locked --test card card_submit_cli`
-- AC-2 (REQ-3): with a live leader entry in the registry, the same submit answers without a `review` object and the rest of the answer equals today's · verify: `cargo test --offline --locked --test card card_submit_cli`
-- AC-3 (REQ-1): an unreadable registry gives `needs_leader` with `registry` naming the reason, and the submit still succeeds · verify: `cargo test --offline --locked --test card card_submit_cli`
-- AC-4 (REQ-5): the agent workflow text carries the relay-and-ask-once rule and its byte budget test still passes · verify: `cargo test --offline --locked --test lane_limit_resume_cli`
-- AC-5 (REQ-6, REQ-7): the help names the object, the two lines and the never-held rule, and the help fixture matches · verify: `cargo test --offline --locked --test help_golden`
+- AC-1 (REQ-1, REQ-3, REQ-7): in a fixture project with a tier 0 card in `review` and no leader entry, `card review-brief` answers the instruction and the spawn values, a note claiming tier 0 on a tier 2 range still refuses, and the ledger event count is unchanged · verify: `cargo test --offline --locked --test card card_review_brief_cli`
+- AC-2 (REQ-2): a live leader entry, a card not in `review`, a card with no READY range and a tier 2 range each refuse with their own reason and answer no instruction · verify: `cargo test --offline --locked --test card card_review_brief_cli`
+- AC-3 (REQ-4, REQ-5): a READY note with a sentinel sentence and a holder's note with another sentinel put neither into the instruction, while the criteria, head, base and diff command appear · verify: `cargo test --offline --locked --test card card_review_brief_cli`
+- AC-4 (REQ-6): with the agent teams variable unset the answer says `enabled` false and how to turn it on, with `1` it says true · verify: `cargo test --offline --locked --test card card_review_brief_cli`
+- AC-5 (REQ-8): the agent workflow text carries the spawn-verbatim rule and its byte budget test still passes · verify: `cargo test --offline --locked --test lane_limit_resume_cli`
+- AC-6 (REQ-10): a verdict written under a session that held the card is refused as today · verify: `cargo test --offline --locked --test card card_roles_cli`
+- AC-7 (REQ-9): a throwaway run of one real teammate (agent teams on, the beta variable set as the launcher sets it) writes a verdict whose reviewer session is not the author session, shown in the READY note with the command and its output; if the run shows the teammate reads the lead's session id, the run is reported as a failed measurement and D-2 returns to the user · verify: `manual: throwaway run, evidence in the READY note`
+- AC-8 (REQ-11): the help names the tier limit, the refusal, the field and the guidance, and the help fixture matches · verify: `cargo test --offline --locked --test help_golden`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261211-single-session-review/spec.md`
-- write: `src/card/submit.rs`, `src/card/review_hint.rs`, `src/card/mod.rs`
-- write: `src/help.rs`, `tests/fixtures/help/*.txt` (shared files, through `card line-lease`)
-- write: `tests/card/card_submit_cli.rs`, `skills/moai/workflows/agent.md`
+- write: `src/card/review_brief.rs`, `src/card/mod.rs`
+- write: `src/ops/card.rs`, `src/help.rs`, `tests/fixtures/help/*.txt`, `docs/design-review/appendix/operations/card.md` (shared files, through `card line-lease`)
+- write: `tests/card/card_review_brief_cli.rs`, `tests/card/main.rs`, `skills/moai/workflows/agent.md`
 - write: `skills/moai/references/source-manifest.json` (shared file, through `card line-lease`)
-- read-only: `src/lane_registry.rs`, `src/card/auditor_candidates.rs`
-- forbidden: `src/headless_run.rs`, `src/hook*`, `src/hook_guards*`, user settings under the home folder and any HOME state
+- read-only: `src/card/verdict.rs`, `src/ledger/workflow.rs`, `src/card/auditor_candidates.rs`, `src/card/land/check.rs`, `src/lane_registry.rs`, `src/session.rs`
+- forbidden: `src/headless_run.rs`, `src/hook*`, `src/hook_guards*`, `src/settings_write.rs`, user settings under the home folder and any HOME state
 
 ## Plan
 
-1. 승인 뒤 RED: AC-1~AC-3을 `tests/card/card_submit_cli.rs`에 둬요(리더 항목 없음, 있음, 레지스트리 읽기 실패).
-2. `src/card/review_hint.rs`: 리더 등록 판정(레지스트리의 `mode` `leader`이고 임대가 살아 있음, `session-register --show`와 같은 규칙)과 `review` 객체를 만드는 함수 하나를 둬요. `submit.rs`가 답을 만들 때 그 함수를 불러요.
-3. `skills/moai/workflows/agent.md`에 단일 세션 규칙 한 줄을 더하고 글자 수 제한 테스트와 소스 manifest sha256을 맞춰요.
-4. 도움말과 도움말 픽스처를 `card line-lease`로 짧게 써요.
-5. `moai check affected --card`, READY.
+1. 승인 뒤 RED: AC-1~AC-4를 `tests/card/card_review_brief_cli.rs`(새 모듈, `tests/card/main.rs`에 등록)에 둬요. 버려도 되는 HOME과 `git init`한 임시 저장소를 써요.
+2. `src/card/review_brief.rs`: 거절 규칙(REQ-2·3), 고정 지시문 양식(REQ-4·5), `teams` 필드(REQ-6)를 한 모듈에 둬요. 지시문에 넣는 값은 카드 기준 원문·SPEC 경로·head·base·수신증 폴더뿐이고, 범위·후보 읽기는 `auditor_candidates::ready_range`와 `floor_tier`를 그대로 써요.
+3. 명령을 배선하고(`ops/card.rs`) 도움말과 픽스처, 문서 한 줄은 `card line-lease`로 짧게 써요.
+4. `skills/moai/workflows/agent.md`에 단일 세션 규칙 한 단락을 더하고 글자 수 제한 테스트와 소스 manifest sha256을 맞춰요.
+5. throwaway에서 실제 팀원 한 번(AC-7). 오르카는 이 기계의 운영자 대체 수단으로만 쓰고 제품은 의존하지 않아요. 에이전트 팀은 `-p`에서 팀원을 만들지 않으므로 대화형 세션이 필요해요.
+6. `moai check affected --card`, guard-mutant 줄(tier 2), READY.
 
 ## Risks
 
-- 레지스트리에서 리더 항목이 임대 만료로 "없음"으로 읽히면 리더가 실제로 살아 있어도 안내가 나와요(이번 세션에서도 `session-register --show`가 `free`를 답했어요). 안내는 한 줄이고 아무것도 시작하지 않아서 해가 없고, 문구가 "이미 리더가 있으면 그 창에 알려요"를 함께 말해요.
-- 사용자가 안내를 받고도 리더를 추가하지 않으면 카드는 `review`에 서 있어요. 오늘과 같은 상태이고, `card list --state review`가 그 카드를 보여 줘요.
-- `skills/moai/workflows/agent.md`는 글자 수 제한이 있어서 한 줄만 더할 수 있어요. 넘으면 기존 문장을 줄여요.
-- 리뷰어 레인이 하나도 없으면 리더의 자동 배정이 후보 없음(`audit_unassigned`)을 답해요. 안내가 "작성자가 아닌 레인이 하나 더 필요하다"고 말하는 이유예요.
+- 에이전트 팀은 "켜면 Claude가 이름 붙인 서브에이전트가 팀원으로 시작된다"고 문서가 말해요. moai는 `moai-impl` 같은 기초 에이전트를 서브에이전트로 부르므로, 변수를 켠 세션에서는 그 위임 방식이 바뀔 수 있어요. 그래서 변수를 켜는 방식은 사용자가 정할 항목이고(D-1), 이 SPEC은 켜 주지 않아요.
+- 팀원의 권한 모드는 spawn 때 정할 수 없고 만든 세션의 모드를 이어받아요(공식 문서). 작성 세션이 우회 모드이면 팀원도 그래요. 카드 기준 5("작성 세션의 권한 모드를 물려받지 않아요")는 이 방식으로는 지킬 수 없어요. 대신 에이전트 유형 `moai-audit`(쓰기 도구가 없는 정의)와 지시문의 "읽기만, 판정 명령 외에 쓰지 않아요"로 줄이고, 이 한계를 도움말에 적어요(D-3).
+- 작성 세션이 spawn 프롬프트에 지시문 밖의 말(저자의 서술)을 덧붙이면 중립성이 깨져요. moai는 이를 막을 수 없어요. 에이전트 흐름 문서가 "지시문 그대로"를 규칙으로 두고, 팀원 지시문이 "READY 노트와 작성 세션의 노트는 읽지 않아요"를 말해요. 강제가 아니라 규칙이에요.
+- 팀원의 Bash가 읽는 세션 id가 팀원 자신의 것인지는 문서에 없어요. 같은 id이면 `card verdict`가 거절하고 아무것도 기록되지 않아요(안전한 쪽). AC-7이 측정해요.
+- 변수 `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`과 에이전트 팀을 함께 켤 때의 동작은 문서에 없어요. 문서가 말하는 이 변수의 효과는 API 헤더·본문 필드 제거예요. 에이전트 팀이 꺼지면 결정 174를 이 용도에 맞게 고치는 일(예: 에이전트 팀만 예외)이 필요하고, 그 결정은 사용자에게 돌아가요(D-2).
+- 비용: 팀원 한 명은 완전한 세션이라 토큰을 더 써요(공식 문서). tier 0·1에서만 쓰고 모델은 지시문 `spawn`이 정해요.
+- 한 세션은 팀 하나만 가져요. 이미 팀을 쓰는 세션이면 리뷰어 팀원이 같은 팀에 들어가요.
 
 ## Decisions
 
@@ -88,7 +117,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
-| D-1 | 누가 리더를 띄우나: 사람이 다른 터미널에서 `moai cc -l`을 쳐요. moai는 명령 줄만 알려 주고 아무것도 띄우지 않아요. (대안: moai가 터미널 창을 열어 줘요 — 터미널 앱마다 달라서 제품이 가정할 수 없고 권한·프로세스를 다뤄요.) | 기존 리더 시작 경로를 그대로 쓰라는 사용자 지시, 제품은 터미널 앱에 의존하지 않는다는 규칙 | 답의 `review` 항목을 지워요 |
-| D-2 | 언제 알리나: 리더 없이 처음 READY를 낼 때 제출 답에 넣고, 같은 세션의 다음 READY에는 한 줄(`state`)만 반복해요. (대안: 세션 시작 때, 또는 매번 전체 안내.) | 리뷰가 필요해지는 시점이 제출이에요. 시작 때는 아직 리뷰할 것이 없어요 | 반복 규칙만 바꿔요 |
-| D-3 | 사용자에게 묻나: 세션이 한 번 물어요("리더를 추가할까요?"). 답 없이 시작하는 일은 없어요. 묻는 주체는 moai가 아니라 세션이에요. | 새 창은 사용자의 자리와 비용을 쓰는 일이에요 | 질문 문장을 지워요 |
-| D-4 | 리뷰어: 리더 외에 작성자가 아닌 레인 하나가 더 필요해요(`moai cc -a`). 작성자·리뷰어·랜딩 세션이 서로 다르다는 규칙 그대로예요. (대안: 리더가 직접 리뷰 — 리더는 판정을 쓰지 않는다는 규칙에 어긋나요.) | CLAUDE.md Flow 6, 리더 규칙 | 안내에서 두 번째 줄을 빼요 |
+| D-1 | 에이전트 팀을 켜는 방법: 사람이 단일 세션을 시작할 때 환경에 `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`을 줘요. `review-brief`가 꺼져 있으면 그 방법을 말해요. moai는 설정에 쓰지 않고 런처도 이 변수를 넘기지 않아요. (대안: 런처가 역할 없는 `moai cc\|glm`에만 넘겨요 — 그러면 그 세션의 서브에이전트 위임이 팀원으로 바뀔 수 있어서 측정 뒤에 정해요.) | 켜면 서브에이전트 시작 방식이 바뀐다는 공식 문서, 설정 쓰기 검사가 이 키를 보호해요 | 안내 문장만 지워요 |
+| D-2 | 결정 174의 `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`은 그대로 둬요. 공식 문서는 이 변수가 API 헤더 등만 지운다고 말하고 에이전트 팀을 끈다는 말이 없어요. 둘을 함께 줄 때의 동작은 AC-7에서 처음 측정하고, 팀원이 안 만들어지면 "에이전트 팀만 예외"로 고치는 결정을 사용자에게 다시 물어요. | 공식 문서 읽기(위 표), 사용자 지시(결정 221) | 변수 결정은 이 SPEC이 바꾸지 않아요 |
+| D-3 | 팀원의 권한 모드는 만든 세션의 모드를 이어받는다는 한계를 받아들여요(문서상 spawn 때 못 정함). 쓰기 도구가 없는 에이전트 유형 `moai-audit`와 읽기만 하라는 지시문으로 줄여요. | 공식 문서(Permissions) | 이 방식을 철회하면 모드를 정할 수 있는 다른 길을 찾아야 해요 |
+| D-4 | 지시문은 `review-brief`가 만들고, 작성 세션은 그대로 spawn 프롬프트로 써요. 팀원이 별개 세션이라는 사실이 독립의 근거이고, 지시문의 중립이 편향 회피의 근거예요. | 사용자 지시, C-933 보고서 | 양식만 바꿔요 |
+| D-5 | 기다리는 방식: 작성 세션은 팀원의 완료 메시지를 기다려 결과를 알려요(상한은 에이전트 흐름 문서가 정해요). 시간 안에 판정이 없으면 `no_verdict`이고 카드는 `review`에 남아요. | 팀원 메시지는 문서가 말하는 기본 전달 방식이에요 | 기다림을 지우면 사용자가 나중에 `card show`로 읽어요 |
