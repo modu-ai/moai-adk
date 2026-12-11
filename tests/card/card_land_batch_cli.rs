@@ -14,7 +14,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -73,10 +75,50 @@ fn put_on(project: &Path, parent: &str, path: &str, content: &str, message: &str
     ]);
     let tree = with_index(&["write-tree"]);
     fs::remove_file(&index).unwrap();
-    git(
-        project,
-        &["commit-tree", &tree, "-p", parent, "-m", message],
-    )
+    // One commit time of its own per call: the same tree, parent and message made twice inside one
+    // clock second would be one and the same commit, and a stack made a second time (the next
+    // batch of a cadence test) would be heads the tip already holds, landing nothing.
+    let date = next_commit_date();
+    let out = common::git::command()
+        .arg("-C")
+        .arg(project)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            parent,
+            "-m",
+            message,
+        ])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git commit-tree: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A commit time (`<unix seconds> +0000`) that no earlier call of this process handed out: the
+/// clock second of the first call, then one second more for every call after it, whatever the
+/// real clock or a pinned `GIT_COMMITTER_DATE` says.
+fn next_commit_date() -> String {
+    static NEXT: OnceLock<AtomicU64> = OnceLock::new();
+    let next = NEXT.get_or_init(|| {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        AtomicU64::new(now)
+    });
+    format!("{} +0000", next.fetch_add(1, Ordering::Relaxed))
 }
 
 /// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
