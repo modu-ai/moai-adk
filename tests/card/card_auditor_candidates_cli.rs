@@ -886,6 +886,10 @@ fn ac7_review_assigns_the_first_candidate_and_only_that_session_writes_the_verdi
                 "1",
                 "--evidence",
                 "read the diff and ran the changed targets",
+                "--receipt-head",
+                &head,
+                "--receipt-step",
+                "test=0",
             ],
         )
     };

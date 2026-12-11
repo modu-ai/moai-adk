@@ -617,6 +617,10 @@ fn verdict(w: &World, c: &Commits, reviewer: u64, card: &str, head: &str, word: 
             "1",
             "--evidence",
             &evidence,
+            "--receipt-head",
+            head,
+            "--receipt-step",
+            "test=0",
         ],
     ));
     assert_eq!(got["written"], json!(true), "{got}");

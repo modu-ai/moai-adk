@@ -79,6 +79,30 @@ fn step_of(text: &str) -> Result<VerdictStep> {
     })
 }
 
+/// The receipt a PASS at `tier` (1 or 2) must carry: it names the verdict's own `head`, holds at
+/// least one step and every step exited 0. The same rule as `receipt_ok` of the landing check
+/// (`land/check.rs`); the refusal shows the form to type.
+fn receipt_gate(tier: u8, head: &str, receipt: Option<&VerdictReceipt>) -> Result<()> {
+    let form = "--receipt-head <the head of the verdict> and one --receipt-step NAME=EXIT per \
+                step of the check result, every exit 0 (for example `--receipt-head <40hex> \
+                --receipt-step fmt=0 --receipt-step test=0`)";
+    let why = match receipt {
+        None => "it has no receipt".to_string(),
+        Some(r) if r.head != head => format!(
+            "its receipt names {}, not the head of the verdict ({head})",
+            r.head
+        ),
+        Some(r) if r.steps.is_empty() => "its receipt holds no step".to_string(),
+        Some(r) => match r.steps.iter().find(|s| s.exit != 0) {
+            Some(s) => format!("its receipt step {}={} did not exit 0", s.name, s.exit),
+            None => return Ok(()),
+        },
+    };
+    Err(refused(format!(
+        "a PASS at tier {tier} must cite a passing receipt of its head and {why}; give {form}"
+    )))
+}
+
 /// SPEC-20261206-dead-session-blockers REQ-3 and REQ-4: when the refusal `why` is the one for an
 /// assigned auditor that is another session, adds whether that session's launcher has exited
 /// (`launcher exited`, `still running`, or `unknown: <reason>` when the registry cannot say) and
@@ -203,6 +227,13 @@ pub fn verdict(
             req.base, req.head
         ))
     })?;
+
+    // The landing refuses a tier 1 or 2 PASS without a passing receipt of its head
+    // (`receipt_missing`); the same rule is held here, so the refusal comes when the verdict is
+    // written and not tens of minutes later, when a whole landing batch is dropped for it.
+    if pass && req.tier >= 1 {
+        receipt_gate(req.tier, req.head, receipt.as_ref())?;
+    }
 
     let mut open = req.open.to_vec();
     open.sort_unstable();

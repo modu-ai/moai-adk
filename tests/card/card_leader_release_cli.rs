@@ -227,6 +227,10 @@ impl World {
                 "1",
                 "--evidence",
                 "read the diff and the receipt",
+                "--receipt-head",
+                &self.head,
+                "--receipt-step",
+                "test=0",
             ],
         )
     }
