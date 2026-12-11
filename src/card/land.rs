@@ -983,12 +983,20 @@ fn land_inner(
                 None,
             )?;
             // The wide check of the join, in a private worktree of its own (REQ-2, D-3): a check
-            // that refuses names its result, before any ledger row or ref move.
+            // that refuses names its result and, when its log folder was kept, the folder beside
+            // the log line, before any ledger row or ref move
+            // (SPEC-20261210-land-join-private-worktree REQ-8, D-3).
             let run =
                 batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
             if run.exit != 0 {
+                let kept = run
+                    .logs
+                    .as_ref()
+                    .map(|folder| format!("; its kept folder is {}", folder.display()))
+                    .unwrap_or_default();
                 return Err(unchanged(format!(
-                    "check_failed: the wide check exited {} on the join {join}; its log is {}",
+                    "check_failed: the wide check exited {} on the join {join}; its log is \
+                     {}{kept}",
                     run.exit,
                     run.log.display()
                 )));
@@ -1016,15 +1024,18 @@ fn land_inner(
                 run.scans_covered,
                 None,
             )?;
-            // The answer names the join, the original head and the run record (REQ-10).
-            answer["join"] = json!(join);
-            answer["join_of"] = json!(req.head);
-            answer["runs"] = json!([{
+            // The answer names the join, the original head and the run record (REQ-10). A failed
+            // run never gets here: its refusal above names the kept failed-detail folder, so the
+            // record of a landed join is today's (SPEC-20261210-land-join-private-worktree REQ-8).
+            let record = json!({
                 "range": format!("{tip}..{join}"),
                 "exit": run.exit,
                 "log": run.log.to_string_lossy(),
                 "scans_covered": run.scans_covered,
-            }]);
+            });
+            answer["join"] = json!(join);
+            answer["join_of"] = json!(req.head);
+            answer["runs"] = json!([record]);
             return Ok(answer);
         }
     }

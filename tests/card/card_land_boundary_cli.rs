@@ -39,8 +39,9 @@ const FIXED_DATE: &str = "2026-11-01T00:00:00 +0000";
 const BATCH_CHECK: &str = "#!/bin/sh\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n";
 const RED_CHECK: &str = "#!/bin/sh\nexit 3\n";
 const NO_PROGRAM: &str = "git could not run: No such file or directory (os error 2)";
-// @cc:careful these goldens record the calls from before the move: a change that moves the git
-// calls must pass them as they are, never by writing them again.
+// @cc:careful these goldens pin the recorded calls, the workshop location included
+// (SPEC-20261210-land-join-private-worktree): a change that moves the git calls again must pass
+// through the card that owns the move, never by writing them again on the way.
 const GOLDEN_DIR: &str = "tests/fixtures/land_boundary";
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -239,6 +240,11 @@ struct World {
     project: PathBuf,
     p: String,
     scripts: tempfile::TempDir,
+    /// The fixed temp folder every `moai` child of this world gets as `TMPDIR`, so the private
+    /// worktree of a join check is made in a folder whose path the goldens can name
+    /// (SPEC-20261210-land-join-private-worktree REQ-1). It holds only what the child removed
+    /// again: the per-run `moai-land-workshop-` folder is gone when the run answers.
+    workshop_tmp: PathBuf,
     /// The first commit; `integ` starts on it.
     c0: String,
 }
@@ -293,11 +299,16 @@ impl World {
             .unwrap();
         fs::create_dir_all(scripts.path().join("fakes")).unwrap();
         common::write_executable(&scripts.path().join("fakes/cargo"), "#!/bin/sh\nexit 0\n");
+        // The child's temp: an existing fixed folder, so the workshop of a join check is made
+        // here and the goldens can name it through the `<workshop>` substitution.
+        let workshop_tmp = scripts.path().join("workshop-tmp");
+        fs::create_dir_all(&workshop_tmp).unwrap();
         let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             project,
             scripts,
+            workshop_tmp,
             c0,
         };
         w.write_recorder();
@@ -343,6 +354,10 @@ impl World {
             .env("MOAI_GIT_BIN", git_bin)
             .env("PATH", path)
             .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
+            // The workshop of a join check is made under this folder
+            // (SPEC-20261210-land-join-private-worktree REQ-1), the way the machine's own temp
+            // would hold it.
+            .env("TMPDIR", &self.workshop_tmp)
             // Not `C`, so a recorded `C` can only come from the command's own scrub.
             .env("LC_ALL", "en_US.UTF-8")
             .env("GIT_CONFIG_KEY_0", "moai.boundary.planted")
@@ -529,12 +544,17 @@ impl World {
     /// `text` with paths replaced and every commit or tree id numbered in order of appearance.
     fn normalized(&self, texts: &[String]) -> Vec<String> {
         let replacements = self.replacements();
+        let root = self.workshop_tmp.display().to_string();
         let plain: Vec<String> = texts
             .iter()
+            // The workshop folder of a run before the exact replacements: its name is only the
+            // child's to know, so the whole folder becomes the goldens' `<workshop>` while the
+            // raw path is still on the table.
+            .map(|t| workshop_replaced(t, &root))
             .map(|t| {
                 replacements
                     .iter()
-                    .fold(t.clone(), |t, (from, to)| t.replace(from.as_str(), to))
+                    .fold(t, |t, (from, to)| t.replace(from.as_str(), to))
             })
             .collect();
         number_ids(&plain)
@@ -764,6 +784,25 @@ fn hex_runs(text: &str) -> Vec<(usize, usize)> {
         }
     }
     runs
+}
+
+/// Every `root/moai-land-workshop-<name>` folder of `text` becomes `<workshop>`: the run makes
+/// the folder under the fixed temp root the harness hands the child as `TMPDIR`, and its random
+/// name lives only while the run does
+/// (SPEC-20261210-land-join-private-worktree REQ-1, REQ-9). The span ends at the next path
+/// separator, so the `<join12>-<n>` folder the golden names stays outside the substitution.
+fn workshop_replaced(text: &str, root: &str) -> String {
+    let mut out = text.to_string();
+    let marker = format!("{root}/moai-land-workshop-");
+    let mut at = 0;
+    while let Some(found) = out[at..].find(&marker) {
+        let start = at + found;
+        let rest = &out[start + marker.len()..];
+        let end = start + marker.len() + rest.find('/').unwrap_or(rest.len());
+        out.replace_range(start..end, "<workshop>");
+        at = start + "<workshop>".len();
+    }
+    out
 }
 
 /// Numbers each 40-hex id in order of first appearance; a 12-hex prefix of one gets its number.
