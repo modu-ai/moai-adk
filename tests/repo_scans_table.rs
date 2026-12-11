@@ -102,7 +102,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/install_script_cli.rs",
         "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
     ),
-    ("tests/mutate_test.py", "ls-files and scandir on temporary clones"),
     (
         "tests/project_flow_closing.rs",
         "reads only the named skills/moai/workflows/project.md; `git ls-files --error-unmatch` runs in TempDir repos",

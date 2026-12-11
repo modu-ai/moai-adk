@@ -224,7 +224,7 @@ fn a_range_of_python_files_plans_no_python_step() {
         true,
         &[
             ("tests/update_tux_tty_test.py", "# b\n"),
-            ("tools/mutate.py", "# b\n"),
+            ("tools/other_tool.py", "# b\n"),
         ],
     );
     let (ok, r) = affected(&fx, &["--list"], None);
