@@ -12,6 +12,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(unix)] // only the unix-only hanging-git test waits on a clock
 use std::time::{Duration, Instant};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -189,6 +190,7 @@ fn make_executable(_path: &Path) {}
 /// The absolute path of the real `git` on this lane's PATH. A fake on PATH forwards to
 /// it by path, so a regression can never exec the fake through PATH again (audit N2:
 /// that self-exec loop hangs the suite instead of failing a test).
+#[cfg(unix)] // only the unix-only tests use it
 fn real_git() -> String {
     let out = Command::new("which")
         .arg("git")
@@ -200,6 +202,7 @@ fn real_git() -> String {
 
 /// A fake `git` that records the `GIT_TERMINAL_PROMPT` value it was handed, then
 /// forwards to the real git by absolute path.
+#[cfg(unix)] // only the unix-only test uses it
 fn make_env_git(dir: &Path) {
     let real = real_git();
     fs::write(
@@ -214,6 +217,7 @@ fn make_env_git(dir: &Path) {
 
 /// A fake `git` that never answers `ls-remote` (it sleeps instead) and forwards every
 /// other call to the real git by absolute path.
+#[cfg(unix)] // only the unix-only test uses it
 fn make_hanging_git(dir: &Path) {
     let real = real_git();
     fs::write(
@@ -425,6 +429,8 @@ fn a_failing_remote_check_warns_unavailable_and_the_plan_succeeds() {
     let _ = &mut w; // keep the world alive to the end
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn the_remote_check_never_lets_git_prompt_on_the_terminal() {
     // Audit B6: the git closure must hand git GIT_TERMINAL_PROMPT=0, so a credential
@@ -448,6 +454,8 @@ fn the_remote_check_never_lets_git_prompt_on_the_terminal() {
     );
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn a_hanging_remote_check_is_killed_and_the_plan_still_succeeds() {
     // Audit B6: a remote that never answers must end in a bounded wait — the child's

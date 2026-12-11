@@ -554,6 +554,8 @@ fn a_different_pr_ack_on_a_confirmed_operation_is_a_conflict() {
     );
 }
 
+// Windows cannot start the stand-in for gh, a /bin/sh script, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn reconcile_finds_the_pr_by_its_body_marker() {
     let tmp = tempfile::tempdir().unwrap();

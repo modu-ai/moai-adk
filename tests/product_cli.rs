@@ -3141,6 +3141,7 @@ mod skill_package {
 
 /// A PATH directory holding a fake `claude` that prints `version_line` (or nothing on PATH
 /// when `None`), so no real Claude Code runs.
+#[cfg(unix)] // only the unix-only claude-doctor tests use it
 fn fake_claude(version_line: Option<&str>) -> TempDir {
     let bin = TempDir::new().unwrap();
     if let Some(line) = version_line {
@@ -3151,6 +3152,7 @@ fn fake_claude(version_line: Option<&str>) -> TempDir {
 }
 /// Runs `moai-cli claude-doctor <project>` with a fixture HOME and fake claude; returns the
 /// envelope's `result` (Null on failure).
+#[cfg(unix)] // only the unix-only claude-doctor tests use it
 fn doctor(
     project: &std::path::Path,
     home: &std::path::Path,
@@ -3172,6 +3174,7 @@ fn doctor(
 
 /// A killed orphan can remain a zombie under a non-reaping container PID 1.
 /// Only absence or a terminated state proves that the fixture is no longer running.
+#[cfg(unix)] // only the unix-only claude-doctor tests use it
 fn assert_fixture_process_stopped(pid: &str) {
     for _ in 0..40 {
         let out = Command::new("ps")
@@ -3194,6 +3197,8 @@ fn assert_fixture_process_stopped(pid: &str) {
 /// #2349 (e): a `claude` that never answers `--version` is bounded. The doctor returns
 /// `unknown` with a timeout reason, and the process group ends with it — the hanging
 /// script's own child is gone too.
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_bounds_a_hanging_claude() {
     let home = TempDir::new().unwrap();
@@ -3229,6 +3234,8 @@ fn claude_doctor_bounds_a_hanging_claude() {
     assert_fixture_process_stopped(&pid);
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_waits_for_inherited_stdout_within_the_deadline() {
     let home = TempDir::new().unwrap();
@@ -3245,6 +3252,8 @@ fn claude_doctor_waits_for_inherited_stdout_within_the_deadline() {
     assert_eq!(v["agents_md_status"], json!("loaded"));
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_stops_inherited_stdout_after_the_launcher_exits() {
     let home = TempDir::new().unwrap();
@@ -3316,6 +3325,8 @@ fn claude_doctor_cleans_groups_without_trusting_path_kill() {
 }
 
 /// HA-03-CLAUDE: the four AGENTS/CLAUDE combinations, judged without writing anything.
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_agents_loading_combinations() {
     let home = TempDir::new().unwrap();
@@ -3382,6 +3393,8 @@ fn claude_doctor_agents_loading_combinations() {
 
 /// A project under HOME: the user's own ~/.claude/CLAUDE.md does not suppress AGENTS.md,
 /// while a CLAUDE.md in HOME itself is an ordinary directory above and does (agent-2 #2044).
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_ignores_the_user_claude_md() {
     let home = TempDir::new().unwrap();
@@ -3398,6 +3411,8 @@ fn claude_doctor_ignores_the_user_claude_md() {
     assert_eq!(v["agents_md_status"], json!("suppressed_by_claude_md"));
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_versions_and_user_settings() {
     let home = TempDir::new().unwrap();

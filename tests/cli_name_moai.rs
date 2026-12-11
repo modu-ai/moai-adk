@@ -221,6 +221,8 @@ fn both_names_print_the_same_output() {
 /// receipt recorded for `moai-cli` is `self` when `moai install-inspect` runs. A `moai` whose
 /// bytes differ from its sibling is not (its own path, no receipt: `unrecorded`). The HOME is
 /// a temporary folder.
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn moai_beside_the_same_build_reads_the_moai_cli_receipt() {
     use moai_cli::install::{plan_receipt, record_receipt, InstallerOwner};
@@ -267,6 +269,8 @@ fn moai_beside_the_same_build_reads_the_moai_cli_receipt() {
 /// exits 1, which a host reads as a non-blocking error, so the guard would be off while
 /// everything reported success). With the Rust `moai` first, the same apply writes. The fake Go
 /// records every call. Temporary HOME, project and PATH.
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn a_go_moai_first_on_path_is_the_wrong_generation_and_no_hook_is_written() {
     use std::fs;

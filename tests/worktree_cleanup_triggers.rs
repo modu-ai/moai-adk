@@ -334,6 +334,9 @@ fn a_cleanup_that_fails_after_taking_the_queue_puts_every_line_back() {
 // None of these tests sets `NOW_SEAM`: every worktree is seconds old, so a cleanup that waited for
 // the recent-change window or the empty-worktree guard would keep all of them.
 
+// The landing reads the real process scan, which needs lsof; Windows has none, so the scan is
+// unavailable there and every test of this module stays unix-only.
+#[cfg(unix)]
 mod real_clock {
     use super::{commit, git, Path, PathBuf, QUEUE};
     use crate::common::home::TempHome;
