@@ -1114,6 +1114,8 @@ enum Action {
     /// (`kill <pid>`). With `--as reviewer` it waits for no note: it ends on the ledger event
     /// that assigns an audit to this session (the one `card submit` writes), whatever the
     /// card, and `--since` is then an event id (`--since 0` lists the assignments still open).
+    /// `--as leader` ends on a PASS verdict that joins the landing queue; `--as author` ends on
+    /// a verdict or a landing on a card this session held. Neither writes anything.
     Wait {
         /// A card to watch, `C-<n>` or `#<number>` as `card show` reads it (repeat, or join with
         /// commas). Not with `--as`.
@@ -1125,7 +1127,7 @@ enum Action {
         )]
         cards: Vec<String>,
         /// Wait as a role for the events that call it, not for notes: `reviewer` (an audit
-        /// assigned to this session, the session id from `CLAUDE_CODE_SESSION_ID`).
+        /// assigned to this session, the session id from `CLAUDE_CODE_SESSION_ID`), `leader` or `author`.
         #[arg(long = "as", value_parser = moai_cli::card::wait::role_arg)]
         role: Option<String>,
         /// The longest wait: `<n>`, `<n>s`, `<n>m` or `<n>h`, 1 second to 12 hours.
