@@ -272,13 +272,15 @@ fn next_marks_an_ended_lease_and_leaves_closed_cards_out() {
         "the lease-end second no longer holds"
     );
     assert!(n.ready.is_empty() && n.skipped.is_empty());
+    // A margin of a minute: the check reads the clock again after the update, so a slow runner
+    // that crosses a second boundary between the two must not end the lease being tested.
     sql(
         &mut w,
-        "UPDATE reservation SET lease_until = unixepoch() + 1 WHERE card_id = 1",
+        "UPDATE reservation SET lease_until = unixepoch() + 60 WHERE card_id = 1",
     );
     assert!(
         workflow::next(w.conn(), Some(A)).unwrap().mine[0].lease_live,
-        "one second before the end it still holds"
+        "a minute before the end it still holds"
     );
 }
 
