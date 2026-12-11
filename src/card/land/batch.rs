@@ -1673,7 +1673,11 @@ fn cover(
         .collect();
     if !shared.is_empty() {
         let shared: Vec<String> = shared.into_iter().cloned().collect();
-        cov.forced = crate::check_affected::targets_of(join, &shared);
+        // Extend, never assign: the forced set already carries the targets the unqualified
+        // heads' REQ-3 extends collected, and the shared rule adds to it (C-974) — an
+        // assignment would wipe them and re-open the gap C-956 closed.
+        cov.forced
+            .extend(crate::check_affected::targets_of(join, &shared));
     }
     cov
 }
