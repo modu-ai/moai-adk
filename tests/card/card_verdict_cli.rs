@@ -32,6 +32,16 @@ fn git(dir: &Path, args: &[&str]) -> String {
     common::git::git(dir, &all)
 }
 
+/// Whether the cleanup answer's `shown` names the folder `path`. The answer spells a folder the way
+/// git lists it (`C:/…` on Windows) while `fs::canonicalize` answers `\\?\C:\…`; both sides are
+/// read without the verbatim prefix and with `/` (on unix the two spellings are the same).
+fn same_place(shown: &Value, path: &Path) -> bool {
+    let plain = |s: &str| common::git::plain(s).replace('\\', "/");
+    shown
+        .as_str()
+        .is_some_and(|s| plain(s) == plain(&path.to_string_lossy()))
+}
+
 fn envelope(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
@@ -626,7 +636,7 @@ fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
         .as_array()
         .unwrap_or_else(|| panic!("no worktree list: {got}"))
         .iter()
-        .find(|e| e["path"] == json!(wt_a.to_str().unwrap()))
+        .find(|e| same_place(&e["path"], &wt_a))
         .unwrap_or_else(|| panic!("no entry for {}: {got}", wt_a.display()));
     assert_eq!(entry["action"], json!("skip"), "{got}");
     assert!(
@@ -660,7 +670,7 @@ fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
         .as_array()
         .unwrap_or_else(|| panic!("no worktree list: {got}"))
         .iter()
-        .find(|e| e["path"] == json!(wt_b.to_str().unwrap()))
+        .find(|e| same_place(&e["path"], &wt_b))
         .unwrap_or_else(|| panic!("no entry for {}: {got}", wt_b.display()));
     assert_eq!(entry["action"], json!("skip"), "{got}");
     assert!(
@@ -793,16 +803,12 @@ impl World {
         );
     }
 
+    /// The folder of the machine's `git` first, then the platform's system folders (the shared
+    /// helper joins them with the platform's separator; a `git` file test and a `:` suffix found
+    /// no git on Windows, where the file is `git.exe`).
     fn path_env() -> std::ffi::OsString {
-        let mut path = std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .find(|d| d.join("git").is_file())
-                    .map(|d| d.into_os_string())
-            })
-            .unwrap_or_default();
-        path.push(":/usr/bin:/bin");
-        path
+        let git = common::git::git_executable();
+        common::git::path_env_with(&[git.parent().expect("git has a folder")]).into()
     }
 
     /// Ends the registry lease of the entry named `name`, as a launcher that left behind.

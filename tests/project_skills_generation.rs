@@ -548,7 +548,9 @@ fn generated_verify(decisions: Vec<Value>) -> (String, String) {
         .unwrap()
         .join("project.yaml")
         .display()
-        .to_string();
+        .to_string()
+        // The skill names the profile with `/` on every platform.
+        .replace('\\', "/");
     (fs::read_to_string(r.join(VERIFY)).unwrap(), source)
 }
 

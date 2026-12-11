@@ -203,13 +203,17 @@ impl Fx {
 }
 
 fn entry<'a>(plan: &'a Value, path: &Path) -> &'a Value {
-    let want = path.to_str().unwrap();
+    // The plan names a folder as git lists it or relative to the project, with `/` or the
+    // platform's separator, where the fixture's path may carry Windows' verbatim `\\?\` prefix:
+    // both are read without the prefix and with `/` (the same on unix).
+    let slashed = |s: &str| common::git::plain(s).replace('\\', "/");
+    let want = slashed(path.to_str().unwrap());
     plan["candidates"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| {
-            let p = c["path"].as_str().unwrap();
+            let p = slashed(c["path"].as_str().unwrap());
             p == want || want.ends_with(&format!("/{p}"))
         })
         .unwrap_or_else(|| panic!("no candidate {want}: {plan}"))

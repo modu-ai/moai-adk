@@ -205,7 +205,12 @@ fn shipped_texts_under(root: &Path) -> Vec<(String, String)> {
     files
         .into_iter()
         .map(|p| {
-            let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+            // Always spelled with `/`, as the exception list and the hit lines write it.
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
             let text = fs::read_to_string(&p).unwrap_or_else(|e| panic!("{rel}: {e}"));
             (rel, text)
         })

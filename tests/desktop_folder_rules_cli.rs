@@ -74,7 +74,8 @@ fn earlier_flow_file_is_left_in_place() {
     let p = plan(&home, &package()).unwrap();
     let row = flow_row(&p);
     assert_eq!(row.action, "create", "the new file is still planned");
-    let detail = row.detail.as_deref().unwrap_or("");
+    // The note names the file with the platform's separators; read it with `/`.
+    let detail = row.detail.as_deref().unwrap_or("").replace('\\', "/");
     assert!(
         detail.contains("rules/moai/flow.md") && detail.contains("left in place"),
         "the preview names the earlier file: {detail:?}"
@@ -110,7 +111,8 @@ fn earlier_flow_note_is_added_after_an_existing_detail() {
         row.action, "held",
         "the flow file waits behind the conflict"
     );
-    let detail = row.detail.as_deref().unwrap_or("");
+    // The note names the file with the platform's separators; read it with `/`.
+    let detail = row.detail.as_deref().unwrap_or("").replace('\\', "/");
     assert!(
         detail.contains("is a conflict"),
         "the earlier reason stays in the detail: {detail:?}"

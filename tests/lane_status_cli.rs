@@ -301,9 +301,12 @@ fn lane_status_covers_every_phase_with_its_evidence() {
     let r = row(&out, "agent-2", 12);
     assert_eq!(r["phase"], json!("implementing"));
     assert_eq!(r["branch"], json!("issue/12-x"));
+    // The worktree is printed the way git lists it (`C:/…` on Windows), where the canonical root
+    // is `\\?\C:\…`; both sides are read without the prefix and with `/` (the same on unix).
+    let slashed = |s: &str| common::git::plain(s).replace('\\', "/");
     assert_eq!(
-        r["worktree"],
-        json!(root.join("wt-12").display().to_string())
+        slashed(r["worktree"].as_str().unwrap()),
+        slashed(&root.join("wt-12").display().to_string())
     );
     assert_eq!(r["phase_evidence"]["worktree"], r["worktree"]);
 
