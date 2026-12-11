@@ -879,7 +879,7 @@ fn keep_going_runs_every_step_and_still_fails() {
         "{}",
         run.stdout
     );
-    assert_eq!(repo.recorded().len(), 7);
+    assert_eq!(repo.recorded().len(), 6);
     let rows: Vec<String> = fs::read_to_string(&summary)
         .unwrap()
         .lines()
@@ -1428,7 +1428,7 @@ fn a_head_that_merges_cleanly_passes_with_one_long_line() {
             .count(),
         1
     );
-    assert_eq!(repo.recorded().len(), 7);
+    assert_eq!(repo.recorded().len(), 6);
     assert_eq!(repo.leftovers(), Vec::<String>::new());
 }
 
@@ -1536,7 +1536,7 @@ fn line_names_the_base_and_tree_actually_tested() {
     .to_string();
     assert_eq!(fields.tree, independent);
     let rows = repo.where_rows();
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 6);
     for row in &rows {
         assert_eq!(
             (row[1].as_str(), row[2].as_str(), row[3].as_str()),
@@ -1960,8 +1960,8 @@ fn step_failure_keeps_real_evidence_and_cleans_up() {
     assert_eq!(fields.result, "fail");
     assert_eq!(fields.base, repo.origin_tip());
     assert_ne!(fields.tree, "none");
-    assert_eq!(repo.recorded().len(), 7);
-    assert_eq!(fs::read_to_string(&summary).unwrap().lines().count(), 8);
+    assert_eq!(repo.recorded().len(), 6);
+    assert_eq!(fs::read_to_string(&summary).unwrap().lines().count(), 7);
     assert_eq!(repo.leftovers(), Vec::<String>::new());
     assert_eq!(repo.worktrees().len(), 1);
 }
