@@ -359,7 +359,7 @@ fn ac3_the_instruction_holds_no_text_of_the_author() {
     assert!(instruction.contains(&head));
     assert!(instruction.contains(&w.base));
     assert!(
-        instruction.contains("moai card show") == false,
+        !instruction.contains("moai card show"),
         "the instruction does not send the reviewer to the author's notes: {instruction}"
     );
 }
