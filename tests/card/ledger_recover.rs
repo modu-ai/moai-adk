@@ -1444,6 +1444,7 @@ fn the_rejected_list_is_capped_but_its_count_is_not() {
 // ---- leftovers of register ----------------------------------------------------------------------
 
 /// A pid that belonged to a process that has since exited.
+#[cfg(unix)]
 fn dead_pid() -> u32 {
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "no_such_test_exists", "--nocapture"])
@@ -1457,6 +1458,28 @@ fn dead_pid() -> u32 {
     pid
 }
 
+/// Without `kill(pid, 0)` (Windows) `home_state::pid_alive` answers "cannot be judged", and a pid
+/// that cannot be judged is never listed as stale: the leftovers are reported as none, and nothing
+/// is removed or changed (C-984; the unix test below makes a dead pid).
+#[cfg(not(unix))]
+#[test]
+fn register_leftovers_are_not_judged_where_a_pid_cannot_be() {
+    let w = World::new();
+    let dir = w.ledger().parent().unwrap().to_path_buf();
+    for name in [
+        format!(".creating-{}-0", std::process::id()),
+        ".creating-1-1".to_string(),
+        ".creating-x-1".to_string(),
+    ] {
+        fs::write(dir.join(name), b"half a ledger").unwrap();
+    }
+    let before = w.home.snapshot();
+    assert_eq!(recover::stale_temp(w.home.path(), PROJECT).unwrap(), vec![]);
+    assert_eq!(w.home.snapshot(), before, "reporting changed nothing");
+}
+
+/// Unix only: a dead pid needs `kill(pid, 0)` to be judged dead (see the test above).
+#[cfg(unix)]
 #[test]
 fn stale_register_leftovers_are_reported_and_never_removed() {
     let w = World::new();

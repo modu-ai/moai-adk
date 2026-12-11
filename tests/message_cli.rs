@@ -553,6 +553,9 @@ fn advisory_lock_returns_unavailable_without_removing_existing_lock() {
         record(root.path(), &message(), &remote).unwrap_err().kind,
         Kind::Unavailable
     );
+    // Windows locks are mandatory: another handle cannot read a file while this one holds the
+    // lock (os error 33), so the lock is let go before the content is read.
+    drop(held);
     assert_eq!(fs::read_to_string(lock).unwrap(), "old holder");
     assert!(remote.sent.borrow().is_empty());
 }
