@@ -8,6 +8,10 @@
 //! with all of them (`outcome: "note"`); the timeout ends it with none (`outcome: "timeout"`).
 //! Nothing is printed while it waits, and nothing is written. The judgement is [`matching`], a
 //! function of plain rows, so its edges are tested without a ledger; [`wait`] reads the rows.
+//!
+//! `--as reviewer` is the event form of the same wait: it names no card and ends on the ledger
+//! event that calls the caller (the audit assignment `card submit` writes), see [`wait_as`]. The
+//! mark is then an event id, and [`assigned_to`] is the plain-row judgement.
 
 use super::input::{self, CardRef};
 use crate::ledger::{self, LedgerError};
@@ -31,6 +35,8 @@ pub const AUTHOR_MAX_CHARS: usize = 80;
 const LINE_MAX_CHARS: usize = 200;
 /// How long one poll waits for a writer before it counts as a poll that found nothing.
 const POLL_BUSY: Duration = Duration::from_millis(250);
+/// The event kind of a landing (`card land` and `card land-batch` write it).
+const LANDED_KIND: &str = "card.landed";
 /// The text whose presence in a first line, in any case, makes a note an announcement.
 const ANNOUNCEMENT: &str = "all lanes";
 
@@ -107,13 +113,119 @@ pub fn matching<'a>(
 
 /// What `card wait` was asked, after the command line read it.
 pub struct WaitRequest<'a> {
-    /// The card names, `C-<n>` or `#<source number>`; at least one.
+    /// The card names, `C-<n>` or `#<source number>`; at least one, and none with `role`.
     pub cards: &'a [String],
     pub timeout_secs: u64,
     pub every_secs: u64,
-    /// The start mark; `None` takes the largest note id in the ledger.
+    /// The start mark; `None` takes the largest note id (or, with `role`, event id) in the ledger.
     pub since: Option<i64>,
     pub not_authors: &'a [String],
+    /// `--as <role>`: wait for the ledger events a role is called by, not for notes on cards
+    /// ([`ROLES`]).
+    pub role: Option<&'a str>,
+}
+
+/// The roles `--as` takes. A reviewer is called by the assignment of an audit
+/// (SPEC-20261209-auditor-auto-assign writes it at `card submit`, `card assign` overwrites it); the
+/// leader is called by a PASS verdict that joins the landing queue (`card land-queue` reads it); an
+/// author is called by a verdict or a landing on a card the caller held.
+pub const ROLES: &[&str] = &["reviewer", "leader", "author"];
+
+/// `--as`: one of [`ROLES`], a usage error otherwise (as [`timeout_arg`]).
+pub fn role_arg(text: &str) -> Result<String> {
+    if ROLES.contains(&text) {
+        Ok(text.to_string())
+    } else {
+        Err(format!("write one of: {}", ROLES.join(", ")))
+    }
+}
+
+/// A `card.audit_assigned` event above the mark, as a poll reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssignedRow {
+    pub event_id: i64,
+    pub card_id: i64,
+    /// The one who wrote the assignment: `auto` at a submit, a session for `card assign`.
+    pub actor: String,
+    pub at: i64,
+    /// The session the audit was assigned to.
+    pub auditor: String,
+    /// The card's state now.
+    pub state: String,
+}
+
+/// The assignments that call `session`: above `mark`, naming it as the auditor (through the
+/// identity rule of the verdict writer, so a session id with or without its worktree key), on a
+/// card that is still in `review`. `rows` come in any order; the answer is by event id.
+pub fn assigned_to<'a>(rows: &'a [AssignedRow], session: &str, mark: i64) -> Vec<&'a AssignedRow> {
+    let mut found: Vec<&AssignedRow> = rows
+        .iter()
+        .filter(|row| row.event_id > mark)
+        .filter(|row| row.state == "review")
+        .filter(|row| crate::trailers::same_identity(&row.auditor, session))
+        .collect();
+    found.sort_by_key(|row| row.event_id);
+    found
+}
+
+/// A PASS verdict above the mark that is its card's newest verdict, as a poll reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QueuedRow {
+    pub event_id: i64,
+    pub card_id: i64,
+    /// The session that wrote the verdict.
+    pub actor: String,
+    pub at: i64,
+    /// The head the verdict passed.
+    pub head: String,
+    /// The card's state now.
+    pub state: String,
+}
+
+/// The PASS verdicts that put a card in the landing queue: above `mark`, on a card that is still
+/// in `review` (a landing closes it, a reopen takes it out). `rows` come in any order; the answer
+/// is by event id, the order the queue lands them in.
+pub fn queued_since(rows: &[QueuedRow], mark: i64) -> Vec<&QueuedRow> {
+    let mut found: Vec<&QueuedRow> = rows
+        .iter()
+        .filter(|row| row.event_id > mark)
+        .filter(|row| row.state == "review")
+        .collect();
+    found.sort_by_key(|row| row.event_id);
+    found
+}
+
+/// A verdict or a landing on a card, with one holder of that card, as a poll reads it. A card
+/// held in several generations gives one row for each holder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthoredRow {
+    pub event_id: i64,
+    pub card_id: i64,
+    /// `card.verdict` or `card.landed`.
+    pub kind: String,
+    /// The session that wrote the event.
+    pub actor: String,
+    pub at: i64,
+    /// The head the verdict judged or the landing moved the integration branch to.
+    pub head: String,
+    /// The verdict word (`pass` or `fail`); empty for a landing.
+    pub verdict: String,
+    /// One session that held the card in some generation.
+    pub holder: String,
+}
+
+/// The events that call `session` as an author: above `mark`, on a card that `session` held in
+/// any generation (through the identity rule of the verdict writer). `rows` come in any order; the
+/// answer is by event id, each event once.
+pub fn authored_by<'a>(rows: &'a [AuthoredRow], session: &str, mark: i64) -> Vec<&'a AuthoredRow> {
+    let mut found: Vec<&AuthoredRow> = rows
+        .iter()
+        .filter(|row| row.event_id > mark)
+        .filter(|row| crate::trailers::same_identity(&row.holder, session))
+        .collect();
+    found.sort_by_key(|row| row.event_id);
+    found.dedup_by_key(|row| row.event_id);
+    found
 }
 
 fn refused(why: impl std::fmt::Display) -> String {
@@ -213,6 +325,140 @@ fn poll(home: &Path, project_id: &str, mark: i64) -> Result<Vec<Row>> {
     }
 }
 
+/// One poll for a reviewer: the assignments above `mark` that are still the card's newest and
+/// that no verdict followed (an audit that was judged needs no wake). Only the columns a wake
+/// prints leave the database. A ledger another process holds past [`POLL_BUSY`] is a poll that
+/// found nothing, as in [`poll`].
+fn poll_assigned(home: &Path, project_id: &str, mark: i64) -> Result<Vec<AssignedRow>> {
+    let read = || -> std::result::Result<Vec<AssignedRow>, LedgerError> {
+        let ledger = ledger::open::open_read_only_within(home, project_id, POLL_BUSY)?;
+        let mut stmt = ledger.conn().prepare(
+            "SELECT e.event_id, e.card_id, e.actor, e.at, \
+                    COALESCE(json_extract(e.payload, '$.auditor'), ''), c.state \
+               FROM event e JOIN card c ON c.card_id = e.card_id \
+              WHERE e.kind = ?1 AND e.event_id > ?2 \
+                AND NOT EXISTS (SELECT 1 FROM event n WHERE n.card_id = e.card_id \
+                                   AND n.kind = ?1 AND n.event_id > e.event_id) \
+                AND NOT EXISTS (SELECT 1 FROM event v WHERE v.card_id = e.card_id \
+                                   AND v.kind = ?3 AND v.event_id > e.event_id) \
+              ORDER BY e.event_id",
+        )?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![
+                    crate::ledger::workflow::AUDIT_ASSIGNED_KIND,
+                    mark,
+                    crate::ledger::workflow::VERDICT_KIND
+                ],
+                |r| {
+                    Ok(AssignedRow {
+                        event_id: r.get(0)?,
+                        card_id: r.get(1)?,
+                        actor: r.get(2)?,
+                        at: r.get(3)?,
+                        auditor: r.get(4)?,
+                        state: r.get(5)?,
+                    })
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    match read() {
+        Ok(rows) => Ok(rows),
+        Err(LedgerError::Busy) => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// One poll for the leader: the PASS verdicts above `mark` that are still their card's newest
+/// verdict (a FAIL or a newer PASS after one replaces it). A ledger another process holds past
+/// [`POLL_BUSY`] is a poll that found nothing, as in [`poll`].
+fn poll_queued(home: &Path, project_id: &str, mark: i64) -> Result<Vec<QueuedRow>> {
+    let read = || -> std::result::Result<Vec<QueuedRow>, LedgerError> {
+        let ledger = ledger::open::open_read_only_within(home, project_id, POLL_BUSY)?;
+        let mut stmt = ledger.conn().prepare(
+            "SELECT e.event_id, e.card_id, e.actor, e.at, \
+                    COALESCE(json_extract(e.payload, '$.head'), ''), c.state \
+               FROM event e JOIN card c ON c.card_id = e.card_id \
+              WHERE e.kind = ?1 AND e.event_id > ?2 \
+                AND json_extract(e.payload, '$.verdict') = 'pass' \
+                AND NOT EXISTS (SELECT 1 FROM event n WHERE n.card_id = e.card_id \
+                                   AND n.kind = ?1 AND n.event_id > e.event_id) \
+              ORDER BY e.event_id",
+        )?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![crate::ledger::workflow::VERDICT_KIND, mark],
+                |r| {
+                    Ok(QueuedRow {
+                        event_id: r.get(0)?,
+                        card_id: r.get(1)?,
+                        actor: r.get(2)?,
+                        at: r.get(3)?,
+                        head: r.get(4)?,
+                        state: r.get(5)?,
+                    })
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    match read() {
+        Ok(rows) => Ok(rows),
+        Err(LedgerError::Busy) => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// One poll for an author: the verdicts and landings above `mark`, each with every holder of its
+/// card. A ledger another process holds past [`POLL_BUSY`] is a poll that found nothing, as in
+/// [`poll`].
+fn poll_authored(home: &Path, project_id: &str, mark: i64) -> Result<Vec<AuthoredRow>> {
+    let read = || -> std::result::Result<Vec<AuthoredRow>, LedgerError> {
+        let ledger = ledger::open::open_read_only_within(home, project_id, POLL_BUSY)?;
+        let mut stmt = ledger.conn().prepare(
+            "SELECT e.event_id, e.card_id, e.kind, e.actor, e.at, \
+                    COALESCE(json_extract(e.payload, '$.head'), ''), \
+                    COALESCE(json_extract(e.payload, '$.verdict'), ''), r.holder \
+               FROM event e JOIN reservation r ON r.card_id = e.card_id \
+              WHERE e.kind IN (?1, ?2) AND e.event_id > ?3 \
+              ORDER BY e.event_id",
+        )?;
+        let rows = stmt
+            .query_map(
+                rusqlite::params![crate::ledger::workflow::VERDICT_KIND, LANDED_KIND, mark],
+                |r| {
+                    Ok(AuthoredRow {
+                        event_id: r.get(0)?,
+                        card_id: r.get(1)?,
+                        kind: r.get(2)?,
+                        actor: r.get(3)?,
+                        at: r.get(4)?,
+                        head: r.get(5)?,
+                        verdict: r.get(6)?,
+                        holder: r.get(7)?,
+                    })
+                },
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    };
+    match read() {
+        Ok(rows) => Ok(rows),
+        Err(LedgerError::Busy) => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The session id of the caller, when the host gives one (as `card take` reads it).
+fn caller_session() -> Option<String> {
+    std::env::var("CLAUDE_CODE_SESSION_ID")
+        .or_else(|_| std::env::var("CODEX_THREAD_ID"))
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+}
+
 /// The clock the wait reads and sleeps on. The command uses [`SystemClock`]; a test drives the
 /// wait with a clock it moves by hand, so what it checks about time is a count and not a measure.
 trait Clock {
@@ -297,8 +543,13 @@ pub fn wait(project: &Path, home: &Path, request: &WaitRequest) -> Result<Value>
     if !(1..=EVERY_MAX_SECS).contains(&request.every_secs) {
         return Err(refused("--every must be 1 to 300 seconds"));
     }
+    if let Some(role) = request.role {
+        return wait_as(project, home, request, role, caller_session().as_deref());
+    }
     if request.cards.is_empty() {
-        return Err(refused("name at least one card with --card"));
+        return Err(refused(
+            "name at least one card with --card, or a role with --as",
+        ));
     }
     let refs = request
         .cards
@@ -372,9 +623,338 @@ pub fn wait(project: &Path, home: &Path, request: &WaitRequest) -> Result<Value>
     }))
 }
 
+/// `card wait --as reviewer --timeout T [--every S] [--since N]`: the ledger event that calls the
+/// caller to audit a card, printed once. A reviewer holds no card, so it names none: the wait ends
+/// on the first `card.audit_assigned` event above the mark that names this session and is still
+/// the card's newest assignment, with no verdict after it (`outcome: "event"`; `timeout` with
+/// none). The mark is an event id (`--since`, else the largest event id at the start; `--since 0`
+/// lists every assignment still open for this session). Reads only, and needs no message tool: the
+/// event is the one `card submit` writes. It refuses a card name and `--not-author`, which belong
+/// to the note wait.
+fn wait_as(
+    project: &Path,
+    home: &Path,
+    request: &WaitRequest,
+    role: &str,
+    session: Option<&str>,
+) -> Result<Value> {
+    if !ROLES.contains(&role) {
+        return Err(refused(format!("--as takes one of: {}", ROLES.join(", "))));
+    }
+    if !request.cards.is_empty() || !request.not_authors.is_empty() {
+        return Err(refused(
+            "--as waits for the events that call a role: leave out --card and --not-author",
+        ));
+    }
+    if request.since.is_some_and(|n| n < 0) {
+        return Err(refused("--since must be 0 or more"));
+    }
+    if role == "leader" {
+        return wait_leader(project, home, request);
+    }
+    let Some(session) = session else {
+        return Err(refused(
+            "--as needs the caller's session: the host sets CLAUDE_CODE_SESSION_ID or CODEX_THREAD_ID",
+        ));
+    };
+    if role == "author" {
+        return wait_author(project, home, request, session);
+    }
+    let id = ledger::command::project_id_of(project)?;
+    let waited = run_wait(
+        &SystemClock,
+        Duration::from_secs(request.timeout_secs),
+        Duration::from_secs(request.every_secs),
+        || {
+            let ledger = ledger::open_read_only(home, &id).map_err(|e| match e {
+                LedgerError::Absent => super::command::ABSENT_HINT.to_string(),
+                other => other.to_string(),
+            })?;
+            match request.since {
+                Some(n) => Ok(n),
+                None => ledger
+                    .conn()
+                    .query_row("SELECT COALESCE(MAX(event_id), 0) FROM event", [], |r| {
+                        r.get(0)
+                    })
+                    .map_err(db),
+            }
+        },
+        |mark| {
+            let rows = poll_assigned(home, &id, *mark)?;
+            Ok(assigned_to(&rows, session, *mark)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<AssignedRow>>())
+        },
+    )?;
+    let mark = waited.start;
+    let rows = waited.rows;
+    let waited = waited.waited.as_secs();
+    // The head and base the audit is of come from the card's READY note, read once after the wake.
+    let ranges: Vec<Option<(String, Option<String>)>> = if rows.is_empty() {
+        Vec::new()
+    } else {
+        let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+        rows.iter()
+            .map(|row| {
+                super::auditor_candidates::ready_range(ledger.conn(), row.card_id)
+                    .ok()
+                    .flatten()
+                    .map(|r| (r.head, r.base))
+            })
+            .collect()
+    };
+    let items: Vec<Value> = rows
+        .iter()
+        .zip(ranges)
+        .map(|(row, range)| {
+            json!({
+                "card": input::card_name(row.card_id), "card_id": row.card_id,
+                "event_id": row.event_id, "kind": crate::ledger::workflow::AUDIT_ASSIGNED_KIND,
+                "actor": row.actor, "auditor": row.auditor, "created_at": row.at,
+                "head": range.as_ref().map(|r| r.0.clone()),
+                "base": range.as_ref().and_then(|r| r.1.clone()),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "action": "wait", "project_id": id, "role": role, "session": session,
+        "outcome": if items.is_empty() { "timeout" } else { "event" },
+        "mark": mark, "waited_secs": waited, "count": items.len(), "items": items,
+        "writes": false,
+    }))
+}
+
+/// `card wait --as author --timeout T [--every S] [--since N]`: the ledger event that calls the
+/// caller back to a card it held, printed once. The wait ends on the first `card.verdict` or
+/// `card.landed` event above the mark on a card the caller held in any generation
+/// (`outcome: "event"`; `timeout` with none). The mark is an event id, as for the reviewer;
+/// `--since 0` lists every verdict and landing on the caller's cards. It needs no message tool and
+/// writes nothing: the verdict and the landing are the events `card verdict` and `card land` write.
+fn wait_author(project: &Path, home: &Path, request: &WaitRequest, session: &str) -> Result<Value> {
+    let id = ledger::command::project_id_of(project)?;
+    let waited = run_wait(
+        &SystemClock,
+        Duration::from_secs(request.timeout_secs),
+        Duration::from_secs(request.every_secs),
+        || {
+            let ledger = ledger::open_read_only(home, &id).map_err(|e| match e {
+                LedgerError::Absent => super::command::ABSENT_HINT.to_string(),
+                other => other.to_string(),
+            })?;
+            match request.since {
+                Some(n) => Ok(n),
+                None => ledger
+                    .conn()
+                    .query_row("SELECT COALESCE(MAX(event_id), 0) FROM event", [], |r| {
+                        r.get(0)
+                    })
+                    .map_err(db),
+            }
+        },
+        |mark| {
+            let rows = poll_authored(home, &id, *mark)?;
+            Ok(authored_by(&rows, session, *mark)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<AuthoredRow>>())
+        },
+    )?;
+    let mark = waited.start;
+    let rows = waited.rows;
+    let waited = waited.waited.as_secs();
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "card": input::card_name(row.card_id), "card_id": row.card_id,
+                "event_id": row.event_id, "kind": row.kind,
+                "actor": row.actor, "head": row.head, "created_at": row.at,
+                "verdict": (!row.verdict.is_empty()).then(|| row.verdict.clone()),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "action": "wait", "project_id": id, "role": "author", "session": session,
+        "outcome": if items.is_empty() { "timeout" } else { "event" },
+        "mark": mark, "waited_secs": waited, "count": items.len(), "items": items,
+        "writes": false,
+    }))
+}
+
+/// `card wait --as leader --timeout T [--every S] [--since N]`: the ledger event that puts a card
+/// in the landing queue, printed once. The wait ends on the first PASS verdict above the mark that
+/// is still its card's newest verdict, on a card still in `review` (`outcome: "event"`; `timeout`
+/// with none). The mark is an event id, as for the reviewer; `--since 0` lists every PASS still
+/// waiting for a landing. The wake only tells the leader to run `card land-queue --preflight`: it
+/// judges no hold, tier or tip, lands nothing and writes nothing.
+fn wait_leader(project: &Path, home: &Path, request: &WaitRequest) -> Result<Value> {
+    let id = ledger::command::project_id_of(project)?;
+    let waited = run_wait(
+        &SystemClock,
+        Duration::from_secs(request.timeout_secs),
+        Duration::from_secs(request.every_secs),
+        || {
+            let ledger = ledger::open_read_only(home, &id).map_err(|e| match e {
+                LedgerError::Absent => super::command::ABSENT_HINT.to_string(),
+                other => other.to_string(),
+            })?;
+            match request.since {
+                Some(n) => Ok(n),
+                None => ledger
+                    .conn()
+                    .query_row("SELECT COALESCE(MAX(event_id), 0) FROM event", [], |r| {
+                        r.get(0)
+                    })
+                    .map_err(db),
+            }
+        },
+        |mark| {
+            let rows = poll_queued(home, &id, *mark)?;
+            Ok(queued_since(&rows, *mark)
+                .into_iter()
+                .cloned()
+                .collect::<Vec<QueuedRow>>())
+        },
+    )?;
+    let mark = waited.start;
+    let rows = waited.rows;
+    let waited = waited.waited.as_secs();
+    let items: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "card": input::card_name(row.card_id), "card_id": row.card_id,
+                "event_id": row.event_id, "kind": crate::ledger::workflow::VERDICT_KIND,
+                "actor": row.actor, "head": row.head, "created_at": row.at,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "action": "wait", "project_id": id, "role": "leader",
+        "outcome": if items.is_empty() { "timeout" } else { "event" },
+        "mark": mark, "waited_secs": waited, "count": items.len(), "items": items,
+        "writes": false,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn queued(event_id: i64, card_id: i64, state: &str) -> QueuedRow {
+        QueuedRow {
+            event_id,
+            card_id,
+            actor: "reviewer".to_string(),
+            at: 0,
+            head: "a".repeat(40),
+            state: state.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_pass_joins_the_queue_only_above_the_mark_and_on_a_card_in_review_in_event_order() {
+        let rows = vec![
+            queued(9, 3, "review"),
+            queued(4, 1, "review"),
+            queued(7, 2, "done"),
+            queued(6, 4, "active"),
+            queued(5, 5, "review"),
+        ];
+        let ids = |mark| -> Vec<i64> {
+            queued_since(&rows, mark)
+                .iter()
+                .map(|r| r.event_id)
+                .collect()
+        };
+        assert_eq!(ids(0), vec![4, 5, 9]);
+        assert_eq!(ids(4), vec![5, 9]);
+        assert_eq!(ids(9), Vec::<i64>::new());
+    }
+
+    fn authored(event_id: i64, card_id: i64, kind: &str, holder: &str) -> AuthoredRow {
+        AuthoredRow {
+            event_id,
+            card_id,
+            kind: kind.to_string(),
+            actor: "leader".to_string(),
+            at: 0,
+            head: "a".repeat(40),
+            verdict: String::new(),
+            holder: holder.to_string(),
+        }
+    }
+
+    #[test]
+    fn an_author_is_called_by_events_above_the_mark_on_a_card_it_held_once_each_in_order() {
+        let me = "11111111-2222-3333-4444-555555555555";
+        let rows = vec![
+            authored(9, 1, "card.landed", me),
+            authored(4, 1, "card.verdict", me),
+            authored(6, 2, "card.landed", "someone-else"),
+            // A card held in two generations by the same session gives one row for each holder
+            // row of the card; the event is still reported once.
+            authored(8, 3, "card.verdict", me),
+            authored(8, 3, "card.verdict", &format!("{me}:worktree")),
+            authored(2, 1, "card.verdict", me),
+        ];
+        let ids: Vec<i64> = authored_by(&rows, me, 3)
+            .iter()
+            .map(|r| r.event_id)
+            .collect();
+        assert_eq!(ids, vec![4, 8, 9]);
+        assert!(authored_by(&rows, me, 9).is_empty());
+        assert!(authored_by(&rows, "a-session-that-never-held", 0).is_empty());
+    }
+
+    fn assigned(event_id: i64, card_id: i64, auditor: &str, state: &str) -> AssignedRow {
+        AssignedRow {
+            event_id,
+            card_id,
+            actor: "auto".to_string(),
+            at: 0,
+            auditor: auditor.to_string(),
+            state: state.to_string(),
+        }
+    }
+
+    const ME: &str = "11111111-2222-3333-4444-555555555555";
+    const OTHER: &str = "66666666-7777-8888-9999-000000000000";
+
+    #[test]
+    fn an_assignment_calls_only_the_named_session_on_a_card_in_review_above_the_mark() {
+        let rows = [
+            assigned(5, 1, ME, "review"),
+            assigned(6, 2, OTHER, "review"),
+            assigned(7, 3, ME, "ready"),
+            assigned(8, 4, ME, "review"),
+        ];
+        let ids = |mark: i64| -> Vec<i64> {
+            assigned_to(&rows, ME, mark)
+                .into_iter()
+                .map(|r| r.event_id)
+                .collect()
+        };
+        assert_eq!(ids(0), vec![5, 8]);
+        assert_eq!(ids(5), vec![8]);
+        assert_eq!(ids(8), Vec::<i64>::new());
+    }
+
+    #[test]
+    fn the_worktree_key_of_an_assigned_identity_still_names_the_session() {
+        let rows = [assigned(5, 1, &format!("{ME}:0123456789ab"), "review")];
+        assert_eq!(assigned_to(&rows, ME, 0).len(), 1);
+        assert!(assigned_to(&rows, OTHER, 0).is_empty());
+    }
+
+    #[test]
+    fn a_role_word_is_checked_before_the_ledger_is_read() {
+        assert_eq!(role_arg("reviewer").unwrap(), "reviewer");
+        assert!(role_arg("auditor").is_err());
+        assert!(role_arg("").is_err());
+    }
 
     fn row(card_id: i64, note_id: i64, author: &str, line: &str, done: bool) -> Row {
         Row {
