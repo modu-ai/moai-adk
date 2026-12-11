@@ -4,11 +4,11 @@
 //! and never untracks a file. Every case runs in a temporary git repository with an empty
 //! temporary HOME; git answers `check-ignore`, so the lists are tested as git reads them.
 //!
-//! C-985: six cases here are `cfg(unix)`, each for its own reason (named at the case): a stub `git`
-//! that is a `#!/bin/sh` script, file names Windows cannot hold, and four cases that read git's
-//! global or `info/exclude` rules through a `HOME`-only environment, whose Windows failure was git
-//! refusing the configuration (cause not read there; open until a Windows run says). The helpers
-//! only those cases use may sit unused on Windows.
+//! C-985: two cases here are `cfg(unix)`, each for its own reason (named at the case): a stub `git`
+//! that is a `#!/bin/sh` script, and file names Windows cannot hold. The helpers only those cases
+//! use may sit unused on Windows. The four cases that read git's global or `info/exclude` rules
+//! run on Windows: the fixture's folders are written without the verbatim `\\?\` prefix (see
+//! `Fx::new`), which git refuses in a config value and under `HOME`.
 #![cfg_attr(windows, allow(dead_code))]
 
 mod common;
@@ -40,7 +40,12 @@ impl Fx {
     /// A git repository with a project profile (`github_issues` as given) applied.
     fn new(github_issues: Option<bool>) -> Fx {
         let tmp = TempDir::new().unwrap();
-        let base = fs::canonicalize(tmp.path()).unwrap();
+        // C-985: `canonicalize` gives the verbatim `\\?\C:\…` form on Windows, which git refuses
+        // inside a `-c core.excludesFile=…` value and under a `HOME` it reads `~` and the global
+        // config from; the plain form is the same folder.
+        let base = PathBuf::from(common::git::plain(
+            fs::canonicalize(tmp.path()).unwrap().to_str().unwrap(),
+        ));
         let (root, home) = (base.join("project"), base.join("home"));
         fs::create_dir_all(root.join(".moai-cli")).unwrap();
         fs::create_dir_all(root.join("skills/moai/workflows")).unwrap();
@@ -1715,9 +1720,6 @@ fn ignored_probes_with(fx: &Fx, global: &Path) -> Vec<&'static str> {
 
 /// B1 scope (leader decision 6897897560, 5 and 6): rules in `.git/info/exclude` keep their effect
 /// too, and the preview names the file they stand in.
-// C-985: on the Windows runner this case's own `check-ignore` probes found nothing ignored (the
-// before list was empty); the cause was not read there. `cfg(unix)` until a run shows it.
-#[cfg(unix)]
 #[test]
 fn rules_in_info_exclude_keep_their_effect_and_the_preview_names_the_file() {
     let fx = Fx::new(None);
@@ -1761,9 +1763,6 @@ fn rules_in_info_exclude_keep_their_effect_and_the_preview_names_the_file() {
 
 /// B1 scope (5, 6): rules in the global excludes file git reads keep their effect; the preview
 /// names that file with the home folder written as `~`.
-// C-985: same Windows failure as the `info/exclude` case (an empty before list); this case also
-// points `core.excludesFile` at `~/...` through a `HOME`-only environment (cause not read).
-#[cfg(unix)]
 #[test]
 fn rules_in_the_global_excludes_file_keep_their_effect_and_the_preview_names_the_file() {
     let fx = Fx::new(None);
@@ -1809,10 +1808,6 @@ fn rules_in_the_global_excludes_file_keep_their_effect_and_the_preview_names_the
 
 /// B1 scope (7): a global excludes file that is set but missing does not fail the plan; the
 /// preview says so in one line and the block is written without it.
-// C-985: the Windows run answered `ok:false` ("unknown error occurred while reading the
-// configuration files"); the fixture's `~/.gitconfig` sits behind a `HOME`-only environment (cause
-// not read). `cfg(unix)` until a Windows run shows it.
-#[cfg(unix)]
 #[test]
 fn a_global_excludes_file_that_is_missing_does_not_fail_the_plan() {
     let fx = Fx::new(None);
@@ -2328,9 +2323,6 @@ fn an_info_exclude_without_read_permission_stops_the_plan() {
 
 /// Git's default global excludes file (`$HOME/.config/git/ignore`, no setting needed) is a
 /// source of rules, and the preview writes its home folder as `~`.
-// C-985: the default file is `$HOME/.config/git/ignore`; on Windows the plan's `ls-files
-// --exclude-standard` answered "cannot use" (cause not read). `cfg(unix)` until a run shows it.
-#[cfg(unix)]
 #[test]
 fn the_default_global_excludes_file_is_read() {
     let fx = Fx::new(None);
