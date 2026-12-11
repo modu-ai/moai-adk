@@ -915,6 +915,36 @@ fn an_os_check_pushes_its_own_name_and_deletes_it_when_no_run_can_be_read() {
         .exists());
 }
 
+/// The OS check is evidence only (decision 242): it runs with `work_flow.card_check` absent or
+/// `local`, while the Linux card check without `--os` keeps refusing under the same settings.
+#[test]
+fn an_os_check_runs_whatever_the_card_check_setting_is() {
+    let w = os_world(false);
+    let head = w.head();
+    for setting in [None, Some("local")] {
+        w.set_profile(setting);
+        for os in ["win", "mac", "all"] {
+            let out = w.ci_check(Some(&sid(1)), "1", &[], &["--os", os, "--base", &head]);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{setting:?} {os}: {}",
+                text(&out)
+            );
+            let r = result(&out);
+            assert_eq!(r["os"], json!(true), "{setting:?} {os}: {r}");
+            assert_eq!(r["pushed"], json!(false), "{setting:?} {os}: {r}");
+        }
+        // The same settings still refuse the card check that writes the gate receipt.
+        let out = w.ci_check(Some(&sid(1)), "1", &[], &[]);
+        let message = refusal(&out);
+        assert!(
+            message.contains("runs locally per the project setting"),
+            "{setting:?}: {message}"
+        );
+    }
+}
+
 #[test]
 fn an_os_option_value_outside_win_mac_all_is_a_usage_error() {
     let w = os_world(false);
