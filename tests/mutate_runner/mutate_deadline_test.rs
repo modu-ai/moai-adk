@@ -41,6 +41,9 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// What the target hook saw per call: the cargo argv, the clone it ran in and the timeout.
+type ObservedCalls = Vec<(Vec<String>, PathBuf, f64)>;
+
 const OLD: &str = "pub fn answer() -> u32 { 41 }";
 const NEW: &str = "pub fn answer() -> u32 { 42 }";
 const OTHER_LINE: &str = "pub fn other() -> u32 { 9 }";
@@ -733,7 +736,7 @@ fn cli_original_point_two_timeout_body() {
     let case = harness();
     case.handshake_elapsed.set(0.2);
     case.expired_before_communicate.set(true);
-    let observed: Rc<RefCell<Vec<(Vec<String>, PathBuf, f64)>>> = Rc::default();
+    let observed: Rc<RefCell<ObservedCalls>> = Rc::default();
 
     // Python `inject_private_seams`: check the un-inflated deadline and the
     // mutated clone, then run the real `run_target` with the harness seams.

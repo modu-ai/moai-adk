@@ -679,7 +679,7 @@ fn a_mutant_is_observed_once_per_explicit_target_in_an_independent_clone() {
     assert_ne!(actual_target, owned);
 
     let mut distinct_targets = std::collections::BTreeSet::new();
-    for index in 0..calls {
+    for (index, target) in targets.iter().enumerate().take(calls) {
         distinct_targets.insert(f.call_text(index, "target"));
         let argv = f.call_argv(index);
         assert_eq!(argv[0], "test");
@@ -698,9 +698,9 @@ fn a_mutant_is_observed_once_per_explicit_target_in_an_independent_clone() {
             })
             .collect();
         assert_eq!(selectors.len(), 1, "argv: {argv:?}");
-        let expected_selector = format!("--{}", targets[index]["kind"].as_str().unwrap());
+        let expected_selector = format!("--{}", target["kind"].as_str().unwrap());
         assert_eq!(selectors[0].as_str(), expected_selector);
-        if let Some(name) = targets[index].get("name").and_then(Value::as_str) {
+        if let Some(name) = target.get("name").and_then(Value::as_str) {
             let position = argv.iter().position(|arg| arg == selectors[0]).unwrap();
             assert_eq!(argv[position + 1], name);
         }
@@ -850,7 +850,9 @@ fn a_mutant_is_observed_once_per_explicit_target_in_an_independent_clone() {
 
 #[test]
 fn status_is_based_on_real_libtest_counts_and_exit_not_any_failure() {
-    let cases: Vec<(&str, &str, i32, Option<u64>, Option<u64>)> = vec![
+    /// Fake-cargo mode, expected status, exit code, libtest passed and failed counts.
+    type Case = (&'static str, &'static str, i32, Option<u64>, Option<u64>);
+    let cases: Vec<Case> = vec![
         ("survived", "survived", 0, Some(2), Some(0)),
         ("compile", "error", 1, None, None),
         ("unknown", "error", 1, None, None),
