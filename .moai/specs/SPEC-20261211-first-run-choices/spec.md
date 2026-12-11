@@ -1,21 +1,16 @@
 ---
 id: SPEC-20261211-first-run-choices
 title: "Ask the permission mode once, when the model step opens, and keep glm in the bypass"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-11
-approval:
-  by: user
-  at: 2026-12-11
-  basis: "사용자 선택 '승인 (Recommended)'(2026-12-11 14:29 KST, 리더 채팅), 결정 로그 227행, 리더의 USER-DECISION 노트"
-  digest: "sha256:8286c2a0c035d2353234042802a3bc2abaa243f9abc7534766e49ea7aea287bb"
 ---
 
 # Ask the permission mode once, when the model step opens, and keep glm in the bypass
 
 ## Intent
 
-지금은 설치도 인터뷰도 권한 모드를 묻지 않고, 사용자가 `launcher.role_access`를 직접 써야 바꿀 수 있어요. 모델 단계(`moai update`가 사람 터미널에서 여는 질문)에 권한 모드 질문을 하나 더하고, 고른 값을 사용자 설정에 저장해요. 사용자 결정 175에 따라 glm은 모든 실행 형태에서 권한 우회를 쓰고 auto 모드를 쓰지 않아요. 기본값(`moai cc`와 역할 실행 `-l`·`-a`는 auto 모드, `moai glm`은 권한 우회)과 `--permissions` 우선은 그대로여서 묻지 않고 지나가는 사람의 동작은 바뀌지 않아요. 이 SPEC 밖: cc 레인이 auto 모드에서 분류 모델에 막히는 작업이 있는지의 실측(측정하지 않았고 이 SPEC의 동작은 그 결과에 기대지 않아요), glm에서 auto 모드가 동작하는지(결정 175가 glm의 auto 사용을 없애요), 세 번째 선택 `prompt`의 질문(파일에 직접 쓰거나 `--permissions`로만 써요).
+지금은 설치도 인터뷰도 권한 모드를 묻지 않고, 사용자가 `launcher.role_access`를 직접 써야 바꿀 수 있어요. 모델 단계(`moai update`가 사람 터미널에서 여는 질문)에 권한 모드 질문을 하나 더하고, 고른 값을 사용자 설정에 저장해요. 사용자 결정 175에 따라 glm은 모든 실행 형태에서 권한 우회를 쓰고 auto 모드를 쓰지 않아요. 기본값(평범한 `moai cc`는 auto 모드, `moai glm`은 권한 우회)과 `--permissions` 우선은 그대로여서 묻지 않고 지나가는 사람의 동작은 바뀌지 않아요. 역할 실행 `-l`·`-a`는 지금처럼 항상 권한 우회로 시작하고(사용자 결정 2026-11-25, 결정 로그 229행으로 다시 확인) `launcher.role_access`는 평범한 `moai cc`에만 적용해요. revision 2는 revision 1의 REQ-10이 역할 실행도 `role_access`를 따르게 쓴 것을 이 결정에 맞게 고친 것이에요. 이 SPEC 밖: cc 레인이 auto 모드에서 분류 모델에 막히는 작업이 있는지의 실측(측정하지 않았고 이 SPEC의 동작은 그 결과에 기대지 않아요), glm에서 auto 모드가 동작하는지(결정 175가 glm의 auto 사용을 없애요), 세 번째 선택 `prompt`의 질문(파일에 직접 쓰거나 `--permissions`로만 써요).
 
 ## Docs
 
@@ -32,15 +27,15 @@ approval:
 - REQ-7 (REQ-6): IF the save is declined or the launcher settings file cannot be used, THEN the model step shall leave `launcher.role_access` as it was.
 - REQ-8: While `launcher.role_access` is absent, the model step shall open on a person's terminal even when the model settings are saved.
 - REQ-9: The launcher shall start `moai glm` in the permission bypass when `launcher.role_access` is `auto` or `full`, and keep the permission prompts when it is `prompt`.
-- REQ-10: The launcher shall start `moai cc` and the role runs `-l` and `-a` in the mode `launcher.role_access` names, and in auto mode when the key is absent.
+- REQ-10: The launcher shall start a plain `moai cc` in the mode `launcher.role_access` names, and in auto mode when the key is absent; the role runs `-l` and `-a` shall keep starting in the permission bypass whatever `launcher.role_access` holds.
 - REQ-11: The launcher shall let `--permissions` win over `launcher.role_access` on every host, as it does today.
 
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3, REQ-4): 질문 단위 테스트가 두 보기·기본값(빈 답이 auto)·각 보기의 한 줄·공식 경고 인용·호스트 안내를 보여요 · verify: `cargo nextest run --locked --offline --lib model_effort_questions::tests::the_permission_question`
 - AC-2 (REQ-5, REQ-6, REQ-7, REQ-8): 모델 단계 통합 테스트(임시 HOME, 가짜 터미널 입력)가 yes에서 `launcher.role_access`가 저장되고 영수증으로 되돌려지는 것, no와 사용할 수 없는 설정 파일에서 그대로인 것, 값이 없을 때만 모델 설정이 저장돼 있어도 단계가 열리는 것을 보여요 · verify: `cargo nextest run --locked --offline --test first_run_access_cli`
-- AC-3 (REQ-9, REQ-10, REQ-11): 세션 테스트가 glm의 `auto`·`full`이 권한 우회, `prompt`가 프롬프트 유지, cc와 역할 실행의 값 없음이 auto, `--permissions`가 모든 호스트에서 우선인 것을 보여요 · verify: `cargo nextest run --locked --offline --lib session::tests::glm_never_uses_auto_mode`
-- AC-3b (REQ-10, REQ-11): macOS·Linux에서 기존 실행 테스트가 그대로 통과해 묻지 않고 지나가는 사람의 동작이 같음을 보여요 · verify: `cargo nextest run --locked --offline --test launcher_permissions_setting --test launcher_role_flags --test launcher_roleless`
+- AC-3 (REQ-9, REQ-10, REQ-11): 세션 테스트가 glm의 `auto`·`full`이 권한 우회, `prompt`가 프롬프트 유지, 평범한 cc의 값 없음이 auto, `--permissions`가 모든 호스트에서 우선인 것을 보여요 · verify: `cargo nextest run --locked --offline --lib session::tests::glm_never_uses_auto_mode`
+- AC-3b (REQ-10, REQ-11): macOS·Linux에서 기존 실행 테스트가 통과해 묻지 않고 지나가는 사람의 동작이 같고 역할 실행 `-l`·`-a`가 계속 권한 우회로 시작함을 보여요(바뀌는 단언은 glm에 저장된 `auto`가 권한 우회로 읽히는 한 곳뿐이에요) · verify: `cargo nextest run --locked --offline --test launcher_permissions_setting --test launcher_role_flags --test launcher_roleless --test launcher_retire_role_flags --test launcher_resume_cli`
 - AC-4 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-8, REQ-9): 도움말과 온라인 문서 `start/first-run`·`setup/sessions`의 네 언어가 질문과 보기, 한 번만 묻는 규칙, glm 규칙을 말해요 · verify: `cargo nextest run --locked --offline --test help_layout --test windows_unix_gate_scan` 와 문서 쪽 파일의 `grep -l role_access` 여덟 개
 
 ## Interview
@@ -49,7 +44,7 @@ approval:
 
 ## Scope
 
-- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `skills/moai/references/internal/interview.md`, `tests/first_run_access_cli.rs`, `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
+- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `skills/moai/references/internal/interview.md`, `tests/first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
 
 ## Plan
 
