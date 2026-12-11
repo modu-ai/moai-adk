@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261211-first-run-choices
 title: "Ask the permission mode once, when the model step opens, and keep glm in the bypass"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+approval:
+  by: user
+  at: 2026-12-11
+  basis: "사용자 선택 '승인 (Recommended)'(2026-12-11 14:29 KST, 리더 채팅), 결정 로그 227행, 리더의 USER-DECISION 노트"
+  digest: "sha256:8286c2a0c035d2353234042802a3bc2abaa243f9abc7534766e49ea7aea287bb"
 ---
 
 # Ask the permission mode once, when the model step opens, and keep glm in the bypass
@@ -37,6 +42,10 @@ created: 2026-12-11
 - AC-3 (REQ-9, REQ-10, REQ-11): 세션 테스트가 glm의 `auto`·`full`이 권한 우회, `prompt`가 프롬프트 유지, cc와 역할 실행의 값 없음이 auto, `--permissions`가 모든 호스트에서 우선인 것을 보여요 · verify: `cargo nextest run --locked --offline --lib session::tests::glm_never_uses_auto_mode`
 - AC-3b (REQ-10, REQ-11): macOS·Linux에서 기존 실행 테스트가 그대로 통과해 묻지 않고 지나가는 사람의 동작이 같음을 보여요 · verify: `cargo nextest run --locked --offline --test launcher_permissions_setting --test launcher_role_flags --test launcher_roleless`
 - AC-4 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-8, REQ-9): 도움말과 온라인 문서 `start/first-run`·`setup/sessions`의 네 언어가 질문과 보기, 한 번만 묻는 규칙, glm 규칙을 말해요 · verify: `cargo nextest run --locked --offline --test help_layout --test windows_unix_gate_scan` 와 문서 쪽 파일의 `grep -l role_access` 여덟 개
+
+## Interview
+
+- Q1: 모델 단계에 권한 모드 질문을 더하고 glm은 항상 권한 우회로 두는 이 SPEC을 승인할까요? → A: "승인 (Recommended)"(사용자 선택 2026-12-11 14:29 KST, 결정 로그 227행; 승인 digest는 리더가 head 90af749699080caf4efb136ac2a2b94acee3e420에서 `moai spec show`로 읽은 `sha256:8286c2a0c035d2353234042802a3bc2abaa243f9abc7534766e49ea7aea287bb`).
 
 ## Scope
 
