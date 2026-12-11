@@ -268,7 +268,7 @@ fn areas_changed_tests_fixtures_and_the_helper_select_their_targets() {
 /// set (no wide answer), and a test that names another document is not picked.
 #[test]
 fn a_changed_skill_document_selects_the_test_that_reads_it_by_its_package_path() {
-    let reader = "fn package(rel: &str) -> std::path::PathBuf {\n    std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"skills/moai\").join(rel)\n}\nconst FLOW: &str = \"references/flows/zz-flow.md\";\nfn main() {}\n";
+    let reader = "fn package(rel: &str) -> std::path::PathBuf {\n    std::path::Path::new(\"skills/moai\").join(rel)\n}\nconst FLOW: &str = \"references/flows/zz-flow.md\";\nfn main() {}\n";
     let other = "const FLOW: &str = \"references/flows/other.md\";\nfn main() {}\n";
     let mut fx = Fixture::new(
         false,
