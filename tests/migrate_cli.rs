@@ -45,6 +45,12 @@ impl Env {
             .args(args)
             .env("HOME", home)
             .env("TMPDIR", tmp)
+            // Windows' `std::env::temp_dir()` reads `TMP` and `TEMP`, never `TMPDIR`; without
+            // these the child's temporary directory stays the real one and a redirected
+            // `TMPDIR` admits what it must refuse. Unix reads only `TMPDIR`, so these change
+            // nothing there.
+            .env("TMP", tmp)
+            .env("TEMP", tmp)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
