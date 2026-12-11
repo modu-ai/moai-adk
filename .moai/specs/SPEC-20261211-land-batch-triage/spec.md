@@ -102,3 +102,28 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - Q1: 병목이 랜딩 로직인가? → A: 조인 실패 뒤의 재검사 순서가 병목이에요. 묶음 99는 실행 9번 중 실패 원인이 head인 것은 첫 번째·네 번째·다섯 번째 실행뿐이고 나머지(2, 6~9)는 디스크 문턱이라는 기계 상태 실패였어요(위 Intent의 측정).
 - Q2: 이 설계를 승인할 것인가? → A: (사용자 결정 대기: 리더가 digest를 읽고 사용자에게 물어요.)
+
+## Result
+
+작성: 2026-12-11 13:21 KST (agent-eve). 구현 head `2677a4e4cf`(SPEC revision 2 승인 `4dcdfb00b2` 위).
+
+바뀐 곳
+- `src/card/land/check.rs`: 실패 출력 읽기(`failure_text`), 기계 상태 실패 분류(`machine_failures`, 문구 `free disk under the floor`), probe 대상 계산(`probe_targets`).
+- `src/card/land/batch/triage.rs`(새 파일): head 단독 probe, 짝 probe, 결과 기록(`triage`).
+- `src/card/land/batch.rs`: 조인 검사 실패 뒤의 분기(`check_environment` 정지, triage 호출, 이름이 안 나오면 오늘의 의심 head 추정과 절반 자르기).
+- `tests/card/card_land_batch_cli.rs`: AC-1~AC-7 테스트 7개. `src/card/land/check.rs` 단위 테스트 3개.
+
+검증(이 head에서 실제로 실행한 것, heavy slot 안)
+- `cargo nextest run --locked --offline --test card -E 'test(card_land_batch_cli::triage_) or test(card_land_batch_cli::split_)'`: 9개 중 8개 통과, 1개(`triage_mixed_…`)는 테스트 스크립트의 `;` 누락으로 실패(제품 결함 아님). 고친 뒤 `--lib --test card`로 다시 돌려 그 테스트와 단위 테스트 4개(`suspect_tests`) 5개 모두 통과.
+- 새 가드 테스트의 뮤턴트(2개를 한 번에 적용하고 각 테스트를 따로 읽음): 기계 상태 정지 조건을 `false &&`로 막으면 `triage_machine_failure_only_stops_and_drops_nothing`이 실패하고, 짝 실패에서 뒤 head 대신 앞 head를 떨어뜨리면 `triage_pair_failure_drops_the_later_head_and_names_the_earlier`가 실패해요(둘 다 exit 100). 되돌린 뒤 작업 트리는 커밋과 같아요.
+- 컴파일: `cargo check --locked --offline --lib --bin moai` exit 0.
+
+AC-9(전후 시간) — 일부만 잰 상태예요
+- 전(측정): 묶음 99는 03:41~05:50 KST 2시간 9분, 검사 실행 9번(실행당 약 14분), 그중 5번(2, 6~9)이 `audit-prep` 디스크 문턱 같은 기계 상태 실패였고 C-973 하나만 랜딩했어요.
+- 후(구성 요소만 측정): 같은 모양이면 실행 1번은 같고, 기계 상태 실패는 이제 head를 떨어뜨리지 않으며(전부 기계 상태면 첫 실행 뒤 멈춰요), 남은 head 원인은 실패한 테스트의 바이너리만 돌리는 probe로 가려요. probe 한 번의 실제 시간: `update_screen_words_cli` 바이너리 하나, 부하 30 안팎의 이 머신에서 처음부터 빌드해 6분(그중 테스트 42초). 그래서 head 4개의 단독 probe는 이어 빌드로 몇 분에서 많아야 20분 남짓이고 생존 head의 델타 검사는 오늘과 같은 1번이에요. 합치면 실행 약 2번에 probe 몇 개라서 2시간 9분보다 크게 줄 것으로 보지만, 이 합계는 추정이에요.
+- not_run: 실제 `land-batch`를 같은 모양으로 처음부터 끝까지 돌려 전후를 직접 잰 실험은 하지 않았어요(카드를 실제로 랜딩하게 되고 리더의 슬롯을 길게 점유해서). 가짜 검사 프로그램으로는 실행 횟수만 확인했어요: head 4개 중 1개가 단독 실패하면 조인 1번, probe 4번, 생존 head 검사 1번이에요(`triage_probe_drops_the_one_head_that_fails_alone`).
+
+알려진 틈
+- 한 head의 조인에 실패한 테스트의 바이너리가 아직 없으면(다른 head가 추가한 바이너리) cargo가 대상 없음으로 끝나고 그 probe는 head를 지목하지 못해요. 이름이 안 나온 경우 오늘의 절반 자르기로 가므로 head를 잘못 떨어뜨리지는 않지만 시간 이득은 줄어요.
+- `skills/moai/references/flows/next-flow.md`(랜딩 묶음 절)는 바꾸지 않았어요: 이 파일은 템플릿과 소스 매니페스트(공유 파일)에 묶여 있어서 이 카드의 범위 밖 작업이 따라붙어요. 한 줄 보강이 필요하면 별도 카드가 맡아요.
+- 같은 head의 실제 `check affected --card` 결과는 READY 노트가 인용해요.
