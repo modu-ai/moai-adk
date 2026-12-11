@@ -504,15 +504,14 @@ const ARRIVAL_US_LIMIT: u128 = 10_000_000_000_000_000;
 
 /// How long a waiter with a lower priority, or none, waits before it takes the p0 place, in
 /// seconds. The value is provisional: the cap measurement of the same card replaces it with the
-/// measured queue turn. A debug build can inject another value in a later step.
+/// measured queue turn. A debug build can inject another value (`age_cap_secs` of
+/// `MOAI_TEST_MACHINE`, read through [`age_cap_secs`]).
 #[cfg(unix)]
-#[allow(dead_code)] // used by the hold step of the same card
 const AGE_CAP_SECS: u64 = 600;
 
 /// The class a card priority label gives: `p0`, `p1` and `p2` rank; `p3`, anything else and an
 /// empty label do not.
 #[cfg(unix)]
-#[allow(dead_code)] // used by the hold and card-choice steps of the same card
 fn priority_class(label: &str) -> Option<u8> {
     match label {
         "p0" => Some(CLASS_P0),
@@ -602,7 +601,6 @@ fn should_age(class: Option<u8>, waited_secs: u64, cap: u64) -> bool {
 
 /// The card a ranked caller queues for: its name (`C-<number>`) and the class its priority gives.
 #[cfg(unix)]
-#[allow(dead_code)] // used by the hold and card-choice steps of the same card
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CardRank {
     /// The card's name, `C-<number>`.
@@ -614,7 +612,6 @@ struct CardRank {
 /// One reservation of the ledger that a card choice reads: the card, its priority label and the
 /// worktree the reservation names.
 #[cfg(unix)]
-#[allow(dead_code)] // used by the card-choice step of the same card
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CardRow {
     card: i64,
@@ -638,7 +635,6 @@ fn priority_number(label: &str) -> u8 {
 /// when `worktree` cannot be resolved, and when the best card has no rank (p3, or a label that
 /// cannot be read). Reads the file system only to resolve paths.
 #[cfg(unix)]
-#[allow(dead_code)] // used by the card-choice step of the same card
 fn pick_card_rank(rows: &[CardRow], worktree: &Path) -> Option<CardRank> {
     let root = std::fs::canonicalize(worktree).ok()?;
     let best = rows
@@ -649,6 +645,101 @@ fn pick_card_rank(rows: &[CardRow], worktree: &Path) -> Option<CardRank> {
         card: format!("C-{}", best.card),
         class: priority_class(&best.priority)?,
     })
+}
+
+/// How long the card lookup waits for a ledger that another process is writing to, at most: a
+/// caller that cannot read its rank in this time queues unranked.
+#[cfg(unix)]
+const RANK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The cap after which a waiter takes the p0 place, for the machine `m` of a debug build (`None`
+/// in every release build and without `MOAI_TEST_MACHINE`): its `age_cap_secs`, else
+/// [`AGE_CAP_SECS`].
+#[cfg(unix)]
+fn age_cap_of(m: Option<&Machine>) -> u64 {
+    m.and_then(|m| m.age_cap_secs).unwrap_or(AGE_CAP_SECS)
+}
+
+/// The cap after which a waiter takes the p0 place, in seconds: [`AGE_CAP_SECS`], or the number a
+/// debug build is injected with (`age_cap_secs` of `MOAI_TEST_MACHINE`).
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+fn age_cap_secs() -> u64 {
+    age_cap_of(injected_machine().as_ref())
+}
+
+/// The rank of the card `card` with the priority label `priority`, as an injected machine gives
+/// it: both must be there, the card non-empty and the priority one of p0 to p2.
+#[cfg(unix)]
+fn rank_from_keys(card: Option<&str>, priority: Option<&str>) -> Option<CardRank> {
+    let card = card.filter(|c| !c.is_empty())?;
+    Some(CardRank {
+        card: card.to_string(),
+        class: priority_class(priority?)?,
+    })
+}
+
+/// What an injected machine says about the caller's rank: `None` when it asks for the real ledger
+/// lookup (`rank_from=ledger`), otherwise `Some` of the rank its `card` and `priority` keys give
+/// (a machine without them gives `Some(None)`: no rank, and the ledger is never read).
+#[cfg(unix)]
+fn machine_rank(m: &Machine) -> Option<Option<CardRank>> {
+    (!m.rank_from_ledger).then(|| rank_from_keys(m.card.as_deref(), m.priority.as_deref()))
+}
+
+/// The reservations of the ledger that name a worktree: held ones (`held`, `held_for_review`,
+/// `expired_candidate`) of a card that is active or in review.
+#[cfg(unix)]
+fn card_rows(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.card_id, c.priority, r.worktree \
+         FROM reservation r JOIN card c ON c.card_id = r.card_id \
+         WHERE r.status IN ('held', 'held_for_review', 'expired_candidate') \
+           AND c.state IN ('active', 'review') AND r.worktree IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(CardRow {
+            card: row.get(0)?,
+            priority: row.get(1)?,
+            worktree: PathBuf::from(row.get::<_, String>(2)?),
+        })
+    })?;
+    rows.collect()
+}
+
+/// The rank of the checkout `root` in the ledger of the project `project_id` under `home`: opens
+/// the ledger read-only for at most [`RANK_WAIT`], reads the reservations and picks the card
+/// ([`pick_card_rank`]). Any failure is no rank.
+#[cfg(unix)]
+fn rank_in_ledger(home: &Path, project_id: &str, root: &Path) -> Option<CardRank> {
+    let ledger = crate::ledger::open::open_read_only_within(home, project_id, RANK_WAIT).ok()?;
+    let rows = card_rows(ledger.conn()).ok()?;
+    pick_card_rank(&rows, root)
+}
+
+/// The rank of the checkout `root`: its project's id from the profile, then [`rank_in_ledger`].
+/// A checkout without a profile has no rank.
+#[cfg(unix)]
+fn rank_of_checkout(home: &Path, root: &Path) -> Option<CardRank> {
+    let project_id = crate::project_id::read(root).ok()??;
+    rank_in_ledger(home, &project_id, root)
+}
+
+/// The rank of the caller that runs in `cwd`, or `None` when it has none. A debug build with
+/// `MOAI_TEST_MACHINE` never reads the ledger: the rank comes from the machine's `card` and
+/// `priority` keys ([`machine_rank`]) unless it says `rank_from=ledger`. Otherwise the checkout
+/// that holds `cwd` is looked up in the ledger of its project under the user's home. Every
+/// failure (no git, no profile, no ledger, a busy ledger, an unreadable one) is no rank, never an
+/// error, and the lookup waits at most [`RANK_WAIT`] for the ledger.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+fn card_rank(cwd: &Path) -> Option<CardRank> {
+    if let Some(rank) = injected_machine().as_ref().and_then(machine_rank) {
+        return rank;
+    }
+    let root = crate::lane_env::worktree_root(cwd).ok()?;
+    let home = crate::ledger::command::resolve_home(None).ok()?;
+    rank_of_checkout(&home, &root)
 }
 
 /// What a waiting file's note says about the card behind its waiter: the card's name and the
@@ -1161,6 +1252,20 @@ struct Machine {
     /// [`SHORT_TIME_LIMIT`].
     #[cfg_attr(not(unix), allow(dead_code))]
     short_limit_secs: Option<u64>,
+    /// The injected card name (`card`, `C-12`): with `priority` it is the caller's rank when the
+    /// machine is injected, and the ledger is not read ([`machine_rank`]).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    card: Option<String>,
+    /// The injected priority label of that card (`priority`, `p0` to `p3`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    priority: Option<String>,
+    /// Whether the injected machine still wants the real ledger lookup (`rank_from=ledger`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    rank_from_ledger: bool,
+    /// The injected seconds after which a waiter takes the p0 place (`age_cap_secs`), in place
+    /// of [`AGE_CAP_SECS`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    age_cap_secs: Option<u64>,
 }
 
 /// The machine a debug build is told to have: `MOAI_TEST_MACHINE`, or `None` when it is unset
@@ -1168,46 +1273,64 @@ struct Machine {
 /// `free_gb=<n>,swap_pct=<n>[,pressure=<n>,mem_free_pct=<n>][,cpu_free_pct=<0..100>,cpu_cores=<n>]`
 /// (or `@<file>` holding that text, read on every call so a test can change the machine during
 /// a wait); a `pressure` or `mem_free_pct` key makes it a machine with memory readings (macOS). A
-/// machine that is injected without a `cpu_free_pct` key gives no CPU reading at all.
+/// machine that is injected without a `cpu_free_pct` key gives no CPU reading at all. The keys
+/// `card=<C-n>` and `priority=<p0..p3>` give the caller's card rank in place of the ledger,
+/// `rank_from=ledger` asks for the real ledger lookup after all, and `age_cap_secs=<n>` sets the
+/// age cap.
 fn injected_machine() -> Option<Machine> {
     #[cfg(debug_assertions)]
     if let Ok(mut s) = std::env::var("MOAI_TEST_MACHINE") {
         if let Some(file) = s.strip_prefix('@') {
             s = std::fs::read_to_string(file).unwrap_or_default();
         }
-        let mut m = Machine {
-            free: None,
-            swap: None,
-            memory: None,
-            cpu_free_pct: None,
-            cpu_cores: None,
-            mem_gb: None,
-            load1: None,
-            long_wait_secs: None,
-            short_limit_secs: None,
-        };
-        for part in s.trim().split(',') {
-            match part.split_once('=') {
-                Some(("free_gb", v)) => m.free = v.parse::<u64>().ok().map(|g| g * 1_000_000_000),
-                Some(("swap_pct", v)) => m.swap = v.parse().ok(),
-                Some(("pressure", v)) => {
-                    m.memory.get_or_insert_with(Memory::default).pressure_level = v.parse().ok()
-                }
-                Some(("mem_free_pct", v)) => {
-                    m.memory.get_or_insert_with(Memory::default).free_pct = v.parse().ok()
-                }
-                Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
-                Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
-                Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
-                Some(("load1", v)) => m.load1 = v.parse().ok(),
-                Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
-                Some(("short_limit_secs", v)) => m.short_limit_secs = v.parse().ok(),
-                _ => {}
-            }
-        }
-        return Some(m);
+        return Some(parse_machine(&s));
     }
     None
+}
+
+/// The machine a `MOAI_TEST_MACHINE` text describes. A key that is unknown, has no value or whose
+/// value does not parse leaves its field empty.
+#[cfg(any(debug_assertions, test))]
+fn parse_machine(text: &str) -> Machine {
+    let mut m = Machine {
+        free: None,
+        swap: None,
+        memory: None,
+        cpu_free_pct: None,
+        cpu_cores: None,
+        mem_gb: None,
+        load1: None,
+        long_wait_secs: None,
+        short_limit_secs: None,
+        card: None,
+        priority: None,
+        rank_from_ledger: false,
+        age_cap_secs: None,
+    };
+    for part in text.trim().split(',') {
+        match part.split_once('=') {
+            Some(("free_gb", v)) => m.free = v.parse::<u64>().ok().map(|g| g * 1_000_000_000),
+            Some(("swap_pct", v)) => m.swap = v.parse().ok(),
+            Some(("pressure", v)) => {
+                m.memory.get_or_insert_with(Memory::default).pressure_level = v.parse().ok()
+            }
+            Some(("mem_free_pct", v)) => {
+                m.memory.get_or_insert_with(Memory::default).free_pct = v.parse().ok()
+            }
+            Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
+            Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
+            Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
+            Some(("load1", v)) => m.load1 = v.parse().ok(),
+            Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
+            Some(("short_limit_secs", v)) => m.short_limit_secs = v.parse().ok(),
+            Some(("card", v)) => m.card = Some(v.to_string()),
+            Some(("priority", v)) => m.priority = Some(v.to_string()),
+            Some(("rank_from", v)) => m.rank_from_ledger = v == "ledger",
+            Some(("age_cap_secs", v)) => m.age_cap_secs = v.parse().ok(),
+            _ => {}
+        }
+    }
+    m
 }
 
 /// The machine now: the injected one in a debug build that has one ([`injected_machine`]),
@@ -1226,6 +1349,10 @@ fn measured(folder: &Path) -> Machine {
         load1: None,
         long_wait_secs: None,
         short_limit_secs: None,
+        card: None,
+        priority: None,
+        rank_from_ledger: false,
+        age_cap_secs: None,
     }
 }
 
@@ -1962,6 +2089,23 @@ mod sys {
         Io(String),
     }
 
+    /// Why [`WaitDir::rename`] moved nothing.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[allow(dead_code)] // used by the hold step of the same card
+    pub(super) enum RenameError {
+        /// A name that is not the name of one entry of the folder.
+        Name,
+        /// Nothing is under the old name any more.
+        Gone,
+        /// The old name is no longer the file the waiter holds: a link, a folder, a file with more
+        /// than one link, or another file.
+        Replaced,
+        /// The new name is taken.
+        Taken,
+        /// Any other failure of the file system.
+        Io(std::io::ErrorKind),
+    }
+
     /// The `waiting` folder, opened once without following a symlink. Every look at it and every
     /// removal in it goes through this descriptor (`openat`, `unlinkat`), so a link put in the
     /// place of the folder afterwards cannot lead any of them to another folder.
@@ -2077,6 +2221,124 @@ mod sys {
                 Err(std::io::Error::last_os_error())
             }
         }
+
+        /// Renames the entry `from` of this folder to `to` when the entry under `from` is the very
+        /// file the waiter holds open (`held`: the same device and inode), and never over an entry
+        /// that is there already. The lock of the waiter belongs to the open file, so it goes with
+        /// the file to its new name. Both names are looked up through the folder's descriptor, and
+        /// a link under `from` is refused, never followed. The look at `from` and the rename are
+        /// two calls: a file put under `from` between them would be moved instead. Only the waiter
+        /// itself writes names into this folder, and the cleanup of dead waiters only removes them.
+        #[allow(dead_code)] // used by the hold step of the same card
+        fn rename(
+            &self,
+            from: &str,
+            to: &str,
+            held: &File,
+        ) -> std::result::Result<(), RenameError> {
+            let (Some(old), Some(new)) = (self.entry(from), self.entry(to)) else {
+                return Err(RenameError::Name);
+            };
+            let seen = match open_plain_in(self, from, false, false) {
+                Ok(f) => f,
+                Err(Open::NotPlain(_)) => return Err(RenameError::Replaced),
+                Err(_) if self.is_missing(from) => return Err(RenameError::Gone),
+                Err(_) => return Err(RenameError::Io(std::io::ErrorKind::Other)),
+            };
+            let (seen, own) = match (seen.metadata(), held.metadata()) {
+                (Ok(seen), Ok(own)) => (seen, own),
+                (Err(e), _) | (_, Err(e)) => return Err(RenameError::Io(e.kind())),
+            };
+            if (seen.dev(), seen.ino()) != (own.dev(), own.ino()) {
+                return Err(RenameError::Replaced);
+            }
+            match self.rename_without_replacing(&old, &new) {
+                Ok(()) => Ok(()),
+                Err(e) => match e.raw_os_error() {
+                    Some(libc::EEXIST) => Err(RenameError::Taken),
+                    Some(libc::ENOENT) => Err(RenameError::Gone),
+                    // The system or the file system does not know the no-replace flag: look at
+                    // the new name first, then rename.
+                    Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {
+                        self.rename_after_look(&old, &new, to)
+                    }
+                    _ => Err(RenameError::Io(e.kind())),
+                },
+            }
+        }
+
+        /// `renameat` of `old` to `new` within this folder that fails with `EEXIST` instead of
+        /// replacing an entry (`renameat2` with `RENAME_NOREPLACE`).
+        #[cfg(target_os = "linux")]
+        fn rename_without_replacing(
+            &self,
+            old: &std::ffi::CStr,
+            new: &std::ffi::CStr,
+        ) -> std::io::Result<()> {
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: renameat2 on a descriptor this struct owns and two NUL-terminated names.
+            let r = unsafe {
+                libc::renameat2(fd, old.as_ptr(), fd, new.as_ptr(), libc::RENAME_NOREPLACE)
+            };
+            if r == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        }
+
+        /// The same on macOS: `renameatx_np` with `RENAME_EXCL`.
+        #[cfg(target_os = "macos")]
+        fn rename_without_replacing(
+            &self,
+            old: &std::ffi::CStr,
+            new: &std::ffi::CStr,
+        ) -> std::io::Result<()> {
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: renameatx_np on a descriptor this struct owns and two NUL-terminated names.
+            let r = unsafe {
+                libc::renameatx_np(fd, old.as_ptr(), fd, new.as_ptr(), libc::RENAME_EXCL)
+            };
+            if r == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        }
+
+        /// A system with no no-replace rename: `ENOSYS`, so the caller looks first.
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        fn rename_without_replacing(
+            &self,
+            _old: &std::ffi::CStr,
+            _new: &std::ffi::CStr,
+        ) -> std::io::Result<()> {
+            Err(std::io::Error::from_raw_os_error(libc::ENOSYS))
+        }
+
+        /// `renameat` of `old` to `new` within this folder after a look at `to`: refused as taken
+        /// when anything, a link included, is there.
+        fn rename_after_look(
+            &self,
+            old: &std::ffi::CStr,
+            new: &std::ffi::CStr,
+            to: &str,
+        ) -> std::result::Result<(), RenameError> {
+            if !self.is_missing(to) {
+                return Err(RenameError::Taken);
+            }
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: renameat on a descriptor this struct owns and two NUL-terminated names.
+            let r = unsafe { libc::renameat(fd, old.as_ptr(), fd, new.as_ptr()) };
+            if r == 0 {
+                return Ok(());
+            }
+            let e = std::io::Error::last_os_error();
+            Err(match e.raw_os_error() {
+                Some(libc::ENOENT) => RenameError::Gone,
+                _ => RenameError::Io(e.kind()),
+            })
+        }
     }
 
     /// Opens `path` without following a symlink and only as a regular file with one link;
@@ -2190,6 +2452,28 @@ mod sys {
     /// [`is_held`] for the entry `name` of the waiting folder.
     fn is_held_in(w: &WaitDir, name: &str) -> std::result::Result<bool, Open> {
         held_by_other(open_plain_in(w, name, false, false)?, &w.display(name))
+    }
+
+    /// [`WaitDir::rename`] for the unit tests of `priority_tests`, which cannot name the private
+    /// `WaitDir`: the folder `waiting` is opened as the waiter opens it.
+    #[cfg(test)]
+    pub(super) fn rename_for_test(
+        waiting: &Path,
+        from: &str,
+        to: &str,
+        held: &File,
+    ) -> std::result::Result<(), RenameError> {
+        let w = WaitDir::open(waiting, false)
+            .map_err(|_| RenameError::Io(std::io::ErrorKind::Other))?;
+        w.rename(from, to, held)
+    }
+
+    /// [`is_held_in`] for the unit tests of `priority_tests`: `Some(true)` when another open file
+    /// holds the lock of the entry, `None` when the entry cannot be opened as a wait file.
+    #[cfg(test)]
+    pub(super) fn is_held_for_test(waiting: &Path, name: &str) -> Option<bool> {
+        let w = WaitDir::open(waiting, false).ok()?;
+        is_held_in(&w, name).ok()
     }
 
     fn held_by_other(f: File, path: &Path) -> std::result::Result<bool, Open> {
@@ -6345,10 +6629,12 @@ mod follow_up_tests {
 mod priority_tests {
     use super::sys::{my_slots, waiter_max};
     use super::{
-        aged_name, class_label, parse_queue_note, parse_rank_note, pick_card_rank, priority_class,
-        queue_note, queue_note_ranked, should_age, waiter_class, waiter_pid, waiter_view,
-        waiter_wait_secs, waiting_name, waiting_stamp, CardRank, CardRow, QueueNote, RankNote,
-        AGE_CAP_SECS, CLASS_LANDING, CLASS_P0, CLASS_P1, CLASS_P2,
+        age_cap_of, aged_name, card_rows, class_label, machine_rank, parse_machine,
+        parse_queue_note, parse_rank_note, pick_card_rank, priority_class, queue_note,
+        queue_note_ranked, rank_from_keys, rank_in_ledger, rank_of_checkout, should_age,
+        waiter_class, waiter_pid, waiter_view, waiter_wait_secs, waiting_name, waiting_stamp,
+        CardRank, CardRow, QueueNote, RankNote, AGE_CAP_SECS, CLASS_LANDING, CLASS_P0, CLASS_P1,
+        CLASS_P2,
     };
     use std::path::Path;
 
@@ -6798,5 +7084,365 @@ mod priority_tests {
                 "{priority:?}"
             );
         }
+    }
+
+    /// The debug keys of the machine text parse into their own fields, and a key that is unknown,
+    /// bare or not a number leaves its field empty.
+    #[test]
+    fn a1_the_rank_keys_of_the_machine_text_parse() {
+        let m = parse_machine(
+            "free_gb=9,card=C-12,priority=p0,rank_from=ledger,age_cap_secs=2,long_wait_secs=5",
+        );
+        assert_eq!(m.card.as_deref(), Some("C-12"));
+        assert_eq!(m.priority.as_deref(), Some("p0"));
+        assert!(m.rank_from_ledger);
+        assert_eq!(m.age_cap_secs, Some(2));
+        // The keys that were there before still parse beside the new ones.
+        assert_eq!(m.long_wait_secs, Some(5));
+        assert_eq!(m.free, Some(9_000_000_000));
+        let none = parse_machine("");
+        assert!(none.card.is_none() && none.priority.is_none() && none.age_cap_secs.is_none());
+        assert!(!none.rank_from_ledger);
+        for text in [
+            "rank_from=other",
+            "rank_from=",
+            "rank_from",
+            "age_cap_secs=x",
+            "age_cap_secs=-1",
+            "age_cap_secs=",
+            "cardx=C-1",
+        ] {
+            let m = parse_machine(text);
+            assert!(
+                !m.rank_from_ledger && m.age_cap_secs.is_none() && m.card.is_none(),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// The age cap is the constant unless the injected machine names another.
+    #[test]
+    fn a2_the_age_cap_is_the_constant_unless_the_machine_names_another() {
+        assert_eq!(age_cap_of(None), AGE_CAP_SECS);
+        assert_eq!(age_cap_of(Some(&parse_machine(""))), AGE_CAP_SECS);
+        assert_eq!(
+            age_cap_of(Some(&parse_machine("age_cap_secs=x"))),
+            AGE_CAP_SECS
+        );
+        assert_eq!(age_cap_of(Some(&parse_machine("age_cap_secs=2"))), 2);
+        assert_eq!(age_cap_of(Some(&parse_machine("age_cap_secs=0"))), 0);
+    }
+
+    /// The rank an injected machine gives needs both keys and a priority that ranks.
+    #[test]
+    fn a3_the_injected_rank_needs_a_card_and_a_priority_that_ranks() {
+        let rank = |card: Option<&str>, priority: Option<&str>| rank_from_keys(card, priority);
+        for (label, class) in [("p0", CLASS_P0), ("p1", CLASS_P1), ("p2", CLASS_P2)] {
+            assert_eq!(
+                rank(Some("C-12"), Some(label)),
+                Some(CardRank {
+                    card: card(12),
+                    class
+                }),
+                "{label}"
+            );
+        }
+        for (c, p) in [
+            (Some("C-12"), Some("p3")),
+            (Some("C-12"), Some("")),
+            (Some("C-12"), Some("P0")),
+            (Some("C-12"), None),
+            (None, Some("p0")),
+            (Some(""), Some("p0")),
+            (None, None),
+        ] {
+            assert_eq!(rank(c, p), None, "{c:?} {p:?}");
+        }
+    }
+
+    /// An injected machine never reads the ledger: it answers with its keys, also when it has
+    /// none, unless it asks for the real lookup.
+    #[test]
+    fn a4_an_injected_machine_answers_from_its_keys_unless_it_asks_for_the_ledger() {
+        assert_eq!(
+            machine_rank(&parse_machine("card=C-5,priority=p1")),
+            Some(Some(CardRank {
+                card: card(5),
+                class: CLASS_P1
+            }))
+        );
+        // Other keys only, or a p3 card: the machine answers, and the answer is no rank.
+        assert_eq!(machine_rank(&parse_machine("free_gb=9")), Some(None));
+        assert_eq!(machine_rank(&parse_machine("")), Some(None));
+        assert_eq!(
+            machine_rank(&parse_machine("card=C-5,priority=p3")),
+            Some(None)
+        );
+        // `rank_from=ledger` hands the lookup back, whatever the other keys say.
+        assert_eq!(
+            machine_rank(&parse_machine("card=C-5,priority=p1,rank_from=ledger")),
+            None
+        );
+        assert_eq!(machine_rank(&parse_machine("rank_from=ledger")), None);
+    }
+
+    /// A temporary project folder with a profile named `demo`, and a home with its ledger.
+    fn project_with_ledger() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let project = base.join("project");
+        let state = project.join(crate::PROJECT_STATE_DIR);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .unwrap();
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        crate::ledger::register(&home, "demo").unwrap();
+        (d, project, home)
+    }
+
+    /// Adds a ready card with `priority` and `scope` and takes it for the worktree `wt`; it is the
+    /// card number `n` of its ledger.
+    fn take_card(project: &Path, home: &Path, n: u32, priority: &str, scope: &str, wt: &Path) {
+        let scope = vec![scope.to_string()];
+        crate::card::command::add(
+            project,
+            home,
+            &crate::card::command::AddRequest {
+                title: "t",
+                body: "",
+                kind: None,
+                priority: Some(priority),
+                scope: &scope,
+                criteria: &["fixture".to_string()],
+                by: None,
+            },
+        )
+        .unwrap();
+        let id = card(n);
+        crate::card::dispatch::ready(project, home, &id, None).unwrap();
+        crate::card::dispatch::take(
+            project,
+            home,
+            &id,
+            &crate::card::dispatch::TakeRequest {
+                holder: "holder",
+                lease_secs: Some(3600),
+                scope: &[],
+                worktree: Some(&wt.to_string_lossy()),
+                branch: None,
+                require_approved_spec: false,
+                running_dir: None,
+            },
+        )
+        .unwrap();
+    }
+
+    /// Without a profile or without a ledger the caller has no rank, and nothing is created on
+    /// the way.
+    #[test]
+    fn a5_a_caller_without_a_profile_or_a_ledger_has_no_rank() {
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let home = base.join("home");
+        let project = base.join("project");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        // No profile.
+        assert_eq!(rank_of_checkout(&home, &project), None);
+        // A profile and no ledger.
+        let state = project.join(crate::PROJECT_STATE_DIR);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .unwrap();
+        assert_eq!(rank_of_checkout(&home, &project), None);
+        assert_eq!(rank_in_ledger(&home, "demo", &project), None);
+        // A project id that cannot name a folder.
+        assert_eq!(rank_in_ledger(&home, "../x", &project), None);
+        // The lookup made neither a ledger nor any folder in the home. (`card_rank` itself starts
+        // git to find the root, and a process another test forks at that moment holds the slot
+        // locks that tests of this file release by closing; the CLI tests run it.)
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
+    }
+
+    /// The real lookup: the held reservation of an active card gives the rank of the worktree it
+    /// names, the best priority wins, and a released reservation, a p3 card and another worktree
+    /// give none.
+    #[test]
+    fn a6_the_ledger_lookup_reads_the_held_reservations_of_the_worktree() {
+        let (_d, project, home) = project_with_ledger();
+        let base = project.parent().unwrap().to_path_buf();
+        let (wt1, wt2, wt3) = (base.join("wt1"), base.join("wt2"), base.join("wt3"));
+        for wt in [&wt1, &wt2, &wt3] {
+            std::fs::create_dir_all(wt).unwrap();
+        }
+        take_card(&project, &home, 1, "p2", "a/", &wt1);
+        take_card(&project, &home, 2, "p0", "b/", &wt2);
+        take_card(&project, &home, 3, "p3", "c/", &wt3);
+        take_card(&project, &home, 4, "p1", "d/", &wt1);
+        // A card held for the project folder itself is found through its profile.
+        take_card(&project, &home, 5, "p2", "e/", &project);
+        assert_eq!(
+            rank_of_checkout(&home, &project),
+            Some(CardRank {
+                card: card(5),
+                class: CLASS_P2
+            })
+        );
+        let at = |wt: &Path| rank_in_ledger(&home, "demo", wt);
+        // The better of the two cards that hold the first worktree.
+        assert_eq!(
+            at(&wt1),
+            Some(CardRank {
+                card: card(4),
+                class: CLASS_P1
+            })
+        );
+        assert_eq!(
+            at(&wt2),
+            Some(CardRank {
+                card: card(2),
+                class: CLASS_P0
+            })
+        );
+        // A p3 card has no class; a folder no reservation names has no card.
+        assert_eq!(at(&wt3), None);
+        assert_eq!(at(&base), None);
+        // The rows are the held reservations only.
+        let ledger = crate::ledger::open::open_read_only(&home, "demo").unwrap();
+        let mut rows = card_rows(ledger.conn()).unwrap();
+        rows.sort_by_key(|r| r.card);
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.card, r.priority.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "p2"), (2, "p0"), (3, "p3"), (4, "p1"), (5, "p2")]
+        );
+        assert_eq!(rows[1].worktree, wt2);
+        drop(ledger);
+        // A reservation that is no longer held gives its worktree no rank; the two kinds of
+        // hold that wait for the lane still count.
+        let path = crate::ledger::location::ledger_path(&home, "demo").unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let set = |card: i64, status: &str| {
+            conn.execute(
+                "UPDATE reservation SET status = ?1 WHERE card_id = ?2",
+                rusqlite::params![status, card],
+            )
+            .unwrap();
+        };
+        set(2, "released");
+        assert_eq!(at(&wt2), None);
+        set(2, "expired_candidate");
+        assert_eq!(at(&wt2).map(|r| r.class), Some(CLASS_P0));
+        set(2, "held_for_review");
+        assert_eq!(at(&wt2).map(|r| r.class), Some(CLASS_P0));
+        set(2, "reclaimed");
+        assert_eq!(at(&wt2), None);
+    }
+
+    /// A waiting file moves to its new name with its lock, and only while the name still is the
+    /// file the waiter holds: not over an entry that is there, not from a link, a folder or
+    /// another file, and not from a name that is gone.
+    #[test]
+    fn u8_a_waiting_file_is_renamed_with_its_lock_and_only_while_it_is_the_held_file() {
+        use super::sys::{is_held_for_test, rename_for_test, RenameError};
+        use std::fs::{File, OpenOptions};
+        let d = tempfile::tempdir().unwrap();
+        let waiting = d.path().join("waiting");
+        std::fs::create_dir(&waiting).unwrap();
+        let path = |name: &str| waiting.join(name);
+        let create = |name: &str| -> File {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(path(name))
+                .unwrap()
+        };
+        let rename = |from: &str, to: &str, held: &File| rename_for_test(&waiting, from, to, held);
+        let held_at = |name: &str| is_held_for_test(&waiting, name);
+
+        // The lock goes with the file: another open of the new name finds it held, and the old
+        // name is gone. (That closing the file frees the name again is not asserted here: a child
+        // that another test forks at that moment holds the lock for a while.)
+        let mine = create("a");
+        mine.try_lock().unwrap();
+        assert_eq!(held_at("a"), Some(true));
+        assert_eq!(rename("a", "b", &mine), Ok(()));
+        assert_eq!(held_at("b"), Some(true));
+        assert_eq!(held_at("a"), None);
+        assert!(!path("a").exists() && path("b").exists());
+
+        // A name under which another file was put is refused and left alone; the file the
+        // waiter holds, found under the name it was moved to, still moves.
+        let mine = create("c");
+        mine.try_lock().unwrap();
+        std::fs::rename(path("c"), path("kept")).unwrap();
+        create("c");
+        assert_eq!(rename("c", "d", &mine), Err(RenameError::Replaced));
+        assert!(path("c").exists() && !path("d").exists());
+        assert_eq!(rename("kept", "d", &mine), Ok(()));
+        assert_eq!(held_at("d"), Some(true));
+
+        // A link under the old name is refused, also one that points at the held file, and the
+        // link stays.
+        let mine = create("t");
+        std::os::unix::fs::symlink("t", path("s")).unwrap();
+        assert_eq!(rename("s", "u", &mine), Err(RenameError::Replaced));
+        assert!(std::fs::symlink_metadata(path("s"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!path("u").exists());
+        // A dangling link and a folder are no wait file either.
+        std::os::unix::fs::symlink("nowhere", path("dangling")).unwrap();
+        assert_eq!(rename("dangling", "u", &mine), Err(RenameError::Replaced));
+        std::fs::create_dir(path("dir")).unwrap();
+        assert_eq!(rename("dir", "u", &mine), Err(RenameError::Replaced));
+        assert!(!path("u").exists());
+
+        // A new name that is taken is refused and neither entry is touched.
+        let mine = create("e");
+        std::fs::write(path("g"), b"x").unwrap();
+        assert_eq!(rename("e", "g", &mine), Err(RenameError::Taken));
+        assert!(path("e").exists());
+        assert_eq!(std::fs::read(path("g")).unwrap(), b"x");
+        // A link in the place of the new name counts as taken too.
+        std::os::unix::fs::symlink("nowhere", path("h")).unwrap();
+        assert_eq!(rename("e", "h", &mine), Err(RenameError::Taken));
+        assert!(path("e").exists());
+
+        // A name that is gone, and names that are not one entry of the folder.
+        assert_eq!(rename("missing", "z", &mine), Err(RenameError::Gone));
+        for (from, to) in [
+            ("a/b", "z"),
+            ("e", "x/y"),
+            ("", "z"),
+            ("e", ""),
+            ("..", "z"),
+        ] {
+            assert_eq!(
+                rename(from, to, &mine),
+                Err(RenameError::Name),
+                "{from:?} {to:?}"
+            );
+        }
+        assert!(path("e").exists());
+
+        // A folder that is a link is not opened, so nothing is renamed behind it.
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&waiting, &link).unwrap();
+        assert_eq!(
+            rename_for_test(&link, "e", "q", &mine),
+            Err(RenameError::Io(std::io::ErrorKind::Other))
+        );
+        assert!(path("e").exists() && !path("q").exists());
     }
 }
