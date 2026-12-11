@@ -149,7 +149,14 @@ fn a_home_place_worktree_reads_outside_project() {
         .iter()
         .map(|w| w["path"].as_str().unwrap())
         .collect();
-    assert_eq!(paths, [".", ".moai-cli/worktrees/1-y", "<outside-project>"]);
+    // The relative path is printed with the platform's separator, so the expectation is joined
+    // from components.
+    let inside = Path::new(".moai-cli")
+        .join("worktrees")
+        .join("1-y")
+        .display()
+        .to_string();
+    assert_eq!(paths, [".", inside.as_str(), "<outside-project>"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         !text.contains(home.to_str().unwrap()),

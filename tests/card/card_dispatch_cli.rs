@@ -172,7 +172,10 @@ fn a_card_goes_from_draft_to_taken_handed_over_and_released() {
     assert_eq!(ready["events"], json!(1));
 
     // Take: the holder is the session; the card's own scope is used; the answer carries what
-    // release and handoff need.
+    // release and handoff need. The worktree is an absolute path of the platform (`/w/a` has no
+    // drive on Windows, so it would not be absolute there) and is recorded as given.
+    let worktree = home.path().join("w").join("a");
+    let worktree = worktree.to_str().unwrap();
     let taken = result(&as_session(
         &home,
         S_A,
@@ -183,7 +186,7 @@ fn a_card_goes_from_draft_to_taken_handed_over_and_released() {
             "--lease-secs",
             "3600",
             "--worktree",
-            "/w/a",
+            worktree,
             "--branch",
             "issue/1-a",
             "--project",
@@ -196,7 +199,7 @@ fn a_card_goes_from_draft_to_taken_handed_over_and_released() {
     assert_eq!(r["holder"], json!(S_A));
     assert_eq!(r["status"], json!("held"));
     assert_eq!(r["write_scope"], json!(["src/a.rs"]));
-    assert_eq!(r["worktree"], json!("/w/a"));
+    assert_eq!(r["worktree"], json!(worktree));
     assert_eq!(r["branch"], json!("issue/1-a"));
     assert_eq!(
         r["lease_until"].as_i64().unwrap() - r["acquired_at"].as_i64().unwrap(),

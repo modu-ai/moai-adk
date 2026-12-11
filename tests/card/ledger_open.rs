@@ -48,7 +48,13 @@ fn register_creates_exactly_the_folders_and_one_file() {
         Registered::Created
     );
     let file = path_of(&home, "demo");
-    let paths: Vec<String> = home.snapshot().into_iter().map(|e| e.path).collect();
+    // The snapshot spells each path with the platform's separator; read it with `/`.
+    let slashed = |p: &str| p.replace('\\', "/");
+    let paths: Vec<String> = home
+        .snapshot()
+        .into_iter()
+        .map(|e| slashed(&e.path))
+        .collect();
     let file_rel = file.strip_prefix(home.path()).unwrap().to_string_lossy();
     assert_eq!(
         paths,
@@ -56,7 +62,7 @@ fn register_creates_exactly_the_folders_and_one_file() {
             ".moai".to_string(),
             ".moai/projects".to_string(),
             ".moai/projects/demo".to_string(),
-            file_rel.into_owned(),
+            slashed(&file_rel),
         ]
     );
     // No journal, WAL or temporary file is left beside it.
@@ -211,8 +217,10 @@ fn register_is_refused_in_every_unfinished_or_refused_home_state_and_creates_not
         // examined, which is `io`). The write open looks at the HOME first and answers the same
         // refusal as register (SPEC-20261127-home-write-check D-16). Neither creates anything.
         let read = ledger::open_read_only(home.path(), "demo").err().unwrap();
+        // Windows answers a path below a file with "not found", where unix answers "not a
+        // directory": there the read open finds no ledger, and the refusal stays `Io` on unix.
         let expected = if state == "refuse" {
-            matches!(read, LedgerError::Io(_))
+            matches!(read, LedgerError::Io(_)) || (cfg!(windows) && read == LedgerError::Absent)
         } else {
             read == LedgerError::Absent
         };

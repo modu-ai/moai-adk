@@ -255,14 +255,19 @@ fn worktree_plan_idempotent() {
     assert_eq!(r["branch"], "lane/7-06-C-e1");
     assert_eq!(r["writes"], false);
     assert_eq!(r["base_sha"], f.base);
-    // The default is <project>/.claude/worktrees/<project>-<issue>-<logical_key>.
+    // The default is <project>/.claude/worktrees/<project>-<issue>-<logical_key>. The plan prints
+    // `C:/…` joined with the platform's separator where `fs::canonicalize` answers `\\?\C:\…`;
+    // both sides are read without the prefix and with `/` (the same on unix).
+    let slashed = |s: &str| crate::common::git::plain(s).replace('\\', "/");
     assert_eq!(
-        r["path"],
-        fs::canonicalize(&f.repo)
-            .unwrap()
-            .join(".claude/worktrees/primary-7-06-C")
-            .to_string_lossy()
-            .as_ref()
+        slashed(r["path"].as_str().unwrap()),
+        slashed(
+            fs::canonicalize(&f.repo)
+                .unwrap()
+                .join(".claude/worktrees/primary-7-06-C")
+                .to_string_lossy()
+                .as_ref()
+        )
     );
     // Planning created nothing.
     let refs = git(&f.repo, &["for-each-ref", "refs/heads"]);
@@ -1386,16 +1391,21 @@ fn without_a_home_the_project_place_still_plans() {
     };
     let env = envelope(&bare(&[]));
     assert_eq!(env["ok"], true, "{env}");
+    // The planned path carries the platform's separator; read it with `/`.
     assert!(
         env["result"]["path"]
             .as_str()
             .unwrap()
+            .replace('\\', "/")
             .ends_with(".claude/worktrees/primary-7-06-C"),
         "{env}"
     );
-    let env = envelope(&bare(&["--path", "/tmp/elsewhere-wt"]));
+    // An absolute folder of the platform outside the project (`/tmp/…` has no drive on Windows).
+    let elsewhere = f._tmp.path().join("elsewhere-wt");
+    let elsewhere = elsewhere.to_str().unwrap();
+    let env = envelope(&bare(&["--path", elsewhere]));
     assert_eq!(env["ok"], true, "{env}");
-    assert_eq!(env["result"]["path"], "/tmp/elsewhere-wt");
+    assert_eq!(env["result"]["path"], elsewhere);
     // SPEC-20261122-worktree-place REQ-2: the path goes on as given and is named as outside.
     assert_eq!(
         env["result"]["would_refuse"]["code"], "path_outside_place",

@@ -96,7 +96,12 @@ fn shipped_texts() -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|p| {
             let body = std::fs::read_to_string(&p).ok()?;
-            let rel = p.strip_prefix(root).ok()?.to_string_lossy().into_owned();
+            // Always spelled with `/`: the callers compare it with `skills/…` literals.
+            let rel = p
+                .strip_prefix(root)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
             Some((rel, body))
         })
         .collect()

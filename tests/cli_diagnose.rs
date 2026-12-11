@@ -97,11 +97,11 @@ fn identity_primary_checkout() {
     assert_eq!(v["work_tree"], json!(canon(repo.path())));
     assert_eq!(
         v["project_state_root"],
-        json!(format!(
-            "{}/{}",
-            canon(repo.path()),
-            moai_cli::state_root::dir(repo.path())
-        ))
+        // Joined from components: the root is printed with the platform's separator.
+        json!(std::path::Path::new(&canon(repo.path()))
+            .join(moai_cli::state_root::dir(repo.path()))
+            .to_str()
+            .unwrap())
     );
     assert_eq!(
         v["home_state_root"],
@@ -151,7 +151,11 @@ fn identity_linked_worktree_shares_clone_id() {
     assert_eq!(linked["work_tree"], json!(canon(&wt)));
     assert_eq!(
         linked["project_state_root"],
-        json!(format!("{}/{}", canon(&wt), moai_cli::state_root::dir(&wt)))
+        // Joined from components: the root is printed with the platform's separator.
+        json!(std::path::Path::new(&canon(&wt))
+            .join(moai_cli::state_root::dir(&wt))
+            .to_str()
+            .unwrap())
     );
     assert_no_go_state(&linked);
 }

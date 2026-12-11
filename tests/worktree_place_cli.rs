@@ -744,10 +744,13 @@ fn assert_outside_report(w: &World, case: &str, result: &Value) {
         json!("path_outside_place"),
         "{case}: no `would_refuse` for a path outside the place: {result}"
     );
+    // The report names the place with the platform's separators and without the verbatim
+    // `\\?\` prefix `fs::canonicalize` gives the fixture's root; both are read the same way.
+    let slashed = |s: &str| common::git::plain(s).replace('\\', "/");
     assert!(
         report["why"]
             .as_str()
-            .is_some_and(|why| why.contains(&text(&w.place()))),
+            .is_some_and(|why| slashed(why).contains(&slashed(&text(&w.place())))),
         "{case}: `why` names the primary place {}: {result}",
         w.place().display()
     );

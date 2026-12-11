@@ -384,7 +384,7 @@ fn only_the_lease_file_is_written() {
     let home_after = w.home.snapshot();
     let new_outside: Vec<_> = home_after
         .iter()
-        .filter(|e| !e.path.starts_with("work/") && !home_before.contains(e))
+        .filter(|e| !e.path.replace('\\', "/").starts_with("work/") && !home_before.contains(e))
         .collect();
     assert!(new_outside.is_empty(), "{new_outside:?}");
 }
@@ -396,7 +396,13 @@ fn project_files(dir: &std::path::Path) -> Vec<String> {
             if p.is_dir() {
                 walk(&p, base, out);
             } else {
-                out.push(p.strip_prefix(base).unwrap().to_string_lossy().to_string());
+                // Spelled with `/` on every platform: the caller splits on `/`.
+                out.push(
+                    p.strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
             }
         }
     }

@@ -322,12 +322,20 @@ fn the_read_counter_sees_each_read_and_the_bounds_catch_a_second_read_or_a_stray
     assert!(report.ok(), "{}", report.text());
     assert_eq!((report.files, report.targets), (1, 1));
     // The recorded opens carry the platform's separator; build the expectations with joins.
-    let doc_path = Path::new(&root).join(doc("a.md")).display().to_string();
+    let doc_path = Path::new(&root)
+        .join("docs")
+        .join("a.md")
+        .display()
+        .to_string();
     assert_eq!(
         opened,
         vec![
             doc_path.clone(),
-            Path::new(&root).join("tests/t.rs").display().to_string()
+            Path::new(&root)
+                .join("tests")
+                .join("t.rs")
+                .display()
+                .to_string()
         ]
     );
     assert!(repeated_opens(&opened, report.targets).is_empty());
@@ -363,6 +371,12 @@ fn the_read_counter_sees_each_read_and_the_bounds_catch_a_second_read_or_a_stray
 /// quoted `docs/…` strings as repository documents, does not read these temporary paths as such.
 fn doc(name: &str) -> String {
     format!("{}/{name}", "docs")
+}
+
+/// How the lint prints `docs/<name>` in a message: joined from the walk's components, so it
+/// carries the platform's separator (`docs\x.md` on Windows), where `doc` always writes `/`.
+fn doc_shown(name: &str) -> String {
+    Path::new("docs").join(name).display().to_string()
 }
 
 /// Writes `files` (relative path, text) under a new temporary tree.
@@ -443,7 +457,7 @@ fn test_names_are_read_from_the_sources_with_their_module_paths() {
         .filter(|l| l.starts_with("VIOLATION:"))
         .collect();
     assert!(
-        violations.iter().all(|l| l.contains(&doc("bad.md"))),
+        violations.iter().all(|l| l.contains(&doc_shown("bad.md"))),
         "every good filter must select a read test:\n{text}"
     );
     for filter in [
@@ -478,7 +492,7 @@ fn a_filter_on_macro_made_tests_says_the_names_cannot_be_read() {
     assert!(!run.ok, "{}", run.text);
     assert!(
         run.text.lines().any(|l| l.starts_with("VIOLATION:")
-            && l.contains(&doc("record.md"))
+            && l.contains(&doc_shown("record.md"))
             && l.contains("macro")),
         "the violation must say the names are made by a macro:\n{}",
         run.text

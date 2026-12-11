@@ -1514,7 +1514,12 @@ fn claim_go_paths_untouched() {
         fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
             for e in fs::read_dir(dir).unwrap() {
                 let p = e.unwrap().path();
-                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                // Spelled with `/` on every platform: the checks below match `/` prefixes.
+                let rel = p
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 if p.is_dir() {
                     walk(root, &p, out);
                 } else {

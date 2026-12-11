@@ -173,10 +173,15 @@ fn a_goal_set_once_is_read_from_every_worktree() {
         "one store per clone"
     );
     assert!(
-        seen["store"].as_str().unwrap().ends_with(&format!(
-            ".git/{}/goal/goal.json",
-            moai_cli::clone_root::dir(&f.primary.join(".git"))
-        )),
+        // The store path carries the platform's separator; read it with `/`.
+        seen["store"]
+            .as_str()
+            .unwrap()
+            .replace('\\', "/")
+            .ends_with(&format!(
+                ".git/{}/goal/goal.json",
+                moai_cli::clone_root::dir(&f.primary.join(".git"))
+            )),
         "{seen}"
     );
     // The store is in the common git dir: neither checkout shows a change.
@@ -376,7 +381,8 @@ fn a_marked_clone_keeps_its_goal_under_git_moai() {
     )
     .unwrap();
     for from in [&f.primary, &f.worktree] {
-        let store = show(&f, from)["store"].as_str().unwrap().to_string();
+        // The store path carries the platform's separator; read it with `/`.
+        let store = show(&f, from)["store"].as_str().unwrap().replace('\\', "/");
         assert!(store.ends_with(".git/.moai/goal/goal.json"), "{store}");
     }
 }

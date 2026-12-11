@@ -213,7 +213,12 @@ impl Project {
         let mut want = tree_state(&self.root);
         let outside = self.outside();
         let path = Self::at(rel);
-        let entry = want.iter_mut().find(|(at, _)| *at == path).unwrap();
+        // `tree_state` spells each path with the platform's separator and `at` with `/`; a `Path`
+        // comparison reads both spellings as the same components.
+        let entry = want
+            .iter_mut()
+            .find(|(at, _)| std::path::Path::new(at) == std::path::Path::new(&path))
+            .unwrap();
         entry.1 = after.as_bytes().to_vec();
         let result = self.stamp(rel);
         assert_eq!(tree_state(&self.root), want, "{rel}: {result}");
