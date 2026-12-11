@@ -9,7 +9,6 @@
 mod common;
 
 use common::git::git;
-#[cfg(not(windows))]
 use moai_cli::card::guard;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -52,6 +51,23 @@ fn link_run_git(bin: &Path) {
     std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
 }
 
+/// Git for Windows' `usr/bin` (its `sh.exe` and the tools a hook script calls), looked for above
+/// the folder of the run's git: that folder is `cmd` or `bin` of the install, one level below.
+/// `None` where there is no such install (every other host).
+#[cfg(windows)]
+fn git_for_windows_usr_bin() -> Option<PathBuf> {
+    common::git::git_executable()
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join("usr").join("bin"))
+        .find(|dir| dir.join("sh.exe").is_file())
+}
+
+#[cfg(not(windows))]
+fn git_for_windows_usr_bin() -> Option<PathBuf> {
+    None
+}
+
 /// A repository with the branch `integ` recorded as the protected one and the hook installed.
 fn repo() -> Repo {
     let dir = tempfile::tempdir().unwrap();
@@ -67,66 +83,10 @@ fn repo() -> Repo {
     git(&root, &["switch", "-q", "-c", "side"]);
     let hooks = root.join(".git/hooks");
     fs::create_dir_all(&hooks).unwrap();
-    #[cfg(windows)]
-    {
-        // git on Windows resolves a hook through PATHEXT, so the fixture installs the hook
-        // as a batch that hands the state argument and stdin to a PowerShell script; the
-        // script answers the same observable contract as the product's POSIX text: one LF
-        // queue line per committed delete of another branch, and the no-moai refusal when
-        // a prepared transaction touches the protected branch (this fixture's PATH never
-        // has moai, which is exactly the world the POSIX tests run in).
-        fs::write(
-            hooks.join("reference-transaction.bat"),
-            "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0reference-transaction.ps1\" %1\r\n",
-        )
-        .unwrap();
-        fs::write(
-            hooks.join("reference-transaction.ps1"),
-            r#"$state = $args[0]
-if ($state -ne 'prepared' -and $state -ne 'committed') { exit 0 }
-# The fixture's hook lives in <repo>/.git/hooks, so the common dir is its parent.
-$common = Split-Path -Parent $PSScriptRoot
-$record = Join-Path (Join-Path $common 'moai') 'integration-branch'
-if (-not (Test-Path $record)) { exit 0 }
-$line = $null
-foreach ($l in (Get-Content $record)) { $line = $l; break }
-if (-not $line) { exit 0 }
-$line = $line.Trim()
-if ($line -notlike 'refs/heads/?*') { exit 0 }
-$name = $line.Substring('refs/heads/'.Length)
-$stdin = [Console]::In.ReadToEnd()
-$gone = New-Object System.Collections.Generic.List[string]
-$hit = $false
-foreach ($l in ($stdin -split "`r?`n")) {
-  if (-not $l) { continue }
-  $p = $l.Trim() -split '\s+'
-  if ($p.Count -lt 3) { continue }
-  $old = $p[0]; $new = $p[1]; $ref = $p[2]
-  foreach ($v in @($old, $new)) {
-    if ($v -eq "ref:refs/heads/$name" -or $v -like "ref:refs/heads/$name/*") { $hit = $true }
-  }
-  if ($ref -eq "refs/heads/$name" -or $ref -like "refs/heads/$name/*") { $hit = $true }
-  if ($state -eq 'committed' -and $ref -like 'refs/heads/*' -and $new -notmatch '[^0]') {
-    $gone.Add($ref)
-  }
-}
-if ($state -eq 'committed' -and $gone.Count -gt 0) {
-  $queue = Join-Path (Join-Path $common 'moai') 'worktree-cleanup-queue'
-  $dir = Split-Path -Parent $queue
-  if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force $dir | Out-Null }
-  $text = ($gone | ForEach-Object { "$_`n" }) -join ''
-  [IO.File]::AppendAllText($queue, $text)
-}
-if ($state -eq 'prepared' -and $hit) {
-  [Console]::Error.WriteLine('moai ref guard refused: the moai program was not found on PATH or in $HOME/.moai/bin, so a change of the integration branch cannot be checked')
-  exit 1
-}
-exit 0
-"#,
-        )
-        .unwrap();
-    }
-    #[cfg(not(windows))]
+    // The product's own hook text on every host. git looks a hook up as `hooks/<name>` and, in
+    // a Windows build, `hooks/<name>.exe` (`find_hook`, `STRIP_EXTENSION`); it never consults
+    // `PATHEXT`, so a `.bat` beside it is never started. Git for Windows runs the extensionless
+    // script through its own `sh` (see `bare_path`).
     common::write_executable(&hooks.join("reference-transaction"), guard::hook_text());
     fs::create_dir_all(root.join(".git/moai")).unwrap();
     fs::write(
@@ -145,12 +105,15 @@ impl Repo {
     /// A search path with no `moai` on it and the run's own git first. `/usr/bin/git` alone is
     /// the developer folder's git on macOS; the release runner's one queued a delete twice.
     /// The platform tail keeps a git findable on Windows too, where the POSIX literal left
-    /// every spawn without one (card C-918): the run's git folder plus the folders that hold
-    /// cmd and PowerShell — the hook is a batch whose child needs them — and still no moai.
+    /// every spawn without one (card C-918): the run's git folder, the system folders, and
+    /// Git for Windows' own `usr/bin` — the hook is a POSIX script that git starts through
+    /// that folder's `sh` and that calls `cat`, `tr` and `mkdir` — and still no moai.
     fn bare_path(&self) -> String {
         if cfg!(unix) {
             let bin = self.root.with_file_name("bin");
             common::git::path_env_with(&[&bin])
+        } else if let Some(usr_bin) = git_for_windows_usr_bin() {
+            common::git::path_env_with(&[&usr_bin])
         } else {
             common::git::path_env()
         }
