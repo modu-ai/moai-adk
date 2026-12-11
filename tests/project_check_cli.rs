@@ -40,11 +40,16 @@ fn sh_dir() -> std::path::PathBuf {
 
 /// A `project-check` child with a temporary HOME. On Windows its PATH also reaches the `sh` the
 /// declared commands run in.
+#[cfg(windows)]
 fn check_command(args: &[&str]) -> std::process::Command {
     let mut command = TempHome::new().command(args);
-    #[cfg(windows)]
     command.env("PATH", common::git::path_env_with(&[sh_dir().as_path()]));
     command
+}
+
+#[cfg(not(windows))]
+fn check_command(args: &[&str]) -> std::process::Command {
+    TempHome::new().command(args)
 }
 
 fn run(args: &[&str]) -> Output {
