@@ -11,6 +11,11 @@
 //! (SPEC AC-4), here it only has to build. Python names keep their meaning
 //! without the leading underscore (`_index_entries` → [`index_entries`]).
 
+// Every test module that calls this library drives a POSIX `sh` fake cargo and is
+// `#![cfg(unix)]`, so a Windows build compiles this file with no caller: the Windows half only
+// has to build (the release run measures it, SPEC AC-4), and its public surface is not dead code.
+#![cfg_attr(windows, allow(dead_code))]
+
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -594,6 +599,7 @@ pub fn write_regular(root: &Root, relative: &str, data: &[u8], mode: u32) -> Res
     }
     #[cfg(windows)]
     {
+        let mut file = file;
         file.file.set_len(0)?;
         file.file.write_all(data)?;
         file.file.flush()?;
@@ -1476,7 +1482,7 @@ impl WindowsJob {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
                 Ok(())
-            } else if let Some(child) = child {
+            } else if let Some(child) = child.as_ref() {
                 // Assignment failed while the sole owned process was suspended.
                 let handle = child.as_raw_handle();
                 if unsafe { TerminateProcess(handle, 1) } == 0 {
@@ -1575,7 +1581,7 @@ fn windows_parent(root: &Root, relative: &str) -> Result<WindowsParent, Error> {
                     core::ptr::null_mut(),
                     3,
                     WINDOWS_PARENT_OPEN_FLAGS,
-                    Handle::null(),
+                    core::ptr::null_mut(),
                 )
             };
             if handle == INVALID_HANDLE {
@@ -1628,13 +1634,14 @@ fn windows_leaf_fd(path: &Path, flags: i32) -> Result<RegularFile, Error> {
             core::ptr::null_mut(),
             3,
             0x00200000, // FILE_FLAG_OPEN_REPARSE_POINT
-            Handle::null(),
+            core::ptr::null_mut(),
         )
     };
     if handle == INVALID_HANDLE {
         return Err(win_io());
     }
-    let file = std::fs::File::from_raw_handle(handle);
+    // SAFETY: `handle` is the valid handle `CreateFileW` just returned and nothing else owns it.
+    let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let mut tag: AttributeTag = unsafe { std::mem::zeroed() };
     if unsafe {
         GetFileInformationByHandleEx(
@@ -1678,7 +1685,6 @@ pub fn windows_regular_fd(root: &Root, relative: &str, flags: i32) -> Result<Reg
 
 #[cfg(windows)]
 fn read_tracked_entry_windows(root: &Root, relative: &str) -> Result<TrackedLeaf, Error> {
-    use std::os::windows::io::FromRawHandle;
     let inner = || -> Result<TrackedLeaf, Error> {
         let parent = windows_parent(root, relative)?;
         let path = parent.leaf.clone();
@@ -1693,7 +1699,7 @@ fn read_tracked_entry_windows(root: &Root, relative: &str) -> Result<TrackedLeaf
                 core::ptr::null_mut(),
                 3,
                 WINDOWS_PARENT_OPEN_FLAGS,
-                Handle::null(),
+                core::ptr::null_mut(),
             )
         };
         if handle == INVALID_HANDLE {
@@ -2018,6 +2024,7 @@ impl SpawnedChild for OsChild {
         self.exit
     }
 
+    #[cfg(unix)]
     fn reap_if_exited(&mut self) -> bool {
         self.poll_exit().unwrap_or(false)
     }
@@ -2835,16 +2842,14 @@ pub fn run_target(
         }
     }
     #[cfg(windows)]
-    if child.is_some() {
+    if let Some(owned) = child.as_deref_mut() {
         // Python attached the job to the process before assigning it, so a
         // refused assignment still quiesces through the owned job.
         if let Some(j) = job.take() {
-            let pid = child.as_ref().unwrap().pid();
-            let handle = child.as_ref().unwrap().raw_handle();
-            child.as_mut().unwrap().attach_job(j);
-            let assigned = child
-                .as_mut()
-                .unwrap()
+            let pid = owned.pid();
+            let handle = owned.raw_handle();
+            owned.attach_job(j);
+            let assigned = owned
                 .owned_job()
                 .expect("attach_job stored the job")
                 .assign_and_resume(pid, handle);
