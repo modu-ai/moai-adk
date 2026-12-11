@@ -48,6 +48,9 @@ fn a_cleared_child_environment_keeps_the_developer_dir() {
 /// The `.rs` files under `dir` that contain `needle`, as paths relative to `dir`: the files
 /// directly in it and the modules of an area crate (`<area>/<name>.rs`, SPEC-20261123-test-area-
 /// crates). `common/` holds the helper itself and `fixtures/` holds data, so neither is read.
+/// `mutate_runner/` is the port of the mutation runner, whose children get exactly the
+/// environment map the caller passes (the ported tests assert it, DEVELOPER_DIR included), so it
+/// builds that environment itself and is not read either.
 fn files_clearing_the_environment(dir: &Path, needle: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -60,7 +63,7 @@ fn files_clearing_the_environment(dir: &Path, needle: &str) -> Vec<String> {
                 .to_string_lossy()
                 .into_owned();
             if path.is_dir() {
-                if rel != "common" && rel != "fixtures" {
+                if rel != "common" && rel != "fixtures" && rel != "mutate_runner" {
                     stack.push(path);
                 }
             } else if path.extension().is_some_and(|e| e == "rs")
@@ -74,7 +77,8 @@ fn files_clearing_the_environment(dir: &Path, needle: &str) -> Vec<String> {
     found
 }
 
-/// A file inside an area folder is read too; the helper folder and the data folder are not.
+/// A file inside an area folder is read too; the helper folder, the data folder and the mutation
+/// runner crate are not.
 #[test]
 fn the_environment_scan_reads_area_folders_and_skips_helper_and_data() {
     let needle = format!(".env_{}()", "clear");
@@ -84,6 +88,7 @@ fn the_environment_scan_reads_area_folders_and_skips_helper_and_data() {
         "repo/git_a.rs",
         "common/mod.rs",
         "fixtures/x/y.rs",
+        "mutate_runner/runner.rs",
     ] {
         let path = dir.path().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();

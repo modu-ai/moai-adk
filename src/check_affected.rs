@@ -6683,7 +6683,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         for changed in [
             paths(&["src/update_models.rs"]),
             paths(&["src/ops/x.rs"]),
-            paths(&["tests/update_tux_tty_test.py", "tools/mutate.py"]),
+            paths(&["tests/update_tux_tty_test.py", "tools/other_tool.py"]),
         ] {
             let sel = select(&changed, &tests, Some(SCANS), "linux");
             let planned = steps(&sel, &changed, "a...b", Runner::Nextest, None);
