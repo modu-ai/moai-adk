@@ -1778,7 +1778,8 @@ pub struct SpawnOptions {
 pub trait SpawnedChild: std::any::Any {
     /// The duck-typing escape hatch of the Python process objects: a test's
     /// stop/started seam downcasts to its own fake to assert on its state.
-    /// @cc:careful unused until the ported deadline tests join this crate.
+    /// @cc:careful only the unix-only deadline module reads it, so the method
+    /// is dead code on Windows builds.
     #[allow(dead_code)]
     fn as_any(&mut self) -> &mut dyn std::any::Any;
 
@@ -1805,7 +1806,8 @@ pub trait SpawnedChild: std::any::Any {
 
     /// One newline-stripped stdout line, before any communicate (the READY
     /// handshake the ported deadline tests read in `started`).
-    /// @cc:careful unused until the ported deadline tests join this crate.
+    /// @cc:careful only the unix-only deadline module calls it, so the method
+    /// is dead code on Windows builds.
     #[allow(dead_code)]
     fn read_stdout_line(&mut self) -> Option<String> {
         None
@@ -2929,6 +2931,56 @@ pub fn run_target(
     (row, interrupted)
 }
 
+/// The in-process counterpart of Python's `patch.object(runner, "run_target",
+/// side_effect=…)`: a test that drives [`run_cli`] installs a hook that
+/// receives the pipeline's own `(argv, workspace, env, timeout)` and answers
+/// by calling [`run_target`] with its injected seams.
+pub type TargetHook = dyn FnMut(&[String], &Path, &Env, f64) -> (Value, bool);
+
+std::thread_local! {
+    static TARGET_HOOK: std::cell::RefCell<Option<Box<TargetHook>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Removes the installed [`TargetHook`] on drop, unwinding included.
+pub struct TargetHookGuard;
+
+impl Drop for TargetHookGuard {
+    fn drop(&mut self) {
+        TARGET_HOOK.with(|hook| *hook.borrow_mut() = None);
+    }
+}
+
+/// Installs `hook` for this thread's [`execute`] runs until the returned guard
+/// drops. @cc:careful only the unix-only deadline module installs one, so the
+/// function is dead code on Windows builds.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn install_target_hook(hook: Box<TargetHook>) -> TargetHookGuard {
+    TARGET_HOOK.with(|slot| *slot.borrow_mut() = Some(hook));
+    TargetHookGuard
+}
+
+/// The pipeline's one `run_target` call: the installed hook when a test set
+/// one, otherwise the real seams. The hook is taken out for the call (and put
+/// back after it) so a hook that calls [`run_target`] itself never re-enters
+/// the cell.
+fn run_target_hooked(argv: &[String], workspace: &Path, env: &Env, timeout: f64) -> (Value, bool) {
+    let taken = TARGET_HOOK.with(|hook| hook.borrow_mut().take());
+    match taken {
+        Some(mut hook) => {
+            let answer = hook(argv, workspace, env, timeout);
+            TARGET_HOOK.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(hook);
+                }
+            });
+            answer
+        }
+        None => run_target(argv, workspace, env, timeout, None, None, None, None),
+    }
+}
+
 /// Python `restore`: write the original bytes back and prove every source
 /// surface equals the clone baseline. A failure is reported, never raised.
 /// The tracked comparison re-snapshots the workspace; `(diff.returncode or 1)`
@@ -3260,7 +3312,7 @@ pub fn execute(spec: &Path, report: &mut Value) -> Result<(), Error> {
                 }
                 for command in &item.commands {
                     let (target, was_interrupted) =
-                        run_target(command, &workspace, &env, timeout, None, None, None, None);
+                        run_target_hooked(command, &workspace, &env, timeout);
                     interrupted = was_interrupted;
                     report["mutations"][row_index]["targets"]
                         .as_array_mut()
