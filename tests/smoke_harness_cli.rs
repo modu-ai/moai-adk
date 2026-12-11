@@ -9,6 +9,11 @@
 //! decoy or leak its path. The fake binaries are shell scripts under temp folders; run.sh
 //! finds the built harness itself through `MOAI_SMOKE_BIN`.
 //!
+//! A shell script is no program on Windows (nothing reads its `#!` line, so starting it fails
+//! with os error 193): the tests that need a scripted binary to answer run on Unix only, and
+//! `ac1_on_windows_a_script_is_no_program_and_fails_the_version_step` pins what the harness
+//! answers there. The real binary's Windows run is the release `Smoke` step (SPEC D-3, AC-8).
+//!
 //! The test names carry the acceptance criteria they prove (`ac1_` the failure grade, `ac2_`
 //! the isolation grade, `ac4_` the usage grade of this SPEC; the Python suite's own AC names
 //! in its docstrings are the earlier SPEC's). The full 23-method mapping lives in the SPEC
@@ -143,7 +148,9 @@ fn fake_binary(body: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 /// A binary whose `cc -a --dry-run` answers and whose `cc -a` starts the fake host the way
-/// `host_line` says (the harness puts that host first on the step PATH; `launcher_fake`).
+/// `host_line` says (the harness puts that host first on the step PATH; `launcher_fake`). Only
+/// the Unix-only launcher tests use it.
+#[cfg(unix)]
 fn launcher_fake(host_line: &str) -> (tempfile::TempDir, PathBuf) {
     fake_binary(
         r#"case "$1" in
@@ -239,7 +246,8 @@ fn root_of(result: &Output) -> PathBuf {
 
 /// `Path::resolve()` as the Python test used it: resolve what exists, keep a missing tail —
 /// the run removes its root before this reads the step's HOME back, so the tail is gone by
-/// then and a strict resolution would fail.
+/// then and a strict resolution would fail. Only the Unix-only isolation test uses it.
+#[cfg(unix)]
 fn resolve_loose(path: &Path) -> PathBuf {
     match fs::canonicalize(path) {
         Ok(resolved) => resolved,
@@ -304,6 +312,7 @@ fn make_removable(_path: &Path) {}
 // untouched.
 
 #[test]
+#[cfg(unix)]
 fn ac1_a_binary_that_fails_stops_at_its_first_step() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary("echo \"boom: $*\" >&2\nexit 3\n");
@@ -341,6 +350,7 @@ fn ac1_a_binary_that_fails_stops_at_its_first_step() {
 }
 
 #[test]
+#[cfg(unix)]
 fn ac1_an_answer_that_is_not_the_expected_json_names_the_step_and_shows_it() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary(
@@ -370,6 +380,7 @@ fn ac1_an_answer_that_is_not_the_expected_json_names_the_step_and_shows_it() {
 }
 
 #[test]
+#[cfg(unix)]
 fn ac1_a_binary_of_the_wrong_generation_fails_the_version_step() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary("echo \"moai 2.0.0 (go)\"\n");
@@ -391,7 +402,41 @@ fn ac1_a_binary_of_the_wrong_generation_fails_the_version_step() {
     assert!(last_line(&result).contains("failed=version "), "{out}");
 }
 
+/// On Windows a script stand-in cannot be started, and the failure grade still holds: the version
+/// step is named, its command is shown, the run stops there with exit 1 and the caller's HOME
+/// stays untouched. This is the part of AC-1 a script reaches there; the scripted answers of the
+/// other `ac1_` and `ac2_` tests need a Unix kernel.
 #[test]
+#[cfg(windows)]
+fn ac1_on_windows_a_script_is_no_program_and_fails_the_version_step() {
+    let decoy = Decoy::new();
+    let (_bin_guard, binary) = fake_binary("exit 0\n");
+    let result = smoke(
+        &["install", "--bin", binary.to_str().unwrap()],
+        decoy.home(),
+        &[],
+    );
+    let out = stdout_str(&result);
+    assert_eq!(
+        result.status.code(),
+        Some(1),
+        "{}{}",
+        out,
+        stderr_str(&result)
+    );
+    assert!(has_line(&out, "[ok]", "stage-package "), "{out}");
+    assert!(fail_line(&out, "version ", "could not run it"), "{out}");
+    assert!(
+        out.lines()
+            .any(|line| line.starts_with("  command: ") && line.ends_with(" --version")),
+        "{out}"
+    );
+    assert!(last_line(&result).contains("failed=version "), "{out}");
+    decoy.assert_untouched(&out);
+}
+
+#[test]
+#[cfg(unix)]
 fn ac1_an_install_inspection_that_writes_into_the_home_is_a_failure() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary(
@@ -427,6 +472,7 @@ esac
 }
 
 #[test]
+#[cfg(unix)]
 fn ac1_a_host_that_gets_no_terminal_fails_the_launcher_step() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = launcher_fake("claude --name agent-1 < /dev/null");
@@ -452,6 +498,7 @@ fn ac1_a_host_that_gets_no_terminal_fails_the_launcher_step() {
 }
 
 #[test]
+#[cfg(unix)]
 fn ac1_a_host_that_sees_another_home_fails_the_launcher_step() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = launcher_fake("HOME=/nonexistent-elsewhere claude --name agent-1");
@@ -475,6 +522,7 @@ fn ac1_a_host_that_sees_another_home_fails_the_launcher_step() {
 }
 
 #[test]
+#[cfg(unix)]
 fn ac1_an_update_preview_that_writes_into_the_home_is_a_failure() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary(
@@ -504,6 +552,7 @@ esac
 }
 
 #[test]
+#[cfg(unix)]
 fn ac1_a_new_folder_or_link_in_the_home_counts_as_a_write() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary(
@@ -593,6 +642,7 @@ fn ac1_an_error_the_harness_did_not_expect_is_a_failed_step_with_the_final_line(
 // AC-2 (the Python IsolationTest): the caller's HOME and environment never reach a step.
 
 #[test]
+#[cfg(unix)]
 fn ac2_a_step_gets_only_the_harness_path_and_its_own_tmpdir() {
     let decoy = Decoy::new();
     let marker_guard = tempfile::tempdir().expect("the caller PATH marker is created");
@@ -652,6 +702,7 @@ fn ac2_a_step_gets_only_the_harness_path_and_its_own_tmpdir() {
 }
 
 #[test]
+#[cfg(unix)]
 fn ac2_an_install_inspection_that_names_a_state_root_outside_the_home_fails() {
     let decoy = Decoy::new();
     let (_bin_guard, binary) = fake_binary(
@@ -685,6 +736,7 @@ esac
 }
 
 #[test]
+#[cfg(unix)]
 fn ac2_no_step_sees_the_callers_home_or_environment() {
     let decoy = Decoy::new();
     let log_guard = tempfile::tempdir().expect("the step env log folder is created");

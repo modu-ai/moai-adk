@@ -19,16 +19,25 @@ fn put(root: &Path, rel: &str, text: &[u8]) {
     fs::write(path, text).unwrap();
 }
 
-/// A fake `cargo` and `rustfmt` in front of the system's `git`: every call appends its arguments
-/// to `$FAKE_CALLS`, a `nextest --version` probe answers, everything else exits 0. Returns the
-/// folder (kept alive by the caller) and the `PATH` value.
+/// A fake `cargo`, `rustfmt` and `df` in front of the system's `git`: every `cargo` call appends
+/// its arguments to `$FAKE_CALLS`, a `nextest --version` probe answers, everything else exits 0,
+/// and `df` reports 9 percent of the disk free, so no command of this file reads this machine's
+/// disk and a call that adds a slot without a floor of its own is refused on any host. Returns
+/// the folder (kept alive by the caller) and the `PATH` value.
 fn fake_tools() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let cargo = "#!/bin/sh\n\
         echo \"$*\" >> \"$FAKE_CALLS\"\n\
         if [ \"$1 $2\" = \"nextest --version\" ]; then echo 'cargo-nextest 0.9.0'; fi\n\
         exit 0\n";
-    for (name, text) in [("cargo", cargo), ("rustfmt", "#!/bin/sh\nexit 0\n")] {
+    let df = "#!/bin/sh\n\
+        echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
+        echo 'fake 1000 910 90 91% /'\n";
+    for (name, text) in [
+        ("cargo", cargo),
+        ("rustfmt", "#!/bin/sh\nexit 0\n"),
+        ("df", df),
+    ] {
         let path = dir.path().join(name);
         fs::write(&path, text).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -373,6 +382,9 @@ fn audit_prep_takes_the_floor_from_limits_json() {
             .arg(&root)
             .arg("--slot-dir")
             .arg(slot.path())
+            // The slot's free-disk share is not what this test is about: a floor of 0 keeps
+            // it off the disk of the host.
+            .args(["--min-free-percent", "0"])
             .args(case.flags)
             .current_dir(&root)
             .env("PATH", path)
@@ -404,6 +416,45 @@ fn audit_prep_takes_the_floor_from_limits_json() {
             );
         }
     }
+}
+
+/// The fake `df` of this file reports 9 percent free: `audit-prep` with the default slot floor
+/// of 10 percent refuses before any build, so the tests above stay off the host disk only
+/// because they pass a floor of their own.
+#[test]
+fn audit_prep_on_a_disk_under_the_default_slot_floor_refuses_before_any_build() {
+    let (_dir, root, head) = audit_repo();
+    let (tools, path) = fake_tools();
+    let slot = slots(Some(0));
+    let work = tempfile::tempdir().unwrap();
+    let log = work.path().join("calls.log");
+    let home = TempHome::new();
+    let out = home
+        .command(&["audit-prep", "C-1", "--head", &head, "--project"])
+        .arg(&root)
+        .arg("--slot-dir")
+        .arg(slot.path())
+        .current_dir(&root)
+        .env("PATH", path)
+        .env("CARGO", tools.path().join("cargo"))
+        .env("FAKE_CALLS", &log)
+        .env("MOAI_TEST_MACHINE", machine(1000))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = format!(
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!out.status.success(), "{said}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .contains("free disk under the floor: limit 10 percent, free 9 percent"),
+        "{said}"
+    );
+    assert_eq!(calls(&log), "", "{said}");
+    assert!(!root.join(".claude/worktrees/audit-1").exists(), "{said}");
 }
 
 // ---- the help

@@ -42,13 +42,16 @@ fn text(out: &Output) -> String {
     )
 }
 
-/// The launcher in `dir` with a clean environment; `home` is the HOME it sees.
+/// The launcher in `dir` with a clean environment; `home` is the HOME it sees. Windows reads the
+/// home directory from USERPROFILE ("home directory missing: USERPROFILE is not set"), so both
+/// name `home`.
 fn launcher(dir: &Path, home: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(common::MOAI_BIN);
     cmd.args(args)
         .current_dir(dir)
         .clean_env()
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .env("ANTHROPIC_AUTH_TOKEN", "dummy-token-for-tests");
     // clean_env() clears PATH, and the launcher refuses a launch whose PATH has no git on
     // it ("git is not installed (not found on PATH)") — on Windows there is no POSIX-style

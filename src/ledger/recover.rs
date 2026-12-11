@@ -1708,15 +1708,70 @@ pub fn check_built(path: &Path, project_id: &str) -> Result<(String, u64), Ledge
     Ok((integrity, violations))
 }
 
+/// Whether `a` and `b` are one file under two names: the same device and inode on unix, the same
+/// volume and file index on Windows. The paths serve Windows, where the identity is read through
+/// a handle; unix reads it from the metadata already in hand.
 #[cfg(unix)]
-fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+fn same_file(_a_path: &Path, a: &std::fs::Metadata, _b_path: &Path, b: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
-#[cfg(not(unix))]
-fn same_file(_a: &std::fs::Metadata, _b: &std::fs::Metadata) -> bool {
+#[cfg(windows)]
+fn same_file(a_path: &Path, _a: &std::fs::Metadata, b_path: &Path, _b: &std::fs::Metadata) -> bool {
+    match (windows_file_info(a_path), windows_file_info(b_path)) {
+        (Some(a), Some(b)) => a.volume == b.volume && a.index == b.index,
+        _ => false,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn same_file(
+    _a_path: &Path,
+    _a: &std::fs::Metadata,
+    _b_path: &Path,
+    _b: &std::fs::Metadata,
+) -> bool {
     false
+}
+
+/// What a Windows handle says about a file's identity: the volume serial number, the 64-bit file
+/// index and the number of names (hard links) the file has.
+#[cfg(windows)]
+struct WindowsFileInfo {
+    volume: u32,
+    index: u64,
+    links: u32,
+}
+
+/// The identity of the file at `path`, read through a handle opened for attributes only, so a
+/// byte-range lock another handle holds does not matter. `None` when the file cannot be opened
+/// or the system does not answer.
+#[cfg(windows)]
+fn windows_file_info(path: &Path) -> Option<WindowsFileInfo> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    let file = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(path)
+        .ok()?;
+    // SAFETY: `info` is plain data that the call fills; the handle belongs to `file`, which stays
+    // open until the call returns.
+    let (ok, info) = unsafe {
+        let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+        let ok = GetFileInformationByHandle(file.as_raw_handle(), &mut info);
+        (ok, info)
+    };
+    (ok != 0).then(|| WindowsFileInfo {
+        volume: info.dwVolumeSerialNumber,
+        index: (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        links: info.nNumberOfLinks,
+    })
 }
 
 /// Step two: keeps the damaged file under `<ledger>.damaged-<suffix>` without moving the real
@@ -1775,7 +1830,7 @@ pub fn set_aside_damaged(
         .map(|e| e.path())
         .filter(|p| {
             std::fs::symlink_metadata(p)
-                .is_ok_and(|m| m.file_type().is_file() && same_file(&m, &meta))
+                .is_ok_and(|m| m.file_type().is_file() && same_file(p, &m, &ledger, &meta))
         })
         .collect();
     earlier.sort();
@@ -1829,7 +1884,7 @@ pub fn install_recovered(
     }
     match std::fs::symlink_metadata(&ledger) {
         Err(_) => {}
-        Ok(m) if m.file_type().is_file() && has_other_name(&m) => {}
+        Ok(m) if m.file_type().is_file() && has_other_name(&ledger, &m) => {}
         Ok(_) => {
             return Err(constraint(
                 "damaged_not_set_aside",
@@ -1844,14 +1899,22 @@ pub fn install_recovered(
     Ok(())
 }
 
+/// Whether the file has a second name (a hard link), so renaming another file over its real
+/// name cannot lose it. Windows answers `false` when the file cannot be inspected: the install
+/// then refuses instead of risking the file.
 #[cfg(unix)]
-fn has_other_name(m: &std::fs::Metadata) -> bool {
+fn has_other_name(_path: &Path, m: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     m.nlink() > 1
 }
 
-#[cfg(not(unix))]
-fn has_other_name(_m: &std::fs::Metadata) -> bool {
+#[cfg(windows)]
+fn has_other_name(path: &Path, _m: &std::fs::Metadata) -> bool {
+    windows_file_info(path).is_some_and(|info| info.links > 1)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn has_other_name(_path: &Path, _m: &std::fs::Metadata) -> bool {
     true
 }
 
@@ -1903,6 +1966,33 @@ fn temp_pid(name: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// C-984: two names of one file are one file, a copy is another, and only a file with a second
+    /// name may have another file renamed over its real name. The same answers hold on unix (device
+    /// and inode, link count) and on Windows (volume and file index, number of links).
+    #[test]
+    fn a_hard_link_is_the_same_file_and_a_copy_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.db");
+        let linked = dir.path().join("a.db.linked");
+        let copy = dir.path().join("a.db.copy");
+        std::fs::write(&a, b"one file").unwrap();
+        let meta = |p: &Path| std::fs::symlink_metadata(p).unwrap();
+        assert!(!has_other_name(&a, &meta(&a)), "a file with one name");
+        std::fs::hard_link(&a, &linked).unwrap();
+        std::fs::copy(&a, &copy).unwrap();
+        assert!(same_file(&a, &meta(&a), &linked, &meta(&linked)));
+        assert!(same_file(&linked, &meta(&linked), &a, &meta(&a)));
+        assert!(!same_file(&a, &meta(&a), &copy, &meta(&copy)));
+        assert!(has_other_name(&a, &meta(&a)), "the link is the second name");
+        assert!(has_other_name(&linked, &meta(&linked)));
+        assert!(
+            !has_other_name(&copy, &meta(&copy)),
+            "the copy has one name"
+        );
+        std::fs::remove_file(&linked).unwrap();
+        assert!(!has_other_name(&a, &meta(&a)), "the second name is gone");
+    }
 
     fn row(card: i64, generation: i64) -> ReservationRow {
         ReservationRow {

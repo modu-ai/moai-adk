@@ -460,8 +460,23 @@ fn an_old_submission_on_a_ready_card_counts_as_ready() {
     assert_eq!(drawn, counted.len() as i64, "{line}");
 }
 
+/// AC-2 where the zone is not read (REQ-10, no `libc` on Windows): `TZ` is ignored and the day is
+/// the UTC day, so every zone counts the 50 cards closed in the UTC day (C-984; the unix test below
+/// sets the zone through `TZ`, which only `localtime_r` honors).
+#[cfg(not(unix))]
+#[test]
+fn the_done_count_is_the_utc_day_where_the_zone_is_not_read() {
+    let f = fixture();
+    build_ledger(&f);
+    for tz in ["Asia/Seoul", "Etc/GMT-9", "Etc/GMT+8", "UTC"] {
+        let line = flow_line(&f, Some(tz));
+        assert_eq!(count(&line, DONE), 50, "TZ={tz}: {line}");
+    }
+}
+
 /// AC-2: the same ledger for a user in Seoul (`TZ` for the child only): their day began at 15:00Z
 /// the day before, so 103 cards were closed today; in UTC the count is 50.
+#[cfg(unix)]
 #[test]
 fn the_done_count_follows_the_local_day() {
     let f = fixture();

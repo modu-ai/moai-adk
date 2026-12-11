@@ -543,7 +543,9 @@ pub fn check_full(
     let cwd_real = obs
         .session_cwd
         .as_ref()
-        .map(|c| c.path.canonicalize().unwrap_or_else(|_| c.path.clone()));
+        // Spelled plain: git lists `C:/…` on Windows, and the verbatim `\\?\C:\…` that
+        // `canonicalize` answers there never starts with it (C-986).
+        .map(|c| crate::install::canonical_plain(&c.path).unwrap_or_else(|_| c.path.clone()));
     let cwd = cwd_real.as_deref();
     if obs.session_cwd.is_none() {
         unknowns.push("no session_cwd observation: the session's own folder unchecked".into());

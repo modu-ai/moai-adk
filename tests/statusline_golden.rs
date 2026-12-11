@@ -527,12 +527,31 @@ fn check_one(case: &Value, variant: &str) -> Result<(), String> {
     }
 }
 
-#[test]
-fn statusline_matches_every_claude_golden() {
+/// Every case of the manifest is compared with its goldens, split over `SHARDS` tests so that no
+/// one test holds the whole comparison: the single test of every case and variant took 281 s next
+/// to a load of 30 and ended at the 180 s limit twice in one day. Case `i` belongs to shard
+/// `i % SHARDS`, so a case added to the manifest is compared without a new test.
+const SHARDS: usize = 11;
+
+/// The cases of one shard, in manifest order.
+fn shard_cases(manifest: &Value, shard: usize) -> Vec<&Value> {
+    manifest["cases"]
+        .as_array()
+        .expect("cases is a list")
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| at % SHARDS == shard)
+        .map(|(_, case)| case)
+        .collect()
+}
+
+/// Compares every case of the shard with its goldens in every variant, as the one test did.
+fn check_shard(shard: usize) {
     let manifest = load_manifest();
+    let cases = shard_cases(&manifest, shard);
     let mut failures = Vec::new();
     let mut checked = 0;
-    for case in manifest["cases"].as_array().expect("cases is a list") {
+    for case in &cases {
         for variant in VARIANTS {
             match check_one(case, variant) {
                 Ok(()) => checked += 1,
@@ -540,7 +559,10 @@ fn statusline_matches_every_claude_golden() {
             }
         }
     }
-    assert!(checked > 0, "no golden outputs were checked");
+    assert!(
+        checked > 0,
+        "shard {shard} checked no golden output: the manifest has fewer than {SHARDS} cases, so lower SHARDS"
+    );
     assert!(
         failures.is_empty(),
         "{} of {} golden outputs failed:\n{}",
@@ -548,6 +570,51 @@ fn statusline_matches_every_claude_golden() {
         checked + failures.len(),
         failures.join("\n")
     );
+}
+
+/// One test per shard; `SHARD_TESTS` counts them so that `SHARDS` and the list cannot drift apart.
+macro_rules! golden_shards {
+    ($($name:ident => $shard:expr),+ $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                check_shard($shard);
+            }
+        )+
+        const SHARD_TESTS: usize = [$($shard),+].len();
+    };
+}
+
+golden_shards! {
+    statusline_matches_every_claude_golden_shard_00 => 0,
+    statusline_matches_every_claude_golden_shard_01 => 1,
+    statusline_matches_every_claude_golden_shard_02 => 2,
+    statusline_matches_every_claude_golden_shard_03 => 3,
+    statusline_matches_every_claude_golden_shard_04 => 4,
+    statusline_matches_every_claude_golden_shard_05 => 5,
+    statusline_matches_every_claude_golden_shard_06 => 6,
+    statusline_matches_every_claude_golden_shard_07 => 7,
+    statusline_matches_every_claude_golden_shard_08 => 8,
+    statusline_matches_every_claude_golden_shard_09 => 9,
+    statusline_matches_every_claude_golden_shard_10 => 10,
+}
+
+/// No case is left out and none is compared twice: the shard tests are as many as the shards, and
+/// the shards together hold each case of the manifest once. Reads the manifest only.
+#[test]
+fn the_golden_shards_hold_every_case_once() {
+    assert_eq!(SHARD_TESTS, SHARDS, "one test per shard");
+    let manifest = load_manifest();
+    let total = manifest["cases"].as_array().expect("cases is a list").len();
+    assert!(total >= SHARDS, "{total} cases cannot fill {SHARDS} shards");
+    let mut names: Vec<&str> = (0..SHARDS)
+        .flat_map(|shard| shard_cases(&manifest, shard))
+        .map(|case| case["name"].as_str().expect("a case has a name"))
+        .collect();
+    assert_eq!(names.len(), total, "every case is in a shard");
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), total, "no case is in two shards");
 }
 
 /// Removes every SGR color sequence (`ESC [ digits and ; m`).

@@ -1636,6 +1636,9 @@ fn tree_digest_stable_sensitive_and_excludes() {
     fs::rename(r.join("a.txt"), r.join("z.txt")).unwrap();
     assert_ne!(d1, moai_cli::tree_digest(r, &["skip/"]).unwrap());
 }
+// C-985: `back\slash.txt` is a path separator on Windows, so no file of that name exists there and
+// the fixture cannot write the case (decision 137 list of platform gates).
+#[cfg(unix)]
 #[test]
 fn baseline_lists_paths_the_checksum_format_cannot_carry() {
     let (root, _) = baseline_fixture();

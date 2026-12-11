@@ -278,6 +278,23 @@ pub(crate) fn plain_windows_path(path: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Borrowed(path.strip_prefix(r"\\?\").unwrap_or(path))
 }
 
+/// [`plain_windows_path`] for a [`Path`]: what `fs::canonicalize` answers, spelled without the
+/// Windows verbatim prefix, so the path can be stored, shown, compared with the spelling git
+/// reports and used as a command argument (C-986). A path with non-UTF-8 bytes has no verbatim
+/// prefix (the prefix is ASCII) and comes back exactly as it was; on unix every path does.
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    match path.to_str() {
+        Some(text) => PathBuf::from(plain_windows_path(text).into_owned()),
+        None => path.to_path_buf(),
+    }
+}
+
+/// `fs::canonicalize` with the verbatim prefix stripped ([`plain_path`]): the one spelling of
+/// "the real path of this folder" a product site keeps or compares (C-986).
+pub(crate) fn canonical_plain(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path).map(|real| plain_path(&real))
+}
+
 /// Expands a receipt's `~` token against `home`, for comparison only.
 fn expand_home(home: &Path, stored: &str) -> PathBuf {
     if stored == "~" {
@@ -1520,5 +1537,58 @@ mod plain_windows_path_tests {
         assert!(super::valid_binary_path(
             plain_windows_path(r"\\?\UNC\srv\share\moai.exe").as_ref()
         ));
+    }
+}
+
+#[cfg(test)]
+mod plain_path_tests {
+    use super::{canonical_plain, plain_path};
+    use std::path::{Path, PathBuf};
+
+    /// C-986: the verbatim prefixes go once at the start; every other path, relative or
+    /// absolute, comes back with the same bytes.
+    #[test]
+    fn plain_path_strips_the_verbatim_prefixes_and_leaves_the_rest() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\w\a.txt")),
+            PathBuf::from(r"C:\w\a.txt")
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\host\share\w")),
+            PathBuf::from(r"\\host\share\w")
+        );
+        assert_eq!(
+            plain_path(Path::new("/tmp/w/a.txt")),
+            PathBuf::from("/tmp/w/a.txt")
+        );
+        assert_eq!(plain_path(Path::new("rel/a")), PathBuf::from("rel/a"));
+    }
+
+    /// C-986: on a real folder `canonical_plain` is the canonical path without the prefix, and
+    /// it is the same location; an absent folder is an error as `canonicalize` is.
+    #[test]
+    fn canonical_plain_is_the_canonical_path_without_a_verbatim_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = canonical_plain(dir.path()).unwrap();
+        assert!(
+            !plain.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix kept: {plain:?}"
+        );
+        assert_eq!(
+            plain.canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+        #[cfg(unix)]
+        assert_eq!(plain, dir.path().canonicalize().unwrap());
+        assert!(canonical_plain(&dir.path().join("absent")).is_err());
+    }
+
+    /// C-986: a path with non-UTF-8 bytes has no verbatim prefix and keeps its bytes.
+    #[cfg(unix)]
+    #[test]
+    fn plain_path_keeps_a_non_utf8_path_exactly_as_it_was() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/w/\xff\xfe.txt"));
+        assert_eq!(plain_path(raw), raw.to_path_buf());
     }
 }

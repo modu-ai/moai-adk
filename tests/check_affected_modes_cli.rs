@@ -1,6 +1,9 @@
 //! SPEC-20261123-check-precise-selection: `check affected --list` picks a precise set with
 //! `--lane` and the full set without it. Every case builds a temporary git repository and reads
 //! the command's answer; the real HOME, the real tools and the machine's heavy slots are not used.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -551,6 +554,7 @@ fn spawn_run(root: &Path, range: &str, slots: &Path, home: &Path) -> std::proces
 // the move, keeps the logs of the steps already run, and ends result=STALE with
 // stopped_at=checkout_moved instead of a PASS or FAIL over the moved tree.
 #[test]
+#[cfg(unix)]
 fn a_run_whose_checkout_moves_mid_run_ends_stale() {
     let (dir, range, head) = web_repo(&[("wait", "sleep 3"), ("late", "true")]);
     let root = dir.path();

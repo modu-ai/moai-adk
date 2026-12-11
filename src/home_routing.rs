@@ -331,7 +331,7 @@ fn plan_inner(
     if opts.config_dirs.iter().any(|d| !d.is_absolute()) {
         return Err("--config-dir must be an absolute path".into());
     }
-    let home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
+    let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     // No host to write: the sources are not needed (a package from before #2638 has none).
     let (src, flow) = if only.is_empty() {
         (String::new(), None)
@@ -563,7 +563,7 @@ pub fn revert_in(
     if !receipt_id_ok(receipt_id) {
         return Err("unknown routing receipt id".into());
     }
-    let home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
+    let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     plain_dir_or_absent(&crate::home_root::path(&home))?;
     plain_dir_or_absent(&state_root(&home))?;
     let dir = state_root(&home).join("receipts").join(receipt_id);

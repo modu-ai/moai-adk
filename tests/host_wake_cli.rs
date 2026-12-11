@@ -236,12 +236,11 @@ fn ac4_an_ambiguous_name_is_refused() {
     let sessions = dir.path().join("sessions");
     fs::create_dir_all(&sessions).unwrap();
     for (file, socket) in [("1.json", "a.sock"), ("2.json", "b.sock")] {
+        // Built as JSON, not formatted into text: a Windows socket path carries backslashes
+        // that raw text would leave as invalid escapes, and no peer would be read (C-986).
         fs::write(
             sessions.join(file),
-            format!(
-                r#"{{"name":"leader","messagingSocketPath":"{}"}}"#,
-                socks.socket(socket)
-            ),
+            json!({"name": "leader", "messagingSocketPath": socks.socket(socket)}).to_string(),
         )
         .unwrap();
     }

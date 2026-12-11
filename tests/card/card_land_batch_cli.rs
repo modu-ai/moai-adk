@@ -14,7 +14,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -73,10 +75,50 @@ fn put_on(project: &Path, parent: &str, path: &str, content: &str, message: &str
     ]);
     let tree = with_index(&["write-tree"]);
     fs::remove_file(&index).unwrap();
-    git(
-        project,
-        &["commit-tree", &tree, "-p", parent, "-m", message],
-    )
+    // One commit time of its own per call: the same tree, parent and message made twice inside one
+    // clock second would be one and the same commit, and a stack made a second time (the next
+    // batch of a cadence test) would be heads the tip already holds, landing nothing.
+    let date = next_commit_date();
+    let out = common::git::command()
+        .arg("-C")
+        .arg(project)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            parent,
+            "-m",
+            message,
+        ])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git commit-tree: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A commit time (`<unix seconds> +0000`) that no earlier call of this process handed out: the
+/// clock second of the first call, then one second more for every call after it, whatever the
+/// real clock or a pinned `GIT_COMMITTER_DATE` says.
+fn next_commit_date() -> String {
+    static NEXT: OnceLock<AtomicU64> = OnceLock::new();
+    let next = NEXT.get_or_init(|| {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        AtomicU64::new(now)
+    });
+    format!("{} +0000", next.fetch_add(1, Ordering::Relaxed))
 }
 
 /// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
@@ -3576,4 +3618,54 @@ fn ac8_an_unqualified_head_forces_its_own_targets() {
     assert_eq!(r["runs"][0]["ran"], json!(1), "{r}");
     assert_eq!(r["runs"][0]["reused"], json!(0), "{r}");
     assert_eq!(r["ran"], json!(1), "{r}");
+}
+
+/// C-974: one head without a receipt, and two heads changing the same file: the same-file
+/// rule must EXTEND the forced set, not replace it — the unqualified head's target stays
+/// forced and runs beside the shared file's, though the qualified receipts' selections
+/// cover both. With the assignment the rule wiped the REQ-3 extend, and the unqualified
+/// head landed on another head's evidence alone.
+#[test]
+fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    // h1: tests/beta.rs, no receipt — REQ-3 extends its target into the forced set.
+    let c1 = w.review_card("apps/1/");
+    let h1 = w.lane("tests/beta.rs", "#[test] fn b() {}\n");
+    w.pass(&c1, &h1);
+    // h2 and h3 both change tests/alpha.rs: the same-file rule fires, and both carry
+    // qualified card receipts whose selections cover alpha and beta.
+    let c2 = w.review_card("apps/2/");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "tests/alpha.rs",
+        "#[test] fn a() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c2, &h2);
+    w.receipt(&h2, &World::summary(&h2, &w.c0, " selection=card"));
+    let c3 = w.review_card("apps/3/");
+    let h3 = put_on(
+        &w.project,
+        &h2,
+        "tests/alpha.rs",
+        "#[test] fn a() {}\n#[test] fn c() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c3, &h3);
+    w.receipt(&h3, &World::summary(&h3, &h2, " selection=card"));
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let cards = vec![(c1, h1), (c2, h2), (c3, h3)];
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 3, "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    // The unqualified head's target runs beside the shared file's: the extend kept it.
+    assert!(test_step.contains("--test beta"), "{test_step}");
+    assert!(test_step.contains("--test alpha"), "{test_step}");
 }

@@ -6,6 +6,9 @@
 //!
 //! The state folder names are built at run time: this file spells neither name, so it needs no row
 //! of its own in the allow list.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -240,6 +243,7 @@ fn plain(name: &str) -> (String, String) {
 /// SPEC REQ-1, REQ-2, REQ-5: an added file with an unlisted first word, a file of a moved area and
 /// a file named like an area crate each get one line, and the run stops before the heavy steps.
 #[test]
+#[cfg(unix)]
 fn a_new_test_file_missing_from_the_area_table_stops_before_the_heavy_steps() {
     let added = [
         plain("zzfresh_cli"),
@@ -289,6 +293,7 @@ fn a_new_test_file_missing_from_the_area_table_stops_before_the_heavy_steps() {
 /// SPEC REQ-3, REQ-4: a new file that spells a state folder name needs a row; a row that allows
 /// fewer than the file spells is no row; a row that allows enough passes.
 #[test]
+#[cfg(unix)]
 fn a_new_test_file_missing_from_the_state_folder_allow_list_stops_before_the_heavy_steps() {
     let literal = format!(
         "fn a() {{ let _ = \"{}/x\"; let _ = \"{}/y\"; }}\n",
@@ -337,6 +342,7 @@ fn a_new_test_file_missing_from_the_state_folder_allow_list_stops_before_the_hea
 /// SPEC REQ-5, REQ-6, REQ-7: a registered new file passes and the run goes on to the heavy steps,
 /// and a range that adds no test file, or a repository without tables, plans no such step.
 #[test]
+#[cfg(unix)]
 fn a_registered_new_test_file_passes_and_other_ranges_plan_no_table_step() {
     let tools = fake_tools();
     let fx = Fixture::new(
@@ -439,6 +445,7 @@ fn corrupt(fx: &mut Fixture, rel: &str) {
 /// SPEC REQ-10: a table that exists but cannot be read is no absent table: a range that adds a
 /// test file stops before the heavy steps, and the line names the table and the read error.
 #[test]
+#[cfg(unix)]
 fn a_table_that_exists_but_cannot_be_read_stops_before_the_heavy_steps() {
     for (table, other) in [
         ("tests/areas.toml", "allow.tsv"),

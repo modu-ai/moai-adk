@@ -633,7 +633,12 @@ pub fn apply(
     if target.exists() {
         let at: Vec<Value> = entries
             .iter()
-            .filter(|e| Path::new(&e.path) == target)
+            // Git lists `C:/…`; a `--path` taken from `canonicalize` is `\\?\C:\…`: the same
+            // folder, compared in one spelling (C-986).
+            .filter(|e| {
+                crate::install::plain_path(Path::new(&e.path))
+                    == crate::install::plain_path(&target)
+            })
             .map(entry_json)
             .collect();
         return Ok(conflict(rec, "path_exists", &p, at));
@@ -653,12 +658,25 @@ pub fn apply(
             })],
         ));
     }
+    // Git refuses the verbatim spelling as an argument ("could not create leading
+    // directories"); the answer below still names the path as it was given (C-986).
     let target_s = target.to_string_lossy().to_string();
+    let target_git = crate::install::plain_path(&target)
+        .to_string_lossy()
+        .to_string();
     let base = p["base_sha"].as_str().unwrap_or_default().to_string();
     git(
         project,
         &[
-            "worktree", "add", "--lock", "--reason", &reason, "-b", &branch, &target_s, &base,
+            "worktree",
+            "add",
+            "--lock",
+            "--reason",
+            &reason,
+            "-b",
+            &branch,
+            &target_git,
+            &base,
         ],
     )?;
     // REQ-2, observed: a creation outside the place records one line in the log of the

@@ -174,7 +174,14 @@ impl TempHome {
                     "file"
                 };
                 let bytes = if kind == "file" {
-                    fs::read(&p).unwrap()
+                    match fs::read(&p) {
+                        Ok(bytes) => bytes,
+                        // Windows locks are mandatory: a file the test holds locked (the
+                        // recovery lock) cannot be read by another handle (os error 33). Its
+                        // length and modification time are still compared.
+                        Err(e) if cfg!(windows) && e.raw_os_error() == Some(33) => Vec::new(),
+                        Err(e) => panic!("{}: {e}", p.display()),
+                    }
                 } else {
                     Vec::new()
                 };

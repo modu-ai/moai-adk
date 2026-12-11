@@ -20,6 +20,10 @@ struct Fixture {
     log: PathBuf,
 }
 
+// The four cases that start the fake `gh` are unix only (C-984): the refresh child runs `gh` by its
+// bare name, the stand-in is a POSIX shell script, and Windows looks for `gh.exe` only, so a `.cmd`
+// or script stand-in is never found there. The cases that need no `gh` to run stay on every system.
+#[cfg(unix)]
 const GO_CACHE: &str = ".moai/state/github/counts.json";
 const CACHE: &str = ".moai-cli/state/github/counts.json";
 const LOCK: &str = ".moai-cli/state/github/refresh.lock";
@@ -73,6 +77,7 @@ fn gh_script(log: &Path, delay: u32) -> String {
 
 /// The one call a refresh makes: explicit host and repository, with the inherited
 /// `GH_REPO`/`GH_HOST` the render sets (see [`render`]) removed.
+#[cfg(unix)]
 const CALL: &str =
     "api graphql --hostname github.com GH_REPO=unset GH_HOST=unset owner=acme name=widgets";
 
@@ -146,6 +151,7 @@ fn gh_calls(f: &Fixture) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
 #[test]
 fn a_stale_cache_is_refreshed_in_the_background_and_the_go_file_is_left_alone() {
     let f = with_gh("https://github.com/acme/widgets.git", 0);
@@ -184,6 +190,7 @@ fn a_stale_cache_is_refreshed_in_the_background_and_the_go_file_is_left_alone() 
 /// git-tracked earlier state folder keeps its counts cache under the folder the resolver names,
 /// and nothing is created beside it under the earlier folder. The folder names come from the
 /// library constants, so the test spells no state folder name of its own.
+#[cfg(unix)]
 #[test]
 fn a_marked_checkout_with_a_tracked_earlier_folder_writes_the_cache_under_the_new_folder() {
     let f = with_gh("https://github.com/acme/widgets.git", 0);
@@ -235,6 +242,7 @@ fn a_marked_checkout_with_a_tracked_earlier_folder_writes_the_cache_under_the_ne
     assert!(earlier.join("reports/tracked.md").is_file());
 }
 
+#[cfg(unix)]
 #[test]
 fn the_render_does_not_wait_for_a_slow_gh() {
     let f = with_gh("git@github.com:acme/widgets.git", 15);
@@ -243,6 +251,7 @@ fn the_render_does_not_wait_for_a_slow_gh() {
     assert!(wait_for(|| gh_calls(&f).len() == 1), "refresh not started");
 }
 
+#[cfg(unix)]
 #[test]
 fn concurrent_renders_start_a_single_refresh() {
     let f = with_gh("https://github.com/acme/widgets.git", 1);
