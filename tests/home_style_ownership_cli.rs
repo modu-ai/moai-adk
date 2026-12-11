@@ -61,7 +61,11 @@ fn fixture(name: &str) -> String {
 
 fn temp_home() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = fs::canonicalize(dir.path()).unwrap();
+    // The real path without the Windows verbatim `\\?\` prefix: the product plans and reports
+    // the plain spelling (C-986), so a HOME in the verbatim one never prefixes its targets.
+    let path = PathBuf::from(common::git::plain(
+        fs::canonicalize(dir.path()).unwrap().to_str().unwrap(),
+    ));
     (dir, path)
 }
 

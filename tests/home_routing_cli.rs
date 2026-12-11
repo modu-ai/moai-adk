@@ -16,7 +16,11 @@ fn package() -> PathBuf {
 
 fn home() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = fs::canonicalize(dir.path()).unwrap();
+    // The real path without the Windows verbatim `\\?\` prefix: the product writes and reports
+    // the plain spelling (C-986), so a HOME in the verbatim one never compares equal to it.
+    let path = PathBuf::from(common::git::plain(
+        fs::canonicalize(dir.path()).unwrap().to_str().unwrap(),
+    ));
     (dir, path)
 }
 
@@ -249,9 +253,11 @@ fn revert_restores_only_files_still_holding_what_the_apply_wrote() {
     let v = revert(&other, &id, PERM).unwrap();
     assert_eq!(v["skipped"].as_array().unwrap().len(), 1);
     assert_eq!(v["skipped"][0]["reason"], "user_changed_since_apply");
+    // As paths, not as text: the product joins `rules/moai.md` with a forward slash, which a
+    // Windows path reads as the same file as the backslash form `file` builds.
     assert_eq!(
-        v["skipped"][0]["path"],
-        serde_json::json!(file(&other, "claude").to_str().unwrap())
+        Path::new(v["skipped"][0]["path"].as_str().unwrap()),
+        file(&other, "claude").as_path()
     );
     assert_eq!(
         fs::read_to_string(file(&other, "claude")).unwrap(),

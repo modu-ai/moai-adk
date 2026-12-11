@@ -23,8 +23,32 @@ fn project(checks: Value) -> TempDir {
     root
 }
 
+/// The folder of the machine's Git for Windows `sh`. `TempHome::command` pins a Windows child's
+/// PATH to git's own folder (`...\Git\cmd`) and the system folders, which hold no `sh`, so the
+/// declared commands of a project check — shell commands — would not start (exit 127). The
+/// `sh` sits in `bin` or `usr\bin` of the Git folder above the one `git.exe` is in.
+#[cfg(windows)]
+fn sh_dir() -> std::path::PathBuf {
+    let git = common::git::git_executable();
+    git.ancestors()
+        .skip(1)
+        .take(3)
+        .flat_map(|dir| [dir.join("bin"), dir.join("usr").join("bin")])
+        .find(|dir| dir.join("sh.exe").is_file())
+        .expect("a Git for Windows `sh` beside the git on PATH")
+}
+
+/// A `project-check` child with a temporary HOME. On Windows its PATH also reaches the `sh` the
+/// declared commands run in.
+fn check_command(args: &[&str]) -> std::process::Command {
+    let mut command = TempHome::new().command(args);
+    #[cfg(windows)]
+    command.env("PATH", common::git::path_env_with(&[sh_dir().as_path()]));
+    command
+}
+
 fn run(args: &[&str]) -> Output {
-    TempHome::new().command(args).output().unwrap()
+    check_command(args).output().unwrap()
 }
 
 fn envelope(out: &Output) -> Value {
@@ -103,8 +127,7 @@ fn the_steps_see_the_project_repository_not_the_callers() {
     let root = project(json!([
         {"id": "where", "command": "printf '%s' \"${GIT_DIR-unset}\" > git_dir.txt"}
     ]));
-    let out = TempHome::new()
-        .command(&["project-check", root.path().to_str().unwrap()])
+    let out = check_command(&["project-check", root.path().to_str().unwrap()])
         .env("GIT_DIR", "/nonexistent")
         .output()
         .unwrap();
