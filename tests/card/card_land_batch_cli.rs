@@ -832,14 +832,28 @@ fn triage_check(cond: &str, body: &str) -> String {
 }
 
 impl World {
-    /// One reviewed card and passing head per file name, each head adding `notes/<file>.md`.
+    /// One reviewed card and passing head per file name, each head adding `notes/<file>.md` and
+    /// the same `tests/card/shared.rs`: the file of the failing tests that no one head owns, so
+    /// the one-head suspect names no head and the triage runs.
     fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
+        self.heads_adding_at("tests/card/shared.rs", files)
+    }
+
+    /// [`World::heads_adding`] with the shared test file at `shared`.
+    fn heads_adding_at(&self, shared: &str, files: &[&str]) -> Vec<(String, String)> {
         files
             .iter()
             .enumerate()
             .map(|(n, file)| {
                 let card = self.review_card(&format!("apps/{n}/"));
                 let head = self.lane(&format!("notes/{file}.md"), "ok\n");
+                let head = put_on(
+                    &self.project,
+                    &head,
+                    shared,
+                    "same\n",
+                    &signed("the lane change", S_A),
+                );
                 self.pass(&card, &head);
                 (card, head)
             })
@@ -893,7 +907,7 @@ fn triage_mixed_failures_name_a_head_from_the_head_failures_only() {
     // are clean of it, as a probe of the failing binaries only would be.
     let body = format!(
         "{} if [ -e notes/a.md ] && [ -e notes/c.md ]; then {} fi;",
-        failing_test("moai::card", "the_bad_one", "boom"),
+        failing_test("moai::card", "shared::the_bad_one", "boom"),
         failing_test(
             "moai::audit_prep_cli",
             "a_build",
@@ -929,7 +943,7 @@ fn triage_probe_drops_the_one_head_that_fails_alone() {
         "check.sh",
         &triage_check(
             "[ -e notes/bad.md ]",
-            &failing_test("moai::card", "card_land_batch_cli::the_bad_one", "boom"),
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
         ),
     );
     let r = result(&w.batch(&pairs(&cards), &check));
@@ -970,7 +984,7 @@ fn triage_probes_run_one_after_another_in_the_batch_worktree_and_the_answer_reco
         "check.sh",
         &triage_check(
             "[ -e notes/bad.md ]",
-            &failing_test("moai::card", "card_land_batch_cli::the_bad_one", "boom"),
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
         ),
     );
     let r = result(&w.batch(&pairs(&cards), &check));
@@ -981,7 +995,7 @@ fn triage_probes_run_one_after_another_in_the_batch_worktree_and_the_answer_reco
     let triage = &r["runs"][0]["triage"];
     assert_eq!(
         triage["failed"],
-        json!(["moai::card card_land_batch_cli::the_bad_one"]),
+        json!(["moai::card shared::the_bad_one"]),
         "{r}"
     );
     assert_eq!(triage["machine"], json!([]), "{r}");
@@ -1001,7 +1015,7 @@ fn triage_pair_failure_drops_the_later_head_and_names_the_earlier() {
         "check.sh",
         &triage_check(
             "[ -e notes/a.md ] && [ -e notes/c.md ]",
-            &failing_test("moai::card", "card_land_batch_cli::together", "boom"),
+            &failing_test("moai::card", "shared::together", "boom"),
         ),
     );
     let r = result(&w.batch(&pairs(&cards), &check));
@@ -1023,13 +1037,14 @@ fn triage_pair_failure_drops_the_later_head_and_names_the_earlier() {
 #[test]
 fn triage_falls_back_to_halving_when_no_probe_names_a_head() {
     let w = World::new();
-    let cards = w.three(Some(1));
-    // `weird` is no test binary of this package: the probe cannot name its target.
+    let cards = w.heads_adding_at("tests/a/b/shared.rs", &["a", "bad", "c"]);
+    // `moai::a/b` is no test binary of this package, though its test file exists in the join:
+    // the probe cannot name its target.
     let check = w.script(
         "check.sh",
         &triage_check(
-            "[ -e notes/poison.md ]",
-            &failing_test("weird", "the_test", "boom"),
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::a/b", "shared::the_test", "boom"),
         ),
     );
     let r = result(&w.batch(&pairs(&cards), &check));
@@ -1041,8 +1056,12 @@ fn triage_falls_back_to_halving_when_no_probe_names_a_head() {
     assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
     let fallback = r["runs"][0]["triage"]["fallback"].as_str().unwrap();
     assert!(fallback.contains("cannot name"), "{fallback}");
-    // The halving of today: the whole set, its first half, the first head alone, then the rest.
-    assert_eq!(w.ranges().len(), 6, "{:?}", w.ranges());
+    assert!(
+        r["runs"][0]["triage"]["probes"]
+            .as_array()
+            .is_none_or(|p| p.is_empty()),
+        "no probe ran: {r}"
+    );
 }
 
 /// REQ-8: every single and every pair passes, so no head is named and the halving goes on.
@@ -1055,7 +1074,7 @@ fn triage_falls_back_when_every_single_and_pair_passes() {
         "check.sh",
         &triage_check(
             "[ -e notes/a.md ] && [ -e notes/b.md ] && [ -e notes/c.md ] && [ -e notes/d.md ]",
-            &failing_test("moai::card", "card_land_batch_cli::all_four", "boom"),
+            &failing_test("moai::card", "shared::all_four", "boom"),
         ),
     );
     let r = result(&w.batch(&pairs(&cards), &check));

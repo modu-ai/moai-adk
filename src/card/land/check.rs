@@ -29,6 +29,7 @@ use crate::ledger::workflow::{self, VerdictEvent};
 use crate::trailers;
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
@@ -766,39 +767,28 @@ pub(super) fn machine_failures(log: &str, failed: &[(String, String)]) -> Vec<(S
         .collect()
 }
 
-/// The cargo arguments that build and run exactly the test binaries of `failed`
-/// (SPEC-20261211-land-batch-triage REQ-4): `--lib` for the library's own tests of the package,
-/// `--test <name>` for `moai::<name>`, `--bin <name>` for `moai::bin/<name>`. `None` when a
-/// binary has no such form, so the batch does not guess which target to run.
-pub(super) fn probe_targets(failed: &[(String, String)]) -> Option<Vec<String>> {
-    let mut targets: Vec<String> = Vec::new();
+/// The test targets a probe selects so that it runs the binaries of `failed`
+/// (SPEC-20261211-land-batch-triage REQ-4): the name of `moai::<name>` is a target of its own. The
+/// library and the one binary that runs tests (`moai` and `moai::bin/<name>`) run in every check,
+/// so they add no name. `None` when a binary has no such form, so the batch does not guess which
+/// target to run.
+pub(super) fn probe_targets(failed: &[(String, String)]) -> Option<BTreeSet<String>> {
+    let mut targets: BTreeSet<String> = BTreeSet::new();
     for (binary, _) in failed {
-        let args: Vec<String> = match binary.split_once("::") {
-            None if binary == "moai" => vec!["--lib".to_string()],
+        match binary.split_once("::") {
+            None if binary == "moai" => {}
             Some(("moai", rest)) => match rest.strip_prefix("bin/") {
-                Some(bin) if !bin.is_empty() => vec!["--bin".to_string(), bin.to_string()],
+                Some(bin) if !bin.is_empty() => {}
                 Some(_) => return None,
                 None if !rest.is_empty() && !rest.contains(['/', ':']) => {
-                    vec!["--test".to_string(), rest.to_string()]
+                    targets.insert(rest.to_string());
                 }
                 None => return None,
             },
             _ => return None,
-        };
-        for pair in args.chunks(if args[0] == "--lib" { 1 } else { 2 }) {
-            let text = pair.join(" ");
-            if !targets.contains(&text) {
-                targets.push(text);
-            }
         }
     }
-    targets.sort();
-    Some(
-        targets
-            .iter()
-            .flat_map(|t| t.split(' ').map(String::from))
-            .collect(),
-    )
+    Some(targets)
 }
 
 /// The paths `head` changed since it left `tip`: against the merge base, so what the tip changed
@@ -843,6 +833,20 @@ fn test_file(project: &Path, commit: &str, binary: &str, test: &str) -> Option<S
         }
     }
     candidates.into_iter().find(|path| exists(path))
+}
+
+/// Whether every test of `failed` belongs to a file of `commit` that [`test_file`] finds. A log
+/// with a test that belongs to no file is no estimate, and the batch halves the set as before
+/// (SPEC-20261206-batch-landing-reuse REQ-12): the triage asks no probe about it either.
+pub(super) fn every_test_has_a_file(
+    project: &Path,
+    commit: &str,
+    failed: &[(String, String)],
+) -> bool {
+    !failed.is_empty()
+        && failed
+            .iter()
+            .all(|(binary, test)| test_file(project, commit, binary, test).is_some())
 }
 
 /// The one head that every failing test points at, or `None`. A test points at a head when the
@@ -944,16 +948,9 @@ error: test run failed\n";
         ];
         let got = probe_targets(&failed).unwrap();
         assert_eq!(
-            got,
-            [
-                "--bin",
-                "moai",
-                "--lib",
-                "--test",
-                "card",
-                "--test",
-                "go_mcp_cli"
-            ]
+            got.into_iter().collect::<Vec<_>>(),
+            ["card", "go_mcp_cli"],
+            "the library and the binary run in every check and add no name"
         );
         assert_eq!(probe_targets(&[test("other::x", "t")]), None);
         assert_eq!(probe_targets(&[test("weird", "t")]), None);

@@ -297,7 +297,7 @@ fn probe(
     check_cmd: Option<&Path>,
     tip: &str,
     items: &[&Item],
-    targets: &[String],
+    targets: &BTreeSet<String>,
     seq: usize,
 ) -> Result<Probed, String> {
     let owned: Vec<Item> = items.iter().map(|i| (*i).clone()).collect();

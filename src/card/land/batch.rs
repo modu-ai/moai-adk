@@ -965,66 +965,32 @@ pub(super) struct ProbeRun {
 }
 
 impl Checker<'_> {
-    /// Runs the test binaries `targets` on `join` in the private worktree of the batch, which
-    /// moves to the join like for a check (REQ-4). A probe is not a check: it runs no other step,
-    /// records nothing, and its result never stands for a landing (D-5). The check program of
-    /// the test seam gets the range as for a check, since it cannot be narrowed. `Err` means the
-    /// probe could not start.
+    /// Runs the check with the test targets `targets` on `join` in the private worktree of the
+    /// batch, which moves to the join like for a check (REQ-4, REQ-11): the delta run of
+    /// SPEC-20261210-land-delta with a selection of nothing but those targets, so the one
+    /// process this file starts is still the check program and the in-process check does the
+    /// rest. A probe is no landing check: its result drops a head and never stands for a
+    /// landing (D-5), and it records no full-set row. `Err` means the probe could not start.
     pub(super) fn probe(
         &mut self,
         check: Option<&Path>,
         tip: &str,
         join: &str,
         seq: usize,
-        targets: &[String],
+        targets: &BTreeSet<String>,
     ) -> Result<ProbeRun> {
-        if check.is_some() {
-            let run = self.run(check, tip, join, seq, None)?;
-            let text = check::failure_text(run.logs.as_deref(), &run.log).unwrap_or_default();
-            return Ok(ProbeRun {
-                exit: run.exit,
-                text,
-            });
-        }
-        let base = self.project.join("target").join("land-batch");
-        std::fs::create_dir_all(&base)
-            .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
-        if self.slot.is_none() {
-            self.take_slot(&base, join)?;
-        }
-        let work = self.place(&base, join, seq)?;
-        let log = base.join(format!("probe-{}-{seq}.log", short(join)));
-        let file = std::fs::File::create(&log)
-            .map_err(|e| format!("cannot write {}: {e}", log.display()))?;
-        let again = file.try_clone().map_err(|e| format!("{e}"))?;
-        let threads = crate::heavy_slot::parallelism_here(1).test_threads;
-        let status = Command::new("cargo")
-            .current_dir(&work)
-            .args([
-                "nextest",
-                "run",
-                "--locked",
-                "--offline",
-                "--no-fail-fast",
-                "--retries",
-                "2",
-                "--flaky-result",
-                "pass",
-                "--no-tests=pass",
-                "--profile",
-                "fast",
-                "-j",
-            ])
-            .arg(threads.to_string())
-            .args(targets)
-            .stdin(Stdio::null())
-            .stdout(file)
-            .stderr(again)
-            .status()
-            .map_err(|e| format!("cargo cannot run: {e}"))?;
-        let text = check::failure_text(None, &log).unwrap_or_default();
+        let selection = crate::check_affected::Selection {
+            rust: targets.clone(),
+            scans: crate::check_affected::Scans::None,
+            areas: std::collections::BTreeMap::new(),
+            units: Vec::new(),
+            whole: BTreeSet::new(),
+            lib_tests: BTreeSet::new(),
+        };
+        let run = self.run(check, tip, join, seq, Some(&selection))?;
+        let text = check::failure_text(run.logs.as_deref(), &run.log).unwrap_or_default();
         Ok(ProbeRun {
-            exit: status.code().unwrap_or(1),
+            exit: run.exit,
             text,
         })
     }
@@ -1417,10 +1383,59 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                     ));
                     continue 'outer;
                 }
-                // REQ-4 to REQ-8: the failing tests name the head before the set is halved. The
-                // run of the estimate below (`aside`) is no join failure of its own.
+                if let Some(cut) = aside.take() {
+                    // The set without the suspect failed too: the suspect is not the cause alone.
+                    // It goes back and the set it was cut from is halved (REQ-12).
+                    set = cut.before;
+                    set.truncate(set.len().div_ceil(2));
+                    continue;
+                }
+                let estimate = failed_logs
+                    .as_deref()
+                    .and_then(check::failed_tests_in)
+                    .and_then(|failed| {
+                        let heads: Vec<(String, Vec<String>)> = set
+                            .iter()
+                            .map(|i| {
+                                Some((
+                                    i.name.clone(),
+                                    check::head_paths(project, &tip, &i.head).ok()?,
+                                ))
+                            })
+                            .collect::<Option<_>>()?;
+                        check::suspect_of(project, &last, &failed, &heads)
+                    });
+                if let Some(found) = estimate {
+                    if let Some(item) = set.iter().find(|i| i.name == found.card).cloned() {
+                        let before = set.clone();
+                        set.retain(|i| i.name != found.card);
+                        aside = Some(Cut {
+                            item,
+                            test: found.test,
+                            file: found.file,
+                            before,
+                        });
+                        continue;
+                    }
+                }
+                // REQ-4 to REQ-8: no one head owns the failing tests' files, so the failing tests
+                // themselves name the head before the set is halved. The suspect above costs one
+                // check, a probe per head more, so the suspect keeps its place where it names a
+                // head (SPEC-20261206-batch-landing-reuse REQ-11 to REQ-13 stay as they were).
                 if aside.is_none() {
-                    if let Some(text) = failure.as_deref() {
+                    // A log that names no failing test, or a failing test that belongs to no file,
+                    // is no estimate and has nothing to ask a probe about: the set is halved as
+                    // before (REQ-9).
+                    let named = failure.as_deref().filter(|t| {
+                        let failed = check::failed_tests(t);
+                        let machine = check::machine_failures(t, &failed);
+                        let heads: Vec<_> = failed
+                            .into_iter()
+                            .filter(|f| !machine.contains(f))
+                            .collect();
+                        check::every_test_has_a_file(project, &last, &heads)
+                    });
+                    if let Some(text) = named {
                         match triage::triage(
                             &mut checker,
                             project,
@@ -1459,41 +1474,6 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 }
                             }
                         }
-                    }
-                }
-                if let Some(cut) = aside.take() {
-                    // The set without the suspect failed too: the suspect is not the cause alone.
-                    // It goes back and the set it was cut from is halved (REQ-12).
-                    set = cut.before;
-                    set.truncate(set.len().div_ceil(2));
-                    continue;
-                }
-                let estimate = failed_logs
-                    .as_deref()
-                    .and_then(check::failed_tests_in)
-                    .and_then(|failed| {
-                        let heads: Vec<(String, Vec<String>)> = set
-                            .iter()
-                            .map(|i| {
-                                Some((
-                                    i.name.clone(),
-                                    check::head_paths(project, &tip, &i.head).ok()?,
-                                ))
-                            })
-                            .collect::<Option<_>>()?;
-                        check::suspect_of(project, &last, &failed, &heads)
-                    });
-                if let Some(found) = estimate {
-                    if let Some(item) = set.iter().find(|i| i.name == found.card).cloned() {
-                        let before = set.clone();
-                        set.retain(|i| i.name != found.card);
-                        aside = Some(Cut {
-                            item,
-                            test: found.test,
-                            file: found.file,
-                            before,
-                        });
-                        continue;
                     }
                 }
                 set.truncate(set.len().div_ceil(2));
