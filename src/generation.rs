@@ -406,7 +406,7 @@ fn manifest_value(root: &Path) -> Result<Value> {
                 .map_err(|_| "generation manifest unreadable; inspect before generating".into())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
-        Err(e) => Err(format!("target metadata unavailable ({e})")),
+        Err(e) => Err(crate::apply::metadata_unavailable(&e, &path)),
     }
 }
 
@@ -875,9 +875,7 @@ fn plan_filtered(
     retired_note: Option<String>,
 ) -> Result<GenerationPlan> {
     validate(&request)?;
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     let agents_request = AgentsRequest {
         protocol_version: 1,
         language: request.language.clone(),
