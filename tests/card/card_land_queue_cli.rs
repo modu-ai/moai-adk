@@ -1,5 +1,5 @@
 //! `moai card land-queue` (SPEC-20261207-lean-checks-auto-landing REQ-4 to REQ-8): the leader's
-//! one command picks the heads of the cards in review, groups them 2 to 4 at a time and lands each
+//! one command picks the heads of the cards in review, groups them 2 to 8 at a time and lands each
 //! group through the batch. The tests run the real binary on a temporary project, a temporary
 //! HOME and a recording check script; the integration branch is a local ref of the fixture and no
 //! user state is read or written.
@@ -236,7 +236,7 @@ fn only_the_leader_runs_it() {
     }
 }
 
-/// A head that qualifies alone has no partner: a batch is 2 to 4 heads and a single landing skips
+/// A head that qualifies alone has no partner: a batch is 2 to 8 heads and a single landing skips
 /// the wide check, so it waits and is named.
 #[test]
 fn a_single_head_waits_for_a_partner() {
@@ -266,17 +266,35 @@ fn nothing_in_review_lands_nothing_and_says_so() {
     );
 }
 
-/// Five heads are two groups of 3 and 2, never 4 and 1: each group runs its own check.
+/// Five heads fit one batch of up to 8: one group, one check.
 #[test]
-fn five_heads_land_as_a_group_of_three_and_a_group_of_two() {
+fn five_heads_land_as_one_group() {
     let w = World::new();
     let cards = many(&w, 5);
     let check = w.script("check.sh", CHECK);
     let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
     let groups = r["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "{r}");
+    assert_eq!(groups[0]["cards"].as_array().unwrap().len(), 5, "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        cards.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert_eq!(w.ranges().len(), 1, "one check for the one group");
+}
+
+/// Nine heads exceed one batch of 8: two groups of 5 and 4, never 8 and 1, each with its own check.
+#[test]
+fn nine_heads_land_as_a_group_of_five_and_a_group_of_four() {
+    let w = World::new();
+    let cards = many(&w, 9);
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    let groups = r["groups"].as_array().unwrap();
     assert_eq!(groups.len(), 2, "{r}");
-    assert_eq!(groups[0]["cards"].as_array().unwrap().len(), 3, "{r}");
-    assert_eq!(groups[1]["cards"].as_array().unwrap().len(), 2, "{r}");
+    assert_eq!(groups[0]["cards"].as_array().unwrap().len(), 5, "{r}");
+    assert_eq!(groups[1]["cards"].as_array().unwrap().len(), 4, "{r}");
     assert_eq!(
         names(&r["landed"]),
         cards.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),

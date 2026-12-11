@@ -1,4 +1,4 @@
-//! `moai card land-batch` (SPEC-20261124-card-select-batch-land): 2 to 4 audited heads are joined
+//! `moai card land-batch` (SPEC-20261124-card-select-batch-land): 2 to 8 audited heads are joined
 //! one after another onto the integration tip, the wide check runs once on the last join in a
 //! private worktree, and each head lands through [`super::land`] in the given order.
 //!
@@ -65,8 +65,8 @@ mod triage;
 
 type Result<T> = std::result::Result<T, String>;
 
-/// The most heads one batch lands (the card says 2 to 4).
-pub const MAX_HEADS: usize = 4;
+/// The most heads one batch lands (the card says 2 to 8).
+pub const MAX_HEADS: usize = 8;
 
 /// The most times a passing check is thrown away because the integration branch moved before the
 /// heads landed. Every re-run is a cold build, so a branch that moves after each check ends the
