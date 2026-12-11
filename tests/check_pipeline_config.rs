@@ -3,9 +3,16 @@
 //! operation page of `check` describes the stop before the heavy steps (REQ-10). Everything
 //! runs in temporary folders or reads files of this repository; the real HOME is never used.
 mod common;
+// C-985: the self-check test below starts `bash tools/self_check.sh`; the Windows runner has only
+// the WSL launcher for `bash` ("no installed distributions"), so that test, its helper and the
+// imports only it uses are `cfg(unix)`.
+#[cfg(unix)]
 use common::git::{git_ok, git_raw};
+#[cfg(unix)]
 use common::CleanEnv;
-use std::{fs, path::Path, path::PathBuf, process::Command};
+#[cfg(unix)]
+use std::process::Command;
+use std::{fs, path::Path, path::PathBuf};
 
 fn repo_path(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
@@ -34,6 +41,7 @@ fn the_cargo_config_turns_incremental_off() {
 }
 
 /// A PATH with the real `git` and the system tools only.
+#[cfg(unix)]
 fn path_with_git() -> String {
     let dir = common::git::git_executable()
         .parent()
@@ -46,6 +54,7 @@ fn path_with_git() -> String {
 /// no `origin`, the self check without `SELF_CHECK_BASE` runs its diff check against that
 /// branch: a trailing space committed on top of it fails the check (exit 2 of `git diff
 /// --check`), where an unresolved base would make it `not_run` (REQ-9).
+#[cfg(unix)]
 #[test]
 fn the_self_check_base_is_the_local_integration_branch() {
     let dir = tempfile::tempdir().unwrap();
