@@ -26,3 +26,8 @@ mutate_runner = ["mutate", "runner", "smoke"]
 # targets of their own: one process runs a whole area crate, and these would leak into its modules.
 [solo]
 files = ["card_cleanup_outbox_cli", "commit_identity_guard_2878", "update_switch_layer", "worktree_place_cli"]
+
+# Area crates whose modules run each test in a re-exec of their own binary (current_exe), so the
+# process state a test changes dies with the child; the solo rule lets a module with that re-exec through.
+[isolated]
+areas = ["mutate_runner"]

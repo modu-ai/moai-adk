@@ -26,6 +26,8 @@ const AREAS: [&str; 9] = [
 struct Table {
     areas: BTreeMap<String, Vec<String>>,
     solo: Vec<String>,
+    /// Area crates whose modules run each test in a re-exec of their own test binary.
+    isolated: Vec<String>,
 }
 
 fn strings(array: &toml_edit::Array, what: &str) -> Result<Vec<String>, String> {
@@ -63,9 +65,23 @@ fn parse_table(text: &str) -> Result<Table, String> {
     let solo = doc["solo"]["files"]
         .as_array()
         .ok_or("areas.toml has no [solo] files array")?;
+    let mut isolated = Vec::new();
+    if let Some(item) = doc.get("isolated") {
+        let array = item
+            .get("areas")
+            .and_then(|v| v.as_array())
+            .ok_or("areas.toml: [isolated] needs an `areas` array")?;
+        isolated = strings(array, "isolated areas")?;
+        for name in &isolated {
+            if !areas.contains_key(name) {
+                return Err(format!("areas.toml: isolated area `{name}` is not an area"));
+            }
+        }
+    }
     Ok(Table {
         areas,
         solo: strings(solo, "solo files")?,
+        isolated,
     })
 }
 
@@ -299,6 +315,12 @@ fn solo_violations(root: &Path, table: &Table) -> Vec<String> {
         for stem in area_modules(root, &area) {
             let path = root.join(format!("tests/{area}/{stem}.rs"));
             let text = fs::read_to_string(&path).unwrap_or_default();
+            // An isolated area runs every test in a re-exec of its own binary, so the process
+            // state a test changes dies with that child; only a module that shows the re-exec
+            // (`current_exe`) is let through, so a plain call in it is still refused.
+            if table.isolated.contains(&area) && text.contains("current_exe") {
+                continue;
+            }
             for (n, line) in text.lines().enumerate() {
                 if line.trim_start().starts_with("//") {
                     continue;
@@ -646,4 +668,33 @@ fn solo_rejects_a_missing_solo_file_and_a_global_state_call_in_a_module() {
     assert!(violations
         .iter()
         .any(|v| v.contains("tests/repo/git_a.rs:1")));
+}
+
+#[test]
+fn an_isolated_area_lets_only_a_module_with_the_reexec_through() {
+    let call = ["std::env::set_", "var(\"A\", \"b\");"].concat();
+    let isolated_table = format!("{TABLE}[isolated]\nareas = [\"repo\"]\n");
+    let reexec = format!("fn f() {{ std::env::current_exe(); {call} }}\n");
+    let plain = format!("fn f() {{ {call} }}\n");
+    let files = [
+        ("tests/areas.toml", isolated_table.as_str()),
+        ("tests/git_solo.rs", ""),
+        ("tests/repo/main.rs", "mod git_a;\nmod git_b;\n"),
+        ("tests/repo/git_a.rs", reexec.as_str()),
+        ("tests/repo/git_b.rs", plain.as_str()),
+    ];
+    let tree = plant(&files);
+    let table = load_table(tree.path()).unwrap();
+    assert_eq!(table.isolated, ["repo"]);
+    let violations = solo_violations(tree.path(), &table);
+    assert_eq!(violations.len(), 1, "{violations:?}");
+    assert!(
+        violations[0].contains("tests/repo/git_b.rs:1"),
+        "{violations:?}"
+    );
+    // The real table isolates exactly the mutation runner crate.
+    assert_eq!(real_table().isolated, ["mutate_runner"]);
+    // An isolated name that is no area is refused.
+    let bad = format!("{TABLE}[isolated]\nareas = [\"nowhere\"]\n");
+    assert!(parse_table(&bad).is_err());
 }
