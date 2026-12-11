@@ -707,7 +707,10 @@ fn plan_restores(
 /// A path under the Go `.moai/` (relative to it) that is never restored, whoever wrote it: the
 /// three Go markers, whose restore would make the new `.moai/` read as the Go generation again
 /// (`state_root`), the Go tool's update lock (its process lock: the update reports a dead one as a
-/// leftover fact and expects it to stay in the Go backup), and the Go tool's own backups folder.
+/// leftover fact and expects it to stay in the Go backup), the Go tool's own backups folder, and
+/// the receipts folder — a go-settings receipt under the Go folder is carried into the new
+/// `.moai/` by one rename instead and is never a restore candidate
+/// (SPEC-20261210-update-go-settings-no-moai-cli REQ-11, D-2).
 fn restore_excluded(rel: &str) -> bool {
     const NEVER_RESTORED: [&str; 4] = [
         "manifest.json",
@@ -715,7 +718,8 @@ fn restore_excluded(rel: &str) -> bool {
         "config/sections/system.yaml",
         ".update.lock",
     ];
-    NEVER_RESTORED.contains(&rel) || rel.split('/').next() == Some("backups")
+    NEVER_RESTORED.contains(&rel)
+        || matches!(rel.split('/').next(), Some("backups") | Some("receipts"))
 }
 
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {
@@ -5261,6 +5265,38 @@ fn apply_moving_folder(
             );
         }
     };
+    // 2b. A receipt folder the go-settings clean-up kept inside the Go folder (a project whose
+    //     earlier state folder never existed) is carried into the new `.moai/` by one rename
+    //     (SPEC-20261210-update-go-settings-no-moai-cli REQ-4, D-2). The name is never
+    //     overwritten: when `.moai/receipts` exists the folder stays in the backup and the row
+    //     records `moved` false, which the revert plan reads as `skip` — that folder rides back
+    //     with the Go folder.
+    progress.step = "carry the receipt folder";
+    let carried_to = format!("{MOAI_DIR}/receipts");
+    if fs::symlink_metadata(project.join(&go_backup).join("receipts")).is_ok_and(|m| m.is_dir()) {
+        let moved = if fs::symlink_metadata(project.join(&carried_to)).is_ok() {
+            false
+        } else {
+            move_folder(
+                &project.join(&go_backup).join("receipts"),
+                &project.join(&carried_to),
+            )?;
+            true
+        };
+        receipt.moves.insert(
+            1,
+            Moved {
+                path: carried_to,
+                kind: "carried".into(),
+                moved,
+                ..Moved::default()
+            },
+        );
+        saved = save_receipt(project, MOAI_DIR, &receipt, Some(&saved))?;
+    }
+    // @cc:careful the carry above must stay ahead of the go_backup tree digest below: the
+    // folder row's digest pins the backup without the receipt, and a digest taken before the
+    // carry makes every later revert read the folder row as `missing`.
     crate::update::test_fault("go_state_before_ignore")
         .and_then(|_| keep_backups_out_of_git(project, MOAI_DIR))
         .map_err(|e| {
@@ -5701,6 +5737,9 @@ fn read_receipt(project: &Path, backup: &str) -> Result<(Receipt, Vec<u8>, Strin
                     .strip_prefix(&format!("{LEGACY_ROOT}/"))
                     .is_some_and(|e| STATE_ENTRIES.contains(&e))
         }
+        // The carried receipt folder is exactly the new `.moai/`'s receipts place, and only a
+        // Go-folder move carries one (SPEC-20261210-update-go-settings-no-moai-cli D-2).
+        "carried" => !go_folder || m.path != format!("{MOAI_DIR}/receipts"),
         _ => true,
     }) {
         return Err("receipt holds an entry of the wrong kind; refused".into());
@@ -5999,6 +6038,38 @@ pub fn revert_plan(project: &Path, backup: &str) -> Result<RevertPlan> {
                     "skip"
                 }
             }
+            "carried" => {
+                // The receipt folder the apply carried out of the Go backup: the undo puts it
+                // back by the same one rename. `carried_here` is `.moai/receipts`, `in_backup`
+                // the same folder inside the Go backup.
+                let src = format!("{}/receipts", receipt.go_backup);
+                let carried_here = fs::symlink_metadata(project.join(&m.path)).is_ok()
+                    || linked_component(&project, &m.path);
+                let in_backup = !linked_component(&project, &src)
+                    && fs::symlink_metadata(project.join(&src)).is_ok();
+                if carried_here && in_backup {
+                    if m.moved {
+                        // Both places: the undo's destination is taken; never merged.
+                        "conflict"
+                    } else {
+                        // The apply skipped the carry because the name was taken: the folder in
+                        // the backup rides back with it, and the folder at `.moai/receipts` is
+                        // not this row's.
+                        "skip"
+                    }
+                } else if carried_here {
+                    // Also when the receipt missed the save: the disk says where it is.
+                    "restore"
+                } else if in_backup {
+                    // Still in the backup (never carried, or an earlier revert already put it
+                    // back): it rides back with the Go folder.
+                    "skip"
+                } else if m.moved {
+                    "missing"
+                } else {
+                    "skip"
+                }
+            }
             _ => {
                 let here = fs::symlink_metadata(project.join(&m.path));
                 let linked = linked_component(&project, &m.path);
@@ -6283,7 +6354,18 @@ pub fn revert(
     // Entries and files first, the folder last.
     for (path, entry) in restores.iter().filter(|(_, m)| m.kind != "folder") {
         let kind = &entry.kind;
-        if kind == "state" || kind == "aside" {
+        if kind == "carried" {
+            // The carried receipt folder goes back into the Go backup by the same one rename,
+            // so the go-settings revert finds it once the Go folder is renamed back
+            // (SPEC-20261210-update-go-settings-no-moai-cli REQ-5). This runs before the
+            // `.moai/` set-aside rename below, and never overwrites: the plan has already
+            // refused while a folder is still at the backup place.
+            refuse_linked(&project, path)?;
+            move_folder(
+                &project.join(path),
+                &project.join(format!("{}/receipts", receipt.go_backup)),
+            )?;
+        } else if kind == "state" || kind == "aside" {
             let entry = path
                 .strip_prefix(&format!("{LEGACY_ROOT}/"))
                 .ok_or("state entry outside the earlier root")?;
