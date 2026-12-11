@@ -385,3 +385,29 @@ fn ac4_the_answer_says_whether_agent_teams_are_on() {
     assert_eq!(on["teams"]["enabled"], json!(true), "{on}");
     assert!(on["teams"].get("how").is_none(), "{on}");
 }
+
+// ---- ac8: the help ---------------------------------------------------------------------------
+
+/// AC-8 (REQ-11): the help names the tier limit, the refusals, the `teams` field and the leader
+/// and agent mode guidance.
+#[test]
+fn ac8_the_help_names_the_limits_the_refusals_and_the_guidance() {
+    let w = World::new();
+    let out = w.run(None, None, &["card", "review-brief", "--help"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    // The help wraps its lines; compare words, not line breaks.
+    let help = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for phrase in [
+        "tier of 0 or 1",
+        "never read from a note",
+        "leader_registered",
+        "teams.enabled",
+        "moai cc -l",
+        "moai cc -a",
+    ] {
+        assert!(help.contains(phrase), "the help lacks `{phrase}`: {help}");
+    }
+}

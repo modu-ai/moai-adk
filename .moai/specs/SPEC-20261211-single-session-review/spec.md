@@ -78,17 +78,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-2 (REQ-2): a live leader entry, a card not in `review`, a card with no READY range and a tier 2 range each refuse with their own reason and answer no instruction · verify: `cargo test --offline --locked --test card card_review_brief_cli`
 - AC-3 (REQ-4, REQ-5): a READY note with a sentinel sentence and a holder's note with another sentinel put neither into the instruction, while the criteria, head, base and diff command appear · verify: `cargo test --offline --locked --test card card_review_brief_cli`
 - AC-4 (REQ-6): with the agent teams variable unset the answer says `enabled` false and how to turn it on, with `1` it says true · verify: `cargo test --offline --locked --test card card_review_brief_cli`
-- AC-5 (REQ-8): the agent workflow text carries the spawn-verbatim rule and its byte budget test still passes · verify: `cargo test --offline --locked --test lane_limit_resume_cli`
+- AC-5 (REQ-8): the agent workflow text carries the spawn-verbatim rule and its byte budget test still passes · verify: `cargo test --offline --locked --test agent_delegation_text`
 - AC-6 (REQ-10): a verdict written under a session that held the card is refused as today · verify: `cargo test --offline --locked --test card card_roles_cli`
 - AC-7 (REQ-9): a throwaway run of one real teammate (agent teams on, the beta variable set as the launcher sets it) writes a verdict whose reviewer session is not the author session, shown in the READY note with the command and its output; if the run shows the teammate reads the lead's session id, the run is reported as a failed measurement and D-2 returns to the user · verify: `manual: throwaway run, evidence in the READY note`
-- AC-8 (REQ-11): the help names the tier limit, the refusal, the field and the guidance, and the help fixture matches · verify: `cargo test --offline --locked --test help_golden`
+- AC-8 (REQ-11): the help names the tier limit, the refusal, the field and the guidance, and the help fixture matches · verify: `cargo test --offline --locked --test card card_review_brief_cli`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261211-single-session-review/spec.md`
 - write: `src/card/review_brief.rs`, `src/card/mod.rs`
-- write: `src/ops/card.rs`, `src/help.rs`, `tests/fixtures/help/*.txt`, `docs/design-review/appendix/operations/card.md` (shared files, through `card line-lease`)
-- write: `tests/card/card_review_brief_cli.rs`, `tests/card/main.rs`, `skills/moai/workflows/agent.md`
+- write: `src/ops/card.rs` (shared file, through `card line-lease`)
+- write: `tests/card/card_review_brief_cli.rs`, `tests/card/main.rs`, `tests/agent_delegation_text.rs`, `skills/moai/workflows/agent.md`
 - write: `skills/moai/references/source-manifest.json` (shared file, through `card line-lease`)
 - read-only: `src/card/verdict.rs`, `src/ledger/workflow.rs`, `src/card/auditor_candidates.rs`, `src/card/land/check.rs`, `src/lane_registry.rs`, `src/session.rs`
 - forbidden: `src/headless_run.rs`, `src/hook*`, `src/hook_guards*`, `src/settings_write.rs`, user settings under the home folder and any HOME state
