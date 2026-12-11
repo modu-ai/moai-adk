@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261211-candidate-os-check
 title: "카드 검사를 랜딩 전에 Windows·macOS 러너에서 한 번: candidate-os/** 푸시 워크플로와 card ci-check --os"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+approval:
+  by: user
+  at: 2026-12-11
+  basis: "리더의 USER-DECISION 노트 14488(결정 로그 214행): 사용자가 리더 채팅에서 직접 '승인'을 골랐어요(2026-12-11 11:21 KST). 승인 digest는 리더가 head 92c1ef08f9692d7784cf650fdd84817779bcdd9c에서 `moai spec show`로 직접 읽은 값이에요"
+  digest: "sha256:0e806540e69f09f0fc1e544b919e9cf64b628cd8e0b6d37a9228ce03bd824cd9"
 ---
 
 # 카드 검사를 랜딩 전에 Windows·macOS 러너에서 한 번: candidate-os/** 푸시 워크플로와 card ci-check --os
@@ -86,6 +91,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 저장소가 비공개로 바뀌면 분당 비용이 Windows 약 1.7배, macOS 약 10배(Linux 대비, 문서 요율에서 제가 계산한 값)예요. 그때 이 길을 다시 판단해요.
 - 푸시는 사람 세션의 토큰으로만 워크플로를 시작해요. 워크플로 자신의 토큰이 한 푸시는 시작하지 않아요.
 - `.github/workflows`와 `src/card`가 tier 2 바닥 경로예요(확인은 `moai bundle check`로). 겹침: 그 SPEC의 랜딩 순서와 조인은 리더 몫이에요.
+
+## Interview
+
+- Q1: 설계(`candidate/os-…` 푸시, Windows·macOS에서 head와 base 비교, 새 실패만 보고)를 승인하나요? → A: 승인(사용자가 리더 채팅에서 직접 골랐어요, 2026-12-11 11:21 KST, 결정 로그 214행).
+- Q2: OS 결과를 증거로만 두고 게이트 수신증은 바꾸지 않는 점(D-3)을 그대로 두나요? → A: 그대로 둬요. 같은 승인에 포함됐어요.
+- Q3: 구현은 언제 시작하나요? → A: 승인 뒤에도 카드 검사 Actions SPEC이 랜딩되기 전에는 PLAN 읽기까지만 해요(리더 지시 2026-12-11).
 
 ## Decisions
 
