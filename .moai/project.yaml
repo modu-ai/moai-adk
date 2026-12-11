@@ -39,7 +39,8 @@
   },
   "work_flow": {
     "flow": "next-flow",
-    "integration_branch": "NeXT"
+    "integration_branch": "NeXT",
+    "full_set_every": 12
   },
   "remote_copy": true,
   "decisions": [
