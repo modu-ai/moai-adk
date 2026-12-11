@@ -165,7 +165,8 @@ struct LaunchOpts {
     /// mode its own settings choose. Without it a launch starts in the mode of its host: `cc` in
     /// auto mode (`--permission-mode auto`), `glm` in the bypass
     /// (`--dangerously-skip-permissions`); the user setting `launcher.role_access` sets `auto`,
-    /// `full` or `prompt` for every launch.
+    /// `full` or `prompt` for a plain launch (`glm` never uses auto mode, and `-l`/`-a` start in
+    /// the bypass whatever it holds).
     #[arg(long)]
     permissions: bool,
     /// Continue an existing conversation instead of opening a new one: `-r <id>` (or `--resume

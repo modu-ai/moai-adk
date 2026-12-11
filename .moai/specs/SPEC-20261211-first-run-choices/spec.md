@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261211-first-run-choices
 title: "Ask the permission mode once, when the model step opens, and keep glm in the bypass"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-11
+approval:
+  by: user
+  at: 2026-12-11
+  basis: "사용자 선택 '승인 (Recommended)'(2026-12-11 15:00 KST, 리더 채팅), 결정 로그 230행(rev 1 승인 227행을 대신해요), 리더의 USER-DECISION 노트"
+  digest: "sha256:49a23f750d0c02571ea4f1c57dc8aaca6689d3d9d833618a78cdbcb22622562d"
 ---
 
 # Ask the permission mode once, when the model step opens, and keep glm in the bypass
@@ -43,9 +48,11 @@ created: 2026-12-11
 
 - Q1: 모델 단계에 권한 모드 질문을 더하고 glm은 항상 권한 우회로 두는 이 SPEC을 승인할까요? → A: "승인 (Recommended)"(사용자 선택 2026-12-11 14:29 KST, 결정 로그 227행; 승인 digest는 리더가 head 90af749699080caf4efb136ac2a2b94acee3e420에서 `moai spec show`로 읽은 `sha256:8286c2a0c035d2353234042802a3bc2abaa243f9abc7534766e49ea7aea287bb`).
 
+- Q2: 역할 실행 `-l`·`-a`가 `launcher.role_access`를 따를까요, 계속 권한 우회일까요? → A: "역할 실행은 계속 우회"(사용자 선택 2026-12-11 14:55 KST, 결정 로그 229행). 고친 SPEC은 "승인"(2026-12-11 15:00 KST, 결정 로그 230행; 승인 digest는 리더가 head 4161f5d449f568b923f5da35ac3009e85dd87a7f에서 `moai spec show`로 읽은 `sha256:49a23f750d0c02571ea4f1c57dc8aaca6689d3d9d833618a78cdbcb22622562d`).
+
 ## Scope
 
-- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `skills/moai/references/internal/interview.md`, `tests/first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
+- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/main.rs`(`--permissions` 도움말 주석 한 문장만)와 `tests/fixtures/help/*.txt`, `skills/moai/references/internal/interview.md`(질문은 인터뷰가 아니라 모델 단계에서 물어 이번에는 고치지 않아요), `tests/first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`·`tests/launcher_permissions_setting.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
 
 ## Plan
 

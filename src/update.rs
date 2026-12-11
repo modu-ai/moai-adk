@@ -3591,15 +3591,21 @@ pub fn model_step_opens(scripted: bool, terminal: bool, wrote: bool, models_save
     !scripted && terminal && (wrote || !models_saved)
 }
 
-/// Whether the user launcher settings under `home` save at least one model setting
-/// (`launcher.models` is a non-empty object). A file that cannot be read, or whose `models` is
+/// Whether the user launcher settings under `home` are done for the model step: at least one
+/// model setting is saved (`launcher.models` is a non-empty object) and, when the Claude Code
+/// host is installed, the permission mode is answered (`launcher.role_access` is present;
+/// SPEC-20261211-first-run-choices REQ-8). A file that cannot be read, or whose `models` is
 /// not an object, counts as saved: a run with nothing to apply then does not force the step
 /// open over it and says nothing about the damage. It reads the file and never writes it.
 pub fn models_saved(home: &Path) -> bool {
     match crate::model_effort_questions::read_launcher(&crate::update_models::settings_path(home)) {
         Ok(launcher) => match launcher.get("models") {
             None => false,
-            Some(serde_json::Value::Object(models)) => !models.is_empty(),
+            Some(serde_json::Value::Object(models)) if models.is_empty() => false,
+            Some(serde_json::Value::Object(_)) => {
+                !(crate::model_effort_questions::access_unanswered(&launcher)
+                    && crate::update_models::installed_tools(home).contains(&"claude"))
+            }
             Some(_) => true,
         },
         Err(_) => true,

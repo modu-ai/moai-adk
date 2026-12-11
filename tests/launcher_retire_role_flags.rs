@@ -495,7 +495,9 @@ fn a_given_effort_and_permissions_win_over_the_host_defaults() {
     }
 }
 
-/// AC-16 (REQ-13): `launcher.role_access` decides both hosts over the host default.
+/// AC-16 (REQ-13): `launcher.role_access` decides both hosts over the host default, except that
+/// glm never starts in auto mode (user decision 175, SPEC-20261211-first-run-choices REQ-9): a
+/// saved `auto` is the bypass there.
 #[test]
 fn launcher_role_access_decides_both_hosts() {
     for (setting, bypass, mode) in [
@@ -507,6 +509,12 @@ fn launcher_role_access_decides_both_hosts() {
             r#"{{"launcher":{{"role_access":"{setting}"}}}}"#
         )));
         for host in ["cc", "glm"] {
+            let glm_auto = host == "glm" && setting == "auto";
+            let (bypass, mode) = if glm_auto {
+                (true, None)
+            } else {
+                (bypass, mode)
+            };
             let argv = argv_of(&fx.dry(&[host]));
             assert_eq!(
                 has_flag(&argv, BYPASS),

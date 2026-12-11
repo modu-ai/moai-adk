@@ -698,6 +698,9 @@ fn configured_access(
 ) -> Result<Access, String> {
     match launcher.and_then(|l| l.get("role_access")) {
         None => Ok(access_default(host)),
+        // User decision 175 (SPEC-20261211-first-run-choices REQ-9): the glm host never starts in
+        // auto mode, so a saved `auto` is the bypass there; only `prompt` keeps the prompts.
+        Some(Value::String(access)) if access == "auto" && host == "glm" => Ok(Access::Full),
         Some(Value::String(access)) if access == "auto" => Ok(Access::Auto),
         Some(Value::String(access)) if access == "full" => Ok(Access::Full),
         Some(Value::String(access)) if access == "prompt" => Ok(Access::Prompt),
@@ -977,15 +980,12 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
     }
     match r.access {
         Access::Auto => {
-            notes.push("--permission-mode auto: Claude Code's auto mode checks each tool call (the default of `moai cc` since user decision 2026-11-23; --permissions keeps the host's own mode, launcher.role_access sets the mode of every launch: auto, full or prompt)");
-            if r.host == "glm" {
-                notes.push("glm runs Claude Code behind the z.ai gateway: the auto mode classifier may show a billing notice, the project's online documentation names the setting (no setting is changed)");
-            }
+            notes.push("--permission-mode auto: Claude Code's auto mode checks each tool call (the default of `moai cc` since user decision 2026-11-23; --permissions keeps the host's own mode, launcher.role_access sets the mode of a plain launch: auto, full or prompt)");
             argv.push("--permission-mode".into());
             argv.push("auto".into());
         }
         Access::Full => {
-            notes.push("--dangerously-skip-permissions: every tool call runs without a permission prompt (the default of `moai glm` since user decision 2026-11-24, or launcher.role_access full for every launch; keep prompts with --permissions, pick auto with launcher.role_access auto)");
+            notes.push("--dangerously-skip-permissions: every tool call runs without a permission prompt (the default of `moai glm` since user decision 2026-11-24, or launcher.role_access full on `moai cc`; keep prompts with --permissions, pick auto on `moai cc` with launcher.role_access auto)");
             argv.push("--dangerously-skip-permissions".into());
         }
         // A role session without a flag (`--permissions`, `prompt`, the legacy `session`
@@ -1448,5 +1448,68 @@ mod glm_lane_env_tests {
         assert_eq!(token_of(&vault, Shell::Cmd), kept);
         assert_eq!(token_of(&vault, Shell::Posix), Some(None), "REQ-2");
         assert_eq!(token_of(&KeySource::Env, Shell::Posix), kept);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{configured_access, Access};
+    use serde_json::{json, Map, Value};
+
+    fn launcher(access: Option<&str>) -> Map<String, Value> {
+        let mut map = Map::new();
+        if let Some(access) = access {
+            map.insert("role_access".into(), json!(access));
+        }
+        map
+    }
+
+    /// SPEC-20261211-first-run-choices REQ-9: a saved `auto` or `full` is the bypass on the glm
+    /// host, and only `prompt` keeps the prompts there.
+    #[test]
+    fn glm_never_uses_auto_mode() {
+        for (saved, want) in [
+            (Some("auto"), Access::Full),
+            (Some("full"), Access::Full),
+            (Some("prompt"), Access::Prompt),
+            (None, Access::Full),
+        ] {
+            let l = launcher(saved);
+            assert_eq!(
+                configured_access("glm", Some(&l)).unwrap(),
+                want,
+                "{saved:?}"
+            );
+        }
+        assert_eq!(configured_access("glm", None).unwrap(), Access::Full);
+    }
+
+    /// REQ-10: a plain launch of the Claude host follows the saved value and starts in auto mode
+    /// without one (the role runs are decided in the launcher and stay in the bypass, REQ-12).
+    #[test]
+    fn the_claude_host_follows_the_saved_value_and_defaults_to_auto() {
+        for (saved, want) in [
+            (Some("auto"), Access::Auto),
+            (Some("full"), Access::Full),
+            (Some("prompt"), Access::Prompt),
+            (None, Access::Auto),
+        ] {
+            let l = launcher(saved);
+            assert_eq!(
+                configured_access("claude", Some(&l)).unwrap(),
+                want,
+                "{saved:?}"
+            );
+        }
+        assert_eq!(configured_access("claude", None).unwrap(), Access::Auto);
+    }
+
+    /// A value outside the three words is refused without quoting it.
+    #[test]
+    fn an_unknown_role_access_is_refused() {
+        let l = launcher(Some("everything"));
+        let refused = configured_access("claude", Some(&l)).unwrap_err();
+        assert!(refused.contains("role_access"), "{refused}");
+        assert!(!refused.contains("everything"), "{refused}");
     }
 }
