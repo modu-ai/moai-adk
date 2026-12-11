@@ -34,8 +34,9 @@ const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 7] = [
+const WORKFLOWS: [&str; 8] = [
     "audit-gate.yml",
+    "candidate-os.yml",
     "candidate-target.yml",
     "candidate.yml",
     "check-guard.yml",
