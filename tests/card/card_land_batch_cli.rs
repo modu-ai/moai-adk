@@ -812,6 +812,261 @@ fn split_a_failing_head_is_found_by_halving_and_the_others_land() {
     );
 }
 
+// ---- SPEC-20261211-land-batch-triage: a failed join is triaged by its failing tests -------------
+
+/// The nextest lines of one failing test, as a check program prints them: the event line, an
+/// output block of its own, and the line that ends the block.
+fn failing_test(binary: &str, test: &str, output: &str) -> String {
+    format!(
+        "echo '  TRY 3 FAIL [   0.1s] {binary} {test}'; echo '  stderr ---'; echo '    {output}'; \
+         echo '  Summary [   1.0s] 1 tests run: 0 passed, 1 failed';"
+    )
+}
+
+/// A check program that logs its range and working folder, then fails with `body` when `cond`
+/// (a shell test) holds, else passes.
+fn triage_check(cond: &str, body: &str) -> String {
+    format!(
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nif {cond}; then {body} exit 3; fi\nexit 0\n"
+    )
+}
+
+impl World {
+    /// One reviewed card and passing head per file name, each head adding `notes/<file>.md`.
+    fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
+        files
+            .iter()
+            .enumerate()
+            .map(|(n, file)| {
+                let card = self.review_card(&format!("apps/{n}/"));
+                let head = self.lane(&format!("notes/{file}.md"), "ok\n");
+                self.pass(&card, &head);
+                (card, head)
+            })
+            .collect()
+    }
+
+    /// The working folders the check program ran in, one per run, in order.
+    fn cwds(&self) -> Vec<String> {
+        fs::read_to_string(self.scripts.path().join("batch.log.cwd"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// REQ-1, REQ-2: when every failing test of the join check names the machine, the batch stops and
+/// drops and lands nothing, and no probe runs.
+#[test]
+fn triage_machine_failure_only_stops_and_drops_nothing() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c"]);
+    let body = failing_test(
+        "moai::audit_prep_cli",
+        "a_build",
+        "audit-prep refused: free disk under the floor: limit 10 percent, free 9 percent",
+    );
+    let check = w.script("check.sh", &triage_check("true", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(r["stopped"]["code"], json!("check_environment"), "{r}");
+    assert!(names(&r["landed"]).is_empty(), "{r}");
+    assert!(names(&r["dropped"]).is_empty(), "{r}");
+    assert_eq!(w.ranges().len(), 1, "no probe ran: {:?}", w.ranges());
+    assert_eq!(
+        r["runs"][0]["triage"]["machine"],
+        json!(["moai::audit_prep_cli a_build"]),
+        "{r}"
+    );
+    for (card, head) in &cards {
+        assert_ne!(w.state(card), "done", "{card}");
+        assert!(!w.is_ancestor(head, &w.integ()), "{head}");
+    }
+}
+
+/// REQ-3: a machine failure beside a head failure is listed apart and never names a head.
+#[test]
+fn triage_mixed_failures_name_a_head_from_the_head_failures_only() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    // The machine failure shows on the whole join only (all three files): the probes of one head
+    // are clean of it, as a probe of the failing binaries only would be.
+    let body = format!(
+        "{} if [ -e notes/a.md ] && [ -e notes/c.md ]; then {} fi;",
+        failing_test("moai::card", "the_bad_one", "boom"),
+        failing_test(
+            "moai::audit_prep_cli",
+            "a_build",
+            "free disk under the floor"
+        ),
+    );
+    let check = w.script("check.sh", &triage_check("[ -e notes/bad.md ]", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(
+        r["runs"][0]["triage"]["machine"],
+        json!(["moai::audit_prep_cli a_build"]),
+        "{r}"
+    );
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("check_failed_alone"), "{reason}");
+    assert!(reason.contains("the_bad_one"), "{reason}");
+    assert!(!reason.contains("a_build"), "{reason}");
+}
+
+/// REQ-4, REQ-6, REQ-10, REQ-11, REQ-12: the probe drops the one head that fails alone, the rest
+/// land only after the check of their join, and every probe runs in the one worktree.
+#[test]
+fn triage_probe_drops_the_one_head_that_fails_alone() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c", "d"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "card_land_batch_cli::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("check_failed_alone"), "{reason}");
+    assert!(reason.contains("the_bad_one"), "{reason}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone(), cards[3].0.clone()],
+        "{r}"
+    );
+    // The join, one probe per head, then the check of the three that are left.
+    assert_eq!(w.ranges().len(), 6, "{:?}", w.ranges());
+    let runs = r["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "{r}");
+    assert_eq!(runs[0]["exit"], json!(3), "{r}");
+    assert_eq!(runs[1]["exit"], json!(0), "{r}");
+    assert_eq!(
+        runs[1]["cards"],
+        json!([cards[0].0, cards[2].0, cards[3].0]),
+        "the survivors were checked as a set before they landed: {r}"
+    );
+    let probes = runs[0]["triage"]["probes"].as_array().unwrap();
+    assert_eq!(probes.len(), 4, "{r}");
+    assert_eq!(probes[1]["heads"], json!([cards[1].0]), "{r}");
+    assert_eq!(probes[1]["exit"], json!(3), "{r}");
+    assert!(runs[0]["triage"]["seconds"].is_u64(), "{r}");
+}
+
+/// REQ-11, REQ-12: the probes run one after another in the one worktree of the batch, and the
+/// answer records them.
+#[test]
+fn triage_probes_run_one_after_another_in_the_batch_worktree_and_the_answer_records_them() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "card_land_batch_cli::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    // The join, three probes, then the check of the two that are left: one folder for all five.
+    let cwds = w.cwds();
+    assert_eq!(cwds.len(), 5, "{cwds:?}");
+    assert!(cwds.iter().all(|c| c == &cwds[0]), "{cwds:?}");
+    let triage = &r["runs"][0]["triage"];
+    assert_eq!(
+        triage["failed"],
+        json!(["moai::card card_land_batch_cli::the_bad_one"]),
+        "{r}"
+    );
+    assert_eq!(triage["machine"], json!([]), "{r}");
+    assert_eq!(triage["dropped"], json!([cards[1].0]), "{r}");
+    for probe in triage["probes"].as_array().unwrap() {
+        assert!(probe["exit"].is_i64() && probe["failed"].is_array(), "{r}");
+    }
+}
+
+/// REQ-7: a test that no head fails alone fails only together: the later head of the failing
+/// pair goes, and the earlier one is named.
+#[test]
+fn triage_pair_failure_drops_the_later_head_and_names_the_earlier() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c", "d"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/a.md ] && [ -e notes/c.md ]",
+            &failing_test("moai::card", "card_land_batch_cli::together", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[2].0.clone()], "{r}");
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("check_failed_together"), "{reason}");
+    assert!(reason.contains(&cards[0].0), "the earlier head: {reason}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[1].0.clone(), cards[3].0.clone()],
+        "{r}"
+    );
+    // The join, four heads alone, the pairs (a,b) (a,c) (a,d) (b,d), then the check of the rest.
+    assert_eq!(w.ranges().len(), 10, "{:?}", w.ranges());
+}
+
+/// REQ-5, REQ-9: a failing test of a binary the probe cannot name goes on with the rule of today
+/// and says why.
+#[test]
+fn triage_falls_back_to_halving_when_no_probe_names_a_head() {
+    let w = World::new();
+    let cards = w.three(Some(1));
+    // `weird` is no test binary of this package: the probe cannot name its target.
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/poison.md ]",
+            &failing_test("weird", "the_test", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    let fallback = r["runs"][0]["triage"]["fallback"].as_str().unwrap();
+    assert!(fallback.contains("cannot name"), "{fallback}");
+    // The halving of today: the whole set, its first half, the first head alone, then the rest.
+    assert_eq!(w.ranges().len(), 6, "{:?}", w.ranges());
+}
+
+/// REQ-8: every single and every pair passes, so no head is named and the halving goes on.
+#[test]
+fn triage_falls_back_when_every_single_and_pair_passes() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c", "d"]);
+    // Only the four heads together fail: no single and no pair does.
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/a.md ] && [ -e notes/b.md ] && [ -e notes/c.md ] && [ -e notes/d.md ]",
+            &failing_test("moai::card", "card_land_batch_cli::all_four", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    let fallback = r["runs"][0]["triage"]["fallback"].as_str().unwrap();
+    assert!(fallback.contains("no probe failed"), "{fallback}");
+    assert!(
+        names(&r["landed"]).contains(&cards[0].0) && names(&r["landed"]).contains(&cards[1].0),
+        "{r}"
+    );
+}
+
 #[test]
 fn split_a_passing_first_half_lands_before_the_rest_is_checked() {
     let w = World::new();
