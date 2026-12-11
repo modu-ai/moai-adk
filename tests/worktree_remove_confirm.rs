@@ -548,27 +548,38 @@ fn keeps_fixed_slots_and_deeper_paths_preserved() {
 
 // ---- SPEC-20261211-worktree-remove-disposable-ignored: the disposable table and the digest
 
-/// One file of each rule of the table, with the rule it matches.
-const LISTED: &[(&str, &str)] = &[
-    (".moai-cli/state/github/counts.json", "old_state_github"),
-    (".claude/settings.local.json", "local_settings_copy"),
-    ("CLAUDE.local.md", "local_claude_md_copy"),
-    (
-        "target/check-affected-reuse/summary.txt",
-        "check_affected_folders",
-    ),
-    (
-        "target/hook-bash-boundary-tests/case.txt",
-        "hook_test_scratch",
-    ),
-    ("target/.nextest-git-bin/git", "nextest_git_bin"),
-    ("docs-site/.astro/content.d.ts", "astro_cache"),
-    (".moai/local/check-flaky.jsonl", "check_flaky_log"),
-];
+/// One file of each rule of the table, with the rule it matches. The earlier and the current
+/// state folder names come from the product's constants, never spelled here.
+fn listed() -> Vec<(String, &'static str)> {
+    let earlier = moai_cli::state_root::EARLIER_PROJECT_DIR;
+    let state = moai_cli::PROJECT_STATE_DIR;
+    vec![
+        (
+            format!("{earlier}/state/github/counts.json"),
+            "old_state_github",
+        ),
+        (".claude/settings.local.json".into(), "local_settings_copy"),
+        ("CLAUDE.local.md".into(), "local_claude_md_copy"),
+        (
+            "target/check-affected-reuse/summary.txt".into(),
+            "check_affected_folders",
+        ),
+        (
+            "target/hook-bash-boundary-tests/case.txt".into(),
+            "hook_test_scratch",
+        ),
+        ("target/.nextest-git-bin/git".into(), "nextest_git_bin"),
+        ("docs-site/.astro/content.d.ts".into(), "astro_cache"),
+        (
+            format!("{state}/local/check-flaky.jsonl"),
+            "check_flaky_log",
+        ),
+    ]
+}
 
-/// The rule names of [`LISTED`], sorted as the plan prints them.
+/// The rule names of [`listed`], sorted as the plan prints them.
 fn listed_rules() -> Value {
-    let mut names: Vec<&str> = LISTED.iter().map(|(_, rule)| *rule).collect();
+    let mut names: Vec<&str> = listed().into_iter().map(|(_, rule)| rule).collect();
     names.sort_unstable();
     json!(names)
 }
@@ -578,7 +589,10 @@ fn listed_rules() -> Value {
 fn exclude_extra(fx: &Fx) {
     let at = fx.project.join(".git/info/exclude");
     let mut text = fs::read_to_string(&at).unwrap_or_default();
-    text.push_str("/.moai-cli/\n/CLAUDE.local.md\n/docs-site/\n/stray.dat\n");
+    text.push_str(&format!(
+        "/{}/\n/CLAUDE.local.md\n/docs-site/\n/stray.dat\n",
+        moai_cli::state_root::EARLIER_PROJECT_DIR
+    ));
     fs::write(at, text).unwrap();
 }
 
@@ -597,7 +611,8 @@ fn put_files(wt: &Path, files: &[&str], days: u64) {
 
 /// One file of each rule into `wt`, then the worktree itself aged: nothing in it is recent.
 fn put_listed(wt: &Path) {
-    let files: Vec<&str> = LISTED.iter().map(|(rel, _)| *rel).collect();
+    let listed = listed();
+    let files: Vec<&str> = listed.iter().map(|(rel, _)| rel.as_str()).collect();
     put_files(wt, &files, 30);
     age(wt, 30);
 }
