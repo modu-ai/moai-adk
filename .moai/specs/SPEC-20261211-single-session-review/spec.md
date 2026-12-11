@@ -123,3 +123,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | 팀원의 권한 모드는 만든 세션의 모드를 이어받는다는 한계를 받아들여요(문서상 spawn 때 못 정함). 쓰기 도구가 없는 에이전트 유형 `moai-audit`와 읽기만 하라는 지시문으로 줄여요. | 공식 문서(Permissions) | 이 방식을 철회하면 모드를 정할 수 있는 다른 길을 찾아야 해요 |
 | D-4 | 지시문은 `review-brief`가 만들고, 작성 세션은 그대로 spawn 프롬프트로 써요. 팀원이 별개 세션이라는 사실이 독립의 근거이고, 지시문의 중립이 편향 회피의 근거예요. | 사용자 지시, C-933 보고서 | 양식만 바꿔요 |
 | D-5 | 기다리는 방식: 작성 세션은 팀원의 완료 메시지를 기다려 결과를 알려요(상한은 에이전트 흐름 문서가 정해요). 시간 안에 판정이 없으면 `no_verdict`이고 카드는 `review`에 남아요. | 팀원 메시지는 문서가 말하는 기본 전달 방식이에요 | 기다림을 지우면 사용자가 나중에 `card show`로 읽어요 |
+
+## Result
+
+구현은 `src/card/review_brief.rs` 한 곳이에요. `moai card review-brief <카드>`는 아무것도 쓰지 않고(`writes: false`) 지시문과 spawn 값을 답해요.
+
+- 거절: `not_in_review`, `leader_registered`(살아 있는 리더 항목이 있을 때), `no_ready_range`(READY 노트에 기준이 없을 때도), `tier_2`(범위를 노트가 아니라 `floor_tier`로 계산해요; 안내문이 `moai cc -l`·`moai cc -a`를 말해요).
+- 답: `instruction`(고정 영어 틀; 카드 이름, head·base, 읽기 전용 규칙, 번호 붙은 기준, SPEC 경로, diff 명령, 영수증 경로, FAIL 네 가지, `card verdict` 형식), `spawn {agent_type: moai-audit, name: reviewer-c<번호>, model: opus}`, `teams {enabled, how}`. 작성자나 보유자의 노트 글은 지시문에 들어가지 않아요.
+- `skills/moai/workflows/agent.md` 8단계: 리더가 없는 세션은 `review-brief`를 돌리고, `teams.enabled`면 지시문을 그대로 spawn 프롬프트로 써 팀원 하나를 만들어요. 꺼져 있으면 `teams.how`를 전하고, 거절은 그대로 전하며, 판정을 쓰지 않은 팀원은 `no_verdict`로 둬요.
+
+검증(제가 이 헤드에서 직접 돌린 것, 무거운 슬롯):
+
+- `cargo test --offline --locked --test card -- card_roles_cli card_review_brief_cli card_verdict_cli` → exit 0, 29개 통과(AC-1~4, AC-6, AC-8 포함).
+- `cargo test --offline --locked --test agent_delegation_text` → exit 0, 1개 통과(AC-5).
+- 한계: 팀원 권한 모드는 만든 세션의 모드를 이어받아요(D-3). 팀원 Bash가 자기 세션 id를 보는지는 문서에 없어서 AC-7로 재요.
