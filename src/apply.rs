@@ -1410,29 +1410,32 @@ mod tests {
     /// The `<receipt>` stand-in of a HOME write is not a file name on Windows (`<` and `>`), so a
     /// look at it ends there in os error 123 and stops every apply that lists its receipt. The
     /// stand-in is "not there" without a look, and the folder it will be created in is what is
-    /// judged. A folder that is a file makes any look at a name below it fail, as on Windows.
+    /// judged. The target of this test is a folder, so a look at it is an error on every
+    /// platform ("not a bounded regular file"); a name below a file would be "not found" on
+    /// Windows and no error there, so that is not the stand-in used here.
     #[test]
     fn a_receipt_placeholder_is_never_looked_at() {
         let dir = tempfile::tempdir().unwrap();
-        let blocker = dir.path().join("receipts");
-        fs::write(&blocker, b"not a folder").unwrap();
+        let folder = dir.path().join("receipts");
+        let target = folder.join("stand-in");
+        fs::create_dir_all(&target).unwrap();
         let write = |placeholder| HomeWrite {
             action: "create",
             name: "receipts/<receipt>".to_string(),
-            target: blocker.join("<receipt>"),
+            target: target.clone(),
             placeholder,
         };
         assert!(
-            read_opt(&blocker.join("<receipt>")).is_err(),
+            read_opt(&target).is_err(),
             "the stand-in of this test fails when it is looked at"
         );
         assert!(matches!(write(true).current(), Ok(None)), "not there");
-        assert_eq!(write(true).place(), blocker.as_path(), "its folder");
+        assert_eq!(write(true).place(), folder.as_path(), "its folder");
         assert!(
             write(false).current().is_err(),
             "a file that is no placeholder is still looked at"
         );
-        assert_eq!(write(false).place(), blocker.join("<receipt>").as_path());
+        assert_eq!(write(false).place(), target.as_path());
     }
 
     #[test]
