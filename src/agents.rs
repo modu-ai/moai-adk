@@ -1310,12 +1310,32 @@ fn has_rule(text: &str) -> bool {
     })
 }
 
-/// `path` with the home folder at its start written as `~`.
+/// `path` with the home folder at its start written as `~` (and, on Windows, with `/` between
+/// the parts whichever way the path was spelled).
 fn tilde(path: &Path) -> String {
     let shown = path.display().to_string();
     let Some(home) = std::env::var("HOME").ok().filter(|h| !h.is_empty()) else {
-        return shown;
+        return if cfg!(windows) {
+            shown.replace('\\', "/")
+        } else {
+            shown
+        };
     };
+    tilde_in(&shown, &home, cfg!(windows))
+}
+
+/// `tilde` on given text. With `windows` the `\` of both texts is written as `/` first: git
+/// prints `C:/Users/x/ignore` for a path the home variable spells `C:\Users\x`, and a joined
+/// path mixes both. Elsewhere a backslash is an ordinary file name character and stays.
+fn tilde_in(shown: &str, home: &str, windows: bool) -> String {
+    let slashes = |text: &str| {
+        if windows {
+            text.replace('\\', "/")
+        } else {
+            text.to_string()
+        }
+    };
+    let (shown, home) = (slashes(shown), slashes(home));
     match shown.strip_prefix(home.trim_end_matches('/')) {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("~{rest}"),
         _ => shown,
@@ -2993,6 +3013,44 @@ thread_local! {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// The home folder is written as `~` whichever way a Windows path spells its separators:
+    /// git prints `C:/..` for a file the home variable spells `C:\..`, and a joined default path
+    /// mixes the two. Elsewhere a backslash stays an ordinary file name character.
+    #[test]
+    fn the_home_folder_is_written_as_a_tilde_for_either_separator() {
+        let home = r"C:\Users\runner\AppData\Local\Temp\home";
+        for shown in [
+            "C:/Users/runner/AppData/Local/Temp/home/global-ignore",
+            r"C:\Users\runner\AppData\Local\Temp\home\global-ignore",
+            r"C:\Users\runner\AppData\Local\Temp\home/global-ignore",
+        ] {
+            assert_eq!(tilde_in(shown, home, true), "~/global-ignore", "{shown}");
+        }
+        assert_eq!(
+            tilde_in(
+                r"C:\Users\runner\AppData\Local\Temp\home\.config\git\ignore",
+                home,
+                true
+            ),
+            "~/.config/git/ignore"
+        );
+        assert_eq!(tilde_in(home, home, true), "~");
+        // A folder that only starts with the home name is not under it.
+        assert_eq!(
+            tilde_in(r"C:\Users\runner\AppData\Local\Temp\home2\x", home, true),
+            "C:/Users/runner/AppData/Local/Temp/home2/x"
+        );
+        // Off Windows the text is kept as it is, backslashes included.
+        assert_eq!(
+            tilde_in("/home/me/a\\b/ignore", "/home/me", false),
+            "~/a\\b/ignore"
+        );
+        assert_eq!(
+            tilde_in("/home/me2/ignore", "/home/me", false),
+            "/home/me2/ignore"
+        );
+    }
 
     /// REQ-23 (SPEC-20261121-self-improvement-loop): the create-once rule of the personal
     /// file names its one exception where it is stated — in the module doc and in the
