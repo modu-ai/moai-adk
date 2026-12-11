@@ -35,7 +35,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2, REQ-3): a landing run whose check program prints the variable gets the folder under the primary checkout's `target/`, keeps a value the caller set, and the process the run left holds the variable as before · verify: `cargo test --locked --offline --test card boundary_world`
+- AC-1 (REQ-1, REQ-2, REQ-3): a landing run whose check program prints the variable gets the folder under the primary checkout's `target/`, keeps a value the caller set, and the process the run left holds the variable as before · verify: `cargo test --locked --offline --test card boundary_world && cargo test --locked --offline --lib boundary_world`
 - AC-2 (REQ-4): the workshop tests of the landing keep passing, the worktree still stands under the system temp and nothing outside the workshop folder is removed · verify: `cargo test --locked --offline --test card card_land_batch_cli`
 
 ## Scope
@@ -64,3 +64,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
 | D-1 | The variable is set in the checker's process for the run of the check and not by moving the workshop | the workshop's place keeps the primary checkout's dependencies out of the check's module resolution; a folder under `target/` would undo that | remove the guard |
+
+
+## Result
+
+- AC-1 met · `cargo test --locked --offline --test card boundary_world` 5개 통과(구현 전에는 3개가 변수 `unset`으로 실패, exit 101), `--lib boundary_world` 2개 통과. `src/card/land/batch.rs`의 `Checker`가 검사를 시작할 때 `MOAI_BOUNDARY_TEST_WORLD`를 `<project>/target/land-boundary-world`로 이 프로세스에 넣고(`EnvDefault::unless_named`), 호출자가 이미 정한 값은 그대로 두며, `release`에서 가드를 놓아 원래대로(미지정) 되돌려요.
+- AC-2 met · `cargo test --locked --offline --test card card_land_batch_cli` 84개 모두 통과. 작업 워크트리의 자리·의존성 설치·삭제 코드는 건드리지 않았어요.
+- 실제 소비자 확인(위험 경로): 진짜 임시 루트(`/private/tmp/…`) 아래 분리 체크아웃에서 `hook_bash_boundary_cli`를 변수 없이 돌리면 65개가 임시 루트 메시지로 실패하고(exit 101), 변수를 `<주 체크아웃>/target/land-boundary-world` 꼴로 주면 67개 모두 통과해요(exit 0). 경계 스위트는 임시 루트를 고정 목록(`/tmp`, `/private/tmp`, `/var/folders` …)으로 판단하므로 `TMPDIR`을 바꾸는 흉내로는 증명이 안 돼서 실제 경로로 다시 돌렸어요.
+- 남은 일: 없음(Windows·Linux 실행은 not_run, 이 변경은 환경 변수 전달뿐이에요).
