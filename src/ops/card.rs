@@ -1312,6 +1312,45 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Pushes and waits. Run this card's check on GitHub Actions and leave the receipt locally
+    ///
+    /// As this session, holding the card at `--generation`, and only when the project setting
+    /// `work_flow.card_check` is `actions` (without it the card check runs locally and the local
+    /// `moai check affected --card` is the evidence): pushes HEAD to
+    /// `candidate/<card>-<head12>-from-<base12>`, a plain push whose branch name carries the
+    /// range (the base is `--base`, else the merge base of HEAD and the integration branch), and
+    /// waits for the workflow run of that head, at most `--timeout` minutes (default 30). The
+    /// run's artifacts are downloaded into `target/check-affected-<head12>/` and its summary line
+    /// is written to `summary.txt` there with ` runner=actions-linux` before its `result=` word,
+    /// so `card submit` and `card land-batch` read it unchanged. When the run ends the pushed
+    /// branch is deleted, pass or fail. When the workflow file is not in the pushed tree, no run
+    /// appears within 90 seconds, the run ends without a usable receipt, GitHub cannot be asked,
+    /// or the wait passes `--timeout`, the command says so on stderr, deletes the branch and
+    /// runs the local `moai check affected --card <base>..<head>` with the session id unset; the
+    /// fallback's receipt carries no runner word. A completed run whose receipt says
+    /// `result=FAIL` is kept as the FAIL receipt and the command exits non-zero; no PASS is
+    /// recorded without a receipt. Only a lane session (the session registry's `agent` mode) may
+    /// run it.
+    CiCheck {
+        /// `C-12`.
+        card: String,
+        /// The generation `take` or `handoff` answered with.
+        #[arg(long)]
+        generation: i64,
+        /// The longest wait for the workflow run, in minutes (default 30, 1 to 120).
+        #[arg(long, value_parser = moai_cli::card::ci_check::timeout_arg)]
+        timeout: Option<u64>,
+        /// The commit the check range starts from, a 40-hex commit id or a branch name
+        /// (default: the merge base of HEAD and the integration branch the profile names).
+        #[arg(long)]
+        base: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Hand in a finished card: gates, check result, READY note and review in one
     ///
     /// Writes the ledger, and only after every step before the write passed. As this session,
@@ -2638,6 +2677,33 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             generation,
             &keep,
         ),
+        Action::CiCheck {
+            card,
+            generation,
+            timeout,
+            base,
+            project,
+            home,
+        } => {
+            // The tests' seam for the fallback's local check program; the command line has no
+            // flag for it and a release build does not read the variable at all.
+            #[cfg(debug_assertions)]
+            let fallback_check = env("MOAI_TEST_CI_CHECK").map(PathBuf::from);
+            #[cfg(not(debug_assertions))]
+            let fallback_check: Option<PathBuf> = None;
+            moai_cli::card::ci_check::run(
+                &project,
+                &resolve_home(home)?,
+                &moai_cli::card::ci_check::CiCheckRequest {
+                    card: &card,
+                    generation,
+                    timeout_minutes: timeout
+                        .unwrap_or(moai_cli::card::ci_check::TIMEOUT_DEFAULT_MINS),
+                    base: base.as_deref(),
+                    check_cmd: fallback_check.as_deref(),
+                },
+            )
+        }
         Action::Submit {
             card,
             generation,

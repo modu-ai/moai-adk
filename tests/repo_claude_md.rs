@@ -165,7 +165,7 @@ fn shortened_claude_md_keeps_its_gate_and_hold_sentences() {
             "A second FAIL of one card goes to the leader, not to a re-audit.",
             "The auditor records the verdict itself with `moai card verdict`, never the leader for it",
             "The author never audits.",
-            "A lane only commits: no push, no pull request, no merge of a moved tip.",
+            "A lane only commits: no push except a plain `candidate/**` branch (its card check on GitHub Actions, `moai card ci-check`), no pull request, no merge of a moved tip.",
             "`moai card land <card> --head <40hex> --by leader`",
             "Nobody moves the integration branch by hand, by a reset or by a push",
             "Remote checks never block a landing",

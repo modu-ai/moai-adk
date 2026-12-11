@@ -392,6 +392,12 @@ pub struct WorkFlowSettings {
     /// the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_set_every: Option<u32>,
+    /// Where a lane's card check runs (SPEC-20261210-card-check-actions REQ-7, D-5): one of
+    /// [`CARD_CHECK_MODES`]; no key means `local`, the local `moai check affected --card`.
+    /// As with `docs_gate`, an installed moai older than this field refuses a profile that
+    /// holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_check: Option<String>,
 }
 
 impl WorkFlowSettings {
@@ -434,6 +440,10 @@ pub const LAND_VERDICT_MODES: &[&str] = &["observe", "enforce"];
 /// The two words of `work_flow.docs_gate`: `observe` reports the refusal the Docs check would
 /// give and lands, `enforce` refuses.
 pub const DOCS_GATE_MODES: &[&str] = &["observe", "enforce"];
+
+/// The two words of `work_flow.card_check`: `local` runs the lane's card check on this
+/// computer, `actions` runs it on GitHub Actions through `moai card ci-check`.
+pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
 
 /// The two values of a lane-run pick (SPEC-20261122-nonstop-lane).
 pub const LANE_RUNS: &[&str] = &["nonstop", "single"];
@@ -777,6 +787,15 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: docs_gate must be {}; no values were logged",
                 DOCS_GATE_MODES.join(" or ")
+            ));
+        }
+        if w.card_check
+            .as_deref()
+            .is_some_and(|m| !CARD_CHECK_MODES.contains(&m))
+        {
+            return Err(format!(
+                "invalid work_flow setting: card_check must be {}; no values were logged",
+                CARD_CHECK_MODES.join(" or ")
             ));
         }
         if let Some(why) = sync_sources_problem(w) {
@@ -2016,6 +2035,7 @@ mod tests {
                 sync_sources: None,
                 docs_gate: None,
                 full_set_every: None,
+                card_check: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
@@ -2472,6 +2492,49 @@ mod tests {
             "{why}"
         );
         assert!(!why.contains("sentinel"), "{why}");
+    }
+
+    /// SPEC-20261210-card-check-actions REQ-7, D-5: `card_check` is `local` or `actions`, loads
+    /// from a hand-edited file and is kept when the profile is written back; a profile without
+    /// the key reads as no setting (the local default) and another word is refused.
+    #[test]
+    fn card_check_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(
+            profile.work_flow.unwrap().card_check,
+            None,
+            "no key is the local default"
+        );
+        for word in ["local", "actions"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "card_check": word}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.card_check.as_deref(), Some(word));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["card_check"], json!(word), "kept when written back");
+        }
+        for bad in ["sentinel-word", "Actions", "actions "] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "card_check": bad}));
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("another word is refused");
+            assert!(
+                why.contains("card_check") && why.contains("local or actions"),
+                "{why}"
+            );
+            assert!(!why.contains("sentinel"), "{why}");
+        }
     }
 
     #[test]
