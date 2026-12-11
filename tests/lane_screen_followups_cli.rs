@@ -504,6 +504,8 @@ fn lane_send_refuses_a_question_row_ending_in_a_choice_shape_and_sends_nothing()
 
 // ---- AC-2 and AC-3: the --scan follow-ups ----
 
+// Every test of this module starts the /bin/sh stand-in for orca, which Windows cannot start.
+#[cfg(unix)]
 mod scan_followups {
     use super::*;
 

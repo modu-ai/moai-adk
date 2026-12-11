@@ -4,14 +4,16 @@
 
 mod common;
 use common::home::TempHome;
+#[cfg(unix)] // only the unix-only tests use these
 use common::{git, MOAI_BIN};
 use serde_json::{json, Value};
 use std::{
     fs,
-    path::{Path, PathBuf},
-    process::Command,
+    path::Path,
     time::{Duration, Instant},
 };
+#[cfg(unix)] // only the unix-only tests use these
+use std::{path::PathBuf, process::Command};
 
 const NOW: &str = "2026-11-21T05:00:00Z";
 

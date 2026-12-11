@@ -1533,6 +1533,7 @@ fn envelope(out: &std::process::Output) -> Value {
     })
 }
 
+#[cfg(unix)] // only the unix-only test uses it
 fn hash_tree(root: &Path) -> Vec<String> {
     fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
         for e in fs::read_dir(dir).unwrap() {

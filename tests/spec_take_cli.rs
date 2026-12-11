@@ -10,7 +10,9 @@ use common::home::TempHome;
 use moai_cli::ledger;
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)] // only the unix-only test's fake gh takes a Path
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Output;
 
 const BRANCH: &str = "spec/login-fix-20261117";

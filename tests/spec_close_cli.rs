@@ -17,7 +17,9 @@ const ID: &str = "SPEC-20261117-login-fix";
 const BRANCH: &str = "spec/20261117-login-fix";
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+#[cfg(unix)] // only the unix-only tests use it
 const MERGE: &str = "0123456789abcdef0123456789abcdef01234567";
+#[cfg(unix)] // only the unix-only tests use it
 const HEAD: &str = "89abcdef0123456789abcdef0123456789abcdef";
 const MET: &str = "\n## Result\n\n- AC-1: met — the test passes\n";
 
@@ -224,6 +226,7 @@ impl World {
     }
 
     /// What the host says about pull request `number` from now on.
+    #[cfg(unix)] // only the unix-only tests use it
     fn host_pr(&self, number: u64, merged: bool) {
         let pull = json!({
             "number": number, "state": if merged { "closed" } else { "open" }, "merged": merged,
@@ -240,6 +243,7 @@ impl World {
 
     /// Card C-1, taken by `S_A` at generation 1, its one criterion met, pull request 7 linked
     /// (merged when `merged`), in `review`, naming SPEC `spec` when given.
+    #[cfg(unix)] // only the unix-only tests use it
     fn review_card(&self, spec: Option<&str>, merged: bool) {
         ok(&self.card(&[
             "add", "--title", "t", "--kind", "fix", "--scope", "src/", "--ac", "it works",
@@ -600,10 +604,12 @@ fn a_card_refusal_changes_nothing() {
     assert_eq!(open_pr.everything(), before);
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 
 /// Changes the ledger directly: the fixture of a state no command reaches in a test's time
 /// (a lease that ended, a reservation that is released while the card is in review).
+#[cfg(unix)] // only the unix-only tests use it
 fn ledger_sql(w: &World, sql: &str) {
     let path = ledger::ledger_path(w.home.path(), "demo").unwrap();
     rusqlite::Connection::open(path)
