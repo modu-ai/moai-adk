@@ -64,7 +64,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/base_agents_nested.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named src and package files",
     ),
-    ("tests/ci_install_ripgrep_test.py", "rglob over the test's own temporary runner folder"),
     (
         "tests/codex_home_update_removed.rs",
         "read_dir of temporary homes (before/after trees of the Codex and OMP folders) and of src/update, whose files the `reads-src` scan names",
@@ -98,10 +97,6 @@ const EXEMPT: &[(&str, &str)] = &[
     (
         "tests/install_script_cli.rs",
         "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
-    ),
-    (
-        "tests/local_check_test.py",
-        "os.walk of the test's own temporary clone (a before/after snapshot of its working folder); reads the named tools/local_check.sh and .github/workflows/ci.yml",
     ),
     ("tests/mutate_test.py", "ls-files and scandir on temporary clones"),
     (
@@ -959,6 +954,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/smoke_harness_cli.rs",
         &["tools"],
         "`tools` is the folder of the harness under test: run.sh comes from repo_root().join(\"tools\").join(\"smoke\").join(\"run.sh\") and the test runs that one named script as a child process (bash <run.sh>) with a caller env of only PATH and the decoy HOME; nothing else of the checked-in tree is opened or written into the temporary folders it builds",
+    ),
+    (
+        "tests/repo_local_check.rs",
+        &[".gitignore", "README.md", "src/lib.rs"],
+        "all three are written into the temporary repositories its fake repository builds (`create_dir_all`, `fs::write`, then `git add` there) — src/lib.rs so the batched fmt step's xargs records a real path; its real reads (tools/local_check.sh, Cargo.toml, src/ops) are named by the local-check-ported-to-rust scan",
     ),
 ];
 

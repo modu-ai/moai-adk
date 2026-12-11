@@ -582,8 +582,8 @@ const HISTORY: [(&str, &str); 12] = [
         "a recorded snapshot of source files at an earlier commit",
     ),
     (
-        "tests/local_check_test.py",
-        "the default base branch of the check scripts, moved together with them in a later change",
+        "tests/repo_local_check.rs",
+        "the default base branch of the check script, moved with its Rust port in a later change",
     ),
     (
         "tools/local_check.sh",
