@@ -736,11 +736,19 @@ fn legacy_key(home: &TempHome) {
 }
 
 fn git(home: &TempHome, dir: &Path, args: &[&str]) {
+    // No automatic maintenance or gc: git runs it detached after a commit, and its
+    // `.git/objects/maintenance.lock` would show up as a HOME change in the strict comparisons.
     let mut all = vec![
         "-c",
         "user.name=test",
         "-c",
         "user.email=test@example.invalid",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "gc.autoDetach=false",
     ];
     all.extend_from_slice(args);
     let out = home
@@ -770,6 +778,10 @@ fn claim_project(home: &TempHome) -> PathBuf {
     )
     .unwrap();
     git(home, &project, &["init", "-q", "-b", "main"]);
+    // Kept in the repository's own config too, so a git the command under test starts runs no
+    // maintenance either.
+    git(home, &project, &["config", "maintenance.auto", "false"]);
+    git(home, &project, &["config", "gc.auto", "0"]);
     git(
         home,
         &project,
