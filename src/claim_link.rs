@@ -933,9 +933,9 @@ mod tests {
         let real = std::fs::canonicalize(dir.path()).unwrap();
         let mine = record("0000000000000001", 7, 100, "lane-a", "assigned");
         // The other record spells the path with a `.` component; it resolves to `real`. The
-        // verbatim prefix a Windows canonicalize hands back goes first: inside a verbatim
-        // path the `.` is literal (NT reads a verbatim path byte by byte), so that spelling
-        // resolves on unix and does not on Windows, and the record is held only when the
+        // spelling goes without the verbatim prefix a Windows canonicalize hands back: inside
+        // a verbatim path the `.` is literal (NT reads a verbatim path byte by byte), so only
+        // the plain spelling resolves on every platform, and the record is held only when the
         // written path still resolves.
         let spelled = format!("{}/./", plain(real.to_str().unwrap()));
         let other = held(
@@ -943,7 +943,14 @@ mod tests {
             &spelled,
             None,
         );
-        let id = WorktreeId::new("/c/.git", "/c/.git", real.to_str().unwrap(), "b".repeat(40));
+        // The identity of a worktree names its path through `canonical_plain` (no verbatim
+        // prefix), the spelling the recorded path resolves to; the fixture spells it the same way.
+        let id = WorktreeId::new(
+            "/c/.git",
+            "/c/.git",
+            plain(real.to_str().unwrap()),
+            "b".repeat(40),
+        );
         let err = held_by_other(&[mine.clone(), other], &mine.task_key, &id).unwrap_err();
         assert!(err.contains("path_held"), "{err}");
     }
