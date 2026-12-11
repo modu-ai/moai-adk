@@ -462,6 +462,21 @@ fn triggers_only_a_release_push_runs_the_tests_and_the_build() {
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
 }
 
+/// SPEC-20261210-card-check-actions REQ-1: the lane's card check starts on a push of
+/// `candidate/**` and on nothing else.
+#[test]
+fn triggers_a_candidate_push_runs_the_card_check_and_nothing_else() {
+    let rel = format!("{WORKFLOW_DIR}/candidate.yml");
+    let (events, on) = events(&rel);
+    assert_eq!(events, names(&["push"]), "{rel} starts on");
+    assert_eq!(
+        at(&on, "push.branches"),
+        &Yaml::Seq(vec![Yaml::Str("candidate/**".to_string())]),
+        "{rel} starts on a push of candidate/** only"
+    );
+    assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
+}
+
 #[test]
 fn triggers_a_pull_request_to_v4_runs_the_audit_gate_and_the_check_guard_only() {
     for file in ["audit-gate.yml", "check-guard.yml"] {
@@ -507,6 +522,7 @@ fn triggers_every_workflow_file_is_judged_here() {
         [
             "audit-gate.yml",
             "candidate-target.yml",
+            "candidate.yml",
             "check-guard.yml",
             "moai-label-sync.yml",
             "release.yml",
@@ -514,12 +530,10 @@ fn triggers_every_workflow_file_is_judged_here() {
         ],
         "a new workflow needs a trigger rule in this module first"
     );
-    for gone in ["ci.yml", "candidate.yml"] {
-        assert!(
-            !Path::new(ROOT).join(WORKFLOW_DIR).join(gone).exists(),
-            "{gone} came back"
-        );
-    }
+    assert!(
+        !Path::new(ROOT).join(WORKFLOW_DIR).join("ci.yml").exists(),
+        "ci.yml came back"
+    );
 }
 
 // ---- the old branch name (REQ-10) ----

@@ -1021,6 +1021,18 @@ fn tool_preflight_deny(
     ) {
         return Verdict::Deny(message);
     }
+    // SPEC-20261210-card-check-actions REQ-3: a lane session pushes only a plain `candidate/**`
+    // branch; the sentence names the one allowed form, so it is built here and `fixed_reason`
+    // stays unset.
+    if tool == "Bash" {
+        if let Some(message) = crate::hook_guards::lane_push_guard(
+            command,
+            &write_dir,
+            &crate::hook_guards::session_ids(input),
+        ) {
+            return Verdict::Deny(message);
+        }
+    }
     if tool != "Bash" || !crate::claim_verify::is_commit(command) {
         return Verdict::Allow;
     }

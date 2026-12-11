@@ -990,6 +990,151 @@ fn force_push_to_protected(rest: &[String]) -> bool {
     })
 }
 
+/// SPEC-20261210-card-check-actions REQ-3: the refusal for a push by a lane session that is not
+/// the one form the lane may push, a plain push of a `candidate/**` branch.
+const LANE_PUSH: &str = "MoAI tool-preflight: a lane session may push only a plain `git push origin <ref>:candidate/<name>` (no force, no deletion, no tags, no other option); every other push is the leader's. `moai card ci-check` makes the candidate push itself.";
+
+/// The one branch family a lane may push (SPEC-20261210-card-check-actions D-6).
+const LANE_PUSH_PREFIX: &str = "candidate/";
+
+/// Options a lane's candidate push may carry, exactly as written; git reads prefixes of long
+/// options, so an abbreviation is not here and is refused with the rest.
+const LANE_PUSH_OPTIONS: &[&str] = &[
+    "--",
+    "--porcelain",
+    "--no-follow-tags",
+    "-q",
+    "--quiet",
+    "-v",
+    "--verbose",
+    "-n",
+    "--dry-run",
+    "-u",
+    "--set-upstream",
+];
+
+/// The words one ref name of the candidate push may be written with: no variable, quote,
+/// substitution, wildcard or `..` can stand in a name the guard judged by its text.
+fn lane_ref_text(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && !name.contains("//")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+}
+
+/// Whether `git <global> push <rest>` is the lane's one allowed push: the remote `origin`, at
+/// least one refspec, every refspec `<ref>:candidate/<name>` (or the bare `candidate/<name>`)
+/// with a plain source and no `+`, and no option beyond [`LANE_PUSH_OPTIONS`]; the only global
+/// options are `-C <path>`, `--no-pager` and `--no-optional-locks`.
+fn candidate_only_push(global: &[String], rest: &[String]) -> bool {
+    let mut skip = false;
+    for g in global {
+        if skip {
+            skip = false;
+            continue;
+        }
+        match g.as_str() {
+            "-C" => skip = true,
+            "--no-pager" | "--no-optional-locks" => {}
+            _ => return false,
+        }
+    }
+    if skip {
+        return false;
+    }
+    // Every word before `--` that starts with `-` is an option and must be listed; a short
+    // cluster (`-qv`) is not, so it is refused rather than guessed at.
+    let mut after_dashes = false;
+    for a in rest {
+        if after_dashes {
+            break;
+        }
+        if a == "--" {
+            after_dashes = true;
+        } else if a.starts_with('-') && a.len() > 1 && !LANE_PUSH_OPTIONS.contains(&a.as_str()) {
+            return false;
+        }
+    }
+    let positionals = push_positionals(rest);
+    if positionals.len() < 2 || positionals[0] != "origin" {
+        return false;
+    }
+    positionals.iter().skip(1).all(|spec| {
+        // `+<ref>` forces, `:<ref>` deletes; neither is the candidate push.
+        let (src, dst) = match spec.split_once(':') {
+            Some((s, d)) => (s, d),
+            None => (spec.as_str(), spec.as_str()),
+        };
+        if src.is_empty() || !lane_ref_text(src) || !lane_ref_text(dst) {
+            return false;
+        }
+        let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
+        dst.strip_prefix(LANE_PUSH_PREFIX).is_some_and(|name| {
+            !name.is_empty() && !name.ends_with('/') && !name.ends_with(".lock")
+        })
+    })
+}
+
+/// The refusal for a `git push` on `command` when `is_lane` says the session is a lane and the
+/// push is not the candidate push; `None` otherwise. `is_lane` is asked only when the line
+/// holds a push, so no other command reads the session registry.
+fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'static str> {
+    let mut pushes: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    for (name, args) in crate::claim_verify::shell_commands(command) {
+        if name != "git" {
+            continue;
+        }
+        for sub in crate::claim_verify::git_subcommands(&args) {
+            if sub.verb == "push" {
+                pushes.push((sub.global, sub.rest));
+            }
+        }
+    }
+    if pushes.is_empty() || !is_lane() {
+        return None;
+    }
+    // A lane's push line may not carry git's own config or repository variables: they can
+    // rewrite the remote, the refspec or the repository the parser judged.
+    if command.contains("GIT_CONFIG") || command.contains("GIT_DIR") {
+        return Some(LANE_PUSH);
+    }
+    pushes
+        .iter()
+        .any(|(global, rest)| !candidate_only_push(global, rest))
+        .then_some(LANE_PUSH)
+}
+
+/// SPEC-20261210-card-check-actions REQ-3 (D-6): a session that the session registry holds as
+/// a lane (an `agent` entry that is live, whatever other entry the same session holds) pushes
+/// only a plain `candidate/**` branch; a Bash line with any other push by that session is
+/// refused. A session that is no lane and a session with no well-formed id are not judged here
+/// (the push rules that stood before this one still apply to them); an unreadable registry or
+/// project is judged as a lane's push, never as no lane.
+///
+/// @cc:careful this rule only narrows what a lane may push; it never allows a push the other
+/// push rules refuse. A rule that widened it past `candidate/<name>` (a force marker, a
+/// deletion, a tag, a refspec glob or a remote other than `origin`) would hand a lane the
+/// leader's push.
+pub fn lane_push_guard(command: &str, write_dir: &Path, session_ids: &[String]) -> Option<String> {
+    lane_push_verdict(command, || {
+        // Fail closed: a push line whose project or registry cannot be read is judged as a
+        // lane's push; a session that proves no lane only ever has a readable registry.
+        let Some(project) = work_tree_top(write_dir) else {
+            return !session_ids.is_empty();
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or_default();
+        session_ids
+            .iter()
+            .any(|id| crate::card::ci_check::lane_entry_live(&project, id, now).unwrap_or(true))
+    })
+    .map(str::to_string)
+}
+
 fn force_delete_protected(rest: &[String]) -> bool {
     let letters = short_letters(rest, &['u']);
     let has = |w: &str| rest.iter().any(|a| long_opt(a, w, BRANCH_LONG));
@@ -5891,5 +6036,157 @@ mod tests {
         ] {
             assert_eq!(spans(line), 1, "{line}");
         }
+    }
+
+    // ---- SPEC-20261210-card-check-actions REQ-3: the lane's one push -------------------------
+
+    fn lane_verdict(command: &str) -> Option<&'static str> {
+        lane_push_verdict(command, || true)
+    }
+
+    #[test]
+    fn lane_push_allows_the_plain_candidate_push() {
+        for line in [
+            "git push origin HEAD:candidate/C-960-0123456789ab-from-fedcba098765",
+            "git push origin HEAD:refs/heads/candidate/C-960-x",
+            "git push --porcelain origin HEAD:candidate/C-960-x",
+            "git push -u origin candidate/C-960-x",
+            "git push origin candidate/C-960-x",
+            "git -C /tmp/work push origin HEAD:candidate/C-960-x",
+            "git push --dry-run -v origin HEAD:candidate/a HEAD:candidate/b",
+            "git push origin HEAD:candidate/a && git status",
+        ] {
+            assert_eq!(lane_verdict(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_refuses_every_other_branch() {
+        for line in [
+            "git push origin HEAD:NeXT",
+            "git push origin NeXT",
+            "git push origin HEAD:v4",
+            "git push origin HEAD:main",
+            "git push origin HEAD:release/v4.2650.0",
+            "git push origin HEAD:spec/card-check-actions-20261210",
+            "git push origin HEAD",
+            "git push origin",
+            "git push",
+            "git push origin HEAD:candidate/",
+            "git push origin HEAD:candidate",
+            "git push origin HEAD:xcandidate/a",
+            "git push origin HEAD:candidate/a HEAD:NeXT",
+            "echo done; git push origin HEAD:NeXT",
+            "cd sub && git push origin HEAD:release/v4",
+        ] {
+            assert_eq!(lane_verdict(line), Some(LANE_PUSH), "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_refuses_force_deletion_tags_and_unlisted_options() {
+        for line in [
+            "git push --force origin HEAD:candidate/a",
+            "git push -f origin HEAD:candidate/a",
+            "git push --force-with-lease origin HEAD:candidate/a",
+            "git push origin +HEAD:candidate/a",
+            "git push origin +candidate/a",
+            "git push --delete origin candidate/a",
+            "git push -d origin candidate/a",
+            "git push origin :candidate/a",
+            "git push --tags origin HEAD:candidate/a",
+            "git push --follow-tags origin HEAD:candidate/a",
+            "git push --mirror origin",
+            "git push --all origin",
+            "git push --prune origin HEAD:candidate/a",
+            "git push --no-verify origin HEAD:candidate/a",
+            "git push --atomic origin HEAD:candidate/a",
+            "git push -qv origin HEAD:candidate/a",
+            "git push --porc origin HEAD:candidate/a",
+            "git push --receive-pack=evil origin HEAD:candidate/a",
+            "git push -o ci.skip origin HEAD:candidate/a",
+        ] {
+            assert_eq!(lane_verdict(line), Some(LANE_PUSH), "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_refuses_other_remotes_globals_and_unreadable_names() {
+        for line in [
+            "git push upstream HEAD:candidate/a",
+            "git push https://example.invalid/r.git HEAD:candidate/a",
+            "git push ../other HEAD:candidate/a",
+            "git -c push.default=matching push origin HEAD:candidate/a",
+            "git --git-dir=/x push origin HEAD:candidate/a",
+            "git push origin HEAD:candidate/*",
+            "git push origin 'HEAD:candidate/$X'",
+            "git push origin HEAD:candidate/a..b",
+            "git push origin HEAD:candidate/a//b",
+            "git push origin HEAD:candidate/a.lock",
+            "git push origin HEAD:candidate/a/",
+            "git push origin ^HEAD:candidate/a",
+        ] {
+            assert_eq!(lane_verdict(line), Some(LANE_PUSH), "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_judges_only_lane_sessions_and_only_pushes() {
+        // A session that is no lane is not judged by this rule, whatever it pushes.
+        assert_eq!(
+            lane_push_verdict("git push origin HEAD:NeXT", || false),
+            None
+        );
+        // A line with no push never asks the registry.
+        for line in [
+            "git status",
+            "git commit -m x",
+            "echo git push origin HEAD:NeXT",
+            "ls",
+        ] {
+            let got = lane_push_verdict(line, || panic!("the registry was read for {line:?}"));
+            assert_eq!(got, None, "{line}");
+        }
+        // The wrapper finds no lane entry for a session id the registry does not hold.
+        let dir = tempfile::tempdir().unwrap();
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
+        crate::identity::scrub_git_env(&mut init);
+        let init = init
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let ids = vec!["00000000-0000-4000-8000-000000000000".to_string()];
+        assert_eq!(
+            lane_push_guard("git push origin HEAD:NeXT", dir.path(), &ids),
+            None
+        );
+        // Fail closed: no readable project under the folder is a lane's push, not no lane.
+        let bare = tempfile::tempdir().unwrap();
+        assert!(lane_push_guard("git push origin HEAD:NeXT", bare.path(), &ids).is_some());
+        // A session with no id is never judged.
+        assert_eq!(
+            lane_push_guard("git push origin HEAD:NeXT", bare.path(), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn lane_push_refuses_git_config_and_repository_variables() {
+        for line in [
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=x git push origin HEAD:candidate/c-1",
+            "GIT_DIR=/elsewhere git push origin HEAD:candidate/c-1",
+            "GIT_CONFIG_PARAMETERS=\"'push.default=matching'\" git push origin HEAD:candidate/c-1",
+        ] {
+            assert!(lane_push_verdict(line, || true).is_some(), "{line}");
+            assert!(lane_push_verdict(line, || false).is_none(), "{line}");
+        }
+        assert!(
+            lane_push_verdict("git push origin HEAD:candidate/c-1", || true).is_none(),
+            "the plain candidate push stays allowed"
+        );
     }
 }

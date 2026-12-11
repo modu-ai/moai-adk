@@ -1332,3 +1332,170 @@ fn the_runner_environment_step_prints_four_values_and_never_fails() {
         );
     }
 }
+
+// --- candidate.yml: the card check of a lane's pushed head (SPEC-20261210-card-check-actions) --
+
+const CANDIDATE: &str = ".github/workflows/candidate.yml";
+
+fn candidate_job() -> Yaml {
+    let (_, doc) = workflow(CANDIDATE);
+    let all = jobs(&doc);
+    assert_eq!(all.len(), 1, "candidate.yml has one job");
+    all[0].1.clone()
+}
+
+#[test]
+fn candidate_runs_on_candidate_pushes_only_and_carries_the_contract_name() {
+    let (text, doc) = workflow(CANDIDATE);
+    assert_eq!(
+        word(&doc, &["name"]),
+        Some(moai_cli::card::ci_check::WORKFLOW_NAME),
+        "the run name is the contract with `card ci-check`"
+    );
+    let on = doc.get("on").expect("an `on` key");
+    assert_eq!(on.map().map(<[_]>::len), Some(1), "one trigger: {on:?}");
+    let branches: Vec<&str> = at(on, &["push", "branches"])
+        .and_then(Yaml::seq)
+        .expect("push branches")
+        .iter()
+        .filter_map(Yaml::str)
+        .collect();
+    assert_eq!(branches, ["candidate/**"]);
+    assert!(
+        doc.get("concurrency").is_none() && candidate_job().get("concurrency").is_none(),
+        "a newer push never cancels an older run"
+    );
+    assert!(!text.contains("pull_request"), "no pull request trigger");
+    assert_eq!(word(&doc, &["permissions", "contents"]), Some("read"));
+    let job = candidate_job();
+    assert_eq!(word(&job, &["runs-on"]), Some("ubuntu-24.04"));
+}
+
+#[test]
+fn candidate_keeps_the_file_rules_of_the_other_workflows() {
+    let job = candidate_job();
+    for step in steps(&job) {
+        let script = script_of(step);
+        assert!(
+            !script.contains("${{"),
+            "no expression inside a run script: {script}"
+        );
+        if let Some(uses) = word(step, &["uses"]) {
+            let (_, pin) = uses.split_once('@').expect("a pinned action");
+            assert!(
+                pin.len() == 40 && pin.chars().all(|c| c.is_ascii_hexdigit()),
+                "pinned to a full commit: {uses}"
+            );
+        }
+    }
+}
+
+#[test]
+fn candidate_runs_the_card_check_and_keeps_the_receipt_whatever_it_answered() {
+    let job = candidate_job();
+    let all = steps(&job);
+    let check = all
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Card check"))
+        .expect("a Card check step");
+    assert!(
+        script_of(check).contains("check affected --card \"${BASE}..${HEAD_SHA}\""),
+        "{}",
+        script_of(check)
+    );
+    let upload = all
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Card check receipt"))
+        .expect("a receipt step");
+    assert_eq!(word(upload, &["with", "name"]), Some("card-check"));
+    assert_eq!(
+        word(upload, &["if"]),
+        Some("${{ always() }}"),
+        "the receipt is kept after a FAIL too"
+    );
+    assert_eq!(
+        word(upload, &["with", "path"]),
+        Some("target/check-affected-*/")
+    );
+}
+
+/// The range script, run as the runner would with a real throwaway repository: the branch name
+/// names the head and the range start, and the script answers their full ids.
+#[test]
+fn candidate_reads_the_range_from_the_branch_name() {
+    let job = candidate_job();
+    let script = steps(&job)
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Range from the branch name"))
+        .map(|s| script_of(s).to_string())
+        .expect("the range step");
+    let dir = tempfile::TempDir::new().unwrap();
+    let git = |args: &[&str]| -> String {
+        let out = common::git::command()
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let run = |branch: &str, pushed: &str| -> (Option<i32>, String) {
+        let out_file = dir.path().join("github-output");
+        let _ = fs::remove_file(&out_file);
+        let out = Command::new("/bin/bash")
+            .args(["--noprofile", "--norc", "-c", &script])
+            .current_dir(dir.path())
+            .clean_env()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BRANCH", branch)
+            .env("PUSHED", pushed)
+            .env("GITHUB_OUTPUT", &out_file)
+            .output()
+            .expect("run bash");
+        (
+            out.status.code(),
+            fs::read_to_string(&out_file).unwrap_or_default(),
+        )
+    };
+    let name = format!("candidate/C-9-{}-from-{}", &head[..12], &base[..12]);
+    let (code, answer) = run(&name, &head);
+    assert_eq!(code, Some(0), "{answer}");
+    assert!(answer.contains(&format!("base={base}\n")), "{answer}");
+    assert!(answer.contains(&format!("head={head}\n")), "{answer}");
+    // A name that names another head, no range start, or a start that is no ancestor is refused.
+    let other = format!("candidate/C-9-{}-from-{}", &base[..12], &base[..12]);
+    assert_ne!(run(&other, &head).0, Some(0), "another head");
+    assert_ne!(
+        run("candidate/C-9-nofrom", &head).0,
+        Some(0),
+        "no range start"
+    );
+    assert_ne!(
+        run(&name, &base).0,
+        Some(0),
+        "the push is not the named head"
+    );
+    // A range start that is no ancestor of the pushed head: a side commit cut from the base.
+    git(&["checkout", "-q", "-b", "side", &base]);
+    git(&["commit", "-q", "--allow-empty", "-m", "side"]);
+    let side = git(&["rev-parse", "HEAD"]);
+    let sideways = format!("candidate/C-9-{}-from-{}", &side[..12], &head[..12]);
+    assert_ne!(
+        run(&sideways, &side).0,
+        Some(0),
+        "the start is not an ancestor"
+    );
+}
