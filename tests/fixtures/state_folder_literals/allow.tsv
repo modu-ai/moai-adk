@@ -253,6 +253,7 @@ tests/versioning_cli.rs	0	3
 tests/work_flow_plan_cli.rs	3	0
 tests/worktree_branch_cli.rs	1	0
 tests/worktree_build_root.rs	4	11
+tests/worktree_cleanup_triggers.rs	0	1
 tests/worktree_cli.rs	3	2
 tests/worktree_gc.rs	27	0
 tests/worktree_gc_apply.rs	11	6

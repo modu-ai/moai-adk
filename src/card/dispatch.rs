@@ -1573,7 +1573,9 @@ fn split_entries(raw: &str, status: bool) -> Vec<String> {
 /// One read-only git command in `dir`, its output when it exits 0, else the reason: how git
 /// ended and the first line it wrote (REQ-18). The file monitor is switched off for every read:
 /// a read gains nothing from a watcher, and a hook that does not exist would make git write two
-/// `fatal:` lines on every read (REQ-20, D-11).
+/// `fatal:` lines on every read (REQ-20, D-11). The `-C` folder is spelled plain
+/// ([`crate::identity::plain_of`]): the verbatim prefix `fs::canonicalize` answers on Windows
+/// is one git refuses as a command argument, and a path without the prefix keeps its own bytes.
 fn git_run(dir: &Path, args: &[&str]) -> std::result::Result<std::process::Output, String> {
     // `MOAI_GIT_BIN` names the git program for a runner whose child carries no `PATH`
     // (the same seam as `MOAI_FORGE_GH_BIN`); everyone else spawns `git`.
@@ -1584,7 +1586,7 @@ fn git_run(dir: &Path, args: &[&str]) -> std::result::Result<std::process::Outpu
         .args(["-c", "core.fsmonitor=false"])
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(dir)
+        .arg(crate::identity::plain_of(dir))
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()

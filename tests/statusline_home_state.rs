@@ -402,12 +402,23 @@ fn moai_result(
     tmpdir: impl AsRef<std::ffi::OsStr>,
     input: &str,
 ) -> serde_json::Value {
-    let mut child = Command::new(crate::common::MOAI_BIN)
+    let mut builder = Command::new(crate::common::MOAI_BIN);
+    builder
         .args(args)
         .clean_env()
         .env("PATH", common::git::path_env())
         .env("TMPDIR", tmpdir)
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    if cfg!(windows) {
+        // A fully stripped child loses the system variables Windows programs take for
+        // granted; the record's cache-folder creation is one of them. Carry the two
+        // system variables a minimal Windows environment cannot lose.
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        builder
+            .env("SystemRoot", &sys)
+            .env("SystemDrive", format!("{}\\", sys.chars().next().unwrap()));
+    }
+    let mut child = builder
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

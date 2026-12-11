@@ -133,7 +133,10 @@ pub(crate) fn primary_of(common: &Path) -> Result<PathBuf> {
     let root = common
         .parent()
         .ok_or("the repository has no primary checkout")?;
-    Ok(fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+    // The verbatim spelling `fs::canonicalize` answers on Windows reaches the slot
+    // paths and from there the `git worktree add` argument, which git refuses
+    // ("could not create leading directories"); the primary is spelled plain.
+    Ok(crate::identity::plain_absolute(root))
 }
 
 pub(crate) fn same(a: &Path, b: &Path) -> bool {

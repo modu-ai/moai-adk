@@ -68,7 +68,14 @@ pub fn relative_ok(s: &str) -> bool {
 }
 
 pub fn root_of(root: &Path) -> Result<PathBuf> {
-    let root = canonical_plain(root).map_err(|_| "project directory unavailable")?;
+    // The verbatim spelling `fs::canonicalize` answers on Windows rejects the
+    // forward-slash joins the specs carry (`os error 123`, "target metadata
+    // unavailable"), so the resolved root is spelled plain before anything derives
+    // from it. `canonical_plain` already strips the prefix; `identity::plain_of` is the
+    // product-wide spelling and a no-op on a root that is already plain.
+    let root = crate::identity::plain_of(
+        &canonical_plain(root).map_err(|_| "project directory unavailable")?,
+    );
     if !root.is_dir() {
         return Err("project must be a directory".into());
     }
