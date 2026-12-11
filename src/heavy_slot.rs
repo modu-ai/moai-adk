@@ -93,6 +93,21 @@
 //! ([`WARN_FREE_GB`]) first prints one warning line on stderr (#2930 item 6). A waiter whose parent process ended leaves the queue and
 //! exits 125 without running COMMAND, so no orphan waits on for hours.
 //!
+//! Saved test threads (SPEC-20261128-resource-defaults): when `resources.json` beside
+//! `limits.json` holds `test_threads` (a whole number from 1) and the caller set neither
+//! `NEXTEST_TEST_THREADS` nor `RUST_TEST_THREADS`, the command gets both set to that value, the
+//! way it gets `CARGO_BUILD_JOBS`, an inherited slot included; a `--short` run reads the main
+//! folder's file. Keys of the file that are not known are ignored. A file that cannot be read or
+//! used, a link, or a number that is not from 1 leaves the command as it was and prints one line
+//! that says the file was not used; a missing file prints nothing. `parallelism` is not asked.
+//!
+//! When the profile of the project's main checkout sets `resources.max_slots`, a run that is
+//! neither the landing nor a `--short` run offers the smaller of its own range and that value
+//! ([`narrowed_offer`]), so it never takes a slot above it and its build jobs stay those of its
+//! own `--max`; a value of 0 or a profile that cannot be read leaves the range as it is and
+//! prints one line that says why, and a missing profile or a profile without the key prints
+//! nothing.
+//!
 //! A slot or queue path that is a symlink, FIFO, device, folder or hard link is refused before
 //! anything is written: acquire exits 125 without running COMMAND (`status` lists it under
 //! `refused`). The default folder is `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`; builds from
@@ -372,6 +387,147 @@ pub fn offered_range(machine_max: usize, max: usize, front: bool) -> std::ops::R
     0..end
 }
 
+/// The slots a hold offers once the project's own cap is applied
+/// (SPEC-20261128-resource-defaults REQ-14, REQ-15): `offered` narrowed to the smaller of its own
+/// end and the `resources.max_slots` of the profile in `main_checkout`, never widened. A landing
+/// (`front`) and a `--short` run (`short`) are never narrowed, and their profile is not read. A
+/// value of 0, or a profile that is there and cannot be read, leaves `offered` as it is and
+/// comes back with the one line that says why; a missing profile, a profile without the key and a
+/// caller outside a repository (`main_checkout` is `None`) leave it as it is without a line. The
+/// build jobs of a run come from the caller's own `--max` ([`build_jobs_cap`]), which this never
+/// touches, so narrowing cannot raise them.
+pub fn narrowed_offer(
+    offered: std::ops::Range<usize>,
+    front: bool,
+    short: bool,
+    main_checkout: Option<&Path>,
+) -> (std::ops::Range<usize>, Option<String>) {
+    if front || short {
+        return (offered, None);
+    }
+    let Some(main) = main_checkout else {
+        return (offered, None);
+    };
+    let unused = |why: String| {
+        let line = format!(
+            "heavy-slot: resources.max_slots of the project profile was not used: {why}; the slot range stays as it is"
+        );
+        // One line, whatever the reason carries.
+        line.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(" exited ", " ended ")
+    };
+    match crate::profile::project_resources_max_slots(main) {
+        Ok(None) => (offered, None),
+        Ok(Some(0)) => (offered, Some(unused("it is 0".to_string()))),
+        Ok(Some(cap)) => {
+            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+            (offered.start..offered.end.min(cap), None)
+        }
+        Err(why) => (offered, Some(unused(why))),
+    }
+}
+
+/// The settings line a slot run records (SPEC-20261128-resource-defaults REQ-16, AC-10): one
+/// line on the channel the taken line went to, naming the slot count, the project cap, the
+/// disk floor, the test threads and the build jobs the run applies, each with the source that
+/// decided it. `max` and `limits` are the effective values the caller resolved, so a tighter
+/// `--max` and a looser `--min-free-gb` are already in them; `folder` is the slot folder the
+/// run took its slot from and `short` is [`resources_folder`]'s argument, so the named
+/// `resources.json` is the one the run reads; `main` is the project's main checkout for the cap
+/// ([`narrowed_offer`] reads the same profile), `None` outside a repository. A source that
+/// cannot be told is `unknown` and the run goes on. The documented taken line stays byte for
+/// byte as it was: this line is a separate one after it.
+/// @cc:proves SPEC-20261128-resource-defaults AC-10 — the `res_ac10_` tests of
+/// tests/heavy_resources_cli.rs pin this line byte for byte at the four sites.
+pub fn settings_line(
+    folder: &Path,
+    short: bool,
+    max: usize,
+    limits: &Limits,
+    main: Option<&Path>,
+) -> String {
+    // The slot count and the floor the file (or the default) gives, so the line can name which
+    // side won: a value below the base is the caller's own, else the file's or the default's.
+    let file = read_limits_file(folder).ok().flatten();
+    let (base_max, base_limits, _) = effective(file.as_ref(), None, None, None, None);
+    let slots_source = if max < base_max {
+        "--max"
+    } else if file.is_some() {
+        LIMITS_FILE
+    } else {
+        "default"
+    };
+    let floor_source = if limits.min_free_gb > base_limits.min_free_gb {
+        "--min-free-gb"
+    } else if file.as_ref().is_some_and(|f| f.min_free_gb.is_some()) {
+        LIMITS_FILE
+    } else {
+        "default"
+    };
+    // The project cap: a value the hold applies is the profile's; 0, a missing key, a missing
+    // or unreadable profile and no repository leave the cap untold (`unknown`).
+    let (cap, cap_source) = match main.map(crate::profile::project_resources_max_slots) {
+        Some(Ok(Some(n))) if n > 0 => (n.to_string(), "profile"),
+        _ => ("none".to_string(), "unknown"),
+    };
+    // The test threads exactly as the run applies them: a variable the caller set wins and is
+    // named (nextest's first), else the saved value, else the default.
+    use crate::resource_defaults::{self as saved, SavedThreads};
+    let (threads, threads_source) = if saved::test_thread_var_set(|k| std::env::var_os(k)) {
+        // The first variable the caller set (nextest's first): its value and its name.
+        saved::TEST_THREAD_VARS
+            .iter()
+            .find_map(|name| {
+                std::env::var_os(name)
+                    .filter(|v| !v.is_empty())
+                    .map(|v| (v.to_string_lossy().into_owned(), *name))
+            })
+            .unwrap_or((String::new(), saved::TEST_THREAD_VARS[0]))
+    } else {
+        match saved::saved_test_threads(&resources_folder(folder, short)) {
+            SavedThreads::Saved(n) => (n.to_string(), "resources.json"),
+            SavedThreads::Absent | SavedThreads::Unusable(_) => {
+                (DEFAULT_TEST_THREADS.to_string(), "default")
+            }
+        }
+    };
+    // The build jobs the command gets: a `CARGO_BUILD_JOBS` that holds a value the slot share
+    // does not give is the caller's own and is named; the value an outer holder injects is
+    // exactly that share, so a holder under one names the slot rule too.
+    let share = build_jobs_cap(max).to_string();
+    let (jobs, jobs_source) =
+        match std::env::var_os(saved::BUILD_JOBS_VAR).filter(|v| !v.is_empty()) {
+            Some(v) if v.to_string_lossy().into_owned() != share => {
+                (v.to_string_lossy().into_owned(), saved::BUILD_JOBS_VAR)
+            }
+            _ => (share, "slot-derived"),
+        };
+    // A value that carries the words of an exit line prints without them: the same squeeze as
+    // [`narrowed_offer`]'s unused line, on every value this line names.
+    let said = |value: &str| {
+        value
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(" exited ", " ended ")
+    };
+    format!(
+        "heavy-slot: settings slots={} ({}) cap={} ({}) floor={}GB ({}) test-threads={} ({}) build-jobs={} ({})",
+        said(&max.to_string()),
+        slots_source,
+        said(&cap),
+        cap_source,
+        said(&limits.min_free_gb.to_string()),
+        floor_source,
+        said(&threads),
+        threads_source,
+        said(&jobs),
+        jobs_source,
+    )
+}
+
 /// The slot kept for the landing (SPEC-20261206-slot-share REQ-5): the top slot, `machine_max - 1`,
 /// when the machine has two or more slots; `None` for one slot or for 0 (the `--short` folder),
 /// where nothing is kept back. [`offered_range`] is the rule a hold follows; this is the value
@@ -421,8 +577,14 @@ pub fn project_key_of(main_checkout: &Path) -> String {
 /// environment scrubbed like every other git call of the crate) and writes nothing; a caller asks
 /// it once per run.
 pub fn project_key(cwd: &Path) -> Option<String> {
-    let main = crate::lane_env::worktrees(cwd).ok()?.into_iter().next()?;
-    Some(project_key_of(&main))
+    Some(project_key_of(&project_main(cwd)?))
+}
+
+/// The main checkout of the repository `cwd` is in, the folder [`project_key`] names the project
+/// by, or `None` when `cwd` is not in a git repository or git cannot say. The project's own
+/// settings are read there too ([`narrowed_offer`]).
+pub fn project_main(cwd: &Path) -> Option<PathBuf> {
+    crate::lane_env::worktrees(cwd).ok()?.into_iter().next()
 }
 
 /// What a waiting file says about its waiter (SPEC-20261206-slot-share REQ-7): the project key and
@@ -471,6 +633,19 @@ pub fn parse_queue_note(bytes: &[u8]) -> QueueNote {
 /// the rule of `check affected`, so both give the same number).
 pub fn build_jobs_cap(slots: usize) -> usize {
     parallelism_here(slots).build_jobs
+}
+
+/// The folder whose `resources.json` a run reads: the folder the run took its slot from, or for
+/// a `--short` run (`short`) the main folder beside it, the one `limits.json` stays in.
+pub fn resources_folder(folder: &Path, short: bool) -> PathBuf {
+    let name = folder.file_name().and_then(|n| n.to_str());
+    match name
+        .and_then(|n| n.strip_suffix("-short"))
+        .filter(|_| short)
+    {
+        Some(main) => folder.with_file_name(main),
+        None => folder.to_path_buf(),
+    }
 }
 
 /// The arrival stamp a waiting file starts with (SPEC-20261126-leader-slot-front REQ-3): the time
@@ -1866,6 +2041,11 @@ mod sys {
         None
     }
 }
+
+// The host readings `resource_defaults` shares with the slot code: opened for it, the module
+// itself stays private to this file.
+#[cfg(not(unix))]
+pub(crate) use sys::{free_bytes, total_memory_gb};
 
 #[cfg(unix)]
 mod sys {
@@ -3446,11 +3626,23 @@ mod sys {
         // The slots this caller may take, and the width of the folder it looks at: the landing
         // sees the whole machine and a lane never takes the top slot (SPEC-20261206-slot-share
         // REQ-5, REQ-6). The width is never narrower than the caller's own `--max`.
-        let offered = super::offered_range(limits.machine_max, max, front);
         let width = limits.machine_max.max(max);
         // The caller's project, asked of git once per run (SPEC-20261206-slot-share REQ-7); none
         // outside a git repository (REQ-8). The waiting file and the slot record both carry it.
-        let project = super::project_key(&cwd);
+        let main = super::project_main(&cwd);
+        let project = main.as_deref().map(super::project_key_of);
+        // The project's own cap on its slots narrows the range of a run that is neither the
+        // landing nor a `--short` run (SPEC-20261128-resource-defaults REQ-14, REQ-15); the
+        // waiting file below names the narrowed end, so the others see what this caller can use.
+        let (offered, cap_line) = super::narrowed_offer(
+            super::offered_range(limits.machine_max, max, front),
+            front,
+            limits.machine_max == 0,
+            main.as_deref(),
+        );
+        if let Some(line) = cap_line {
+            eprintln!("{line}");
+        }
         // The card the caller queues for, asked once per run; the landing never looks one up. The
         // rank only picks the name, the note and the age step: how many callers run at once, the
         // limits and the project cap do not read it.
@@ -3782,8 +3974,21 @@ mod sys {
             Err(code) => return code,
         };
         eprintln!("{}", held.taken_line(name));
+        // SPEC-20261128-resource-defaults REQ-16: the settings line follows the taken line on
+        // the same channel (stderr — stdout stays COMMAND's own), taken or inherited alike, and
+        // names what `run_holding` below applies.
         let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
-        run_holding(held, name, command, &cwd, max, time_limit)
+        eprintln!(
+            "{}",
+            super::settings_line(
+                folder,
+                held.is_short(),
+                max,
+                &limits,
+                super::project_main(&cwd).as_deref(),
+            )
+        );
+        run_holding(held, name, command, &cwd, folder, max, time_limit)
     }
 
     /// COMMAND's own code as the wrapper returns it: the exit code, 128 + the signal it
@@ -3830,6 +4035,7 @@ mod sys {
         name: &str,
         command: &[String],
         cwd: &Path,
+        folder: &Path,
         max: usize,
         time_limit: Option<Duration>,
     ) -> u8 {
@@ -3860,6 +4066,23 @@ mod sys {
         // An empty value is no value: cargo cannot read it, so it gets the cap too.
         if std::env::var_os("CARGO_BUILD_JOBS").is_none_or(|v| v.is_empty()) {
             cmd.env("CARGO_BUILD_JOBS", super::build_jobs_cap(max).to_string());
+        }
+        // The test threads saved in `resources.json` beside `limits.json` go to the command the
+        // same way, and only when the caller set neither test thread variable: a caller's value
+        // always wins, so nothing is added next to it. A file that cannot be used changes
+        // nothing and is named once on stderr; a missing file is silent. This reads the file
+        // itself and never goes through `parallelism`.
+        {
+            use crate::resource_defaults::{self as saved, SavedThreads};
+            match saved::saved_test_threads(&super::resources_folder(folder, held.is_short())) {
+                SavedThreads::Saved(n) if !saved::test_thread_var_set(|k| std::env::var_os(k)) => {
+                    for var in saved::TEST_THREAD_VARS {
+                        cmd.env(var, n.to_string());
+                    }
+                }
+                SavedThreads::Unusable(why) => eprintln!("{}", saved::not_used_line(&why)),
+                SavedThreads::Saved(_) | SavedThreads::Absent => {}
+            }
         }
         // SPEC-20261205-heavy-slot-guards REQ-7: the test and check builds a slot runs get the
         // build cache automatically (the 2026-11-22 user decision). A release build is not
@@ -4289,6 +4512,10 @@ mod sys {
         Ok(answer)
     }
 }
+
+// The same two readings on a Unix system, for `resource_defaults`.
+#[cfg(unix)]
+pub(crate) use sys::{free_bytes, total_memory_gb};
 
 /// #3033 D2: which processes have a slot file open. This answers "who has this file open",
 /// not "who owns the lock": a `flock` belongs to an open file description, and no portable
@@ -5847,6 +6074,24 @@ mod share_tests {
                 "{slots} slots"
             );
         }
+    }
+
+    /// The saved test threads sit beside `limits.json` in the main folder; the `--short` folder is
+    /// the main folder's name plus `-short`, and a run from it reads the main folder's file.
+    #[test]
+    fn res_ac8_a_short_run_reads_the_main_folders_resources() {
+        use super::resources_folder;
+        let main = Path::new("/cache/moai/heavy-slots");
+        let short = Path::new("/cache/moai/heavy-slots-short");
+        assert_eq!(resources_folder(main, false), main);
+        assert_eq!(resources_folder(short, true), main);
+        // A long run never strips anything, whatever its folder is called.
+        assert_eq!(resources_folder(short, false), short);
+        // A short run from a folder with no such ending keeps it.
+        assert_eq!(resources_folder(main, true), main);
+        // Only the ending goes, once.
+        let twice = Path::new("/c/a-short-short");
+        assert_eq!(resources_folder(twice, true), Path::new("/c/a-short"));
     }
 
     /// REQ-12 / AC-6: no other file keeps its own copy of the formula. `check affected`,

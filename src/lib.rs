@@ -170,6 +170,7 @@ pub mod redact;
 pub mod release_audit_summary;
 pub mod repo_scans;
 pub mod reports_move;
+pub mod resource_defaults;
 pub mod retired_hosts;
 pub mod review;
 pub mod review_names;

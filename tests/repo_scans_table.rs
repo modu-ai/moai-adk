@@ -745,6 +745,20 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "writes them into the temporary project and names them in the build it runs",
     ),
     (
+        "tests/heavy_resources_cli.rs",
+        &[
+            ".gitignore",
+            "Cargo.toml",
+            "README.md",
+            "src/check_affected.rs",
+            "src/lib.rs",
+            "src/update_models.rs",
+            "tools",
+            "tools/repo_scans.json",
+        ],
+        "writes them into the temporary project its AC-9, AC-10 and AC-11 fixtures build (Narrow::with_project, fast_repo, the audit-prep repo) and names them in the checks those fixtures run",
+    ),
+    (
         "tests/bin_test_once.rs",
         &["src/main.rs"],
         "the [[bin]] path text it compares with Cargo.toml, never opened",
