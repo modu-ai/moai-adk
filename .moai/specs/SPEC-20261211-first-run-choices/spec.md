@@ -27,15 +27,16 @@ created: 2026-12-11
 - REQ-7 (REQ-6): IF the save is declined or the launcher settings file cannot be used, THEN the model step shall leave `launcher.role_access` as it was.
 - REQ-8: While `launcher.role_access` is absent, the model step shall open on a person's terminal even when the model settings are saved.
 - REQ-9: The launcher shall start `moai glm` in the permission bypass when `launcher.role_access` is `auto` or `full`, and keep the permission prompts when it is `prompt`.
-- REQ-10: The launcher shall start a plain `moai cc` in the mode `launcher.role_access` names, and in auto mode when the key is absent; the role runs `-l` and `-a` shall keep starting in the permission bypass whatever `launcher.role_access` holds.
+- REQ-10: The launcher shall start a plain `moai cc` in the mode `launcher.role_access` names, and in auto mode when the key is absent.
 - REQ-11: The launcher shall let `--permissions` win over `launcher.role_access` on every host, as it does today.
+- REQ-12: The launcher shall keep starting the role runs `-l` and `-a` in the permission bypass whatever `launcher.role_access` holds.
 
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3, REQ-4): 질문 단위 테스트가 두 보기·기본값(빈 답이 auto)·각 보기의 한 줄·공식 경고 인용·호스트 안내를 보여요 · verify: `cargo nextest run --locked --offline --lib model_effort_questions::tests::the_permission_question`
 - AC-2 (REQ-5, REQ-6, REQ-7, REQ-8): 모델 단계 통합 테스트(임시 HOME, 가짜 터미널 입력)가 yes에서 `launcher.role_access`가 저장되고 영수증으로 되돌려지는 것, no와 사용할 수 없는 설정 파일에서 그대로인 것, 값이 없을 때만 모델 설정이 저장돼 있어도 단계가 열리는 것을 보여요 · verify: `cargo nextest run --locked --offline --test first_run_access_cli`
 - AC-3 (REQ-9, REQ-10, REQ-11): 세션 테스트가 glm의 `auto`·`full`이 권한 우회, `prompt`가 프롬프트 유지, 평범한 cc의 값 없음이 auto, `--permissions`가 모든 호스트에서 우선인 것을 보여요 · verify: `cargo nextest run --locked --offline --lib session::tests::glm_never_uses_auto_mode`
-- AC-3b (REQ-10, REQ-11): macOS·Linux에서 기존 실행 테스트가 통과해 묻지 않고 지나가는 사람의 동작이 같고 역할 실행 `-l`·`-a`가 계속 권한 우회로 시작함을 보여요(바뀌는 단언은 glm에 저장된 `auto`가 권한 우회로 읽히는 한 곳뿐이에요) · verify: `cargo nextest run --locked --offline --test launcher_permissions_setting --test launcher_role_flags --test launcher_roleless --test launcher_retire_role_flags --test launcher_resume_cli`
+- AC-3b (REQ-10, REQ-11, REQ-12): macOS·Linux에서 기존 실행 테스트가 통과해 묻지 않고 지나가는 사람의 동작이 같고 역할 실행 `-l`·`-a`가 계속 권한 우회로 시작함을 보여요(바뀌는 단언은 glm에 저장된 `auto`가 권한 우회로 읽히는 한 곳뿐이에요) · verify: `cargo nextest run --locked --offline --test launcher_permissions_setting --test launcher_role_flags --test launcher_roleless --test launcher_retire_role_flags --test launcher_resume_cli`
 - AC-4 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-8, REQ-9): 도움말과 온라인 문서 `start/first-run`·`setup/sessions`의 네 언어가 질문과 보기, 한 번만 묻는 규칙, glm 규칙을 말해요 · verify: `cargo nextest run --locked --offline --test help_layout --test windows_unix_gate_scan` 와 문서 쪽 파일의 `grep -l role_access` 여덟 개
 
 ## Interview
