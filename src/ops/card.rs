@@ -549,6 +549,28 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Also reads git objects (nothing is written).
+    ///
+    /// Reads the ledger only. Also reads git objects (nothing is written). Answers the verdict
+    /// `card review` would give for a head, before the card is sent to review or landed:
+    /// `refuse` (a tier 2 head whose card names no approved SPEC; `problem` holds the text
+    /// `card review` refuses with and `floor_paths` the tier 2 paths), `ok`, or `not_checked`
+    /// (the head, the profile or the reservation cannot be read; `reason` says which). All three
+    /// exit 0. `warnings` names a `Moai-Spec` trailer that differs from the card's linked SPEC.
+    /// Without `--head` the head is the tip of the card's reserved branch; any session may ask.
+    SpecGate {
+        /// The card to judge (`C-12`).
+        card: String,
+        /// The commit to judge (40 lowercase hex); default the tip of the reserved branch.
+        #[arg(long)]
+        head: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Record that this card's head landed on the local integration branch
     ///
     /// Writes the ledger. A `review` card gains one `card.landed` event naming the head and the
@@ -2212,6 +2234,17 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Action::HoldCandidates { project, home } => {
             moai_cli::card::hold_candidates::candidates(&project, &resolve_home(home)?)
         }
+        Action::SpecGate {
+            card,
+            head,
+            project,
+            home,
+        } => moai_cli::card::spec_link::spec_gate_answer(
+            &project,
+            &resolve_home(home)?,
+            &card,
+            head.as_deref(),
+        ),
         Action::Fold {
             card,
             into,

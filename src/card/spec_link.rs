@@ -333,6 +333,40 @@ pub fn status(
     kind: &str,
     spec: Option<&str>,
 ) -> (Value, Option<String>) {
+    status_of(card, kind, spec, |id| spec_doc::find(project, id))
+}
+
+/// [`status`] for a SPEC read from the commit `head` instead of the working tree: the SPEC a lane
+/// brings is in its branch before it is anywhere else (SPEC-20261209-card-review-spec-link).
+pub fn status_at(
+    project: &Path,
+    card: &str,
+    kind: &str,
+    spec: Option<&str>,
+    head: &str,
+) -> (Value, Option<String>) {
+    status_of(card, kind, spec, |id| {
+        if spec_doc::id_form(id).is_none() {
+            return Err(format!("spec not found: {id}"));
+        }
+        let path = format!("{}/{id}/spec.md", spec_doc::SPECS_DIR);
+        let text = super::landed::show_at(project, head, &path)?
+            .ok_or_else(|| format!("{path} is absent at the head"))?;
+        let opts = spec_doc::Options {
+            folder: Some(id.to_string()),
+            closure: false,
+        };
+        Ok(spec_doc::parse(&text, &opts))
+    })
+}
+
+/// The body of [`status`] and [`status_at`]: `read` gives the SPEC `id` names.
+fn status_of(
+    card: &str,
+    kind: &str,
+    spec: Option<&str>,
+    read: impl FnOnce(&str) -> Result<spec_doc::SpecDoc>,
+) -> (Value, Option<String>) {
     let Some(id) = spec else {
         let warning = changes_repository(kind).then(|| {
             format!(
@@ -342,7 +376,7 @@ pub fn status(
         });
         return (Value::Null, warning);
     };
-    let (state, problem) = match spec_doc::find(project, id) {
+    let (state, problem) = match read(id) {
         Ok(doc) => {
             let status = doc.status_as.clone().or_else(|| doc.status.clone());
             let errors = doc.errors();
@@ -386,6 +420,251 @@ pub fn status(
         ),
     };
     (state, problem.filter(|_| changes_repository(kind)))
+}
+
+/// What the SPEC link gate found for a head (SPEC-20261209-card-review-spec-link): the tier the
+/// head's change reaches, the tier 2 floor paths it changes, the state of the card's SPEC as the
+/// head holds it, and the problem that stops a tier 2 head. `checked` is false when git, the
+/// profile or the reservation could not say; `reason` names what.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpecGate {
+    pub checked: bool,
+    pub reason: Option<String>,
+    pub tip: String,
+    pub base: String,
+    pub head: String,
+    pub tier: u8,
+    pub floor_paths: Vec<String>,
+    pub spec_state: Value,
+    /// Why a tier 2 head has no approved SPEC; `None` below tier 2 and when the SPEC is approved.
+    pub problem: Option<String>,
+    pub trailer_specs: Vec<String>,
+    /// The warning when the commits' `Moai-Spec` trailers differ from the card's link.
+    pub mismatch: Option<String>,
+}
+
+impl SpecGate {
+    /// A gate that did not run, with the reason.
+    pub fn unchecked(reason: impl Into<String>) -> Self {
+        SpecGate {
+            checked: false,
+            reason: Some(reason.into()),
+            tip: String::new(),
+            base: String::new(),
+            head: String::new(),
+            tier: 0,
+            floor_paths: Vec::new(),
+            spec_state: Value::Null,
+            problem: None,
+            trailer_specs: Vec::new(),
+            mismatch: None,
+        }
+    }
+
+    /// The refusal for a tier 2 head with no approved SPEC, or `None`. `card` is `C-n`. Callers
+    /// add their own tail (what was not done and that the ledger is unchanged).
+    pub fn refusal(&self, card: &str) -> Option<String> {
+        let problem = self.problem.as_ref().filter(|_| self.checked)?;
+        let id = match self.trailer_specs.as_slice() {
+            [one] => one.as_str(),
+            _ => "<SPEC-ID>",
+        };
+        let problem = problem.replace("<SPEC-ID>", id);
+        let listed = if self.floor_paths.is_empty() {
+            "a tier 2 floor path".to_string()
+        } else {
+            self.floor_paths
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        let fix = if problem.contains("moai card spec") {
+            String::new()
+        } else {
+            format!("; link an approved SPEC with `moai card spec {card} {id}`")
+        };
+        Some(format!(
+            "the range changes tier 2 floor paths ({listed}), which land only under an approved \
+             SPEC: {problem}{fix}"
+        ))
+    }
+}
+
+/// The JSON of a gate for the `spec_gate` key of an answer.
+pub fn gate_json(gate: &SpecGate) -> Value {
+    if !gate.checked {
+        return json!({"checked": false, "reason": gate.reason});
+    }
+    json!({
+        "checked": true, "tip": gate.tip, "base": gate.base, "head": gate.head,
+        "tier": gate.tier, "floor_paths": gate.floor_paths, "spec": gate.spec_state,
+        "problem": gate.problem, "trailer_specs": gate.trailer_specs,
+        "mismatch": gate.mismatch,
+    })
+}
+
+/// The SPEC link gate of card `card` (`C-n`) of `kind`, linked to `linked`, for the commit `head`
+/// against the integration branch tip. It reads git objects and the profile only. What it cannot
+/// read is a gate that did not run ([`SpecGate::unchecked`]), never an error.
+pub fn spec_gate(
+    project: &Path,
+    card: &str,
+    kind: &str,
+    linked: Option<&str>,
+    head: &str,
+) -> SpecGate {
+    let run = || -> Result<SpecGate> {
+        let branch = super::landed::integration_branch(project)?;
+        let tip = super::landed::tip_of(project, &branch)?;
+        let base = landcore::merge_base_text(project, &tip, head)?
+            .trim()
+            .to_string();
+        let tier = super::land::check::floor_tier(project, &tip, head, 0)?;
+        let floor_paths: Vec<String> = landcore::changed_names(project, &base, head)?
+            .split('\0')
+            .filter(|p| !p.is_empty() && crate::gate::on_floor(p))
+            .map(str::to_string)
+            .collect();
+        let range = format!("{base}..{head}");
+        let log = landcore::log_range_spec_trailers(project, &range)?;
+        if !log.status.success() {
+            return Err(format!("git could not read the commits of {range}"));
+        }
+        let mut trailer_specs: Vec<String> = String::from_utf8_lossy(&log.stdout)
+            .lines()
+            .filter_map(|l| l.split_once('\x1f'))
+            .flat_map(|(_, values)| values.split('\x1e'))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        trailer_specs.sort();
+        trailer_specs.dedup();
+        let (spec_state, problem) = status_at(project, card, kind, linked, head);
+        let other: Vec<&str> = trailer_specs
+            .iter()
+            .map(String::as_str)
+            .filter(|t| Some(*t) != linked)
+            .collect();
+        let mismatch = (!other.is_empty()).then(|| {
+            format!(
+                "{card}: the Moai-Spec trailers of the commits name {} but the card links {}",
+                other.join(", "),
+                linked.unwrap_or("no SPEC")
+            )
+        });
+        Ok(SpecGate {
+            checked: true,
+            reason: None,
+            tip,
+            base,
+            head: head.to_string(),
+            tier,
+            floor_paths,
+            spec_state,
+            problem: problem.filter(|_| tier >= 2),
+            trailer_specs,
+            mismatch,
+        })
+    };
+    run().unwrap_or_else(SpecGate::unchecked)
+}
+
+/// The commit an explicit `--head` names: a full 40-hex id of a commit this repository holds, or
+/// the reason it is not one.
+fn explicit_head(project: &Path, head: &str) -> Result<String> {
+    if !crate::gate::is_full_sha(head) {
+        return Err(format!(
+            "--head {head} is not a full commit id (40 lowercase hex)"
+        ));
+    }
+    let out = landcore::verify(project, &format!("{head}^{{commit}}"))?;
+    if out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == head {
+        Ok(head.to_string())
+    } else {
+        Err(format!("{head} is not a commit of this repository"))
+    }
+}
+
+/// `card spec-gate C-n [--head <40hex>]`: the verdict `card review` would give for the head, read
+/// only (SPEC-20261209-card-review-spec-link REQ-6, REQ-7, D-1, D-7). Without `head` the head is
+/// the tip of the card's reserved branch. The verdict is `refuse` when `card review` would refuse
+/// (`problem` then holds its text), `not_checked` when the head, the profile or the reservation
+/// cannot be read (`reason` says which), else `ok`; all three answer with exit 0. A card that is
+/// not in the ledger is an error. The ledger is opened read-only and nothing is written.
+pub fn spec_gate_answer(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    head: Option<&str>,
+) -> Result<Value> {
+    let card_id =
+        match input::parse_ref(reference).map_err(|e| format!("card spec-gate refused: {e}"))? {
+            CardRef::Id(n) => n,
+            CardRef::SourceNumber(_) => {
+                return Err(
+                    "card spec-gate refused: name the card by its C-number (`card show \
+                            #N` finds it)"
+                        .to_string(),
+                )
+            }
+        };
+    let project_id = ledger::command::project_id_of(project)?;
+    let ledger = match ledger::open_read_only(home, &project_id) {
+        Ok(l) => l,
+        Err(ledger::LedgerError::Absent) => {
+            return Err("card spec-gate refused: the project has no ledger".to_string())
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let name = input::card_name(card_id);
+    let Some((kind, linked)) = kind_and_spec(ledger.conn(), card_id).map_err(|e| e.to_string())?
+    else {
+        return Err(format!("card not found: there is no {name}"));
+    };
+    let resolved: Result<String> = match head {
+        Some(given) => explicit_head(project, given),
+        None => {
+            let held =
+                ledger::reservation::current(ledger.conn(), card_id).map_err(|e| e.to_string())?;
+            match held.map(|r| r.branch) {
+                None => Err(format!("{name} holds no reservation, so it has no branch")),
+                Some(None) => Err("the reservation names no branch".to_string()),
+                Some(Some(branch)) => super::landed::tip_of(project, &branch).map_err(|why| {
+                    format!("the head of the reserved branch {branch} cannot be read: {why}")
+                }),
+            }
+        }
+    };
+    let gate = match &resolved {
+        Ok(commit) => spec_gate(project, &name, &kind, linked.as_deref(), commit),
+        Err(reason) => SpecGate::unchecked(reason.clone()),
+    };
+    let problem = gate.refusal(&name);
+    let verdict = if problem.is_some() {
+        "refuse"
+    } else if gate.checked {
+        "ok"
+    } else {
+        "not_checked"
+    };
+    let shown_head = match (&resolved, head) {
+        (Ok(commit), _) => json!(commit),
+        (Err(_), Some(given)) => json!(given),
+        (Err(_), None) => Value::Null,
+    };
+    Ok(json!({
+        "action": "spec-gate", "project_id": project_id,
+        "name": name, "card_id": card_id, "writes": false,
+        "head": shown_head, "verdict": verdict, "reason": gate.reason,
+        "tier": gate.tier, "floor_paths": gate.floor_paths,
+        "tip": gate.checked.then_some(gate.tip.as_str()),
+        "base": gate.checked.then_some(gate.base.as_str()),
+        "spec": linked, "spec_state": gate.spec_state,
+        "problem": problem, "trailer_specs": gate.trailer_specs,
+        "warnings": gate.mismatch.iter().collect::<Vec<_>>(),
+    }))
 }
 
 /// `card spec C-n SPEC-ID` links the card to the SPEC, `card spec C-n --unlink` (`spec: None`)
