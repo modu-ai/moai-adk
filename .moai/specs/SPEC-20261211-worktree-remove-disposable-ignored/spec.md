@@ -1,12 +1,22 @@
 ---
 id: SPEC-20261211-worktree-remove-disposable-ignored
 title: "머지된 워크트리의 버려도 되는 무시 파일이 remove를 막지 않게 해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+approval:
+  by: user
+  at: 2026-12-11
+  basis: "리더 결정 노트 14587과 결정 로그 236(2026-12-11 18:01 KST): 사용자가 리더 창의 선택 질문에서 \"승인 (Recommended)\"을 골랐어요. D-1~D-5 기본값 그대로이고, 열린 질문 항목(나머지 hook 테스트 폴더, .playwright-mcp, 레인 노트 폴더)은 목록에 넣지 않아요. 승인 대상 digest는 리더가 head 73afb4023d99390241208a50eaf1ccf8314b2169에서 읽은 값이에요."
+  digest: "sha256:028a3bd743b647954c64ac0ddaab77af30bbfc62d31ca3ff125ec2915787ecc0"
 ---
 
 # 머지된 워크트리의 버려도 되는 무시 파일이 remove를 막지 않게 해요
+
+## Interview
+
+- Q1: 무엇을 막고 있어요? → A: 머지된 워크트리 798개가 버려도 되는 무시 파일 때문에 remove되지 못해요(결정 233).
+- Q2: 승인 뒤 순서는? → A: RED 테스트, 규칙 표, 계획과 apply 재확인, digest 좁히기, GREEN, 체크 결과와 위험 경로 실행 순서예요.
 
 ## Intent
 
