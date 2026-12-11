@@ -980,7 +980,7 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
     }
     match r.access {
         Access::Auto => {
-            notes.push("--permission-mode auto: Claude Code's auto mode checks each tool call (the default of `moai cc` since user decision 2026-11-23; --permissions keeps the host's own mode, launcher.role_access sets the mode of a plain launch: auto, full or prompt)");
+            notes.push("--permission-mode auto: Claude Code's auto mode checks each tool call (the default of `moai cc` since user decision 2026-11-23; --permissions keeps the host's own mode, launcher.role_access sets the mode of every launch without a role flag: auto, full or prompt)");
             argv.push("--permission-mode".into());
             argv.push("auto".into());
         }

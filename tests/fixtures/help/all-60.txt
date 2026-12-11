@@ -664,9 +664,9 @@ Options:
           (`--permission-mode auto`), `glm` in the bypass
           (`--dangerously-skip-permissions`); the user
           setting `launcher.role_access` sets `auto`, `full`
-          or `prompt` for a plain launch (`glm` never uses
-          auto mode, and `-l`/`-a` start in the bypass
-          whatever it holds)
+          or `prompt` for every launch without a role flag
+          (`glm` never uses auto mode, and `-l`/`-a` start
+          in the bypass whatever it holds)
   -r, --resume [<ID>]
           Continue an existing conversation instead of
           opening a new one: `-r <id>` (or `--resume <id>`)

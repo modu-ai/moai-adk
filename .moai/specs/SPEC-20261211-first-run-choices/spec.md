@@ -39,7 +39,7 @@ approval:
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3, REQ-4): 질문 단위 테스트가 두 보기·기본값(빈 답이 auto)·각 보기의 한 줄·공식 경고 인용·호스트 안내를 보여요 · verify: `cargo nextest run --locked --offline --lib model_effort_questions::tests::the_permission_question`
-- AC-2 (REQ-5, REQ-6, REQ-7, REQ-8): 모델 단계 통합 테스트(임시 HOME, 가짜 터미널 입력)가 yes에서 `launcher.role_access`가 저장되고 영수증으로 되돌려지는 것, no와 사용할 수 없는 설정 파일에서 그대로인 것, 값이 없을 때만 모델 설정이 저장돼 있어도 단계가 열리는 것을 보여요 · verify: `cargo nextest run --locked --offline --test first_run_access_cli`
+- AC-2 (REQ-5, REQ-6, REQ-7, REQ-8): 모델 단계 통합 테스트(임시 HOME, 가짜 터미널 입력)가 yes에서 `launcher.role_access`가 저장되고 영수증으로 되돌려지는 것, no와 사용할 수 없는 설정 파일에서 그대로인 것, 값이 없을 때만 모델 설정이 저장돼 있어도 단계가 열리는 것을 보여요 · verify: `cargo nextest run --locked --offline --test update_first_run_access_cli`
 - AC-3 (REQ-9, REQ-10, REQ-11): 세션 테스트가 glm의 `auto`·`full`이 권한 우회, `prompt`가 프롬프트 유지, 평범한 cc의 값 없음이 auto, `--permissions`가 모든 호스트에서 우선인 것을 보여요 · verify: `cargo nextest run --locked --offline --lib session::tests::glm_never_uses_auto_mode`
 - AC-3b (REQ-10, REQ-11, REQ-12): macOS·Linux에서 기존 실행 테스트가 통과해 묻지 않고 지나가는 사람의 동작이 같고 역할 실행 `-l`·`-a`가 계속 권한 우회로 시작함을 보여요(바뀌는 단언은 glm에 저장된 `auto`가 권한 우회로 읽히는 한 곳뿐이에요) · verify: `cargo nextest run --locked --offline --test launcher_permissions_setting --test launcher_role_flags --test launcher_roleless --test launcher_retire_role_flags --test launcher_resume_cli`
 - AC-4 (REQ-1, REQ-2, REQ-3, REQ-4, REQ-8, REQ-9): 도움말과 온라인 문서 `start/first-run`·`setup/sessions`의 네 언어가 질문과 보기, 한 번만 묻는 규칙, glm 규칙을 말해요 · verify: `cargo nextest run --locked --offline --test help_layout --test windows_unix_gate_scan` 와 문서 쪽 파일의 `grep -l role_access` 여덟 개
@@ -52,7 +52,7 @@ approval:
 
 ## Scope
 
-- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/main.rs`(`--permissions` 도움말 주석 한 문장만)와 `tests/fixtures/help/*.txt`, `skills/moai/references/internal/interview.md`(질문은 인터뷰가 아니라 모델 단계에서 물어 이번에는 고치지 않아요), `tests/first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`·`tests/launcher_permissions_setting.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
+- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/main.rs`(`--permissions` 도움말 주석 한 문장만)와 `tests/fixtures/help/*.txt`, `skills/moai/references/internal/interview.md`(질문은 인터뷰가 아니라 모델 단계에서 물어 이번에는 고치지 않아요), `tests/update_first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`·`tests/launcher_permissions_setting.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
 
 ## Plan
 
@@ -61,3 +61,10 @@ approval:
 3. `update_models.rs`·`update.rs`: 질문을 모델 단계의 끝에 이어 붙이고, 값이 없으면 단계를 여는 조건을 넓힌다.
 4. 도움말·온라인 문서·인터뷰 참조를 고친다(`help.rs`는 공용 파일이라 `card line-lease`로 짧게 쓴다).
 5. `cargo fmt --all` 뒤 `check affected --card`를 돌리고 SPEC Result를 채운다. Windows는 not_run으로 적는다.
+
+## Result
+
+- 구현: glm이 저장된 `auto`를 권한 우회로 읽어요(`session.rs`). `moai update`의 모델 단계가 `launcher.role_access`가 비어 있고 Claude Code가 설치된 동안 권한 질문(auto 기본 / 우회, 공식 경고 문구 포함)을 한 번 물어요. 답은 기존 digest 묶음 적용과 되돌릴 수 있는 영수증으로 저장돼요. 역할 실행(`-l`, `-a`)은 `role_access`와 상관없이 우회로 시작해요(`main.rs`는 바꾸지 않았어요).
+- 문서: `--permissions` 도움말 문장, 도움말 골든 4개, 온라인 문서 `start/first-run`·`setup/sessions`의 en·ko·ja·zh 8쪽을 고쳤어요. 인터뷰 참조는 질문이 모델 단계에 있어 고치지 않았어요.
+- 테스트: `session::tests` 3개, `model_effort_questions::tests` 3개, `tests/update_first_run_access_cli.rs`(yes 저장·영수증 되돌리기·no와 깨진 파일·저장된 값 재질문 없음·Claude 없음·단계 열림 조건). 기존 `update_model_pick`, `update_model_step_reachable_tty`, `launcher_retire_role_flags`, `launcher_permissions_setting`은 질문 하나가 더 붙은 흐름과 glm의 `auto` 단언만 고쳤어요.
+- not_run: Windows, 실제 cc의 auto 모드 차단 측정(비목표).
