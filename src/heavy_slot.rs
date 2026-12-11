@@ -512,9 +512,15 @@ const CLASS_P2: u8 = 30;
 const ARRIVAL_US_LIMIT: u128 = 10_000_000_000_000_000;
 
 /// How long a waiter with a lower priority, or none, waits before it takes the p0 place, in
-/// seconds. The value is provisional: the cap measurement of the same card replaces it with the
-/// measured queue turn. A debug build can inject another value (`age_cap_secs` of
-/// `MOAI_TEST_MACHINE`, read through [`age_cap_secs`]).
+/// seconds. The value stays 600: twice the longest queue wait measured over seven days of
+/// landing checks (301 s; median 0 s, 90th percentile 143 s, 115 records, read from the batch-log
+/// time records through `moai flow-measure --hours 168` on 2026-12-11), and equal to the long-wait
+/// line, so every normal queue turn ends before it and only an abnormal wait ages. A check run
+/// holds a slot for a median of 1439 s (90th percentile 2578 s, 114 records). These are
+/// landing-check waits, a lower bound for a lane's wait, because the landing queues ahead of
+/// lanes. The value is a constant, not a `limits.json` key, because an older build refuses an
+/// unknown key. A debug build can inject another value (`age_cap_secs` of `MOAI_TEST_MACHINE`,
+/// read through [`age_cap_secs`]).
 #[cfg(unix)]
 const AGE_CAP_SECS: u64 = 600;
 
