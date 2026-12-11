@@ -1366,6 +1366,13 @@ enum Action {
         /// (default: the merge base of HEAD and the integration branch the profile names).
         #[arg(long)]
         base: Option<String>,
+        /// Run the card check on Windows and macOS runners instead of Linux: `win`, `mac` or
+        /// `all`. Pushes `candidate/os-<card>-<head12>-from-<base12>`, compares the head's
+        /// failing tests with the base's per OS and writes `os-<windows|macos>.txt` into the
+        /// receipt folder. The result is evidence only and never the gate receipt; a missing
+        /// run is `UNKNOWN`, not a local fallback.
+        #[arg(long, value_parser = moai_cli::card::ci_check_os::os_arg)]
+        os: Option<moai_cli::card::ci_check_os::OsSelection>,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -2715,6 +2722,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             generation,
             timeout,
             base,
+            os,
             project,
             home,
         } => {
@@ -2734,6 +2742,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                         .unwrap_or(moai_cli::card::ci_check::TIMEOUT_DEFAULT_MINS),
                     base: base.as_deref(),
                     check_cmd: fallback_check.as_deref(),
+                    os: os.as_ref().map(|s| s.0.as_slice()).unwrap_or(&[]),
                 },
             )
         }

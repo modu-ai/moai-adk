@@ -477,6 +477,21 @@ fn triggers_a_candidate_push_runs_the_card_check_and_nothing_else() {
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
 }
 
+/// SPEC-20261211-candidate-os-check REQ-1: the OS card check starts on a push of
+/// `candidate/os-**` and on nothing else.
+#[test]
+fn triggers_a_candidate_os_push_runs_the_os_card_check_and_nothing_else() {
+    let rel = format!("{WORKFLOW_DIR}/candidate-os.yml");
+    let (events, on) = events(&rel);
+    assert_eq!(events, names(&["push"]), "{rel} starts on");
+    assert_eq!(
+        at(&on, "push.branches"),
+        &Yaml::Seq(vec![Yaml::Str("candidate/os-**".to_string())]),
+        "{rel} starts on a push of candidate/os-** only"
+    );
+    assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
+}
+
 #[test]
 fn triggers_a_pull_request_to_v4_runs_the_audit_gate_and_the_check_guard_only() {
     for file in ["audit-gate.yml", "check-guard.yml"] {
@@ -521,6 +536,7 @@ fn triggers_every_workflow_file_is_judged_here() {
         found,
         [
             "audit-gate.yml",
+            "candidate-os.yml",
             "candidate-target.yml",
             "candidate.yml",
             "check-guard.yml",

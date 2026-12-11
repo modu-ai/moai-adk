@@ -20,6 +20,10 @@
 //! is injected, so what the tests check about time is a count and not a measure. The judgement of
 //! a run list, a branch name, a remote listing and a receipt line is a pure function here, tested
 //! without git, GitHub or the registry.
+//!
+//! With `--os win|mac|all` the command hands the range to `ci_check_os` after the same checks
+//! (SPEC-20261211-candidate-os-check): the Windows and macOS run of that module's workflow, its
+//! own branch name and result files, and no local fallback.
 
 use super::input;
 use super::ready_receipt::write_summary;
@@ -85,7 +89,7 @@ pub fn timeout_arg(text: &str) -> Result<u64> {
     }
 }
 
-fn short(rev: &str) -> &str {
+pub(super) fn short(rev: &str) -> &str {
     rev.get(..12).unwrap_or(rev)
 }
 
@@ -167,7 +171,7 @@ pub fn insert_runner_word(line: &str, runner: &str) -> Result<String> {
 
 /// What a poll of the run list ends in.
 #[derive(Debug)]
-enum Stop {
+pub(super) enum Stop {
     /// A matching run of the head ended; its receipt decides, pass or fail.
     Completed { run: Value, conclusion: String },
     /// No matching run appeared within the startup window (REQ-5).
@@ -190,6 +194,33 @@ fn wait_for_run<T: Transport, C: Clock>(
     start: i64,
     timeout_secs: u64,
 ) -> Stop {
+    wait_for_named_run(
+        transport,
+        clock,
+        owner,
+        repo,
+        head,
+        start,
+        timeout_secs,
+        (WORKFLOW_NAME, WORKFLOW_FILE),
+    )
+}
+
+/// [`wait_for_run`] for the run of any one workflow: `workflow` is the run name and the file path
+/// the matching run carries (the OS card check of SPEC-20261211-candidate-os-check waits for its
+/// own workflow through this).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn wait_for_named_run<T: Transport, C: Clock>(
+    transport: &T,
+    clock: &C,
+    owner: &str,
+    repo: &str,
+    head: &str,
+    start: i64,
+    timeout_secs: u64,
+    workflow: (&str, &str),
+) -> Stop {
+    let (workflow_name, workflow_file) = workflow;
     let url = format!(
         "https://api.github.com/repos/{owner}/{repo}/actions/runs?head_sha={head}&per_page=100"
     );
@@ -221,7 +252,7 @@ fn wait_for_run<T: Transport, C: Clock>(
         let now = clock.now();
         if let Some(runs) = runs {
             failures = 0;
-            if let Some(run) = pick_run(&runs, WORKFLOW_NAME, WORKFLOW_FILE) {
+            if let Some(run) = pick_run(&runs, workflow_name, workflow_file) {
                 seen = true;
                 if run["status"].as_str() == Some("completed") {
                     return Stop::Completed {
@@ -233,7 +264,7 @@ fn wait_for_run<T: Transport, C: Clock>(
             if !seen && now >= startup_end {
                 return Stop::NoRun {
                     why: format!(
-                        "no workflow run named `{WORKFLOW_NAME}` (or from `{WORKFLOW_FILE}`) \
+                        "no workflow run named `{workflow_name}` (or from `{workflow_file}`) \
                          appeared for the pushed head within {} s",
                         now - start
                     ),
@@ -259,7 +290,10 @@ fn wait_for_run<T: Transport, C: Clock>(
 }
 
 /// One git command in `project`, run the way the card commands run git.
-fn git(project: &Path, args: &[&str]) -> std::result::Result<std::process::Output, String> {
+pub(super) fn git(
+    project: &Path,
+    args: &[&str],
+) -> std::result::Result<std::process::Output, String> {
     let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string());
     let mut cmd = Command::new(program);
     crate::identity::scrub_git_env(&mut cmd);
@@ -273,7 +307,7 @@ fn git(project: &Path, args: &[&str]) -> std::result::Result<std::process::Outpu
 }
 
 /// One git command whose output the caller reads, or its failure in words.
-fn git_ok(project: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn git_ok(project: &Path, args: &[&str]) -> Result<String> {
     let out = git(project, args)?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -288,16 +322,18 @@ fn git_ok(project: &Path, args: &[&str]) -> Result<String> {
 
 /// Whether the pushed tree holds [`WORKFLOW_FILE`] (REQ-5): git's own verdict on the commit.
 fn workflow_file_in_tree(project: &Path, head: &str) -> Result<bool> {
-    let out = git(
-        project,
-        &["cat-file", "-e", &format!("{head}:{WORKFLOW_FILE}")],
-    )?;
+    file_in_tree(project, head, WORKFLOW_FILE)
+}
+
+/// Whether `head`'s tree holds `path`: git's own verdict on the commit.
+pub(super) fn file_in_tree(project: &Path, head: &str, path: &str) -> Result<bool> {
+    let out = git(project, &["cat-file", "-e", &format!("{head}:{path}")])?;
     Ok(out.status.success())
 }
 
 /// The owner and repo of `origin`, as GitHub's API names them. `Err` names why they cannot be
 /// read: the reason of a fallback, never a refusal.
-fn owner_repo(project: &Path) -> std::result::Result<(String, String), String> {
+pub(super) fn owner_repo(project: &Path) -> std::result::Result<(String, String), String> {
     let url = git_ok(project, &["remote", "get-url", "origin"])?;
     crate::claim_verify::github_owner_repo(&url).ok_or_else(|| {
         "origin is not a github.com remote, so the Actions run of the pushed head cannot be read"
@@ -307,7 +343,7 @@ fn owner_repo(project: &Path) -> std::result::Result<(String, String), String> {
 
 /// The pushed branch's state on [`REMOTE`]: `Ok(Some(sha))` when it is there, `Ok(None)` when it
 /// is not, `Err` when the remote could not be reached at all.
-fn remote_branch(project: &Path, branch: &str) -> Result<Option<String>> {
+pub(super) fn remote_branch(project: &Path, branch: &str) -> Result<Option<String>> {
     let out = git(
         project,
         &[
@@ -335,7 +371,7 @@ fn remote_branch(project: &Path, branch: &str) -> Result<Option<String>> {
 /// One push of HEAD to `refs/heads/<branch>` (a plain push; no force flag anywhere), read from
 /// git's porcelain output like the landing's copy: `('!', why)` is a refused or failed push,
 /// any other flag a created or updated ref.
-fn push_head(project: &Path, branch: &str) -> Result<(char, String)> {
+pub(super) fn push_head(project: &Path, branch: &str) -> Result<(char, String)> {
     let spec = format!("HEAD:refs/heads/{branch}");
     let out = git(
         project,
@@ -372,7 +408,7 @@ fn push_head(project: &Path, branch: &str) -> Result<(char, String)> {
 /// Deletes the pushed `candidate/**` branch (REQ-4): the branch is this card's own name, so the
 /// lane may remove it whatever the run answered. `Err` names what git answered, and the caller
 /// records the failure without making it the verdict.
-fn delete_branch(project: &Path, branch: &str) -> Result<()> {
+pub(super) fn delete_branch(project: &Path, branch: &str) -> Result<()> {
     let out = git(
         project,
         &["push", "--porcelain", "--delete", "--", REMOTE, branch],
@@ -392,7 +428,7 @@ fn delete_branch(project: &Path, branch: &str) -> Result<()> {
 
 /// `target/check-affected-<head12>/` of the worktree: the folder the local receipt and the
 /// Actions receipt both live in.
-fn receipt_dir(project: &Path, head: &str) -> PathBuf {
+pub(super) fn receipt_dir(project: &Path, head: &str) -> PathBuf {
     project
         .join("target")
         .join(format!("check-affected-{}", short(head)))
@@ -401,7 +437,7 @@ fn receipt_dir(project: &Path, head: &str) -> PathBuf {
 /// Downloads the run's artifacts with the same `gh` the forge transport uses. Everything the
 /// workflow uploaded lands under `out` (one subfolder per artifact), and the step logs stay
 /// there (REQ-2).
-fn download_artifacts(
+pub(super) fn download_artifacts(
     gh_bin: &str,
     owner: &str,
     repo: &str,
@@ -609,6 +645,9 @@ pub struct CiCheckRequest<'a> {
     /// The debug build's test program that stands in for the local `check affected` of the
     /// fallback (`<program> <worktree> <base> <head> <out folder>`); a release build takes none.
     pub check_cmd: Option<&'a Path>,
+    /// `--os`: the operating systems whose card check runs on a pushed `candidate/os-…` branch
+    /// (SPEC-20261211-candidate-os-check); empty keeps the Linux card check.
+    pub os: &'a [super::ci_check_os::OsKind],
 }
 
 /// The lane mode the registry records for this session: `Some("agent")` only when a live entry
@@ -878,6 +917,20 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
             "--base {} is not an ancestor of HEAD; the candidate branch name carries the range start",
             short(&base)
         )));
+    }
+    // `--os` runs the card check on Windows and macOS runners instead of Linux (REQ-6): its
+    // own pushed name, its own workflow, and never a local fallback (REQ-7).
+    if !req.os.is_empty() {
+        return super::ci_check_os::run(
+            project,
+            req,
+            super::ci_check_os::Range {
+                card: &card,
+                card_id,
+                head: &head,
+                base: &base,
+            },
+        );
     }
     let branch = branch_name(&card, &head, &base);
     // The workflow file decides whether an Actions run can exist at all (REQ-5): without it no
