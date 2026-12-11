@@ -1,9 +1,8 @@
 ---
 id: SPEC-20261211-land-batch-triage
 title: "랜딩 묶음 조인이 실패하면 실패한 테스트로 원인 head를 먼저 가려요"
-status: approved
-approval: {by: user, at: 2026-12-11, basis: "USER-DECISION C-989 노트 14538 — 사용자가 리더 채팅에서 직접 승인(결정 로그 225, revision 2 승인 217을 대신), 리더가 head c48903a2f4에서 moai spec show의 digest를 직접 읽어 확인", digest: "sha256:e1371457b7d4cd96d6b6ed300ec2cdc1e0f2260044f86eadbc17f0fdb8bb8acf"}
-revision: 3
+status: draft
+revision: 4
 created: 2026-12-11
 parent: null
 ---
@@ -42,12 +41,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-1: When a join check fails and its test logs name the failing tests, the batch shall sort each failing test as a machine failure or a head failure before it drops or re-checks anything. · failure: none — the sorting is the outcome and an unreadable log takes the fallback of REQ-9.
 - REQ-2: When every failing test of the join check carries the disk-floor refusal text `free disk under the floor` in its output, the batch shall stop with `stopped.code` = `check_environment`, name those tests and the text, and drop and land no head.
 - REQ-3 (REQ-2): IF some failing tests carry that text and others do not, THEN the batch shall list the machine failures in the run's `triage.machine` and use only the other failing tests to name a head.
-- REQ-4: When failing tests remain as head failures and the one-head suspect of REQ-13 names no head, the batch shall run the test targets of those tests, and only those, on the join of each moving head alone before the halving of the set.
+- REQ-4: When failing tests remain as head failures, each of them belongs to a test file of the join, and the one-head suspect of REQ-13 names no head, the batch shall run the test targets of those tests, and only those, on the join of each moving head alone before the halving of the set.
 - REQ-5 (REQ-4): IF a probe cannot run or its log cannot be read, THEN the batch shall take the fallback of REQ-9 and say so in `triage.fallback`.
 - REQ-6: When a head's own probe fails a test that failed on the join, the batch shall drop that head with the reason `check_failed_alone` and the failing tests, and run no further single-head check for it. · failure: none — a drop only declines to land the head and the head can be submitted again.
 - REQ-7: When no single-head probe fails a test that failed on the join, the batch shall run the same targets on the join of each pair of remaining heads and drop the later head of the leader's given order of each failing pair with the reason `check_failed_together`, naming the earlier head and the tests.
 - REQ-8 (REQ-7): IF no pair fails either, THEN the batch shall take the fallback of REQ-9 and say so in `triage.fallback`.
-- REQ-9: When the triage names no head, the batch shall continue with the halving of the set that holds today. · failure: none — the rule that holds today is the outcome.
+- REQ-9: When the triage names no head, or a failing test belongs to no test file of the join, the batch shall continue with the halving of the set that holds today (SPEC-20261206-batch-landing-reuse REQ-12). · failure: none — the rule that holds today is the outcome.
 - REQ-13: When every failing test of the join check belongs to a test file that exactly one moving head changed, the batch shall check the set without that head once and drop that head with the reason `suspect_check_failed`, as it does today, with no probe before it. · failure: none — the rule of SPEC-20261206-batch-landing-reuse REQ-11 to REQ-13 stays as it is, and a set that still fails without the suspect is halved.
 - REQ-10: When heads remain after the drops, the batch shall run the join check of the remaining set by the rule of `SPEC-20261210-land-delta` before it lands any of them. · failure: none — a failure of that run drops or halves by REQ-9 as before.
 - REQ-11: When more than one probe is due, the batch shall run them one after another in its own private worktree, which each probe moves to its join so that the build folder carries over. · failure: none — a nested run shares the one heavy slot of the batch, so a second worktree adds a cold build and no capacity.
@@ -99,6 +98,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | probe 결과는 떨어뜨리는 데만 쓰고 랜딩 근거로 쓰지 않는다 | 사용자 지시(게이트를 약하게 하지 않는다)와 `SPEC-20261210-land-delta`의 증거 규칙 | 없음(이 규칙은 풀지 않아요) |
 | D-6 | probe는 배치의 한 워크트리에서 차례로 돌린다(revision 2; revision 1은 동시 실행) | `heavy_slot` REQ-5: 중첩 호출은 바깥 slot을 재사용해서 배치 아래의 probe는 새 slot을 못 얻고, 워크트리를 나누면 처음부터 빌드만 더해요(리더 결정 (a), C-989 노트 14492) | 별도 SPEC으로 배치가 slot을 놓고 probe마다 slot을 자식 프로세스로 잡는 구조를 만들 수 있어요 |
 | D-7 | 의심 head 추정(REQ-13)이 head를 가리면 probe 없이 오늘 그대로 간다; triage는 추정이 head를 못 가릴 때만(revision 3) | 카드 검사가 기존 `suspect_*` 테스트 2개에서 실패했어요: probe를 먼저 두면 의심 head가 분명한 경우에도 검사가 2번에서 6번으로 늘고 AC-8이 깨져요(리더 결정 (a), C-989 노트 14537) | probe를 먼저 두고 `suspect_*` 테스트의 기대를 고칠 수 있지만 SPEC-20261206 REQ-13의 "검사 두 번" 보장이 사라져요 |
+| D-8 | 실패한 테스트가 속한 파일을 못 찾으면 probe 없이 오늘의 절반 자르기로 간다(revision 4) | 기존 `suspect_a_log_that_names_no_file_halves_the_set_as_before`가 "파일이 없는 로그는 추정이 아니고 절반 자르기"를 못 박고 AC-8이 수정 없이 통과를 요구해요; triage가 쓰는 파일 있는 경우(어느 head도 안 바꾼 파일, 여러 head가 바꾼 파일)는 그대로 남아요 | 파일 없는 경우에도 probe를 돌리고 그 테스트의 기대를 고칠 수 있지만 SPEC-20261206 REQ-12가 바뀌어요 |
 
 ## Interview
 
