@@ -44,11 +44,12 @@ An item with no input drops out whole, with its separator. As the width shrinks,
 | --- | --- | --- |
 | `🤖 <version>` | The Claude Code version (no `v`) | When the version is read. It is the first to go when narrow |
 | `🗿 <version>` | The MoAI version (no `v`). `current -> latest` when a newer one exists | When the project's applied generation is read |
+| `🗂️ C-<number>` | The card this session works on: the card whose reserved worktree is the folder the session runs in, otherwise the lowest-numbered card in progress or in review that the session holds. With more than one card it reads `C-<number> +<others>` | When the session has such a card and the ledger can be read. Without one, the item and its separator are left out. It drops right after the MoAI version when narrow, and the `cards` switch hides it |
 | `(🙏 /moai update)` | A mark that the project is behind. It disappears once `moai update` is applied | When the project's apply record is older than the running build, or the background check has installed a version not applied yet. It appears and disappears together with the version item |
 | `📋 <n>` → `🚀 <n>` → `👀 <n>` → `⏳ <n>` → `✅ <n>` | The card flow; see the list below | When the project ledger is read. An item with 0 cards drops out with its arrow |
 | `☑️ <n>(<m>)` | n landed cards that still have open criteria, and their m criteria | When there is at least one. It stays even when the flow narrows |
 | `⛔ <n>` / `🙋 <n>` | Cards waiting for a decision / HOLD cards nobody has taken back yet. A card that was taken back or closed by merging is counted nowhere | When there is at least one of each. It stays at every width |
-| `✋ <n> (<icon> <card>)` | n cards that went past their reference time for their situation and need a hand, and the first of them (the icon is that card's stage). It counts the same cards as the suggestions of `moai card stats` | When there is at least one. It stays at every width |
+| `✋ <n>` | n cards that went past their reference time for their situation and need a hand. It counts the same cards as the suggestions of `moai card stats`, which also names the first of them | When there is at least one. It stays at every width |
 
 - `📋`: cards that were made and wait their turn.
 - `🚀`: cards a lane is working on. A card whose lease ended without being handed back is counted here too.
@@ -56,7 +57,7 @@ An item with no input drops out whole, with its separator. As the width shrinks,
 - `⏳`: cards that passed review or were landed.
 - `✅`: cards landed or closed today.
 
-When the notes of the ledger cannot be read, the flow shows only as `📋 <n> 🚀 <n>` and guesses nothing. Draft cards are not on this line. The order when it narrows: the Claude Code version, then the MoAI version (with the update mark), then the left items of the flow (`📋` first, `✅` last). The `☑️ ⛔ 🙋 ✋` next to the flow stay at every width.
+When the notes of the ledger cannot be read, the flow shows only as `📋 <n> 🚀 <n>` and guesses nothing. Draft cards are not on this line. The order when it narrows: the Claude Code version, then the MoAI version (with the update mark), then the card of the session (`🗂️`), then the left items of the flow (`📋` first, `✅` last). The `☑️ ⛔ 🙋 ✋` next to the flow stay at every width.
 
 ## Line 3: the limits
 

@@ -160,6 +160,10 @@ pub struct Status {
     /// The cards of the project's local ledger by stage, for the flow line; `None` when there
     /// is no ledger to read (see [`read_flow`]).
     pub flow: Option<Flow>,
+    /// The card or the cards this session works on, for the `🗂️` item that follows the MoAI
+    /// version; `None` when it holds none or the ledger cannot be read
+    /// (SPEC-20261211-statusline-card-number REQ-4).
+    pub own_cards: Option<OwnCards>,
     /// #2756 AC-7: the open pull request of the current branch.
     pub pr: Option<PrInfo>,
     /// #2756 AC-9: the worktree name the host gave; empty in the main checkout. It is no item of
@@ -273,6 +277,22 @@ pub struct Flow {
     pub split: bool,
 }
 
+/// Who asks, for the card item of the second line (SPEC-20261211-statusline-card-number): the
+/// session id of the stdin and the folder the session works in.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Whose<'a> {
+    pub session_id: &'a str,
+    pub dir: Option<&'a Path>,
+}
+
+/// The cards the session itself works on (SPEC-20261211-statusline-card-number REQ-2 and REQ-3):
+/// the lowest number of them and how many others there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnCards {
+    pub first: i64,
+    pub others: i64,
+}
+
 /// `statusline.yaml` as the Go CLI reads it: theme and the segments map.
 #[derive(Debug, Default, Clone)]
 pub struct DisplayConfig {
@@ -345,10 +365,19 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
     if let Some(anchor) = &anchor {
         status.github = github_counts(anchor);
     }
-    status.flow = anchor
+    let dir = session_dir(input);
+    let who = Whose {
+        session_id: input::text(&input.session_id),
+        dir: dir.as_deref(),
+    };
+    // The flow and the card item of the session come from one opening of the ledger; the `cards`
+    // option hides both in the render (SPEC-20261211-statusline-card-number REQ-6).
+    (status.flow, status.own_cards) = anchor
         .as_deref()
         .or(project_root.as_deref())
-        .and_then(|project| read_flow(project, ctx));
+        .map_or((None, None), |project| {
+            read_flow_and_own_cards(project, ctx, &who)
+        });
     status.pr = input.pr.as_ref().and_then(|p| {
         Some(PrInfo {
             number: p.number.filter(|n| *n > 0)?,
@@ -1865,6 +1894,136 @@ pub fn read_flow(project: &Path, ctx: &Context) -> Option<Flow> {
             .is_some_and(|deadline| Instant::now() >= deadline)
     };
     read_flow_in(&ledger, ctx.now, ctx.day_zone, &spent)
+}
+
+/// [`read_flow`] and the cards of the session, from one opening of the ledger
+/// (SPEC-20261211-statusline-card-number). The cards are `None` whenever the flow is: a ledger
+/// that cannot be read, or a render budget that is spent, gives no card item (REQ-4).
+pub fn read_flow_and_own_cards(
+    project: &Path,
+    ctx: &Context,
+    who: &Whose,
+) -> (Option<Flow>, Option<OwnCards>) {
+    let Some((ledger, _)) = open_project_ledger(project, ctx) else {
+        return (None, None);
+    };
+    let spent = || {
+        ctx.deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    };
+    let flow = read_flow_in(&ledger, ctx.now, ctx.day_zone, &spent);
+    let own = flow
+        .as_ref()
+        .and_then(|_| read_own_cards(&ledger, ctx.now, who, &spent));
+    (flow, own)
+}
+
+/// The folder the session works in: `workspace.current_dir`, else `cwd`; `None` when neither is
+/// given.
+fn session_dir(input: &Input) -> Option<PathBuf> {
+    let dir = input
+        .workspace
+        .as_ref()
+        .map_or("", |w| input::text(&w.current_dir));
+    let dir = if dir.is_empty() {
+        input::text(&input.cwd)
+    } else {
+        dir
+    };
+    (!dir.is_empty()).then(|| PathBuf::from(dir))
+}
+
+/// The held reservations of the cards a lane works on or that wait in a check: who holds them,
+/// until when, and the folder the holder named. A card in any other state is no card the session
+/// works on (SPEC-20261211-statusline-card-number REQ-2).
+const OWN_CARD_STATEMENT: &str = "SELECT r.card_id, r.holder, r.lease_until, r.worktree \
+     FROM reservation r JOIN card c ON c.card_id = r.card_id \
+     WHERE r.status IN ('held', 'held_for_review') AND c.state IN ('active', 'review')";
+
+/// One row of [`OWN_CARD_STATEMENT`].
+struct HeldCard {
+    card: i64,
+    holder: String,
+    lease_until: i64,
+    worktree: Option<String>,
+}
+
+/// The cards of `who` from the ledger, `None` when it holds none, the budget is spent or a read
+/// fails.
+fn read_own_cards(
+    ledger: &crate::ledger::open::ReadLedger,
+    now: i64,
+    who: &Whose,
+    spent: &dyn Fn() -> bool,
+) -> Option<OwnCards> {
+    if spent() {
+        return None;
+    }
+    let mut stmt = ledger.conn().prepare(OWN_CARD_STATEMENT).ok()?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok(HeldCard {
+                card: r.get(0)?,
+                holder: r.get(1)?,
+                lease_until: r.get(2)?,
+                worktree: r.get(3)?,
+            })
+        })
+        .ok()?;
+    let mut held: Vec<HeldCard> = Vec::new();
+    for row in rows {
+        if spent() {
+            return None;
+        }
+        held.push(row.ok()?);
+    }
+    own_cards_of(&held, now, who)
+}
+
+/// The cards of the session (SPEC-20261211-statusline-card-number REQ-2 and REQ-3): the
+/// lowest-numbered card whose held reservation names the folder the session works in (its
+/// worktree), else the live held reservations of the session id, the lowest number with the
+/// number of the others.
+fn own_cards_of(held: &[HeldCard], now: i64, who: &Whose) -> Option<OwnCards> {
+    if let Some((found, _)) = who.dir.and_then(find_dot_git) {
+        let canonical = std::fs::canonicalize(&found).unwrap_or_else(|_| found.clone());
+        let by_folder = held
+            .iter()
+            .filter(|r| {
+                r.worktree
+                    .as_deref()
+                    .is_some_and(|named| names_folder(Path::new(named), &found, &canonical))
+            })
+            .map(|r| r.card)
+            .min();
+        if let Some(first) = by_folder {
+            return Some(OwnCards { first, others: 0 });
+        }
+    }
+    if who.session_id.is_empty() {
+        return None;
+    }
+    let mut mine: Vec<i64> = held
+        .iter()
+        .filter(|r| r.lease_until >= now && r.holder == who.session_id)
+        .map(|r| r.card)
+        .collect();
+    mine.sort_unstable();
+    mine.dedup();
+    let first = *mine.first()?;
+    let others = i64::try_from(mine.len().saturating_sub(1)).unwrap_or(i64::MAX);
+    Some(OwnCards { first, others })
+}
+
+/// Whether the folder a holder recorded (`named`) is the folder `found` (as found) or
+/// `canonical`. The holder typed the path (`card take --worktree`), so it may be a link
+/// spelling: it is compared as written and as a canonical path. A path that is not absolute
+/// names no folder from here (it would be read against this process's working directory).
+fn names_folder(named: &Path, found: &Path, canonical: &Path) -> bool {
+    named.is_absolute()
+        && (named == found
+            || named == canonical
+            || std::fs::canonicalize(named).is_ok_and(|c| c == canonical))
 }
 
 /// The first second of the UTC day that holds `now`.
@@ -4050,6 +4209,119 @@ mod flow_support {
             ctx.day_zone = zone;
             read_flow(&self.project, &ctx).unwrap()
         }
+
+        /// The cards of `who` at the render clock `now`, read with the flow on one opening.
+        pub(super) fn own_cards(&self, now: i64, who: &Whose) -> Option<OwnCards> {
+            let mut ctx = Context::for_test(&[("HOME", self.home.to_str().unwrap())], None);
+            ctx.now = now;
+            read_flow_and_own_cards(&self.project, &ctx, who).1
+        }
+    }
+}
+
+/// SPEC-20261211-statusline-card-number REQ-2 to REQ-4: the cards the session works on, from the
+/// folder it works in or, failing that, from its session id.
+#[cfg(test)]
+mod own_card_tests {
+    use super::flow_support::fx;
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+
+    fn who<'a>(session_id: &'a str, dir: Option<&'a Path>) -> Whose<'a> {
+        Whose { session_id, dir }
+    }
+
+    #[test]
+    fn the_session_id_gives_the_lowest_live_card_and_the_number_of_the_others() {
+        let f = fx();
+        let low = f.card("active", &[]);
+        let high = f.card("review", &[]);
+        let mine_expired = f.card("active", &[]);
+        let theirs = f.card("active", &[]);
+        let ready = f.card("ready", &[]);
+        let done = f.card("done", &[]);
+        f.reserve(high, "s-1", "held_for_review", 100, NOW + 60, None);
+        f.reserve(low, "s-1", "held", 100, NOW + 60, None);
+        f.reserve(mine_expired, "s-1", "held", 100, NOW - 1, None);
+        f.reserve(theirs, "s-2", "held", 100, NOW + 60, None);
+        f.reserve(ready, "s-1", "held", 100, NOW + 60, None);
+        f.reserve(done, "s-1", "held", 100, NOW + 60, None);
+        assert_eq!(
+            f.own_cards(NOW, &who("s-1", None)),
+            Some(OwnCards {
+                first: low,
+                others: 1
+            }),
+            "the expired lease, the other holder's card, the ready and the done card are not mine"
+        );
+        assert_eq!(
+            f.own_cards(NOW, &who("s-2", None)),
+            Some(OwnCards {
+                first: theirs,
+                others: 0
+            })
+        );
+    }
+
+    #[test]
+    fn a_session_with_no_card_or_no_id_has_no_card_item() {
+        let f = fx();
+        let held = f.card("active", &[]);
+        f.reserve(held, "s-1", "held", 100, NOW + 60, None);
+        assert_eq!(f.own_cards(NOW, &who("s-9", None)), None, "holds nothing");
+        assert_eq!(f.own_cards(NOW, &who("", None)), None, "no session id");
+    }
+
+    #[test]
+    fn the_worktree_of_a_card_names_it_before_the_session_id_does() {
+        let f = fx();
+        let named = f.card("active", &[]);
+        let other = f.card("active", &[]);
+        // A linked worktree: a folder whose `.git` is a file.
+        let tree = f.project.join("lane-tree");
+        std::fs::create_dir_all(tree.join("src")).unwrap();
+        std::fs::write(tree.join(".git"), "gitdir: elsewhere\n").unwrap();
+        // The holder of the card in the folder is someone else; the session holds another card.
+        f.reserve(
+            named,
+            "s-lane",
+            "held",
+            100,
+            NOW + 60,
+            Some(tree.to_str().unwrap()),
+        );
+        f.reserve(other, "s-1", "held", 100, NOW + 60, None);
+        let inside = tree.join("src");
+        assert_eq!(
+            f.own_cards(NOW, &who("s-1", Some(&inside))),
+            Some(OwnCards {
+                first: named,
+                others: 0
+            }),
+            "the folder wins, and a folder below the worktree root is the worktree"
+        );
+        // Outside the worktree the session id decides.
+        assert_eq!(
+            f.own_cards(NOW, &who("s-1", Some(&f.project))),
+            Some(OwnCards {
+                first: other,
+                others: 0
+            })
+        );
+    }
+
+    #[test]
+    fn a_ledger_that_cannot_be_read_gives_no_card_item() {
+        let f = fx();
+        let held = f.card("active", &[]);
+        f.reserve(held, "s-1", "held", 100, NOW + 60, None);
+        // A HOME that holds no ledger of the project: nothing is guessed.
+        let empty_home = tempfile::tempdir().unwrap();
+        let mut ctx = Context::for_test(&[("HOME", empty_home.path().to_str().unwrap())], None);
+        ctx.now = NOW;
+        let (flow, own) = read_flow_and_own_cards(&f.project, &ctx, &who("s-1", None));
+        assert!(flow.is_none() && own.is_none(), "{flow:?} {own:?}");
     }
 }
 

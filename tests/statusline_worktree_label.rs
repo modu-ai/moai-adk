@@ -14,7 +14,7 @@ mod common;
 
 use common::home::TempHome;
 use moai_cli::ledger;
-use moai_cli::statusline::icons::WORK;
+use moai_cli::statusline::icons::{OWN_CARD, WORK};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -162,10 +162,10 @@ fn is_windows(line: &str) -> bool {
 }
 
 /// The second line when the one card of the ledger is held by a live lease in the session's
-/// worktree: the version and the one working card of the flow (the own-card piece is gone,
-/// SPEC-20261202-flow-icons REQ-9).
+/// worktree: the version, the card of the session (SPEC-20261211-statusline-card-number REQ-2)
+/// and the one working card of the flow.
 fn flow_held() -> String {
-    format!("{} | {WORK} 1", moai())
+    format!("{} | {OWN_CARD} C-1 | {WORK} 1", moai())
 }
 
 /// The first line of the worktree session: the branch of the worktree, not the folder name
