@@ -108,16 +108,14 @@ fn refusal(out: &Output) -> (String, String) {
     )
 }
 
-/// AC-3 (REQ-4): every command of the page's "One card lap" block, in the page's order, answers
-/// as the page's flow says, and the hand-in's refusal is the real answer of this world.
-#[test]
-fn ac3_the_page_s_card_lap_runs_and_answers() {
-    let (home, project, worktree) = lap();
-
+/// The lap's steps from its first card command through the criterion step: every command of the
+/// page's "One card lap" block except the hand-in, in the page's order, each answer asserted as
+/// the page's flow says.
+fn lap_through_criterion(home: &TempHome, project: &Path, worktree: &Path) {
     // `moai card add --title "Add a greeting module" --ac "The module prints a greeting" --scope src/`
     let added = result(&run(
-        &home,
-        &project,
+        home,
+        project,
         &[
             "card",
             "add",
@@ -140,7 +138,7 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
     assert_eq!(added["writes"], json!(true), "{added}");
 
     // `moai card ready C-1`
-    let ready = result(&run(&home, &project, &["card", "ready", "C-1"]));
+    let ready = result(&run(home, project, &["card", "ready", "C-1"]));
     assert_eq!(ready["action"], json!("ready"), "{ready}");
     assert_eq!(ready["name"], json!("C-1"), "{ready}");
     assert_eq!(ready["from"], json!("draft"), "{ready}");
@@ -149,8 +147,8 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
 
     // `moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`
     let take = result(&run(
-        &home,
-        &project,
+        home,
+        project,
         &[
             "card",
             "take",
@@ -203,8 +201,8 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
 
     // `moai card check C-1 --generation 1 --path src/greeting.rs`
     let check = result(&run(
-        &home,
-        &project,
+        home,
+        project,
         &[
             "card",
             "check",
@@ -229,13 +227,13 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
     // The page's "edit the file, commit on the branch": the module is committed on the taken
     // branch, in the taken worktree, so the hand-in's precondition (clean worktree, HEAD at the
     // branch tip) is what a reader's own lap would hold.
-    crate::common::git::git_in(&worktree, &["add", "src/greeting.rs"]);
-    crate::common::git::git_in(&worktree, &["commit", "-m", "Add a greeting module"]);
+    crate::common::git::git_in(worktree, &["add", "src/greeting.rs"]);
+    crate::common::git::git_in(worktree, &["commit", "-m", "Add a greeting module"]);
 
     // `moai card criterion C-1 1 --generation 1 --met --evidence "test run"`
     let criterion = result(&run(
-        &home,
-        &project,
+        home,
+        project,
         &[
             "card",
             "criterion",
@@ -254,6 +252,14 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
     assert_eq!(criterion["status"], json!("met"), "{criterion}");
     assert_eq!(criterion["evidence_ref"], json!("test run"), "{criterion}");
     assert_eq!(criterion["writes"], json!(true), "{criterion}");
+}
+
+/// AC-3 (REQ-4): every command of the page's "One card lap" block, in the page's order, answers
+/// as the page's flow says, and the hand-in's refusal is the real answer of this world.
+#[test]
+fn ac3_the_page_s_card_lap_runs_and_answers() {
+    let (home, project, worktree) = lap();
+    lap_through_criterion(&home, &project, &worktree);
 
     // `moai card submit C-1 --generation 1`
     //
@@ -269,6 +275,7 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
     //
     // @cc:careful: a fuller fixture profile (as `/moai project` writes it) changes this step's
     // real answer, and the assertion below must change with it.
+    // ac2_a_non_local_flow_profile_names_the_way_back below is that fuller world: its hand-in answers the NeXT-Flow refusal, not this one.
     let (kind, message) = refusal(&run(
         &home,
         &project,
@@ -286,6 +293,52 @@ fn ac3_the_page_s_card_lap_runs_and_answers() {
 
     // The refusal wrote nothing: the card stays taken, at the generation it was taken at —
     // the hand-in is the reader's next step, not something this lap lost.
+    let show = result(&run(&home, &project, &["card", "show", "C-1"]));
+    assert_eq!(show["state"], json!("active"), "{show}");
+    assert_eq!(show["reservation"]["generation"], json!(1), "{show}");
+    assert_eq!(show["reservation"]["holder"], json!(SESSION_ID), "{show}");
+}
+
+/// AC-2: on a profile whose `work_flow` names another flow (the `github-flow` that `/moai
+/// project` offers first), the hand-in refuses with the way back — pick NeXT-Flow when `/moai
+/// project` asks, or set `work_flow.flow: next-flow` — and the ledger stays unchanged.
+#[test]
+fn ac2_a_non_local_flow_profile_names_the_way_back() {
+    let (home, project, worktree) = lap();
+    lap_through_criterion(&home, &project, &worktree);
+
+    // The fixture profile, fuller now the way `/moai project` writes it (precedent:
+    // `card_done_mflow_cli.rs`, profile written last): `work_flow` names `github-flow`.
+    let cfg = project.join(moai_cli::project_state!("project.yaml"));
+    std::fs::write(
+        &cfg,
+        "{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+         \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \
+         \"work_flow\": {\"flow\": \"github-flow\"}}",
+    )
+    .unwrap();
+
+    // `moai card submit C-1 --generation 1`
+    let (kind, message) = refusal(&run(
+        &home,
+        &project,
+        &["card", "submit", "C-1", "--generation", "1"],
+    ));
+    assert_eq!(kind, json!("invalid_input"), "{message}");
+    assert!(
+        message.starts_with("card submit refused: "),
+        "the refusal names its command: {message}"
+    );
+    assert!(message.contains("`github-flow`"), "{message}");
+    assert!(message.contains("not NeXT-Flow"), "{message}");
+    assert!(message.contains("`/moai project`"), "{message}");
+    assert!(message.contains("next-flow"), "{message}");
+    assert!(
+        !message.contains("the project profile cannot be read"),
+        "{message}"
+    );
+
+    // The refusal wrote nothing: the card stays taken, at the generation it was taken at.
     let show = result(&run(&home, &project, &["card", "show", "C-1"]));
     assert_eq!(show["state"], json!("active"), "{show}");
     assert_eq!(show["reservation"]["generation"], json!(1), "{show}");

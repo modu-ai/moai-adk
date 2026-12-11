@@ -56,6 +56,8 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 2. 在会话中完成项目设置：`/moai project`。
 3. 让一项改动用卡片跑一圈：`moai card add --title "Add a greeting module"`、`moai card ready C-1`、`moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`。
 
+这些步骤遵循卡片工作流 NeXT-Flow：`moai card submit` 在 profile 的 `work_flow` 指向其他工作流时会拒绝交接卡片，因此当 `/moai project` 询问 git 工作流时请选择 NeXT-Flow（已设置的 profile 在 `.moai/project.yaml` 中把 `work_flow.flow` 改为 `next-flow`）。
+
 启动器选项、卡片一圈的完整流程、每条更新命令分别改什么，见文档站点的[快速开始](https://adk.mo.ai.kr/start/quickstart/)。
 
 ## 首次运行

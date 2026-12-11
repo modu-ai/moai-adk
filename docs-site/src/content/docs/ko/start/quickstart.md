@@ -3,7 +3,7 @@ title: 빠른 시작
 description: 새로 설치한 뒤 첫 변경이 랜딩되기까지 — 세션을 시작하고, 카드 한 바퀴를 돌리고, 어떤 업데이트 명령이 무엇을 건드리는지 알아둔다.
 sidebar:
   order: 0
-source_blob: "290b159fb96129d6e1555740b43290754e0c31f8"
+source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
 ---
 
 새로 설치한 뒤 첫 변경이 랜딩되기까지: 세션을 시작하고, 변경 하나를 카드로 한 바퀴 돌리고, 어떤 업데이트 명령이 무엇을 건드리는지 구별해 둔다.
@@ -36,6 +36,8 @@ source_blob: "290b159fb96129d6e1555740b43290754e0c31f8"
 ## 카드 한 바퀴
 
 변경 하나가 카드 한 장을 통과한다 — add부터 랜딩된 커밋까지. 먼저 `/moai project`를 실행한다 — 프로필을 만들고 장부를 등록한다. 그다음, 프로젝트에서:
+
+이 한 바퀴는 카드 흐름 NeXT-Flow를 전제로 한다 — `moai card submit`은 통합 브랜치를 프로필의 `work_flow`에서 읽으므로, 다른 흐름이면 카드를 넘기기를 거절한다. `/moai project`가 git 워크 플로를 물으면 NeXT-Flow(여러 AI 에이전트가 동시에 작업할 때의 흐름)를 고르고, 이미 설정된 프로필은 `.moai/project.yaml`에서 `work_flow.flow`를 `next-flow`로 바꾼다.
 
 ```sh
 moai card add --title "Add a greeting module" --ac "The module prints a greeting" --scope src/
