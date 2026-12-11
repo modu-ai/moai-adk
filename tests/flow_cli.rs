@@ -28,9 +28,27 @@ printf '%s' "$FLOW_OPEN_PRS"
 "##;
 
 fn install_stub(dir: &Path, script: &str) -> PathBuf {
-    let path = dir.join("gh-stub");
-    common::write_executable(&path, script);
-    path
+    // Windows cannot start an extension-less script; there the stub is a `.cmd` whose
+    // PowerShell prints the same envelope from the environment — the answer is
+    // argument-independent, and cmd never expands the value because the batch only
+    // names the variable in PowerShell's own syntax.
+    #[cfg(windows)]
+    {
+        let _ = script;
+        let path = dir.join("gh-stub.cmd");
+        std::fs::write(
+            &path,
+            "@echo off\r\npowershell -NoProfile -Command \"[Console]::Out.Write($env:FLOW_OPEN_PRS)\"\r\n",
+        )
+        .unwrap();
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        let path = dir.join("gh-stub");
+        common::write_executable(&path, script);
+        path
+    }
 }
 
 fn run_flow(gh: &Path, envs: &[(&str, String)], args: &[&str]) -> (Value, std::process::Output) {

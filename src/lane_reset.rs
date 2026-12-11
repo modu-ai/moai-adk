@@ -317,7 +317,9 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     let out = cmd
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(dir)
+        // The verbatim prefix `fs::canonicalize` answers on Windows is one git refuses
+        // as a command argument; a path without the prefix keeps its own bytes.
+        .arg(crate::identity::plain_of(dir))
         .args(args)
         .output()
         .ok()?;
