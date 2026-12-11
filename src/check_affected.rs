@@ -3687,9 +3687,16 @@ impl GroupReport {
             .map(|(group, secs)| format!("{group}_s={secs}s"))
             .collect();
         if let Some(group) = self.failed {
-            out.push(format!("stopped_at=test_{group}"));
-            if !self.not_run.is_empty() {
-                out.push(format!("test_not_run={}", self.not_run.join("+")));
+            // A first-batch group is told as its profile (`first_fast` as `fast`): the readers of
+            // an earlier summary know only the names of `TEST_GROUPS`.
+            out.push(format!("stopped_at=test_{}", summary_group(group)));
+            let not_run: Vec<&str> = TEST_GROUPS
+                .iter()
+                .copied()
+                .filter(|g| self.not_run.iter().any(|n| summary_group(n) == *g))
+                .collect();
+            if !not_run.is_empty() {
+                out.push(format!("test_not_run={}", not_run.join("+")));
             }
         }
         out
@@ -3740,6 +3747,259 @@ pub fn with_plain_groups(
             },
         )
         .collect()
+}
+
+/// The two groups of the first batch (C-946): the tests most likely to fail run right after `scan`,
+/// one nextest run for each profile (`fast`, `slow`), before the rest of the profile. Their
+/// summary words carry the name of the profile they belong to ([`summary_group`]), so the readers
+/// of an earlier summary (`test_not_run=`) know only the three names of [`TEST_GROUPS`].
+pub const FIRST_GROUPS: [&str; 2] = ["first_fast", "first_slow"];
+
+/// The group name a `stopped_at=` or `test_not_run=` word uses: a first-batch group is told as the
+/// profile it belongs to.
+fn summary_group(name: &str) -> &str {
+    match name {
+        "first_fast" => "fast",
+        "first_slow" => "slow",
+        other => other,
+    }
+}
+
+/// `args` with the filterset `extra` joined to the filtersets they already carry: `(<old>) &
+/// (<extra>)`, or `(<old>) & not (<extra>)` with `negate`. Without a filterset of its own the
+/// arguments get exactly `(<extra>)` or `not (<extra>)`. The profile's own default filter
+/// intersects the result, as it did the old one. The new `-E` stands where the first old one did,
+/// else before a `--`, else last.
+fn args_with_filter(args: &[String], extra: &str, negate: bool) -> Vec<String> {
+    let (mut rest, mut filters) = (Vec::new(), Vec::new());
+    let mut at = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "-E" && i + 1 < args.len() {
+            at.get_or_insert(rest.len());
+            filters.push(args[i + 1].clone());
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let wanted = if negate {
+        format!("not ({extra})")
+    } else {
+        format!("({extra})")
+    };
+    let filter = if filters.is_empty() {
+        wanted
+    } else {
+        let old: Vec<String> = filters.iter().map(|f| format!("({f})")).collect();
+        format!("({}) & {wanted}", old.join(" | "))
+    };
+    let at = at.unwrap_or_else(|| rest.iter().position(|a| a == "--").unwrap_or(rest.len()));
+    rest.splice(at..at, ["-E".to_string(), filter]);
+    rest
+}
+
+/// The groups of a plain test step with the first batch put in (C-946): `scan`, then the tests of
+/// the filterset `first` of `fast` and of `slow`, then what is left of `fast` and of `slow`. Each
+/// profile's two groups are the profile's old group cut in two by `first`, so the tests that run
+/// are the ones that ran before and no test runs twice; only the order changes. Groups that are not
+/// exactly scan, fast and slow stay as they are.
+pub fn with_first_groups(groups: Vec<TestGroup>, first: &str) -> Vec<TestGroup> {
+    if groups.iter().map(|(n, _)| *n).ne(TEST_GROUPS) {
+        return groups;
+    }
+    let (mut head, mut rest) = (Vec::new(), Vec::new());
+    for (name, args) in groups {
+        match name {
+            "fast" | "slow" => {
+                let batch = if name == "fast" {
+                    FIRST_GROUPS[0]
+                } else {
+                    FIRST_GROUPS[1]
+                };
+                head.push((batch, args_with_filter(&args, first, false)));
+                rest.push((name, args_with_filter(&args, first, true)));
+            }
+            _ => head.push((name, args)),
+        }
+    }
+    head.extend(rest);
+    head
+}
+
+/// A name that is safe to put in a filterset as text: letters, digits and `_`, `:`, plus `-` and
+/// `/` where a binary id has them.
+fn filter_safe(text: &str, binary: bool) -> bool {
+    !text.is_empty()
+        && text.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | ':')
+                || (binary && matches!(c, '-' | '/'))
+        })
+}
+
+/// The parts of the first batch's filterset, in the order they are read: the tests an earlier run
+/// failed (`binary id`, `test name`), then the tests of the test files the range
+/// changed (a target of its own, or a module of an area crate). A name or path that is not plain text adds nothing, and no part is repeated.
+/// With no part, the run has no first batch.
+pub fn first_parts(
+    failed: &[(String, String)],
+    changed: &[String],
+    tests: &[TestFile],
+) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut add = |part: String| {
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    };
+    for (binary, name) in failed {
+        if filter_safe(binary, true) && filter_safe(name, false) {
+            add(format!("(binary_id(={binary}) & test(={name}))"));
+        }
+    }
+    for path in changed {
+        let Some(rest) = path
+            .strip_prefix("tests/")
+            .and_then(|r| r.strip_suffix(".rs"))
+        else {
+            continue;
+        };
+        match rest.split_once('/') {
+            None if filter_safe(rest, false) => add(format!("binary(={rest})")),
+            Some((area, "main")) if filter_safe(area, false) => add(format!("binary(={area})")),
+            Some((area, module))
+                if filter_safe(area, false)
+                    && tests
+                        .iter()
+                        .any(|t| t.name == module && t.area.as_deref() == Some(area)) =>
+            {
+                add(format!("(binary(={area}) & test(/^{module}::/))"));
+            }
+            _ => {}
+        }
+    }
+    parts
+}
+
+/// At most this many of the newest check folders are read for the tests they failed.
+const FIRST_FOLDERS: usize = 4;
+
+/// The most flaky ledger names that join the first batch.
+const FIRST_LEDGER: usize = 20;
+
+/// The tests the newest `check-affected-*` folders of the worktree beside `out` (and `out` itself)
+/// whose summary ends in `result=FAIL` say failed, from their test step logs, as (binary id, test
+/// name). Folders moved aside by a narrowed rerun (`.run-<n>`) count too: they hold the failure.
+fn failed_before(out: &Path) -> Vec<(String, String)> {
+    let mut folders = vec![out.to_path_buf()];
+    if let Some(Ok(entries)) = out.parent().map(std::fs::read_dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("check-affected-") && e.path() != out {
+                folders.push(e.path());
+            }
+        }
+    }
+    let mut dated: Vec<(std::time::SystemTime, std::path::PathBuf, String)> = folders
+        .into_iter()
+        .filter_map(|f| {
+            let summary = f.join("summary.txt");
+            let at = std::fs::metadata(&summary).ok()?.modified().ok()?;
+            let text = std::fs::read_to_string(&summary).ok()?;
+            Some((at, f, text))
+        })
+        .collect();
+    dated.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut names: std::collections::BTreeSet<crate::check_flaky::TestName> = Default::default();
+    for (_, folder, text) in dated.into_iter().take(FIRST_FOLDERS) {
+        if !text.trim_end().ends_with("result=FAIL") {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let mut logs: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with("-test.log"))
+            .collect();
+        logs.sort();
+        let Some(log) = logs.pop() else { continue };
+        let log_text = std::fs::read_to_string(log).unwrap_or_default();
+        names.extend(crate::check_flaky::read_log(&log_text).0);
+    }
+    names.into_iter().map(|t| (t.binary, t.name)).collect()
+}
+
+/// The names of the flaky ledger of the project at `root`, the most often seen first, at most
+/// [`FIRST_LEDGER`] of them, as (binary id, test name). A ledger that cannot be read gives none.
+fn flaky_names(root: &Path) -> Vec<(String, String)> {
+    let Ok(report) = crate::check_flaky::report(root) else {
+        return Vec::new();
+    };
+    report["flaky"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["name"].as_str())
+        .filter_map(|name| name.split_once(' '))
+        .map(|(binary, test)| (binary.to_string(), test.to_string()))
+        .take(FIRST_LEDGER)
+        .collect()
+}
+
+/// The filterset of the first batch (C-946), read before the run writes anything: the tests the
+/// earlier failed check folders of the worktree beside `out` name, the tests of the flaky ledger of
+/// the project at `root`, and the tests of the files `changed` and the test files `tests` hold.
+/// It reads the check folders and the ledger only and writes nothing. `None` when nothing is
+/// first.
+pub fn first_filter_in(
+    out: &Path,
+    root: &Path,
+    changed: &[String],
+    tests: &[TestFile],
+) -> Option<String> {
+    let mut failed = failed_before(out);
+    for name in flaky_names(root) {
+        if !failed.contains(&name) {
+            failed.push(name);
+        }
+    }
+    let mut parts = first_parts(&failed, changed, tests);
+    // The argument list stays far below the command-line limit of a host.
+    parts.truncate(120);
+    (!parts.is_empty()).then(|| parts.join(" | "))
+}
+
+/// The tests a nextest `Summary` line of the log says it ran (`Summary [ 1.2s] 75 tests run: ..`).
+fn tests_run(line: &str) -> Option<u64> {
+    let after = line.trim_start().strip_prefix("Summary [")?;
+    let (_, after) = after.split_once("] ")?;
+    let (count, tail) = after.split_once(' ')?;
+    tail.starts_with("test").then(|| count.parse().ok())?
+}
+
+/// The one summary word of the first batch: `first=<tests run>tests:<pass|fail>`, from the log of
+/// the groups and their report. `None` when no first-batch group ran. The count is read from the
+/// `Summary` lines of the first groups' sections; the word never is all digits, which the receipt
+/// reader would take for a step's exit code.
+pub fn first_batch_word(log: &str, report: &GroupReport) -> Option<String> {
+    if !report.seconds.iter().any(|(n, _)| FIRST_GROUPS.contains(n)) {
+        return None;
+    }
+    let (mut tests, mut inside) = (0u64, false);
+    for line in log.lines() {
+        if let Some(rest) = line.strip_prefix("== group ") {
+            inside = FIRST_GROUPS.contains(&rest.split(':').next().unwrap_or(""));
+        } else if inside {
+            tests += tests_run(line).unwrap_or(0);
+        }
+    }
+    let failed = report.failed.is_some_and(|g| FIRST_GROUPS.contains(&g));
+    let result = if failed { "fail" } else { "pass" };
+    Some(format!("first={tests}tests:{result}"))
 }
 
 /// The summary word `rerun_unrun=<groups joined by +>` for the groups of `unrun` that `report`
@@ -4448,6 +4708,14 @@ fn run_measured(
         })
     };
     let mut plain_test_args = plain_test(Runner::Nextest);
+    // C-946: the tests most likely to fail run first, read from the earlier check folders and the
+    // flaky ledger before this run writes anything. A narrowed rerun already runs only the tests
+    // that failed (and the diff's targets), so it has no first batch.
+    let first_filter = if rerun.continues().is_none() {
+        first_filter_in(&out, &facts.root, &facts.changed, &facts.tests)
+    } else {
+        None
+    };
     // The earlier folder a narrowed run continues is kept (moved aside when it sits at `out`).
     let kept = crate::check_flaky::keep_earlier(&rerun, &out);
     std::fs::create_dir_all(&out).map_err(|e| {
@@ -4756,6 +5024,10 @@ fn run_measured(
                 if let Some(plain) = plain_test_args.as_deref().filter(|_| s.label == "test") {
                     groups = with_plain_groups(groups, &test_groups(dir, plain), rerun.unrun());
                 }
+                // C-946: the first batch runs after `scan`; the rest of fast and slow follows.
+                if let Some(first) = first_filter.as_deref().filter(|_| s.label == "test") {
+                    groups = with_first_groups(groups, first);
+                }
                 let code = if groups.is_empty() {
                     run_step(dir, s, &log, &extra)
                 } else {
@@ -4764,6 +5036,7 @@ fn run_measured(
                     let text = std::fs::read_to_string(&log).unwrap_or_default();
                     group_words.extend(timeout_words(&text));
                     group_words.extend(rerun_unrun_word(&report, rerun.unrun()));
+                    group_words.extend(first_batch_word(&text, &report));
                     code
                 };
                 if s.label == "test" {
