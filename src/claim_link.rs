@@ -1010,11 +1010,15 @@ mod probe_tests {
     }
 
     /// A clone with one commit on `main`, in `<temp dir>/project`; the returned folder is
-    /// canonical. Its siblings (worktrees, links) live in the same temp dir, so a test never
-    /// writes into the shared system temp folder and the whole tree goes with the guard.
+    /// canonical, spelled the way the product records a path (no Windows verbatim prefix), so
+    /// a test compares it with a recorded path as it is. Its siblings (worktrees, links) live
+    /// in the same temp dir, so a test never writes into the shared system temp folder and the
+    /// whole tree goes with the guard.
     pub(super) fn repo() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::TempDir::new().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap().join("project");
+        let root = crate::install::canonical_plain(dir.path())
+            .unwrap()
+            .join("project");
         fs::create_dir(&root).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);
         git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
@@ -1035,7 +1039,7 @@ mod probe_tests {
                 from,
             ],
         );
-        fs::canonicalize(path).unwrap()
+        crate::install::canonical_plain(&path).unwrap()
     }
 
     fn code(err: &str) -> &str {
@@ -1148,9 +1152,9 @@ mod probe_tests {
                     // git writes the gitdir file in its own spelling (forward slashes, no
                     // verbatim prefix); the folder it names is compared by what the file
                     // system resolves it to, which reads both spellings as the same place.
-                    Path::new(g.trim())
-                        .parent()
-                        .is_some_and(|dir| fs::canonicalize(dir).is_ok_and(|c| c == w))
+                    Path::new(g.trim()).parent().is_some_and(|dir| {
+                        crate::install::canonical_plain(dir).is_ok_and(|c| c == w)
+                    })
                 })
             })
             .unwrap();
