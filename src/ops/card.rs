@@ -1649,7 +1649,7 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
-    /// Writes the integration branch and the ledger. Land 2 to 4 audited heads on one wide check
+    /// Writes the integration branch and the ledger. Land 2 to 8 audited heads on one wide check
     ///
     /// `card land-batch C-1=<head> C-2=<head> ... --by leader` joins the heads one after another
     /// onto the integration tip (a head the tip already holds or stands on needs no join), runs
@@ -1674,7 +1674,7 @@ enum Action {
     /// no check, writes no ledger row and moves no ref, and answers `would_land`, `dropped` (with
     /// the reason) and `unjudged` (a head whose refusal could not be read, with the reason).
     LandBatch {
-        /// Each `C-n=<head>`: a card and its audited head (40 lowercase hex), 2 to 4 in all.
+        /// Each `C-n=<head>`: a card and its audited head (40 lowercase hex), 2 to 8 in all.
         #[arg(required = true)]
         pairs: Vec<String>,
         /// Who lands: only `leader` is accepted, from the registered leader session.
@@ -1694,7 +1694,7 @@ enum Action {
     ///
     /// `card land-queue --by leader` reads the cards in `review`, takes the head of each card's
     /// newest verdict when that verdict is a PASS and no HOLD is in force, orders them by the
-    /// time of that PASS, groups them 2 to 4 at a time (as few groups as the cap allows, as even
+    /// time of that PASS, groups them 2 to 8 at a time (as few groups as the cap allows, as even
     /// as possible) and lands each group through `card land-batch`, so the wide check runs once
     /// per group and each head lands by its own compare-and-swap. A head the batch refuses (a
     /// tier 2 head without an independent PASS of that exact head, no check receipt, a conflict
