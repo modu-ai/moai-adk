@@ -161,8 +161,13 @@ fn failed(summary: &str, home: Value) -> Result<Value> {
     }
 }
 
+/// The real path of a folder git reported, in the spelling git itself uses: on Windows
+/// `fs::canonicalize` answers the verbatim form (`\\?\C:\…`), which no later comparison with
+/// git's own `C:/…` text, no join with a repo-relative path and no `git -C` argument accepts
+/// (C-986). The prefix is stripped; on unix nothing changes.
 fn canonical(raw: &str) -> Result<PathBuf> {
-    fs::canonicalize(raw).map_err(|_| "git reported a path that cannot be resolved".into())
+    crate::install::canonical_plain(Path::new(raw))
+        .map_err(|_| "git reported a path that cannot be resolved".into())
 }
 fn text(p: &Path) -> Result<String> {
     p.to_str()
