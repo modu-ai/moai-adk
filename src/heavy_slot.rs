@@ -179,6 +179,15 @@
 //! project that is given a slot counts as one more run of it. Two callers of one project that
 //! look at the same moment can take the cap's last slot together, so a project may briefly hold
 //! one more than the cap (D-7).
+//!
+//! The queue order by card priority: a caller outside the landing queues by the priority of the
+//! card its checkout is reserved for (p0 first, then p1 and p2, then callers without a card
+//! priority) and by arrival inside one priority; the landing keeps its place ahead of all. Only
+//! the first digits of the waiting file's name carry the rank, so every reader keeps sorting the
+//! names as text. A waiter that has queued for the age cap (`AGE_CAP_SECS`) takes the
+//! p0 place and keeps its first arrival, so a long wait never starves a low priority. The
+//! priority only orders the waiters: slot counts, the load rules and the project cap never read
+//! it. `status` lists `priority`, `card`, `reason` and `aged` for each waiter in `waiting`.
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -478,6 +487,356 @@ fn waiting_stamp(front: bool, ns: u128) -> u128 {
     }
 }
 
+/// The class of a waiting file, in the two digits after `00` at the start of its 20-digit arrival
+/// part. The landing keeps `0000` and its microsecond stamp, a card priority p0 to p2 takes
+/// `0010` to `0030` and the arrival in microseconds, and a waiter without a rank keeps the
+/// nanosecond stamp, which starts `01`. Names sort as plain text, so a smaller class is served
+/// first and a class keeps the arrival order inside it. The digits 01 to 09 stay free for a
+/// later explicit mark, and the units digit of a class is where a size rank can go later.
+#[cfg(unix)]
+const CLASS_LANDING: u8 = 0;
+/// The class of a card with priority p0.
+#[cfg(unix)]
+const CLASS_P0: u8 = 10;
+/// The class of a card with priority p1.
+#[cfg(unix)]
+const CLASS_P1: u8 = 20;
+/// The class of a card with priority p2.
+#[cfg(unix)]
+const CLASS_P2: u8 = 30;
+
+/// One more than the largest arrival, in microseconds, that fits the sixteen digits after the
+/// class (10^16). A later arrival, which no clock gives for thousands of years, keeps the
+/// unranked name.
+#[cfg(unix)]
+const ARRIVAL_US_LIMIT: u128 = 10_000_000_000_000_000;
+
+/// How long a waiter with a lower priority, or none, waits before it takes the p0 place, in
+/// seconds. The value stays 600: twice the longest queue wait measured over seven days of
+/// landing checks (301 s; median 0 s, 90th percentile 143 s, 115 records, read from the batch-log
+/// time records through `moai flow-measure --hours 168` on 2026-12-11), and equal to the long-wait
+/// line, so every normal queue turn ends before it and only an abnormal wait ages. A check run
+/// holds a slot for a median of 1439 s (90th percentile 2578 s, 114 records). These are
+/// landing-check waits, a lower bound for a lane's wait, because the landing queues ahead of
+/// lanes. The value is a constant, not a `limits.json` key, because an older build refuses an
+/// unknown key. A debug build can inject another value (`age_cap_secs` of `MOAI_TEST_MACHINE`,
+/// read through [`age_cap_secs`]).
+#[cfg(unix)]
+const AGE_CAP_SECS: u64 = 600;
+
+/// The class a card priority label gives: `p0`, `p1` and `p2` rank; `p3`, anything else and an
+/// empty label do not.
+#[cfg(unix)]
+fn priority_class(label: &str) -> Option<u8> {
+    match label {
+        "p0" => Some(CLASS_P0),
+        "p1" => Some(CLASS_P1),
+        "p2" => Some(CLASS_P2),
+        _ => None,
+    }
+}
+
+/// The label `status` shows for a class: `landing`, `p0`, `p1` or `p2`; none for any other.
+#[cfg(unix)]
+fn class_label(class: u8) -> Option<&'static str> {
+    match class {
+        CLASS_LANDING => Some("landing"),
+        CLASS_P0 => Some("p0"),
+        CLASS_P1 => Some("p1"),
+        CLASS_P2 => Some("p2"),
+        _ => None,
+    }
+}
+
+/// The arrival part of a waiting file name for a waiter that arrived at `ns` (nanoseconds since
+/// the epoch), and the name `<arrival>-<pid>-<end>`. The landing (`front`) keeps its microsecond
+/// stamp, whatever its class; a card priority (`class` p0 to p2) puts its class and the arrival
+/// in microseconds in front of the rest, so it sorts ahead of every unranked name and keeps the
+/// arrival order inside its class; anything else keeps today's nanosecond name.
+#[cfg(unix)]
+fn waiting_name(front: bool, class: Option<u8>, ns: u128, pid: u32, end: usize) -> String {
+    let us = ns / 1_000;
+    let stamp = match class {
+        _ if front => waiting_stamp(true, ns),
+        Some(c @ (CLASS_P0 | CLASS_P1 | CLASS_P2)) if us < ARRIVAL_US_LIMIT => {
+            u128::from(c) * ARRIVAL_US_LIMIT + us
+        }
+        _ => waiting_stamp(false, ns),
+    };
+    format!("{stamp:020}-{pid}-{end}")
+}
+
+/// The class a waiting file name carries: the landing (`0000`), p0, p1 or p2; `None` for an
+/// unranked name (nanosecond stamp) and for any name that is not 20 digits first or whose class
+/// digits are none of these.
+#[cfg(unix)]
+fn waiter_class(name: &str) -> Option<u8> {
+    let first = name.split('-').next()?;
+    if first.len() != 20 || !first.bytes().all(|b| b.is_ascii_digit()) || !first.starts_with("00") {
+        return None;
+    }
+    first[2..4]
+        .parse::<u8>()
+        .ok()
+        .filter(|c| matches!(*c, CLASS_LANDING | CLASS_P0 | CLASS_P1 | CLASS_P2))
+}
+
+/// The name of a waiting file `name` once its waiter takes the p0 place: the p0 class, the
+/// waiter's own first arrival `arrival_us` (microseconds) and its own pid and end. `None` when
+/// the name is not `<20 digits>-<pid>-<end>`, when the waiter is the landing or already p0, and
+/// when the arrival does not fit sixteen digits. The waiter passes the newer p0 waiters and every
+/// unranked one and stays behind an older p0 waiter.
+#[cfg(unix)]
+fn aged_name(name: &str, arrival_us: u128) -> Option<String> {
+    if arrival_us >= ARRIVAL_US_LIMIT || matches!(waiter_class(name), Some(c) if c <= CLASS_P0) {
+        return None;
+    }
+    let (first, rest) = name.split_once('-')?;
+    let mut tail = rest.split('-');
+    let (pid, end) = (tail.next()?, tail.next()?);
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if first.len() != 20 || !digits(first) || !digits(pid) || !digits(end) || tail.next().is_some()
+    {
+        return None;
+    }
+    let stamp = u128::from(CLASS_P0) * ARRIVAL_US_LIMIT + arrival_us;
+    Some(format!("{stamp:020}-{pid}-{end}"))
+}
+
+/// Whether a waiter of `class` that has waited `waited_secs` takes the p0 place now: it has
+/// waited at least `cap` seconds, and it is neither the landing nor p0 already.
+#[cfg(unix)]
+fn should_age(class: Option<u8>, waited_secs: u64, cap: u64) -> bool {
+    waited_secs >= cap && !matches!(class, Some(c) if c <= CLASS_P0)
+}
+
+/// The card a ranked caller queues for: its name (`C-<number>`) and the class its priority gives.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardRank {
+    /// The card's name, `C-<number>`.
+    card: String,
+    /// The class of the card's priority: [`CLASS_P0`], [`CLASS_P1`] or [`CLASS_P2`].
+    class: u8,
+}
+
+/// One reservation of the ledger that a card choice reads: the card, its priority label and the
+/// worktree the reservation names.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardRow {
+    card: i64,
+    priority: String,
+    worktree: PathBuf,
+}
+
+/// The number in a priority label (`p0` is 0); a label that is not `p<digits>` sorts last.
+#[cfg(unix)]
+fn priority_number(label: &str) -> u8 {
+    label
+        .strip_prefix('p')
+        .and_then(|n| n.parse::<u8>().ok())
+        .unwrap_or(u8::MAX)
+}
+
+/// The rank of the caller whose worktree is `worktree`, from the reservation `rows`: among the
+/// rows whose stored worktree is the same folder (each is resolved, so a link, a trailing dot or
+/// a spelling through another path still matches; a path that cannot be resolved matches
+/// nothing), the lowest priority number, then the lowest card number. `None` when no row matches,
+/// when `worktree` cannot be resolved, and when the best card has no rank (p3, or a label that
+/// cannot be read). Reads the file system only to resolve paths.
+#[cfg(unix)]
+fn pick_card_rank(rows: &[CardRow], worktree: &Path) -> Option<CardRank> {
+    let root = std::fs::canonicalize(worktree).ok()?;
+    let best = rows
+        .iter()
+        .filter(|r| std::fs::canonicalize(&r.worktree).is_ok_and(|p| p == root))
+        .min_by_key(|r| (priority_number(&r.priority), r.card))?;
+    Some(CardRank {
+        card: format!("C-{}", best.card),
+        class: priority_class(&best.priority)?,
+    })
+}
+
+/// How long the card lookup waits for a ledger that another process is writing to, at most: a
+/// caller that cannot read its rank in this time queues unranked.
+#[cfg(unix)]
+const RANK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The cap after which a waiter takes the p0 place, for the machine `m` of a debug build (`None`
+/// in every release build and without `MOAI_TEST_MACHINE`): its `age_cap_secs`, else
+/// [`AGE_CAP_SECS`].
+#[cfg(unix)]
+fn age_cap_of(m: Option<&Machine>) -> u64 {
+    m.and_then(|m| m.age_cap_secs).unwrap_or(AGE_CAP_SECS)
+}
+
+/// The cap after which a waiter takes the p0 place, in seconds: [`AGE_CAP_SECS`], or the number a
+/// debug build is injected with (`age_cap_secs` of `MOAI_TEST_MACHINE`).
+#[cfg(unix)]
+fn age_cap_secs() -> u64 {
+    age_cap_of(injected_machine().as_ref())
+}
+
+/// The rank of the card `card` with the priority label `priority`, as an injected machine gives
+/// it: both must be there, the card non-empty and the priority one of p0 to p2.
+#[cfg(unix)]
+fn rank_from_keys(card: Option<&str>, priority: Option<&str>) -> Option<CardRank> {
+    let card = card.filter(|c| !c.is_empty())?;
+    Some(CardRank {
+        card: card.to_string(),
+        class: priority_class(priority?)?,
+    })
+}
+
+/// What an injected machine says about the caller's rank: `None` when it asks for the real ledger
+/// lookup (`rank_from=ledger`), otherwise `Some` of the rank its `card` and `priority` keys give
+/// (a machine without them gives `Some(None)`: no rank, and the ledger is never read).
+#[cfg(unix)]
+fn machine_rank(m: &Machine) -> Option<Option<CardRank>> {
+    (!m.rank_from_ledger).then(|| rank_from_keys(m.card.as_deref(), m.priority.as_deref()))
+}
+
+/// The reservations of the ledger that name a worktree: held ones (`held`, `held_for_review`,
+/// `expired_candidate`) of a card that is active or in review.
+#[cfg(unix)]
+fn card_rows(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.card_id, c.priority, r.worktree \
+         FROM reservation r JOIN card c ON c.card_id = r.card_id \
+         WHERE r.status IN ('held', 'held_for_review', 'expired_candidate') \
+           AND c.state IN ('active', 'review') AND r.worktree IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(CardRow {
+            card: row.get(0)?,
+            priority: row.get(1)?,
+            worktree: PathBuf::from(row.get::<_, String>(2)?),
+        })
+    })?;
+    rows.collect()
+}
+
+/// The rank of the checkout `root` in the ledger of the project `project_id` under `home`: opens
+/// the ledger read-only for at most [`RANK_WAIT`], reads the reservations and picks the card
+/// ([`pick_card_rank`]). Any failure is no rank.
+#[cfg(unix)]
+fn rank_in_ledger(home: &Path, project_id: &str, root: &Path) -> Option<CardRank> {
+    let ledger = crate::ledger::open::open_read_only_within(home, project_id, RANK_WAIT).ok()?;
+    let rows = card_rows(ledger.conn()).ok()?;
+    pick_card_rank(&rows, root)
+}
+
+/// The rank of the checkout `root`: its project's id from the profile, then [`rank_in_ledger`].
+/// A checkout without a profile has no rank.
+#[cfg(unix)]
+fn rank_of_checkout(home: &Path, root: &Path) -> Option<CardRank> {
+    let project_id = crate::project_id::read(root).ok()??;
+    rank_in_ledger(home, &project_id, root)
+}
+
+/// The rank of the caller that runs in `cwd`, or `None` when it has none. A debug build with
+/// `MOAI_TEST_MACHINE` never reads the ledger: the rank comes from the machine's `card` and
+/// `priority` keys ([`machine_rank`]) unless it says `rank_from=ledger`. Otherwise the checkout
+/// that holds `cwd` is looked up in the ledger of its project under the user's home. Every
+/// failure (no git, no profile, no ledger, a busy ledger, an unreadable one) is no rank, never an
+/// error, and the lookup waits at most [`RANK_WAIT`] for the ledger.
+#[cfg(unix)]
+fn card_rank(cwd: &Path) -> Option<CardRank> {
+    if let Some(rank) = injected_machine().as_ref().and_then(machine_rank) {
+        return rank;
+    }
+    let root = crate::lane_env::worktree_root(cwd).ok()?;
+    let home = crate::ledger::command::resolve_home(None).ok()?;
+    rank_of_checkout(&home, &root)
+}
+
+/// What a waiting file's note says about the card behind its waiter: the card's name and the
+/// class of its priority. Either is `None` when the note has none (an unranked waiter, the
+/// landing, a key of the wrong type).
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RankNote {
+    card: Option<String>,
+    class: Option<u8>,
+}
+
+/// [`queue_note`], with the card and its priority label added when the caller has a rank. Without
+/// a rank, and for a class that is no card priority, the bytes are exactly those of
+/// [`queue_note`]; a reader that knows nothing of the rank reads the project and the landing
+/// flag as it always did.
+#[cfg(unix)]
+fn queue_note_ranked(project: Option<&str>, landing: bool, rank: Option<&CardRank>) -> String {
+    let Some((rank, label)) = rank.and_then(|r| class_label(r.class).map(|l| (r, l))) else {
+        return queue_note(project, landing);
+    };
+    if rank.class == CLASS_LANDING {
+        return queue_note(project, landing);
+    }
+    format!(
+        "{}\n",
+        serde_json::json!({
+            "project": project.unwrap_or(""),
+            "landing": landing,
+            "card": rank.card,
+            "priority": label,
+        })
+    )
+}
+
+/// The rank a note holds. `None` for a note that cannot be read (empty, not JSON, not an
+/// object): its waiter may still be writing it. A readable note without a rank gives a
+/// [`RankNote`] with no card and no class.
+#[cfg(unix)]
+fn parse_rank_note(bytes: &[u8]) -> Option<RankNote> {
+    let value = serde_json::from_slice::<Value>(bytes).ok()?;
+    value.as_object()?;
+    Some(RankNote {
+        card: value
+            .get("card")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+        class: value
+            .get("priority")
+            .and_then(Value::as_str)
+            .and_then(priority_class),
+    })
+}
+
+/// What `status` tells of one waiter: its priority label (`landing`, `p0` to `p2`, none for an
+/// unranked one), the reason for its place in a sentence, and whether it was moved up. The
+/// priority comes from the name, which is right even when the note is empty; the card comes from
+/// the note. A waiter is moved up when its name says p0 and its note says another priority or
+/// none; a note that cannot be read (`None`) never says so.
+#[cfg(unix)]
+fn waiter_view(name: &str, note: Option<&RankNote>) -> (Option<&'static str>, String, bool) {
+    let class = waiter_class(name);
+    let priority = class.and_then(class_label);
+    let aged = class == Some(CLASS_P0) && note.is_some_and(|n| n.class != Some(CLASS_P0));
+    let card = note.and_then(|n| n.card.as_deref());
+    let reason = if class == Some(CLASS_LANDING) {
+        "queued as the landing, ahead of every other waiter".to_string()
+    } else if aged {
+        let who = card.unwrap_or("this waiter");
+        let was = match note.and_then(|n| n.class).and_then(class_label) {
+            Some(label) => format!("priority {label}"),
+            None => "no card priority".to_string(),
+        };
+        format!(
+            "{who} had {was} and waited past the age cap; it queues in the p0 place and keeps its arrival order"
+        )
+    } else if let Some(label) = priority {
+        let who = card.unwrap_or("its card");
+        format!(
+            "{who} has priority {label}: it queues ahead of lower priorities and in arrival order within its own"
+        )
+    } else {
+        "no card priority: it queues in arrival order behind every ranked waiter".to_string()
+    };
+    (priority, reason, aged)
+}
+
 /// The pid a waiting file names (`<digits>-<pid>` or `<digits>-<pid>-<max>`); `None` for any
 /// other name, a pid outside `1..=i32::MAX`, or empty parts. A name that is not a waiter's own
 /// is never cleaned up.
@@ -572,19 +931,25 @@ fn long_wait_secs() -> u64 {
 
 /// The seconds a waiting file `name` has waited at `now_ns` (nanoseconds since the epoch), from
 /// the arrival stamp its name starts with: nanoseconds, or microseconds for the front place
-/// ([`waiting_stamp`]; a stamp below 10^17 is the microsecond one). `None` when the name does
-/// not start with digits.
+/// ([`waiting_stamp`]; a stamp below 10^17 is the microsecond one). A name with a card priority
+/// class ([`waiter_class`]: p0 to p2) holds its arrival in microseconds in its last sixteen
+/// digits, which an aged waiter keeps from its first arrival. `None` when the name does not
+/// start with digits.
 #[cfg(unix)]
 pub fn waiter_wait_secs(name: &str, now_ns: u128) -> Option<u64> {
     let first = name.split('-').next()?;
     if first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let stamp: u128 = first.parse().ok()?;
-    let arrived_ns = if stamp >= 100_000_000_000_000_000 {
-        stamp
+    let arrived_ns = if matches!(waiter_class(name), Some(CLASS_P0 | CLASS_P1 | CLASS_P2)) {
+        first[4..].parse::<u128>().ok()?.saturating_mul(1_000)
     } else {
-        stamp.saturating_mul(1_000)
+        let stamp: u128 = first.parse().ok()?;
+        if stamp >= 100_000_000_000_000_000 {
+            stamp
+        } else {
+            stamp.saturating_mul(1_000)
+        }
     };
     u64::try_from(now_ns.saturating_sub(arrived_ns) / 1_000_000_000).ok()
 }
@@ -892,6 +1257,20 @@ struct Machine {
     /// [`SHORT_TIME_LIMIT`].
     #[cfg_attr(not(unix), allow(dead_code))]
     short_limit_secs: Option<u64>,
+    /// The injected card name (`card`, `C-12`): with `priority` it is the caller's rank when the
+    /// machine is injected, and the ledger is not read ([`machine_rank`]).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    card: Option<String>,
+    /// The injected priority label of that card (`priority`, `p0` to `p3`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    priority: Option<String>,
+    /// Whether the injected machine still wants the real ledger lookup (`rank_from=ledger`).
+    #[cfg_attr(not(unix), allow(dead_code))]
+    rank_from_ledger: bool,
+    /// The injected seconds after which a waiter takes the p0 place (`age_cap_secs`), in place
+    /// of [`AGE_CAP_SECS`].
+    #[cfg_attr(not(unix), allow(dead_code))]
+    age_cap_secs: Option<u64>,
 }
 
 /// The machine a debug build is told to have: `MOAI_TEST_MACHINE`, or `None` when it is unset
@@ -899,46 +1278,64 @@ struct Machine {
 /// `free_gb=<n>,swap_pct=<n>[,pressure=<n>,mem_free_pct=<n>][,cpu_free_pct=<0..100>,cpu_cores=<n>]`
 /// (or `@<file>` holding that text, read on every call so a test can change the machine during
 /// a wait); a `pressure` or `mem_free_pct` key makes it a machine with memory readings (macOS). A
-/// machine that is injected without a `cpu_free_pct` key gives no CPU reading at all.
+/// machine that is injected without a `cpu_free_pct` key gives no CPU reading at all. The keys
+/// `card=<C-n>` and `priority=<p0..p3>` give the caller's card rank in place of the ledger,
+/// `rank_from=ledger` asks for the real ledger lookup after all, and `age_cap_secs=<n>` sets the
+/// age cap.
 fn injected_machine() -> Option<Machine> {
     #[cfg(debug_assertions)]
     if let Ok(mut s) = std::env::var("MOAI_TEST_MACHINE") {
         if let Some(file) = s.strip_prefix('@') {
             s = std::fs::read_to_string(file).unwrap_or_default();
         }
-        let mut m = Machine {
-            free: None,
-            swap: None,
-            memory: None,
-            cpu_free_pct: None,
-            cpu_cores: None,
-            mem_gb: None,
-            load1: None,
-            long_wait_secs: None,
-            short_limit_secs: None,
-        };
-        for part in s.trim().split(',') {
-            match part.split_once('=') {
-                Some(("free_gb", v)) => m.free = v.parse::<u64>().ok().map(|g| g * 1_000_000_000),
-                Some(("swap_pct", v)) => m.swap = v.parse().ok(),
-                Some(("pressure", v)) => {
-                    m.memory.get_or_insert_with(Memory::default).pressure_level = v.parse().ok()
-                }
-                Some(("mem_free_pct", v)) => {
-                    m.memory.get_or_insert_with(Memory::default).free_pct = v.parse().ok()
-                }
-                Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
-                Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
-                Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
-                Some(("load1", v)) => m.load1 = v.parse().ok(),
-                Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
-                Some(("short_limit_secs", v)) => m.short_limit_secs = v.parse().ok(),
-                _ => {}
-            }
-        }
-        return Some(m);
+        return Some(parse_machine(&s));
     }
     None
+}
+
+/// The machine a `MOAI_TEST_MACHINE` text describes. A key that is unknown, has no value or whose
+/// value does not parse leaves its field empty.
+#[cfg(any(debug_assertions, test))]
+fn parse_machine(text: &str) -> Machine {
+    let mut m = Machine {
+        free: None,
+        swap: None,
+        memory: None,
+        cpu_free_pct: None,
+        cpu_cores: None,
+        mem_gb: None,
+        load1: None,
+        long_wait_secs: None,
+        short_limit_secs: None,
+        card: None,
+        priority: None,
+        rank_from_ledger: false,
+        age_cap_secs: None,
+    };
+    for part in text.trim().split(',') {
+        match part.split_once('=') {
+            Some(("free_gb", v)) => m.free = v.parse::<u64>().ok().map(|g| g * 1_000_000_000),
+            Some(("swap_pct", v)) => m.swap = v.parse().ok(),
+            Some(("pressure", v)) => {
+                m.memory.get_or_insert_with(Memory::default).pressure_level = v.parse().ok()
+            }
+            Some(("mem_free_pct", v)) => {
+                m.memory.get_or_insert_with(Memory::default).free_pct = v.parse().ok()
+            }
+            Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
+            Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
+            Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
+            Some(("load1", v)) => m.load1 = v.parse().ok(),
+            Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
+            Some(("short_limit_secs", v)) => m.short_limit_secs = v.parse().ok(),
+            Some(("card", v)) => m.card = Some(v.to_string()),
+            Some(("priority", v)) => m.priority = Some(v.to_string()),
+            Some(("rank_from", v)) => m.rank_from_ledger = v == "ledger",
+            Some(("age_cap_secs", v)) => m.age_cap_secs = v.parse().ok(),
+            _ => {}
+        }
+    }
+    m
 }
 
 /// The machine now: the injected one in a debug build that has one ([`injected_machine`]),
@@ -957,6 +1354,10 @@ fn measured(folder: &Path) -> Machine {
         load1: None,
         long_wait_secs: None,
         short_limit_secs: None,
+        card: None,
+        priority: None,
+        rank_from_ledger: false,
+        age_cap_secs: None,
     }
 }
 
@@ -1693,6 +2094,23 @@ mod sys {
         Io(String),
     }
 
+    /// Why [`WaitDir::rename`] moved nothing.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[allow(dead_code)] // the hold step keeps the old name on any error; the unit tests read it
+    pub(super) enum RenameError {
+        /// A name that is not the name of one entry of the folder.
+        Name,
+        /// Nothing is under the old name any more.
+        Gone,
+        /// The old name is no longer the file the waiter holds: a link, a folder, a file with more
+        /// than one link, or another file.
+        Replaced,
+        /// The new name is taken.
+        Taken,
+        /// Any other failure of the file system.
+        Io(std::io::ErrorKind),
+    }
+
     /// The `waiting` folder, opened once without following a symlink. Every look at it and every
     /// removal in it goes through this descriptor (`openat`, `unlinkat`), so a link put in the
     /// place of the folder afterwards cannot lead any of them to another folder.
@@ -1808,6 +2226,123 @@ mod sys {
                 Err(std::io::Error::last_os_error())
             }
         }
+
+        /// Renames the entry `from` of this folder to `to` when the entry under `from` is the very
+        /// file the waiter holds open (`held`: the same device and inode), and never over an entry
+        /// that is there already. The lock of the waiter belongs to the open file, so it goes with
+        /// the file to its new name. Both names are looked up through the folder's descriptor, and
+        /// a link under `from` is refused, never followed. The look at `from` and the rename are
+        /// two calls: a file put under `from` between them would be moved instead. Only the waiter
+        /// itself writes names into this folder, and the cleanup of dead waiters only removes them.
+        fn rename(
+            &self,
+            from: &str,
+            to: &str,
+            held: &File,
+        ) -> std::result::Result<(), RenameError> {
+            let (Some(old), Some(new)) = (self.entry(from), self.entry(to)) else {
+                return Err(RenameError::Name);
+            };
+            let seen = match open_plain_in(self, from, false, false) {
+                Ok(f) => f,
+                Err(Open::NotPlain(_)) => return Err(RenameError::Replaced),
+                Err(_) if self.is_missing(from) => return Err(RenameError::Gone),
+                Err(_) => return Err(RenameError::Io(std::io::ErrorKind::Other)),
+            };
+            let (seen, own) = match (seen.metadata(), held.metadata()) {
+                (Ok(seen), Ok(own)) => (seen, own),
+                (Err(e), _) | (_, Err(e)) => return Err(RenameError::Io(e.kind())),
+            };
+            if (seen.dev(), seen.ino()) != (own.dev(), own.ino()) {
+                return Err(RenameError::Replaced);
+            }
+            match self.rename_without_replacing(&old, &new) {
+                Ok(()) => Ok(()),
+                Err(e) => match e.raw_os_error() {
+                    Some(libc::EEXIST) => Err(RenameError::Taken),
+                    Some(libc::ENOENT) => Err(RenameError::Gone),
+                    // The system or the file system does not know the no-replace flag: look at
+                    // the new name first, then rename.
+                    Some(libc::EINVAL | libc::ENOSYS | libc::ENOTSUP) => {
+                        self.rename_after_look(&old, &new, to)
+                    }
+                    _ => Err(RenameError::Io(e.kind())),
+                },
+            }
+        }
+
+        /// `renameat` of `old` to `new` within this folder that fails with `EEXIST` instead of
+        /// replacing an entry (`renameat2` with `RENAME_NOREPLACE`).
+        #[cfg(target_os = "linux")]
+        fn rename_without_replacing(
+            &self,
+            old: &std::ffi::CStr,
+            new: &std::ffi::CStr,
+        ) -> std::io::Result<()> {
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: renameat2 on a descriptor this struct owns and two NUL-terminated names.
+            let r = unsafe {
+                libc::renameat2(fd, old.as_ptr(), fd, new.as_ptr(), libc::RENAME_NOREPLACE)
+            };
+            if r == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        }
+
+        /// The same on macOS: `renameatx_np` with `RENAME_EXCL`.
+        #[cfg(target_os = "macos")]
+        fn rename_without_replacing(
+            &self,
+            old: &std::ffi::CStr,
+            new: &std::ffi::CStr,
+        ) -> std::io::Result<()> {
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: renameatx_np on a descriptor this struct owns and two NUL-terminated names.
+            let r = unsafe {
+                libc::renameatx_np(fd, old.as_ptr(), fd, new.as_ptr(), libc::RENAME_EXCL)
+            };
+            if r == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        }
+
+        /// A system with no no-replace rename: `ENOSYS`, so the caller looks first.
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        fn rename_without_replacing(
+            &self,
+            _old: &std::ffi::CStr,
+            _new: &std::ffi::CStr,
+        ) -> std::io::Result<()> {
+            Err(std::io::Error::from_raw_os_error(libc::ENOSYS))
+        }
+
+        /// `renameat` of `old` to `new` within this folder after a look at `to`: refused as taken
+        /// when anything, a link included, is there.
+        fn rename_after_look(
+            &self,
+            old: &std::ffi::CStr,
+            new: &std::ffi::CStr,
+            to: &str,
+        ) -> std::result::Result<(), RenameError> {
+            if !self.is_missing(to) {
+                return Err(RenameError::Taken);
+            }
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: renameat on a descriptor this struct owns and two NUL-terminated names.
+            let r = unsafe { libc::renameat(fd, old.as_ptr(), fd, new.as_ptr()) };
+            if r == 0 {
+                return Ok(());
+            }
+            let e = std::io::Error::last_os_error();
+            Err(match e.raw_os_error() {
+                Some(libc::ENOENT) => RenameError::Gone,
+                _ => RenameError::Io(e.kind()),
+            })
+        }
     }
 
     /// Opens `path` without following a symlink and only as a regular file with one link;
@@ -1921,6 +2456,28 @@ mod sys {
     /// [`is_held`] for the entry `name` of the waiting folder.
     fn is_held_in(w: &WaitDir, name: &str) -> std::result::Result<bool, Open> {
         held_by_other(open_plain_in(w, name, false, false)?, &w.display(name))
+    }
+
+    /// [`WaitDir::rename`] for the unit tests of `priority_tests`, which cannot name the private
+    /// `WaitDir`: the folder `waiting` is opened as the waiter opens it.
+    #[cfg(test)]
+    pub(super) fn rename_for_test(
+        waiting: &Path,
+        from: &str,
+        to: &str,
+        held: &File,
+    ) -> std::result::Result<(), RenameError> {
+        let w = WaitDir::open(waiting, false)
+            .map_err(|_| RenameError::Io(std::io::ErrorKind::Other))?;
+        w.rename(from, to, held)
+    }
+
+    /// [`is_held_in`] for the unit tests of `priority_tests`: `Some(true)` when another open file
+    /// holds the lock of the entry, `None` when the entry cannot be opened as a wait file.
+    #[cfg(test)]
+    pub(super) fn is_held_for_test(waiting: &Path, name: &str) -> Option<bool> {
+        let w = WaitDir::open(waiting, false).ok()?;
+        is_held_in(&w, name).ok()
     }
 
     fn held_by_other(f: File, path: &Path) -> std::result::Result<bool, Open> {
@@ -2791,6 +3348,10 @@ mod sys {
     const OWN_LOCK_TRIES: u32 = 50;
     const OWN_LOCK_PAUSE: Duration = Duration::from_millis(10);
 
+    /// How many times a waiter tries to move its waiting file to the p0 place once it is due;
+    /// the next look tries again after a failed move.
+    const AGE_TRIES: u32 = 3;
+
     /// The exclusive lock of this caller's own fresh waiting file, tried up to `tries` times
     /// `pause` apart while another process holds it for a moment; still held after that, it is
     /// an error.
@@ -2890,7 +3451,11 @@ mod sys {
         // The caller's project, asked of git once per run (SPEC-20261206-slot-share REQ-7); none
         // outside a git repository (REQ-8). The waiting file and the slot record both carry it.
         let project = super::project_key(&cwd);
-        let note = super::queue_note(project.as_deref(), front);
+        // The card the caller queues for, asked once per run; the landing never looks one up. The
+        // rank only picks the name, the note and the age step: how many callers run at once, the
+        // limits and the project cap do not read it.
+        let rank = if front { None } else { super::card_rank(&cwd) };
+        let note = super::queue_note_ranked(project.as_deref(), front, rank.as_ref());
         // The most runs this caller's project may have at once (REQ-9); 0 for the `--short`
         // folder, which applies no cap (D-5). A caller without a key and the landing are never
         // held back by it (REQ-8, REQ-10); the caller's own note is read back the way another
@@ -2900,15 +3465,18 @@ mod sys {
         // Every caller queues first, so one that arrived earlier is never passed (REQ-4); the
         // name ends with the number of slots this caller can use (the end of its offered range),
         // so the others know which slots it can use: a lane's name never covers the top slot.
-        let me = format!(
-            "{:020}-{}-{}",
-            super::waiting_stamp(front, now_ns()),
+        // The arrival time is kept: a waiter that takes the p0 place later keeps its own arrival.
+        let arrival_ns = now_ns();
+        let mut me = super::waiting_name(
+            front,
+            rank.as_ref().map(|r| r.class),
+            arrival_ns,
             std::process::id(),
-            offered.end
+            offered.end,
         );
-        let wait_path = waiting.display(&me);
-        let queue = || -> std::result::Result<File, Open> {
-            let mut f = open_plain_in(&waiting, &me, true, true)?;
+        let queue = |name: &str| -> std::result::Result<File, Open> {
+            let wait_path = waiting.display(name);
+            let mut f = open_plain_in(&waiting, name, true, true)?;
             lock_own(&f, &wait_path, OWN_LOCK_TRIES, OWN_LOCK_PAUSE).map_err(Open::Io)?;
             // The waiter's note, written once the file is locked as its own. A reader that
             // finds the file empty or half written reads "no key, not the landing"
@@ -2916,7 +3484,7 @@ mod sys {
             let _ = f.write_all(note.as_bytes());
             Ok(f)
         };
-        let mut wait_file = match queue() {
+        let mut wait_file = match queue(&me) {
             Err(Open::NotPlain(p) | Open::NotFolder(p)) => return Err(refused(&p)),
             Err(Open::Io(e)) => return Err(io(&e)),
             Ok(f) => f,
@@ -2946,6 +3514,9 @@ mod sys {
         // after [`super::long_wait_secs`] in the queue) was last printed (card C-841).
         let mut held_now: Vec<usize> = Vec::new();
         let mut long_said: Option<Instant> = None;
+        // The age cap, once per run, and how many times the move to the p0 place was tried.
+        let cap_age = super::age_cap_secs();
+        let mut age_tries = 0u32;
         let taken = loop {
             // Read at every look, so a reading is always the last pause's and not an older one;
             // before the queue is read, since the first reading may wait out the sample gap.
@@ -3089,11 +3660,36 @@ mod sys {
             if parent() != ppid {
                 break Ok(None);
             }
+            // A waiter that has queued for the age cap takes the p0 place: its own waiting file
+            // moves to the p0 class with its first arrival, so it passes the newer p0 waiters
+            // and every unranked one and stays behind an older p0 waiter. The landing never
+            // moves. A move that fails keeps the old name and is tried again at the next look,
+            // three times at most; it is never an error.
+            if !front
+                && age_tries < AGE_TRIES
+                && super::should_age(super::waiter_class(&me), began.elapsed().as_secs(), cap_age)
+            {
+                match super::aged_name(&me, arrival_ns / 1_000) {
+                    Some(new) => {
+                        age_tries += 1;
+                        if waiting.rename(&me, &new, &wait_file).is_ok() {
+                            let _ = writeln!(
+                                progress,
+                                "heavy-slot: {name} has waited {}s, past the {cap_age}s age cap; it now queues in the p0 place and keeps its arrival order",
+                                began.elapsed().as_secs()
+                            );
+                            me = new;
+                        }
+                    }
+                    // A name that cannot be moved up never will: no more tries.
+                    None => age_tries = AGE_TRIES,
+                }
+            }
             // A waiting file that vanished is made again under the same name: the place
             // stays the one of the arrival.
             if waiting.is_missing(&me) {
                 // The assignment lets the old, unlinked file go.
-                match queue() {
+                match queue(&me) {
                     Ok(f) => wait_file = f,
                     Err(e) => break Err(e),
                 }
@@ -3463,12 +4059,25 @@ mod sys {
         super::long_wait_line(waited, &entry)
     }
 
-    /// The live waiters of `folder`, oldest first: `{pid, wait_secs, max}` each, `wait_secs` from
-    /// the arrival stamp of the waiting file and `max` the end of the slot range its caller may
-    /// take (`null` for a name without one). A waiting file nobody holds locked is a dead waiter
-    /// and is not listed; the folder is read through its descriptor, a link in its place lists
-    /// none. Reads only (card C-841, C-803 criterion 6).
-    fn waiting_entries(folder: &Path) -> Vec<Value> {
+    /// What the waiting file `name` says about the card behind its waiter, read through the
+    /// folder's descriptor without following a link; `None` when the file cannot be opened as a
+    /// plain file or holds no readable note (the waiter may still be writing it).
+    fn rank_note_in(waiting: &WaitDir, name: &str) -> Option<super::RankNote> {
+        let mut f = open_plain_in(waiting, name, false, false).ok()?;
+        let mut bytes = Vec::new();
+        let _ = f.read_to_end(&mut bytes);
+        super::parse_rank_note(&bytes)
+    }
+
+    /// The live waiters of `folder`, oldest first: `{pid, wait_secs, max, priority, card, reason,
+    /// aged}` each, `wait_secs` from the arrival stamp of the waiting file and `max` the end of
+    /// the slot range its caller may take (`null` for a name without one). `priority` is the class
+    /// of the name (`landing`, `p0` to `p2`; `null` for an unranked waiter), `card` the card its
+    /// note names (`null` without one), `reason` the place of the waiter in a sentence and
+    /// `aged` whether it took the p0 place after the age cap. A waiting file nobody holds locked
+    /// is a dead waiter and is not listed; the folder is read through its descriptor, a link in
+    /// its place lists none. Reads only (card C-841, C-803 criterion 6).
+    pub(super) fn waiting_entries(folder: &Path) -> Vec<Value> {
         let Ok(waiting) = WaitDir::open(&folder.join("waiting"), false) else {
             return Vec::new();
         };
@@ -3481,13 +4090,20 @@ mod sys {
             .into_iter()
             .filter_map(|n| {
                 let pid = super::waiter_pid(&n)?;
-                matches!(is_held_in(&waiting, &n), Ok(true)).then(|| {
-                    json!({
-                        "pid": pid,
-                        "wait_secs": super::waiter_wait_secs(&n, now_ns),
-                        "max": waiter_max(&n),
-                    })
-                })
+                if !matches!(is_held_in(&waiting, &n), Ok(true)) {
+                    return None;
+                }
+                let note = rank_note_in(&waiting, &n);
+                let (priority, reason, aged) = super::waiter_view(&n, note.as_ref());
+                Some(json!({
+                    "pid": pid,
+                    "wait_secs": super::waiter_wait_secs(&n, now_ns),
+                    "max": waiter_max(&n),
+                    "priority": priority,
+                    "card": note.and_then(|r| r.card),
+                    "reason": reason,
+                    "aged": aged,
+                }))
             })
             .collect()
     }
@@ -6076,5 +6692,990 @@ mod follow_up_tests {
         // A shorter wish stays.
         assert_eq!(run_limit(Some(s(60)), cap), s(60));
         assert_eq!(run_limit(Some(s(900)), cap), s(900));
+    }
+}
+
+/// The pure layer of the card priority of a waiting file: the class a priority gives its name,
+/// the readers of that name and of the note, the age step and the card choice. No slot folder is
+/// touched here; the slot rules read the same three digit-only name parts as before.
+#[cfg(all(test, unix))]
+mod priority_tests {
+    use super::sys::{my_slots, waiter_max};
+    use super::{
+        age_cap_of, aged_name, card_rows, class_label, machine_rank, parse_machine,
+        parse_queue_note, parse_rank_note, pick_card_rank, priority_class, queue_note,
+        queue_note_ranked, rank_from_keys, rank_in_ledger, rank_of_checkout, should_age,
+        waiter_class, waiter_pid, waiter_view, waiter_wait_secs, waiting_name, waiting_stamp,
+        CardRank, CardRow, QueueNote, RankNote, AGE_CAP_SECS, CLASS_LANDING, CLASS_P0, CLASS_P1,
+        CLASS_P2,
+    };
+    use std::path::Path;
+
+    /// A fixed arrival in nanoseconds (19 digits, as the clock gives it today) and one millisecond.
+    const T: u128 = 1_795_747_522_123_456_789;
+    const MS: u128 = 1_000_000;
+
+    fn ranked(class: u8, at: u128, pid: u32, end: usize) -> String {
+        waiting_name(false, Some(class), at, pid, end)
+    }
+
+    fn card(id: u32) -> String {
+        format!("C-{id}")
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A p0 waiter that arrived after a lower-priority one still sorts first, a class keeps the
+    /// arrival order inside it, and the landing stays ahead of every class.
+    #[test]
+    fn u1_a_priority_name_sorts_by_class_then_arrival_and_ahead_of_an_unranked_arrival() {
+        // The order of the classes and the free digits 01 to 09 are checked at compile time.
+        const {
+            assert!(CLASS_LANDING < CLASS_P0 && CLASS_P0 < CLASS_P1 && CLASS_P1 < CLASS_P2);
+            assert!(CLASS_P0 > 9);
+        }
+        let unranked = waiting_name(false, None, T, 7, 2);
+        let p2 = ranked(CLASS_P2, T + MS, 8, 2);
+        let p1 = ranked(CLASS_P1, T + 2 * MS, 9, 2);
+        let p0 = ranked(CLASS_P0, T + 3 * MS, 10, 2);
+        let p0_later = ranked(CLASS_P0, T + 4 * MS, 11, 2);
+        let landing = waiting_name(true, Some(CLASS_P0), T + 5 * MS, 12, 3);
+        // The p0 waiter arrived after the unranked one and still sorts ahead of it.
+        assert!(p0 < unranked, "{p0} {unranked}");
+        let mut order = vec![
+            unranked.clone(),
+            p2.clone(),
+            p1.clone(),
+            p0.clone(),
+            p0_later.clone(),
+            landing.clone(),
+        ];
+        order.sort();
+        assert_eq!(
+            order,
+            vec![
+                landing.clone(),
+                p0.clone(),
+                p0_later,
+                p1.clone(),
+                p2.clone(),
+                unranked.clone()
+            ]
+        );
+        // The exact shape: class digits, then the arrival in microseconds, then pid and end.
+        assert_eq!(p0, format!("0010{:016}-10-2", (T + 3 * MS) / 1_000));
+        assert_eq!(p1, format!("0020{:016}-9-2", (T + 2 * MS) / 1_000));
+        assert_eq!(p2, format!("0030{:016}-8-2", (T + MS) / 1_000));
+        // The unranked name and the landing name are the names of today.
+        assert_eq!(unranked, format!("{T:020}-7-2"));
+        assert_eq!(
+            landing,
+            format!("{:020}-12-3", waiting_stamp(true, T + 5 * MS))
+        );
+        assert!(landing.starts_with("0000"), "{landing}");
+        // An arrival too late for sixteen digits, and a class that is no card priority, give
+        // the unranked name; the last microsecond that fits still ranks.
+        let limit_ns: u128 = 10_000_000_000_000_000_000;
+        assert_eq!(
+            waiting_name(false, Some(CLASS_P0), limit_ns, 5, 1),
+            format!("{limit_ns:020}-5-1")
+        );
+        assert_eq!(
+            waiting_name(false, Some(CLASS_P0), limit_ns - 1_000, 5, 1),
+            "00109999999999999999-5-1"
+        );
+        for class in [CLASS_LANDING, 5, 40] {
+            assert_eq!(
+                waiting_name(false, Some(class), T, 5, 1),
+                format!("{T:020}-5-1"),
+                "class {class}"
+            );
+        }
+    }
+
+    /// The labels of the card priorities, the class digits of a name, and what is no class.
+    #[test]
+    fn u2_a_label_gives_its_class_and_a_name_gives_its_class_back() {
+        for (label, want) in [("p0", CLASS_P0), ("p1", CLASS_P1), ("p2", CLASS_P2)] {
+            assert_eq!(priority_class(label), Some(want), "{label}");
+            assert_eq!(class_label(want), Some(label), "{want}");
+        }
+        for label in [
+            "p3", "p4", "P0", "p", "", "p00", " p0", "0", "landing", "p-1",
+        ] {
+            assert_eq!(priority_class(label), None, "{label:?}");
+        }
+        assert_eq!(class_label(CLASS_LANDING), Some("landing"));
+        for class in [1, 5, 9, 11, 40, 255] {
+            assert_eq!(class_label(class), None, "{class}");
+        }
+        // The class a name carries.
+        assert_eq!(waiter_class(&ranked(CLASS_P0, T, 1, 2)), Some(CLASS_P0));
+        assert_eq!(waiter_class(&ranked(CLASS_P1, T, 1, 2)), Some(CLASS_P1));
+        assert_eq!(waiter_class(&ranked(CLASS_P2, T, 1, 2)), Some(CLASS_P2));
+        assert_eq!(
+            waiter_class(&waiting_name(true, None, T, 1, 2)),
+            Some(CLASS_LANDING)
+        );
+        assert_eq!(
+            waiter_class("00000000000000000001-42-3"),
+            Some(CLASS_LANDING),
+            "an older front name"
+        );
+        assert_eq!(waiter_class(&waiting_name(false, None, T, 1, 2)), None);
+        for bad in [
+            "",
+            "x",
+            "-1-2",
+            "0010-1-2",
+            "0010179574752212345-1-2",
+            "001017957475221234567-1-2",
+            "00501795747522123456-1-2",
+            "00011795747522123456-1-2",
+            "0010179574752212345x-1-2",
+            "01795747522123456789-1-2",
+        ] {
+            assert_eq!(waiter_class(bad), None, "{bad:?}");
+        }
+    }
+
+    /// The note: today's bytes without a rank, two more keys with one, and readers that tell a
+    /// readable note without a rank from one that cannot be read.
+    #[test]
+    fn u3_a_ranked_note_adds_the_card_and_priority_and_an_unranked_note_is_todays_bytes() {
+        let key = Some("moai-adk-abc123");
+        for landing in [false, true] {
+            assert_eq!(
+                queue_note_ranked(key, landing, None),
+                queue_note(key, landing)
+            );
+            assert_eq!(
+                queue_note_ranked(None, landing, None),
+                queue_note(None, landing)
+            );
+        }
+        for class in [CLASS_P0, CLASS_P1, CLASS_P2] {
+            let rank = CardRank {
+                card: card(12),
+                class,
+            };
+            let note = queue_note_ranked(key, false, Some(&rank));
+            assert!(
+                note.ends_with('\n') && note.lines().count() == 1,
+                "{note:?}"
+            );
+            // A reader that knows nothing of the rank reads what it always read.
+            assert_eq!(
+                parse_queue_note(note.as_bytes()),
+                QueueNote {
+                    project: key.map(str::to_string),
+                    landing: false
+                }
+            );
+            assert_eq!(
+                parse_rank_note(note.as_bytes()),
+                Some(RankNote {
+                    card: Some(card(12)),
+                    class: Some(class)
+                })
+            );
+        }
+        // A class that is no card priority writes no rank.
+        for class in [CLASS_LANDING, 5, 40] {
+            let rank = CardRank {
+                card: card(1),
+                class,
+            };
+            assert_eq!(
+                queue_note_ranked(key, false, Some(&rank)),
+                queue_note(key, false),
+                "class {class}"
+            );
+        }
+        // A readable note with no rank is a note without a card; an unreadable one is none.
+        let plain = Some(RankNote {
+            card: None,
+            class: None,
+        });
+        assert_eq!(parse_rank_note(queue_note(key, true).as_bytes()), plain);
+        assert_eq!(parse_rank_note(br#"{"card":5,"priority":9}"#), plain);
+        assert_eq!(parse_rank_note(br#"{"card":"","priority":"p3"}"#), plain);
+        assert_eq!(
+            parse_rank_note(br#"{"card":"C-3"}"#),
+            Some(RankNote {
+                card: Some(card(3)),
+                class: None
+            })
+        );
+        for bad in [&b""[..], b"  ", b"not json", b"[]", b"7", b"null"] {
+            assert_eq!(parse_rank_note(bad), None, "{bad:?}");
+        }
+    }
+
+    /// What `status` says of a waiter: the priority from the name, the card from the note, and
+    /// whether the waiter was moved up.
+    #[test]
+    fn u3_the_status_view_reads_the_priority_from_the_name_and_the_card_from_the_note() {
+        let unranked = waiting_name(false, None, T, 7, 2);
+        let landing = waiting_name(true, None, T, 9, 3);
+        let note = |id: u32, class: u8| {
+            Some(RankNote {
+                card: Some(card(id)),
+                class: Some(class),
+            })
+        };
+        let plain = Some(RankNote {
+            card: None,
+            class: None,
+        });
+        for (class, label, id) in [
+            (CLASS_P0, "p0", 12),
+            (CLASS_P1, "p1", 13),
+            (CLASS_P2, "p2", 14),
+        ] {
+            let (priority, reason, aged) =
+                waiter_view(&ranked(class, T, 8, 2), note(id, class).as_ref());
+            assert_eq!(priority, Some(label));
+            assert!(reason.contains(&card(id)), "{reason}");
+            assert!(reason.contains(label), "{reason}");
+            assert!(!aged, "{label}");
+        }
+        let (priority, reason, aged) = waiter_view(&unranked, plain.as_ref());
+        assert_eq!(priority, None);
+        assert!(reason.contains("arrival order"), "{reason}");
+        assert!(!aged);
+        let (priority, reason, aged) = waiter_view(&landing, plain.as_ref());
+        assert_eq!(priority, Some("landing"));
+        assert!(reason.contains("landing"), "{reason}");
+        assert!(!aged);
+        // A waiter moved up: the name says p0, the note says what it was.
+        let moved = aged_name(&unranked, T / 1_000).unwrap();
+        let (priority, reason, aged) = waiter_view(&moved, plain.as_ref());
+        assert_eq!(priority, Some("p0"));
+        assert!(reason.contains("age cap"), "{reason}");
+        assert!(aged);
+        let moved = aged_name(&ranked(CLASS_P2, T, 8, 2), T / 1_000).unwrap();
+        let (priority, reason, aged) = waiter_view(&moved, note(30, CLASS_P2).as_ref());
+        assert_eq!(priority, Some("p0"));
+        assert!(
+            reason.contains(&card(30)) && reason.contains("p2") && reason.contains("age cap"),
+            "{reason}"
+        );
+        assert!(aged);
+        // A note that cannot be read: the priority still comes from the name, no card, not aged.
+        let (priority, reason, aged) = waiter_view(&ranked(CLASS_P0, T, 8, 2), None);
+        assert_eq!(priority, Some("p0"));
+        assert!(!reason.contains("C-"), "{reason}");
+        assert!(!aged);
+        assert_eq!(waiter_view(&unranked, None).0, None);
+    }
+
+    /// The slot rules read the three digit-only parts of a name as before: the pid, the end, the
+    /// handout of slots and the text order of the waiters.
+    #[test]
+    fn u4_a_priority_name_keeps_the_name_shape_so_the_slot_rules_read_it_unchanged() {
+        for (name, pid, end) in [
+            (ranked(CLASS_P0, T, 41, 2), 41, 2),
+            (ranked(CLASS_P1, T, 42, 3), 42, 3),
+            (ranked(CLASS_P2, T, 43, 1), 43, 1),
+            (
+                aged_name(&waiting_name(false, None, T, 44, 2), T / 1_000).unwrap(),
+                44,
+                2,
+            ),
+            (waiting_name(false, None, T, 45, 2), 45, 2),
+            (waiting_name(true, None, T, 46, 3), 46, 3),
+        ] {
+            let parts: Vec<&str> = name.split('-').collect();
+            assert_eq!(parts.len(), 3, "{name}");
+            assert_eq!(parts[0].len(), 20, "{name}");
+            assert!(
+                parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())),
+                "{name}"
+            );
+            assert_eq!(waiter_pid(&name), Some(i64::from(pid)), "{name}");
+            assert_eq!(waiter_max(&name), Some(end), "{name}");
+        }
+        // The handout works on the text order: a narrow p0 waiter (`--max 1`) that arrived after
+        // an unranked one sorts ahead of it, keeps slot 0 for itself and leaves slot 1.
+        let narrow_p0 = ranked(CLASS_P0, T + MS, 7, 1);
+        let wide = waiting_name(false, None, T, 8, 2);
+        assert!(narrow_p0 < wide);
+        let live = names(&[&narrow_p0, &wide]);
+        assert_eq!(my_slots(vec![0, 1], &live, &wide), vec![1]);
+        assert_eq!(my_slots(vec![0], &live, &narrow_p0), vec![0]);
+        // The landing stays ahead of a p0 waiter, so it takes the one free slot first.
+        let landing = waiting_name(true, Some(CLASS_P0), T + MS, 9, 3);
+        let live = names(&[&landing, &narrow_p0]);
+        assert_eq!(my_slots(vec![0], &live, &narrow_p0), Vec::<usize>::new());
+        assert_eq!(my_slots(vec![0], &live, &landing), vec![0]);
+    }
+
+    /// The age step: the class a waiter takes, what stays of its name, who it passes, and when
+    /// it is due.
+    #[test]
+    fn u5_an_aged_waiter_takes_the_p0_class_with_its_own_arrival_pid_and_end() {
+        let us = T / 1_000;
+        let unranked = waiting_name(false, None, T, 7, 2);
+        assert_eq!(aged_name(&unranked, us), Some(ranked(CLASS_P0, T, 7, 2)));
+        for class in [CLASS_P1, CLASS_P2] {
+            let name = ranked(class, T, 8, 3);
+            assert_eq!(aged_name(&name, us), Some(ranked(CLASS_P0, T, 8, 3)));
+        }
+        // Behind a p0 waiter that arrived earlier, ahead of one that arrived later and of every
+        // unranked waiter, an earlier one included.
+        let older = ranked(CLASS_P0, T - MS, 20, 2);
+        let newer = ranked(CLASS_P0, T + MS, 21, 2);
+        let aged = aged_name(&unranked, us).unwrap();
+        assert!(older < aged && aged < newer, "{older} {aged} {newer}");
+        assert!(aged < waiting_name(false, None, T - 10 * MS, 22, 2));
+        // The landing and a p0 waiter are never touched, and a name that is not a waiter's own
+        // gives nothing.
+        assert_eq!(aged_name(&ranked(CLASS_P0, T, 7, 2), us), None);
+        assert_eq!(aged_name(&waiting_name(true, None, T, 7, 2), us), None);
+        for bad in [
+            "",
+            "abc-1-2",
+            "01795747522123456789-7",
+            "01795747522123456789-7-2-9",
+            "01795747522123456789-x-2",
+            "1795747522123456789-7-2",
+        ] {
+            assert_eq!(aged_name(bad, us), None, "{bad:?}");
+        }
+        // The arrival must fit sixteen digits: the last one does, the next does not.
+        let limit_us: u128 = 10_000_000_000_000_000;
+        assert_eq!(aged_name(&unranked, limit_us), None);
+        assert_eq!(
+            aged_name(&unranked, limit_us - 1),
+            Some("00109999999999999999-7-2".to_string())
+        );
+        // Due at the cap and after it, not one second before; never for the landing or p0.
+        const { assert!(AGE_CAP_SECS > 0) };
+        for class in [None, Some(CLASS_P1), Some(CLASS_P2)] {
+            assert!(
+                !should_age(class, AGE_CAP_SECS - 1, AGE_CAP_SECS),
+                "{class:?}"
+            );
+            assert!(should_age(class, AGE_CAP_SECS, AGE_CAP_SECS), "{class:?}");
+            assert!(
+                should_age(class, AGE_CAP_SECS + 1, AGE_CAP_SECS),
+                "{class:?}"
+            );
+        }
+        for class in [Some(CLASS_LANDING), Some(CLASS_P0)] {
+            assert!(!should_age(class, u64::MAX, AGE_CAP_SECS), "{class:?}");
+        }
+        assert!(!should_age(None, 1, 2) && should_age(None, 2, 2) && should_age(None, 0, 0));
+    }
+
+    /// The wait of a priority name comes from its own arrival, an aged one from its first.
+    #[test]
+    fn u5_the_wait_of_a_priority_name_comes_from_its_own_arrival() {
+        let now_ns: u128 = 1_800_000_000_000_000_000;
+        for class in [CLASS_P0, CLASS_P1, CLASS_P2] {
+            let name = ranked(class, now_ns - 7_000_000_000, 1, 2);
+            assert_eq!(waiter_wait_secs(&name, now_ns), Some(7), "{name}");
+        }
+        let first = now_ns - 90_000_000_000;
+        let moved = aged_name(&waiting_name(false, None, first, 1, 2), first / 1_000).unwrap();
+        assert_eq!(waiter_wait_secs(&moved, now_ns), Some(90), "{moved}");
+        assert_eq!(
+            waiter_wait_secs(&ranked(CLASS_P0, now_ns + 5_000_000_000, 1, 2), now_ns),
+            Some(0)
+        );
+        // The unranked and the front names are read as before.
+        let unranked = waiting_name(false, None, now_ns - 3_000_000_000, 1, 2);
+        assert_eq!(waiter_wait_secs(&unranked, now_ns), Some(3));
+        let front = waiting_name(true, None, now_ns - 4_000_000_000, 1, 2);
+        assert_eq!(waiter_wait_secs(&front, now_ns), Some(4));
+    }
+
+    /// The card of a worktree: the best priority among the reservations whose worktree is the
+    /// root, however its path is spelled.
+    #[test]
+    fn u7_the_card_of_a_worktree_is_the_best_priority_among_the_reservations_that_name_it() {
+        let d = tempfile::tempdir().unwrap();
+        let wt = d.path().join("wt");
+        let other = d.path().join("other");
+        let sub = wt.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&wt, &link).unwrap();
+        let row = |card: i64, priority: &str, at: &Path| CardRow {
+            card,
+            priority: priority.to_string(),
+            worktree: at.to_path_buf(),
+        };
+        let rows = vec![
+            row(12, "p2", &wt),
+            row(9, "p1", &wt),
+            row(7, "p1", &link),
+            row(3, "p0", &other),
+            row(4, "p0", &sub),
+            row(5, "p0", &d.path().join("gone")),
+        ];
+        let best_p1 = Some(CardRank {
+            card: card(7),
+            class: CLASS_P1,
+        });
+        // The lowest card number of the best priority, found through a link; the card of another
+        // worktree, of a folder inside it and of a path that is gone are not its card.
+        assert_eq!(pick_card_rank(&rows, &wt), best_p1);
+        assert_eq!(pick_card_rank(&rows, &link), best_p1);
+        let mut more = rows.clone();
+        more.push(row(30, "p0", &wt));
+        more.push(row(20, "p0", &link));
+        assert_eq!(
+            pick_card_rank(&more, &wt),
+            Some(CardRank {
+                card: card(20),
+                class: CLASS_P0
+            })
+        );
+        // Nothing to find.
+        assert_eq!(pick_card_rank(&rows, &d.path().join("none")), None);
+        assert_eq!(pick_card_rank(&rows[3..], &wt), None);
+        assert_eq!(pick_card_rank(&[], &wt), None);
+        // The best of the reservations decides: a p3 card, and one whose priority cannot be read,
+        // gives no rank, and any p0 to p2 reservation passes them.
+        for priority in ["p3", "x", ""] {
+            assert_eq!(
+                pick_card_rank(&[row(1, priority, &wt)], &wt),
+                None,
+                "{priority:?}"
+            );
+            assert_eq!(
+                pick_card_rank(&[row(1, priority, &wt), row(2, "p2", &wt)], &wt),
+                Some(CardRank {
+                    card: card(2),
+                    class: CLASS_P2
+                }),
+                "{priority:?}"
+            );
+        }
+    }
+
+    /// The debug keys of the machine text parse into their own fields, and a key that is unknown,
+    /// bare or not a number leaves its field empty.
+    #[test]
+    fn a1_the_rank_keys_of_the_machine_text_parse() {
+        let m = parse_machine(
+            "free_gb=9,card=C-12,priority=p0,rank_from=ledger,age_cap_secs=2,long_wait_secs=5",
+        );
+        assert_eq!(m.card.as_deref(), Some("C-12"));
+        assert_eq!(m.priority.as_deref(), Some("p0"));
+        assert!(m.rank_from_ledger);
+        assert_eq!(m.age_cap_secs, Some(2));
+        // The keys that were there before still parse beside the new ones.
+        assert_eq!(m.long_wait_secs, Some(5));
+        assert_eq!(m.free, Some(9_000_000_000));
+        let none = parse_machine("");
+        assert!(none.card.is_none() && none.priority.is_none() && none.age_cap_secs.is_none());
+        assert!(!none.rank_from_ledger);
+        for text in [
+            "rank_from=other",
+            "rank_from=",
+            "rank_from",
+            "age_cap_secs=x",
+            "age_cap_secs=-1",
+            "age_cap_secs=",
+            "cardx=C-1",
+        ] {
+            let m = parse_machine(text);
+            assert!(
+                !m.rank_from_ledger && m.age_cap_secs.is_none() && m.card.is_none(),
+                "{text:?}"
+            );
+        }
+    }
+
+    /// The age cap is the constant unless the injected machine names another.
+    #[test]
+    fn a2_the_age_cap_is_the_constant_unless_the_machine_names_another() {
+        assert_eq!(age_cap_of(None), AGE_CAP_SECS);
+        assert_eq!(age_cap_of(Some(&parse_machine(""))), AGE_CAP_SECS);
+        assert_eq!(
+            age_cap_of(Some(&parse_machine("age_cap_secs=x"))),
+            AGE_CAP_SECS
+        );
+        assert_eq!(age_cap_of(Some(&parse_machine("age_cap_secs=2"))), 2);
+        assert_eq!(age_cap_of(Some(&parse_machine("age_cap_secs=0"))), 0);
+    }
+
+    /// The rank an injected machine gives needs both keys and a priority that ranks.
+    #[test]
+    fn a3_the_injected_rank_needs_a_card_and_a_priority_that_ranks() {
+        let rank = |card: Option<&str>, priority: Option<&str>| rank_from_keys(card, priority);
+        for (label, class) in [("p0", CLASS_P0), ("p1", CLASS_P1), ("p2", CLASS_P2)] {
+            assert_eq!(
+                rank(Some("C-12"), Some(label)),
+                Some(CardRank {
+                    card: card(12),
+                    class
+                }),
+                "{label}"
+            );
+        }
+        for (c, p) in [
+            (Some("C-12"), Some("p3")),
+            (Some("C-12"), Some("")),
+            (Some("C-12"), Some("P0")),
+            (Some("C-12"), None),
+            (None, Some("p0")),
+            (Some(""), Some("p0")),
+            (None, None),
+        ] {
+            assert_eq!(rank(c, p), None, "{c:?} {p:?}");
+        }
+    }
+
+    /// An injected machine never reads the ledger: it answers with its keys, also when it has
+    /// none, unless it asks for the real lookup.
+    #[test]
+    fn a4_an_injected_machine_answers_from_its_keys_unless_it_asks_for_the_ledger() {
+        assert_eq!(
+            machine_rank(&parse_machine("card=C-5,priority=p1")),
+            Some(Some(CardRank {
+                card: card(5),
+                class: CLASS_P1
+            }))
+        );
+        // Other keys only, or a p3 card: the machine answers, and the answer is no rank.
+        assert_eq!(machine_rank(&parse_machine("free_gb=9")), Some(None));
+        assert_eq!(machine_rank(&parse_machine("")), Some(None));
+        assert_eq!(
+            machine_rank(&parse_machine("card=C-5,priority=p3")),
+            Some(None)
+        );
+        // `rank_from=ledger` hands the lookup back, whatever the other keys say.
+        assert_eq!(
+            machine_rank(&parse_machine("card=C-5,priority=p1,rank_from=ledger")),
+            None
+        );
+        assert_eq!(machine_rank(&parse_machine("rank_from=ledger")), None);
+    }
+
+    /// A temporary project folder with a profile named `demo`, and a home with its ledger.
+    fn project_with_ledger() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let project = base.join("project");
+        let state = project.join(crate::state_root::MOAI_DIR);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .unwrap();
+        let home = base.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        crate::ledger::register(&home, "demo").unwrap();
+        (d, project, home)
+    }
+
+    /// Adds a ready card with `priority` and `scope` and takes it for the worktree `wt`; it is the
+    /// card number `n` of its ledger.
+    fn take_card(project: &Path, home: &Path, n: u32, priority: &str, scope: &str, wt: &Path) {
+        let scope = vec![scope.to_string()];
+        crate::card::command::add(
+            project,
+            home,
+            &crate::card::command::AddRequest {
+                title: "t",
+                body: "",
+                kind: None,
+                priority: Some(priority),
+                scope: &scope,
+                criteria: &["fixture".to_string()],
+                by: None,
+            },
+        )
+        .unwrap();
+        let id = card(n);
+        crate::card::dispatch::ready(project, home, &id, None).unwrap();
+        crate::card::dispatch::take(
+            project,
+            home,
+            &id,
+            &crate::card::dispatch::TakeRequest {
+                holder: "holder",
+                lease_secs: Some(3600),
+                scope: &[],
+                worktree: Some(&wt.to_string_lossy()),
+                branch: None,
+                require_approved_spec: false,
+                running_dir: None,
+            },
+        )
+        .unwrap();
+    }
+
+    /// Without a profile or without a ledger the caller has no rank, and nothing is created on
+    /// the way.
+    #[test]
+    fn a5_a_caller_without_a_profile_or_a_ledger_has_no_rank() {
+        let d = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(d.path()).unwrap();
+        let home = base.join("home");
+        let project = base.join("project");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        // No profile.
+        assert_eq!(rank_of_checkout(&home, &project), None);
+        // A profile and no ledger.
+        let state = project.join(crate::state_root::MOAI_DIR);
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .unwrap();
+        assert_eq!(rank_of_checkout(&home, &project), None);
+        assert_eq!(rank_in_ledger(&home, "demo", &project), None);
+        // A project id that cannot name a folder.
+        assert_eq!(rank_in_ledger(&home, "../x", &project), None);
+        // The lookup made neither a ledger nor any folder in the home. (`card_rank` itself starts
+        // git to find the root, and a process another test forks at that moment holds the slot
+        // locks that tests of this file release by closing; the CLI tests run it.)
+        assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
+    }
+
+    /// The real lookup: the held reservation of an active card gives the rank of the worktree it
+    /// names, the best priority wins, and a released reservation, a p3 card and another worktree
+    /// give none.
+    #[test]
+    fn a6_the_ledger_lookup_reads_the_held_reservations_of_the_worktree() {
+        let (_d, project, home) = project_with_ledger();
+        let base = project.parent().unwrap().to_path_buf();
+        let (wt1, wt2, wt3) = (base.join("wt1"), base.join("wt2"), base.join("wt3"));
+        for wt in [&wt1, &wt2, &wt3] {
+            std::fs::create_dir_all(wt).unwrap();
+        }
+        take_card(&project, &home, 1, "p2", "a/", &wt1);
+        take_card(&project, &home, 2, "p0", "b/", &wt2);
+        take_card(&project, &home, 3, "p3", "c/", &wt3);
+        take_card(&project, &home, 4, "p1", "d/", &wt1);
+        // A card held for the project folder itself is found through its profile.
+        take_card(&project, &home, 5, "p2", "e/", &project);
+        assert_eq!(
+            rank_of_checkout(&home, &project),
+            Some(CardRank {
+                card: card(5),
+                class: CLASS_P2
+            })
+        );
+        let at = |wt: &Path| rank_in_ledger(&home, "demo", wt);
+        // The better of the two cards that hold the first worktree.
+        assert_eq!(
+            at(&wt1),
+            Some(CardRank {
+                card: card(4),
+                class: CLASS_P1
+            })
+        );
+        assert_eq!(
+            at(&wt2),
+            Some(CardRank {
+                card: card(2),
+                class: CLASS_P0
+            })
+        );
+        // A p3 card has no class; a folder no reservation names has no card.
+        assert_eq!(at(&wt3), None);
+        assert_eq!(at(&base), None);
+        // The rows are the held reservations only.
+        let ledger = crate::ledger::open::open_read_only(&home, "demo").unwrap();
+        let mut rows = card_rows(ledger.conn()).unwrap();
+        rows.sort_by_key(|r| r.card);
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.card, r.priority.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1, "p2"), (2, "p0"), (3, "p3"), (4, "p1"), (5, "p2")]
+        );
+        assert_eq!(rows[1].worktree, wt2);
+        drop(ledger);
+        // A reservation that is no longer held gives its worktree no rank; the two kinds of
+        // hold that wait for the lane still count.
+        let path = crate::ledger::location::ledger_path(&home, "demo").unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let set = |card: i64, status: &str| {
+            conn.execute(
+                "UPDATE reservation SET status = ?1 WHERE card_id = ?2",
+                rusqlite::params![status, card],
+            )
+            .unwrap();
+        };
+        set(2, "released");
+        assert_eq!(at(&wt2), None);
+        set(2, "expired_candidate");
+        assert_eq!(at(&wt2).map(|r| r.class), Some(CLASS_P0));
+        set(2, "held_for_review");
+        assert_eq!(at(&wt2).map(|r| r.class), Some(CLASS_P0));
+        set(2, "reclaimed");
+        assert_eq!(at(&wt2), None);
+    }
+
+    /// A waiting file moves to its new name with its lock, and only while the name still is the
+    /// file the waiter holds: not over an entry that is there, not from a link, a folder or
+    /// another file, and not from a name that is gone.
+    #[test]
+    fn u8_a_waiting_file_is_renamed_with_its_lock_and_only_while_it_is_the_held_file() {
+        use super::sys::{is_held_for_test, rename_for_test, RenameError};
+        use std::fs::{File, OpenOptions};
+        let d = tempfile::tempdir().unwrap();
+        let waiting = d.path().join("waiting");
+        std::fs::create_dir(&waiting).unwrap();
+        let path = |name: &str| waiting.join(name);
+        let create = |name: &str| -> File {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(path(name))
+                .unwrap()
+        };
+        let rename = |from: &str, to: &str, held: &File| rename_for_test(&waiting, from, to, held);
+        let held_at = |name: &str| is_held_for_test(&waiting, name);
+
+        // The lock goes with the file: another open of the new name finds it held, and the old
+        // name is gone. (That closing the file frees the name again is not asserted here: a child
+        // that another test forks at that moment holds the lock for a while.)
+        let mine = create("a");
+        mine.try_lock().unwrap();
+        assert_eq!(held_at("a"), Some(true));
+        assert_eq!(rename("a", "b", &mine), Ok(()));
+        assert_eq!(held_at("b"), Some(true));
+        assert_eq!(held_at("a"), None);
+        assert!(!path("a").exists() && path("b").exists());
+
+        // A name under which another file was put is refused and left alone; the file the
+        // waiter holds, found under the name it was moved to, still moves.
+        let mine = create("c");
+        mine.try_lock().unwrap();
+        std::fs::rename(path("c"), path("kept")).unwrap();
+        create("c");
+        assert_eq!(rename("c", "d", &mine), Err(RenameError::Replaced));
+        assert!(path("c").exists() && !path("d").exists());
+        assert_eq!(rename("kept", "d", &mine), Ok(()));
+        assert_eq!(held_at("d"), Some(true));
+
+        // A link under the old name is refused, also one that points at the held file, and the
+        // link stays.
+        let mine = create("t");
+        std::os::unix::fs::symlink("t", path("s")).unwrap();
+        assert_eq!(rename("s", "u", &mine), Err(RenameError::Replaced));
+        assert!(std::fs::symlink_metadata(path("s"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(!path("u").exists());
+        // A dangling link and a folder are no wait file either.
+        std::os::unix::fs::symlink("nowhere", path("dangling")).unwrap();
+        assert_eq!(rename("dangling", "u", &mine), Err(RenameError::Replaced));
+        std::fs::create_dir(path("dir")).unwrap();
+        assert_eq!(rename("dir", "u", &mine), Err(RenameError::Replaced));
+        assert!(!path("u").exists());
+
+        // A new name that is taken is refused and neither entry is touched.
+        let mine = create("e");
+        std::fs::write(path("g"), b"x").unwrap();
+        assert_eq!(rename("e", "g", &mine), Err(RenameError::Taken));
+        assert!(path("e").exists());
+        assert_eq!(std::fs::read(path("g")).unwrap(), b"x");
+        // A link in the place of the new name counts as taken too.
+        std::os::unix::fs::symlink("nowhere", path("h")).unwrap();
+        assert_eq!(rename("e", "h", &mine), Err(RenameError::Taken));
+        assert!(path("e").exists());
+
+        // A name that is gone, and names that are not one entry of the folder.
+        assert_eq!(rename("missing", "z", &mine), Err(RenameError::Gone));
+        for (from, to) in [
+            ("a/b", "z"),
+            ("e", "x/y"),
+            ("", "z"),
+            ("e", ""),
+            ("..", "z"),
+        ] {
+            assert_eq!(
+                rename(from, to, &mine),
+                Err(RenameError::Name),
+                "{from:?} {to:?}"
+            );
+        }
+        assert!(path("e").exists());
+
+        // A folder that is a link is not opened, so nothing is renamed behind it.
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&waiting, &link).unwrap();
+        assert_eq!(
+            rename_for_test(&link, "e", "q", &mine),
+            Err(RenameError::Io(std::io::ErrorKind::Other))
+        );
+        assert!(path("e").exists() && !path("q").exists());
+    }
+
+    /// The handout follows the text order of the names: a p0 waiter that arrived later is given
+    /// the slot before the unranked ones, and an aged waiter keeps its place behind an older p0
+    /// waiter and ahead of a newer one and of every unranked waiter.
+    #[test]
+    fn u6_the_handout_gives_a_late_p0_waiter_the_slot_first_and_an_aged_waiter_its_place() {
+        use super::sys::share_out;
+        use std::collections::HashMap;
+        // The slots each name of `live` is left with, one free slot or two, no project cap.
+        let left = |free: Vec<usize>, live: &[&String], me: &String| -> Vec<usize> {
+            let mut sorted: Vec<String> = live.iter().map(|n| n.to_string()).collect();
+            sorted.sort();
+            share_out(free, &sorted, &HashMap::new(), me, &HashMap::new(), 0).left
+        };
+        let none = Vec::<usize>::new();
+
+        // A p0 waiter that arrived last, two unranked ones that arrived before it.
+        let early = waiting_name(false, None, T - 5 * MS, 6, 2);
+        let unranked = waiting_name(false, None, T, 7, 2);
+        let late_p0 = ranked(CLASS_P0, T + 3 * MS, 8, 2);
+        let live = [&early, &unranked, &late_p0];
+        assert!(late_p0 < early && early < unranked, "{late_p0} {early}");
+        // One free slot: the late p0 waiter takes it, the unranked ones get none.
+        assert_eq!(left(vec![0], &live, &late_p0), vec![0]);
+        assert_eq!(left(vec![0], &live, &early), none);
+        assert_eq!(left(vec![0], &live, &unranked), none);
+        // Two free slots: the p0 waiter takes the top one, the earlier unranked one the other.
+        assert_eq!(left(vec![0, 1], &live, &late_p0), vec![0, 1]);
+        assert_eq!(left(vec![0, 1], &live, &early), vec![0]);
+        assert_eq!(left(vec![0, 1], &live, &unranked), none);
+
+        // An unranked waiter that waited past the cap takes the p0 place with its own arrival.
+        let aged = aged_name(&unranked, T / 1_000).unwrap();
+        let older_p0 = ranked(CLASS_P0, T - MS, 20, 2);
+        let newer_p0 = ranked(CLASS_P0, T + MS, 21, 2);
+        assert!(older_p0 < aged && aged < newer_p0 && newer_p0 < early);
+        // Before it moved up it sat behind the earlier unranked waiter; moved up, it does not.
+        assert_eq!(left(vec![0], &[&early, &unranked], &unranked), none);
+        assert_eq!(left(vec![0], &[&early, &aged], &aged), vec![0]);
+        assert_eq!(left(vec![0], &[&early, &aged], &early), none);
+        // Behind an older p0 waiter, which takes the one slot ...
+        let live = [&older_p0, &aged, &newer_p0, &early];
+        assert_eq!(left(vec![0], &live, &older_p0), vec![0]);
+        assert_eq!(left(vec![0], &live, &aged), none);
+        // ... and ahead of a newer p0 waiter and of the unranked one: it is next in line.
+        assert_eq!(left(vec![0, 1], &live, &aged), vec![0]);
+        assert_eq!(left(vec![0, 1], &live, &newer_p0), none);
+        assert_eq!(left(vec![0, 1], &live, &early), none);
+        assert_eq!(left(vec![0], &[&aged, &newer_p0, &early], &aged), vec![0]);
+        assert_eq!(left(vec![0], &[&aged, &newer_p0, &early], &newer_p0), none);
+    }
+
+    /// `status` lists each live waiter with the priority its name carries, the card its note
+    /// names, the reason for its place and whether it was moved up; a dead waiter and a file that
+    /// is no waiter's own are not listed.
+    #[test]
+    fn s1_the_waiting_list_names_the_priority_card_reason_and_aged_of_each_live_waiter() {
+        use super::sys::waiting_entries;
+        use serde_json::Value;
+        use std::fs::{File, OpenOptions};
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let waiting = d.path().join("waiting");
+        std::fs::create_dir(&waiting).unwrap();
+        // The files stay open to the end, so a locked one stays held.
+        let mut open: Vec<File> = Vec::new();
+        let mut put = |name: &str, note: &str, locked: bool| {
+            let mut f = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(waiting.join(name))
+                .unwrap();
+            f.write_all(note.as_bytes()).unwrap();
+            if locked {
+                f.try_lock().unwrap();
+            }
+            open.push(f);
+        };
+        let key = Some("proj-1");
+        let rank = |id: u32, class: u8| CardRank {
+            card: card(id),
+            class,
+        };
+        // A p1 card; an unranked waiter moved up; a p2 card moved up; an unranked waiter whose
+        // note cannot be read; the landing.
+        let p1 = ranked(CLASS_P1, T, 41, 2);
+        put(
+            &p1,
+            &queue_note_ranked(key, false, Some(&rank(12, CLASS_P1))),
+            true,
+        );
+        let moved = aged_name(&waiting_name(false, None, T, 42, 2), T / 1_000).unwrap();
+        put(&moved, &queue_note(key, false), true);
+        let moved_p2 = aged_name(&ranked(CLASS_P2, T, 43, 2), T / 1_000).unwrap();
+        put(
+            &moved_p2,
+            &queue_note_ranked(key, false, Some(&rank(30, CLASS_P2))),
+            true,
+        );
+        let unranked = waiting_name(false, None, T, 44, 2);
+        put(&unranked, "", true);
+        let landing = waiting_name(true, None, T, 45, 3);
+        put(&landing, &queue_note(None, true), true);
+        // Not listed: a waiter that died (its file is not locked), and a name that is no
+        // waiter's own.
+        put(&ranked(CLASS_P0, T, 46, 2), "", false);
+        put("junk", "", true);
+
+        let list = waiting_entries(d.path());
+        let pids: Vec<i64> = list.iter().map(|e| e["pid"].as_i64().unwrap()).collect();
+        assert_eq!(pids, vec![45, 42, 43, 41, 44], "{list:?}");
+        let at = |pid: i64| list.iter().find(|e| e["pid"] == pid).unwrap().clone();
+        let reason = |e: &Value| e["reason"].as_str().unwrap().to_string();
+        for e in &list {
+            assert!(e["wait_secs"].is_u64(), "{e}");
+            assert!(e["reason"].is_string() && e["aged"].is_boolean(), "{e}");
+        }
+        let e = at(45);
+        assert_eq!(e["priority"], "landing", "{e}");
+        assert!(
+            e["card"].is_null() && e["aged"] == false && e["max"] == 3,
+            "{e}"
+        );
+        assert!(reason(&e).contains("landing"), "{e}");
+        let e = at(41);
+        assert_eq!(
+            (&e["priority"], &e["card"]),
+            (&Value::from("p1"), &Value::from(card(12)))
+        );
+        assert!(e["aged"] == false && e["max"] == 2, "{e}");
+        assert!(
+            reason(&e).contains(&card(12)) && reason(&e).contains("p1"),
+            "{e}"
+        );
+        // Moved up: its name says p0, its note what it was.
+        let e = at(42);
+        assert_eq!(e["priority"], "p0", "{e}");
+        assert!(e["card"].is_null() && e["aged"] == true, "{e}");
+        assert!(reason(&e).contains("age cap"), "{e}");
+        let e = at(43);
+        assert_eq!(
+            (&e["priority"], &e["card"]),
+            (&Value::from("p0"), &Value::from(card(30)))
+        );
+        assert!(e["aged"] == true, "{e}");
+        assert!(
+            reason(&e).contains(&card(30))
+                && reason(&e).contains("p2")
+                && reason(&e).contains("age cap"),
+            "{e}"
+        );
+        // An empty note: no card, not moved up; no priority in the name: none, and arrival order.
+        let e = at(44);
+        assert!(
+            e["priority"].is_null() && e["card"].is_null() && e["aged"] == false,
+            "{e}"
+        );
+        assert!(reason(&e).contains("arrival order"), "{e}");
     }
 }
