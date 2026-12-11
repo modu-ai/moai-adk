@@ -93,7 +93,8 @@ const AUDIT_REQUEST: &str =
     "the auditor's `moai card wait --as reviewer` wakes on that event, so nothing is sent";
 const VERDICT_OWN: &str = "The auditor records the verdict with `moai card verdict` from its own session; you read it in the ledger and never write it for the auditor.";
 const BATCH: &str = "Use `moai card land-batch C-n=<head> ... --by leader` for 2 to 4 audited heads, which runs the wide check once on their join, and `moai card land` alone only for one head with a risk or an exception.";
-const LANDED: &str = "send `LANDED <card> landed head=<10 hex>` to the lane concerned";
+/// C-964: the landing is the ledger event `card land` writes, not a message to the lane.
+const LANDED: &str = "the `card.landed` event wakes the author's `card wait --as author`";
 /// SPEC-20261125-land-sync-merge REQ-8: a branch that is not a card head enters only through
 /// `moai card land-sync`, and the sentence names its gates and refusal codes and says that the
 /// answer tells whether the branch moved.

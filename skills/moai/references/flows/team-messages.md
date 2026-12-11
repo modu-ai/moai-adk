@@ -13,8 +13,8 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 | Answer | leader | agent | `ANSWER <card> <state> head=<its head>`; the decision is a note on the card |
 | Audit request | ledger event | auditor agent | no message: the `card.audit_assigned` event that `card submit` (or the leader's `card assign`) writes wakes `moai card wait --as reviewer`; the head, the caps and the check result to cite are in the card's READY note |
 | Verdict | auditor agent | leader | no message: `moai card verdict` writes the `card.verdict` event, and a PASS on a card in review wakes the leader's `moai card wait --as leader`, which names the card and the head |
-| Repair request | leader | author agent | `REPAIR <card> fail head=<audited head>`; the findings are a note on the card |
-| Landing notice | leader | agents concerned | `LANDED <card> landed head=<landed head>` after `moai card land` answered |
+| Repair request | ledger event | author agent | no message: the FAIL `card.verdict` event wakes `moai card wait --as author`; the findings are a note on the card |
+| Landing notice | ledger event | author agent | no message: `moai card land` writes the `card.landed` event, which wakes `moai card wait --as author` |
 | Completion | agent | leader | `LANE-DONE <card> <state> head=<its head> (<name>)` where the state is READY, REPAIRED, AUDIT PASS, AUDIT FAIL or BLOCKED; once, after the note |
 | Next card | leader | agent | a `DISPATCH`, sent once the ledger shows the previous card done or released and only while no bottleneck card is open and `moai heavy-slot-status` does not answer `busy`; otherwise the lane rests |
 
