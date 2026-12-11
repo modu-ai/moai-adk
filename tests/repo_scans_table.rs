@@ -32,6 +32,10 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Files the heuristic flags that only walk temporary directories or named files.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "tests/go_mcp_cli.rs",
+        "walks the temporary folders its fixtures build to compare the bytes before and after a command; the repository tree is never walked (the one read of the checked-in package is the copy of skills/moai and agents/ into a temporary home, listed under the skill-package-agents scan)",
+    ),
+    (
         "tests/launcher_auto_init.rs",
         "reads the repository's own .gitignore as a text pin for the generated rule (one named root file); the checked-in tree is never walked",
     ),

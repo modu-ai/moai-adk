@@ -260,9 +260,10 @@ const RESOLVER_CALLS: [(&str, &str); 40] = [
 /// `RESOLVER_CALLS` does not hold, and one entry for each module that re-exports such a function
 /// under its name (D-1, D-2 of SPEC-20261201-home-scan-misses). Only the later rules count their
 /// uses, so the judgements of the earlier and the newer rules do not read this list.
-const LATER_RESOLVER_CALLS: [(&str, &str); 26] = [
+const LATER_RESOLVER_CALLS: [(&str, &str); 27] = [
     ("src/apply.rs", "receipt_path"),
     ("src/claim.rs", "journal_root"),
+    ("src/go_mcp.rs", "receipts_parent"),
     ("src/home_layout.rs", "rust_path"),
     ("src/home_layout.rs", "rust_path_in"),
     ("src/home_root.rs", "backup_root"),
@@ -6110,6 +6111,7 @@ const ROWS: &[Row] = &[
     ("src/gate_schedule.rs", "plan", 1, Class::Read, "schedule preview; writes nothing"),
     ("src/gate_schedule.rs", "schedule_dir", 1, Class::Resolver, "returns the schedule folder"),
     ("src/github_templates.rs", "github_apply", 0, Class::Entry, "cli: github-apply"),
+    ("src/go_mcp.rs", "receipts_parent", 1, Class::Resolver, "returns the folder that holds a retire's receipts under the HOME state folder; writes nothing"),
     ("src/go_settings_clean.rs", "launcher_path", 1, Class::Resolver, "returns the launcher path"),
     ("src/go_settings_clean.rs", "launcher_shown", 2, Class::Read, "writes the launcher path as text; writes nothing"),
     ("src/home_install.rs", "registration_blocked", 1, Class::Read, "answers whether the ledger may register; writes nothing"),

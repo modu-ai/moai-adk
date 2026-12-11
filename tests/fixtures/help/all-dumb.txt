@@ -66,6 +66,9 @@ Project
   go-settings-plan                 Preview cleaning Go-era settings keys
   go-settings-apply                Clean Go-era settings keys
   go-settings-revert               Undo a Go-era settings clean-up
+  go-mcp-plan                      Preview retiring the v3 moai mcp-server entry
+  go-mcp-apply                     Retire the v3 moai mcp-server entry
+  go-mcp-revert                    Undo a v3 MCP entry retire
   agents-merge-plan                Preview merging AGENTS.local.md into CLAUDE.local.md
   agents-merge-apply               Merge AGENTS.local.md into CLAUDE.local.md
   agents-merge-revert              Undo an AGENTS.local.md merge

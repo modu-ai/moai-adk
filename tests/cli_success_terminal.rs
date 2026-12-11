@@ -734,6 +734,24 @@ static WALK: &[Row] = &[
         exit_zero: false,
     },
     Row {
+        word: "go-mcp-plan",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "go-mcp-apply",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "go-mcp-revert",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "agents-merge-plan",
         tail: &[],
         want: Want::Human,

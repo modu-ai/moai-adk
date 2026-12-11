@@ -2799,6 +2799,110 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
     })
 }
 
+/// Whether the project's `.mcp.json` is a regular file, read within the plan's size limit, that
+/// parses as JSON and holds a `mcpServers.moai` member of any shape. A missing file, a link, a
+/// file that is not JSON and a file with no such member are all `false`: the `go-mcp` step lists
+/// only a project that has the member. Reads only; a link is never followed.
+fn mcp_json_names_a_moai_server(root: &Path) -> bool {
+    use std::io::Read as _;
+    let path = root.join(crate::go_mcp::Target::Project.file());
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > crate::go_mcp::FILE_LIMIT {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    let read = fs::File::open(&path).and_then(|f| {
+        f.take(crate::go_mcp::FILE_LIMIT + 1)
+            .read_to_end(&mut bytes)
+    });
+    if read.is_err() || bytes.len() as u64 > crate::go_mcp::FILE_LIMIT {
+        return false;
+    }
+    serde_json::from_slice::<Value>(&bytes)
+        .is_ok_and(|v| v["mcpServers"].get(crate::go_mcp::ENTRY).is_some())
+}
+
+/// The `go-mcp` step (SPEC-20261210-v3-mcp-entries REQ-8): the v3 `moai mcp-server` entry in the
+/// project's `.mcp.json`, from the library plan `go_mcp::plan`. The step is listed only when
+/// `.mcp.json` holds a `mcpServers.moai` member (`None` otherwise, so a project without one
+/// keeps the step list it had). It reads `.mcp.json` and writes nothing, and its state is always
+/// `optional`: the update never applies it, and leaving the entry is a valid answer.
+///
+/// Only a `retire` plan prints a command, `go-mcp-apply --target project` with the library
+/// plan's own `plan_digest`, and only while no earlier backup step has a command to run (as
+/// [`go_residue_step`] does). A `held` file is listed with the reason, and an entry that is not
+/// the v3 value by file and name only; neither prints a command or a digest.
+fn go_mcp_step(root: &Path, shown: &str, others_pending: bool) -> Result<Option<Step>> {
+    if !mcp_json_names_a_moai_server(root) {
+        return Ok(None);
+    }
+    let plan = crate::go_mcp::plan(crate::go_mcp::Target::Project, root, None)?;
+    let file = crate::go_mcp::Target::Project.file();
+    let retire = plan["action"] == json!("retire");
+    let digest = plan["plan_digest"]
+        .as_str()
+        .filter(|_| retire)
+        .map(String::from);
+    let apply = digest.as_ref().filter(|_| !others_pending).map(|d| {
+        let words = [
+            "moai",
+            "go-mcp-apply",
+            "--target",
+            "project",
+            "--plan-digest",
+            d,
+            "--permission-reference",
+            PERMISSION_PLACEHOLDER,
+            shown,
+        ];
+        (words.map(String::from).to_vec(), Value::Null)
+    });
+    let reason = match plan["action"].as_str() {
+        Some("retire") if apply.is_some() => format!(
+            "{file} holds the v3 `moai mcp-server` entry; the printed command removes that one \
+             member after saving a backup, and leaving it is fine"
+        ),
+        Some("retire") => format!(
+            "{file} holds the v3 `moai mcp-server` entry; the command is printed after the \
+             earlier backup steps have run"
+        ),
+        Some("none") => format!(
+            "{file} has a `moai` entry that is not the v3 value: it is listed by name only and \
+             stays as it is"
+        ),
+        _ => format!(
+            "{file} {}: nothing is written and no command is printed",
+            plan["reason"].as_str().unwrap_or("cannot be edited safely")
+        ),
+    };
+    // What the printed command changes: the file, and the dated backup area with its receipt.
+    let files: Vec<Value> = if apply.is_some() {
+        vec![
+            json!({"path": file, "action": "update"}),
+            json!({"path": state_root::rel(root, "backups/<UTC>"), "action": "create"}),
+        ]
+    } else {
+        Vec::new()
+    };
+    Ok(Some(Step {
+        name: "go-mcp",
+        state: "optional",
+        reason,
+        preview: json!({
+            "file": file,
+            "action": plan["action"],
+            "reason": plan["reason"],
+            "others": plan["others"],
+            "file_sha256": plan["file_sha256"],
+            "files": files,
+        }),
+        plan_digest: digest,
+        apply,
+    }))
+}
+
 /// The `claude-md` step, the merge phase's first: a `CLAUDE.md` of the Go generation (see
 /// [`claude_md::go_claude_md`]) is replaced by a new one, its text moved into a backup, or left
 /// as it is. Nothing here writes, and the step never carries a command of its own: `replace`
@@ -2939,7 +3043,14 @@ pub fn plan(project: &Path) -> Result<Value> {
         .iter()
         .any(|s| s.apply.is_some());
     let residue = or_blocked("go-residue", go_residue_step(&root, &shown, others_pending));
-    let backup = vec![settings, state, reports, residue];
+    let mut backup = vec![settings, state, reports, residue];
+    // The `go-mcp` step is the last backup step and is listed only for a `.mcp.json` that holds a
+    // `moai` member. It is `optional`, so it holds neither `all_unchanged` nor the install phase.
+    match go_mcp_step(&root, &shown, others_pending) {
+        Ok(Some(step)) => backup.push(step),
+        Ok(None) => {}
+        Err(e) => backup.push(Step::waiting("go-mcp", "blocked", &e)),
+    }
     // A move still to make: every install preview would be stale after it.
     let mut install: Vec<Step> = if backup_pending(&backup, pick_only) {
         INSTALL
