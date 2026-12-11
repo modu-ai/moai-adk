@@ -28,6 +28,7 @@ pub mod adopt;
 pub mod auditor_candidates;
 pub mod base_failures;
 pub mod ci_check;
+pub mod ci_check_os;
 pub mod cleanup;
 pub mod command;
 pub mod dispatch;

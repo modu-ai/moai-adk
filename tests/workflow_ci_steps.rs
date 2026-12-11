@@ -1423,8 +1423,12 @@ fn candidate_runs_the_card_check_and_keeps_the_receipt_whatever_it_answered() {
 /// names the head and the range start, and the script answers their full ids.
 #[test]
 fn candidate_reads_the_range_from_the_branch_name() {
-    let job = candidate_job();
-    let script = steps(&job)
+    check_range_step(&candidate_job(), "candidate/");
+}
+
+/// The range step of a candidate workflow's job, run with branch names that start with `prefix`.
+fn check_range_step(job: &Yaml, prefix: &str) {
+    let script = steps(job)
         .iter()
         .find(|s| word(s, &["name"]) == Some("Range from the branch name"))
         .map(|s| script_of(s).to_string())
@@ -1470,16 +1474,16 @@ fn candidate_reads_the_range_from_the_branch_name() {
             fs::read_to_string(&out_file).unwrap_or_default(),
         )
     };
-    let name = format!("candidate/C-9-{}-from-{}", &head[..12], &base[..12]);
+    let name = format!("{prefix}C-9-{}-from-{}", &head[..12], &base[..12]);
     let (code, answer) = run(&name, &head);
     assert_eq!(code, Some(0), "{answer}");
     assert!(answer.contains(&format!("base={base}\n")), "{answer}");
     assert!(answer.contains(&format!("head={head}\n")), "{answer}");
     // A name that names another head, no range start, or a start that is no ancestor is refused.
-    let other = format!("candidate/C-9-{}-from-{}", &base[..12], &base[..12]);
+    let other = format!("{prefix}C-9-{}-from-{}", &base[..12], &base[..12]);
     assert_ne!(run(&other, &head).0, Some(0), "another head");
     assert_ne!(
-        run("candidate/C-9-nofrom", &head).0,
+        run(&format!("{prefix}C-9-nofrom"), &head).0,
         Some(0),
         "no range start"
     );
@@ -1492,10 +1496,176 @@ fn candidate_reads_the_range_from_the_branch_name() {
     git(&["checkout", "-q", "-b", "side", &base]);
     git(&["commit", "-q", "--allow-empty", "-m", "side"]);
     let side = git(&["rev-parse", "HEAD"]);
-    let sideways = format!("candidate/C-9-{}-from-{}", &side[..12], &head[..12]);
+    let sideways = format!("{prefix}C-9-{}-from-{}", &side[..12], &head[..12]);
     assert_ne!(
         run(&sideways, &side).0,
         Some(0),
         "the start is not an ancestor"
     );
+}
+
+// --- candidate-os.yml: the card check on Windows and macOS (SPEC-20261211-candidate-os-check) --
+
+const CANDIDATE_OS: &str = ".github/workflows/candidate-os.yml";
+
+fn candidate_os_job() -> Yaml {
+    let (_, doc) = workflow(CANDIDATE_OS);
+    let all = jobs(&doc);
+    assert_eq!(all.len(), 1, "candidate-os.yml has one job");
+    all[0].1.clone()
+}
+
+/// The strings of a sequence at `path`.
+fn strings<'a>(value: &'a Yaml, path: &[&str]) -> Vec<&'a str> {
+    at(value, path)
+        .and_then(Yaml::seq)
+        .unwrap_or_else(|| panic!("a sequence at {path:?}"))
+        .iter()
+        .filter_map(Yaml::str)
+        .collect()
+}
+
+/// REQ-1, REQ-10: the one trigger is a push of `candidate/os-**`, the run name is the contract
+/// with `card ci-check --os`, there is no `concurrency`, and the token is read-only.
+#[test]
+fn candidate_os_runs_on_candidate_os_pushes_only_and_carries_the_contract_name() {
+    let (text, doc) = workflow(CANDIDATE_OS);
+    assert_eq!(
+        word(&doc, &["name"]),
+        Some(moai_cli::card::ci_check_os::OS_WORKFLOW_NAME),
+        "the run name is the contract with `card ci-check --os`"
+    );
+    assert_ne!(
+        moai_cli::card::ci_check_os::OS_WORKFLOW_NAME,
+        moai_cli::card::ci_check::WORKFLOW_NAME,
+        "the two workflows never take each other's run"
+    );
+    let on = doc.get("on").expect("an `on` key");
+    assert_eq!(on.map().map(<[_]>::len), Some(1), "one trigger: {on:?}");
+    assert_eq!(strings(on, &["push", "branches"]), ["candidate/os-**"]);
+    assert!(
+        doc.get("concurrency").is_none() && candidate_os_job().get("concurrency").is_none(),
+        "a newer push never cancels an older run"
+    );
+    assert!(!text.contains("pull_request"), "no pull request trigger");
+    assert_eq!(word(&doc, &["permissions", "contents"]), Some("read"));
+    assert_eq!(
+        word(&candidate_os_job(), &["permissions", "contents"]),
+        Some("read")
+    );
+    assert_eq!(
+        moai_cli::card::ci_check_os::OS_WORKFLOW_FILE,
+        CANDIDATE_OS,
+        "the file the command looks for in the pushed tree"
+    );
+}
+
+/// REQ-10: no expression inside a `run:` script and every `uses` pinned to a full commit.
+#[test]
+fn candidate_os_keeps_the_file_rules_of_the_other_workflows() {
+    let job = candidate_os_job();
+    for step in steps(&job) {
+        let script = script_of(step);
+        assert!(
+            !script.contains("${{"),
+            "no expression inside a run script: {script}"
+        );
+        if let Some(uses) = word(step, &["uses"]) {
+            let (_, pin) = uses.split_once('@').expect("a pinned action");
+            assert!(
+                pin.len() == 40 && pin.chars().all(|c| c.is_ascii_hexdigit()),
+                "pinned to a full commit: {uses}"
+            );
+        }
+    }
+}
+
+/// REQ-1, REQ-3: both runners, both sides; the artifact names are the ones the command reads.
+#[test]
+fn candidate_os_runs_both_sides_on_both_runners_and_names_the_artifacts_the_command_reads() {
+    let job = candidate_os_job();
+    let matrix = at(&job, &["strategy", "matrix"]).expect("a matrix");
+    assert_eq!(strings(matrix, &["side"]), ["head", "base"]);
+    let os: Vec<&str> = strings(matrix, &["os"]);
+    use moai_cli::card::ci_check_os::OsKind;
+    assert_eq!(os, [OsKind::Windows.word(), OsKind::Macos.word()]);
+    let runners: Vec<(&str, &str)> = at(matrix, &["include"])
+        .and_then(Yaml::seq)
+        .expect("include entries")
+        .iter()
+        .map(|e| (word(e, &["os"]).unwrap(), word(e, &["runner"]).unwrap()))
+        .collect();
+    assert_eq!(
+        runners,
+        [("windows", "windows-2025"), ("macos", "macos-15")],
+        "the runner labels of the release"
+    );
+    assert_eq!(word(&job, &["runs-on"]), Some("${{ matrix.runner }}"));
+    // The upload name is `os-<os>-<side>`, the artifact name `OsKind::artifact` reads.
+    let all = steps(&job);
+    let upload = all
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Card check logs"))
+        .expect("the log upload step");
+    assert_eq!(
+        word(upload, &["with", "name"]),
+        Some("os-${{ matrix.os }}-${{ matrix.side }}")
+    );
+    assert_eq!(OsKind::Windows.artifact("head"), "os-windows-head");
+    assert_eq!(OsKind::Macos.artifact("base"), "os-macos-base");
+    assert_eq!(
+        word(upload, &["if"]),
+        Some("${{ always() }}"),
+        "the logs are kept after a FAIL too"
+    );
+    assert_eq!(
+        word(upload, &["with", "path"]),
+        Some("target/check-affected-*/")
+    );
+}
+
+/// REQ-3: the base side moves to the base tree before the check and runs the same program.
+#[test]
+fn candidate_os_runs_the_same_card_check_on_the_base_tree() {
+    let job = candidate_os_job();
+    let all = steps(&job);
+    let position = |name: &str| {
+        all.iter()
+            .position(|s| word(s, &["name"]) == Some(name))
+            .unwrap_or_else(|| panic!("a step named {name}"))
+    };
+    let (build, to_base, check) = (
+        position("Build moai"),
+        position("Move to the base tree"),
+        position("Card check"),
+    );
+    assert!(
+        build < to_base && to_base < check,
+        "the program is built from the head tree before the base tree is checked out"
+    );
+    assert_eq!(
+        word(&all[to_base], &["if"]),
+        Some("${{ matrix.side == 'base' }}")
+    );
+    assert!(
+        script_of(&all[to_base]).contains("git checkout --detach \"$BASE\""),
+        "{}",
+        script_of(&all[to_base])
+    );
+    assert!(
+        script_of(&all[check]).contains("\"$BIN\" check affected --card \"${BASE}..${HEAD_SHA}\""),
+        "{}",
+        script_of(&all[check])
+    );
+    assert!(
+        script_of(&all[build]).contains("moai-bin"),
+        "the built program is copied out of target/ so the base build never replaces it"
+    );
+}
+
+/// AC-2: the range step reads the range from the branch name and refuses a name whose head or
+/// range start does not match.
+#[test]
+fn candidate_os_reads_the_range_from_the_branch_name() {
+    check_range_step(&candidate_os_job(), "candidate/os-");
 }

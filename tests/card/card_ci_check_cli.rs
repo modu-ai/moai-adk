@@ -460,3 +460,339 @@ fn the_usage_errors_are_refused_before_anything_is_read() {
     let first = head.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     assert!(first.starts_with("Pushes and waits."), "{first}");
 }
+
+// --- `--os`: the card check on Windows and macOS (SPEC-20261211-candidate-os-check) -----------
+
+use moai_cli::card::ci_check_os::{self as os_check, OsKind, Verdict};
+
+fn ids(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+/// One group of a nextest run: a retry line, two failures, a passing test and the recap the
+/// runner prints at the end, then the summary line.
+const NEXTEST_LOG: &str = "\
+== group fast: cargo nextest run
+        PASS [   0.010s] ( 1/6) moai-cli::bin/moai ok_one
+        TRY 1 FAIL [   0.020s] ( 2/6) moai-cli::bin/moai flaky_then_ok
+        PASS [   0.030s] ( 2/6) moai-cli::bin/moai flaky_then_ok
+        FAIL [   0.040s] ( 3/6) moai-cli::test/card worktree_paths
+        FAIL [   0.050s] ( 4/6) moai-cli::test/card line_endings
+        PASS [   0.060s] ( 5/6) moai-cli::test/card ok_two
+------------
+     Summary [   1.000s] 6 tests run: 4 passed, 2 failed, 0 skipped
+        FAIL [   0.040s] ( 3/6) moai-cli::test/card worktree_paths
+        FAIL [   0.050s] ( 4/6) moai-cli::test/card line_endings
+";
+
+#[test]
+fn ci_check_os_failing_ids_reads_the_final_failures_once_and_ignores_retries() {
+    let got = os_check::failing_ids(NEXTEST_LOG).expect("a finished log is read");
+    assert_eq!(
+        got,
+        ids(&[
+            "moai-cli::test/card worktree_paths",
+            "moai-cli::test/card line_endings"
+        ]),
+        "a retry line is no final failure and the recap does not count twice"
+    );
+    // Colour sequences do not hide a status line.
+    let tinted = NEXTEST_LOG.replacen(
+        "FAIL [   0.040s]",
+        "\u{1b}[1;31mFAIL\u{1b}[0m [   0.040s]",
+        1,
+    );
+    assert_eq!(
+        os_check::failing_ids(&tinted).map(|v| v.len()),
+        Some(2),
+        "a coloured status word is read"
+    );
+    // A clean run is an empty list and not an unread one.
+    let clean = "PASS [ 0.1s] ( 1/1) bin t\n Summary [ 0.2s] 1 test run: 1 passed, 0 skipped\n";
+    assert_eq!(os_check::failing_ids(clean), Some(Vec::new()));
+}
+
+#[test]
+fn ci_check_os_failing_ids_refuses_a_log_it_cannot_cross_check() {
+    // The run stopped inside its test step: no summary, so no list (never an empty one).
+    let unfinished = "FAIL [ 0.1s] ( 1/3) bin one\nPASS [ 0.1s] ( 2/3) bin two\n";
+    assert_eq!(os_check::failing_ids(unfinished), None);
+    // The summary says three failed but two ids were read.
+    let short = NEXTEST_LOG.replace("2 failed", "3 failed");
+    assert_eq!(os_check::failing_ids(&short), None);
+    // Two groups: the summaries add up, and a timeout the summary counts apart is read too.
+    let groups = format!(
+        "{NEXTEST_LOG}== group slow: cargo nextest run\n        TIMEOUT [ 60.0s] ( 1/1) moai-cli::test/slow stuck\n     Summary [ 60.0s] 1 test run: 0 passed, 0 failed, 1 timed out, 0 skipped\n"
+    );
+    assert_eq!(
+        os_check::failing_ids(&groups).map(|v| v.len()),
+        Some(3),
+        "two failures of the first group and one timeout of the second"
+    );
+}
+
+#[test]
+fn ci_check_os_compare_keeps_new_and_known_apart() {
+    let head = ids(&["a one", "b two", "c three"]);
+    let base = ids(&["b two", "d four"]);
+    let (new, known) = os_check::compare(&head, &base);
+    assert_eq!(new, ids(&["a one", "c three"]), "fails at the head only");
+    assert_eq!(known, ids(&["b two"]), "fails on both sides");
+    // A test that fails only at the base is neither new nor known.
+    assert!(!new.contains(&"d four".to_string()) && !known.contains(&"d four".to_string()));
+    // Nothing fails at the head.
+    let (new, known) = os_check::compare(&[], &base);
+    assert!(new.is_empty() && known.is_empty());
+}
+
+#[test]
+fn ci_check_os_judge_passes_known_failures_and_fails_new_ones() {
+    let known_only = os_check::judge(
+        OsKind::Windows,
+        Ok(ids(&["a one"])),
+        Ok(ids(&["a one", "b two"])),
+    );
+    assert_eq!(known_only.verdict, Verdict::Pass, "{known_only:?}");
+    assert_eq!(known_only.known, ids(&["a one"]));
+    let fresh = os_check::judge(
+        OsKind::Macos,
+        Ok(ids(&["a one", "z new"])),
+        Ok(ids(&["a one"])),
+    );
+    assert_eq!(fresh.verdict, Verdict::Fail, "{fresh:?}");
+    assert_eq!(fresh.new, ids(&["z new"]));
+    // A test that does not exist at the base is new: it cannot fail there.
+    let added = os_check::judge(OsKind::Macos, Ok(ids(&["added test"])), Ok(Vec::new()));
+    assert_eq!(added.new, ids(&["added test"]));
+}
+
+#[test]
+fn ci_check_os_a_side_not_read_is_unknown_and_never_pass() {
+    for (head, base, who) in [
+        (Err("no log".to_string()), Ok(Vec::new()), "head side"),
+        (Ok(Vec::new()), Err("not finished".to_string()), "base side"),
+    ] {
+        let r = os_check::judge(OsKind::Windows, head, base);
+        assert_eq!(r.verdict, Verdict::Unknown, "{r:?}");
+        assert!(r.reason.as_deref().unwrap().contains(who), "{r:?}");
+        assert!(r.new.is_empty() && r.known.is_empty(), "{r:?}");
+        let text = os_check::result_text(&r);
+        assert!(
+            text.starts_with("runner=actions-windows new=0 known=0 result=UNKNOWN\n"),
+            "{text}"
+        );
+        assert!(text.contains("# reason: "), "{text}");
+    }
+}
+
+#[test]
+fn ci_check_os_result_text_carries_the_line_and_the_new_ids() {
+    let r = os_check::judge(
+        OsKind::Macos,
+        Ok(ids(&["a one", "b two"])),
+        Ok(ids(&["b two"])),
+    );
+    assert_eq!(
+        os_check::result_text(&r),
+        "runner=actions-macos new=1 known=1 result=FAIL\na one\n"
+    );
+    assert_eq!(OsKind::Macos.file_name(), "os-macos.txt");
+    assert_eq!(OsKind::Windows.file_name(), "os-windows.txt");
+}
+
+#[test]
+fn ci_check_os_collect_reads_the_two_artifact_folders_of_each_os() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let put = |artifact: &str, log: &str| {
+        let folder = dir
+            .path()
+            .join(artifact)
+            .join("check-affected-0123456789ab");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("07-test.log"), log).unwrap();
+    };
+    put("os-windows-head", NEXTEST_LOG);
+    put(
+        "os-windows-base",
+        "FAIL [ 0.1s] ( 1/1) moai-cli::test/card worktree_paths\n Summary [ 0.2s] 1 test run: 0 passed, 1 failed, 0 skipped\n",
+    );
+    // macOS: the base side was never uploaded, so the result is unknown and not a pass.
+    put(
+        "os-macos-head",
+        "Summary [ 0.2s] 1 test run: 1 passed, 0 skipped\n",
+    );
+    let windows = os_check::collect(dir.path(), OsKind::Windows);
+    assert_eq!(windows.verdict, Verdict::Fail, "{windows:?}");
+    assert_eq!(windows.new, ids(&["moai-cli::test/card line_endings"]));
+    assert_eq!(windows.known, ids(&["moai-cli::test/card worktree_paths"]));
+    let macos = os_check::collect(dir.path(), OsKind::Macos);
+    assert_eq!(macos.verdict, Verdict::Unknown, "{macos:?}");
+    assert!(
+        macos.reason.as_deref().unwrap().contains("base side"),
+        "{macos:?}"
+    );
+    // A test log that is a link is never read.
+    #[cfg(unix)]
+    {
+        let linked = dir.path().join("os-macos-base").join("x");
+        fs::create_dir_all(&linked).unwrap();
+        let real = dir.path().join("elsewhere.log");
+        fs::write(&real, "Summary [ 0.2s] 1 test run: 1 passed, 0 skipped\n").unwrap();
+        std::os::unix::fs::symlink(&real, linked.join("07-test.log")).unwrap();
+        let again = os_check::collect(dir.path(), OsKind::Macos);
+        assert_eq!(again.verdict, Verdict::Unknown, "{again:?}");
+    }
+}
+
+#[test]
+fn ci_check_os_names_and_the_option_parser() {
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    let base = "fedcba0987654321fedcba0987654321fedcba09";
+    assert_eq!(
+        os_check::os_branch_name("C-988", head, base),
+        "candidate/os-C-988-0123456789ab-from-fedcba098765"
+    );
+    assert!(os_check::os_branch_name("C-988", head, base).starts_with(os_check::OS_BRANCH_PREFIX));
+    assert_eq!(os_check::os_arg("win").unwrap().0, vec![OsKind::Windows]);
+    assert_eq!(os_check::os_arg("mac").unwrap().0, vec![OsKind::Macos]);
+    assert_eq!(
+        os_check::os_arg("all").unwrap().0,
+        vec![OsKind::Windows, OsKind::Macos]
+    );
+    for bad in ["", "linux", "windows", "WIN", "all,win"] {
+        assert!(os_check::os_arg(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// A lane that holds C-1 with `card_check: actions`, one commit in the project and, when
+/// `workflow` is set, the OS workflow file committed.
+fn os_world(workflow: bool) -> World {
+    let w = world();
+    w.lane("agent-a", &sid(1), "agent");
+    let out = w.card(
+        Some(&sid(1)),
+        &["add", "--title", "checked on Windows", "--ac", "fixture"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    w.take(&sid(1));
+    w.set_profile(Some("actions"));
+    if workflow {
+        let file = w.project.join(".github/workflows/candidate-os.yml");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "name: candidate os card check\n").unwrap();
+        git_in(&w.project, &["add", ".github/workflows/candidate-os.yml"]);
+        git_in(&w.project, &["commit", "-q", "-m", "add the os workflow"]);
+    }
+    w
+}
+
+#[test]
+fn an_os_check_without_the_workflow_file_writes_unknown_results_and_pushes_nothing() {
+    let w = os_world(false);
+    let head = w.head();
+    let out = w.ci_check(Some(&sid(1)), "1", &[], &["--os", "all", "--base", &head]);
+    let r = result(&out);
+    assert_eq!(r["os"], json!(true), "{r}");
+    assert_eq!(r["pushed"], json!(false), "{r}");
+    let results = r["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2, "{r}");
+    for (entry, os) in results.iter().zip(["windows", "macos"]) {
+        assert_eq!(entry["os"], json!(os), "{r}");
+        assert_eq!(entry["result"], json!("UNKNOWN"), "never a pass: {r}");
+        assert!(
+            entry["reason"]
+                .as_str()
+                .unwrap()
+                .contains("candidate-os.yml"),
+            "{r}"
+        );
+        let file = w
+            .project
+            .join(format!("target/check-affected-{}/os-{os}.txt", &head[..12]));
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(
+            text.starts_with(&format!(
+                "runner=actions-{os} new=0 known=0 result=UNKNOWN\n"
+            )),
+            "{text}"
+        );
+    }
+    // The local receipt flow is untouched: no summary.txt was written.
+    assert!(
+        !w.project
+            .join(format!("target/check-affected-{}/summary.txt", &head[..12]))
+            .exists(),
+        "an OS result is no gate receipt"
+    );
+}
+
+#[test]
+fn an_os_check_pushes_its_own_name_and_deletes_it_when_no_run_can_be_read() {
+    let w = os_world(true);
+    let head = w.head();
+    // A local bare repository stands in for the remote; its receive hook records every update.
+    let remote = w.home.path().join("remote.git");
+    let init = common::git::command()
+        .args(["init", "--bare", "-q"])
+        .arg(&remote)
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    let log = w.home.path().join("receive.log");
+    let hook = remote.join("hooks/pre-receive");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, format!("#!/bin/sh\ncat >> '{}'\n", log.display())).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git_in(
+        &w.project,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    let out = w.ci_check(Some(&sid(1)), "1", &[], &["--os", "win", "--base", &head]);
+    let r = result(&out);
+    let branch = format!("candidate/os-C-1-{}-from-{}", &head[..12], &head[..12]);
+    assert_eq!(r["branch"], json!(branch), "{r}");
+    assert_eq!(r["pushed"], json!(true), "{r}");
+    assert_eq!(r["branch_deleted"], json!(true), "{r}");
+    // origin is no GitHub remote, so no run can be read: the result is unknown.
+    assert_eq!(r["results"][0]["result"], json!("UNKNOWN"), "{r}");
+    let received = fs::read_to_string(&log).unwrap();
+    let ref_name = format!("refs/heads/{branch}");
+    let lines: Vec<&str> = received
+        .lines()
+        .filter(|l| l.ends_with(&ref_name))
+        .collect();
+    assert_eq!(lines.len(), 2, "one push and one delete: {received}");
+    assert!(lines[0].contains(&head), "{received}");
+    assert!(
+        lines[1].contains(&format!(" {} ", "0".repeat(40))),
+        "the second update deletes the ref: {received}"
+    );
+    let remaining = git_out(&remote, &["branch", "--list", "candidate/*"]);
+    assert_eq!(remaining, "", "the pushed branch is gone");
+    let file = w.project.join(format!(
+        "target/check-affected-{}/os-windows.txt",
+        &head[..12]
+    ));
+    assert!(fs::read_to_string(&file)
+        .unwrap()
+        .starts_with("runner=actions-windows new=0 known=0 result=UNKNOWN\n"));
+    assert!(!w
+        .project
+        .join(format!(
+            "target/check-affected-{}/os-macos.txt",
+            &head[..12]
+        ))
+        .exists());
+}
+
+#[test]
+fn an_os_option_value_outside_win_mac_all_is_a_usage_error() {
+    let w = os_world(false);
+    for bad in ["linux", "windows", "all,mac"] {
+        let out = w.ci_check(Some(&sid(1)), "1", &[], &["--os", bad]);
+        assert_eq!(out.status.code(), Some(2), "{bad}: {}", text(&out));
+    }
+}
