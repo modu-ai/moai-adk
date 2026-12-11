@@ -6,9 +6,12 @@
 
 use moai_cli::card::ready_receipt::full_run_base;
 use moai_cli::check_affected::{
-    first_batch_word, first_filter_in, first_parts, run_test_groups, test_groups,
-    with_first_groups, GroupReport, Step, TestFile, FIRST_GROUPS, SCAN_BINARIES, TEST_GROUPS,
+    first_batch_word, first_filter_in, first_parts, test_groups, with_first_groups, GroupReport,
+    TestFile, FIRST_GROUPS, SCAN_BINARIES, TEST_GROUPS,
 };
+// Only the tests that start `sh` use these.
+#[cfg(unix)]
+use moai_cli::check_affected::{run_test_groups, Step};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
