@@ -872,6 +872,9 @@ enum Match {
     File(&'static str),
     /// Any file below this folder (the string ends in `/`).
     Folder(&'static str),
+    /// Any file below this folder (the string ends in `/`) of the earlier project state folder,
+    /// whose name comes from the product's constant and is never spelled here.
+    EarlierStateFolder(&'static str),
     /// Any file below a folder of `target/` whose name starts with this.
     TargetFolderStarting(&'static str),
 }
@@ -883,7 +886,10 @@ enum Match {
 /// `disposable`); the trim plan and every other caller keep [`ignored_file_is_safe`] alone.
 const DISPOSABLE_RULES: &[(&str, Match)] = &[
     // The earlier name of the state folder: the statusline rewrites it on its next run.
-    ("old_state_github", Match::Folder(".moai-cli/state/github/")),
+    (
+        "old_state_github",
+        Match::EarlierStateFolder("state/github/"),
+    ),
     // Copies the worktree include list made, which the primary has since moved past.
     (
         "local_settings_copy",
@@ -914,6 +920,10 @@ fn disposable_rule(shown: &str) -> Option<&'static str> {
         let hit = match m {
             Match::File(f) => shown == *f,
             Match::Folder(p) => shown.starts_with(p) && shown.len() > p.len(),
+            Match::EarlierStateFolder(p) => shown
+                .strip_prefix(crate::state_root::EARLIER_PROJECT_DIR)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|rest| rest.starts_with(p) && rest.len() > p.len()),
             Match::TargetFolderStarting(start) => shown
                 .strip_prefix("target/")
                 .and_then(|rest| rest.split_once('/'))
