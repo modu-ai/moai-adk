@@ -39,13 +39,13 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - When the leader gets the message, it reads the ledger first, and sends `/clear` and then the next card's dispatch only when the ledger shows the card done or released and nothing is open.
 - A message the ledger does not back starts nothing: the leader sends no `/clear` and no dispatch, and waits for the ledger.
 - The lane's message and the leader's dispatch, answer and line after `/clear` are written in the user's conversation language; only a prompt to a subagent is English, and commands, paths, card ids and protocol lines stay verbatim.
-- The leader sends `/clear` to the exact window only after the ledger shows the lane's card done or released and nothing is open: no review, live reservation, own run, unsaved change or on-screen prompt.
+- The leader sends `/clear` to the exact existing window only after the ledger shows the lane's card done or released, and only when nothing is open: no review, reservation, own run, unsaved change or prompt.
 - A fixed delay after `/clear` proves nothing; the leader confirms the session is ready, sends the next line once and confirms the new reservation (the ACK); without it, it sends nothing more.
 
 ### Final flow
 
 - `/clear` and a lane-terminal manager are not conditions of dispatch: the start signal is the card landed on the local integration branch, then done with its reservation released.
-- With no registered leader the agent reserves the next eligible card once (a restart passes the HOLD, ownership, priority and safety checks) and the flow ends at submission; waiting for an audit or a hand-back starts nothing.
+- With no registered leader the agent reserves the next eligible card once, and a restart passes the HOLD, ownership, priority and safety checks; the flow ends at submission and waiting starts nothing.
 
 ## Landing
 
