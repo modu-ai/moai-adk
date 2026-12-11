@@ -35,6 +35,11 @@ pub const PARTIAL: &str = "☑️";
 /// the status line's own count piece beside the road like [`PARTIAL`], in no table of the set
 /// (SPEC-20261206-dead-session-blockers REQ-17).
 pub const HAND: &str = "✋";
+/// The card (or cards) the session itself works on, on the second line right after the MoAI
+/// version: the status line's own item, in no table of the set. It was an icon of the earlier
+/// card flow; the user picked it again for this item (SPEC-20261211-statusline-card-number), so it
+/// is off the retired lists. Written with the variation selector U+FE0F like [`PAUSED`].
+pub const OWN_CARD: &str = "🗂️";
 /// Landed or closed.
 pub const DONE: &str = "✅";
 /// The lane asked for a decision.
@@ -122,16 +127,14 @@ pub const EXTRA: [Icon; 2] = [
 ];
 
 /// The icons of the earlier card flow that left with this set: the old flow
-/// (`🗂️ 🟡 📨 🛬 🚧`), the audit and the repair icons that have a twin in the road now
+/// (`🟡 📨 🛬 🚧`), the audit and the repair icons that have a twin in the road now
 /// (`🔍 🔁`), and the working icon the user replaced (`🔨`,
 /// SPEC-20261202-flow-icons REQ-4). No shipped text holds one (SPEC-20261124-card-flow-icons
-/// REQ-10).
-pub const RETIRED_FLOW: [&str; 8] = ["🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁", "🔨"];
+/// REQ-10). `🗂️` left this list when the user picked it for [`OWN_CARD`].
+pub const RETIRED_FLOW: [&str; 7] = ["🟡", "📨", "🛬", "🚧", "🔍", "🔁", "🔨"];
 
 /// Every icon that left the board: [`RETIRED_FLOW`] and the earlier board's `⬜ 🟢 🔵`.
-pub const RETIRED: [&str; 11] = [
-    "🗂️", "🟡", "📨", "🛬", "🚧", "🔍", "🔁", "⬜", "🟢", "🔵", "🔨",
-];
+pub const RETIRED: [&str; 10] = ["🟡", "📨", "🛬", "🚧", "🔍", "🔁", "⬜", "🟢", "🔵", "🔨"];
 
 /// The lines of the sample board in the order the board keeps them: what needs the user, the open
 /// work from the nearest to done, then what failed. The board lists open work only, so [`DONE`]
