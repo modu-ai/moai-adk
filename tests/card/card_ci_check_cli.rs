@@ -469,6 +469,40 @@ fn ids(list: &[&str]) -> Vec<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
+/// The test log `check affected` writes: one `== group <name>` block per group that ran, each
+/// with the failing ids given for it and the summary line nextest prints at its end. A group
+/// left out of `groups` did not run, as after a group that failed.
+fn group_log(groups: &[(&str, &[&str])]) -> String {
+    let mut out = String::new();
+    for (name, failing) in groups {
+        out.push_str(&format!(
+            "== group {name}: cargo nextest run --profile {name}\n"
+        ));
+        out.push_str("        PASS [   0.010s] ( 1/9) moai-cli::bin/moai ok_one\n");
+        for id in *failing {
+            out.push_str(&format!("        FAIL [   0.040s] ( 2/9) {id}\n"));
+        }
+        out.push_str("------------\n");
+        if failing.is_empty() {
+            out.push_str("     Summary [   1.000s] 1 test run: 1 passed, 0 skipped\n");
+        } else {
+            out.push_str(&format!(
+                "     Summary [   1.000s] {} tests run: 1 passed, {} failed, 0 skipped\n",
+                failing.len() + 1,
+                failing.len()
+            ));
+        }
+    }
+    out
+}
+
+const FAILS_A: &str = "moai-cli::test/card worktree_paths";
+const FAILS_B: &str = "moai-cli::test/card line_endings";
+
+fn read(log: &str) -> os_check::SideRead {
+    os_check::read_groups(log).expect("the log is read")
+}
+
 /// One group of a nextest run: a retry line, two failures, a passing test and the recap the
 /// runner prints at the end, then the summary line.
 const NEXTEST_LOG: &str = "\
@@ -611,15 +645,20 @@ fn ci_check_os_collect_reads_the_two_artifact_folders_of_each_os() {
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("07-test.log"), log).unwrap();
     };
-    put("os-windows-head", NEXTEST_LOG);
+    const WORKTREE: &str = "moai-cli::test/card worktree_paths";
+    const ENDINGS: &str = "moai-cli::test/card line_endings";
+    put(
+        "os-windows-head",
+        &group_log(&[("scan", &[]), ("fast", &[WORKTREE, ENDINGS]), ("slow", &[])]),
+    );
     put(
         "os-windows-base",
-        "FAIL [ 0.1s] ( 1/1) moai-cli::test/card worktree_paths\n Summary [ 0.2s] 1 test run: 0 passed, 1 failed, 0 skipped\n",
+        &group_log(&[("scan", &[]), ("fast", &[WORKTREE]), ("slow", &[])]),
     );
     // macOS: the base side was never uploaded, so the result is unknown and not a pass.
     put(
         "os-macos-head",
-        "Summary [ 0.2s] 1 test run: 1 passed, 0 skipped\n",
+        &group_log(&[("scan", &[]), ("fast", &[]), ("slow", &[])]),
     );
     let windows = os_check::collect(dir.path(), OsKind::Windows);
     assert_eq!(windows.verdict, Verdict::Fail, "{windows:?}");
@@ -642,6 +681,94 @@ fn ci_check_os_collect_reads_the_two_artifact_folders_of_each_os() {
         let again = os_check::collect(dir.path(), OsKind::Macos);
         assert_eq!(again.verdict, Verdict::Unknown, "{again:?}");
     }
+}
+
+#[test]
+fn ci_check_os_read_groups_names_the_groups_that_did_not_run() {
+    // `check affected` starts no group after a failed one: scan passed, fast failed, slow never ran.
+    let stopped = read(&group_log(&[("scan", &[]), ("fast", &[FAILS_A])]));
+    assert!(stopped.finished("scan") && stopped.finished("fast"));
+    assert!(!stopped.finished("slow"));
+    assert_eq!(stopped.not_finished(), vec!["slow"]);
+    assert_eq!(stopped.ids_of(&["fast"]), ids(&[FAILS_A]));
+    assert!(stopped.ids_of(&["scan", "slow"]).is_empty());
+    // A last group that was cut before its summary has not run to its end.
+    let cut = format!(
+        "{}== group slow: cargo nextest run\n        FAIL [ 1.0s] ( 1/2) bin partial\n",
+        group_log(&[("scan", &[]), ("fast", &[])])
+    );
+    assert_eq!(read(&cut).not_finished(), vec!["slow"]);
+    // A group with no summary that another group follows exited 0 (nothing to run in it).
+    let quiet = format!(
+        "== group scan: cargo nextest run\nwarning: no tests to run\n{}",
+        group_log(&[("fast", &[]), ("slow", &[])])
+    );
+    assert!(read(&quiet).not_finished().is_empty(), "{quiet}");
+    // A log with no group header proves no group: every group counts as not run.
+    let bare =
+        read("PASS [ 0.1s] ( 1/1) bin t\n Summary [ 0.2s] 1 test run: 1 passed, 0 skipped\n");
+    assert_eq!(bare.not_finished(), vec!["scan", "fast", "slow"]);
+    // A finished group whose summary counts more failures than its ids is not read.
+    let short = group_log(&[("scan", &[]), ("fast", &[FAILS_A])]).replace("1 failed", "2 failed");
+    assert!(os_check::read_groups(&short).is_none());
+}
+
+#[test]
+fn ci_check_os_two_runs_stopped_in_the_same_group_are_unknown_and_never_pass() {
+    // Both sides fail the same tests in fast, so neither started slow: nothing says what slow
+    // holds, and a pass for it would hide a new failure there.
+    let stopped = read(&group_log(&[("scan", &[]), ("fast", &[FAILS_A, FAILS_B])]));
+    let r = os_check::judge_groups(OsKind::Windows, Ok(stopped.clone()), Ok(stopped));
+    assert_eq!(r.verdict, Verdict::Unknown, "{r:?}");
+    let why = r.reason.as_deref().expect("a reason");
+    assert!(
+        why.contains("head side") && why.contains("base side") && why.contains("slow"),
+        "{why}"
+    );
+    assert!(why.contains("scan+fast"), "{why}");
+    assert!(r.new.is_empty() && r.known.is_empty(), "{r:?}");
+    assert!(os_check::result_text(&r).contains("result=UNKNOWN"));
+}
+
+#[test]
+fn ci_check_os_a_group_run_on_both_sides_decides_fail_and_pass() {
+    let all = |fast: &[&str], slow: &[&str]| {
+        read(&group_log(&[("scan", &[]), ("fast", fast), ("slow", slow)]))
+    };
+    // Every group ran on both sides: known failures pass, a new one fails.
+    let known = os_check::judge_groups(
+        OsKind::Windows,
+        Ok(all(&[FAILS_A], &[])),
+        Ok(all(&[FAILS_A], &[])),
+    );
+    assert_eq!(known.verdict, Verdict::Pass, "{known:?}");
+    assert_eq!(known.known, ids(&[FAILS_A]));
+    let fresh = os_check::judge_groups(
+        OsKind::Windows,
+        Ok(all(&[FAILS_A], &[FAILS_B])),
+        Ok(all(&[FAILS_A], &[])),
+    );
+    assert_eq!(fresh.verdict, Verdict::Fail, "{fresh:?}");
+    assert_eq!(fresh.new, ids(&[FAILS_B]));
+    // The base stopped in fast: a new failure in fast is a failure however the rest went, one in
+    // slow cannot be told from a known one because the base never ran slow.
+    let base_stopped = read(&group_log(&[("scan", &[]), ("fast", &[FAILS_A])]));
+    let in_fast = os_check::judge_groups(
+        OsKind::Macos,
+        Ok(all(&[FAILS_A, FAILS_B], &[])),
+        Ok(base_stopped.clone()),
+    );
+    assert_eq!(in_fast.verdict, Verdict::Fail, "{in_fast:?}");
+    assert_eq!(in_fast.new, ids(&[FAILS_B]));
+    let in_slow = os_check::judge_groups(
+        OsKind::Macos,
+        Ok(all(&[FAILS_A], &[FAILS_B])),
+        Ok(base_stopped),
+    );
+    assert_eq!(in_slow.verdict, Verdict::Unknown, "{in_slow:?}");
+    let why = in_slow.reason.as_deref().expect("a reason");
+    assert!(why.contains("base side") && why.contains("slow"), "{why}");
+    assert!(!why.contains("head side"), "{why}");
 }
 
 #[test]

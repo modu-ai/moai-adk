@@ -17,6 +17,7 @@
 //! log reading and the two-sided compare, are pure functions, tested without git or GitHub.
 
 use super::ci_check::{self, CiCheckRequest};
+use crate::check_affected::TEST_GROUPS;
 use crate::forge::policy::Clock;
 use crate::forge::transport::GhTransport;
 use serde_json::{json, Value};
@@ -182,16 +183,27 @@ fn count_before(tokens: &[&str], after: &[&str]) -> Option<u64> {
     None
 }
 
-/// The failing test ids of a nextest log, one `<binary> <test>` text each, once each, in log
-/// order (REQ-4's input). A test counts only by its final status line (`FAIL`, `TIMEOUT`,
-/// `SIGABRT`, `SIGSEGV`); a retry line (`TRY n FAIL`) is no final failure. The ids are cross-checked
-/// against the `Summary` line of every test group: a log with no summary (the run did not
-/// finish), or whose count of failing ids is not the count the summaries state, is not read
-/// (`None`), because a half-read list would turn a missing failure into a new pass.
-///
-/// @cc:proves a run stopped inside its test step gives `None`, never an empty (passing) list.
-pub fn failing_ids(log: &str) -> Option<Vec<String>> {
-    let log = strip_ansi(log);
+/// What one stretch of nextest output holds: its failing ids in log order and the counts its
+/// `Summary` lines state.
+struct Block {
+    ids: Vec<String>,
+    failed: u64,
+    timed_out: u64,
+    summaries: usize,
+}
+
+impl Block {
+    /// The ids found are the failures the summaries count (timeouts counted with them or apart).
+    fn cross_checked(&self) -> bool {
+        let found = self.ids.len() as u64;
+        found == self.failed || found == self.failed + self.timed_out
+    }
+}
+
+/// Reads one stretch of nextest output that has no colour sequences left. A test counts only by
+/// its final status line (`FAIL`, `TIMEOUT`, `SIGABRT`, `SIGSEGV`); a retry line (`TRY n FAIL`)
+/// is no final failure.
+fn parse_block(log: &str) -> Block {
     let mut ids: Vec<String> = Vec::new();
     let mut failed_total: u64 = 0;
     let mut timed_out_total: u64 = 0;
@@ -223,11 +235,131 @@ pub fn failing_ids(log: &str) -> Option<Vec<String>> {
             ids.push(id);
         }
     }
-    if summaries == 0 {
-        return None;
+    Block {
+        ids,
+        failed: failed_total,
+        timed_out: timed_out_total,
+        summaries,
     }
-    let found = ids.len() as u64;
-    (found == failed_total || found == failed_total + timed_out_total).then_some(ids)
+}
+
+/// The failing test ids of a nextest log, one `<binary> <test>` text each, once each, in log
+/// order. The ids are cross-checked against the `Summary` lines: a log with no summary (the run
+/// did not finish), or whose count of failing ids is not the count the summaries state, is not
+/// read (`None`), because a half-read list would turn a missing failure into a new pass. This
+/// function does not tell the test groups apart, so it cannot say whether every group ran:
+/// that is [`read_groups`].
+///
+/// @cc:proves a run stopped inside its test step gives `None`, never an empty (passing) list.
+pub fn failing_ids(log: &str) -> Option<Vec<String>> {
+    let block = parse_block(&strip_ansi(log));
+    (block.summaries > 0 && block.cross_checked()).then_some(block.ids)
+}
+
+/// One nextest group of a test log (`== group <name>: <command>` opens it).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRead {
+    pub name: String,
+    /// The group ran to its end: its `Summary` line is in the log, or another group started
+    /// after it (`check affected` starts the next group only after a group that exited 0).
+    pub finished: bool,
+    /// The failing test ids of the group, in log order.
+    pub ids: Vec<String>,
+}
+
+/// The groups of the test logs of one side, in log order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SideRead {
+    pub groups: Vec<GroupRead>,
+}
+
+impl SideRead {
+    /// The group `name` ran to its end on this side.
+    pub fn finished(&self, name: &str) -> bool {
+        self.groups.iter().any(|g| g.name == name && g.finished)
+    }
+
+    /// The test groups of `check affected` that did not run to their end on this side.
+    pub fn not_finished(&self) -> Vec<&'static str> {
+        TEST_GROUPS
+            .iter()
+            .copied()
+            .filter(|g| !self.finished(g))
+            .collect()
+    }
+
+    /// The failing ids of the groups `names`, once each, in log order.
+    pub fn ids_of(&self, names: &[&str]) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        for group in self
+            .groups
+            .iter()
+            .filter(|g| names.contains(&g.name.as_str()))
+        {
+            for id in &group.ids {
+                if !ids.contains(id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
+        ids
+    }
+
+    /// Adds the groups of another log of the same side; a group named twice has run to its end
+    /// only when both runs of it did.
+    fn merge(&mut self, other: SideRead) {
+        for group in other.groups {
+            match self.groups.iter_mut().find(|g| g.name == group.name) {
+                Some(have) => {
+                    have.finished &= group.finished;
+                    for id in group.ids {
+                        if !have.ids.contains(&id) {
+                            have.ids.push(id);
+                        }
+                    }
+                }
+                None => self.groups.push(group),
+            }
+        }
+    }
+}
+
+/// The groups of one test log, each with the failing ids it holds and whether it ran to its end.
+/// `check affected` runs the groups of `TEST_GROUPS` one after the other and starts none after a
+/// group that failed, so a log can end after any of them: a side is complete only when every
+/// group is `finished`. A finished group whose ids do not match its summary is not read (`None`),
+/// as in [`failing_ids`]. Text before the first group header belongs to no group and is ignored.
+///
+/// @cc:proves a log that stopped after a failed group lists the groups that did not run.
+pub fn read_groups(log: &str) -> Option<SideRead> {
+    let log = strip_ansi(log);
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for line in log.lines() {
+        if let Some(rest) = line.strip_prefix("== group ") {
+            let name = rest.split(':').next().unwrap_or("").trim();
+            blocks.push((name.to_string(), String::new()));
+        } else if let Some((_, text)) = blocks.last_mut() {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let mut side = SideRead::default();
+    let count = blocks.len();
+    for (i, (name, text)) in blocks.into_iter().enumerate() {
+        let block = parse_block(&text);
+        let finished = block.summaries > 0 || i + 1 < count;
+        if finished && !block.cross_checked() {
+            return None;
+        }
+        side.merge(SideRead {
+            groups: vec![GroupRead {
+                name,
+                finished,
+                ids: block.ids,
+            }],
+        });
+    }
+    Some(side)
 }
 
 /// Splits the head side's failing ids by the base side's (D-2): `(new, known)`, each in the head
@@ -275,6 +407,56 @@ pub fn judge(os: OsKind, head: Result<Vec<String>>, base: Result<Vec<String>>) -
             unknown(os, parts.join("; "))
         }
     }
+}
+
+/// The result of one OS from the test groups of its two sides (REQ-4, REQ-5). `check affected`
+/// starts no group after a failed one, so the two sides may have run different groups, and a
+/// group that did not run on a side says nothing about its failures. Only the groups that ran to
+/// their end on both sides are compared: a new failure there is `Fail`. With no new failure there,
+/// any group that did not run on either side makes the result `Unknown` and names it, and only
+/// when every group ran on both sides is the result `Pass`.
+///
+/// @cc:proves two runs that stop in the same group never give a pass for the groups after it.
+pub fn judge_groups(os: OsKind, head: Result<SideRead>, base: Result<SideRead>) -> OsResult {
+    let (head, base) = match (head, base) {
+        (Ok(head), Ok(base)) => (head, base),
+        (head, base) => {
+            return judge(os, head.map(|_| Vec::new()), base.map(|_| Vec::new()));
+        }
+    };
+    let both: Vec<&str> = TEST_GROUPS
+        .iter()
+        .copied()
+        .filter(|g| head.finished(g) && base.finished(g))
+        .collect();
+    let result = judge(os, Ok(head.ids_of(&both)), Ok(base.ids_of(&both)));
+    let (cut_head, cut_base) = (head.not_finished(), base.not_finished());
+    if result.verdict == Verdict::Fail || (cut_head.is_empty() && cut_base.is_empty()) {
+        return result;
+    }
+    let side = |name: &str, cut: &[&str]| {
+        if cut.is_empty() {
+            String::new()
+        } else {
+            format!("{name} side did not run to the end of: {}; ", cut.join("+"))
+        }
+    };
+    let read = if both.is_empty() {
+        "no group ran on both sides".to_string()
+    } else {
+        format!(
+            "the groups run on both sides ({}) have no new failure",
+            both.join("+")
+        )
+    };
+    unknown(
+        os,
+        format!(
+            "{}{}{read}",
+            side("head", &cut_head),
+            side("base", &cut_base)
+        ),
+    )
 }
 
 /// An `Unknown` result with its reason.
@@ -344,10 +526,11 @@ fn test_logs(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The failing test ids of one downloaded side (an artifact folder). `Err` says in words why the
+/// The test groups of one downloaded side (an artifact folder). `Err` says in words why the
 /// side is not read: the folder is absent, holds no test log, a log is too large or not UTF-8
-/// text, or the run did not finish its test step ([`failing_ids`]).
-pub fn read_side(dir: &Path) -> Result<Vec<String>> {
+/// text, or a finished group's failing ids do not match its summary ([`read_groups`]). A run that
+/// stopped before some group is read; [`judge_groups`] decides what that means.
+pub fn read_side(dir: &Path) -> Result<SideRead> {
     if !dir.is_dir() {
         return Err(format!("the artifact {} was not downloaded", dir.display()));
     }
@@ -356,7 +539,7 @@ pub fn read_side(dir: &Path) -> Result<Vec<String>> {
     if logs.is_empty() {
         return Err("no test step log (the run stopped before its test step)".to_string());
     }
-    let mut text = String::new();
+    let mut side = SideRead::default();
     for log in &logs {
         let meta =
             fs::metadata(log).map_err(|e| format!("{} cannot be read ({e})", log.display()))?;
@@ -364,22 +547,22 @@ pub fn read_side(dir: &Path) -> Result<Vec<String>> {
             return Err(format!("{} is too large to read", log.display()));
         }
         let bytes = fs::read(log).map_err(|e| format!("{} cannot be read ({e})", log.display()))?;
-        text.push_str(
-            &String::from_utf8(bytes)
-                .map_err(|_| format!("{} is not UTF-8 text", log.display()))?,
-        );
-        text.push('\n');
+        let text =
+            String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", log.display()))?;
+        side.merge(read_groups(&text).ok_or_else(|| {
+            format!(
+                "{}: a finished test group's failing ids do not match its summary",
+                log.display()
+            )
+        })?);
     }
-    failing_ids(&text).ok_or_else(|| {
-        "the test step has no finished nextest summary, or its failing ids do not match the summary"
-            .to_string()
-    })
+    Ok(side)
 }
 
 /// The result of `os` from the artifacts downloaded into `artifacts` (REQ-3, REQ-4, REQ-5): the
 /// head side and the base side are the artifact folders `os-<os>-head` and `os-<os>-base`.
 pub fn collect(artifacts: &Path, os: OsKind) -> OsResult {
-    judge(
+    judge_groups(
         os,
         read_side(&artifacts.join(os.artifact("head"))),
         read_side(&artifacts.join(os.artifact("base"))),
