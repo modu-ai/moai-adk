@@ -647,6 +647,15 @@ fn names_member(text: &str, parent: &str, item_name: &str) -> bool {
     false
 }
 
+/// The path of a file inside the moai skill package, as the tests join it onto `skills/moai`
+/// (`references/flows/next-flow.md` for `skills/moai/references/flows/next-flow.md`). A file
+/// directly under the package folder has no folder in its tail, and a tail that short (`SKILL.md`)
+/// would name too many tests, so it gives `None`.
+fn package_tail(path: &str) -> Option<&str> {
+    path.strip_prefix("skills/moai/")
+        .filter(|tail| tail.contains('/'))
+}
+
 /// Pick the full set of Rust test targets a change can break (REQ-1 to REQ-6 of the earlier SPEC).
 /// A Python test module is never picked: the Python tests that remain run in CI only.
 pub fn select(
@@ -697,10 +706,16 @@ fn select_pick_in(
         // rule's territory alone (SPEC-20261126 REQ-10): a look-alike line such as a commented
         // out or quoted declaration is not a declaration, so the text match must not pick it
         // either — lines without the marker are the text match's own.
+        // A skill document is also named by its path inside the package (`package("references/
+        // flows/next-flow.md")` or a const that holds it), because the tests join it onto
+        // `skills/moai`: that tail names the document too (C-1001, after two red wide checks
+        // that the card set had passed).
+        let package_tail = package_tail(path);
         for t in tests.iter().filter(|t| {
-            t.text
-                .lines()
-                .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+            t.text.lines().any(|l| {
+                !l.contains(WHEN_CHANGED)
+                    && (l.contains(path.as_str()) || package_tail.is_some_and(|p| l.contains(p)))
+            })
         }) {
             rust.insert(t.name.clone());
         }
@@ -6560,6 +6575,61 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             ["mac_only", "page_cli", "scan_a"].map(String::from).into()
         );
         assert_eq!(select(&changed, &tests, Some(list), host_os()), full);
+    }
+
+    /// C-1001: tests read a skill document through `skills/moai` joined with the path inside the
+    /// package, so the full repository path never appears in them. The tail names the document:
+    /// the lane set, the full set and the card set all pick the tests that hold it, and a tail
+    /// that only looks like it (another document, a line the declaration rule owns) picks none.
+    #[test]
+    fn a_skill_document_is_named_by_its_path_inside_the_package() {
+        let tests = [
+            pinned(
+                "handshake",
+                "fn package(rel: &str) -> String { read(Path::new(\"skills/moai\").join(rel)) }\nconst FLOW: &str = \"references/flows/next-flow.md\";",
+                &[],
+                &[],
+            ),
+            pinned("other_doc", "const D: &str = \"references/flows/other.md\";", &[], &[]),
+            pinned(
+                "declared",
+                "// check-affected: when-changed references/flows/next-flow.md",
+                &[],
+                &[],
+            ),
+            pinned("entry", "const E: &str = \"SKILL.md\";", &[], &[]),
+        ];
+        let changed = paths(&["skills/moai/references/flows/next-flow.md"]);
+        for pick in [Pick::Lane, Pick::Full] {
+            let sel = select_pick(pick, &changed, &tests, None, "linux");
+            assert!(sel.rust.contains("handshake"), "{pick:?}: {sel:?}");
+            assert!(!sel.rust.contains("other_doc"), "{pick:?}: {sel:?}");
+            assert!(!sel.rust.contains("entry"), "{pick:?}: {sel:?}");
+            assert!(!sel.rust.contains("declared"), "{pick:?}: {sel:?}");
+        }
+        let card = select_card(&changed, &tests, None, None, "linux");
+        assert!(card.selection.rust.contains("handshake"), "{card:?}");
+        assert!(!card.selection.rust.contains("other_doc"), "{card:?}");
+        assert!(
+            card.wide.is_none(),
+            "a document change stays narrow: {card:?}"
+        );
+        // A file directly under the package folder has no folder in its tail: the whole
+        // repository path is the only name that counts.
+        assert_eq!(package_tail("skills/moai/SKILL.md"), None);
+        assert_eq!(
+            package_tail("skills/moai/workflows/agent.md"),
+            Some("workflows/agent.md")
+        );
+        assert_eq!(package_tail("docs/a.md"), None);
+        let entry = select_pick(
+            Pick::Lane,
+            &paths(&["skills/moai/SKILL.md"]),
+            &tests,
+            None,
+            "linux",
+        );
+        assert!(!entry.rust.contains("entry"), "{entry:?}");
     }
 
     /// C-456: the managed-block text of `src/agents.rs` is pinned by two tests whose names do not

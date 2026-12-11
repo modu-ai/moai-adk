@@ -262,6 +262,46 @@ fn areas_changed_tests_fixtures_and_the_helper_select_their_targets() {
     );
 }
 
+/// C-1001: a test reads a skill document through `skills/moai` joined with the path inside the
+/// package, so the repository path never appears in it. The card set, the lane set and the full set
+/// of a range that changes only that document still pick the test, the card set stays the card
+/// set (no wide answer), and a test that names another document is not picked.
+#[test]
+fn a_changed_skill_document_selects_the_test_that_reads_it_by_its_package_path() {
+    let reader = "fn package(rel: &str) -> std::path::PathBuf {\n    std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"skills/moai\").join(rel)\n}\nconst FLOW: &str = \"references/flows/zz-flow.md\";\nfn main() {}\n";
+    let other = "const FLOW: &str = \"references/flows/other.md\";\nfn main() {}\n";
+    let mut fx = Fixture::new(
+        false,
+        &[
+            ("skills/moai/references/flows/zz-flow.md", "a\n"),
+            ("skills/moai/references/flows/other.md", "a\n"),
+            ("tests/zz_flow_reader.rs", reader),
+            ("tests/zz_other_reader.rs", other),
+        ],
+    );
+    fx.base = fx.head.clone();
+    let fx = then(fx, |root| {
+        put(root, "skills/moai/references/flows/zz-flow.md", "b\n")
+    });
+    for extra in [&["--list"][..], &["--card", "--list"][..]] {
+        let (ok, r) = affected(&fx, extra, None);
+        assert!(ok, "{extra:?}: {r}");
+        let rust = names(&r["rust_targets"]);
+        assert!(
+            rust.contains(&"zz_flow_reader".to_string()),
+            "{extra:?}: {rust:?}"
+        );
+        assert!(
+            !rust.contains(&"zz_other_reader".to_string()),
+            "{extra:?}: {rust:?}"
+        );
+        assert!(r["card_wide"].is_null(), "{extra:?}: {r}");
+    }
+    let (ok, r) = affected(&fx, &["--card", "--list"], None);
+    assert!(ok, "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
+}
+
 #[test]
 fn the_fixed_steps_and_the_host_targets_are_always_listed() {
     let host = std::env::consts::OS;
