@@ -947,6 +947,10 @@ pub struct HomeWrite {
     action: &'static str,
     name: String,
     target: PathBuf,
+    /// `target` is a stand-in whose file name is made later: no file system is asked about it
+    /// (`<` and `>` are no file name characters on Windows, and a look at it fails there with
+    /// os error 123), and its state is "not there".
+    placeholder: bool,
 }
 
 impl HomeWrite {
@@ -956,6 +960,7 @@ impl HomeWrite {
             action,
             name: rel.to_string(),
             target: root.join(rel),
+            placeholder: false,
         }
     }
 
@@ -965,7 +970,25 @@ impl HomeWrite {
             action: "create",
             name: format!("{}/<receipt>", receipts_rel(root)),
             target: receipts_dir(root)?.join("<receipt>"),
+            placeholder: true,
         })
+    }
+
+    /// The path whose place on the disk says whether this write lands in HOME: the file itself,
+    /// or for a placeholder the folder it will be created in.
+    fn place(&self) -> &Path {
+        match (self.placeholder, self.target.parent()) {
+            (true, Some(folder)) => folder,
+            _ => &self.target,
+        }
+    }
+
+    /// The bytes the file holds now. A placeholder is not there yet and is never looked at.
+    fn current(&self) -> Result<Option<Vec<u8>>> {
+        if self.placeholder {
+            return Ok(None);
+        }
+        read_opt(&self.target)
     }
 }
 
@@ -994,12 +1017,12 @@ pub fn confirm_home_writes(
     for write in writes {
         if folders
             .as_ref()
-            .is_some_and(|f| !f.holds(root, &write.target))
+            .is_some_and(|f| !f.holds(root, write.place()))
         {
             continue;
         }
         // A file that cannot be read stops here with its plain error, before anything changes.
-        let current = read_opt(&write.target)?.as_deref().map(crate::digest);
+        let current = write.current()?.as_deref().map(crate::digest);
         listed.push(format!("{} {}", write.action, write.name));
         bind(&mut bound, write.name.as_bytes());
         bind(&mut bound, write.action.as_bytes());
@@ -1375,6 +1398,46 @@ mod tests {
         assert!(receipt_id_ok(&id));
         assert!(!receipt_id_ok("../escape"));
         assert!(!receipt_id_ok(""));
+    }
+
+    /// The `<receipt>` stand-in of a HOME write is not a file name on Windows (`<` and `>`), so a
+    /// look at it ends there in os error 123 and stops every apply that lists its receipt. The
+    /// stand-in is "not there" without a look, and the folder it will be created in is what is
+    /// judged. A folder that is a file makes any look at a name below it fail, as on Windows.
+    #[test]
+    fn a_receipt_placeholder_is_never_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("receipts");
+        fs::write(&blocker, b"not a folder").unwrap();
+        let write = |placeholder| HomeWrite {
+            action: "create",
+            name: "receipts/<receipt>".to_string(),
+            target: blocker.join("<receipt>"),
+            placeholder,
+        };
+        assert!(
+            read_opt(&blocker.join("<receipt>")).is_err(),
+            "the stand-in of this test fails when it is looked at"
+        );
+        assert!(matches!(write(true).current(), Ok(None)), "not there");
+        assert_eq!(write(true).place(), blocker.as_path(), "its folder");
+        assert!(
+            write(false).current().is_err(),
+            "a file that is no placeholder is still looked at"
+        );
+        assert_eq!(write(false).place(), blocker.join("<receipt>").as_path());
+    }
+
+    #[test]
+    fn the_receipt_write_is_a_placeholder_in_the_receipt_folder() {
+        let project = tempfile::tempdir().unwrap();
+        let write = HomeWrite::receipt(project.path()).unwrap();
+        assert!(write.placeholder);
+        assert_eq!(write.place(), receipts_dir(project.path()).unwrap());
+        assert!(matches!(write.current(), Ok(None)));
+        assert!(write.name.ends_with("/<receipt>"), "{}", write.name);
+        let file = HomeWrite::at(project.path(), "replace", ".moai/project.yaml");
+        assert!(!file.placeholder);
     }
 
     #[test]
