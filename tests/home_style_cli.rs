@@ -27,7 +27,11 @@ fn package() -> PathBuf {
 
 fn home() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = fs::canonicalize(dir.path()).unwrap();
+    // The real path without the Windows verbatim `\\?\` prefix: the receipt keeps the plain
+    // spelling of the config folder (C-986), so a HOME in the verbatim one never compares equal.
+    let path = PathBuf::from(common::git::plain(
+        fs::canonicalize(dir.path()).unwrap().to_str().unwrap(),
+    ));
     (dir, path)
 }
 

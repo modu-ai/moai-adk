@@ -55,7 +55,13 @@ fn exits(report: &Value) -> Vec<(String, Option<i64>)> {
 #[test]
 fn the_declared_commands_run_in_the_declared_order_in_the_project_folder() {
     let root = project(json!([
-        {"id": "one", "command": "printf 1 >> order.txt && pwd > where.txt"},
+        // Git for Windows' `pwd` prints an MSYS path (`/c/Users/...`) that `fs::canonicalize`
+        // cannot open; `pwd -W` prints the Windows form of the same folder.
+        {"id": "one", "command": if cfg!(windows) {
+            "printf 1 >> order.txt && pwd -W > where.txt"
+        } else {
+            "printf 1 >> order.txt && pwd > where.txt"
+        }},
         {"id": "two", "command": "printf 2 >> order.txt"},
         {"id": "three", "command": "printf 3 >> order.txt"}
     ]));
