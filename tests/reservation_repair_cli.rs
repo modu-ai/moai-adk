@@ -130,9 +130,16 @@ impl World {
         }
     }
 
-    /// The top of the lane worktree as git spells it (what a recorded absolute path is).
+    /// The top of the lane worktree as the product records and prints it. Git spells it with
+    /// `/` on Windows; the product writes the platform's own separators, so the components are
+    /// joined again (the same string on unix).
     fn top(&self) -> String {
-        git(&self.wt, &["rev-parse", "--show-toplevel"])
+        PathBuf::from(git(&self.wt, &["rev-parse", "--show-toplevel"]))
+            .components()
+            .collect::<PathBuf>()
+            .to_str()
+            .unwrap()
+            .to_string()
     }
 
     /// `moai card <args>` as `session` from the folder `cwd` (the test's own folder when `None`).

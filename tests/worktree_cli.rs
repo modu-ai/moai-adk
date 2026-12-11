@@ -933,7 +933,15 @@ fn worktree_apply_conflict_names_claim_link() {
     let env = envelope(&out);
     let r = &env["result"];
     assert_eq!(r["reason"], "path_exists", "{env}");
-    assert_eq!(r["next"], json!(expect(&existing_path)), "{env}");
+    // The link names the path as git lists it: no verbatim prefix and `/` separators on
+    // Windows (`canonicalize` gave `existing_path` the prefix); both rewrites are no-ops on unix.
+    let listed = r["existing"][0]["path"].as_str().unwrap();
+    assert_eq!(
+        common::git::plain(&existing_path).replace('\\', "/"),
+        listed,
+        "{env}"
+    );
+    assert_eq!(r["next"], json!(expect(listed)), "{env}");
 
     // task_has_worktree: the task's own locked worktree, then another branch and path.
     let f = fixture();
