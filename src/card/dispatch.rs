@@ -1801,7 +1801,9 @@ mod tests {
     }
 
     /// AC-17 (REQ-22): the checkout top git prints is cut only at its line break, so a real
-    /// linked worktree whose folder name ends in a space is judged by itself.
+    /// linked worktree whose folder name ends in a space is judged by itself. C-985: Windows
+    /// cannot make a folder whose name ends in a space, so the case is `cfg(unix)`.
+    #[cfg(unix)]
     #[test]
     fn a_worktree_whose_name_ends_in_a_space_is_judged_by_itself() {
         let tmp = tempfile::tempdir().unwrap();

@@ -3,6 +3,13 @@
 //! plan before anything is written, widens an older block without touching the user's own rules,
 //! and never untracks a file. Every case runs in a temporary git repository with an empty
 //! temporary HOME; git answers `check-ignore`, so the lists are tested as git reads them.
+//!
+//! C-985: two cases here are `cfg(unix)`, each for its own reason (named at the case): a stub `git`
+//! that is a `#!/bin/sh` script, and file names Windows cannot hold. The helpers only those cases
+//! use may sit unused on Windows. The four cases that read git's global or `info/exclude` rules
+//! run on Windows: the fixture's folders are written without the verbatim `\\?\` prefix (see
+//! `Fx::new`), which git refuses in a config value and under `HOME`.
+#![cfg_attr(windows, allow(dead_code))]
 
 mod common;
 use common::git::{git, git_ok, git_raw};
@@ -33,7 +40,12 @@ impl Fx {
     /// A git repository with a project profile (`github_issues` as given) applied.
     fn new(github_issues: Option<bool>) -> Fx {
         let tmp = TempDir::new().unwrap();
-        let base = fs::canonicalize(tmp.path()).unwrap();
+        // C-985: `canonicalize` gives the verbatim `\\?\C:\…` form on Windows, which git refuses
+        // inside a `-c core.excludesFile=…` value and under a `HOME` it reads `~` and the global
+        // config from; the plain form is the same folder.
+        let base = PathBuf::from(common::git::plain(
+            fs::canonicalize(tmp.path()).unwrap().to_str().unwrap(),
+        ));
         let (root, home) = (base.join("project"), base.join("home"));
         fs::create_dir_all(root.join(".moai-cli")).unwrap();
         fs::create_dir_all(root.join("skills/moai/workflows")).unwrap();
@@ -2184,6 +2196,9 @@ fn a_user_rule_elsewhere_does_not_cost_a_tracked_name_its_line() {
 
 /// N2: git failing is not "nothing is tracked". Each question the plan asks git stops it with a
 /// message when git answers with an error.
+// C-985: the stub `git` is a `#!/bin/sh` script that ends in `exec /usr/bin/git`; Windows cannot
+// start it, so the plan read the real git and answered `ok:true`.
+#[cfg(unix)]
 #[test]
 fn a_failing_git_stops_the_plan_instead_of_reading_as_nothing() {
     // (word the stub refuses, exit code, rules in .gitignore, text the message must carry)
@@ -2352,6 +2367,9 @@ fn a_tracked_receipts_name_gets_no_keep_line() {
 
 /// A tracked name with characters a pattern reads as syntax is written escaped, so the line
 /// matches that name and no other; a name with a line break is refused with the reason.
+// C-985: the case tracks names with `*`, `?`, `\`, a trailing space and a line break; Windows
+// refuses such file names (os error 123, InvalidFilename) when the fixture writes them.
+#[cfg(unix)]
 #[test]
 fn tracked_names_are_written_as_patterns_that_match_exactly_them() {
     let fx = Fx::moved(
