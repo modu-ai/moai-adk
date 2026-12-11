@@ -1,6 +1,6 @@
 //! Layout rules of the integration test areas (SPEC-20261123-test-area-crates).
 //!
-//! `tests/areas.toml` maps the first word of every test file name to one of eight areas. An area
+//! `tests/areas.toml` maps the first word of every test file name to one of nine areas. An area
 //! is moved once `tests/<area>/main.rs` exists; its files then live as modules of that one crate.
 //! Each scan takes the repository root, so a planted temporary tree can prove every failure and the
 //! real tree proves the repository passes. With no area moved yet, the scans pass on the real tree.
@@ -11,8 +11,16 @@ use std::path::Path;
 
 const MANIFEST: &str = env!("CARGO_MANIFEST_DIR");
 
-const AREAS: [&str; 8] = [
-    "card", "update", "home", "project", "lane", "screen", "spec", "repo",
+const AREAS: [&str; 9] = [
+    "card",
+    "update",
+    "home",
+    "project",
+    "lane",
+    "screen",
+    "spec",
+    "repo",
+    "mutate_runner",
 ];
 
 struct Table {
@@ -440,7 +448,7 @@ fn layout_table_is_valid_one_line_toml() {
 }
 
 #[test]
-fn layout_table_has_exactly_the_eight_areas() {
+fn layout_table_has_exactly_the_nine_areas() {
     let table = real_table();
     let names: Vec<&str> = table.areas.keys().map(String::as_str).collect();
     let mut expected = AREAS.to_vec();
