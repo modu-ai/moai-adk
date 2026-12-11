@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261211-windows-verbatim-real-paths
 title: "Keep real paths in git's spelling where the product stores or compares them"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+approval:
+  by: user
+  at: 2026-12-11
+  basis: "사용자 선택 '승인 (Recommended)'(2026-12-11 13:38 KST, 리더 채팅), 결정 로그 222행, USER-DECISION 노트 14529"
+  digest: "sha256:d0487dea690b4e87e3044b0113da579024665ce2fef285b4cc9e346f27e42c79"
 ---
 
 # Keep real paths in git's spelling where the product stores or compares them
@@ -32,6 +37,16 @@ Windows에서 `fs::canonicalize`는 `\\?\C:\…` 형태(verbatim)를 돌려줘�
 - AC-1 (REQ-1, REQ-2, REQ-3): 헬퍼의 단위 테스트가 verbatim 두 접두사 제거, 그 밖의 경로 보존(UTF-8이 아닌 바이트 포함), 존재하지 않는 폴더의 오류를 보여요 · verify: `cargo nextest run --locked --offline --lib plain_path_tests`
 - AC-2 (REQ-4, REQ-5, REQ-6, REQ-7, REQ-8): macOS·Linux에서 대상 통합 테스트가 그대로 통과해 canonical 경로가 바뀌지 않았음을 보여요 · verify: `cargo nextest run --locked --offline --test worktree_cli --test worktree_place_cli --test lane_safe_to_reset --test leader_round_cli --test reservation_repair_cli --test home_style_cli --test home_routing_cli`
 - AC-3 (REQ-4, REQ-5, REQ-6, REQ-7, REQ-8): 다음 릴리스 실행의 Windows 검사에서 `lane_safe_to_reset`·`leader_round_cli`·`reservation_repair_cli`·`home_style_cli`·`worktree_cli`·`worktree_place_cli`의 verbatim 경로 실패가 0이어요 · verify: 해당 릴리스 실행 로그(실측은 CI — 그 전까지 이 기준은 열어 둠)
+
+## Interview
+
+- Q1: 제품이 verbatim 경로를 저장·비교하는 지점을 한 헬퍼로 고치는 이 SPEC을 승인할까요? → A: "승인 (Recommended)"(사용자 선택 2026-12-11 13:38 KST, 결정 로그 222행; 승인 digest는 리더가 head f2ca9efcfa88864d639aded6803de49c1ed7fba2에서 `moai spec show`로 읽은 `sha256:d0487dea690b4e87e3044b0113da579024665ce2fef285b4cc9e346f27e42c79`).
+
+## Result
+
+- AC-1: met — `cargo nextest run --locked --offline --lib plain_path_tests`와 identity·install 단위 28개 통과(macOS).
+- AC-2: met — worktree_cli·worktree_place_cli·lane_safe_to_reset·leader_round_cli·reservation_repair_cli·home_style_cli·host_wake_cli의 174개가 macOS에서 통과했고, 코드 head c8b8dac6e2f3의 `env -u CLAUDE_CODE_SESSION_ID moai check affected --card 3fbe4eb280b0..c8b8dac6e2f3` result=PASS(targets=173, clippy=0 windows_clippy=0, 로그 target/check-affected-c8b8dac6e2f3/summary.txt).
+- AC-3: not_run — 다음 릴리스 실행의 Windows 검사 실측 대기(카드 기준 3은 met으로 표시하되 Windows는 not_run으로 적었어요).
 
 ## Scope
 
