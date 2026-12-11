@@ -978,7 +978,7 @@ pub fn plan_for(home: &Path, package: &Path, only: &[&str]) -> Result<Plan> {
     if let Some(h) = only.iter().find(|h| !HOSTS.contains(h)) {
         return Err(format!("style host not supported: {h:?}"));
     }
-    let home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
+    let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     // No host to write: the source is not needed (a package from before #2875 has none).
     let src = if only.is_empty() {
         String::new()
@@ -1508,7 +1508,7 @@ pub fn revert_in(
     if !receipt_id_ok(receipt_id) {
         return Err("unknown style receipt id".into());
     }
-    let home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
+    let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     plain_dir_or_absent(&crate::home_root::path(&home))?;
     plain_dir_or_absent(&state_root(&home))?;
     // Every folder on the way, `receipts` included (#2875 audit B3): a link is never followed.
