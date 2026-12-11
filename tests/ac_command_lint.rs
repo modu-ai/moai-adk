@@ -232,11 +232,18 @@ fn repeated_opens(opened: &[String], targets: usize) -> Vec<(String, usize)> {
 /// Files opened outside the three folders the lint scans (recorded documents, recorded reports and
 /// the test sources), under `root`.
 fn outside_opens<'a>(opened: &'a [String], root: &str) -> Vec<&'a String> {
-    let reports = format!("{}/reports", moai_cli::PROJECT_STATE_DIR);
-    let allowed = ["docs", reports.as_str(), "tests"].map(|d| format!("{root}/{d}/"));
+    // The recorded opens carry the platform's separator, so compare path components, not a
+    // `/`-joined text prefix.
+    let allowed = [
+        Path::new(root).join("docs"),
+        Path::new(root)
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("reports"),
+        Path::new(root).join("tests"),
+    ];
     opened
         .iter()
-        .filter(|p| !allowed.iter().any(|a| p.starts_with(a.as_str())))
+        .filter(|p| !allowed.iter().any(|a| Path::new(p.as_str()).starts_with(a)))
         .collect()
 }
 

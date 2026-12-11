@@ -552,7 +552,9 @@ impl World {
     fn register_audit_worktree(&self, card: &str, wt: &Path) {
         let file = self.audit_file(card);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("{{\"path\": \"{}\"}}\n", wt.display())).unwrap();
+        // Build the JSON with serde so the backslashes of a Windows path are escaped.
+        let record = json!({ "path": wt.display().to_string() });
+        fs::write(&file, format!("{record}\n")).unwrap();
     }
 }
 

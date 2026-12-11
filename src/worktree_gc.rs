@@ -1353,6 +1353,19 @@ pub(crate) fn install_proof(wt: &Path) -> (bool, bool) {
     (install_dir, lockfile_tracked)
 }
 
+/// Whether `folders` appear as consecutive folder names of `path` with at least one more
+/// component after them (`a/.claude/worktrees/x` has `.claude/worktrees` before a child, `a/.claude/worktrees`
+/// does not). It compares components, so the platform's separator never decides the answer;
+/// matching the path as `/`-joined text missed every Windows path.
+fn has_folders_before_a_child(path: &Path, folders: &[&str]) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
+    parts.windows(folders.len() + 1).any(|run| {
+        run.iter()
+            .zip(folders)
+            .all(|(part, folder)| *part == std::ffi::OsStr::new(folder))
+    })
+}
+
 /// Whether `path` is a worktree Codex made: `<home>/.codex/worktrees/<id>/<repo>`. A host-made
 /// worktree is shown in the preview and never deleted (user decision 6892859628, #3010).
 fn is_codex_worktree(path: &Path) -> bool {
@@ -1749,12 +1762,8 @@ pub fn plan_settled(
             // Without a known home the Go folder's shape alone still keeps it (fail-safe).
             preserved_location: location == "go"
                 || location == "codex"
-                || path
-                    .to_string_lossy()
-                    .contains("/.moai/worktrees/projects/")
-                || (!place
-                    && path.components().any(|c| c.as_os_str() == ".claude")
-                    && path.to_string_lossy().contains("/.claude/worktrees/")),
+                || has_folders_before_a_child(&path, &[".moai", "worktrees", "projects"])
+                || (!place && has_folders_before_a_child(&path, &[".claude", "worktrees"])),
             current_directory: cwd.as_ref().is_some_and(|c| c.starts_with(&path)) && i != 0,
             locked: e.locked,
             prunable: e.prunable,
@@ -2807,6 +2816,37 @@ mod tests {
     fn test_clear_process_caches() {
         *CWDS_CACHE.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *OPEN_CACHE.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    /// The preserved-place check reads folder names, not a `/`-joined string: a child of the folder
+    /// run matches, the run itself and a near-miss spelling do not.
+    #[test]
+    fn a_folder_run_matches_only_before_a_child_component() {
+        let run = [".claude", "worktrees"];
+        assert!(has_folders_before_a_child(
+            Path::new("repo/.claude/worktrees/lane-01"),
+            &run
+        ));
+        assert!(has_folders_before_a_child(
+            Path::new("repo/.claude/worktrees/lane-01/deeper"),
+            &run
+        ));
+        assert!(!has_folders_before_a_child(
+            Path::new("repo/.claude/worktrees"),
+            &run
+        ));
+        assert!(!has_folders_before_a_child(
+            Path::new("repo/x.claude/worktrees/lane-01"),
+            &run
+        ));
+        assert!(!has_folders_before_a_child(
+            Path::new("repo/.claude/other/worktrees/lane-01"),
+            &run
+        ));
+        assert!(has_folders_before_a_child(
+            Path::new("/h/.moai/worktrees/projects/p/w"),
+            &[".moai", "worktrees", "projects"]
+        ));
     }
 
     fn eligible() -> Facts {
