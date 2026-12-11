@@ -137,3 +137,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `cargo test --offline --locked --test card -- card_roles_cli card_review_brief_cli card_verdict_cli` → exit 0, 29개 통과(AC-1~4, AC-6, AC-8 포함).
 - `cargo test --offline --locked --test agent_delegation_text` → exit 0, 1개 통과(AC-5).
 - 한계: 팀원 권한 모드는 만든 세션의 모드를 이어받아요(D-3). 팀원 Bash가 자기 세션 id를 보는지는 문서에 없어서 AC-7로 재요.
+
+기준별 결과(검증 head `2428dbcca7`, `check affected --card` PASS, 독립 감사 PASS 노트 14568):
+
+- AC-1: met — `card_review_brief_cli::ac1_a_tier_one_review_card_gets_the_instruction_and_the_spawn_values`와 `ac1_a_note_claiming_tier_zero_cannot_open_a_tier_two_range`가 통과하고, 이벤트·노트 수가 그대로예요(가드 뮤턴트: tier 2 거절을 끄면 이 테스트가 exit 101).
+- AC-2: met — `ac2_each_refusal_names_its_own_reason`이 `not_in_review`, `no_ready_range`, `leader_registered`를 각각 가르고, 리더 검사를 끄면 exit 101이에요.
+- AC-3: met — `ac3_the_instruction_holds_no_text_of_the_author`가 READY 노트와 보유자 노트의 표식 문장이 지시문에 없다는 것을 못박아요.
+- AC-4: met — `ac4_the_answer_says_whether_agent_teams_are_on`이 변수 없음, `0`, `1`의 `teams.enabled`와 `how`를 확인해요.
+- AC-5: met — `agent_delegation_text::leaderless_session_makes_one_review_teammate_from_the_brief`가 spawn 그대로 규칙, 거절·`teams.how` 전달, `no_verdict`를 못박고 `agent.md` 바이트 한도 테스트도 통과해요.
+- AC-6: met — `src/card/verdict.rs`와 `src/ledger/`는 바뀌지 않았고 `card_roles_cli`·`card_verdict_cli`가 이 head에서 통과해요(작성 세션이 판정을 쓰면 거절돼요).
+- AC-7: not_run — 버려도 되는 프로젝트에서 실제 세션을 띄웠지만 처음 보는 폴더의 신뢰 확인에서 멈췄고 사람이 답하지 않았어요. 보안 확인이라 대신 넘기지 않았어요. 사람이 신뢰를 답할 수 있을 때 다시 재요(카드 기준 3이 열려 있어요).
+- AC-8: met — `ac8_the_help_names_the_limits_the_refusals_and_the_guidance`가 도움말의 tier 한계, `leader_registered`, `teams.enabled`, `moai cc -l`·`moai cc -a`를 확인해요.
