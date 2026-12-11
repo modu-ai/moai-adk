@@ -4624,3 +4624,428 @@ fn prio_c11_a_ranked_note_reads_as_the_same_queue_note_for_an_older_reader() {
         assert!(out.status.success(), "{tag}: {}", text(&out));
     }
 }
+
+/// Appends the completed lines `rx` has received so far to `seen`, without waiting.
+fn drain_lines(rx: &std::sync::mpsc::Receiver<String>, seen: &mut Vec<String>) {
+    while let Ok(line) = rx.try_recv() {
+        seen.push(line);
+    }
+}
+
+/// How many times `needle` occurs in the lines of `out` (stdout and stderr).
+fn lines_with(out: &Output, needle: &str) -> usize {
+    text(out).lines().filter(|l| l.contains(needle)).count()
+}
+
+/// Asserts that `waiting/` holds exactly one file per waiter in `pids`, and no other: a move to a
+/// new place never leaves a second file behind.
+fn assert_one_file_per_waiter(dir: &Path, pids: &[u32]) {
+    let names = waiting_names(dir);
+    let mut found: Vec<u32> = names.iter().map(|n| name_pid(n)).collect();
+    found.sort_unstable();
+    let mut want = pids.to_vec();
+    want.sort_unstable();
+    assert_eq!(found, want, "one waiting file per waiter: {names:?}");
+}
+
+/// C-945 criterion 3 (C7): a waiter that has queued for the age cap takes the p0 place and keeps
+/// its own first arrival. With `age_cap_secs=2` an unranked waiter arrives first, a p0 waiter
+/// second and a second unranked waiter (default cap) last. Once the cap has passed the first
+/// waiter's file is named for p0, it is still the one file of that waiter, `status` lists it as
+/// aged with the p0 priority and the age-cap reason, and its progress line is printed once. After
+/// the holder ends it runs before the p0 waiter that arrived after it, and the waiter that never
+/// aged runs last. The control run without the cap keeps the unranked waiter behind the p0 one
+/// however long it has waited.
+#[test]
+fn prio_c7_a_waiter_past_the_age_cap_takes_the_p0_place_and_keeps_its_arrival() {
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let plan: [(&str, String); 3] = [
+        ("aged", format!("{ROOMY},age_cap_secs=2")),
+        (
+            "p0",
+            format!("{},age_cap_secs=2", ranked_machine("C-12", "p0")),
+        ),
+        ("late", ROOMY.to_string()),
+    ];
+    let mut callers: Vec<(&str, Spawned)> = Vec::new();
+    let mut live: Vec<std::sync::mpsc::Receiver<String>> = Vec::new();
+    for (i, (tag, machine)) in plan.iter().enumerate() {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        let mut c = queued(d.path(), "1", tag, machine, m.path(), m.path(), &script);
+        live.push(c.stdout_lines());
+        callers.push((*tag, c));
+        wait_for("the caller is registered", || {
+            waiting_names(d.path()).len() == i + 1
+        });
+    }
+    let pid = |tag: &str| callers.iter().find(|(t, _)| *t == tag).unwrap().1.id();
+    let (aged, p0, late) = (pid("aged"), pid("p0"), pid("late"));
+    // The cap is read from each waiter's own wait: observe the move, never sleep for it.
+    wait_for("the first waiter took the p0 place", || {
+        waiting_names(d.path())
+            .iter()
+            .any(|n| name_pid(n) == aged && n.starts_with("0010"))
+    });
+    wait_for("status lists the first waiter as aged", || {
+        status(d.path())["waiting"].as_array().is_some_and(|w| {
+            w.iter()
+                .any(|e| e["pid"].as_u64() == Some(u64::from(aged)) && e["aged"] == true)
+        })
+    });
+    let mut seen: Vec<String> = Vec::new();
+    wait_for("the first waiter printed its age-cap line", || {
+        drain_lines(&live[0], &mut seen);
+        seen.iter().any(|l| l.contains("past the 2s age cap"))
+    });
+    assert_one_file_per_waiter(d.path(), &[aged, p0, late]);
+    assert!(waiting_name_of(d.path(), aged).starts_with("0010"));
+    assert!(waiting_name_of(d.path(), p0).starts_with("0010"));
+    assert!(
+        waiting_name_of(d.path(), late).starts_with("01"),
+        "the waiter that has not reached its cap stays unranked: {:?}",
+        waiting_names(d.path())
+    );
+    // Both are p0 now and the first arrival comes first.
+    let by_name: Vec<u32> = waiting_names(d.path())
+        .iter()
+        .map(|n| name_pid(n))
+        .collect();
+    assert_eq!(by_name, [aged, p0, late]);
+    let s = status(d.path());
+    let waiting = s["waiting"].as_array().unwrap();
+    assert_eq!(
+        waiting
+            .iter()
+            .map(|w| w["pid"].as_u64().unwrap() as u32)
+            .collect::<Vec<_>>(),
+        [aged, p0, late],
+        "{s}"
+    );
+    let of = |p: u32| {
+        waiting
+            .iter()
+            .find(|w| w["pid"].as_u64() == Some(u64::from(p)))
+            .unwrap()
+    };
+    let w = of(aged);
+    assert_eq!(w["priority"], "p0", "{w}");
+    assert_eq!(w["aged"], true, "{w}");
+    assert_eq!(
+        w["card"],
+        Value::Null,
+        "an unranked waiter has no card: {w}"
+    );
+    assert!(
+        w["reason"].as_str().unwrap().contains("age cap"),
+        "the reason names the cap: {w}"
+    );
+    assert_eq!(of(p0)["priority"], "p0", "{s}");
+    assert_eq!(of(p0)["aged"], false, "{s}");
+    assert_eq!(of(late)["priority"], Value::Null, "{s}");
+    assert_eq!(of(late)["aged"], false, "{s}");
+    assert!(!order.exists(), "a waiter ran while the slot was held");
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    let mut outs = Vec::new();
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+        outs.push((tag, out));
+    }
+    // The aged waiter passed the p0 waiter that arrived after it; the one that never aged is last.
+    assert_eq!(lines_with(&outs[0].1, "past the 2s age cap"), 1);
+    assert_eq!(lines_with(&outs[1].1, "age cap"), 0, "p0 never ages");
+    assert_eq!(lines_with(&outs[2].1, "age cap"), 0, "no cap was reached");
+    assert_eq!(lines_of(&order), ["aged", "p0", "late"]);
+    assert_eq!(waiting_names(d.path()), Vec::<String>::new());
+
+    // The control: the same two arrivals without a cap. Even after the waiter has queued for
+    // longer than the cap above, it keeps its unranked name and runs behind the p0 waiter.
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    let callers = queue_in_order(
+        d.path(),
+        m.path(),
+        &order,
+        &[
+            ("unranked", ROOMY.to_string()),
+            ("p0", ranked_machine("C-12", "p0")),
+        ],
+    );
+    let (unranked, p0) = (callers[0].1.id(), callers[1].1.id());
+    wait_for(
+        "the unranked waiter has queued past the capped run's cap",
+        || {
+            status(d.path())["waiting"].as_array().is_some_and(|w| {
+                w.iter().any(|e| {
+                    e["pid"].as_u64() == Some(u64::from(unranked))
+                        && e["wait_secs"].as_u64().is_some_and(|s| s >= 3)
+                })
+            })
+        },
+    );
+    assert_one_file_per_waiter(d.path(), &[unranked, p0]);
+    assert!(waiting_name_of(d.path(), unranked).starts_with("01"));
+    assert!(waiting_name_of(d.path(), p0).starts_with("0010"));
+    let s = status(d.path());
+    for w in s["waiting"].as_array().unwrap() {
+        assert_eq!(w["aged"], false, "{s}");
+    }
+    assert_eq!(
+        status_waiting_pids(d.path()),
+        [p0, unranked],
+        "the p0 waiter stays first: {s}"
+    );
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+        assert_eq!(lines_with(&out, "age cap"), 0, "{tag}: {}", text(&out));
+    }
+    assert_eq!(lines_of(&order), ["p0", "unranked"]);
+}
+
+/// A caller on `dir` that runs the shell `script` once it has a slot, with a clean environment:
+/// its HOME is `home` (the folder of the ledger it looks its card up in), git is on its PATH, and
+/// its machine asks for the real ledger lookup (`rank_from=ledger`) without naming a card or a
+/// priority. Its output is piped.
+fn ledger_waiter(dir: &Path, name: &str, cwd: &Path, home: &Path, script: &str) -> Spawned {
+    let mut c = Command::new(EXE);
+    c.clean_env()
+        .env("MOAI_TEST_MACHINE", format!("{ROOMY},rank_from=ledger"))
+        .env("HOME", home)
+        .env("PATH", common::git::path_env())
+        .args(["heavy-slot-acquire", "--max", "1", "--name", name, "--dir"])
+        .arg(dir)
+        .args(["--", "sh", "-c", script])
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn(c)
+}
+
+/// `moai <args>` in `cwd` under the temporary HOME `home`, as the host session `session`.
+fn moai_in_home(home: &common::home::TempHome, cwd: &Path, session: &str, args: &[&str]) -> Value {
+    let mut c = home.command(args);
+    c.env("PATH", common::git::path_env())
+        .env("CLAUDE_CODE_SESSION_ID", session)
+        .current_dir(cwd)
+        .stdin(Stdio::null());
+    let out = c.output().expect("run moai");
+    assert_eq!(out.status.code(), Some(0), "{args:?}: {}", text(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!("{args:?}: stdout is not JSON ({e}): {}", text(&out));
+    });
+    assert_eq!(v["ok"], true, "{v}");
+    v["result"].clone()
+}
+
+/// Waits until `waiting/` of `dir` holds `n` files, for at most `bound`: the caller whose card
+/// lookup fails must still queue, and quickly.
+fn registered_within(dir: &Path, n: usize, bound: Duration) {
+    let begun = Instant::now();
+    while waiting_names(dir).len() < n {
+        assert!(
+            begun.elapsed() < bound,
+            "caller {n} did not queue within {bound:?}: {:?}",
+            waiting_names(dir)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// C-945 criterion 4 (C9): a caller finds its card in the real ledger. The fixture is a temporary
+/// HOME with a registered project, a git repository with two linked worktrees, a p0 card taken for
+/// the first worktree and recorded under a spelling that is not the resolved path of the folder.
+/// A caller with the machine key `rank_from=ledger` (and no `card` or `priority` key) queues as p0
+/// with that card from the worktree, from a subfolder of it, and through a link to it. A caller in
+/// the other worktree (no reservation), in a project that has no ledger, and in a folder that is
+/// no git worktree all queue unranked, each within a bound, and the ledger of the project without
+/// one is not created.
+#[test]
+fn prio_c9_a_caller_finds_its_card_in_the_real_ledger_and_a_failed_lookup_queues_unranked() {
+    use common::git::git_in;
+    use common::home::TempHome;
+    use std::os::unix::fs::symlink;
+
+    let home = TempHome::new();
+    let project = home.project("demo");
+    moai_cli::ledger::register(home.path(), "demo").unwrap();
+    git_in(&project, &["init", "-q", "-b", "main"]);
+    assert!(project.join(".git").is_dir(), "git init made no repository");
+    fs::write(project.join("a.txt"), "a\n").unwrap();
+    git_in(&project, &["add", "-A"]);
+    git_in(&project, &["commit", "-q", "-m", "first"]);
+    let work = home.path().join("work");
+    let (lane_a, lane_b) = (work.join("lane-a"), work.join("lane-b"));
+    for (lane, branch) in [(&lane_a, "lane-a"), (&lane_b, "lane-b")] {
+        git_in(
+            &project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                lane.to_str().unwrap(),
+            ],
+        );
+        assert!(
+            lane.join(".git").is_file(),
+            "{branch} is no linked worktree"
+        );
+    }
+    let sub = lane_a.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let link = work.join("link-a");
+    symlink(&lane_a, &link).unwrap();
+    // A project that has a profile and a repository but was never registered: no ledger at all.
+    let bare = home.project("noledger");
+    git_in(&bare, &["init", "-q", "-b", "main"]);
+    assert!(bare.join(".git").is_dir(), "git init made no repository");
+    // A folder that is no git worktree.
+    let plain = work.join("plain");
+    fs::create_dir_all(&plain).unwrap();
+
+    // The p0 card, taken for the first worktree under the spelling the fixture built it with.
+    let project_arg = project.to_str().unwrap();
+    let added = moai_in_home(
+        &home,
+        &project,
+        "00000001-0000-4000-8000-000000000001",
+        &[
+            "card",
+            "add",
+            "--title",
+            "t",
+            "--priority",
+            "p0",
+            "--scope",
+            "src/one/",
+            "--ac",
+            "one",
+            "--project",
+            project_arg,
+        ],
+    );
+    let card = added["name"].as_str().unwrap().to_string();
+    assert!(card.starts_with("C-"), "{added}");
+    let session = "00000001-0000-4000-8000-000000000002";
+    moai_in_home(
+        &home,
+        &project,
+        session,
+        &["card", "ready", &card, "--project", project_arg],
+    );
+    let taken = moai_in_home(
+        &home,
+        &project,
+        session,
+        &[
+            "card",
+            "take",
+            &card,
+            "--worktree",
+            lane_a.to_str().unwrap(),
+            "--branch",
+            "lane-a",
+            "--project",
+            project_arg,
+        ],
+    );
+    assert_eq!(
+        taken["reservation"]["worktree"],
+        lane_a.to_str().unwrap(),
+        "the reservation names the worktree: {taken}"
+    );
+
+    let d = tempfile::tempdir().unwrap();
+    let m = tempfile::tempdir().unwrap();
+    let (release, order) = (m.path().join("release"), m.path().join("order"));
+    let holder = start_holder(d.path(), m.path(), &release);
+    // Arrival order interleaves the callers that find a card with the ones that do not.
+    let plan: [(&str, &Path, bool); 6] = [
+        ("no-reservation", lane_b.as_path(), false),
+        ("worktree", lane_a.as_path(), true),
+        ("no-ledger", bare.as_path(), false),
+        ("subfolder", sub.as_path(), true),
+        ("no-git", plain.as_path(), false),
+        ("link", link.as_path(), true),
+    ];
+    let mut callers: Vec<(&str, Spawned)> = Vec::new();
+    for (i, (tag, cwd, _)) in plan.iter().enumerate() {
+        let script = format!("echo '{tag}' >> '{}'", order.display());
+        callers.push((
+            *tag,
+            ledger_waiter(d.path(), tag, cwd, home.path(), &script),
+        ));
+        registered_within(d.path(), i + 1, WAIT_LINE);
+    }
+    for ((tag, c), (_, _, ranked)) in callers.iter().zip(plan.iter()) {
+        let name = waiting_name_of(d.path(), c.id());
+        let prefix = if *ranked { "0010" } else { "01" };
+        assert!(
+            name.starts_with(prefix),
+            "{tag}: {name} should start {prefix}"
+        );
+    }
+    // `status` names the card of each ranked waiter once its note is written.
+    wait_for("the three cards are listed", || {
+        status(d.path())["waiting"]
+            .as_array()
+            .is_some_and(|w| w.iter().filter(|e| e["card"].is_string()).count() == 3)
+    });
+    let s = status(d.path());
+    for (tag, c) in &callers {
+        let pid = u64::from(c.id());
+        let w = s["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["pid"].as_u64() == Some(pid))
+            .unwrap();
+        let ranked = plan.iter().find(|(t, _, _)| t == tag).unwrap().2;
+        if ranked {
+            assert_eq!(w["priority"], "p0", "{tag}: {w}");
+            assert_eq!(w["card"], card.as_str(), "{tag}: {w}");
+            assert!(w["reason"].as_str().unwrap().contains(&card), "{tag}: {w}");
+        } else {
+            assert_eq!(w["priority"], Value::Null, "{tag}: {w}");
+            assert_eq!(w["card"], Value::Null, "{tag}: {w}");
+        }
+        assert_eq!(w["aged"], false, "{tag}: {w}");
+    }
+    assert!(!order.exists(), "a waiter ran while the slot was held");
+    fs::write(&release, "").unwrap();
+    assert!(holder.finish().status.success());
+    for (tag, c) in callers {
+        let out = c.finish();
+        assert!(out.status.success(), "{tag}: {}", text(&out));
+    }
+    // The cards ran first in arrival order, then the callers without one in theirs.
+    assert_eq!(
+        lines_of(&order),
+        [
+            "worktree",
+            "subfolder",
+            "link",
+            "no-reservation",
+            "no-ledger",
+            "no-git"
+        ]
+    );
+    // Looking a card up writes nothing: the project without a ledger has none now either.
+    let made: Vec<String> = home
+        .snapshot()
+        .into_iter()
+        .map(|e| e.path)
+        .filter(|p| !p.starts_with("work/") && p.contains("noledger"))
+        .collect();
+    assert!(made.is_empty(), "the lookup created {made:?}");
+}
