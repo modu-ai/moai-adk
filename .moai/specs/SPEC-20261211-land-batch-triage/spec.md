@@ -1,7 +1,8 @@
 ---
 id: SPEC-20261211-land-batch-triage
 title: "랜딩 묶음 조인이 실패하면 실패한 테스트로 원인 head를 먼저 가려요"
-status: draft
+status: approved
+approval: {by: user, at: 2026-12-11, basis: "USER-DECISION C-989 노트 14494 — 사용자가 리더 채팅에서 직접 승인(결정 로그 217, revision 1 승인 216을 대신), 리더가 head ac828a9fe4에서 moai spec show의 digest를 직접 읽어 확인", digest: "sha256:47327af79a5844b4fef556ab4cb4b57079e7d4dc052d6d356bc7520cd5fa5629"}
 revision: 2
 created: 2026-12-11
 parent: null
