@@ -753,6 +753,12 @@ impl GitlinkDir {
                 }
                 let entry = unsafe { &*entry };
                 let name = unsafe { std::ffi::CStr::from_ptr(entry.d_name.as_ptr()) };
+                // Python `os.listdir` never answers the `.` and `..` entries
+                // that readdir does; an empty uninitialized gitlink must list
+                // as empty.
+                if matches!(name.to_bytes(), b"." | b"..") {
+                    continue;
+                }
                 names.push(fsdecode(name.to_bytes()));
             }
             unsafe {

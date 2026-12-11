@@ -160,7 +160,7 @@ fn fixture_git(dir: &Path, args: &[&str]) {
 /// state, records one call directory per invocation under
 /// `$MUTATION_LOG.calls`, and answers canned cargo protocol output per
 /// `$FAKE_MODE`. All side effects stay inside the fixture tree.
-const FAKE_CARGO: &str = r#"#!/bin/sh
+pub(crate) const FAKE_CARGO: &str = r#"#!/bin/sh
 set -u
 p="$PWD"
 # The sibling fixtures resolve this PATH entry for `cargo generate-lockfile`;
