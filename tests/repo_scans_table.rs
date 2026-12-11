@@ -99,7 +99,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/local_check_test.py",
         "os.walk of the test's own temporary clone (a before/after snapshot of its working folder); reads the named tools/local_check.sh and .github/workflows/ci.yml",
     ),
-    ("tests/mutate_test.py", "ls-files and scandir on temporary clones"),
     (
         "tests/project_flow_closing.rs",
         "reads only the named skills/moai/workflows/project.md; `git ls-files --error-unmatch` runs in TempDir repos",
