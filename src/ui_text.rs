@@ -21,7 +21,9 @@
 //! [`crate::ui::Painter`]. Data inside a sentence (paths, action words from the result, the
 //! `update` summary body) stays as the envelope has it. S6c–S6e move the error frame and help.
 
+use serde_json::Value;
 use std::path::Path;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// The language of one human stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -492,6 +494,313 @@ fn fill_text(template: &str, values: &[(&str, &str)]) -> String {
     out
 }
 
+/// The default terminal text of a successful operation (SPEC-20261210-tty-success-text REQ-2):
+/// the command word as the title, then the result's keys and values as readable lines and
+/// small tables — never the raw JSON. A scalar is a two-space-indented `key: value` line;
+/// null and empty string, array or object values print nothing; an array of scalars is
+/// comma-joined on one line; an array of objects becomes a small column table capped at
+/// [`crate::ui_summary::MAX_ROWS`] rows with the [`Msg::MoreRows`] wording as the tail; an
+/// object flattens one level into dotted keys and a deeper container becomes a `<N items>`
+/// count. `next` (a string) and `next_actions` (scalars) become `next:` lines, and an
+/// `apply_command` + `plan_digest` pair renders the apply block
+/// [`crate::ui_summary::render`] prints for a preview. Every datum goes through
+/// [`crate::ui::visible`] and the layout itself adds no braces and never quotes a value, so
+/// the screen never reads as JSON (the property the launcher preview pins). The painter's
+/// language is the only language source; nothing here reads the environment.
+pub fn success_text(
+    op: &str,
+    result: &Value,
+    painter: &crate::ui::Painter,
+    columns: usize,
+) -> String {
+    let command = crate::ui_summary::command_of(op);
+    let mut out = format!(
+        "{} {}\n",
+        painter.mark(crate::ui::Token::Accent),
+        painter.paint(crate::ui::Token::Strong, &command)
+    );
+    let mut body: Vec<String> = Vec::new();
+    let mut tail: Vec<String> = Vec::new();
+    match result.as_object() {
+        Some(map) => {
+            let block = digest_block(result, painter);
+            for (key, value) in map {
+                if block.is_some() && matches!(key.as_str(), "apply_command" | "plan_digest") {
+                    continue;
+                }
+                if key == "next" {
+                    if let Some(text) = scalar_text(value) {
+                        tail.push(format!("{} {text}", next_prefix(painter)));
+                        continue;
+                    }
+                }
+                if key == "next_actions" {
+                    if let Some(items) = value.as_array() {
+                        if !items.is_empty() && items.iter().all(|i| scalar_text(i).is_some()) {
+                            for text in items.iter().filter_map(scalar_text) {
+                                tail.push(format!("{} {text}", next_prefix(painter)));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                value_lines(key, value, painter, columns, &mut body);
+            }
+            if let Some(block) = block {
+                tail.push(block);
+            }
+        }
+        None => value_lines("", result, painter, columns, &mut body),
+    }
+    if body.is_empty() && tail.is_empty() {
+        body.push(painter.text(Msg::Done).to_string());
+    }
+    out.push_str(&body.join("\n"));
+    if !body.is_empty() && !tail.is_empty() {
+        out.push('\n');
+    }
+    out.push_str(&tail.join("\n"));
+    out
+}
+
+/// The body lines of one entry: `key: value` for a scalar, a dotted key per scalar of a
+/// nested object, one comma line for an array of scalars, the small table for an array of
+/// objects and a `<N items>` count for a deeper container. A key of `""` (the whole result
+/// is not an object) prints the value without a label.
+fn value_lines(
+    key: &str,
+    value: &Value,
+    painter: &crate::ui::Painter,
+    columns: usize,
+    out: &mut Vec<String>,
+) {
+    let dotted = |sub: &str| {
+        if key.is_empty() {
+            sub.to_string()
+        } else {
+            format!("{key}.{sub}")
+        }
+    };
+    match value {
+        Value::Null => {}
+        Value::String(s) if s.is_empty() => {}
+        Value::Array(items) if items.is_empty() => {}
+        Value::Object(map) if map.is_empty() => {}
+        Value::String(_) | Value::Number(_) | Value::Bool(_) => {
+            let text = scalar_text(value).unwrap_or_default();
+            if key.is_empty() {
+                out.push(format!("  {text}"));
+            } else {
+                out.push(format!("  {key}: {text}"));
+            }
+        }
+        Value::Array(items) => {
+            if items.iter().all(|i| scalar_text(i).is_some()) {
+                let joined = items
+                    .iter()
+                    .filter_map(scalar_text)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push(format!("  {key}: {joined}"));
+            } else {
+                let objects: Vec<_> = items.iter().filter_map(Value::as_object).collect();
+                if objects.len() == items.len() {
+                    if !key.is_empty() {
+                        out.push(format!("  {key}:"));
+                    }
+                    for line in object_table(&objects, painter, columns.saturating_sub(4)) {
+                        out.push(format!("    {line}"));
+                    }
+                } else {
+                    out.push(format!("  {key}: {}", items_word(items.len())));
+                }
+            }
+        }
+        // One level of flattening only: an object inside this object is a deeper container
+        // and gets a count, so `spec.scope` never unravels into `spec.scope.write: …`.
+        Value::Object(map) => {
+            for (sub, item) in map {
+                let key = &dotted(sub);
+                match item {
+                    Value::Object(inner) if !inner.is_empty() => {
+                        out.push(format!("  {key}: {}", items_word(inner.len())));
+                    }
+                    other => value_lines(key, other, painter, columns, out),
+                }
+            }
+        }
+    }
+}
+
+/// The column table of an array of objects: heads are the union of the rows' keys in
+/// first-seen order, cells are one-line visible text (a container cell becomes a count), and
+/// the widths are display widths that shrink together to fit `columns`.
+fn object_table(
+    rows: &[&serde_json::Map<String, Value>],
+    painter: &crate::ui::Painter,
+    columns: usize,
+) -> Vec<String> {
+    let mut heads: Vec<&str> = Vec::new();
+    for row in rows {
+        for k in row.keys() {
+            if !heads.contains(&k.as_str()) {
+                heads.push(k.as_str());
+            }
+        }
+    }
+    if heads.is_empty() {
+        return Vec::new();
+    }
+    let gap = 2;
+    let gaps = gap * (heads.len() - 1);
+    let mut widths: Vec<usize> = heads.iter().map(|h| width(h)).collect();
+    for row in rows {
+        for (i, h) in heads.iter().enumerate() {
+            widths[i] = widths[i].max(width(&table_cell(row.get(*h).unwrap_or(&Value::Null))));
+        }
+    }
+    if widths.iter().sum::<usize>() + gaps > columns {
+        let cap = (columns.saturating_sub(gaps) / heads.len()).max(4);
+        for w in &mut widths {
+            *w = (*w).min(cap);
+        }
+    }
+    let mut out = Vec::new();
+    let mut head_line = String::new();
+    for (i, h) in heads.iter().enumerate() {
+        head_line.push_str(&pad(
+            painter.paint(crate::ui::Token::Strong, h),
+            width(h),
+            widths[i],
+        ));
+        if i + 1 < heads.len() {
+            head_line.push_str(&" ".repeat(gap));
+        }
+    }
+    out.push(head_line.trim_end().to_string());
+    for (n, row) in rows.iter().enumerate() {
+        if n == crate::ui_summary::MAX_ROWS {
+            out.push(painter.fill(
+                Msg::MoreRows,
+                &[
+                    ("ellipsis", "..."),
+                    (
+                        "count",
+                        &(rows.len() - crate::ui_summary::MAX_ROWS).to_string(),
+                    ),
+                ],
+            ));
+            break;
+        }
+        let mut line = String::new();
+        for (i, h) in heads.iter().enumerate() {
+            let shown = cut_end(
+                &table_cell(row.get(*h).unwrap_or(&Value::Null)),
+                widths[i],
+                "...",
+            );
+            let cells = width(&shown);
+            line.push_str(&pad(shown, cells, widths[i]));
+            if i + 1 < heads.len() {
+                line.push_str(&" ".repeat(gap));
+            }
+        }
+        out.push(line.trim_end().to_string());
+    }
+    out
+}
+
+/// A table cell as one line of display text: a scalar as [`scalar_text`], null and an empty
+/// string as an empty cell, a container as its count.
+fn table_cell(v: &Value) -> String {
+    scalar_text(v).unwrap_or_else(|| match v {
+        Value::Array(items) => items_word(items.len()),
+        Value::Object(map) => items_word(map.len()),
+        _ => String::new(),
+    })
+}
+
+/// The `next:` label of a next-step line, in the [`crate::ui_summary::render`] shape: the
+/// token's symbol and its word in the painter's language, painted with the token.
+fn next_prefix(painter: &crate::ui::Painter) -> String {
+    painter.paint(
+        crate::ui::Token::Info,
+        &format!(
+            "{} {}:",
+            crate::ui::Token::Info.symbol(painter.unicode),
+            crate::ui::Token::Info.word_in(painter.lang)
+        ),
+    )
+}
+
+/// The apply block of a result that carries both `apply_command` and `plan_digest`, the
+/// [`crate::ui_summary::render`] shape for a preview: the command with the same arguments,
+/// then the digest on a line of its own — the one line that may run past a narrow terminal.
+fn digest_block(result: &Value, painter: &crate::ui::Painter) -> Option<String> {
+    let cmd = crate::ui::visible(result.get("apply_command")?.as_str()?).into_owned();
+    let digest = crate::ui::visible(result.get("plan_digest")?.as_str()?).into_owned();
+    if cmd.is_empty() || digest.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{} {}\n  {}",
+        next_prefix(painter),
+        painter.paint(
+            crate::ui::Token::Strong,
+            &format!("moai {} {}", cmd, painter.text(Msg::SameArguments))
+        ),
+        painter.paint(crate::ui::Token::Strong, &format!("--plan-digest {digest}")),
+    ))
+}
+
+/// A scalar as display text: a string through [`crate::ui::visible`], a number or bool as
+/// written; an empty string is no text.
+fn scalar_text(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) if !s.is_empty() => Some(crate::ui::visible(s).into_owned()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+/// The count a container that is not rendered in place gets: `<1 item>`, `<3 items>`.
+fn items_word(n: usize) -> String {
+    if n == 1 {
+        "<1 item>".to_string()
+    } else {
+        format!("<{n} items>")
+    }
+}
+
+fn width(s: &str) -> usize {
+    UnicodeWidthStr::width(s)
+}
+
+/// `s` cut to `max` display cells at the end, with the ellipsis inside the limit (the
+/// `ui_summary` rule, local because that helper is private).
+fn cut_end(s: &str, max: usize, ellipsis: &str) -> String {
+    if width(s) <= max {
+        return s.to_string();
+    }
+    let room = max.saturating_sub(width(ellipsis));
+    let mut out = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w > room {
+            break;
+        }
+        out.push(c);
+        used += w;
+    }
+    out + ellipsis
+}
+
+fn pad(painted: String, plain_width: usize, to: usize) -> String {
+    painted + &" ".repeat(to.saturating_sub(plain_width))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,5 +1115,172 @@ mod tests {
         // An unreadable profile is nothing, not an error.
         fs::write(&file, b"not json").unwrap();
         assert_eq!(profile_chat(&sub, None), None);
+    }
+
+    /// SPEC-20261210-tty-success-text: the success text of a result full of scalars, with
+    /// null and empty string, array and object values skipped.
+    #[test]
+    fn the_success_text_renders_scalars_and_skips_empties() {
+        let p = crate::ui::Painter::plain();
+        let text = success_text(
+            "key.which",
+            &serde_json::json!({"provider": "glm", "value_shown": false, "count": 3,
+                "empty": "", "missing": null, "none": []}),
+            &p,
+            80,
+        );
+        assert_eq!(
+            text,
+            "* key-which\n  provider: glm\n  value_shown: false\n  count: 3"
+        );
+    }
+
+    /// Arrays of scalars join on one line, an object flattens one level into dotted keys,
+    /// and a deeper container becomes a count.
+    #[test]
+    fn the_success_text_flattens_one_level_and_counts_deeper_ones() {
+        let p = crate::ui::Painter::plain();
+        let text = success_text(
+            "x.plan",
+            &serde_json::json!({"names": ["a", "b"],
+                "outer": {"a": "x", "deep": {"b": 1}, "gone": null},
+                "mixed": [[1], [2]]}),
+            &p,
+            80,
+        );
+        assert_eq!(
+            text,
+            "* x-plan\n  names: a, b\n  outer.a: x\n  outer.deep: <1 item>\n  mixed: <2 items>"
+        );
+    }
+
+    /// An array of objects is a column table: the union of the keys as heads, one row per
+    /// object, widths by display cells (so a two-cell Hangul name pads like a four-letter
+    /// one).
+    #[test]
+    fn the_success_text_renders_an_array_of_objects_as_a_table() {
+        let p = crate::ui::Painter::plain();
+        let text = success_text(
+            "card",
+            &serde_json::json!({"cards": [
+                {"name": "한글", "state": "draft"},
+                {"name": "C-2", "state": "open", "extra": "e"}]}),
+            &p,
+            80,
+        );
+        let want = "* card\n  cards:\n    name  state  extra\n    한글  draft\n    C-2   open   e";
+        assert_eq!(text, want);
+    }
+
+    /// Past fifty rows the table is counted, not listed: fifty rows and the `MoreRows`
+    /// wording as the tail.
+    #[test]
+    fn the_success_text_counts_rows_past_fifty() {
+        let p = crate::ui::Painter::plain();
+        let rows: Vec<serde_json::Value> = (0..51)
+            .map(|i| serde_json::json!({"name": format!("f{i}")}))
+            .collect();
+        let text = success_text("x.apply", &serde_json::json!({"items": rows}), &p, 80);
+        assert_eq!(
+            text.lines()
+                .filter(|l| l.trim_start().starts_with('f'))
+                .count(),
+            50
+        );
+        assert!(text.contains("... 1 more"), "{text}");
+    }
+
+    /// A narrow table shrinks its columns together so every line stays within the columns.
+    #[test]
+    fn the_success_text_fits_a_narrow_table() {
+        let p = crate::ui::Painter::plain();
+        let text = success_text(
+            "card",
+            &serde_json::json!({"cards": [
+                {"name": "very-long-card-name-here", "state": "draft"},
+                {"name": "C-2", "state": "open"}]}),
+            &p,
+            20,
+        );
+        for line in text.lines() {
+            assert!(width(line) <= 20, "{line:?} is {} cells", width(line));
+        }
+        assert!(text.contains("..."), "{text}");
+    }
+
+    /// `next` and `next_actions` become `next:` lines, and the `apply_command` +
+    /// `plan_digest` pair renders the apply block instead of body lines; a `plan_digest`
+    /// without its `apply_command` stays an ordinary body line.
+    #[test]
+    fn the_success_text_renders_next_and_the_apply_digest_pair() {
+        let p = crate::ui::Painter::plain();
+        let text = success_text(
+            "x.plan",
+            &serde_json::json!({"next": "check the ledger", "next_actions": ["a", "b"],
+                "plan_digest": "sha256:abc"}),
+            &p,
+            80,
+        );
+        assert_eq!(
+            text,
+            "* x-plan\n  plan_digest: sha256:abc\n-> next: check the ledger\n-> next: a\n-> next: b"
+        );
+        let text = success_text(
+            "x.plan",
+            &serde_json::json!({"apply_command": "x-apply", "plan_digest": "sha256:abc"}),
+            &p,
+            80,
+        );
+        assert_eq!(
+            text,
+            "* x-plan\n-> next: moai x-apply <same arguments>\n  --plan-digest sha256:abc"
+        );
+    }
+
+    /// An empty or null result reads as the title and the done wording alone.
+    #[test]
+    fn an_empty_result_reads_the_title_and_done() {
+        let p = crate::ui::Painter::plain();
+        assert_eq!(
+            success_text("x.apply", &serde_json::json!({}), &p, 80),
+            "* x-apply\ndone"
+        );
+        assert_eq!(
+            success_text("x.apply", &serde_json::json!(null), &p, 80),
+            "* x-apply\ndone"
+        );
+    }
+
+    /// The no-brace property: the layout adds no brace and never quotes a value, under the
+    /// plain painter and under a colored one alike, so the screen never reads as JSON.
+    #[test]
+    fn the_success_text_never_reads_as_json() {
+        let value = serde_json::json!({"provider": "glm", "keys": ["a", "b"], "cards": [
+            {"name": "C-1", "state": "draft"}], "next": "run key-list",
+            "deep": {"x": {"y": 1}}});
+        for p in [
+            crate::ui::Painter::plain(),
+            crate::ui::Painter {
+                color: true,
+                unicode: true,
+                lang: Lang::En,
+            },
+        ] {
+            let text = success_text("key.list", &value, &p, 80);
+            assert!(!text.contains('{'), "{text}");
+            assert!(!text.contains('"'), "{text}");
+        }
+    }
+
+    /// The plain painter keeps the success text all-ASCII with no escape anywhere.
+    #[test]
+    fn the_plain_painter_keeps_the_success_text_ascii() {
+        let p = crate::ui::Painter::plain();
+        let value = serde_json::json!({"provider": "glm", "keys": ["a", "b"], "cards": [
+            {"name": "C-1", "state": "draft"}, {"name": "C-2", "state": "open"}],
+            "next": "run key-list", "deep": {"x": {"y": 1}}});
+        let text = success_text("key.list", &value, &p, 60);
+        assert!(text.is_ascii(), "{text}");
+        assert!(!text.contains('\x1b'), "{text}");
     }
 }

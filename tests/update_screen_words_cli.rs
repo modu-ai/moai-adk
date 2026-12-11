@@ -474,18 +474,9 @@ mod terminal {
                 ),
             ));
         }
-        for (case, args, env) in [
-            ("--json at a terminal", &["update", "--json"][..], &[][..]),
-            (
-                "quiet at a terminal",
-                &["update"][..],
-                &[("MOAI_OUTPUT", "quiet")][..],
-            ),
-        ] {
-            let seen = watched(&fx, args, &fx.home, env).run();
-            assert_eq!(seen.code, Some(0), "{case}: {}", seen.text);
-            outputs.push((case.to_string(), seen.text));
-        }
+        let seen = watched(&fx, &["update", "--json"], &fx.home, &[]).run();
+        assert_eq!(seen.code, Some(0), "--json at a terminal: {}", seen.text);
+        outputs.push(("--json at a terminal".to_string(), seen.text));
         for (case, text) in outputs {
             // The envelope is there, so the run drew its answer.
             assert!(text.contains("\"ok\":true"), "{case}: {text}");
@@ -495,6 +486,15 @@ mod terminal {
                 }
             }
         }
+        // SPEC-20261210-tty-success-text D-3: `MOAI_OUTPUT=quiet` at a terminal prints no human
+        // text at all, so there is no envelope to find and no notice line either.
+        let quiet = watched(&fx, &["update"], &fx.home, &[("MOAI_OUTPUT", "quiet")]).run();
+        assert_eq!(quiet.code, Some(0), "quiet at a terminal: {}", quiet.text);
+        assert!(
+            quiet.text.trim().is_empty(),
+            "quiet at a terminal: {}",
+            quiet.text
+        );
     }
 
     /// REQ-4: `moai update --confirm` at a terminal, with no question before it, leaves a routing
