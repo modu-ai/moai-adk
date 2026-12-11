@@ -569,7 +569,7 @@ mod update {
         fs::create_dir_all(launcher.parent().unwrap()).unwrap();
         fs::write(
             &launcher,
-            r#"{"launcher":{"models":{"claude":{"model":"claude-opus-5-5","effort":"high"}}}}"#,
+            r#"{"launcher":{"role_access":"prompt","models":{"claude":{"model":"claude-opus-5-5","effort":"high"}}}}"#,
         )
         .unwrap();
         // Receipts carry second-resolution timestamps.

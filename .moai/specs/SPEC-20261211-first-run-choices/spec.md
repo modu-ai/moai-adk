@@ -52,7 +52,7 @@ approval:
 
 ## Scope
 
-- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/main.rs`(`--permissions` 도움말 주석 한 문장만)와 `tests/fixtures/help/*.txt`, `skills/moai/references/internal/interview.md`(질문은 인터뷰가 아니라 모델 단계에서 물어 이번에는 고치지 않아요), `tests/update_first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`·`tests/launcher_permissions_setting.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
+- write: `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/main.rs`(`--permissions` 도움말 주석 한 문장만)와 `tests/fixtures/help/*.txt`, `skills/moai/references/internal/interview.md`(질문은 인터뷰가 아니라 모델 단계에서 물어 이번에는 고치지 않아요), `tests/update_first_run_access_cli.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_retire_role_flags.rs`·`tests/launcher_permissions_setting.rs`·`tests/launcher_settings_receipt.rs`·`tests/models_revert_cli.rs`·`tests/update_command_cli.rs`·`tests/participation_cli.rs`(질문 하나가 더 붙은 모델 단계의 답과 glm의 `auto` 단언만 고쳐요), `docs-site/src/content/docs/start/first-run.md`, `docs-site/src/content/docs/setup/sessions.md`, 그리고 `ko`·`ja`·`zh` 아래 같은 두 쪽
 
 ## Plan
 

@@ -985,7 +985,7 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
             argv.push("auto".into());
         }
         Access::Full => {
-            notes.push("--dangerously-skip-permissions: every tool call runs without a permission prompt (the default of `moai glm` since user decision 2026-11-24, or launcher.role_access full on `moai cc`; keep prompts with --permissions, pick auto on `moai cc` with launcher.role_access auto)");
+            notes.push("--dangerously-skip-permissions: every tool call runs without a permission prompt (the default of `moai glm` since user decision 2026-11-24, or launcher.role_access full for every launch without a role flag; keep prompts with --permissions, pick auto on `moai cc` with launcher.role_access auto)");
             argv.push("--dangerously-skip-permissions".into());
         }
         // A role session without a flag (`--permissions`, `prompt`, the legacy `session`
