@@ -213,7 +213,7 @@ impl CompilerFixture {
         if !build_script.is_empty() {
             std::fs::write(self.source.join("build.rs"), build_script).unwrap();
         }
-        let mut command = std::process::Command::new(&cargo);
+        let mut command = crate::scratch_cargo::cargo_at(&cargo);
         command
             .args(["generate-lockfile", "--offline"])
             .current_dir(&self.source);

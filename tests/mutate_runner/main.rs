@@ -3,6 +3,10 @@
 //! core pieces on this host. The `mutate_*_test` modules are the ports of the
 //! deleted Python test modules (their method-by-method table is in the SPEC
 //! Result).
+// The one place a test starts cargo on a scratch crate (tests/test_scratch_cargo.rs).
+#[path = "../common/cargo.rs"]
+mod scratch_cargo;
+
 mod mutate_compiler_test;
 mod mutate_deadline_test;
 mod mutate_gitlink_test;
