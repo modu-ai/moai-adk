@@ -1,9 +1,11 @@
 ---
 id: SPEC-20261211-verdict-receipt-required
 title: "card verdict refuses a tier 1 or 2 PASS that cites no passing receipt"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+branch: spec/verdict-receipt-required-20261211
+approval: {by: user, at: 2026-12-11, basis: "사용자 결정(C-1000 SPEC 승인, 2026-12-11 21:57 KST; 리더 USER-DECISION 노트 14630, 결정 로그 239행)", digest: "sha256:b1442521c3deadd1d5b0dc300941a66c431371e875d2d8de95bb6a651cdfcd91"}
 ---
 
 # card verdict refuses a tier 1 or 2 PASS that cites no passing receipt
