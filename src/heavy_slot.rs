@@ -478,6 +478,269 @@ fn waiting_stamp(front: bool, ns: u128) -> u128 {
     }
 }
 
+/// The class of a waiting file, in the two digits after `00` at the start of its 20-digit arrival
+/// part. The landing keeps `0000` and its microsecond stamp, a card priority p0 to p2 takes
+/// `0010` to `0030` and the arrival in microseconds, and a waiter without a rank keeps the
+/// nanosecond stamp, which starts `01`. Names sort as plain text, so a smaller class is served
+/// first and a class keeps the arrival order inside it. The digits 01 to 09 stay free for a
+/// later explicit mark, and the units digit of a class is where a size rank can go later.
+#[cfg(unix)]
+const CLASS_LANDING: u8 = 0;
+/// The class of a card with priority p0.
+#[cfg(unix)]
+const CLASS_P0: u8 = 10;
+/// The class of a card with priority p1.
+#[cfg(unix)]
+const CLASS_P1: u8 = 20;
+/// The class of a card with priority p2.
+#[cfg(unix)]
+const CLASS_P2: u8 = 30;
+
+/// One more than the largest arrival, in microseconds, that fits the sixteen digits after the
+/// class (10^16). A later arrival, which no clock gives for thousands of years, keeps the
+/// unranked name.
+#[cfg(unix)]
+const ARRIVAL_US_LIMIT: u128 = 10_000_000_000_000_000;
+
+/// How long a waiter with a lower priority, or none, waits before it takes the p0 place, in
+/// seconds. The value is provisional: the cap measurement of the same card replaces it with the
+/// measured queue turn. A debug build can inject another value in a later step.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+const AGE_CAP_SECS: u64 = 600;
+
+/// The class a card priority label gives: `p0`, `p1` and `p2` rank; `p3`, anything else and an
+/// empty label do not.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold and card-choice steps of the same card
+fn priority_class(label: &str) -> Option<u8> {
+    match label {
+        "p0" => Some(CLASS_P0),
+        "p1" => Some(CLASS_P1),
+        "p2" => Some(CLASS_P2),
+        _ => None,
+    }
+}
+
+/// The label `status` shows for a class: `landing`, `p0`, `p1` or `p2`; none for any other.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the status step of the same card
+fn class_label(class: u8) -> Option<&'static str> {
+    match class {
+        CLASS_LANDING => Some("landing"),
+        CLASS_P0 => Some("p0"),
+        CLASS_P1 => Some("p1"),
+        CLASS_P2 => Some("p2"),
+        _ => None,
+    }
+}
+
+/// The arrival part of a waiting file name for a waiter that arrived at `ns` (nanoseconds since
+/// the epoch), and the name `<arrival>-<pid>-<end>`. The landing (`front`) keeps its microsecond
+/// stamp, whatever its class; a card priority (`class` p0 to p2) puts its class and the arrival
+/// in microseconds in front of the rest, so it sorts ahead of every unranked name and keeps the
+/// arrival order inside its class; anything else keeps today's nanosecond name.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+fn waiting_name(front: bool, class: Option<u8>, ns: u128, pid: u32, end: usize) -> String {
+    let us = ns / 1_000;
+    let stamp = match class {
+        _ if front => waiting_stamp(true, ns),
+        Some(c @ (CLASS_P0 | CLASS_P1 | CLASS_P2)) if us < ARRIVAL_US_LIMIT => {
+            u128::from(c) * ARRIVAL_US_LIMIT + us
+        }
+        _ => waiting_stamp(false, ns),
+    };
+    format!("{stamp:020}-{pid}-{end}")
+}
+
+/// The class a waiting file name carries: the landing (`0000`), p0, p1 or p2; `None` for an
+/// unranked name (nanosecond stamp) and for any name that is not 20 digits first or whose class
+/// digits are none of these.
+#[cfg(unix)]
+fn waiter_class(name: &str) -> Option<u8> {
+    let first = name.split('-').next()?;
+    if first.len() != 20 || !first.bytes().all(|b| b.is_ascii_digit()) || !first.starts_with("00") {
+        return None;
+    }
+    first[2..4]
+        .parse::<u8>()
+        .ok()
+        .filter(|c| matches!(*c, CLASS_LANDING | CLASS_P0 | CLASS_P1 | CLASS_P2))
+}
+
+/// The name of a waiting file `name` once its waiter takes the p0 place: the p0 class, the
+/// waiter's own first arrival `arrival_us` (microseconds) and its own pid and end. `None` when
+/// the name is not `<20 digits>-<pid>-<end>`, when the waiter is the landing or already p0, and
+/// when the arrival does not fit sixteen digits. The waiter passes the newer p0 waiters and every
+/// unranked one and stays behind an older p0 waiter.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+fn aged_name(name: &str, arrival_us: u128) -> Option<String> {
+    if arrival_us >= ARRIVAL_US_LIMIT || matches!(waiter_class(name), Some(c) if c <= CLASS_P0) {
+        return None;
+    }
+    let (first, rest) = name.split_once('-')?;
+    let mut tail = rest.split('-');
+    let (pid, end) = (tail.next()?, tail.next()?);
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    if first.len() != 20 || !digits(first) || !digits(pid) || !digits(end) || tail.next().is_some()
+    {
+        return None;
+    }
+    let stamp = u128::from(CLASS_P0) * ARRIVAL_US_LIMIT + arrival_us;
+    Some(format!("{stamp:020}-{pid}-{end}"))
+}
+
+/// Whether a waiter of `class` that has waited `waited_secs` takes the p0 place now: it has
+/// waited at least `cap` seconds, and it is neither the landing nor p0 already.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+fn should_age(class: Option<u8>, waited_secs: u64, cap: u64) -> bool {
+    waited_secs >= cap && !matches!(class, Some(c) if c <= CLASS_P0)
+}
+
+/// The card a ranked caller queues for: its name (`C-<number>`) and the class its priority gives.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold and card-choice steps of the same card
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardRank {
+    /// The card's name, `C-<number>`.
+    card: String,
+    /// The class of the card's priority: [`CLASS_P0`], [`CLASS_P1`] or [`CLASS_P2`].
+    class: u8,
+}
+
+/// One reservation of the ledger that a card choice reads: the card, its priority label and the
+/// worktree the reservation names.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the card-choice step of the same card
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CardRow {
+    card: i64,
+    priority: String,
+    worktree: PathBuf,
+}
+
+/// The number in a priority label (`p0` is 0); a label that is not `p<digits>` sorts last.
+#[cfg(unix)]
+fn priority_number(label: &str) -> u8 {
+    label
+        .strip_prefix('p')
+        .and_then(|n| n.parse::<u8>().ok())
+        .unwrap_or(u8::MAX)
+}
+
+/// The rank of the caller whose worktree is `worktree`, from the reservation `rows`: among the
+/// rows whose stored worktree is the same folder (each is resolved, so a link, a trailing dot or
+/// a spelling through another path still matches; a path that cannot be resolved matches
+/// nothing), the lowest priority number, then the lowest card number. `None` when no row matches,
+/// when `worktree` cannot be resolved, and when the best card has no rank (p3, or a label that
+/// cannot be read). Reads the file system only to resolve paths.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the card-choice step of the same card
+fn pick_card_rank(rows: &[CardRow], worktree: &Path) -> Option<CardRank> {
+    let root = std::fs::canonicalize(worktree).ok()?;
+    let best = rows
+        .iter()
+        .filter(|r| std::fs::canonicalize(&r.worktree).is_ok_and(|p| p == root))
+        .min_by_key(|r| (priority_number(&r.priority), r.card))?;
+    Some(CardRank {
+        card: format!("C-{}", best.card),
+        class: priority_class(&best.priority)?,
+    })
+}
+
+/// What a waiting file's note says about the card behind its waiter: the card's name and the
+/// class of its priority. Either is `None` when the note has none (an unranked waiter, the
+/// landing, a key of the wrong type).
+#[cfg(unix)]
+#[allow(dead_code)] // used by the status step of the same card
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RankNote {
+    card: Option<String>,
+    class: Option<u8>,
+}
+
+/// [`queue_note`], with the card and its priority label added when the caller has a rank. Without
+/// a rank, and for a class that is no card priority, the bytes are exactly those of
+/// [`queue_note`]; a reader that knows nothing of the rank reads the project and the landing
+/// flag as it always did.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the hold step of the same card
+fn queue_note_ranked(project: Option<&str>, landing: bool, rank: Option<&CardRank>) -> String {
+    let Some((rank, label)) = rank.and_then(|r| class_label(r.class).map(|l| (r, l))) else {
+        return queue_note(project, landing);
+    };
+    if rank.class == CLASS_LANDING {
+        return queue_note(project, landing);
+    }
+    format!(
+        "{}\n",
+        serde_json::json!({
+            "project": project.unwrap_or(""),
+            "landing": landing,
+            "card": rank.card,
+            "priority": label,
+        })
+    )
+}
+
+/// The rank a note holds. `None` for a note that cannot be read (empty, not JSON, not an
+/// object): its waiter may still be writing it. A readable note without a rank gives a
+/// [`RankNote`] with no card and no class.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the status step of the same card
+fn parse_rank_note(bytes: &[u8]) -> Option<RankNote> {
+    let value = serde_json::from_slice::<Value>(bytes).ok()?;
+    value.as_object()?;
+    Some(RankNote {
+        card: value
+            .get("card")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
+        class: value
+            .get("priority")
+            .and_then(Value::as_str)
+            .and_then(priority_class),
+    })
+}
+
+/// What `status` tells of one waiter: its priority label (`landing`, `p0` to `p2`, none for an
+/// unranked one), the reason for its place in a sentence, and whether it was moved up. The
+/// priority comes from the name, which is right even when the note is empty; the card comes from
+/// the note. A waiter is moved up when its name says p0 and its note says another priority or
+/// none; a note that cannot be read (`None`) never says so.
+#[cfg(unix)]
+#[allow(dead_code)] // used by the status step of the same card
+fn waiter_view(name: &str, note: Option<&RankNote>) -> (Option<&'static str>, String, bool) {
+    let class = waiter_class(name);
+    let priority = class.and_then(class_label);
+    let aged = class == Some(CLASS_P0) && note.is_some_and(|n| n.class != Some(CLASS_P0));
+    let card = note.and_then(|n| n.card.as_deref());
+    let reason = if class == Some(CLASS_LANDING) {
+        "queued as the landing, ahead of every other waiter".to_string()
+    } else if aged {
+        let who = card.unwrap_or("this waiter");
+        let was = match note.and_then(|n| n.class).and_then(class_label) {
+            Some(label) => format!("priority {label}"),
+            None => "no card priority".to_string(),
+        };
+        format!(
+            "{who} had {was} and waited past the age cap; it queues in the p0 place and keeps its arrival order"
+        )
+    } else if let Some(label) = priority {
+        let who = card.unwrap_or("its card");
+        format!(
+            "{who} has priority {label}: it queues ahead of lower priorities and in arrival order within its own"
+        )
+    } else {
+        "no card priority: it queues in arrival order behind every ranked waiter".to_string()
+    };
+    (priority, reason, aged)
+}
+
 /// The pid a waiting file names (`<digits>-<pid>` or `<digits>-<pid>-<max>`); `None` for any
 /// other name, a pid outside `1..=i32::MAX`, or empty parts. A name that is not a waiter's own
 /// is never cleaned up.
@@ -572,19 +835,25 @@ fn long_wait_secs() -> u64 {
 
 /// The seconds a waiting file `name` has waited at `now_ns` (nanoseconds since the epoch), from
 /// the arrival stamp its name starts with: nanoseconds, or microseconds for the front place
-/// ([`waiting_stamp`]; a stamp below 10^17 is the microsecond one). `None` when the name does
-/// not start with digits.
+/// ([`waiting_stamp`]; a stamp below 10^17 is the microsecond one). A name with a card priority
+/// class ([`waiter_class`]: p0 to p2) holds its arrival in microseconds in its last sixteen
+/// digits, which an aged waiter keeps from its first arrival. `None` when the name does not
+/// start with digits.
 #[cfg(unix)]
 pub fn waiter_wait_secs(name: &str, now_ns: u128) -> Option<u64> {
     let first = name.split('-').next()?;
     if first.is_empty() || !first.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let stamp: u128 = first.parse().ok()?;
-    let arrived_ns = if stamp >= 100_000_000_000_000_000 {
-        stamp
+    let arrived_ns = if matches!(waiter_class(name), Some(CLASS_P0 | CLASS_P1 | CLASS_P2)) {
+        first[4..].parse::<u128>().ok()?.saturating_mul(1_000)
     } else {
-        stamp.saturating_mul(1_000)
+        let stamp: u128 = first.parse().ok()?;
+        if stamp >= 100_000_000_000_000_000 {
+            stamp
+        } else {
+            stamp.saturating_mul(1_000)
+        }
     };
     u64::try_from(now_ns.saturating_sub(arrived_ns) / 1_000_000_000).ok()
 }
@@ -6066,5 +6335,468 @@ mod follow_up_tests {
         // A shorter wish stays.
         assert_eq!(run_limit(Some(s(60)), cap), s(60));
         assert_eq!(run_limit(Some(s(900)), cap), s(900));
+    }
+}
+
+/// The pure layer of the card priority of a waiting file: the class a priority gives its name,
+/// the readers of that name and of the note, the age step and the card choice. No slot folder is
+/// touched here; the slot rules read the same three digit-only name parts as before.
+#[cfg(all(test, unix))]
+mod priority_tests {
+    use super::sys::{my_slots, waiter_max};
+    use super::{
+        aged_name, class_label, parse_queue_note, parse_rank_note, pick_card_rank, priority_class,
+        queue_note, queue_note_ranked, should_age, waiter_class, waiter_pid, waiter_view,
+        waiter_wait_secs, waiting_name, waiting_stamp, CardRank, CardRow, QueueNote, RankNote,
+        AGE_CAP_SECS, CLASS_LANDING, CLASS_P0, CLASS_P1, CLASS_P2,
+    };
+    use std::path::Path;
+
+    /// A fixed arrival in nanoseconds (19 digits, as the clock gives it today) and one millisecond.
+    const T: u128 = 1_795_747_522_123_456_789;
+    const MS: u128 = 1_000_000;
+
+    fn ranked(class: u8, at: u128, pid: u32, end: usize) -> String {
+        waiting_name(false, Some(class), at, pid, end)
+    }
+
+    fn card(id: u32) -> String {
+        format!("C-{id}")
+    }
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// A p0 waiter that arrived after a lower-priority one still sorts first, a class keeps the
+    /// arrival order inside it, and the landing stays ahead of every class.
+    #[test]
+    fn u1_a_priority_name_sorts_by_class_then_arrival_and_ahead_of_an_unranked_arrival() {
+        // The order of the classes and the free digits 01 to 09 are checked at compile time.
+        const {
+            assert!(CLASS_LANDING < CLASS_P0 && CLASS_P0 < CLASS_P1 && CLASS_P1 < CLASS_P2);
+            assert!(CLASS_P0 > 9);
+        }
+        let unranked = waiting_name(false, None, T, 7, 2);
+        let p2 = ranked(CLASS_P2, T + MS, 8, 2);
+        let p1 = ranked(CLASS_P1, T + 2 * MS, 9, 2);
+        let p0 = ranked(CLASS_P0, T + 3 * MS, 10, 2);
+        let p0_later = ranked(CLASS_P0, T + 4 * MS, 11, 2);
+        let landing = waiting_name(true, Some(CLASS_P0), T + 5 * MS, 12, 3);
+        // The p0 waiter arrived after the unranked one and still sorts ahead of it.
+        assert!(p0 < unranked, "{p0} {unranked}");
+        let mut order = vec![
+            unranked.clone(),
+            p2.clone(),
+            p1.clone(),
+            p0.clone(),
+            p0_later.clone(),
+            landing.clone(),
+        ];
+        order.sort();
+        assert_eq!(
+            order,
+            vec![
+                landing.clone(),
+                p0.clone(),
+                p0_later,
+                p1.clone(),
+                p2.clone(),
+                unranked.clone()
+            ]
+        );
+        // The exact shape: class digits, then the arrival in microseconds, then pid and end.
+        assert_eq!(p0, format!("0010{:016}-10-2", (T + 3 * MS) / 1_000));
+        assert_eq!(p1, format!("0020{:016}-9-2", (T + 2 * MS) / 1_000));
+        assert_eq!(p2, format!("0030{:016}-8-2", (T + MS) / 1_000));
+        // The unranked name and the landing name are the names of today.
+        assert_eq!(unranked, format!("{T:020}-7-2"));
+        assert_eq!(
+            landing,
+            format!("{:020}-12-3", waiting_stamp(true, T + 5 * MS))
+        );
+        assert!(landing.starts_with("0000"), "{landing}");
+        // An arrival too late for sixteen digits, and a class that is no card priority, give
+        // the unranked name; the last microsecond that fits still ranks.
+        let limit_ns: u128 = 10_000_000_000_000_000_000;
+        assert_eq!(
+            waiting_name(false, Some(CLASS_P0), limit_ns, 5, 1),
+            format!("{limit_ns:020}-5-1")
+        );
+        assert_eq!(
+            waiting_name(false, Some(CLASS_P0), limit_ns - 1_000, 5, 1),
+            "00109999999999999999-5-1"
+        );
+        for class in [CLASS_LANDING, 5, 40] {
+            assert_eq!(
+                waiting_name(false, Some(class), T, 5, 1),
+                format!("{T:020}-5-1"),
+                "class {class}"
+            );
+        }
+    }
+
+    /// The labels of the card priorities, the class digits of a name, and what is no class.
+    #[test]
+    fn u2_a_label_gives_its_class_and_a_name_gives_its_class_back() {
+        for (label, want) in [("p0", CLASS_P0), ("p1", CLASS_P1), ("p2", CLASS_P2)] {
+            assert_eq!(priority_class(label), Some(want), "{label}");
+            assert_eq!(class_label(want), Some(label), "{want}");
+        }
+        for label in [
+            "p3", "p4", "P0", "p", "", "p00", " p0", "0", "landing", "p-1",
+        ] {
+            assert_eq!(priority_class(label), None, "{label:?}");
+        }
+        assert_eq!(class_label(CLASS_LANDING), Some("landing"));
+        for class in [1, 5, 9, 11, 40, 255] {
+            assert_eq!(class_label(class), None, "{class}");
+        }
+        // The class a name carries.
+        assert_eq!(waiter_class(&ranked(CLASS_P0, T, 1, 2)), Some(CLASS_P0));
+        assert_eq!(waiter_class(&ranked(CLASS_P1, T, 1, 2)), Some(CLASS_P1));
+        assert_eq!(waiter_class(&ranked(CLASS_P2, T, 1, 2)), Some(CLASS_P2));
+        assert_eq!(
+            waiter_class(&waiting_name(true, None, T, 1, 2)),
+            Some(CLASS_LANDING)
+        );
+        assert_eq!(
+            waiter_class("00000000000000000001-42-3"),
+            Some(CLASS_LANDING),
+            "an older front name"
+        );
+        assert_eq!(waiter_class(&waiting_name(false, None, T, 1, 2)), None);
+        for bad in [
+            "",
+            "x",
+            "-1-2",
+            "0010-1-2",
+            "0010179574752212345-1-2",
+            "001017957475221234567-1-2",
+            "00501795747522123456-1-2",
+            "00011795747522123456-1-2",
+            "0010179574752212345x-1-2",
+            "01795747522123456789-1-2",
+        ] {
+            assert_eq!(waiter_class(bad), None, "{bad:?}");
+        }
+    }
+
+    /// The note: today's bytes without a rank, two more keys with one, and readers that tell a
+    /// readable note without a rank from one that cannot be read.
+    #[test]
+    fn u3_a_ranked_note_adds_the_card_and_priority_and_an_unranked_note_is_todays_bytes() {
+        let key = Some("moai-adk-abc123");
+        for landing in [false, true] {
+            assert_eq!(
+                queue_note_ranked(key, landing, None),
+                queue_note(key, landing)
+            );
+            assert_eq!(
+                queue_note_ranked(None, landing, None),
+                queue_note(None, landing)
+            );
+        }
+        for class in [CLASS_P0, CLASS_P1, CLASS_P2] {
+            let rank = CardRank {
+                card: card(12),
+                class,
+            };
+            let note = queue_note_ranked(key, false, Some(&rank));
+            assert!(
+                note.ends_with('\n') && note.lines().count() == 1,
+                "{note:?}"
+            );
+            // A reader that knows nothing of the rank reads what it always read.
+            assert_eq!(
+                parse_queue_note(note.as_bytes()),
+                QueueNote {
+                    project: key.map(str::to_string),
+                    landing: false
+                }
+            );
+            assert_eq!(
+                parse_rank_note(note.as_bytes()),
+                Some(RankNote {
+                    card: Some(card(12)),
+                    class: Some(class)
+                })
+            );
+        }
+        // A class that is no card priority writes no rank.
+        for class in [CLASS_LANDING, 5, 40] {
+            let rank = CardRank {
+                card: card(1),
+                class,
+            };
+            assert_eq!(
+                queue_note_ranked(key, false, Some(&rank)),
+                queue_note(key, false),
+                "class {class}"
+            );
+        }
+        // A readable note with no rank is a note without a card; an unreadable one is none.
+        let plain = Some(RankNote {
+            card: None,
+            class: None,
+        });
+        assert_eq!(parse_rank_note(queue_note(key, true).as_bytes()), plain);
+        assert_eq!(parse_rank_note(br#"{"card":5,"priority":9}"#), plain);
+        assert_eq!(parse_rank_note(br#"{"card":"","priority":"p3"}"#), plain);
+        assert_eq!(
+            parse_rank_note(br#"{"card":"C-3"}"#),
+            Some(RankNote {
+                card: Some(card(3)),
+                class: None
+            })
+        );
+        for bad in [&b""[..], b"  ", b"not json", b"[]", b"7", b"null"] {
+            assert_eq!(parse_rank_note(bad), None, "{bad:?}");
+        }
+    }
+
+    /// What `status` says of a waiter: the priority from the name, the card from the note, and
+    /// whether the waiter was moved up.
+    #[test]
+    fn u3_the_status_view_reads_the_priority_from_the_name_and_the_card_from_the_note() {
+        let unranked = waiting_name(false, None, T, 7, 2);
+        let landing = waiting_name(true, None, T, 9, 3);
+        let note = |id: u32, class: u8| {
+            Some(RankNote {
+                card: Some(card(id)),
+                class: Some(class),
+            })
+        };
+        let plain = Some(RankNote {
+            card: None,
+            class: None,
+        });
+        for (class, label, id) in [
+            (CLASS_P0, "p0", 12),
+            (CLASS_P1, "p1", 13),
+            (CLASS_P2, "p2", 14),
+        ] {
+            let (priority, reason, aged) =
+                waiter_view(&ranked(class, T, 8, 2), note(id, class).as_ref());
+            assert_eq!(priority, Some(label));
+            assert!(reason.contains(&card(id)), "{reason}");
+            assert!(reason.contains(label), "{reason}");
+            assert!(!aged, "{label}");
+        }
+        let (priority, reason, aged) = waiter_view(&unranked, plain.as_ref());
+        assert_eq!(priority, None);
+        assert!(reason.contains("arrival order"), "{reason}");
+        assert!(!aged);
+        let (priority, reason, aged) = waiter_view(&landing, plain.as_ref());
+        assert_eq!(priority, Some("landing"));
+        assert!(reason.contains("landing"), "{reason}");
+        assert!(!aged);
+        // A waiter moved up: the name says p0, the note says what it was.
+        let moved = aged_name(&unranked, T / 1_000).unwrap();
+        let (priority, reason, aged) = waiter_view(&moved, plain.as_ref());
+        assert_eq!(priority, Some("p0"));
+        assert!(reason.contains("age cap"), "{reason}");
+        assert!(aged);
+        let moved = aged_name(&ranked(CLASS_P2, T, 8, 2), T / 1_000).unwrap();
+        let (priority, reason, aged) = waiter_view(&moved, note(30, CLASS_P2).as_ref());
+        assert_eq!(priority, Some("p0"));
+        assert!(
+            reason.contains(&card(30)) && reason.contains("p2") && reason.contains("age cap"),
+            "{reason}"
+        );
+        assert!(aged);
+        // A note that cannot be read: the priority still comes from the name, no card, not aged.
+        let (priority, reason, aged) = waiter_view(&ranked(CLASS_P0, T, 8, 2), None);
+        assert_eq!(priority, Some("p0"));
+        assert!(!reason.contains("C-"), "{reason}");
+        assert!(!aged);
+        assert_eq!(waiter_view(&unranked, None).0, None);
+    }
+
+    /// The slot rules read the three digit-only parts of a name as before: the pid, the end, the
+    /// handout of slots and the text order of the waiters.
+    #[test]
+    fn u4_a_priority_name_keeps_the_name_shape_so_the_slot_rules_read_it_unchanged() {
+        for (name, pid, end) in [
+            (ranked(CLASS_P0, T, 41, 2), 41, 2),
+            (ranked(CLASS_P1, T, 42, 3), 42, 3),
+            (ranked(CLASS_P2, T, 43, 1), 43, 1),
+            (
+                aged_name(&waiting_name(false, None, T, 44, 2), T / 1_000).unwrap(),
+                44,
+                2,
+            ),
+            (waiting_name(false, None, T, 45, 2), 45, 2),
+            (waiting_name(true, None, T, 46, 3), 46, 3),
+        ] {
+            let parts: Vec<&str> = name.split('-').collect();
+            assert_eq!(parts.len(), 3, "{name}");
+            assert_eq!(parts[0].len(), 20, "{name}");
+            assert!(
+                parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit())),
+                "{name}"
+            );
+            assert_eq!(waiter_pid(&name), Some(i64::from(pid)), "{name}");
+            assert_eq!(waiter_max(&name), Some(end), "{name}");
+        }
+        // The handout works on the text order: a narrow p0 waiter (`--max 1`) that arrived after
+        // an unranked one sorts ahead of it, keeps slot 0 for itself and leaves slot 1.
+        let narrow_p0 = ranked(CLASS_P0, T + MS, 7, 1);
+        let wide = waiting_name(false, None, T, 8, 2);
+        assert!(narrow_p0 < wide);
+        let live = names(&[&narrow_p0, &wide]);
+        assert_eq!(my_slots(vec![0, 1], &live, &wide), vec![1]);
+        assert_eq!(my_slots(vec![0], &live, &narrow_p0), vec![0]);
+        // The landing stays ahead of a p0 waiter, so it takes the one free slot first.
+        let landing = waiting_name(true, Some(CLASS_P0), T + MS, 9, 3);
+        let live = names(&[&landing, &narrow_p0]);
+        assert_eq!(my_slots(vec![0], &live, &narrow_p0), Vec::<usize>::new());
+        assert_eq!(my_slots(vec![0], &live, &landing), vec![0]);
+    }
+
+    /// The age step: the class a waiter takes, what stays of its name, who it passes, and when
+    /// it is due.
+    #[test]
+    fn u5_an_aged_waiter_takes_the_p0_class_with_its_own_arrival_pid_and_end() {
+        let us = T / 1_000;
+        let unranked = waiting_name(false, None, T, 7, 2);
+        assert_eq!(aged_name(&unranked, us), Some(ranked(CLASS_P0, T, 7, 2)));
+        for class in [CLASS_P1, CLASS_P2] {
+            let name = ranked(class, T, 8, 3);
+            assert_eq!(aged_name(&name, us), Some(ranked(CLASS_P0, T, 8, 3)));
+        }
+        // Behind a p0 waiter that arrived earlier, ahead of one that arrived later and of every
+        // unranked waiter, an earlier one included.
+        let older = ranked(CLASS_P0, T - MS, 20, 2);
+        let newer = ranked(CLASS_P0, T + MS, 21, 2);
+        let aged = aged_name(&unranked, us).unwrap();
+        assert!(older < aged && aged < newer, "{older} {aged} {newer}");
+        assert!(aged < waiting_name(false, None, T - 10 * MS, 22, 2));
+        // The landing and a p0 waiter are never touched, and a name that is not a waiter's own
+        // gives nothing.
+        assert_eq!(aged_name(&ranked(CLASS_P0, T, 7, 2), us), None);
+        assert_eq!(aged_name(&waiting_name(true, None, T, 7, 2), us), None);
+        for bad in [
+            "",
+            "abc-1-2",
+            "01795747522123456789-7",
+            "01795747522123456789-7-2-9",
+            "01795747522123456789-x-2",
+            "1795747522123456789-7-2",
+        ] {
+            assert_eq!(aged_name(bad, us), None, "{bad:?}");
+        }
+        // The arrival must fit sixteen digits: the last one does, the next does not.
+        let limit_us: u128 = 10_000_000_000_000_000;
+        assert_eq!(aged_name(&unranked, limit_us), None);
+        assert_eq!(
+            aged_name(&unranked, limit_us - 1),
+            Some("00109999999999999999-7-2".to_string())
+        );
+        // Due at the cap and after it, not one second before; never for the landing or p0.
+        const { assert!(AGE_CAP_SECS > 0) };
+        for class in [None, Some(CLASS_P1), Some(CLASS_P2)] {
+            assert!(
+                !should_age(class, AGE_CAP_SECS - 1, AGE_CAP_SECS),
+                "{class:?}"
+            );
+            assert!(should_age(class, AGE_CAP_SECS, AGE_CAP_SECS), "{class:?}");
+            assert!(
+                should_age(class, AGE_CAP_SECS + 1, AGE_CAP_SECS),
+                "{class:?}"
+            );
+        }
+        for class in [Some(CLASS_LANDING), Some(CLASS_P0)] {
+            assert!(!should_age(class, u64::MAX, AGE_CAP_SECS), "{class:?}");
+        }
+        assert!(!should_age(None, 1, 2) && should_age(None, 2, 2) && should_age(None, 0, 0));
+    }
+
+    /// The wait of a priority name comes from its own arrival, an aged one from its first.
+    #[test]
+    fn u5_the_wait_of_a_priority_name_comes_from_its_own_arrival() {
+        let now_ns: u128 = 1_800_000_000_000_000_000;
+        for class in [CLASS_P0, CLASS_P1, CLASS_P2] {
+            let name = ranked(class, now_ns - 7_000_000_000, 1, 2);
+            assert_eq!(waiter_wait_secs(&name, now_ns), Some(7), "{name}");
+        }
+        let first = now_ns - 90_000_000_000;
+        let moved = aged_name(&waiting_name(false, None, first, 1, 2), first / 1_000).unwrap();
+        assert_eq!(waiter_wait_secs(&moved, now_ns), Some(90), "{moved}");
+        assert_eq!(
+            waiter_wait_secs(&ranked(CLASS_P0, now_ns + 5_000_000_000, 1, 2), now_ns),
+            Some(0)
+        );
+        // The unranked and the front names are read as before.
+        let unranked = waiting_name(false, None, now_ns - 3_000_000_000, 1, 2);
+        assert_eq!(waiter_wait_secs(&unranked, now_ns), Some(3));
+        let front = waiting_name(true, None, now_ns - 4_000_000_000, 1, 2);
+        assert_eq!(waiter_wait_secs(&front, now_ns), Some(4));
+    }
+
+    /// The card of a worktree: the best priority among the reservations whose worktree is the
+    /// root, however its path is spelled.
+    #[test]
+    fn u7_the_card_of_a_worktree_is_the_best_priority_among_the_reservations_that_name_it() {
+        let d = tempfile::tempdir().unwrap();
+        let wt = d.path().join("wt");
+        let other = d.path().join("other");
+        let sub = wt.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let link = d.path().join("link");
+        std::os::unix::fs::symlink(&wt, &link).unwrap();
+        let row = |card: i64, priority: &str, at: &Path| CardRow {
+            card,
+            priority: priority.to_string(),
+            worktree: at.to_path_buf(),
+        };
+        let rows = vec![
+            row(12, "p2", &wt),
+            row(9, "p1", &wt),
+            row(7, "p1", &link),
+            row(3, "p0", &other),
+            row(4, "p0", &sub),
+            row(5, "p0", &d.path().join("gone")),
+        ];
+        let best_p1 = Some(CardRank {
+            card: card(7),
+            class: CLASS_P1,
+        });
+        // The lowest card number of the best priority, found through a link; the card of another
+        // worktree, of a folder inside it and of a path that is gone are not its card.
+        assert_eq!(pick_card_rank(&rows, &wt), best_p1);
+        assert_eq!(pick_card_rank(&rows, &link), best_p1);
+        let mut more = rows.clone();
+        more.push(row(30, "p0", &wt));
+        more.push(row(20, "p0", &link));
+        assert_eq!(
+            pick_card_rank(&more, &wt),
+            Some(CardRank {
+                card: card(20),
+                class: CLASS_P0
+            })
+        );
+        // Nothing to find.
+        assert_eq!(pick_card_rank(&rows, &d.path().join("none")), None);
+        assert_eq!(pick_card_rank(&rows[3..], &wt), None);
+        assert_eq!(pick_card_rank(&[], &wt), None);
+        // The best of the reservations decides: a p3 card, and one whose priority cannot be read,
+        // gives no rank, and any p0 to p2 reservation passes them.
+        for priority in ["p3", "x", ""] {
+            assert_eq!(
+                pick_card_rank(&[row(1, priority, &wt)], &wt),
+                None,
+                "{priority:?}"
+            );
+            assert_eq!(
+                pick_card_rank(&[row(1, priority, &wt), row(2, "p2", &wt)], &wt),
+                Some(CardRank {
+                    card: card(2),
+                    class: CLASS_P2
+                }),
+                "{priority:?}"
+            );
+        }
     }
 }
