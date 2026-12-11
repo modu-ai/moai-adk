@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261211-land-workshop-boundary-world
 title: "land-batch check children name a world folder outside the system temp"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-11
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(C-1003 SPEC 승인, 2026-12-12 06:56 KST; 리더 USER-DECISION 노트 14670, 결정 로그 240행)", digest: "sha256:d59fd598c04e9f0ae9b671c5a9fa1b4306568bc12085c61dd6fe2351fa9c3f0d"}
 ---
 
 # land-batch check children name a world folder outside the system temp
@@ -53,6 +54,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - The variable is read by a test of the boundary suite only; a landing of a project that itself lies under a temporary root still fails there with that test's own message, as before.
 - The path of the world folder is a convention between the checker and that test: the test names the variable and asks the caller for the folder.
+
+## Interview
+
+- none: 어느 쪽으로 고칠지는 카드 본문이 두 방향(작업 폴더를 임시 폴더 밖에 두기, 검사 자식 환경에 변수 넣기)을 열어 두었고, 작업 폴더의 자리를 정한 이전 SPEC의 이유를 지키는 쪽을 골랐어요.
 
 ## Decisions
 
