@@ -439,6 +439,8 @@ fn close_refuses_and_changes_nothing() {
     }
 }
 
+// Windows cannot start the stand-in for gh, a /bin/sh script, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn close_with_a_card_marks_it_done() {
     let w = World::new();
@@ -549,6 +551,8 @@ fn fu4_close_with_a_card_runs_the_cleanup_outbox() {
     );
 }
 
+// Windows cannot start the stand-in for gh, a /bin/sh script, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn a_card_refusal_changes_nothing() {
     // `card done` refuses: the pull request is not merged.
@@ -610,6 +614,8 @@ fn ledger_sql(w: &World, sql: &str) {
 
 /// Audit B1: `card done` records a reservation refusal as a `fence_reject` event. `spec close`
 /// checks the reservation read-only first, so these refusals change no byte of the ledger.
+// Windows cannot start the stand-in for gh, a /bin/sh script, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn reservation_refusals_change_nothing() {
     let cases: [(&str, Option<&str>, &str, &str); 3] = [
@@ -658,6 +664,8 @@ fn reservation_refusals_change_nothing() {
 
 /// `card done` needs no live lease (`workflow::done`), so neither does `spec close --card`: a
 /// lease that ended is no refusal, and the card and the SPEC both close.
+// Windows cannot start the stand-in for gh, a /bin/sh script, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn an_ended_lease_does_not_stop_the_close() {
     let w = World::new();

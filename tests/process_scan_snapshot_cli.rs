@@ -90,6 +90,8 @@ fn reads_proc() -> bool {
 
 /// REQ-1: the working-folder check asks only for the cwd descriptors (`-a -d cwd`) and the
 /// open-file check is the machine listing; each runs at most once per command, cheaply.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn the_cwd_check_asks_only_cwd_descriptors_and_the_open_check_the_machine_listing() {
     if reads_proc() {
@@ -215,6 +217,7 @@ fn a_stuck_lsof_is_stopped_and_the_check_reports_unavailable() {
 // ---------------------------------------------------------------------------
 
 /// A day from now: every fixture change is older than the default window.
+#[cfg(unix)] // only the unix-only tests use it
 fn later() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -226,6 +229,7 @@ fn later() -> u64 {
 /// A synthetic repository with two merged, clean, built worktrees `a` and `b` — the removal
 /// candidates of `worktree-gc-plan`/`apply` (the worktree_gc_apply fixture, reduced) — in a
 /// temporary folder only. Never this machine's real worktrees.
+#[cfg(unix)] // only the unix-only tests use it
 struct GcFixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -233,6 +237,7 @@ struct GcFixture {
     wts: [PathBuf; 2],
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_fixture() -> GcFixture {
     let dir = tempfile::TempDir::new().unwrap();
     // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the verbatim
@@ -304,6 +309,7 @@ fn gc_fixture() -> GcFixture {
     }
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_run(fx: &GcFixture, args: &[String], stub_dir: Option<&Path>, env: &[(&str, &str)]) -> Value {
     let mut c = Command::new(MOAI_BIN);
     c.args(args)
@@ -326,6 +332,7 @@ fn gc_run(fx: &GcFixture, args: &[String], stub_dir: Option<&Path>, env: &[(&str
     })
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_plan(fx: &GcFixture, now: u64, stub_dir: Option<&Path>, env: &[(&str, &str)]) -> Value {
     let args = [
         "worktree-gc-plan".to_string(),
@@ -340,6 +347,7 @@ fn gc_plan(fx: &GcFixture, now: u64, stub_dir: Option<&Path>, env: &[(&str, &str
     v["result"].clone()
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_apply(
     fx: &GcFixture,
     now: u64,
@@ -364,6 +372,7 @@ fn gc_apply(
     v["result"].clone()
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn entry<'a>(v: &'a Value, field: &str, name: &str) -> &'a Value {
     v[field]
         .as_array()
@@ -380,6 +389,8 @@ fn entry<'a>(v: &'a Value, field: &str, name: &str) -> &'a Value {
 /// B2: the re-check right before a deletion runs its own scan and never trusts the plan's
 /// snapshot. From the second scan on the table says a process is working inside `b`: the
 /// fresh read refuses `b`; a cached one would remove it.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn the_deletion_recheck_runs_its_own_scan() {
     if reads_proc() {
@@ -442,6 +453,8 @@ fn the_deletion_recheck_runs_its_own_scan() {
 
 /// B3: an `lsof` that does not answer within its time limit is stopped, the table is unknown,
 /// and the deletion re-check refuses — the worktree stays in place.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn an_lsof_cut_off_by_the_time_limit_refuses_the_removal() {
     if reads_proc() || !cfg!(debug_assertions) {

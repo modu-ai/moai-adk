@@ -2810,6 +2810,8 @@ mod tests {
 
     /// SPEC-20261121-cheap-process-scan REQ-3: the cheap `lsof` options still see a file another
     /// process holds open and the working folder of another process (a real `lsof` or `/proc`).
+    // Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+    #[cfg(unix)]
     #[test]
     fn the_cheap_scans_still_see_a_held_file_and_a_working_folder() {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
