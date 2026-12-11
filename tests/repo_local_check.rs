@@ -1,4 +1,4 @@
-//! `tools/local_check.sh` driven by stub `cargo`/`python3`/`rustfmt`/`rustc` tools in
+//! `tools/local_check.sh` driven by stub `cargo`/`rustfmt`/`rustc` tools in
 //! temporary git repositories (SPEC-20261208-python-test-port REQ-1). The Python module this
 //! port replaces (`tests/local_check_test.py`) is deleted in the same slice. The stubs record
 //! the commands they saw, so the tests pin the step list (the script and CI cannot drift
@@ -42,11 +42,13 @@ const MISFORMATTED: &str = "\nfn   misformatted( )->u8{1}\n";
 
 /// The steps of the CI `check` job (.github/workflows/ci.yml, "Check set"), in the order the
 /// script must run them, as the `step` lines print them.
-const CI_LINUX_STEPS: [(&str, &str); 8] = [
+const CI_LINUX_STEPS: [(&str, &str); 7] = [
     ("fetch", "cargo fetch --locked"),
     (
         "test",
-        "bash -c RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast 2>&1 | tee ci-test.log; exit \"${PIPESTATUS[0]}\"",
+        // The test filter slot is empty when MOAI_LOCAL_CHECK_TEST_FILTER is unset, which
+        // leaves two spaces before the redirect.
+        "bash -c RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast  2>&1 | tee ci-test.log; exit \"${PIPESTATUS[0]}\"",
     ),
     (
         "doctest",
@@ -58,14 +60,10 @@ const CI_LINUX_STEPS: [(&str, &str); 8] = [
         "bash -c git ls-files -z -- \"*.rs\" \":!src/ops/*\" \":!experiments/*\" | xargs -0 -n 40 rustfmt --check --edition 2021",
     ),
     ("fmt-ops", "bash -c rustfmt --check --edition 2021 src/ops/*.rs"),
-    (
-        "unittest",
-        "bash -c if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"; else echo 'tools/local_check.sh: no timeout command; step unittest runs without the 3000 s bound' >&2; python3 -m unittest discover -v -s tests -p '*_test.py' 2>&1 | tee ci-unittest.log; exit \"${PIPESTATUS[0]}\"; fi",
-    ),
     ("diff-check", "git diff --check BASE...HEAD"),
 ];
 
-/// One stub behind `cargo`, `python3` and `rustfmt`: records the command and where it ran,
+/// One stub behind `cargo` and `rustfmt`: records the command and where it ran,
 /// refuses the `#3062` shape (a rule the base branch adds that a head cannot know), and
 /// exits 1 when the command names the fail label.
 const STUB_BODY: &str = r#"#!/bin/sh
@@ -109,7 +107,7 @@ fn script_source() -> PathBuf {
 
 fn write_stubs(bin: &Path, calls: &Path, where_file: &Path, fail_label: Option<&str>) {
     let fail = fail_label.unwrap_or("@none@");
-    for name in ["cargo", "python3", "rustfmt"] {
+    for name in ["cargo", "rustfmt"] {
         let body = STUB_BODY
             .replace("{NAME}", name)
             .replace("{CALLS}", &calls.to_string_lossy())
@@ -472,22 +470,6 @@ impl FakeRepo {
         lines_of(&self.slot_calls)
     }
 
-    /// The slot calls split into the python-slot lines (with `--dir`) and the cargo ones.
-    fn split_slot(&self) -> (Vec<String>, Vec<String>) {
-        let slot = self.slot_recorded();
-        let python: Vec<String> = slot
-            .iter()
-            .filter(|l| l.contains(" --dir "))
-            .cloned()
-            .collect();
-        let cargo: Vec<String> = slot
-            .iter()
-            .filter(|l| !l.contains(" --dir "))
-            .cloned()
-            .collect();
-        (python, cargo)
-    }
-
     fn head(&self) -> String {
         git_in(&self.repo, &self.root, &["rev-parse", "HEAD"])
     }
@@ -511,7 +493,7 @@ fn local_check_matches_the_ci_linux_steps() {
     // AC20: the script's steps are the CI linux steps (labels, commands, order).
     let repo = FakeRepo::new(None, false);
     let run = dry_steps(&repo, &[]);
-    assert_eq!(steps_of(&run.stdout), steps_expected(0..8));
+    assert_eq!(steps_of(&run.stdout), steps_expected(0..7));
 }
 
 #[test]
@@ -529,14 +511,13 @@ fn real_run_executes_the_same_steps_in_order() {
             "rustfmt --check --edition 2021 src/lib.rs",
             // No src/ops/ in the fake repository, so bash passes the pattern through as is.
             "rustfmt --check --edition 2021 src/ops/*.rs",
-            "python3 -m unittest discover -v -s tests -p *_test.py",
         ]
     );
 }
 
 /// SPEC-20261119-ci-check-set-legs (C-20): LOCAL_CHECK_LEG splits the CI check set into two
 /// parallel jobs per target. Unset or empty keeps the full set in today's order; `nextest`
-/// runs exactly fetch, test, doctest; `rest` exactly fetch, clippy, fmt, fmt-ops, unittest,
+/// runs exactly fetch, test, doctest; `rest` exactly fetch, clippy, fmt, fmt-ops,
 /// diff-check; any other value refuses (exit 2) before any step runs, printing no
 /// `local-check:` line. The stop-at-first-failure and keep-going rules hold inside a leg
 /// exactly as in the full set.
@@ -551,7 +532,7 @@ fn an_unset_or_empty_leg_runs_todays_full_set_in_order() {
         let mut extra = vec![("GITHUB_ACTIONS", Some("true"))];
         extra.extend(leg_extra);
         let run = dry_steps(&repo, &extra);
-        assert_eq!(steps_of(&run.stdout), steps_expected(0..8));
+        assert_eq!(steps_of(&run.stdout), steps_expected(0..7));
     }
 }
 
@@ -569,7 +550,7 @@ fn the_nextest_leg_runs_exactly_fetch_test_doctest() {
 }
 
 #[test]
-fn the_rest_leg_runs_exactly_the_other_six_steps() {
+fn the_rest_leg_runs_exactly_the_other_five_steps() {
     let repo = FakeRepo::new(None, false);
     let run = dry_steps(
         &repo,
@@ -579,7 +560,7 @@ fn the_rest_leg_runs_exactly_the_other_six_steps() {
         ],
     );
     let mut expected = steps_expected(0..1);
-    expected.extend(steps_expected(3..8));
+    expected.extend(steps_expected(3..7));
     assert_eq!(steps_of(&run.stdout), expected);
 }
 
@@ -671,7 +652,7 @@ fn a_leg_stops_at_its_own_first_failure_and_keep_going_runs_all_of_it() {
         ("LOCAL_CHECK_KEEP_GOING", Some("1")),
     ]);
     assert_eq!(run2.code, Some(1), "{}{}", run2.stdout, run2.stderr);
-    // Every rest step ran (diff-check is `git`, so the stub log holds the other five).
+    // Every rest step ran (diff-check is `git`, so the stub log holds the other four).
     assert_eq!(
         repo2.recorded(),
         [
@@ -679,88 +660,59 @@ fn a_leg_stops_at_its_own_first_failure_and_keep_going_runs_all_of_it() {
             "cargo clippy --offline --locked --all-targets -- -D warnings",
             "rustfmt --check --edition 2021 src/lib.rs",
             "rustfmt --check --edition 2021 src/ops/*.rs",
-            "python3 -m unittest discover -v -s tests -p *_test.py",
         ]
     );
 }
 
-/// SPEC-20261119-python-slot-pre-ready: the whole unittest discover waits in a python slot,
-/// a slot folder apart from the cargo slots; without `moai heavy-slot-acquire` it runs
-/// directly.
+/// Only the three heavy cargo steps (test, doctest, clippy) wait in a heavy slot, with the
+/// default limit and name; the light steps never do. SPEC-20261210-drop-python-check-step
+/// removed the python slot and the unittest step with it, so no slot line carries `--dir`.
 #[test]
-fn only_the_unittest_step_uses_the_python_slot_with_the_default_folder_and_limit() {
+fn only_the_three_cargo_steps_use_the_heavy_slot() {
     let repo = FakeRepo::new(None, true);
-    let default_dir = repo.root.join(".cache/moai-cli/python-slots");
     let run = repo.run(&[]);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
-    let (python, cargo) = repo.split_slot();
-    assert_eq!(python.len(), 1, "{python:?}");
-    assert_eq!(cargo.len(), 3, "{cargo:?}"); // test, doctest, clippy keep the heavy slot
-    let prefix = format!(
-        "heavy-slot-acquire --dir {} --max 2 --min-free-gb 50 --name local-check-py -- bash -c if command -v timeout >/dev/null 2>&1; then timeout 3000 python3 -m unittest discover",
-        default_dir.display()
-    );
-    assert!(python[0].starts_with(&prefix), "{}", python[0]);
+    let slot = repo.slot_recorded();
+    assert_eq!(slot.len(), 3, "{slot:?}"); // test, doctest, clippy
     assert!(
-        cargo
-            .iter()
-            .all(|l| l.starts_with("heavy-slot-acquire --max 3 ")),
-        "{cargo:?}"
+        slot.iter()
+            .all(|l| l
+                .starts_with("heavy-slot-acquire --max 3 --min-free-gb 50 --name local-check -- ")),
+        "{slot:?}"
     );
-    // The command still ran inside the slot.
+    assert!(
+        slot.iter().all(|l| !l.contains(" --dir ")),
+        "no python slot folder is left: {slot:?}"
+    );
+    // The commands still ran inside the slot.
     assert!(
         repo.recorded()
             .iter()
-            .any(|l| l.contains("python3 -m unittest discover -v -s tests -p *_test.py")),
+            .any(|l| l.starts_with("cargo clippy ")),
         "{:?}",
         repo.recorded()
     );
 }
 
 #[test]
-fn xdg_cache_home_names_the_default_folder() {
+fn the_slot_limit_and_name_can_be_set() {
     let repo = FakeRepo::new(None, true);
-    let xdg = repo.root.join("xdg");
-    repo.run(&[("XDG_CACHE_HOME", Some(xdg.to_str().unwrap()))]);
-    let (python, _) = repo.split_slot();
+    repo.run(&[
+        ("MOAI_HEAVY_SLOT_MAX", Some("5")),
+        ("MOAI_HEAVY_SLOT_NAME", Some("lane-7")),
+    ]);
+    let slot = repo.slot_recorded();
+    assert_eq!(slot.len(), 3, "{slot:?}");
     assert!(
-        python[0].contains(&format!(" --dir {}/moai-cli/python-slots ", xdg.display())),
-        "{}",
-        python[0]
+        slot.iter()
+            .all(|l| l.starts_with("heavy-slot-acquire --max 5 --min-free-gb 50 --name lane-7 -- ")),
+        "{slot:?}"
     );
 }
 
+/// An unset or empty HOME never stops the script: the slot arguments do not read it.
 #[test]
-fn the_folder_and_the_limit_can_be_set() {
-    let repo = FakeRepo::new(None, true);
-    repo.run(&[
-        ("MOAI_PYTHON_SLOT_DIR", Some("/x/y")),
-        ("MOAI_PYTHON_SLOT_MAX", Some("1")),
-    ]);
-    let (python, _) = repo.split_slot();
-    assert!(python[0].contains(" --dir /x/y --max 1 "), "{}", python[0]);
-}
-
-#[test]
-fn empty_settings_mean_the_defaults() {
-    let repo = FakeRepo::new(None, true);
-    let default_dir = repo.root.join(".cache/moai-cli/python-slots");
-    repo.run(&[
-        ("MOAI_PYTHON_SLOT_DIR", Some("")),
-        ("MOAI_PYTHON_SLOT_MAX", Some("")),
-    ]);
-    let (python, _) = repo.split_slot();
-    assert!(
-        python[0].contains(&format!(" --dir {} --max 2 ", default_dir.display())),
-        "{}",
-        python[0]
-    );
-}
-
-/// Audit B1: the folder default read $HOME at start-up and died with `unbound variable`
-/// before the EXIT trap, so not even the last line was printed.
-#[test]
-fn an_unset_or_empty_home_never_stops_the_script_and_the_step_runs_directly() {
+fn an_unset_or_empty_home_never_stops_the_script() {
     for (label, extra) in [
         ("unset", vec![("HOME", None)]),
         ("empty", vec![("HOME", Some(""))]),
@@ -773,96 +725,41 @@ fn an_unset_or_empty_home_never_stops_the_script_and_the_step_runs_directly() {
             "{label}: {}",
             run.stderr
         );
-        assert!(run.stderr.contains("no python slot folder"), "{label}");
         assert!(
             short_line_is_valid(last_line(&run.stdout)),
             "{}",
             run.stdout
         );
-        assert!(
-            repo.slot_recorded().iter().all(|l| !l.contains(" --dir ")),
-            "{label}: {:?}",
-            repo.slot_recorded()
-        );
-        // Never the cargo slot folder either: no slot line carries the python run.
-        assert!(
-            repo.slot_recorded().iter().all(|l| !l.contains("unittest")),
-            "{label}: {:?}",
-            repo.slot_recorded()
-        );
-        assert!(
-            repo.recorded()
-                .iter()
-                .any(|l| l.contains("python3 -m unittest discover -v -s tests -p *_test.py")),
-            "{label}: {:?}",
-            repo.recorded()
-        );
     }
 }
 
 #[test]
-fn an_empty_xdg_cache_home_falls_back_to_home() {
-    let repo = FakeRepo::new(None, true);
-    let default_dir = repo.root.join(".cache/moai-cli/python-slots");
-    repo.run(&[("XDG_CACHE_HOME", Some(""))]);
-    let (python, _) = repo.split_slot();
-    assert!(
-        python[0].contains(&format!(" --dir {} --max 2 ", default_dir.display())),
-        "{}",
-        python[0]
-    );
-}
-
-#[test]
-fn the_folder_setting_alone_works_without_home() {
-    let repo = FakeRepo::new(None, true);
-    repo.run(&[("HOME", None), ("MOAI_PYTHON_SLOT_DIR", Some("/x/y"))]);
-    let (python, _) = repo.split_slot();
-    assert!(python[0].contains(" --dir /x/y --max 2 "), "{}", python[0]);
-}
-
-#[test]
-fn the_python_slot_name_is_the_heavy_name_with_a_suffix() {
-    let repo = FakeRepo::new(None, true);
-    repo.run(&[("MOAI_HEAVY_SLOT_NAME", Some("lane-7"))]);
-    let (python, cargo) = repo.split_slot();
-    assert!(python[0].contains(" --name lane-7-py -- "), "{}", python[0]);
-    assert!(
-        cargo.iter().all(|l| l.contains(" --name lane-7 -- ")),
-        "{cargo:?}"
-    );
-}
-
-#[test]
-fn a_refusal_of_the_python_step_fails_the_run_with_its_exit_code() {
+fn a_refusal_of_a_heavy_step_fails_the_run_with_its_exit_code() {
     let repo = FakeRepo::new(None, true);
     let run = repo.run(&[
         ("STUB_SLOT_REFUSE", Some("1")),
         ("LOCAL_CHECK_KEEP_GOING", Some("1")),
     ]);
     assert_eq!(run.code, Some(1), "{}{}", run.stdout, run.stderr);
-    assert!(
-        run.stderr.contains("step unittest: exit 75"),
-        "{}",
-        run.stderr
-    );
+    assert!(run.stderr.contains("step test: exit 75"), "{}", run.stderr);
     assert!(
         last_line(&run.stdout).contains(" result=fail "),
         "{}",
         run.stdout
     );
+    // The refused heavy steps never ran their commands; the light ones did.
     assert!(
         !repo
             .recorded()
             .iter()
-            .any(|l| l.contains("python3 -m unittest")),
+            .any(|l| l.starts_with("cargo nextest")),
         "{:?}",
         repo.recorded()
     );
 }
 
 #[test]
-fn without_the_slot_command_the_step_runs_directly() {
+fn without_the_slot_command_the_steps_run_directly() {
     let repo = FakeRepo::new(None, false);
     let run = repo.run(&[]);
     assert_eq!(run.code, Some(0), "{}{}", run.stdout, run.stderr);
@@ -870,7 +767,7 @@ fn without_the_slot_command_the_step_runs_directly() {
     assert!(
         repo.recorded()
             .iter()
-            .any(|l| l.contains("python3 -m unittest discover -v -s tests -p *_test.py")),
+            .any(|l| l.starts_with("cargo nextest run --offline --locked --no-fail-fast")),
         "{:?}",
         repo.recorded()
     );
@@ -2046,7 +1943,6 @@ fn candidate_mode_runs_the_same_steps_as_ci() {
             "cargo clippy",
             "rustfmt --check",
             "rustfmt --check",
-            "python3 -m",
         ]
     );
 }
