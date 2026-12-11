@@ -5,17 +5,22 @@
 
 mod common;
 use common::CleanEnv;
+// The usage record is written only where the cache folder can be made private (unix modes), so
+// the record helpers and their test are unix only (C-984).
+#[cfg(unix)]
 use serde_json::Value;
+#[cfg(unix)]
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{
     io::Write,
     path::Path,
     process::{Command, Stdio},
-    time::{SystemTime, UNIX_EPOCH},
 };
 use tempfile::TempDir;
 
 const EXE: &str = crate::common::MOAI_BIN;
 
+#[cfg(unix)]
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -23,6 +28,7 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
+#[cfg(unix)]
 fn statusline(home: &Path, tmpdir: &Path, cwd: &Path, stdin: &str) {
     let mut child = Command::new(EXE)
         .arg("statusline")
@@ -89,6 +95,7 @@ fn statusline_text(home: &Path, tmpdir: &Path, cwd: &Path, stdin: &str) -> Strin
     String::from_utf8(out.stdout).unwrap()
 }
 
+#[cfg(unix)]
 fn usage(home: &Path, tmpdir: &Path) -> Value {
     let out = Command::new(EXE)
         .args(["usage-limit", home.to_str().unwrap()])
@@ -110,6 +117,9 @@ fn usage(home: &Path, tmpdir: &Path) -> Value {
     v["result"].clone()
 }
 
+/// Unix only: `statusline::state::private_folder` answers `false` without Unix modes (Windows), so
+/// the render writes no usage record there by design and `usage-limit` reads `unknown`.
+#[cfg(unix)]
 #[test]
 fn statusline_render_feeds_usage_limit_in_a_temporary_home() {
     let home = TempDir::new().unwrap();
@@ -163,7 +173,10 @@ fn glm_absent_windows_are_left_out_and_present_windows_render() {
     let home = TempDir::new().unwrap();
     let tmp = TempDir::new().unwrap();
     let cwd = TempDir::new().unwrap();
-    let project = cwd.path().to_str().unwrap();
+    // The path goes into a JSON string: a Windows path holds backslashes, which must be escaped
+    // (`serde_json` quotes it; the quotes are cut off again) or the payload does not parse.
+    let project = serde_json::to_string(cwd.path().to_str().unwrap()).unwrap();
+    let project = &project[1..project.len() - 1];
     let payload = |rate_limits: &str| {
         format!(
             r#"{{"model":{{"id":"glm-5.4[1m]","display_name":"glm-5.4[1m]"}},"workspace":{{"current_dir":"{project}","project_dir":"{project}"}},"context_window":{{"context_window_size":1000000,"used_percentage":12}}{rate_limits}}}"#

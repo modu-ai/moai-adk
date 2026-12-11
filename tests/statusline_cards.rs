@@ -1378,6 +1378,10 @@ fn line_two_holds_the_versions_and_drops_the_host_version_first() {
 /// AC-9 (REQ-12): one render with `rate_limits`, the Orca hook variables and the Orca wrapper
 /// in place starts at most one `git` and exactly one wrapper, and writes nothing but the session
 /// cache and the usage record (both in the temporary folder); the HOME is left as it was.
+/// Unix only (C-984): the git counter and the Orca wrapper are POSIX shell scripts under the bare
+/// names the product starts (`git`, `claude-statusline.sh`); Windows finds only `.exe` names and
+/// cannot run the wrapper, so the "starts once" counts there would be 0 for a reason of the stand-in.
+#[cfg(unix)]
 #[test]
 fn line_three_ladder_one_render_starts_one_git_and_one_orca_wrapper_at_most() {
     let f = fixture();

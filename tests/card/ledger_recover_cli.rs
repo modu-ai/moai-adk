@@ -565,31 +565,36 @@ fn a_status_reports_the_leftover_of_a_dead_register_and_removes_nothing() {
     assert!(dir.join(".creating-4294967295-0").exists());
 
     // A process that ran and exited: its pid names a stale leftover, reported by status and by
-    // the plan, and still there afterwards.
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "no_such_test_exists"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let pid = child.id();
-    child.wait().unwrap();
-    let name = format!(".creating-{pid}-3");
-    fs::write(dir.join(&name), b"half a ledger").unwrap();
-    let before = f.home.snapshot();
-    let status = result(&run(
-        &f.home,
-        &["ledger-status", f.project.to_str().unwrap()],
-    ));
-    assert_eq!(status["stale_temp"], json!([{"name": name, "pid": pid}]));
-    let plan = result(&run(&f.home, &f.args("ledger-recover-plan", &[])));
-    assert_eq!(plan["stale_temp"], json!([{"name": name, "pid": pid}]));
-    assert_eq!(
-        f.home.snapshot(),
-        before,
-        "reporting removed and changed nothing"
-    );
-    assert!(dir.join(&name).exists());
+    // the plan, and still there afterwards. Unix only: `home_state::pid_alive` judges a pid with
+    // `kill(pid, 0)` and answers "cannot be judged" without it (Windows), and a pid that cannot be
+    // judged is never listed as stale (C-984; the library test pins the non-unix answer).
+    #[cfg(unix)]
+    {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "no_such_test_exists"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        let name = format!(".creating-{pid}-3");
+        fs::write(dir.join(&name), b"half a ledger").unwrap();
+        let before = f.home.snapshot();
+        let status = result(&run(
+            &f.home,
+            &["ledger-status", f.project.to_str().unwrap()],
+        ));
+        assert_eq!(status["stale_temp"], json!([{"name": name, "pid": pid}]));
+        let plan = result(&run(&f.home, &f.args("ledger-recover-plan", &[])));
+        assert_eq!(plan["stale_temp"], json!([{"name": name, "pid": pid}]));
+        assert_eq!(
+            f.home.snapshot(),
+            before,
+            "reporting removed and changed nothing"
+        );
+        assert!(dir.join(&name).exists());
+    }
 }
 
 // ---- the layer between: injected facts and the real git probe ------------------------------------
