@@ -490,9 +490,12 @@ mod tests {
         let text = render("a", &e);
         assert!(text.contains("unset CARGO_TARGET_DIR\n"));
         assert!(!text.contains("export CARGO_TARGET_DIR"));
-        assert!(text.contains(
-            "# CARGO_TARGET_DIR: unset, cargo builds in this worktree's own target/ (/h/it's here/repo-a/target)\n"
-        ));
+        // The comment names the own build folder as the render joins it onto the worktree,
+        // with the platform's own separator.
+        let own = e.worktree.join("target").display().to_string();
+        assert!(text.contains(&format!(
+            "# CARGO_TARGET_DIR: unset, cargo builds in this worktree's own target/ ({own})\n"
+        )));
         assert!(text.contains("export CARGO_HOME='/b/it'\\''s/cargo'\n"));
         assert_eq!(text.matches("export CARGO_INCREMENTAL=0\n").count(), 1);
         for line in text.lines() {

@@ -1489,8 +1489,8 @@ struct SessionCache {
 
 impl SessionCache {
     /// `None` without a plain session id, with a relative `TMPDIR` (it would name a folder inside
-    /// the checkout the render runs in), without a folder this user alone may enter, or on a
-    /// platform without Unix modes: every render then asks git.
+    /// the checkout the render runs in), or without a folder this user alone may enter: every
+    /// render then asks git.
     fn open(ctx: &Context, session_id: &str) -> Option<SessionCache> {
         let name = cache_file_name(session_id)?;
         let dir = cache_folder(ctx.var("TMPDIR"))?;
@@ -1563,9 +1563,22 @@ impl SessionCache {
 /// unset or empty, and none when it is relative.
 fn cache_base(tmpdir: Option<&str>) -> Option<PathBuf> {
     match tmpdir {
-        None | Some("") => Some(PathBuf::from("/tmp")),
+        None | Some("") => Some(default_cache_base()),
         Some(dir) => Some(PathBuf::from(dir)).filter(|p| p.is_absolute()),
     }
+}
+
+/// The base with `TMPDIR` unset: the shared `/tmp`, and on Windows the user's own temp folder
+/// (`%TEMP%`), because `/tmp` there names a folder at the drive root that any local user may
+/// make first.
+#[cfg(not(windows))]
+fn default_cache_base() -> PathBuf {
+    PathBuf::from("/tmp")
+}
+
+#[cfg(windows)]
+fn default_cache_base() -> PathBuf {
+    std::env::temp_dir()
 }
 
 /// The status line's cache folder for a `TMPDIR` value: `moai-statusline` in [`cache_base`],
@@ -1640,7 +1653,34 @@ pub(crate) fn private_folder(dir: &Path) -> bool {
             || std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).is_ok())
 }
 
-#[cfg(not(unix))]
+/// The Windows branch: a folder under the user's own temp folder is made when missing and
+/// accepted on the plain-folder fact — not a link, a folder. The privacy the unix mode bits and
+/// owner check guard comes from the profile folder's inherited ACL, which holds only inside the
+/// user's own temp folder: a folder anywhere else (the drive root, a shared folder) is refused,
+/// because there another local user could have made it first and Windows has no owner check here.
+// @cc:careful the Windows acceptance rests on ACL inheritance of the user's own temp folder, not
+// on mode bits or an owner check: a later reader widening the accepted places, or adding a
+// chmod-style tightening here, must first name the owner and the ACL it checks (the precedent
+// is `src/key_vault.rs:476`: "profile ACL inheritance, no mode bits").
+#[cfg(windows)]
+pub(crate) fn private_folder(dir: &Path) -> bool {
+    if !under_user_temp(dir) {
+        return false;
+    }
+    if std::fs::symlink_metadata(dir).is_err() {
+        // A render that made it first is as good: the checks below decide.
+        let _ = std::fs::DirBuilder::new().create(dir);
+    }
+    std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_symlink() && meta.is_dir())
+}
+
+/// Whether `dir` lies inside the user's own temp folder (`%TEMP%`).
+#[cfg(windows)]
+fn under_user_temp(dir: &Path) -> bool {
+    dir.starts_with(std::env::temp_dir())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn private_folder(_dir: &Path) -> bool {
     false
 }
@@ -1658,7 +1698,16 @@ pub(crate) fn is_private_folder(dir: &Path) -> bool {
     meta.file_type().is_dir() && meta.uid() == me && meta.mode() & 0o077 == 0
 }
 
-#[cfg(not(unix))]
+/// The Windows branch: the same plain-folder fact inside the user's own temp folder, judged
+/// without making or changing anything — a folder elsewhere, a link and a non-folder are
+/// refused; no mode bits exist to read.
+#[cfg(windows)]
+pub(crate) fn is_private_folder(dir: &Path) -> bool {
+    under_user_temp(dir)
+        && std::fs::symlink_metadata(dir).is_ok_and(|meta| !meta.is_symlink() && meta.is_dir())
+}
+
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn is_private_folder(_dir: &Path) -> bool {
     false
 }

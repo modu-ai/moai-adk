@@ -559,7 +559,19 @@ mod tests {
 
     #[test]
     fn diagnostic_lines_parse() {
-        let root = Path::new("/p");
+        // An absolute path of this platform, in the project and outside it: without a drive
+        // prefix a path is not absolute on Windows, so the checker's line is spelled the way
+        // the platform writes an absolute path.
+        #[cfg(windows)]
+        let (root, inside, outside, inside_dot) = (
+            Path::new(r"C:\p"),
+            r"C:\p\src\x.ts",
+            r"C:\q\x.ts",
+            r"C:\p\.\src\a.rs",
+        );
+        #[cfg(not(windows))]
+        let (root, inside, outside, inside_dot) =
+            (Path::new("/p"), "/p/src/x.ts", "/q/x.ts", "/p/./src/a.rs");
         let d = parse_line("src/a.rs:3:7: error[E0425]: cannot find x", root).unwrap();
         assert_eq!((d.line, d.col, d.severity.as_str()), (3, Some(7), "error"));
         // The parsed path carries the platform's separator; compare by components.
@@ -572,9 +584,9 @@ mod tests {
         );
         let d = parse_line("a.c:9: warning: unused", root).unwrap();
         assert_eq!((d.col, d.severity.as_str()), (None, "warning"));
-        let d = parse_line("/p/src/x.ts:2:1: note: n", root).unwrap();
-        assert_eq!(d.path, "src/x.ts");
-        let d = parse_line("/q/x.ts:2:1: note: n", root).unwrap();
+        let d = parse_line(&format!("{inside}:2:1: note: n"), root).unwrap();
+        assert_eq!(Path::new(d.path.as_str()), Path::new("src/x.ts"));
+        let d = parse_line(&format!("{outside}:2:1: note: n"), root).unwrap();
         assert_eq!(d.path, "<outside the project>");
         for not in ["plain text", "a:b:c", "x:0:1: error: e", ":3:1: error: e"] {
             assert_eq!(parse_line(not, root), None, "{not}");
@@ -594,10 +606,12 @@ mod tests {
             "-x.rs"
         );
         assert_eq!(
-            parse_line("/p/./src/a.rs:1:1: error: e", root)
-                .unwrap()
-                .path,
-            "src/a.rs"
+            Path::new(
+                &parse_line(&format!("{inside_dot}:1:1: error: e"), root)
+                    .unwrap()
+                    .path
+            ),
+            Path::new("src/a.rs")
         );
     }
 

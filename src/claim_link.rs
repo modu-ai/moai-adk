@@ -582,6 +582,19 @@ pub fn link_cli<T: Transport, C: Clock>(
     Ok(out)
 }
 
+/// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+/// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
+/// command argument, so the test runners strip it before spawning; the prefixes never occur
+/// on unix, so this is a no-op there by construction. Test fixtures also spell recorded
+/// paths through it, because a `/` has no separator meaning inside a verbatim path.
+#[cfg(test)]
+fn plain(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -919,8 +932,12 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let real = std::fs::canonicalize(dir.path()).unwrap();
         let mine = record("0000000000000001", 7, 100, "lane-a", "assigned");
-        // The other record spells the path with a `.` component; it resolves to `real`.
-        let spelled = format!("{}/./", real.display());
+        // The other record spells the path with a `.` component; it resolves to `real`. The
+        // verbatim prefix a Windows canonicalize hands back goes first: inside a verbatim
+        // path the `.` is literal (NT reads a verbatim path byte by byte), so that spelling
+        // resolves on unix and does not on Windows, and the record is held only when the
+        // written path still resolves.
+        let spelled = format!("{}/./", plain(real.to_str().unwrap()));
         let other = held(
             &record("0000000000000002", 8, 200, "lane-b", "running"),
             &spelled,
@@ -954,17 +971,6 @@ mod probe_tests {
             "gitfile does not point to a valid repository"
         ));
         assert!(!names_no_git_directory("path unavailable"));
-    }
-
-    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
-    /// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
-    /// command argument, so the runner below strips it before spawning; the prefixes never
-    /// occur on unix, so this is a no-op there by construction.
-    fn plain(path: &str) -> String {
-        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
-            return format!(r"\\{rest}");
-        }
-        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
     }
 
     /// `git` with the fixture guards; returns trimmed stdout, panics on failure.
@@ -1131,8 +1137,14 @@ mod probe_tests {
             .unwrap()
             .map(|e| e.unwrap().path())
             .find(|p| {
-                fs::read_to_string(p.join("gitdir"))
-                    .is_ok_and(|g| g.trim().starts_with(w.to_str().unwrap()))
+                fs::read_to_string(p.join("gitdir")).is_ok_and(|g| {
+                    // git writes the gitdir file in its own spelling (forward slashes, no
+                    // verbatim prefix); the folder it names is compared by what the file
+                    // system resolves it to, which reads both spellings as the same place.
+                    Path::new(g.trim())
+                        .parent()
+                        .is_some_and(|dir| fs::canonicalize(dir).is_ok_and(|c| c == w))
+                })
             })
             .unwrap();
         fs::remove_dir_all(admin).unwrap();

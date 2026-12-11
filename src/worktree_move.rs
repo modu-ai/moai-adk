@@ -730,9 +730,20 @@ mod tests {
 
     #[test]
     fn root_must_be_absolute_and_plain() {
+        // An absolute root as this platform spells it: on Windows a path without a drive
+        // prefix is not absolute, so the shapes are built on the platform's own form.
+        #[cfg(windows)]
+        let (plain, dotted, dotted_parent) = (
+            Path::new(r"C:\a\b"),
+            Path::new(r"C:\a\.\b"),
+            Path::new(r"C:\a\..\b"),
+        );
+        #[cfg(not(windows))]
+        let (plain, dotted, dotted_parent) =
+            (Path::new("/a/b"), Path::new("/a/./b"), Path::new("/a/../b"));
         assert!(check_root(Path::new("rel/dir")).is_err());
-        assert!(check_root(Path::new("/a/../b")).is_err());
-        assert!(check_root(Path::new("/a/./b")).is_err());
-        assert!(check_root(Path::new("/a/b")).is_ok());
+        assert!(check_root(dotted_parent).is_err());
+        assert!(check_root(dotted).is_err());
+        assert!(check_root(plain).is_ok());
     }
 }
