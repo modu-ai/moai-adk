@@ -936,25 +936,27 @@ fn a_hold_asks_for_the_same_pass_as_a_close() {
     let w = World::new();
     let card = w.review_card("apps/a/", 2);
     let head = w.lane("notes/a.md");
-    result(&w.card(
-        Some(S_AUD),
-        &[
-            "verdict",
-            &card,
-            "--head",
-            &head,
-            "--base",
-            &w.c0,
-            "--verdict",
-            "pass",
-            "--tier",
-            "1",
-            "--evidence",
-            "no receipt",
-            "--open",
-            "2",
-        ],
-    ));
+    // The verdict command now refuses a tier 1 PASS with no receipt
+    // (SPEC-20261211-verdict-receipt-required), so the event an older build could write is put
+    // in the ledger directly: the landing's own refusal is what this test pins.
+    {
+        let mut l = ledger::open_write(w.home.path(), "demo").unwrap();
+        ledger::workflow::record_verdict(
+            &mut l,
+            card.trim_start_matches("C-").parse().unwrap(),
+            &ledger::workflow::NewVerdict {
+                head: &head,
+                base: &w.c0,
+                pass: true,
+                tier: 1,
+                evidence: "no receipt",
+                receipt: None,
+                reviewer: S_AUD,
+                open: &[2],
+            },
+        )
+        .unwrap();
+    }
     let why = refusal(&w.land(&card, &head, &[]));
     assert!(why.contains("receipt_missing"), "{why}");
     assert_eq!(w.integ(), w.c0);
