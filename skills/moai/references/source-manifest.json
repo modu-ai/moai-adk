@@ -593,7 +593,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
       },
-      "sha256": "1850fb0cf5aaac9caa7f6a62a95c34d9126f675497d449a2eaf73afaae21516d"
+      "sha256": "e91544fe93a5da93484617a1f80e0ed04e7005525e08d933faf02b808bbb52b0"
     },
     "workflows/audit.md": {
       "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
