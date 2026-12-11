@@ -69,3 +69,22 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | 규칙은 `src/card/verdict.rs`의 `verdict`에 두고 `src/ops/card.rs`는 건드리지 않아요 | 판정 기록 논리가 이 파일에 있어요 | 검사를 지워요 |
 | D-2 | 영수증 head가 판정 head와 달라도 거절해요 | 랜딩의 `receipt_ok`가 `r.head == event.head`를 요구해요 | 비교를 지워요 |
+
+## Result
+
+과제와 결정: 같은 원인으로 랜딩 묶음이 두 번 버려졌어요(체크 결과 없는 tier 1 PASS가 기록은 되고 랜딩에서야 `receipt_missing`으로 거절됨). 사용자가 SPEC을 승인했고(2026-12-11, 결정 로그 239행), 랜딩의 규칙을 판정 기록 시점에 걸었어요. 게이트는 강화만 했어요.
+
+바뀐 것:
+- `src/card/verdict.rs`의 `receipt_gate`: tier 1 또는 2의 PASS는 판정과 같은 head를 이름 짓고 단계가 1개 이상이며 모든 단계가 exit 0인 체크 결과가 있어야 기록돼요. 어긋나면 아무것도 쓰지 않고 `--receipt-head`와 `--receipt-step NAME=EXIT` 형식을 오류에 보여 줘요. head·base 커밋 검사 뒤에 걸려서 기존 거절 메시지는 그대로예요.
+- tier 0 PASS와 모든 FAIL은 전처럼 체크 결과 없이 기록돼요. `src/card/land/`는 바뀌지 않았어요.
+- 체크 결과 없이 tier 1 PASS를 기록하던 카드 테스트(`card_verdict_cli`, `card_auditor_candidates_cli`, `card_leader_release_cli`, `card_review_lease_hold_cli`, `card_wip_limit`)에 체크 결과를 붙였어요. 랜딩의 `receipt_missing`을 확인하는 `card_land_open_criteria`의 테스트는 그 판정 이벤트를 원장에 직접 넣어요(CLI로는 더 기록할 수 없어요).
+
+커밋(`git log --oneline 719d5e38a0..HEAD`의 출력):
+- a25dc36a5b docs(spec): draft
+- b645cac46e docs(spec): 사용자 승인 기록
+- c451db024a feat(card): 판정 기록 시점에 체크 결과를 요구해요
+
+검증:
+- AC-1: met — `cargo test --locked --offline --test card card_verdict_cli` 14 passed(새 테스트 `a_tier_one_or_two_pass_needs_a_passing_receipt_of_its_head` 포함)
+- AC-2: met — 같은 실행(`a_tier_zero_pass_and_any_fail_are_recorded_without_a_receipt` 포함). 가드 뮤턴트 2개를 돌려 둘 다 죽었어요(exit 101): 게이트 호출을 `if false && …`로 끄면 첫 테스트가, 게이트를 FAIL에도 걸면(`pass &&` 제거) 둘째 테스트가 실패해요.
+- AC-3: met — `cargo test --locked --offline --test card` 전체(2084개)에서 `card_land*` 포함 2080개가 통과했고 실패 4개는 모두 위 보정 전의 `card_verdict_cli` 테스트였어요. 보정 뒤 `card_verdict_cli` 14 passed.
