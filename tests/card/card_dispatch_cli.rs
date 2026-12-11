@@ -1007,9 +1007,9 @@ fn a_release_of_a_review_card_by_another_session_is_a_fence_refusal() {
 /// with a reservation that was given back.
 #[test]
 fn a_hundred_release_and_review_races_never_strand_a_review_card() {
-    // 20 rounds keep the same race window: every round builds a fresh card and races the same
-    // two starts, and 20 still covers both spawn orders (even/odd) ten times each.
-    const ROUNDS: usize = 20;
+    // A hundred rounds: the sample count is the race's detection power (the review asked the
+    // hundred back, note 14346), and the round count is also what the test's name says.
+    const ROUNDS: usize = 100;
     let (home, project) = registered();
     let mut stranded = Vec::new();
     for round in 0..ROUNDS {
@@ -1435,9 +1435,9 @@ fn reserved_scope(home: &TempHome, card_id: i64) -> Vec<String> {
 /// reservation that keeps the old scope while the card row holds the new one is counted.
 #[test]
 fn a_hundred_take_and_scope_races_never_reserve_a_scope_the_card_no_longer_has() {
-    // 20 rounds keep the same race window: every round builds a fresh card and races the same
-    // two starts, and 20 still covers both spawn orders (even/odd) ten times each.
-    const ROUNDS: usize = 20;
+    // A hundred rounds: the sample count is the race's detection power (the review asked the
+    // hundred back, note 14346), and the round count is also what the test's name says.
+    const ROUNDS: usize = 100;
     let (home, project) = registered();
     let mut split = Vec::new();
     let (mut both, mut take_only) = (0, 0);
