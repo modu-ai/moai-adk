@@ -47,8 +47,15 @@ fn ident_env(
         .unwrap_or(Value::Null);
     (out, v)
 }
+/// The real path of `p` in the spelling the product prints: on Windows `fs::canonicalize`
+/// answers the verbatim form (`\\?\C:\…`, `\\?\UNC\…`) and identity strips it; a unix path is
+/// unchanged.
 fn canon(p: &std::path::Path) -> String {
-    fs::canonicalize(p).unwrap().to_str().unwrap().to_string()
+    let real = fs::canonicalize(p).unwrap().to_str().unwrap().to_string();
+    if let Some(rest) = real.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    real.strip_prefix(r"\\?\").unwrap_or(&real).to_string()
 }
 fn committed_repo(dir: &std::path::Path) {
     git_in(dir, &["init", "-q", "-b", "main"]);
