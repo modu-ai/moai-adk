@@ -10,11 +10,11 @@ created: 2026-12-12
 
 ## Intent
 
-tier 0·1 head는 체크 결과와 테스트 약화 검사만으로 리뷰 없이 랜딩해요(결정 244, moai 128부터 켜짐). 그런데 바닥 목록(`src/gate.rs` `FLOOR_CLASSES`)에서 `src/card` 아래는 `src/card/land` 하나뿐이라, READY 수신증(`ready_receipt.rs`), 제출(`submit.rs`), 판정(`verdict.rs`), 리뷰 이동·tier 0·1 랜딩 경로(`work.rs`), 예약 소유권(`dispatch.rs`)처럼 "무엇이 랜딩될 수 있는지"를 거르는 코드를 바꾼 head도 tier 0·1로 읽혀 리뷰 없이 랜딩될 수 있어요. v4 릴리스 리뷰가 1순위로 짚은 빈틈이에요. 이 SPEC은 `src/card` 전체를 파일별로 읽고 게이트 역할을 하는 파일만 바닥에 더해요. 더하기만 하고 어떤 항목도 빼거나 좁히지 않아요.
+tier 0·1 head는 체크 결과와 테스트 약화 검사만으로 리뷰 없이 랜딩해요(결정 244, moai 128부터 켜짐). 그런데 바닥 목록(`src/gate.rs` `FLOOR_CLASSES`)에서 `src/card` 아래는 `src/card/land` 하나뿐이라, READY 체크 결과 확인(`ready_receipt.rs`), 제출(`submit.rs`), 판정(`verdict.rs`), 리뷰 이동·tier 0·1 랜딩 경로(`work.rs`), 예약 소유권(`dispatch.rs`)처럼 "무엇이 랜딩될 수 있는지"를 거르는 코드를 바꾼 head도 tier 0·1로 읽혀 리뷰 없이 랜딩될 수 있어요. v4 릴리스 리뷰가 1순위로 짚은 빈틈이에요. 이 SPEC은 `src/card` 전체를 파일별로 읽고 게이트 역할을 하는 파일만 바닥에 더해요. 더하기만 하고 어떤 항목도 빼거나 좁히지 않아요.
 
 ## Docs
 
-감사 계약(`skills/moai/references/audit.md`)의 "Audit tiers" 절이 tier 2 바닥 경로 목록을 말해요. 이 목록이 아래 D-2의 접두사 19개만큼 길어져요. 리뷰어와 레인에게 달라지는 점은 하나예요: 그 파일을 바꾸는 head는 tier 2라서 승인된 SPEC과 다른 세션의 리뷰가 필요해요. `src/card`의 나머지 파일(목록은 D-3)은 그대로 변경으로 판단해요.
+리뷰 계약(`skills/moai/references/audit.md`)의 "Audit tiers" 절이 tier 2 바닥 경로 목록을 말해요. 이 목록이 아래 D-2의 접두사 19개만큼 길어져요. 리뷰어와 레인에게 달라지는 점은 하나예요: 그 파일을 바꾸는 head는 tier 2라서 승인된 SPEC과 다른 세션의 리뷰가 필요해요. `src/card`의 나머지 파일(목록은 D-3)은 그대로 변경으로 판단해요.
 
 ## Non-goals
 
