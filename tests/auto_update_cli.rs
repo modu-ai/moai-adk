@@ -557,7 +557,8 @@ fn a_dev_running_version_makes_the_check_a_no_op() {
     )]);
     // The installed build is a development build (`-dev`), in the form of
     // SPEC-20261208-headver-build-week and in the earlier one.
-    for dev in ["4.2650.0-dev+78", "4.2649.78-dev"] {
+    // SPEC-20261212-dev-build-version: a build of the next release number is one too.
+    for dev in ["4.2650.0-dev+78", "4.2649.78-dev", "4.2650.1-dev+3"] {
         layout(&home, dev);
         let before = home.snapshot();
         let out = run_check(&home, &server.base);

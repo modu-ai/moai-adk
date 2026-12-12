@@ -86,6 +86,12 @@ fn build_version() {
     let raw_ci = env::var(local_build::CI_ENV).ok();
     let ci = local_build::number_of(local_build::CI_ENV, raw_ci.as_deref())
         .unwrap_or_else(|reason| panic!("{reason}"));
+    // SPEC-20261212-dev-build-version: the third number of a development build, handed out by
+    // `moai build-number next` beside the build number; a build without it has 0.
+    println!("cargo:rerun-if-env-changed={}", local_build::SERIAL_ENV);
+    let raw_serial = env::var(local_build::SERIAL_ENV).ok();
+    let dev_serial =
+        local_build::serial(raw_serial.as_deref()).unwrap_or_else(|reason| panic!("{reason}"));
     let head = fs::read_to_string(Path::new(&root).join(headver::HEAD_FILE)).ok();
     let now = match env::var("SOURCE_DATE_EPOCH") {
         Ok(s) => s.parse::<i64>().unwrap_or_else(|_| {
@@ -103,10 +109,16 @@ fn build_version() {
         .ok()
         .filter(|raw| !raw.is_empty());
     let built = match release {
-        Some(release) => {
-            headver::release_build(head.as_deref(), now, &release, local, ci, &package)
-        }
-        None => headver::build_numbered(head.as_deref(), now, local, ci, &package),
+        Some(release) => headver::release_build(
+            head.as_deref(),
+            now,
+            &release,
+            local,
+            ci,
+            dev_serial,
+            &package,
+        ),
+        None => headver::build_numbered(head.as_deref(), now, local, ci, dev_serial, &package),
     };
     match built {
         Ok(build) => {
