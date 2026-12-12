@@ -81,9 +81,23 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
-          ./target/debug/moai check-guard \
-            --list tools/protected_checks.json \
-            --files "$RUNNER_TEMP/check-guard-files.txt" \
-            --body "$RUNNER_TEMP/check-guard-body.md" \
-            --summary "$GITHUB_STEP_SUMMARY" \
+          args=(
+            --list tools/protected_checks.json
+            --files "$RUNNER_TEMP/check-guard-files.txt"
+            --body "$RUNNER_TEMP/check-guard-body.md"
+            --summary "$GITHUB_STEP_SUMMARY"
             --pr "$PR_NUMBER" --repo "$REPO" --label "self-modifying check"
+          )
+          # Both judges below come from the base checkout, never from the PR head. The binary
+          # built from the base is the judge when it has the command; a base from before the
+          # command existed (the first release that carries it) is judged by the checker file
+          # that base still holds. Neither present fails the check. A command that exists and
+          # refuses is a verdict, never a reason to try the file.
+          if ./target/debug/moai check-guard --help >/dev/null 2>&1; then
+            ./target/debug/moai check-guard "${args[@]}"
+          elif [ -f tools/check_guard.py ]; then
+            python3 tools/check_guard.py "${args[@]}"
+          else
+            echo "check-guard: the base has neither the moai check-guard command nor tools/check_guard.py; refusing to judge" >&2
+            exit 1
+          fi

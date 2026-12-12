@@ -2117,8 +2117,8 @@ fn check_guard_workflow_judges_from_the_base_checkout_pinned_text() {
         check_guard_runs_its_script_once,
         &[
             (
-                "./target/debug/moai check-guard \\",
-                "python3 guard.py \\",
+                "./target/debug/moai check-guard",
+                "python3 guard.py",
                 "the guard runs 0 times",
             ),
             (
@@ -2130,6 +2130,91 @@ fn check_guard_workflow_judges_from_the_base_checkout_pinned_text() {
                 "--list tools/protected_checks.json",
                 "--list other.json",
                 "no `--list tools/protected_checks.json`",
+            ),
+        ],
+    );
+}
+
+/// The first release that carries `moai check-guard` is judged by a base that does not have it
+/// yet (SPEC-20261210-rust-check-guard, user decision 251): the base's own binary judges when it
+/// has the command, else the checker file the base still holds, else the job fails. Both judges
+/// are in the base checkout, so a PR head's code is never the judge, and a command that exists
+/// and refuses is a verdict, never a reason to try the file.
+fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let steps = seq_at(file, &flow, "jobs.check-guard.steps")?;
+    let run = steps
+        .iter()
+        .filter_map(|step| step.get("run").and_then(Yaml::str))
+        .find(|run| run.contains("./target/debug/moai check-guard"))
+        .ok_or_else(|| format!("{file}: no step runs the guard"))?;
+    let command = "if ./target/debug/moai check-guard --help >/dev/null 2>&1; then";
+    let file_branch = "elif [ -f tools/check_guard.py ]; then";
+    let python = "python3 tools/check_guard.py \"${args[@]}\"";
+    let neither = "refusing to judge\" >&2\n            exit 1\n          fi";
+    let positions = [
+        index_of(file, text, command)?,
+        index_of(file, text, "./target/debug/moai check-guard \"${args[@]}\"")?,
+        index_of(file, text, file_branch)?,
+        index_of(file, text, python)?,
+        index_of(file, text, neither)?,
+    ];
+    need(
+        positions.windows(2).all(|pair| pair[0] < pair[1]),
+        file,
+        "the branches are out of order",
+    )?;
+    need(
+        run.matches("python3 ").count() == 1,
+        file,
+        "not exactly one python3 call",
+    )?;
+    lacks(file, run, " || ")?;
+    lacks(file, text, "pull_request.head")?;
+    lacks(file, text, "github.head_ref")
+}
+
+#[test]
+fn check_guard_workflow_bootstraps_from_the_base_files_only() {
+    holds(
+        CHECK_GUARD,
+        &repo(CHECK_GUARD),
+        check_guard_has_a_base_bootstrap,
+        &[
+            (
+                "if ./target/debug/moai check-guard --help >/dev/null 2>&1; then",
+                "if [ -f tools/check_guard.py ]; then",
+                "no `if ./target/debug/moai check-guard --help",
+            ),
+            (
+                "elif [ -f tools/check_guard.py ]; then",
+                "elif true; then",
+                "no `elif [ -f tools/check_guard.py ]; then`",
+            ),
+            (
+                "python3 tools/check_guard.py \"${args[@]}\"",
+                "python3 \"$RUNNER_TEMP/check_guard.py\" \"${args[@]}\"",
+                "no `python3 tools/check_guard.py",
+            ),
+            (
+                "refusing to judge\" >&2\n            exit 1",
+                "refusing to judge\" >&2\n            exit 0",
+                "no `refusing to judge",
+            ),
+            (
+                "./target/debug/moai check-guard \"${args[@]}\"\n",
+                "./target/debug/moai check-guard \"${args[@]}\" || true\n",
+                "holds ` || `",
+            ),
+            (
+                "            python3 tools/check_guard.py \"${args[@]}\"\n",
+                "            python3 tools/check_guard.py \"${args[@]}\"\n            python3 tools/check_guard.py \"${args[@]}\"\n",
+                "not exactly one python3 call",
+            ),
+            (
+                "ref: ${{ github.event.pull_request.base.sha }}",
+                "ref: ${{ github.event.pull_request.head.sha }}",
+                "holds `pull_request.head`",
             ),
         ],
     );
