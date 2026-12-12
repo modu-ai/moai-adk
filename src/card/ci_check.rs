@@ -807,7 +807,8 @@ fn fallback(
 /// leave the run's receipt in the worktree in the local shape (D-2); fall back to the local
 /// check when the Actions path does not answer (REQ-5). The guard clauses refuse, in order, a
 /// session without an id, a session that is no live lane (D-6), a card not held by this session
-/// at `--generation`, and a project whose `work_flow.card_check` is not `actions` (REQ-7).
+/// at `--generation`, and, without `--os`, a project whose `work_flow.card_check` is not
+/// `actions` (REQ-7); a `--os` run does not read that setting.
 pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
     if !(1..=TIMEOUT_MAX_MINS).contains(&req.timeout_minutes) {
         return Err(refused(format!(
@@ -867,9 +868,10 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
             ))
         })?;
     drop(ro);
-    // The setting decides the place of the check (REQ-7, D-5).
+    // The setting decides the place of the card check (REQ-7, D-5). A `--os` run is evidence
+    // only and writes no gate receipt, so it runs whatever the setting is (decision 242).
     let (actions, integration_branch) = card_check_setting(profile_bytes(project).as_deref());
-    if !actions {
+    if !actions && req.os.is_empty() {
         return Err(refused(
             "the card check runs locally per the project setting (work_flow.card_check is not \
              `actions`), and the local `moai check affected --card` is the evidence (REQ-7, D-5 \
