@@ -3865,6 +3865,28 @@
         }
       ],
       "rejects": "tools/local_check.sh changed without its Rust port, or the port's reads of the checked-in tree (tools/local_check.sh, Cargo.toml, src/ops) moved without this entry (SPEC-20261208-python-test-port)"
+    },
+    {
+      "id": "card-files-are-classified-for-the-floor",
+      "tests": [
+        "src/gate.rs::card_floor_walk::every_src_card_file_is_on_the_floor_or_on_the_named_off_list",
+        "src/gate.rs::card_floor_walk::the_off_list_names_existing_files_that_are_off_the_floor_with_a_reason"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib card_floor_walk::"
+      ],
+      "rules": [
+        "src/gate.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/card/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a src/card file that is on neither the tier 2 floor of src/gate.rs nor the named off list that says why it stays off (SPEC-20261212-card-gate-floor)"
     }
   ]
 }
