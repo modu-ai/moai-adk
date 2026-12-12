@@ -41,21 +41,21 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-3): a head on the tip with a check program that exits 1 is refused as `check_failed`, the branch still points at the tip, the card is still in review and the ledger holds no landing row · verify: `cargo test --locked --offline --test card card_land_gate_cli::`
-- AC-2 (REQ-1, REQ-2, REQ-5): the same head with a check program that exits 0 lands, and the answer names `runs` with the range tip..head · verify: `cargo test --locked --offline --test card card_land_gate_cli::`
-- AC-3 (REQ-3): a check program that cannot start refuses as `check_not_started` and moves nothing · verify: `cargo test --locked --offline --test card card_land_gate_cli::`
-- AC-4 (REQ-6): `--preflight` of a head on the tip, a rerun of a head the branch holds, and a batch head run the check program zero extra times · verify: `cargo test --locked --offline --test card card_land_gate_cli::`
+- AC-1 (REQ-1, REQ-3): a head on the tip with a check program that exits 1 is refused as `check_failed`, the branch still points at the tip, the card is still in review and the ledger holds no landing row · verify: `cargo test --locked --offline --test card card_land_single_gate_cli::`
+- AC-2 (REQ-1, REQ-2, REQ-5): the same head with a check program that exits 0 lands, and the answer names `runs` with the range tip..head · verify: `cargo test --locked --offline --test card card_land_single_gate_cli::`
+- AC-3 (REQ-3): a check program that cannot start refuses as `check_not_started` and moves nothing · verify: `cargo test --locked --offline --test card card_land_single_gate_cli::`
+- AC-4 (REQ-6): `--preflight` of a head on the tip, a rerun of a head the branch holds, and a batch head run the check program zero extra times · verify: `cargo test --locked --offline --test card card_land_single_gate_cli::`
 - AC-5 (REQ-7, REQ-8): with no check program and the skip switch set, a head on the tip lands with no run; every earlier landing test keeps its assertions · verify: `cargo test --locked --offline --test card card_land_`
 
 ## Scope
 
-- write: `src/card/land.rs`, `src/card/land/batch.rs`, `tests/common/mod.rs`, `tests/card/card_land_gate_cli.rs`, `.moai/specs/SPEC-20261213-land-single-gate/`
+- write: `src/card/land.rs`, `src/card/land/batch.rs`, `tests/common/mod.rs`, `tests/card/card_land_single_gate_cli.rs`, `.moai/specs/SPEC-20261213-land-single-gate/`
 - read-only: `src/card/land/ci_gate.rs`, `src/card/landed.rs`, `src/ops/card.rs`
 - forbidden: changing a refusal text unrelated to the check, the batch's check rules, and removing or loosening any assertion
 
 ## Plan
 
-1. Write `tests/card/card_land_gate_cli.rs` first and see it fail (RED): a head on the tip with red, green and not-startable check programs, plus the three no-check cases of REQ-6.
+1. Write `tests/card/card_land_single_gate_cli.rs` first and see it fail (RED): a head on the tip with red, green and not-startable check programs, plus the three no-check cases of REQ-6.
 2. `land.rs`: replace the `scans_by_run: bool` argument of `land_inner` with a two-valued state that says whether the caller already ran the wide check (the single call has not; the batch and the join's re-entry have); after the read-only refusals and the preflight return, run `batch::run_check(project, req.check_cmd, &tip, req.head, 1)` when the head stands on the tip and the caller has not; refuse on a non-zero exit with the join path's wording; put the record under `runs`.
 3. `batch.rs`: the debug-only skip switch of REQ-7 next to the install seam.
 4. `tests/common/mod.rs`: `clean_env` carries `MOAI_TEST_LAND_GATE=skip`, so the earlier landing tests, which have no check program, keep running the code they test.
