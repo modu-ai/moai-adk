@@ -1044,7 +1044,7 @@ fn append_interview(md: &str, body: &str) -> String {
 }
 
 /// The C-718 repro REQ: a comma list inside the subject that req_gears used to read as a
-/// clause split (the leader-fortune-factory report) now passes.
+/// clause split (the leader-other-repo report) now passes.
 #[test]
 fn a_comma_list_subject_in_a_korean_requirement_passes() {
     let home = TempHome::new();

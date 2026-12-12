@@ -75,7 +75,7 @@ Probe summary (one run, 60 words, temporary HOME, build 15): `bundle` answers wi
 | todo | backlog queue (29 subcommands) | `card` (lacks hold/move/merge/classify/… per baseline) | rust-has | baseline; probe unrecognized; re-count counts prose only |
 | tokens | token accounting | none (`cost-report` is receipts) | retire | baseline 0 callers; re-count 0 |
 | tool-policy | YAML to permissions block | none | retire | baseline 0 callers; re-count 0 |
-| verify | verify record/check/run/audit-plan | none (`run-verify` is a different job) | port | one live caller (baseline: moai-cowork `.claude/workflows/sync-audit-4dim.js:185` `moai verify check --key-current`); leader decision 2026-11-20: the update slice checks exactly which of those verbs the caller uses and ports the small missing part |
+| verify | verify record/check/run/audit-plan | none (`run-verify` is a different job) | port | one live caller (baseline: other-project `.claude/workflows/sync-audit-4dim.js:185` `moai verify check --key-current`); leader decision 2026-11-20: the update slice checks exactly which of those verbs the caller uses and ports the small missing part |
 | version | `version` | `--version` flag (probe-confirmed first line `moai-cli 4.2647.15 (rust)`) | rust-has | baseline; probe unrecognized as a word; re-count counts prose only |
 | web | 127.0.0.1 settings console | none | retire | baseline 0 callers; re-count 0 |
 | workflow | lint | none | retire | baseline 0 callers; re-count 0 |
@@ -137,4 +137,4 @@ Probe summary (one run, 60 words, temporary HOME, build 15): `bundle` answers wi
 
 ## Not checked
 
-Other machines; the Trash contents (the user moved the Go binaries there — their deletion is the user's step); Orca's own app bundle; `settings.local.json` files; a fresh run of the moai-cowork sync-audit caller (the baseline citation stands); Go subcommand behaviour (no Go moai binary on this machine to run).
+Other machines; the Trash contents (the user moved the Go binaries there — their deletion is the user's step); Orca's own app bundle; `settings.local.json` files; a fresh run of the other-project sync-audit caller (the baseline citation stands); Go subcommand behaviour (no Go moai binary on this machine to run).

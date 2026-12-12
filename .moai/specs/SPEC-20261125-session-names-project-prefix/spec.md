@@ -16,17 +16,17 @@ approval:
 
 ## Interview
 
-- Q1: 세션 이름에 프로젝트를 어떻게 넣나요? → A: "<프로젝트>-agent-<이름>"(사용자 2026-11-25T08:17:03Z, 선택 그대로; 미리보기 moai-adk-leader / moai-adk-agent-ben / finpc-leader / finpc-agent-ben, 카드 본문)
+- Q1: 세션 이름에 프로젝트를 어떻게 넣나요? → A: "<프로젝트>-agent-<이름>"(사용자 2026-11-25T08:17:03Z, 선택 그대로; 미리보기 moai-adk-leader / moai-adk-agent-ben / other-project-leader / other-project-agent-ben, 카드 본문)
 - Q2: 왜 필요한가요? → A: "moai cc -a/-l 의 이름 정의와 어떤 프로젝트에 어떤것인지 정의를 해야 … 프로젝트 마다 혼동이 없도록 처리를 하자"(사용자, 카드 본문이 옮긴 말)
 
 ## Intent
 
-세션 이름은 크로스 세션 메시지의 주소예요. 지금 이름 `leader-<project>`, `agent-<english name>` 은 레인 이름에 프로젝트가 없어서, 2026-11-25 에 리더가 FINPC 저장소의 `agent-ben`, `agent-cara` 에 moai-adk 감사 지시를 잘못 보냈어요. 이 SPEC 은 이름을 `<project>-leader`, `<project>-agent-<english name>` 으로 바꿔서 이름만 봐도 어느 프로젝트의 세션인지 알게 하고, 리더가 메시지를 보내기 전에 받는 세션이 이 프로젝트 등록부의 레인인지 한 단계로 확인하게 하고, 레인이 일을 시작하기 전에 자기 저장소와 프로젝트 이름을 확인하게 해요. 이 SPEC 은 `SPEC-20261125-agent-team-session-names` 의 이름 규칙(REQ-1, REQ-3, 결정 D-1, D-9)을 대체해요.
+세션 이름은 크로스 세션 메시지의 주소예요. 지금 이름 `leader-<project>`, `agent-<english name>` 은 레인 이름에 프로젝트가 없어서, 2026-11-25 에 리더가 other-project 저장소의 `agent-ben`, `agent-cara` 에 moai-adk 감사 지시를 잘못 보냈어요. 이 SPEC 은 이름을 `<project>-leader`, `<project>-agent-<english name>` 으로 바꿔서 이름만 봐도 어느 프로젝트의 세션인지 알게 하고, 리더가 메시지를 보내기 전에 받는 세션이 이 프로젝트 등록부의 레인인지 한 단계로 확인하게 하고, 레인이 일을 시작하기 전에 자기 저장소와 프로젝트 이름을 확인하게 해요. 이 SPEC 은 `SPEC-20261125-agent-team-session-names` 의 이름 규칙(REQ-1, REQ-3, 결정 D-1, D-9)을 대체해요.
 
 읽어서 확인한 사실(2026-11-25, 이 워크트리 NeXT `3dfd96b7d8`):
 
 - 이름을 만드는 코드는 `src/session.rs` 에 있어요: `project_name`(`project_id`, 없으면 체크아웃 폴더 이름을 레지스트리 문자로 고치고 `MAX_NAME_LEN` 64 에서 `leader-` 길이를 빼서 줄여요), `leader_session_name`, `pick_agent_name`(영어이름 24개 목록, `.live` 잠금과 등록부 항목을 건너뜀)이고 `src/main.rs` 가 `-l`/`-a` 에서 불러요. 이름이 `agent-` 로 시작한다는 가정은 `agent_number_of` 에도 있어요(`agent-<n>` 번호 항목 읽기, 옛 번호 이름용).
-- 등록부와 `.live` 잠금은 클론 하나마다 `<clone common dir>/.moai-cli/sessions/` 에 있어요(`session::agent_seq_dir`). 그래서 같은 클론 안에서는 이름이 겹치지 않지만, 다른 저장소(FINPC)의 같은 이름 세션은 이 등록부에 없고 `ListAgents` 에는 함께 보여요. 이 실측: 이 클론의 등록부에는 `agent-ben.live`, `agent-cara.live`, `agent-dana.live`, `leader.json`, `leader.live` 가 있고 `ListAgents` 에는 `agent-ben`, `agent-dana` 가 두 줄씩 있어요. 하나는 다른 저장소 세션이라고 짐작되지만 읽어서 확인하지는 못했어요(짐작).
+- 등록부와 `.live` 잠금은 클론 하나마다 `<clone common dir>/.moai-cli/sessions/` 에 있어요(`session::agent_seq_dir`). 그래서 같은 클론 안에서는 이름이 겹치지 않지만, 다른 저장소(other-project)의 같은 이름 세션은 이 등록부에 없고 `ListAgents` 에는 함께 보여요. 이 실측: 이 클론의 등록부에는 `agent-ben.live`, `agent-cara.live`, `agent-dana.live`, `leader.json`, `leader.live` 가 있고 `ListAgents` 에는 `agent-ben`, `agent-dana` 가 두 줄씩 있어요. 하나는 다른 저장소 세션이라고 짐작되지만 읽어서 확인하지는 못했어요(짐작).
 - 등록부 항목 `leader.json` 에는 호스트 세션 id 가 있어요(`session-register --show --name leader` 의 `session`). 그런데 이 id(`b3b7f70a-…`)의 앞 6자와 `ListAgents` 의 `[ref]`(예: `leader-moai-adk [1dbde7]`)가 같아 보이지 않아요. 지금 글(`team-messages.md` "Addressing")은 "세션 id 를 `ListAgents` 행에 맞춰라"라고 하는데 어떻게 맞추는지 확인하지 못했어요(Risks R-3, 결정 D-4).
 - `agent` 이름의 `.live` 잠금은 런처가 `-a`/`--name` 으로 띄울 때만 잡혀요(`src/main.rs` 의 `lock_named_live`). 옵션 없이 띄우고 `/rename` 한 세션은 잠금도 항목도 없어서 등록부가 알지 못해요. `/moai agent` 는 지금 레인을 등록부에 등록하지 않아요(`session-register --mode agent` 호출이 스킬 글에 없어요).
 - `moai session-register --show --name <이름>` 은 항목만 읽어서 `.live` 잠금만 있는 레인은 `free` 로 답해요(이 세션의 `agent-cara`, `agent-ben`, `agent-dana` 가 `free` 로 읽혔어요, 2026-11-25). 그래서 지금 명령으로는 "이 이름이 이 프로젝트의 레인인가"를 읽을 수 없어요.
@@ -73,7 +73,7 @@ approval:
 
 각 결정은 되돌릴 수 있고 분류는 none 이에요. 추천이 맨 앞이고, 기본값은 승인 때 사용자가 다르게 고르지 않으면 적용돼요.
 
-- D-1 (이름 모양, 사용자 결정 확정): `<project name>-leader`, `<project name>-agent-<english name>` 예 `moai-adk-leader`, `moai-adk-agent-ben`, `finpc-leader`, `finpc-agent-ben`. 영어이름 목록과 순서는 그대로예요.
+- D-1 (이름 모양, 사용자 결정 확정): `<project name>-leader`, `<project name>-agent-<english name>` 예 `moai-adk-leader`, `moai-adk-agent-ben`, `other-project-leader`, `other-project-agent-ben`. 영어이름 목록과 순서는 그대로예요.
 - D-2 (프로젝트 이름의 출처): (A, 추천) `project_id` 가 사람이 정한 값이면 그것, 무작위 26자 형태면 클론의 기본 체크아웃 폴더 이름. 워크트리 폴더 이름은 쓰지 않아요(카드 워크트리는 일마다 이름이 달라서 같은 프로젝트의 세션이 다른 접두사를 가져요). (B) 항상 폴더 이름: 폴더를 옮기거나 클론 이름이 다르면 이름이 바뀌어요. (C) 항상 `project_id`: 무작위 id 의 프로젝트는 26자 접두사가 붙어 읽기 어려워요. 기본값은 A.
 - D-3 (긴 이름과 특수문자): (A, 추천) 레지스트리 문자(영문·숫자·`.`·`_`·`-`) 밖은 `-` 로 고치고, 첫 글자가 영문·숫자가 되게 앞의 기호를 떼고, 이름 전체가 64자(`MAX_NAME_LEN`)를 넘지 않게 프로젝트 이름을 줄여요(가장 긴 접미사 `-agent-<영어이름>` 의 길이를 빼고). 결과가 비면 `project`. 같은 규칙을 지금의 `project_name` 이 이미 써요. (B) 넘으면 `-l`/`-a` 를 거절하고 `--name` 을 안내해요. 기본값은 A.
 - D-4 (보내기 전 확인 명령과 모양): (A, 추천) `moai session-register` 에 읽기 전용 `--lane-check <listed name>` 을 더해요. 답은 `{"status":"lane"|"not_lane","name":…,"basis":"live_lock"|"registry_lease"|…,"reason":…}` 이고 `lane` 은 `.live` 잠금이 잡혔거나 등록부 항목의 임대가 이어질 때만이에요. 같은 명령 `--names` 는 이 프로젝트의 프로젝트 이름, 리더 이름, 에이전트 접두사를 출력해요(REQ-12). (B) 기존 `--show` 를 늘려서 `live` 필드를 더해요: 명령이 하나지만 `--show` 가 지금 항목만 말하는 계약이 바뀌어요. (C) 새 최상위 명령 `moai lane-check`: 이름이 눈에 띄지만 명령이 하나 더 늘어요. 호스트 `[ref]` 와 등록부 세션 id 가 맞는지는 확인되지 않아서(Intent 의 사실 셋째) 이름으로만 확인해요. 기본값은 A.

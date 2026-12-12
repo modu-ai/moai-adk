@@ -26,7 +26,7 @@
     },
     "note": "Pointers only: no legacy bytes are copied into the package.",
     "asset_map": {
-      "path": ".moai-cli/manifests/legacy-asset-map.json",
+      "path": "tests/fixtures/legacy-asset-map.json",
       "location": "repository only; not part of the installed package",
       "sha256": "93dcdca13b5d33735a9b1c710e39cab27a9c562496e6441a6b7d925cac5b9f5d",
       "rows": 1107,

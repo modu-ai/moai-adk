@@ -1208,6 +1208,67 @@
       "rejects": "a test file outside tests/fixtures that spells the earlier or the new state folder name and is not in the counted baseline, or spells one more often than its baseline count; a fresh project or HOME uses the resolvers (SPEC-20261122-state-folder-literal-scan)"
     },
     {
+      "id": "public-tree-rules",
+      "always": true,
+      "tests": [
+        "tests/public_tree_rules.rs::the_two_folders_are_not_tracked",
+        "tests/public_tree_rules.rs::the_two_folders_are_ignored_whole",
+        "tests/public_tree_rules.rs::no_tracked_text_holds_a_personal_path_or_another_project_name"
+      ],
+      "test_targets": [
+        "public_tree_rules"
+      ],
+      "rules": [
+        "tests/public_tree_rules.rs",
+        ".gitignore"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": ".moai/"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "Cargo"
+        },
+        {
+          "prefix": "README"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "docs-site/"
+        },
+        {
+          "prefix": "install/"
+        },
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "src/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "tests/"
+        },
+        {
+          "prefix": "tools/"
+        }
+      ],
+      "rejects": "a tracked file under the earlier project state folder or experiments/, a .gitignore that no longer lists either folder whole, or a tracked text that holds a personal home path or another project's name (SPEC-20261212-public-tree-tidy)"
+    },
+    {
       "id": "earlier-home-folder-mentions",
       "always": true,
       "tests": [
@@ -1531,7 +1592,7 @@
       ],
       "scope": [
         {
-          "prefix": ".moai-cli/project.yaml"
+          "prefix": "tests/fixtures/this-repository-profile.json"
         },
         {
           "prefix": "src/project_detect.rs"
@@ -1881,10 +1942,7 @@
       ],
       "scope": [
         {
-          "prefix": ".moai-cli/manifests"
-        },
-        {
-          "prefix": ".moai-cli/project.yaml"
+          "prefix": "tests/fixtures/legacy-asset-map.json"
         },
         {
           "prefix": ".moai/evals"

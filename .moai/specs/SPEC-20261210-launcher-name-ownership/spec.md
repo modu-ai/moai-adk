@@ -11,7 +11,7 @@ approval: {by: user, at: 2026-12-10, basis: "사용자가 직접 요청한 수�
 
 ## Intent
 
-사용자가 다른 프로젝트(fortune-factory)에서 `moai glm -a -r <id> -n agent-joseph`을 실행했을 때 `-n`은 없는 인자였고, `--name agent-joseph`와 그 뒤의 `moai glm -a`는 "agent-joseph is already held by a session of project moai-adk"로 거절됐다. 원인은 둘이다. (1) 런처에 `-n` 단축형이 없다. (2) 이름의 기계 전체 잠금(`~/.moai/session-names/<name>.live`)은 살아 있는 동안만 유효하고, 새 이름을 고르는 `plan_lane`도 살아 있는 잠금과 이 클론의 등록부만 보므로(`src/session/machine_names.rs`의 `probe`·`without_holder_names`), 48개 이름 목록(`src/session.rs:56` `AGENT_NAMES`)을 공유하는 프로젝트들이 서로 다른 시각에 같은 이름을 등록부에 가질 수 있다. 충돌은 두 레인이 모두 살아 있으려 할 때만 드러나는데, 재개하는 레인은 자기 이름을 유지해야 해서(`src/main.rs:1297`) 거절 문구의 `--name <name>` 조언이 재개에서는 통하지 않는다. 이 SPEC은 -n 단축형, 처음 잡은 프로젝트가 이름을 소유하는 기계 전체 영구 기록, 사실인 거절 문구와 재명명 재개 경로를 더해 사용자 결정 2026-11-27(이름은 이 컴퓨터의 어느 프로젝트에서도 겹치지 않음)을 실제로 지키게 한다.
+사용자가 다른 프로젝트(other-repo)에서 `moai glm -a -r <id> -n agent-joseph`을 실행했을 때 `-n`은 없는 인자였고, `--name agent-joseph`와 그 뒤의 `moai glm -a`는 "agent-joseph is already held by a session of project moai-adk"로 거절됐다. 원인은 둘이다. (1) 런처에 `-n` 단축형이 없다. (2) 이름의 기계 전체 잠금(`~/.moai/session-names/<name>.live`)은 살아 있는 동안만 유효하고, 새 이름을 고르는 `plan_lane`도 살아 있는 잠금과 이 클론의 등록부만 보므로(`src/session/machine_names.rs`의 `probe`·`without_holder_names`), 48개 이름 목록(`src/session.rs:56` `AGENT_NAMES`)을 공유하는 프로젝트들이 서로 다른 시각에 같은 이름을 등록부에 가질 수 있다. 충돌은 두 레인이 모두 살아 있으려 할 때만 드러나는데, 재개하는 레인은 자기 이름을 유지해야 해서(`src/main.rs:1297`) 거절 문구의 `--name <name>` 조언이 재개에서는 통하지 않는다. 이 SPEC은 -n 단축형, 처음 잡은 프로젝트가 이름을 소유하는 기계 전체 영구 기록, 사실인 거절 문구와 재명명 재개 경로를 더해 사용자 결정 2026-11-27(이름은 이 컴퓨터의 어느 프로젝트에서도 겹치지 않음)을 실제로 지키게 한다.
 
 ## Interview
 

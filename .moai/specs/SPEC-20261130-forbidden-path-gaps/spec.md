@@ -30,7 +30,7 @@ SPEC-20261130-forbidden-path-hook 은 `observe` 가 기본인 채로 랜딩됐�
 
 ## Non-goals
 
-- `mode` 기본값 바꾸기, 이 저장소의 `.moai/project.yaml` 에 목록 넣기, FINPC 에 훅 설치하기.
+- `mode` 기본값 바꾸기, 이 저장소의 `.moai/project.yaml` 에 목록 넣기, other-project 에 훅 설치하기.
 - SPEC-20261130-forbidden-path-hook 의 Non-goals 에 적은 형태(변수 값, 셸 확장, 인터프리터 코드, `grep -r x .`, MCP 등).
 - `append_receipt_line_in` 의 기록 위치 규칙 바꾸기(Interview Q2 의 추천안).
 - 새 패턴 문법(`**`, `!`, brace 를 목록에서 받는 것).

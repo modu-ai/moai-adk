@@ -25,7 +25,7 @@ approval:
 
 ```
 $ moai cc -a
-config folder: /Users/goos/.claude
+config folder: /path/to/home/.claude
 resuming agent-priscilla (session 0f1e…, card C-<번호> review) from its ended session
 ```
 
