@@ -3026,6 +3026,15 @@ fn build_number_inputs(home: &TempHome, case: &mut Case, with_record_folder: boo
         &format!("{{\"schema_version\":2,\"project_id\":\"{PROJECT_ID}\"}}\n"),
     );
     fs::write(project.join("HEADVER"), "4\n").unwrap();
+    // SPEC-20261212-dev-build-version: `build-number next` reads the release tags of the
+    // project's `origin`, so the fixture project is a repository whose `origin` is a bare one.
+    let origin = case.folder();
+    common::git::git_ok(&origin, &["init", "-q", "--bare"]);
+    common::git::git_ok(&project, &["init", "-q"]);
+    common::git::git_ok(
+        &project,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
     if with_record_folder {
         let record = moai_cli::ledger::location::project_dir(home.path(), PROJECT_ID).unwrap();
         fs::create_dir_all(record).unwrap();
