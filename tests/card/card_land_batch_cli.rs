@@ -197,7 +197,7 @@ pub(crate) struct World {
     pub(crate) home: TempHome,
     pub(crate) project: PathBuf,
     p: String,
-    git_bin: PathBuf,
+    pub(crate) git_bin: PathBuf,
     pub(crate) scripts: tempfile::TempDir,
     c0: String,
     profile: std::cell::RefCell<Vec<u8>>,
@@ -214,7 +214,7 @@ impl World {
     }
 
     /// [`World::new`] with another profile: the cadence tests drive `full_set_every` through it.
-    fn with_profile(profile: &[u8]) -> Self {
+    pub(crate) fn with_profile(profile: &[u8]) -> Self {
         let w = World::bare(None, profile);
         w.register_leader(S_LEAD, true);
         w
@@ -345,7 +345,7 @@ impl World {
     /// only the cargo steps (`fmt`, `clippy`, `nextest`) are replaced by a script that logs its
     /// arguments and exits 0. The machine numbers are the debug-only roomy seam, so the real disk
     /// and memory never decide the outcome. Returns the file that logs the cargo calls.
-    fn fake_cargo(&self) -> PathBuf {
+    pub(crate) fn fake_cargo(&self) -> PathBuf {
         let bin = self.scripts.path().join("fakes");
         fs::create_dir_all(&bin).unwrap();
         let calls = self.scripts.path().join("cargo-calls.log");
@@ -404,7 +404,7 @@ impl World {
     }
 
     /// `card land-batch` of `cards` as the leader session with this program's own wide check.
-    fn batch_wide(&self, cards: &[(String, String)]) -> Value {
+    pub(crate) fn batch_wide(&self, cards: &[(String, String)]) -> Value {
         let args = wide_args(cards);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         result(&self.card(Some(S_LEAD), &args))
@@ -658,6 +658,20 @@ impl World {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
     }
 
+    /// Moves the integration tip one commit past the base: the new commit adds `path`. The lane
+    /// heads stay cut from the base, so each joins onto a tip that holds the file.
+    pub(crate) fn tip_adds(&self, path: &str, content: &str) -> String {
+        let commit = put_on(
+            &self.project,
+            &self.c0,
+            path,
+            content,
+            "add a file to the tip",
+        );
+        git(&self.project, &["update-ref", "refs/heads/integ", &commit]);
+        commit
+    }
+
     pub(crate) fn state(&self, card: &str) -> String {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         l.conn()
@@ -675,12 +689,12 @@ impl World {
 
     /// Three cards with their lane heads, each added and passed; `poison` marks the head (by
     /// index) that carries the file the check script fails on.
-    fn three(&self, poison: Option<usize>) -> Vec<(String, String)> {
+    pub(crate) fn three(&self, poison: Option<usize>) -> Vec<(String, String)> {
         self.many(3, poison)
     }
 
     /// `n` cards with their lane heads, each added and passed (see [`Self::three`]).
-    fn many(&self, n: usize, poison: Option<usize>) -> Vec<(String, String)> {
+    pub(crate) fn many(&self, n: usize, poison: Option<usize>) -> Vec<(String, String)> {
         (0..n)
             .map(|n| {
                 let card = self.review_card(&format!("apps/{n}/"));
@@ -3249,7 +3263,7 @@ impl World {
 
     /// `count` cards with a PASS whose heads each add `tests/card/t<n>.rs`; the heads listed in
     /// `bad` add a file that holds the word `bad`.
-    fn test_heads(&self, count: usize, bad: &[usize]) -> Vec<(String, String)> {
+    pub(crate) fn test_heads(&self, count: usize, bad: &[usize]) -> Vec<(String, String)> {
         (0..count)
             .map(|n| {
                 let card = self.review_card(&format!("apps/{n}/"));

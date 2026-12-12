@@ -1360,7 +1360,7 @@ fn candidate_runs_on_candidate_pushes_only_and_carries_the_contract_name() {
         .iter()
         .filter_map(Yaml::str)
         .collect();
-    assert_eq!(branches, ["candidate/**"]);
+    assert_eq!(branches, ["candidate/**", "!candidate/land-**"]);
     assert!(
         doc.get("concurrency").is_none() && candidate_job().get("concurrency").is_none(),
         "a newer push never cancels an older run"

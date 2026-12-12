@@ -471,8 +471,26 @@ fn triggers_a_candidate_push_runs_the_card_check_and_nothing_else() {
     assert_eq!(events, names(&["push"]), "{rel} starts on");
     assert_eq!(
         at(&on, "push.branches"),
-        &Yaml::Seq(vec![Yaml::Str("candidate/**".to_string())]),
-        "{rel} starts on a push of candidate/** only"
+        &Yaml::Seq(vec![
+            Yaml::Str("candidate/**".to_string()),
+            Yaml::Str("!candidate/land-**".to_string())
+        ]),
+        "{rel} starts on a push of candidate/** and leaves candidate/land-** to the gate"
+    );
+    assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
+}
+
+/// SPEC-20261212-land-gate-ci REQ-11: the landing gate starts on a push of `candidate/land-**` and
+/// on nothing else.
+#[test]
+fn triggers_a_land_gate_push_runs_the_gate_and_nothing_else() {
+    let rel = format!("{WORKFLOW_DIR}/land-gate.yml");
+    let (events, on) = events(&rel);
+    assert_eq!(events, names(&["push"]), "{rel} starts on");
+    assert_eq!(
+        at(&on, "push.branches"),
+        &Yaml::Seq(vec![Yaml::Str("candidate/land-**".to_string())]),
+        "{rel} starts on a push of candidate/land-** only"
     );
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
 }
@@ -540,6 +558,7 @@ fn triggers_every_workflow_file_is_judged_here() {
             "candidate-target.yml",
             "candidate.yml",
             "check-guard.yml",
+            "land-gate.yml",
             "moai-label-sync.yml",
             "release.yml",
             "windows-check.yml"

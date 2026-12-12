@@ -53,6 +53,8 @@
 
 pub mod batch;
 pub mod check;
+/// The landing gate on GitHub: the join pushed to `candidate/land-**`, the run read as the check.
+mod ci_gate;
 /// `moai card land-queue`: the heads of the cards in review, grouped and landed through the batch.
 pub mod queue;
 /// The landing route of a head of tier 0 or 1 that lands on its card-set check with no verdict.

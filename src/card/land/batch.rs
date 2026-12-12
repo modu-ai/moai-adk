@@ -54,7 +54,7 @@
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
-use super::{check, LandRequest};
+use super::{check, ci_gate, LandRequest};
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
 use crate::landcore;
@@ -711,6 +711,9 @@ pub(super) struct Run {
     pub(super) logs: Option<PathBuf>,
     /// A failed run whose logs were not kept: why.
     pub(super) logs_note: Option<String>,
+    /// What the landing gate on GitHub did for this run, when it was asked (SPEC-20261212-land-gate-ci):
+    /// its outcome, the branch and run it used, the reason it fell back and the log that names them.
+    pub(super) gate: Option<Value>,
 }
 
 /// The variable that the boundary suite of the hook reads (`tests/hook_bash_boundary_cli.rs`,
@@ -1039,8 +1042,117 @@ impl<'a> Checker<'a> {
             scans_covered,
             logs,
             logs_note,
+            gate: None,
         })
     }
+}
+
+impl Checker<'_> {
+    /// The landing's check of a join (SPEC-20261212-land-gate-ci): the run of the gate on GitHub
+    /// when the project asks for it and no check program of the test seam is set (REQ-10), the
+    /// local wide check otherwise and wherever the gate cannot answer (REQ-2). A gate run is a
+    /// full run whatever `delta` says: its Linux job runs the whole selection of the join. A green
+    /// run's Linux line is the check receipt of the join (REQ-3, REQ-4) and, when it passes
+    /// [`receipt_covers`], the ledger's next full-set record (REQ-9); a red run keeps the failing
+    /// tests its artifact names in a folder the triage reads like a local log folder (REQ-5).
+    pub(super) fn run_gated(
+        &mut self,
+        check: Option<&Path>,
+        tip: &str,
+        last: &str,
+        number: usize,
+        delta: Option<&crate::check_affected::Selection>,
+    ) -> Result<Run> {
+        if check.is_some() || !ci_gate::enabled(self.project) {
+            return self.run(check, tip, last, number, delta);
+        }
+        let base = self.project.join("target").join("land-batch");
+        std::fs::create_dir_all(&base)
+            .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
+        let stem = format!("{}-{number}", short(last));
+        let gate_log = base.join(format!("{stem}-gate.log"));
+        let out = base.join(format!("{stem}-gate"));
+        let attempt = ci_gate::attempt(self.project, tip, last, &out, &gate_log);
+        let log = base.join(format!("{stem}.log"));
+        match &attempt.outcome {
+            ci_gate::Outcome::Green { line } => {
+                append_log(&log, line);
+                let scans_covered = receipt_covers(line, last);
+                if scans_covered {
+                    if let Some(home) = self.home {
+                        let _ = super::runner_row::record_full(self.project, home, &out, line);
+                    }
+                }
+                Ok(Run {
+                    exit: 0,
+                    log,
+                    scans_covered,
+                    logs: None,
+                    logs_note: None,
+                    gate: Some(ci_gate::record(&attempt, None, &gate_log)),
+                })
+            }
+            ci_gate::Outcome::Red { failed } => {
+                append_log(&log, "land gate: the run of the join ended red\n");
+                let (logs, logs_note) = keep_gate_failures(&base, last, number, failed.as_deref());
+                Ok(Run {
+                    exit: 1,
+                    log,
+                    scans_covered: false,
+                    logs,
+                    logs_note,
+                    gate: Some(ci_gate::record(&attempt, None, &gate_log)),
+                })
+            }
+            ci_gate::Outcome::Unanswered { why } => {
+                append_log(
+                    &gate_log,
+                    &format!("land gate: unanswered: {why}; the local wide check decides\n"),
+                );
+                eprintln!("moai: land gate: {why}; running the local wide check instead");
+                let mut run = self.run(None, tip, last, number, delta)?;
+                run.gate = Some(ci_gate::record(&attempt, Some(why), &gate_log));
+                Ok(run)
+            }
+        }
+    }
+}
+
+/// Keeps the failing tests a red gate run named in a folder of its own under `base`, with one
+/// `*test*.log` file the triage reads like the test log of a local run (REQ-5). No list: the
+/// answer says so, and the batch takes the rule that holds for a log that names no test (REQ-6).
+fn keep_gate_failures(
+    base: &Path,
+    last: &str,
+    number: usize,
+    failed: Option<&str>,
+) -> (Option<PathBuf>, Option<String>) {
+    let Some(text) = failed else {
+        return (
+            None,
+            Some("the gate run left no failing-test list".to_string()),
+        );
+    };
+    for n in 0..100 {
+        let stem = format!("{}-{number}-failed", short(last));
+        let to = base.join(if n == 0 { stem } else { format!("{stem}-{n}") });
+        if std::fs::symlink_metadata(&to).is_ok() {
+            continue;
+        }
+        let written = std::fs::create_dir_all(&to)
+            .and_then(|()| std::fs::write(to.join("gate-failed-tests.log"), text));
+        return match written {
+            Ok(()) => (Some(to), None),
+            Err(e) => (
+                None,
+                Some(format!("the failing-test list cannot be kept: {e}")),
+            ),
+        };
+    }
+    (
+        None,
+        Some("no free name for the failing-test folder".to_string()),
+    )
 }
 
 /// What one probe gave (SPEC-20261211-land-batch-triage): its exit and the text its failing tests
@@ -1093,7 +1205,7 @@ pub(super) fn run_check(
     number: usize,
 ) -> Result<Run> {
     let mut checker = Checker::new(project, None);
-    let run = checker.run(check, tip, last, number, None);
+    let run = checker.run_gated(check, tip, last, number, None);
     let _ = checker.finish();
     run
 }
@@ -1402,6 +1514,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     // batch (SPEC-20261210-land-delta REQ-5).
     let mut reused_total = 0usize;
     let mut ran_total = 0usize;
+    // The gate branches that stayed on the remote because they could not be deleted
+    // (SPEC-20261212-land-gate-ci REQ-8).
+    let mut gate_left: Vec<String> = Vec::new();
     let mut checker = Checker::new(project, Some(home));
 
     'outer: while !pending.is_empty() {
@@ -1535,7 +1650,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         Round::Delta(sel) => Some(sel),
                         _ => None,
                     };
-                    match checker.run(req.check_cmd, &tip, &last, runs.len() + 1, narrowed) {
+                    match checker.run_gated(req.check_cmd, &tip, &last, runs.len() + 1, narrowed) {
                         Ok(run) => {
                             let mut record = json!({
                                 "cards": set.iter().map(|i| i.name.clone()).collect::<Vec<_>>(),
@@ -1546,8 +1661,21 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 "reused": reused_now,
                                 "ran": ran_now,
                             });
+                            // A gate run that answered was a full run: it names no delta.
+                            let gate_ran = run
+                                .gate
+                                .as_ref()
+                                .is_some_and(|g| g["outcome"] != "unanswered");
                             if let Round::Delta(sel) = &round {
-                                record["delta"] = json!(sel.rust.len());
+                                if !gate_ran {
+                                    record["delta"] = json!(sel.rust.len());
+                                }
+                            }
+                            if let Some(gate) = &run.gate {
+                                record["gate"] = gate.clone();
+                                if let Some(left) = gate["left"].as_str() {
+                                    gate_left.push(left.to_string());
+                                }
                             }
                             if run.exit != 0 {
                                 record["logs"] =
@@ -1836,6 +1964,10 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "landings_until_full": until_full,
         "writes": !landed_cards.is_empty(),
     });
+    // A gate branch that could not be deleted is named (SPEC-20261212-land-gate-ci REQ-8).
+    if !gate_left.is_empty() {
+        answer["left"] = json!(gate_left);
+    }
     // A private worktree that could not be removed is named, so it is not lost (REQ-8).
     if let Some(folder) = worktree_left {
         answer["worktree_left"] = json!(folder);

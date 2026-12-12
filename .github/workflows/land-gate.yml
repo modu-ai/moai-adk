@@ -1,0 +1,212 @@
+# The landing gate (SPEC-20261212-land-gate-ci, user decision 243).
+# A landing pushes the join commit it is about to land to `candidate/land-<join12>-on-<tip12>`
+# (`moai card land-batch`, `moai card land-queue`); this run checks that exact commit on Linux and
+# on Windows. Linux runs `moai check affected <tip>..<join>` bare, the same check the leader's
+# machine runs, and leaves its receipt (`summary.txt` and the step logs) as `land-gate-linux`,
+# plus the failing tests of a red run as `land-gate-failed-tests` (nextest `FAIL [..]` lines).
+# Windows runs the repository check set of the commit through `candidate-target.yml`, the same
+# call the release makes. The landing reads the run: green on both lands the heads, red names
+# the failing tests, and no answer falls back to the local wide check. macOS is no target of this
+# gate (its run takes over an hour); the lanes' local checks and the release measurement cover it.
+# It never builds a release, publishes, tags, deletes, pushes or reads a secret: the token is
+# read-only. Nothing here is a required status.
+# Rules this file keeps (tests/card/github_workflow_rules.rs pins them):
+#   - the one trigger is a push of `candidate/land-**`; `candidate.yml` leaves that prefix alone;
+#   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
+#   - no `concurrency`: a newer push never cancels an older run (the older run is a measurement);
+#   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use;
+#   - the run name below is the contract with `src/card/land/ci_gate.rs` (WORKFLOW_NAME).
+name: land gate
+
+on:
+  push:
+    branches:
+      - "candidate/land-**"
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tip is an ancestor of the join
+      - name: Range from the branch name
+        id: range
+        env:
+          BRANCH: ${{ github.ref_name }}
+          PUSHED: ${{ github.sha }}
+        run: |
+          set -eu
+          join="$(git rev-parse HEAD)"
+          if [ "$join" != "$PUSHED" ]; then
+            echo "checked out $join, but the push is $PUSHED" >&2
+            exit 1
+          fi
+          # candidate/land-<join12>-on-<tip12>
+          name="${BRANCH#candidate/land-}"
+          tip12="${name##*-on-}"
+          join12="${name%-on-*}"
+          case "$tip12" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *)
+              echo "the branch name $BRANCH carries no 12-hex tip" >&2
+              exit 1
+              ;;
+          esac
+          if [ "${join:0:12}" != "$join12" ]; then
+            echo "the branch name names join $join12, but the push is ${join:0:12}" >&2
+            exit 1
+          fi
+          tip="$(git rev-parse --verify --quiet "${tip12}^{commit}")"
+          test -n "$tip"
+          git merge-base --is-ancestor "$tip" "$join"
+          echo "range: ${tip}..${join}"
+          {
+            echo "tip=${tip}"
+            echo "join=${join}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML (the check set's own Python steps)
+        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+      - name: Install and verify ripgrep
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            exec bash tools/ci-install-ripgrep.sh
+          fi
+          rg --version
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+      # Restore only: a landing branch is used once, so a cache saved under its name would never
+      # be read again.
+      - name: Dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: cargo-nextest (pinned, sha256-checked)
+        env:
+          ASSET: x86_64-unknown-linux-gnu
+          SUM: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
+        run: |
+          version=0.9.151
+          file="${RUNNER_TEMP}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$file" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${version}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          actual="$(sha256sum "$file" | cut -d' ' -f1)"
+          if [ "$actual" != "$SUM" ]; then
+            echo "cargo-nextest checksum mismatch: expected $SUM, got $actual" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.cargo/bin"
+          tar xzf "$file" -C "$HOME/.cargo/bin" cargo-nextest
+          first="$(cargo nextest --version | sed -n 1p)"
+          echo "$first"
+          case "$first" in
+            "cargo-nextest ${version}" | "cargo-nextest ${version} "*) ;;
+            *)
+              echo "cargo-nextest ${version} is expected, but the installed version is: ${first:-none}" >&2
+              exit 1
+              ;;
+          esac
+      - name: Build moai
+        run: cargo build --locked --bin moai
+      # The wide check of the landing: the whole selection of the range, bare, as the leader runs
+      # it locally. The receipt line carries no `selection=` word and ends in `result=PASS|FAIL`;
+      # its exit decides this job.
+      - name: Wide check
+        id: check
+        env:
+          TIP: ${{ steps.range.outputs.tip }}
+          JOIN: ${{ steps.range.outputs.join }}
+        run: |
+          set -u
+          code=0
+          ./target/debug/moai check affected "${TIP}..${JOIN}" || code=$?
+          {
+            echo "## land gate"
+            echo
+            echo "- range: \`${TIP}..${JOIN}\`"
+            echo "- exit: \`${code}\`"
+            echo
+            for f in target/check-affected-*/summary.txt; do
+              if [ -f "$f" ]; then
+                echo '```'
+                cat "$f"
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      # The failing tests of a red run, one nextest `FAIL [..] <binary> <test>` line each, so the
+      # landing can name the head that broke them without running the check again.
+      - name: Failing tests
+        if: ${{ always() }}
+        run: |
+          set -u
+          : > failed-tests.txt
+          for f in target/check-affected-*/*test*.log; do
+            if [ -f "$f" ]; then
+              grep -h -E '^ *(TRY [0-9]+ +)?FAIL \[' "$f" >> failed-tests.txt || true
+            fi
+          done
+          wc -l failed-tests.txt
+      - name: Failing tests artifact
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: land-gate-failed-tests
+          path: failed-tests.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      # The receipt and the step logs of the run, whatever the check answered; the landing
+      # downloads the artifacts of the run and reads `summary.txt`.
+      - name: Wide check receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: land-gate-linux
+          path: target/check-affected-*/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: windows
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ github.sha }}
+      target: windows-x86_64
+      runner: windows-2025
+      timeout: 90
+      nextest_asset: x86_64-pc-windows-msvc
+      nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
