@@ -1,13 +1,13 @@
 # Audit contract
 
-When to read: before you audit a change. The review steps are in `workflows/audit.md`, section "Review steps"; this file fixes what goes in, what comes out and who writes what.
+When to read: before you audit a change. The review steps are in `workflows/audit.md`, section "Review steps".
 
 ## What the auditor receives
 
-- The exact head (40 hex) and the exact base the lane's checks ran on, as the lane's ready note names them (`references/flows/next-flow.md`).
+- The exact head (40 hex) and the exact base the lane's checks ran on, as the lane's ready note names them.
 - The card, the SPEC it names with its acceptance criteria, and the change's write scope.
 - The lane's check result, if any.
-- The review instructions from the base commit only: `REVIEW.md`, its `@` includes and the subdirectory `REVIEW.md` files, with the project's instruction files as context. `moai review-package` builds that package.
+- The review instructions from the base commit only: `REVIEW.md`, its `@` includes and the subdirectory `REVIEW.md` files, with the project's instruction files as context. A change cannot weaken the rules it is judged by. `moai review-package` builds that package.
 - An instruction to stay read-only.
 
 ## What the auditor returns
@@ -23,7 +23,7 @@ The auditor never writes the verdict, never fixes what it finds and never commit
 
 The auditing session records the verdict itself with `moai card verdict <card> --head <40 hex> --base <40 hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`, and for a PASS above tier 0 the lane's check result (`--receipt-head <head>`, one `--receipt-step NAME=EXIT` per step). `moai card land` refuses a head that has no independent PASS of it (`no_pass`) in every mode, tier 0 included, save a head below tier 2 on its receipt. A PASS is independent when its session wrote no commit of the head and held no reservation of the card (`self_verdict`); above tier 0 it also comes from a session other than the lander (`lander_review`) and cites a check result of the head whose every step exited 0 (`receipt_missing`).
 
-Record every criterion left open with `--open <n>` on the PASS: `card land` ignores the evidence text, and a held head lands as a slice that keeps the card open until a newer PASS omits it.
+Record every criterion left open with `--open <n>` on the PASS: `card land` ignores the evidence text, and a held head lands as a slice that keeps the card open until that reviewer's newer PASS of that head omits it.
 
 The leader never records a verdict for an auditor, and the `moai-audit` agent only returns evidence.
 
@@ -36,7 +36,7 @@ AUDIT C-12 (repo-scans 4/4, tier 1) head 997af563452bfb36f2ce722a66e9068dae19156
 Moai-Session: <session id>:<worktree key>
 ```
 
-The author of a change never audits it. A session that committed between the base and the head is an author of that head (`chains/index.md`).
+The author of a change never audits it. Whoever wrote or repaired it hands it to a separate context (`chains/index.md`); a session that committed between the base and the head is an author of that head.
 
 ## What blocks
 
@@ -66,6 +66,6 @@ The tier a ready note states never goes below the floor of its changed paths (`s
 
 - A local code review of the `<base>..<head>` range is allowed evidence, never with its `--fix` or `--comment` option; it never replaces the review steps or the verdict.
 - A re-audit goes to the first auditor, unless the lander hands it on with a note on the card.
-- A lane's tree-bound check result may be cited: the one its ready note quotes, made on the audited head's tree, with its targets, step exit codes and log folder.
+- A lane's tree-bound check result may be cited: the one its ready note quotes, made on the audited head's tree.
 - No forked session and no advisor session audits.
 - A finding that does not name both a file and a line in the head counts as no finding: it neither blocks nor passes.
