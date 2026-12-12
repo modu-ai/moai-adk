@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-review-followups
 title: "the non-blocking review findings of the release CI time and the development build version are settled, one item at a time"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자가 리더 채팅의 승인 질문에서 '승인 (Recommended)'을 골랐어요(2026-12-12 21:11 KST; USER-DECISION 노트 14827, 결정 로그 279행)", digest: "sha256:e8a1675759e0d3be605bb368a36c33b7035256d926c965091d464a1fcf8e3461"}
 ---
 
 # the non-blocking review findings of the release CI time and the development build version are settled, one item at a time
@@ -51,7 +52,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261212-review-followups/`, `.moai/specs/SPEC-20261212-release-ci-time/spec.md` (Result and Scope text only), `.github/workflows/release.yml` (the plan's ancestor check and the header comment), `.github/moai/README.md`, `CLAUDE.md`, `src/build_number.rs`, `tests/build_number_cli.rs`, `tests/update_headver.rs`, `tests/card/github_workflow_rules.rs`, `tests/card/release_ci_v4.rs`, `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md`, `docs-site/src/content/docs/start/install.md`, `docs-site/src/content/docs/help/glossary.md` and the same two files under `ko/`, `ja/` and `zh/`
+- write: `.moai/specs/SPEC-20261212-review-followups/`, `.moai/specs/SPEC-20261212-release-ci-time/spec.md` (Result and Scope text only), `.github/workflows/release.yml` (the plan's ancestor check and the header comment), `.github/moai/README.md`, `CLAUDE.md`, `src/build_number.rs`, `tests/build_number_cli.rs`, `tests/update_headver.rs`, `tests/card/github_workflow_rules.rs`, `tests/card/release_ci_v4.rs`, `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md`, `docs-site/src/content/docs/start/install.md`, `docs-site/src/content/docs/help/glossary.md`, `docs-site/src/content/docs/ko/start/install.md`, `docs-site/src/content/docs/ko/help/glossary.md`, `docs-site/src/content/docs/ja/start/install.md`, `docs-site/src/content/docs/ja/help/glossary.md`, `docs-site/src/content/docs/zh/start/install.md` and `docs-site/src/content/docs/zh/help/glossary.md`
 - read-only: `.github/workflows/candidate-target.yml`, `tools/local_check.sh`
 - forbidden: any change that weakens a check, a pin or a gate; the release plan's numbering; `Cargo.toml`
 
