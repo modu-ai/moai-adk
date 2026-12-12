@@ -87,4 +87,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요)
+- 구현: `src/check_affected/site.rs`의 `site` 단계가 범위에서 `docs-site/**`나 설치 스크립트 변경을 보면 `test` 앞에 계획돼요. Node 주 버전은 `docs-site/package.json`의 `engines.node` 첫 숫자(없으면 24)를 읽고, Node가 없거나 주 버전이 다르면 이유를 로그에 남기며 0이 아닌 코드로 끝나요(`not_run`이나 PASS로 읽히지 않아요). 이어서 `npm ci`, `npm run build`를 `docs-site/`에서 돌려요.
+- GitHub: `candidate.yml`, `candidate-os.yml`, `land-gate.yml`이 `check affected` 앞에 `actions/setup-node`(release.yml과 같은 SHA, Node 24)를 넣어요.
+- 테스트: `check_affected::site` 유닛 7개, `tests/check_affected_site.rs` 통합 4개, `tests/workflow_ci_steps.rs` 워크플로 2개가 통과해요.
+- 뮤턴트: 빌드 종료 코드 삼키기, 잘못된 주 버전 통과, 워크플로의 setup-node 제거를 각각 넣으니 해당 테스트가 모두 실패했어요(exit 100).
+- 카드 체크: 헤드 `b2b25676ea`에서 `result=PASS`(`selection=card`, `targets=112`, 모든 단계 0).
