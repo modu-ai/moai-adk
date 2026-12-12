@@ -58,7 +58,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `src/card/land/ci_gate.rs` (new), `src/card/land/batch.rs`, `src/card/land.rs`, `src/card/ci_check.rs`, `src/profile.rs` (shared, through `card line-lease`), `tests/card/card_land_gate_cli.rs` (new), `tests/card/github_workflow_rules.rs`, `.github/workflows/land-gate.yml` (new), `.github/workflows/candidate.yml`, `.github/workflows/candidate-target.yml`, `CLAUDE.md`, `skills/moai/references/flows/next-flow.md`, `.moai/specs/SPEC-20261212-land-gate-ci/spec.md`
+- write: `src/card/land/ci_gate.rs` (new), `src/card/land/batch.rs`, `src/card/land.rs`, `src/card/ci_check.rs`, `src/profile.rs` (shared, through `card line-lease`), `tests/card/card_land_gate_cli.rs` (new), `tests/card/github_workflow_rules.rs`, `.github/workflows/land-gate.yml` (new), `.github/workflows/candidate.yml`, `CLAUDE.md`, `skills/moai/references/flows/next-flow.md`, `skills/moai/references/flows/landing-release.md`, `skills/moai/references/source-manifest.json` (shared, through `card line-lease`), `tests/card/main.rs`, `tests/card/card_land_batch_cli.rs`, `tests/card/release_ci_v4.rs`, `tests/workflow_ci_steps.rs`, `.moai/specs/SPEC-20261212-land-gate-ci/spec.md`
 - read-only: `src/card/land/queue.rs`, `src/card/land/check.rs`, `src/card/land/batch/triage.rs`, `src/card/land/runner_row.rs`, `.github/workflows/release.yml`
 - forbidden: branch protection and rulesets, the `ci` aggregate and release jobs of `release.yml`, any step that publishes or tags, any macOS gate
 

@@ -26,7 +26,9 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const WORKFLOW_DIR: &str = ".github/workflows";
 const AUDIT_GATE: &str = ".github/workflows/audit-gate.yml";
 const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
+const CANDIDATE: &str = ".github/workflows/candidate.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
+const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
 const RELEASE: &str = ".github/workflows/release.yml";
 const WINDOWS_CHECK: &str = ".github/workflows/windows-check.yml";
@@ -34,12 +36,13 @@ const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 8] = [
+const WORKFLOWS: [&str; 9] = [
     "audit-gate.yml",
     "candidate-os.yml",
     "candidate-target.yml",
     "candidate.yml",
     "check-guard.yml",
+    "land-gate.yml",
     "moai-label-sync.yml",
     "release.yml",
     "windows-check.yml",
@@ -2456,6 +2459,10 @@ fn text_rules() -> Vec<TextRule> {
         on(RELEASE, no_dropped_platform),
         on(RELEASE, supported_platforms_named),
         on(CANDIDATE_TARGET, candidate_target_is_only_called),
+        on(LAND_GATE, values_reach_scripts_through_env),
+        on(LAND_GATE, actions_pinned),
+        on(LAND_GATE, land_gate_is_a_read_only_check_of_the_pushed_join),
+        on(CANDIDATE, candidate_leaves_the_land_branches_alone),
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
         on(CANDIDATE_TARGET, target_checks_out_the_pinned_commit),
@@ -2529,4 +2536,155 @@ fn every_workflow_rule_accepts_a_crlf_copy() {
         actions_pinned(&file, &text).unwrap();
         no_dropped_platform(&file, &text).unwrap();
     }
+}
+
+// ---- the landing gate workflow (SPEC-20261212-land-gate-ci) ----
+
+/// REQ-11, REQ-12, REQ-17: `land-gate.yml` starts on a push of `candidate/land-**` only, holds the
+/// read scope at the top and on every job, reads no secret, publishes nothing, has no
+/// `concurrency` and checks on Linux and Windows and no other platform. It uploads the receipt of
+/// its run, so `upload-artifact` is the one word of the candidate rules it may hold.
+fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let after = |key: &str, next: &str| {
+        text.split(key)
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with(next))
+    };
+    need(
+        !after("${{", "secrets.")
+            && !after("secrets:", "inherit")
+            && !text.contains("GITHUB_TOKEN")
+            && !text.contains("id-token"),
+        file,
+        "reads a secret or a token",
+    )?;
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "on", &["push"])?;
+    is(
+        file,
+        &flow,
+        "on.push.branches",
+        &list(&["candidate/land-**"]),
+    )?;
+    is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
+    no_concurrency(file, &flow)?;
+    let jobs = map_at(file, &flow, "jobs")?;
+    let ids: BTreeSet<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
+    need(
+        ids == BTreeSet::from(["linux", "windows"]),
+        file,
+        format!("the jobs are {ids:?}, not linux and windows"),
+    )?;
+    is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
+    is_text(
+        file,
+        &flow,
+        "jobs.windows.uses",
+        "./.github/workflows/candidate-target.yml",
+    )?;
+    is_text(file, &flow, "jobs.windows.with.runner", "windows-2025")?;
+    for (job_id, job) in jobs {
+        is_map(file, job, "permissions", &[("contents", s("read"))])?;
+        need(
+            job.get("secrets").is_none(),
+            file,
+            format!("job `{job_id}` passes secrets"),
+        )?;
+        for step in job_steps(file, job)? {
+            let words = format!(
+                "{}{}",
+                step.get("run").and_then(Yaml::str).unwrap_or(""),
+                uses_of(step)
+            )
+            .to_ascii_lowercase();
+            for forbidden in [
+                "gh release",
+                "git tag",
+                "git push",
+                "download-artifact",
+                "attest",
+                "cargo publish",
+                "npm publish",
+                "docker push",
+                "gh api",
+                "gh pr",
+                "gh issue",
+            ] {
+                need(
+                    !words.contains(forbidden),
+                    file,
+                    format!("job `{job_id}`: a step holds `{forbidden}`"),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_is_a_read_only_check_of_the_pushed_join,
+        &[
+            (
+                "      - \"candidate/land-**\"\n",
+                "      - \"candidate/**\"\n",
+                "`on.push.branches`",
+            ),
+            (
+                "permissions:\n  contents: read\n\njobs",
+                "permissions:\n  contents: write\n\njobs",
+                "`permissions`",
+            ),
+            (
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "`jobs.linux.runs-on`",
+            ),
+            (
+                "      runner: windows-2025\n",
+                "      runner: macos-15\n",
+                "`jobs.windows.with.runner`",
+            ),
+            (
+                "jobs:\n  linux:\n",
+                "concurrency: x\n\njobs:\n  linux:\n",
+                "has concurrency",
+            ),
+            (
+                "    name: linux\n",
+                "    name: linux\n    secrets: inherit\n",
+                "reads a secret or a token",
+            ),
+            (
+                "        run: cargo build --locked --bin moai\n",
+                "        run: cargo build --locked --bin moai && git push x\n",
+                "holds `git push`",
+            ),
+        ],
+    );
+}
+
+/// REQ-13: `candidate.yml` leaves the `candidate/land-` prefix to the gate.
+fn candidate_leaves_the_land_branches_alone(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    is(
+        file,
+        &flow,
+        "on.push.branches",
+        &list(&["candidate/**", "!candidate/land-**"]),
+    )
+}
+
+#[test]
+fn candidate_check_does_not_start_for_a_land_gate_branch() {
+    holds(
+        CANDIDATE,
+        &repo(CANDIDATE),
+        candidate_leaves_the_land_branches_alone,
+        &[("      - \"!candidate/land-**\"\n", "", "`on.push.branches`")],
+    );
 }

@@ -17,6 +17,9 @@ on:
   push:
     branches:
       - "candidate/**"
+      # A landing gate branch is checked by land-gate.yml (SPEC-20261212-land-gate-ci); this run
+      # would only repeat the Linux check there.
+      - "!candidate/land-**"
 
 permissions:
   contents: read
