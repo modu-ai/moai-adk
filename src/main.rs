@@ -1383,6 +1383,10 @@ fn launch(
     // SPEC-20261210-lane-start-many-ended-holders) — only an id no entry names is refused,
     // with the reason. A registry that cannot be read keeps today's refusal (the safe side).
     // The picker and `--continue` still need `--name`: nothing there names the conversation.
+    // SPEC-20261212-lane-resume-new-name: set when the name below came from the card ledger or
+    // the session registry rather than from the caller, so a name another project owns can move
+    // to a new one instead of refusing.
+    let mut derived_name = false;
     if let (true, None, Some(resume)) = (o.agent, &o.name, &resume) {
         use moai_cli::session::Resume;
         let cli = if host == "glm" { "glm" } else { "cc" };
@@ -1401,6 +1405,7 @@ fn launch(
                 match moai_cli::lane_registry::name_of_session(&here, id) {
                     Ok(Some(name)) => {
                         o.name = Some(name);
+                        derived_name = true;
                         None
                     }
                     // REQ-10 (SPEC-20261210-launcher-name-ownership): an id resume can rename
@@ -1454,6 +1459,7 @@ fn launch(
                 Ok(moai_cli::card::resume_pick::Pick::One(candidate)) => {
                     eprintln!("{}", moai_cli::card::resume_pick::resumed_line(&candidate));
                     o.name = Some(candidate.holder_name);
+                    derived_name = true;
                     resume = Some(moai_cli::session::Resume::Id(candidate.holder));
                 }
                 Ok(moai_cli::card::resume_pick::Pick::Many(candidates)) => {
@@ -1480,13 +1486,30 @@ fn launch(
     // its ownership record names another project (SPEC-20261210-launcher-name-ownership REQ-6,
     // REQ-8).
     let mut alternatives: Vec<String> = Vec::new();
+    let mut moved_from: Option<moai_cli::session::machine_names::Moved> = None;
     let machine_wide = first_input.is_some();
     if machine_wide {
-        use moai_cli::session::machine_names::{plan_fixed, plan_lane, without_holder_names};
+        use moai_cli::session::machine_names::{
+            plan_fixed, plan_lane, plan_resumed, without_holder_names,
+        };
         let here = std::env::current_dir()
             .map_err(|_| "the current directory is unreadable".to_string())?;
         let home = moai_cli::home_workdir::home()?;
         let plan = match o.name.take() {
+            // SPEC-20261212-lane-resume-new-name REQ-1: a name taken from the ledger or the
+            // registry that another project owns, or another launcher holds, moves to a name
+            // the lane planner picks; the caller's own `--name` and `-l` keep `plan_fixed`.
+            Some(name) if derived_name && o.agent => {
+                let (plan, moved) = plan_resumed(&home, &here, &name, || {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs() as i64);
+                    let picked = moai_cli::session::agent_candidates(&here, now)?;
+                    without_holder_names(&here, picked)
+                })?;
+                moved_from = moved;
+                plan
+            }
             Some(name) => plan_fixed(&home, &here, &name)?,
             None if o.leader => {
                 plan_fixed(&home, &here, &moai_cli::session::leader_session_name(&here))?
@@ -1509,19 +1532,31 @@ fn launch(
         // names a conversation the launcher can look up (the picker and `--continue` do not),
         // a resume no entry records has no recorded name to compare, and the dry run renames
         // nothing, like every write of a launch.
-        if o.agent && !o.dry_run && explicit_name.is_some() {
+        // SPEC-20261212-lane-resume-new-name REQ-3: a name that moved to a new one renames the
+        // registry entry the same way, and says so in its own one line (REQ-4) after the rename
+        // succeeded, so a refused rename never claims a resume under the new name; a dry run
+        // prints the line and renames nothing (REQ-6).
+        if o.agent && !o.dry_run && (explicit_name.is_some() || moved_from.is_some()) {
             if let Some(moai_cli::session::Resume::Id(id)) = &resume {
                 if let Ok(recorded) = moai_cli::lane_registry::launcher_trace_of_session(&here, id)
                 {
                     if recorded.name != plan.name {
                         moai_cli::lane_registry::rename_session(&here, id, &plan.name)?;
-                        eprintln!(
-                            "moai: renamed {} to {} (the card reservation stays)",
-                            recorded.name, plan.name
-                        );
+                        if moved_from.is_none() {
+                            eprintln!(
+                                "moai: renamed {} to {} (the card reservation stays)",
+                                recorded.name, plan.name
+                            );
+                        }
                     }
                 }
             }
+        }
+        if let Some(moved) = &moved_from {
+            eprintln!(
+                "{}",
+                moai_cli::session::machine_names::moved_message(moved, &plan.name)
+            );
         }
         // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME
         // refuses the launch here, before the first launch initializes the folder. A preview and

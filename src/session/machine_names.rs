@@ -385,6 +385,63 @@ pub fn plan_lane(home: &Path, here: &Path, candidates: Vec<String>) -> Result<Pl
     })
 }
 
+/// The old name of a resumed lane that another project owns or another launcher holds
+/// (SPEC-20261212-lane-resume-new-name): the name, and the project that holds it when that
+/// could be read.
+#[derive(Debug)]
+pub struct Moved {
+    pub old: String,
+    pub by: Option<String>,
+}
+
+/// The name of a lane resumed by its session id, where the caller gave no name and the old one
+/// came from the card ledger or the registry (SPEC-20261212-lane-resume-new-name REQ-1). A
+/// name no other project owns and no other launcher holds is the plan as in [`plan_fixed`]. A
+/// name that is owned or held is not refused: `fresh` lists the lane planner's candidates and
+/// [`plan_lane`] picks a new name from them, with the old name and its holder returned so the
+/// caller can tell the person (REQ-4); a planner with no free name refuses (REQ-2). A folder
+/// or lock file that cannot be used still refuses, as before.
+pub fn plan_resumed(
+    home: &Path,
+    here: &Path,
+    old: &str,
+    fresh: impl FnOnce() -> Result<Vec<String>, String>,
+) -> Result<(Plan, Option<Moved>), String> {
+    if crate::lane_registry::valid_name(old) {
+        let project = super::project_name(here);
+        match probe(home, old, &project) {
+            Ok(()) => {}
+            Err(Refusal::Held { project: by, .. }) => {
+                let plan = plan_lane(home, here, fresh()?)?;
+                let moved = Moved {
+                    old: old.to_string(),
+                    by,
+                };
+                return Ok((plan, Some(moved)));
+            }
+            Err(Refusal::Unusable(reason)) => return Err(reason),
+        }
+    }
+    let plan = Plan {
+        name: old.to_string(),
+        alternatives: Vec::new(),
+    };
+    Ok((plan, None))
+}
+
+/// The one stderr line of a resume under a new name (REQ-4): the old name, who holds it, the
+/// new name, and that the card reservation stays.
+pub fn moved_message(moved: &Moved, new: &str) -> String {
+    let who = moved
+        .by
+        .as_deref()
+        .map_or_else(|| "another session".to_string(), |p| format!("project {p}"));
+    format!(
+        "moai: {} is held by {who}; resuming as {new} (the card reservation stays)",
+        moved.old
+    )
+}
+
 /// What a launch holds while its host runs: the machine-wide claim, then the clone's lock.
 #[derive(Debug)]
 pub struct Held {
