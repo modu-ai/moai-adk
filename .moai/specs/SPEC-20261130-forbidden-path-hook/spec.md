@@ -15,7 +15,7 @@ approval:
 
 ## Intent
 
-프로젝트가 `.moai/project.yaml` 에 금지 경로 패턴을 적으면, PreToolUse 훅이 그 경로를 글자로 부르는 Bash·Read·Grep·Glob 호출과 워크트리 밖을 훑는 `find`·`du`·`ls -R` 을 잡아요. 다른 프로젝트(FINPC)에서 하위 에이전트의 읽기 명령 네 건(`ls`, `grep -v`, `du target/`, `find /`)이 금지 경로를 건드렸고 지금은 지시문으로만 막아요.
+프로젝트가 `.moai/project.yaml` 에 금지 경로 패턴을 적으면, PreToolUse 훅이 그 경로를 글자로 부르는 Bash·Read·Grep·Glob 호출과 워크트리 밖을 훑는 `find`·`du`·`ls -R` 을 잡아요. 다른 프로젝트(other-project)에서 하위 에이전트의 읽기 명령 네 건(`ls`, `grep -v`, `du target/`, `find /`)이 금지 경로를 건드렸고 지금은 지시문으로만 막아요.
 
 이 검사는 명령 글을 읽는 검사라서 모든 접근을 막지 못해요. 읽는 형태와 안 읽는 형태를 아래에 적고, 요구사항은 읽는 형태에만 걸려요.
 
@@ -57,7 +57,7 @@ approval:
 | `Read`·`Grep`·`Glob` 의 금지 경로 | 허용. preflight matcher 에 세 도구가 없어요(`src/hooks.rs:77`) | 거절(`forbidden-path`) |
 | 읽기 deny 규칙 `Read(...)` 를 둔 경우의 `find`·`du`·`ls` | 문서가 말하는 Bash 범위는 `cat`·`head`·`tail`·`sed`·`tee` 같은 명령과 리다이렉션뿐이에요 | (질문 2) |
 
-네 사고의 명령 모양은 FINPC 리더의 답을 옮긴 리더 노트 11622(2026-11-30)에서 왔어요. 전체 문자열은 FINPC 기록에도 없고, 실제 폴더 이름은 가려져 있어 `website-handoff-a` 로 대신해요. 사고 테스트는 이 모양을 그대로 넣어요.
+네 사고의 명령 모양은 other-project 리더의 답을 옮긴 리더 노트 11622(2026-11-30)에서 왔어요. 전체 문자열은 other-project 기록에도 없고, 실제 폴더 이름은 가려져 있어 `website-handoff-a` 로 대신해요. 사고 테스트는 이 모양을 그대로 넣어요.
 
 읽는 형태: Read 의 `file_path`, Grep 의 `path`·`glob`, Glob 의 `path`·`pattern`, Bash 명령을 boundary 렉서가 나눈 모든 명령의 낱말과 리다이렉션 대상의 글자(낱말의 첫 `=` 뒤, 글자로 쓴 `sh -c`·`eval`·치환 안의 명령 포함), 걷는 명령 `find`·`du`·`ls -R`·`ls --recursive` 의 시작 경로. 안 읽는 형태는 Non-goals 에 있어요.
 
@@ -66,7 +66,7 @@ approval:
 - Q1: 패턴을 어떻게 쓰고 어느 키에 두나요? 지금: 그런 키가 없어요(`src/profile.rs` 의 키 표). 금지 경로를 부르는 호출은 preflight 가 출력 없이 통과시켜요. 선택지: (기본안) 최상위 `forbidden_paths: {patterns, mode}`, 경로 구간 glob(`/` 없는 이름은 모든 깊이, `/` 있는 패턴은 이어지는 구간, `*`·`?` 만; 옛 바이너리는 이 키를 읽을 때 무시해요) / 같은 키에 명령 글자의 부분 문자열 일치(`$X/이름` 도 잡지만 커밋 메시지 같은 오탐이 늘고 조상 판정을 정의하기 어려워요) / 같은 키에 deny 규칙과 같은 gitignore 문법(`**`, `!`, 루트 기준; 직접 구현할 범위가 커요) / `work_flow` 안에 두기(옛 바이너리가 프로필 전체를 거절해요). -> A: 기본안이에요. 사용자 선택 '경로 구간 glob (추천)'(리더 노트 11620, 2026-11-30).
 - Q2: 훅과 권한 deny 규칙 중 무엇으로 막나요? 지금: deny 규칙 생성기는 키 파일용 `Read(...)` 만 만들고(`src/secret_deny.rs`), preflight matcher 에는 Read·Grep·Glob 이 없어요. 선택지: (기본안) 훅만(`permissions` 는 건드리지 않아요; `@` 언급은 닿지 않아요) / 훅과 같은 목록의 `Read(...)` deny 규칙(`@` 언급까지 닿지만 `permissions` 를 쓰는 별도 plan·apply 가 필요해 범위가 늘어요) / deny 규칙만(문서상 `find`·`du`·`ls` 가 범위에 없어 네 사고를 막는다고 말할 수 없고 카드 기준 1 을 못 채워요) / 훅과 `sandbox.filesystem.denyRead` 안내(OS 수준이지만 파일 도구는 밖이고 사용자가 직접 설정해요; 폴더 나열을 막는지는 문서에 없어요). -> A: 기본안이에요. 사용자 선택 '훅만 (추천)'(리더 노트 11620, 2026-11-30).
 - Q3: `find`·`du`·`ls -R` 은 무엇을 거절하나요? 지금: `find /` 와 `du target/` 은 통과해요. boundary 의 삭제 판정 자체도 `bypassPermissions` 에서만 돌아요(`src/hook_engine.rs:570`). 선택지: (기본안) 워크트리 밖을 훑는 것과, 시작 경로가 `/` 있는 패턴의 앞부분을 이름으로 드러내는 조상(`du target/`, 패턴 `target/migration-reports`)을 거절해요. `find .` 는 통과하고, Rust 프로젝트의 `du -sh target` 이 걸리는 오탐이 있어요 / 워크트리 밖만(카드 글 그대로; `du target/` 은 통과해요) / 금지 경로를 품은 모든 조상(파일 시스템을 확인해야 하고 루트의 `find .` 도 거절돼요) / 기본안에 `tree`·`fd`·`rg`·`grep -r` 도 걷는 명령으로 더해요(`rg x` 를 루트에서 어떻게 볼지 규칙이 더 필요해요). 어느 선택이든 임시 폴더 아래는 "밖"으로 세지 않고(D-8), 상대 경로라도 워크트리 밖으로 풀리면 밖이에요. -> A: 기본안이에요. 사용자 선택 '밖 + 금지 경로 조상 (추천)'(리더 노트 11620, 2026-11-30).
-- Q4: 누구를, 언제부터 거절하나요(리더 예외와 observe)? 지금: preflight 는 모든 세션을 같게 보고 `permission_mode` 로만 갈라요. 프로세스를 띄우지 않고 세션의 역할을 알 길이 없고(역할 조회가 git 을 띄워요, `src/identity.rs`), 역할은 세션이 스스로 등록해요. 이 저장소의 새 차단 검사 규칙은 observe(기록만)로 시작하는 것이고, 카드 기준 1 은 거절이에요. 선택지: (기본안) 모든 세션, 리더 예외 없음; 목록 옆 `mode` 가 없으면 observe 이고 프로젝트가 `enforce` 를 적으면 거절해요(FINPC 는 처음부터 `enforce` 를 적을 수 있어요) / 모든 세션, 목록을 적으면 바로 거절(`mode` 없음; 위 규칙에서 벗어나요) / 하위 에이전트의 호출(`agent_id`)만 판정(리더와 레인의 메인 세션은 예외; 메인 세션의 접근은 못 막아요) / 등록된 리더 세션만 예외(호출마다 git 프로세스가 필요해 REQ-19·REQ-20 이 바뀌고, 등록 안 한 리더는 거절돼요). 리더에게 "이름·개수·크기만" 허용하는 형태는 명령 글로 가를 수 없어 제안하지 않아요. -> A: 기본안이에요. 사용자 선택 '모두, observe부터 (추천)'(리더 노트 11620, 2026-11-30).
+- Q4: 누구를, 언제부터 거절하나요(리더 예외와 observe)? 지금: preflight 는 모든 세션을 같게 보고 `permission_mode` 로만 갈라요. 프로세스를 띄우지 않고 세션의 역할을 알 길이 없고(역할 조회가 git 을 띄워요, `src/identity.rs`), 역할은 세션이 스스로 등록해요. 이 저장소의 새 차단 검사 규칙은 observe(기록만)로 시작하는 것이고, 카드 기준 1 은 거절이에요. 선택지: (기본안) 모든 세션, 리더 예외 없음; 목록 옆 `mode` 가 없으면 observe 이고 프로젝트가 `enforce` 를 적으면 거절해요(other-project 는 처음부터 `enforce` 를 적을 수 있어요) / 모든 세션, 목록을 적으면 바로 거절(`mode` 없음; 위 규칙에서 벗어나요) / 하위 에이전트의 호출(`agent_id`)만 판정(리더와 레인의 메인 세션은 예외; 메인 세션의 접근은 못 막아요) / 등록된 리더 세션만 예외(호출마다 git 프로세스가 필요해 REQ-19·REQ-20 이 바뀌고, 등록 안 한 리더는 거절돼요). 리더에게 "이름·개수·크기만" 허용하는 형태는 명령 글로 가를 수 없어 제안하지 않아요. -> A: 기본안이에요. 사용자 선택 '모두, observe부터 (추천)'(리더 노트 11620, 2026-11-30).
 
 ## Requirements
 
@@ -155,9 +155,9 @@ approval:
 
 - 워크트리에서 훅이 실리지 않을 수 있어요. 문서는 프로젝트 설정을 현재 작업 폴더의 `.claude/` 에서 읽고 부모로 올라가지 않는다고 해요. 추적하지 않는 설정이면 레인 워크트리의 하위 에이전트가 빠질 수 있어요. 실제 호스트에서 확인하지 않았어요.
 - fail-open: 훅 충돌, 타임아웃, 옛 바이너리에서는 조용히 통과해요. 관리 설정이 없는 환경에서는 mod 가 훅의 거절을 뒤집을 수 있다고 문서가 말해요.
-- 훅 세트가 설치되지 않은 프로젝트에는 아무 효과가 없어요. `hooks-apply` 만 설치하고 `update` 는 설치하지 않으며, 사용자가 고친 `hooks` 는 conflict 예요. FINPC 에는 지금 MoAI 훅이 없고 FINPC 사용자는 설정을 바꾸지 않기로 했어요(리더 노트 11622). 훅을 설치하기 전까지 FINPC 에는 효과가 없어요.
-- FINPC 의 재귀 `grep -r` 사고 유형(금지 이름 없이 상위 폴더를 훑음)은 막지 못해요. Q3 기본안의 걷는 명령은 `find`·`du`·`ls -R` 뿐이에요.
-- FINPC 가 후보로 낸 `website-handoff*/**` 같은 `/**` 꼬리는 REQ-2 가 거절해요. `website-handoff*`, `target/migration-reports` 로 적어야 해요.
+- 훅 세트가 설치되지 않은 프로젝트에는 아무 효과가 없어요. `hooks-apply` 만 설치하고 `update` 는 설치하지 않으며, 사용자가 고친 `hooks` 는 conflict 예요. other-project 에는 지금 MoAI 훅이 없고 other-project 사용자는 설정을 바꾸지 않기로 했어요(리더 노트 11622). 훅을 설치하기 전까지 other-project 에는 효과가 없어요.
+- other-project 의 재귀 `grep -r` 사고 유형(금지 이름 없이 상위 폴더를 훑음)은 막지 못해요. Q3 기본안의 걷는 명령은 `find`·`du`·`ls -R` 뿐이에요.
+- other-project 가 후보로 낸 `website-handoff*/**` 같은 `/**` 꼬리는 REQ-2 가 거절해요. `website-handoff*`, `target/migration-reports` 로 적어야 해요.
 - 새 바이너리와 옛 설정이면 Bash 판정만 바로 적용되고 Read·Grep·Glob 은 설정을 다시 써야 해요. 옛 바이너리는 새 matcher 의 Read·Grep·Glob 호출을 막지 않고 통과시켜요(`src/hook_guards.rs:971`).
 - macOS·Linux 에서는 Grep·Glob 이 기본 도구가 아니어서 검색이 Bash 의 `grep`·`find` 로 온다고 문서가 말해요.
 - 오탐: `grep -v <이름>`, `--exclude=<이름>`, `find -path <이름> -prune` 처럼 피하려는 명령도 걸리고, `du target/` 과 `find "$dir"` 도 걸려요. observe 기록으로 세요.

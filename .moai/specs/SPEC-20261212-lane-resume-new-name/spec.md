@@ -11,7 +11,7 @@ approval: {by: user, at: 2026-12-12, basis: "사용자가 리더 채팅의 승�
 
 ## Intent
 
-다른 프로젝트(FINPC의 fortune-factory)에서 끝난 레인 `agent-joseph`를 `moai cc -a`로 이어받으려 하면 "agent-joseph is already held by a session of project fortune-factory"로 멈춰요. 레인 이름은 이 컴퓨터에서 하나이고 처음 쓴 프로젝트가 영구 소유하는데(SPEC-20261127-launcher-session-names, SPEC-20261210-launcher-name-ownership), 이어받기가 장부나 등록부에 남은 옛 이름을 그대로 쓰기 때문이에요. 이름은 라벨이고 카드 예약이 소유라서(SPEC-20261210-launcher-name-ownership D-5), 같은 세션 id와 같은 예약으로 새 이름을 골라 이어받으면 사람이 이름을 직접 지을 필요가 없어요.
+다른 프로젝트(other-project의 other-repo)에서 끝난 레인 `agent-joseph`를 `moai cc -a`로 이어받으려 하면 "agent-joseph is already held by a session of project other-repo"로 멈춰요. 레인 이름은 이 컴퓨터에서 하나이고 처음 쓴 프로젝트가 영구 소유하는데(SPEC-20261127-launcher-session-names, SPEC-20261210-launcher-name-ownership), 이어받기가 장부나 등록부에 남은 옛 이름을 그대로 쓰기 때문이에요. 이름은 라벨이고 카드 예약이 소유라서(SPEC-20261210-launcher-name-ownership D-5), 같은 세션 id와 같은 예약으로 새 이름을 골라 이어받으면 사람이 이름을 직접 지을 필요가 없어요.
 
 ## Docs
 
@@ -22,7 +22,7 @@ approval: {by: user, at: 2026-12-12, basis: "사용자가 리더 채팅의 승�
 ```
 $ moai cc -a
 moai: resuming agent-joseph (session 23639551…, card review) from its ended session
-moai: agent-joseph is held by project fortune-factory; resuming as agent-priscilla (the card reservation stays)
+moai: agent-joseph is held by project other-repo; resuming as agent-priscilla (the card reservation stays)
 ```
 
 ## Non-goals

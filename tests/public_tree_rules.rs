@@ -23,11 +23,16 @@ fn folders() -> [String; 2] {
     [earlier_state_folder(), "experiments".to_string()]
 }
 
-/// Strings no tracked text may hold: a personal home path and another project's name.
-fn forbidden() -> [(&'static str, String); 2] {
+/// Strings no tracked text may hold, in any letter case: a personal home path and the names of
+/// another project and of its repository (all in lower case, compared with a lowered line).
+fn forbidden() -> [(&'static str, String); 3] {
     [
-        ("a personal home path", format!("/{}/{}", "Users", "goos")),
+        ("a personal home path", format!("/{}/{}", "users", "goos")),
         ("another project's name", format!("{}{}", "fin", "pc")),
+        (
+            "another project's name",
+            format!("{}{}", "fortune", "-factory"),
+        ),
     ]
 }
 
@@ -76,8 +81,9 @@ fn not_ignored_whole(gitignore: &str) -> Vec<String> {
 fn forbidden_in(path: &str, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (number, line) in text.lines().enumerate() {
+        let lower = line.to_lowercase();
         for (what, needle) in forbidden() {
-            if line.contains(&needle) {
+            if lower.contains(&needle) {
                 found.push(format!("{path}:{}: holds {what}", number + 1));
             }
         }
@@ -162,13 +168,17 @@ fn an_ignore_file_without_a_line_is_named() {
 #[test]
 fn a_text_with_a_personal_path_or_another_project_name_is_named() {
     let home = format!("/{}/{}", "Users", "goos");
-    let other = format!("{}{}", "fin", "pc");
-    let text = format!("clean line\nrun it in {home}/project\nthe {other}-leader session\n");
+    // Upper and mixed case are found too.
+    let other = format!("{}{}", "FIN", "PC");
+    let repo = format!("{}{}", "Fortune", "-Factory");
+    let text =
+        format!("clean line\nrun it in {home}/project\nthe {other}-leader session\nrepo {repo}\n");
     assert_eq!(
         forbidden_in("a.md", &text),
         vec![
             "a.md:2: holds a personal home path".to_string(),
-            "a.md:3: holds another project's name".to_string()
+            "a.md:3: holds another project's name".to_string(),
+            "a.md:4: holds another project's name".to_string()
         ]
     );
     assert!(forbidden_in("a.md", "/path/to/project and other-project\n").is_empty());
