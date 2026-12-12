@@ -1575,9 +1575,14 @@ fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked>
             Ok(()) => return Ok(()),
             // Held by another launch, or left behind by one that died.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            // A link in the lock's place, a folder, or an unopenable path: refused, never
-            // followed or removed.
-            Err(_) => return Err(busy("cannot be taken")),
+            // Any other create error, such as a folder that cannot be written: refused at once.
+            // On unix a link or a folder in the lock's place answers `AlreadyExists` instead.
+            Err(e) => {
+                return Err(busy(&match e.raw_os_error() {
+                    Some(number) => format!("cannot be taken (os error {number})"),
+                    None => "cannot be taken".to_string(),
+                }));
+            }
         }
         if !stale_removed && turn_lock_is_stale(&path) {
             let _ = fs::remove_file(&path);
@@ -2876,6 +2881,51 @@ mod tests {
             !turn_lock_path(&home, &folder).exists(),
             "the lock is removed"
         );
+    }
+
+    /// SPEC-20261213-key-turn-delete-pending AC-6: launches that start together, round after
+    /// round, all get a pick — none is refused while another launch's lock is being removed.
+    #[test]
+    fn repeated_contention_never_refuses_a_launch() {
+        const LAUNCHES: usize = 8;
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        for round in 0..25 {
+            let start = std::sync::Barrier::new(LAUNCHES);
+            let results: Vec<_> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..LAUNCHES)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            advance_turn(home, &folder, &["alpha", "beta"])
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .collect()
+            });
+            let mut picks: Vec<String> = results
+                .into_iter()
+                .map(|result| {
+                    result.unwrap_or_else(|blocked| {
+                        panic!("round {round}: a contended pick was refused: {blocked:?}")
+                    })
+                })
+                .collect();
+            picks.sort();
+            let half = LAUNCHES / 2;
+            assert_eq!(
+                picks,
+                [vec!["alpha"; half], vec!["beta"; half]].concat(),
+                "round {round}"
+            );
+            assert!(
+                !turn_lock_path(home, &folder).exists(),
+                "round {round}: a lock is left"
+            );
+        }
     }
 
     /// REQ-6, REQ-7: a lock older than the stale window is removed once and the pick succeeds;
