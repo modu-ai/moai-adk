@@ -18,7 +18,7 @@ MoAI は、計画 → 実装 → 本物の検証 → 独立レビュー → ラ�
 
 - `tools` — インタビューが確認した言語とツールの事実。
 - `work_flow` — プロジェクトが回す作業フロー。**統合ブランチ**（終わった変更がすべて合流するローカルブランチ、既定値 `NeXT`）を含みます。
-- `shared_files` — 複数のカードが書きたがるかもしれないファイル。カードの write scope には入れず、**ラインリース**（ファイルの特定行への短い貸借、`moai card line-lease`）でのみ書きます（[Cards](/workflow/cards/) 参照）。
+- `shared_files` — 複数のカードが書きたがるかもしれないファイル。カードの write scope には入れず、**ラインリース**（ファイルの特定行への短い貸借、`moai card line-lease`）でのみ書きます（[Cards](/ja/workflow/cards/) 参照）。
 - `forbidden_paths` — セッションのツールが触れてはいけないパスのパターン（次の節）。
 
 ## forbidden_paths
@@ -56,4 +56,4 @@ manifest は、プロジェクトを最後に適用したビルドも記録し�
 
 ## 次は
 
-日々の使い方は、ほかの workflow ページにあります: ローカルカード台帳は [Cards](/workflow/cards/)、変更の検証は [Checks](/workflow/verify/)、SPEC がプロジェクト文書に果たすべきことは [Documentation](/workflow/docs/) です。
+日々の使い方は、ほかの workflow ページにあります: ローカルカード台帳は [Cards](/ja/workflow/cards/)、変更の検証は [Checks](/ja/workflow/verify/)、SPEC がプロジェクト文書に果たすべきことは [Documentation](/ja/workflow/docs/) です。

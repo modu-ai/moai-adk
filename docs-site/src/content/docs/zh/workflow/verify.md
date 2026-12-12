@@ -38,4 +38,4 @@ moai check affected <base>..<head>
 
 ## 接下来
 
-[Cards](/workflow/cards/) 是检查结果被引用的地方；[Review and merge](/workflow/review-and-merge/) 是读它的那场评审。
+[Cards](/zh/workflow/cards/) 是检查结果被引用的地方；[Review and merge](/zh/workflow/review-and-merge/) 是读它的那场评审。

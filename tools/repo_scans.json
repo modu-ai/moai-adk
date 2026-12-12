@@ -3658,6 +3658,28 @@
       "rejects": "a .gitignore edit that moves the root docs rule without the fixture test re-running on the merge tree"
     },
     {
+      "id": "reads-docs-site-links",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "docs_site_rules",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "tests/docs_site_rules.rs",
+        "docs-site/astro.config.mjs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "docs-site/src/content/docs"
+        }
+      ],
+      "rejects": "a translated documentation page (ko, ja, zh) that links to an English path or to a page its language does not have, which opens the English page for a reader who chose another language"
+    },
+    {
       "id": "reads-build-script-watch",
       "always": true,
       "tests": [

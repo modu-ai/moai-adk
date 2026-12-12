@@ -53,6 +53,6 @@ source_blob: "e8fb1dbfbe735e8e6a41f1fc6b9851eb889dd4cc"
 
 ## さらに読む
 
-台帳は [カード](/workflow/cards/)、設計とテストのロックは [SPEC と TDD](/workflow/spec-and-tdd/)、チェックの選び方と実行は [チェック](/workflow/verify/)、セッションが作業を分担する方法は [リーダーとレーンのセッション](/workflow/team/)、監査とゲートは [レビューとマージ](/workflow/review-and-merge/)、翻訳を原文と合わせておくことは [ドキュメント](/workflow/docs/) にあります。[Agentic Git Flow](/concepts/agentic-git-flow/) は、ブランチ、ワークツリー、ランディング、リリースがどう組み合わさるかを説明します。
+台帳は [カード](/ja/workflow/cards/)、設計とテストのロックは [SPEC と TDD](/ja/workflow/spec-and-tdd/)、チェックの選び方と実行は [チェック](/ja/workflow/verify/)、セッションが作業を分担する方法は [リーダーとレーンのセッション](/ja/workflow/team/)、監査とゲートは [レビューとマージ](/ja/workflow/review-and-merge/)、翻訳を原文と合わせておくことは [ドキュメント](/ja/workflow/docs/) にあります。[Agentic Git Flow](/ja/concepts/agentic-git-flow/) は、ブランチ、ワークツリー、ランディング、リリースがどう組み合わさるかを説明します。
 
 **次:** リーダーをひとつとレーンをふたつ始め(`moai cc -l`、続けて `moai cc -a` を 2 回)、カードひとつが端から端まで進むのを見ます。

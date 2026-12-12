@@ -7,9 +7,9 @@ hero:
   tagline: 계획부터 랜딩까지 하나의 워크플로, 모든 단계에 기록된 증거.
   actions:
     - text: 설치
-      link: /start/install/
+      link: /ko/start/install/
     - text: 동작 방식
-      link: /concepts/how-it-works/
+      link: /ko/concepts/how-it-works/
       variant: secondary
 source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
 ---
@@ -26,7 +26,7 @@ MoAI-ADK는 공유 `moai` 스킬 하나로, Claude Code 안에서 **계획 → �
 
 ## 지금 해 볼 일
 
-1. 바이너리를 얻는다. [설치](/start/install/). 오늘로는 소스에서 빌드하는 것이다. 아직 v4 릴리스가 게시되지 않았기 때문이고, 설치 스크립트는 첫 v4 릴리스와 함께 열린다.
+1. 바이너리를 얻는다. [설치](/ko/start/install/). 오늘로는 소스에서 빌드하는 것이다. 아직 v4 릴리스가 게시되지 않았기 때문이고, 설치 스크립트는 첫 v4 릴리스와 함께 열린다.
 2. `moai update`를 실행한다 — `moai` 스킬과 기본 에이전트를 사용자의 Claude Code에 설치한다.
 3. 프로젝트 폴더에서 `moai cc`를 실행해 세션을 시작한다.
 4. `/moai project`를 입력해 프로젝트를 설정한다.
@@ -38,10 +38,10 @@ MoAI-ADK는 공유 `moai` 스킬 하나로, Claude Code 안에서 **계획 → �
 
 ## 누구를 위한 것인가
 
-Claude Code로 — 또는 같은 런처를 쓰는 z.ai GLM으로 — 소프트웨어를 만들면서, 모든 변경이 기록된 검증과 독립 리뷰를 거치기를 바라는 개발자와 팀. z.ai GLM을 쓴다면 설정은 [키와 모델](/setup/keys-and-models/)에 있다.
+Claude Code로 — 또는 같은 런처를 쓰는 z.ai GLM으로 — 소프트웨어를 만들면서, 모든 변경이 기록된 검증과 독립 리뷰를 거치기를 바라는 개발자와 팀. z.ai GLM을 쓴다면 설정은 [키와 모델](/ko/setup/keys-and-models/)에 있다.
 
 ## 다음으로
 
-- [설치](/start/install/) — `moai` 바이너리를 이 머신에 두고 설치를 확인한다.
-- [동작 방식](/concepts/how-it-works/) — `/moai`의 라우트, 기본 에이전트, 카드·SPEC·증거의 관계.
-- [Agentic Git Flow](/concepts/agentic-git-flow/) — "Work in parallel. Land once."의 바탕이 되는 브랜치, 워크트리, 랜딩, 릴리스.
+- [설치](/ko/start/install/) — `moai` 바이너리를 이 머신에 두고 설치를 확인한다.
+- [동작 방식](/ko/concepts/how-it-works/) — `/moai`의 라우트, 기본 에이전트, 카드·SPEC·증거의 관계.
+- [Agentic Git Flow](/ko/concepts/agentic-git-flow/) — "Work in parallel. Land once."의 바탕이 되는 브랜치, 워크트리, 랜딩, 릴리스.

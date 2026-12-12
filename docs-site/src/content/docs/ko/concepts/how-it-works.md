@@ -53,6 +53,6 @@ source_blob: "e8fb1dbfbe735e8e6a41f1fc6b9851eb889dd4cc"
 
 ## 더 읽을 곳
 
-[카드](/workflow/cards/)는 장부, [SPEC과 TDD](/workflow/spec-and-tdd/)는 설계와 RED 테스트 잠금, [체크](/workflow/verify/)는 체크를 고르고 돌리는 일, [리더와 레인 세션](/workflow/team/)은 세션이 작업을 나누는 방법, [리뷰와 머지](/workflow/review-and-merge/)는 감사와 게이트, [문서](/workflow/docs/)는 번역을 최신으로 맞추는 일이다. [Agentic Git Flow](/concepts/agentic-git-flow/)는 브랜치, 워크트리, 랜딩, 릴리스가 어떻게 맞물리는지 설명한다.
+[카드](/ko/workflow/cards/)는 장부, [SPEC과 TDD](/ko/workflow/spec-and-tdd/)는 설계와 RED 테스트 잠금, [체크](/ko/workflow/verify/)는 체크를 고르고 돌리는 일, [리더와 레인 세션](/ko/workflow/team/)은 세션이 작업을 나누는 방법, [리뷰와 머지](/ko/workflow/review-and-merge/)는 감사와 게이트, [문서](/ko/workflow/docs/)는 번역을 최신으로 맞추는 일이다. [Agentic Git Flow](/ko/concepts/agentic-git-flow/)는 브랜치, 워크트리, 랜딩, 릴리스가 어떻게 맞물리는지 설명한다.
 
 **다음:** 리더 하나와 레인 둘을 시작하고(`moai cc -l`, 이어서 `moai cc -a` 두 번) 카드 하나가 끝에서 끝까지 가는 것을 본다.

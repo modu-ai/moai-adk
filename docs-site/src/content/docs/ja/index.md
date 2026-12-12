@@ -7,9 +7,9 @@ hero:
   tagline: 計画からランディングまでひとつのワークフロー、すべてのステップに記録された証跡。
   actions:
     - text: インストール
-      link: /start/install/
+      link: /ja/start/install/
     - text: MoAI-ADK の仕組み
-      link: /concepts/how-it-works/
+      link: /ja/concepts/how-it-works/
       variant: secondary
 source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
 ---
@@ -26,7 +26,7 @@ MoAI-ADK は、共有の `moai` スキルひとつを通して、Claude Code の
 
 ## 試してみる
 
-1. バイナリを手に入れます。[インストール](/start/install/)。今日はソースからのビルドを意味します。v4 リリースはまだ公開されていないからで、インストーラースクリプトは最初の v4 リリースとともに動き始めます。
+1. バイナリを手に入れます。[インストール](/ja/start/install/)。今日はソースからのビルドを意味します。v4 リリースはまだ公開されていないからで、インストーラースクリプトは最初の v4 リリースとともに動き始めます。
 2. `moai update` を実行します — `moai` スキルとベースエージェントを自分の Claude Code にインストールします。
 3. プロジェクトフォルダーで `moai cc` を実行して、セッションを始めます。
 4. `/moai project` を入力して、プロジェクトをセットアップします。
@@ -38,10 +38,10 @@ MoAI-ADK は、共有の `moai` スキルひとつを通して、Claude Code の
 
 ## 誰のためのもの
 
-Claude Code で — または同じランチャーを通る z.ai GLM で — ソフトウェアをビルドし、すべての変更に記録された検証と独立レビューを付けたい開発者とチームのためのものです。z.ai GLM を使う場合、セットアップは [キーとモデル](/setup/keys-and-models/) にあります。
+Claude Code で — または同じランチャーを通る z.ai GLM で — ソフトウェアをビルドし、すべての変更に記録された検証と独立レビューを付けたい開発者とチームのためのものです。z.ai GLM を使う場合、セットアップは [キーとモデル](/ja/setup/keys-and-models/) にあります。
 
 ## 次に進む
 
-- [インストール](/start/install/) — `moai` バイナリをマシンに用意し、インストールを確認します。
-- [MoAI の仕組み](/concepts/how-it-works/) — `/moai` のルート、ベースエージェント、そしてカード・SPEC・証跡の関係。
-- [Agentic Git Flow](/concepts/agentic-git-flow/) — 「並行して作業し、ランディングは一度」の背後にあるブランチ、ワークツリー、ランディング、リリース。
+- [インストール](/ja/start/install/) — `moai` バイナリをマシンに用意し、インストールを確認します。
+- [MoAI の仕組み](/ja/concepts/how-it-works/) — `/moai` のルート、ベースエージェント、そしてカード・SPEC・証跡の関係。
+- [Agentic Git Flow](/ja/concepts/agentic-git-flow/) — 「並行して作業し、ランディングは一度」の背後にあるブランチ、ワークツリー、ランディング、リリース。

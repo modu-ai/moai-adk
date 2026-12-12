@@ -10,8 +10,8 @@ source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
 
 이 페이지 전에 두 가지가 필요하다:
 
-- 바이너리 설치 — [설치](/start/install/)를 본다.
-- 프로젝트 설정 — `/moai project`를 실행한다. 절차는 [첫 실행](/start/first-run/)에 있다.
+- 바이너리 설치 — [설치](/ko/start/install/)를 본다.
+- 프로젝트 설정 — `/moai project`를 실행한다. 절차는 [첫 실행](/ko/start/first-run/)에 있다.
 
 <!-- @cc:later: 런처 옵션 표는 설치된 빌드 4.2650.0-dev+116 기준이다. 더 새 빌드가 옵션을 바꾸거나 세션 이름의 짧은 옵션을 추가하면 그 빌드의 `moai cc --help`로 표를 고친다 -->
 
@@ -50,7 +50,7 @@ moai card submit C-1 --generation 1
 # 독립 리뷰가 판정하고, 리더가 랜딩한다
 ```
 
-[카드](/workflow/cards/)가 이 명령들 사이의 카드 상태를 설명한다.
+[카드](/ko/workflow/cards/)가 이 명령들 사이의 카드 상태를 설명한다.
 
 ## 업데이트와 프로젝트
 
@@ -66,6 +66,6 @@ MoAI를 최신으로 유지하는 명령은 세 개고, 건드리는 계층이 �
 
 ## 다음으로 갈 곳
 
-- [설치](/start/install/) — 바이너리와 Claude Code가 머신에 자리를 잡는 법
-- [동작 방식](/concepts/how-it-works/) — 나머지 문서가 쓰는 용어
-- [카드](/workflow/cards/) — 카드 상태와 전체 흐름
+- [설치](/ko/start/install/) — 바이너리와 Claude Code가 머신에 자리를 잡는 법
+- [동작 방식](/ko/concepts/how-it-works/) — 나머지 문서가 쓰는 용어
+- [카드](/ko/workflow/cards/) — 카드 상태와 전체 흐름
