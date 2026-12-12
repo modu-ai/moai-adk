@@ -393,10 +393,10 @@ fn without_the_workflow_file_the_command_falls_back_to_the_local_check() {
     assert!(line.ends_with("result=FAIL\n"), "{line}");
 }
 
-/// A lane worktree has no generation marker (git ignores `.moai/moai.json`) but holds the
-/// tracked `.moai-cli/project.yaml` of an earlier generation, so the state folder resolves to
-/// `.moai-cli`. The setting is still read from the tracked `.moai/project.yaml`: the command is
-/// not refused for the earlier profile that carries none.
+/// A lane worktree has no generation marker (git ignores it) but holds the tracked profile of an
+/// earlier generation, so the state folder resolves to the earlier folder. The setting is still
+/// read from the tracked profile of the current folder: the command is not refused for the
+/// earlier profile that carries none. The fixture builds the earlier layout on purpose.
 #[test]
 fn a_worktree_without_the_marker_reads_card_check_from_the_tracked_moai_profile() {
     let w = world();
@@ -407,11 +407,11 @@ fn a_worktree_without_the_marker_reads_card_check_from_the_tracked_moai_profile(
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     w.take(&sid(1));
-    // The earlier folder holds a profile without the setting; the tracked `.moai` one has it.
-    let earlier = w.project.join(".moai-cli");
+    // The earlier folder holds a profile without the setting; the tracked one has it.
+    let earlier = w.project.join(moai_cli::state_root::EARLIER_PROJECT_DIR);
     fs::create_dir_all(&earlier).unwrap();
     fs::write(earlier.join("project.yaml"), profile(None)).unwrap();
-    let tracked = w.project.join(".moai");
+    let tracked = w.project.join(moai_cli::state_root::MOAI_DIR);
     fs::create_dir_all(&tracked).unwrap();
     fs::write(tracked.join("project.yaml"), profile(Some("actions"))).unwrap();
     let seam = seam_script(w.home.path());
