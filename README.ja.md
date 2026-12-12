@@ -109,7 +109,7 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 
 2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、v4 はそこを変更する前に中のマーカーファイルを読み、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けられます。v4 の 1 行目は `(rust)` で終わり、HeadVer のビルド番号が入ります。開発ビルドなら、たとえば `moai 4.2650.0-dev+110 (rust)` のようになります。
 
-バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.0-dev+<build>` で、同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
+バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.<serial>-dev+<build>` で、`<serial>` はその週の次のリリース番号（まだなければ 0）です。同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
 
 **対応プラットフォーム:** Apple silicon の macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）、Windows x86_64（`x86_64-pc-windows-msvc`）です。Intel macOS と Linux arm64 は対応しておらず、インストールスクリプトは "Unsupported platform" というメッセージを出して停止します。CI が動くのはリリースのときだけで、そのときは 3 つのプラットフォームすべてでテストとビルドを行います。対象とするホストは Claude Code です。これは目標であって、サポートの保証ではありません。
 

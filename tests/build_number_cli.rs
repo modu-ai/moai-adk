@@ -136,16 +136,33 @@ fn build(out: &Output) -> u64 {
     result(out)["build"].as_u64().unwrap()
 }
 
+/// The `env` text of an answer without its last variable, `SOURCE_DATE_EPOCH`, which must name a
+/// clock within a minute of the test's own (SPEC-20261212-review-followups REQ-3).
+fn env_without_clock(answer: &Value) -> String {
+    let env = answer["env"].as_str().unwrap();
+    let (rest, clock) = env
+        .rsplit_once(" SOURCE_DATE_EPOCH=")
+        .unwrap_or_else(|| panic!("no SOURCE_DATE_EPOCH in {env:?}"));
+    let secs: i64 = clock.parse().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    assert!((now - 60..=now + 1).contains(&secs), "{env:?} at {now}");
+    rest.to_string()
+}
+
 #[test]
 fn three_runs_hand_out_one_two_three_and_record_them() {
     let w = world();
     for want in 1..=3u64 {
         let r = result(&w.run("next"));
         assert_eq!(r["build"], json!(want), "{r}");
-        // SPEC-20261212-dev-build-version REQ-6: the `env` text holds both variables.
+        // SPEC-20261212-dev-build-version REQ-6: the `env` text holds both variables, and the
+        // clock the version was read at (SPEC-20261212-review-followups REQ-3).
         assert_eq!(
-            r["env"],
-            json!(format!("MOAI_LOCAL_BUILD={want} MOAI_DEV_SERIAL=0")),
+            env_without_clock(&r),
+            format!("MOAI_LOCAL_BUILD={want} MOAI_DEV_SERIAL=0"),
             "{r}"
         );
         assert_eq!(r["serial"], json!(0), "{r}");
@@ -211,8 +228,8 @@ fn the_serial_is_one_above_the_highest_release_tag_of_the_week() {
     assert_eq!(r["serial"], json!(1), "{r}");
     assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+1")), "{r}");
     assert_eq!(
-        r["env"],
-        json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=1"),
+        env_without_clock(&r),
+        "MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=1",
         "{r}"
     );
     w.release(2);
@@ -290,11 +307,36 @@ fn the_build_number_restarts_at_one_in_a_new_week() {
     assert_eq!(r["version"], json!("4.2701.0-dev+1"), "{r}");
     assert_eq!(
         r["env"],
-        json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=0"),
+        json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=0 SOURCE_DATE_EPOCH=1799064000"),
         "{r}"
     );
     let log = w.log();
     assert!(log.trim_end().ends_with("\t4.2701.0"), "{log}");
+}
+
+/// SPEC-20261212-review-followups REQ-3: the answer names the clock the version was read at, and
+/// that clock is in the week the version names, so a build that starts after midnight of the
+/// week's last day still builds the version that was handed out. 2027-01-03 23:59:59 UTC is the
+/// last second of ISO week 2653; 2027-01-04 00:00:00 UTC is week 2701.
+#[test]
+fn the_env_names_the_clock_so_a_later_build_keeps_the_week_of_its_serial() {
+    let w = world();
+    let last_second = 1_799_020_799_i64;
+    let r = moai_cli::build_number::next_at(&w.project, w.home.path(), None, last_second).unwrap();
+    assert_eq!(r["version"], json!("4.2653.0-dev+1"), "{r}");
+    assert_eq!(
+        r["env"],
+        json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=0 SOURCE_DATE_EPOCH=1799020799"),
+        "{r}"
+    );
+    // The week of the clock in the answer is the week of the version, and one second later is
+    // another week: a build that read its own clock then would not match its serial.
+    let week_of = |secs: i64| {
+        let (y, m, d) = moai_cli::headver::civil_from_days(secs.div_euclid(86_400));
+        moai_cli::headver::yearweek(y, m, d)
+    };
+    assert_eq!(week_of(last_second), 2653);
+    assert_eq!(week_of(last_second + 1), 2701);
 }
 
 /// REQ-7, REQ-8: a record of the earlier form (three fields) still reads and counts for no
@@ -358,6 +400,28 @@ fn a_tag_of_the_week_with_another_shape_gets_no_number_and_names_the_tag() {
         let message = refused(&w.run("next"));
         assert!(message.contains(&tag), "{odd}: {message}");
         assert_eq!(w.log(), "", "{odd}: a number was recorded");
+    }
+}
+
+/// SPEC-20261212-review-followups REQ-2: a remote tag name that is not UTF-8 text is an answer
+/// that cannot be read, not an answer with no tags: `next` and `show` refuse, name why, and
+/// record nothing. The name is written into the bare remote's `packed-refs` as raw bytes, which
+/// needs no file of that name (a macOS file system refuses such a name).
+#[test]
+fn a_tag_name_that_is_not_utf8_gets_no_number_and_a_reason() {
+    let w = world();
+    w.release(0);
+    let sha = common::git::git(&w.project, &["rev-parse", "HEAD"]);
+    let mut packed = format!("{sha} refs/tags/moai-adk-v4.{}.", this_week()).into_bytes();
+    packed.extend_from_slice(&[0xff, b'\n']);
+    fs::write(w.origin.join("packed-refs"), packed).unwrap();
+    for action in ["next", "show"] {
+        let message = refused(&w.run(action));
+        assert!(
+            message.contains("the remote tags could not be read") && message.contains("not UTF-8"),
+            "{action}: {message}"
+        );
+        assert_eq!(w.log(), "", "{action}: a number was recorded");
     }
 }
 

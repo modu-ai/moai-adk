@@ -43,7 +43,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-最初の行は `moai <version> (rust)` の形です — 例:`moai 4.2650.0-dev+110 (rust)`。バージョンは HeadVer に従います。`4` が世代、`{yearweek}` はビルドの UTC 日付の ISO 週を 4 桁で表したものです。開発ビルドは `4.<yearweek>.0-dev+<build>`、リリースは `4.<yearweek>.<n>` で、`n` はヘッドと週ごとに `.0` から始まります。末尾の `(rust)` が、この世代を Go 版と区別します。Go 版は同じ名前のコマンドをインストールします。
+最初の行は `moai <version> (rust)` の形です — 例:`moai 4.2650.0-dev+110 (rust)`。バージョンは HeadVer に従います。`4` が世代、`{yearweek}` はビルドの UTC 日付の ISO 週を 4 桁で表したものです。開発ビルドは `4.<yearweek>.<serial>-dev+<build>`（`<serial>` はその週の次のリリース番号で、まだなければ 0）、リリースは `4.<yearweek>.<n>` で、`n` はヘッドと週ごとに `.0` から始まります。末尾の `(rust)` が、この世代を Go 版と区別します。Go 版は同じ名前のコマンドをインストールします。
 
 `moai install-inspect` はインストール済みの MoAI バイナリを一覧表示します。このマシンのどこにどのバージョンがあるかを。
 

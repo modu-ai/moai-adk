@@ -17,7 +17,7 @@ source_blob: "0a46972d5613bdf556a11d81579a972d97d04efb"
 - **Expressive Code** — このドキュメントサイトのコードブロックレンダラー。そのプラグインの 1 つが、すべてのコードフェンスを macOS のターミナルウィンドウに変えます。([ドキュメント](/ja/workflow/docs/))
 - **generation** — カードの予約が返すバージョン番号。カードへのすべての書き込みは、この番号でゲートされます。コード側では、同じ言葉が別の意味でも使われます。インデックスの世代は、コードマップの不変なスナップショット 1 つです。([カード](/ja/workflow/cards/)、[コードインデックスと検索](/ja/setup/code-map/))
 - **guard** — 統合ブランチへの予告のない変更を拒むチェック。git フックが、ブランチへの書き込みのたびに `moai card guard` を実行します。ゲートを弱めることは、判定が fail になりうる 4 つの原因のうちの 1 つです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/)、[レビューとマージ](/ja/workflow/review-and-merge/))
-- **HeadVer build** — 開発バージョン `{head}.{yearweek}.0-dev+{build}`。手で決める番号 1 つ(この世代は `4`)、ビルドの ISO 週、そして上がるだけのビルドカウンターからなります。同じ週のリリースは `{head}.{yearweek}.{n}` で、`{n}` は `.0` から始まります。次の番号を配るのは `moai build-number` です。([インストール](/ja/start/install/))
+- **HeadVer build** — 開発バージョン `{head}.{yearweek}.{serial}-dev+{build}`。手で決める番号 1 つ(この世代は `4`)、ビルドの ISO 週、その週の次のリリース番号(`{serial}`、まだなければ 0)、そして上がるだけのビルドカウンターからなります。同じ週のリリースは `{head}.{yearweek}.{n}` で、`{n}` は `.0` から始まります。次の番号を配るのは `moai build-number` です。([インストール](/ja/start/install/))
 - **heavy slot** — 重いコマンドがその中で実行される、マシン全体のスロット。マシンの auto 上限が、全セッションを通じて同時にいくつ実行できるかを決め、いちばん上のスロットはランディングチェック用に取っておかれます。([チェック](/ja/workflow/verify/))
 - **HOLD** — ユーザーにしか下せない決定を待って止まっている状態。決定と、その選択肢と既定を名指す `LANE-BLOCKED kind=decision` ノートとしてカードに記録します。([リーダーとレーンのセッション](/ja/workflow/team/))
 - **integration branch (NeXT)** — 完成したすべての変更が合流する唯一のローカルブランチ。名前はプロジェクトが `.moai/project.yaml` で決め、既定は **NeXT**(New · engineering · eXperience · Together — 人とエージェントが並んで 1 つの製品を作る、という意味)です。動かすのはランディングコマンドだけです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/))

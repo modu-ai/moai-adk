@@ -17,7 +17,7 @@ source_blob: "0a46972d5613bdf556a11d81579a972d97d04efb"
 - **Expressive Code** — 本文档站点的代码块渲染器；它的一个插件把每个代码栅栏变成 macOS 终端窗口。（[文档](/zh/workflow/docs/)）
 - **generation** — 卡片预留所返回的版本号；卡片上的每次写入都要带着它通过门禁。同一个词在代码一侧是另一个意思：索引 generation，即代码地图的一份不可变快照。（[卡片](/zh/workflow/cards/)、[代码索引与搜索](/zh/setup/code-map/)）
 - **guard** — 拒绝对集成分支做未经宣告的变更的检查：git 钩子在每次写分支时运行 `moai card guard`。削弱门禁是判定可能 FAIL 的四种原因之一。（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)、[评审与合并](/zh/workflow/review-and-merge/)）
-- **HeadVer build** — 开发版本 `{head}.{yearweek}.0-dev+{build}`：一个手工数字（本世代是 `4`）、构建所在的 ISO 周，以及一个只增不减的构建计数器。同一周的发行版是 `{head}.{yearweek}.{n}`，`{n}` 从 `.0` 开始。`moai build-number` 分配下一个号码。（[安装](/zh/start/install/)）
+- **HeadVer build** — 开发版本 `{head}.{yearweek}.{serial}-dev+{build}`：一个手工数字（本世代是 `4`）、构建所在的 ISO 周、该周的下一个发行版编号（`{serial}`，尚无则为 0），以及一个只增不减的构建计数器。同一周的发行版是 `{head}.{yearweek}.{n}`，`{n}` 从 `.0` 开始。`moai build-number` 分配下一个号码。（[安装](/zh/start/install/)）
 - **heavy slot** — 重型命令在其中运行的全机范围槽位；所有会话合计同时能跑几个，由机器的自动上限决定，最上面的槽位保留给落地检查。（[检查](/zh/workflow/verify/)）
 - **HOLD** — 等待只有用户才能做的决策而停下的状态；作为 `LANE-BLOCKED kind=decision` 备注记录在卡片上，写明决策、候选项和默认项。（[Leader 与通道会话](/zh/workflow/team/)）
 - **integration branch (NeXT)** — 所有完成的变更加入的唯一本地分支；名称由项目在 `.moai/project.yaml` 中设定，默认是 **NeXT**：New · engineering · eXperience · Together — 人和代理并肩构建同一个产品。只由落地命令移动。（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)）
