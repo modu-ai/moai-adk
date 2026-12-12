@@ -1,0 +1,80 @@
+---
+id: SPEC-20261213-land-queue-tip-only
+title: "land-queue groups only heads that move the current tip, and names the heads that landed or need a new join"
+status: draft
+revision: 1
+created: 2026-12-13
+---
+
+# land-queue groups only heads that move the current tip, and names the heads that landed or need a new join
+
+## Intent
+
+리더가 `moai card land-queue`를 돌리면 review 상태 카드의 head를 모두 훑어 2~8개씩 묶음으로 만들고, 묶음마다 넓은 검사를 한 번 돌려요(SPEC-20261207-lean-checks-auto-landing REQ-4). 2026-12-13 03:14 실행은 review 카드 60장을 훑었고, 낡은 head(이미 통합 팁에 든 head, 팁과 합쳐지지 않는 head)가 묶음에 섞여서 두 가지가 틀어졌어요. 하나, 묶음 체인의 끝(`last`)과 랜딩 거절을 가리는 부모(`parent`)가 팁에 이미 든 head의 옛 커밋이 되어서, 검사가 팁보다 오래된 트리(`land-gate.yml`이 없는 트리)에서 돌고 거절 문구는 "첫 부모가 통합 팁이 아니에요"를 후보마다 다른 커밋으로 말했어요. 둘, 실제로 랜딩할 카드들은 그 뒤 차례였고 리더는 12분 뒤 실행을 멈췄어요(그 사이 팁은 움직이지 않았어요). 이 SPEC은 (1) 큐가 head를 묶기 전에 지금의 통합 팁에 대해 한 번 가려서 이미 든 head를 별도 목록으로 빼고, (2) 팁과 깨끗이 합쳐지지 않아 다시 조인해야 하는 head를 검사 없이 그 이름으로 보고하고, (3) 배치가 팁을 움직이지 않는 head를 체인의 끝이나 부모로 쓰지 않게 해요.
+
+## Docs
+
+사용자(리더)에게 보이는 변화는 `card land-queue` 답에 두 목록이 더해지는 것뿐이에요: `landed_open`(통합 팁이 이미 head를 가진 카드, 닫아야 해요)과 `needs_rejoin`(지금의 팁과 합쳐지지 않아 새 조인이 필요한 카드). 두 목록의 카드는 묶음에도 `exceptions`에도 들어가지 않아요. 카드를 닫는 일은 하지 않아요.
+
+## Non-goals
+
+- 카드를 자동으로 닫지 않아요: `landed_open`은 보고뿐이고 `card finish`는 리더가 해요.
+- 큐가 고르는 카드의 조건(newest PASS, READY 체크 결과, HOLD, 같은 head)은 바꾸지 않아요.
+- 배치의 넓은 검사 규칙(전체 세트 주기, 델타, 랜딩 게이트)과 `card land`의 거절 문구는 바꾸지 않아요.
+- `card land-queue` 도움말 문서(공유 파일)는 이 SPEC에서 바꾸지 않아요.
+- 어떤 테스트도 빼거나 느슨하게 하지 않아요.
+
+## Requirements
+
+<!--
+Rule 1: exactly one `shall` per requirement line; a second behavior goes on its own REQ line (spec check refuses it as req_gears).
+Rule 2: every When requirement needs an IF/THEN requirement that names it in parentheses, or its line ends with "· failure: none — reason" (spec check refuses it as req_failure_path).
+-->
+- REQ-1: When `card land-queue` has picked the heads of the cards in review, it shall read the integration tip once and keep every head that the tip already holds out of every group · failure: none — one git read; a tip that cannot be read refuses the call as it does today
+- REQ-2: The answer of `card land-queue` shall list each head that the tip already holds under `landed_open` with its card and head.
+- REQ-3: The call of `card land-queue` shall write nothing for a head that the tip already holds, `--preflight` or not.
+- REQ-4: When a picked head does not join the tip cleanly, `card land-queue` shall list it under `needs_rejoin` with the reason the join gave · failure: none — the join is the one the batch makes before any check, so no new refusal path exists
+- REQ-5: When a picked head does not join the tip cleanly, `card land-queue` shall run no check for it · failure: none — the join drops it before the first check, as the batch does today
+- REQ-6: The batch shall take the end of its join chain, and the parent each landing refusal is judged against, only from heads that move the tip, so a check never runs on a tree older than the tip.
+- REQ-7: When every head of a batch is held by the tip, the batch shall run no check and move no ref · failure: none — the existing no-move round, kept by a test
+
+## Acceptance
+
+- AC-1 (REQ-1, REQ-2, REQ-3): with two heads that qualify and one head the tip already holds, `land-queue --preflight` lists the held card under `landed_open`, groups only the other two, writes nothing, and the real run lands the two and leaves the held card in review · verify: `cargo test --locked --offline --test card card_land_queue_cli::`
+- AC-2 (REQ-4, REQ-5): a head whose lane changed a file the tip changed since is listed under `needs_rejoin` with the join's conflict reason and no check range names it, while the heads that join land · verify: `cargo test --locked --offline --test card card_land_queue_cli::`
+- AC-3 (REQ-6, REQ-7): a batch of one moving head and one head the tip holds checks the join of the moving head (the range ends at its join, not at the held head), and a batch of only held heads runs no check · verify: `cargo test --locked --offline --test card card_land_batch_cli::`
+
+## Scope
+
+- write: `src/card/land/queue.rs`, `src/card/land/batch.rs`, `tests/card/card_land_queue_cli.rs`, `tests/card/card_land_batch_cli.rs`, `.moai/specs/SPEC-20261213-land-queue-tip-only/`
+- read-only: `src/card/landed.rs`, `src/card/land.rs`, `src/card/land/receipt.rs`
+- forbidden: changing a refusal text of `card land`, the wide check rules, the card conditions of `picks`, and removing or loosening any assertion
+
+## Plan
+
+1. Write the tests first and see them fail (RED): the held-head and rejoin fixtures in `tests/card/card_land_queue_cli.rs`, the held-last fixture in `tests/card/card_land_batch_cli.rs`.
+2. `queue.rs`: after `picks`, read the tip with `landed::tip_of`, sort the picked heads with `landed::contained_many`, move the held ones to `landed_open`, group only the rest, and move the batch's `join_failed:` drops to `needs_rejoin` in the answer.
+3. `batch.rs`: take `last` (the end of the join chain) and the `parent` of `refused_by_landing` from the candidates that move the tip; a head the tip holds stays a candidate that lands as it is, but it never becomes the end of the chain.
+4. Run the AC targets, `cargo fmt --all`, then `check affected --card`.
+
+## Risks
+
+- A head the tip holds that has a SPEC used to reach the batch and could become the end of the chain; after this change it reaches the batch only through a hand-made `land-batch` call and is then ignored as a chain end.
+- The installed `moai` is compiled, so a running leader keeps the old queue until the binary is rebuilt from a green tip (decision 245).
+
+## Interview
+
+- Q1: 큐가 이미 팁에 든 카드를 닫아도 될까요? → A: 아니요. 이 SPEC은 목록만 내고(D-1), 닫는 일은 리더의 `card finish`예요. 자동 닫기를 원하면 따로 SPEC을 써요.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | The queue reports held heads and does not close their cards | the leader's ask names a report ("랜딩됨, 닫기 필요", 자동 닫기는 하지 않음); a close is a ledger write the queue does not own | none needed |
+| D-2 | The queue sorts heads against one tip read at the start | the 12-13 03:14 run asked the batch about 60 heads one group at a time and read the tip inside each; one read keeps the queue's sort and the batch's join on the same tip | read the tip per group again |
+| D-3 | `needs_rejoin` gets only the drops whose reason starts `join_failed:` | `join` in `batch.rs` names a head that cannot merge onto its cursor with that prefix before any check; other drops (`land_refused`, `check_failed`, `no_spec`) keep their place in `exceptions` | fold the list back into `exceptions` |
+| D-4 | The end of the chain is the last candidate that moves the tip | `join` pushes a held head as a candidate whose commit is its own old commit and leaves the cursor where it was, while `last = cands.last()` and the `parent` of `refused_by_landing` take that commit; the 03:14 log fits it: three refusals name three different "tips" (19d72965, 0f6ebd09, 5aa3fd07) for candidates whose first parent is the one cursor ed157135, and the gate line says `land-gate.yml` is not in the join's tree | `last` from `cands.last()` again |
+
+## Result
+
+(채우기 전)
