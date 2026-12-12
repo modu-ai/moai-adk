@@ -1,6 +1,0 @@
-version: 1
-branches:
-  main:
-    contexts:
-      - "Test (1.23)"
-auxiliary: []

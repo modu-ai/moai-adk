@@ -1,0 +1,328 @@
+//! `moai card land-queue` (SPEC-20261207-lean-checks-auto-landing REQ-4 to REQ-8): the leader
+//! session runs one command that picks, from the cards in `review`, the heads that qualify,
+//! groups them 2 to 8 at a time and lands each group through [`super::batch::land_batch`], so the
+//! wide check runs once per group instead of once per card.
+//!
+//! What a head needs to qualify is what the landing itself asks, read before anything is written:
+//!
+//! - the card's newest verdict is a PASS and names the head; a card with no verdict, or whose
+//!   newest verdict is a FAIL on an older head than its newest READY note, is asked about the head
+//!   that note names, which the batch lands only on a passing card-set check, a tier below 2 and
+//!   no weakened test ([`super::receipt`], REQ-11, REQ-12); any other card without a PASS is an
+//!   exception;
+//! - no HOLD is in force on the card;
+//! - the head is not the head of another card of the queue;
+//! - the batch can join it onto the tip and the landing's read-only refusals pass (a tier 2 head
+//!   needs a PASS of that exact head from a session other than its author, a check receipt of the
+//!   head, a scan receipt, a fresh tip). The queue asks the batch for these through its own
+//!   `--preflight` judgment, so the queue and the batch cannot disagree about a head.
+//!
+//! A head that does not qualify is left out and printed with its card and the reason; it never
+//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads and a
+//! single `card land` skips the wide check, so it waits and is named under `waiting`.
+//!
+//! The queue moves the integration branch only through the landing of the batch (one
+//! compare-and-swap per head). With `--preflight` it reads the ledger and git and writes nothing:
+//! no ledger row, no worktree and no process that stays. Only the session of the live leader entry
+//! of the lane registry may call it, as for `card land-batch`.
+
+use super::batch::{self, BatchRequest, MAX_HEADS};
+use super::receipt;
+use crate::card::input;
+use crate::card::landed;
+use crate::ledger::{self, workflow, workflow::LEADER_BY, LedgerError};
+use serde_json::{json, Value};
+use std::path::Path;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// What `card land-queue` was given.
+pub struct QueueRequest<'a> {
+    pub session: Option<&'a str>,
+    pub by: &'a str,
+    /// `--preflight`: judge every group with the batch's own preflight; write nothing.
+    pub preflight: bool,
+    /// The check program of the batch (the tests' seam; none runs the wide `check affected`).
+    pub check_cmd: Option<&'a Path>,
+}
+
+fn refused(why: impl std::fmt::Display) -> String {
+    format!("card land-queue refused: {why}; nothing was changed")
+}
+
+/// One card of the queue: the head its newest verdict passed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Pick {
+    name: String,
+    head: String,
+    /// The event id of the PASS, which orders the queue (the first review first); 0 for a head
+    /// that stands on its READY note.
+    event: i64,
+    /// The head stands on the card-set check its READY note names, not on a verdict.
+    by_receipt: bool,
+    card_id: i64,
+}
+
+fn exception(card: &str, head: Option<&str>, reason: &str) -> Value {
+    match head {
+        Some(head) => json!({"card": card, "head": head, "reason": reason}),
+        None => json!({"card": card, "reason": reason}),
+    }
+}
+
+/// The sizes of the groups for `n` qualifying heads: as few groups as the 8-head cap allows, as
+/// even as possible, never a group of one. `n < 2` gives no group.
+fn group_sizes(n: usize) -> Vec<usize> {
+    if n < 2 {
+        return Vec::new();
+    }
+    let groups = n.div_ceil(MAX_HEADS);
+    let (base, extra) = (n / groups, n % groups);
+    (0..groups)
+        .map(|i| if i < extra { base + 1 } else { base })
+        .collect()
+}
+
+/// The cards in `review` and what each one's newest verdict says: the heads that may be asked of
+/// the batch, in queue order, and the exceptions that stop at this step.
+fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
+    let id = ledger::command::project_id_of(project).map_err(refused)?;
+    let ledger = match ledger::open_read_only(home, &id) {
+        Ok(l) => l,
+        Err(LedgerError::Absent) => return Ok((Vec::new(), Vec::new())),
+        Err(e) => return Err(refused(format!("the ledger cannot be read ({e})"))),
+    };
+    let conn = ledger.conn();
+    let mut stmt = conn
+        .prepare("SELECT card_id FROM card WHERE state = 'review' ORDER BY card_id")
+        .map_err(|e| refused(format!("the ledger cannot be read ({e})")))?;
+    let ids: Vec<i64> = stmt
+        .query_map([], |r| r.get(0))
+        .map_err(|e| refused(format!("the ledger cannot be read ({e})")))?
+        .filter_map(|r| r.ok())
+        .collect();
+    let mut found: Vec<Pick> = Vec::new();
+    let mut exceptions: Vec<Value> = Vec::new();
+    for card_id in ids {
+        let name = input::card_name(card_id);
+        let events = match workflow::verdict_events(conn, card_id) {
+            Ok(events) => events,
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    None,
+                    &format!("the verdicts cannot be read ({e})"),
+                ));
+                continue;
+            }
+        };
+        // The head to ask of the batch: the head of a newest PASS, or, when the card has no
+        // verdict (or its newest FAIL is on an older head than its newest READY note), the head
+        // that note names; the batch judges that one on its card-set check, tier and the
+        // weakened-test scan (SPEC-20261207-lean-checks-auto-landing REQ-11, REQ-12).
+        let ready = match receipt::newest_ready_head(conn, card_id) {
+            Ok(head) => head,
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    None,
+                    &format!("the notes cannot be read ({e})"),
+                ));
+                continue;
+            }
+        };
+        let (head, event, by_receipt) = match events.last() {
+            Some(newest) if newest.pass => (newest.head.clone(), newest.event_id, false),
+            Some(newest) => match ready {
+                Some(ready) if ready != newest.head => (ready, 0, true),
+                _ => {
+                    exceptions.push(exception(
+                        &name,
+                        Some(&newest.head),
+                        "verdict_fail: the newest verdict of the card is a FAIL",
+                    ));
+                    continue;
+                }
+            },
+            None => match ready {
+                Some(ready) => (ready, 0, true),
+                None => {
+                    exceptions.push(exception(
+                        &name,
+                        None,
+                        "no_verdict: no PASS is recorded yet and no READY note names a head",
+                    ));
+                    continue;
+                }
+            },
+        };
+        match workflow::current_hold(conn, card_id) {
+            Ok(None) => {}
+            Ok(Some(hold)) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &format!("hold: {} ({})", hold.reason, hold.category),
+                ));
+                continue;
+            }
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &format!("the hold cannot be read ({e})"),
+                ));
+                continue;
+            }
+        }
+        if let Some(other) = found.iter().find(|p| p.head == head) {
+            exceptions.push(exception(
+                &name,
+                Some(&head),
+                &format!("same_head: the head is also the head of {}", other.name),
+            ));
+            continue;
+        }
+        found.push(Pick {
+            name,
+            head,
+            event,
+            by_receipt,
+            card_id,
+        });
+    }
+    // The cards on a PASS first, by the time of that PASS; the cards on a receipt after them, by
+    // card number.
+    found.sort_by_key(|p| (p.by_receipt, if p.by_receipt { p.card_id } else { p.event }));
+    Ok((found, exceptions))
+}
+
+/// The `C-n=<head>` pairs of one group.
+fn pairs_of(group: &[Pick]) -> Vec<String> {
+    group
+        .iter()
+        .map(|p| format!("{}={}", p.name, p.head))
+        .collect()
+}
+
+/// `card land-queue`: see the module comment.
+pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result<Value> {
+    if req.by != LEADER_BY {
+        return Err(refused(format!(
+            "only the leader lands a card until the typed verdict exists: give --by {LEADER_BY}"
+        )));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    batch::leader_reason(project, req.session, now, "land-queue")?;
+    let branch = landed::integration_branch(project).map_err(|why| {
+        refused(format!(
+            "a landing is made on the integration branch, and the profile gives none ({why})"
+        ))
+    })?;
+    let (queue, mut exceptions) = picks(project, home)?;
+    let sizes = group_sizes(queue.len());
+    let waiting: Vec<Value> = if queue.len() == 1 {
+        vec![json!({
+            "card": queue[0].name,
+            "head": queue[0].head,
+            "reason": "alone: a batch is 2 to 8 heads, so this head waits for a partner",
+        })]
+    } else {
+        Vec::new()
+    };
+    let mut at = 0usize;
+    let mut groups: Vec<Value> = Vec::new();
+    let mut landed_cards: Vec<Value> = Vec::new();
+    let mut stopped = Value::Null;
+    let mut not_run: Vec<Value> = Vec::new();
+    for size in sizes {
+        let group = &queue[at..at + size];
+        at += size;
+        if !stopped.is_null() {
+            not_run.extend(
+                group
+                    .iter()
+                    .map(|p| exception(&p.name, Some(&p.head), "not_run")),
+            );
+            continue;
+        }
+        let pairs = pairs_of(group);
+        let asked = batch::land_batch(
+            project,
+            home,
+            &BatchRequest {
+                session: req.session,
+                by: req.by,
+                pairs: &pairs,
+                check_cmd: req.check_cmd,
+                preflight: req.preflight,
+            },
+        );
+        match asked {
+            Ok(answer) => {
+                for dropped in answer["dropped"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(answer["unjudged"].as_array().into_iter().flatten())
+                {
+                    exceptions.push(dropped.clone());
+                }
+                if let Some(landed_now) = answer["landed"].as_array() {
+                    landed_cards.extend(landed_now.iter().cloned());
+                }
+                if !answer["stopped"].is_null() {
+                    stopped = answer["stopped"].clone();
+                }
+                groups.push(json!({"cards": pairs, "answer": answer}));
+            }
+            Err(why) => {
+                stopped = json!({"reason": why});
+                groups.push(json!({"cards": pairs, "error": why}));
+            }
+        }
+    }
+    let wrote = !req.preflight && !landed_cards.is_empty();
+    let mut answer = json!({
+        "action": "land-queue",
+        "preflight": req.preflight,
+        "branch": branch,
+        "queued": queue.iter().map(|p| json!({"card": p.name, "head": p.head})).collect::<Vec<_>>(),
+        "groups": groups,
+        "landed": landed_cards,
+        "exceptions": exceptions,
+        "waiting": waiting,
+        "not_run": not_run,
+        "stopped": stopped,
+        "writes": wrote,
+    });
+    if queue.is_empty() {
+        answer["note"] = json!("nothing qualifies: no card in review has a PASS to land");
+    }
+    Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn groups_are_as_few_and_as_even_as_the_cap_allows_and_never_a_single_head() {
+        assert_eq!(group_sizes(0), Vec::<usize>::new());
+        assert_eq!(group_sizes(1), Vec::<usize>::new());
+        assert_eq!(group_sizes(2), vec![2]);
+        assert_eq!(group_sizes(4), vec![4]);
+        assert_eq!(group_sizes(5), vec![5]);
+        assert_eq!(group_sizes(8), vec![8]);
+        assert_eq!(group_sizes(9), vec![5, 4]);
+        assert_eq!(group_sizes(16), vec![8, 8]);
+        assert_eq!(group_sizes(17), vec![6, 6, 5]);
+        for n in 2..40 {
+            let sizes = group_sizes(n);
+            assert_eq!(sizes.iter().sum::<usize>(), n);
+            assert!(sizes.iter().all(|s| (2..=MAX_HEADS).contains(s)), "{n}");
+        }
+    }
+}

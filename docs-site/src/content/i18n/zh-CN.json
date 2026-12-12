@@ -1,0 +1,10 @@
+{
+  "pagefind.search_label": "搜索本站",
+  "pagefind.clear_search": "清除",
+  "pagefind.searching": "正在搜索“[SEARCH_TERM]”...",
+  "pagefind.zero_results": "未找到与“[SEARCH_TERM]”相关的结果",
+  "pagefind.one_result": "找到 [COUNT] 条与“[SEARCH_TERM]”相关的结果",
+  "pagefind.many_results": "找到 [COUNT] 条与“[SEARCH_TERM]”相关的结果",
+  "pagefind.load_more": "加载更多结果",
+  "pagefind.filters_label": "筛选"
+}

@@ -1,2 +1,0 @@
-session_drain.sh
-git log --all -S

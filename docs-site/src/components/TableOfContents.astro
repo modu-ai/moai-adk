@@ -1,0 +1,10 @@
+---
+// The right sidebar's "On this page" table of contents, as Starlight renders it. The 모두의AI
+// logo no longer sits under it: it shows once per page, in the footer (C-881, user review
+// 2026-12-08: the logo under the contents and the one in the footer read as two logos).
+// This pass-through stays only because astro.config.mjs still names it; that file is held by
+// another open card, so the override and its config line go together in a later change.
+import Default from '@astrojs/starlight/components/TableOfContents.astro';
+---
+
+<Default />

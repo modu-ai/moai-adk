@@ -1,0 +1,12 @@
+◆ MoAI update
+  installed 2026.11.0-rc.1 = package 2026.11.0-rc.1
+  HOME ~ · project ~/work/site
+
+✓ Everything is up to date
+  skills claude 31 checked · agents 5 checked · routing 1 folders
+
+  – hooks  skipped: no MoAI hook set in this project
+
+→ Next: in each existing project, run /moai update in a session there to update
+  the project's settings.
+  this folder: site — Go generation · waiting to move: 47

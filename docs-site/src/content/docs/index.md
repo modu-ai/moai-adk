@@ -1,0 +1,46 @@
+---
+title: What is MoAI-ADK
+description: What MoAI-ADK is, the workflow it runs on every request, and where to start.
+sidebar:
+  order: 1
+hero:
+  tagline: One workflow from plan to landing, with recorded evidence at every step.
+  actions:
+    - text: Install
+      link: /start/install/
+    - text: How MoAI-ADK works
+      link: /concepts/how-it-works/
+      variant: secondary
+---
+
+![MoAI-ADK, the Agentic Development Kit: pixel-art moai statues on a coast at sunset](../../assets/moai-adk-og.jpg)
+
+MoAI-ADK runs **plan → implement → real verification → independent review → landing** as one flow inside Claude Code, through one shared `moai` skill — the name comes from 모두의AI, "everyone's AI". Parallel sessions work side by side and each change still lands exactly once (NeXT-Flow: **Work in parallel. Land once.**). Every step leaves recorded evidence: the command that ran, its output, its exit code.
+
+## What you get
+
+- **One workflow for every request.** Type `/moai <request>` in your own words; MoAI picks the route that matches and runs it.
+- **A local work ledger.** Every change is a card with acceptance criteria, and the card's state survives between sessions.
+- **A worktree per change.** Changes never overwrite each other, and a session that did not write a change reviews it before it lands.
+
+## Try it
+
+1. Get the binary: [Install](/start/install/). Today that means building from source, because no v4 release is published yet; the installer scripts go live with the first v4 release.
+2. Run `moai update` — it installs the `moai` skill and the base agents into your Claude Code.
+3. Run `moai cc` in a project folder to start a session.
+4. Type `/moai project` to set the project up.
+5. Type `/moai <request>` — your first request, in your own words.
+
+## Why it holds the line
+
+Every change gets a card whose acceptance criteria judge it, every stage ends in recorded evidence, a session that did not write the change reviews the exact revision before landing, and one landing joins it to the integration branch — nothing merges on a say-so.
+
+## Who it is for
+
+Developers and teams who build software with Claude Code — or with z.ai GLM through the same launcher — and want every change to carry recorded verification and an independent review. If you use z.ai GLM, setup lives on [Keys and models](/setup/keys-and-models/).
+
+## Where to go next
+
+- [Install](/start/install/) — get the `moai` binary on your machine and check the installation.
+- [How MoAI works](/concepts/how-it-works/) — the routes of `/moai`, the base agents, and how cards, SPECs and evidence relate.
+- [Agentic Git Flow](/concepts/agentic-git-flow/) — the branches, worktrees, landings and releases behind "Work in parallel. Land once."

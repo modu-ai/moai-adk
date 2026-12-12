@@ -1,0 +1,86 @@
+{
+  "case": "agents-apply-ok",
+  "args": [
+    "agents-apply",
+    "<root>",
+    "--plan-digest",
+    "<masked>",
+    "--permission-reference",
+    "fixture-approved"
+  ],
+  "stdin": {
+    "protocol_version": 1,
+    "request": {
+      "protocol_version": 1,
+      "language": "ko",
+      "workflow_reference": "skills/moai/workflows/",
+      "local_file": "none"
+    },
+    "project_id": "demo",
+    "profile_sha256": "sha256:9f25dede1c794dd3e0f0419148186578e8c2a8bbc35b09f4166fe16596176f62",
+    "target_binding": "<masked>",
+    "files": [
+      {
+        "path": "CLAUDE.md",
+        "action": "create",
+        "tracked_by_default": true,
+        "expected_sha256": null,
+        "section_id": "moai-workflow",
+        "baseline_sha256": null,
+        "rendered_sha256": "sha256:bbb9abbcee33b9368772556ba0be156670db4f27f03bc642d267183923f5c763",
+        "detail": null
+      },
+      {
+        "path": ".gitignore",
+        "action": "create",
+        "tracked_by_default": true,
+        "expected_sha256": null,
+        "section_id": "moai-local",
+        "baseline_sha256": null,
+        "rendered_sha256": "sha256:861746f9343ba8625fd8a11430b287d2fcdc61f87bf53af3c29f8b2a4e6ad930",
+        "detail": "managed block lines: 56 added, 0 removed\n+ .moai/receipts/\n+ .moai/*\n+ .moai/local/\n+ !.moai/project.yaml\n+ !.moai/moai-cli.json\n+ !.moai/moai.json\n+ !.moai/manifests/\n+ .moai/manifests/*\n+ !.moai/manifests/*.json\n+ !.moai/workflows/\n+ .moai/workflows/*\n+ !.moai/workflows/*/\n+ !.moai/config/\n+ !.moai/decisions/\n+ .moai/decisions/*\n+ !.moai/decisions/*.jsonl\n+ !.moai/docs/\n+ !.moai/specs/\n+ !.moai/tools/\n+ !.moai/evals/\n+ .moai/**/credentials.yaml\n+ .moai/**/credentials.json\n+ .moai/**/*.credentials\n+ .moai/**/.env\n+ .moai/**/.env.*\n+ .moai/**/.git-credentials\n+ .moai/**/.netrc\n+ .moai/**/_netrc\n+ .moai/**/.pgpass\n+ .moai/**/pgpass.conf\n+ .moai/**/.pypirc\n+ .moai/**/.credentials.json\n+ .moai/**/credentials.tfrc.json\n+ .moai/**/application_default_credentials.json\n+ .moai/**/credentials.toml\n+ .moai/**/.vault-token\n+ .moai/**/.mylogin.cnf\n+ .moai/**/master.key\n+ .moai/**/keystore.properties\n+ .moai/**/id_rsa\n+ .moai/**/id_dsa\n+ .moai/**/id_ecdsa\n+ .moai/**/id_ecdsa_sk\n+ .moai/**/id_ed25519\n+ .moai/**/id_ed25519_sk\n+ .moai/**/id_mldsa44_ed25519\n+ .moai/**/*.ppk\n+ .moai/**/*.tfstate\n+ .moai/**/*.tfstate.*\n+ .moai/**/.dev.vars\n+ .moai/**/.dev.vars.*\n+ .moai/**/.aws/credentials\n+ .moai/**/.cargo/credentials\n+ .moai/**/.gem/credentials\n+ .moai/**/.streamlit/secrets.toml\n+ .moai.rust-*/"
+      },
+      {
+        "path": ".moai/manifests/generation.json",
+        "action": "create",
+        "tracked_by_default": true,
+        "expected_sha256": null,
+        "section_id": null,
+        "baseline_sha256": null,
+        "rendered_sha256": null,
+        "detail": null
+      }
+    ],
+    "host_notes": [],
+    "warnings": [],
+    "plan_digest": "<masked>"
+  },
+  "exit": 0,
+  "stdout": {
+    "protocol_version": 1,
+    "operation": "agents.apply",
+    "ok": true,
+    "result": {
+      "state": "applied",
+      "receipt": "<masked>",
+      "applied": [
+        "CLAUDE.md",
+        ".gitignore",
+        ".moai/manifests/generation.json"
+      ],
+      "files_created": true,
+      "manifest_sha256": "<masked>",
+      "host_loaded": false,
+      "execution_verified": false,
+      "host_notes": []
+    }
+  },
+  "stderr": "",
+  "masked_keys": [
+    "target_binding",
+    "plan_digest",
+    "collected_at",
+    "receipt",
+    "manifest_sha256"
+  ]
+}

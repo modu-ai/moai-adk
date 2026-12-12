@@ -1,6 +1,0 @@
-version: 1
-branches:
-  "main":
-    contexts:
-      - Lint
-auxiliary: []

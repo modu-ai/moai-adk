@@ -1,0 +1,259 @@
+# The card check of one lane's head on Windows and macOS (SPEC-20261211-candidate-os-check).
+# A lane session pushes its head to `candidate/os-<card>-<head12>-from-<base12>` through
+# `moai card ci-check --os win|mac|all`; this run reads the range from that name and runs the
+# card check of the range twice on each OS: on the head tree and on the base tree (a matrix of
+# `os` x `side`). The command downloads the artifacts `os-<windows|macos>-<head|base>` and
+# compares the failing test ids of the two sides: a test that fails at the head and not at the
+# base is `new`, one that fails on both sides is `known`. Each leg also prints its failing test
+# ids to its job summary, so the run can be read without the command.
+# The result is evidence for the lane and never a gate receipt: nothing here is a required
+# status, and the Linux card check of `candidate.yml` stays the receipt. The same push also
+# starts that Linux run (its trigger is `candidate/**`); that is intended.
+# It never builds a release, publishes, tags, deletes, pushes or reads a secret: the token is
+# read-only.
+# Rules this file keeps (tests/workflow_ci_steps.rs pins them):
+#   - the one trigger is a push of `candidate/os-**`;
+#   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
+#   - no `concurrency`: a newer push never cancels an older run (the older run is a measurement);
+#   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use;
+#   - the run name below is the contract with `src/card/ci_check_os.rs` (OS_WORKFLOW_NAME).
+name: candidate os card check
+
+on:
+  push:
+    branches:
+      - "candidate/os-**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: card check ${{ matrix.os }} ${{ matrix.side }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    # Git Bash on Windows, bash elsewhere: one script dialect for every OS.
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows, macos]
+        side: [head, base]
+        include:
+          - os: windows
+            runner: windows-2025
+            nextest_asset: x86_64-pc-windows-msvc
+            nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
+          - os: macos
+            runner: macos-15
+            nextest_asset: universal-apple-darwin
+            nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the range's base is an ancestor of the head
+      - name: Range from the branch name
+        id: range
+        env:
+          BRANCH: ${{ github.ref_name }}
+          PUSHED: ${{ github.sha }}
+        run: |
+          set -eu
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$PUSHED" ]; then
+            echo "checked out $head, but the push is $PUSHED" >&2
+            exit 1
+          fi
+          # candidate/os-<card>-<head12>-from-<base12>
+          name="${BRANCH#candidate/os-}"
+          base12="${name##*-from-}"
+          head12="${name%-from-*}"
+          head12="${head12##*-}"
+          case "$base12" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *)
+              echo "the branch name $BRANCH carries no 12-hex range start" >&2
+              exit 1
+              ;;
+          esac
+          if [ "${head:0:12}" != "$head12" ]; then
+            echo "the branch name names head $head12, but the push is ${head:0:12}" >&2
+            exit 1
+          fi
+          base="$(git rev-parse --verify --quiet "${base12}^{commit}")"
+          test -n "$base"
+          git merge-base --is-ancestor "$base" "$head"
+          echo "range: ${base}..${head}"
+          {
+            echo "base=${base}"
+            echo "head=${head}"
+            echo "head12=${head12}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML (the check set's own Python steps)
+        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+      - name: Install and verify ripgrep
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            case "$RUNNER_OS" in
+              macOS)
+                brew install ripgrep
+                ;;
+              Windows)
+                # Pinned like the other workflows: the sha256 below is a reviewed literal,
+                # checked before the archive is unpacked or put on PATH.
+                version=14.1.1
+                name="ripgrep-${version}-x86_64-pc-windows-msvc"
+                sum=d0f534024c42afd6cb4d38907c25cd2b249b79bbe6cc1dbee8e3e37c2b6e25a1
+                tmp="$(cygpath -u "$RUNNER_TEMP")"
+                work="${tmp}/moai-ripgrep"
+                mkdir -p "${work}/bin"
+                curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "${work}/archive.zip" \
+                  "https://github.com/BurntSushi/ripgrep/releases/download/${version}/${name}.zip"
+                actual="$(sha256sum "${work}/archive.zip" | cut -d' ' -f1)"
+                if [ "$actual" != "$sum" ]; then
+                  echo "ripgrep checksum mismatch: expected $sum, got $actual" >&2
+                  exit 1
+                fi
+                # bsdtar unpacks a zip; the GNU tar first on PATH in Git Bash does not.
+                /c/Windows/System32/tar.exe -xf "${work}/archive.zip" -C "${work}" "${name}/rg.exe"
+                cp "${work}/${name}/rg.exe" "${work}/bin/rg.exe"
+                cygpath -w "${work}/bin" >> "$GITHUB_PATH"
+                export PATH="${work}/bin:${PATH}"
+                ;;
+              *)
+                echo "ripgrep installation is not configured for $RUNNER_OS" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          rg --version
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+      # Restore only: a candidate branch is used once, so a cache saved under its name would
+      # never be read again.
+      - name: Dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: cargo-nextest (pinned, sha256-checked)
+        env:
+          ASSET: ${{ matrix.nextest_asset }}
+          SUM: ${{ matrix.nextest_sha256 }}
+        run: |
+          version=0.9.151
+          member=cargo-nextest
+          if [ "$RUNNER_OS" = Windows ]; then member=cargo-nextest.exe; fi
+          tmp="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then tmp="$(cygpath -u "$RUNNER_TEMP")"; fi
+          file="${tmp}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$file" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${version}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          actual="$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1)"
+          if [ "$actual" != "$SUM" ]; then
+            echo "cargo-nextest checksum mismatch: expected $SUM, got $actual" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.cargo/bin"
+          tar xzf "$file" -C "$HOME/.cargo/bin" "$member"
+          first="$(cargo nextest --version | sed -n 1p)"
+          echo "$first"
+          case "$first" in
+            "cargo-nextest ${version}" | "cargo-nextest ${version} "*) ;;
+            *)
+              echo "cargo-nextest ${version} is expected, but the installed version is: ${first:-none}" >&2
+              exit 1
+              ;;
+          esac
+      # Both sides run the card check of the HEAD tree's `moai` (built once, then copied out of
+      # `target/` so building the base tree never replaces a running program): the same program
+      # picks the same tests for the range, whichever tree they run in.
+      - name: Build moai
+        id: build
+        run: |
+          set -eu
+          cargo build --locked --bin moai
+          tmp="$RUNNER_TEMP"
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then
+            tmp="$(cygpath -u "$RUNNER_TEMP")"
+            ext=".exe"
+          fi
+          mkdir -p "${tmp}/moai-bin"
+          cp "target/debug/moai${ext}" "${tmp}/moai-bin/moai${ext}"
+          echo "bin=${tmp}/moai-bin/moai${ext}" >> "$GITHUB_OUTPUT"
+      - name: Move to the base tree
+        if: ${{ matrix.side == 'base' }}
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+        run: |
+          set -eu
+          git checkout --detach "$BASE"
+          git log -1 --format='base tree: %H'
+      # The card set of the range, run as the lane runs it locally. Its exit decides this job;
+      # the artifact below is uploaded whatever it answered.
+      - name: Card check
+        env:
+          BIN: ${{ steps.build.outputs.bin }}
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+          SIDE: ${{ matrix.side }}
+          OS_NAME: ${{ matrix.os }}
+        run: |
+          set -u
+          code=0
+          "$BIN" check affected --card "${BASE}..${HEAD_SHA}" || code=$?
+          {
+            echo "## candidate os card check: ${OS_NAME} ${SIDE}"
+            echo
+            echo "- range: \`${BASE}..${HEAD_SHA}\`"
+            echo "- tree: \`$(git rev-parse HEAD)\`"
+            echo "- exit: \`${code}\`"
+            echo
+            for f in target/check-affected-*/summary.txt; do
+              if [ -f "$f" ]; then
+                echo '```'
+                cat "$f"
+                echo '```'
+              fi
+            done
+            echo "failing tests (nextest final status lines):"
+            echo '```'
+            grep -hE '^ *(FAIL|TIMEOUT|SIGABRT|SIGSEGV) \[' target/check-affected-*/*-test.log 2>/dev/null | sort -u || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      # The receipt and the step logs of this leg, whatever the check answered; `card ci-check
+      # --os` downloads the four artifacts of the run and reads the `*-test.log` of each.
+      - name: Card check logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: os-${{ matrix.os }}-${{ matrix.side }}
+          path: target/check-affected-*/
+          if-no-files-found: error
+          retention-days: 7

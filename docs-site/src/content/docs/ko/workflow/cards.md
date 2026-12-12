@@ -1,0 +1,43 @@
+---
+title: 카드
+description: 카드 한 장, 세션 하나 — 로컬 장부에서 받아 스코프 안에서 쓰고, 리뷰로 반납합니다.
+sidebar:
+  order: 3
+source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
+---
+
+작업은 프로젝트 **장부**(ledger, `moai card` 명령이 읽고 쓰는 로컬 기록)의 **카드**로 추적됩니다. 카드의 본문·인수 기준·노트·예약이 곧 상태이고, 카드가 가리키는 SPEC이 설계입니다. GitHub은 릴리스·CI·릴리스 게이트를 담당할 뿐 장부가 아닙니다. 카드 한 장은 한 번에 한 세션이 일합니다.
+
+## 카드 한 장의 여정
+
+`moai card next`가 지금 일할 카드를 이름으로 불러 줍니다: 이 세션이 이미 쥔 것이 먼저, 없으면 장부의 첫 ready 카드. `moai card take <card> --scope <p> --worktree <w> --branch <b>`로 예약하고 그 워크트리에서 일합니다. 작업이 끝나면 `moai card submit <card> --generation <g>`가 카드를 독립 리뷰로 넘기고 — 카드를 닫는 것은 `moai card land <card> --head <40hex> --by leader` 하나뿐입니다. 제출은 카드를 돌려주는 것이지 닫는 게 아닙니다.
+
+## 예약과 쓰기 자격
+
+**예약**(장부에 기록되는, 쥐고 있는 소유권)이 소유입니다: 예약은 **generation**(그 예약의 버전 번호)을 답하고, **write scope**(쥐고 있는 사람이 바꿀 수 있는 경로)를 쥐고, 끝날 수 있는 **리스** 아래 돕니다. 모든 쓰기는 먼저 자격 검사를 통과합니다: `moai card check <card> --generation <g> --path <p>`가 그 경로를 허락(`allowed: true`)해야 씁니다. 긴 대기 전에는 리스를 갱신합니다: `moai card renew <card> --generation <g> --lease-secs <초>`(60–86400). `moai card reopen`은 리뷰 중인 카드를 active로 되돌리고, `moai card give-back <card> --generation <g> --path <p>`는 스코프의 경로를 돌려주고, 공유 파일(카드 둘 이상이 원할 수 있는 파일)은 통째로 예약하지 않습니다 — `moai card line-lease <card> --generation <g> --path <p> -- <명령>`이 한 명령 동안만 임차하고 바로 돌려줍니다.
+
+## 노트, 프로토콜 줄, 기준
+
+`moai card note <card> --kind <kind>`가 노트를 붙입니다(텍스트는 표준 입력); kind는 `decision`, `report`, `observation`, `comment`입니다. 노트는 추가만 되고 바뀌거나 지워지지 않으며, 누구나 추가할 수 있습니다 — 그래서 결정은 카드를 쥐지 않은 세션이 답합니다. `moai card inbox`가 리더를 기다리는 레인 노트를 나열합니다. 프로토콜 줄 셋은 형태가 정해져 있습니다:
+
+- `LANE-BLOCKED kind=decision` — 레인이 필요한 결정과 선택지, 기본값을 기록하고 기다립니다.
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — 독립 리뷰를 시작하는 제출; 노트는 통지이고 장부가 판단합니다.
+- `LANE-DONE <card> <state> head=<10hex> (<name>)` — 레인의 완료 줄, 노트 뒤 한 번 보냅니다.
+
+첫 줄이 head를 돌려주는 노트(`LANE-READY-INTEGRATION <card> head=<40hex>`, `REPAIRED`, `READY `)는 그 head의 워크트리가 체크 결과를 쥐고 있을 때만 보관됩니다 — `target/check-affected-<head12>/summary.txt`가 `result=PASS`로 끝나고 — 본문이 레인이 치우지 못한 것을 적은 `leftovers:` 한 줄(없으면 `leftovers: none`)을 싣고 있어야 합니다. 헤드 길이가 다른 것은 의도입니다: 노트는 40자 전체 헤드를, `LANE-DONE` 줄은 10자 짧은 형태를 싣습니다. 기준은 명령과 증거로만 met 표시됩니다: `moai card criterion <card> <n> --generation <g> --met --evidence <ref>`, 대신 철회는 `--withdraw --reason <text>`; 문서나 다른 세션의 말로는 아무것도 표시되지 않습니다.
+
+## 카드 반납
+
+`moai card submit <card> --generation <g>`가 반납입니다. 예약된 워크트리가 깨끗하고 브랜치 꼭대기에 있으며 열린 기준이 없는지 검사하고, 빠른 게이트(`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`)를 돌린 뒤, 같은 head·base의 통과 체크 결과를 인용하거나 `moai check affected --card`를 한 번 돌립니다. READY 노트를 쓰고 카드를 리뷰로 보내며 경로를 돌려줍니다; 한 단계가 실패하면 장부는 그대로입니다. `moai card review <card> --generation <g>`는 그 장치 없이 쥔 카드를 리뷰로 보내고, `--keep`으로 이름 지은 경로는 리뷰를 위해 남겨 둡니다. 끝난 세션의 예약 정리는 리더의 몫입니다 — `moai card release <card> --generation <g> --by leader --reason <r>` — 통과 판정이 붙은 리뷰 카드는 이를 거부합니다. 랜딩돼야 하기 때문입니다. 판정 자체는 변경을 쓰지 않은 세션이 `moai card verdict`로 기록합니다; [Review and merge](/workflow/review-and-merge/)가 둘 다 다룹니다.
+
+## 장부 주위
+
+- `moai ledger-status` — 장부의 상태, 읽기 전용. 장부 자체는 저장소가 아니라 홈의 MoAI 상태(`~/.moai`)에 있습니다 — GitHub이 장부가 아닌 이유 중 하나입니다.
+- `moai ledger-register-plan` / `moai ledger-register-apply` — 장부 만들기를 미리보고, 미리본 것을 그대로 만듭니다.
+- `moai ledger-recover-plan` / `moai ledger-recover-apply` — 깨진 장부의 복구를 미리보고, 그 복구만 적용합니다.
+- `moai card-import-plan` / `moai card-import-apply` — 호스트의 열린 이슈를 카드로 가져오기를 미리보고, 미리본 세트만 가져옵니다.
+- `moai card-summary-plan` / `moai card-summary-apply` — 카드가 이슈에 올릴 요약을 미리보고, 한 번 올립니다.
+
+## 다음은
+
+[Leader and lane sessions](/workflow/team/)이 카드를 세션들에 나눠 주고, [Review and merge](/workflow/review-and-merge/)는 제출을 판정하는 리뷰입니다.

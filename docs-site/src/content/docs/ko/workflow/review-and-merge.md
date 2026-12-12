@@ -1,0 +1,54 @@
+---
+title: 리뷰와 머지
+description: READY 노트 뒤에 일어나는 일 — 정확한 헤드의 독립 리뷰, 판정, 랜딩, 그리고 릴리스 pull request 하나.
+sidebar:
+  order: 6
+source_blob: "985955bab788f036ca440976615755f2f358499d"
+---
+
+아무것도 말 한마디로 랜딩되지 않습니다. 레인이 제출하면 세 가지가 일어나고, 각각 직전과 다른 세션이 합니다:
+
+1. **정확한 헤드의 독립 리뷰** — 변경을 쓰지 않은 세션이 합니다; 작성자는 절대 리뷰하지 않고, 작성자·리뷰어·랜더는 서로 다른 세 션입니다. 카드마다 pull request를 열지 않습니다: pull request는 릴리스의 것 하나뿐입니다(아래).
+2. **판정** — 리뷰어가 `moai card verdict`로 직접 기록합니다.
+3. **랜딩** — `moai card land <card> --head <40hex> --by leader`. 통합 브랜치를 한 번 움직이고 카드를 닫습니다.
+
+## 리뷰 계약과 판정
+
+리뷰어는 제출된 정확한 헤드를, 체크가 돌았던 base, 인수 기준, diff, 레인의 체크 결과와 견주어 읽습니다 — 읽기 전용입니다. `moai review-package`가 그 꾸러미를 만듭니다: diff, 바뀐 파일, 리뷰 지침(`REVIEW.md`과 include들)을 base에서만 읽어, 변경이 자기를 판정하는 규칙을 약화시킬 수 없게 합니다. `moai review-check`는 발견을 올리기 전에 검사합니다: 하나하나 심각도, 헤드 안의 `file:line`, 제목, 인용한 증거, 확인된 검증이 필요합니다.
+
+판정은 리뷰어 자기 세션에서 기록됩니다: `moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<한 줄>"`, tier 0 위의 pass에는 `--receipt-head`와 단계마다 하나의 `--receipt-step NAME=EXIT`를 함께 줍니다. 리뷰어 세션 id는 호스트가 정하고 어느 옵션도 다른 값을 못 적으며, 리더가 리뷰어를 대신해 판정을 기록하는 일도 없습니다. 리뷰어는 이어서 첫 줄이 `AUDIT <card> (<scope>) head <40hex> base <40hex> — verdict: PASS|FAIL`인 노트를 하나 남깁니다.
+
+FAIL은 네 가지뿐입니다: 기준과 다르게 도는 동작, 데이터 손실, 보안 문제, 약해진 게이트. 그 밖의 발견(오래된 문서, 빠진 용어 풀이, 스타일 실수)은 막지 않는 한 줄이고 판정은 PASS입니다. 한 카드의 두 번째 FAIL은 다른 리뷰가 아니라 리더에게 갑니다. PASS가 독립이려면 그 세션이 헤드의 커밋을 하나도 쓰지 않았고 카드의 예약을 쥔 적이 없어야 하고, tier 0 위에서는 랜더도 아닌 세션에서 나와 모든 단계가 0으로 끝난 그 헤드의 체크 결과를 인용해야 합니다. `moai card assign`으로 리더가 리뷰 중인 카드의 리뷰어를 이름 대 줄 수 있습니다.
+
+## 리뷰 tier
+
+- **Tier 0**: 문서만 — 테스트만 바꾼 변경도 tier 0입니다 — 둘 다 아무것도 빌드하지 않고, 리뷰어는 체크 결과 없이 PASS를 기록합니다.
+- **Tier 1, 코드**: 아무것도 쓰지 않은 세션이 가벼운 리뷰를 하고, 헤드를 다시 돌리는 대신 레인의 체크 결과를 인용합니다.
+- **Tier 2, 고위험**: 하한 목록에 드는 경로 — 게이트, 훅, install·update 코드, HOME과 상태 다루기, 시크릿과 키, `.github/`, `.claude/`, `REVIEW.md`, `CLAUDE.md` — 을 만진 변경은 전체 리뷰를 받고, 이름 댄 테스트 모듈 최대 두 개를 돌립니다.
+
+READY 노트가 밝히는 tier는 그 변경 경로의 하한보다 내려가지 않습니다. `moai bundle check`가 랜딩 전에 READY 헤드들을 판정하고, 정확히 그 헤드를 이름 대는 PASS 판정이 없는 헤드를 보고합니다(`audit_missing`). `moai audit-prep`이 헤드의 카드를 위한 리뷰 워크트리를 잡고 한 번 빌드하고, `moai audit-done`이 깨끗한 슬롯을 돌려줍니다.
+
+## 랜딩
+
+`moai card land <card> --head <40hex> --by leader`가 프로젝트의 로컬 통합 브랜치(`.moai/project.yaml`에 정하는, 기본값 `NeXT`)를 compare-and-swap 한 번으로 움직입니다 — 브랜치는 명령이 마지막으로 읽은 곳을 아직 가리킬 때만 움직입니다 — 그리고 같은 호출에서 카드를 닫습니다. 정확히 그 헤드의 독립 PASS가 없는 헤드는 거부합니다(`no_pass`). `--preflight`는 첫 쓰기까지 모든 거부를 돌려 보고 아무것도 움직이지 않습니다.
+
+움직인 팁은 랜딩에서 한 번 답합니다: 명령이 `stale_base`로 답하고 아무것도 바꾸지 않으면, 랜더가 제 워크트리에서 헤드를 팁 위에 머지하고(tip이 첫 부모) 그 머지를 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 감사 끝난 헤드 2–4개를 그 join의 넓은 검사 한 번에 랜딩하고, join에 못 넣거나 혼자 실패한 헤드는 떨어뜨리고 나머지는 그래도 랜딩합니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 원격 검사는 절대 랜딩을 막지 않습니다.
+
+## identity 트레일러
+
+모든 커밋은 identity 트레일러를 답니다: SPEC이 있으면 `Moai-Spec: <SPEC-ID>`, 그리고 `Moai-Session: <세션>:<워크트리 키>`. 손으로 치지 않습니다: `moai trailers`가 출력해 주고(SPEC 없는 카드는 `--no-spec`이 `Moai-Session` 줄만 출력), `moai trailer-check <base>..HEAD`가 리뷰를 청하기 전에 빠지거나 형태가 틀린 트레일러의 커밋을 보고합니다.
+
+## 릴리스 pull request
+
+진짜 릴리스만 GitHub에 닿습니다. 사람이 브랜치 하나, 검증된 로컬 팁에서 만든 `release/v{head}.{yearweek}.{n}`을 푸시합니다 — 이것이 릴리스 브랜치의 유일한 형태이고, 태그는 `moai-adk-v{head}.{yearweek}.{n}`입니다. `{head}`는 손으로 올리는 세대 번호(지금 `4`)이고 `{yearweek}`는 빌드 날짜의 두 자리 연도와 ISO 주이므로, 예는 태그 `moai-adk-v4.2650.0`과 함께 `release/v4.2650.0`입니다. 그 한 번의 푸시가 유일한 CI 실행입니다: Linux·macOS·Windows에서의 plan, 검사 세트, 릴리스 빌드, 그리고 하나의 aggregate 검사 `ci`. 아무것도 게시하지 않고 릴리스 자산을 올리지도 않습니다; 아카이브와 checksums는 workflow artifact로 머뭅니다.
+
+릴리스 pull request 하나가 `v4`로 열리고, 두 검사만 돕니다:
+
+- `audit-gate`가 pull request의 판정 코멘트를 읽고 `moai audit-gate`를 돌립니다: tier 1과 2는 정확히 그 헤드의 PASS, 그리고 그 PASS가 헤드 커밋들의 `Moai-Session:` 작성자가 아닌 리뷰어에서 나와야 함을 요구합니다. `moai/audit` 커밋 상태는 `audit-gate`가 같은 헤드에서 성공했고 판정이 pull request의 커밋을 하나도 쓰지 않은 세션을 가리킬 때만 게시됩니다; 실행이 시작된 뒤에 게시한 판정은 잡을 다시 돌려야 합니다.
+- `check-guard`는 pull request가 자기를 판정하는 검사를 약화시키지 않게 지킵니다: 보호된 검사 경로의 변경은 본문이 정확히 `audit-tier: 2`라고 선언할 때만 통과합니다.
+
+pull request 헤드에 `ci` 검사가 없으면 CI는 `not_run`이지 통과가 아닙니다. 릴리스 pull request의 독립 리뷰도 커밋을 하나도 쓰지 않은 세션이 하고 — `moai audit-claim`, `moai audit-verdict-line`, `moai release-audit-summary --post`가 이를 돕습니다. 통합 소유자가 머지하되, 현재 헤드에 성공한 `ci`와 그 실행을 인용하는 비작성자 PASS가 있고 충돌이 없을 때만입니다; 더 새로운 푸시는 제 CI와 델타 리뷰가 필요합니다. 릴리스 게시는 사용자의 선택이 필요합니다.
+
+## 다음은
+
+[Cards](/workflow/cards/)가 제출과 랜딩의 장부 쪽을 쥐고, [Checks](/workflow/verify/)는 리뷰어가 읽는 체크 결과이며, GitHub 명령은 [GitHub](/reference/github/)에 나열되어 있습니다.

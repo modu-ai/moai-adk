@@ -1,0 +1,129 @@
+# RC1 label sync (00-E #2020). Input is `.github/moai/labels.yml` only.
+# Default is a dry run that prints the difference. Creating labels needs a manual
+# `workflow_dispatch` run with `apply: true`, and even then this workflow only CREATES the
+# missing labels listed under `added`. It never edits, renames, recolours or deletes a label
+# (HOLD-00B-1: the label taxonomy is undecided).
+# It has no `pull_request` trigger (SPEC-20261207-release-ci-v4): the only workflows that run on a
+# pull request to `v4` are `audit-gate` and `check-guard`.
+name: moai-label-sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Create the missing `added` labels (no edit, no delete)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moai-label-sync-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      create: ${{ steps.diff.outputs.create }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read remote labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh label list --repo "$GITHUB_REPOSITORY" --limit 1000 --json name,color,description > "$RUNNER_TEMP/remote-labels.json"
+      - name: Diff against the manifest (dry run)
+        id: diff
+        run: |
+          manifest=".github/moai/labels.yml"
+          remote="$RUNNER_TEMP/remote-labels.json"
+          create_file="$RUNNER_TEMP/create-items.jsonl"
+          : > "$create_file"
+          remote_names="$RUNNER_TEMP/remote-names.txt"
+          jq -r '.[].name' "$remote" > "$remote_names"
+          {
+            printf '%s\n' "## moai-label-sync (dry run)" ""
+            printf '%s\n' "| group | label | state |" "| --- | --- | --- |"
+            # reused: present or missing only (reused labels are never created here).
+            sed -n '/^reused:/,/^added:/p' "$manifest" | sed -n 's/^    - //p' | while read -r name; do
+              if grep -qxF "$name" "$remote_names"; then
+                state="present"
+              else
+                state="MISSING (reused labels are never created here)"
+              fi
+              printf '%s\n' "| reused | \`$name\` | $state |"
+            done
+            # added: present, differs (left unchanged: no edits) or missing
+            # (created only by a manual apply run). Missing items are collected
+            # for the `create` output, one JSON object per line.
+            awk '
+              /^added:/ { in_added = 1; next }
+              /^proposed_not_created:/ { in_added = 0 }
+              in_added && /^  - name:/ {
+                if (name != "") print name "\t" color "\t" desc
+                name = $0; sub(/^  - name: */, "", name); color = ""; desc = ""
+                next
+              }
+              in_added && /^    color:/ { color = $0; sub(/^    color: */, "", color); next }
+              in_added && /^    description:/ {
+                desc = $0; sub(/^    description: */, "", desc)
+                gsub(/^"*/, "", desc); gsub(/"$/, "", desc); next
+              }
+              END { if (name != "") print name "\t" color "\t" desc }
+            ' "$manifest" | while IFS="$(printf '\t')" read -r name color desc; do
+              if grep -qxF "$name" "$remote_names"; then
+                remote_color="$(jq -r --arg n "$name" '(map(select(.name == $n))[0].color) // ""' "$remote")"
+                remote_desc="$(jq -r --arg n "$name" '(map(select(.name == $n))[0].description) // ""' "$remote")"
+                have="$(jq -n --arg c "$remote_color" --arg d "$remote_desc" '[$c | ascii_downcase, $d]')"
+                want="$(jq -n --arg c "$color" --arg d "$desc" '[$c | ascii_downcase, $d]')"
+                if [ "$have" = "$want" ]; then
+                  state="present"
+                else
+                  state="differs (left unchanged: no edits)"
+                fi
+              else
+                state="missing (created only by a manual apply run)"
+                jq -cn --arg name "$name" --arg color "$color" --arg description "$desc" \
+                  '{name: $name, color: $color, description: $description}' >> "$create_file"
+              fi
+              printf '%s\n' "| added | \`$name\` | $state |"
+            done
+            # proposed: documented, never created here; the section is empty today.
+            sed -n '/^proposed_not_created:/,/^not_used:/p' "$manifest" | sed -n 's/^  - //p' | while read -r name; do
+              if grep -qxF "$name" "$remote_names"; then
+                state="present remotely"
+              else
+                state="not created (by design)"
+              fi
+              printf '%s\n' "| proposed | \`$name\` | $state |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -s "$create_file" ]; then
+            printf 'create=%s\n' "$(jq -sc '.' "$create_file")" >> "$GITHUB_OUTPUT"
+          else
+            printf 'create=%s\n' "[]" >> "$GITHUB_OUTPUT"
+          fi
+
+  apply:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && inputs.apply && needs.plan.outputs.create != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Create missing `added` labels only
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATE: ${{ needs.plan.outputs.create }}
+        run: |
+          printf '%s' "$CREATE" | jq -c '.[]' | while read -r item; do
+            gh label create "$(jq -r .name <<<"$item")" --repo "$GITHUB_REPOSITORY" \
+              --color "$(jq -r .color <<<"$item")" --description "$(jq -r .description <<<"$item")"
+          done

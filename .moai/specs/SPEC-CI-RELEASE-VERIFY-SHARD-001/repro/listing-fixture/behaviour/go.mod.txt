@@ -1,3 +1,0 @@
-module gl
-
-go 1.22

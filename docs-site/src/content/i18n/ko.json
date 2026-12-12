@@ -1,0 +1,10 @@
+{
+  "pagefind.search_label": "이 사이트에서 검색",
+  "pagefind.clear_search": "지우기",
+  "pagefind.searching": "[SEARCH_TERM] 검색 중...",
+  "pagefind.zero_results": "[SEARCH_TERM] 검색 결과가 없습니다",
+  "pagefind.one_result": "[SEARCH_TERM] 검색 결과 [COUNT]건",
+  "pagefind.many_results": "[SEARCH_TERM] 검색 결과 [COUNT]건",
+  "pagefind.load_more": "검색 결과 더 보기",
+  "pagefind.filters_label": "필터"
+}

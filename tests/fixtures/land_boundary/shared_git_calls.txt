@@ -1,0 +1,11 @@
+# card next
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","cat-file","--batch-check"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","rev-list","<id1>","--not","<id2>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","log","--max-count=20000","--format=%H%x1f%(trailers:key=Moai-Spec,valueonly,separator=%x1e)","--end-of-options","<id2>","--"]
+["stdin","<id1>^{commit}"]
+# card drift --restore
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","log","--max-count=21","--format=%H %s","--end-of-options","<id1>","^<id2>","--"]
+# card note LANE-READY-INTEGRATION
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","merge-base","<id1>","<id2>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","diff","--name-only","<id3>..<id2>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","diff","--name-only","<id3>..<id1>"]

@@ -1,0 +1,680 @@
+{
+  "schema_version": 1,
+  "covers": "every file under skills/moai/ except this manifest",
+  "design_source": {
+    "id": "design-22",
+    "title": "MoAI 생성 파일 원문 템플릿과 적용 계약",
+    "url": "https://chatgpt.com/space/page_396f36aa5d588191b92f8572bccc3bab",
+    "updated_at": "2026-11-08T04:19:15.740708Z",
+    "snapshot": "design-snapshot/22-page_396f36aa5d588191b92f8572bccc3bab.md",
+    "snapshot_sha256": "62bc9bcaa8661731e377c50512d44be7272c81c6e45a36e9f69b55993800c394",
+    "snapshot_check": "matches SHA256SUMS.txt of the RC1 handoff bundle (read 2026-11-08)"
+  },
+  "legacy_source": {
+    "repository": "modu-ai/moai-adk",
+    "revision": "4fa2aa9db2e0add0f1299e35407141b2b41c5ec0",
+    "license": "Apache-2.0",
+    "license_evidence": "LICENSE at the revision begins 'Apache License Version 2.0, January 2004' (read 2026-11-08)",
+    "inventory": "asset-inventory/moai-skills-rules-inventory-20261108.csv",
+    "inventory_sha256": "1c772fda6290e2a39643acf15e9d4702d8b72923671336a9b4f4d8f25f969f8b",
+    "blob_check": {
+      "method": "git ls-tree -r <revision>, compared with each row's git_blob_sha1",
+      "rows": 1107,
+      "matched": 1107,
+      "mismatched": [],
+      "missing_at_revision": []
+    },
+    "note": "Pointers only: no legacy bytes are copied into the package.",
+    "asset_map": {
+      "path": ".moai-cli/manifests/legacy-asset-map.json",
+      "location": "repository only; not part of the installed package",
+      "sha256": "93dcdca13b5d33735a9b1c710e39cab27a9c562496e6441a6b7d925cac5b9f5d",
+      "rows": 1107,
+      "verdicts": {
+        "adopted": 16,
+        "deferred": 300,
+        "rejected": 791
+      },
+      "rows_by_intent": {
+        "read": 359,
+        "setup": 328,
+        "update": 218,
+        "plan": 202,
+        "run": 543,
+        "verify": 288,
+        "audit": 292,
+        "sync": 383
+      },
+      "rows_without_intent": 28
+    }
+  },
+  "files": {
+    "SKILL.md": {
+      "sha256": "764db240b4e724787d35c3148c36ba4e0ba62553bee91261e7709edaa33b3ea8",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "router-core",
+        "adoption": "adopted",
+        "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. A request is routed to READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, AGENT or LEADER through references/routes.json; an open question is sorted before anyone is asked; a report figure names its command (an empty output is not zero); and the skill asks the host's agent tool for delegation."
+      }
+    },
+    "references/adapters/orca.md": {
+      "sha256": "39ec734ad8bc7c6fccc83af12cbe5dd46fdbd2e1d0765f5f5fcdf3a44a81634e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "adapter-orca",
+        "adoption": "new",
+        "reason": "Written for the Orca adapter: when MoAI uses Orca, the commands that print Orca's version-matched guides (orca skills get orca-cli, orca agent-context --json), the lines MoAI keeps and the fallback when Orca is missing. Checked against https://orca.dev/docs/cli/overview and /docs/cli/skills and the orca 1.4.257 CLI help (read 2026-11-13). No design-22 template exists for adapters. One line ties Orca to the command mode and to the leader mode's clear contract."
+      }
+    },
+    "references/audit.md": {
+      "sha256": "14de621ba23ec2f3e5d031b7b1810207bd482745197d2d0ed1271e7bc7df07ea",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "audit-contract",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261122-next-flow-skills-agents (REQ-6, REQ-7, text slice B; decisions D-4, D-5, D-6): the one audit contract, at most 6144 bytes. What the auditor receives, what it returns, which session records the verdict (a card note read by the lander) and that the author of a change never audits it, with five side rules: a local code review of the base..head range without its fix or comment options, a re-audit to the first auditor, a lane's tree-bound check receipt, no forked or advisor session, and a finding without file and line counts as none. It absorbs the former internal review note, whose two security sentences keep their pins (tests/core_rules_2876.rs), and points to RUN's check-run rules instead of restating them. Named by the AUDIT row of chains/index.md and by the moai-audit agent's body."
+      }
+    },
+    "references/chains/index.md": {
+      "sha256": "84384c2f804006db366aaf9c44aaaf0323451bdfcef61507645dfe66edb960a2",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "chains-index",
+        "adoption": "new",
+        "reason": "Written for the chain table: request kind -> route -> agents in order -> what the parent reads first. Agents' own lists stay in their `reads:` key, so the chain never repeats them. A rule line for internal/lenses was added later."
+      }
+    },
+    "references/flows/landing-release.md": {
+      "sha256": "016b68c39bc8d9266a4f9e71bf019c4b27648119d2b3257fd252e2ebd10bd943",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "flow-landing-release",
+        "adoption": "new",
+        "reason": "Moved out of the SYNC workflow by the RUN and SYNC procedure SPEC: the lander and release part (effects, landing, release pull request, CI evidence, independent review, release merge, reconcile, integration receipt). Named once by SYNC."
+      }
+    },
+    "references/flows/next-flow.md": {
+      "sha256": "5c68c490587d84eb5c43956896ebb467e2cc892108d1fc43b536ac90be86951c",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "flow-next-flow",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261122-next-flow-skills-agents (REQ-5, text slice B; decisions D-2, D-8, D-9): the one full description of the flow, at most 6144 bytes. It explains the name once, describes the four technical rules as how the flow runs, and states the worktree place, that a lane submits its head and base only, the landing command, the protection hook, the fast-forward push only when the user has turned the remote copy on, and that remote checks never block a landing. Each landing and hook statement was checked against src/card/land.rs and src/card/guard.rs. The flow rule file in the config folder points here (REQ-11). Fix for the formatting miss of 2026-11-29: a lane runs the `format_command` that `check affected --list` answers before its checks (src/check_affected.rs); the intro sentences saying the flow rule points here and that this is the one full description were removed, and the remark that nothing is pushed while the remote copy is off was shortened."
+      }
+    },
+    "references/flows/team-messages.md": {
+      "sha256": "eb6c55ee945a2153a50455cb4489630e33b7273522b01a3e22c6001e32c37d7e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "flow-team-messages",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261125-agent-team-session-names (REQ-19 to REQ-22, decision D-5): the message table of the leader window and the agents (dispatch, question, answer, audit request, verdict, repair request, landing notice, completion, next card), the notice rule, the agent-to-agent rule, the address rule and the channel order. It lives in its own file so the flow reference stays within its byte budget."
+      }
+    },
+    "references/home/flow.md": {
+      "sha256": "43c9b1a68fce3124a85c5925bc2296eab3c9d87af3494c4352f4b4c9cd39101f",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "home-flow-rule",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261122-claude-md-flow-rule revision 4 against the leader's candidate (rules-redesign-2026-11-23): the short, project-generic evidence and handoff rule that moai-cli writes as rules/moai-flow.md into each Claude config folder the user picks (src/home_routing/rules.rs), plain text with no frontmatter, at most 80 lines and 5 KiB. Lane, card and landing detail stays in references/flows/next-flow.md, which this file points to; what hooks enforce (force push, reset, clean) is not repeated here."
+      }
+    },
+    "references/home/output-style.md": {
+      "sha256": "8e29275b26c932700ec24474450732190dd9674dfd68ec9b3d91b21ed7d0a4f2",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "home-output-style",
+        "adoption": "new",
+        "reason": "Written as the one MoAI-Style source, the same items as the moai-easy block of the user's ~/.claude/CLAUDE.md, in English per the instruction-file language rule. src/home_style.rs renders it per host: ~/.claude/output-styles/MoAI-Style.md with frontmatter."
+      }
+    },
+    "references/home/routing.md": {
+      "sha256": "48868b83d33212a07848d159ff3bd6cd4e2aa305f1773482d81e88dbb95d91bd",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "home-routing",
+        "adoption": "new",
+        "reason": "Written as the routing text moai-cli writes as rules/moai.md into the Claude config folder (src/home_routing/rules.rs), rewritten for SPEC-20261122-claude-md-home-routing revision 3: {invoke} becomes /moai. It opens with the condition that the rules apply only in a project configured for MoAI or when the user invokes MoAI, and stays a short pointer to routes.json and chains/index.md, never a copy of the chain table."
+      }
+    },
+    "references/internal/boundary-checks.md": {
+      "sha256": "0309c1a33082b6da8885feb17bf09c2d8bfc122811e6da74d2902c6c398106f1",
+      "origin": {
+        "kind": "go-generation",
+        "template_id": "internal-boundary-checks",
+        "adoption": "adapted",
+        "reason": "Adapted from the MoAI ADK Go generation internal/template/templates/.claude/rules/moai/quality/boundary-verification.md at 4fa2aa9db2e0add0f1299e35407141b2b41c5ec0 (Apache-2.0): method only, framework-specific case studies generalised; third-party origin revfactory/harness qa-agent-guide.md (Apache-2.0) per the Go rules/moai/NOTICE.md, credited in the file. Read first by the base agent whose `reads:` names it.",
+        "source_revision": "4fa2aa9db2e0add0f1299e35407141b2b41c5ec0",
+        "source_path": "internal/template/templates/.claude/rules/moai/quality/boundary-verification.md",
+        "license": "Apache-2.0"
+      }
+    },
+    "references/internal/build-slots.md": {
+      "sha256": "c47d16594ef31817ba08a8fc0a4a291b504a251411167597226c45c91532ff23",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-build-slots",
+        "adoption": "new",
+        "reason": "Moved out of the RUN workflow by the RUN and SYNC procedure SPEC: heavy slots, one build folder per worktree, cleanup and the build cache facts, with the Python slot and tool paths removed. Read from RUN step 1."
+      }
+    },
+    "references/internal/change-claims.md": {
+      "sha256": "168d1a039f8f4e82843f8451915e96da81dff29147df1905322f48698924eb25",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-change-claims",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261126-change-claims-and-test-guard (REQ-9): how to list the claims of a change and match each to the diff, the four labels, how to check deleted or altered tests and the tests that read an altered output, and the repair ready note. Read by moai-impl and moai-audit through their reads: lists."
+      }
+    },
+    "references/internal/check-completeness.md": {
+      "sha256": "7b32a82dc07e67b439a3f97602d8a2db198af18c196de24c8150e321fc10d955",
+      "origin": {
+        "kind": "go-generation",
+        "template_id": "internal-check-completeness",
+        "adoption": "adapted",
+        "reason": "Adapted from the MoAI ADK Go generation internal/template/templates/.claude/rules/moai/development/verification-completeness.md at 4fa2aa9db2e0add0f1299e35407141b2b41c5ec0 (Apache-2.0): cut from 22 KB to the tool-neutral rules (verdict not report, three-part check, continued firing, red for the stated reason, mutant probe, SHA pinning, run both forms); what internal/test-design already says is pointed to, not repeated; .moai/specs, prediction ledger and policy-citation sections dropped. Read first by the base agent whose `reads:` names it.",
+        "source_revision": "4fa2aa9db2e0add0f1299e35407141b2b41c5ec0",
+        "source_path": "internal/template/templates/.claude/rules/moai/development/verification-completeness.md",
+        "license": "Apache-2.0"
+      }
+    },
+    "references/internal/check-rules.md": {
+      "sha256": "2b0ce311072fad3a2999ffe6f6e91dd113da20c1dfd922f36bfa5adca3ee0760",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-check-rules",
+        "adoption": "new",
+        "reason": "Moved out of the RUN workflow by the RUN and SYNC procedure SPEC: who runs which check, when a remote run may be cited, the test rules and the flaky rule, with internal numbers, tool paths and Python lines removed. Read from RUN step 5."
+      }
+    },
+    "references/internal/code-atlas.md": {
+      "sha256": "cf02b8c4a34c8d7616267fefa22e39849262f8e7d9382e230f8cf141d048a664",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-code-atlas",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-atlas-in-read-plan: how READ and PLAN use the code atlas the Rust product already has (`index-query` freshness, `atlas-graph`, `atlas-map`, `search`) when it is fresh, fall back to searching and reading otherwise, and never build it (PROJECT offers `index-build`). Go concepts are redesigned, no files ported. Measured on this repository before writing (1,620 files). Named by one line of workflows/read.md and workflows/plan.md and read by moai-research and moai-plan (`reads:`); tests/code_atlas_reference.rs runs its requests."
+      }
+    },
+    "references/internal/commit-trailers.md": {
+      "sha256": "dc354b4784c3ef6aebf2afe1879f043a1a7cc8bbe8036db55bd973bffaa988b4",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-commit-trailers",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-session-trailer: the merge gate identity is the commit trailers Moai-Spec and Moai-Session, which replace the planned Moai-Claim. Which two trailers every agent commit carries, where the session id comes from (moai trailers / session-current), what happens without one, how an audit verdict names its auditor's session, and moai trailer-check. Named by the rules of chains/index.md. Kept apart from references/internal/sdd.md."
+      }
+    },
+    "references/internal/core-rules.md": {
+      "sha256": "98195e8aeb85f91d644ed8c444e2ee8d45ebb58a3320f13f2f1fa28a69de46ff",
+      "origin": {
+        "kind": "go-generation",
+        "template_id": "internal-core-rules",
+        "adoption": "adapted",
+        "reason": "Written as the rules inside the moai skill, only what changes behaviour on every host, from the MoAI ADK Go generation .claude/rules/moai/** at 4fa2aa9db2e0add0f1299e35407141b2b41c5ec0 (Apache-2.0): of 113 rule files 1 kept and 9 merged (core/moai-constitution, core/agent-common-protocol, core/native-idiom-and-register, core/verification-claim-integrity, workflow/graceful-exit-mutation-contract, workflow/read-only-status-contract; git, security, dependency and CI-repair rules went to internal/git-safety, internal/review and workflows/run.md), 103 dropped as Go-only, host-specific or already covered. Host-neutral wording, no host tool names; at most 5632 bytes (tests/core_rules_2876.rs). Read once per session through the route table's `core_rules` entry, which SKILL.md names, and by every base agent through `reads:`. Rules 19-21 (public prior art, no design for unrequested cases, code wins over instruction files) and the report-first sentence of rule 18 were added later, and rule 25 (official LSP plugins only, no Homebrew, install after the user's pick) by SPEC-20261123-lsp-official-plugins."
+      }
+    },
+    "references/internal/decide.md": {
+      "sha256": "0c385f23f688d4b9c1c6529e1753a06e8f0c04b81ede241fa8d7c0c68f5e8d8a",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-decide",
+        "adoption": "new",
+        "reason": "Written as an internal reference (never a separate skill) read by the agents whose `reads:` names it; it points to the rules already merged instead of restating them."
+      }
+    },
+    "references/internal/destructive-ops.md": {
+      "sha256": "b2f51f4c7abe005b03089343e36812d81a10e6c1b45f60fa9729559b48d6a72e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-destructive-ops",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261120-destructive-ops-checklists (user instruction 2026-11-20, a survey of the skills and agents against that day's audit findings): the checks for code that removes, moves or overwrites data the user owns (a link in any path component, NUL-separated machine output, commits that stay reachable, the way back saved first, a just-created target left alone, a nested repository left alone, failing closed). The `reads:` lines of moai-audit and moai-impl that name it come with a later SPEC."
+      }
+    },
+    "references/internal/doc-claims.md": {
+      "sha256": "edf009f0bb26b6f43a37870d8ca541040efcd20d912daf387005d4e60434d079",
+      "origin": {
+        "kind": "go-generation",
+        "template_id": "internal-doc-claims",
+        "adoption": "adapted",
+        "reason": "Adapted from the MoAI ADK Go generation internal/template/templates/.claude/skills/moai-workflow-docs-claim-check/SKILL.md at 4fa2aa9db2e0add0f1299e35407141b2b41c5ec0 (Apache-2.0): scope, evidence inventory, atomic claims, the ordered four labels and the three-part report; Claude Code-only frontmatter and wording dropped. Read first by the base agent whose `reads:` names it.",
+        "source_revision": "4fa2aa9db2e0add0f1299e35407141b2b41c5ec0",
+        "source_path": "internal/template/templates/.claude/skills/moai-workflow-docs-claim-check/SKILL.md",
+        "license": "Apache-2.0"
+      }
+    },
+    "references/internal/git-safety.md": {
+      "sha256": "fe25d138dacaf9f0536e1ab5c19a8ac9ad8cf8b4bc14dffe1c30fa68481d94b6",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-git-safety",
+        "adoption": "new",
+        "reason": "Written as an internal reference (never a separate skill) read by the agents whose `reads:` names it; it points to the rules already merged instead of restating them. Rule 3: the lane's one build folder, never shared with another lane, with the Compiling-line check after a switch; new worktrees in the project's `.claude/worktrees/<name>` (SPEC-20261122-worktree-place, in place of the earlier home folder), existing ones never moved and the Go generation's `~/.moai/worktrees/projects/` never touched."
+      }
+    },
+    "references/internal/interview.md": {
+      "sha256": "f18b3d18bc5aae859dc76e36c5912a03e0c27c978e604964407007a0fe5da9ca",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-interview",
+        "adoption": "new",
+        "reason": "Written as an internal reference (never a separate skill) read by the agents whose `reads:` names it; it points to the rules already merged instead of restating them."
+      }
+    },
+    "references/internal/lenses.md": {
+      "sha256": "7583f55985f6ee5b66bd0273ecc49e6a9d3055aca3ba40f7b33f07e8c242884b",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-lenses",
+        "adoption": "new",
+        "reason": "Written as four ways of looking (state machine, CI in three stretches, what to keep if built again, refactor risk) read only when a question or plan needs one; each reports and changes no code."
+      }
+    },
+    "references/internal/loop.md": {
+      "sha256": "c5fa36b05f1d4bb002b98bbece29d76b7178729ada8b6d6a85399e9054a298ef",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-loop",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261123-skill-structure from the user-confirmed skill structure (2026-11-21): an internal reference read only before a session arms a timer that repeats the leader round; it defines the confirmed leader by the session registry (src/leader_round/registration.rs) and allows one timer, so the skill entry only points to it."
+      }
+    },
+    "references/internal/quality.md": {
+      "sha256": "2025eb013987b2bc886dcc1bc6a11e4400fb12ca0bb39e2b19c30a7f34dbd361",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-quality",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the quality model from the project's own tools (commands taken from the project's declarations or a guide default with evidence, never guessed or installed), the AC-to-test tracing rule and the dependency existence check. Go concepts are redesigned and files are not ported. Named by the rules of chains/index.md and by verify.md and run.md."
+      }
+    },
+    "references/internal/questions.md": {
+      "sha256": "7a07c90c9ebeeef60c0700ff3fcf08cc3f665b6a86c23424c88255d172ce16b8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-questions",
+        "adoption": "new",
+        "reason": "How a question reaches the user in UPDATE and PROJECT: the session runs the commands itself, every question is a selection with the recommended option first, and one table names the question tool per host with its plain-text fallback. Named by update.md, project.md, internal/interview and the PROJECT row of chains/index.md instead of being repeated."
+      }
+    },
+    "references/internal/sdd.md": {
+      "sha256": "ab3de6d17f8d6865b2cf30739b7dcf83f237b7be2b8c20d07dbacb3e5d1d6d6b",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-sdd",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-sdd-guidance: the agent-facing SDD rules in one place (every repository change has a SPEC, minimal form by default, GEARS + IF…THEN, approval = the user's in-session selection with digest, one SPEC = one PR, SYNC writes and AUDIT checks, @cc: Agent Context Comments, preserve-then-change instead of DDD), naming only `moai spec` actions this build has (checked with --help) and the card link as planned until it lands. Read by moai-docs (`reads:`) and named by chains/index.md and the PLAN, RUN, VERIFY, SYNC and AUDIT workflows. Item 11 was added for SPEC-20261120-gates-start-in-observe: a new check that blocks starts in observe, the Result records the would-block count and false positives, and the switch to enforce is a recorded decision. Item 3 states the one-shall and the failure-path rules on one line each, as the SPEC skeleton of `moai spec new` does."
+      }
+    },
+    "references/internal/security-checklist.md": {
+      "sha256": "b9ee220a0c4621084894b07fbf0fd373ca4d76ee7da0bb4d847d66b51a83a21d",
+      "origin": {
+        "kind": "go-generation",
+        "template_id": "internal-security-checklist",
+        "adoption": "adapted",
+        "reason": "Adapted from the MoAI ADK Go generation internal/template/templates/.claude/skills/moai-ref-owasp-checklist/SKILL.md at 4fa2aa9db2e0add0f1299e35407141b2b41c5ec0 (Apache-2.0): OWASP API Security Top 10 table rewritten from https://owasp.org/API-Security/editions/2023/en/0x11-t10/ (read 2026-11-13T15:00:49Z, HTTP 200, sha256 prefix ac00589e1bb28f49; official API1:2023-API10:2023 ids replace the Go A1-A10 ranks); unsourced numbers (hash cost, token lifetimes, lockout counts, header values) dropped. Read first by the base agent whose `reads:` names it.",
+        "source_revision": "4fa2aa9db2e0add0f1299e35407141b2b41c5ec0",
+        "source_path": "internal/template/templates/.claude/skills/moai-ref-owasp-checklist/SKILL.md",
+        "license": "Apache-2.0"
+      }
+    },
+    "references/internal/self-check.md": {
+      "sha256": "1b78a02a0df2ebcdda44d5ee36fb00bff34573daf85bf19523df94b2786f32ce",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-self-check",
+        "adoption": "new",
+        "reason": "The checks whoever wrote a change runs before asking for an audit or opening a pull request, one line each with its command, grouped as tests, package and documents, and the pull request. Read by moai-impl (`reads:`) and named by the rules of chains/index.md; its machine items are run by the repository's own check script."
+      }
+    },
+    "references/internal/shell-guards.md": {
+      "sha256": "cb9af8b027e20834063ac77cb0bb0296b6bbc787073f72a978ee15b6232b8de0",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-shell-guards",
+        "adoption": "new",
+        "reason": "Moved out of the RUN workflow by the RUN and SYNC procedure SPEC: the change-specific rules, the shell and helper rules and the host worktree guard table, with internal numbers removed. Read from RUN Exceptions and Permissions."
+      }
+    },
+    "references/internal/tdd-results.md": {
+      "sha256": "4af11c46edc7e3a894281d332c36fd63651c23218dadfdab5207a7f75bfea3df",
+      "origin": {
+        "kind": "go-generation",
+        "template_id": "internal-tdd-results",
+        "adoption": "adapted",
+        "reason": "Adapted from the MoAI ADK Go generation internal/template/templates/.claude/rules/moai/workflow/tdd-result-contract.md at 4fa2aa9db2e0add0f1299e35407141b2b41c5ec0 (Apache-2.0): the four result classes kept; path frontmatter dropped; an empty selection is not_run (internal/test-design). Read first by the base agent whose `reads:` names it.",
+        "source_revision": "4fa2aa9db2e0add0f1299e35407141b2b41c5ec0",
+        "source_path": "internal/template/templates/.claude/rules/moai/workflow/tdd-result-contract.md",
+        "license": "Apache-2.0"
+      }
+    },
+    "references/internal/test-design.md": {
+      "sha256": "f691eaa52318cab3605a097c9e93cb6785fa47bc14b65b62ca0cf7d5102bd5d4",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-test-design",
+        "adoption": "new",
+        "reason": "Written as an internal reference (never a separate skill) read by the agents whose `reads:` names it; it points to the rules already merged instead of restating them."
+      }
+    },
+    "references/internal/versioning.md": {
+      "sha256": "a04f2bcdddc4e9c5fe6e94be93fc2c9904a82ce48827d9011f3ed4c328e6d8b4",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-versioning",
+        "adoption": "new",
+        "reason": "Written for the PROJECT interview: the three versioning schemes it offers — SemVer (default), HeadVer and CalVer — each with its format, who bumps what, when to pick it, how the next version is computed, its pre-release marking and two examples, plus the rule to keep the scheme a project already uses and how `project-detect` reads a version. Sources read 2026-11-17: semver.org 2.0.0, github.com/line/headver, calver.org spec 26.0. Named by project.md, internal/interview and chains/index.md."
+      }
+    },
+    "references/internal/web-pages.md": {
+      "sha256": "b6c20b3c7724a1baea129b4fe49870074a759d863d09ba73af7a9f1eb7c93536",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "internal-web-pages",
+        "adoption": "new",
+        "reason": "Moved out of the RUN workflow by the RUN and SYNC procedure SPEC: how a session reads a web page. Read from RUN step 2."
+      }
+    },
+    "references/languages/c-cpp.md": {
+      "sha256": "901b14c00310a609ef175f80b1eeda2ffd3a4099ecd0abc82db1796476e60269",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected languages c and cpp (build system by its files, format and lint with the evidence each needs, the dependency existence check per package manager, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/csharp.md": {
+      "sha256": "e5b179365a307fec104e95b6b0cb3c52bb8d4a92f76e8255bdd6ef5407d0e24e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language csharp (dotnet commands with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/go.md": {
+      "sha256": "17e4afa4162422afc362fce30de80fbcdd3ef88b5c121ef908be463eb0419656",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language go (default commands with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/java-kotlin.md": {
+      "sha256": "49bb2385714d016b8ae21a8ff0c7e6d84d4329d36273aa705d4328ff2289dddf",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected languages java and kotlin (build tool by wrapper and manifest, tasks with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/javascript-typescript.md": {
+      "sha256": "312b6271fafec1481a6d1de6adf345ba8c96c94da5785fd26df10867fb510548",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected languages javascript and typescript (package manager by lockfile, scripts first, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/lua.md": {
+      "sha256": "645e6226894b974b3b989d7e6e2fb7f93fc83c56ecddcca185cc920a5c2f077f",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261204-check-affected-defaults slice S2 (REQ-8): the Lua guide the mapping row names, the shipped catalog 14th language — interpreter forms (lua vs LuaJIT), defaults with the evidence each needs (stylua, luacheck, busted, luarocks), the dependency existence check and traps for agents. Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/php.md": {
+      "sha256": "e930d760e165c80e0abd97a7a28f900f62cc884d2362c09d0b9533ff0c99b34c",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language php (Composer scripts first, default commands with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/python.md": {
+      "sha256": "12c64d49e0407ce5ee6ccb045608672e79b355e15ead3bab141e67840529b724",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language python (runner by lockfile, default commands with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/ruby.md": {
+      "sha256": "89296848578548e064b6b313604198d8f98a966d7cce30107eb001c6eecf777f",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language ruby (Bundler, default commands with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/languages/rust.md": {
+      "sha256": "d3f07852f7dd0f4512f8e0d86665d7b8689590b656568d2c8866ad50a24c0d17",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language rust (default commands with the evidence each needs, the dependency existence check, traps for agents). Written new; the Go-era language rules deferred to design:language-domain-guides were read for concepts only, nothing copied."
+      }
+    },
+    "references/languages/swift.md": {
+      "sha256": "744aa1eff7f8082941fe316dcf10e25fe32b4c3f5b13fb1532f5f6f6cb764986",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "language-guide",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language swift (SwiftPM or Xcode by its files, format and lint with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
+      }
+    },
+    "references/report/artifact-contract.md": {
+      "sha256": "5c5be66748b2d22c35963e49520d28e7bce2dd8d7ec4acb3a7bd37c9e8c82ef8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-artifact-contract-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the Claude Artifact page contract of the html report."
+      }
+    },
+    "references/report/craft-fundamentals.md": {
+      "sha256": "d6b328a61cfb2f07793068210e89b5c7a2a4f7ecac9d78f7348908de6c52f2d0",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-craft-fundamentals-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; spacing, numerals, neutrals and copy rules of the html report."
+      }
+    },
+    "references/report/design-tokens.md": {
+      "sha256": "8bdbb0338bbd49df3c251d113014886d19d2c8239f0a3b6a02ec09b86658a972",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-design-tokens-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the CSS variable contract of the html report templates."
+      }
+    },
+    "references/report/fonts.md": {
+      "sha256": "d54182deed8b9cea997ced99c8b5b50f1fae6b0fd0ffc8b2c67c8950cd53b013",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-fonts-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; font mapping, CDN URLs and the preconnect pattern of the html report."
+      }
+    },
+    "references/report/report.md": {
+      "sha256": "2fba9ea6bdecd9ebe7f3c71e16097ad0ad1efb8709943ab99e1b7e8e0f2a9f33",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-report-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the entry page: modes, audience tiers, delivery order and rules of the html report."
+      }
+    },
+    "references/report/templates/explainer.html.mustache": {
+      "sha256": "99daed52c4b52a4aece1ed9b496db7517f7edd39e4bf5d66ad8b701238cda6c8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-explainer-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the explainer mode template."
+      }
+    },
+    "references/report/templates/financial.html.mustache": {
+      "sha256": "89bb280eed3461db6252e86d1ed8f634ce88f0dd416149b210bfcfef3066110e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-financial-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the financial mode template."
+      }
+    },
+    "references/report/templates/incident.html.mustache": {
+      "sha256": "594f492b52e1e0de9da65acc09526e73ba7a78e9cda884a7fe7796c56741a7a2",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-incident-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the incident mode template."
+      }
+    },
+    "references/report/templates/plan.html.mustache": {
+      "sha256": "eec3ee73d9d49b9b63fd1bc4c181477bf4128771a137c329bc3bc607e2b9e02d",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-plan-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the plan mode template."
+      }
+    },
+    "references/report/templates/pr.html.mustache": {
+      "sha256": "0620cf992d2e5c276d961701db098e8a188cf7f97895e9c5bb7eb6228f0d4113",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-pr-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the pr mode template."
+      }
+    },
+    "references/report/templates/status.html.mustache": {
+      "sha256": "340d92faf6e07a31c55a842183d68e69a881ded420943992f57eb5a3762577dd",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-status-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the status mode template."
+      }
+    },
+    "references/routes.json": {
+      "sha256": "22f81d9253b3f3f42991edd00f3621b9f844a2fa0e1b1486ac4e67a4e209f539",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "router-routes",
+        "adoption": "adopted",
+        "reason": "English rendering of the router-core design template, with status notes where a step is not implemented yet. The routes are READ, PLAN, RUN, AUDIT, SYNC, PROJECT, UPDATE, AGENT and LEADER; the top-level `chains` names references/chains/index.md, the agent order per route."
+      }
+    },
+    "workflows/agent.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-work",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
+      },
+      "sha256": "d80421e60bf4ec176542ff2332b98d9e32377cd9a539fda78c9051390b3555fc"
+    },
+    "workflows/audit.md": {
+      "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "workflow-audit",
+        "adoption": "adopted",
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. Audit practice paragraphs (reservation line, interim results on the PR, behaviour from code and test, real mutations, narrowing in both directions, safe revision reads, per-file delta comparison, re-read before posting), the handoff holder rule and the lane name rule, a web pages section (browser choice and rules) and a base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) were added later. No author ci: line: the auditor cites the head's CI run in the verdict and the merge gate reads the head's check runs. A rebuild-by-modification-time sentence (touch restored or extracted sources; cite a run only with the tree's Compiling line and the expected test count) was added."
+      }
+    },
+    "workflows/improve.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-improve",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261121-self-improvement-loop (REQ-19 to REQ-23, AC-34): the IMPROVE route runs the self-improvement loop as one round - signals, `moai improve-plan`, judged replays through `moai improve-eval` (the replays run as host sub-agents that never write the evaluation set), the preview, `moai improve-apply` with its three inputs and the REQ-22 limits, and `moai improve-revert` on need; learned items go only inside the `moai-lessons` managed blocks and the team file is never a target."
+      },
+      "sha256": "0c15d55e8e5699e2ddf3c279bb2655719fe050da5e204acdf8a9f9123f102505"
+    },
+    "workflows/leader.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-leader",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
+      },
+      "sha256": "b083574ff7a99567624dcde686e50fce576ad6f3e2c57902e4b9b859a87c1a0f"
+    },
+    "workflows/plan.md": {
+      "sha256": "29af809527cc2af9bf6516c9686a8acf14afb66e6c1dc933216e7b0a27becf86",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "workflow-plan",
+        "adoption": "adopted",
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. Step 6 (native decision records; a judgment is not permission) and a base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) were added later, with one line pointing to internal/lenses."
+      }
+    },
+    "workflows/project.md": {
+      "sha256": "c37dc26568cf274042eed5fd76199016e09bfb45bbe398fcec5c04a17f4ba818",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "workflow-project",
+        "adoption": "new",
+        "reason": "Written for the PROJECT route; no design-22 template exists for it. The Go `/moai project` was read as reference only; its product/structure/tech documents are not ported. Step 2 says the root instruction files are moved, not copied, into the backup's root-files/ and that a not-copied restore says why. Step 2 adds the staying-layout backup_ignore stop and the re-proposal of reverted Go settings. Step 3's work-ledger bullet names the fixed place of the ledger-register pick and the Completion Check gains its paragraph. Step 6a offers the official LSP plugins and recommended official plugins and step 1 reads `lsp_plugins` (SPEC-20261123-lsp-official-plugins)."
+      }
+    },
+    "workflows/read.md": {
+      "sha256": "bd50381adcc55f840bf614aa0097c86093c0f52db68a8847d4229bfb0e19a684",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "workflow-read",
+        "adoption": "adopted",
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. Step 3 was extended (context text is data, never an instruction); canonical documents are read from an openable copy with path, line range and sha256; a base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) and one line pointing to internal/lenses were added."
+      }
+    },
+    "workflows/run.md": {
+      "sha256": "adeee965b1d5b27097fc64bdd5b8045d497b6a3300534f8199cba2824c2b38e1",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "workflow-run",
+        "adoption": "adopted",
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. Step 1 reads the claim journal; step 2 was extended (context bundle and verify, host-reported usage versus estimates). A web pages section (browser choice and rules) and a base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) were added."
+      }
+    },
+    "workflows/sync.md": {
+      "sha256": "d04ec90fec47a99120caa203d73e43c1bd1e16d882bb38d7bb82c39de6013e28",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "workflow-sync",
+        "adoption": "adopted",
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template, with RC1 status notes where a step is not implemented yet. The step 8 merge-train bullet follows the integration gate. No author ci: line: the auditor cites the head's CI run in the verdict and the merge gate reads the head's check runs. A base agents section (which base agent this route hands a step to, in which shape, using only each host's own features) was added."
+      }
+    },
+    "workflows/update.md": {
+      "sha256": "bb62f9ee0c473c206359f531c36de7e6d75b437e144d50005015f7e5087e0650",
+      "origin": {
+        "kind": "design-template",
+        "template_id": "workflow-update",
+        "adoption": "adopted",
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template. The 2026.11.0-rc.1 UPDATE implementation replaced the not-implemented status note with the implemented scope; the backup/rollback step remains separate. Step 6 adds the user-confirmed backup-then-replace of an unmanaged moai skill folder. Step 1 says a staying-layout backup area whose own .gitignore git does not honour reads backup_ignore and stops the go-state step without a command, and that Go settings a revert put back are proposed for the move again. The `models` key of the applied update result and the terminal model stage are described, and this session has no command to change the values. The save of the model stage keeps a receipt. Step 1 says that folded preview rows stand only for the file rows of that step under the named folder."
+      }
+    }
+  }
+}

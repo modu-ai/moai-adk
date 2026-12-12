@@ -1,0 +1,929 @@
+//! SPEC-20261201-worktree-remove-confirm: `worktree-remove-plan` and `worktree-remove-apply`
+//! remove landed worktrees directly under the primary checkout's `.claude/worktrees/` after a
+//! confirm code (the plan's `plan_digest` and a permission reference). Every case runs the real
+//! binary on a temporary repository; the process and open-file table is the one a debug build
+//! reads from `MOAI_TEST_PROCESS_TABLE`. These tests are written first (RED): until the two
+//! subcommands exist, each case fails at its first plan call with `unrecognized subcommand`.
+#![cfg(unix)]
+mod common;
+
+use common::home::TempHome;
+use moai_cli::ledger;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const SESSION: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+
+/// A 64-hex code that is never the plan's real digest. @cc:careful: the empty-plan applies of
+/// the keep tests hand this code to `worktree-remove-apply` on purpose — the answer must be the
+/// stale-plan refusal of the digest gate, taken before any "nothing to remove" short-circuit,
+/// and nothing may be written.
+const NO_SUCH_DIGEST: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let mut all = vec![
+        "-c",
+        "user.name=fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+    ];
+    all.extend_from_slice(args);
+    common::git::git(dir, &all)
+}
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+/// A cargo profile folder at `at`: the lock file cargo makes and `deps` entries.
+fn profile_folder(at: &Path, deps: usize) {
+    write(&at.join(".cargo-lock"), "");
+    for n in 0..deps {
+        write(&at.join(format!("deps/lib{n}.rlib")), "bytes");
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// Sets the modification time of every path the change age reads to `days` days ago, so the
+/// worktree sits far outside the recent-change window of a plan run at the real now.
+fn age(wt: &Path, days: u64) {
+    let at = SystemTime::now() - Duration::from_secs(days * 86_400);
+    let gitdir = PathBuf::from(git(wt, &["rev-parse", "--absolute-git-dir"]));
+    let target = wt.join("target");
+    for p in [
+        gitdir.join("index"),
+        gitdir.join("HEAD"),
+        gitdir.join("logs/HEAD"),
+        wt.to_path_buf(),
+        target.clone(),
+        target.join("debug"),
+        target.join("debug/deps"),
+        target.join("debug/incremental"),
+    ] {
+        if let Ok(f) = fs::File::open(&p) {
+            f.set_modified(at).unwrap();
+        }
+    }
+}
+
+fn entry<'a>(plan: &'a Value, path: &Path) -> &'a Value {
+    let want = path.to_str().unwrap();
+    plan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| {
+            let p = c["path"].as_str().unwrap();
+            p == want || want.ends_with(&format!("/{p}"))
+        })
+        .unwrap_or_else(|| panic!("no candidate {want}: {plan}"))
+}
+
+fn reasons(e: &Value) -> Vec<String> {
+    e["reasons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r.as_str().unwrap().to_string())
+        .collect()
+}
+
+struct Fx {
+    home: TempHome,
+    project: PathBuf,
+}
+
+/// A registered project: a git repository on `main` with one commit and the branch `integ`.
+fn fixture() -> Fx {
+    let home = TempHome::new();
+    let project = fs::canonicalize(home.project("demo")).unwrap();
+    ledger::register(home.path(), "demo").unwrap();
+    git(&project, &["init", "-q", "-b", "main"]);
+    fs::write(
+        project.join(".gitignore"),
+        format!("/{}/\ntarget/\n/.claude/\n", moai_cli::PROJECT_STATE_DIR),
+    )
+    .unwrap();
+    fs::write(project.join("a.txt"), "a\n").unwrap();
+    git(&project, &["add", ".gitignore", "a.txt"]);
+    git(&project, &["commit", "-q", "-m", "init"]);
+    git(&project, &["branch", "integ"]);
+    Fx { home, project }
+}
+
+impl Fx {
+    fn place(&self, name: &str) -> PathBuf {
+        self.project.join(".claude/worktrees").join(name)
+    }
+
+    /// `git worktree add -b lane/<name> <at> integ`: no commit made in it yet.
+    fn fresh(&self, name: &str, at: &Path) -> PathBuf {
+        git(
+            &self.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &format!("lane/{name}"),
+                at.to_str().unwrap(),
+                "integ",
+            ],
+        );
+        at.to_path_buf()
+    }
+
+    /// A worktree with one commit of its own that `integ` took by a fast-forward.
+    fn landed_at(&self, name: &str, at: &Path) -> PathBuf {
+        let wt = self.fresh(name, at);
+        write(&wt.join(format!("{name}.txt")), "work\n");
+        git(&wt, &["add", &format!("{name}.txt")]);
+        git(&wt, &["commit", "-q", "-m", name]);
+        let head = git(&wt, &["rev-parse", "HEAD"]);
+        git(&self.project, &["update-ref", "refs/heads/integ", &head]);
+        wt
+    }
+
+    fn landed(&self, name: &str) -> PathBuf {
+        self.landed_at(name, &self.place(name))
+    }
+
+    /// A landed worktree in the place with one build folder.
+    fn landed_with_build(&self, name: &str) -> PathBuf {
+        let wt = self.landed(name);
+        profile_folder(&wt.join("target/debug"), 1);
+        wt
+    }
+
+    /// Runs the binary from the temporary HOME (outside every worktree) with `table` as the
+    /// process and open-file table, and returns the raw outcome.
+    fn run_raw(&self, args: &[&str], table: &str) -> std::process::Output {
+        self.home
+            .command(args)
+            .current_dir(self.home.path())
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("MOAI_TEST_PROCESS_TABLE", table)
+            .output()
+            .expect("run moai")
+    }
+
+    /// [`Fx::run_raw`] with the answer parsed as a JSON envelope.
+    fn moai(&self, args: &[&str], table: &str) -> Value {
+        let out = self.run_raw(args, table);
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+    }
+
+    /// The read-only plan of the place, with the real now as its clock: the aged fixtures of a
+    /// case sit far outside the recent window, the fresh ones inside it.
+    fn plan_with(&self, table: &str, extra: &[&str]) -> Value {
+        let at = now().to_string();
+        let mut args = vec![
+            "worktree-remove-plan",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+        ];
+        args.extend_from_slice(extra);
+        let v = self.moai(&args, table);
+        assert_eq!(v["ok"], json!(true), "{v}");
+        v["result"].clone()
+    }
+
+    fn plan(&self) -> Value {
+        self.plan_with("empty", &[])
+    }
+
+    /// The apply of `plan` with `digest` as the confirm code: the whole envelope.
+    fn apply_digest(&self, plan: &Value, digest: &str, table: &str) -> Value {
+        let at = plan["now_unix"].as_u64().unwrap().to_string();
+        let args = [
+            "worktree-remove-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+            "--plan-digest",
+            digest,
+            "--permission-reference",
+            "fixture-approved",
+        ];
+        self.moai(&args, table)
+    }
+
+    /// The apply of `plan` with the plan's own code.
+    fn apply(&self, plan: &Value, table: &str) -> Value {
+        let digest = plan["plan_digest"].as_str().unwrap().to_string();
+        self.apply_digest(plan, &digest, table)
+    }
+
+    /// The apply of `plan` with the plan's own code, from `cursor` (card C-856, REQ-2): the
+    /// recomputation is bounded to that page and carries the page's check cap.
+    fn apply_with_cursor(&self, plan: &Value, table: &str, cursor: Option<&str>) -> Value {
+        let at = plan["now_unix"].as_u64().unwrap().to_string();
+        let mut args = vec![
+            "worktree-remove-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            at.as_str(),
+            "--max-checked",
+            "1",
+        ];
+        if let Some(cursor) = cursor {
+            args.push("--cursor");
+            args.push(cursor);
+        }
+        args.push("--plan-digest");
+        args.push(plan["plan_digest"].as_str().unwrap());
+        args.push("--permission-reference");
+        args.push("fixture-approved");
+        self.moai(&args, table)
+    }
+
+    /// Takes a new card; `extra` names what its reservation records.
+    fn take(&self, extra: &[&str]) {
+        let project = self.project.to_str().unwrap();
+        let moai = |args: &[&str]| {
+            let v = self.moai(args, "empty");
+            assert_eq!(v["ok"], json!(true), "{v}");
+            v
+        };
+        let added = moai(&[
+            "card",
+            "add",
+            "--title",
+            "t",
+            "--ac",
+            "fixture",
+            "--scope",
+            "src/x.rs",
+            "--project",
+            project,
+        ]);
+        let name = added["result"]["name"].as_str().unwrap().to_string();
+        moai(&["card", "ready", &name, "--project", project]);
+        let mut args = vec!["card", "take", &name, "--project", project];
+        args.extend_from_slice(extra);
+        moai(&args);
+    }
+
+    /// A process table file with the given lines.
+    fn table(&self, lines: &str) -> String {
+        let at = self.home.path().join("process-table");
+        fs::write(&at, lines).unwrap();
+        at.to_str().unwrap().to_string()
+    }
+
+    fn registered(&self, wt: &Path) -> bool {
+        git(&self.project, &["worktree", "list", "--porcelain"])
+            .lines()
+            .any(|l| l == format!("worktree {}", wt.display()))
+    }
+}
+
+// ---- AC-1: what the preview lists, what the apply takes, what refuses it
+
+// SPEC-20261201-worktree-remove-confirm AC-1
+#[test]
+fn removes_only_the_merged_clean_unreserved_and_refuses_a_wrong_or_stale_code() {
+    let fx = fixture();
+    let merged_a = fx.landed_with_build("merged-a");
+    // No `target/` at all: a missing build folder must not block the removal.
+    let merged_b = fx.landed("merged-b");
+    let unmerged = fx.landed_with_build("unmerged");
+    write(&unmerged.join("more.txt"), "more\n");
+    git(&unmerged, &["add", "more.txt"]);
+    git(&unmerged, &["commit", "-q", "-m", "not landed"]);
+    let dirty = fx.landed_with_build("dirty");
+    write(&dirty.join("a.txt"), "changed\n");
+    let reserved = fx.landed_with_build("reserved");
+    let locked = fx.landed_with_build("locked");
+    // Its file times stay fresh: inside the recent window at the plan's clock.
+    let recent = fx.landed_with_build("recent");
+    let slot = fx.landed_at("lane-01", &fx.place("lane-01"));
+    profile_folder(&slot.join("target/debug"), 1);
+    let deeper = fx.landed_at("deeper", &fx.project.join(".claude/worktrees/group/deeper"));
+    profile_folder(&deeper.join("target/debug"), 1);
+    for wt in [
+        &merged_a, &merged_b, &unmerged, &dirty, &reserved, &locked, &slot, &deeper,
+    ] {
+        age(wt, 30);
+    }
+    fx.take(&["--worktree", reserved.to_str().unwrap()]);
+    git(&fx.project, &["worktree", "lock", locked.to_str().unwrap()]);
+
+    let plan = fx.plan();
+    let removes: Vec<&str> = plan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["action"] == "remove")
+        .map(|c| c["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        removes,
+        [".claude/worktrees/merged-a", ".claude/worktrees/merged-b"],
+        "{plan}"
+    );
+    for (wt, why) in [
+        (&unmerged, "not_merged"),
+        (&dirty, "tracked_changes"),
+        (&reserved, "live_claim"),
+        (&locked, "locked"),
+        (&recent, "recent_change"),
+    ] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{why}: {e}");
+        assert!(reasons(e).contains(&why.to_string()), "{why}: {e}");
+    }
+    let slot_e = entry(&plan, &slot);
+    assert_eq!(slot_e["action"], json!("skip"), "{slot_e}");
+    assert!(
+        reasons(slot_e).contains(&"fixed_slot".to_string()),
+        "{slot_e}"
+    );
+    let deeper_e = entry(&plan, &deeper);
+    assert_eq!(deeper_e["action"], json!("skip"), "{deeper_e}");
+    assert!(
+        reasons(deeper_e).contains(&"preserved_location".to_string()),
+        "{deeper_e}"
+    );
+    assert!(!plan["plan_digest"].as_str().unwrap().is_empty(), "{plan}");
+    let hint = plan["apply"].as_str().unwrap();
+    assert!(hint.contains("worktree-remove-apply"), "{hint}");
+
+    // A wrong code refuses and writes nothing.
+    let wrong = fx.apply_digest(&plan, NO_SUCH_DIGEST, "empty");
+    assert_eq!(wrong["ok"], json!(false), "{wrong}");
+    assert!(
+        merged_a.join("target/debug/.cargo-lock").is_file(),
+        "{wrong}"
+    );
+    assert!(merged_b.join("merged-b.txt").is_file(), "{wrong}");
+    assert!(fx.registered(&merged_a), "{wrong}");
+    assert!(fx.registered(&merged_b), "{wrong}");
+
+    // A stale code refuses: the repository changed after the plan, so the recomputed plan
+    // no longer carries the code it is given.
+    let _replan = fx.plan();
+    git(
+        &fx.project,
+        &["worktree", "lock", merged_a.to_str().unwrap()],
+    );
+    let stale = fx.apply(&plan, "empty");
+    assert_eq!(stale["ok"], json!(false), "{stale}");
+    assert!(
+        merged_a.join("target/debug/.cargo-lock").is_file(),
+        "{stale}"
+    );
+    assert!(merged_b.join("merged-b.txt").is_file(), "{stale}");
+    git(
+        &fx.project,
+        &["worktree", "unlock", merged_a.to_str().unwrap()],
+    );
+
+    // The right code after the repository is back removes exactly the two.
+    let applied = fx.apply(&fx.plan(), "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert_eq!(applied["result"]["prune"]["ran"], json!(true), "{applied}");
+    let removed: Vec<String> = applied["result"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["status"] == "removed")
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        removed,
+        [".claude/worktrees/merged-a", ".claude/worktrees/merged-b"],
+        "{applied}"
+    );
+    assert!(!merged_a.exists(), "merged-a stayed on disk");
+    assert!(!merged_b.exists(), "merged-b stayed on disk");
+    assert!(!git(&fx.project, &["branch", "--list", "lane/merged-a"]).is_empty());
+    assert!(!git(&fx.project, &["branch", "--list", "lane/merged-b"]).is_empty());
+    for (wt, marker) in [
+        (&unmerged, "unmerged.txt"),
+        (&dirty, "dirty.txt"),
+        (&reserved, "reserved.txt"),
+        (&locked, "locked.txt"),
+        (&recent, "recent.txt"),
+        (&slot, "lane-01.txt"),
+        (&deeper, "deeper.txt"),
+    ] {
+        assert!(wt.join(marker).is_file(), "{marker} was taken");
+        assert!(fx.registered(wt), "{marker} lost its registration");
+    }
+}
+
+// ---- AC-2: an untracked file and a working process keep their worktrees
+
+// SPEC-20261201-worktree-remove-confirm AC-2
+#[test]
+fn an_untracked_file_and_a_working_process_keep_their_worktree() {
+    let fx = fixture();
+    let loose = fx.landed_with_build("loose");
+    let busy = fx.landed_with_build("busy");
+    age(&loose, 30);
+    age(&busy, 30);
+    write(&loose.join("note.txt"), "untracked\n");
+    let table = fx.table(&format!("cwd {}\n", busy.join("target").display()));
+    let plan = fx.plan_with(&table, &[]);
+    let e = entry(&plan, &loose);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(reasons(e).contains(&"untracked_files".to_string()), "{e}");
+    let e = entry(&plan, &busy);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(reasons(e).contains(&"process_in_use".to_string()), "{e}");
+
+    // Nothing is removable, so any code is stale against the recomputed plan: the apply
+    // refuses and removes nothing.
+    let applied = fx.apply_digest(&plan, NO_SUCH_DIGEST, &table);
+    assert_eq!(applied["ok"], json!(false), "{applied}");
+    assert!(loose.join("note.txt").is_file(), "{applied}");
+    assert!(
+        loose.join("target/debug/.cargo-lock").is_file(),
+        "{applied}"
+    );
+    assert!(busy.join("target/debug/.cargo-lock").is_file(), "{applied}");
+    assert!(fx.registered(&loose), "{applied}");
+    assert!(fx.registered(&busy), "{applied}");
+}
+
+// ---- AC-3: the permission reference is required
+
+// SPEC-20261201-worktree-remove-confirm AC-3
+#[test]
+fn refuses_without_a_permission_reference() {
+    let fx = fixture();
+    let wt = fx.landed_with_build("solo");
+    age(&wt, 30);
+    let plan = fx.plan();
+    assert_eq!(entry(&plan, &wt)["action"], json!("remove"), "{plan}");
+    let at = plan["now_unix"].as_u64().unwrap().to_string();
+    let out = fx.run_raw(
+        &[
+            "worktree-remove-apply",
+            fx.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+            "--plan-digest",
+            plan["plan_digest"].as_str().unwrap(),
+        ],
+        "empty",
+    );
+    assert!(
+        !out.status.success(),
+        "apply without a permission reference succeeded: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let text = format!(
+        "{} / {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("permission reference required"), "{text}");
+    assert!(wt.join("solo.txt").is_file(), "{text}");
+    assert!(fx.registered(&wt), "{text}");
+}
+
+// ---- AC-4: a worktree that comes into use after the plan is not touched
+
+// SPEC-20261201-worktree-remove-confirm AC-4
+#[test]
+fn a_worktree_in_use_after_the_plan_is_not_touched() {
+    let fx = fixture();
+    let wt = fx.landed_with_build("used-late");
+    age(&wt, 30);
+    let plan = fx.plan();
+    assert_eq!(entry(&plan, &wt)["action"], json!("remove"), "{plan}");
+    // A real process starts working inside after the plan; the apply reads the machine's
+    // real process table (`real` injects none) and must refuse before any write.
+    let mut child = Command::new("sleep")
+        .arg("600")
+        .current_dir(&wt)
+        .spawn()
+        .expect("spawn sleep inside the worktree");
+    let applied = fx.apply(&plan, "real");
+    assert_eq!(applied["ok"], json!(false), "{applied}");
+    assert!(wt.join("used-late.txt").is_file(), "{applied}");
+    assert!(wt.join("target/debug/.cargo-lock").is_file(), "{applied}");
+    assert!(fx.registered(&wt), "{applied}");
+    let _ = child.kill();
+    child.wait().unwrap();
+}
+
+// ---- AC-1, AC-5: the fixed slot and the deeper path stay listed and preserved
+
+// SPEC-20261201-worktree-remove-confirm AC-1, AC-5
+#[test]
+fn keeps_fixed_slots_and_deeper_paths_preserved() {
+    let fx = fixture();
+    let slot = fx.landed_at("lane-01", &fx.place("lane-01"));
+    profile_folder(&slot.join("target/debug"), 1);
+    let deeper = fx.landed_at("deeper", &fx.project.join(".claude/worktrees/group/deeper"));
+    profile_folder(&deeper.join("target/debug"), 1);
+    age(&slot, 30);
+    age(&deeper, 30);
+    let plan = fx.plan();
+    let e = entry(&plan, &slot);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(reasons(e).contains(&"fixed_slot".to_string()), "{e}");
+    let e = entry(&plan, &deeper);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(
+        reasons(e).contains(&"preserved_location".to_string()),
+        "{e}"
+    );
+
+    // Nothing is removable, so any code is stale against the recomputed plan: the apply
+    // refuses and nothing on disk changes.
+    let applied = fx.apply_digest(&plan, NO_SUCH_DIGEST, "empty");
+    assert_eq!(applied["ok"], json!(false), "{applied}");
+    assert!(slot.join("lane-01.txt").is_file(), "{applied}");
+    assert!(slot.join("target/debug/.cargo-lock").is_file(), "{applied}");
+    assert!(deeper.join("deeper.txt").is_file(), "{applied}");
+    assert!(fx.registered(&slot), "{applied}");
+    assert!(fx.registered(&deeper), "{applied}");
+}
+
+/// C-856 (REQ-1, REQ-2): the plan names the page it ends on (`remaining`, `next_cursor`) and
+/// `worktree-remove-apply --cursor` re-plans from that cursor — each page is its own plan,
+/// its own confirm and its own apply; the trim of the confirmed page goes with it (REQ-3).
+#[test]
+fn the_apply_takes_the_cursor_and_the_plan_walks_pages() {
+    let f = fixture();
+    // Three candidates: the pages must never touch a candidate outside the page — a third
+    // one distinguishes the cursor from a fresh recomputation that would take it too.
+    let a = f.landed_with_build("gc-pages-a");
+    let b = f.landed_with_build("gc-pages-b");
+    let c = f.landed_with_build("gc-pages-c");
+    age(&a, 30);
+    age(&b, 30);
+    age(&c, 30);
+    let table = "empty";
+    // Page one: a check cap of one leaves the second candidate as a named page.
+    let p1 = f.plan_with(table, &["--max-checked", "1"]);
+    assert!(
+        p1["remaining"].as_i64().unwrap_or(0) > 0,
+        "the page names what is left: {p1}"
+    );
+    let cursor = p1["next_cursor"].as_str().unwrap_or_default().to_string();
+    assert!(!cursor.is_empty(), "the page names its cursor: {p1}");
+    // Page two starts at the cursor **before page one is applied** — the strongest shape of
+    // REQ-2: the cursor page examines the candidate after the cursor (the only `remove` one)
+    // and leaves the page-one candidate as a `budget_spent` skip, never a removal.
+    let p2 = f.plan_with(table, &["--cursor", &cursor, "--max-checked", "1"]);
+    let page_two = p2["candidates"].as_array().unwrap();
+    let removals: Vec<&str> = page_two
+        .iter()
+        .filter(|c| c["action"] == json!("remove"))
+        .map(|c| c["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        removals,
+        [".claude/worktrees/gc-pages-b"],
+        "the cursor page plans only the candidate after the cursor: {p2}"
+    );
+    let page_one_entry = page_two
+        .iter()
+        .find(|c| c["path"].as_str().unwrap().contains("gc-pages-a"))
+        .unwrap_or_else(|| panic!("the page-one candidate is still listed: {p2}"));
+    assert_eq!(
+        page_one_entry["action"],
+        json!("skip"),
+        "the page-one candidate is skipped, not planned: {page_one_entry}"
+    );
+    assert!(
+        page_one_entry["reasons"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap() == "budget_spent"),
+        "the skip names the page: {page_one_entry}"
+    );
+    // The apply of the page takes the cursor too: the recomputation stays on the page —
+    // the candidate outside the page (a, c) is never touched.
+    let applied2 = f.apply_with_cursor(&p2, table, Some(&cursor));
+    assert_eq!(applied2["ok"], json!(true), "{applied2}");
+    assert!(
+        !b.exists(),
+        "the second page removed its candidate: {applied2}"
+    );
+    assert!(
+        a.exists(),
+        "the page-one candidate is untouched by the page-two apply: {applied2}"
+    );
+    assert!(
+        c.exists(),
+        "the candidate outside the page is untouched: {applied2}"
+    );
+}
+
+// ---- SPEC-20261211-worktree-remove-disposable-ignored: the disposable table and the digest
+
+/// One file of each rule of the table, with the rule it matches. The earlier and the current
+/// state folder names come from the product's constants, never spelled here.
+fn listed() -> Vec<(String, &'static str)> {
+    let earlier = moai_cli::state_root::EARLIER_PROJECT_DIR;
+    let state = moai_cli::PROJECT_STATE_DIR;
+    vec![
+        (
+            format!("{earlier}/state/github/counts.json"),
+            "old_state_github",
+        ),
+        (".claude/settings.local.json".into(), "local_settings_copy"),
+        ("CLAUDE.local.md".into(), "local_claude_md_copy"),
+        (
+            "target/check-affected-reuse/summary.txt".into(),
+            "check_affected_folders",
+        ),
+        (
+            "target/hook-bash-boundary-tests/case.txt".into(),
+            "hook_test_scratch",
+        ),
+        ("target/.nextest-git-bin/git".into(), "nextest_git_bin"),
+        ("docs-site/.astro/content.d.ts".into(), "astro_cache"),
+        (
+            format!("{state}/local/check-flaky.jsonl"),
+            "check_flaky_log",
+        ),
+    ]
+}
+
+/// The rule names of [`listed`], sorted as the plan prints them.
+fn listed_rules() -> Value {
+    let mut names: Vec<&str> = listed().into_iter().map(|(_, rule)| rule).collect();
+    names.sort_unstable();
+    json!(names)
+}
+
+/// Ignores what the table names and two unlisted files in every worktree of the fixture: the
+/// repository's own exclude file is read by each linked worktree.
+fn exclude_extra(fx: &Fx) {
+    let at = fx.project.join(".git/info/exclude");
+    let mut text = fs::read_to_string(&at).unwrap_or_default();
+    text.push_str(&format!(
+        "/{}/\n/CLAUDE.local.md\n/docs-site/\n/stray.dat\n",
+        moai_cli::state_root::EARLIER_PROJECT_DIR
+    ));
+    fs::write(at, text).unwrap();
+}
+
+fn age_file(path: &Path, days: u64) {
+    let at = SystemTime::now() - Duration::from_secs(days * 86_400);
+    fs::File::open(path).unwrap().set_modified(at).unwrap();
+}
+
+/// Writes `files` (relative paths) into `wt`, each `days` days old.
+fn put_files(wt: &Path, files: &[&str], days: u64) {
+    for rel in files {
+        write(&wt.join(rel), "ignored\n");
+        age_file(&wt.join(rel), days);
+    }
+}
+
+/// One file of each rule into `wt`, then the worktree itself aged: nothing in it is recent.
+fn put_listed(wt: &Path) {
+    let listed = listed();
+    let files: Vec<&str> = listed.iter().map(|(rel, _)| rel.as_str()).collect();
+    put_files(wt, &files, 30);
+    age(wt, 30);
+}
+
+fn removed_paths(applied: &Value) -> Vec<String> {
+    applied["result"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["status"] == "removed")
+        .map(|r| r["path"].as_str().unwrap().to_string())
+        .collect()
+}
+
+// SPEC-20261211-worktree-remove-disposable-ignored AC-1, AC-4
+#[test]
+fn disposable_listed_files_let_a_merged_worktree_be_removed() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let listed = fx.landed_with_build("listed");
+    put_listed(&listed);
+    let bare = fx.landed_with_build("bare");
+    age(&bare, 30);
+
+    let plan = fx.plan();
+    let e = entry(&plan, &listed);
+    assert_eq!(e["action"], json!("remove"), "{e}");
+    assert_eq!(e["disposable_rules"], listed_rules(), "{e}");
+    assert!(reasons(e).is_empty(), "{e}");
+    assert_eq!(entry(&plan, &bare)["disposable_rules"], json!([]), "{plan}");
+
+    let applied = fx.apply(&plan, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/bare", ".claude/worktrees/listed"],
+        "{applied}"
+    );
+    assert!(
+        !listed.exists(),
+        "the folder with its disposable files stayed"
+    );
+    assert!(!fx.registered(&listed));
+    assert!(!git(&fx.project, &["branch", "--list", "lane/listed"]).is_empty());
+}
+
+// SPEC-20261211-worktree-remove-disposable-ignored AC-2
+#[test]
+fn disposable_an_unlisted_file_a_link_or_a_mark_keeps_the_skip() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let cases = [
+        ("stray", vec!["stray.dat"]),
+        ("sibling", vec!["docs-site/other/f.txt"]),
+        ("lookalike", vec!["target/check-affected/summary.txt"]),
+    ];
+    let mut wts = Vec::new();
+    for (name, extra) in &cases {
+        let wt = fx.landed_with_build(name);
+        put_files(&wt, &["CLAUDE.local.md"], 30);
+        put_files(&wt, extra, 30);
+        age(&wt, 30);
+        wts.push(wt);
+    }
+    // A nested clone inside a listed folder.
+    let marked = fx.landed_with_build("marked");
+    put_files(
+        &marked,
+        &["CLAUDE.local.md", "docs-site/.astro/content.d.ts"],
+        30,
+    );
+    git(&marked.join("docs-site/.astro"), &["init", "-q"]);
+    age(&marked, 30);
+    wts.push(marked);
+    // A link where a listed file would be, and a link inside a listed folder.
+    let linked = fx.landed_with_build("linked");
+    std::os::unix::fs::symlink("a.txt", linked.join("CLAUDE.local.md")).unwrap();
+    age(&linked, 30);
+    let inner = fx.landed_with_build("inner");
+    put_files(&inner, &["target/check-affected-x/summary.txt"], 30);
+    std::os::unix::fs::symlink("../../a.txt", inner.join("target/check-affected-x/link")).unwrap();
+    age(&inner, 30);
+    // Merged by nothing: one commit `integ` does not hold.
+    let unmerged = fx.landed_with_build("unmerged");
+    write(&unmerged.join("more.txt"), "more\n");
+    git(&unmerged, &["add", "more.txt"]);
+    git(&unmerged, &["commit", "-q", "-m", "not landed"]);
+    put_files(&unmerged, &["CLAUDE.local.md"], 30);
+    age(&unmerged, 30);
+    wts.extend([linked, inner]);
+
+    let plan = fx.plan();
+    for wt in &wts {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{e}");
+        assert!(
+            reasons(e).contains(&"ignored_files_outside_build_output".to_string()),
+            "{e}"
+        );
+    }
+    let e = entry(&plan, &unmerged);
+    assert_eq!(e["action"], json!("skip"), "{e}");
+    assert!(reasons(e).contains(&"not_merged".to_string()), "{e}");
+    assert_eq!(e["disposable_rules"], json!([]), "{e}");
+}
+
+// SPEC-20261211-worktree-remove-disposable-ignored AC-3
+#[test]
+fn disposable_every_other_blocking_reason_stays() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let tracked = fx.landed_with_build("tracked");
+    write(&tracked.join("a.txt"), "changed\n");
+    let loose = fx.landed_with_build("loose");
+    write(&loose.join("note.txt"), "untracked\n");
+    let busy = fx.landed_with_build("busy");
+    let reserved = fx.landed_with_build("reserved");
+    let recent = fx.landed_with_build("recent");
+    for wt in [&tracked, &loose, &busy, &reserved] {
+        put_files(wt, &["CLAUDE.local.md"], 30);
+        age(wt, 30);
+    }
+    // The listed file is new: it counts toward the recent window although the rest is old.
+    put_files(&recent, &["CLAUDE.local.md"], 0);
+    age(&recent, 30);
+    fx.take(&["--worktree", reserved.to_str().unwrap()]);
+    let table = fx.table(&format!("cwd {}\n", busy.display()));
+
+    let plan = fx.plan_with(&table, &[]);
+    for (wt, why) in [
+        (&tracked, "tracked_changes"),
+        (&loose, "untracked_files"),
+        (&busy, "process_in_use"),
+        (&reserved, "live_claim"),
+        (&recent, "recent_change"),
+    ] {
+        let e = entry(&plan, wt);
+        assert_eq!(e["action"], json!("skip"), "{why}: {e}");
+        assert!(reasons(e).contains(&why.to_string()), "{why}: {e}");
+    }
+}
+
+// SPEC-20261211-worktree-remove-disposable-ignored AC-4
+#[test]
+fn disposable_a_file_that_appears_after_the_plan_refuses_the_whole_plan() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let first = fx.landed_with_build("first");
+    let second = fx.landed_with_build("second");
+    for wt in [&first, &second] {
+        put_listed(wt);
+    }
+    let plan = fx.plan();
+    assert_eq!(entry(&plan, &first)["action"], json!("remove"), "{plan}");
+    put_files(&first, &["stray.dat"], 30);
+    let applied = fx.apply(&plan, "empty");
+    assert_eq!(applied["ok"], json!(false), "{applied}");
+    assert!(first.join("stray.dat").is_file(), "{applied}");
+    assert!(second.join("CLAUDE.local.md").is_file(), "{applied}");
+    assert!(fx.registered(&first) && fx.registered(&second), "{applied}");
+}
+
+// SPEC-20261211-worktree-remove-disposable-ignored AC-5
+#[test]
+fn disposable_digest_binds_only_the_remove_candidates() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let one = fx.landed_with_build("one");
+    let two = fx.landed_with_build("two");
+    for wt in [&one, &two] {
+        put_listed(wt);
+    }
+    let skipped = fx.landed_with_build("skipped");
+    write(&skipped.join("note.txt"), "untracked\n");
+    age(&skipped, 30);
+
+    let plan1 = fx.plan();
+    let digest = plan1["plan_digest"].as_str().unwrap().to_string();
+    assert_eq!(entry(&plan1, &skipped)["action"], json!("skip"), "{plan1}");
+
+    // A skip entry changes its reasons and a new skip entry changes the totals: no new code.
+    put_files(&skipped, &["stray.dat"], 30);
+    let extra = fx.landed_with_build("extra");
+    write(&extra.join("note.txt"), "untracked\n");
+    age(&extra, 30);
+    let plan2 = fx.plan();
+    assert_ne!(plan2["totals"], plan1["totals"], "the totals did not move");
+    assert_ne!(
+        reasons(entry(&plan2, &skipped)),
+        reasons(entry(&plan1, &skipped)),
+        "the skip entry did not change"
+    );
+    assert_eq!(plan2["plan_digest"].as_str().unwrap(), digest, "{plan2}");
+
+    // A remove candidate that stops being one changes the code, and the old code refuses.
+    git(&fx.project, &["worktree", "lock", one.to_str().unwrap()]);
+    let plan3 = fx.plan();
+    assert_ne!(plan3["plan_digest"].as_str().unwrap(), digest, "{plan3}");
+    let refused = fx.apply_digest(&plan1, &digest, "empty");
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert!(one.join("CLAUDE.local.md").is_file(), "{refused}");
+    assert!(two.join("CLAUDE.local.md").is_file(), "{refused}");
+    git(&fx.project, &["worktree", "unlock", one.to_str().unwrap()]);
+
+    // With the repository back, the code of the first preview takes the two remove entries even
+    // though the skip entries changed after it.
+    let applied = fx.apply_digest(&plan1, &digest, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/one", ".claude/worktrees/two"],
+        "{applied}"
+    );
+    assert!(fx.registered(&skipped) && skipped.join("stray.dat").is_file());
+}

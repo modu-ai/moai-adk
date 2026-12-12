@@ -1,0 +1,85 @@
+{
+  "case": "project-plan-unchanged",
+  "args": [
+    "project-plan",
+    "<root>"
+  ],
+  "stdin": {
+    "schema_version": 2,
+    "project_id": "demo",
+    "purpose": "Build a small editor",
+    "tools": [
+      "Rust"
+    ],
+    "development_methods": [
+      "TDD"
+    ],
+    "hosts": [
+      "claude",
+      "codex"
+    ],
+    "interview_revision": "rc1-fixture-1"
+  },
+  "exit": 0,
+  "stdout": {
+    "protocol_version": 1,
+    "operation": "project.plan",
+    "ok": true,
+    "result": {
+      "protocol_version": 1,
+      "profile": {
+        "schema_version": 2,
+        "project_id": "demo",
+        "purpose": "Build a small editor",
+        "tools": [
+          "Rust"
+        ],
+        "development_methods": [
+          "TDD"
+        ],
+        "hosts": [
+          "claude",
+          "codex"
+        ],
+        "interview_revision": "rc1-fixture-1",
+        "detected": {
+          "project_kind": "new",
+          "manifests": [],
+          "languages": [],
+          "lsp": [],
+          "mcp_servers": [],
+          "databases": []
+        }
+      },
+      "expected_sha256": "sha256:9f25dede1c794dd3e0f0419148186578e8c2a8bbc35b09f4166fe16596176f62",
+      "target_binding": "<masked>",
+      "action": "unchanged",
+      "delta": {
+        "added": [],
+        "changed": [],
+        "removed": [],
+        "unchanged": [
+          "decisions",
+          "detected",
+          "development_methods",
+          "hosts",
+          "interview_revision",
+          "package_pin",
+          "project_id",
+          "purpose",
+          "schema_version",
+          "tools"
+        ],
+        "conflict": []
+      },
+      "plan_digest": "<masked>"
+    }
+  },
+  "stderr": "",
+  "masked_keys": [
+    "target_binding",
+    "plan_digest",
+    "collected_at",
+    "receipt"
+  ]
+}

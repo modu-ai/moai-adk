@@ -1,0 +1,8 @@
+◆ home-routing-plan  <home>
+
+ACTION    HOST
+→ create  claude
+
+1 create · writes nothing
+→ next: moai home-routing-apply <same arguments>
+  --plan-digest sha256:<digest>

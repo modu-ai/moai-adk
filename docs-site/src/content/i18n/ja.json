@@ -1,0 +1,10 @@
+{
+  "pagefind.search_label": "このサイトを検索",
+  "pagefind.clear_search": "クリア",
+  "pagefind.searching": "「[SEARCH_TERM]」を検索中...",
+  "pagefind.zero_results": "「[SEARCH_TERM]」の検索結果はありません",
+  "pagefind.one_result": "「[SEARCH_TERM]」の検索結果: [COUNT] 件",
+  "pagefind.many_results": "「[SEARCH_TERM]」の検索結果: [COUNT] 件",
+  "pagefind.load_more": "検索結果をさらに表示",
+  "pagefind.filters_label": "フィルター"
+}
