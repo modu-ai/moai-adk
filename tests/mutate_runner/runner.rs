@@ -476,6 +476,36 @@ pub struct RegularFile {
     file: std::fs::File,
 }
 
+/// A `st_mode` or `S_IF*` value as `u32`. macOS and the BSDs declare `mode_t` as `u16`, so the
+/// widening is needed there; Linux already declares it as `u32`, where `u32::from` would be a
+/// conversion to the same type that clippy refuses and an `as` cast a useless cast. Each target
+/// takes the form that is exact for its own `mode_t`, so no lint has to be turned off.
+#[cfg(all(
+    unix,
+    any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly"
+    )
+))]
+fn mode_bits(mode: libc::mode_t) -> u32 {
+    u32::from(mode)
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "dragonfly"
+    ))
+))]
+fn mode_bits(mode: libc::mode_t) -> u32 {
+    mode
+}
+
 #[cfg(unix)]
 impl RegularFile {
     fn from_fd(fd: std::os::unix::io::RawFd) -> Self {
@@ -488,11 +518,11 @@ impl RegularFile {
             return Err(Error::Io(std::io::Error::last_os_error().to_string()));
         }
         let stat = unsafe { stat.assume_init() };
-        Ok((stat.st_mode as u32) & 0o7777)
+        Ok(mode_bits(stat.st_mode) & 0o7777)
     }
 
     fn is_regular(&self) -> Result<bool, Error> {
-        Ok(self.fstat_mode_raw()? & libc::S_IFMT as u32 == libc::S_IFREG as u32)
+        Ok(self.fstat_mode_raw()? & mode_bits(libc::S_IFMT) == mode_bits(libc::S_IFREG))
     }
 
     fn fstat_mode_raw(&self) -> Result<u32, Error> {
@@ -500,7 +530,7 @@ impl RegularFile {
         if unsafe { libc::fstat(self.fd, stat.as_mut_ptr()) } != 0 {
             return Err(Error::Io(std::io::Error::last_os_error().to_string()));
         }
-        Ok(unsafe { stat.assume_init() }.st_mode as u32)
+        Ok(mode_bits(unsafe { stat.assume_init() }.st_mode))
     }
 
     fn read_all(&self) -> Result<Vec<u8>, Error> {
@@ -627,7 +657,7 @@ fn read_tracked_entry_unix(root: &Root, relative: &str) -> Result<TrackedLeaf, E
     let read_file = |fd: std::os::unix::io::RawFd| -> Result<TrackedLeaf, Error> {
         let file = RegularFile::from_fd(fd);
         let raw = file.fstat_mode_raw()?;
-        if raw & libc::S_IFMT as u32 != libc::S_IFREG as u32 {
+        if raw & mode_bits(libc::S_IFMT) != mode_bits(libc::S_IFREG) {
             return Err(Error::Blocked(format!(
                 "tracked leaf is not regular: {relative}"
             )));
@@ -662,9 +692,9 @@ fn read_tracked_entry_unix(root: &Root, relative: &str) -> Result<TrackedLeaf, E
         )));
     }
     let info = unsafe { stat.assume_init() };
-    let mode = (info.st_mode as u32) & 0o7777;
-    let kind = (info.st_mode as u32) & libc::S_IFMT as u32;
-    if kind == libc::S_IFLNK as u32 {
+    let mode = mode_bits(info.st_mode) & 0o7777;
+    let kind = mode_bits(info.st_mode) & mode_bits(libc::S_IFMT);
+    if kind == mode_bits(libc::S_IFLNK) {
         let mut buf = vec![0u8; libc::PATH_MAX as usize];
         let len = unsafe {
             libc::readlinkat(
@@ -684,7 +714,7 @@ fn read_tracked_entry_unix(root: &Root, relative: &str) -> Result<TrackedLeaf, E
         buf.truncate(len as usize);
         return Ok(TrackedLeaf::Symlink { target: buf });
     }
-    if kind == libc::S_IFREG as u32 {
+    if kind == mode_bits(libc::S_IFREG) {
         let fd = unsafe {
             libc::openat(
                 parent.directory.fd,
@@ -701,7 +731,7 @@ fn read_tracked_entry_unix(root: &Root, relative: &str) -> Result<TrackedLeaf, E
         }
         return read_file(fd);
     }
-    if kind == libc::S_IFDIR as u32 {
+    if kind == mode_bits(libc::S_IFDIR) {
         return Ok(TrackedLeaf::Directory { mode });
     }
     Err(Error::Blocked(format!(
@@ -1115,7 +1145,7 @@ pub fn require_clean_source(snapshot: &SourceSnapshot) -> Result<(), Error> {
 fn mode_executable(mode: u32) -> bool {
     #[cfg(unix)]
     {
-        mode & libc::S_IXUSR as u32 != 0
+        mode & mode_bits(libc::S_IXUSR) != 0
     }
     #[cfg(windows)]
     {
