@@ -319,6 +319,17 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     ("src/card/cleanup", FloorClass::UserFiles),
     ("src/card/follow", FloorClass::UserFiles),
     ("src/card/rescue", FloorClass::UserFiles),
+    // The transactions those card files call and the git core of a landing
+    // (SPEC-20261212-ledger-gate-floor), all Gates. The whole `src/ledger/` folder is one entry:
+    // 16 of its 19 files hold the reservation fence, the take-over, the close, the landing
+    // record, the verdict author rules, the card state triggers or the replacement of the ledger
+    // file, and a ledger file added later is on the floor without a new line. `src/ops/card.rs`
+    // and `src/scope.rs` are spelled out so that `src/ops/card_*.rs` and `src/scopes.rs` stay
+    // off the floor.
+    ("src/ledger/", FloorClass::Gates),
+    ("src/ops/card.rs", FloorClass::Gates),
+    ("src/scope.rs", FloorClass::Gates),
+    ("src/landcore", FloorClass::Gates),
     ("src/check_guard", FloorClass::Gates),
     ("src/hook", FloorClass::Secrets),
     ("src/ops/hook", FloorClass::Secrets),

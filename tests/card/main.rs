@@ -127,6 +127,7 @@ mod ledger_export_cli;
 mod ledger_folders;
 mod ledger_forge_only_cli;
 mod ledger_forge_unconnected_cli;
+mod ledger_gate_floor;
 mod ledger_import;
 mod ledger_lease_yield;
 mod ledger_open;

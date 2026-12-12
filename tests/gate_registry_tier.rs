@@ -1138,6 +1138,42 @@ fn card_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate() {
     assert!(w.landing_floor(&off) < 2, "landing: an off-floor card file");
 }
 
+/// SPEC-20261212-ledger-gate-floor AC-2: a head that changes the ledger, the card command, the
+/// write-scope predicate or the git core of a landing is tier 2 in the three judgments that read
+/// git, and the neighbours the spelling of the entries leaves off the floor keep their tier.
+#[test]
+fn ledger_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate() {
+    let w = World::new();
+    let gate_files = [
+        "src/ledger/workflow.rs",
+        "src/ledger/reservation.rs",
+        "src/ledger/recover.rs",
+        "src/ledger/import.rs",
+        "src/ops/card.rs",
+        "src/scope.rs",
+        "src/landcore/run.rs",
+    ];
+    for (n, file) in gate_files.iter().enumerate() {
+        let head = w.head(&format!("spec/ledger{n}"), &[(*file, "// a change\n")]);
+        let bundle = w.audit_floor(n as u32 + 1, &head).as_u64().unwrap();
+        assert_eq!(bundle, 2, "bundle check: {file}");
+        assert_eq!(w.landing_floor(&head), 2, "landing: {file}");
+        assert_eq!(w.audit_gate_tier(&head), 2, "audit-gate: {file}");
+    }
+    for (n, file) in ["src/scopes.rs", "src/ops/card_times.rs"]
+        .iter()
+        .enumerate()
+    {
+        let off = w.head(&format!("spec/ledger-off{n}"), &[(*file, "// a change\n")]);
+        let bundle = w.audit_floor((gate_files.len() + n) as u32 + 1, &off);
+        assert!(
+            bundle.as_u64().unwrap() < 2,
+            "an off-floor neighbour {file}: {bundle}"
+        );
+        assert!(w.landing_floor(&off) < 2, "landing: {file}");
+    }
+}
+
 #[test]
 fn a_renamed_registry_is_tier_2_in_bundle_check_and_the_landing_floor() {
     let w = World::new();
