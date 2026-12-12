@@ -117,7 +117,7 @@ export default defineConfig({
         root: { label: 'English', lang: 'en' },
         ko: { label: '한국어', lang: 'ko' },
         ja: { label: '日本語', lang: 'ja' },
-        zh: { label: '简体中文', lang: 'zh' },
+        zh: { label: '简体中文', lang: 'zh-CN' },
       },
       sidebar: [
         group('start', 'Start', { ko: '시작하기', ja: 'はじめに', 'zh-CN': '入门' }),
