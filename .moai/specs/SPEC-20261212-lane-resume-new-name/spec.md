@@ -84,4 +84,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 뒤에 채워요.)
+구현 레인(agent-solomon)이 2026-12-12에 채웠어요. 승인 digest는 승인 블록이 들어올 때 그대로 두어요.
+
+기준 `77c2efc5dbd3`(통합 브랜치 NeXT 팁) 위 커밋 하나예요. 테스트를 먼저 썼고 소스를 바꾸기 전에 다섯 개가 실패하는 것을 봤어요(기존 동작을 지키는 한 개는 통과).
+
+- AC-1: met — `resume_pick::new_name_resume::a_name_owned_by_another_project_is_resumed_under_a_new_name`와 `a_resume_by_id_moves_to_a_new_name_too` OK(같은 세션 id가 새 이름으로 `--resume`되고, 등록부 이름만 바뀌고, 카드 예약 보유자는 그대로이고, `card check`가 새 이름에서도 통과)
+- AC-2: met — `a_name_held_by_another_launcher_is_resumed_under_a_new_name` OK(다른 런처가 쥔 이름도 같은 방식)
+- AC-3: met — `an_explicit_name_keeps_todays_refusal`와 `launcher_resume_cli`·`launcher_machine_names_cli`의 기존 테스트 전부 OK(`--name`의 거절 문구·동작, `-l`, 레인 이름 이어받기는 그대로)
+- AC-4: met — 위 두 테스트가 한 줄에 옛 이름, 쥔 프로젝트, 새 이름, "reservation"이 모두 들어 있음을 확인
+- AC-5: met — `no_free_name_refuses_and_starts_nothing`(사용 소진 문구, 아무것도 시작 안 함, 등록부 그대로)와 `a_dry_run_plans_the_new_name_and_changes_nothing`(같은 계획과 줄, 등록부·잠금 폴더 그대로)
+- AC-6: met — `launcher_machine_names_cli::plan_resumed_moves_only_a_refused_name`(자유 이름은 그대로, 소유된 이름만 첫 후보로, 소유된 후보는 건너뛰기, 후보가 없으면 거절)
+
+가드 뮤턴트(코드 하나를 빼고 해당 테스트를 돌렸고 모두 잡혔어요): 이어받기 이름 계획 갈래를 끄면 AC-1 테스트가 exit 101, 등록부 이름 바꾸기를 이름이 옮겨졌을 때 빼면 AC-1 테스트가 exit 101, 등록부 이름 바꾸기의 dry-run 가드를 빼면 dry-run 테스트가 exit 101, 호출자가 준 이름도 같은 계획으로 보내면 거절 유지 테스트가 exit 101이에요. 스크립트와 로그는 `target/c1019_mut.sh`, `target/c1019_m*.log`예요.
+
+남은 것·한계: Windows·Linux 실행은 없어요. 이름 선점 경쟁으로 대안 이름을 쓰게 되면 등록부와 실행 이름이 어긋날 수 있어요(Risks에 적음). 소유 기록·잠금 파일은 새 이름의 claim이 지금 규칙대로 만들 뿐 다른 것은 만들거나 지우지 않아요.
