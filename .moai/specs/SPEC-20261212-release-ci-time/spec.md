@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-release-ci-time
 title: "release CI runs its tests in partitions, starts the builds early and skips the Rust checks for a docs-only release"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자가 리더 채팅의 승인 질문에서 '승인 (Recommended)'을 골랐어요(2026-12-12 16:56 KST; USER-DECISION 노트 14770, 결정 로그 264행), Q1·Q2 기본값", digest: "sha256:a85b526cd7cc727873bb2d8c1cfc9369fd84c7674dbac47879cfc980a2ea2248"}
 ---
 
 # release CI runs its tests in partitions, starts the builds early and skips the Rust checks for a docs-only release
