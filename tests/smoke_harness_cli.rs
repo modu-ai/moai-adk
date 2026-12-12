@@ -823,6 +823,41 @@ fn ac2_a_temp_base_inside_the_callers_home_is_refused_before_anything_is_created
     );
 }
 
+/// C-1012: a Windows runner's default temp folder lies inside the profile, which the harness
+/// refuses as a base; there run.sh makes the job's own temp folder (RUNNER_TEMP) the base, even
+/// when the shell exported a TMPDIR inside the home. The refusal itself stays: the same TMPDIR
+/// without the Windows runner marker is refused (the test above).
+#[test]
+fn ac2_on_a_windows_runner_the_jobs_temp_folder_is_the_base() {
+    let decoy = Decoy::new();
+    let inside = Path::new(&decoy.path).join("tmp");
+    fs::create_dir(&inside).expect("the inside-the-home TMPDIR is created");
+    let before = snapshot(Path::new(&decoy.path));
+    let runner = tempfile::tempdir().expect("the runner temp folder is created");
+    let runner_path = fs::canonicalize(runner.path()).expect("the runner temp folder resolves");
+    let (_bin_guard, binary) = fake_binary("exit 0\n");
+    let result = smoke(
+        &["install", "--bin", binary.to_str().unwrap()],
+        decoy.home(),
+        &[
+            ("RUNNER_OS", "Windows"),
+            ("RUNNER_TEMP", runner_path.to_str().unwrap()),
+            ("TMPDIR", inside.to_str().unwrap()),
+        ],
+    );
+    // the stand-in binary fails a step (exit 1); a refused base would be exit 2
+    assert_eq!(result.status.code(), Some(1), "{}", all_text(&result));
+    let root = root_of(&result);
+    assert!(
+        root.starts_with(&runner_path),
+        "the root {} is not under the runner temp folder {}\n{}",
+        root.display(),
+        runner_path.display(),
+        all_text(&result)
+    );
+    assert_eq!(before, snapshot(Path::new(&decoy.path)), "HOME changed");
+}
+
 #[test]
 fn ac2_there_is_no_option_that_points_a_step_at_a_home() {
     let decoy = Decoy::new();

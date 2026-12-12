@@ -12,4 +12,11 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The harness's own default still names the earlier binary, so the default is given here; --bin wins.
 export MOAI_SMOKE_BIN="${MOAI_SMOKE_BIN:-${CARGO_TARGET_DIR:-$here/../../target}/debug/moai}"
+# The harness names no extension here; on Windows it adds `.exe` itself (src/smoke.rs).
+# A Windows runner's default temp folder lies inside the profile, which the harness refuses as a
+# base (it must lie outside the real home); the job's own temp folder (RUNNER_TEMP) does not, so
+# on that runner it is the base, whatever TMPDIR the shell exported.
+if [ "${RUNNER_OS:-}" = "Windows" ] && [ -n "${RUNNER_TEMP:-}" ]; then
+  export TMPDIR="$RUNNER_TEMP"
+fi
 exec "$MOAI_SMOKE_BIN" smoke "$@"

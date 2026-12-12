@@ -22,7 +22,9 @@
 //!
 //! Isolation: the environment of every step is built from nothing but HOME, PATH, TMPDIR, the
 //! locale, the terminal and the git settings, so the caller's keys, host variables and HOME
-//! never reach a step; the step PATH is the harness's own folder plus /usr/bin and /bin. The
+//! never reach a step; the step PATH is the harness's own folder plus /usr/bin and /bin (on
+//! Windows: plus the folder of git.exe, and USERPROFILE, TEMP and TMP name the temporary
+//! folders too, with SystemRoot passed on, see `isolated_env`). The
 //! temporary base must not lie inside the caller's real home folder (it is refused before
 //! anything is created); the harness compares file identity, by `stat` on the base's ancestors
 //! and on the real home (HOME and the account entry), so another letter case or a firmlink
@@ -107,11 +109,12 @@ fn account_home() -> Option<String> {
     }
 }
 
-/// The Windows account lookup answers None (REQ-16 keeps the launcher area refused there, and
-/// the HOME check alone is what the temporary base needs).
+/// The Windows account entry is the profile folder `USERPROFILE` names: it is what the
+/// system's own home lookups answer, and it exists where HOME (a shell's variable) does not.
+/// The temporary base is refused inside it, as it is inside HOME.
 #[cfg(not(unix))]
 fn account_home() -> Option<String> {
-    None
+    std::env::var("USERPROFILE").ok()
 }
 
 /// True when `path` is `folder` or lies under it, by file identity: another letter case on a
@@ -162,7 +165,7 @@ fn temp_base(tmpdir: Option<&str>, homes: &[String]) -> Result<String, String> {
     let base = tmpdir
         .map(str::to_string)
         .or_else(|| std::env::var("TMPDIR").ok().filter(|v| !v.is_empty()))
-        .unwrap_or_else(|| "/tmp".to_string());
+        .unwrap_or_else(default_temp_base);
     if !Path::new(&base).is_dir() {
         return Err(format!("the temporary folder base {base} is not a folder"));
     }
@@ -176,6 +179,18 @@ fn temp_base(tmpdir: Option<&str>, homes: &[String]) -> Result<String, String> {
         }
     }
     Ok(base)
+}
+
+/// The base when TMPDIR names none: `/tmp` on Unix, the system's temporary folder elsewhere
+/// (`/tmp` there names a folder of the current drive that does not exist, and the refusal
+/// would blame the wrong thing; the system folder is inside the profile, so the refusal that
+/// follows names the real reason and the way out, TMPDIR).
+fn default_temp_base() -> String {
+    if cfg!(unix) {
+        "/tmp".to_string()
+    } else {
+        std::env::temp_dir().display().to_string()
+    }
 }
 
 /// `os.path.realpath`: resolve what exists, keep a missing tail spelled as given.
@@ -364,6 +379,68 @@ struct LastRun {
     stderr: String,
 }
 
+/// The PATH of every step. On Unix: the fakebin folder plus `/usr/bin` and `/bin`, with `git`
+/// linked into fakebin. Windows has neither those folders nor a link to make without a
+/// privilege, so the folder of the caller's `git.exe` (when `git` is an absolute path) stands in
+/// for the system folders there.
+fn step_path(fakebin: &Path, git: &str, windows: bool) -> String {
+    let mut folders: Vec<PathBuf> = vec![fakebin.to_path_buf()];
+    if windows {
+        let git = Path::new(git);
+        if git.is_absolute() {
+            if let Some(folder) = git.parent() {
+                folders.push(folder.to_path_buf());
+            }
+        }
+    } else {
+        folders.push(PathBuf::from("/usr/bin"));
+        folders.push(PathBuf::from("/bin"));
+    }
+    std::env::join_paths(folders)
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The environment of every step (REQ-5), built from nothing but the temporary folders and the
+/// fixed locale, terminal and git settings. On Windows the system's own home and temp lookups
+/// read `USERPROFILE`, `TEMP` and `TMP`, not HOME and TMPDIR, so those three name the temporary
+/// folders too (otherwise a step's home and temp files land in the real profile), and
+/// `SystemRoot` is passed on because a Windows program cannot start without it; nothing else of
+/// the caller's environment reaches a step. `windows` and `system_root` are arguments so the
+/// Windows shape is testable on any host.
+fn isolated_env(
+    home: &Path,
+    tmp: &Path,
+    fakebin: &Path,
+    git: &str,
+    windows: bool,
+    system_root: Option<String>,
+) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("HOME".to_string(), home.display().to_string()),
+        ("PATH".to_string(), step_path(fakebin, git, windows)),
+        ("TMPDIR".to_string(), tmp.display().to_string()),
+        ("LANG".to_string(), "C".to_string()),
+        ("LC_ALL".to_string(), "C".to_string()),
+        ("TERM".to_string(), "xterm".to_string()),
+        ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+        ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
+    ];
+    if Path::new(CLT).is_dir() {
+        env.push(("DEVELOPER_DIR".to_string(), CLT.to_string()));
+    }
+    if windows {
+        env.push(("USERPROFILE".to_string(), home.display().to_string()));
+        env.push(("TEMP".to_string(), tmp.display().to_string()));
+        env.push(("TMP".to_string(), tmp.display().to_string()));
+        if let Some(root) = system_root.filter(|root| !root.is_empty()) {
+            env.push(("SystemRoot".to_string(), root));
+        }
+    }
+    env
+}
+
 /// One area's run inside `base`: a temporary HOME, a git project and a prefix (`Smoke`
 /// there).
 struct Run {
@@ -403,28 +480,14 @@ impl Run {
     /// and the fixed locale, terminal and git settings. The caller's environment is replaced
     /// wholesale (`env_clear` before `envs`, as the Python `env()` dict replaces the caller's).
     fn env(&self) -> Vec<(String, String)> {
-        let path = std::env::join_paths([
-            self.fakebin.as_os_str(),
-            std::ffi::OsStr::new("/usr/bin"),
-            std::ffi::OsStr::new("/bin"),
-        ])
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
-        let mut env = vec![
-            ("HOME".to_string(), self.home.display().to_string()),
-            ("PATH".to_string(), path),
-            ("TMPDIR".to_string(), self.tmp.display().to_string()),
-            ("LANG".to_string(), "C".to_string()),
-            ("LC_ALL".to_string(), "C".to_string()),
-            ("TERM".to_string(), "xterm".to_string()),
-            ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
-            ("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()),
-        ];
-        if Path::new(CLT).is_dir() {
-            env.push(("DEVELOPER_DIR".to_string(), CLT.to_string()));
-        }
-        env
+        isolated_env(
+            &self.home,
+            &self.tmp,
+            &self.fakebin,
+            &self.git,
+            cfg!(windows),
+            std::env::var("SystemRoot").ok(),
+        )
     }
 
     /// The empty temporary world: home, proj, fakebin and tmp, with `git` linked into fakebin
@@ -876,12 +939,13 @@ fn read_to_end<R: io::Read>(pipe: &mut Option<R>) -> Vec<u8> {
     bytes
 }
 
-/// `shutil.which("git")`: the caller's PATH, an executable `git` in the first folder that
-/// holds one, else the bare name.
+/// `shutil.which("git")`: the caller's PATH, an executable `git` (`git.exe` on Windows) in the
+/// first folder that holds one, else the bare name.
 fn which_git() -> String {
     if let Some(path) = std::env::var_os("PATH") {
+        let name = format!("git{}", std::env::consts::EXE_SUFFIX);
         for folder in std::env::split_paths(&path) {
-            let candidate = folder.join("git");
+            let candidate = folder.join(&name);
             if is_executable(&candidate) {
                 return candidate.display().to_string();
             }
@@ -923,8 +987,27 @@ fn default_repo() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+/// The binary as it exists on this platform: a file spelled as given wins, else the name with
+/// the platform's executable suffix added (`moai` → `moai.exe` on Windows, where run.sh and the
+/// default path name no extension). With no suffix, or when neither spelling is a file, the
+/// name stays as given, so the refusal names what the caller asked for.
+fn with_exe_suffix(path: PathBuf, suffix: &str) -> PathBuf {
+    if suffix.is_empty() || path.is_file() {
+        return path;
+    }
+    let mut spelled = path.clone().into_os_string();
+    spelled.push(suffix);
+    let suffixed = PathBuf::from(spelled);
+    if suffixed.is_file() {
+        suffixed
+    } else {
+        path
+    }
+}
+
 /// The binary under test (`resolve_binary`): `--bin`, else `MOAI_SMOKE_BIN` (what run.sh
-/// sets), else the build folder of `repo`. Usage errors are refused before anything is
+/// sets), else the build folder of `repo`, each with the platform's executable suffix when
+/// the name has none (`with_exe_suffix`). Usage errors are refused before anything is
 /// created.
 fn resolve_binary(arg: Option<&Path>, repo: &Path) -> Result<PathBuf, String> {
     let arg = arg.filter(|p| !p.as_os_str().is_empty());
@@ -944,6 +1027,7 @@ fn resolve_binary(arg: Option<&Path>, repo: &Path) -> Result<PathBuf, String> {
             }
         },
     };
+    let binary = with_exe_suffix(binary, std::env::consts::EXE_SUFFIX);
     if !binary.is_file() {
         return Err(format!(
             "binary not found: {} (build it, or pass --bin)",
@@ -1047,8 +1131,9 @@ fn run_area(area: &str, binary: &Path, repo: &Path, base: &Path, name_in_all: bo
     }
 }
 
-/// The installed shape `update` looks for: `<prefix>/bin/moai-cli` beside
-/// `<prefix>/skills/moai` and `<prefix>/agents` (src/update.rs `installed_root`).
+/// The installed shape `update` looks for: `<prefix>/bin/moai-cli` (`moai-cli.exe` on Windows,
+/// where a program with no extension cannot be started) beside `<prefix>/skills/moai` and
+/// `<prefix>/agents` (src/update.rs `installed_root`).
 fn stage_package(run: &mut Run) -> Result<(), StepError> {
     for source in [
         run.repo.join("skills").join("moai"),
@@ -1063,7 +1148,7 @@ fn stage_package(run: &mut Run) -> Result<(), StepError> {
     }
     let bin_dir = run.prefix.join("bin");
     std::fs::create_dir_all(&bin_dir).map_err(|e| unexpected(&e))?;
-    let staged = bin_dir.join("moai-cli");
+    let staged = bin_dir.join(format!("moai-cli{}", std::env::consts::EXE_SUFFIX));
     std::fs::copy(&run.bin, &staged).map_err(|e| unexpected(&e))?;
     #[cfg(unix)]
     {
@@ -1588,8 +1673,134 @@ fn make_temp_root(base: &Path) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{inside, real_homes, temp_base};
+    use super::{inside, isolated_env, real_homes, step_path, temp_base, with_exe_suffix};
     use std::path::Path;
+
+    /// C-1012 AC-1: run.sh and the default path name the binary with no extension; on Windows
+    /// the file is `moai.exe`, and the suffix is added only when the name is no file as spelled
+    /// (the suffix is an argument so any host can pin the Windows shape).
+    #[test]
+    fn smoke_the_binary_name_gets_the_platform_suffix_when_it_has_none() {
+        let folder = tempfile::tempdir().unwrap();
+        let bare = folder.path().join("moai");
+        let suffixed = folder.path().join("moai.exe");
+        std::fs::write(&suffixed, "exe").unwrap();
+        // only the suffixed file exists: the bare name finds it
+        assert_eq!(with_exe_suffix(bare.clone(), ".exe"), suffixed);
+        // the name as given, with its suffix, stays
+        assert_eq!(with_exe_suffix(suffixed.clone(), ".exe"), suffixed);
+        // a platform with no suffix (Unix) never rewrites the name
+        assert_eq!(with_exe_suffix(bare.clone(), ""), bare);
+        // neither spelling is a file: the name stays as the caller gave it
+        let missing = folder.path().join("nothing");
+        assert_eq!(with_exe_suffix(missing.clone(), ".exe"), missing);
+        // a file spelled as given wins over a suffixed sibling (a bare file really named so)
+        std::fs::write(&bare, "bare").unwrap();
+        assert_eq!(with_exe_suffix(bare.clone(), ".exe"), bare);
+    }
+
+    /// C-1012 AC-2: on Windows the system's home and temp lookups read USERPROFILE, TEMP and
+    /// TMP, so those name the temporary folders; SystemRoot is the one caller value passed on,
+    /// and the Unix set has none of them.
+    #[test]
+    fn smoke_the_windows_step_env_names_the_temp_folders_and_passes_only_system_root() {
+        let home = Path::new("/world/home");
+        let tmp = Path::new("/world/tmp");
+        let fakebin = Path::new("/world/fakebin");
+        let get = |env: &[(String, String)], key: &str| {
+            env.iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        let git_folder = tempfile::tempdir().unwrap();
+        let git = git_folder.path().join("git.exe").display().to_string();
+        let win = isolated_env(
+            home,
+            tmp,
+            fakebin,
+            &git,
+            true,
+            Some("C:\\Windows".to_string()),
+        );
+        assert_eq!(get(&win, "USERPROFILE").as_deref(), Some("/world/home"));
+        assert_eq!(get(&win, "TEMP").as_deref(), Some("/world/tmp"));
+        assert_eq!(get(&win, "TMP").as_deref(), Some("/world/tmp"));
+        assert_eq!(get(&win, "SystemRoot").as_deref(), Some("C:\\Windows"));
+        assert_eq!(get(&win, "HOME").as_deref(), Some("/world/home"));
+        let names: Vec<&str> = win.iter().map(|(name, _)| name.as_str()).collect();
+        for name in &names {
+            assert!(
+                [
+                    "HOME",
+                    "PATH",
+                    "TMPDIR",
+                    "LANG",
+                    "LC_ALL",
+                    "TERM",
+                    "GIT_CONFIG_GLOBAL",
+                    "GIT_CONFIG_NOSYSTEM",
+                    "DEVELOPER_DIR",
+                    "USERPROFILE",
+                    "TEMP",
+                    "TMP",
+                    "SystemRoot",
+                ]
+                .contains(name),
+                "an unexpected variable reaches a step: {name}"
+            );
+        }
+        // an empty SystemRoot is no value to pass on
+        let empty = isolated_env(home, tmp, fakebin, "git", true, Some(String::new()));
+        assert_eq!(get(&empty, "SystemRoot"), None);
+        // the Unix set holds none of the Windows names, and its PATH is the fixed one
+        let unix = isolated_env(
+            home,
+            tmp,
+            fakebin,
+            "/usr/bin/git",
+            false,
+            Some("C:\\Windows".to_string()),
+        );
+        for key in ["USERPROFILE", "TEMP", "TMP", "SystemRoot"] {
+            assert_eq!(get(&unix, key), None, "{key}");
+        }
+        let unix_path = get(&unix, "PATH").expect("the Unix env has a PATH");
+        assert_eq!(
+            std::env::split_paths(&unix_path).collect::<Vec<_>>(),
+            vec![
+                fakebin.to_path_buf(),
+                Path::new("/usr/bin").to_path_buf(),
+                Path::new("/bin").to_path_buf()
+            ]
+        );
+    }
+
+    /// C-1012 AC-2: the Windows step PATH is the fakebin folder plus the folder of an absolute
+    /// `git`; a bare `git` adds nothing, and the Unix folders are not on it.
+    #[test]
+    fn smoke_the_windows_step_path_holds_the_fakebin_and_the_git_folder() {
+        let fakebin = Path::new("/world/fakebin");
+        let folders =
+            |text: String| -> Vec<std::path::PathBuf> { std::env::split_paths(&text).collect() };
+        let git_folder = tempfile::tempdir().unwrap();
+        let git = git_folder.path().join("git.exe").display().to_string();
+        assert_eq!(
+            folders(step_path(fakebin, &git, true)),
+            vec![fakebin.to_path_buf(), git_folder.path().to_path_buf()]
+        );
+        assert_eq!(
+            folders(step_path(fakebin, "git", true)),
+            vec![fakebin.to_path_buf()]
+        );
+        assert_eq!(
+            folders(step_path(fakebin, "/usr/bin/git", false)),
+            vec![
+                fakebin.to_path_buf(),
+                Path::new("/usr/bin").to_path_buf(),
+                Path::new("/bin").to_path_buf()
+            ]
+        );
+    }
 
     /// Other spellings of `base` that exist on this machine and name the same folder
     /// (the Python IdentityTest's `spellings`).
