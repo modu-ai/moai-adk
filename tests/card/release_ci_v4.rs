@@ -1235,33 +1235,22 @@ mod plan_mode {
         }
 
         fn git(&self, args: &[&str]) -> String {
+            // The shared fixture runner: background maintenance off, the machine's own git
+            // configuration ignored. The identity and the signing switches ride on the call.
             let work = self.path();
             fs::create_dir_all(&work).unwrap();
-            let out = Command::new("git")
-                .args([
-                    "-c",
-                    "user.name=test",
-                    "-c",
-                    "user.email=test@example.com",
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "tag.gpgsign=false",
-                ])
-                .args(args)
-                .current_dir(&work)
-                .env_remove("GIT_DIR")
-                .env_remove("GIT_WORK_TREE")
-                .env_remove("GIT_INDEX_FILE")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
+            let mut full = vec![
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgsign=false",
+            ];
+            full.extend_from_slice(args);
+            crate::common::git::git(&work, &full)
         }
 
         /// Writes these files, commits them and returns the commit.
