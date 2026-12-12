@@ -240,6 +240,26 @@ fn said(out: &Output) -> String {
     )
 }
 
+/// Runs `work` on every item, a few at a time (at most eight, at least two). The items must be
+/// independent: the rows of this file each make a HOME of their own. A panic in `work` fails the
+/// test after the other items have run, as the panic of a plain loop would.
+fn each_in_parallel<T: Sync>(items: &[T], work: impl Fn(&T) + Sync) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(2, 8);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(item) = items.get(next.fetch_add(1, Ordering::SeqCst)) {
+                    work(item);
+                }
+            });
+        }
+    });
+}
+
 /// The command stopped with a non-zero exit and the refusal of the write check.
 fn assert_refused(out: &Output, what: &str) {
     assert!(!out.status.success(), "{what}: {}", said(out));
@@ -1294,24 +1314,34 @@ fn refusal_problems(
 #[test]
 fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
     let package = installed();
-    let mut failures: Vec<String> = Vec::new();
-    let mut note = |row: &str, generation: &str, problems: Vec<String>| {
+    let failures = std::sync::Mutex::new(Vec::<String>::new());
+    let note = |row: &str, generation: &str, problems: Vec<String>| {
+        let mut failures = failures.lock().unwrap();
         for p in problems {
             failures.push(format!("{row} [{generation}]: {p}"));
         }
     };
     // `interrupted` and `refuse` run a second time with a state folder, so that a command
-    // without the check would find there what it writes.
+    // without the check would find there what it writes. Every pair of a shape and a command
+    // makes a HOME of its own and shares only the read-only installed copy, so the pairs run a
+    // few at a time: each check is the one it was, and only the waiting on the spawned commands
+    // overlaps.
+    let mut pairs: Vec<(&str, Fixture, &str)> = Vec::new();
     for (name, make) in REFUSED
         .into_iter()
         .chain(REFUSED_WITH_STATE.into_iter().skip(2))
     {
         for label in PLAIN_ROWS {
+            pairs.push((name, make, label));
+        }
+    }
+    each_in_parallel(&pairs, |&(name, make, label)| {
+        {
             let home = refused_home(name, make);
             // A claim journal is switched into the HOME by a file in the state folder: a shape
             // without that folder has no HOME journal to refuse (the project side runs below).
             if label == "claim-release" && !home.path().join(MOAI_DIR).is_dir() {
-                continue;
+                return;
             }
             let s = prepare(label, &home, &package, false);
             assert_eq!(classify_home(home.path()).generation, name, "{label}");
@@ -1347,9 +1377,9 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
                 note("key-remove preview", name, problems);
             }
         }
-    }
+    });
 
-    for (name, make) in REFUSED {
+    each_in_parallel(&REFUSED, |&(name, make)| {
         // The model step, in process.
         let home = refused_home(name, make);
         let expected = refusal_of(&home);
@@ -1441,7 +1471,7 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
         // Hook receipts and edit diagnostics skip the HOME write and nothing else (D-8).
         let home = refused_home(name, make);
         note("hook receipt", name, hook_receipt_problems(&home));
-    }
+    });
 
     // Edit diagnostics are turned on by a config file in the state folder.
     for (name, make) in REFUSED_WITH_STATE {
@@ -1500,6 +1530,8 @@ fn a_refused_home_stops_every_listed_write_command_before_its_first_write() {
         }
         note("edit diagnostics without a config", name, problems);
     }
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
     assert!(
         failures.is_empty(),
         "{} problems:\n{}",
@@ -2428,35 +2460,45 @@ fn ready_row(label: &str, home: &TempHome, package: &Installed) -> Result<(), St
 #[test]
 fn a_ready_home_is_written_as_before_by_every_listed_command() {
     let package = installed();
-    let mut failures: Vec<String> = Vec::new();
+    let failures = std::sync::Mutex::new(Vec::<String>::new());
     let mut labels = PLAIN_ROWS.to_vec();
     labels.extend(["models stage", "star-ask --dismiss", "card add"]);
     labels.extend(SLICE4_ROWS);
     labels.extend(LEDGER_ROWS);
     labels.extend(["hook receipt", "edit diagnostics"]);
+    // Every pair of a generation and a command makes a HOME of its own and shares only the
+    // read-only installed copy, so the pairs run a few at a time: each check is the one it was,
+    // and only the waiting on the spawned commands overlaps.
+    let mut pairs: Vec<(&str, Fixture, &str)> = Vec::new();
     for (name, make) in READY {
         for label in &labels {
-            let home = TempHome::new();
-            make(&home);
-            assert_eq!(classify_home(home.path()).generation, name);
-            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if SLICE4_ROWS.contains(label) || LEDGER_ROWS.contains(label) {
-                    ready_slice4_row(label, &home, &package)
-                } else if *label == "hook receipt" {
-                    ready_hook_receipt(&home)
-                } else if *label == "edit diagnostics" {
-                    ready_edit_diagnostics(&home)
-                } else {
-                    ready_row(label, &home, &package)
-                }
-            }));
-            match done {
-                Ok(Ok(())) => {}
-                Ok(Err(why)) => failures.push(format!("{label} [{name}]: {why}")),
-                Err(_) => failures.push(format!("{label} [{name}]: the fixture panicked")),
-            }
+            pairs.push((name, make, *label));
         }
     }
+    each_in_parallel(&pairs, |&(name, make, label)| {
+        let home = TempHome::new();
+        make(&home);
+        assert_eq!(classify_home(home.path()).generation, name);
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if SLICE4_ROWS.contains(&label) || LEDGER_ROWS.contains(&label) {
+                ready_slice4_row(label, &home, &package)
+            } else if label == "hook receipt" {
+                ready_hook_receipt(&home)
+            } else if label == "edit diagnostics" {
+                ready_edit_diagnostics(&home)
+            } else {
+                ready_row(label, &home, &package)
+            }
+        }));
+        let problem = match done {
+            Ok(Ok(())) => return,
+            Ok(Err(why)) => format!("{label} [{name}]: {why}"),
+            Err(_) => format!("{label} [{name}]: the fixture panicked"),
+        };
+        failures.lock().unwrap().push(problem);
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
     assert!(
         failures.is_empty(),
         "{} problems:\n{}",

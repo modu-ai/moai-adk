@@ -392,6 +392,8 @@ const WHEN_CHANGED: &str = "// check-affected: when-changed ";
 fn marked_for_source(path: &str, t: &TestFile) -> bool {
     path.starts_with("src/")
         && path.ends_with(".rs")
+        // The whole text first: a text without the marker has no line equal to it.
+        && t.text.contains(EVERY_SOURCE_LINE)
         && t.text.lines().any(|l| l == EVERY_SOURCE_LINE)
 }
 
@@ -407,9 +409,12 @@ fn names_tool(path: &str, t: &TestFile) -> bool {
 
 /// REQ-10: the test's own source declares `path` in a whole line.
 fn declares_path(path: &str, t: &TestFile) -> bool {
-    t.text
-        .lines()
-        .any(|l| l.strip_prefix(WHEN_CHANGED) == Some(path))
+    // The whole text first: a line equal to the marker and the path holds the path, so a text
+    // without the path has no such line.
+    t.text.contains(path)
+        && t.text
+            .lines()
+            .any(|l| l.strip_prefix(WHEN_CHANGED) == Some(path))
 }
 
 /// The test that reads every skill file and every test file for the references they hold.
@@ -711,11 +716,16 @@ fn select_pick_in(
         // `skills/moai`: that tail names the document too (C-1001, after two red wide checks
         // that the card set had passed).
         let package_tail = package_tail(path);
+        // A whole-text search first: a line is a part of the text, so a text that holds neither
+        // needle has no line that does, and the per-line walk only runs for the few tests that
+        // hold one (the walk built a new searcher for every line of every test).
         for t in tests.iter().filter(|t| {
-            t.text.lines().any(|l| {
-                !l.contains(WHEN_CHANGED)
-                    && (l.contains(path.as_str()) || package_tail.is_some_and(|p| l.contains(p)))
-            })
+            (t.text.contains(path.as_str()) || package_tail.is_some_and(|p| t.text.contains(p)))
+                && t.text.lines().any(|l| {
+                    !l.contains(WHEN_CHANGED)
+                        && (l.contains(path.as_str())
+                            || package_tail.is_some_and(|p| l.contains(p)))
+                })
         }) {
             rust.insert(t.name.clone());
         }
@@ -1369,9 +1379,11 @@ pub fn select_card_with_registry(
             tests
                 .iter()
                 .filter(|t| {
-                    t.text
-                        .lines()
-                        .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+                    // The whole text first; the lines only for a test that holds the path.
+                    t.text.contains(path.as_str())
+                        && t.text
+                            .lines()
+                            .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
                 })
                 .map(|t| t.name.clone()),
         );
