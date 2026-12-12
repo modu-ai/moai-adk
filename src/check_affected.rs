@@ -1361,13 +1361,17 @@ pub fn select_card_with_registry(
     {
         units.clear();
     }
+    // A source path that needs an area table the repository lacks is read before the paths are
+    // named once: a path of a wide class that is also such a path keeps the class for its reason,
+    // and the missing table still decides the set (SPEC-20261212-floor-area-table-need REQ-1).
+    let needs_table = wide_paths.iter().any(|(r, _)| *r == "area table");
     // A path is named once, under the first reason it was found for.
     let mut seen = BTreeSet::new();
     wide_paths.retain(|(_, p)| seen.insert(p.clone()));
     let mut wide = wide_paths.first().map(|(reason, _)| Wide {
         reason,
         paths: wide_paths.iter().map(|(_, p)| p.clone()).collect(),
-        deferrable: wide_paths.iter().all(|(r, _)| *r != "area table"),
+        deferrable: !needs_table,
     });
     // The tests whose source names any changed path by name join the card set too: the same
     // rule the lane and the full set apply to every tracked path (C-743 note 12753), added the
@@ -7086,27 +7090,59 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     #[test]
     fn a_wide_path_defers_to_the_landing_and_keeps_the_card_set() {
         let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
-        for (wide, reason, word) in [
-            ("Cargo.toml", "dependencies", "dependencies"),
-            (".cargo/config.toml", "build settings", "build-settings"),
-            (".moai/project.yaml", "common settings", "common-settings"),
-            ("src/ledger/schema.rs", "ledger storage", "ledger-storage"),
-            ("src/hook_guards.rs", "permission", "permission"),
-            ("tools/local_check.sh", "audit floor", "audit-floor"),
+        // A source path needs an area table to be narrowed, so it defers only when the repository
+        // has one (SPEC-20261212-floor-area-table-need REQ-3); the other paths defer either way.
+        for table in [None, Some(AREAS)] {
+            for (wide, reason, word) in [
+                ("Cargo.toml", "dependencies", "dependencies"),
+                (".cargo/config.toml", "build settings", "build-settings"),
+                (".moai/project.yaml", "common settings", "common-settings"),
+                ("src/ledger/schema.rs", "ledger storage", "ledger-storage"),
+                ("src/hook_guards.rs", "permission", "permission"),
+                ("tools/local_check.sh", "audit floor", "audit-floor"),
+            ] {
+                if table.is_none() && wide.starts_with("src/") {
+                    continue;
+                }
+                let changed = paths(&[wide, "tests/card/card_cli.rs"]);
+                let chosen = choose(Pick::Card, &changed, &tests, None, table, "linux");
+                assert_eq!(chosen.pick, Pick::Card, "{wide}");
+                assert!(chosen.selection.rust.contains("card_cli"), "{wide}");
+                assert!(!chosen.selection.rust.contains("solo_cli"), "{wide}");
+                let deferred = chosen.card.as_ref().and_then(|(w, _)| w.as_ref());
+                assert_eq!(deferred.map(|w| w.reason), Some(reason), "{wide}");
+                assert!(deferred.is_some_and(|w| w.paths == [wide]), "{wide}");
+                let words = chosen.card_words().unwrap();
+                assert!(
+                    words.ends_with(&format!(" card_deferred={word}")),
+                    "{wide}: {words}"
+                );
+            }
+        }
+    }
+
+    /// SPEC-20261212-floor-area-table-need REQ-1, REQ-2: a source path of a wide class that no test
+    /// names needs an area table; with none, the card set would miss the tests the table names, so
+    /// the range runs the full set. The reason shown is still the class, found first for the path,
+    /// and the answer is not deferrable.
+    #[test]
+    fn a_wide_source_path_that_needs_a_missing_table_runs_the_full_set_and_keeps_its_reason() {
+        let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
+        for (wide, reason) in [
+            ("src/ledger/schema.rs", "ledger storage"),
+            ("src/hook_guards.rs", "permission"),
+            ("src/gate.rs", "audit floor"),
+            ("src/git_hooks/mod.rs", "audit floor"),
         ] {
             let changed = paths(&[wide, "tests/card/card_cli.rs"]);
             let chosen = choose(Pick::Card, &changed, &tests, None, None, "linux");
-            assert_eq!(chosen.pick, Pick::Card, "{wide}");
-            assert!(chosen.selection.rust.contains("card_cli"), "{wide}");
-            assert!(!chosen.selection.rust.contains("solo_cli"), "{wide}");
-            let deferred = chosen.card.as_ref().and_then(|(w, _)| w.as_ref());
-            assert_eq!(deferred.map(|w| w.reason), Some(reason), "{wide}");
-            assert!(deferred.is_some_and(|w| w.paths == [wide]), "{wide}");
-            let words = chosen.card_words().unwrap();
-            assert!(
-                words.ends_with(&format!(" card_deferred={word}")),
-                "{wide}: {words}"
-            );
+            assert_eq!(chosen.pick, Pick::Full, "{wide}");
+            assert!(chosen.card_words().is_none(), "{wide}");
+            let pick = select_card(&changed, &tests, None, None, "linux");
+            let wide_pick = pick.wide.as_ref().expect(wide);
+            assert_eq!(wide_pick.reason, reason, "{wide}");
+            assert_eq!(wide_pick.paths, [wide], "{wide}");
+            assert!(!wide_pick.deferrable, "{wide}");
         }
     }
 

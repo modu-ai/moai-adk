@@ -262,7 +262,11 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
         );
         let (ok, full) = affected(&fx, &["--list"], None);
         assert!(ok, "{full}");
-        if reason == "area table" {
+        // A source file no test names needs an area this fixture cannot give, whatever class
+        // names it first: the class decides the reason that is shown, the missing table decides
+        // the set (SPEC-20261212-floor-area-table-need REQ-1, REQ-2).
+        let needs_table = path.starts_with("src/") && path.ends_with(".rs");
+        if reason == "area table" || needs_table {
             // A missing table is no path class the landing covers: the full set stays, and it is
             // the one the bare command picks for the same range.
             assert_eq!(r["selection"], "full", "{path}: {r}");
@@ -320,6 +324,23 @@ fn wide_classes_do_not_catch_the_rest_of_the_ledger() {
     assert!(ok, "{r}");
     assert_eq!(r["selection"], "card", "{r}");
     assert!(r["card_wide"].is_null(), "{r}");
+}
+
+/// SPEC-20261212-floor-area-table-need REQ-4: the folder the test above is named for. A changed
+/// file under `src/ledger/` that a test names (`ledger_sweep` carries the module word) is on the
+/// audit floor, so it keeps the card set and is named; the neighbour `src/ledgers/` above is not.
+#[test]
+fn wide_classes_catch_the_ledger_folder_and_name_the_audit_floor() {
+    let fx = Fixture::new(&[("src/ledger/sweep.rs", "// b\n")]);
+    let (ok, r) = affected(&fx, &["--list", "--card"], None);
+    assert!(ok, "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
+    assert_eq!(r["card_wide"]["reason"], "audit floor", "{r}");
+    assert_eq!(
+        r["card_wide"]["paths"],
+        serde_json::json!(["src/ledger/sweep.rs"]),
+        "{r}"
+    );
 }
 
 #[test]
