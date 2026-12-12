@@ -68,7 +68,7 @@
       }
     },
     "references/audit.md": {
-      "sha256": "ff5c4780feb5879cb34d93d349a93c25787c12a32f724b159da490a40d84180f",
+      "sha256": "0d68cc40155d203be8caf23f49ff26aa9b820ff85c4a286ed2300e2a8ab60d53",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
