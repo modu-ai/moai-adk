@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-land-single-gate
 title: "a single card land runs the landing gate before it moves the tip, also when the head stands on the tip"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 결정(이 SPEC의 승인, 2026-12-13 05:55 KST; 리더 USER-DECISION 노트 14872, 결정 로그 284행)", digest: "sha256:60a90c8c6cf6267159f08ad76e56fbf5641616f3488e2f7c6a1d88f02fc5118e"}
 ---
 
 # a single card land runs the landing gate before it moves the tip, also when the head stands on the tip

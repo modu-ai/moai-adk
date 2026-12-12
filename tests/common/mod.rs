@@ -117,6 +117,13 @@ pub const NO_PROCESS_TABLE: (&str, &str) = (PROCESS_TABLE_SWITCH, "empty");
 #[allow(dead_code)]
 pub const REAL_PROCESS_TABLE: (&str, &str) = (PROCESS_TABLE_SWITCH, "real");
 
+/// The debug-build test switch of SPEC-20261213-land-single-gate: a single `card land` that moves
+/// the branch runs the wide check first, and with `skip` and no check program named it runs none,
+/// so a test that only needs a landing keeps running the code it tests. A test that names a check
+/// program (`MOAI_TEST_LAND_CHECK`) always gets that program run. A release build never reads it.
+#[allow(dead_code)] // not every test crate spawns a command that lands a card
+pub const NO_LAND_GATE: (&str, &str) = ("MOAI_TEST_LAND_GATE", "skip");
+
 thread_local! {
     // libtest runs each test on a thread of its own, so the choice stays with one test.
     static REAL_TABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -171,7 +178,7 @@ impl CleanEnv for std::process::Command {
         if let Some(dir) = std::env::var_os("DEVELOPER_DIR").filter(|d| Path::new(d).is_dir()) {
             self.env("DEVELOPER_DIR", dir);
         }
-        self.envs([process_table()]);
+        self.envs([process_table(), NO_LAND_GATE]);
         // A Windows child with a cleared environment has no PATH, so its first git spawn
         // fails with "program not found" (card C-918); git's own children then need
         // SystemRoot for their Winsock/crypto start-up (the card C-910 lesson; the launcher

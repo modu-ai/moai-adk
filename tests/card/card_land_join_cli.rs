@@ -25,9 +25,9 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
-const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+pub(crate) const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_AUD: &str = "cccccccc-0000-4000-8000-00000000000c";
-const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
+pub(crate) const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
 /// The worktree key the fixture commits are signed with.
 const WORKTREE_KEY: &str = "0123456789ab";
 /// A draft SPEC a card names: the join commit is named for it.
@@ -35,11 +35,11 @@ const PLAIN_SPEC: &str = "SPEC-20261209-join-plain";
 /// The one scan of the fixture table: its scope covers the `notes/` prefix of every fixture head.
 const SCAN: &str = "{\"id\": \"notes-rule\", \"always\": true, \"tests\": [\"tests/notes.rs::notes_rule\"], \"checks\": [\"cargo test --offline --locked --test notes notes_rule\"], \"rules\": [\"tests/notes.rs\"], \"scope\": [{\"prefix\": \"notes/\", \"suffixes\": [\".md\"]}], \"rejects\": \"a note the rule refuses\"}";
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     common::git::git(dir, args)
 }
 
-fn real_git() -> PathBuf {
+pub(crate) fn real_git() -> PathBuf {
     let path = std::env::var_os("PATH").expect("PATH");
     std::env::split_paths(&path)
         .map(|dir| dir.join("git"))
@@ -47,7 +47,7 @@ fn real_git() -> PathBuf {
         .expect("a git on PATH")
 }
 
-fn said(out: &Output) -> String {
+pub(crate) fn said(out: &Output) -> String {
     format!(
         "{} {}",
         String::from_utf8_lossy(&out.stdout),
@@ -60,7 +60,7 @@ fn envelope(out: &Output) -> Value {
         .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {}", said(out)))
 }
 
-fn result(out: &Output) -> Value {
+pub(crate) fn result(out: &Output) -> Value {
     assert_eq!(out.status.code(), Some(0), "{}", said(out));
     let v = envelope(out);
     assert_eq!(v["ok"], json!(true), "{v}");
@@ -68,7 +68,7 @@ fn result(out: &Output) -> Value {
 }
 
 /// The kind and the whole message of a refusal.
-fn refusal(out: &Output) -> (String, String) {
+pub(crate) fn refusal(out: &Output) -> (String, String) {
     assert_eq!(out.status.code(), Some(1), "{}", said(out));
     let v = envelope(out);
     assert_eq!(v["ok"], json!(false), "{v}");
@@ -97,18 +97,18 @@ fn spec_text(id: &str) -> String {
     )
 }
 
-struct World {
-    home: TempHome,
-    project: PathBuf,
-    p: String,
-    scripts: tempfile::TempDir,
+pub(crate) struct World {
+    pub(crate) home: TempHome,
+    pub(crate) project: PathBuf,
+    pub(crate) p: String,
+    pub(crate) scripts: tempfile::TempDir,
     /// The first commit; `integ` starts on it.
-    c0: String,
+    pub(crate) c0: String,
 }
 
 impl World {
     /// A repository with the draft SPEC and a scan table, and a registered leader session.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let home = TempHome::new();
         let project = home.project("demo");
         ledger::register(home.path(), "demo").unwrap();
@@ -167,7 +167,7 @@ impl World {
     // ---- the moai child ----------------------------------------------------------------------
 
     /// One `moai` child in the project folder; `git_bin` is the git program of the whole child.
-    fn run(
+    pub(crate) fn run(
         &self,
         git_bin: &Path,
         session: Option<&str>,
@@ -195,7 +195,7 @@ impl World {
     }
 
     /// `moai card <args> --project <project>` with the profile written last.
-    fn card_by(
+    pub(crate) fn card_by(
         &self,
         git_bin: &Path,
         session: Option<&str>,
@@ -216,12 +216,12 @@ impl World {
         self.run(git_bin, session, &all, extra)
     }
 
-    fn card(&self, session: Option<&str>, args: &[&str]) -> Output {
+    pub(crate) fn card(&self, session: Option<&str>, args: &[&str]) -> Output {
         self.card_by(&real_git(), session, args, &[])
     }
 
     /// `card land` with extra variables (the seam check program).
-    fn land(
+    pub(crate) fn land(
         &self,
         session: Option<&str>,
         card: &str,
@@ -237,7 +237,7 @@ impl World {
     }
 
     /// `card land --preflight` with extra variables.
-    fn preview(
+    pub(crate) fn preview(
         &self,
         session: Option<&str>,
         card: &str,
@@ -262,35 +262,35 @@ impl World {
 
     // ---- the scripts -------------------------------------------------------------------------
 
-    fn script(&self, name: &str, text: &str) -> PathBuf {
+    pub(crate) fn script(&self, name: &str, text: &str) -> PathBuf {
         let path = self.scripts.path().join(name);
         common::write_executable(&path, text);
         path
     }
 
     /// The seam check program that passes, as a path for the in-process calls.
-    fn ok_script(&self) -> PathBuf {
+    pub(crate) fn ok_script(&self) -> PathBuf {
         self.script("ok-check.sh", "#!/bin/sh\nexit 0\n")
     }
 
     /// The seam check program that passes, as the variable the landing reads.
-    fn ok_check_env(&self) -> Vec<(&'static str, OsString)> {
+    pub(crate) fn ok_check_env(&self) -> Vec<(&'static str, OsString)> {
         vec![("MOAI_TEST_LAND_CHECK", self.ok_script().into_os_string())]
     }
 
     /// The seam check program that exits 3, as a path.
-    fn red_script(&self) -> PathBuf {
+    pub(crate) fn red_script(&self) -> PathBuf {
         self.script("red-check.sh", "#!/bin/sh\nexit 3\n")
     }
 
     /// The seam check program that exits 3.
-    fn red_check_env(&self) -> Vec<(&'static str, OsString)> {
+    pub(crate) fn red_check_env(&self) -> Vec<(&'static str, OsString)> {
         vec![("MOAI_TEST_LAND_CHECK", self.red_script().into_os_string())]
     }
 
     /// The seam check program that records each run's range in `log` and passes: how many wide
     /// checks a call ran, so a second join in the same call shows itself.
-    fn counting_script(&self, log: &Path) -> PathBuf {
+    pub(crate) fn counting_script(&self, log: &Path) -> PathBuf {
         self.script(
             "counting-check.sh",
             &format!("#!/bin/sh\necho \"$1\" >> '{}'\nexit 0\n", log.display()),
@@ -298,7 +298,7 @@ impl World {
     }
 
     /// [`Self::counting_script`] as the variable the landing reads.
-    fn counting_check(&self, log: &Path) -> Vec<(&'static str, OsString)> {
+    pub(crate) fn counting_check(&self, log: &Path) -> Vec<(&'static str, OsString)> {
         vec![(
             "MOAI_TEST_LAND_CHECK",
             self.counting_script(log).into_os_string(),
@@ -308,7 +308,7 @@ impl World {
     /// A git that moves `integ` to `commit` before every real `update-ref`, then runs the real
     /// command: the branch moves under the landing's compare-and-swap, the way `card_land_cli`
     /// ac50 wraps it.
-    fn branch_mover(&self, commit: &str) -> PathBuf {
+    pub(crate) fn branch_mover(&self, commit: &str) -> PathBuf {
         self.script(
             "branch-mover-git.sh",
             &format!(
@@ -324,7 +324,7 @@ impl World {
     // ---- git and ledger fixtures -------------------------------------------------------------
 
     /// A commit on `parent` that writes `files`, signed by the lane session; no ref moves.
-    fn lane(&self, parent: &str, files: &[(&str, &str)]) -> String {
+    pub(crate) fn lane(&self, parent: &str, files: &[(&str, &str)]) -> String {
         let blob_file = self.scripts.path().join("blob");
         let index = self.scripts.path().join("index");
         let with_index = |args: &[&str]| -> String {
@@ -356,17 +356,17 @@ impl World {
         )
     }
 
-    fn point(&self, branch: &str, commit: &str) {
+    pub(crate) fn point(&self, branch: &str, commit: &str) {
         let reference = format!("refs/heads/{branch}");
         git(&self.project, &["update-ref", &reference, commit]);
     }
 
     /// The commit `integ` points at now.
-    fn integ(&self) -> String {
+    pub(crate) fn integ(&self) -> String {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
     }
 
-    fn insert_event(&self, card: &str, actor: &str, kind: &str, payload: Value) {
+    pub(crate) fn insert_event(&self, card: &str, actor: &str, kind: &str, payload: Value) {
         let conn =
             Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
         let rows: i64 = conn
@@ -386,7 +386,7 @@ impl World {
         .unwrap();
     }
 
-    fn last_event(&self) -> i64 {
+    pub(crate) fn last_event(&self) -> i64 {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         l.conn()
             .query_row("SELECT COALESCE(max(event_id), 0) FROM event", [], |r| {
@@ -396,7 +396,7 @@ impl World {
     }
 
     /// The state row of the card.
-    fn card_state(&self, card: &str) -> String {
+    pub(crate) fn card_state(&self, card: &str) -> String {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         l.conn()
             .query_row(
@@ -407,7 +407,7 @@ impl World {
             .unwrap()
     }
 
-    fn events(&self, card: &str, kind: &str) -> i64 {
+    pub(crate) fn events(&self, card: &str, kind: &str) -> i64 {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         l.conn()
             .query_row(
@@ -422,7 +422,7 @@ impl World {
     }
 
     /// The payload of the newest event of `kind` of `card`.
-    fn payload(&self, card: &str, kind: &str) -> Value {
+    pub(crate) fn payload(&self, card: &str, kind: &str) -> Value {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         let text: String = l
             .conn()
@@ -441,7 +441,7 @@ impl World {
 
     /// A ready card with one criterion the lane recorded met, linked to `spec`, sent to review;
     /// its reservation stays held with a live lease.
-    fn review_card(&self, scope: &str, spec: Option<&str>) -> String {
+    pub(crate) fn review_card(&self, scope: &str, spec: Option<&str>) -> String {
         let added = result(&self.card(
             None,
             &[
@@ -485,7 +485,7 @@ impl World {
     }
 
     /// An independent tier 0 PASS of `head`, recorded the way `card verdict` writes one.
-    fn pass(&self, card: &str, head: &str) {
+    pub(crate) fn pass(&self, card: &str, head: &str) {
         let verdict = json!({
             "head": head, "base": self.c0, "verdict": "pass", "tier": 0,
             "evidence": "the fixture's evidence", "receipt": Value::Null, "reviewer": S_AUD,
@@ -497,7 +497,7 @@ impl World {
 
     /// A conflicting stale pair: `integ` and a submitted head that both rewrite
     /// `notes/shared.md` differently from the first commit. Returns `(tip, head)`.
-    fn conflict_pair(&self) -> (String, String) {
+    pub(crate) fn conflict_pair(&self) -> (String, String) {
         let tip = self.lane(&self.c0, &[("notes/shared.md", "the tip's line\n")]);
         self.point("integ", &tip);
         let head = self.lane(&self.c0, &[("notes/shared.md", "the head's line\n")]);
@@ -506,7 +506,7 @@ impl World {
 
     /// One index-scoped git call in the project folder: the plumbing the fixtures build trees
     /// with, without touching the checkout.
-    fn index_git(&self, index: &Path, args: &[&str]) -> String {
+    pub(crate) fn index_git(&self, index: &Path, args: &[&str]) -> String {
         let out = common::git::command()
             .current_dir(&self.project)
             .args(args)
@@ -519,7 +519,7 @@ impl World {
 
     /// The unmerged tree `git merge-tree --write-tree` prints for a conflicting pair (exit 1,
     /// the tree on its first line): what the flag must not be (REQ-8).
-    fn unmerged_tree(&self, tip: &str, head: &str) -> String {
+    pub(crate) fn unmerged_tree(&self, tip: &str, head: &str) -> String {
         let out = common::git::command()
             .current_dir(&self.project)
             .args(["merge-tree", "--write-tree", "--no-messages", tip, head])
@@ -536,7 +536,7 @@ impl World {
 
     /// A resolved tree for a conflicting pair, by the SPEC's recipe: the unmerged tree read into
     /// a temporary index, the conflicted `path` replaced by a blob of `content`, `write-tree`.
-    fn resolved_tree(&self, tip: &str, head: &str, path: &str, content: &str) -> String {
+    pub(crate) fn resolved_tree(&self, tip: &str, head: &str, path: &str, content: &str) -> String {
         let unmerged = self.unmerged_tree(tip, head);
         let index = self.scripts.path().join("resolved-index");
         let blob_file = self.scripts.path().join("resolved-blob");
@@ -555,14 +555,14 @@ impl World {
 
     /// The clean merge tree of a pair that does not conflict: what the flag names for nothing
     /// (REQ-8, the join is clean).
-    fn clean_tree(&self, tip: &str, head: &str) -> String {
+    pub(crate) fn clean_tree(&self, tip: &str, head: &str) -> String {
         let merged = git(&self.project, &["merge-tree", "--write-tree", tip, head]);
         merged.lines().next().unwrap().trim().to_string()
     }
 
     /// `card land --resolve-tree <tree>` in this process: the CLI flag is wired in a later
     /// step, so the tests carry the same `LandRequest` the command builds plus the flag's value.
-    fn resolve(
+    pub(crate) fn resolve(
         &self,
         session: Option<&str>,
         card: &str,
@@ -585,7 +585,7 @@ impl World {
     }
 
     /// [`Self::resolve`] as `--preflight`: judged only, nothing written.
-    fn resolve_preview(
+    pub(crate) fn resolve_preview(
         &self,
         session: Option<&str>,
         card: &str,

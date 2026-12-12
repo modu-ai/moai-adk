@@ -1239,6 +1239,40 @@ fn install_command(root: &Path) -> Option<(&'static str, &'static str, &'static 
         .map(|(lock, tool, args)| (*lock, *tool, *args))
 }
 
+/// The wide check of a single `card land` whose head stands on the tip
+/// (SPEC-20261213-land-single-gate REQ-1): the range `tip..head` through the same
+/// [`run_check`] the join and the batch use, so the landing gate on GitHub, its local fallback,
+/// the private worktree and the log are one code path. `Ok(None)` is the debug build's test
+/// switch (REQ-7): no run.
+pub(super) fn run_single_check(
+    project: &Path,
+    check: Option<&Path>,
+    tip: &str,
+    head: &str,
+) -> Result<Option<Run>> {
+    if own_check_skipped(check) {
+        return Ok(None);
+    }
+    run_check(project, check, tip, head, 1).map(Some)
+}
+
+/// The test switch that skips the wide check of a single landing (SPEC-20261213-land-single-gate
+/// REQ-7, REQ-8): the one place that reads it, only in a debug build, and only when no check
+/// program is named, so a test that names one always gets it run. A release build does not read
+/// the variable at all, like the other `MOAI_TEST_*` switches. The command line has no flag for it.
+fn own_check_skipped(check: Option<&Path>) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        check.is_none()
+            && std::env::var_os("MOAI_TEST_LAND_GATE").is_some_and(|value| value == "skip")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = check;
+        false
+    }
+}
+
 /// The tests' seam for the install command (REQ-5): the one place that reads it, and a release
 /// build does not read the variable at all, like the check seams of `ops/card.rs`. The command
 /// line has no flag for it. When it names a program, that program replaces the install tool and

@@ -38,6 +38,7 @@ mod card_land_open_criteria;
 mod card_land_preflight_cli;
 mod card_land_queue_cli;
 mod card_land_scans_cli;
+mod card_land_single_gate_cli;
 mod card_land_sync_cli;
 mod card_leader_release_cli;
 mod card_line_lease_cli;
