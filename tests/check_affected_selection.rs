@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 const BIN: &str = crate::common::MOAI_BIN;
 
 /// The area table of the fixture: `prop` is in another area than `card` and `ledger`.
-const AREAS: &str = "[areas]\ncard = [\"card\", \"ledger\"]\nrepo = [\"prop\"]\nspec = [\"spec\", \"check\"]\nupdate = [\"update\"]\n\n[solo]\nfiles = []\n";
+const AREAS: &str = "[areas]\ncard = [\"card\", \"ledger\", \"ledgers\"]\nrepo = [\"prop\"]\nspec = [\"spec\", \"check\"]\nupdate = [\"update\"]\n\n[solo]\nfiles = []\n";
 
 fn put(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);
@@ -114,7 +114,7 @@ fn common_module_readers() -> Vec<(String, String)> {
         .map(|n| {
             file(
                 &format!("update_leases_{n}"),
-                "use moai_cli::ledger::reservation::lease;\nfn main() { lease(); }\n",
+                "use moai_cli::ledgers::reservation::lease;\nfn main() { lease(); }\n",
             )
         })
         .collect();
@@ -168,17 +168,17 @@ fn a_grouped_import_of_a_common_module_is_selected() {
     let mut tests = common_module_readers();
     tests.push(file(
         "prop_reservation",
-        "use moai_cli::ledger::{reservation, workflow};\nfn main() {}\n",
+        "use moai_cli::ledgers::{reservation, workflow};\nfn main() {}\n",
     ));
     tests.push(file(
         "prop_reservation_lines",
-        "use moai_cli::ledger::{\n    // the leases, and their ends\n    reservation,\n    workflow,\n};\nfn main() {}\n",
+        "use moai_cli::ledgers::{\n    // the leases, and their ends\n    reservation,\n    workflow,\n};\nfn main() {}\n",
     ));
     tests.push(file(
         "prop_reservation_nested",
-        "use moai_cli::{card, ledger::{self, reservation}};\nfn main() {}\n",
+        "use moai_cli::{card, ledgers::{self, reservation}};\nfn main() {}\n",
     ));
-    let fx = Fixture::new(&tests, &["src/ledger/reservation.rs"]);
+    let fx = Fixture::new(&tests, &["src/ledgers/reservation.rs"]);
     let card = fx.list(&["--card"]);
     assert_eq!(card["selection"], "card", "{card}");
     assert!(card["card_wide"].is_null(), "{card}");
@@ -194,8 +194,8 @@ fn a_grouped_import_of_a_common_module_is_selected() {
     }
     // Every contiguous reader is outside the card area, so the word names only the new picks.
     assert!(
-        reasons(&card, "src/ledger/reservation.rs")
-            .contains(&"module:ledger_reservation".to_string()),
+        reasons(&card, "src/ledgers/reservation.rs")
+            .contains(&"module:ledgers_reservation".to_string()),
         "{card}"
     );
 }
@@ -208,11 +208,11 @@ fn a_look_alike_name_or_literal_adds_nothing() {
         ("prop_reservation_name_only", "fn main() {}\n"),
         (
             "prop_other",
-            "use moai_cli::ledger::{reservation, workflow};\nfn main() {}\n",
+            "use moai_cli::ledgers::{reservation, workflow};\nfn main() {}\n",
         ),
         (
             "prop_reservation_other_item",
-            "use moai_cli::ledger::{reservations, workflow};\nfn main() {}\n",
+            "use moai_cli::ledgers::{reservations, workflow};\nfn main() {}\n",
         ),
         (
             "prop_reservation_other_parent",
@@ -220,12 +220,12 @@ fn a_look_alike_name_or_literal_adds_nothing() {
         ),
         (
             "prop_literals",
-            "fn main() { let _ = [\"reservation\", \"ledger_reservation\"]; }\n",
+            "fn main() { let _ = [\"reservation\", \"ledgers_reservation\"]; }\n",
         ),
     ] {
         tests.push(file(name, text));
     }
-    let fx = Fixture::new(&tests, &["src/ledger/reservation.rs"]);
+    let fx = Fixture::new(&tests, &["src/ledgers/reservation.rs"]);
     for extra in [&["--card"][..], &[], &["--lane"]] {
         let answer = fx.list(extra);
         let got = targets(&answer);

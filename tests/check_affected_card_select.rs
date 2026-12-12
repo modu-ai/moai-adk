@@ -16,7 +16,7 @@ const BIN: &str = crate::common::MOAI_BIN;
 
 const SCANS: &str = r#"{"about":"fixture","scans":[
   {"id":"ledger_rows","checks":["cargo test --offline --locked --test scan_ledger_rows"],
-   "scope":[{"prefix":"src/ledger/","suffixes":[".rs"]}],"rules":["src/ledger/sweep.rs"]},
+   "scope":[{"prefix":"src/ledgers/","suffixes":[".rs"]}],"rules":["src/ledgers/sweep.rs"]},
   {"id":"docs_only","checks":["cargo test --offline --locked --test scan_docs_only"],
    "scope":[{"prefix":"docs/"}],"rules":["docs/note.md"]},
   {"id":"reads_src","always":true,"checks":["cargo test --offline --locked --test scan_reads_src"],
@@ -46,7 +46,7 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "README.md", "x\n");
-        put(p, "src/ledger/sweep.rs", "// a\n");
+        put(p, "src/ledgers/sweep.rs", "// a\n");
         put(p, "src/ledger/schema.rs", "// a\n");
         put(p, "src/ledger/migrate.rs", "// a\n");
         put(p, "src/card/sweep.rs", "// a\n");
@@ -62,7 +62,7 @@ impl Fixture {
         put(
             p,
             "tests/ledger_sweep.rs",
-            "use moai_cli::ledger::sweep::run;\nfn main() { run(); }\n",
+            "use moai_cli::ledgers::sweep::run;\nfn main() { run(); }\n",
         );
         put(
             p,
@@ -137,7 +137,7 @@ fn names(v: &Value) -> Vec<String> {
 /// A range of modules that are no hub: ledger and card modules and an added test, shaped like
 /// C-464's change without the shared paths it also touched (`C464_HUBS`).
 const NON_HUB_RANGE: [(&str, &str); 4] = [
-    ("src/ledger/sweep.rs", "// b\n"),
+    ("src/ledgers/sweep.rs", "// b\n"),
     ("src/card/sweep.rs", "// b\n"),
     ("src/card/stats.rs", "// b\n"),
     ("tests/card_sweep_cli.rs", "fn main() {}\n"),
@@ -247,8 +247,8 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
         // The landing code is no wide path any more: with no area table it needs an area it
         // cannot give (the area path is in `check_affected_card_areas`).
         ("src/card/land/check.rs", "area table"),
-        ("src/ops/card.rs", "area table"),
-        ("src/ledger/mod.rs", "area table"),
+        ("src/card.rs", "area table"),
+        ("src/card/mod.rs", "area table"),
         ("src/lonely.rs", "area table"),
     ] {
         let fx = Fixture::new(&[(path, "# changed\n"), ("src/card/stats.rs", "// b\n")]);
@@ -281,7 +281,7 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
 
 #[test]
 fn wide_a_common_word_without_an_area_table_runs_the_full_set_and_still_names_the_word() {
-    let fx = Fixture::new(&[("src/ops/card.rs", "// b\n")]);
+    let fx = Fixture::new(&[("src/card.rs", "// b\n")]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
     assert_eq!(r["selection"], "full", "{r}");
@@ -307,7 +307,7 @@ fn wide_the_hub_paths_of_c464_run_the_full_set_and_name_each_path() {
     for module in [
         "src/card/sweep.rs",
         "src/card/stats.rs",
-        "src/ledger/sweep.rs",
+        "src/ledgers/sweep.rs",
     ] {
         assert!(!paths.contains(&module.to_string()), "{module}: {r}");
     }
@@ -315,7 +315,7 @@ fn wide_the_hub_paths_of_c464_run_the_full_set_and_name_each_path() {
 
 #[test]
 fn wide_classes_do_not_catch_the_rest_of_the_ledger() {
-    let fx = Fixture::new(&[("src/ledger/sweep.rs", "// b\n")]);
+    let fx = Fixture::new(&[("src/ledgers/sweep.rs", "// b\n")]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
     assert_eq!(r["selection"], "card", "{r}");
