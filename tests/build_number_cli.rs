@@ -6,7 +6,7 @@
 //! folder and the real remote are never read or written.
 mod common;
 
-use common::git::{git, git_ok};
+use common::git::git_ok;
 use common::home::TempHome;
 use serde_json::{json, Value};
 use std::fs;
@@ -337,11 +337,8 @@ fn a_project_without_an_origin_gets_no_number_and_a_reason() {
 #[test]
 fn a_remote_that_cannot_be_reached_gets_no_number_and_a_reason() {
     let w = world();
-    let gone = w.home.path().join("gone.git");
-    git_ok(
-        &w.project,
-        &["remote", "set-url", "origin", gone.to_str().unwrap()],
-    );
+    // The repository `origin` points at is gone.
+    fs::remove_dir_all(&w.origin).unwrap();
     let message = refused(&w.run("next"));
     assert!(
         message.contains("remote tags could not be read"),

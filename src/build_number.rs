@@ -282,14 +282,19 @@ fn remote_tags(project: &Path, head: u32, yearweek: u32) -> Result<Vec<String>> 
     use std::process::{Command, Stdio};
     let wait = remote_wait()?;
     let pattern = format!("refs/tags/moai-adk-v{head}.{yearweek:04}.*");
-    let mut child = Command::new("git")
+    let mut command = Command::new(crate::program::resolve("git"));
+    command
         .args(["ls-remote", "--tags", "origin"])
         .arg(&pattern)
         .current_dir(project)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    // The caller's git environment never steers this read (#2337); a prompt for a password
+    // would hang the read, so none is allowed.
+    crate::identity::scrub_git_env(&mut command);
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    let mut child = command
         .spawn()
         .map_err(|e| format!("the remote tags could not be read: git did not start ({e})"))?;
     let mut out = child.stdout.take().expect("piped stdout");
