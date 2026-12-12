@@ -1678,30 +1678,28 @@ fn a_batch_of_heads_the_tip_holds_runs_no_check_and_moves_no_ref() {
 #[test]
 fn the_triage_probes_never_end_at_a_head_the_tip_holds() {
     let w = World::new();
-    let bad = w.review_card("apps/bad/");
-    let good = w.review_card("apps/good/");
-    let held = w.review_card("apps/held/");
-    let h_bad = w.lane("notes/poison.md", "bad\n");
-    let h_good = w.lane("notes/good.md", "ok\n");
-    let h_held = w.lane("notes/held.md", "ok\n");
+    let cards = w.heads_adding(&["good", "bad", "held"]);
+    let (good, _) = &cards[0];
+    let (bad, _) = &cards[1];
+    let (_, h_held) = &cards[2];
     let past = put_on(
         &w.project,
-        &h_held,
+        h_held,
         "notes/after.md",
         "ok\n",
         &signed("past the held head", S_A),
     );
     git(&w.project, &["update-ref", "refs/heads/integ", &past]);
-    for (c, h) in [(&bad, &h_bad), (&good, &h_good), (&held, &h_held)] {
-        w.pass(c, h);
-    }
-    let check = w.script("check.sh", CHECK);
-    let r = result(&w.batch(
-        &[(&bad, &h_bad), (&good, &h_good), (&held, &h_held)],
-        &check,
-    ));
-    assert!(names(&r["landed"]).contains(&good), "{r}");
-    assert_ne!(w.state(&bad), "done", "{r}");
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(names(&r["landed"]).contains(good), "{r}");
+    assert_ne!(w.state(bad), "done", "{r}");
     let ranges = w.ranges();
     assert!(
         ranges.len() >= 2,
@@ -1709,7 +1707,7 @@ fn the_triage_probes_never_end_at_a_head_the_tip_holds() {
     );
     for range in &ranges {
         assert!(
-            !range.ends_with(&h_held),
+            !range.ends_with(h_held.as_str()),
             "no run ends at the held head: {ranges:?}"
         );
     }
