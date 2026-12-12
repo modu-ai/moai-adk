@@ -20,6 +20,7 @@ mod card_ended_lease_renew_cli;
 mod card_export_cli;
 mod card_finish_cli;
 mod card_fold_cli;
+mod card_gate_floor;
 mod card_generated_scope;
 mod card_guard_cli;
 mod card_hold_gate_cli;

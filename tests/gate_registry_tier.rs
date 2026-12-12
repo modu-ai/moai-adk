@@ -1106,6 +1106,49 @@ fn the_three_judgments_give_one_tier_for_a_test_targets_registration() {
     }
 }
 
+/// SPEC-20261212-card-gate-floor AC-2: a head that changes card gate code is tier 2 in the three
+/// judgments that read git (`bundle check`, the landing floor and `audit-gate`), and a card file
+/// the SPEC leaves off the floor is judged by its change alone.
+#[test]
+fn card_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate() {
+    let w = World::new();
+    let gate_files = [
+        "src/card/guard/repoint.rs",
+        "src/card/ready_receipt.rs",
+        "src/card/submit.rs",
+        "src/card/verdict.rs",
+        "src/card/roles.rs",
+        "src/card/auditor_candidates.rs",
+        "src/card/work.rs",
+        "src/card/dispatch.rs",
+        "src/card/finish.rs",
+        "src/card/drift.rs",
+        "src/card/spec_link.rs",
+        "src/card/ci_check_os.rs",
+        "src/card/early_reclaim.rs",
+        "src/card/adopt.rs",
+        "src/card/repair.rs",
+        "src/card/remote_copy.rs",
+        "src/card/cleanup.rs",
+        "src/card/follow.rs",
+        "src/card/rescue.rs",
+    ];
+    for (n, file) in gate_files.iter().enumerate() {
+        let head = w.head(&format!("spec/gate{n}"), &[(*file, "// a change\n")]);
+        let bundle = w.audit_floor(n as u32 + 1, &head).as_u64().unwrap();
+        assert_eq!(bundle, 2, "bundle check: {file}");
+        assert_eq!(w.landing_floor(&head), 2, "landing: {file}");
+        assert_eq!(w.audit_gate_tier(&head), 2, "audit-gate: {file}");
+    }
+    let off = w.head("spec/off", &[("src/card/command.rs", "// a change\n")]);
+    let bundle = w.audit_floor(gate_files.len() as u32 + 1, &off);
+    assert!(
+        bundle.as_u64().unwrap() < 2,
+        "an off-floor card file: {bundle}"
+    );
+    assert!(w.landing_floor(&off) < 2, "landing: an off-floor card file");
+}
+
 #[test]
 fn a_renamed_registry_is_tier_2_in_bundle_check_and_the_landing_floor() {
     let w = World::new();

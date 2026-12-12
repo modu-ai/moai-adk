@@ -557,7 +557,7 @@ fn a_landing_file_change_has_the_tier_2_floor() {
         ("spec/land-check", "src/card/land/check.rs"),
         ("spec/land-file", "src/card/land.rs"),
         ("spec/landed-file", "src/card/landed.rs"),
-        ("spec/card-work", "src/card/work.rs"),
+        ("spec/card-stats", "src/card/stats.rs"),
     ]
     .into_iter()
     .map(|(branch, path)| {
