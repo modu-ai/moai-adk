@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-key-turn-delete-pending
 title: "Windows에서 차례 잠금이 접근 거부를 기다리게 하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질문, 승인 + 나머지 세 곳은 후속 카드, 2026-12-13 05:56 KST; 리더 USER-DECISION 노트 14874, 결정 로그 285행)", digest: "sha256:87070a46f70ebd41d6121ad09c81d57061f6b242aecf0bd93aef86f549c162d0"}
 ---
 
 # Windows에서 차례 잠금이 접근 거부를 기다리게 하기
