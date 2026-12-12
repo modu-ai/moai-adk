@@ -94,3 +94,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | The failing tests travel as one artifact, `land-gate-failed-tests`, with the `FAIL [..] <binary> <test>` lines `check::failed_tests` reads | the triage reads nextest lines already | read the job log instead |
 | D-6 | The default of `work_flow.land_gate` is `actions` | decision 243 and the fallback that keeps a missing run harmless | default `local` |
 | D-7 | The gate adds no new check rule and so starts in enforce, with no observe period: it runs the check set that the local wide check and the release already run, and a red run is a red local run | the template asks an observe period only for a check that blocks something new | set `work_flow.land_gate: local` |
+
+## Result
+
+구현 완료(커밋 b8b4814618, c0d484c67a). 랜딩 조인의 넓은 검사를 GitHub Linux·Windows에서 읽도록 바꿨어요.
+
+- REQ-1~4, REQ-9: `src/card/land/ci_gate.rs`가 조인을 `candidate/land-<join12>-on-<tip12>`로 올리고 `land-gate.yml`의 run을 기다려요. run이 `success`이고 Linux·Windows job이 모두 `success`일 때만 초록이에요. Linux 줄이 `receipt_covers`를 통과하면 스캔 커버와 전체 실행 기록(`record_full`)까지 이어져요. 연결은 `batch.rs`의 `Checker::run_gated`이고 `land_batch`와 `run_check`가 둘 다 이 길을 써요.
+- REQ-5, REQ-6: 빨간 run은 `land-gate-failed-tests` 산출물의 nextest `FAIL [..]` 줄을 읽어 기존 triage에 넘겨요. 목록이 없으면(Windows만 실패한 경우 포함) 기존 반으로 나누기 규칙을 쓰고 로컬 넓은 검사는 돌리지 않아요.
+- REQ-2: GitHub origin이 아님, 원격 없음, 조인 트리에 워크플로 파일 없음, 푸시 거절, 90초 안에 run 없음, run 소스를 못 씀, 취소·미완 run, 요약 줄 없음, 시간 초과는 모두 이유를 답과 로그에 적고 로컬 넓은 검사로 돌아가요.
+- REQ-7, REQ-8: 올린 브랜치는 끝나면 지우고, 못 지우면 답의 `left`와 게이트 로그에 이름을 남겨요(`left`는 남은 브랜치가 있을 때만 나와요).
+- REQ-10: `MOAI_TEST_LAND_CHECK` 계열 테스트 seam이나 `work_flow.land_gate: local`이면 원격에 닿지 않아요. 프로필 키는 `src/profile.rs`가 `actions|local`로 검증해요(기본 `actions`).
+- REQ-11~13, REQ-17: `land-gate.yml`은 `candidate/land-**` push만 받고 권한은 `contents: read`예요. 비밀·`concurrency`·`${{ }}` 스크립트 없이 SHA 고정 `uses`만 쓰고, Linux와 Windows(`candidate-target.yml` 호출)만 돌려요. `candidate.yml`은 `!candidate/land-**`로 이 접두어를 빼요.
+- 계획과 달라진 점: `candidate-target.yml`은 바꾸지 않았어요(그 파일은 업로드를 금지하는 규칙이 있어요). 그래서 Windows 단독 실패는 실패 테스트 목록 없이 기존 목록 없음 규칙으로 처리돼요. 기존 테스트 `workflow_ci_steps`와 `release_ci_v4`의 `candidate.yml` 트리거 줄과 land-sync git 호출 골든 한 줄(`remote get-url origin`)이 이 변경에 맞게 바뀌었어요.
+- AC-1~5: `cargo test --test card land_gate`(14개), AC-6: `github_workflow_rules`와 `release_ci_v4`(워크플로 규칙·트리거 포함 77개)가 통과해요. AC-7(실제 run 한 번)은 이 SPEC이 랜딩된 뒤 리더의 첫 묶음에서 확인해요.
+
+문서: CLAUDE.md Flow 7·8, `landing-release.md`, `next-flow.md`와 `source-manifest.json`의 해시를 맞췄어요.
