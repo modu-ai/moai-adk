@@ -713,6 +713,46 @@ pub(super) struct Run {
     pub(super) logs_note: Option<String>,
 }
 
+/// The variable that the boundary suite of the hook reads (`tests/hook_bash_boundary_cli.rs`,
+/// `tests/hook_preflight_bypass_cli.rs`): a checkout under a temporary root builds its fixture
+/// world only in the folder this names, because a sibling folder it calls "outside" would lie
+/// "inside" a temporary root. The private worktree of a landing check stands in a folder under
+/// the system temp (SPEC-20261210-land-join-private-worktree REQ-1), so every wide check names it
+/// (SPEC-20261211-land-workshop-boundary-world REQ-1).
+const BOUNDARY_WORLD_VAR: &str = "MOAI_BOUNDARY_TEST_WORLD";
+
+/// The folder under the project's `target/` that a landing check names as that world. The reader
+/// of the variable makes the folder; the checker makes none.
+const BOUNDARY_WORLD_DIR: &str = "land-boundary-world";
+
+/// A variable of this process that every check inherits, set for as long as the guard lives and
+/// only when the caller named none (SPEC-20261211-land-workshop-boundary-world REQ-2); when the
+/// guard goes, the process holds what it held before (REQ-3): the variable was unset, so it is
+/// unset again.
+struct EnvDefault {
+    name: &'static str,
+    /// The guard set the variable, so it takes it out again.
+    set: bool,
+}
+
+impl EnvDefault {
+    fn unless_named(name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let set = std::env::var_os(name).is_none();
+        if set {
+            std::env::set_var(name, value);
+        }
+        EnvDefault { name, set }
+    }
+}
+
+impl Drop for EnvDefault {
+    fn drop(&mut self) {
+        if self.set {
+            std::env::remove_var(self.name);
+        }
+    }
+}
+
 /// What one batch keeps across its checks (SPEC-20261206-batch-landing-reuse): the heavy slot of
 /// its in-process checks, taken once with the queue's front place, and the one private worktree,
 /// which each later check moves to its join so that the build folder of the earlier check carries
@@ -743,6 +783,9 @@ pub(super) struct Checker<'a> {
     /// The seconds the batch queued for its slot, recorded with the first run that used it.
     slot_wait: Option<u64>,
     env_set: bool,
+    /// The world folder this process names for its checks while the batch runs, unless the caller
+    /// named one (SPEC-20261211-land-workshop-boundary-world REQ-1 to REQ-3).
+    world: Option<EnvDefault>,
 }
 
 impl<'a> Checker<'a> {
@@ -757,6 +800,7 @@ impl<'a> Checker<'a> {
             slot: None,
             slot_wait: None,
             env_set: false,
+            world: None,
         }
     }
 
@@ -872,6 +916,7 @@ impl<'a> Checker<'a> {
             self.env_set = false;
         }
         self.slot = None;
+        self.world = None;
         self.placed = None;
         self.install_pending = false;
         let work = self.work.take()?;
@@ -906,6 +951,15 @@ impl<'a> Checker<'a> {
             .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
         if check.is_none() && self.slot.is_none() {
             self.take_slot(&base, last)?;
+        }
+        // The world folder of the boundary suite, named for every check this checker starts, the
+        // program of the test seam and the steps of the wide run alike; the placement of the
+        // private worktree and its removal are not touched by it (REQ-1, REQ-4).
+        if self.world.is_none() {
+            self.world = Some(EnvDefault::unless_named(
+                BOUNDARY_WORLD_VAR,
+                project.join("target").join(BOUNDARY_WORLD_DIR),
+            ));
         }
         let work = self.place(last, number)?;
         let log = base.join(format!("{}-{number}.log", short(last)));
@@ -2160,6 +2214,41 @@ mod tests {
                 assert!(text.contains(needle), "{file} does not say `{needle}`");
             }
         }
+    }
+
+    /// SPEC-20261211-land-workshop-boundary-world REQ-2, REQ-3: the guard sets a variable nobody
+    /// named and takes it out when it goes; a variable the caller named keeps its value and stays
+    /// after the guard. The names are the test's own, so no other test reads them.
+    #[test]
+    fn boundary_world_a_default_is_set_only_for_an_unnamed_variable_and_put_back() {
+        const FREE: &str = "MOAI_TEST_ENV_DEFAULT_FREE_C1003";
+        const NAMED: &str = "MOAI_TEST_ENV_DEFAULT_NAMED_C1003";
+        std::env::remove_var(FREE);
+        std::env::set_var(NAMED, "caller");
+        {
+            let _free = EnvDefault::unless_named(FREE, "given");
+            let _named = EnvDefault::unless_named(NAMED, "given");
+            assert_eq!(std::env::var(FREE).as_deref(), Ok("given"));
+            assert_eq!(std::env::var(NAMED).as_deref(), Ok("caller"));
+        }
+        assert!(
+            std::env::var_os(FREE).is_none(),
+            "the guard left its variable set"
+        );
+        assert_eq!(std::env::var(NAMED).as_deref(), Ok("caller"));
+        std::env::remove_var(NAMED);
+    }
+
+    /// REQ-1: the world folder is a folder of the primary checkout's `target/`, and the variable
+    /// is the one the boundary suite reads.
+    #[test]
+    fn boundary_world_names_the_variable_the_boundary_suite_reads() {
+        assert_eq!(BOUNDARY_WORLD_VAR, "MOAI_BOUNDARY_TEST_WORLD");
+        let suite = include_str!("../../../tests/hook_bash_boundary_cli.rs");
+        assert!(
+            suite.contains(&format!("\"{BOUNDARY_WORLD_VAR}\"")),
+            "the boundary suite no longer reads {BOUNDARY_WORLD_VAR}"
+        );
     }
 
     const OTHER: &str = "0123456789abcdef0123456789abcdef01234567";

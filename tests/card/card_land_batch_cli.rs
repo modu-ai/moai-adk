@@ -3373,6 +3373,164 @@ fn reuse_the_second_check_runs_in_the_folder_of_the_first_and_nothing_stays() {
     assert_eq!(listed.lines().count(), 1, "{listed}");
 }
 
+/// The folder `MOAI_BOUNDARY_TEST_WORLD` names in the one line a check wrote, as a path of the
+/// project's own `target/` folder: the boundary suite of the hook refuses to build its fixture
+/// world under a temporary root, and the private worktree of a landing check stands in one
+/// (SPEC-20261211-land-workshop-boundary-world REQ-1).
+fn assert_boundary_world_of_the_project(w: &World, line: &str) {
+    let world = PathBuf::from(line.trim());
+    assert_eq!(
+        world.file_name().and_then(|n| n.to_str()),
+        Some("land-boundary-world"),
+        "{line}"
+    );
+    let target = world.parent().unwrap();
+    assert_eq!(
+        target.file_name().and_then(|n| n.to_str()),
+        Some("target"),
+        "{line}"
+    );
+    assert_eq!(
+        fs::canonicalize(target.parent().unwrap()).unwrap(),
+        fs::canonicalize(&w.project).unwrap(),
+        "the world folder is not a folder of the project: {line}"
+    );
+}
+
+/// SPEC-20261211-land-workshop-boundary-world REQ-1: a check program of a landing gets the
+/// variable with a folder of the project's `target/`, one line per run.
+#[test]
+fn boundary_world_a_check_program_gets_a_folder_of_the_project() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.three(None);
+    let seen = w.scripts.path().join("world.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"\nexit 0\n",
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 3, "{r}");
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(!text.is_empty(), "the check never ran: {r}");
+    for line in text.lines() {
+        assert_boundary_world_of_the_project(&w, line);
+    }
+}
+
+/// REQ-1: the wide check this program runs itself (the road that failed on the boundary suite)
+/// gives its cargo steps the variable too.
+#[test]
+fn boundary_world_the_wide_check_of_this_program_gets_it_too() {
+    let w = World::new();
+    let cards = w.two();
+    w.fake_cargo();
+    let seen = w.scripts.path().join("world.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+    w.fake_cargo_doing("echo \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"");
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(!text.is_empty(), "no cargo step ran: {r}");
+    for line in text.lines() {
+        assert_boundary_world_of_the_project(&w, line);
+    }
+}
+
+/// REQ-2: a value the caller already named is the one the check sees.
+#[test]
+fn boundary_world_a_value_the_caller_named_is_kept() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.two();
+    let seen = w.scripts.path().join("world.log");
+    {
+        let mut env = w.extra_env.borrow_mut();
+        env.push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+        env.push(("MOAI_BOUNDARY_TEST_WORLD", "/named/by/the/caller".into()));
+    }
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"\nexit 0\n",
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(!text.is_empty(), "the check never ran: {r}");
+    for line in text.lines() {
+        assert_eq!(line, "/named/by/the/caller", "{text}");
+    }
+}
+
+/// REQ-1 on the road of a single landing: `card land` runs the same checker.
+#[test]
+fn boundary_world_a_single_landing_check_gets_it_too() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.two();
+    let seen = w.scripts.path().join("world.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"\nexit 0\n",
+    );
+    // The first card lands as it is (it stands on the tip); the tip has moved, so the second
+    // card is joined onto it and the landing runs one check on the join.
+    let (first, first_head) = &cards[0];
+    let out = w.card(
+        Some(S_LEAD),
+        &["land", first, "--head", first_head, "--by", "leader"],
+    );
+    assert_eq!(result(&out)["state"], json!("done"));
+    assert!(
+        fs::read_to_string(&seen).unwrap_or_default().is_empty(),
+        "the first landing ran a check"
+    );
+    // `card land` reads its own check program seam, `MOAI_TEST_LAND_CHECK`.
+    w.extra_env
+        .borrow_mut()
+        .push(("MOAI_TEST_LAND_CHECK", check.clone().into_os_string()));
+    let (card, head) = &cards[1];
+    let out = w.card(
+        Some(S_LEAD),
+        &["land", card, "--head", head, "--by", "leader"],
+    );
+    let r = result(&out);
+    assert_eq!(r["state"], json!("done"), "{r}");
+    let text = fs::read_to_string(&seen).unwrap_or_default();
+    assert!(!text.is_empty(), "the landing ran no check: {r}");
+    for line in text.lines() {
+        assert_boundary_world_of_the_project(&w, line);
+    }
+}
+
+/// REQ-1 and REQ-2 hold for the world a check program can build under a project that lies under
+/// a temporary root: the folder is created by the program that reads it, and the checker makes
+/// none.
+#[test]
+fn boundary_world_the_checker_makes_no_folder_of_its_own() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.two();
+    let check = w.script("check.sh", "#!/bin/sh\nexit 0\n");
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(
+        !w.project
+            .join("target")
+            .join("land-boundary-world")
+            .exists(),
+        "the checker made the world folder"
+    );
+}
+
 /// REQ-1 and REQ-3: with a wide run of this program, the batch takes one slot and the second
 /// check inherits it; the first run records the batch's wait, the second none.
 #[test]
