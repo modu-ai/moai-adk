@@ -50,7 +50,7 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "3f5334a2296f93f142a9e5719be54da07cd90794b93ade7ca69d1d4444940a08",
+      "sha256": "764db240b4e724787d35c3148c36ba4e0ba62553bee91261e7709edaa33b3ea8",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
@@ -68,7 +68,7 @@
       }
     },
     "references/audit.md": {
-      "sha256": "d66543d16767351be7316da0f2fc439fbef3a53469e5e7f11e1b20f5df40f6f9",
+      "sha256": "14de621ba23ec2f3e5d031b7b1810207bd482745197d2d0ed1271e7bc7df07ea",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
@@ -77,7 +77,7 @@
       }
     },
     "references/chains/index.md": {
-      "sha256": "925d8761de8f404a103c48be2b75fc2bb1eb79ca8bf01dc098aa46c6c9ea931f",
+      "sha256": "84384c2f804006db366aaf9c44aaaf0323451bdfcef61507645dfe66edb960a2",
       "origin": {
         "kind": "design-spec",
         "template_id": "chains-index",
@@ -86,7 +86,7 @@
       }
     },
     "references/flows/landing-release.md": {
-      "sha256": "bab8abd12f8d7022bceac37b0d59bb913023bc6dc58cc548dab1205ed2ddc07e",
+      "sha256": "016b68c39bc8d9266a4f9e71bf019c4b27648119d2b3257fd252e2ebd10bd943",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-landing-release",
@@ -95,7 +95,7 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "c4441c662f7228f13fa4cbf5f85f267d8acf34a85a00d7dcff38a6334e4a9201",
+      "sha256": "5c68c490587d84eb5c43956896ebb467e2cc892108d1fc43b536ac90be86951c",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -104,7 +104,7 @@
       }
     },
     "references/flows/team-messages.md": {
-      "sha256": "f823e70bb7ba8b9a76b304bc35fec1caecf24401579eb5fc362582502e34dd07",
+      "sha256": "eb6c55ee945a2153a50455cb4489630e33b7273522b01a3e22c6001e32c37d7e",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-team-messages",
@@ -161,7 +161,7 @@
       }
     },
     "references/internal/change-claims.md": {
-      "sha256": "136b2558a9b9dd9e29e21f2d69bdbaf758200a6c6becd77c398b905139243ae5",
+      "sha256": "168d1a039f8f4e82843f8451915e96da81dff29147df1905322f48698924eb25",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-change-claims",
@@ -182,7 +182,7 @@
       }
     },
     "references/internal/check-rules.md": {
-      "sha256": "3d22b021ae4a662eafa94fe9b11fc6a0232bd4e1905ae276a43120a16cc90343",
+      "sha256": "2b0ce311072fad3a2999ffe6f6e91dd113da20c1dfd922f36bfa5adca3ee0760",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-check-rules",
@@ -257,7 +257,7 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "8141ff38461bd63288c9a4cef9c4d78e8207fa9d61cd6d0a8b746c303742c181",
+      "sha256": "f18b3d18bc5aae859dc76e36c5912a03e0c27c978e604964407007a0fe5da9ca",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -323,7 +323,7 @@
       }
     },
     "references/internal/self-check.md": {
-      "sha256": "164a7a0737ee4dba707d9262da82cf0652a0152bc243ded7d6c8b2be25790a72",
+      "sha256": "1b78a02a0df2ebcdda44d5ee36fb00bff34573daf85bf19523df94b2786f32ce",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-self-check",
@@ -362,7 +362,7 @@
       }
     },
     "references/internal/versioning.md": {
-      "sha256": "cfea10b078577bd91c2b4e02d3fc5f3340c34e9fa73d8a8dbf056545fc4682c7",
+      "sha256": "a04f2bcdddc4e9c5fe6e94be93fc2c9904a82ce48827d9011f3ed4c328e6d8b4",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-versioning",
@@ -478,6 +478,105 @@
         "reason": "Written for SPEC-20261117-quality-guides: the short guide internal/quality names for the detected language swift (SwiftPM or Xcode by its files, format and lint with the evidence each needs, the dependency existence check, traps for agents). Written new; nothing copied from the Go-era language rules."
       }
     },
+    "references/report/artifact-contract.md": {
+      "sha256": "5c5be66748b2d22c35963e49520d28e7bce2dd8d7ec4acb3a7bd37c9e8c82ef8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-artifact-contract-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the Claude Artifact page contract of the html report."
+      }
+    },
+    "references/report/craft-fundamentals.md": {
+      "sha256": "d6b328a61cfb2f07793068210e89b5c7a2a4f7ecac9d78f7348908de6c52f2d0",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-craft-fundamentals-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; spacing, numerals, neutrals and copy rules of the html report."
+      }
+    },
+    "references/report/design-tokens.md": {
+      "sha256": "8bdbb0338bbd49df3c251d113014886d19d2c8239f0a3b6a02ec09b86658a972",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-design-tokens-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the CSS variable contract of the html report templates."
+      }
+    },
+    "references/report/fonts.md": {
+      "sha256": "d54182deed8b9cea997ced99c8b5b50f1fae6b0fd0ffc8b2c67c8950cd53b013",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-fonts-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; font mapping, CDN URLs and the preconnect pattern of the html report."
+      }
+    },
+    "references/report/report.md": {
+      "sha256": "2fba9ea6bdecd9ebe7f3c71e16097ad0ad1efb8709943ab99e1b7e8e0f2a9f33",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-report-md",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the entry page: modes, audience tiers, delivery order and rules of the html report."
+      }
+    },
+    "references/report/templates/explainer.html.mustache": {
+      "sha256": "99daed52c4b52a4aece1ed9b496db7517f7edd39e4bf5d66ad8b701238cda6c8",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-explainer-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the explainer mode template."
+      }
+    },
+    "references/report/templates/financial.html.mustache": {
+      "sha256": "89bb280eed3461db6252e86d1ed8f634ce88f0dd416149b210bfcfef3066110e",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-financial-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the financial mode template."
+      }
+    },
+    "references/report/templates/incident.html.mustache": {
+      "sha256": "594f492b52e1e0de9da65acc09526e73ba7a78e9cda884a7fe7796c56741a7a2",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-incident-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the incident mode template."
+      }
+    },
+    "references/report/templates/plan.html.mustache": {
+      "sha256": "eec3ee73d9d49b9b63fd1bc4c181477bf4128771a137c329bc3bc607e2b9e02d",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-plan-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the plan mode template."
+      }
+    },
+    "references/report/templates/pr.html.mustache": {
+      "sha256": "0620cf992d2e5c276d961701db098e8a188cf7f97895e9c5bb7eb6228f0d4113",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-pr-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the pr mode template."
+      }
+    },
+    "references/report/templates/status.html.mustache": {
+      "sha256": "340d92faf6e07a31c55a842183d68e69a881ded420943992f57eb5a3762577dd",
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "report-templates-status-html-mustache",
+        "adoption": "new",
+        "reason": "Moved from the separate html report skill into the moai skill by the SPEC that folds the report skill into the moai skill, text kept; the status mode template."
+      }
+    },
     "references/routes.json": {
       "sha256": "22f81d9253b3f3f42991edd00f3621b9f844a2fa0e1b1486ac4e67a4e209f539",
       "origin": {
@@ -494,10 +593,10 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
       },
-      "sha256": "f6237c4d86147b0c2d6ea186109e06749bea9b8727c266e616a9fc27b5220b4a"
+      "sha256": "d80421e60bf4ec176542ff2332b98d9e32377cd9a539fda78c9051390b3555fc"
     },
     "workflows/audit.md": {
-      "sha256": "66a227f93d627fe7d24a8d9cb64b02e23f3894d62a771d52baad8442216e42d0",
+      "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",
@@ -521,7 +620,7 @@
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
       },
-      "sha256": "560553dd8f08d79a0c684ca8eb6d9d939f0c3bbd6e289adc21e34012909420ec"
+      "sha256": "b083574ff7a99567624dcde686e50fce576ad6f3e2c57902e4b9b859a87c1a0f"
     },
     "workflows/plan.md": {
       "sha256": "29af809527cc2af9bf6516c9686a8acf14afb66e6c1dc933216e7b0a27becf86",
@@ -533,7 +632,7 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "af81d9e5aa484b3a12aea1b0e3715b4c34e50276b1cb6f4eaa413698becdee49",
+      "sha256": "c37dc26568cf274042eed5fd76199016e09bfb45bbe398fcec5c04a17f4ba818",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
@@ -569,12 +668,12 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "e6b32a542b3e399fb4edd1451a37db98766b64280eb2d833ece07bb933aa935d",
+      "sha256": "bb62f9ee0c473c206359f531c36de7e6d75b437e144d50005015f7e5087e0650",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",
         "adoption": "adopted",
-        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template. The 2026.11.0-rc.1 UPDATE implementation replaced the not-implemented status note with the implemented scope; the backup/rollback step remains separate. Step 6 adds the user-confirmed backup-then-replace of an unmanaged moai skill folder. Step 1 says a staying-layout backup area whose own .gitignore git does not honour reads backup_ignore and stops the go-state step without a command, and that Go settings a revert put back are proposed for the move again. The `models` key of the applied update result and the terminal model stage are described, and this session has no command to change the values. The save of the model stage keeps a receipt."
+        "reason": "Written from the design-22 template in f6808390b; English rendering of the Korean template. The 2026.11.0-rc.1 UPDATE implementation replaced the not-implemented status note with the implemented scope; the backup/rollback step remains separate. Step 6 adds the user-confirmed backup-then-replace of an unmanaged moai skill folder. Step 1 says a staying-layout backup area whose own .gitignore git does not honour reads backup_ignore and stops the go-state step without a command, and that Go settings a revert put back are proposed for the move again. The `models` key of the applied update result and the terminal model stage are described, and this session has no command to change the values. The save of the model stage keeps a receipt. Step 1 says that folded preview rows stand only for the file rows of that step under the named folder."
       }
     }
   }

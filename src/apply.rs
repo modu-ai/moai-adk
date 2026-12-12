@@ -68,28 +68,78 @@ pub fn relative_ok(s: &str) -> bool {
 }
 
 pub fn root_of(root: &Path) -> Result<PathBuf> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    // The verbatim spelling `fs::canonicalize` answers on Windows rejects the
+    // forward-slash joins the specs carry (`os error 123`, "target metadata
+    // unavailable"), so the resolved root is spelled plain before anything derives
+    // from it. `canonical_plain` already strips the prefix; `identity::plain_of` is the
+    // product-wide spelling and a no-op on a root that is already plain.
+    let root = crate::identity::plain_of(
+        &canonical_plain(root).map_err(|_| "project directory unavailable")?,
+    );
     if !root.is_dir() {
         return Err("project must be a directory".into());
     }
     Ok(root)
 }
 
+/// `canonicalize` with the Windows verbatim prefix stripped (SPEC-20261210-windows-plain-root):
+/// every place that resolves a project root and then joins repo-relative forward-slash targets
+/// onto it uses this one helper, because a verbatim path with a `/` in it is a syntax error for
+/// the Windows metadata calls (os error 123). The same location either way; on macOS and Linux
+/// the canonical path comes back exactly as it arrived.
+pub(crate) fn canonical_plain(path: &Path) -> std::io::Result<PathBuf> {
+    path.canonicalize().map(plain_root)
+}
+
+/// The Windows verbatim prefixes a canonical path can carry, stripped exactly once at the
+/// start: the device form `\\?\` goes away, the UNC form `\\?\UNC\` becomes a leading
+/// double backslash. Anything else comes back unchanged — a `\\?\` past the start is
+/// content, not a prefix.
+fn plain_root_text(text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// [`root_of`]'s canonical root in the plain form: a verbatim root joined with the
+/// repo-relative forward-slash targets is a syntax error for the metadata calls
+/// (os error 123 — verbatim paths are not normalized), and every call of the apply
+/// flow failed that way on Windows (release run 48398445067). Pure text: the path is
+/// the same location either way, and the symlink checks keep their meaning. Only a
+/// Windows canonicalize produces the prefixes, so when [`plain_root_text`] finds
+/// nothing to strip the root comes back exactly as it arrived.
+fn plain_root(root: PathBuf) -> PathBuf {
+    let text = root.as_os_str().to_string_lossy();
+    let plain = plain_root_text(&text);
+    if plain == text {
+        root
+    } else {
+        PathBuf::from(plain)
+    }
+}
+
 /// Resolves a repo-relative target and refuses symlinks on the target or any ancestor
 /// below the project root (moved from agents.rs, messages unchanged).
 pub fn target(root: &Path, rel: &str) -> Result<PathBuf> {
+    // A root that reaches here still verbatim (a caller that canonicalized it on its own, or a
+    // test that handed in a canonical temporary folder) would turn the slash in `rel` into
+    // os error 123 on Windows (SPEC-20261210-windows-plain-root REQ-1).
+    let root = plain_root(root.to_path_buf());
+    let root = root.as_path();
     let path = root.join(rel);
     let mut cursor = path.clone();
     loop {
-        match fs::symlink_metadata(&cursor) {
+        match retrying_transient(|| fs::symlink_metadata(&cursor)) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err("symlink target refused".into())
             }
             Ok(_) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err("target metadata unavailable".into()),
+            Err(e) => return Err(metadata_unavailable(&e, &cursor)),
         }
         match cursor.parent() {
             Some(parent) if parent.starts_with(root) && parent != root => cursor = parent.into(),
@@ -133,7 +183,7 @@ fn oversize(limit: u64) -> String {
 /// [`read_opt`] with its own limit. With `named_size` a file above the limit is refused with
 /// [`oversize`] (the replace re-reads its target this way); without it the old message stays.
 fn read_within(path: &Path, limit: u64, named_size: bool) -> Result<Option<Vec<u8>>> {
-    match fs::metadata(path) {
+    match retrying_transient(|| fs::metadata(path)) {
         Ok(m) if m.is_file() && m.len() > limit && named_size => Err(oversize(limit)),
         Ok(m) if !m.is_file() || m.len() > limit => {
             Err("target is not a bounded regular file".into())
@@ -142,13 +192,51 @@ fn read_within(path: &Path, limit: u64, named_size: bool) -> Result<Option<Vec<u
             .map(Some)
             .map_err(|_| "target read failed".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(metadata_unavailable(&e, path)),
     }
+}
+
+/// The refusal of a target whose metadata cannot be read: the system error and, since the
+/// Windows os error 123 run could not say where it happened, the path that failed
+/// (SPEC-20261210-windows-plain-root REQ-3). The `target metadata unavailable` prefix is what
+/// `contract::classify` reads as an `io` error.
+pub(crate) fn metadata_unavailable(e: &std::io::Error, path: &Path) -> String {
+    format!("target metadata unavailable ({e}) at {}", path.display())
 }
 
 fn cross_device(e: &std::io::Error) -> bool {
     // EXDEV (Linux/macOS errno 18) / ERROR_NOT_SAME_DEVICE (Windows 17).
     matches!(e.raw_os_error(), Some(18) | Some(17))
+}
+
+/// Retries a metadata or read call a few times while Windows reports a transient
+/// sharing or lock violation (os error 32/33): the runner's real-time scanner
+/// holds a file it was just handed, and the next try passes. Every other error,
+/// and every call on macOS and Linux, comes back on the first attempt unchanged.
+pub(crate) fn retrying_transient<T>(
+    mut call: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut attempt = 0;
+    loop {
+        match call() {
+            Err(e) if transient_locked(&e) && attempt < 4 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10 * attempt as u64));
+            }
+            other => return other,
+        }
+    }
+}
+
+/// The Windows errors a real-time scanner produces while it holds a fresh file.
+#[cfg(windows)]
+fn transient_locked(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(32) | Some(33))
+}
+
+#[cfg(not(windows))]
+fn transient_locked(_e: &std::io::Error) -> bool {
+    false
 }
 
 /// Test builds only: `MOAI_TEST_PUBLISH_SYNC=skip` leaves out the two syncs of a publish, the
@@ -580,10 +668,34 @@ fn guard_recoverable_path(root: &Path, rel: &str) -> Result<()> {
     let parts = named_parts(rel);
     let current = crate::state_root::rel(root, "receipts");
     let legacy = format!("{}/receipts", crate::state_root::EARLIER_PROJECT_DIR);
+    // SPEC-20261202-receipt-save-path-guard revision 2: the store a switched layout keeps in HOME
+    // is blocked too. It is named once relative to the project, when it lies inside it (the names
+    // are then compared as for the other folders), and once as the absolute folder, which the disk
+    // comparison reaches however the project path is spelled. Without a switched layout neither
+    // exists and nothing else changes.
+    let switched = crate::layout::switched_dir(root, "receipts");
+    let switched_rel = switched
+        .as_deref()
+        .and_then(|dir| dir.strip_prefix(root).ok())
+        .map(|rel| {
+            rel.components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .filter(|rel| !rel.is_empty());
+    let switched_abs = switched.as_deref().map(|dir| dir.to_string_lossy());
     let mut blocked = vec![
         (current.as_str(), "receipt store path"),
         (legacy.as_str(), "receipt store path"),
     ];
+    blocked.extend(
+        switched_rel
+            .as_deref()
+            .into_iter()
+            .chain(switched_abs.as_deref())
+            .map(|folder| (folder, "receipt store path")),
+    );
     if crate::state_root::dir(root) != crate::state_root::MOAI_DIR {
         // In a mixed layout a write follows the read (SPEC-20261121-mixed-profile-read): the
         // receipt's own `.moai/project.yaml` is this apply's publish and stays recoverable,
@@ -842,6 +954,10 @@ pub struct HomeWrite {
     action: &'static str,
     name: String,
     target: PathBuf,
+    /// `target` is a stand-in whose file name is made later: no file system is asked about it
+    /// (`<` and `>` are no file name characters on Windows, and a look at it fails there with
+    /// os error 123), and its state is "not there".
+    placeholder: bool,
 }
 
 impl HomeWrite {
@@ -851,6 +967,7 @@ impl HomeWrite {
             action,
             name: rel.to_string(),
             target: root.join(rel),
+            placeholder: false,
         }
     }
 
@@ -860,7 +977,25 @@ impl HomeWrite {
             action: "create",
             name: format!("{}/<receipt>", receipts_rel(root)),
             target: receipts_dir(root)?.join("<receipt>"),
+            placeholder: true,
         })
+    }
+
+    /// The path whose place on the disk says whether this write lands in HOME: the file itself,
+    /// or for a placeholder the folder it will be created in.
+    fn place(&self) -> &Path {
+        match (self.placeholder, self.target.parent()) {
+            (true, Some(folder)) => folder,
+            _ => &self.target,
+        }
+    }
+
+    /// The bytes the file holds now. A placeholder is not there yet and is never looked at.
+    fn current(&self) -> Result<Option<Vec<u8>>> {
+        if self.placeholder {
+            return Ok(None);
+        }
+        read_opt(&self.target)
     }
 }
 
@@ -889,12 +1024,12 @@ pub fn confirm_home_writes(
     for write in writes {
         if folders
             .as_ref()
-            .is_some_and(|f| !f.holds(root, &write.target))
+            .is_some_and(|f| !f.holds(root, write.place()))
         {
             continue;
         }
         // A file that cannot be read stops here with its plain error, before anything changes.
-        let current = read_opt(&write.target)?.as_deref().map(crate::digest);
+        let current = write.current()?.as_deref().map(crate::digest);
         listed.push(format!("{} {}", write.action, write.name));
         bind(&mut bound, write.name.as_bytes());
         bind(&mut bound, write.action.as_bytes());
@@ -1083,6 +1218,38 @@ fn recover_in(root: &Path, receipt_id: &str, permission: &str, ask: HomeAsk) -> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_metadata_sentence_with_a_raw_os_error_keeps_the_io_classification() {
+        let message = format!(
+            "target metadata unavailable ({})",
+            std::io::Error::from_raw_os_error(5)
+        );
+        assert!(message.contains("target metadata unavailable"));
+        assert_eq!(
+            crate::contract::classify(&message),
+            crate::contract::Kind::Io
+        );
+        assert!(crate::contract::Kind::Io.retryable());
+    }
+
+    #[test]
+    fn the_retry_passes_the_first_success_through_and_returns_other_errors_at_once() {
+        let mut calls = 0;
+        let ok: std::io::Result<u32> = retrying_transient(|| {
+            calls += 1;
+            Ok(7)
+        });
+        assert_eq!(ok.unwrap(), 7);
+        assert_eq!(calls, 1);
+        let mut calls = 0;
+        let err: std::io::Result<u32> = retrying_transient(|| {
+            calls += 1;
+            Err(std::io::Error::from_raw_os_error(5))
+        });
+        assert!(err.is_err());
+        assert_eq!(calls, 1);
+    }
+
     /// A file above the limit of a replace is refused with its own message. The message names
     /// the limit, is not the stale-plan phrase (a size is not a changed target: the contract
     /// classes "changed during apply" as `stale_plan`) and leaves no temporary file behind.
@@ -1238,6 +1405,49 @@ mod tests {
         assert!(receipt_id_ok(&id));
         assert!(!receipt_id_ok("../escape"));
         assert!(!receipt_id_ok(""));
+    }
+
+    /// The `<receipt>` stand-in of a HOME write is not a file name on Windows (`<` and `>`), so a
+    /// look at it ends there in os error 123 and stops every apply that lists its receipt. The
+    /// stand-in is "not there" without a look, and the folder it will be created in is what is
+    /// judged. The target of this test is a folder, so a look at it is an error on every
+    /// platform ("not a bounded regular file"); a name below a file would be "not found" on
+    /// Windows and no error there, so that is not the stand-in used here.
+    #[test]
+    fn a_receipt_placeholder_is_never_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("receipts");
+        let target = folder.join("stand-in");
+        fs::create_dir_all(&target).unwrap();
+        let write = |placeholder| HomeWrite {
+            action: "create",
+            name: "receipts/<receipt>".to_string(),
+            target: target.clone(),
+            placeholder,
+        };
+        assert!(
+            read_opt(&target).is_err(),
+            "the stand-in of this test fails when it is looked at"
+        );
+        assert!(matches!(write(true).current(), Ok(None)), "not there");
+        assert_eq!(write(true).place(), folder.as_path(), "its folder");
+        assert!(
+            write(false).current().is_err(),
+            "a file that is no placeholder is still looked at"
+        );
+        assert_eq!(write(false).place(), target.as_path());
+    }
+
+    #[test]
+    fn the_receipt_write_is_a_placeholder_in_the_receipt_folder() {
+        let project = tempfile::tempdir().unwrap();
+        let write = HomeWrite::receipt(project.path()).unwrap();
+        assert!(write.placeholder);
+        assert_eq!(write.place(), receipts_dir(project.path()).unwrap());
+        assert!(matches!(write.current(), Ok(None)));
+        assert!(write.name.ends_with("/<receipt>"), "{}", write.name);
+        let file = HomeWrite::at(project.path(), "replace", ".moai/project.yaml");
+        assert!(!file.placeholder);
     }
 
     #[test]
@@ -1462,5 +1672,94 @@ mod tests {
         let ids = (receipt.clone_id.is_some(), receipt.workspace_id.is_some());
         let want = expect == Path::new("ids");
         assert_eq!(ids, (want, want), "{expect:?}: {receipt:?}");
+    }
+
+    /// The verbatim device prefix of a canonical root strips once, at the start: only
+    /// the leading `\\?\` goes (the pure-text helper of [`root_of`], the same rule
+    /// install.rs's `plain_windows_path` applies to the receipt's `binary_path`).
+    #[test]
+    fn the_verbatim_device_prefix_strips_once_at_the_start_of_a_canonical_root() {
+        assert_eq!(
+            plain_root_text(r"\\?\C:\Users\x\project"),
+            r"C:\Users\x\project"
+        );
+    }
+
+    /// The verbatim UNC form keeps a leading double backslash: only `?\UNC\` goes.
+    #[test]
+    fn the_verbatim_unc_form_becomes_a_leading_double_backslash() {
+        assert_eq!(
+            plain_root_text(r"\\?\UNC\server\share\project"),
+            r"\\server\share\project"
+        );
+    }
+
+    /// The strip reads only the start of the text: a `\\?\` shape past the start is
+    /// content, not a prefix, and a plain path comes back unchanged.
+    #[test]
+    fn a_prefix_shape_past_the_start_and_a_plain_path_are_content() {
+        assert_eq!(plain_root_text(r"C:\unc?\project"), r"C:\unc?\project");
+        assert_eq!(
+            plain_root_text(r"C:\dir\\?\weird.exe"),
+            r"C:\dir\\?\weird.exe"
+        );
+        assert_eq!(
+            plain_root_text(r"C:\Users\x\project"),
+            r"C:\Users\x\project"
+        );
+    }
+
+    /// SPEC-20261210-windows-plain-root AC-1: a real canonical directory comes back in the
+    /// plain form, so a repo-relative forward-slash target joined onto it is "not found" and
+    /// never a syntax error (os error 123 on a verbatim path). The same location as the
+    /// canonical path on every OS.
+    #[test]
+    fn canonical_plain_returns_a_root_that_takes_a_slash_join() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = canonical_plain(dir.path()).unwrap();
+        assert!(
+            !root.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix kept: {root:?}"
+        );
+        let missing = root.join("manifests/profile-baseline.json");
+        let err = fs::symlink_metadata(&missing).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{err}");
+        assert_eq!(
+            root.canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+        assert!(canonical_plain(&dir.path().join("absent")).is_err());
+    }
+
+    /// SPEC-20261210-windows-plain-root AC-1: `target` hands back a path without the verbatim
+    /// prefix even when its root arrives with one, so the slash targets stay valid on Windows.
+    #[test]
+    fn canonical_plain_target_keeps_no_verbatim_prefix_when_the_root_arrives_with_one() {
+        let verbatim = Path::new(r"\\?\C:\moai-test-root-that-does-not-exist");
+        let path = target(verbatim, "manifests/profile-baseline.json").unwrap();
+        assert!(
+            !path.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix kept: {path:?}"
+        );
+        assert!(path.ends_with("profile-baseline.json"));
+    }
+
+    /// SPEC-20261210-windows-plain-root AC-3: the refusal names the path and still reads as `io`.
+    #[test]
+    fn target_metadata_message_names_the_path_and_keeps_the_io_classification() {
+        let error = std::io::Error::from_raw_os_error(5);
+        let message = metadata_unavailable(&error, Path::new("project/manifests/profile.json"));
+        assert!(
+            message.starts_with("target metadata unavailable ("),
+            "{message}"
+        );
+        assert!(
+            message.contains("project/manifests/profile.json"),
+            "{message}"
+        );
+        assert_eq!(
+            crate::contract::classify(&message),
+            crate::contract::Kind::Io
+        );
     }
 }

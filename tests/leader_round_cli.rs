@@ -18,6 +18,21 @@ const NOW: &str = "2026-11-14T09:21:00Z";
 const READ_AT: &str = "2026-11-14T09:20:00Z";
 const LANE: &str = "agent-29";
 
+/// `path` as the release line writes it: one POSIX shell word, bare when it holds only the safe
+/// characters the product allows, else single-quoted. A Windows path holds `\`, so it is quoted.
+fn shell_word(path: &Path) -> String {
+    let word = path.to_string_lossy();
+    if !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-:,+=@".contains(c))
+    {
+        word.into_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 fn g(dir: &Path, args: &[&str]) {
     let mut full = vec![
         "-c",
@@ -220,7 +235,7 @@ fn a_finished_safe_lane_is_cleared_and_redispatched() {
         a["release"],
         json!(format!(
             "moai session-register --release --by leader --name {LANE} --instance {instance} {}",
-            f.primary.display()
+            shell_word(&f.primary)
         ))
     );
     assert_eq!(r["writes"], false);
@@ -327,7 +342,8 @@ fn the_release_quotes_the_project_path() {
         (Some("clear_redispatch"), Some("card_boundary")),
         "{r}"
     );
-    assert!(f.primary.to_str().unwrap().contains("with space/primary"));
+    // Components, not a `/` string: the separator of a Windows path is `\`.
+    assert!(f.primary.ends_with(Path::new("with space").join("primary")));
     assert_eq!(
         r["lanes"][0]["release"],
         json!(format!(

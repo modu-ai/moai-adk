@@ -102,7 +102,7 @@ pub fn read_observations(path: Option<&Path>) -> Result<Observations> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -576,7 +576,7 @@ pub fn apply(
             }
             fs::create_dir_all(&project_root)
                 .map_err(|e| format!("could not create {}: {e}", project_root.display()))?;
-            let mut cmd = Command::new("git");
+            let mut cmd = Command::new(crate::program::resolve("git"));
             scrub_git_env(&mut cmd);
             let o = cmd
                 .arg("-C")
@@ -596,7 +596,7 @@ pub fn apply(
             if verify(&primary, &src, &dst, head, branch) {
                 return Ok("moved");
             }
-            let mut cmd = Command::new("git");
+            let mut cmd = Command::new(crate::program::resolve("git"));
             scrub_git_env(&mut cmd);
             let _ = cmd
                 .arg("-C")
@@ -730,9 +730,20 @@ mod tests {
 
     #[test]
     fn root_must_be_absolute_and_plain() {
+        // An absolute root as this platform spells it: on Windows a path without a drive
+        // prefix is not absolute, so the shapes are built on the platform's own form.
+        #[cfg(windows)]
+        let (plain, dotted, dotted_parent) = (
+            Path::new(r"C:\a\b"),
+            Path::new(r"C:\a\.\b"),
+            Path::new(r"C:\a\..\b"),
+        );
+        #[cfg(not(windows))]
+        let (plain, dotted, dotted_parent) =
+            (Path::new("/a/b"), Path::new("/a/./b"), Path::new("/a/../b"));
         assert!(check_root(Path::new("rel/dir")).is_err());
-        assert!(check_root(Path::new("/a/../b")).is_err());
-        assert!(check_root(Path::new("/a/./b")).is_err());
-        assert!(check_root(Path::new("/a/b")).is_ok());
+        assert!(check_root(dotted_parent).is_err());
+        assert!(check_root(dotted).is_err());
+        assert!(check_root(plain).is_ok());
     }
 }

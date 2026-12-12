@@ -1,9 +1,12 @@
 //! What `moai card stats` does (SPEC-20261206-dead-session-blockers REQ-12 to REQ-16): one JSON
 //! object that tells the leader what needs a hand, read from the ledger, the session registry and
-//! the reservations only. It writes nothing and runs no program.
+//! the reservations only, and one read-only git question: which passed heads the integration
+//! branch already holds (C-830). It writes nothing.
 //!
 //! The parts: the open count (one definition, [`close::OPEN_CARD_WHERE`]), the cards that wait to
-//! land with the oldest age, the reservations whose holder session has ended, the assigned
+//! land with the oldest age (a passed head the integration branch already holds is counted apart as
+//! `landed_open_criteria`, a card that landed and still has criteria open), the reservations whose
+//! holder session has ended, the assigned
 //! auditors that have ended, the decision requests nobody answered, and the proposals. A part that
 //! cannot be read is named in `unread` and printed as `null`; the others are printed as usual.
 //!
@@ -305,13 +308,34 @@ fn open_ids(conn: &Connection) -> Result<BTreeSet<i64>> {
     Ok(ids)
 }
 
+/// The heads among `heads` that the integration branch already holds. Empty when the branch or
+/// git cannot be read: nothing is then split off and the caller's list stays as it was.
+fn heads_held_by_the_branch(project: &Path, heads: &[&str]) -> BTreeSet<String> {
+    let held = || -> std::result::Result<BTreeSet<String>, String> {
+        let branch = super::landed::integration_branch(project)?;
+        let tip = super::landed::tip_of(project, &branch)?;
+        let inside = super::landed::contained_many(project, heads, &tip)?;
+        Ok(inside
+            .into_iter()
+            .filter(|(_, at)| *at == super::landed::Containment::Inside)
+            .map(|(head, _)| head)
+            .collect())
+    };
+    held().unwrap_or_default()
+}
+
+/// A card in review with its passed head and the age of its newest verdict, in seconds.
+type PassedCard = (i64, String, i64);
+
 /// The cards in review whose current head is passed, each with that head and the age of its
-/// newest verdict.
+/// newest verdict: first those that still wait to land, then those whose head the integration
+/// branch already holds (landed, criteria still open).
 fn waiting_to_land(
+    project: &Path,
     conn: &Connection,
     open: &BTreeSet<i64>,
     now: i64,
-) -> Result<Vec<(i64, String, i64)>> {
+) -> Result<(Vec<PassedCard>, Vec<PassedCard>)> {
     let mut stmt = conn
         .prepare("SELECT card_id FROM card WHERE state = 'review' ORDER BY card_id")
         .map_err(db)?;
@@ -334,7 +358,12 @@ fn waiting_to_land(
             .map_err(db)?;
         out.push((id, head, (now - at).max(0)));
     }
-    Ok(out)
+    let heads: Vec<&str> = out.iter().map(|(_, head, _)| head.as_str()).collect();
+    let held = heads_held_by_the_branch(project, &heads);
+    let (landed, waiting): (Vec<_>, Vec<_>) = out
+        .into_iter()
+        .partition(|(_, head, _)| held.contains(head));
+    Ok((waiting, landed))
 }
 
 /// A reservation whose holder session has ended: the card, its state, the holder, the generation
@@ -533,6 +562,7 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
                 "action": "stats", "project_id": id, "ledger": "absent", "writes": false,
                 "now": null, "open": 0, "closed": 0,
                 "waiting_to_land": {"count": 0, "oldest_age_secs": null, "cards": []},
+                "landed_open_criteria": {"count": 0, "cards": []},
                 "ended_reservations": [], "ended_auditors": [], "decisions": [],
                 "proposals": [], "needs_a_hand": {"count": 0, "first": null}, "unread": [],
             }));
@@ -552,14 +582,15 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
     let have_open = open.is_some() && counted.is_some();
     let open_set = open.unwrap_or_default();
 
-    let waiting = if have_open {
+    let (waiting, landed_open) = if have_open {
         part(
             "waiting_to_land",
             &mut unread,
-            waiting_to_land(conn, &open_set, now),
+            waiting_to_land(project, conn, &open_set, now),
         )
+        .unzip()
     } else {
-        None
+        (None, None)
     };
     let ended = if have_open {
         part(
@@ -594,6 +625,15 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
         json!({
             "count": cards.len(),
             "oldest_age_secs": cards.iter().map(|(_, _, age)| *age).max(),
+            "cards": cards.iter().map(|(card_id, head, age)| json!({
+                "card": input::card_name(*card_id), "card_id": card_id,
+                "head": head, "age_secs": age,
+            })).collect::<Vec<_>>(),
+        })
+    });
+    let landed_json = landed_open.as_ref().map(|cards| {
+        json!({
+            "count": cards.len(),
             "cards": cards.iter().map(|(card_id, head, age)| json!({
                 "card": input::card_name(*card_id), "card_id": card_id,
                 "head": head, "age_secs": age,
@@ -702,6 +742,7 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
         "action": "stats", "project_id": id, "ledger": "ready", "writes": false,
         "now": now, "open": open_count, "closed": closed_count,
         "waiting_to_land": waiting_json,
+        "landed_open_criteria": landed_json,
         "ended_reservations": ended_json,
         "ended_auditors": auditors_json,
         "decisions": decisions_json,

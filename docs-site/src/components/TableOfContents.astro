@@ -1,32 +1,10 @@
 ---
-// The right sidebar's "On this page" table of contents, followed by the 모두의AI logo that
-// every page carries in this column (user review, C-686: moved here from the footer).
-// The default component reads `Astro.locals.starlightRoute`, which overrides receive too.
+// The right sidebar's "On this page" table of contents, as Starlight renders it. The 모두의AI
+// logo no longer sits under it: it shows once per page, in the footer (C-881, user review
+// 2026-12-08: the logo under the contents and the one in the footer read as two logos).
+// This pass-through stays only because astro.config.mjs still names it; that file is held by
+// another open card, so the override and its config line go together in a later change.
 import Default from '@astrojs/starlight/components/TableOfContents.astro';
-// Plain <img> elements of the imported files, so the build serves the source bytes
-// unchanged. The wide logo has an opaque white background and serves the light theme; the
-// dark theme gets the white logo on a transparent background. One logo shows at a time:
-// Starlight's classes hide the other by the theme set on <html>.
-import logoLight from '../assets/moai-logo-4-WH.png';
-import logoDark from '../assets/moai-logo-wh.png';
 ---
 
 <Default />
-
-{/* `class` stays the first attribute (the built markup is checked); the block is not indexed. */}
-<div class="moai-aside-logo" data-pagefind-ignore>
-	<img
-		class="moai-logo-light dark:sl-hidden"
-		src={logoLight.src}
-		width={logoLight.width}
-		height={logoLight.height}
-		alt="모두의AI"
-	/>
-	<img
-		class="moai-logo-dark light:sl-hidden"
-		src={logoDark.src}
-		width={logoDark.width}
-		height={logoDark.height}
-		alt="모두의AI"
-	/>
-</div>

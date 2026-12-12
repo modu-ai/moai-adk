@@ -1,12 +1,14 @@
 ---
 title: 명령어
-description: 도움말 그룹별 전체 moai 명령어, 도움말 목록에서 옮겨 적음. 어느 페이지가 무엇을 설명하는지의 색인도 함께.
+description: 도움말 목록에서 옮겨 적은, 도움말 그룹별 전체 moai 명령어와 어느 페이지가 무엇을 설명하는지의 색인.
 sidebar:
   order: 2
-source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
+source_blob: "8b80e134f7b9599df59b1d6546e4457722ee5d91"
 ---
 
-이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다(같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 함께 살아 있어, 페이지와 도움말이 어긋날 수 없습니다). 명령어의 옵션과 예제는 `moai <command> --help`로 보세요. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 그리고 `moai --help`에 있습니다.
+이 페이지는 전체 명령어 목록입니다. `moai help --all`이 출력하는 것과 정확히 같은 그룹으로 묶여 있습니다. 같은 목록이 저장소의 `tests/fixtures/help/all.txt`에 플레이스홀더 버전으로 들어 있어서, 이 페이지와 도움말이 어긋날 수 없습니다. 명령어의 옵션과 예제는 `moai <command> --help`에서 볼 수 있습니다. `moai cc`와 `moai glm`은 세션을 시작합니다. 실행 옵션은 [세션](/ko/setup/sessions/)과 `moai --help`에 있습니다.
+
+프로젝트, 레인과 리더, 내부 그룹의 일부 명령어는 GitHub를 읽거나 씁니다(`claim-*`, `queue-*`, `gate-*`, `pr-*`, `audit-gate`, `forge-*`, `labels-*`, `card-import-*`, `card-summary-*`). GitHub는 카드 장부가 아닙니다. 카드 장부는 로컬(`moai card`)에 있고, GitHub는 릴리스와 CI, 릴리스 게이트를 맡습니다. 이 명령어들이 다루는 풀 리퀘스트는 릴리스 풀 리퀘스트입니다. 자세한 내용은 [GitHub](/ko/reference/github/)을 참고하세요.
 
 ## 시작
 
@@ -23,16 +25,17 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `project-plan` | 프로젝트 프로파일을 미리 봅니다 |
 | `project-apply` | 미리 본 프로젝트 프로파일을 씁니다 |
 | `project-update-plan` | 프로젝트 갱신 전체를 하나의 보기로 미리 봅니다 |
-| `project-update-decline` | 갱신의 선택 단계를 사양하거나 다시 묻습니다 |
+| `project-update-decline` | 갱신의 선택 단계를 거절하거나 다시 묻습니다 |
+| `project-update-keep` | 보류된 단계의 프로젝트 파일을 그대로 두고 표시를 지웁니다 |
 | `project-update-leftovers-apply` | 이전 세대의 잔여물을 백업으로 보관합니다 |
 | `project-update-leftovers-revert` | 보관한 잔여물을 원래대로 돌려 놓습니다 |
 | `work-flow-plan` | 읽기 전용입니다. 통합 브랜치 질문의 증거를 출력합니다 |
 | `language-setup` | 쓰는 언어를 항목별로 고릅니다 |
 | `language-set` | 대화 언어를 HOME에 기록합니다 |
 | `index-build` | 코드 맵 인덱스를 만듭니다 |
-| `check-tree` | 추적되는 MoAI 폴더가 실은 것을 경고합니다 |
+| `check-tree` | 추적되는 MoAI 폴더에 든 것을 경고합니다 |
 | `check` | 변경이 깰 수 있는 검사를 골라 돌립니다 |
-| `ledger-status` | 프로젝트 레저의 상태를 보여 줍니다 |
+| `ledger-status` | 프로젝트 카드 장부의 상태를 보여 줍니다 |
 | `card` | 프로젝트의 로컬 카드를 다룹니다 |
 | `spec` | 프로젝트 SPEC을 쓰고, 검사하고, 나열하고, 보여 주고, 가져가고, 닫습니다 |
 | `docs-inbox` | SPEC의 Docs 절을 가이드 수신함에 씁니다 |
@@ -41,15 +44,15 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `docs-sync` | 빠졌거나 낡은 번역을 보고합니다 |
 | `docs-stamp` | 번역이 만들어진 영어 원본을 기록합니다 |
 | `tdd` | GREEN 동안 RED 검사를 잠그는 TDD 사이클을 기록합니다 |
-| `ledger-export` | 레저 이벤트를 저장소의 레저 ref로 커밋합니다 |
-| `ledger-register-plan` | 프로젝트 레저의 등록을 미리 봅니다 |
-| `ledger-register-apply` | 미리 본 프로젝트 레저를 만듭니다 |
+| `ledger-export` | 카드 장부 이벤트를 저장소의 카드 장부 ref로 커밋합니다 |
+| `ledger-register-plan` | 프로젝트 카드 장부의 등록을 미리 봅니다 |
+| `ledger-register-apply` | 미리 본 프로젝트 카드 장부를 만듭니다 |
 | `card-import-plan` | 호스트의 열린 이슈를 카드로 임포트하는 것을 미리 봅니다 |
 | `card-import-apply` | 호스트의 열린 이슈를 카드로 임포트합니다. 미리 본 집합만 |
 | `card-summary-plan` | 카드가 자기 이슈에 올릴 요약을 미리 봅니다 |
 | `card-summary-apply` | 카드의 요약을 자기 이슈에 한 번 올립니다 |
-| `ledger-recover-plan` | 손상된 프로젝트 레저의 복구를 미리 봅니다 |
-| `ledger-recover-apply` | 미리 본 프로젝트 레저를 복구합니다 |
+| `ledger-recover-plan` | 손상된 프로젝트 카드 장부의 복구를 미리 봅니다 |
+| `ledger-recover-apply` | 미리 본 프로젝트 카드 장부를 복구합니다 |
 | `agents-plan` | CLAUDE.md 관리 절을 미리 봅니다 |
 | `agents-apply` | 미리 본 CLAUDE.md 관리 절을 씁니다 |
 | `generation-plan` | 프로젝트의 생성 에이전트와 스킬 파일을 미리 봅니다 |
@@ -88,7 +91,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `update` | 설치된 패키지에서 MoAI를 갱신합니다 |
+| `update` | MoAI 스킬과 에이전트를 설치하거나 업데이트합니다 |
 | `go-state-plan` | Go 세대 .moai 폴더의 이동을 미리 봅니다 |
 | `go-state-apply` | 미리 본 Go 세대 .moai 폴더를 옮깁니다 |
 | `go-state-revert-plan` | Go 세대 폴더 이동의 되돌리기를 미리 봅니다 |
@@ -104,7 +107,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `home-archive-plan` | 이전 HOME 상태 폴더의 보관을 미리 봅니다 |
 | `home-archive-apply` | 이전 HOME 상태 폴더를 ~/.moai/archive 아래로 보관합니다 |
 | `home-archive-revert` | 이전 HOME 상태 폴더의 보관을 되돌립니다 |
-| `host-wake` | 호스트 어댑터로 웨이크 한 번을 수행합니다 |
+| `host-wake` | 호스트 어댑터로 웨이크를 한 번 수행합니다 |
 | `star-ask` | GitHub 스타를 정중히 요청합니다 |
 | `worktree-move-plan` | 이 클론의 워크트리 이동을 미리 봅니다 |
 | `worktree-move-apply` | 미리 본 워크트리들을 옮깁니다 |
@@ -146,11 +149,11 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `key-set` | 프로바이더 키를 볼트에 저장합니다 |
-| `key-status` | 프로바이더 키를 보여 주지 않고 검증합니다 |
-| `key-remove` | 프로바이더 키를 볼트에서 지웁니다 |
-| `key-use` | 이 프로젝트의 이름 붙은 glm 키를 고릅니다 |
-| `key-which` | 이 폴더에서 시작한 실행이 어느 glm 키를 쓰는지 말해 줍니다 |
+| `key-set` | 프로바이더 키를 저장합니다 |
+| `key-status` | 키를 보여 주지 않고 확인합니다 |
+| `key-remove` | 저장한 키를 지웁니다 |
+| `key-use` | 이 프로젝트의 GLM 키, 또는 이름들의 회전 목록을 묶습니다 |
+| `key-which` | 실행이 어느 키를 가져가는지와 회전의 다음 차례를 말해 줍니다 |
 | `key-list` | 저장된 이름 붙은 glm 키와 그에 연결된 프로젝트를 나열합니다 |
 | `key-helper` | Claude Code에 저장된 프로바이더 키를 출력합니다 |
 | `key-import-plan` | 옛 키 파일의 임포트를 미리 봅니다 |
@@ -163,18 +166,18 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
 | `claude-doctor` | Claude Code가 여러분의 AGENTS.md를 읽는지 검사합니다 |
-| `doctor` | Claude Code 설정의 moai 층을 진단합니다 |
-| `install-inspect` | 설치된 MoAI 바이너리를 보여 줍니다 |
+| `doctor` | Claude Code 설정 중 MoAI 부분을 점검합니다 |
+| `install-inspect` | 설치된 MoAI를 보여 줍니다 |
 | `identity` | 경로가 자기 클론 안에서 어디에 속하는지 보여 줍니다 |
 | `worktree-report` | 워크트리가 쓰는 공간을 보고합니다 |
 | `optimize-plan` | 비울 수 있는 공간을 미리 봅니다 |
 | `baseline-inventory` | 체크아웃의 베이스라인 사실을 나열합니다 |
-| `improve-signals` | 프로젝트의 관찰된 문제를 세어진 클래스로 읽습니다 |
+| `improve-signals` | 프로젝트의 관찰된 문제를 개수를 센 클래스로 읽습니다 |
 | `improve-plan` | 프로젝트 스킬이나 에이전트 파일의 교훈을 계획합니다 |
 | `improve-note` | 관찰된 문제 하나를 프로젝트 노트 파일에 덧붙입니다 |
 | `improve-eval` | 기록된 실행을 평가 케이스와 비교해 판정합니다 |
 | `improve-apply` | 저장해 둔 교훈 계획을 대상 파일에 적용합니다 |
-| `improve-revert` | 적용된 교훈 적용 하나를 리시트로 되돌립니다 |
+| `improve-revert` | 적용된 교훈 라운드 하나를 그 `receipt`로 되돌립니다 |
 
 ## 레인과 리더
 
@@ -184,7 +187,7 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `claim-verify` | 커밋이나 푸시 전에 클레임 소유를 검사합니다 |
 | `claim-timeout-check` | 클레임의 세 가지 타임아웃 인수 조건을 검사합니다 |
 | `claim-expired` | 리스가 끝난 열린 클레임을 나열합니다 |
-| `audit-claim-stale` | 닫힌 풀 리퀘스트에 남은 감사 예약을 나열합니다 |
+| `audit-claim-stale` | 닫힌 풀 리퀘스트에 남은 리뷰 예약을 나열합니다 |
 | `claim-show` | 작업의 현재 클레임 기록을 보여 줍니다 |
 | `claim-release` | 활성 클레임을 취소로 닫습니다 |
 | `claim-handoff` | 클레임을 다른 세션에 넘깁니다 |
@@ -235,18 +238,18 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `worktree-apply` | 미리 본 클레임 워크트리를 만듭니다 |
 | `pr-body-render` | 클레임의 풀 리퀘스트 본문을 렌더링합니다 |
 | `pr-confirm` | 풀 리퀘스트의 확인을 기록합니다 |
-| `audit-claim` | 하나의 풀 리퀘스트 헤드 감사를 예약합니다 |
-| `audit-verdict-line` | 감사한 헤드의 판정 첫 줄을 출력합니다 |
-| `audit-gate` | PR 헤드가 자기 티어에 필요한 감사를 갖췄는지 판정합니다 |
+| `audit-claim` | 하나의 풀 리퀘스트 헤드의 리뷰를 예약합니다 |
+| `audit-verdict-line` | 리뷰한 헤드의 판정 첫 줄을 출력합니다 |
+| `audit-gate` | PR 헤드가 자기 티어에 필요한 리뷰를 갖췄는지 판정합니다 |
 | `release-audit-summary` | 릴리스 범위의 판정을 하나의 PR 코멘트로 모읍니다 |
 | `trailers` | 커밋의 아이덴티티 트레일러를 출력합니다 |
-| `trailer-check` | 트레일러가 빠졌거나 모양이 틀린 커밋을 보고합니다 |
+| `trailer-check` | 트레일러가 빠졌거나 형식이 틀린 커밋을 보고합니다 |
 | `bundle` | READY 헤드들로 NeXT-Flow 번들을 조립합니다 |
 | `build-number` | 다음 설치 빌드 번호를 내어 줍니다 |
-| `audit-clone-plan` | 독립 감사 클론을 미리 봅니다 |
-| `audit-slot` | 레인의 빌드를 물려받는 감사 슬롯을 다룹니다 |
-| `audit-prep` | 카드의 감사 슬롯을 헤드 하나에서 준비하고 한 번 빌드합니다 |
-| `audit-done` | 카드의 감사 슬롯을 끝내고 내어 줍니다 |
+| `audit-clone-plan` | 독립 리뷰 클론을 미리 봅니다 |
+| `audit-slot` | 레인의 빌드를 물려받는 리뷰 슬롯을 다룹니다 |
+| `audit-prep` | 카드의 리뷰 슬롯을 헤드 하나에서 준비하고 한 번 빌드합니다 |
+| `audit-done` | 카드의 리뷰 슬롯을 끝내고 내어 줍니다 |
 | `labels-check` | 규칙을 깨는 이슈 라벨을 보고합니다 |
 | `decision-due` | 번들의 답 없는 결정을 분류합니다 |
 | `decision-file-check` | 결정 번들 파일 하나를 검사합니다 |
@@ -267,14 +270,14 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
-| `review-package` | 감사의 리뷰 패키지를 만듭니다 |
+| `review-package` | 리뷰 패키지를 만듭니다 |
 | `review-check` | 리뷰 발견을 올리기 전에 검사합니다 |
 | `repo-scans` | 머지가 돌려야 하는 저장소 전체 스캔 검사를 나열합니다 |
 | `pr-self-audit-check` | 풀 리퀘스트 본문의 Self-Audit 절을 검사합니다 |
 | `flake-classify` | CI 로그 두 개에서 flaky 검사를 분류합니다 |
 | `flake-record` | 분류된 flaky 검사를 그 이슈에 기록합니다 |
-| `audit-delta` | 부모 둘짜리 머지와 그 재생을 비교합니다 |
-| `audit-reduce` | 후보 하나의 독립 감사를 돌립니다 |
+| `audit-delta` | 부모가 둘인 머지와 그 재생을 비교합니다 |
+| `audit-reduce` | 후보 하나의 독립 리뷰를 돌립니다 |
 | `parity-check` | 템플릿과 그 생성 파일을 비교합니다 |
 | `plan-admit` | 계획을 실행에 받아들입니다 |
 | `run-verify` | 실행이 고정해 둔 검증을 다시 검사합니다 |
@@ -284,26 +287,26 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | 명령어 | 한 줄 도움말 |
 | --- | --- |
 | `statusline` | Claude Code 상태 줄을 렌더링합니다 |
-| `hook-receipt` | 훅 리시트 줄 하나를 기록합니다 |
+| `hook-receipt` | 훅 `receipt` 줄 하나를 기록합니다 |
 | `hook-dispatch` | 한 호스트의 MoAI 훅 의무 하나를 돌립니다 |
 | `manifest-merge-driver` | 스킬 소스 매니페스트의 git 머지 드라이버입니다 |
 | `skill-manifest` | 스킬 패키지의 소스 매니페스트를 검사하거나 다시 씁니다 |
 | `forge-read` | GitHub 이슈와 코멘트를 작업으로 읽습니다 |
-| `forge-links-probe` | GitHub 서브이슈와 의존성 API를 살핍니다 |
+| `forge-links-probe` | GitHub 서브이슈와 의존성 API를 살펴봅니다 |
 | `forge-report` | 실행의 보고 코멘트를 만들거나 갱신합니다 |
-| `forge-audit-status` | 감사 커밋 상태를 SHA에 올립니다 |
+| `forge-audit-status` | 리뷰 커밋 상태를 SHA에 올립니다 |
 | `index-query` | 코드 맵 인덱스를 질의합니다 |
 | `atlas-map` | 코드 맵을 보여 줍니다 |
-| `atlas-graph` | 심볼 하나에서 코드 그래프를 걸어 내려갑니다 |
+| `atlas-graph` | 심볼 하나에서 코드 그래프를 따라 탐색합니다 |
 | `atlas-tag-scan` | MOAI와 MX 태그 마커를 스캔합니다 |
 | `search` | 경로와 심볼, 텍스트를 검색합니다 |
 | `context-bundle` | 파일 범위를 다이제스트와 함께 묶습니다 |
 | `context-verify` | 묶음의 범위를 파일과 다시 비교합니다 |
 | `decision-record` | 실행에 결정 기록 하나를 덧붙입니다 |
-| `cost-report` | 실행 리시트의 비용 항목을 합산합니다 |
+| `cost-report` | 실행 `receipt`의 비용 항목을 합산합니다 |
 | `snapshot-describe` | 프로젝트의 HEAD와 추적 변경을 기술합니다 |
-| `package-inspect` | 스킬 패키지의 다이제스트를 살핍니다 |
-| `package-resolve` | 프로젝트가 어느 스킬 패키지를 쓰는지 풀어 봅니다 |
+| `package-inspect` | 스킬 패키지의 다이제스트를 보여 줍니다 |
+| `package-resolve` | 프로젝트가 어느 스킬 패키지를 쓰는지 찾습니다 |
 | `project-skill-plan` | moai 스킬의 프로젝트 사본을 미리 봅니다 |
 | `project-skill-apply` | moai 스킬을 프로젝트로 복사합니다 |
 | `project-skill-revert` | 프로젝트 스킬 사본 하나를 되돌립니다 |
@@ -315,9 +318,9 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 | `worktree-gc-apply` | 미리 본 워크트리를 제거하거나 축소합니다 |
 | `worktree-remove-plan` | 지울 수 있는 워크트리를 미리 봅니다 |
 | `worktree-remove-apply` | 확인한 워크트리를 지웁니다 |
-| `branch-gc-plan` | 머지되어 쓸모없어진 로컬 브랜치의 삭제를 미리 봅니다 |
+| `branch-gc-plan` | 머지되어 더 쓰지 않는 로컬 브랜치의 삭제를 미리 봅니다 |
 | `branch-gc-apply` | 미리 본 로컬 브랜치를 지웁니다 |
-| `worktree-slot` | seed의 빌드 출력으로 따뜻하게 시작하는 고정 워크트리 슬롯입니다 |
+| `worktree-slot` | seed의 빌드 출력으로 워밍업된 상태에서 시작하는 고정 워크트리 슬롯입니다 |
 | `worktree-new` | 기본 체크아웃에 레인 워크트리를 만들고 검증합니다 |
 | `worktree-install-plan` | 범위를 정해 둔 패키지 설치를 미리 봅니다 |
 | `hygiene-plan` | 보관 폴더로 옮길 수 있는 것을 미리 봅니다 |
@@ -326,15 +329,13 @@ source_blob: "f5067ce3164167095f9dbbe15ea575148a1f4e9e"
 
 ## 어느 페이지가 무엇을 설명하나
 
-그룹들은 이 가이드의 페이지들에 대응합니다:
-
 | 그룹 | 설명하는 페이지 |
 | --- | --- |
-| 시작 | [세션](/ko/setup/sessions/): 실행 옵션, 역할, 세션 이름 |
-| 프로젝트 | [프로젝트 설정](/ko/workflow/project-setup/) (project, agents, generation, language), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (spec, tdd), [카드](/ko/workflow/cards/) (card, ledger, card-import, card-summary), [문서](/ko/workflow/docs/) (docs), [Claude Code와 git 설정](/ko/setup/host-settings/) (claude-settings, secret-deny, hooks, git-hooks, go-hooks, go-settings, agents-merge, claude-md), [GitHub](/ko/reference/github/) (github, project-ci, labels), [검사](/ko/workflow/verify/) (check, project-check), [코드 인덱스와 검색](/ko/setup/code-map/) (index-build), [문제 진단](/ko/help/diagnose/) (check-tree) |
-| 업데이트와 이동 | [업데이트와 복구](/ko/setup/update/) (update, update-plan, update-apply, recovery, apply-recover), [Go 세대에서 옮기기](/ko/start/migrate-from-go/) (go-state, go-residue, home-state, home-retire, home-archive, layout, migrate, skills-legacy, host-wake), [정리](/ko/help/cleanup/) (cleanup, tidy, reports-move), [워크트리](/ko/setup/worktrees/) (worktree-move), [설치](/ko/start/install/) (bin-names) |
+| 시작 | [세션](/ko/setup/sessions/) — 실행 옵션, 역할, 세션 이름 |
+| 프로젝트 | [프로젝트 설정](/ko/workflow/project-setup/) (project, agents, generation, language), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (spec, tdd), [카드](/ko/workflow/cards/) (card, ledger, card-import, card-summary), [문서](/ko/workflow/docs/) (docs), [Claude Code와 git 설정](/ko/setup/host-settings/) (claude-settings, secret-deny, hooks, git-hooks, go-hooks, go-settings, agents-merge), [Go 세대에서 옮기기](/ko/start/migrate-from-go/) (claude-md), [GitHub](/ko/reference/github/) (github, project-ci, labels), [검사](/ko/workflow/verify/) (check, project-check), [코드 인덱스와 검색](/ko/setup/code-map/) (index-build), [문제 진단](/ko/help/diagnose/) (check-tree) |
+| 업데이트와 이동 | [업데이트와 복구](/ko/setup/update/) (update, update-plan, update-apply, recovery, apply-recover), [Go 세대에서 옮기기](/ko/start/migrate-from-go/) (go-state, go-residue, home-state, home-retire, home-archive, layout, migrate, skills-legacy), [정리](/ko/help/cleanup/) (cleanup, tidy, reports-move), [워크트리](/ko/setup/worktrees/) (worktree-move) |
 | 키 | [키와 모델](/ko/setup/keys-and-models/) |
-| 진단 | [문제 진단](/ko/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, optimize-plan, improve), [워크트리](/ko/setup/worktrees/) (worktree-report), [설치](/ko/start/install/) (install-inspect) |
-| 레인과 리더 | [리더와 레인 세션](/ko/workflow/team/) (leader, lane, dispatch, message, decision, goal, session, usage-limit, host-wake, flow), [리뷰와 머지](/ko/workflow/review-and-merge/) (audit-claim, audit-gate, audit-slot, audit-clone-plan, release-audit-summary, trailers, bundle, gate, build-number), [GitHub](/ko/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [워크트리](/ko/setup/worktrees/) (worktree-plan, worktree-apply), [검사](/ko/workflow/verify/) (heavy-slot, scope-check) |
-| 검사 | [검사](/ko/workflow/verify/) (repo-scans, pr-self-audit-check, flake, parity-check, plan-admit, run-verify), [리뷰와 머지](/ko/workflow/review-and-merge/) (review-package, review-check, audit-delta, audit-reduce) |
-| 내부 | [코드 인덱스와 검색](/ko/setup/code-map/) (index-query, atlas, search, context), [파일과 폴더](/ko/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (archive, plan-admit), [워크트리](/ko/setup/worktrees/) (worktree-gc, worktree-remove, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [정리](/ko/help/cleanup/) (hygiene), [Claude Code와 git 설정](/ko/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [문제 진단](/ko/help/diagnose/) (snapshot-describe), [리뷰와 머지](/ko/workflow/review-and-merge/) (cost-report) |
+| 진단 | [문제 진단](/ko/help/diagnose/) (doctor, claude-doctor, identity, baseline-inventory, improve), [정리](/ko/help/cleanup/) (optimize-plan), [워크트리](/ko/setup/worktrees/) (worktree-report), [설치](/ko/start/install/) (install-inspect) |
+| 레인과 리더 | [리더와 레인 세션](/ko/workflow/team/) (leader, lane, goal, session, flow), [세션](/ko/setup/sessions/) (usage-limit), [리뷰와 머지](/ko/workflow/review-and-merge/) (audit-claim, audit-gate, release-audit-summary, trailers, bundle, gate), [GitHub](/ko/reference/github/) (claim, queue, close-check, card-times, wait, pr, effect, labels-check), [검사](/ko/workflow/verify/) (heavy-slot), [설치](/ko/start/install/) (build-number) |
+| 검사 | [검사](/ko/workflow/verify/) (repo-scans, flake, parity-check, run-verify), [SPEC과 TDD](/ko/workflow/spec-and-tdd/) (plan-admit), [리뷰와 머지](/ko/workflow/review-and-merge/) (review-package, review-check) |
+| 내부 | [코드 인덱스와 검색](/ko/setup/code-map/) (index-query, atlas, search, context), [파일과 폴더](/ko/reference/files/) (package, project-skill, skill-manifest, manifest-merge-driver), [워크트리](/ko/setup/worktrees/) (worktree-gc, branch-gc, worktree-slot, worktree-new, worktree-install-plan), [정리](/ko/help/cleanup/) (hygiene), [Claude Code와 git 설정](/ko/setup/host-settings/) (statusline, hook-receipt, hook-dispatch), [문제 진단](/ko/help/diagnose/) (snapshot-describe), [검사](/ko/workflow/verify/) (cost-report) |

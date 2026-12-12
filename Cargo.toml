@@ -1,11 +1,11 @@
 [package]
 name = "moai"
-version = "2026.11.0-rc.1"
+version = "4.0.0"
 edition = "2021"
 publish = false
 # Package metadata (Issue #2500, #2435 decision 5-A). Each value restates LICENSE or the README
-# opening sentence and Facts block; tests/cargo_metadata_test.py keeps them equal.
-description = "MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code and Codex through a single shared moai skill, with GitHub Issues as the work ledger."
+# opening sentence and Facts block; tests/cargo_manifest_facts.rs keeps them equal.
+description = "MoAI ADK is an open-source development kit that runs one workflow (read → plan → run → verify → audit → sync) inside Claude Code through a single shared moai skill, with local cards (moai card) as the work ledger. Version 4 is a rewrite in Rust."
 license = "Apache-2.0"
 repository = "https://github.com/modu-ai/moai-adk"
 homepage = "https://adk.mo.ai.kr"
@@ -62,6 +62,11 @@ flate2 = { version = "=1.1.10", default-features = false, features = ["rust_back
 [target.'cfg(unix)'.dependencies]
 # Already locked transitively; O_NONBLOCK prevents FIFO opens from waiting.
 libc = "=0.2.189"
+
+[target.'cfg(windows)'.dependencies]
+# The heavy slot's free-disk check on Windows (SPEC use in src/worktree_slot.rs): version and
+# features are chosen inside the versions the lock already carries, so no lock change.
+windows-sys = { version = "=0.59.0", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 # Dev and test builds keep only line tables in their debug info (user decision 2026-11-21):
 # backtraces still carry file names and line numbers, while variable and type info is dropped,

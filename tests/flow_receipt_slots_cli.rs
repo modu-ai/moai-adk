@@ -29,7 +29,16 @@ fn source_text(rel: &str) -> String {
 
 fn temp_home() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
-    let path = fs::canonicalize(dir.path()).unwrap();
+    // The real path without the Windows verbatim `\\?\` prefix: the product keys its state
+    // file by the plain spelling of the config folder (C-986), so the digest this file takes
+    // of `<home>/.claude` must be of that spelling too.
+    let real = fs::canonicalize(dir.path()).unwrap();
+    let path = match real.to_str() {
+        Some(text) if !text.starts_with(r"\\?\UNC\") => {
+            PathBuf::from(text.strip_prefix(r"\\?\").unwrap_or(text))
+        }
+        _ => real,
+    };
     (dir, path)
 }
 

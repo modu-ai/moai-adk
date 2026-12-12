@@ -798,7 +798,7 @@ mod tests {
     const BRANCH: &str = "integ";
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         cmd.arg("-C").arg(dir).args([
             "-c",
             "user.name=fixture",

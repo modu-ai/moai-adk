@@ -712,12 +712,17 @@ fn run_hook(
                 .stderr(Stdio::piped());
             let mut child = cmd.spawn().expect("spawn hook");
             use std::io::Write;
-            child
+            // A hook that ends before it has read its stdin makes the write fail with a broken
+            // pipe; that is no failure of the run, whose verdict is the exit code and the output.
+            // Any other error is.
+            if let Err(e) = child
                 .stdin
                 .as_mut()
                 .expect("stdin")
                 .write_all(text.as_bytes())
-                .expect("write stdin");
+            {
+                assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "write stdin: {e}");
+            }
             let out = child.wait_with_output().expect("wait");
             (
                 out.status.code().unwrap_or(-1),
@@ -735,6 +740,23 @@ fn run_hook(
             )
         }
     }
+}
+
+/// A hook that ends before it has read its whole stdin is judged by its exit code and output: the
+/// helper's write fails with a broken pipe when the hook is already gone, and only that error is
+/// no failure (a release Linux run failed `hook_text_pre_push_passes_a_delete_and_an_absent_moai`
+/// on it, while the hook's verdict was right).
+#[test]
+fn run_hook_judges_a_hook_that_ends_before_reading_its_stdin() {
+    let dir = tempfile::TempDir::new().expect("temp dir");
+    let hook = dir.path().join("hook");
+    fs::write(&hook, "#!/bin/sh\necho verdict >&2\nexit 3\n").expect("write hook");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("chmod");
+    // More than a pipe holds, so the write is still going when the hook ends.
+    let big = "x".repeat(1 << 20);
+    let (code, stderr, _) = run_hook(&hook, dir.path(), &common::git::path_env(), &[], Some(&big));
+    assert_eq!(code, 3);
+    assert_eq!(stderr.trim(), "verdict");
 }
 
 #[test]
@@ -909,7 +931,7 @@ fn hook_text_pre_push_passes_a_delete_and_an_absent_moai() {
     let (code, stderr, _stdout) = run_hook(
         &hook,
         &root,
-        "/usr/bin:/bin",
+        &common::git::path_env(),
         &[],
         Some(&format!("refs/heads/main {some} refs/heads/main {zeros}\n")),
     );
@@ -929,7 +951,21 @@ fn hook_text_pre_push_passes_a_delete_and_an_absent_moai() {
 fn lifecycle_a_linked_worktree_plans_the_common_hooks_folder_and_the_hook_fires() {
     let (_dir, root) = make_repo();
     // A linked worktree needs one commit; `NeXT` is the branch the guard record names.
-    common::git::git_ok(&root, &["commit", "--allow-empty", "-m", "init"]);
+    // The shared runner has no author identity of its own; a runner without a global one and
+    // without a dotted host name cannot commit otherwise.
+    common::git::git_ok(
+        &root,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
     common::git::git_ok(&root, &["branch", "NeXT"]);
     let linked = root.parent().expect("repo parent").join("linked-wt");
     common::git::git_ok(

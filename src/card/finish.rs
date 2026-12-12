@@ -166,6 +166,14 @@ pub(super) fn parse_met(entries: &[String]) -> Result<Vec<(i64, String)>> {
     Ok(met)
 }
 
+/// What a refusal of a repository-changing card tells the person who has no landing to give: the
+/// route that already closes a card that ended with no commit of its own (`finish` reads it
+/// through `pass_verdict_reviewer`). It names the route and changes no rule.
+const NO_COMMIT_ROUTE: &str =
+    "; a card with no commit of its own closes on --evidence-note once a \
+     session other than its authors has recorded a pass verdict whose head equals its base inside \
+     the integration branch (`card verdict --head <tip> --base <tip> --verdict pass`)";
+
 /// The evidence of a card that changes the repository: a landing that git proves, or, off an
 /// NeXT-Flow profile, the merged pull request link the card already has. An explicit `--head` comes
 /// first, then a merged link, then the newest head `card landed` recorded. On a NeXT-Flow profile
@@ -205,16 +213,16 @@ fn landing_evidence(
                 .map_err(sql_err)?;
             recorded.ok_or_else(|| {
                 if mflow {
-                    unchanged(
+                    unchanged(format!(
                         "no landing is recorded for the card (`card landed` after the merge, or \
                          give the landed commit as --head <sha>); a merged pull request link alone \
-                         does not close a card on a NeXT-Flow profile",
-                    )
+                         does not close a card on a NeXT-Flow profile{NO_COMMIT_ROUTE}"
+                    ))
                 } else {
-                    unchanged(
+                    unchanged(format!(
                         "no landing is recorded for the card: give the landed commit as --head \
-                         <sha>, or link its merged pull request",
-                    )
+                         <sha>, or link its merged pull request{NO_COMMIT_ROUTE}"
+                    ))
                 }
             })?
         }
@@ -455,9 +463,16 @@ pub fn finish(
                 ("--evidence-note", req.evidence_note),
             ] {
                 if given.is_some() {
+                    // Only the note has a route for a card with no commit of its own; the
+                    // report does not.
+                    let route = if option == "--evidence-note" {
+                        NO_COMMIT_ROUTE
+                    } else {
+                        ""
+                    };
                     return Err(unchanged(format!(
                         "{option} is for a research or audit card; a `{kind}` card changes the \
-                         repository and closes on a landing (--head)"
+                         repository and closes on a landing (--head){route}"
                     )));
                 }
             }

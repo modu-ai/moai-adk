@@ -21,7 +21,9 @@
       "--effort",
       "medium"
     ],
-    "env_keys": [],
+    "env_keys": [
+      "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"
+    ],
     "notes": [],
     "host_loaded": false,
     "executed": false

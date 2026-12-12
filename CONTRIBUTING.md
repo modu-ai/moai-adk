@@ -2,7 +2,7 @@
 
 Thank you for your interest in MoAI ADK. Anyone can contribute: bug reports, questions, documentation fixes and code are all welcome.
 
-This guide is for the Rust release candidate on the `v2026.11.0` branch. The Go 3.x generation lives on `main` and has its own guide there; please base work for the release candidate on `v2026.11.0`.
+This guide is for MoAI ADK v4, the Rust generation. No v4 release has been published yet. The Go 3.x generation lives on `main` and has its own guide there; please base v4 work on the `v4` branch.
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -26,7 +26,7 @@ git clone https://github.com/<your-account>/moai-adk.git
 cd moai-adk
 git remote add upstream https://github.com/modu-ai/moai-adk.git
 git fetch upstream
-git checkout -b <your-branch> upstream/v2026.11.0
+git checkout -b <your-branch> upstream/v4
 cargo fetch --locked
 ```
 
@@ -39,16 +39,15 @@ You need Git and [rustup](https://rustup.rs/) — the toolchain version is pinne
 ```sh
 git clone https://github.com/modu-ai/moai-adk.git
 cd moai-adk
-git checkout v2026.11.0
+git checkout v4
 cargo build --release --locked
 ./target/release/moai --version
 ```
 
-The last line should print `moai 2026.11.0-rc.1 (rust)`. Put the built binary somewhere on your PATH, or run it by path until you do. These steps were measured on 2026-11-14 on macOS 27.0.1 (arm64) with an empty Cargo home, at branch commit `0e9ad36fc4`; the release build took about 1 minute 26 seconds after the crate download, into an empty build folder on a heavily loaded machine. Other platforms were not tried with these exact steps.
-
+The last line should print `moai 4.<yearweek>.0-dev (rust)`: `4` is the HeadVer head, the next number is the ISO week of the build, and `-dev` marks a development build, which no release is. Put the built binary somewhere on your PATH, or run it by path until you do.
 ## The check set
 
-Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — CI (`ci`) runs the same file, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest `v2026.11.0` tip on `origin` in a temporary worktree, so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
+Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — a release run (below) runs the same file on each platform, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest tip of the integration branch on `origin` in a temporary worktree (name it with `LOCAL_CHECK_BASE_BRANCH=v4`), so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
 
 The script runs exactly these steps, in this order:
 
@@ -63,7 +62,7 @@ python3 -m unittest discover -v -s tests -p '*_test.py'
 git diff --check <base>...<head>
 ```
 
-The Python tests need PyYAML; CI runs them with Python 3.12 and `PyYAML==6.0.2` (`python -m pip install "PyYAML==6.0.2"`). CI runs the same check set on every pull request to `v2026.11.0` and on every push to the branch, so each change is checked again there.
+The Python tests need PyYAML; CI runs them with Python 3.12 and `PyYAML==6.0.2` (`python -m pip install "PyYAML==6.0.2"`). CI does not run on an ordinary push or pull request: it runs once for a release, when a maintainer pushes a `release/v{head}.{yearweek}.{n}` branch, and then runs this check set and a build on Linux, macOS and Windows. A pull request to `v4` runs only the audit gate and the protected-check guard, so run the check set yourself before you open it.
 
 Rules that apply to every change:
 
@@ -91,7 +90,7 @@ After you bring a translated page back in line with its source, record the page 
 
 ## Commits and pull requests
 
-- **Target branch:** `v2026.11.0`.
+- **Target branch:** `v4`.
 - **Link the Issue with `Refs #<number>`** in the pull request description. Please do not use closing keywords such as `Closes` or `Fixes`; maintainers close Issues after integration.
 - **Commit messages:** a short imperative summary line, Conventional Commits style is welcome (`fix: …`, `docs: …`, `feat(scope): …`), followed by a body that explains why.
 - **Keep the pull request focused** on one Issue. Unrelated cleanups belong in their own pull request.
@@ -105,9 +104,9 @@ You do **not** need to use the internal pull request template, claim comments, c
 MoAI ADK is developed with coding-agent sessions that follow the same workflow the kit provides. Your pull request joins that flow like this:
 
 1. **Claim on your behalf.** A maintainer records a claim for your work on the linked Issue, so that no agent session starts the same work.
-2. **CI approval.** For a first-time contributor, GitHub holds the workflow run of a pull request from a fork until a maintainer approves it. After approval, `ci` runs the check set. It runs with read-only permissions and no secrets.
+2. **No test run on the pull request.** A pull request to `v4` starts only `audit-gate` and `check-guard`; the check set runs once for a release, not for a pull request (see above). The evidence for your change is the check set you ran yourself, with its real output in the pull request description.
 3. **Independent audit.** A reviewer session that did not write the change audits the exact head commit against the Issue, the diff and the evidence. It posts a verdict on the pull request, either PASS or FAIL. A FAIL lists what to fix.
-4. **Merge gate.** The branch ruleset requires three checks before merge: `ci`, `check-guard` and the `moai/audit` commit status on the audited head. The `audit-gate` check (`.github/workflows/audit-gate.yml`) reads the audit verdict comments on the pull request and posts the `moai/audit` status itself — success on PASS, failure otherwise — so no status is posted by hand; a verdict posted after the gate ran is picked up when the gate job is re-run. The `check-guard` check (`.github/workflows/check-guard.yml`) refuses a pull request that changes the repository's protected check files unless the pull request body declares `audit-tier: 2`. The ruleset does not require the branch to be up to date: a branch without conflicts and without a file that both sides changed merges as it is, without an update that would invalidate its audit. Otherwise the branch takes the latest integration branch once, and the new head needs its CI and a new audit.
+4. **Merge gate.** The branch ruleset requires status checks before merge, among them `check-guard` and the `moai/audit` commit status on the audited head. The `audit-gate` check (`.github/workflows/audit-gate.yml`) reads the audit verdict comments on the pull request and posts the `moai/audit` status itself — success on PASS, failure otherwise — so no status is posted by hand; a verdict posted after the gate ran is picked up when the gate job is re-run. The `check-guard` check (`.github/workflows/check-guard.yml`) refuses a pull request that changes the repository's protected check files unless the pull request body declares `audit-tier: 2`. The ruleset does not require the branch to be up to date: a branch without conflicts and without a file that both sides changed merges as it is, without an update that would invalidate its audit. Otherwise the branch takes the latest integration branch once, and the new head needs its CI and a new audit.
 5. **New pushes need a new audit.** Any new commit after the verdict invalidates it, and the audit runs again on the new head.
 
 Expect review comments in English or Korean. A response-time target for first replies has not been set yet (**pending maintainer decision**).

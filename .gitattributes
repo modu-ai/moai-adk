@@ -10,3 +10,15 @@ skills/moai/references/source-manifest.json merge=moai-manifest-rs
 # instead of a refresh. The attribute tunes `git diff --check` for this folder only; the
 # same rules apply wherever the tree is checked (local and CI read the same attributes).
 templates/bundle-packs/** whitespace=-blank-at-eol,-blank-at-eof
+
+# SPEC-20261209-windows-stack-crlf REQ-2: text files must check out LF on every host, so the
+# byte comparisons, byte budgets and the embedded package match the stored bytes — the index
+# is LF-only, and a Windows `core.autocrlf` checkout would otherwise hand CRLF bytes to those
+# checks. `eol=lf` wins over a user's `core.autocrlf` for the files git treats as text.
+* text=auto eol=lf
+
+# The Go-snapshot bytes of `templates/bundle-packs/` must stay exactly as committed, or the
+# recorded sha256 entries stop matching, so this line sits after the `*` rule and overrides
+# it for the folder (last match wins). The `whitespace=` entry above still tunes
+# `git diff --check` for this folder.
+templates/bundle-packs/** -text

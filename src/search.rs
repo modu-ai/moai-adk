@@ -117,7 +117,7 @@ fn term_ok(term: &str) -> bool {
 
 /// Tracked files at HEAD, the fallback file list when no generation is published.
 fn tracked_files(root: &Path) -> Vec<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")

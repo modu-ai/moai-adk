@@ -3,7 +3,7 @@
 
 use std::io::IsTerminal as _;
 
-/// Remove a provider key from the vault
+/// Remove a stored key
 ///
 /// Remove a provider's key from the vault (#2393): the current project's entry, the shared
 /// one with `--shared`, or the named glm key of `--name`. Without `--yes` it only reports

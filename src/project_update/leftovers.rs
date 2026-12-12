@@ -346,6 +346,18 @@ fn real_dir(root: &Path, rel: &str) -> bool {
     fs::symlink_metadata(root.join(rel)).is_ok_and(|m| m.is_dir())
 }
 
+/// REQ-6: the earlier state folder asks its question only while it holds an entry — a read
+/// that proves it empty takes it off the survey (an empty `.moai-cli/` an interrupted update
+/// leaves behind must not reopen the update). A folder that cannot be read stays listed
+/// (REQ-7): a blank the survey cannot prove empty is never hidden. An entry that itself
+/// cannot be read is an entry too.
+fn holds_an_entry(dir: &Path) -> bool {
+    match fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(_) => true,
+    }
+}
+
 /// REQ-3 to REQ-6: why a folder cannot be archived, `Ok` when it can.
 fn judge_folder(root: &Path, kind: Kind, rel: &str) -> Result<(), String> {
     if kind == Kind::Aside
@@ -549,7 +561,9 @@ pub fn survey(root: &Path, generation: &str) -> Vec<Item> {
     }
     let mut out = Vec::new();
     let earlier = state_root::EARLIER_PROJECT_DIR;
-    if real_dir(root, earlier) {
+    // The same survey builds the plan and the apply, so one guard keeps the two digests in
+    // step (SPEC-20261210-update-go-settings-no-moai-cli D-3).
+    if real_dir(root, earlier) && holds_an_entry(&root.join(earlier)) {
         out.push(folder_item(root, Kind::Earlier, earlier));
     }
     for name in asides(root) {
@@ -599,8 +613,11 @@ fn entry(item: &Item, shown: &str, digest: &str, others_pending: bool, record: &
     v["kept"] = json!(kept);
     if let Some(sha) = &item.sha256 {
         v["keep"] = json!(declined::decline_argv(shown, &key, sha));
+        // C-863: the record the keep command writes (nothing when it already holds this answer).
+        v["keep_files"] = json!(declined::decline_files(Path::new(shown), kept));
         if kept {
             v["ask_again"] = json!(declined::ask_again_argv(shown, &key));
+            v["ask_again_files"] = json!(declined::ask_again_files(Path::new(shown)));
         }
     }
     match &item.archive {
@@ -726,7 +743,6 @@ mod tests {
         for name in [
             plain.clone(),
             notes.clone(),
-            format!("{prefix}x\ny"),
             format!("{prefix}\u{202e}z"),
             format!("{prefix}a b"),
             format!("{prefix}{}", "a".repeat(MAX_ASIDE_SUFFIX + 1)),
@@ -735,6 +751,13 @@ mod tests {
         }
         let mut want = vec![plain, notes];
         want.sort();
+        // A control character cannot exist in a Windows name (os error 123), so the newline
+        // entry is created on unix only; the listing's plain-name filter is still exercised
+        // everywhere by the direction character, the space and the overlong name (decision 141).
+        #[cfg(unix)]
+        {
+            fs::create_dir(tmp.path().join(format!("{prefix}x\ny"))).unwrap();
+        }
         assert_eq!(asides(tmp.path()), want);
     }
 

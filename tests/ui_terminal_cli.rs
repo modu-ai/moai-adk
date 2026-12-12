@@ -2,9 +2,10 @@
 //!
 //! Each case runs the built binary with stdout on a pseudo terminal, so the terminal branches run
 //! as a user would see them: the banner's shape and color depth by `TERM`, `COLORTERM`,
-//! `NO_COLOR` and `COLUMNS`, and the stdout JSON envelope staying byte-identical between a pipe
-//! and a terminal. Every run uses a temporary HOME. Moved here from the Python module
-//! `ui_tty_test.py` (SPEC-20261120-python-binary-tests-to-rust).
+//! `NO_COLOR` and `COLUMNS`, and the stdout rule (C-943): a pipe keeps the JSON envelope bytes
+//! byte-identical, a terminal speaks to a person — human text on a success, no envelope on an
+//! error — and the exit code is the same on both sides. Every run uses a temporary HOME. Moved
+//! here from the Python module `ui_tty_test.py` (SPEC-20261120-python-binary-tests-to-rust).
 
 #![cfg(unix)]
 
@@ -33,7 +34,7 @@ fn fx() -> Fx {
 
 fn env_of(fx: &Fx, extra: &[(&str, &str)]) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = vec![
-        ("PATH".into(), "/usr/bin:/bin".into()),
+        ("PATH".into(), common::git::path_env()),
         ("HOME".into(), fx.home.display().to_string()),
         ("LANG".into(), "en_US.UTF-8".into()),
     ];
@@ -167,35 +168,45 @@ fn a_bare_run_follows_the_same_shape() {
     );
 }
 
-/// The stdout envelope does not depend on whether stdout is a terminal (D2 §1, §11).
-fn assert_same(f: &Fx, args: &[&str]) {
+/// Success follows the terminal rule (C-943): on a terminal a successful command speaks to a
+/// person, human text with no envelope; a pipe keeps the envelope bytes; the exit code is the
+/// same on both sides.
+#[test]
+fn a_read_only_operation_prints_human_text_on_a_terminal_and_the_envelope_on_a_pipe() {
+    let f = fx();
+    let home = f.home.display().to_string();
+    let args = ["identity", home.as_str()];
     for extra in [
         vec![("TERM", "xterm-256color"), ("COLORTERM", "truecolor")],
         vec![("TERM", "dumb")],
     ] {
         let mut env = vec![("COLUMNS", "120")];
         env.extend(extra.iter().copied());
-        let (piped, pcode) = on_a_pipe(f, args, &env);
-        let (shown, tcode) = on_a_terminal(f, args, &env);
-        assert_eq!(shown, piped, "{args:?} {extra:?}");
-        assert_eq!(tcode, pcode, "{args:?} {extra:?}");
+        let (piped, pcode) = on_a_pipe(&f, &args, &env);
+        let (shown, tcode) = on_a_terminal(&f, &args, &env);
         assert!(
             piped.starts_with("{\"protocol_version\":1,"),
             "{:?}",
             &piped[..piped.len().min(80)]
         );
+        assert!(!shown.contains("{\"protocol_version\":"), "{shown:?}");
+        assert!(
+            !shown.is_empty(),
+            "the terminal carries the human text: {shown:?}"
+        );
+        assert_eq!(tcode, pcode, "{extra:?}");
     }
 }
 
+/// C-805: an error is the one exception: a person's terminal gets no envelope on stdout, a pipe
+/// keeps it, and the exit code is the same.
 #[test]
-fn the_envelope_of_a_read_only_operation_is_the_same_bytes_on_a_terminal() {
+fn a_usage_error_prints_the_envelope_on_a_pipe_and_none_on_a_terminal() {
     let f = fx();
-    let home = f.home.display().to_string();
-    assert_same(&f, &["identity", &home]);
-}
-
-#[test]
-fn the_envelope_of_a_usage_error_is_the_same_bytes_on_a_terminal() {
-    let f = fx();
-    assert_same(&f, &["claim-verify"]);
+    let env = [("TERM", "xterm-256color"), ("COLUMNS", "120")];
+    let (piped, pcode) = on_a_pipe(&f, &["claim-verify"], &env);
+    let (shown, tcode) = on_a_terminal(&f, &["claim-verify"], &env);
+    assert!(piped.starts_with("{\"protocol_version\":1,"), "{piped:?}");
+    assert_eq!(shown, "", "no envelope on the terminal");
+    assert_eq!(tcode, pcode);
 }

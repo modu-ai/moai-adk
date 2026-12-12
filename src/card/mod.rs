@@ -25,7 +25,10 @@
 //! number in one call (`card query`, SPEC-20261126-card-read-queries).
 
 pub mod adopt;
+pub mod auditor_candidates;
 pub mod base_failures;
+pub mod ci_check;
+pub mod ci_check_os;
 pub mod cleanup;
 pub mod command;
 pub mod dispatch;
@@ -45,14 +48,19 @@ pub mod landed;
 pub mod note_terms;
 pub mod offer;
 pub mod orchestrate;
+pub mod overlap;
 pub mod precheck;
 pub mod query;
 pub mod ready_leftovers;
 pub mod ready_receipt;
 pub mod remote_copy;
 pub mod repair;
+pub mod rescue;
+pub mod resume_pick;
 pub mod roles;
+pub mod similar;
 pub mod spec_link;
+pub mod split;
 pub mod stale;
 pub mod stats;
 pub mod submit;

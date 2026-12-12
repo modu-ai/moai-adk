@@ -1,0 +1,54 @@
+# MoAI ADK
+
+> MoAI ADK is an open-source development kit that runs one workflow (read, plan, run, verify, audit, sync) inside Claude Code through a single shared `moai` skill, with local cards (`moai card`) as the work ledger. Version 4 is a rewrite in Rust.
+
+The links below are the English pages. The same pages are published in Korean under `/ko/`, Japanese under `/ja/` and Simplified Chinese under `/zh/`.
+
+## Start
+
+- [What is MoAI-ADK](https://adk.mo.ai.kr/): what it is, why it exists, the workflow it runs, and where to go next
+- [Install](https://adk.mo.ai.kr/start/install/): build v4 from source, the installer scripts, verification and where state lives
+- [First run](https://adk.mo.ai.kr/start/first-run/): the order of a first session
+- [Migrating from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/): move project and home state from the Go generation
+
+## Concepts
+
+- [How MoAI works](https://adk.mo.ai.kr/concepts/how-it-works/): the routes of /moai, the base agents, cards, SPECs and evidence
+- [Agentic Git Flow](https://adk.mo.ai.kr/concepts/agentic-git-flow/): work in parallel, land once
+
+## Workflow
+
+- [Project setup](https://adk.mo.ai.kr/workflow/project-setup/): set a project up and keep its profile up to date
+- [SPEC and TDD](https://adk.mo.ai.kr/workflow/spec-and-tdd/): write a SPEC, get it approved, keep the failing tests locked
+- [Cards](https://adk.mo.ai.kr/workflow/cards/): the local card ledger, from take to landing
+- [Checks](https://adk.mo.ai.kr/workflow/verify/): pick the checks a change can break and record what passed
+- [Review and merge](https://adk.mo.ai.kr/workflow/review-and-merge/): the independent review, the landing and the release pull request
+- [Leader and lane sessions](https://adk.mo.ai.kr/workflow/team/): the coordination window and the lanes
+- [Documentation](https://adk.mo.ai.kr/workflow/docs/): merge SPEC docs into the guide and keep translations in sync
+
+## Setup
+
+- [Sessions](https://adk.mo.ai.kr/setup/sessions/): start sessions with `moai cc` and `moai glm`
+- [Keys and models](https://adk.mo.ai.kr/setup/keys-and-models/): GLM keys and which key a launch uses
+- [Update and recovery](https://adk.mo.ai.kr/setup/update/): update from the installed package and recover
+- [Claude Code and git settings](https://adk.mo.ai.kr/setup/host-settings/): the managed settings, hooks and HOME files
+- [Worktrees](https://adk.mo.ai.kr/setup/worktrees/): one checkout per change
+- [Code index and search](https://adk.mo.ai.kr/setup/code-map/): build and search the code map
+
+## Help
+
+- [Diagnose problems](https://adk.mo.ai.kr/help/diagnose/): setup checks and warnings
+- [Cleanup](https://adk.mo.ai.kr/help/cleanup/): free space with a preview first
+- [Agentic coding tips](https://adk.mo.ai.kr/help/agent-tips/): a parallel-sessions example
+- [Glossary](https://adk.mo.ai.kr/help/glossary/): the vocabulary in short lines
+
+## Reference
+
+- [Commands](https://adk.mo.ai.kr/reference/commands/): every `moai` command by help group
+- [Files and folders](https://adk.mo.ai.kr/reference/files/): where state and generated files live
+- [Status line](https://adk.mo.ai.kr/reference/statusline/): how to read the Claude Code status line
+- [GitHub](https://adk.mo.ai.kr/reference/github/): what `moai` does on GitHub
+
+## Optional
+
+- [Source repository](https://github.com/modu-ai/moai-adk): code, releases and issues

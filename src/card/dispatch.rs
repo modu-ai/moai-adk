@@ -376,6 +376,29 @@ pub fn scope(
                     return Ok(Err(refused));
                 }
             }
+            // C-962 (REQ-1, REQ-4, REQ-5): the widening branch judges the added entries the
+            // same way a take does — a wide glob or a tier 2 floor path without an approved
+            // SPEC is refused before the write.
+            let has_approved = match spec_link::kind_and_spec(tx, card_id)? {
+                Some((kind, Some(id))) => {
+                    let (state, _) =
+                        spec_link::status(project, &input::card_name(card_id), &kind, Some(&id));
+                    state["approved"] == json!(true)
+                }
+                _ => false,
+            };
+            for entry in &new {
+                if take_scope::over_entry_limit(entry, project) {
+                    return Ok(Err(take_scope::wide_glob_refusal("scope", entry)));
+                }
+                if !has_approved && !take_scope::floor_paths(std::slice::from_ref(entry)).is_empty()
+                {
+                    return Ok(Err(take_scope::floor_refusal(
+                        &input::card_name(card_id),
+                        std::slice::from_ref(entry),
+                    )));
+                }
+            }
             if holder.is_some() && (state == "active" || state == "review") {
                 let Some(reason) = reason.as_deref() else {
                     return Ok(Err(format!(
@@ -390,6 +413,17 @@ pub fn scope(
                 touch_card(tx, card_id)?;
                 let rev = card_rev(tx, card_id)?;
                 let overlaps = reservation::overlaps(tx, now, card_id, &widened.added)?;
+                // C-962 (REQ-2, REQ-3): the same human lines a take carries — the overlaps are
+                // not a refusal, and a wide glob the reservation holds is left as it is.
+                let mut warnings = take_scope::overlap_warnings(
+                    &input::card_name(card_id),
+                    &overlaps,
+                    &widened.added,
+                );
+                warnings.extend(take_scope::wide_glob_warnings(
+                    &input::card_name(card_id),
+                    &widened.reservation.write_scope,
+                ));
                 return Ok(Ok(json!({
                     "state": state, "held": true,
                     "generation": widened.reservation.generation,
@@ -397,6 +431,7 @@ pub fn scope(
                     "from": widened.from, "write_scope": widened.reservation.write_scope,
                     "added": widened.added, "reason": reason, "rev": rev,
                     "overlaps": overlaps_json(&overlaps),
+                    "warnings": warnings,
                 })));
             }
             if state != "draft" && state != "ready" {
@@ -447,6 +482,17 @@ pub fn scope(
             base.insert(key.clone(), value.clone());
         }
     }
+    // The cards in review that changed files the new paths cover: their reservations gave the
+    // scope back, so `overlaps` cannot name them (SPEC-20261209-card-overlap-merge-tree REQ-9).
+    let covered: Vec<String> = match outcome.get("added").and_then(Value::as_array) {
+        Some(added) => added
+            .iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect(),
+        None => new.clone(),
+    };
+    answer["landing_overlaps"] =
+        super::overlap::landing_overlaps(project, ledger.conn(), card_id, &covered);
     Ok(answer)
 }
 
@@ -503,6 +549,15 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
     if let Some(given) = &given {
         take_scope::refuse_shared("take", &input::card_name(card_id), &shared, given)?;
     }
+    // C-962 (REQ-1): a glob that expands past the entry limit is refused before the ledger is
+    // opened for write.
+    if let Some(given) = &given {
+        for entry in given {
+            if take_scope::over_entry_limit(entry, project) {
+                return Err(take_scope::wide_glob_refusal("take", entry));
+            }
+        }
+    }
     let (id, mut ledger) = open_for_write(project, home)?;
     // A card that is not there has no SPEC; `reserve` answers `card not found` for it.
     let linked = spec_link::kind_and_spec(ledger.conn(), card_id)
@@ -517,6 +572,17 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
         return Err(format!(
             "card take refused: --require-approved-spec: {why}; nothing was taken"
         ));
+    }
+    // C-962 (REQ-4): a tier 2 floor path is refused while the card names no approved SPEC —
+    // the same judgment submit makes, seen at the take.
+    if let Some(given) = &given {
+        let floors = take_scope::floor_paths(given);
+        if !floors.is_empty() && spec["approved"] != json!(true) {
+            return Err(take_scope::floor_refusal(
+                &input::card_name(card_id),
+                &floors,
+            ));
+        }
     }
     // A `ready` card without a counted criterion is refused here; a missing card, a card in
     // another state and a held card keep the refusal `reserve` gives them.
@@ -659,10 +725,25 @@ pub fn take(project: &Path, home: &Path, reference: &str, req: &TakeRequest<'_>)
     // The take is made whatever other cards reserve; the overlaps are only reported.
     let overlaps = reservation::overlaps(ledger.conn(), r.acquired_at, card_id, &r.write_scope)
         .map_err(|e| e.to_string())?;
+    // C-962 (REQ-2): one human line per overlap — the other card, its holder and the lease
+    // end, and that this is not a refusal (two lanes mistook the overlap for one and waited).
+    warnings.extend(take_scope::overlap_warnings(
+        &input::card_name(card_id),
+        &overlaps,
+        &r.write_scope,
+    ));
+    // C-962 (REQ-3): a wide glob the reservation already holds is left as it is and named.
+    warnings.extend(take_scope::wide_glob_warnings(
+        &input::card_name(card_id),
+        &r.write_scope,
+    ));
+    // The cards in review gave their scope back, so `overlaps` cannot name them; the files their
+    // branches changed can (SPEC-20261209-card-overlap-merge-tree REQ-9).
+    let landing = super::overlap::landing_overlaps(project, ledger.conn(), card_id, &r.write_scope);
     Ok(json!({
         "action": "take", "project_id": id, "reservation": reservation_json(&r),
         "state": "active", "spec": spec, "scope_source": source.word(), "warnings": warnings,
-        "overlaps": overlaps_json(&overlaps), "writes": true,
+        "overlaps": overlaps_json(&overlaps), "landing_overlaps": landing, "writes": true,
     }))
 }
 
@@ -790,6 +871,13 @@ pub fn release_by_leader(
     });
     if let Some(p) = &proof {
         answer["early_proof"] = p.detail.clone();
+        // Commits on no remote-tracking ref stay in the same worktree for the next holder and
+        // the answer names them, as a reclaim does (SPEC-20261209-card-rescue-wip REQ-11).
+        if p.detail["handover"]["unpushed"].as_u64().unwrap_or(0) > 0 {
+            if let Some(kept) = kept_commits_in(project, out.previous.worktree.as_deref()) {
+                answer["kept_commits"] = kept;
+            }
+        }
     }
     Ok(answer)
 }
@@ -926,8 +1014,14 @@ pub fn reclaim(
     let card_id = card_id("reclaim", reference)?;
     let by = actor(Some(req.by), "reclaim")?;
     let reason = reclaim_reason(req.reason)?;
-    let kept = takeover_gates(project, home, card_id, req.to_holder)?;
     let early = early_reclaim::assess(project, home, card_id, req.to_holder);
+    let kept = takeover_gates(
+        project,
+        home,
+        card_id,
+        req.to_holder,
+        matches!(early, early_reclaim::Early::Proven(_)),
+    )?;
     let reason = match &early {
         early_reclaim::Early::Proven(proof) => early_reason(&reason, &proof.text)?,
         _ => reason,
@@ -1024,6 +1118,7 @@ fn takeover_gates(
     home: &Path,
     card_id: i64,
     to_holder: &str,
+    holder_gone_proven: bool,
 ) -> Result<Option<Value>> {
     let id = crate::ledger::command::project_id_of(project)
         .map_err(|e| format!("card reclaim refused: {e}"))?;
@@ -1046,10 +1141,30 @@ fn takeover_gates(
     let clock = ro
         .conn()
         .query_row("SELECT unixepoch()", [], |r| r.get::<_, i64>(0));
-    if is_ended_lease_takeover(&cur.status, cur.lease_until, clock) {
+    // A live lease whose holder is proven gone (the launcher exited, the early reclaim's proof) is
+    // judged like an ended one: the commits stay in the worktree for the new holder and an
+    // uncommitted change stops the takeover (SPEC-20261209-card-rescue-wip REQ-11, REQ-12). The
+    // proof read the worktree already, so a proof that is missing leaves the strict gate and its
+    // text (REQ-13).
+    if holder_gone_proven || is_ended_lease_takeover(&cur.status, cur.lease_until, clock) {
         takeover_worktree_gate(project, cur.worktree.as_deref())
     } else {
-        worktree_gate(project, cur.worktree.as_deref()).map(|()| None)
+        worktree_gate(project, cur.worktree.as_deref())
+            .map(|()| None)
+            .map_err(|e| with_rescue_hint(&e))
+    }
+}
+
+/// The strict gate's refusal over uncommitted changes, with the way out named
+/// (SPEC-20261209-card-rescue-wip REQ-12). A refusal over unpushed commits alone, and any other
+/// refusal, keeps the text it always had (REQ-13).
+fn with_rescue_hint(refusal: &str) -> String {
+    let dirty = refusal.starts_with("card conflict in worktree dirty:")
+        && !refusal.contains(" holds 0 uncommitted change(s)");
+    if dirty {
+        format!("{refusal}{RESCUE_HINT}")
+    } else {
+        refusal.to_string()
     }
 }
 
@@ -1123,12 +1238,62 @@ fn takeover_worktree_gate(project: &Path, worktree: Option<&str>) -> Result<Opti
         return Ok(None);
     };
     if read.uncommitted > 0 {
-        return Err(format!(
-            "card conflict in worktree dirty: {} holds {} uncommitted change(s) \
-             and {} unpushed commit(s); a reclaim would orphan the uncommitted changes",
-            read.wt, read.uncommitted, read.unpushed
-        ));
+        return Err(uncommitted_refusal(&read));
     }
+    kept_of(&read).map(Some)
+}
+
+/// What names the way out of a refusal over an uncommitted change
+/// (SPEC-20261209-card-rescue-wip REQ-12): the leader commits it first.
+const RESCUE_HINT: &str = "; the leader commits the uncommitted changes first with `card rescue \
+     <card> --generation <g> --by leader --reason <why>`";
+
+/// The refusal of a takeover over an uncommitted change, whether or not commits stand beside it.
+fn uncommitted_refusal(read: &WorktreeRead) -> String {
+    format!(
+        "card conflict in worktree dirty: {} holds {} uncommitted change(s) \
+         and {} unpushed commit(s); a reclaim would orphan the uncommitted changes{RESCUE_HINT}",
+        read.wt, read.uncommitted, read.unpushed
+    )
+}
+
+/// [`worktree_gate_or_handover`] for the release or reclaim of a holder whose launcher exited
+/// while the lease still runs (SPEC-20261209-card-rescue-wip REQ-11, REQ-12): unpushed commits
+/// are not refused, they stay in the same worktree and are returned for the answer, and an
+/// uncommitted change is refused as it always was, with the way out named. `Ok(None)` when the
+/// worktree is gone, absent from the reservation or holds no work.
+pub(super) fn worktree_gate_keeping_commits(
+    project: &Path,
+    worktree: Option<&str>,
+) -> Result<Option<Handover>> {
+    let Some(read) = read_worktree(project, worktree)? else {
+        return Ok(None);
+    };
+    if read.uncommitted > 0 {
+        return Err(uncommitted_refusal(&read));
+    }
+    if read.unpushed == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Handover {
+        uncommitted: 0,
+        unpushed: read.unpushed,
+    }))
+}
+
+/// The commits a release or a reclaim kept in the recorded worktree, as `kept_commits`, for an
+/// answer: `None` when there are none or the worktree cannot be read (the answer then says
+/// nothing; the ledger write has been made on the proofs already).
+pub(super) fn kept_commits_in(project: &Path, worktree: Option<&str>) -> Option<Value> {
+    let read = read_worktree(project, worktree).ok()??;
+    if read.unpushed == 0 {
+        return None;
+    }
+    kept_of(&read).ok()
+}
+
+/// The `kept_commits` of one read: the count and up to twenty ids, newest first.
+fn kept_of(read: &WorktreeRead) -> Result<Value> {
     let ids = unpushed_ids(
         Path::new(&read.wt),
         "HEAD",
@@ -1142,7 +1307,7 @@ fn takeover_worktree_gate(project: &Path, worktree: Option<&str>) -> Result<Opti
             read.wt
         )
     })?;
-    Ok(Some(json!({ "count": read.unpushed, "ids": ids })))
+    Ok(json!({ "count": read.unpushed, "ids": ids }))
 }
 
 /// What one read of a recorded worktree found.
@@ -1153,10 +1318,55 @@ struct WorktreeRead {
     integration: Option<String>,
 }
 
+/// The folder a relative recorded worktree names when it is in the one shape the earlier takes
+/// wrote for a worktree of this project: `.claude/worktrees/<name>` (nothing else in the path),
+/// read from the primary checkout of `project`. `None` for any other relative path, for a project
+/// git cannot place, and for a folder that is not there: "not found" under a guessed base proves
+/// nothing, so those keep the refusal.
+fn resolve_conventional_worktree(project: &Path, wt: &str) -> Option<std::path::PathBuf> {
+    let name = wt.strip_prefix(".claude/worktrees/")?;
+    if name.is_empty()
+        || name
+            .split('/')
+            .any(|p| p.is_empty() || p == "." || p == "..")
+    {
+        return None;
+    }
+    let out = git_run(
+        project,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    let common = String::from_utf8_lossy(&out.stdout)
+        .trim_end_matches('\n')
+        .to_string();
+    let candidate = Path::new(&common).parent()?.join(wt);
+    candidate.try_exists().ok()?.then_some(candidate)
+}
+
 /// The one read both gates share: `Ok(None)` when no worktree is recorded or its path is known
 /// to be gone (nothing there can be orphaned), a refusal when the path cannot be told apart from
 /// "gone" or git cannot be read, else the counts of uncommitted changes and unpushed commits.
 fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<WorktreeRead>> {
+    let Some(path) = recorded_worktree(project, worktree)? else {
+        return Ok(None);
+    };
+    let path = path.as_path();
+    let wt = worktree.unwrap_or_default();
+    let unreadable = |why: &str| {
+        format!("card conflict in worktree unknown: the worktree {wt} could not be read: {why}")
+    };
+    read_worktree_at(project, path, &unreadable)
+}
+
+/// The folder of the recorded worktree, judged as every gate judges it: `Ok(None)` when no
+/// worktree is recorded or its path is known to be gone, a refusal when the path cannot be told
+/// apart from "gone" or is not the top of a checkout of its own. `card rescue` reads the same
+/// folder before it commits there.
+pub(super) fn recorded_worktree(
+    project: &Path,
+    worktree: Option<&str>,
+) -> Result<Option<std::path::PathBuf>> {
     let Some(wt) = worktree.filter(|w| !w.is_empty()) else {
         return Ok(None);
     };
@@ -1165,15 +1375,23 @@ fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<Worktr
     let unreadable = |why: &str| {
         format!("card conflict in worktree unknown: the worktree {wt} could not be read: {why}")
     };
-    let path = Path::new(wt);
+    let given = Path::new(wt);
     // A relative path means a different folder under another working directory, so "it does
-    // not exist here" proves nothing (audit-c43 B1).
-    if !path.is_absolute() {
+    // not exist here" proves nothing (audit-c43 B1). One older shape is read anyway: a path under
+    // `.claude/worktrees/`, the place every new worktree goes to, taken from the primary
+    // checkout, and only when that folder exists (card C-783, the card C-569 case).
+    let resolved = if given.is_absolute() {
+        None
+    } else {
+        resolve_conventional_worktree(project, wt)
+    };
+    if !given.is_absolute() && resolved.is_none() {
         return Err(format!(
             "card conflict in worktree unknown: the recorded worktree {wt} is not an absolute \
              path, so it cannot be checked from here"
         ));
     }
+    let path = resolved.as_deref().unwrap_or(given);
     // `Path::exists` turns a permission error into "gone"; only a clean "not found" is gone.
     match path.try_exists() {
         Ok(false) => return Ok(None),
@@ -1184,6 +1402,15 @@ fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<Worktr
     // checkout, which may ignore it: only a folder git calls the top of a checkout is judged
     // (REQ-22, REQ-23).
     checkout_top_is(path).map_err(|why| unreadable(&why))?;
+    Ok(Some(path.to_path_buf()))
+}
+
+/// The counts of the worktree at `path`, which [`recorded_worktree`] judged.
+fn read_worktree_at(
+    project: &Path,
+    path: &Path,
+    unreadable: &dyn Fn(&str) -> String,
+) -> Result<Option<WorktreeRead>> {
     // One changed or untracked path per entry, every untracked file on its own (a folder git
     // would show as one entry could hide real work beside a tool cache), names unquoted (`-z`).
     // An untracked file under the runtime state folder is tool state, not work
@@ -1203,7 +1430,9 @@ fn read_worktree(project: &Path, worktree: Option<&str>) -> Result<Option<Worktr
     let unpushed = unpushed_commits(path, "HEAD", integration.as_deref())
         .ok_or_else(|| unreadable("git could not count its unpushed commits"))?;
     Ok(Some(WorktreeRead {
-        wt: wt.to_string(),
+        // The folder that was read (the resolved one for a relative record), because the callers
+        // run git in it again.
+        wt: path.to_string_lossy().into_owned(),
         uncommitted,
         unpushed,
         integration,
@@ -1344,7 +1573,9 @@ fn split_entries(raw: &str, status: bool) -> Vec<String> {
 /// One read-only git command in `dir`, its output when it exits 0, else the reason: how git
 /// ended and the first line it wrote (REQ-18). The file monitor is switched off for every read:
 /// a read gains nothing from a watcher, and a hook that does not exist would make git write two
-/// `fatal:` lines on every read (REQ-20, D-11).
+/// `fatal:` lines on every read (REQ-20, D-11). The `-C` folder is spelled plain
+/// ([`crate::identity::plain_of`]): the verbatim prefix `fs::canonicalize` answers on Windows
+/// is one git refuses as a command argument, and a path without the prefix keeps its own bytes.
 fn git_run(dir: &Path, args: &[&str]) -> std::result::Result<std::process::Output, String> {
     // `MOAI_GIT_BIN` names the git program for a runner whose child carries no `PATH`
     // (the same seam as `MOAI_FORGE_GH_BIN`); everyone else spawns `git`.
@@ -1355,7 +1586,7 @@ fn git_run(dir: &Path, args: &[&str]) -> std::result::Result<std::process::Outpu
         .args(["-c", "core.fsmonitor=false"])
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(dir)
+        .arg(crate::identity::plain_of(dir))
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
@@ -1453,9 +1684,21 @@ mod tests {
         }
     }
 
+    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+    /// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
+    /// command argument (`remote add origin` reads it as a host name), so the runner below
+    /// strips it before spawning; the prefixes never occur on unix, so this is a no-op there
+    /// by construction.
+    fn plain(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+
     /// One git command in `dir` with a fixture identity; the test fails when git does.
     fn fixture_git(dir: &Path, args: &[&str]) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd
             .args([
@@ -1472,7 +1715,7 @@ mod tests {
             ])
             .arg("-C")
             .arg(dir)
-            .args(args)
+            .args(args.iter().map(|arg| plain(arg)))
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .output()
@@ -1560,7 +1803,9 @@ mod tests {
     }
 
     /// AC-17 (REQ-22): the checkout top git prints is cut only at its line break, so a real
-    /// linked worktree whose folder name ends in a space is judged by itself.
+    /// linked worktree whose folder name ends in a space is judged by itself. C-985: Windows
+    /// cannot make a folder whose name ends in a space, so the case is `cfg(unix)`.
+    #[cfg(unix)]
     #[test]
     fn a_worktree_whose_name_ends_in_a_space_is_judged_by_itself() {
         let tmp = tempfile::tempdir().unwrap();

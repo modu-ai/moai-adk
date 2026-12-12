@@ -2,6 +2,11 @@
 //! break and runs them. Temporary git repositories and fake `cargo`, `python3` and `rustfmt`
 //! scripts only: the real tools, the real HOME and the machine's heavy slots are never used.
 //! The fake `python3` is there to show that no step calls it.
+//!
+//! The fakes are extensionless `#!/bin/sh` scripts, which Windows cannot start: a test that needs
+//! a fake tool to run and succeed is `#[cfg(unix)]` (as the sibling check-affected files are), and
+//! the helpers only those tests use are allowed to sit unused on Windows (C-977).
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -108,15 +113,11 @@ impl Tools {
 
     /// PATH with the fakes first and only `git` and the system's shell tools after them.
     fn path(&self) -> String {
-        let git_dir = Command::new("sh")
-            .args(["-c", "dirname \"$(command -v git)\""])
-            .output()
-            .unwrap();
-        format!(
-            "{}:{}:/usr/bin:/bin",
-            self.dir.path().display(),
-            String::from_utf8_lossy(&git_dir.stdout).trim()
-        )
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
+        common::git::path_env_with(&[self.dir.path(), &git_dir])
     }
 }
 
@@ -223,7 +224,7 @@ fn a_range_of_python_files_plans_no_python_step() {
         true,
         &[
             ("tests/update_tux_tty_test.py", "# b\n"),
-            ("tools/mutate.py", "# b\n"),
+            ("tools/other_tool.py", "# b\n"),
         ],
     );
     let (ok, r) = affected(&fx, &["--list"], None);
@@ -259,6 +260,47 @@ fn areas_changed_tests_fixtures_and_the_helper_select_their_targets() {
         !rust.contains(&"update_command_cli".to_string()),
         "{rust:?}"
     );
+}
+
+/// C-1001: a test reads a skill document through `skills/moai` joined with the path inside the
+/// package, so the repository path never appears in it. The card set, the lane set and the full set
+/// of a range that changes only that document still pick the test, the card set stays the card
+/// set (no wide answer), and a test that names another document is not picked.
+#[test]
+fn a_changed_skill_document_selects_the_test_that_reads_it_by_its_package_path() {
+    let reader = "fn package(rel: &str) -> std::path::PathBuf {\n    std::path::Path::new(\"skills/moai\").join(rel)\n}\nconst FLOW: &str = \"references/flows/zz-flow.md\";\nfn main() {}\n";
+    let other = "const FLOW: &str = \"references/flows/other.md\";\nfn main() {}\n";
+    // The fixture paths are assembled, not written whole: the skill reference scan reads a
+    // literal `skills/moai/...` path of this file as a reference that must exist.
+    let doc = |name: &str| format!("skills/{}/references/flows/{name}", "moai");
+    let mut fx = Fixture::new(
+        false,
+        &[
+            (doc("zz-flow.md").as_str(), "a\n"),
+            (doc("other.md").as_str(), "a\n"),
+            ("tests/zz_flow_reader.rs", reader),
+            ("tests/zz_other_reader.rs", other),
+        ],
+    );
+    fx.base = fx.head.clone();
+    let fx = then(fx, |root| put(root, &doc("zz-flow.md"), "b\n"));
+    for extra in [&["--list"][..], &["--card", "--list"][..]] {
+        let (ok, r) = affected(&fx, extra, None);
+        assert!(ok, "{extra:?}: {r}");
+        let rust = names(&r["rust_targets"]);
+        assert!(
+            rust.contains(&"zz_flow_reader".to_string()),
+            "{extra:?}: {rust:?}"
+        );
+        assert!(
+            !rust.contains(&"zz_other_reader".to_string()),
+            "{extra:?}: {rust:?}"
+        );
+        assert!(r["card_wide"].is_null(), "{extra:?}: {r}");
+    }
+    let (ok, r) = affected(&fx, &["--card", "--list"], None);
+    assert!(ok, "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
 }
 
 #[test]
@@ -396,6 +438,7 @@ fn a_folder_inside_the_repository_reads_the_repository_root() {
 /// The step logs go below the caller's build folder, never into a `target/` of the repository,
 /// and no step calls `python3` (SPEC-20261123-rust-scans-before-ready REQ-3).
 #[test]
+#[cfg(unix)]
 fn the_step_logs_go_to_the_callers_target_folder_and_no_step_calls_python() {
     let fx = Fixture::new(false, &[("src/update_models.rs", "// b\n")]);
     let tools = Tools::new(&["cargo", "python3", "rustfmt"]);
@@ -444,6 +487,7 @@ fn a_project_without_a_scan_list_says_scans_none() {
 // SPEC-20261124-ready-receipt-followup AC-4: a `--lane` run says so in its summary line, right
 // after `scans=`, and a bare run writes the line as before.
 #[test]
+#[cfg(unix)]
 fn the_summary_line_says_a_lane_run() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let slots = slot_dir();
@@ -490,6 +534,7 @@ fn list_reads_only_and_shows_the_selection() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_failed_step_with_keep_going_does_not_stop_the_rest_and_the_summary_says_fail() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let tools = Tools::new(&["cargo", "python3", "rustfmt"]);
@@ -565,6 +610,7 @@ fn keys(line: &str) -> Vec<&str> {
 /// summary names the first failed one right before the result and has no word for a step that
 /// did not run.
 #[test]
+#[cfg(unix)]
 fn a_failed_cheap_step_stops_before_the_heavy_steps() {
     let fx = Fixture::new(
         true,
@@ -622,6 +668,7 @@ fn a_failed_cheap_step_stops_before_the_heavy_steps() {
 /// REQ-1 with the three kinds of cheap step: a real trailing-space `git diff --check` failure,
 /// an operation-file format check whose program cannot start (127) and a real `bash -n` failure.
 #[test]
+#[cfg(unix)]
 fn every_kind_of_cheap_failure_stops_the_run() {
     let slots = slot_dir();
     let slot = slots.path().to_string_lossy().to_string();
@@ -665,6 +712,7 @@ fn every_kind_of_cheap_failure_stops_the_run() {
 }
 
 #[test]
+#[cfg(unix)]
 fn a_program_that_cannot_start_is_127_and_a_refused_slot_keeps_its_code() {
     let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// b\n")]);
     // No fake `rustfmt` on the path: the step cannot start.
@@ -691,6 +739,24 @@ fn a_program_that_cannot_start_is_127_and_a_refused_slot_keeps_its_code() {
         !calls.contains("clippy") && !calls.contains("--lib"),
         "{calls}"
     );
+}
+
+/// C-977: the failure class the `cfg(unix)` tests above leave out on Windows. A fake tool that is an
+/// extensionless sh script cannot be started there, so its step ends 127 (a program that cannot
+/// start) and the run stops at the first cheap step, with the fake never having run.
+#[cfg(windows)]
+#[test]
+fn a_fake_tool_that_windows_cannot_start_ends_its_step_127_and_stops_the_run() {
+    let fx = Fixture::new(false, &[("src/update_models.rs", "// b\n")]);
+    let tools = Tools::new(&["cargo", "rustfmt"]);
+    let slots = slot_dir();
+    let slot = slots.path().to_string_lossy().to_string();
+    let (ok, r) = affected(&fx, &["--slot-dir", slot.as_str()], Some((&tools, "")));
+    assert!(ok, "{r}");
+    let line = r["summary"].as_str().unwrap();
+    assert!(line.contains(" fmt=127 "), "{line}");
+    assert!(line.ends_with(" stopped_at=fmt result=FAIL"), "{line}");
+    assert_eq!(tools.calls_text(), "", "the fake cargo must not have run");
 }
 
 #[test]
@@ -798,6 +864,7 @@ const OPS_FIX: &str = "cargo fmt --all && rustfmt --edition 2021 src/ops/alpha.r
 /// The one command `--list` names formats the changed `src/ops` files too, so a lane that ran it
 /// once passes `ops_rustfmt` on its first run.
 #[test]
+#[cfg(unix)]
 fn the_listed_format_command_passes_ops_rustfmt_on_the_first_run() {
     let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// UNFORMATTED\n")]);
     let tools = formatting_tools();
@@ -819,6 +886,7 @@ fn the_listed_format_command_passes_ops_rustfmt_on_the_first_run() {
 /// An unformatted `src/ops` file still fails `ops_rustfmt`; the step's log and record name the
 /// command that fixes it, and the check itself changes no file.
 #[test]
+#[cfg(unix)]
 fn an_unformatted_ops_file_still_fails_and_the_log_names_the_fix() {
     let fx = Fixture::new(false, &[("src/ops/alpha.rs", "// UNFORMATTED\n")]);
     let tools = formatting_tools();
@@ -857,6 +925,7 @@ fn a_failed_fmt_step_names_the_fix() {
 
 /// A changed path the shell would read is quoted, so the printed command runs nothing else.
 #[test]
+#[cfg(unix)]
 fn the_format_command_quotes_a_path_the_shell_would_read() {
     let odd = "src/ops/a'$(touch pwned).rs";
     let fx = Fixture::new(false, &[(odd, "// UNFORMATTED\n")]);
@@ -877,6 +946,7 @@ fn the_format_command_quotes_a_path_the_shell_would_read() {
 /// nextest `test` step gets `-j 4` and no other step does, and libtest gets `RUST_TEST_THREADS=4`
 /// on the `test` step alone.
 #[test]
+#[cfg(unix)]
 fn the_summary_names_the_thread_cap_and_only_the_test_step_gets_it() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let slots = slot_dir();
@@ -927,6 +997,7 @@ fn the_summary_names_the_thread_cap_and_only_the_test_step_gets_it() {
 /// REQ-1: a knob the caller set is kept — no `-j` over nextest's, no env over libtest's — and the
 /// summary shows the caller's value.
 #[test]
+#[cfg(unix)]
 fn a_thread_knob_the_caller_set_is_kept() {
     let fx = Fixture::new(true, &[("src/update_models.rs", "// b\n")]);
     let slots = slot_dir();

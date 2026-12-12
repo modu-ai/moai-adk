@@ -707,7 +707,10 @@ fn plan_restores(
 /// A path under the Go `.moai/` (relative to it) that is never restored, whoever wrote it: the
 /// three Go markers, whose restore would make the new `.moai/` read as the Go generation again
 /// (`state_root`), the Go tool's update lock (its process lock: the update reports a dead one as a
-/// leftover fact and expects it to stay in the Go backup), and the Go tool's own backups folder.
+/// leftover fact and expects it to stay in the Go backup), the Go tool's own backups folder, and
+/// the receipts folder — a go-settings receipt under the Go folder is carried into the new
+/// `.moai/` by one rename instead and is never a restore candidate
+/// (SPEC-20261210-update-go-settings-no-moai-cli REQ-11, D-2).
 fn restore_excluded(rel: &str) -> bool {
     const NEVER_RESTORED: [&str; 4] = [
         "manifest.json",
@@ -715,7 +718,8 @@ fn restore_excluded(rel: &str) -> bool {
         "config/sections/system.yaml",
         ".update.lock",
     ];
-    NEVER_RESTORED.contains(&rel) || rel.split('/').next() == Some("backups")
+    NEVER_RESTORED.contains(&rel)
+        || matches!(rel.split('/').next(), Some("backups") | Some("receipts"))
 }
 
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {
@@ -1748,7 +1752,7 @@ fn count_secrets(project: &Path, limit: u64) -> (u64, bool) {
 /// when the project is not a git checkout or the status cannot be read.
 fn git_states(project: &Path) -> Option<Vec<(String, &'static str)>> {
     fs::symlink_metadata(project.join(".git")).ok()?;
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -2006,7 +2010,7 @@ fn stopped_walk_reason(project: &Path, limit: u64) -> String {
 /// `<project>/<rel>`; `None` when the project is a git checkout whose worktree list cannot be
 /// read. A folder that is not a git checkout has no registered worktrees.
 fn registered_worktrees_under(project: &Path, rel: &str) -> Option<usize> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -2521,8 +2525,15 @@ fn moved_reason(name: &str, no_go_proof: bool) -> String {
 /// link stays and is never followed; this generation's file (its managed section) stays; one
 /// with both a managed section and Go proof is a conflict the user decides; a file the
 /// manifest records `user_created` stays. `.claude/settings.local.json` stays in place and
-/// only a copy goes into the backup (O3).
-fn plan_root_files(project: &Path, recorded: &HashMap<String, Entry>) -> Vec<RootFile> {
+/// only a copy goes into the backup (O3). `unproven_moves` says whether a file without any
+/// proof may still move (the proven route moves it to the backup as D-M1 says and the install
+/// step writes a new one); on the no-manifest route nothing is proven tool-made, so an
+/// unproven file stays (SPEC-20261210-v3-no-manifest).
+fn plan_root_files(
+    project: &Path,
+    recorded: &HashMap<String, Entry>,
+    unproven_moves: bool,
+) -> Vec<RootFile> {
     let mut out = Vec::new();
     let row =
         |path: &str, sha: String, action: &str, reason: &str, class: &str, proof: &str| RootFile {
@@ -2588,8 +2599,17 @@ fn plan_root_files(project: &Path, recorded: &HashMap<String, Entry>) -> Vec<Roo
                 "this generation's file (managed section); it stays",
                 "rust",
             )
-        } else {
+        } else if unproven_moves || proof != "none" {
             ("move", moved.as_str(), "instructions")
+        } else {
+            // SPEC-20261210-v3-no-manifest: on the no-manifest route nothing is proven
+            // tool-made, so a root file without its own proof stays where it is; the whole
+            // `.moai/` backup and the revert carry the state, not this file.
+            (
+                "leave",
+                "no usable manifest: nothing is proven tool-made, so it stays",
+                "instructions",
+            )
         };
         out.push(row(name, digest(&bytes), action, reason, class, proof));
     }
@@ -2796,6 +2816,84 @@ fn shown_path(from: &str) -> String {
         .collect()
 }
 
+/// The spellings of HOME's own `.moai/bin` directory as one entry of a `PATH` list: a tilde, the
+/// HOME variable with or without braces, and HOME's absolute path (as set and as the file system
+/// names it).
+fn home_bin_entries() -> Vec<String> {
+    let bin = format!("{MOAI_DIR}/bin");
+    let mut out: Vec<String> = ["~", "$HOME", "${HOME}"]
+        .iter()
+        .map(|home| format!("{home}/{bin}"))
+        .collect();
+    if let Some(home) = std::env::var_os("HOME")
+        .and_then(|h| h.into_string().ok())
+        .filter(|h| h.starts_with('/'))
+    {
+        out.push(format!("{}/{bin}", home.trim_end_matches('/')));
+        if let Some(real) = fs::canonicalize(&home)
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string))
+        {
+            out.push(format!("{}/{bin}", real.trim_end_matches('/')));
+        }
+    }
+    out
+}
+
+/// Whether `project` is the user's HOME itself, where `~/.moai/bin` is the project's own folder.
+fn project_is_home(project: &str) -> bool {
+    let real = |p: &Path| fs::canonicalize(p).ok();
+    match (std::env::var_os("HOME"), real(Path::new(project))) {
+        (Some(home), Some(project)) => real(Path::new(&home)).is_some_and(|h| h == project),
+        _ => false,
+    }
+}
+
+/// D-5 (SPEC-20261126-go-local-settings-reference revision 4): an `env.PATH` string whose every
+/// `.moai/` is the `.moai/bin` entry of HOME holds no folder. The Go tool copies the session
+/// `PATH` into this file, so such a string is no reference to the project's Go folder. Anything
+/// else (another pointer, a key, a longer name, a path that is not HOME's, a string that mixes
+/// such an entry with another `.moai/` path) is judged as before. `project` is `None` where the
+/// caller has already refused a project that is HOME itself.
+fn home_bin_only(s: &JsonString, project: Option<&str>) -> bool {
+    if s.key || s.pointer != "/env/PATH" || project.is_some_and(project_is_home) {
+        return false;
+    }
+    let homes = home_bin_entries();
+    let mut seen = false;
+    for entry in s.value.split(':') {
+        let named = entry.matches(FOLDER_REFERENCE).count();
+        if named == 0 {
+            continue;
+        }
+        if named != 1 || !homes.iter().any(|h| h == entry) {
+            return false;
+        }
+        seen = true;
+    }
+    seen
+}
+
+/// Whether the local settings text names the Go folder, leaving out the strings
+/// [`home_bin_only`] exempts. A text that is not a JSON object is judged as it is.
+fn local_names_folder(text: &str, project: &str) -> bool {
+    if !text.contains(FOLDER_REFERENCE) {
+        return false;
+    }
+    let object = serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object());
+    let Some(strings) = object.then(|| json_strings(text)).flatten() else {
+        return true;
+    };
+    let mut rest = String::new();
+    let mut done = 0;
+    for s in strings.iter().filter(|s| home_bin_only(s, Some(project))) {
+        rest.push_str(&text[done..s.start]);
+        done = s.end;
+    }
+    rest.push_str(&text[done..]);
+    rest.contains(FOLDER_REFERENCE)
+}
+
 /// The references of one settings text and why a rewrite of it is not possible.
 fn scan_local(text: &str, root: &str) -> (Vec<LocalReference>, Vec<String>) {
     let object = serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| v.is_object());
@@ -2811,6 +2909,9 @@ fn scan_local(text: &str, root: &str) -> (Vec<LocalReference>, Vec<String>) {
     let mut blocked = Vec::new();
     let mut escaped = false;
     for s in &strings {
+        if home_bin_only(s, Some(root)) {
+            continue;
+        }
         let found: Vec<usize> = s
             .value
             .match_indices(FOLDER_REFERENCE)
@@ -2869,7 +2970,8 @@ fn rewritten_text(text: &str, strings: &[JsonString], go_backup: &str) -> String
     let mut done = 0;
     for s in strings {
         let token = &text[s.start..s.end];
-        if s.key || !token.contains(FOLDER_REFERENCE) {
+        // A project that is HOME itself was refused by the scan before a rewrite is reached.
+        if s.key || !token.contains(FOLDER_REFERENCE) || home_bin_only(s, None) {
             continue;
         }
         let twin = token.replace(FOLDER_REFERENCE, &moved);
@@ -3340,17 +3442,20 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
     let mut items = Vec::new();
     let (version, recorded) = match manifest {
         Some(m) => (Some(m.version), m.files),
-        None => {
-            warnings.push(format!(
-                "no usable Go manifest at {MANIFEST}: nothing is proven tool-made, so nothing moves"
-            ));
-            (None, HashMap::new())
-        }
+        None => (None, HashMap::new()),
     };
-    // The `.moai/` folder item. Only with a usable manifest (nothing is proven otherwise),
-    // only a real folder (a linked `.moai` was refused by the manifest read above), and
-    // never while either settings file names a path under `.moai/` (decision 2: what the
-    // settings reference stays, fail-closed; cleanup is #2581).
+    // SPEC-20261210-v3-no-manifest: the route opens on the Go markers alone when the manifest
+    // is missing or unreadable. Nothing is proven file by file there, so `recorded` stays
+    // empty and no `.claude/`, `.agents/` or `.codex/` item may grow from it; the plan offers
+    // the whole-folder backup instead (the item below, the restores and the fresh `.moai/`).
+    // @cc:careful every guard downstream of `checked` (settings hold, worktrees, nested
+    // checkouts, state_block) is shared with the proven route and must stay fail-closed here.
+    let markers = crate::state_root::go_markers(&project.join(MOAI_DIR));
+    let manifest_less = version.is_none() && !markers.is_empty();
+    // The `.moai/` folder item. With a usable manifest, or on the no-manifest route (the
+    // markers above), only a real folder (a linked `.moai` was refused by the manifest read
+    // above), and never while either settings file names a path under `.moai/` (decision 2:
+    // what the settings reference stays, fail-closed; cleanup is #2581).
     let folder_is_dir = fs::symlink_metadata(project.join(MOAI_DIR))
         .map(|m| m.is_dir())
         .unwrap_or(false);
@@ -3366,19 +3471,23 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
         .collect();
     // Moving `.moai/` also moves every git worktree registered under it, and git then loses
     // them (their recorded paths no longer exist). Unreadable means "maybe": stay.
-    let checked = version.is_some() && folder_is_dir;
+    let checked = (version.is_some() || manifest_less) && folder_is_dir;
     // The status line command `go-settings-apply` writes into the project settings runs the
     // launcher under HOME, so it does not name this folder.
     let names_folder = |file: &str, text: &str| {
         if file == SETTINGS {
             crate::go_settings_clean::settings_name_folder(text, FOLDER_REFERENCE)
+        } else if file == SETTINGS_LOCAL {
+            local_names_folder(text, &project.to_string_lossy())
         } else {
             text.contains(FOLDER_REFERENCE)
         }
     };
     let local_references = settings
         .iter()
-        .find(|(f, text)| checked && *f == SETTINGS_LOCAL && text.contains(FOLDER_REFERENCE))
+        .find(|(f, text)| {
+            checked && *f == SETTINGS_LOCAL && local_names_folder(text, &project.to_string_lossy())
+        })
         .map(|(_, text)| {
             let (references, mut blocked) = scan_local(text, &project.to_string_lossy());
             blocked.extend(
@@ -3426,12 +3535,20 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
         && worktrees_inside == Some(0)
         && nested_inside == Some(0)
         && state_block.is_none();
-    if version.is_some() && folder_is_dir {
+    if checked {
         items.push(new_item(
             MOAI_DIR,
             if folder_moves { "move" } else { "leave" },
             if folder_moves {
-                "the Go .moai/ folder as a whole (decision 1, #2561 comment 6831345102)".into()
+                if manifest_less {
+                    format!(
+                        "no usable manifest: nothing is proven file by file, so the whole \
+                         {MOAI_DIR}/ moves to the Go backup and a fresh {MOAI_DIR}/ holds the \
+                         user-data folders copied from it"
+                    )
+                } else {
+                    "the Go .moai/ folder as a whole (decision 1, #2561 comment 6831345102)".into()
+                }
             } else if referenced_by_settings {
                 let way = match &local_references {
                     None => String::new(),
@@ -3470,6 +3587,23 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             },
             "go_folder",
         ));
+    }
+    // The no-manifest answer, once the folder's own decision is known: on the route it names
+    // the recovery the preview offers (SPEC-20261210-v3-no-manifest REQ-1, card criterion 4);
+    // in every other manifest-less case — no markers at all, or the folder held below — it
+    // stays the dead end it always was. Pushed here so the warning order does not change.
+    if version.is_none() {
+        warnings.push(if folder_moves {
+            format!(
+                "no usable Go manifest at {MANIFEST}: the plan moves the whole {MOAI_DIR}/ folder \
+                 to the Go backup and a fresh {MOAI_DIR}/ holds the user-data folders copied \
+                 from it; the revert brings the original folder back byte for byte"
+            )
+        } else {
+            format!(
+                "no usable Go manifest at {MANIFEST}: nothing is proven tool-made, so nothing moves"
+            )
+        });
     }
     let go_backup = if fs::symlink_metadata(project.join(crate::state_root::GO_BACKUP)).is_err() {
         crate::state_root::GO_BACKUP
@@ -3678,7 +3812,7 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
         (
             Some(go_backup.to_string()),
             state_moves,
-            plan_root_files(&project, &recorded),
+            plan_root_files(&project, &recorded, !manifest_less),
             left,
         )
     } else {
@@ -4457,7 +4591,7 @@ fn git_in(
     args: &[&str],
     paths: &[String],
 ) -> std::io::Result<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("--no-optional-locks")
         .arg("-C")
@@ -5131,6 +5265,38 @@ fn apply_moving_folder(
             );
         }
     };
+    // 2b. A receipt folder the go-settings clean-up kept inside the Go folder (a project whose
+    //     earlier state folder never existed) is carried into the new `.moai/` by one rename
+    //     (SPEC-20261210-update-go-settings-no-moai-cli REQ-4, D-2). The name is never
+    //     overwritten: when `.moai/receipts` exists the folder stays in the backup and the row
+    //     records `moved` false, which the revert plan reads as `skip` — that folder rides back
+    //     with the Go folder.
+    progress.step = "carry the receipt folder";
+    let carried_to = format!("{MOAI_DIR}/receipts");
+    if fs::symlink_metadata(project.join(&go_backup).join("receipts")).is_ok_and(|m| m.is_dir()) {
+        let moved = if fs::symlink_metadata(project.join(&carried_to)).is_ok() {
+            false
+        } else {
+            move_folder(
+                &project.join(&go_backup).join("receipts"),
+                &project.join(&carried_to),
+            )?;
+            true
+        };
+        receipt.moves.insert(
+            1,
+            Moved {
+                path: carried_to,
+                kind: "carried".into(),
+                moved,
+                ..Moved::default()
+            },
+        );
+        saved = save_receipt(project, MOAI_DIR, &receipt, Some(&saved))?;
+    }
+    // @cc:careful the carry above must stay ahead of the go_backup tree digest below: the
+    // folder row's digest pins the backup without the receipt, and a digest taken before the
+    // carry makes every later revert read the folder row as `missing`.
     crate::update::test_fault("go_state_before_ignore")
         .and_then(|_| keep_backups_out_of_git(project, MOAI_DIR))
         .map_err(|e| {
@@ -5571,6 +5737,9 @@ fn read_receipt(project: &Path, backup: &str) -> Result<(Receipt, Vec<u8>, Strin
                     .strip_prefix(&format!("{LEGACY_ROOT}/"))
                     .is_some_and(|e| STATE_ENTRIES.contains(&e))
         }
+        // The carried receipt folder is exactly the new `.moai/`'s receipts place, and only a
+        // Go-folder move carries one (SPEC-20261210-update-go-settings-no-moai-cli D-2).
+        "carried" => !go_folder || m.path != format!("{MOAI_DIR}/receipts"),
         _ => true,
     }) {
         return Err("receipt holds an entry of the wrong kind; refused".into());
@@ -5869,6 +6038,38 @@ pub fn revert_plan(project: &Path, backup: &str) -> Result<RevertPlan> {
                     "skip"
                 }
             }
+            "carried" => {
+                // The receipt folder the apply carried out of the Go backup: the undo puts it
+                // back by the same one rename. `carried_here` is `.moai/receipts`, `in_backup`
+                // the same folder inside the Go backup.
+                let src = format!("{}/receipts", receipt.go_backup);
+                let carried_here = fs::symlink_metadata(project.join(&m.path)).is_ok()
+                    || linked_component(&project, &m.path);
+                let in_backup = !linked_component(&project, &src)
+                    && fs::symlink_metadata(project.join(&src)).is_ok();
+                if carried_here && in_backup {
+                    if m.moved {
+                        // Both places: the undo's destination is taken; never merged.
+                        "conflict"
+                    } else {
+                        // The apply skipped the carry because the name was taken: the folder in
+                        // the backup rides back with it, and the folder at `.moai/receipts` is
+                        // not this row's.
+                        "skip"
+                    }
+                } else if carried_here {
+                    // Also when the receipt missed the save: the disk says where it is.
+                    "restore"
+                } else if in_backup {
+                    // Still in the backup (never carried, or an earlier revert already put it
+                    // back): it rides back with the Go folder.
+                    "skip"
+                } else if m.moved {
+                    "missing"
+                } else {
+                    "skip"
+                }
+            }
             _ => {
                 let here = fs::symlink_metadata(project.join(&m.path));
                 let linked = linked_component(&project, &m.path);
@@ -6153,7 +6354,18 @@ pub fn revert(
     // Entries and files first, the folder last.
     for (path, entry) in restores.iter().filter(|(_, m)| m.kind != "folder") {
         let kind = &entry.kind;
-        if kind == "state" || kind == "aside" {
+        if kind == "carried" {
+            // The carried receipt folder goes back into the Go backup by the same one rename,
+            // so the go-settings revert finds it once the Go folder is renamed back
+            // (SPEC-20261210-update-go-settings-no-moai-cli REQ-5). This runs before the
+            // `.moai/` set-aside rename below, and never overwrites: the plan has already
+            // refused while a folder is still at the backup place.
+            refuse_linked(&project, path)?;
+            move_folder(
+                &project.join(path),
+                &project.join(format!("{}/receipts", receipt.go_backup)),
+            )?;
+        } else if kind == "state" || kind == "aside" {
             let entry = path
                 .strip_prefix(&format!("{LEGACY_ROOT}/"))
                 .ok_or("state entry outside the earlier root")?;

@@ -111,6 +111,45 @@ fn only_the_github_flow_bullet_carries_the_recommended_default() {
     }
 }
 
+/// The doc comment of the `work_flow` field in `src/profile.rs`, as one string.
+fn field_comment() -> String {
+    let source = read("src/profile.rs");
+    let lines: Vec<&str> = source.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("pub work_flow:"))
+        .expect("the work_flow field");
+    let mut comment: Vec<&str> = lines[..at]
+        .iter()
+        .rev()
+        .take_while(|l| {
+            let l = l.trim_start();
+            l.starts_with("///") || l.starts_with("#[")
+        })
+        .copied()
+        .collect();
+    comment.reverse();
+    comment.join("\n")
+}
+
+#[test]
+fn work_flow_field_comment_names_the_same_recommended_default_as_the_question_bank() {
+    let comment = field_comment();
+    assert!(
+        comment.contains("`github-flow` (the recommended default)"),
+        "the work_flow field comment must name github-flow the recommended default: {comment}"
+    );
+    assert_eq!(
+        comment.matches("recommended default").count(),
+        1,
+        "only one flow carries the recommended default in the field comment: {comment}"
+    );
+    assert!(
+        row("work_flow")[3].starts_with("GitHub flow (recommended)"),
+        "the question bank recommends another option than the field comment"
+    );
+}
+
 #[test]
 fn flow_section_tells_the_model_to_describe_next_flow_in_plain_words_first() {
     let section = flow_section();

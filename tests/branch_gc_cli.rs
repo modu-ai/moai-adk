@@ -45,7 +45,7 @@ struct Fx {
 ///
 /// - merged and unused: `feat/at-base`, `feat/done`, `card/released` (its reservation was
 ///   released), `release/x`
-/// - preserved: `main`, `master`, `v2026.11.0`, `2026.11.0-rc.1`, `archive/old`, `integ`
+/// - preserved: `main`, `master`, `v4`, `v2026.11.0`, `2026.11.0-rc.1`, `archive/old`, `integ`
 /// - `feat/open` has a commit `integ` lacks; `work/linked` is checked out in a linked worktree
 /// - `card/held` and `card/review` have an active reservation; `alias` is a symbolic ref
 fn fixture() -> Fx {
@@ -62,6 +62,7 @@ fn fixture() -> Fx {
     commit_file(&project, "a.txt");
     for b in [
         "master",
+        "v4",
         "v2026.11.0",
         "2026.11.0-rc.1",
         "archive/old",
@@ -311,6 +312,7 @@ fn ac2_the_preserved_refs_are_kept_though_merged_and_unused() {
     for b in [
         "main",
         "master",
+        "v4",
         "v2026.11.0",
         "2026.11.0-rc.1",
         "archive/old",

@@ -47,7 +47,7 @@ fn call(home: &Path, args: &[&str]) -> (i32, Value, String) {
         .args(args)
         .clean_env()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .current_dir(home)

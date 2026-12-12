@@ -133,9 +133,15 @@ fn fixture() -> Fixture {
     git(&lane, &["add", "b.txt"]);
     commit(&lane, "two");
     let second = git(&lane, &["rev-parse", "HEAD"]);
+    // The heavy slot folder of every `audit-prep` call: its file asks for no free disk, so a
+    // runner with less than 50 GB still starts (a flag cannot lower the floor; only this file does).
+    let home = TempHome::new();
+    let slots = home.path().join("heavy-slots");
+    fs::create_dir_all(&slots).unwrap();
+    fs::write(slots.join("limits.json"), r#"{"min_free_gb":0}"#).unwrap();
     Fixture {
         _dir: dir,
-        home: TempHome::new(),
+        home,
         root,
         lane,
         first,
@@ -152,7 +158,9 @@ fn artifacts(stdout: &str) -> Vec<Value> {
         .collect()
 }
 
-/// `(name, kind)` of the artifacts under `folder` that Cargo compiled (not `Fresh`).
+/// `(name, kind)` of the artifacts under `folder` that Cargo compiled (not `Fresh`). Only the
+/// macOS test below reads it, so a Linux build leaves it out instead of failing on dead code.
+#[cfg(target_os = "macos")]
 fn compiled_in(list: &[Value], folder: &Path) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = list
         .iter()
@@ -197,8 +205,34 @@ impl Fixture {
             .unwrap_or_default();
         vec![
             ("CARGO".into(), cargo),
-            ("PATH".into(), format!("{bin}/usr/bin:/bin:/usr/sbin:/sbin")),
+            (
+                "PATH".into(),
+                format!(
+                    "{}:{bin}/usr/bin:/bin:/usr/sbin:/sbin",
+                    self.fake_df_dir().display()
+                ),
+            ),
         ]
+    }
+
+    /// A folder with a `df` that reports 9 percent of the disk free, put in front of every
+    /// child's `PATH`: no command of this file reads this machine's disk, and a call that
+    /// adds a slot without a floor of its own is refused on any host.
+    fn fake_df_dir(&self) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = self.home.path().join("fake-df");
+        fs::create_dir_all(&dir).unwrap();
+        let df = dir.join("df");
+        if !df.exists() {
+            fs::write(
+                &df,
+                "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
+                 echo 'fake 1000 910 90 91% /'\n",
+            )
+            .unwrap();
+            fs::set_permissions(&df, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir
     }
 
     fn command(&self, op: &str, args: &[&str], env: &[(&str, &str)]) -> Command {
@@ -206,6 +240,13 @@ impl Fixture {
         cmd.current_dir(&self.root)
             .args(args)
             .args(["--project", self.root.to_str().unwrap()]);
+        // The free-disk floor reads a disk, so a test that is not about the floor injects a
+        // floor of 0; a test about the floor passes its own `--min-free-percent`.
+        let adds_a_slot =
+            op == "audit-prep" || (op == "audit-slot" && args.first() == Some(&"prep"));
+        if adds_a_slot && !args.contains(&"--min-free-percent") {
+            cmd.args(["--min-free-percent", "0"]);
+        }
         for (k, v) in self.toolchain() {
             cmd.env(k, v);
         }
@@ -492,6 +533,40 @@ fn one_build_compiles_the_workspace_units_once_and_every_dependency_fresh() {
     );
     assert!(m.contains("nothing was changed"), "{m}");
     assert!(!r2.slot("audit-1").exists());
+}
+
+/// The tests of this file do not depend on the host disk: on a disk reported as 9 percent free
+/// a floor of 10 refuses `audit-prep` and adds no slot, and the floor the runner injects lets
+/// the same disk add one.
+#[test]
+fn a_disk_under_the_floor_refuses_and_the_injected_floor_adds_the_slot() {
+    let r = fixture();
+    let slots = r.home.path().join("heavy-slots");
+    let m = r.refused(
+        "audit-prep",
+        &[
+            "C-1",
+            "--head",
+            &r.second,
+            "--slot-dir",
+            slots.to_str().unwrap(),
+            "--max",
+            "2",
+            "--min-free-gb",
+            "0",
+            "--min-free-percent",
+            "10",
+        ],
+        &[
+            "free disk under the floor",
+            "limit 10 percent",
+            "free 9 percent",
+        ],
+    );
+    assert!(m.contains("nothing was added"), "{m}");
+    assert!(!r.slot("audit-1").exists());
+    r.hold("audit-1", "h1");
+    assert!(r.slot("audit-1").is_dir());
 }
 
 // ---- a build that fails (AC-3: REQ-8)

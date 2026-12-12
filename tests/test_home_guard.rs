@@ -15,6 +15,7 @@ use tempfile::TempDir;
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const SCRIPT: &str = "tools/test_home_guard.sh";
+const GIT_PATH_SCRIPT: &str = "tools/test_git_path.sh";
 const CONFIG: &str = ".config/nextest.toml";
 
 /// The decoy a test would read when it opens the user's own state.
@@ -93,6 +94,29 @@ fn enforce_fails_a_test_that_writes_into_its_home() {
     let out = g.run(Some("enforce"), None, r#"echo x > "$HOME/stray.txt""#);
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert!(stderr(&out).contains("HOME-GUARD:"), "{}", stderr(&out));
+}
+
+/// SPEC-20261209-home-guard-tick: the wrapper waits for the coarse clock to tick past the
+/// reference stamp before it starts the test — on Linux a write inside the same tick shares
+/// the reference's mtime and slips past `find -newer`, which needs strictly newer. The
+/// `kind=ref_tick` log line records the wait rounds; its presence is what a mutant that
+/// removes the wait fails on every host.
+#[test]
+fn the_ref_tick_wait_is_recorded_and_a_stray_write_is_caught() {
+    let g = Guard::new();
+    let log = g.tmp.path().join("guard.log");
+    let out = g.run(Some("enforce"), Some(&log), r#"echo x > "$HOME/stray.txt""#);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let log_text = fs::read_to_string(&log).unwrap();
+    let line = log_text
+        .lines()
+        .find(|l| l.contains("HOME-GUARD-DETAIL: kind=ref_tick waited="))
+        .unwrap_or_else(|| panic!("no ref_tick line: {log_text}"));
+    let waited = field(line, "waited").unwrap_or_else(|| panic!("no waited value: {line}"));
+    assert!(
+        !waited.is_empty() && waited.chars().all(|c| c.is_ascii_digit()),
+        "waited is not a number: {line}"
+    );
 }
 
 #[test]
@@ -624,6 +648,13 @@ fn scratch_crate(wrapper: Wrapper) -> TempDir {
     .unwrap();
     fs::write(p.join("src/lib.rs"), PLANTS).unwrap();
     fs::write(p.join(CONFIG), config_without_overrides(&config_text())).unwrap();
+    // The configuration's git-path setup rule names this script too; every variant
+    // copies it, or the scratch run fails before any test starts (a missing setup script).
+    fs::copy(
+        Path::new(ROOT).join(GIT_PATH_SCRIPT),
+        p.join(GIT_PATH_SCRIPT),
+    )
+    .unwrap();
     match wrapper {
         Wrapper::Repository => {
             fs::copy(script(), p.join(SCRIPT)).unwrap();
@@ -947,8 +978,8 @@ fn an_allowlist_entry_outside_the_wrapper_filter_is_refused() {
 fn the_configuration_enables_the_wrapper_feature_and_pins_a_nextest_version() {
     let cfg = config_text();
     assert!(
-        cfg.contains(r#"experimental = ["wrapper-scripts"]"#),
-        "the wrapper-scripts feature is not enabled"
+        cfg.contains(r#"experimental = ["wrapper-scripts", "setup-scripts"]"#),
+        "the wrapper-scripts and setup-scripts features are not enabled"
     );
     assert!(
         cfg.contains("nextest-version"),

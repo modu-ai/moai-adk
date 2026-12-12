@@ -445,7 +445,7 @@ fn binary_routes_typed_request_and_envelope_using_fake_gh() {
         .args(["queue-query", project.to_str().unwrap()])
         .clean_env()
         .env("HOME", tmp.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .env("MOAI_FORGE_GH_BIN", fake)

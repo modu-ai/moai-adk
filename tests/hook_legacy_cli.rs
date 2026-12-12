@@ -87,20 +87,20 @@ fn world() -> World {
 
 impl World {
     fn rust(&self) -> String {
-        format!("{}:/usr/bin:/bin", self.root.join("rust").display())
+        common::git::path_env_with(&[&self.root.join("rust")])
     }
     fn go(&self) -> String {
-        format!("{}:/usr/bin:/bin", self.root.join("go").display())
+        common::git::path_env_with(&[&self.root.join("go")])
     }
     /// A PATH with no `moai` on it.
     fn none(&self) -> String {
-        "/usr/bin:/bin".to_string()
+        common::git::path_env()
     }
     /// A PATH whose `moai` is inside the project (never run).
     fn inside(&self) -> String {
         let dir = self.project.join("bin");
         script(&dir, RUST);
-        format!("{}:/usr/bin:/bin", dir.display())
+        common::git::path_env_with(&[&dir])
     }
     fn path(&self, rel: &str) -> PathBuf {
         self.project.join(rel)

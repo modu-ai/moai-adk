@@ -77,7 +77,7 @@ pub fn run(input: &Value, cwd: &Path, rule: &EditRule) -> Option<String> {
 
 /// The git top level of `cwd` (one scrubbed `git rev-parse`), else `cwd`; a real path.
 fn project_root(cwd: &Path) -> PathBuf {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(["rev-parse", "--show-toplevel"])
         .current_dir(cwd)
         .stdin(Stdio::null())
@@ -359,8 +359,13 @@ const SEVERITIES: [&str; 5] = ["error", "warning", "note", "info", "help"];
 
 /// A `path:line[:col]: [severity:] message` line, or `None`.
 pub fn parse_line(line: &str, root: &Path) -> Option<Diagnostic> {
-    let mut parts = line.splitn(4, ':');
-    let path = parts.next()?.trim();
+    // A Windows absolute path starts with `C:\` or `C:/`: its drive colon is no field separator.
+    let drive = drive_prefix_len(line, cfg!(windows));
+    let (head, tail) = line.split_at(drive);
+    let mut parts = tail.splitn(4, ':');
+    let first = parts.next()?;
+    let path = &format!("{head}{first}");
+    let path = path.trim();
     let line_no: u64 = parts.next()?.trim().parse().ok()?;
     let third = parts.next()?;
     let (col, rest) = match third.trim().parse::<u64>() {
@@ -407,6 +412,22 @@ pub fn parse_line(line: &str, root: &Path) -> Option<Diagnostic> {
         severity,
         message: cut_chars(message, MESSAGE_CHARS),
     })
+}
+
+/// The length of a leading drive prefix (`C:` before a `\` or `/`) when `windows`, else 0. Only
+/// a Windows build reads a line this way, so a Unix line keeps its field split.
+fn drive_prefix_len(line: &str, windows: bool) -> usize {
+    let b = line.as_bytes();
+    if windows
+        && b.len() >= 3
+        && b[0].is_ascii_alphabetic()
+        && b[1] == b':'
+        && matches!(b[2], b'\\' | b'/')
+    {
+        2
+    } else {
+        0
+    }
 }
 
 /// A project-relative path; an absolute path outside the project is not shown.
@@ -558,13 +579,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_drive_prefix_is_skipped_only_when_asked_for_windows() {
+        for line in [r"C:\p\x.ts:2:1: note: n", "c:/p/x.ts:2:1: note: n"] {
+            assert_eq!(drive_prefix_len(line, true), 2, "{line}");
+            // A Unix build never skips: its line splits at the first colon as before.
+            assert_eq!(drive_prefix_len(line, false), 0, "{line}");
+        }
+        for line in ["a.rs:1:1: error: e", "C:x:1:1: e", "C:", "1:\\p:2:1: e", ""] {
+            assert_eq!(drive_prefix_len(line, true), 0, "{line}");
+        }
+        // The split of a Windows-shaped line on a Unix build is unchanged: the path is `C`.
+        if !cfg!(windows) {
+            assert_eq!(parse_line(r"C:\p\x.ts:2:1: note: n", Path::new("/p")), None);
+        }
+    }
+
+    #[test]
     fn diagnostic_lines_parse() {
-        let root = Path::new("/p");
-        let d = parse_line("src/a.rs:3:7: error[E0425]: cannot find x", root).unwrap();
-        assert_eq!(
-            (d.path.as_str(), d.line, d.col, d.severity.as_str()),
-            ("src/a.rs", 3, Some(7), "error")
+        // An absolute path of this platform, in the project and outside it: without a drive
+        // prefix a path is not absolute on Windows, so the checker's line is spelled the way
+        // the platform writes an absolute path.
+        #[cfg(windows)]
+        let (root, inside, outside, inside_dot) = (
+            Path::new(r"C:\p"),
+            r"C:\p\src\x.ts",
+            r"C:\q\x.ts",
+            r"C:\p\.\src\a.rs",
         );
+        #[cfg(not(windows))]
+        let (root, inside, outside, inside_dot) =
+            (Path::new("/p"), "/p/src/x.ts", "/q/x.ts", "/p/./src/a.rs");
+        let d = parse_line("src/a.rs:3:7: error[E0425]: cannot find x", root).unwrap();
+        assert_eq!((d.line, d.col, d.severity.as_str()), (3, Some(7), "error"));
+        // The parsed path carries the platform's separator; compare by components.
+        assert_eq!(Path::new(d.path.as_str()), Path::new("src/a.rs"));
         assert_eq!(d.message, "cannot find x");
         let d = parse_line("a.py:1:8: F401 `os` imported but unused", root).unwrap();
         assert_eq!(
@@ -573,9 +621,9 @@ mod tests {
         );
         let d = parse_line("a.c:9: warning: unused", root).unwrap();
         assert_eq!((d.col, d.severity.as_str()), (None, "warning"));
-        let d = parse_line("/p/src/x.ts:2:1: note: n", root).unwrap();
-        assert_eq!(d.path, "src/x.ts");
-        let d = parse_line("/q/x.ts:2:1: note: n", root).unwrap();
+        let d = parse_line(&format!("{inside}:2:1: note: n"), root).unwrap();
+        assert_eq!(Path::new(d.path.as_str()), Path::new("src/x.ts"));
+        let d = parse_line(&format!("{outside}:2:1: note: n"), root).unwrap();
         assert_eq!(d.path, "<outside the project>");
         for not in ["plain text", "a:b:c", "x:0:1: error: e", ":3:1: error: e"] {
             assert_eq!(parse_line(not, root), None, "{not}");
@@ -595,10 +643,12 @@ mod tests {
             "-x.rs"
         );
         assert_eq!(
-            parse_line("/p/./src/a.rs:1:1: error: e", root)
-                .unwrap()
-                .path,
-            "src/a.rs"
+            Path::new(
+                &parse_line(&format!("{inside_dot}:1:1: error: e"), root)
+                    .unwrap()
+                    .path
+            ),
+            Path::new("src/a.rs")
         );
     }
 

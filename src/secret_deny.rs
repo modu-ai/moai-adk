@@ -651,7 +651,7 @@ fn walk(root: &Path, bound: usize) -> Walk {
 
 /// The files git tracks under `root`, or `None` when git cannot say.
 fn tracked_files(root: &Path) -> Option<HashSet<String>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     // A repository's own fsmonitor program must not run for a preview.
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(root)

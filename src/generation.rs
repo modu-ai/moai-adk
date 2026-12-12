@@ -396,7 +396,7 @@ fn validate(r: &GenerationRequest) -> Result<()> {
 /// generation side only rewrites keys the schema already knows.
 fn manifest_value(root: &Path) -> Result<Value> {
     let path = root.join(manifest_rel(root));
-    match fs::metadata(&path) {
+    match crate::apply::retrying_transient(|| fs::metadata(&path)) {
         Ok(m) if !m.is_file() || m.len() > 262_144 => {
             Err("target is not a bounded regular file".into())
         }
@@ -406,7 +406,7 @@ fn manifest_value(root: &Path) -> Result<Value> {
                 .map_err(|_| "generation manifest unreadable; inspect before generating".into())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(crate::apply::metadata_unavailable(&e, &path)),
     }
 }
 
@@ -875,9 +875,7 @@ fn plan_filtered(
     retired_note: Option<String>,
 ) -> Result<GenerationPlan> {
     validate(&request)?;
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     let agents_request = AgentsRequest {
         protocol_version: 1,
         language: request.language.clone(),

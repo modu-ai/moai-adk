@@ -79,8 +79,8 @@ impl Capacity {
     }
 }
 
-/// True when `free` bytes are at or above the floor. An unmeasured free space (`None`: off
-/// Unix, or `df -Pk` failed or was unreadable on Unix) does not block; the answer shows
+/// True when `free` bytes are at or above the floor. An unmeasured free space (`None`: neither
+/// Unix nor Windows, or `df -Pk` / `GetDiskFreeSpaceExW` failed) does not block; the answer shows
 /// `free_bytes: null`.
 pub fn disk_floor_ok(free: Option<u64>, floor: u64) -> bool {
     free.is_none_or(|f| f >= floor)
@@ -210,7 +210,7 @@ pub fn not_written() -> Value {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .args(args)
@@ -228,7 +228,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> Result<bool> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.args(args)
         .current_dir(dir)
@@ -633,7 +633,12 @@ pub fn apply(
     if target.exists() {
         let at: Vec<Value> = entries
             .iter()
-            .filter(|e| Path::new(&e.path) == target)
+            // Git lists `C:/…`; a `--path` taken from `canonicalize` is `\\?\C:\…`: the same
+            // folder, compared in one spelling (C-986).
+            .filter(|e| {
+                crate::install::plain_path(Path::new(&e.path))
+                    == crate::install::plain_path(&target)
+            })
             .map(entry_json)
             .collect();
         return Ok(conflict(rec, "path_exists", &p, at));
@@ -653,12 +658,25 @@ pub fn apply(
             })],
         ));
     }
+    // Git refuses the verbatim spelling as an argument ("could not create leading
+    // directories"); the answer below still names the path as it was given (C-986).
     let target_s = target.to_string_lossy().to_string();
+    let target_git = crate::install::plain_path(&target)
+        .to_string_lossy()
+        .to_string();
     let base = p["base_sha"].as_str().unwrap_or_default().to_string();
     git(
         project,
         &[
-            "worktree", "add", "--lock", "--reason", &reason, "-b", &branch, &target_s, &base,
+            "worktree",
+            "add",
+            "--lock",
+            "--reason",
+            &reason,
+            "-b",
+            &branch,
+            &target_git,
+            &base,
         ],
     )?;
     // REQ-2, observed: a creation outside the place records one line in the log of the
@@ -688,6 +706,12 @@ pub fn apply(
                 .starts_with(resolve_existing(&primary.join(".claude").join("worktrees")))
         })
         .and_then(|primary| crate::home_workdir::ensure_place_ignored(&primary).err());
+    // SPEC-20261207-worktree-include-copy: the git-ignored files the primary's include list
+    // selects are copied into the new worktree; a list that cannot be used or a copy that fails
+    // is named in the answer and never undoes the creation.
+    let include = entries
+        .first()
+        .map(|e| crate::worktree_include::copy_selected(Path::new(&e.path), &target));
     let id = identity(&target)?;
     // WT-5: warn when the project's worktrees hold more than the warning line. The size
     // walk is bounded; a partial total is a lower bound and says so.
@@ -725,6 +749,9 @@ pub fn apply(
     }
     if let Some(err) = place_exclude_error {
         out["place_exclude_error"] = json!(err);
+    }
+    if let Some(include) = include {
+        out["include"] = include;
     }
     Ok(out)
 }

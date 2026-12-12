@@ -1,56 +1,43 @@
 ---
 title: カード
-description: ローカルのカード台帳 — ひとつのカード、ひとつのセッション、取り方からランディングまで。
+description: カード 1 枚、セッション 1 つ — ローカル台帳から受け取り、スコープの中で書き、レビューへ返します。
 sidebar:
   order: 3
-source_blob: "51a939979357fffb271743ab8142db783471aec1"
+source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 ---
 
-作業は**カード**として、プロジェクトの**台帳**(`moai card` コマンドが読み書きするローカルな記録)の中で追跡されます。カードの本文、受け入れ基準、ノート、予約がカードの状態です — それがカードのすべてです。GitHub が運ぶのはリリース、CI、リリースゲートであって、台帳ではありません。そして、ひとつのカードは一度にひとつのセッションが担当します。同じセッションの別のカードが開いている間、フォローアップの作業を始めることはありません。
+作業は、プロジェクトの**台帳**（`moai card` コマンドが読み書きするローカル記録）の**カード**として追跡されます。カードの本文・受け入れ基準・ノート・予約がその状態であり、カードが指す SPEC が設計です。GitHub はリリース・CI・リリースゲートを担うだけで、台帳ではありません。カード 1 枚は、一度に 1 セッションが作業します。
 
-## ライフサイクル
+## カード 1 枚の旅
 
-```mermaid
-flowchart TD
-    draft["draft<br/>本文あり"] --> ready["ready<br/>基準あり"]
-    ready --> active["active<br/>取り上げられ、予約を保持"]
-    active --> review["review<br/>監査のため提出"]
-    review --> done["done<br/>ランディングされ、閉じた"]
-```
+`moai card next` が、今作業すべきカードを名前で呼びます: このセッションがすでに持っているものが先、なければ台帳の最初の ready カード。`moai card take <card> --scope <p> --worktree <w> --branch <b>` で予約し、そのワークツリーで作業します。作業が終わったら `moai card submit <card> --generation <g>` がカードを独立レビューへ渡し — カードを閉じるのは `moai card land <card> --head <40hex> --by leader` だけです。提出はカードを返すことではあって、閉じることではありません。
 
-カードを閉じるのはランディングだけです。提出ノートやカードの返却は、そのカードに対するそのセッションの作業を終わらせるだけです。カードそのものではありません。
+## 予約と書き込みの権利
 
-## カードを取り、保持する
-
-`moai card next` が、本文と基準の書かれたカードを指名します。`moai card take <card> --scope <p> --worktree <w> --branch <b>` がカードを予約します。**予約**(台帳に保持される、カードに対する確保した権利)は答えとして**世代**(その予約のバージョン番号)を返し、カードの**書き込み範囲**(セッションが変更してよいパス)を保持し、失効しうる**リース**の下で動きます。所有権は予約そのものです — ローカルのファイルでも、メッセージでも、画面上の待機中のウィンドウでもありません。
-
-すべての書き込みの前にゲートがあります。セッションがパスを書く前に `moai card check <card> --generation <g> --path <p>` がそのパスを許さなければなりません。長い待ちの前には、リースを `moai card renew <card> --generation <g> --lease-secs 86400` で更新します。生きている予約を調整するコマンドが 3 つあります。`moai card reopen <card> --generation <g>` はフォローアップのためにカードを再開し、`moai card give-back <card> --path <p>` はカードがもう必要としなくなったスコープのパスを返し、そして共有ファイル — 複数のカードが欲しがるかもしれないもの — はそもそもスコープに入れません。`moai card line-lease` がその特定の行を短い書き込みのために借り、借りたものはすぐ返します。
+**予約**（台帳に記録される、持っている所有権）が所有です: 予約は **generation**（その予約のバージョン番号）を返し、**write scope**（持っている人が変えられるパス）を握り、終わるかもしれない**リース**の下で動きます。すべての書き込みは、まず権利検査を通ります: `moai card check <card> --generation <g> --path <p>` がそのパスを許可（`allowed: true`）してはじめて書けます。長い待ちの前にはリースを更新します: `moai card renew <card> --generation <g> --lease-secs <秒>`（60–86400）。`moai card reopen` はレビュー中のカードを active に戻し、`moai card give-back <card> --generation <g> --path <p>` はスコープのパスを返し、共有ファイル（複数のカードが欲しがるかもしれないファイル）は丸ごと予約しません — `moai card line-lease <card> --generation <g> --path <p> -- <コマンド>` が 1 コマンドの間だけ貸して、すぐ返します。
 
 ## ノート、プロトコル行、基準
 
-`moai card note` がカードにノートを追記します。ノートは報告、決定、拒否を置く場所です。3 つのプロトコル行は形が固定されています:
+`moai card note <card> --kind <kind>` がノートを付け加えます（テキストは標準入力）; kind は `decision`・`report`・`observation`・`comment` です。ノートは追加だけで、変わらず消えず、誰でも追加できます — だから決定は、カードを握っていないセッションが答えます。`moai card inbox` がリーダーを待っているレーンのノートを一覧します。プロトコル行の 3 つは形が決まっています:
 
-- `LANE-BLOCKED kind=decision` — レーンが必要な決定とその選択肢と既定案を記録して待ちます。ピアのセッションを通して聞くことは決してありません。
-- `LANE-READY-INTEGRATION <card> head=<40hex>` — 独立したレビューを開始させる提出です。ノートは通知であり、真実を決めるのは台帳です。
-- `LANE-DONE <card> <state> head=<10hex> (<name>)` — レーンの完了行。ノートのあとに一度だけ送られます。
+- `LANE-BLOCKED kind=decision` — レーンが必要な決定と選択肢、既定値を記録して待ちます。
+- `LANE-READY-INTEGRATION <card> head=<40hex>` — 独立レビューを始める提出; ノートは通知であり、台帳が決めます。
+- `LANE-DONE <card> <state> head=<10hex> (<name>)` — レーンの完了行、ノートの後に一度だけ送ります。
 
-基準が「達成」と記録されるのは証跡があって、コマンドによってだけです。`moai card criterion <card> <n> --generation <g> --met --evidence <ref>`。文書でも、メッセージでも、別のエージェントの口約束でも何も記録されません。
+最初の行がヘッドを返すノート（`LANE-READY-INTEGRATION <card> head=<40hex>`、`REPAIRED`、`READY `）は、そのヘッドのワークツリーがチェック結果を握っているときだけ保存されます — `target/check-affected-<head12>/summary.txt` が `result=PASS` で終わり — 本文が、レーンが片付けられなかったものを書いた `leftovers:` の 1 行（なければ `leftovers: none`）を載せているときです。ヘッドの長さが違うのは意図です: ノートは 40 字の完全なヘッドを、`LANE-DONE` 行はその 10 字の短い形を載せます。基準は、コマンドと証拠でのみ met と付けられます: `moai card criterion <card> <n> --generation <g> --met --evidence <ref>`、取り下げる場合は `--withdraw --reason <text>`; 文書や別セッションの言葉で何も付けられることはありません。
 
-## カードを返す
+## カードの返却
 
-`moai card submit <card> --generation <g>` がレーンの返却です。予約されたワークツリーがきれいで、ブランチの先端にあり、開いたままの基準がないことを確かめ、速いゲート — 空白、フォーマット、テーブル、トレーラー — を走らせ、`moai check affected --card` を一度実行し、そのレシートから READY ノートを書きます。最初の行は `LANE-READY-INTEGRATION <card> head=<40hex>`。それからカードを review へ送り、パスを返します。`moai card review <card> --generation <g>` は、その機構なしで、取り上げたカードを review へ送ります。`--keep` で名前を付けたパスは手元に残します。保持者がいなくなった予約を片付けるのはリーダーの仕事です。`moai card release <card> --generation <g> --by leader --reason <what was found>` が失効した予約を `released` として終わらせ、カードを ready に戻します — 合格の判定がついた review のカードはこれを拒みます。そのカードはランディングされるべきだからです。
-
-監査者 — 変更を書いていないセッション — は判定を自分で記録します。`moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`(tier の 0 から 2 は、変更されたパスが要求する監査の深さです)。リーダーは監査済みの head を `moai card land <card> --head <40hex> --by leader` でランディングします。統合ブランチの compare-and-swap(コマンドが最後に見た位置をブランチがまだ指しているときにだけ動く)ひと回で、同じ呼び出しの中でカードが閉じます。`moai card land-batch C-n=<head> … --by leader` は、監査済みの head を 2 つから 4 つ、ひとつのバッチでランディングします。
+`moai card submit <card> --generation <g>` が返却です。予約されたワークツリーがきれいでブランチの先端にあり、開いた基準がないことを検査し、高速ゲート（`diff_check`・`fmt`・`ops_rustfmt`・`tables`・`trailers`）を回してから、同じ head・base の通ったチェック結果を引用するか、`moai check affected --card` を一度回します。READY ノートを書き、カードをレビューへ送り、パスを返します; 1 ステップでも失敗すれば台帳は元のままです。`moai card review <card> --generation <g>` はその仕組みなしに持っているカードをレビューへ送り、`--keep` で名指したパスはレビューのために残します。終わったセッションの予約の片付けはリーダーの役目です — `moai card release <card> --generation <g> --by leader --reason <r>` — ただし通った判定の付いたレビュー中カードはこれを拒みます。ランディングされるべきだからです。判定そのものは、変更を書いていないセッションが `moai card verdict` で記録します; [Review and merge](/workflow/review-and-merge/) がその両方を扱います。
 
 ## 台帳のまわり
 
-- `moai ledger-status` がプロジェクトの台帳の状態を表示します。
-- `moai ledger-register-plan` がプロジェクトの台帳の登録をプレビューし、`moai ledger-register-apply` がプレビューされたものを作ります — ここでも plan → apply の形です。プレビューは何も書かず、apply はプレビューされたものだけを書きます。
-- `moai card-import-plan` がホストの開いている issue をカードとして取り込む様子をプレビューし、`moai card-import-apply` がプレビューされた集合だけを取り込みます。
-- `moai card-summary-plan` がカードが自分の issue に投稿するまとめをプレビューし、`moai card-summary-apply` がそれを一度だけ投稿します。
-- `moai ledger-recover-plan` が壊れたプロジェクト台帳の復元をプレビューし、`moai ledger-recover-apply` がプレビューされた修復そのものを実行します。
-- `moai scope-check` が書き込み範囲をチェックします(`--task` が記録します)。
+- `moai ledger-status` — 台帳の状態、読み取り専用。台帳そのものはリポジトリではなく、ホームの MoAI 状態（`~/.moai`）にあります — GitHub が台帳でない理由のひとつです。
+- `moai ledger-register-plan` / `moai ledger-register-apply` — 台帳の作成をプレビューし、プレビューした通りに作ります。
+- `moai ledger-recover-plan` / `moai ledger-recover-apply` — 壊れた台帳の復旧をプレビューし、その復旧だけを適用します。
+- `moai card-import-plan` / `moai card-import-apply` — ホストの開いた issue のカードへの取り込みをプレビューし、プレビューしたセットだけを取り込みます。
+- `moai card-summary-plan` / `moai card-summary-apply` — カードが issue に投稿する要約をプレビューし、一度だけ投稿します。
 
-## 次に読むところ
+## 次は
 
-[リーダーとレーンのセッション](/ja/workflow/team/) はセッションがカードをどう分担するかです。[レビューとマージ](/ja/workflow/review-and-merge/) は提出のあとに続く監査です。
+[Leader and lane sessions](/workflow/team/) がカードをセッションたちに分け、[Review and merge](/workflow/review-and-merge/) が提出を判定するレビューです。

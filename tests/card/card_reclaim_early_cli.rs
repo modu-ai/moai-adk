@@ -36,7 +36,15 @@ struct World {
     path_env: std::ffi::OsString,
 }
 
+/// The seam that keeps a runner's own helper process out of the fixtures' answers: on a hosted
+/// Linux runner one process of this user has a working folder `/proc` refuses, and the product
+/// rightly calls that unproven (C-873). A debug build skips such a process when this is set;
+/// macOS `lsof` never listed one. The calls that run inside this process ask for the same on
+/// their own thread (`world()`), so no process-wide variable changes.
+const SKIP_UNREADABLE: (&str, &str) = ("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE", "1");
+
 fn world() -> World {
+    moai_cli::card::early_reclaim::skip_unreadable_in_this_thread();
     let home = TempHome::new();
     let project = home.project("demo");
     ledger::register(home.path(), "demo").unwrap();
@@ -94,6 +102,7 @@ impl World {
         // the folder it runs in (SPEC-20261125-card-take-records-worktree).
         cmd.current_dir(self.host.path());
         cmd.env("PATH", &self.path_env);
+        cmd.env(SKIP_UNREADABLE.0, SKIP_UNREADABLE.1);
         cmd.envs(extra.iter().copied());
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
@@ -390,8 +399,10 @@ fn refused_without_the_liveness_proof() {
     drop(held);
 }
 
-/// AC-3 (REQ-3): a worktree with an uncommitted change, one with an unpushed commit and a
-/// reservation that records no worktree each leave the live lease refused.
+/// AC-3 (REQ-3), SPEC-20261209-card-rescue-wip AC-7 (REQ-12): a worktree with an uncommitted
+/// change leaves the live lease refused, and the refusal names `card rescue`; the same work
+/// committed is handed over with the launcher proof as `kept_commits`; and a reservation that
+/// records no worktree is refused.
 #[test]
 fn refused_without_the_worktree_proof() {
     let w = world();
@@ -400,13 +411,19 @@ fn refused_without_the_worktree_proof() {
     let before = w.dump();
 
     fs::write(w.wt.join("new.txt"), "x\n").unwrap();
-    w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    assert!(m.contains("holds 1 uncommitted change(s)"), "{m}");
+    assert!(
+        m.contains("card rescue"),
+        "the refusal names the way out: {m}"
+    );
     git_in(&w.wt, &["add", "new.txt"]);
     git_in(&w.wt, &["commit", "-q", "-m", "second"]);
-    w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
-    git_in(&w.wt, &["push", "-q", "origin", "main"]);
-    // Pushed and clean again: the same reclaim now goes through.
-    result(&w.reclaim(&sid(2), &card, "1"));
+    // Committed, on no remote, with the proof that the holder is gone: the commit stays in the
+    // worktree for the new holder and the answer names it.
+    let got = result(&w.reclaim(&sid(2), &card, "1"));
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
 
     // No worktree recorded: nothing shows that no work is left.
     let other = w.taken(&sid(3), None, "src/nowt/");
@@ -446,20 +463,51 @@ fn the_reclaim_help_says_when_unpushed_commits_stop_the_takeover() {
 /// the takeover gate would let it pass and the ledger would refuse with another sentence.
 #[test]
 fn a_reservation_that_is_not_held_goes_through_the_strict_gate() {
-    for status in ["held_for_review", "expired_candidate"] {
-        let w = world();
-        let card = w.taken(&sid(1), Some(&w.wt), "src/status/");
-        fs::write(w.wt.join("new.txt"), "x\n").unwrap();
-        git_in(&w.wt, &["add", "new.txt"]);
-        git_in(&w.wt, &["commit", "-q", "-m", "second"]);
-        w.sql(&format!(
-            "UPDATE reservation SET status = '{status}', lease_until = unixepoch() - 5 \
-             WHERE status = 'held'"
-        ));
-        let before = w.dump();
-        let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
-        assert!(m.contains("worktree dirty"), "{status}: {m}");
-    }
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for status in ["held_for_review", "expired_candidate"] {
+            handles.push((
+                status,
+                s.spawn(move || {
+                    let w = world();
+                    let card = w.taken(&sid(1), Some(&w.wt), "src/status/");
+                    fs::write(w.wt.join("new.txt"), "x\n").unwrap();
+                    git_in(&w.wt, &["add", "new.txt"]);
+                    git_in(&w.wt, &["commit", "-q", "-m", "second"]);
+                    w.sql(&format!(
+                    "UPDATE reservation SET status = '{status}', lease_until = unixepoch() - 5 \
+                     WHERE status = 'held'"
+                ));
+                    let before = w.dump();
+                    let m = w.refused_and_unchanged(
+                        w.reclaim(&sid(2), &card, "1"),
+                        "1 unpushed",
+                        &before,
+                    );
+                    assert!(m.contains("worktree dirty"), "{status}: {m}");
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// AC-4 (REQ-4): a process whose working folder is inside the worktree leaves the live lease
@@ -1235,30 +1283,45 @@ fn commits_inside_the_integration_branch_do_not_stop_an_early_reclaim() {
     assert_eq!(got["reservation"]["generation"], json!(2));
 }
 
-/// AC-13 (REQ-13), N and N+1: four contained commits pass, a fifth that is not in the
-/// integration branch refuses and the count names exactly that one; once it lands there too the
-/// same reclaim goes through.
+/// AC-13 (REQ-13), N and N+1, SPEC-20261209-card-rescue-wip AC-6 (REQ-11): four contained
+/// commits are no work, a fifth that is not in the integration branch is handed over with the
+/// launcher proof and `kept_commits` counts exactly that one.
 #[test]
-fn one_commit_outside_the_integration_branch_still_stops_an_early_reclaim() {
+fn one_commit_outside_the_integration_branch_is_kept_by_an_early_reclaim() {
     let w = world();
     w.commit_profile(&flow_profile("m-flow", Some("integ")));
-    let card = w.taken(&sid(1), Some(&w.wt), "src/outside/");
+    let card = w.taken_on(&sid(1), Some(&w.wt), "src/outside/", "lane");
     w.register_gone(NAME, &sid(1));
     w.lane_commits(4);
     git_in(&w.wt, &["branch", "integ", "HEAD"]);
     commit_file(&w.wt, "lane-5.txt");
     assert_eq!(w.ahead_of_remotes(), "5");
+    let head = common::git::git(&w.wt, &["rev-parse", "HEAD"]);
+
+    let got = result(&w.reclaim(&sid(2), &card, "1"));
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
+    assert_eq!(got["kept_commits"]["ids"], json!([head.trim()]), "{got}");
+}
+
+/// SPEC-20261209-card-rescue-wip AC-7 (REQ-13): with the proof missing (the launcher of the
+/// holder still runs) a live lease keeps refusing unpushed commits, with the text it always had
+/// and no word about `card rescue`: nothing is uncommitted.
+#[test]
+fn a_missing_proof_keeps_the_refusal_over_unpushed_commits() {
+    let w = world();
+    let card = w.taken(&sid(1), Some(&w.wt), "src/alive/");
+    // A registry entry with no launcher record is never proven gone.
+    w.register(NAME, Some(&sid(1)));
+    commit_file(&w.wt, "second.txt");
     let before = w.dump();
 
-    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
     assert!(
         m.contains("holds 0 uncommitted change(s) and 1 unpushed commit(s)"),
         "{m}"
     );
-
-    git_in(&w.wt, &["branch", "-f", "integ", "HEAD"]);
-    let got = result(&w.reclaim(&sid(2), &card, "1"));
-    assert_eq!(got["reservation"]["generation"], json!(2));
+    assert!(!m.contains("card rescue"), "{m}");
 }
 
 /// AC-13 (REQ-13): without a usable integration branch every commit that is on no
@@ -1291,17 +1354,13 @@ fn without_a_usable_integration_branch_an_early_reclaim_counts_every_unpushed_co
         if let Some(p) = &profile {
             w.commit_profile(p);
         }
-        let card = w.taken(&sid(1), Some(&w.wt), "src/unusable/");
+        let card = w.taken_on(&sid(1), Some(&w.wt), "src/unusable/", "lane");
         w.register_gone(NAME, &sid(1));
         w.lane_commits(4);
         // A local branch with those commits exists, but the profile does not name it.
         git_in(&w.wt, &["branch", "integ", "HEAD"]);
-        let before = w.dump();
-        let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
-        assert!(
-            m.contains("holds 0 uncommitted change(s) and 4 unpushed commit(s)"),
-            "{label}: {m}"
-        );
+        let got = result(&w.reclaim(&sid(2), &card, "1"));
+        assert_eq!(got["kept_commits"]["count"], json!(4), "{label}: {got}");
     }
 }
 
@@ -1413,27 +1472,208 @@ fn the_project_folders_integration_branch_counts_when_the_worktree_profile_has_n
     assert_eq!(got["reservation"]["generation"], json!(2));
 }
 
-/// AC-13 (REQ-13), N and N+1 for the same shape: four contained commits pass, one more that is
-/// outside the integration branch refuses and the count names exactly that one.
+/// AC-13 (REQ-13), N and N+1 for the same shape: four contained commits are no work, one more
+/// that is outside the integration branch is kept and `kept_commits` counts exactly that one.
 #[test]
-fn one_commit_outside_the_project_folders_integration_branch_still_stops_an_early_reclaim() {
+fn one_commit_outside_the_project_folders_integration_branch_is_kept_by_an_early_reclaim() {
     let w = world();
     w.commit_profile(&plain_profile());
-    let card = w.taken(&sid(1), Some(&w.wt), "src/projectoutside/");
+    let card = w.taken_on(&sid(1), Some(&w.wt), "src/projectoutside/", "lane");
     w.register_gone(NAME, &sid(1));
     w.mflow_project("integ");
     w.lane_commits(4);
     git_in(&w.wt, &["branch", "integ", "HEAD"]);
     commit_file(&w.wt, "lane-5.txt");
-    let before = w.dump();
 
-    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+    let got = result(&w.reclaim(&sid(2), &card, "1"));
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
+}
+
+// ---- the repair lane takes over a review card after a FAIL verdict (C-900) ----
+
+/// The setup the three tests below share: the holder has taken the card in `w.wt` on the branch
+/// `lane`, one local commit sits on that branch, the holder sent the card to `review`, the ledger
+/// lease was ended by hand (the SQL helper is the only way a test ends a lease), and an auditor
+/// session that never held the card recorded a `fail` verdict — which holds the lease again. The
+/// verdict's `--head` and `--base` are two commits of the project repository, the repository the
+/// verdict reads them from. Returns the card name and the local commit id.
+fn reviewed_after_a_fail_verdict(w: &World, holder: &str) -> (String, String) {
+    fs::write(w.project.join("a.md"), "a\n").unwrap();
+    git_in(&w.project, &["add", "a.md"]);
+    git_in(&w.project, &["commit", "-q", "-m", "verdict base"]);
+    let base = common::git::git(&w.project, &["rev-parse", "HEAD"]);
+    fs::write(w.project.join("b.md"), "b\n").unwrap();
+    git_in(&w.project, &["add", "b.md"]);
+    git_in(&w.project, &["commit", "-q", "-m", "verdict head"]);
+    let head = common::git::git(&w.project, &["rev-parse", "HEAD"]);
+
+    let card = w.taken_on(holder, Some(&w.wt), "src/repair/", "lane");
+    w.lane_commits(1);
+    let commit = common::git::git(&w.wt, &["rev-parse", "HEAD"]);
+    let review = result(&w.card(Some(holder), &["review", &card, "--generation", "1"]));
+    assert_eq!(review["state"], json!("review"), "{review}");
+    w.sql("UPDATE reservation SET lease_until = unixepoch() - 5 WHERE status = 'held'");
+    let verdict = result(&w.card(
+        Some(&sid(3)),
+        &[
+            "verdict",
+            &card,
+            "--head",
+            &head,
+            "--base",
+            &base,
+            "--verdict",
+            "fail",
+            "--tier",
+            "1",
+            "--evidence",
+            "read the diff and the receipt",
+        ],
+    ));
+    assert_eq!(verdict["written"], json!(true), "{verdict}");
+    (card, commit)
+}
+
+/// C-900 T1: a `fail` verdict revives the lease the ledger had ended — one `renew` event with the
+/// reason `verdict`, `was_ended` true, and the lease end four hours after the verdict — and a
+/// reclaim with no proof that the holder is gone says so: over the local commit the strict
+/// takeover gate refuses the unpushed commit first, and once nothing is unpushed the refusal is
+/// the lease held for the audit, with the early-proof hint naming what is missing. Neither
+/// refusal writes anything.
+#[test]
+fn a_fail_verdict_revives_an_ended_lease_and_a_proofless_reclaim_says_so() {
+    let w = world();
+    let (card, _commit) = reviewed_after_a_fail_verdict(&w, &sid(1));
+
+    // The verdict revived the lease.
+    let revived = w.rows(
+        "SELECT payload, json_extract(payload, '$.lease_until') - at FROM event \
+         WHERE kind = 'renew' AND json_extract(payload, '$.reason') = 'verdict'",
+    );
+    assert_eq!(revived.len(), 1, "one verdict renewal: {revived:?}");
+    let payload: Value = serde_json::from_str(revived[0][0].as_str().unwrap()).unwrap();
+    assert_eq!(payload["reason"], json!("verdict"), "{payload}");
+    assert_eq!(payload["was_ended"], json!(true), "{payload}");
+    assert_eq!(payload["holder"], json!(sid(1)), "{payload}");
+    assert_eq!(payload["generation"], json!(1), "{payload}");
+    assert_eq!(revived[0][1], json!(14_400), "the renewal holds four hours");
+    let lease = w.rows("SELECT lease_until FROM reservation WHERE generation = 1");
+    assert_eq!(
+        lease[0][0].as_i64().unwrap(),
+        payload["lease_until"].as_i64().unwrap(),
+        "the reservation carries the renewed lease end: {lease:?} {payload}"
+    );
+
+    // Without the proof, the local commit is what answers first: the takeover of a live lease is
+    // judged by the strict gate.
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "1 unpushed", &before);
     assert!(
         m.contains("holds 0 uncommitted change(s) and 1 unpushed commit(s)"),
         "{m}"
     );
 
-    git_in(&w.wt, &["branch", "-f", "integ", "HEAD"]);
+    // Pushed, the worktree is clean and the ledger's own refusal speaks: the lease is held for
+    // the audit, and the hint names the proof that is missing.
+    git_in(&w.wt, &["push", "-q", "origin", "lane"]);
+    let before = w.dump();
+    let m = w.refused_and_unchanged(
+        w.reclaim(&sid(2), &card, "1"),
+        "held for the audit",
+        &before,
+    );
+    assert!(
+        m.contains("an early reclaim needs proof that the holder is gone"),
+        "{m}"
+    );
+    assert!(m.contains("which a recorded verdict pushes back"), "{m}");
+}
+
+/// C-900 T2: with the holder proven gone, the repair session takes the review card over on the
+/// same branch in the same worktree at generation 2; the FAIL verdict frees the takeover from the
+/// lifetime allowance (`counted: false`, no counted reclaim before it), the answer names the
+/// local commit as kept, the lane reopens the card to `active`, and the worktree's head is still
+/// the local commit: nothing was lost.
+#[test]
+fn the_repair_lane_takes_over_the_review_card_on_the_same_branch() {
+    let w = world();
+    let (card, commit) = reviewed_after_a_fail_verdict(&w, &sid(1));
+    w.register_gone(NAME, &sid(1));
+
     let got = result(&w.reclaim(&sid(2), &card, "1"));
-    assert_eq!(got["reservation"]["generation"], json!(2));
+    assert_eq!(got["counted"], json!(false), "{got}");
+    assert_eq!(got["reclaims_counted"], json!(0), "{got}");
+    assert_eq!(got["state"], json!("review"), "{got}");
+    assert_eq!(got["reservation"]["generation"], json!(2), "{got}");
+    assert_eq!(got["reservation"]["holder"], json!(sid(2)), "{got}");
+    assert_eq!(got["reservation"]["branch"], json!("lane"), "{got}");
+    assert_eq!(
+        got["reservation"]["worktree"],
+        json!(w.wt.to_str().unwrap()),
+        "{got}"
+    );
+    assert_eq!(got["kept_commits"]["count"], json!(1), "{got}");
+    assert_eq!(
+        got["kept_commits"]["ids"],
+        json!([commit.as_str()]),
+        "{got}"
+    );
+
+    let reopened = result(&w.card(Some(&sid(2)), &["reopen", &card, "--generation", "2"]));
+    assert_eq!(reopened["state"], json!("active"), "{reopened}");
+    assert_eq!(
+        common::git::git(&w.wt, &["log", "--format=%H", "-n", "1"]),
+        commit,
+        "the local commit is still the worktree's head"
+    );
+}
+
+/// C-900 T3: the other doors stay locked until the takeover. `card adopt` refuses a session the
+/// registry has no entry for (`not_same_lane`), and `card take` is refused behind the live
+/// reservation: on the reviewed card the reservation answers first (`already held by`); with the
+/// reservation left in a status no command leaves it in, the state door says what the take always
+/// says for a card that is not `ready`. Neither refusal writes anything.
+#[test]
+fn the_other_doors_stay_locked_until_the_takeover() {
+    let w = world();
+    let (card, _commit) = reviewed_after_a_fail_verdict(&w, &sid(1));
+
+    let before = w.dump();
+    let out = w.card(Some(&sid(2)), &["adopt", &card, "--generation", "1"]);
+    let m = w.refused_and_unchanged(out, "not_same_lane", &before);
+    assert!(m.contains("no entry in the session registry"), "{m}");
+
+    let before = w.dump();
+    let out = w.card(
+        Some(&sid(2)),
+        &[
+            "take",
+            &card,
+            "--worktree",
+            w.wt.to_str().unwrap(),
+            "--branch",
+            "lane",
+        ],
+    );
+    let m = w.refused_and_unchanged(out, "already held by", &before);
+    assert!(m.contains(&sid(1)), "{m}");
+    assert!(m.contains("at generation 1"), "{m}");
+
+    // Behind the reservation door stands the state door.
+    w.sql("UPDATE reservation SET status = 'released' WHERE status = 'held'");
+    let before = w.dump();
+    let out = w.card(
+        Some(&sid(2)),
+        &[
+            "take",
+            &card,
+            "--worktree",
+            w.wt.to_str().unwrap(),
+            "--branch",
+            "lane",
+        ],
+    );
+    let m = w.refused_and_unchanged(out, "only a `ready` card can be reserved", &before);
+    assert!(m.contains("the card is `review`"), "{m}");
 }

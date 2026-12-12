@@ -50,7 +50,7 @@ fn piped(fx: &Fx, args: &[&str]) -> Output {
     let mut cmd = Command::new(&fx.exe);
     cmd.args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .current_dir(&fx.home);
@@ -67,6 +67,16 @@ fn envelope(out: &Output) -> Value {
     });
     assert_eq!(v["ok"], json!(true), "{v}");
     v["result"].clone()
+}
+
+fn participation_off(home: &Path) {
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("participation.yaml"),
+        b"{\"participation\":{\"enabled\":false,\"shown\":[]}}\n",
+    )
+    .unwrap();
 }
 
 /// A temporary HOME holding a copy of the binary in a version folder with the real skill package
@@ -89,6 +99,7 @@ fn installed() -> Fx {
         exe,
         version,
     };
+    participation_off(&fx.home);
     let preview = envelope(&piped(&fx, &["update"]));
     let digest = preview["plan_digest"].as_str().unwrap().to_string();
     let applied = envelope(&piped(&fx, &["update", "--confirm", &digest]));
@@ -135,7 +146,7 @@ fn at_terminal(fx: &Fx, answers: &str) -> String {
     let typed = format!("{answers}{}", END_OF_INPUT as char);
     let s = Terminal::new(&fx.exe)
         .args(["update"])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

@@ -32,6 +32,10 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// Files the heuristic flags that only walk temporary directories or named files.
 const EXEMPT: &[(&str, &str)] = &[
     (
+        "tests/go_mcp_cli.rs",
+        "walks the temporary folders its fixtures build to compare the bytes before and after a command; the repository tree is never walked (the one read of the checked-in package is the copy of skills/moai and agents/ into a temporary home, listed under the skill-package-agents scan)",
+    ),
+    (
         "tests/launcher_auto_init.rs",
         "reads the repository's own .gitignore as a text pin for the generated rule (one named root file); the checked-in tree is never walked",
     ),
@@ -53,6 +57,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "read_dir lists the logs audit-prep left in a slot of its temporary repository; CARGO_MANIFEST_DIR is only text of the test crate it writes there",
     ),
     (
+        "tests/atlas_baseline.rs",
+        "reads the named tests/fixtures/atlas files of the checkout through the ported helper (corpus.json, source_snapshot.json, baseline.json); everything else is the temporary project it builds",
+    ),
+    (
         "tests/base_agents_discovery_record.rs",
         "read_dir copies the named skills/moai and agents folders into a temporary home and lists the profile folder it built; reads no other checked-in tree",
     ),
@@ -60,7 +68,6 @@ const EXEMPT: &[(&str, &str)] = &[
         "tests/base_agents_nested.rs",
         "read_dir of temporary homes (the install tree before and after); reads the named src and package files",
     ),
-    ("tests/ci_install_ripgrep_test.py", "rglob over the test's own temporary runner folder"),
     (
         "tests/codex_home_update_removed.rs",
         "read_dir of temporary homes (before/after trees of the Codex and OMP folders) and of src/update, whose files the `reads-src` scan names",
@@ -88,14 +95,13 @@ const EXEMPT: &[(&str, &str)] = &[
         "read_dir of the temporary world it built (before/after trees); reads the named src/hook_bash_boundary.rs",
     ),
     (
+        "tests/install_archive_cli.rs",
+        "read_dir walks only the test's own temporary folders (the build folder it makes, the folder its archive is unpacked into and its temporary HOME); reads the named .github/workflows/release.yml and runs the named install/install.sh, which the reads- scans cover, and walks no checked-in tree",
+    ),
+    (
         "tests/install_script_cli.rs",
         "read_dir walks the test's own temporary HOME (the before/after snapshot of a refused run) and its temporary release folder; runs the named install/install.sh and reads its and install.ps1's text, and walks no other checked-in tree",
     ),
-    (
-        "tests/local_check_test.py",
-        "os.walk of the test's own temporary clone (a before/after snapshot of its working folder); reads the named tools/local_check.sh and .github/workflows/ci.yml",
-    ),
-    ("tests/mutate_test.py", "ls-files and scandir on temporary clones"),
     (
         "tests/project_flow_closing.rs",
         "reads only the named skills/moai/workflows/project.md; `git ls-files --error-unmatch` runs in TempDir repos",
@@ -127,8 +133,20 @@ const EXEMPT: &[(&str, &str)] = &[
     ),
     ("tests/worktree_report.rs", "read_dir of temporary worktrees"),
     (
+        "tests/worktree_include_copy.rs",
+        "read_dir of the temporary worktrees and folders it builds; the checkout's own tree is read only through the two named root files `.gitignore` and `.worktreeinclude`, which the `reads-root-files` scan names",
+    ),
+    (
         "tests/build_commit_cli.rs",
         "read_dir of temporary homes' installation folders; CARGO_MANIFEST_DIR names only the workflows the reads-workflow-ci-steps scan covers and the skills/moai it spells is written into its temporary home",
+    ),
+    (
+        "tests/eval_cli.rs",
+        "read_dir walks only the prompt output folders under the temporary HOME it built; CARGO_MANIFEST_DIR names only the tracked eval-set folder the set READMEs are read from, which the reads-moai-state and reads-root-files scans name",
+    ),
+    (
+        "tests/smoke_harness_cli.rs",
+        "runs the named tools/smoke/run.sh as a child process (the harness under test, one named root file); read_dir walks only the temporary folders it builds (the decoy HOME of its before/after snapshot and a leftover run root its cleanup removes); the checked-in tree is never walked",
     ),
 ];
 
@@ -740,6 +758,17 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "writes `HEADVER` into the temporary repository it builds and plans a release there",
     ),
     (
+        "tests/card/release_ci_v4.rs",
+        &[
+            "CLAUDE.md",
+            "src/branch_gc.rs",
+            "src/headver.rs",
+            "src/versioning.rs",
+            "tools/local_check.sh",
+        ],
+        "the entries of its history list: path text compared with the `git ls-files` list, never opened by name; the old-branch-name scan opens every tracked text file through that list and runs in the wide set",
+    ),
+    (
         "tests/check_affected_selection.rs",
         &["skills/moai/SKILL.md", "Cargo.toml", "src/lib.rs"],
         "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds; `put(p, ..)` writes Cargo.toml and src/lib.rs into the temporary Rust project its fixture builds, never reads the checkout's own",
@@ -762,8 +791,10 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "Cargo.toml",
             "HEADVER",
             "LICENSE",
+            "README.ja.md",
             "README.ko.md",
             "README.md",
+            "README.zh.md",
             "SECURITY.md",
             "SUPPORT.md",
             "src/lib.rs",
@@ -809,6 +840,11 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "tests/home_write_cli.rs",
         &["HEADVER", ".github/moai/labels.yml", "src/worktree.rs"],
         "HEADVER and the labels file are written into temporary projects; src/worktree.rs is a write-scope text in a record handed to `worktree-plan`, never opened",
+    ),
+    (
+        "tests/install_archive_cli.rs",
+        &["skills/moai", "skills/moai/SKILL.md"],
+        "the `skills/` folder of the temporary build folder the test makes, written there as a fixture that the packed archive must carry; never read from the checkout",
     ),
     (
         "tests/install_script_cli.rs",
@@ -883,19 +919,49 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "copies the named skills/moai package and the agents folder beside it into the temporary version folder it builds (the release layout its update runs read); the checked-in package is never opened",
     ),
     (
+        "tests/workflow_ci_steps.rs",
+        &["src/check_guard.rs"],
+        "the name is list data of PROTECTED_BEFORE (the pin compares the protected list with the gate floor), never opened",
+    ),
+    (
         "tests/worktree_cli.rs",
         &["src/lib.rs"],
         "path names in the overlap lists",
     ),
     (
         "tests/worktree_place_cli.rs",
-        &[".gitignore", "README.md"],
-        "both are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+        &[".gitignore", ".worktreeinclude", "README.md"],
+        "all three are written into the temporary repositories it builds (`fs::write`, then `git add` there) and looked for in the worktrees made from them",
+    ),
+    (
+        "tests/atlas_baseline.rs",
+        &["src/lib.rs", "src/ontology.rs", "src/contract.rs", "src/archive.rs"],
+        "rows of the frozen corpus the test writes into its temporary project and compares as data; the real src/ files of the checkout are never opened",
+    ),
+    (
+        "tests/worktree_include_copy.rs",
+        &["src/worktree.rs"],
+        "a write-scope text in a claim record handed to `worktree-apply`, never opened",
+    ),
+    (
+        "tests/worktree_include_guard.rs",
+        &[".worktreeinclude"],
+        "the file name the guard looks for among the shipped files and the text it forbids in the other sources; the guard never opens a `.worktreeinclude`",
     ),
     (
         "tests/build_commit_cli.rs",
         &["skills/moai"],
         "writes the named skills/moai package into its temporary home (the world fixture); the checked-in package is never opened",
+    ),
+    (
+        "tests/smoke_harness_cli.rs",
+        &["tools"],
+        "`tools` is the folder of the harness under test: run.sh comes from repo_root().join(\"tools\").join(\"smoke\").join(\"run.sh\") and the test runs that one named script as a child process (bash <run.sh>) with a caller env of only PATH and the decoy HOME; nothing else of the checked-in tree is opened or written into the temporary folders it builds",
+    ),
+    (
+        "tests/repo_local_check.rs",
+        &[".gitignore", "README.md", "src/lib.rs"],
+        "all three are written into the temporary repositories its fake repository builds (`create_dir_all`, `fs::write`, then `git add` there) — src/lib.rs so the batched fmt step's xargs records a real path; its real reads (tools/local_check.sh, Cargo.toml, src/ops) are named by the local-check-ported-to-rust scan",
     ),
 ];
 
@@ -1216,7 +1282,9 @@ fn the_more_readers_in_the_live_tree_are_found() {
     // Tails, not whole paths: this file is a reader itself, and a whole tracked path spelled here
     // would need an exemption of its own (and a state-folder literal moves the literal baseline).
     for (file, tail) in [
-        ("tests/atlas_three_arm.rs", "tools"),
+        // The atlas port's candidate rows spell the frozen corpus's virtual src paths
+        // (C-921); the fixtures folder walk is the EXEMPT row's reason.
+        ("tests/atlas_baseline.rs", "src/ontology.rs"),
         ("tests/ui_summary_terminal_cli.rs", "skills/moai"),
         ("tests/e2e_temp_home_cli.rs", "skills/moai"),
     ] {

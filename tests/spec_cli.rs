@@ -104,7 +104,8 @@ fn new_check_list_show_and_nothing_else_is_written() {
     let added: Vec<String> = after
         .iter()
         .filter(|e| !before.contains(e))
-        .map(|(p, _)| p.clone())
+        // `tree_state` spells paths with the platform's separator; read them with `/`.
+        .map(|(p, _)| p.replace('\\', "/"))
         .collect();
     assert_eq!(
         added,
@@ -297,7 +298,11 @@ fn a_project_without_moai_gets_only_the_spec_folders() {
     assert!(!p.join(".moai").exists(), "reads create nothing");
     let (code, v) = new_spec(&home, &p, &[]);
     assert_eq!(code, 0, "{v}");
-    let mut names: Vec<String> = tree_state(&p).into_iter().map(|(n, _)| n).collect();
+    // `tree_state` spells paths with the platform's separator; read them with `/`.
+    let mut names: Vec<String> = tree_state(&p)
+        .into_iter()
+        .map(|(n, _)| n.replace('\\', "/"))
+        .collect();
     names.sort();
     assert_eq!(
         names,

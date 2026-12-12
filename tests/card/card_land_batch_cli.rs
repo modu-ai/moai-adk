@@ -14,7 +14,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
@@ -73,10 +75,50 @@ fn put_on(project: &Path, parent: &str, path: &str, content: &str, message: &str
     ]);
     let tree = with_index(&["write-tree"]);
     fs::remove_file(&index).unwrap();
-    git(
-        project,
-        &["commit-tree", &tree, "-p", parent, "-m", message],
-    )
+    // One commit time of its own per call: the same tree, parent and message made twice inside one
+    // clock second would be one and the same commit, and a stack made a second time (the next
+    // batch of a cadence test) would be heads the tip already holds, landing nothing.
+    let date = next_commit_date();
+    let out = common::git::command()
+        .arg("-C")
+        .arg(project)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            &tree,
+            "-p",
+            parent,
+            "-m",
+            message,
+        ])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git commit-tree: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A commit time (`<unix seconds> +0000`) that no earlier call of this process handed out: the
+/// clock second of the first call, then one second more for every call after it, whatever the
+/// real clock or a pinned `GIT_COMMITTER_DATE` says.
+fn next_commit_date() -> String {
+    static NEXT: OnceLock<AtomicU64> = OnceLock::new();
+    let next = NEXT.get_or_init(|| {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        AtomicU64::new(now)
+    });
+    format!("{} +0000", next.fetch_add(1, Ordering::Relaxed))
 }
 
 /// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
@@ -171,9 +213,60 @@ impl World {
         w
     }
 
+    /// [`World::new`] with another profile: the cadence tests drive `full_set_every` through it.
+    fn with_profile(profile: &[u8]) -> Self {
+        let w = World::bare(None, profile);
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
+    /// [`World::new`] whose repository names a package in its manifest, so a run's test step
+    /// names the targets it runs (`--test <target>`): the delta tests read which targets the
+    /// fake cargo ran.
+    fn with_package() -> Self {
+        let w = World::bare_inner(
+            None,
+            PROFILE,
+            b"[package]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+            false,
+        );
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
+    /// [`World::new`] for a project with no Rust stack: no root `Cargo.toml`, and the profile —
+    /// with its declared checks — committed, so a private worktree at the join reads the same
+    /// stack the primary checkout does. `full_set_every` goes into the committed profile.
+    fn with_declared_checks(full_set_every: Option<u32>) -> Self {
+        let mut profile = String::from(
+            "{\"schema_version\": 2, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+             \"tools\": [\"TypeScript\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \
+             \"checks\": [{\"id\": \"test\", \"command\": \"echo run >> \\\"$DECLARED_LOG\\\"\"}], \
+             \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"",
+        );
+        if let Some(n) = full_set_every {
+            profile.push_str(&format!(", \"full_set_every\": {n}"));
+        }
+        profile.push_str("}}");
+        let w = World::bare_inner(None, profile.as_bytes(), b"", true);
+        w.register_leader(S_LEAD, true);
+        w
+    }
+
     /// A world with no leader registered. `table` is the content of `tools/repo_scans.json` in the
     /// first commit (none: no table), `profile` the project profile.
     fn bare(table: Option<&str>, profile: &[u8]) -> Self {
+        World::bare_inner(table, profile, b"[workspace]\n", false)
+    }
+
+    /// [`World::bare`] with the manifest given (`empty`: no root `Cargo.toml`) and, when
+    /// `track_profile`, the profile committed as part of the first commit.
+    fn bare_inner(
+        table: Option<&str>,
+        profile: &[u8],
+        manifest: &[u8],
+        track_profile: bool,
+    ) -> Self {
         let home = TempHome::new();
         let project = home.project("demo");
         ledger::register(home.path(), "demo").unwrap();
@@ -186,7 +279,14 @@ impl World {
         fs::write(project.join("a.txt"), "a\n").unwrap();
         // A root `Cargo.toml` makes the fixture a Rust repository, so a wide `check affected` run
         // plans the (fake) cargo steps instead of the profile's declared checks.
-        fs::write(project.join("Cargo.toml"), "[workspace]\n").unwrap();
+        if !manifest.is_empty() {
+            fs::write(project.join("Cargo.toml"), manifest).unwrap();
+        }
+        if track_profile {
+            let cfg = project.join(moai_cli::project_state!("project.yaml"));
+            fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            fs::write(&cfg, profile).unwrap();
+        }
         // The SPEC every fixture card names: a card is landed only when its SPEC is in the tip.
         let made = home
             .command(&[
@@ -211,7 +311,14 @@ impl World {
             String::from_utf8_lossy(&made.stdout)
         );
         fs::write(&spec_file, filled(&fs::read_to_string(&spec_file).unwrap())).unwrap();
-        git(&project, &["add", "a.txt", "Cargo.toml", ".moai/specs"]);
+        if manifest.is_empty() {
+            git(&project, &["add", "a.txt", ".moai/specs"]);
+        } else {
+            git(&project, &["add", "a.txt", "Cargo.toml", ".moai/specs"]);
+        }
+        if track_profile {
+            git(&project, &["add", ".moai/project.yaml"]);
+        }
         if let Some(text) = table {
             fs::create_dir_all(project.join("tools")).unwrap();
             fs::write(project.join("tools/repo_scans.json"), text).unwrap();
@@ -446,6 +553,21 @@ impl World {
         }
         result(&self.card(None, &["ready", &name]));
         result(&self.card(Some(S_A), &["take", &name]));
+        // The lane records its criterion as met before the review: a landing never does it
+        // (C-833).
+        result(&self.card(
+            Some(S_A),
+            &[
+                "criterion",
+                &name,
+                "1",
+                "--generation",
+                "1",
+                "--met",
+                "--evidence",
+                "the lane's receipt",
+            ],
+        ));
         result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
         name
     }
@@ -547,14 +669,19 @@ impl World {
             .unwrap()
     }
 
-    fn is_ancestor(&self, head: &str, of: &str) -> bool {
+    pub(crate) fn is_ancestor(&self, head: &str, of: &str) -> bool {
         common::git::git_raw(&self.project, &["merge-base", "--is-ancestor", head, of]).success
     }
 
     /// Three cards with their lane heads, each added and passed; `poison` marks the head (by
     /// index) that carries the file the check script fails on.
     fn three(&self, poison: Option<usize>) -> Vec<(String, String)> {
-        (0..3)
+        self.many(3, poison)
+    }
+
+    /// `n` cards with their lane heads, each added and passed (see [`Self::three`]).
+    fn many(&self, n: usize, poison: Option<usize>) -> Vec<(String, String)> {
+        (0..n)
             .map(|n| {
                 let card = self.review_card(&format!("apps/{n}/"));
                 let (path, content) = if poison == Some(n) {
@@ -729,6 +856,280 @@ fn split_a_failing_head_is_found_by_halving_and_the_others_land() {
     assert!(
         ranges[3..].iter().all(|r| r.starts_with(&cards[0].1)),
         "{ranges:?}"
+    );
+}
+
+// ---- SPEC-20261211-land-batch-triage: a failed join is triaged by its failing tests -------------
+
+/// The nextest lines of one failing test, as a check program prints them: the event line, an
+/// output block of its own, and the line that ends the block.
+fn failing_test(binary: &str, test: &str, output: &str) -> String {
+    format!(
+        "echo '  TRY 3 FAIL [   0.1s] {binary} {test}'; echo '  stderr ---'; echo '    {output}'; \
+         echo '  Summary [   1.0s] 1 tests run: 0 passed, 1 failed';"
+    )
+}
+
+/// A check program that logs its range and working folder, then fails with `body` when `cond`
+/// (a shell test) holds, else passes.
+fn triage_check(cond: &str, body: &str) -> String {
+    format!(
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nif {cond}; then {body} exit 3; fi\nexit 0\n"
+    )
+}
+
+impl World {
+    /// One reviewed card and passing head per file name, each head adding `notes/<file>.md` and
+    /// the same `tests/card/shared.rs`: the file of the failing tests that no one head owns, so
+    /// the one-head suspect names no head and the triage runs.
+    fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
+        self.heads_adding_at("tests/card/shared.rs", files)
+    }
+
+    /// [`World::heads_adding`] with the shared test file at `shared`.
+    fn heads_adding_at(&self, shared: &str, files: &[&str]) -> Vec<(String, String)> {
+        files
+            .iter()
+            .enumerate()
+            .map(|(n, file)| {
+                let card = self.review_card(&format!("apps/{n}/"));
+                let head = self.lane(&format!("notes/{file}.md"), "ok\n");
+                let head = put_on(
+                    &self.project,
+                    &head,
+                    shared,
+                    "same\n",
+                    &signed("the lane change", S_A),
+                );
+                self.pass(&card, &head);
+                (card, head)
+            })
+            .collect()
+    }
+
+    /// The working folders the check program ran in, one per run, in order.
+    fn cwds(&self) -> Vec<String> {
+        fs::read_to_string(self.scripts.path().join("batch.log.cwd"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+}
+
+/// REQ-1, REQ-2: when every failing test of the join check names the machine, the batch stops and
+/// drops and lands nothing, and no probe runs.
+#[test]
+fn triage_machine_failure_only_stops_and_drops_nothing() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c"]);
+    let body = failing_test(
+        "moai::audit_prep_cli",
+        "a_build",
+        "audit-prep refused: free disk under the floor: limit 10 percent, free 9 percent",
+    );
+    let check = w.script("check.sh", &triage_check("true", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(r["stopped"]["code"], json!("check_environment"), "{r}");
+    assert!(names(&r["landed"]).is_empty(), "{r}");
+    assert!(names(&r["dropped"]).is_empty(), "{r}");
+    assert_eq!(w.ranges().len(), 1, "no probe ran: {:?}", w.ranges());
+    assert_eq!(
+        r["runs"][0]["triage"]["machine"],
+        json!(["moai::audit_prep_cli a_build"]),
+        "{r}"
+    );
+    for (card, head) in &cards {
+        assert_ne!(w.state(card), "done", "{card}");
+        assert!(!w.is_ancestor(head, &w.integ()), "{head}");
+    }
+}
+
+/// REQ-3: a machine failure beside a head failure is listed apart and never names a head.
+#[test]
+fn triage_mixed_failures_name_a_head_from_the_head_failures_only() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    // The machine failure shows on the whole join only (all three files): the probes of one head
+    // are clean of it, as a probe of the failing binaries only would be.
+    let body = format!(
+        "{} if [ -e notes/a.md ] && [ -e notes/c.md ]; then {} fi;",
+        failing_test("moai::card", "shared::the_bad_one", "boom"),
+        failing_test(
+            "moai::audit_prep_cli",
+            "a_build",
+            "free disk under the floor"
+        ),
+    );
+    let check = w.script("check.sh", &triage_check("[ -e notes/bad.md ]", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(
+        r["runs"][0]["triage"]["machine"],
+        json!(["moai::audit_prep_cli a_build"]),
+        "{r}"
+    );
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("check_failed_alone"), "{reason}");
+    assert!(reason.contains("the_bad_one"), "{reason}");
+    assert!(!reason.contains("a_build"), "{reason}");
+}
+
+/// REQ-4, REQ-6, REQ-10, REQ-11, REQ-12: the probe drops the one head that fails alone, the rest
+/// land only after the check of their join, and every probe runs in the one worktree.
+#[test]
+fn triage_probe_drops_the_one_head_that_fails_alone() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c", "d"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("check_failed_alone"), "{reason}");
+    assert!(reason.contains("the_bad_one"), "{reason}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone(), cards[3].0.clone()],
+        "{r}"
+    );
+    // The join, one probe per head, then the check of the three that are left.
+    assert_eq!(w.ranges().len(), 6, "{:?}", w.ranges());
+    let runs = r["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2, "{r}");
+    assert_eq!(runs[0]["exit"], json!(3), "{r}");
+    assert_eq!(runs[1]["exit"], json!(0), "{r}");
+    assert_eq!(
+        runs[1]["cards"],
+        json!([cards[0].0, cards[2].0, cards[3].0]),
+        "the survivors were checked as a set before they landed: {r}"
+    );
+    let probes = runs[0]["triage"]["probes"].as_array().unwrap();
+    assert_eq!(probes.len(), 4, "{r}");
+    assert_eq!(probes[1]["heads"], json!([cards[1].0]), "{r}");
+    assert_eq!(probes[1]["exit"], json!(3), "{r}");
+    assert!(runs[0]["triage"]["seconds"].is_u64(), "{r}");
+}
+
+/// REQ-11, REQ-12: the probes run one after another in the one worktree of the batch, and the
+/// answer records them.
+#[test]
+fn triage_probes_run_one_after_another_in_the_batch_worktree_and_the_answer_records_them() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    // The join, three probes, then the check of the two that are left: one folder for all five.
+    let cwds = w.cwds();
+    assert_eq!(cwds.len(), 5, "{cwds:?}");
+    assert!(cwds.iter().all(|c| c == &cwds[0]), "{cwds:?}");
+    let triage = &r["runs"][0]["triage"];
+    assert_eq!(
+        triage["failed"],
+        json!(["moai::card shared::the_bad_one"]),
+        "{r}"
+    );
+    assert_eq!(triage["machine"], json!([]), "{r}");
+    assert_eq!(triage["dropped"], json!([cards[1].0]), "{r}");
+    for probe in triage["probes"].as_array().unwrap() {
+        assert!(probe["exit"].is_i64() && probe["failed"].is_array(), "{r}");
+    }
+}
+
+/// REQ-7: a test that no head fails alone fails only together: the later head of the failing
+/// pair goes, and the earlier one is named.
+#[test]
+fn triage_pair_failure_drops_the_later_head_and_names_the_earlier() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c", "d"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/a.md ] && [ -e notes/c.md ]",
+            &failing_test("moai::card", "shared::together", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[2].0.clone()], "{r}");
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.starts_with("check_failed_together"), "{reason}");
+    assert!(reason.contains(&cards[0].0), "the earlier head: {reason}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[1].0.clone(), cards[3].0.clone()],
+        "{r}"
+    );
+    // The join, four heads alone, the pairs (a,b) (a,c) (a,d) (b,d), then the check of the rest.
+    assert_eq!(w.ranges().len(), 10, "{:?}", w.ranges());
+}
+
+/// REQ-5, REQ-9: a failing test of a binary the probe cannot name goes on with the rule of today
+/// and says why.
+#[test]
+fn triage_falls_back_to_halving_when_no_probe_names_a_head() {
+    let w = World::new();
+    let cards = w.heads_adding_at("tests/a/b/shared.rs", &["a", "bad", "c"]);
+    // `moai::a/b` is no test binary of this package, though its test file exists in the join:
+    // the probe cannot name its target.
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::a/b", "shared::the_test", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    let fallback = r["runs"][0]["triage"]["fallback"].as_str().unwrap();
+    assert!(fallback.contains("cannot name"), "{fallback}");
+    assert!(
+        r["runs"][0]["triage"]["probes"]
+            .as_array()
+            .is_none_or(|p| p.is_empty()),
+        "no probe ran: {r}"
+    );
+}
+
+/// REQ-8: every single and every pair passes, so no head is named and the halving goes on.
+#[test]
+fn triage_falls_back_when_every_single_and_pair_passes() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c", "d"]);
+    // Only the four heads together fail: no single and no pair does.
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/a.md ] && [ -e notes/b.md ] && [ -e notes/c.md ] && [ -e notes/d.md ]",
+            &failing_test("moai::card", "shared::all_four", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    let fallback = r["runs"][0]["triage"]["fallback"].as_str().unwrap();
+    assert!(fallback.contains("no probe failed"), "{fallback}");
+    assert!(
+        names(&r["landed"]).contains(&cards[0].0) && names(&r["landed"]).contains(&cards[1].0),
+        "{r}"
     );
 }
 
@@ -1198,63 +1599,90 @@ fn clean_merge(w: &World, ours: &str, side: &str) -> String {
 /// the other card or on an earlier commit of it, and the other card's file lands.
 #[test]
 fn specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped() {
-    let mut problems = Vec::new();
-    for on_the_head in [true, false] {
-        for specless_first in [false, true] {
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (on_the_head, specless_first) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
             let label = format!("on_the_head={on_the_head} specless_first={specless_first}");
-            let w = World::new();
-            let a = w.review_card("apps/a/");
-            let b = w.review_card_linked("apps/b/", None);
-            let other = w.review_card("apps/other/");
-            let floor = w.lane("src/gate_fixture.rs", "ok\n");
-            let h_a = put_on(
-                &w.project,
-                &floor,
-                "notes/a.md",
-                "ok\n",
-                &signed("the lane change", S_A),
-            );
-            let stood_on = if on_the_head { &h_a } else { &floor };
-            let undo = commit_tree_of(&w, &w.c0, &[stood_on], "take the floor change back");
-            let h_b = put_on(
-                &w.project,
-                &undo,
-                "notes/b.md",
-                "ok\n",
-                &signed("the lane change", S_A),
-            );
-            let h_other = w.lane("notes/other.md", "ok\n");
-            w.pass(&a, &h_a);
-            w.pass(&b, &h_b);
-            w.pass(&other, &h_other);
-            let check = w.script("check.sh", CHECK);
-            let mut pairs = vec![(a.as_str(), h_a.as_str()), (b.as_str(), h_b.as_str())];
-            if specless_first {
-                pairs.reverse();
-            }
-            pairs.push((other.as_str(), h_other.as_str()));
-            let r = result(&w.batch(&pairs, &check));
-            let reason = r["dropped"][0]["reason"].as_str().unwrap_or_default();
-            let dropped_ok = r["dropped"].as_array().map(Vec::len) == Some(1)
-                && r["dropped"][0]["card"] == json!(&b)
-                && reason.contains("changes tier 2 floor paths")
-                && reason.contains(FLOOR_JOIN);
-            let files = git(&w.project, &["ls-tree", "-r", "--name-only", &w.integ()]);
-            if !dropped_ok {
-                problems.push(format!("{label}: dropped {}", r["dropped"]));
-            }
-            if !files.lines().any(|f| f == "src/gate_fixture.rs") {
-                problems.push(format!("{label}: the floor file is not on the branch"));
-            }
-            if w.state(&b) == "done" {
-                problems.push(format!("{label}: the card with no SPEC was closed"));
-            }
-            if w.state(&a) != "done" || w.state(&other) != "done" {
-                problems.push(format!("{label}: a card with a SPEC did not land: {r}"));
+            handles.push((
+                label.clone(),
+                s.spawn(move || {
+                    let mut problems = Vec::new();
+                    let w = World::new();
+                    let a = w.review_card("apps/a/");
+                    let b = w.review_card_linked("apps/b/", None);
+                    let other = w.review_card("apps/other/");
+                    let floor = w.lane("src/gate_fixture.rs", "ok\n");
+                    let h_a = put_on(
+                        &w.project,
+                        &floor,
+                        "notes/a.md",
+                        "ok\n",
+                        &signed("the lane change", S_A),
+                    );
+                    let stood_on = if on_the_head { &h_a } else { &floor };
+                    let undo = commit_tree_of(&w, &w.c0, &[stood_on], "take the floor change back");
+                    let h_b = put_on(
+                        &w.project,
+                        &undo,
+                        "notes/b.md",
+                        "ok\n",
+                        &signed("the lane change", S_A),
+                    );
+                    let h_other = w.lane("notes/other.md", "ok\n");
+                    w.pass(&a, &h_a);
+                    w.pass(&b, &h_b);
+                    w.pass(&other, &h_other);
+                    let check = w.script("check.sh", CHECK);
+                    let mut pairs = vec![(a.as_str(), h_a.as_str()), (b.as_str(), h_b.as_str())];
+                    if specless_first {
+                        pairs.reverse();
+                    }
+                    pairs.push((other.as_str(), h_other.as_str()));
+                    let r = result(&w.batch(&pairs, &check));
+                    let reason = r["dropped"][0]["reason"].as_str().unwrap_or_default();
+                    let dropped_ok = r["dropped"].as_array().map(Vec::len) == Some(1)
+                        && r["dropped"][0]["card"] == json!(&b)
+                        && reason.contains("changes tier 2 floor paths")
+                        && reason.contains(FLOOR_JOIN);
+                    let files = git(&w.project, &["ls-tree", "-r", "--name-only", &w.integ()]);
+                    if !dropped_ok {
+                        problems.push(format!("{label}: dropped {}", r["dropped"]));
+                    }
+                    if !files.lines().any(|f| f == "src/gate_fixture.rs") {
+                        problems.push(format!("{label}: the floor file is not on the branch"));
+                    }
+                    if w.state(&b) == "done" {
+                        problems.push(format!("{label}: the card with no SPEC was closed"));
+                    }
+                    if w.state(&a) != "done" || w.state(&other) != "done" {
+                        problems.push(format!("{label}: a card with a SPEC did not land: {r}"));
+                    }
+                    assert!(problems.is_empty(), "{}", problems.join("\n"));
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (label, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{label}: {detail}"));
             }
         }
-    }
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// SPEC-20261129-batch-lands-specless-heads AC-1 (REQ-1): a SPEC-less head whose branch merged an
@@ -1384,7 +1812,7 @@ fn specless_head_with_no_verdict_is_refused_at_preflight_and_the_rest_land() {
 }
 
 #[test]
-fn refuse_a_call_that_is_not_two_to_four_pairs_by_the_leader() {
+fn refuse_a_call_that_is_not_two_to_eight_pairs_by_the_leader() {
     let w = World::new();
     let cards = w.three(None);
     let check = w.script("check.sh", CHECK);
@@ -1409,6 +1837,24 @@ fn refuse_a_call_that_is_not_two_to_four_pairs_by_the_leader() {
     assert_eq!(not_leader.status.code(), Some(1));
     assert_eq!(w.integ(), before);
     assert!(w.ranges().is_empty());
+}
+
+/// SPEC-20261211-land-batch-eight-heads REQ-1, REQ-2: nine pairs are refused with the "2 to 8"
+/// message and nothing runs or moves; eight pairs land, each head by its own landing.
+#[test]
+fn nine_pairs_are_refused_and_eight_pairs_land() {
+    let w = World::new();
+    let cards = w.many(9, None);
+    let check = w.script("check.sh", CHECK);
+    let before = w.integ();
+    let nine = w.batch(&pairs(&cards), &check);
+    assert_eq!(nine.status.code(), Some(1), "{}", said(&nine));
+    assert!(said(&nine).contains("give 2 to 8"), "{}", said(&nine));
+    assert_eq!(w.integ(), before);
+    assert!(w.ranges().is_empty());
+    let r = result(&w.batch(&pairs(&cards)[..8], &check));
+    assert_eq!(names(&r["landed"]).len(), 8, "{r}");
+    assert_eq!(w.state(&cards[8].0), "review");
 }
 
 fn said(out: &Output) -> String {
@@ -1445,10 +1891,11 @@ fn leader_only_the_registered_leader_session_lands() {
     assert_eq!(names(&r["landed"]).len(), 3, "{r}");
 }
 
-/// REQ-21: no entry, an entry that is no leader entry, and a leader entry whose lease has ended
-/// confirm nobody, whatever session calls.
+/// REQ-21: no entry and an entry that is no leader entry confirm nobody, whatever session calls;
+/// a leader entry whose lease has ended is renewed by the batch of its own session
+/// (SPEC-20261208-leader-lease-renew-same-session REQ-1).
 #[test]
-fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
+fn leader_no_entry_or_no_leader_mode_confirms_nothing_and_an_ended_lease_is_renewed() {
     // No entry at all.
     let w = World::bare(None, PROFILE);
     let cards = w.three(None);
@@ -1462,10 +1909,12 @@ fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
         said(&out)
     );
     assert_eq!(w.integ(), before, "no entry: the branch must not move");
-    // The command the refusal names carries a name slot, so typed as written it is not refused
-    // again for the missing `--name`.
+    // The command the refusal names carries the project's own leader name, so typed as written it
+    // is neither refused for the missing `--name` nor left with a placeholder.
     assert!(
-        said(&out).contains("moai session-register . --name <name> --mode leader"),
+        said(&out).contains("moai session-register . --name leader-")
+            && said(&out).contains(" --mode leader` (`/moai leader`)")
+            && !said(&out).contains("<name>"),
         "{}",
         said(&out)
     );
@@ -1494,27 +1943,22 @@ fn leader_no_entry_no_leader_mode_or_an_ended_lease_confirms_nothing() {
     let mut entry: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     entry["lease_until"] = json!(1);
     fs::write(&file, entry.to_string()).unwrap();
+    // SPEC-20261208-leader-lease-renew-same-session REQ-1: the batch renews the ended lease of the
+    // entry of its own session and goes on; the other leader gates keep refusing an ended lease.
     let out = w.batch(&pairs(&cards), &check);
-    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert!(
-        said(&out).contains("no live leader entry"),
+        !said(&out).contains("no live leader entry"),
         "{}",
         said(&out)
     );
-    // The refusal says the entry expired, when, and the command that renews it under its name.
-    let name = entry["name"].as_str().unwrap();
-    for want in [
-        "expired at 1970-01-01T00:00:01Z".to_string(),
-        format!("moai session-register . --name {name} --mode leader"),
-    ] {
-        assert!(said(&out).contains(&want), "{want}: {}", said(&out));
-    }
-    assert!(w.ranges().is_empty());
-    assert_eq!(
-        w.integ(),
-        before,
-        "an ended lease: the branch must not move"
+    let renewed: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(
+        renewed["lease_until"].as_i64().is_some_and(|u| u > 1),
+        "the entry carries a renewed lease: {renewed}"
     );
+    assert_eq!(renewed["name"], entry["name"], "the same entry, renewed");
+    assert_ne!(w.integ(), before, "the renewed leader lands the batch");
 }
 
 /// A check script that leaves the summary line a wide `check affected` of the join would leave:
@@ -1729,13 +2173,23 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
 }
 
 /// SPEC-20261129-landing-check-times AC-5: a record that cannot be written changes nothing. A
-/// folder sits where the record goes, made by the first cargo step in the private worktree.
+/// folder sits where the record goes, under `target/land-batch/`, made by the first cargo step.
+/// The private worktree the step runs in stands in the run's temp workshop now
+/// (SPEC-20261210-land-join-private-worktree REQ-1), so a folder built from the step's own
+/// working folder no longer sits beside the record.
 #[test]
 fn times_a_record_that_cannot_be_written_changes_nothing() {
     let w = enforcing();
     let cards = w.two();
     w.fake_cargo();
-    w.fake_cargo_doing("if [ \"$1\" = fmt ]; then mkdir -p \"$(pwd -P).times.json\"; fi");
+    // @cc:careful the folder is made at the record's own path, never from the step's working
+    // folder: the private worktree moved to the temp workshop, so a `pwd`-built sibling lands
+    // in the workshop and blocks nothing.
+    w.fake_cargo_doing(&format!(
+        "if [ \"$1\" = fmt ]; then\n  H=$(\"$MOAI_GIT_BIN\" rev-parse HEAD | cut -c1-12)\n  \
+         mkdir -p \"{}/target/land-batch/$H-1.times.json\"\nfi",
+        w.p
+    ));
     let r = w.batch_wide(&cards);
     assert_eq!(names(&r["landed"]).len(), 2, "{r}");
     assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
@@ -1810,26 +2264,53 @@ fn scans_the_wide_run_of_this_program_covers_the_scans_and_lands_every_head() {
 /// failed summary cover no scan, so enforce mode refuses each head for the missing scan receipt.
 #[test]
 fn scans_a_check_without_a_full_pass_summary_covers_nothing() {
-    for (why, script) in [
-        ("no summary", CHECK.to_string()),
-        (
-            "a card run",
-            summary_script(" selection=card scans=listed:1", "PASS"),
-        ),
-        ("a failed run", summary_script(" scans=listed:1", "FAIL")),
-    ] {
-        let w = enforcing();
-        let cards = w.three(None);
-        let before = w.integ();
-        let check = w.script("check.sh", &script);
-        let r = result(&w.batch(&pairs(&cards), &check));
-        assert!(r["landed"].as_array().unwrap().is_empty(), "{why}: {r}");
-        assert_eq!(names(&r["dropped"]).len(), 3, "{why}: {r}");
-        for (card, _) in &cards {
-            assert!(reason_of(&r, card).contains("scans_missing"), "{why}: {r}");
+    // The cases share nothing (each builds its own enforce-mode world in its own temporary
+    // HOME), so they run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (why, script) in [
+            ("no summary", CHECK.to_string()),
+            (
+                "a card run",
+                summary_script(" selection=card scans=listed:1", "PASS"),
+            ),
+            ("a failed run", summary_script(" scans=listed:1", "FAIL")),
+        ] {
+            handles.push((
+                why,
+                s.spawn(move || {
+                    let w = enforcing();
+                    let cards = w.three(None);
+                    let before = w.integ();
+                    let check = w.script("check.sh", &script);
+                    let r = result(&w.batch(&pairs(&cards), &check));
+                    assert!(r["landed"].as_array().unwrap().is_empty(), "{why}: {r}");
+                    assert_eq!(names(&r["dropped"]).len(), 3, "{why}: {r}");
+                    for (card, _) in &cards {
+                        assert!(reason_of(&r, card).contains("scans_missing"), "{why}: {r}");
+                    }
+                    assert_eq!(w.integ(), before, "{why}");
+                }),
+            ));
         }
-        assert_eq!(w.integ(), before, "{why}");
-    }
+        let mut failed = Vec::new();
+        for (why, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{why}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// REQ-22 (audit N6): the check program has no flag; the command line refuses `--check-cmd`.
@@ -2105,40 +2586,94 @@ mod floor_bases {
     /// whichever merge base git names first.
     #[test]
     fn card_land_refuses_a_floor_change_one_merge_base_hides() {
-        for hidden in [false, true] {
-            let w = World::new();
-            let card = w.review_card("apps/two/");
-            let (tip, head) = criss_cross(&w, hidden);
-            pass_without_receipt(&w, &card, &head);
-            let (code, answer) = land(&w, &card, &tip, &head);
-            assert_ne!(code, Some(0), "hidden={hidden}: {answer}");
-            assert!(answer.contains("tier 2"), "hidden={hidden}: {answer}");
-            assert_eq!(w.integ(), tip, "hidden={hidden}");
-            assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
-            assert_eq!(w.state(&card), "review", "hidden={hidden}");
-        }
+        // The cases share nothing (each builds its own world in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for hidden in [false, true] {
+                handles.push((
+                    format!("hidden={hidden}"),
+                    s.spawn(move || {
+                        let w = World::new();
+                        let card = w.review_card("apps/two/");
+                        let (tip, head) = criss_cross(&w, hidden);
+                        pass_without_receipt(&w, &card, &head);
+                        let (code, answer) = land(&w, &card, &tip, &head);
+                        assert_ne!(code, Some(0), "hidden={hidden}: {answer}");
+                        assert!(answer.contains("tier 2"), "hidden={hidden}: {answer}");
+                        assert_eq!(w.integ(), tip, "hidden={hidden}");
+                        assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
+                        assert_eq!(w.state(&card), "review", "hidden={hidden}");
+                    }),
+                ));
+            }
+            let mut failed = Vec::new();
+            for (name, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{name}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 
     /// `card land-batch` drops that head for the same reason and lands the other one.
     #[test]
     fn land_batch_drops_a_floor_change_one_merge_base_hides() {
-        for hidden in [false, true] {
-            let w = World::new();
-            let card = w.review_card("apps/two/");
-            let named = w.review_card("apps/named/");
-            let (_tip, head) = criss_cross(&w, hidden);
-            let other = w.lane("notes/named.md", "ok\n");
-            pass_without_receipt(&w, &card, &head);
-            w.pass(&named, &other);
-            let check = w.script("check.sh", CHECK);
-            let r = result(&w.batch(&[(&card, &head), (&named, &other)], &check));
-            let dropped = r["dropped"].to_string();
-            assert!(dropped.contains(&card), "hidden={hidden}: {r}");
-            assert!(dropped.contains("tier 2"), "hidden={hidden}: {r}");
-            assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
-            assert_eq!(w.state(&card), "review", "hidden={hidden}");
-            assert_eq!(w.state(&named), "done", "hidden={hidden}: {r}");
-        }
+        // The cases share nothing (each builds its own world in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for hidden in [false, true] {
+                handles.push((
+                    format!("hidden={hidden}"),
+                    s.spawn(move || {
+                        let w = World::new();
+                        let card = w.review_card("apps/two/");
+                        let named = w.review_card("apps/named/");
+                        let (_tip, head) = criss_cross(&w, hidden);
+                        let other = w.lane("notes/named.md", "ok\n");
+                        pass_without_receipt(&w, &card, &head);
+                        w.pass(&named, &other);
+                        let check = w.script("check.sh", CHECK);
+                        let r = result(&w.batch(&[(&card, &head), (&named, &other)], &check));
+                        let dropped = r["dropped"].to_string();
+                        assert!(dropped.contains(&card), "hidden={hidden}: {r}");
+                        assert!(dropped.contains("tier 2"), "hidden={hidden}: {r}");
+                        assert_eq!(file_on_integ(&w, FLOOR), "o", "hidden={hidden}");
+                        assert_eq!(w.state(&card), "review", "hidden={hidden}");
+                        assert_eq!(w.state(&named), "done", "hidden={hidden}: {r}");
+                    }),
+                ));
+            }
+            let mut failed = Vec::new();
+            for (name, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{name}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 
     /// The same refusal when a rename on the tip carries the head's edit into a floor path.
@@ -2202,23 +2737,50 @@ mod floor_bases {
     /// What the floor answers for it depends on the base git names; both answers are recorded here.
     #[test]
     fn a_continuation_head_is_judged_by_the_merge_base_git_names() {
-        for names_t1 in [true, false] {
-            let w = World::new();
-            let card = w.review_card("apps/two/");
-            let (tip, head) = continuation(&w, names_t1);
-            pass_without_receipt(&w, &card, &head);
-            let (code, answer) = land(&w, &card, &tip, &head);
-            if names_t1 {
-                assert_eq!(code, Some(0), "{answer}");
-                assert_eq!(w.state(&card), "done");
-                assert_eq!(file_on_integ(&w, "notes/z.md"), "z");
-            } else {
-                assert_ne!(code, Some(0), "{answer}");
-                assert!(answer.contains("tier 2"), "{answer}");
-                assert_eq!(w.integ(), tip);
+        // The cases share nothing (each builds its own world in its own temporary HOME), so
+        // they run side by side; every assertion stays inside its own case thread.
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for names_t1 in [true, false] {
+                handles.push((
+                    format!("names_t1={names_t1}"),
+                    s.spawn(move || {
+                        let w = World::new();
+                        let card = w.review_card("apps/two/");
+                        let (tip, head) = continuation(&w, names_t1);
+                        pass_without_receipt(&w, &card, &head);
+                        let (code, answer) = land(&w, &card, &tip, &head);
+                        if names_t1 {
+                            assert_eq!(code, Some(0), "{answer}");
+                            assert_eq!(w.state(&card), "done");
+                            assert_eq!(file_on_integ(&w, "notes/z.md"), "z");
+                        } else {
+                            assert_ne!(code, Some(0), "{answer}");
+                            assert!(answer.contains("tier 2"), "{answer}");
+                            assert_eq!(w.integ(), tip);
+                        }
+                        assert_eq!(file_on_integ(&w, FLOOR), "t", "names_t1={names_t1}");
+                    }),
+                ));
             }
-            assert_eq!(file_on_integ(&w, FLOOR), "t", "names_t1={names_t1}");
-        }
+            let mut failed = Vec::new();
+            for (name, h) in handles {
+                if let Err(payload) = h.join() {
+                    let detail = payload
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                        .unwrap_or_else(|| "a panic without a string payload".to_string());
+                    failed.push(format!("{name}: {detail}"));
+                }
+            }
+            assert!(
+                failed.is_empty(),
+                "{} failing case(s):\n{}",
+                failed.len(),
+                failed.join("\n")
+            );
+        });
     }
 }
 
@@ -2285,8 +2847,24 @@ impl World {
     }
 
     /// A worktree at `head` that holds `line` as its receipt, as a lane's worktree does after its
-    /// READY check. Returns the receipt file.
+    /// READY check, and the ledger row the check runner appends beside the file. Returns the
+    /// receipt file.
     fn receipt(&self, head: &str, line: &str) -> PathBuf {
+        let file = self.hand_made_receipt(head, line);
+        self.runner_row(line, file.parent().unwrap());
+        file
+    }
+
+    /// The `check.run` row of the runner for the summary `line` written in the folder `out`.
+    fn runner_row(&self, line: &str, out: &Path) {
+        let answer =
+            moai_cli::card::land::runner_row::record(&self.project, self.home.path(), out, line);
+        assert_eq!(answer["written"], json!(true), "{answer}");
+    }
+
+    /// The same worktree and file as [`World::receipt`] with no row in the ledger: a file written
+    /// by hand.
+    fn hand_made_receipt(&self, head: &str, line: &str) -> PathBuf {
         let at = self.scripts.path().join(format!("lane-{}", &head[..12]));
         git(
             &self.project,
@@ -2307,15 +2885,89 @@ impl World {
         fs::write(&file, format!("{line}\n")).unwrap();
         file
     }
+
+    /// Seeds the full-set record the batch's own full PASS writes (REQ-4), so the cadence counts
+    /// the landings after it and the delta rule decides the next batch. The row's head names no
+    /// real commit: the cadence reads only the row's kind and pick.
+    fn full_set_record(&self) {
+        let line = format!(
+            "check-affected base={} head=bbbbbbbbbbbb targets=0 scans=none test-threads=4 \
+             diff_check=0 fmt=0 test=0 result=PASS",
+            &self.c0[..12]
+        );
+        let out = self.scripts.path().join("seeded-record");
+        fs::create_dir_all(&out).unwrap();
+        let answer = moai_cli::card::land::runner_row::record_full(
+            &self.project,
+            self.home.path(),
+            &out,
+            &line,
+        );
+        assert_eq!(answer["written"], json!(true), "{answer}");
+    }
+
+    /// How many `check.run` rows name a full-set run (`pick: "full"`).
+    fn full_set_rows(&self) -> usize {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM event WHERE kind = 'check.run' \
+                 AND json_extract(payload, '$.pick') = 'full'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap() as usize
+    }
+
+    /// The lines the fake cargo logged, one per cargo step it ran.
+    fn cargo_calls(&self, log: &Path) -> Vec<String> {
+        fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// Two stacked cards whose heads add Rust test targets: the first adds `tests/alpha.rs`, the
+    /// second adds `tests/beta.rs` — or, with `same`, changes `tests/alpha.rs` again. Each head
+    /// carries its PASS. Returns `(card, head)` for both.
+    fn test_stack(&self, same: bool) -> Vec<(String, String)> {
+        let c1 = self.review_card("apps/1/");
+        let h1 = self.lane("tests/alpha.rs", "#[test] fn a() {}\n");
+        self.pass(&c1, &h1);
+        let c2 = self.review_card("apps/2/");
+        let h2 = if same {
+            put_on(
+                &self.project,
+                &h1,
+                "tests/alpha.rs",
+                "#[test] fn a() {}\n#[test] fn b() {}\n",
+                &signed("the lane change", S_A),
+            )
+        } else {
+            put_on(
+                &self.project,
+                &h1,
+                "tests/beta.rs",
+                "#[test] fn b() {}\n",
+                &signed("the lane change", S_A),
+            )
+        };
+        self.pass(&c2, &h2);
+        vec![(c1, h1), (c2, h2)]
+    }
 }
 
-/// REQ-15: two stacked heads, each with the full-run PASS receipt of its lane on the commit before
-/// it, land with no check run — also in enforce mode, where the receipts cover the scans.
+/// REQ-15, SPEC-20261210-land-delta: two stacked heads, each with the full-run PASS receipt of
+/// its lane on the commit before it, land with no check run — also in enforce mode, where the
+/// receipts cover the scans. The full-set record is seeded first: with none in the ledger the
+/// cadence runs the full set on the first batch (REQ-4), whatever the receipts cover.
 #[test]
 fn receipt_a_stack_with_full_run_receipts_lands_without_a_check() {
     let w = enforcing();
     let cards = w.stack();
     let c0 = w.c0.clone();
+    w.full_set_record();
     let files = [
         w.receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, "")),
         w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, "")),
@@ -2327,6 +2979,7 @@ fn receipt_a_stack_with_full_run_receipts_lands_without_a_check() {
     assert!(w.ranges().is_empty(), "no check ran: {:?}", w.ranges());
     let used = r["receipts_used"].as_array().unwrap();
     assert_eq!(used.len(), 2, "{r}");
+    assert!(r["receipts_refused"].as_array().unwrap().is_empty(), "{r}");
     for (i, file) in files.iter().enumerate() {
         assert_eq!(used[i]["card"], json!(cards[i].0), "{r}");
         assert_eq!(used[i]["head"], json!(cards[i].1), "{r}");
@@ -2368,19 +3021,46 @@ fn receipt_a_receipt_that_does_not_qualify_leaves_the_check_to_run() {
             w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
         }),
     ];
-    for (name, make) in cases {
-        let w = World::new();
-        let cards = w.stack();
-        make(&w, &cards);
-        let check = w.script("check.sh", CHECK);
-        let r = result(&w.batch(&pairs(&cards), &check));
-        assert_eq!(names(&r["landed"]).len(), 2, "{name}: {r}");
-        assert_eq!(r["checks_run"], json!(1), "{name}: {r}");
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (name, make) in cases {
+            handles.push((
+                name,
+                s.spawn(move || {
+                    let w = World::new();
+                    let cards = w.stack();
+                    make(&w, &cards);
+                    let check = w.script("check.sh", CHECK);
+                    let r = result(&w.batch(&pairs(&cards), &check));
+                    assert_eq!(names(&r["landed"]).len(), 2, "{name}: {r}");
+                    assert_eq!(r["checks_run"], json!(1), "{name}: {r}");
+                    assert!(
+                        r["receipts_used"].as_array().unwrap().is_empty(),
+                        "{name}: {r}"
+                    );
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
         assert!(
-            r["receipts_used"].as_array().unwrap().is_empty(),
-            "{name}: {r}"
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-    }
+    });
 }
 
 /// REQ-16: a tip that is not the base of the first receipt leaves the check to run: the heads are
@@ -2406,6 +3086,117 @@ fn receipt_a_moved_tip_leaves_the_check_to_run() {
     assert_eq!(r["checks_run"], json!(1), "{r}");
     assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
     assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+}
+
+/// SPEC-20261206-batch-runner-row REQ-1: a full-run PASS file written by hand, with no row of the
+/// check runner in the ledger, leaves the check to run and is named with the reason.
+#[test]
+fn receipt_a_hand_made_receipt_without_a_runner_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    w.hand_made_receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, ""));
+    w.hand_made_receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, ""));
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        r["receipts_refused"],
+        json!([{"card": cards[0].0, "head": cards[0].1, "why": "no_runner_row"}]),
+        "{r}"
+    );
+}
+
+/// SPEC-20261206-batch-runner-row REQ-4: the runner's row holds the head and the base its line
+/// names and the digest of the line; the same line written again adds no second row.
+#[test]
+fn receipt_the_runner_row_holds_the_head_the_base_and_the_digest() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let line = World::summary(&cards[0].1, &c0, "");
+    let file = w.receipt(&cards[0].1, &line);
+    w.runner_row(&line, file.parent().unwrap());
+    let l = ledger::open_read_only(w.home.path(), "demo").unwrap();
+    let mut stmt = l
+        .conn()
+        .prepare("SELECT payload FROM event WHERE kind = 'check.run'")
+        .unwrap();
+    let rows: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row: Value = serde_json::from_str(&rows[0]).unwrap();
+    assert_eq!(row["head"], json!(&cards[0].1[..12]), "{row}");
+    assert_eq!(row["base"], json!(&c0[..12]), "{row}");
+    assert_eq!(
+        row["summary_digest"],
+        json!(moai_cli::card::land::runner_row::line_digest(&line)),
+        "{row}"
+    );
+}
+
+/// SPEC-20261206-batch-runner-row REQ-4: the same line written again adds no second row, and a
+/// different line of the same head (a later run) adds its own, so that the file of the later run is
+/// confirmed beside the file of the earlier one.
+#[test]
+fn receipt_a_second_run_of_a_head_adds_its_own_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let line = World::summary(&cards[0].1, &c0, "");
+    let file = w.receipt(&cards[0].1, &line);
+    let out = file.parent().unwrap();
+    w.runner_row(&line, out);
+    w.runner_row(&line, out);
+    let later = line.replace("targets=2", "targets=3");
+    w.runner_row(&later, out);
+    let l = ledger::open_read_only(w.home.path(), "demo").unwrap();
+    let rows: i64 = l
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM event WHERE kind = 'check.run'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 2, "one row per distinct line of the head");
+    let head12 = &cards[0].1[..12];
+    for text in [&line, &later] {
+        assert_eq!(
+            moai_cli::card::land::runner_row::confirms(&w.project, w.home.path(), head12, text),
+            Ok(()),
+            "{text}"
+        );
+    }
+}
+
+/// SPEC-20261206-batch-runner-row REQ-3: a file changed after its row was written is not reused:
+/// the check runs and the answer names the head and `digest_differs`.
+#[test]
+fn receipt_a_file_that_differs_from_its_row() {
+    let w = World::new();
+    let cards = w.stack();
+    let c0 = w.c0.clone();
+    let first = w.receipt(&cards[0].1, &World::summary(&cards[0].1, &c0, ""));
+    w.receipt(&cards[1].1, &World::summary(&cards[1].1, &cards[0].1, ""));
+    // A count word still reads as a full run, so only the digest tells the file from its row.
+    let text = fs::read_to_string(&first).unwrap();
+    fs::write(&first, text.replace("targets=2", "targets=3")).unwrap();
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["receipts_used"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(
+        r["receipts_refused"],
+        json!([{"card": cards[0].0, "head": cards[0].1, "why": "digest_differs"}]),
+        "{r}"
+    );
 }
 
 /// REQ-14: the receipts stand in for the check only; a head with no verdict is not landed by them.
@@ -2582,6 +3373,164 @@ fn reuse_the_second_check_runs_in_the_folder_of_the_first_and_nothing_stays() {
     assert_eq!(listed.lines().count(), 1, "{listed}");
 }
 
+/// The folder `MOAI_BOUNDARY_TEST_WORLD` names in the one line a check wrote, as a path of the
+/// project's own `target/` folder: the boundary suite of the hook refuses to build its fixture
+/// world under a temporary root, and the private worktree of a landing check stands in one
+/// (SPEC-20261211-land-workshop-boundary-world REQ-1).
+fn assert_boundary_world_of_the_project(w: &World, line: &str) {
+    let world = PathBuf::from(line.trim());
+    assert_eq!(
+        world.file_name().and_then(|n| n.to_str()),
+        Some("land-boundary-world"),
+        "{line}"
+    );
+    let target = world.parent().unwrap();
+    assert_eq!(
+        target.file_name().and_then(|n| n.to_str()),
+        Some("target"),
+        "{line}"
+    );
+    assert_eq!(
+        fs::canonicalize(target.parent().unwrap()).unwrap(),
+        fs::canonicalize(&w.project).unwrap(),
+        "the world folder is not a folder of the project: {line}"
+    );
+}
+
+/// SPEC-20261211-land-workshop-boundary-world REQ-1: a check program of a landing gets the
+/// variable with a folder of the project's `target/`, one line per run.
+#[test]
+fn boundary_world_a_check_program_gets_a_folder_of_the_project() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.three(None);
+    let seen = w.scripts.path().join("world.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"\nexit 0\n",
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 3, "{r}");
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(!text.is_empty(), "the check never ran: {r}");
+    for line in text.lines() {
+        assert_boundary_world_of_the_project(&w, line);
+    }
+}
+
+/// REQ-1: the wide check this program runs itself (the road that failed on the boundary suite)
+/// gives its cargo steps the variable too.
+#[test]
+fn boundary_world_the_wide_check_of_this_program_gets_it_too() {
+    let w = World::new();
+    let cards = w.two();
+    w.fake_cargo();
+    let seen = w.scripts.path().join("world.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+    w.fake_cargo_doing("echo \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"");
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(!text.is_empty(), "no cargo step ran: {r}");
+    for line in text.lines() {
+        assert_boundary_world_of_the_project(&w, line);
+    }
+}
+
+/// REQ-2: a value the caller already named is the one the check sees.
+#[test]
+fn boundary_world_a_value_the_caller_named_is_kept() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.two();
+    let seen = w.scripts.path().join("world.log");
+    {
+        let mut env = w.extra_env.borrow_mut();
+        env.push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+        env.push(("MOAI_BOUNDARY_TEST_WORLD", "/named/by/the/caller".into()));
+    }
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"\nexit 0\n",
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    let text = fs::read_to_string(&seen).unwrap();
+    assert!(!text.is_empty(), "the check never ran: {r}");
+    for line in text.lines() {
+        assert_eq!(line, "/named/by/the/caller", "{text}");
+    }
+}
+
+/// REQ-1 on the road of a single landing: `card land` runs the same checker.
+#[test]
+fn boundary_world_a_single_landing_check_gets_it_too() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.two();
+    let seen = w.scripts.path().join("world.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("BATCH_WORLD_LOG", seen.clone().into_os_string()));
+    let check = w.script(
+        "check.sh",
+        "#!/bin/sh\necho \"${MOAI_BOUNDARY_TEST_WORLD-unset}\" >> \"$BATCH_WORLD_LOG\"\nexit 0\n",
+    );
+    // The first card lands as it is (it stands on the tip); the tip has moved, so the second
+    // card is joined onto it and the landing runs one check on the join.
+    let (first, first_head) = &cards[0];
+    let out = w.card(
+        Some(S_LEAD),
+        &["land", first, "--head", first_head, "--by", "leader"],
+    );
+    assert_eq!(result(&out)["state"], json!("done"));
+    assert!(
+        fs::read_to_string(&seen).unwrap_or_default().is_empty(),
+        "the first landing ran a check"
+    );
+    // `card land` reads its own check program seam, `MOAI_TEST_LAND_CHECK`.
+    w.extra_env
+        .borrow_mut()
+        .push(("MOAI_TEST_LAND_CHECK", check.clone().into_os_string()));
+    let (card, head) = &cards[1];
+    let out = w.card(
+        Some(S_LEAD),
+        &["land", card, "--head", head, "--by", "leader"],
+    );
+    let r = result(&out);
+    assert_eq!(r["state"], json!("done"), "{r}");
+    let text = fs::read_to_string(&seen).unwrap_or_default();
+    assert!(!text.is_empty(), "the landing ran no check: {r}");
+    for line in text.lines() {
+        assert_boundary_world_of_the_project(&w, line);
+    }
+}
+
+/// REQ-1 and REQ-2 hold for the world a check program can build under a project that lies under
+/// a temporary root: the folder is created by the program that reads it, and the checker makes
+/// none.
+#[test]
+fn boundary_world_the_checker_makes_no_folder_of_its_own() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.two();
+    let check = w.script("check.sh", "#!/bin/sh\nexit 0\n");
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert!(
+        !w.project
+            .join("target")
+            .join("land-boundary-world")
+            .exists(),
+        "the checker made the world folder"
+    );
+}
+
 /// REQ-1 and REQ-3: with a wide run of this program, the batch takes one slot and the second
 /// check inherits it; the first run records the batch's wait, the second none.
 #[test]
@@ -2616,6 +3565,78 @@ fn slot_a_refused_slot_stops_the_batch_and_lands_nothing() {
     assert_eq!(r["stopped"]["code"], json!("check_not_started"), "{r}");
     assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
     assert_eq!(w.integ(), before);
+}
+
+/// SPEC-20261208-heavy-slot-disk-floor-default REQ-3: the wide check of a batch takes its disk
+/// floor from `limits.json` of the slot folder (50 GB without a file), like `check affected` does
+/// without `--min-free-gb`; the batch used to fix 50 and ignore the file.
+#[test]
+fn the_wide_check_floor_follows_limits_json() {
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        // (floor the file names, free disk in GB, whether the check starts)
+        for (file_floor, free_gb, starts) in [
+            (Some(0), 41, true),
+            (Some(45), 46, true),
+            (Some(45), 41, false),
+            (None, 49, false),
+            (None, 50, true),
+        ] {
+            handles.push((
+                format!("file {file_floor:?}, free {free_gb} GB"),
+                s.spawn(move || {
+                    let w = World::new();
+                    let cards = w.two();
+                    w.fake_cargo();
+                    let slots = w.slots(2);
+                    let file = slots.join(moai_cli::heavy_slot::LIMITS_FILE);
+                    match file_floor {
+            Some(floor) => fs::write(
+                &file,
+                json!({
+                    "max": 2, "min_free_gb": floor, "max_swap_pct": 100, "min_mem_free_pct": 0,
+                })
+                .to_string(),
+            )
+            .unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+                    w.extra_env.borrow_mut().push((
+                        "MOAI_TEST_MACHINE",
+                        format!("free_gb={free_gb},swap_pct=0").into(),
+                    ));
+                    let r = w.batch_wide(&cards);
+                    let said = format!("file {file_floor:?}, free {free_gb} GB: {r}");
+                    let refused = r["stopped"]["code"] == json!("check_not_started");
+                    assert_eq!(!refused, starts, "{said}");
+                    if starts {
+                        assert!(!r["runs"].as_array().unwrap().is_empty(), "{said}");
+                    } else {
+                        assert!(r["landed"].as_array().unwrap().is_empty(), "{said}");
+                    }
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// REQ-9: the log folder of a failed check stays under the primary `target/land-batch/` after the
@@ -2659,7 +3680,9 @@ fn logs_a_check_that_leaves_no_log_folder_says_so() {
 }
 
 /// REQ-10 and REQ-8: a log folder that cannot be moved is told, the set is halved as before, and a
-/// worktree that cannot be removed is named in the answer.
+/// worktree that cannot be removed is named in the answer. The private worktree stands in the
+/// run's workshop folder under the system temp
+/// (SPEC-20261210-land-join-private-worktree REQ-1), so that is where the stuck one is named.
 #[test]
 fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     let w = World::new();
@@ -2675,12 +3698,14 @@ fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     let r = result(&w.batch(&pairs(&cards), &check));
     let base = w.project.join("target").join("land-batch");
     let left = r["worktree_left"].as_str().unwrap_or_else(|| panic!("{r}"));
-    // Let the fixture be deleted again.
+    // Let the fixture be deleted again, and take the stuck worktree and its workshop folder
+    // down here: the batch's own cleanup is gone with the run, and nothing else will remove it.
     fs::set_permissions(
         Path::new(left).join("target"),
         fs::Permissions::from_mode(0o755),
     )
     .unwrap();
+    let _ = fs::remove_dir_all(Path::new(left).parent().unwrap());
     let run = &r["runs"][0];
     assert_eq!(run["exit"], json!(3), "{r}");
     assert!(run["logs"].is_null(), "{r}");
@@ -2693,7 +3718,21 @@ fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     );
     // No estimate without the log: the set was halved, as before.
     assert!(r["runs"].as_array().unwrap().len() >= 2, "{r}");
-    assert!(Path::new(left).starts_with(&base), "{left}");
+    // @cc:proves the worktree that could not be removed is this run's own private worktree, the
+    // workshop folder `<join12>-1` of the run, outside the primary checkout and its
+    // `target/land-batch/`.
+    let range = run["range"].as_str().unwrap_or_else(|| panic!("{run}"));
+    let join12 = range.split("..").nth(1).unwrap().get(..12).unwrap();
+    let path = Path::new(left);
+    assert_eq!(
+        path.file_name().unwrap().to_string_lossy(),
+        format!("{join12}-1"),
+        "{left}"
+    );
+    let workshop = path.parent().unwrap().to_string_lossy();
+    assert!(workshop.contains("moai-land-workshop-"), "{left}");
+    assert!(!path.starts_with(&w.project), "{left}");
+    assert!(!path.starts_with(&base), "{left}");
 }
 
 /// REQ-11, REQ-13: with four heads and one bad head whose test file the failing log names, the
@@ -2764,4 +3803,352 @@ fn suspect_a_set_without_the_suspect_that_fails_again_puts_it_back() {
     for head in [&cards[1].1, &cards[3].1] {
         assert!(!w.is_ancestor(head, &w.integ()));
     }
+}
+
+// ---- SPEC-20261210-land-delta --------------------------------------------------------------------
+
+/// AC-1 (REQ-1, REQ-3): two heads with qualified card-set receipts whose card ranges cover the
+/// join's targets: the batch runs no check at all — the fake cargo is never called — and lands
+/// every head; the answer names what was reused and what ran, and how many landings remain until
+/// the next full set.
+#[test]
+fn ac1_receipts_covering_the_join_run_nothing_and_the_answer_counts_it() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(false);
+    // A card receipt at each head: the summary names the range the card set ran.
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    w.receipt(
+        &cards[1].1,
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(0), "{r}");
+    assert!(w.ranges().is_empty(), "no check ran: {:?}", w.ranges());
+    assert!(
+        w.cargo_calls(&cargo).is_empty(),
+        "no cargo step ran: {:?}",
+        w.cargo_calls(&cargo)
+    );
+    // The join selection names two targets: both reused from the receipts, none run.
+    assert_eq!(r["reused"], json!(2), "{r}");
+    assert_eq!(r["ran"], json!(0), "{r}");
+    assert_eq!(r["landings_until_full"], json!(3), "{r}");
+    let used = r["receipts_used"].as_array().unwrap();
+    assert_eq!(used.len(), 2, "{r}");
+    assert_eq!(used[0]["kind"], json!("card"), "{r}");
+    assert_eq!(used[1]["kind"], json!("card"), "{r}");
+    assert_eq!(w.state(&cards[0].0), "done", "{r}");
+    assert_eq!(w.state(&cards[1].0), "done", "{r}");
+}
+
+/// AC-2 (REQ-2): two heads changing the same file: the target that file selects runs again even
+/// though both receipts cover it — the join merges their changes, so no receipt's run saw the
+/// tree that lands.
+#[test]
+fn ac2_two_heads_on_one_file_run_its_target_again() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(true);
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    w.receipt(
+        &cards[1].1,
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    assert!(test_step.contains("--test alpha"), "{test_step}");
+    assert!(!test_step.contains("--test beta"), "{test_step}");
+    let run = &r["runs"][0];
+    assert_eq!(run["delta"], json!(1), "{r}");
+    assert_eq!(run["reused"], json!(0), "{r}");
+    assert_eq!(run["ran"], json!(1), "{r}");
+    assert_eq!(r["reused"], json!(0), "{r}");
+    assert_eq!(r["ran"], json!(1), "{r}");
+}
+
+/// AC-7 (REQ-9): a delta run claims no scan coverage: its `runs` entry names `delta` and carries
+/// `scans_covered: false`, so the tier 2 scan steps keep coming from the verdict receipts.
+#[test]
+fn ac7_a_delta_run_claims_no_scan_coverage() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(true);
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    w.receipt(
+        &cards[1].1,
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+    );
+    w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let run = &r["runs"][0];
+    assert_eq!(run["scans_covered"], json!(false), "{r}");
+    assert!(run["delta"].is_u64(), "the run names its delta: {r}");
+    // A full run would have carried the scans; the delta never does.
+    assert_ne!(run["delta"], json!(0), "{r}");
+}
+
+/// AC-4 (REQ-3): a head without any receipt runs its targets — the covered head's target stays
+/// out, the uncovered one runs, and the landing never rests on an unconfirmed receipt.
+#[test]
+fn ac4_a_head_without_a_receipt_runs_its_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    let cards = w.test_stack(false);
+    // Only the first head has a receipt; the second's targets are uncovered.
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    assert!(test_step.contains("--test beta"), "{test_step}");
+    assert!(!test_step.contains("--test alpha"), "{test_step}");
+    assert_eq!(r["runs"][0]["delta"], json!(1), "{r}");
+    assert_eq!(r["reused"], json!(1), "{r}");
+    assert_eq!(r["ran"], json!(1), "{r}");
+}
+
+/// AC-3 (REQ-4): the cadence. With no full-set record the first batch runs the full set and
+/// records it; the landings after it count; a delta batch moves the count without writing a
+/// record; when the count reaches the period the next batch runs the full set again and records
+/// it. The period here is 3, driven through `work_flow.full_set_every`.
+#[test]
+fn ac3_the_cadence_runs_the_full_set_every_nth_landing() {
+    let w = World::with_profile(
+        b"{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\", \"full_set_every\": 3}}",
+    );
+    w.fake_cargo();
+    w.slots(2);
+    // The first batch: no full-set record, so the full set runs and is recorded.
+    let first = w.test_stack(false);
+    let r = w.batch_wide(&first);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["runs"][0]["delta"].is_null(), "a full run: {r}");
+    assert_eq!(w.full_set_rows(), 1, "{r}");
+    assert_eq!(r["landings_until_full"], json!(1), "{r}");
+    // The second batch: two landings are recorded, below the period, so the delta runs — and no
+    // second record is written.
+    let second = w.test_stack(false);
+    let r = w.batch_wide(&second);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert_eq!(r["runs"][0]["delta"], json!(0), "{r}");
+    assert_eq!(
+        w.full_set_rows(),
+        1,
+        "a delta batch records no full set: {r}"
+    );
+    // The third batch: the count reached the period, so the full set runs and is recorded again.
+    let third = w.test_stack(false);
+    let r = w.batch_wide(&third);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["runs"][0]["delta"].is_null(), "a full run: {r}");
+    assert_eq!(w.full_set_rows(), 2, "{r}");
+}
+
+/// AC-6 (REQ-6, REQ-7): a project with no Rust stack follows the same delta rule through the same
+/// selection machinery, and `work_flow.full_set_every` drives its cadence: with the period 1
+/// every landing runs the full declared checks and records the full set.
+#[test]
+fn ac6_a_non_rust_project_follows_the_same_rule_and_the_period_drives_it() {
+    // The same delta rule: qualified card receipts cover the join, so no check runs.
+    let w = World::with_declared_checks(None);
+    w.full_set_record();
+    w.slots(2);
+    let log = w.scripts.path().join("declared-a.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("DECLARED_LOG", log.clone().into_os_string()));
+    let cards = [w.review_card("apps/1/"), w.review_card("apps/2/")];
+    let h1 = w.lane("app.py", "print(1)\n");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "app2.py",
+        "print(2)\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&cards[0], &h1);
+    w.pass(&cards[1], &h2);
+    w.receipt(&h1, &World::summary(&h1, &w.c0, " selection=card"));
+    w.receipt(&h2, &World::summary(&h2, &h1, " selection=card"));
+    let pairs: Vec<(String, String)> = vec![(cards[0].clone(), h1), (cards[1].clone(), h2)];
+    let r = w.batch_wide(&pairs);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(0), "{r}");
+    assert!(
+        !fs::read_to_string(&log).unwrap_or_default().contains("run"),
+        "no declared check ran: {:?}",
+        fs::read_to_string(&log)
+    );
+    // The period: with full_set_every 1 every landing runs the full declared checks and records
+    // the full set — once per batch, however many heads it lands.
+    let w = World::with_declared_checks(Some(1));
+    w.slots(2);
+    let log = w.scripts.path().join("declared-b.log");
+    w.extra_env
+        .borrow_mut()
+        .push(("DECLARED_LOG", log.clone().into_os_string()));
+    let first = w.test_stack_of_app_files();
+    let r = w.batch_wide(&first);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert!(r["runs"][0]["delta"].is_null(), "a full run: {r}");
+    assert_eq!(w.full_set_rows(), 1, "{r}");
+    let second = w.test_stack_of_app_files();
+    let r = w.batch_wide(&second);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    assert_eq!(w.full_set_rows(), 2, "{r}");
+    // The declared check ran once per full run, in the tree that lands.
+    let ran = fs::read_to_string(&log).unwrap_or_default().lines().count();
+    assert_eq!(ran, 2, "the declared check ran once per full run");
+}
+
+impl World {
+    /// [`World::test_stack`] for the non-Rust fixture: two stacked cards whose heads add `.py`
+    /// files, each with its PASS.
+    fn test_stack_of_app_files(&self) -> Vec<(String, String)> {
+        let c1 = self.review_card("apps/1/");
+        let h1 = self.lane("app.py", "print(1)\n");
+        self.pass(&c1, &h1);
+        let c2 = self.review_card("apps/2/");
+        let h2 = put_on(
+            &self.project,
+            &h1,
+            "app2.py",
+            "print(2)\n",
+            &signed("the lane change", S_A),
+        );
+        self.pass(&c2, &h2);
+        vec![(c1, h1), (c2, h2)]
+    }
+}
+
+/// AC-8 (REQ-3, auditor note 14357): a head without any receipt forces its own targets even
+/// when a qualified head's selection also covers them: the two heads change different files
+/// that select the same test target — the target's own file for the covered head, a src
+/// module whose area the target's name carries for the uncovered one — so the covered set
+/// alone would empty the delta, and the delta runs the shared target anyway.
+#[test]
+fn ac8_an_unqualified_head_forces_its_own_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    let c1 = w.review_card("apps/1/");
+    let h1 = w.lane("tests/alpha.rs", "#[test] fn a() {}\n");
+    w.pass(&c1, &h1);
+    let c2 = w.review_card("apps/2/");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "src/alpha.rs",
+        "pub fn alpha() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c2, &h2);
+    let cards = vec![(c1, h1), (c2, h2)];
+    // Only the first head has a receipt, and its card set covers the one target the
+    // second head's own change selects too.
+    w.receipt(
+        &cards[0].1,
+        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+    );
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+    assert_eq!(r["checks_run"], json!(1), "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    assert!(test_step.contains("--test alpha"), "{test_step}");
+    assert_eq!(r["runs"][0]["delta"], json!(1), "{r}");
+    assert_eq!(r["runs"][0]["ran"], json!(1), "{r}");
+    assert_eq!(r["runs"][0]["reused"], json!(0), "{r}");
+    assert_eq!(r["ran"], json!(1), "{r}");
+}
+
+/// C-974: one head without a receipt, and two heads changing the same file: the same-file
+/// rule must EXTEND the forced set, not replace it — the unqualified head's target stays
+/// forced and runs beside the shared file's, though the qualified receipts' selections
+/// cover both. With the assignment the rule wiped the REQ-3 extend, and the unqualified
+/// head landed on another head's evidence alone.
+#[test]
+fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
+    let w = World::with_package();
+    w.full_set_record();
+    // h1: tests/beta.rs, no receipt — REQ-3 extends its target into the forced set.
+    let c1 = w.review_card("apps/1/");
+    let h1 = w.lane("tests/beta.rs", "#[test] fn b() {}\n");
+    w.pass(&c1, &h1);
+    // h2 and h3 both change tests/alpha.rs: the same-file rule fires, and both carry
+    // qualified card receipts whose selections cover alpha and beta.
+    let c2 = w.review_card("apps/2/");
+    let h2 = put_on(
+        &w.project,
+        &h1,
+        "tests/alpha.rs",
+        "#[test] fn a() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c2, &h2);
+    w.receipt(&h2, &World::summary(&h2, &w.c0, " selection=card"));
+    let c3 = w.review_card("apps/3/");
+    let h3 = put_on(
+        &w.project,
+        &h2,
+        "tests/alpha.rs",
+        "#[test] fn a() {}\n#[test] fn c() {}\n",
+        &signed("the lane change", S_A),
+    );
+    w.pass(&c3, &h3);
+    w.receipt(&h3, &World::summary(&h3, &h2, " selection=card"));
+    let cargo = w.fake_cargo();
+    w.slots(2);
+    let cards = vec![(c1, h1), (c2, h2), (c3, h3)];
+    let r = w.batch_wide(&cards);
+    assert_eq!(names(&r["landed"]).len(), 3, "{r}");
+    let calls = w.cargo_calls(&cargo);
+    let test_step = calls
+        .iter()
+        .find(|c| c.contains("nextest run"))
+        .unwrap_or_else(|| panic!("the delta run ran its test step: {calls:?}"));
+    // The unqualified head's target runs beside the shared file's: the extend kept it.
+    assert!(test_step.contains("--test beta"), "{test_step}");
+    assert!(test_step.contains("--test alpha"), "{test_step}");
 }

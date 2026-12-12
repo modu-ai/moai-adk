@@ -3,6 +3,9 @@
 //! test. It takes the targets of the path's table area (`tests/areas.toml`), narrows the library
 //! unit tests to the changed module, and keeps every wide path, the bare run and the lane set as
 //! they were. Temporary git repositories and fake `cargo` and `rustfmt` scripts only.
+// C-977: the fakes of this file are extensionless sh scripts that Windows cannot start, so the
+// tests that need one to run are `cfg(unix)` and their helpers may sit unused on Windows.
+#![cfg_attr(windows, allow(dead_code))]
 mod common;
 use common::git::{git, git_ok};
 use serde_json::Value;
@@ -113,7 +116,6 @@ impl Fixture {
             "src/update.rs",
             "src/update_tux.rs",
             "src/update/switch.rs",
-            "src/update/extra_skill.rs",
             "src/home_routing.rs",
             "src/home_routing/rules.rs",
             "src/update_keys.rs",
@@ -179,15 +181,11 @@ fn fake_path() -> (tempfile::TempDir, String) {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         }
     }
-    let git_dir = Command::new("sh")
-        .args(["-c", "dirname \"$(command -v git)\""])
-        .output()
-        .unwrap();
-    let path = format!(
-        "{}:{}:/usr/bin:/bin",
-        dir.path().display(),
-        String::from_utf8_lossy(&git_dir.stdout).trim()
-    );
+    let git_dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    let path = common::git::path_env_with(&[dir.path(), &git_dir]);
     (dir, path)
 }
 
@@ -307,6 +305,7 @@ fn card_areas_replace_the_full_set() {
 /// AC-2 (REQ-3): a module filter that picks nothing inside the area runs the whole area, and no
 /// card selection is empty.
 #[test]
+#[cfg(unix)]
 fn an_empty_module_filter_runs_the_whole_area() {
     // Eleven targets carry the word `check_pipeline`, but none is in the area `spec` that the first word `check` lists.
     let fx = Fixture::with(&["src/check_pipeline.rs"]);
@@ -358,6 +357,7 @@ fn a_path_without_an_area_adds_no_integration_test() {
 /// AC-4 (REQ-5, REQ-6, REQ-7): the library unit tests follow the changed module; with no changed
 /// library module they stay whole.
 #[test]
+#[cfg(unix)]
 fn the_library_unit_tests_follow_the_changed_module() {
     let fx = Fixture::with(&["src/card/work.rs"]);
     let filter = filterset(&affected(&fx, &["--list", "--card"])).expect("a filterset");
@@ -410,7 +410,8 @@ fn wide_paths_keep_the_full_set() {
     ] {
         let fx = Fixture::with(&[path]);
         let r = affected(&fx, &["--list", "--card"]);
-        assert_eq!(r["selection"], "full", "{path}: {r}");
+        // SPEC-20261207-lean-checks-auto-landing REQ-2: the wide path is named, the card set stays.
+        assert_eq!(r["selection"], "card", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], reason, "{path}: {r}");
     }
     // An absent table and a table with no area need an area they cannot give.
@@ -429,6 +430,7 @@ fn wide_paths_keep_the_full_set() {
 
 /// AC-6 (REQ-9, REQ-10): a card run says why its set is narrow, right after `selection=card`.
 #[test]
+#[cfg(unix)]
 fn the_summary_line_names_why_the_set_is_narrow() {
     let (_tools, path) = fake_path();
     let slots = slot_dir();
@@ -532,7 +534,9 @@ fn narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests() {
     ] {
         let fx = Fixture::with(&[path]);
         let r = affected(&fx, &["--list", "--card"]);
-        assert_eq!(r["selection"], "full", "{path}: {r}");
+        // SPEC-20261207-lean-checks-auto-landing REQ-2: the floor path is still named wide, and
+        // the card set stays (the landing's wide check covers the full set).
+        assert_eq!(r["selection"], "card", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], "audit floor", "{path}: {r}");
         assert_eq!(
             r["card_wide"]["paths"],
@@ -560,7 +564,7 @@ fn narrowed_floor_paths_take_their_area_and_the_scan_table_pins_its_tests() {
     // The gate next to it stays wide.
     let fx = Fixture::with(&["src/gate.rs", "src/update_models.rs"]);
     let r = affected(&fx, &["--list", "--card"]);
-    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
     assert_eq!(
         r["card_wide"]["paths"],
         serde_json::json!(["src/gate.rs"]),
@@ -588,7 +592,9 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
     ] {
         let fx = Fixture::with(&[path]);
         let r = affected(&fx, &["--list", "--card"]);
-        assert_eq!(r["selection"], "full", "{path}: {r}");
+        // SPEC-20261207-lean-checks-auto-landing REQ-2: the floor path is still named wide, and
+        // the card set stays (the landing's wide check covers the full set).
+        assert_eq!(r["selection"], "card", "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], "audit floor", "{path}: {r}");
         assert_eq!(
             r["card_wide"]["paths"],
@@ -602,7 +608,6 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
         "src/update_models.rs",
         "src/update_tux.rs",
         "src/update/switch.rs",
-        "src/update/extra_skill.rs",
         "src/home_style.rs",
         "src/home_routing.rs",
         "src/home_routing/rules.rs",
@@ -615,7 +620,7 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
     // A narrowed file changed together with a secret file: the secret file decides.
     let fx = Fixture::with(&["src/update.rs", "src/update_keys.rs"]);
     let r = affected(&fx, &["--list", "--card"]);
-    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
     assert_eq!(
         r["card_wide"]["paths"],
         serde_json::json!(["src/update_keys.rs"]),

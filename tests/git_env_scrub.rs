@@ -77,9 +77,11 @@ fn unscrubbed_git_spawns(src: &Path) -> (Vec<String>, usize) {
 fn every_git_subprocess_in_src_is_scrubbed() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let (missing, seen) = unscrubbed_git_spawns(&src);
-    // At 44c0bc063 there are 12 git spawn sites; a scan that finds none checks nothing.
+    // The floor only proves the scan still sees real spawn sites. The product-wide resolver
+    // substitution left three bare sites (src/build_commit.rs, src/ops/eval.rs); when those
+    // are resolved too, recalibrate this floor to the new count — never to zero.
     assert!(
-        seen >= 12,
+        seen >= 3,
         "only {seen} git spawn sites found; the scan is broken"
     );
     assert!(
@@ -107,7 +109,14 @@ fn the_scan_flags_an_unscrubbed_spawn_and_accepts_a_scrubbed_one() {
     .unwrap();
     let (missing, seen) = unscrubbed_git_spawns(&src);
     assert_eq!(seen, 2);
-    assert_eq!(missing, vec!["src/bad.rs:2".to_string()]);
+    // The scanner reports paths in the platform's shape; compare with `/` everywhere.
+    assert_eq!(
+        missing
+            .iter()
+            .map(|m| m.replace('\\', "/"))
+            .collect::<Vec<_>>(),
+        ["src/bad.rs:2"]
+    );
 }
 
 #[cfg(unix)]

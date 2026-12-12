@@ -1,5 +1,5 @@
 //! `moai bundle build` (card C-119, SPEC-20261119-bundle-build): one new branch
-//! `m-flow/bundle-<date>-<n>` and one new worktree `<project>/.claude/worktrees/<project>-bundle-<n>`
+//! `next-flow/bundle-<date>-<n>` and one new worktree `<project>/.claude/worktrees/<project>-bundle-<n>`
 //! at the tip, one merge commit per head in the order given, a head whose merge conflicts
 //! dropped and named. It writes a branch, a worktree, merge commits and, after the add, one line in the local exclude
 //! file (SPEC-20261122-worktree-place REQ-10) and nothing else (REQ-10):
@@ -25,7 +25,7 @@ struct Writer<'a> {
 
 impl Writer<'_> {
     fn run(&self, args: &[&str]) -> Result<Out> {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let o = cmd
             .args(args)
@@ -154,13 +154,16 @@ fn resolve(
     Ok(out)
 }
 
-/// The local and `origin` branches under `m-flow/`, as full ref names (one read for all the
-/// numbers of `number`).
-fn m_flow_refs(git: &Git) -> Result<HashSet<String>> {
+/// The local and `origin` branches under the current `next-flow/` and the old `m-flow/` prefixes,
+/// as full ref names (one read for all the numbers of `number`). Refs are only read: an existing
+/// branch, old name included, is never renamed or deleted.
+fn bundle_refs(git: &Git) -> Result<HashSet<String>> {
     Ok(git
         .lines(&[
             "for-each-ref",
             "--format=%(refname)",
+            "refs/heads/next-flow/",
+            "refs/remotes/origin/next-flow/",
             "refs/heads/m-flow/",
             "refs/remotes/origin/m-flow/",
         ])?
@@ -168,8 +171,8 @@ fn m_flow_refs(git: &Git) -> Result<HashSet<String>> {
         .collect())
 }
 
-/// REQ-5: the lowest `n` whose branch (local and `origin`), registered worktree and folder are
-/// all unused. Returns `(n, branch, folder)`.
+/// REQ-5: the lowest `n` whose branch (the new `next-flow/` and the old `m-flow/` name, local and
+/// `origin`), registered worktree and folder are all unused. Returns `(n, branch, folder)`.
 fn number(git: &Git, dir: &Path, date: &str) -> Result<(u32, String, PathBuf)> {
     let entries = worktree::worktrees(dir)?;
     let primary = entries
@@ -180,12 +183,17 @@ fn number(git: &Git, dir: &Path, date: &str) -> Result<(u32, String, PathBuf)> {
         .iter()
         .map(|e| worktree::resolve_existing(Path::new(&e.path)))
         .collect();
-    let refs = m_flow_refs(git)?;
+    let refs = bundle_refs(git)?;
     for n in 1..=999u32 {
-        let branch = format!("m-flow/bundle-{date}-{n}");
+        let branch = format!("next-flow/bundle-{date}-{n}");
+        // REQ-5: the old `m-flow/bundle-<date>-<n>` name of the same date still counts, so a new
+        // branch never takes an old bundle's number; nothing existing is renamed or deleted.
+        let old = format!("m-flow/bundle-{date}-{n}");
         let folder = home_workdir::worktree_dir(&primary, &format!("bundle-{n}"))?;
         let taken = refs.contains(&format!("refs/heads/{branch}"))
             || refs.contains(&format!("refs/remotes/origin/{branch}"))
+            || refs.contains(&format!("refs/heads/{old}"))
+            || refs.contains(&format!("refs/remotes/origin/{old}"))
             || registered.contains(&worktree::resolve_existing(&folder))
             || std::fs::symlink_metadata(&folder).is_ok();
         if !taken {

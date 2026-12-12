@@ -32,6 +32,16 @@ fn git(dir: &Path, args: &[&str]) -> String {
     common::git::git(dir, &all)
 }
 
+/// Whether the cleanup answer's `shown` names the folder `path`. The answer spells a folder the way
+/// git lists it (`C:/…` on Windows) while `fs::canonicalize` answers `\\?\C:\…`; both sides are
+/// read without the verbatim prefix and with `/` (on unix the two spellings are the same).
+fn same_place(shown: &Value, path: &Path) -> bool {
+    let plain = |s: &str| common::git::plain(s).replace('\\', "/");
+    shown
+        .as_str()
+        .is_some_and(|s| plain(s) == plain(&path.to_string_lossy()))
+}
+
 fn envelope(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
@@ -239,6 +249,10 @@ fn ac1_a_recorded_verdict_names_its_values_and_a_repeat_writes_nothing() {
         "1",
         "--evidence",
         "read the diff and ran the changed targets",
+        "--receipt-head",
+        &w.head,
+        "--receipt-step",
+        "test=0",
     ];
     let first = result(&w.verdict(Some(S_AUD), &card, &args));
     assert_eq!(first["action"], json!("verdict"), "{first}");
@@ -257,7 +271,10 @@ fn ac1_a_recorded_verdict_names_its_values_and_a_repeat_writes_nothing() {
         json!("read the diff and ran the changed targets")
     );
     assert_eq!(payload["reviewer"], json!(S_AUD));
-    assert_eq!(payload["receipt"], Value::Null);
+    assert_eq!(
+        payload["receipt"],
+        json!({"head": w.head, "steps": [{"name": "test", "exit": 0}]})
+    );
 
     // The same call again: nothing written, the first event answered.
     let before = w.dump();
@@ -419,6 +436,127 @@ fn ac3_a_receipt_is_stored_with_its_head_and_each_step_exit() {
     assert_eq!(w.dump(), before);
 }
 
+/// SPEC-20261211-verdict-receipt-required AC-1 (REQ-1, REQ-2): a PASS at tier 1 or 2 is
+/// recorded only with a receipt that names its own head, holds a step and has every exit 0; any
+/// other form is refused with nothing written, and the error shows the receipt form.
+#[test]
+fn a_tier_one_or_two_pass_needs_a_passing_receipt_of_its_head() {
+    let w = World::new();
+    let card = w.card();
+    fn pass_args<'a>(
+        w: &'a World,
+        tier: &'a str,
+        evidence: &'a str,
+        tail: &[&'a str],
+    ) -> Vec<&'a str> {
+        let mut a = vec![
+            "--head",
+            w.head.as_str(),
+            "--base",
+            w.base.as_str(),
+            "--verdict",
+            "pass",
+            "--tier",
+            tier,
+            "--evidence",
+            evidence,
+        ];
+        a.extend_from_slice(tail);
+        a
+    }
+    for tier in ["1", "2"] {
+        let before = w.dump();
+        // No receipt at all.
+        let out = w.verdict(Some(S_AUD), &card, &pass_args(&w, tier, "no receipt", &[]));
+        w.refused(&out, "--receipt-step NAME=EXIT", &before);
+        // A receipt head and no step.
+        let tail = ["--receipt-head", w.head.as_str()];
+        let out = w.verdict(Some(S_AUD), &card, &pass_args(&w, tier, "no step", &tail));
+        w.refused(&out, "--receipt-step NAME=EXIT", &before);
+        // A receipt of another head.
+        let tail = [
+            "--receipt-head",
+            w.base.as_str(),
+            "--receipt-step",
+            "test=0",
+        ];
+        let out = w.verdict(
+            Some(S_AUD),
+            &card,
+            &pass_args(&w, tier, "another head", &tail),
+        );
+        w.refused(&out, "--receipt-head", &before);
+        // A step that did not exit 0.
+        let tail = [
+            "--receipt-head",
+            w.head.as_str(),
+            "--receipt-step",
+            "fmt=0",
+            "--receipt-step",
+            "test=1",
+        ];
+        let out = w.verdict(
+            Some(S_AUD),
+            &card,
+            &pass_args(&w, tier, "a failed step", &tail),
+        );
+        w.refused(&out, "test=1", &before);
+    }
+    // The same PASS with a passing receipt of its head is recorded.
+    let out = w.verdict(
+        Some(S_AUD),
+        &card,
+        &[
+            "--head",
+            &w.head,
+            "--base",
+            &w.base,
+            "--verdict",
+            "pass",
+            "--tier",
+            "2",
+            "--evidence",
+            "a passing receipt of the head",
+            "--receipt-head",
+            &w.head,
+            "--receipt-step",
+            "test=0",
+        ],
+    );
+    assert_eq!(result(&out)["written"], json!(true));
+}
+
+/// SPEC-20261211-verdict-receipt-required AC-2 (REQ-3): a tier 0 PASS and a FAIL at any tier
+/// are recorded without a receipt, as before.
+#[test]
+fn a_tier_zero_pass_and_any_fail_are_recorded_without_a_receipt() {
+    let w = World::new();
+    for (verdict, tier) in [("pass", "0"), ("fail", "0"), ("fail", "1"), ("fail", "2")] {
+        let card = w.card();
+        let out = w.verdict(
+            Some(S_AUD),
+            &card,
+            &[
+                "--head",
+                &w.head,
+                "--base",
+                &w.base,
+                "--verdict",
+                verdict,
+                "--tier",
+                tier,
+                "--evidence",
+                "recorded without a receipt",
+            ],
+        );
+        assert_eq!(
+            result(&out)["written"],
+            json!(true),
+            "{verdict} at tier {tier}"
+        );
+    }
+}
+
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 const S_OTHER: &str = "dddddddd-0000-4000-8000-00000000000d";
@@ -542,7 +680,9 @@ impl World {
     fn register_audit_worktree(&self, card: &str, wt: &Path) {
         let file = self.audit_file(card);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("{{\"path\": \"{}\"}}\n", wt.display())).unwrap();
+        // Build the JSON with serde so the backslashes of a Windows path are escaped.
+        let record = json!({ "path": wt.display().to_string() });
+        fs::write(&file, format!("{record}\n")).unwrap();
     }
 }
 
@@ -570,6 +710,10 @@ fn verdict_removes_a_registered_clean_merged_audit_worktree() {
             "1",
             "--evidence",
             "read the diff and ran the changed targets",
+            "--receipt-head",
+            &w.head,
+            "--receipt-step",
+            "test=0",
             "--worktree",
             wt.to_str().unwrap(),
         ],
@@ -618,6 +762,10 @@ fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
             "1",
             "--evidence",
             "read the diff",
+            "--receipt-head",
+            &w.head,
+            "--receipt-step",
+            "test=0",
         ],
     ));
     assert_eq!(got["written"], json!(true), "{got}");
@@ -626,7 +774,7 @@ fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
         .as_array()
         .unwrap_or_else(|| panic!("no worktree list: {got}"))
         .iter()
-        .find(|e| e["path"] == json!(wt_a.to_str().unwrap()))
+        .find(|e| same_place(&e["path"], &wt_a))
         .unwrap_or_else(|| panic!("no entry for {}: {got}", wt_a.display()));
     assert_eq!(entry["action"], json!("skip"), "{got}");
     assert!(
@@ -654,13 +802,17 @@ fn a_user_file_or_an_unmerged_audit_worktree_is_kept_with_the_reason() {
             "1",
             "--evidence",
             "read the diff",
+            "--receipt-head",
+            &w.head,
+            "--receipt-step",
+            "test=0",
         ],
     ));
     let entry = got["cleanup"]["worktrees"]
         .as_array()
         .unwrap_or_else(|| panic!("no worktree list: {got}"))
         .iter()
-        .find(|e| e["path"] == json!(wt_b.to_str().unwrap()))
+        .find(|e| same_place(&e["path"], &wt_b))
         .unwrap_or_else(|| panic!("no entry for {}: {got}", wt_b.display()));
     assert_eq!(entry["action"], json!("skip"), "{got}");
     assert!(
@@ -693,6 +845,10 @@ fn an_unregistered_audit_worktree_is_kept_naturally_with_no_list_entry() {
             "1",
             "--evidence",
             "read the diff",
+            "--receipt-head",
+            &w.head,
+            "--receipt-step",
+            "test=0",
         ],
     ));
     assert_eq!(got["written"], json!(true), "{got}");
@@ -793,16 +949,12 @@ impl World {
         );
     }
 
+    /// The folder of the machine's `git` first, then the platform's system folders (the shared
+    /// helper joins them with the platform's separator; a `git` file test and a `:` suffix found
+    /// no git on Windows, where the file is `git.exe`).
     fn path_env() -> std::ffi::OsString {
-        let mut path = std::env::var_os("PATH")
-            .and_then(|p| {
-                std::env::split_paths(&p)
-                    .find(|d| d.join("git").is_file())
-                    .map(|d| d.into_os_string())
-            })
-            .unwrap_or_default();
-        path.push(":/usr/bin:/bin");
-        path
+        let git = common::git::git_executable();
+        common::git::path_env_with(&[git.parent().expect("git has a folder")]).into()
     }
 
     /// Ends the registry lease of the entry named `name`, as a launcher that left behind.

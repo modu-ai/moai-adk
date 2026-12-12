@@ -20,11 +20,20 @@
 # below, with one `# allow: <predicate> | reason: <why>` line above it; tests/test_home_guard.rs
 # fails on an entry that has no reason or names no test.
 nextest-version = { required = "0.9.99", recommended = "0.9.152" }
-experimental = ["wrapper-scripts"]
+experimental = ["wrapper-scripts", "setup-scripts"]
 
 [test-groups]
 spawning-moai = { max-threads = 4 }
 time-budget = { max-threads = 1 }
+
+# A test that hangs ends as a failure in the default profile too (card C-841, C-803 criterion 4): a
+# plain `cargo nextest run` of a lane has no other time limit, and one hung test once held a
+# landing check for over an hour. 600 s (period 60 s, terminate-after 10) leaves room for the
+# longest known test on a machine at several times its quiet load (the slowest takes about 70 s
+# when loaded); the fast and slow profiles below set their own, shorter limits.
+# tests/heavy_slot_cli.rs pins the numbers.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
 
 [[profile.default.overrides]]
 filter = 'binary(home_retire_cli) | binary(update_home_layer_cli) | binary(update_keys_cli)'
@@ -45,6 +54,22 @@ command = { command-line = 'tools/test_home_guard.sh', relative-to = 'workspace-
 platform = { host = 'cfg(unix)' }
 filter = 'all()' # home-guard-filter
 run-wrapper = 'home-guard'
+
+# Git path: once per run, before any test starts, the setup script resolves the real git with
+# `xcrun -f git` and exports a folder holding only it first on PATH through $NEXTEST_ENV, so the
+# run's git calls execute real git directly instead of the xcrun shim /usr/bin/git
+# (tools/test_git_path.sh). Setup scripts are an experimental nextest feature like the wrapper
+# above (the `experimental` line at the top); the PATH-front line is a derivation of the documented
+# `MY_ENV_VAR` example, not a quote: nexte.st shows no PATH example. When the real git cannot be
+# resolved the script exports nothing and the run keeps today's PATH; a non-unix host never matches
+# this block at all.
+[scripts.setup.git-path]
+command = { command-line = 'tools/test_git_path.sh', relative-to = 'workspace-root' }
+
+[[profile.default.scripts]]
+platform = { host = 'cfg(unix)' }
+filter = 'all()' # git-path-filter
+setup = 'git-path'
 
 # Test groups of `moai check affected` (SPEC-20261206-test-split REQ-1 to REQ-4). The test step runs
 # three nextest runs in this order and stops at the first group that fails:
@@ -98,7 +123,6 @@ default-filter = '''
   | (binary_id(=moai::project_update_plan_cli) & (test(=a_credential_outside_env_blocks_its_key_and_is_never_shown_or_written)))
   | (binary_id(=moai::review_checklist_cli) & (test(=every_item_has_cases) | test(=invalid)))
   | (binary_id(=moai::search_atlas) & (test(=c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge)))
-  | (binary_id(=moai::statusline_golden) & (test(=statusline_matches_every_claude_golden)))
   | (binary_id(=moai::update_cleanup_cli) & (test(=a_retired_list_that_cannot_be_trusted_proves_nothing)))
   | (binary_id(=moai::update_conflict_baseline_cli) & (test(=ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses) | test(=ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone) | test(=ac9_the_flag_backs_the_conflict_up_and_replaces_it_and_nothing_without_it)))
   | (binary_id(=moai::update_hooks_cli) & (test(=the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask)))
@@ -109,6 +133,12 @@ default-filter = '''
   | (binary_id(=moai::worktree_gc_install_dir) & (test(=an_installed_worktree_is_a_preview_fact_and_is_never_removed)))
     )
 '''
+# A test that hangs ends as a failure instead of holding the whole check: none of these takes
+# 20 s in a quiet run (that is what puts a test in the slow list), so 300 s (period 60 s,
+# terminate-after 5) leaves room for a loaded machine and still stops a hang in minutes, not
+# hours (SPEC-less card C-854, criterion 6; a `heavy_slot_cli` hang held a landing check for over
+# an hour on 2026-12-07). tests/check_affected_test_phases.rs pins the numbers.
+slow-timeout = { period = "60s", terminate-after = 5 }
 
 [profile.slow]
 default-filter = '''
@@ -136,7 +166,6 @@ default-filter = '''
   | (binary_id(=moai::project_update_plan_cli) & (test(=a_credential_outside_env_blocks_its_key_and_is_never_shown_or_written)))
   | (binary_id(=moai::review_checklist_cli) & (test(=every_item_has_cases) | test(=invalid)))
   | (binary_id(=moai::search_atlas) & (test(=c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge)))
-  | (binary_id(=moai::statusline_golden) & (test(=statusline_matches_every_claude_golden)))
   | (binary_id(=moai::update_cleanup_cli) & (test(=a_retired_list_that_cannot_be_trusted_proves_nothing)))
   | (binary_id(=moai::update_conflict_baseline_cli) & (test(=ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses) | test(=ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone) | test(=ac9_the_flag_backs_the_conflict_up_and_replaces_it_and_nothing_without_it)))
   | (binary_id(=moai::update_hooks_cli) & (test(=the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask)))
@@ -173,7 +202,6 @@ filter = '''
   | (binary_id(=moai::project_update_plan_cli) & (test(=a_credential_outside_env_blocks_its_key_and_is_never_shown_or_written)))
   | (binary_id(=moai::review_checklist_cli) & (test(=every_item_has_cases) | test(=invalid)))
   | (binary_id(=moai::search_atlas) & (test(=c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge)))
-  | (binary_id(=moai::statusline_golden) & (test(=statusline_matches_every_claude_golden)))
   | (binary_id(=moai::update_cleanup_cli) & (test(=a_retired_list_that_cannot_be_trusted_proves_nothing)))
   | (binary_id(=moai::update_conflict_baseline_cli) & (test(=ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses) | test(=ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone) | test(=ac9_the_flag_backs_the_conflict_up_and_replaces_it_and_nothing_without_it)))
   | (binary_id(=moai::update_hooks_cli) & (test(=the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask)))

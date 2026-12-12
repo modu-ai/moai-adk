@@ -444,7 +444,7 @@ fn prompt_checks_the_leader_at_every_wake_and_reads_a_lapsed_entry() {
         &nonstop_prompt(),
         &[
             "Lane agent-7: keep working without stopping, as a self-paced loop with no interval.",
-            "At every wake, first run `moai session-register --show --name leader`.",
+            "Then run `moai session-register --show --name leader`.",
             "held means a leader is registered.",
             "free means there is none, unless this session has already seen a registered leader \
              or received a dispatch: then the entry has lapsed.",
@@ -464,10 +464,55 @@ fn prompt_waits_for_a_dispatch_with_a_leader_and_takes_the_next_card_without_one
             "With a leader registered: after your READY note, hand the card back, send the one \
              completion message and wait for the leader's dispatch",
             "never take the next card on your own.",
-            "With no leader: when the ledger shows the previous card done or released, run \
-             `moai card next`, take the card it names and read its body and notes whole.",
+            "With no leader: when the ledger shows the previous card done or released, first run \
+             `moai heavy-slot-status`;",
+            "Otherwise run `moai card next`, take the card it names and read its body and notes \
+             whole.",
         ],
     );
+}
+
+/// SPEC-20261122-nonstop-lane AC-3 (REQ-16): a wake renews the lane registration first, with the
+/// lane's own name, the agent mode and the instance its registration answered.
+#[test]
+fn prompt_renews_the_lane_registration_before_it_reads_the_leader_entry() {
+    let text = nonstop_prompt();
+    assert_once(
+        &text,
+        &[
+            "At every wake, first renew your lane registration: `moai session-register . --name \
+             agent-7 --mode agent --instance <the instance your registration answered>`;",
+            "if you no longer have it, follow the restart rule of the moai agent workflow.",
+            "A refused renewal goes into one note; never take another name.",
+        ],
+    );
+    let renew = text.find("first renew your lane registration").unwrap();
+    let leader = text
+        .find("Then run `moai session-register --show --name leader`")
+        .unwrap();
+    assert!(
+        renew < leader,
+        "the renewal comes before the leader check: {text}"
+    );
+}
+
+/// SPEC-20261122-nonstop-lane AC-3 (REQ-17): a lane with no leader takes no new card while the
+/// machine is busy, and the check comes before `moai card next`.
+#[test]
+fn prompt_takes_no_new_card_while_the_machine_is_busy_and_wakes_again() {
+    let text = nonstop_prompt();
+    assert_once(
+        &text,
+        &[
+            "while it shows a waiting run or as many held slots as allowed_now, or a bottleneck \
+             card is open, or it cannot be read, take no new card and wake again later.",
+        ],
+    );
+    let busy = text.find("`moai heavy-slot-status`").unwrap();
+    let next = text.find("Otherwise run `moai card next`").unwrap();
+    assert!(busy < next, "the busy check comes before the take: {text}");
+    // The status command has no `busy` answer; the prompt names the fields it does have.
+    assert!(!text.contains("answers busy"), "{text}");
 }
 
 /// SPEC-20261122-nonstop-lane AC-3 (REQ-4): the current card, the verdict and the blocked note.
@@ -747,4 +792,224 @@ fn goal_refuses_a_wrong_card_or_turn_limit() {
             "{args:?}: {v}"
         );
     }
+}
+
+// ---- skill_text_ and the plan round trip (SPEC-20261122-nonstop-lane slice S2: AC-1, AC-2)
+
+fn workflow(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("skills/moai/workflows")
+        .join(format!("{name}.md"));
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The rest of the line that holds `marker`: each paragraph and bullet of a workflow is one line.
+fn passage(text: &str, marker: &str) -> String {
+    let start = text
+        .find(marker)
+        .unwrap_or_else(|| panic!("no passage starting with {marker:?}"));
+    let rest = &text[start..];
+    let end = rest.find('\n').unwrap_or(rest.len());
+    rest[..end].to_string()
+}
+
+fn assert_holds(passage: &str, what: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(
+            passage.contains(needle),
+            "{what} does not say {needle:?}:\n{passage}"
+        );
+    }
+}
+
+#[test]
+fn skill_text_project_workflow_asks_the_pick_as_its_own_selection_and_carries_it() {
+    let text = workflow("project");
+    let pick = passage(&text, "- **Lane-run pick.**");
+    assert_holds(
+        &pick,
+        "the project workflow's lane-run pick",
+        &[
+            "After `project-apply`",
+            "Claude Code host",
+            "moai lane-run show",
+            "`unset`",
+            "its own selection",
+            "recommended option first",
+            "one card at a time",
+            "non-stop",
+            "moai lane-run set <nonstop|single>",
+            "writes nothing",
+            "`single`",
+            "an update never asks",
+            "`lane_run`",
+            "unchanged",
+        ],
+    );
+    assert!(
+        !pick.contains("C-"),
+        "the pick text names no card number:\n{pick}"
+    );
+}
+
+#[test]
+fn skill_text_agent_workflow_asks_once_before_any_card_only_with_a_person_and_an_unset_pick() {
+    let text = workflow("agent");
+    let pick = passage(&text, "**Lane-run pick at start.**");
+    assert_holds(
+        &pick,
+        "the agent workflow's lane-run pick",
+        &[
+            "moai lane-run show",
+            "`unset`",
+            "before it takes any card",
+            "a person at the window",
+            "its own input",
+            "one selection",
+            "recommended option first",
+            "as the project's pick",
+            "moai lane-run set <nonstop|single>",
+            "uncommitted",
+            "no answer writes nothing and the lane runs as `single`",
+        ],
+    );
+    // The agent-mode loop rule (REQ-11).
+    let run = passage(&text, "**Non-stop loop.**");
+    assert_holds(
+        &run,
+        "the agent workflow's loop rule",
+        &[
+            "moai lane-run prompt --lane",
+            "no loop pending",
+            "print the prompt for the person to paste",
+            "30 days",
+            "after a resume",
+            "`single` starts nothing",
+        ],
+    );
+    // The rule for a lane that works a card stays, and names the one exception.
+    let rule = passage(
+        &text,
+        "A session that works a card never opens a selection prompt for the person",
+    );
+    assert_holds(
+        &rule,
+        "the exception rule",
+        &["except the lane-run selection"],
+    );
+}
+
+impl Project {
+    /// One of the project-plan or project-apply commands with the given stdin.
+    fn project_cmd(&self, args: &[&str], stdin: &[u8]) -> (i32, Value) {
+        use std::io::Write;
+        use std::process::Stdio;
+        let mut child = Command::new(common::MOAI_BIN)
+            .clean_env()
+            .env("HOME", self.home.path())
+            .current_dir(&self.root)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut pipe = child.stdin.take().unwrap();
+        let _ = pipe.write_all(stdin);
+        drop(pipe);
+        let out = child.wait_with_output().unwrap();
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+            panic!(
+                "{args:?}: not JSON: {} / {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        (out.status.code().unwrap_or(-1), v)
+    }
+
+    /// Plans `input` and applies the plan, as `/moai project` does; returns the plan result.
+    fn plan_and_apply(&self, input: &Value) -> Value {
+        let root = self.root.to_str().unwrap();
+        let (code, planned) =
+            self.project_cmd(&["project-plan", root], input.to_string().as_bytes());
+        assert_eq!((code, &planned["ok"]), (0, &json!(true)), "plan: {planned}");
+        let mut plan = planned["result"].clone();
+        if let Some(object) = plan.as_object_mut() {
+            object.remove("work_flow_remote");
+            object.remove("flow_notice");
+        }
+        let digest = plan["plan_digest"].as_str().unwrap().to_string();
+        let (code, applied) = self.project_cmd(
+            &[
+                "project-apply",
+                root,
+                "--plan-digest",
+                &digest,
+                "--permission-reference",
+                "fixture-approved",
+            ],
+            plan.to_string().as_bytes(),
+        );
+        assert_eq!(
+            (code, &applied["ok"]),
+            (0, &json!(true)),
+            "apply: {applied}"
+        );
+        plan
+    }
+}
+
+#[test]
+fn pick_a_saved_value_stays_through_a_project_plan_and_apply_that_carries_it() {
+    let p = project();
+    // A first plan and apply creates the profile and the baseline the key rule compares against.
+    let first = p.profile();
+    fs::remove_file(p.profile_path()).unwrap();
+    p.plan_and_apply(&first);
+    // The apply adds the detected facts and changes no answer of the input — except the
+    // flow value: the preview migrates a stored old value to `next-flow`
+    // (SPEC-20261209-next-flow-rename REQ-1), so the apply writes the migrated value.
+    let applied = p.profile();
+    let mut migrated = first.clone();
+    if migrated["work_flow"]["flow"] == json!("m-flow") {
+        migrated["work_flow"]["flow"] = json!("next-flow");
+    }
+    for (key, value) in migrated.as_object().unwrap() {
+        assert_eq!(&applied[key], value, "{key}: {applied}");
+    }
+    p.ok(&["set", "nonstop"]);
+    p.ok(&["set", "single", "--lane", "agent-3"]);
+    let saved = p.profile();
+    let want = json!({"default": "nonstop", "lanes": {"agent-3": "single"}});
+    assert_eq!(saved["lane_run"], want, "{saved}");
+
+    // A later `/moai project` run: the input carries the saved key and one changed answer.
+    let mut input = saved.clone();
+    input["purpose"] = json!("fixture changed");
+    let plan = p.plan_and_apply(&input);
+    // The plan still lists the key under drift, as the project workflow says: `lane-run set`
+    // does not move the baseline. The apply keeps the key either way.
+    assert_eq!(plan["drift"], json!(["lane_run"]), "{plan}");
+    let after = p.profile();
+    assert_eq!(after["lane_run"], want, "the apply kept the pick: {after}");
+    assert_eq!(after["purpose"], json!("fixture changed"), "{after}");
+    assert_eq!(p.ok(&["show"])["saved"], json!("nonstop"));
+}
+
+#[test]
+fn pick_a_plan_input_without_the_saved_value_keeps_it_and_reports_drift() {
+    let p = project();
+    let first = p.profile();
+    fs::remove_file(p.profile_path()).unwrap();
+    p.plan_and_apply(&first);
+    p.ok(&["set", "nonstop"]);
+    let mut input = p.profile();
+    input.as_object_mut().unwrap().remove("lane_run");
+    input["purpose"] = json!("fixture changed");
+    let plan = p.plan_and_apply(&input);
+    // The key is not removed whether or not the input carries it, so the carried value of the
+    // skill text is a rule of the input, not the only thing that keeps the pick.
+    assert_eq!(plan["drift"], json!(["lane_run"]), "{plan}");
+    assert_eq!(p.profile()["lane_run"], json!({"default": "nonstop"}));
 }

@@ -7,6 +7,8 @@
 //! build time: the product file that carried the v2 script left the tree.
 #![cfg(unix)]
 
+mod common;
+
 use moai_cli::update::switch::{self, V1_SHA256, V2_SHA256};
 use serde_json::{json, Value};
 use std::fs;
@@ -179,7 +181,7 @@ impl Home {
         let out = Command::new(self.moai())
             .args(args)
             .env("HOME", &self.root)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .output()
             .unwrap();
         (

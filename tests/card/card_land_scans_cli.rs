@@ -113,14 +113,6 @@ fn put_on(project: &Path, parent: &str, path: &str, content: &str, message: &str
     )
 }
 
-fn git_executable() -> PathBuf {
-    let path = std::env::var_os("PATH").expect("PATH");
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|p| p.is_file())
-        .expect("a git on PATH")
-}
-
 fn envelope(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
@@ -230,7 +222,7 @@ impl World {
             home,
             project,
             profile: RefCell::new(profile.to_vec()),
-            git_bin: git_executable(),
+            git_bin: common::git::git_executable(),
             head,
             tip,
         }
@@ -484,6 +476,11 @@ fn ac1_a_new_test_file_needs_the_area_layout_scan_receipt() {
     assert!(message.contains("test-area-layout"), "{message}");
     assert!(message.contains(AREA_CHECK), "{message}");
     assert!(message.contains("scan:test-area-layout"), "{message}");
+    // The refusal names the check result, never a receipt (SPEC-20261205-plain-terms-check-result REQ-2).
+    assert!(
+        message.contains("no PASS check result of this head"),
+        "{message}"
+    );
     assert_eq!(w.events(&card, "card.land_started"), 0);
 }
 

@@ -619,6 +619,17 @@ mod tests {
         assert!(!dir.join(COPIES).exists());
     }
 
+    /// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+    /// `fs::canonicalize` hands back the verbatim form on Windows; an import line in file
+    /// text is spelled the plain form a user writes, so the test embeds the stripped form
+    /// and the prefixes never occur on unix — a no-op there by construction.
+    fn plain(path: &str) -> String {
+        if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+    }
+
     /// Only the import guard refuses these: each project is ready until the one import line is
     /// added, and the check for the word `@AGENTS.md` matches none of the lines.
     #[test]
@@ -652,7 +663,9 @@ mod tests {
             let Some(import) = import else {
                 continue;
             };
-            let line = import.replace("<root>", root.to_str().unwrap());
+            // The absolute import is spelled the way a user writes it: without the verbatim
+            // `\\?\` prefix Windows `fs::canonicalize` adds to `root`.
+            let line = import.replace("<root>", &plain(root.to_str().unwrap()));
             assert!(
                 !imports_agents_md(&line),
                 "[{label}] the word check catches {line:?}"

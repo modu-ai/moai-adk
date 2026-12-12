@@ -1,58 +1,30 @@
+<p align="center"><img src="assets/images/moai-adk-og.jpg" alt="MoAI-ADK（Agentic Development Kit）: 夕暮れの海岸に立つモアイ像のピクセルアート" width="720" /></p>
+
 # MoAI ADK
+
+<div align="center">
+
+[![GitHub stars](https://img.shields.io/github/stars/modu-ai/moai-adk?style=flat&label=%E2%98%85&color=08C)](https://github.com/modu-ai/moai-adk) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-08C?style=flat)](LICENSE) [![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)](Cargo.toml) [![Host: Claude Code](https://img.shields.io/badge/Claude%20Code-D97757?style=flat)](https://claude.com/claude-code) [![Platforms: macOS arm64, Linux x86_64, Windows x86_64](https://img.shields.io/badge/macOS%20arm64%20%7C%20Linux%20x86__64%20%7C%20Windows%20x86__64-4493F8?style=flat)](#ステータスと互換性) [![Documentation](https://img.shields.io/badge/docs-adk.mo.ai.kr-08C?style=flat)](https://adk.mo.ai.kr)
 
 [English](README.md) · [한국어](README.ko.md) · **日本語** · [中文](README.zh.md)
 
-MoAI ADK はオープンソースの開発キットです。1 つの `moai` スキルを通じて、同じワークフロー（読む → 計画 → 実行 → 検証 → 監査 → 同期）を Claude Code の中で回します。
+[インストール](#インストール) · [初回実行](#初回実行) · [ドキュメント](https://adk.mo.ai.kr) · [リリース](https://github.com/modu-ai/moai-adk/releases)
 
-> **ステータス: リリース候補で、まだリリースしていません。** このブランチ（`v2026.11.0`）にあるのは Rust 世代のバージョン `2026.11.0-rc.1`（コマンドは `moai`）です。リリースアセットはまだ公開していません。現時点の安定版は [`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x 世代です（[リリース一覧](https://github.com/modu-ai/moai-adk/releases)）。
+</div>
 
-## 対象ユーザー
+> **ステータス:** このリポジトリは Rust 世代（v4、コマンドは `moai`）です。初回の v4 リリースはまだ公開されておらず、今リリースされている世代は [`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x（最新リリース `v3.1.2`）です。v4 のバージョン形式は `4.<yearweek>.<n>`（HeadVer）です。
 
-Claude Code でソフトウェアを開発していて、どの変更もマージ前に検証の記録と独立したレビューを残したい開発者とチーム向けです。
+## これができること
 
-## 仕組み
+MoAI は、計画 → 実装 → 本物の検証 → 別セッションによる独立レビュー → ランディングという一連の流れを、Claude Code の中で 1 つのワークフローとしてつなぎます。並行して動くセッション同士の作業は、安全に一度だけマージします。これが NeXT-Flow という流れです。並行に作業し、ランディングは一度。背後にあるのは、どの開発現場でも見かける 3 つの問題です。検証が本当に検証になっていない、変更の書き手が自分のレビューをしてしまう、そして並行で動くセッションが互いを壊すこと。
 
-```mermaid
-flowchart TD
-    I["SPEC and card<br/>design and scope"] --> C["Take the card"]
-    C --> W["Isolated worktree"]
-    W --> R["Implement"]
-    R --> V["Verify: run the checks,<br/>record exit codes"]
-    V --> P["Pull request<br/>Moai-Spec trailer"]
-    P --> A["Independent audit<br/>by another session"]
-    A --> S["moai/audit status<br/>on the exact head"]
-    S --> M["Merge"]
-```
-
-- **1 カードにつき 1 セッション。** 設計は SPEC、状態はカードとそのノートが持ちます。
-- **確認していないことは主張しない。** チェックが通ったと数えるのは、コマンドを実行して出力を読んだ場合だけです。実行していないチェックは `not_run` と報告し、通過扱いにはしません。
-- **独立した監査。** 作成者ではないセッションが、対象の head コミットそのものをレビューします。ブランチの ruleset は、プルリクエストをマージする前に `moai/audit` コミットステータスを要求します。
-
-ホストが読み込むワークフローの本文は [skills/moai/](skills/moai/SKILL.md) にあります。
-
-## ステータスと互換性
-
-| 項目 | RC1（`v2026.11.0` ブランチ） | Go 3.x（`main` ブランチ） |
-| --- | --- | --- |
-| 言語 | Rust | Go |
-| コマンド | `moai` | `moai` |
-| バージョン | `2026.11.0-rc.1`（プレリリース、未リリース） | 最新リリース `v3.1.2` |
-| 状態フォルダー | `.moai/`（新規プロジェクト。以前の RC で始めたプロジェクトは `.moai-cli/` のまま）、`~/.moai/`（ユーザー用。Go 世代のファイルがあるか、移動が途中で止まったか、使えない状態の場合は書き込みを拒否） | `.moai/`、`~/.moai/` |
-| ホストからの呼び出し | Claude Code で `/moai <request>` | Claude Code の `/moai` コマンド |
-
-2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、RC1 はそこを変更する前に中のマーカーファイルを読んで、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けます（リリース候補は行末が `(rust)` です）。
-
-**サポート対象プラットフォーム**は、Apple silicon の macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）、Windows x86_64（`x86_64-pc-windows-msvc`）です。Intel macOS と Linux arm64 はサポートしていません。CI では実行せず、インストールスクリプトは "Unsupported platform" のメッセージを出して停止します。CI は Linux x86_64 と macOS arm64 でテストし、Windows x86_64 はビルドします。リリースアーカイブの公開は、今も macOS arm64 向けだけです。
-
-**RC1 の目標範囲**は、Apple silicon の macOS（`aarch64-apple-darwin`）と Claude Code の組み合わせです。これは目標であり、サポートの保証ではありません。ホストがスキルを読み込むエンドツーエンドテストは、まだ実行していません。組み合わせごとの実測状況は [docs/support-matrix.md](docs/support-matrix.md) と [docs/host-support-matrix.md](docs/host-support-matrix.md) にあります。
+1 つの変更がたどる道は次のとおりです。あなたのセッションがカードを 1 枚取り、書き込みのたびに範囲を確認される自分のワークツリーの中で実装します。続いて `moai check affected` を実行します。これは、その変更が壊しうるチェックを集めて実行するコマンドです。最後に、実装とは別のセッションが対象の head コミットそのものをレビューして判定を記録します。変更が統合ブランチにランディングされるのは、判定が合格したとき、そして一度だけです。
 
 ## インストール
 
-リリースからのインストール（Rust 版のリリースはまだありません）と、ソースからのビルドに分けて説明します。
+### リリースからインストール
 
-### リリースから（Rust 版のリリースはまだありません）
-
-リポジトリには `install/install.sh`（macOS と Linux）と `install/install.ps1`（Windows）の 2 つのインストールスクリプトがあります。アドレスは `https://adk.mo.ai.kr/install.sh` と `https://adk.mo.ai.kr/install.ps1` で、ワンライナーは次のとおりです。
+インストーラーは `install/install.sh`（macOS と Linux）と `install/install.ps1`（Windows）で、次のアドレスから取得できます。
 
 ```sh
 curl -fsSL https://adk.mo.ai.kr/install.sh | sh
@@ -62,49 +34,106 @@ curl -fsSL https://adk.mo.ai.kr/install.sh | sh
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Rust 版のリリースはまだないため（2026-11-26 時点の `gh release list` には Go 3.x のリリースしかありませんでした）、リリースが作られるまで、これらのアドレスは Go 版のスクリプトを配信します。今 RC1 を動かすには、ソースからビルドします — 手順は [CONTRIBUTING.md](CONTRIBUTING.md#build-and-install-the-binary-from-source) にあります。スクリプトの動作とオプションは [install/README.md](install/README.md) にあります。リリースファイルは GitHub artifact attestations で検証できるようにする予定です。
+インストーラーは最新のリリース（`--version` で指定したリリース）を探し、プラットフォーム用のアーカイブ（`moai-<target>.tar.xz`、Windows は `.zip`）とその `.sha256` を取得します。チェックサムがない、または一致しないときは、何かを書き込む前に停止します。PATH やシェルのプロファイルを勝手に書き換えることはなく、追加すべき 1 行を表示して終わります。スクリプトの動作と受け付けるオプションの詳細は、[install/README.md](install/README.md) にあります。
+
+初回の v4 リリースはまだ準備中のため、サイトが配布しているインストーラーは現時点では Go 版のものです。つまり、この 1 行で今日インストールされるのは Go 3.x です。v4 を今試すには、バイナリをソースからビルドしてください（[CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)）。
+
+### このマシンにすでに v3 がある場合
+
+PATH で最初に見つかる `moai` が v3 のとき、インストーラーは質問を 2 回行います。どの質問も、「はい」のときに何が起きるかを見せてからたずねます。1 つ目は、動いている v3 のプロセスを SIGTERM で止めること（SIGKILL は使いません）、そして v3 のファイルを `moai.v3-backup-<UTC>` に名前変更することです。2 つ目は、Go 世代の `~/.moai` をバックアップへ移すことです。インストーラーは何も削除せず、各ステップを元に戻すコマンドを表示します。詳細と、v3 の `moai update` は v4 を取得せず v4 は新規インストールからだけ入るという説明は、[v3.x から v4.x へのマイグレーション](docs-site/src/content/docs/ja/start/migrate-from-go.md)にあります。
+
+### z.ai GLM でコストを下げる
+
+> 💡 **z.ai GLM がおすすめです**: [このリファラルリンク](https://z.ai/subscribe?ic=1NDV03BGWU)から z.ai に登録すると、ボーナストークンがもらえます。このリファラルリンクと、それで得られるリファラルクレジットは、moai-adk のオープンソース開発に使われます。無料のモデル（GLM-4.7-Flash、GLM-4.5-Flash）もあります。[z.ai の料金](https://docs.z.ai/guides/overview/pricing)を参照してください。
+
+MoAI ADK はユーザー自身がインストールした Claude Code を実行し、Claude Code は自分の Claude アカウントか、GLM などの別のプロバイダーに接続します。サインインは Claude Code 側で行います。GLM キーのように、ユーザーが使うことを選んだプロバイダーのキーは、moai 独自のキー保管庫に保存します（`moai key-set glm`）。`key-use` はプロジェクトを 1 つのキーまたはローテーションに結び付け（`moai key-use glm a,b` — 新しい起動のたびにリストの次の名前を選びます）、`moai glm --key <name>` は 1 回の起動をちょうどそのキーで実行し、`key-which` は起動がどのキーを使うかを表示し、`key-list` は保存済みのキーと結び付いたプロジェクトを一覧表示します。GLM が 429 で応答するときは、内部コードが対処を選びます。`[1302]` は同時実行の上限なので、少し待ってから再起動し、並行して走るセッションをキーに分散させます。`[1308]` はそのキーの 5 時間の使用量上限なので、セッションを別のキーで再開するか、リセットを待ちます（z.ai のピーク時間帯は UTC+8 基準です。[ドキュメント](https://adk.mo.ai.kr/ja/setup/keys-and-models/)を参照してください）。
+
+## クイックスタート
+
+バイナリをインストールしたら、最初の変更がランディングされるまで 3 ステップです。
+
+1. プロジェクトのフォルダーでセッションを開始します：`moai cc`（z.ai GLM セッションなら `moai glm`）。
+2. セッションの中でプロジェクトをセットアップします：`/moai project`。
+3. ひとつの変更をカードで一周させます：`moai card add --title "Add a greeting module"`、`moai card ready C-1`、`moai card take C-1 --worktree .claude/worktrees/first-change --branch card/first-change`。
+
+これらのステップは、カードのフロー NeXT-Flow で進みます。`moai card submit` はプロファイルの `work_flow` が別のフローを指しているとカードの引き渡しを拒否するため、`/moai project` が git ワークフローを尋ねたら NeXT-Flow を選びます（設定済みのプロファイルは `.moai/project.yaml` の `work_flow.flow` を `next-flow` に変更します）。
+
+ランチャーのオプション、カード一周の全手順、どのアップデートコマンドが何に触れるかは、ドキュメントサイトの[クイックスタート](https://adk.mo.ai.kr/start/quickstart/)にあります。
 
 ## 初回実行
 
 インストーラーは最後に、次の手順をこの順番で表示します。
 
-1. `moai update` で MoAI のスキルとエージェントをインストールします（何を書き込むかを表示してから確認します）。この手順は、スキルが未インストールの場合だけ表示されます。
-2. プロジェクトフォルダーで `moai cc`（または `moai glm`）を実行してセッションを開始します。
-3. セッション内で `/moai project` を実行して、プロジェクトをセットアップします。
+1. `moai update` が MoAI のスキルとエージェントをインストールします（書き込む内容を表示してから、確認を求めます）。
+2. プロジェクトのフォルダーで `moai cc`（または `moai glm`）を実行し、セッションを開始します。
+3. セッションの中で `/moai project` を実行し、プロジェクトをセットアップします。
 
-ユーザーフローの草案には、プロジェクトルートで開いたホストのセッションに、最初のリクエストを自然言語で伝える方法も書かれています。
+そのあとは、プロジェクトルートで開いた Claude Code のセッションに、最初のリクエストを自然言語で伝えます。たとえば `/moai read this project and set it up` のようになります。
 
-- Claude Code: `/moai read this project and set it up`
+`moai --help` で、直接使うコマンドの一覧を表示できます。スキルが呼び出す部品を含むすべてのコマンドを見るには、`help` コマンドに `--all` オプションを付けます。
 
-プロジェクトへの `moai` スキルの追加と、これらの初回手順やリクエストは、**まだエンドツーエンドでテストしていません**（`not_run`、RC1 のリリース待ち）。草案は [docs/user-entry-draft.md](docs/user-entry-draft.md) にあります。
+インストーラーは、一時的なホームフォルダーとローカルのテスト用リリースを相手にテストされています（`tests/install_script_cli.rs`、`tests/install_archive_cli.rs`）。ホストがスキルを読み込むところまでのエンドツーエンドの実行は、まだ一度も記録されていません（`not_run`）。使ってみて気づいたことがあれば、ぜひ報告してください。
 
-`moai --help` は、ワークフローが呼び出す内部コマンドを一覧表示します。これはスキルが使う部品で、日常的に直接操作するためのインターフェースではありません。
+## 仕組み
 
-## 基本情報
+- **1 カードにつき 1 セッション。** 設計は SPEC が持ち、状態はカードとそのノートが持ちます。
+- **確認していないことは主張しない。** チェックを「通過」と数えるのは、そのコマンドを実行し、出力を読んだときだけです。
+- **独立したレビュー。** 書き手ではないセッションが、対象の head コミットそのものをレビューして判定を記録します。変更がランディングされるのは、チェック結果と合格の判定がそろったときだけです。
+- **GitHub はリリースのためだけ。** プルリクエストと CI があるのはリリースのときだけです。リリースブランチ `release/v{head}.{yearweek}.{n}` が 1 つ、Linux・macOS・Windows でテストとビルドを行う CI が 1 回、そして `v4` へのリリースプルリクエストが 1 つです。
+
+ホストが読み込むワークフローの本文は [skills/moai/](skills/moai/SKILL.md) にあります。
+
+## MoAI ADK を選ぶ理由
+
+以下はどれも、`moai` コマンドとスキルが今実際に行っていることです。一覧は `moai --help` で見られます。
+
+- **スキル 1 つ、ワークフロー 1 つ。** 1 つの `moai` スキルが、Claude Code の中での読み取り、計画、実行、検証、監査、同期を担います。ホストはリクエストに必要な部分だけを読み込みます。`moai index-build` は、スキルがコードを探すのに使うコードマップのインデックスを作ります。
+- **確かめられる検証。** `moai check affected` は、変更が壊しうるテスト、スキャン、フォーマット、lint を選び、1 つのリソース枠の中で実行します。カードには各コマンドとその終了コードが記録されます。実行しなかったチェックは通過扱いにせず、`not_run` として報告します。
+- **別のセッションによるレビュー。** 変更を書いたセッションは、その変更をレビューしません。別のセッションが対象の head をレビューして判定を記録し、変更はローカルの統合ブランチに一度だけランディングします。
+- **ローカル優先。** カード、ノート、判定はローカルの台帳（`moai card`）に置かれるため、作業がサーバーを待つことはありません。GitHub はリリースにだけ使い、`moai card-import-plan` はリポジトリの未解決の Issue をカードとして取り込む前に、その内容を確認できます。
+- **先に確認し、適用し、戻す道がある。** ファイルを書くコマンドは 2 つで 1 組です。`-plan` コマンドは何も書かずにダイジェストを表示し、`-apply` コマンドはそれがないと実行を拒否します。フックのセット、状態フォルダーの移動、指示ファイルの置き換え、更新には、それぞれ `-revert` か復旧のコマンドが用意されています。
+- **衝突しない並行作業。** 1 つのカードは 1 つのセッションが自分のワークツリーで持ち、書き込み範囲は書き込みのたびに確認されます。
+- **自分の言語で。** 会話の言語は English、한국어、日本語、中文 から選べます。インストール時（メニューか `--language`）に選び、プロジェクトのプロファイルを設定するときにもう一度たずねられます。コマンドが表示する文字はすべて英語のままです。
+
+## ステータスと互換性
+
+| 項目 | v4（Rust） | Go 3.x（`main` ブランチ） |
+| --- | --- | --- |
+| 言語 | Rust | Go |
+| コマンド | `moai` | `moai` |
+| バージョン | `4.<yearweek>.<n>` | 最新リリース `v3.1.2` |
+| 状態フォルダー | `.moai/`（新規プロジェクト。以前のビルドで始めたプロジェクトは `.moai-cli/` のまま）、`~/.moai/`（ユーザー用。Go 世代のファイルがあるか、移動が途中で止まったか、使えない状態のときは書き込みを拒否します） | `.moai/`、`~/.moai/` |
+| ホストからの呼び出し | Claude Code で `/moai <request>`。`moai glm` は同じセッションを z.ai GLM で開始します | Claude Code の `/moai` コマンド |
+
+2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、v4 はそこを変更する前に中のマーカーファイルを読み、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けられます。v4 の 1 行目は `(rust)` で終わり、HeadVer のビルド番号が入ります。開発ビルドなら、たとえば `moai 4.2650.0-dev+110 (rust)` のようになります。
+
+バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.0-dev+<build>` で、同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
+
+**対応プラットフォーム:** Apple silicon の macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）、Windows x86_64（`x86_64-pc-windows-msvc`）です。Intel macOS と Linux arm64 は対応しておらず、インストールスクリプトは "Unsupported platform" というメッセージを出して停止します。CI が動くのはリリースのときだけで、そのときは 3 つのプラットフォームすべてでテストとビルドを行います。対象とするホストは Claude Code です。これは目標であって、サポートの保証ではありません。
+
+このプロジェクトのドキュメントは、サイト https://adk.mo.ai.kr と、そのソースであるこのリポジトリの `docs-site/` にある Astro サイトです。`npm --prefix docs-site run build` でビルドします。
+
+## 事実
 
 - 名称: MoAI ADK（Agentic Development Kit）
 - リポジトリ: https://github.com/modu-ai/moai-adk
 - ライセンス: Apache-2.0（[LICENSE](LICENSE)）
-- RC1 の実装言語: Rust、バイナリ名は `moai`
-- RC1 のバージョン: `2026.11.0-rc.1`（プレリリース、未リリース）
-- RC1 の対象ホスト: macOS arm64 の Claude Code（ホストのエンドツーエンドテストは `not_run`）
-- 作業台帳: ローカルカード（`moai card`）、マージゲート: `moai/audit` コミットステータス
+- 実装言語: Rust、バイナリ名は `moai`
+- バージョンの形式: `4.<yearweek>.<n>`（HeadVer）。同じ週のリリースは `.0` から番号を付けます
+- ホスト: Claude Code、および同じランチャーで使う z.ai GLM
+- プラットフォーム: macOS arm64、Linux x86_64、Windows x86_64
+- 作業台帳: ローカルカード（`moai card`）
+- リリース: ブランチ `release/v{head}.{yearweek}.{n}` が 1 つと、`v4` へのプルリクエストが 1 つ。マージゲートは `moai/audit` のコミットステータスです
 - 前の世代: `main` ブランチの Go 版 `moai` 3.x
-- Web サイト: https://adk.mo.ai.kr （現在は Go 3.x 世代のドキュメントです）
+- Web サイト: https://adk.mo.ai.kr
 
 ## よくある質問
 
-**RC1 は Go 3.x と何が違いますか？**
-RC1 は Rust で書き直した版で、共通の `moai` スキルを 1 つ持ちます。新規プロジェクトは `.moai/` フォルダーで始まり、以前の RC で始めたプロジェクトは `.moai-cli/` フォルダーを使い続けます。ユーザー状態は `~/.moai/` に置きます。このフォルダーに Go 3.x のファイルがあるか、移動が途中で止まったか、使えない状態の場合、そこに書き込もうとする通常の RC1 コマンドは実行を拒否して何も書き込まないので、Go 3.x の環境には触れません。詳しくは [docs/rust-product-path.md](docs/rust-product-path.md) を参照してください。
+**今日使えますか？** v4 を今動かすには、バイナリをソースからビルドします。または、[`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x を使います。初回の v4 リリースはまだ公開されていません（冒頭の *ステータス* を参照）。粗い部分はまだあると考えて、見つけたらぜひ報告してください。
 
-**今すぐ使えますか？**
-ソースからビルドして、コードとドキュメントを読むことはできます。ただし未リリースで、ホストのエンドツーエンドテストも実行していません。日常的に使うなら、安定している選択肢は引き続き `main` の Go 3.x です。
+**どのホストが必要ですか？** 自分でインストールする Claude Code です。z.ai GLM は、同じランチャーで `moai glm` を使って動かします（*インストール* を参照）。
 
-**ホームディレクトリのファイルは変更されますか？**
-RC1 はユーザー状態を `~/.moai/` に保持します。このフォルダーに Go 世代のファイルがあるか、移動が途中で止まったか、使えない状態の場合、そこに書き込もうとする通常の RC1 コマンドは実行を拒否して何も書き込みません。管理ファイルを生成または適用するコマンド（プロジェクトのセットアップ、ホスト設定、フック、スキルのコピーなど）は plan → apply の 2 段階です。plan は何も書き込まず、apply は plan の digest がないと実行を拒否します。ホストのスキルフォルダーへのスキルのインストールも、こうした明示的な apply 手順の 1 つです。
-
-**コントリビュートするには？**
-[CONTRIBUTING.md](CONTRIBUTING.md) を読んでください。内部の claim と監査の手順に従う必要はありません。外部からのプルリクエストについては、メンテナーが対応します。
+**ホームディレクトリのファイルを変更しますか？** v4 はユーザー状態を `~/.moai/` に置きます。そこへの書き込みを拒否する条件の正確な定義は、*ステータスと互換性* の状態フォルダーの行にあります。管理対象のファイルを書くのは、明示的な plan → apply のステップを通るときだけです（*MoAI ADK を選ぶ理由* を参照）。
 
 ## コントリビュート、サポート、セキュリティ
 
@@ -113,14 +142,14 @@ RC1 はユーザー状態を `~/.moai/` に保持します。このフォルダ�
 - 脆弱性の非公開報告: [SECURITY.md](SECURITY.md)
 - 行動規範: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 
-## Anthropic および Claude Code との関係
+---
 
-- MoAI ADK は Claude Code を実行します。Claude Code はユーザー自身がインストールし、自分の Claude アカウントか、GLM などの別のプロバイダーに接続します。
-- MoAI ADK は Anthropic の製品ではありません。Anthropic が開発したものでも、推奨するものでも、提携しているものでもありません。
-- Claude Code や Anthropic の名称やロゴを、MoAI ADK 自身の名称やロゴとして使いません。
-- Claude Code の実行ファイルは改変せず、Anthropic が公開しているそのままの状態で起動します。
-- Claude アカウントの認証情報やセッショントークンを要求、保存、中継しません。サインインは Claude Code 側で行います。GLM キーのように、ユーザーが使うことを選んだプロバイダーのキーは、moai 独自のキー保管庫に保存します（`moai key-set glm`）。
+## スターヒストリー
 
-## ライセンス
-
-Apache License 2.0 です。[LICENSE](LICENSE) を参照してください。
+<a href="https://www.star-history.com/?type=date&repos=modu-ai%2Fmoai-adk">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&theme=dark&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw" />
+ </picture>
+</a>

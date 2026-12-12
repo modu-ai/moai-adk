@@ -1,63 +1,54 @@
 ---
 title: ファイルとフォルダー
-description: MoAI が状態を置く場所 — プロジェクトと HOME の状態フォルダー、生成されるファイル、そして出荷されるスキルパッケージ。
+description: MoAI が状態を置く場所。プロジェクトと HOME の状態フォルダー、生成するファイル、同梱するスキルパッケージ。
 sidebar:
   order: 3
-source_blob: "e4dcf50c0dc6b0243f1b0f30282846970d6610c4"
+source_blob: "66b9455cbcd43e67a8883a7a8edbcbe114778e8a"
 ---
 
-MoAI の書き込み先は 3 種類あります。どれがどれかを知っていれば、残りのほとんどが説明できます。**状態フォルダー**(MoAI が記録と設定を置いておくフォルダ)、**生成ファイル**(MoAI の apply ステップがプロジェクトの中に書くファイルで、それぞれに自分の plan → apply の組が付く)、そして**スキルパッケージ**(すべてのセッションが読み込む指示パッケージ。このリポジトリの `skills/moai/` で開発され、`moai update` がホストの上にコピーします)。
+MoAI の書き込み先は 3 種類に分かれていて、どれがどれかを知れば残りの大半は見当が付きます。**状態フォルダー**（MoAI が記録と設定を置く場所）、**生成ファイル**（MoAI の apply の手順がプロジェクトに書き込むファイルで、それぞれ専用の plan → apply のペアから生まれます）、**スキルパッケージ**（すべてのセッションが読み込む指示パッケージで、このリポジトリの `skills/moai/` で開発され、`moai update` がホストにコピーします）です。
 
 ## 状態フォルダー
 
-ふつうの `moai` コマンドは、プロジェクトの状態をプロジェクトの `.moai/` フォルダに、ユーザーの状態をホームの `.moai/` フォルダ(`~/.moai/`)に置きます。構成はこうです:
+通常の `moai` コマンドは、プロジェクトの状態をプロジェクトの `.moai/` フォルダーに、ユーザーの状態をホームの `.moai/` フォルダー（`~/.moai/`）に置きます。レイアウトは次のとおりです。
 
 ```mermaid
 flowchart TB
-    proj["あなたのプロジェクトのチェックアウト"] --> pm["<project>/.moai/<br/>project.yaml、specs/、プロジェクトごとの保存場所"]
-    proj --> legacy["<project>/.moai-cli/<br/>以前の世代のフォルダ。<br/>存在すれば読み、<br/>作成も削除も決してしない"]
-    home["あなたのホームフォルダ"] --> hm["~/.moai/<br/>vault、projects/、reports/、versions"]
+    proj["あなたのプロジェクトのチェックアウト"] --> pm["<project>/.moai/<br/>project.yaml, specs/, プロジェクトごとのストア"]
+    home["あなたのホームフォルダー"] --> hm["~/.moai/<br/>vault, projects/, reports/, versions"]
 ```
 
-プロジェクトの `.moai/` の中身:
+プロジェクトの `.moai/` の中身は次のとおりです。
 
-- `project.yaml` — プロジェクトプロファイル([プロジェクトのセットアップ](/ja/workflow/project-setup/) 参照)。
-- `specs/<SPEC-ID>/spec.md` — SPEC([SPEC と TDD](/ja/workflow/spec-and-tdd/) 参照)。
-- プロジェクトごとの保存場所 — プロジェクトが作業の中で溜める記録。レシート、forge へ送る永続メッセージのアウトボックス、クレームのジャーナル([Go 世代からの移行](/ja/start/migrate-from-go/) 参照。`layout-plan` と `layout-apply` はこれらをホームのレイアウトへ移せます)。
-- `backups/` — `go-residue-apply` が選んだ残り物を動かしていく場所。
+- `project.yaml`: プロジェクトのプロファイル（[プロジェクトのセットアップ](/ja/workflow/project-setup/) を参照）。
+- `specs/<SPEC-ID>/spec.md`: SPEC（[SPEC と TDD](/ja/workflow/spec-and-tdd/) を参照）。
+- プロジェクトごとのストア: プロジェクトが作業しながら蓄えていく記録。receipt、フォージへ送る永続メッセージのアウトボックス、claim のジャーナルなどです（[v3.x から v4.x へのマイグレーション](/ja/start/migrate-from-go/) を参照。`layout-plan` と `layout-apply` でこれらをホームのレイアウトへ移せます）。
+- `backups/`: `go-residue-apply` が選んだ残りものを移す場所。
 
-`~/.moai/` の中身:
+`~/.moai/` の中身は次のとおりです。
 
-- `projects/<project>/ledger.db` — カード台帳のデータベース(`moai card` が読み書きするもの。正確なパスは `moai ledger-status` が表示します)。
-- `reports/<project>/` — レポート。常にリポジトリの外です。プロジェクトの中に溜まったレポートは `reports-move-plan` と `reports-move-apply` でここへ移ります([クリーンアップ](/ja/help/cleanup/) 参照)。
-- `vault/` — 暗号化されたプロバイダキーのストア([キーとモデル](/ja/setup/keys-and-models/) 参照)。
-- `versions/<version>/bin/moai` と `path/` — リリースのインストールはすべてのバージョンを並べて置き、`moai` コマンドを `path/` からリンクします([インストール](/ja/start/install/) 参照)。
-- `archive/` — home-archive が移したものと、`tidy-apply` がアーカイブしたものを詰める場所。`cleanup-revert` と `tidy-restore` が読み返します。
-- `holding/<UTC date>/` — `hygiene-apply` がレーン作業の残り物を削除する代わりに動かす場所([クリーンアップ](/ja/help/cleanup/) 参照)。
-- `hook-config.toml` — 既定で切れている規則を有効にする必要があるとき、拒否が名指すフック設定ファイル([Claude Code と git の設定](/ja/setup/host-settings/) 参照)。
-
-これらのそばに存在しうる古いフォルダがひとつあります。以前の RC 世代から始まったプロジェクトは `.moai-cli/` フォルダを保持します。ふつうのコマンドは存在すればそれを読みます — `check-tree` はその追跡された中身について警告し、`reports-move-plan` はその追跡されていないレポートを動かします — しかし作成も削除も決してしません。
+- `projects/<project>/ledger.db`: カード台帳のデータベースで、`moai card` が読み書きします。`moai ledger-status` は、台帳があるか、スキーマのバージョン、状態別のカード数を報告します。
+- `reports/<project>/`: レポート。常にリポジトリの外に置きます。プロジェクトの中にたまったレポートは `reports-move-plan` と `reports-move-apply` でここへ移します（[クリーンアップ](/ja/help/cleanup/) を参照）。
+- `vault/`: 暗号化されたプロバイダーキーのストア（[キーとモデル](/ja/setup/keys-and-models/) を参照）。
+- `versions/<version>/bin/moai` と `path/`: インストールはすべてのバージョンを並べて保持し、`path/` から `moai` コマンドをリンクします（[インストール](/ja/start/install/) を参照）。
+- `archive/`: `tidy-apply` がアーカイブした項目をまとめる場所で、`tidy-restore` がここから読み戻します。
+- `holding/<UTC date>/`: `hygiene-apply` がレーン作業の残りものを、削除する代わりに移す場所（[クリーンアップ](/ja/help/cleanup/) を参照）。
+- `hook-config.toml`: 既定でオフになっているルールをオンにする必要があるとき、拒否メッセージが名指しするフック設定ファイル（[Claude Code と git の設定](/ja/setup/host-settings/) を参照）。
 
 ## 生成ファイル
 
-MoAI がプロジェクトの中に生成するファイルは、それぞれ **plan → apply** の組から来ます。plan がプレビューを表示して何も書かず、apply がプレビューされた集合そのものを、プレビューのダイジェストがあるときにだけ書きます。3 つ目のコマンド revert がある組では、revert がひとつの apply を元に戻します。生成される部品:
+MoAI がプロジェクトに生成するファイルは、それぞれ **plan → apply** のペアから生まれます。plan はプレビューを表示するだけで何も書きません。apply はプレビューされた集合そのものを、プレビューのダイジェストがあるときにだけ書き込みます。ペアに 3 つ目のコマンドがある場合は、revert が apply 1 回分を元に戻します。生成されるものは次のとおりです。
 
-- プロジェクトの `CLAUDE.md` の末尾の管理セクション — `moai agents-plan` がプレビューし、`moai agents-apply` が書きます。プロファイルから再生成されます([プロジェクトのセットアップ](/ja/workflow/project-setup/))。
-- プロジェクトの生成エージェントとスキルのファイル — `moai generation-plan` がプレビューし、`moai generation-apply` が書きます。これらの apply ステップが所有するファイルの記録が**生成マニフェスト**(MoAI の apply ステップが所有するファイルの、最後に適用したビルド付きのプロジェクトの記録)です。プロジェクトの更新が読んで整えます。
-- プロジェクトの `.claude/settings.json` の中のフックセット — `moai hooks-plan` がプレビューし、`moai hooks-apply` が書き、`moai hooks-revert` が適用されたひとつのセットを元に戻します([Claude Code と git の設定](/ja/setup/host-settings/))。
+- プロジェクトの `CLAUDE.md` 末尾の管理セクション: `moai agents-plan` がプレビューし、`moai agents-apply` が書き込みます。プロファイルから再生成されます（[プロジェクトのセットアップ](/ja/workflow/project-setup/)）。
+- プロジェクトの生成エージェントとスキルのファイル: `moai generation-plan` がプレビューし、`moai generation-apply` が書き込みます。これらの apply の手順が所有するファイルの記録が**生成マニフェスト**（MoAI の apply の手順が所有するファイルと、それを最後に適用したビルドを記したプロジェクトの記録）です。プロジェクトの更新がこれを読んで整理します。
+- プロジェクトの `.claude/settings.json` に入るフックのセット: `moai hooks-plan --host claude` がプレビューし、`moai hooks-apply` が書き込み、`moai hooks-revert` が適用済みのセット 1 回分を元に戻します（[Claude Code と git の設定](/ja/setup/host-settings/)）。
 
 ## スキルパッケージ
 
-**スキルパッケージ**は `moai` スキルです。このリポジトリの `skills/moai/` フォルダ — `SKILL.md`、その参照、テンプレート、スクリプト — で、`moai update` が見つけたホストの上にコピーします。ポリシーにより 3 つのコピーがあり、同一に保たれます。リポジトリの中のソース、ホストのスキルフォルダの下のユーザーコピー(Claude Code では `~/.claude/skills/moai/`)、そしてプロジェクトが選択したときのプロジェクトローカルコピー。
+**スキルパッケージ**は `moai` スキルです。このリポジトリの `skills/moai/` フォルダー（`SKILL.md` とその references、templates、scripts）で、`moai update` が見つけたホストにコピーします。方針としてコピーは 3 つあり、同一に保たれます。リポジトリ内のソース、ホストのスキルフォルダー下のユーザーコピー（Claude Code なら `~/.claude/skills/moai/`）、プロジェクトが opt in したときのプロジェクトローカルのコピーです。
 
-それを囲むコマンド:
-
-- `moai package-inspect <PACKAGE>` がスキルパッケージのダイジェストを点検します — パッケージに何が含まれるかをバイト単位で示す、ファイルごとのハッシュです。
-- `moai package-resolve <PROJECT>` がプロジェクトがどのスキルパッケージを使うかを解決します。プロファイルがリポジトリのパッケージを固定できるか、ユーザーのパッケージへフォールバックできるか — 答えはそのどちらかを示します。
-- `moai project-skill-plan <PROJECT>` が moai スキルのプロジェクトコピーをプレビューします(標準入力に型のついたリクエスト。何も書きません)。`moai project-skill-apply` がステージされたスキルをプロジェクトのホストフォルダへコピーします — `opt_in` があるリクエストでのみ、そして `--plan-digest` と `--permission-reference` 付きでは、このプロジェクトとパッケージのために表示された plan でのみ。`moai project-skill-revert` が適用されたひとつのコピーを、そのロールバックレシートから元に戻します。
-- `moai skill-manifest check` が `skills/moai/references/source-manifest.json` — **ソースマニフェスト**。`skills/moai/` の下のすべてのファイルに、その sha256 と手書きの origin を対にした表 — がまだパッケージのファイルと一致するかどうかを答えます。`moai skill-manifest write` がすべてのハッシュを再計算し、`origin` の項目とキーの順序を保ち、消えたファイルの項目だけを落とします。人の `origin` をコマンドが選ぶことは決してありません。マージの両側で origin が違う、エントリのないファイル、重複したキーは、それを名指すエラーであり、何も書かれません。
-- `moai manifest-merge-driver` はそのマニフェストの git マージドライバです — マージの間に git が実行するもので、手では実行しません。マニフェストの両側を 3 方マージで結合し、両側が変えたファイルのハッシュは git 自身のそのファイルのマージから取り、決められないときにだけ git のテキストマージを残してゼロ以外で終わります。クローンごとに一度、リポジトリの `docs/agents-md-maintenance.md` が運ぶ merge-driver の行で登録されます。
-
-## 次に読むところ
-
-[プロジェクトのセットアップ](/ja/workflow/project-setup/) は状態フォルダーが保持するプロファイルです。[更新とリカバリー](/ja/setup/update/) がホストのコピーを現行に保ちます。[ドキュメント](/ja/workflow/docs/) がこのサイトの翻訳を同期させ続けます。[コマンド](/ja/reference/commands/) がこのページが名指すすべてのコマンドを一覧します。
+- `moai package-inspect <PACKAGE>` は、スキルパッケージのダイジェストを調べます。パッケージの中身をバイト単位で示す、ファイルごとのハッシュです。
+- `moai package-resolve <PROJECT>` は、プロジェクトがどのスキルパッケージを使うかを解決します。プロファイルでリポジトリのパッケージを固定できるほかはユーザーのパッケージに戻り、答えはどちらが適用されるかを示します。
+- `moai project-skill-plan <PROJECT>` は、moai スキルのプロジェクトコピーをプレビューします（標準入力の型付きリクエストで、何も書き込みません）。`moai project-skill-apply` は、ステージされたスキルをプロジェクトのホストフォルダーへコピーします。リクエストに `opt_in` があるときだけです。`--plan-digest` と `--permission-reference` を付けると、このプロジェクトとパッケージに対して出力された plan だけを適用します。`moai project-skill-revert` は、ロールバックの receipt から、適用済みのコピー 1 つを元に戻します。
+- `moai skill-manifest check` は、`skills/moai/references/source-manifest.json` — `skills/moai/` の下のすべてのファイルを sha256 と手書きの `origin` に対応付けた**ソースマニフェスト** — が、まだ `write` が作るテキストと同じかどうかに答えます。`moai skill-manifest write` はすべてのハッシュを再計算し、`origin` の項目を保ち、項目をキーの整列順に並べ、なくなったファイルの項目だけを落とします。人が行う選択をコマンドは行いません。マージの両側で食い違う `origin`、項目のないファイル、2 回書かれたキーは、それぞれを名指しするエラーになり、何も書き込まれません。
+- `moai manifest-merge-driver` は、このマニフェストの git マージドライバーです。マージの最中に git が実行するもので、人が手で実行するものではありません。マニフェストの両側を 3 方向でマージし、両側が変更したファイルのハッシュは、そのファイルに対する git 自身のマージから取ります。決められないときは git のテキストマージをそのまま残し、理由を示して 1 で終了します。クローンごとに 1 回登録します。

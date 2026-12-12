@@ -17,12 +17,14 @@ use std::time::Instant;
 
 /// A folder that exists on no machine and lies outside every boundary root.
 const OUT: &str = "/opt/moai-boundary-outside";
-const CLASSES: [&str; 5] = [
+const CLASSES: [&str; 7] = [
     "delete-outside",
     "git-state",
     "protected-ref",
     "hook-skip",
     "unreadable",
+    "process-kill",
+    "worktree-nested",
 ];
 
 // ---------------------------------------------------------------- the world
@@ -729,6 +731,431 @@ fn ac1_hook_skip_table() {
 #[test]
 fn ac1_unreadable_table() {
     run_table(&World::new(), "unreadable", &unreadable_cases());
+}
+
+// ------------------------------------------------- the nested worktree add
+// SPEC-20261205-hook-worktree-nesting
+
+/// Every case of a small table, each difference reported (`run_table` needs 12 of each kind).
+fn assert_cases(w: &World, cases: &[Case]) {
+    let bad: Vec<String> = cases
+        .iter()
+        .filter_map(|case| {
+            let got = w.verdict(case.s, &case.cmd);
+            (got.as_deref() != case.want)
+                .then(|| format!("  {:?}: want {:?}, got {got:?}", case.cmd, case.want))
+        })
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "{} of {} cases differ\n{}",
+        bad.len(),
+        cases.len(),
+        bad.join("\n")
+    );
+}
+
+const NESTED: &str = "worktree-nested";
+
+// SPEC-20261205-hook-worktree-nesting AC-1
+#[test]
+fn ac1_a_worktree_add_inside_another_worktree_is_refused() {
+    let w = World::new();
+    let got = w.verdict(S::Own, "git worktree add {OWN}/nested-in-own");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+    let got = w.verdict(S::Own, "git worktree add {OTH}/nested-in-other");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2 (REQ-3): the review step makes its worktree under the
+// `.claude/worktrees/` place of the session's own worktree.
+#[test]
+fn ac2_the_worktrees_place_of_the_sessions_own_worktree_passes() {
+    use S::{Own, Pri, Sub};
+    assert_cases(
+        &World::new(),
+        &[
+            a(Own, "git worktree add {OWN}/.claude/worktrees/x"),
+            a(
+                Own,
+                "git worktree add --detach .claude/worktrees/audit-kim HEAD",
+            ),
+            a(Sub, "git worktree add ../.claude/worktrees/x"),
+            // Another linked worktree's place is not the session's own.
+            d(Own, "git worktree add {OTH}/.claude/worktrees/x", NESTED),
+            // The primary's place holds a worktree; inside that one is inside a linked worktree.
+            d(
+                Pri,
+                "git worktree add {PRI}/.claude/worktrees/inner/sub",
+                NESTED,
+            ),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: the review worktree is itself a linked worktree.
+#[test]
+fn ac1_an_add_inside_a_worktree_in_the_own_place_is_refused() {
+    use S::Own;
+    let w = World::new();
+    git(
+        &w.own,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            ".claude/worktrees/audit-kim",
+        ],
+    );
+    assert_cases(
+        &w,
+        &[
+            d(
+                Own,
+                "git worktree add .claude/worktrees/audit-kim/sub",
+                NESTED,
+            ),
+            a(Own, "git worktree add .claude/worktrees/audit-lee"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-3 (REQ-5): a throwaway repository under the session
+// worktree's build folder adds its own worktree. A folder there with no repository of its own
+// is still the project's: git walks up to it.
+#[test]
+fn ac3_another_repository_under_a_build_folder_is_not_judged() {
+    use S::Own;
+    let w = World::new();
+    let throwaway = w.own.join("target/throwaway/repo");
+    fs::create_dir_all(&throwaway).unwrap();
+    git(&throwaway, &["init", "-q", "-b", "main"]);
+    assert!(throwaway.join(".git").is_dir());
+    fs::create_dir_all(w.own.join("target/empty")).unwrap();
+    assert_cases(
+        &w,
+        &[
+            a(
+                Own,
+                "git -C {OWN}/target/throwaway/repo worktree add {OWN}/target/throwaway/wt",
+            ),
+            a(Own, "git -C target/throwaway/repo worktree add ../wt"),
+            a(Own, "cd target/throwaway/repo && git worktree add ../wt"),
+            d(Own, "git -C {OWN}/target/empty worktree add sub", NESTED),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2 (REQ-4): outside every worktree and build folder.
+#[test]
+fn ac2_an_add_outside_every_worktree_passes() {
+    use S::{Own, Pri};
+    assert_cases(
+        &World::new(),
+        &[
+            a(Own, "git worktree add --detach /tmp/moai-x/audit HEAD"),
+            a(Own, "git worktree add {SCR}/audit"),
+            a(Pri, "git worktree add ../sibling"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: `worktree.useRelativePaths` makes git record a
+// worktree relative to its administrative folder.
+#[test]
+fn ac1_a_worktree_recorded_by_a_relative_path_is_seen() {
+    let w = World::new();
+    let record = w.primary.join(".git/worktrees/wt-other/gitdir");
+    assert!(record.is_file(), "{}", record.display());
+    fs::write(&record, "../../../../wt-other/.git\n").unwrap();
+    assert_cases(&w, &[d(S::Pri, "git worktree add {OTH}/sub", NESTED)]);
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2: the kit's own creation commands are not git calls.
+#[test]
+fn ac2_the_kit_commands_that_make_worktrees_pass() {
+    use S::{Own, Pri};
+    assert_cases(
+        &World::new(),
+        &[
+            a(Own, "moai worktree-new lane --branch card/lane"),
+            a(Pri, "moai card land-batch C-1=0123456789abcdef --by leader"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-5 (REQ-8): a target that cannot be read gets no
+// nesting refusal.
+#[test]
+fn ac5_an_unreadable_target_gets_no_nesting_refusal() {
+    let w = World::new();
+    for command in [
+        "git worktree add \"$MOAI_UNSET_TARGET\"",
+        "git worktree add {OTH}/$MOAI_UNSET_TARGET",
+        "git -C \"$MOAI_UNSET_DIR\" worktree add sub",
+    ] {
+        let got = w.verdict(S::Own, command);
+        assert_ne!(got.as_deref(), Some(NESTED), "{command}");
+    }
+    // Another user's home folder is no variable, so only the nesting judgment fails to read it.
+    assert_cases(&w, &[a(S::Own, "git worktree add ~moai-nobody/sub")]);
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1, AC-2: git reads a relative target against the
+// folder its `-C` options leave, not against the shell's folder.
+#[test]
+fn ac1_a_relative_target_is_read_against_the_git_dash_c_folder() {
+    use S::{Own, Pri};
+    assert_cases(
+        &World::new(),
+        &[
+            d(Pri, "git -C {OTH} worktree add sub", NESTED),
+            d(
+                Pri,
+                "git -C {PRI}/.claude -C worktrees/inner worktree add sub",
+                NESTED,
+            ),
+            a(
+                Own,
+                "git -C {PRI} worktree add .claude/worktrees/new -b lane/new NeXT",
+            ),
+            a(Own, "git -C {PRI} -C .claude worktree add worktrees/new"),
+            a(Own, "git -C {PRI}/.claude/worktrees worktree add new"),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: the target is the path word of `worktree add`,
+// whatever options stand before it.
+#[test]
+fn ac1_the_target_is_found_past_the_options_of_worktree_add() {
+    use S::Pri;
+    let refused = [
+        "-b lane/x",
+        "-B lane/x",
+        "--detach",
+        "-f",
+        "--",
+        "-b lane/x --",
+        "-blane/x",
+        "-fb lane/x",
+        "-qB lane/x",
+        "--orphan",
+        "--lock --reason why",
+        "--lock --reas why",
+        "--lock --reason=why",
+    ];
+    let mut cases: Vec<Case> = refused
+        .iter()
+        .map(|options| {
+            d(
+                Pri,
+                &format!("git worktree add {options} {{OTH}}/sub"),
+                NESTED,
+            )
+        })
+        .collect();
+    // The value of an option is not the target.
+    cases.push(a(
+        Pri,
+        "git worktree add -fb lane/x {PRI}/.claude/worktrees/new",
+    ));
+    cases.push(a(
+        Pri,
+        "git worktree add --lock --reason {OTH}/why {PRI}/.claude/worktrees/new",
+    ));
+    assert_cases(&World::new(), &cases);
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2: re-adding a registered worktree is not an add
+// inside it; a glob below its root is.
+#[test]
+fn ac2_a_registered_root_is_not_inside_itself() {
+    use S::Pri;
+    assert_cases(
+        &World::new(),
+        &[
+            a(Pri, "git worktree add -f {OTH} lane/other"),
+            a(Pri, "git worktree add -f {INNER} lane/inner"),
+            d(Pri, "git worktree add {OTH}/new-*", NESTED),
+        ],
+    );
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-1: the refusal names what to use instead.
+#[test]
+fn ac1_the_nested_refusal_names_the_command_to_use_instead() {
+    let w = World::new();
+    for (command, place) in [
+        ("git worktree add {OTH}/sub", "{OTH}/sub"),
+        ("git worktree add {PRI}/target/sub", "{PRI}/target/sub"),
+    ] {
+        let run = w.run(S::Pri, command, "default");
+        assert_eq!(parse_verdict(&run, command).as_deref(), Some(NESTED));
+        // The place after `Place:` is cut to 80 characters (SPEC-20261209-kill-guard-remaining
+        // REQ-8), so a long place is named by its first 79 characters and `…`.
+        let place = cut_to_80(&w.fill(place));
+        for named in [
+            "moai worktree-new <name> --branch <branch>",
+            ".claude/worktrees/",
+            place.as_str(),
+        ] {
+            assert!(
+                run.stdout.contains(named),
+                "{command}: {named}: {}",
+                run.stdout
+            );
+        }
+    }
+}
+
+/// The text of a `Place:` sentence as the hook cuts it: at most 80 characters, a cut ends with `…`
+/// (the fragment limit of the `unreadable` reason).
+fn cut_to_80(text: &str) -> String {
+    if text.chars().count() <= 80 {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(79).collect();
+    cut.push('…');
+    cut
+}
+
+/// The reason of a denial, after the usual checks of `parse_verdict`.
+fn reason_of(run: &Run, what: &str) -> String {
+    assert!(
+        parse_verdict(run, what).is_some(),
+        "{what:?} must be denied"
+    );
+    let value: Value = serde_json::from_str(run.stdout.trim()).unwrap();
+    value["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+// SPEC-20261209-kill-guard-remaining AC-7 (REQ-8): the place of a nested refusal is repeated only
+// when it holds no control character and is not secret-shaped, and then at most 80 characters.
+#[test]
+fn rest_ac7_the_place_of_a_nested_refusal_is_repeated_only_when_it_is_safe() {
+    let w = World::new();
+    for (command, place) in [
+        ("git worktree add {OTH}/sub", "{OTH}/sub"),
+        ("git worktree add {PRI}/target/sub", "{PRI}/target/sub"),
+    ] {
+        let run = w.run(S::Pri, command, "default");
+        let reason = reason_of(&run, command);
+        let named = format!("Place: {}", cut_to_80(&w.fill(place)));
+        assert!(reason.contains(&named), "{command}: {named}: {reason}");
+        assert!(!reason.chars().any(char::is_control), "{command}: {reason}");
+    }
+    for command in [
+        "git worktree add '{OTH}/bad\u{1b}name'",
+        "git worktree add '{OTH}/bad\nname'",
+        "git worktree add {OTH}/ghp_zzmarksecret",
+        "git worktree add {OTH}/token=zzmarksecret",
+    ] {
+        let run = w.run(S::Pri, command, "default");
+        let reason = reason_of(&run, command);
+        assert_eq!(
+            parse_verdict(&run, command).as_deref(),
+            Some(NESTED),
+            "{command:?}: {reason}"
+        );
+        assert!(
+            reason.contains("moai worktree-new <name> --branch <branch>"),
+            "{command:?}: {reason}"
+        );
+        assert!(!reason.contains("Place:"), "{command:?}: {reason}");
+        assert!(!reason.contains("zzmarksecret"), "{command:?}: {reason}");
+        assert!(
+            !reason.chars().any(char::is_control),
+            "{command:?}: {reason:?}"
+        );
+    }
+    let long = "a".repeat(100);
+    let command = format!("git worktree add {{OTH}}/{long}");
+    let reason = reason_of(&w.run(S::Pri, &command, "default"), &command);
+    let after = reason
+        .split_once("Place: ")
+        .unwrap_or_else(|| panic!("a long place is cut, not left out: {reason}"))
+        .1;
+    assert!(after.chars().count() <= 80, "{after}");
+    assert!(!reason.contains(&long), "{reason}");
+}
+
+// SPEC-20261209-kill-guard-remaining AC-8 (REQ-9, REQ-10): a worktree recorded by a relative
+// `gitdir` is resolved against its administrative folder, `..` steps removed, so the deletion
+// judgement protects it as it protects one recorded by an absolute path.
+#[test]
+fn rest_ac8_a_relative_gitdir_record_is_resolved_for_the_deletion_judgement() {
+    // The worktree `inner` stands inside the primary checkout, so only the list of the other
+    // checkouts keeps a session of the primary from deleting it.
+    let absolute = World::new();
+    for command in ["rm -rf {INNER}", "rm -rf {INNER}/src"] {
+        let want = absolute.verdict(S::Pri, command);
+        assert_eq!(
+            want.as_deref(),
+            Some("delete-outside"),
+            "{command}: {want:?}"
+        );
+    }
+    for record_text in [
+        "../../../.claude/worktrees/inner/.git\n",
+        "../../../.claude/worktrees/inner/sub/../.git\n",
+        "../../../.claude/worktrees/./inner/.git\n",
+    ] {
+        let w = World::new();
+        let record = w.primary.join(".git/worktrees/inner/gitdir");
+        assert!(record.is_file(), "{}", record.display());
+        fs::write(&record, record_text).unwrap();
+        for command in ["rm -rf {INNER}", "rm -rf {INNER}/src"] {
+            assert_eq!(
+                w.verdict(S::Pri, command).as_deref(),
+                Some("delete-outside"),
+                "{record_text:?}: {command}"
+            );
+        }
+    }
+    // An empty record names no worktree: it is skipped, nothing is denied for it.
+    let w = World::new();
+    fs::write(w.primary.join(".git/worktrees/wt-main/gitdir"), "").unwrap();
+    assert_cases(&w, &[a(S::Pri, "git worktree add {MAIN}/sub")]);
+}
+
+#[test]
+fn ac1_a_worktree_add_under_a_target_folder_is_refused() {
+    let w = World::new();
+    let got = w.verdict(S::Own, "git worktree add {OWN}/target/nested");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+    let got = w.verdict(S::Pri, "git worktree add {PRI}/target/nested");
+    assert_eq!(got.as_deref(), Some("worktree-nested"), "{got:?}");
+}
+
+// SPEC-20261205-hook-worktree-nesting AC-2: the add passes, and then it creates the worktree
+// (run here by the fixture, in its own temporary repository).
+#[test]
+fn ac2_an_add_directly_under_the_primary_worktrees_place_passes() {
+    let w = World::new();
+    for (session, name) in [(S::Pri, "lane-new"), (S::Own, "lane-from-own")] {
+        let command = format!("git worktree add {{PRI}}/.claude/worktrees/{name} -b lane/{name}");
+        let got = w.verdict(session, &command);
+        assert_eq!(got, None, "the primary's worktrees place passes: {got:?}");
+        let place = w.primary.join(".claude/worktrees").join(name);
+        let branch = format!("lane/{name}");
+        git(
+            &w.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                place.to_str().unwrap(),
+                "-b",
+                &branch,
+            ],
+        );
+        assert!(place.join(".git").is_file(), "{}", place.display());
+    }
 }
 
 #[test]
@@ -3574,4 +4001,260 @@ fn the_git_state_wording_names_no_denied_alternative() {
         "the git-state wording must name no denied alternative:\n{}",
         bad.join("\n")
     );
+}
+
+// ------------------------------------------ an assignment before the command
+// SPEC-20261209-hook-assign-after-reserved-word
+
+/// Shell shapes that put assignment words (`X=1`) in front of the command `CMD` after a reserved
+/// word, `time` or a wrapper. Each reads with the marker removed as the same command with no
+/// assignment, which is the verdict the hook must give it.
+const ASSIGNED_SHAPES: [&str; 18] = [
+    "sudo X=1 CMD",
+    "if X=1 CMD; then :; fi",
+    "if ! X=1 CMD; then :; fi",
+    "if X=1 Y=2 CMD; then :; fi",
+    "while X=1 CMD; do :; done",
+    "until X=1 CMD; do :; done",
+    "if true; then X=1 CMD; fi",
+    "if true; then :; else X=1 CMD; fi",
+    "if false; then :; elif X=1 CMD; then :; fi",
+    "for i in 1; do X=1 CMD; done",
+    "while true; do X=1 Y=2 CMD; done",
+    "{ X=1 CMD; }",
+    "! X=1 CMD",
+    "time X=1 CMD",
+    "if X=1 command CMD; then :; fi",
+    "if X=1 sudo CMD; then :; fi",
+    "if X=1 time CMD; then :; fi",
+    "if X=1 env CMD; then :; fi",
+];
+
+/// Every shape of `ASSIGNED_SHAPES` around `command` has the verdict of the same shape without
+/// its assignment words, and that verdict is the `class` the table names.
+fn assert_judged_as_without(w: &World, session: S, command: &str, class: &'static str) {
+    let mut bad = Vec::new();
+    for shape in ASSIGNED_SHAPES {
+        let with = shape.replace("CMD", command);
+        let without = with.replace("X=1 Y=2 ", "").replace("X=1 ", "");
+        let (got, want) = (w.verdict(session, &with), w.verdict(session, &without));
+        if want.as_deref() != Some(class) {
+            bad.push(format!(
+                "  {without:?}: the plain shape gives {want:?}, not {class:?}"
+            ));
+        } else if got != want {
+            bad.push(format!("  {with:?}: want {want:?}, got {got:?}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} of {} shapes differ\n{}",
+        bad.len(),
+        ASSIGNED_SHAPES.len(),
+        bad.join("\n")
+    );
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-1, REQ-2)
+#[test]
+fn ac1_a_delete_behind_an_assignment_is_judged_as_without_it() {
+    let w = World::new();
+    for command in ["rm -rf {OUT}/x", "find {OUT} -delete", "rm -rf {PRI}/src"] {
+        assert_judged_as_without(&w, S::Own, command, "delete-outside");
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-1, REQ-2)
+#[test]
+fn ac1_git_commands_behind_an_assignment_are_judged_as_without_it() {
+    let w = World::new();
+    assert_judged_as_without(&w, S::Own, "git -C {PRI} reset --hard", "git-state");
+    assert_judged_as_without(&w, S::Own, "git push origin HEAD:NeXT", "protected-ref");
+    assert_judged_as_without(&w, S::Own, "git commit --no-verify -m x", "hook-skip");
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-1, REQ-2): a command word the text
+// does not fix is unreadable behind an assignment too.
+#[test]
+fn ac1_an_expansion_behind_an_assignment_is_unreadable() {
+    let w = World::new();
+    assert_judged_as_without(&w, S::Own, "$CMD", "unreadable");
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-2): in a lane session, ending
+// processes by name is refused behind an assignment as it is without one.
+#[test]
+fn ac1_ending_processes_by_name_behind_an_assignment_is_refused() {
+    let w = World::new();
+    for shape in ASSIGNED_SHAPES {
+        let with = shape.replace("CMD", "pkill -f x");
+        let out = w.run(S::Own, &with, "default");
+        assert!(
+            out.stdout.contains("moai-boundary/process-kill"),
+            "{with:?}: {}",
+            out.stdout
+        );
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-2 (REQ-3)
+#[test]
+fn ac2_a_cd_behind_an_assignment_moves_the_folder_of_the_commands_after_it() {
+    let w = World::new();
+    for (with, without) in [
+        (
+            "if X=1 cd {OUT}; then rm -rf x; fi",
+            "if cd {OUT}; then rm -rf x; fi",
+        ),
+        ("{ X=1 cd {OUT}; rm -rf x; }", "{ cd {OUT}; rm -rf x; }"),
+        ("time X=1 cd {OUT}; rm -rf x", "cd {OUT}; rm -rf x"),
+    ] {
+        assert_eq!(
+            w.verdict(S::Own, without).as_deref(),
+            Some("delete-outside"),
+            "{without:?}"
+        );
+        assert_eq!(
+            w.verdict(S::Own, with).as_deref(),
+            Some("delete-outside"),
+            "{with:?}"
+        );
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-3 (REQ-4)
+#[test]
+fn ac3_a_git_variable_set_after_a_reserved_word_reaches_the_commands_after_it() {
+    let w = World::new();
+    for (with, without) in [
+        (
+            "if GIT_DIR={PRI}/.git; then git reset --hard; fi",
+            "GIT_DIR={PRI}/.git; git reset --hard",
+        ),
+        (
+            "while GIT_DIR={PRI}/.git; do git reset --hard; done",
+            "GIT_DIR={PRI}/.git; git reset --hard",
+        ),
+        (
+            "{ GIT_WORK_TREE={PRI}; git reset --hard; }",
+            "GIT_WORK_TREE={PRI}; git reset --hard",
+        ),
+    ] {
+        assert_eq!(
+            w.verdict(S::Own, without).as_deref(),
+            Some("git-state"),
+            "{without:?}"
+        );
+        assert_eq!(
+            w.verdict(S::Own, with).as_deref(),
+            Some("git-state"),
+            "{with:?}"
+        );
+    }
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-4 (REQ-5): what passes without the
+// assignment words passes with them.
+#[test]
+fn ac4_what_passes_without_the_assignment_passes_with_it() {
+    let w = World::new();
+    let mut bad = Vec::new();
+    for command in [
+        "rm -rf build",
+        "rm -f src/a.txt",
+        "ls -la",
+        "git status",
+        "git add src/a.txt",
+        "git commit -m x",
+        "echo done",
+        "cargo test --test foo",
+    ] {
+        for shape in ASSIGNED_SHAPES {
+            let with = shape.replace("CMD", command);
+            let got = w.verdict(S::Own, &with);
+            if got.is_some() {
+                bad.push(format!("  {with:?}: want a pass, got {got:?}"));
+            }
+        }
+    }
+    for with in [
+        "if X=1; then :; fi",
+        "while X=1; do :; done",
+        "time X=1 true",
+        "{ X=1; }",
+        "if X=1 Y=2; then echo ok; fi",
+        "if GIT_DIR=; then git status; fi",
+    ] {
+        let got = w.verdict(S::Own, with);
+        if got.is_some() {
+            bad.push(format!("  {with:?}: want a pass, got {got:?}"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} cases differ\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-3 (REQ-4): a name that holds the result of a
+// finding command stays a finder result after a reserved word, as it does on a line of its own:
+// a lane session that ends the processes it names is refused. Before the rule these lines were
+// refused as unreadable only because the assignment stood where the command word does.
+#[test]
+fn ac3_a_finder_result_held_after_a_reserved_word_reaches_the_commands_after_it() {
+    let w = World::new();
+    let plain = "P=$(pgrep x); kill $P";
+    assert_eq!(
+        w.verdict(S::Own, plain).as_deref(),
+        Some("process-kill"),
+        "{plain:?}"
+    );
+    for with in [
+        "if P=$(pgrep x); then kill $P; fi",
+        "while P=$(pgrep x); do kill $P; done",
+        "until P=$(pgrep x); do kill $P; done",
+        "{ P=$(pgrep x); kill $P; }",
+        "if ! P=$(pgrep x); then kill $P; fi",
+        "if P=$(pgrep x) Q=1; then kill $P; fi",
+        "if Q=1; then P=$(pgrep x); kill $P; fi",
+    ] {
+        let out = w.run(S::Own, with, "default");
+        assert!(
+            out.stdout.contains("moai-boundary/process-kill"),
+            "{with:?}: {}",
+            out.stdout
+        );
+    }
+    // `time` in front of the assignment is refused too, as `unreadable`.
+    let out = w.run(S::Own, "time P=$(pgrep x); kill $P", "default");
+    assert!(out.stdout.contains("\"deny\""), "{}", out.stdout);
+}
+
+// SPEC-20261209-hook-assign-after-reserved-word AC-1 (REQ-2): `CDPATH` and the zsh `cdpath`
+// make the folder of a later `cd` unreadable behind an assignment as they do at the start of a
+// line.
+#[test]
+fn ac1_a_cdpath_behind_an_assignment_leaves_the_folder_unreadable() {
+    let w = World::new();
+    for name in ["CDPATH=/opt", "cdpath=x"] {
+        let plain = format!("{name} cd moai-boundary-outside && rm -rf ./*");
+        assert_eq!(
+            w.verdict(S::Own, &plain).as_deref(),
+            Some("unreadable"),
+            "{plain:?}"
+        );
+        for with in [
+            format!("if {name} cd moai-boundary-outside; then rm -rf ./*; fi"),
+            format!("{{ {name} cd moai-boundary-outside; rm -rf ./*; }}"),
+            format!("time {name} cd moai-boundary-outside && rm -rf ./*"),
+        ] {
+            assert_eq!(
+                w.verdict(S::Own, &with).as_deref(),
+                Some("unreadable"),
+                "{with:?}"
+            );
+        }
+    }
 }

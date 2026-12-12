@@ -24,6 +24,7 @@ use super::input;
 use super::land::check::floor_tier;
 use super::landed;
 use super::note_terms;
+use super::spec_link;
 use super::work;
 use crate::check_affected;
 use crate::ledger::reservation;
@@ -201,6 +202,22 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     }
 
     // ---- 3. the range, the tier and the paths outside the scope ------------------------------
+    // The hand-in runs on NeXT-Flow (card C-971): a profile that names another flow stops here
+    // with the way back, instead of the bare branch refusal. A profile that cannot be read, or
+    // names no work_flow, falls through: `landed::integration_branch` refuses below, as it did.
+    if let Ok((profile, _)) = crate::profile::read_profile(project) {
+        if let Some(w) = profile
+            .work_flow
+            .filter(|w| !crate::profile::is_local_flow(&w.flow))
+        {
+            return Err(refuse(format!(
+                "the profile's work_flow is `{}`, not NeXT-Flow; the hand-in runs on NeXT-Flow, \
+                 so pick NeXT-Flow when `/moai project` asks for the git work flow, or set \
+                 `work_flow.flow: next-flow` in `.moai/project.yaml`, then submit again",
+                w.flow
+            )));
+        }
+    }
     let integration = landed::integration_branch(project).map_err(refuse)?;
     let base = git_out(&worktree, &["merge-base", &integration, &head]).map_err(|e| {
         refuse(format!(
@@ -225,23 +242,19 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     // says so now, before any check, instead of the landing saying so an hour later. Paths that
     // cannot be read refuse above, as they always did.
     if tier >= 2 {
-        if let Some(problem) =
-            spec_problem(project, &worktree, home, card_id, &name).map_err(refuse)?
-        {
-            let floor: Vec<&str> = changed
-                .iter()
-                .map(String::as_str)
-                .filter(|p| crate::gate::TIER2_PREFIXES.iter().any(|f| p.starts_with(f)))
-                .take(3)
-                .collect();
-            let listed = if floor.is_empty() {
-                "a tier 2 floor path".to_string()
-            } else {
-                floor.join("; ")
-            };
+        // The gate `card review` runs too (SPEC-20261209-card-review-spec-link REQ-5).
+        let (kind, linked) = card_kind_spec(project, home, card_id, &name).map_err(refuse)?;
+        let gate = spec_link::spec_gate(project, &name, &kind, linked.as_deref(), &head);
+        if let Some(why) = gate.refusal(&name) {
             return Err(refuse(format!(
-                "the range changes tier 2 floor paths ({listed}), which land only under an \
-                 approved SPEC: {problem}; no check was started and the ledger is unchanged"
+                "{why}; no check was started and the ledger is unchanged"
+            )));
+        }
+        if !gate.checked {
+            return Err(refuse(format!(
+                "the SPEC link of a tier 2 range could not be read ({}); no check was started and \
+                 the ledger is unchanged",
+                gate.reason.unwrap_or_default()
             )));
         }
     }
@@ -424,17 +437,14 @@ fn read_card(
     Ok((held, rows))
 }
 
-/// Why the card has no approved SPEC to land a tier 2 change under: `Some` when the card changes
-/// the repository and names no SPEC or one that is not approved (the text of
-/// [`super::spec_link::status`]), `None` when its SPEC is approved. `Err` when the ledger cannot
+/// The card's kind and the SPEC id it names, for the SPEC link gate. `Err` when the ledger cannot
 /// answer.
-fn spec_problem(
+fn card_kind_spec(
     project: &Path,
-    worktree: &Path,
     home: &Path,
     card_id: i64,
     name: &str,
-) -> Result<Option<String>> {
+) -> Result<(String, Option<String>)> {
     let id = ledger::command::project_id_of(project)?;
     let ledger = match ledger::open_read_only(home, &id) {
         Ok(l) => l,
@@ -446,9 +456,7 @@ fn spec_problem(
     else {
         return Err(format!("{name} is not in the ledger"));
     };
-    // The SPEC is read from the lane's worktree (clean, at the head): a SPEC the lane brings is in
-    // its branch, not yet in the primary checkout.
-    Ok(super::spec_link::status(worktree, name, &kind, spec.as_deref()).1)
+    Ok((kind, spec))
 }
 
 /// The paths a recorded line-lease of the card covers: every `card.scope` event whose reason is
@@ -999,8 +1007,8 @@ fn ready_text(p: &NoteParts<'_>) -> String {
         p.card, p.head
     ));
     out.push_str(&format!(
-        "base: {}\nbranch: {}\ntier: {}\n",
-        p.base, p.branch, p.tier
+        "base: {}\nbranch: {}\ntier: {}\naudit-tier: {}\n",
+        p.base, p.branch, p.tier, p.tier
     ));
     out.push_str(&format!(
         "receipt ({}): {}\nlog folder: {}\n",

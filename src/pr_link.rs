@@ -6,7 +6,7 @@
 //! It never writes a closing keyword: GitHub reads them only on PRs into the default branch,
 //! and the leader judges completion (REQ-06C-07/08). The layout follows
 //! `.github/pull_request_template.md`; that template is applied by GitHub only on the default
-//! branch, so `v2026.11.0` PRs pass this output to `gh pr create --body-file`.
+//! branch, so `v4` PRs pass this output to `gh pr create --body-file`.
 //!
 //! The body ends with an operation marker in the form `forge::outbox::parse_op_markers`
 //! reads (`<!-- moai-op pr_create:<repository_id>:<task_key>:<epoch> -->`, r33), the lookup

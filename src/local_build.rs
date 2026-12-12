@@ -30,8 +30,9 @@ pub fn version(package: &str, raw: Option<&str>) -> Result<String, String> {
 pub const CI_ENV: &str = "MOAI_BUILD_NUMBER";
 
 /// The variable a release build sets to its whole version (SPEC-20261125-headver-weekly-release):
-/// `{head}.{release week}.{serial}`, planned by the release workflow from the branch name
-/// `release/v{head}.{yearweek}.{n}`. A build without it is a development build (`-dev`).
+/// `{head}.{yearweek}.{serial}`, planned by the release workflow from the branch name
+/// `release/v{head}.{yearweek}.{n}`. A build without it is a development build
+/// (`{head}.{yearweek}.0-dev+{build}`).
 pub const RELEASE_ENV: &str = "MOAI_RELEASE_VERSION";
 
 /// The local build number in the raw `MOAI_LOCAL_BUILD` value: `None` when unset or empty,

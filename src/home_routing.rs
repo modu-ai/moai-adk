@@ -107,6 +107,11 @@ pub struct HostPlan {
     /// rule is left undone because the HOME's `.moai` cannot take its backup.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backup_blocked: Vec<crate::update::BackupBlocked>,
+    /// SPEC-20261207-update-conflict-replace REQ-2: the replacement the person may confirm for
+    /// the rules files of this folder that are in conflict (`section` and `flow`). Left out when
+    /// there is none, so such a plan keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_replace: Option<crate::update::ConflictReplace>,
 }
 
 /// The earlier flow rule file (`rules/moai/flow.md`) an update removes after a backup.
@@ -326,7 +331,7 @@ fn plan_inner(
     if opts.config_dirs.iter().any(|d| !d.is_absolute()) {
         return Err("--config-dir must be an absolute path".into());
     }
-    let home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
+    let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     // No host to write: the sources are not needed (a package from before #2638 has none).
     let (src, flow) = if only.is_empty() {
         (String::new(), None)
@@ -455,6 +460,22 @@ pub fn apply_with(
     plan_digest: &str,
     permission: &str,
 ) -> Result<serde_json::Value> {
+    apply_with_replace(home, package, only, opts, plan_digest, permission, &[])
+}
+
+/// [`apply_with`] that also replaces the conflicting rules files of every folder whose conflict
+/// offer token is in `replace` (SPEC-20261207-update-conflict-replace REQ-3, REQ-4, REQ-5): the
+/// files are copied into a backup folder first and are then written. A token that names no offer
+/// is ignored here; the caller checked every token against the whole plan.
+pub fn apply_with_replace(
+    home: &Path,
+    package: &Path,
+    only: &[&str],
+    opts: &Options,
+    plan_digest: &str,
+    permission: &str,
+    replace: &[String],
+) -> Result<serde_json::Value> {
     crate::home_write::check(home)?;
     validate_permission(permission)?;
     let (fresh, folders) = plan_inner(home, package, only, opts)?;
@@ -462,7 +483,10 @@ pub fn apply_with(
         return Err("stale or altered plan; re-preview required".into());
     }
     let home = PathBuf::from(&fresh.home);
-    if !folders.iter().any(rules::Folder::writes) {
+    if !folders
+        .iter()
+        .any(|f| f.writes() || !f.replacing(replace).is_empty())
+    {
         return Ok(
             serde_json::json!({"state": "unchanged", "plan_digest": fresh.plan_digest, "written": []}),
         );
@@ -491,6 +515,7 @@ pub fn apply_with(
             &routing_text,
             flow_text.as_deref(),
             &mut removed,
+            replace,
         )?);
     }
     receipt.status = "committed".into();
@@ -538,7 +563,7 @@ pub fn revert_in(
     if !receipt_id_ok(receipt_id) {
         return Err("unknown routing receipt id".into());
     }
-    let home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
+    let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     plain_dir_or_absent(&crate::home_root::path(&home))?;
     plain_dir_or_absent(&state_root(&home))?;
     let dir = state_root(&home).join("receipts").join(receipt_id);

@@ -578,17 +578,23 @@ fn scope_refusals_write_nothing() {
     let at_limit: Vec<String> = (0..64).map(|n| format!("d{n}")).collect();
     built(&project, json!({"protocol_version": 1, "scope": at_limit}));
     // 512 bytes in three components (a file name over 255 bytes is not allowed on disk).
-    let long = format!(
-        "{}/{}/{}",
-        "a".repeat(170),
-        "b".repeat(170),
-        "c".repeat(170)
-    );
-    assert_eq!(long.len(), 512);
-    write(&project, &format!("{long}/x"), "y");
-    let long = long.to_string();
-    commit_all(&project);
-    built(&project, json!({"protocol_version": 1, "scope": [long]}));
+    // Windows cannot hold this scenario: the file lies far past MAX_PATH (260), where git
+    // does not track it without `core.longpaths`, so no tracked file lies under the scope
+    // (decision 137 B and 141, a scenario Windows cannot create). The 64-entry edge above
+    // and every refusal in this test still run there.
+    #[cfg(unix)]
+    {
+        let long = format!(
+            "{}/{}/{}",
+            "a".repeat(170),
+            "b".repeat(170),
+            "c".repeat(170)
+        );
+        assert_eq!(long.len(), 512);
+        write(&project, &format!("{long}/x"), "y");
+        commit_all(&project);
+        built(&project, json!({"protocol_version": 1, "scope": [long]}));
+    }
 }
 
 /// AC-6 (REQ-5): freshness is judged inside the scope only.

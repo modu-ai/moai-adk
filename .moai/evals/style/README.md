@@ -20,15 +20,27 @@ its manifest, so a word list never reaches the model through the style.
 
 ## Running and scoring
 
-No `moai` command runs a model against these files yet (AC-14 of
-`SPEC-20261127-output-style-moai-style` is `unknown` until one exists). Until then, give a
-reviewer a request in the language of a case that carries the `translationese` sentence, without
-the `polished` sentence, and compare the reply with it: it passes when the reply reads like the
-`polished` sentence in wording, and a control passes when it comes back as written. The count is a
-ruler for comparing runs, not a truth.
+`moai eval run style --out target/eval/style` builds the prompts: one prompt file per case and
+per control under the output folder, a dry-run that starts no network call and no model. A case
+prompt carries the `translationese` sentence without the `polished` sentence, and a control
+prompt the control text as written. Give each prompt to a reviewer, collect the replies in a
+findings file, and `moai eval score style --findings findings.json` scores it: the per-case
+descriptive counts, the recall over every case and the controls' over-flagging rate. The count
+is a ruler for comparing runs, not a truth.
 
 `tests/home_style_ownership_cli.rs` keeps the style text free of every `translationese` sentence
 here and checks the shape of both files.
+
+## Scores before and after an instruction change
+
+A head whose diff changes skill or agent instructions (`skills/moai/**`, `agents/**`) carries
+the eval scores before and after the change in its READY note: run the same prompts at the base
+and at the head, and quote both score lines, for both sets — the audit set and the style set.
+The review of the head names a drop between the two scores.
+
+The rule is observe-only: nothing refuses a READY note that lacks its scores, and the switch
+that would make a missing score line or a drop block the submission stays off until a recorded
+decision turns it on.
 
 ## Adding a case
 

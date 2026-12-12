@@ -1,27 +1,181 @@
 /*
  * MoAI changes to the Starlight theme (SPEC-20261201-docs-harness-v4, revisions 2 and 3;
- * web fonts and diagrams: SPEC-20261201-docs-content-v4).
+ * web fonts and diagrams: SPEC-20261201-docs-content-v4; the 모두의AI design system:
+ * C-881).
  * These rules sit outside Starlight's cascade layers, so they win over its defaults.
  */
 
 /*
- * Web fonts (SPEC-20261201-docs-content-v4 D-3): Pretendard covers Latin and Hangul for
- * the English and Korean pages; the Japanese and Chinese pages lead with their Noto font.
- * @cc:careful — these two @imports must stay above every rule in this file (CSS keeps
+ * Web fonts (SPEC-20261201-docs-content-v4 D-3, per-language faces C-881): Pretendard
+ * Variable covers Latin and Hangul for the English and Korean pages, LINE Seed JP leads the
+ * Japanese pages with Noto Sans JP behind it, and Noto Sans SC leads the Chinese pages.
+ * @cc:careful — these three @imports must stay above every rule in this file (CSS keeps
  * @import only before other rules), so the browser downloads the fonts at all.
  */
-@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.min.css');
+@import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css');
+@import url('https://fonts.googleapis.com/css2?family=LINE+Seed+JP:wght@400;700;800&display=swap');
 @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap');
 
 /*
- * Site font stack (REQ-6). Starlight composes the body font as
+ * The 모두의AI design tokens (C-881): eight greys and no hue, one set per theme.
+ * bg page, sf raised surface (header, sidebar pane, search dialog), s2 subtle fill,
+ * ink / ink2 / ink3 primary, secondary and meta text, line dividers, line2 the border of
+ * anything pressable. Starlight declares its colours on `:root, ::backdrop` because a
+ * dialog backdrop does not inherit from <html>, so the tokens are declared the same way.
+ * Contrast on bg: ink3 is 6.1:1 (light) and 7.8:1 (dark), 5.5:1 and 6.4:1 on s2.
+ */
+:root,
+::backdrop {
+	--moai-bg: #0f0f0f;
+	--moai-sf: #161616;
+	--moai-s2: #232323;
+	--moai-ink: #f2f2ef;
+	--moai-ink2: #cfcfca;
+	--moai-ink3: #a6a6a1;
+	--moai-line: #2d2d2b;
+	--moai-line2: #5a5a56;
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+	--moai-bg: #ffffff;
+	--moai-sf: #ffffff;
+	--moai-s2: #f3f3f0;
+	--moai-ink: #1a1a1a;
+	--moai-ink2: #474745;
+	--moai-ink3: #62625f;
+	--moai-line: #e3e3df;
+	--moai-line2: #b9b9b4;
+}
+
+/*
+ * The tokens on Starlight's colour variables (C-881, replacing the C-686 grey accent).
+ * Starlight's scale runs from --sl-color-white (the text extreme) through gray-1..7 to
+ * --sl-color-black (the background extreme) in both themes (starlight props.css), so one
+ * mapping serves both: only the token values above change with the theme. Unlayered
+ * declarations win over Starlight's layered light-theme block, which is why the mapping
+ * itself needs no light-theme copy. The five hues the asides, badges and cards read
+ * become greys too: low the subtle fill, base meta text, high ink.
+ */
+:root,
+::backdrop {
+	--sl-color-white: var(--moai-ink);
+	--sl-color-gray-1: var(--moai-ink);
+	--sl-color-gray-2: var(--moai-ink2);
+	--sl-color-gray-3: var(--moai-ink3);
+	--sl-color-gray-4: var(--moai-line2);
+	--sl-color-gray-5: var(--moai-line);
+	--sl-color-gray-6: var(--moai-s2);
+	--sl-color-gray-7: var(--moai-sf);
+	--sl-color-black: var(--moai-bg);
+
+	--sl-color-accent-low: var(--moai-s2);
+	--sl-color-accent: var(--moai-ink2);
+	--sl-color-accent-high: var(--moai-ink);
+
+	--sl-color-text: var(--moai-ink);
+	--sl-color-text-accent: var(--moai-ink);
+	--sl-color-text-invert: var(--moai-bg);
+	--sl-color-bg: var(--moai-bg);
+	--sl-color-bg-nav: var(--moai-sf);
+	--sl-color-bg-sidebar: var(--moai-sf);
+	--sl-color-bg-inline-code: var(--moai-s2);
+	--sl-color-bg-accent: var(--moai-ink);
+	--sl-color-hairline-light: var(--moai-line);
+	--sl-color-hairline: var(--moai-line);
+	--sl-color-hairline-shade: var(--moai-line);
+	--sl-color-backdrop-overlay: rgb(15 15 15 / 0.66);
+
+	--sl-color-orange-low: var(--moai-s2);
+	--sl-color-orange: var(--moai-ink3);
+	--sl-color-orange-high: var(--moai-ink);
+	--sl-color-green-low: var(--moai-s2);
+	--sl-color-green: var(--moai-ink3);
+	--sl-color-green-high: var(--moai-ink);
+	--sl-color-blue-low: var(--moai-s2);
+	--sl-color-blue: var(--moai-ink3);
+	--sl-color-blue-high: var(--moai-ink);
+	--sl-color-purple-low: var(--moai-s2);
+	--sl-color-purple: var(--moai-ink3);
+	--sl-color-purple-high: var(--moai-ink);
+	--sl-color-red-low: var(--moai-s2);
+	--sl-color-red: var(--moai-ink3);
+	--sl-color-red-high: var(--moai-ink);
+
+	/* No shadows anywhere (C-881): surfaces are told apart by line dividers. */
+	--sl-shadow-sm: none;
+	--sl-shadow-md: none;
+	--sl-shadow-lg: none;
+
+	/* Body prose stays about 720px wide (C-881); this is Starlight's own default, pinned. */
+	--sl-content-width: 45rem;
+
+	/*
+	 * Body text sits at the left edge of the content area. Starlight's `.sl-container` centres
+	 * itself from 72rem up with `margin-inline: var(--sl-content-margin-inline, auto)`, so a
+	 * zero here keeps the 45rem column against the sidebar on wide screens.
+	 */
+	--sl-content-margin-inline: 0;
+}
+
+/*
+ * A page with a table of contents sets the same variable to `auto 0` on its own `.main-pane`
+ * (starlight TwoColumnContent), and a declaration on the element beats the `:root` value above,
+ * so the column would sit at the right of the pane. Starlight declares it inside a cascade
+ * layer and this rule is unlayered, and the doubled class keeps it ahead of that rule by
+ * specificity as well.
+ */
+:root[data-has-sidebar][data-has-toc] .main-pane.main-pane {
+	--sl-content-margin-inline: 0;
+}
+
+/*
+ * Wide screens: the table of contents sits right beside the body column, not at the window's
+ * right edge, and still follows the page. Starlight gives `.right-sidebar-container` an auto
+ * start margin and a width that grows with the free space, and fixes `.right-sidebar` to the
+ * edge of the window; here the pane is as wide as the column with its padding, and the table of
+ * contents is a sticky column of the sidebar width under the header. The pane gives way when
+ * the window leaves less room than the column and the table of contents need (from 72rem to
+ * about 1370px), so that the table of contents never runs off the window. Below 72rem the
+ * table of contents still folds above the body.
+ */
+@media (min-width: 72rem) {
+	:root[data-has-sidebar][data-has-toc] .main-pane.main-pane {
+		width: min(
+			calc(var(--sl-content-width) + 2 * var(--sl-content-pad-x)),
+			calc(100% - var(--sl-sidebar-width))
+		);
+		flex: 0 0 auto;
+	}
+
+	:root[data-has-sidebar][data-has-toc] .right-sidebar-container {
+		width: var(--sl-sidebar-width);
+		margin-inline-start: 0;
+		flex: 0 0 auto;
+	}
+
+	:root[data-has-sidebar][data-has-toc] .right-sidebar {
+		position: sticky;
+		top: var(--sl-nav-height);
+		width: var(--sl-sidebar-width);
+		height: calc(100vh - var(--sl-nav-height));
+	}
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+	--sl-color-backdrop-overlay: rgb(71 71 69 / 0.5);
+}
+
+/*
+ * Site font stack (REQ-6, faces C-881). Starlight composes the body font as
  * `--__sl-font: var(--sl-font, var(--sl-font-system)), var(--sl-font-system)`
  * (starlight props.css), so setting `--sl-font` puts these families first and Starlight's
  * own system stack follows as the fallback. Headings, sidebar and prose all inherit that
  * one variable; code keeps the mono stack. Starlight writes `lang` per locale on `html`.
  */
 :root {
-	--sl-font: 'Pretendard';
+	--sl-font: 'Pretendard Variable', 'Pretendard';
 }
 
 /*
@@ -38,11 +192,16 @@
 }
 
 html[lang='ja'] {
-	--sl-font: 'Noto Sans JP', 'Pretendard';
+	--sl-font: 'LINE Seed JP', 'Noto Sans JP', 'Pretendard Variable', 'Pretendard';
 }
 
 html[lang='zh-CN'] {
-	--sl-font: 'Noto Sans SC', 'Pretendard';
+	--sl-font: 'Noto Sans SC', 'Pretendard Variable', 'Pretendard';
+}
+
+/* Tighter tracking for the body text (C-881); headings tighten further below. */
+body {
+	letter-spacing: -0.01em;
 }
 
 /*
@@ -75,56 +234,80 @@ html[lang='zh-CN'] {
 .moai-diagram {
 	margin-block: 1rem;
 	overflow: visible;
+	display: flex;
+	justify-content: center;
 }
 
 /*
- * Monochrome accent (user review, C-686): greys only, no accent colour. The three
- * accent variables keep their roles (subtle fill, interactive, emphasis text) but hold
- * steps of the grey scale, so links, the active sidebar item and focus rings follow the
- * light and dark themes like any other text. pele reads the same variables.
+ * The drawn diagram sits in the middle of the body column. The box above keeps the column's
+ * width, so the width pele reads does not change; only the svg inside it is centred, by
+ * `justify-content`. For a diagram wider than the column pele narrows the svg with an inline
+ * `max-width` and fills the difference with an inline `margin-right`, which would keep it 21px
+ * off centre (the code-map pages in ko, ja and zh); an inline style gives way only to an
+ * `!important` rule, so the margin is cleared here. Pele's zoom button in the box is absolutely
+ * positioned and takes no part in the row.
+ */
+.moai-diagram > svg {
+	display: block;
+	margin-inline: 0 !important;
+}
+
+/*
+ * Type scale (C-881, replacing the D-18 sizes): page title 28px, h2 24px, h3 18px, the
+ * same on narrow and wide screens, so no breakpoint is needed. The page title reads
+ * --sl-text-h1 (starlight PageTitle.astro); h2 to h5 are set on the content only, so the
+ * site title and the "On this page" label keep their size. The hero title keeps
+ * Starlight's own fluid size and takes only the weight and tracking.
  */
 :root {
-	--sl-color-accent-low: #2e2e32;
-	--sl-color-accent: #9e9ea3;
-	--sl-color-accent-high: #d6d6da;
+	--sl-text-h1: 1.75rem;
 }
 
-/* Monochrome accent, light theme. */
-:root[data-theme='light'] {
-	--sl-color-accent-low: #ececee;
-	--sl-color-accent: #5c5c61;
-	--sl-color-accent-high: #232327;
-}
-
-/*
- * Heading sizes below h1, narrow screens (D-18): h2 24px, h3 20px, h4 18px, h5 16px.
- * Set on the content only: the site title and the "On this page" label read the same
- * variables and keep their size.
- */
 .sl-markdown-content {
-	--sl-text-h2: var(--sl-text-2xl);
-	--sl-text-h3: var(--sl-text-xl);
-	--sl-text-h4: var(--sl-text-lg);
-	--sl-text-h5: var(--sl-text-base);
+	--sl-text-h2: 1.5rem;
+	--sl-text-h3: 1.125rem;
+	--sl-text-h4: 1.0625rem;
+	--sl-text-h5: 1rem;
+	font-size: 1.0625rem;
+	line-height: 1.65;
 }
 
-/* Wide screens, at Starlight's own breakpoint: h2 29px, h3 24px, h4 20px, h5 18px. */
-@media (min-width: 50em) {
-	.sl-markdown-content {
-		--sl-text-h2: var(--sl-text-3xl);
-		--sl-text-h3: var(--sl-text-2xl);
-		--sl-text-h4: var(--sl-text-xl);
-		--sl-text-h5: var(--sl-text-lg);
-	}
+h1#_top,
+.sl-markdown-content h1:not(:where(.not-content *)) {
+	font-weight: 800;
+	line-height: 1.32;
+	letter-spacing: -0.03em;
+}
+
+.sl-markdown-content :is(h2, h3, h4, h5, h6):not(:where(.not-content *)) {
+	font-weight: 800;
+	letter-spacing: -0.02em;
+}
+
+.sl-markdown-content h2:not(:where(.not-content *)) {
+	line-height: 1.25;
+}
+
+.sl-markdown-content h3:not(:where(.not-content *)) {
+	line-height: 1.4;
 }
 
 /*
  * Korean text breaks between words (REQ-16). A word longer than its line may still break,
- * so that no page gets wider.
+ * so that no page gets wider. `break-word` breaks only when a word cannot fit its line;
+ * `anywhere` also shrank the minimum width of a table column, so the narrow first column of a
+ * table cut a code word letter by letter.
  */
 :lang(ko) {
 	word-break: keep-all;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
+}
+
+/* A code word in a table (route, command, path) stays on one line. */
+.sl-markdown-content table code {
+	white-space: nowrap;
+	overflow-wrap: normal;
+	word-break: normal;
 }
 
 /*
@@ -211,33 +394,391 @@ a.moai-site-version:hover {
 }
 
 /*
- * The 모두의AI logo sits under the right sidebar's table of contents (user review, C-686:
- * moved from the footer). The wide logo has an opaque white background and serves the light
- * theme; the dark theme gets the white logo on a transparent background. One logo shows at
- * a time: Starlight's classes hide the other by the theme set on <html>.
+ * The components below follow the design canvas (C-881). Each selector is one Starlight
+ * itself renders (dist/components, dist/user-components, dist/style); Starlight scopes its
+ * component styles inside cascade layers, so these plain selectors win without !important.
  */
-.moai-aside-logo {
-	margin-block: 1.25rem 0;
-	text-align: left;
-}
 
-.moai-aside-logo img {
-	max-width: 100%;
-	height: auto;
-}
-
-.moai-aside-logo .moai-logo-light {
-	width: 9rem;
+/* Focus rings: one 2px ink outline everywhere. */
+:focus-visible {
+	outline: 2px solid var(--moai-ink);
+	outline-offset: 2px;
 }
 
 /*
- * The dark theme file is a square with empty space around its mark. Set the height only, so
- * the file keeps its own ratio and nothing of it is cropped. The negative margin lets that
- * empty space overlap the gaps around it, so the column spacing looks like the light theme's.
- * Both numbers were chosen by looking at the rendered page.
+ * Link buttons (LinkButton.astro, used by the hero actions): 44px pills. Primary is filled
+ * with ink and lettered in the page colour; secondary is an outline in line2.
  */
-.moai-aside-logo .moai-logo-dark {
-	height: 8.75rem;
-	width: auto;
-	margin-block: -2.75rem;
+.sl-link-button {
+	min-height: 2.75rem;
+	padding: 0 1.25rem;
+	border-radius: 999px;
+	font-size: 0.90625rem;
+	font-weight: 700;
+	line-height: 1.2;
+}
+
+.sl-link-button.primary,
+.sl-link-button.primary:hover {
+	background: var(--moai-ink);
+	border-color: var(--moai-ink);
+	color: var(--moai-bg);
+}
+
+.sl-link-button.secondary {
+	background: transparent;
+	border-color: var(--moai-line2);
+	color: var(--moai-ink);
+}
+
+.sl-link-button.secondary:hover {
+	border-color: var(--moai-ink);
+}
+
+.sl-link-button.minimal {
+	color: var(--moai-ink);
+}
+
+.hero h1 {
+	font-weight: 800;
+	letter-spacing: -0.03em;
+}
+
+/*
+ * Header search (Search.astro). On wide screens the open button is a pill outlined in
+ * line2 with meta text, and its shortcut keys sit in a small s2 pill; the dialog is a
+ * raised surface with a line border.
+ */
+@media (min-width: 50rem) {
+	site-search button[data-open-modal] {
+		border: 1px solid var(--moai-line2);
+		border-radius: 999px;
+		padding-inline: 0.875rem 0.375rem;
+		background-color: transparent;
+		color: var(--moai-ink3);
+	}
+
+	site-search button[data-open-modal]:hover {
+		border-color: var(--moai-ink);
+		color: var(--moai-ink);
+	}
+
+	site-search dialog {
+		border-radius: 14px;
+	}
+}
+
+site-search button[data-open-modal] > kbd {
+	border-radius: 999px;
+	padding-inline: 0.5rem;
+	background-color: var(--moai-s2);
+	color: var(--moai-ink3);
+}
+
+site-search dialog {
+	background-color: var(--moai-sf);
+	border-color: var(--moai-line);
+	box-shadow: none;
+}
+
+/*
+ * Language and theme selects (Select.astro inside <starlight-lang-select> and
+ * <starlight-theme-select>): the select itself becomes a pill outlined in line2. Starlight
+ * pulls the select out by a negative margin and pins the two icons to the label's edges, so
+ * the margin goes and the icons move inside the outline; the padding grows by what the
+ * outline needs and the width by the same amount, so the text keeps Starlight's room.
+ */
+:is(starlight-lang-select, starlight-theme-select) select {
+	margin-inline: 0;
+	padding-block: 0.375rem;
+	padding-inline: calc(var(--sl-label-icon-size) + 1.125rem) calc(var(--sl-caret-size) + 0.75rem);
+	width: calc(var(--sl-select-width) + 1.375rem);
+	border: 1px solid var(--moai-line2);
+	border-radius: 999px;
+}
+
+:is(starlight-lang-select, starlight-theme-select) select:hover {
+	border-color: var(--moai-ink);
+}
+
+:is(starlight-lang-select, starlight-theme-select) .label-icon {
+	inset-inline-start: 0.75rem;
+}
+
+:is(starlight-lang-select, starlight-theme-select) .caret {
+	inset-inline-end: 0.5rem;
+}
+
+/*
+ * Left sidebar (SidebarSublist.astro): group labels in 16px extra-bold ink, a size above the
+ * 14.5px items so the order reads menu, then sub-menu (canvas, user review 2026-12-08); rounded
+ * items in ink2, and the current page as an s2 fill in bold ink, with no accent colour.
+ * `li > a` keeps the mobile menu footer's icon links out of these rules.
+ */
+.sidebar-content .group-label .large {
+	font-size: 1rem;
+	line-height: 1.4;
+	font-weight: 800;
+	letter-spacing: -0.02em;
+	color: var(--moai-ink);
+}
+
+/*
+ * One line icon before each top-level group label (C-881, user instruction 2026-12-08: icons,
+ * not emoji, in the left menu only). The groups come from the `sidebar` list in
+ * astro.config.mjs in this order: start, concepts, workflow, setup, help, reference. The
+ * icon is a mask filled with the label's own colour, so it follows the theme; it is
+ * decoration only and adds nothing to the accessible name.
+ */
+.sidebar-content ul.top-level > li > details > summary .group-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.625rem;
+}
+
+.sidebar-content ul.top-level > li > details > summary .group-label::before {
+	content: '';
+	flex: none;
+	width: 1.125rem;
+	height: 1.125rem;
+	background-color: var(--moai-ink);
+	-webkit-mask: var(--moai-group-icon) center / contain no-repeat;
+	mask: var(--moai-group-icon) center / contain no-repeat;
+}
+
+/* Start: a play mark in a circle. */
+.sidebar-content ul.top-level > li:nth-child(1) {
+	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M10 8.5v7l6-3.5z'/%3E%3C/svg%3E");
+}
+
+/* Concepts: a light bulb. */
+.sidebar-content ul.top-level > li:nth-child(2) {
+	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2v.1h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z'/%3E%3C/svg%3E");
+}
+
+/* Workflow: two arrows in a cycle. */
+.sidebar-content ul.top-level > li:nth-child(3) {
+	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12a8 8 0 0 1 14-5.3M20 3.5v4h-4M20 12a8 8 0 0 1-14 5.3M4 20.5v-4h4'/%3E%3C/svg%3E");
+}
+
+/* Setup: three sliders. */
+.sidebar-content ul.top-level > li:nth-child(4) {
+	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1'/%3E%3Ccircle cx='15' cy='6' r='2'/%3E%3Ccircle cx='9' cy='12' r='2'/%3E%3Ccircle cx='17' cy='18' r='2'/%3E%3C/svg%3E");
+}
+
+/* Help: a question mark in a circle. */
+.sidebar-content ul.top-level > li:nth-child(5) {
+	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M9.6 9.4a2.5 2.5 0 1 1 3.4 2.4c-.6.3-1 .8-1 1.5v.4M12 17h.01'/%3E%3C/svg%3E");
+}
+
+/* Reference: an open book. */
+.sidebar-content ul.top-level > li:nth-child(6) {
+	--moai-group-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6.5C10.5 5 8 4.5 4 4.5v13c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-13c-4 0-6.5.5-8 2zM12 6.5v13'/%3E%3C/svg%3E");
+}
+
+/* The group's chevron stays a step quieter than its label. */
+.sidebar-content ul.top-level > li > details > summary .caret {
+	color: var(--moai-ink3);
+}
+
+.sidebar-content li > a {
+	padding: 0.4375rem 0.75rem;
+	border-radius: 10px;
+	font-size: 0.90625rem;
+	line-height: 1.5;
+	font-weight: 400;
+	color: var(--moai-ink2);
+}
+
+.sidebar-content li > a:hover,
+.sidebar-content li > a:focus {
+	color: var(--moai-ink);
+}
+
+.sidebar-content li > a[aria-current='page'],
+.sidebar-content li > a[aria-current='page']:hover,
+.sidebar-content li > a[aria-current='page']:focus {
+	background-color: var(--moai-s2);
+	color: var(--moai-ink);
+	font-weight: 700;
+}
+
+/*
+ * Right table of contents (TableOfContentsList.astro in PageSidebar.astro): the list hangs
+ * on a 1px line rule; each item carries a transparent 2px mark over that rule, and the item
+ * Starlight marks current (aria-current="true") turns its mark and text ink.
+ */
+.right-sidebar-panel starlight-toc nav > ul {
+	border-inline-start: 1px solid var(--moai-line);
+}
+
+.right-sidebar-panel starlight-toc a {
+	margin-inline-start: -1px;
+	border-inline-start: 2px solid transparent;
+	border-radius: 0;
+	font-size: 0.84375rem;
+	line-height: 1.6;
+	color: var(--moai-ink3);
+}
+
+.right-sidebar-panel starlight-toc a:hover {
+	color: var(--moai-ink);
+}
+
+.right-sidebar-panel starlight-toc a[aria-current='true'] {
+	border-inline-start-color: var(--moai-ink);
+	color: var(--moai-ink);
+	font-weight: 700;
+}
+
+/*
+ * Asides (asides.css): no colour, told apart by fill and outline. note and tip sit on s2,
+ * caution is outlined in line2, danger in a 2px ink line. The title, its icon and links
+ * read --sl-color-asides-text-accent, set to ink; the body is ink2.
+ */
+.starlight-aside {
+	--sl-color-asides-text-accent: var(--moai-ink);
+	border: 0;
+	border-radius: 12px;
+	color: var(--moai-ink2);
+}
+
+.starlight-aside--note,
+.starlight-aside--tip {
+	background-color: var(--moai-s2);
+}
+
+.starlight-aside--caution {
+	background-color: transparent;
+	border: 1px solid var(--moai-line2);
+}
+
+.starlight-aside--danger {
+	background-color: transparent;
+	border: 2px solid var(--moai-ink);
+}
+
+.starlight-aside__content {
+	color: var(--moai-ink2);
+}
+
+/*
+ * Code blocks (Expressive Code, every fence a terminal frame): an s2 window with a line
+ * border and 14px corners, a line under the title bar, outlined grey dots and a pill copy
+ * button. The radius is brdRad + brdWd in Expressive Code's own rules.
+ * @cc:careful — Expressive Code declares these variables inside the starlight.components
+ * layer, on :root for the dark theme and on `.expressive-code` itself for the light one, so
+ * they are set here on `.expressive-code`: an unlayered declaration on the same element wins
+ * in both themes, a declaration on :root would lose to the light theme's.
+ */
+.expressive-code {
+	--ec-brdRad: 13px;
+	--ec-brdWd: 1px;
+	--ec-brdCol: var(--moai-line);
+	--ec-codeBg: var(--moai-s2);
+	--ec-frm-frameBoxShdCssVal: none;
+	--ec-frm-edBg: var(--moai-s2);
+	--ec-frm-edTabBarBg: var(--moai-s2);
+	--ec-frm-edTabBarBrdCol: var(--moai-line);
+	--ec-frm-edTabBarBrdBtmCol: var(--moai-line);
+	--ec-frm-edActTabBg: var(--moai-s2);
+	--ec-frm-edActTabIndTopCol: var(--moai-ink);
+	--ec-frm-trmBg: var(--moai-s2);
+	--ec-frm-trmTtbBg: var(--moai-s2);
+	--ec-frm-trmTtbFg: var(--moai-ink3);
+	--ec-frm-trmTtbBrdBtmCol: var(--moai-line);
+	--ec-frm-trmTtbDotsFg: var(--moai-line2);
+	--ec-frm-trmTtbDotsOpa: 1;
+	--ec-frm-inlBtnFg: var(--moai-ink2);
+	--ec-frm-inlBtnBg: var(--moai-ink);
+	--ec-frm-inlBtnBrd: var(--moai-line2);
+	--ec-frm-inlBtnBrdOpa: 1;
+	--ec-frm-tooltipSuccessBg: var(--moai-ink);
+	--ec-frm-tooltipSuccessFg: var(--moai-bg);
+}
+
+/*
+ * The terminal frame's three window buttons in the macOS colours (user instruction
+ * 2026-12-08): the one place the docs keep a hue. Expressive Code draws them as one mask
+ * filled with a single colour, so the mask is dropped and the same three circles (its own
+ * 60 × 16 geometry) are drawn as an image instead. The colours do not change with the theme.
+ */
+.expressive-code .frame.is-terminal .header::before {
+	background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 16' preserveAspectRatio='xMinYMid meet'%3E%3Ccircle cx='8' cy='8' r='8' fill='%23ff5f57'/%3E%3Ccircle cx='30' cy='8' r='8' fill='%23febc2e'/%3E%3Ccircle cx='52' cy='8' r='8' fill='%2328c840'/%3E%3C/svg%3E") left center / contain no-repeat;
+	opacity: 1;
+	-webkit-mask-image: none;
+	mask-image: none;
+}
+
+.expressive-code .copy button {
+	border-radius: 999px;
+}
+
+/*
+ * Inline code in prose: an s2 chip with 6px corners. Code inside a <pre> keeps
+ * Starlight's reset.
+ */
+.sl-markdown-content :not(pre) > code:not(:where(.not-content *)) {
+	border-radius: 6px;
+	padding: 2px 6px;
+	font-size: 0.88em;
+	background-color: var(--moai-s2);
+}
+
+/* On the s2 fill of a note or tip an s2 chip would vanish, so the chip takes the page colour. */
+.sl-markdown-content
+	:is(.starlight-aside--note, .starlight-aside--tip)
+	:not(pre)
+	> code:not(:where(.not-content *)) {
+	background-color: var(--moai-bg);
+}
+
+/*
+ * Links in prose: ink with an underline, ink2 on hover. Link buttons (`.not-content`) and
+ * heading anchors keep their own look.
+ */
+.sl-markdown-content a:not(.not-content, .sl-anchor-link, :where(.not-content *)) {
+	color: var(--moai-ink);
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.2em;
+}
+
+.sl-markdown-content a:not(.not-content, .sl-anchor-link, :where(.not-content *)):hover {
+	color: var(--moai-ink2);
+}
+
+/* Tables in prose: line rules, and a small bold meta-coloured header row. */
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+	border-bottom: 1px solid var(--moai-line);
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+	border-top: 1px solid var(--moai-line);
+	font-size: 0.75rem;
+	font-weight: 700;
+	color: var(--moai-ink3);
+}
+
+/*
+ * Previous and next links (Pagination.astro): outlined in line2 with 14px corners and no
+ * shadow; a small meta label over the page title in bold ink. Hover darkens the outline.
+ */
+.pagination-links a {
+	border: 1px solid var(--moai-line2);
+	border-radius: 14px;
+	box-shadow: none;
+	font-size: 0.75rem;
+	font-weight: 700;
+	color: var(--moai-ink3);
+}
+
+.pagination-links a:hover {
+	border-color: var(--moai-ink);
+}
+
+.pagination-links .link-title {
+	font-size: 1rem;
+	font-weight: 800;
+	color: var(--moai-ink);
 }

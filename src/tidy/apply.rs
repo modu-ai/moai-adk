@@ -124,6 +124,14 @@ pub fn apply_with(
     // refused HOME gets this answer and nothing is moved, deleted or recorded.
     crate::home_write::check(home)?;
     let scan = super::scan(home, opts)?;
+    // SPEC-20261207-update-tidy-stable REQ-6: a walk a limit stopped is no plan to confirm.
+    if scan.partial {
+        return Err(
+            "the tidy walk stopped at its limit, so the plan is partial and cannot be confirmed; \
+             read tidy-plan again when the machine is idle, nothing applied"
+                .into(),
+        );
+    }
     let (moai_path, moai) = super::open_moai(home)?;
     let archive_path = moai_path.join("archive");
     match moai.symlink_metadata("archive") {

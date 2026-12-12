@@ -158,6 +158,12 @@ pub fn run_plan(home: &Path, opts: &Options) -> Result<Value, String> {
     // SPEC-20261204-update-progress-tidy REQ-4: a plan whose scan stopped at its limit is
     // marked partial beside the items, never passed off as a complete result.
     out["partial"] = json!(scan.partial);
+    // SPEC-20261207-update-tidy-stable REQ-3: the digest of the items a stopped walk reached
+    // (or of nothing, the empty-input hash) would be offered as the user's approval, so a
+    // partial plan carries none.
+    if scan.partial {
+        out["digest"] = Value::Null;
+    }
     if let Some(text) = tidy_text {
         out["memory_tidy"] = text;
     }

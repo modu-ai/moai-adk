@@ -13,7 +13,7 @@
 //! [hooks.primary_checkout]         # B3
 //! enabled = true
 //! repos = ["/Users/me/src/moai-adk"]
-//! allow_commands = ["git switch v2026.11.0"]
+//! allow_commands = ["git switch v4"]
 //! deny_commits_on = ["main"]       # #2878: no commit/revert/cherry-pick on these branches
 //!
 //! [hooks.commit_identity]          # #2878: no commit under a test identity
@@ -508,6 +508,16 @@ pub fn canonical(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// Compares paths by components, so the fixtures' `/`-spelled expectations hold against
+    /// every platform's separator.
+    fn same_paths(got: &[PathBuf], want: &[&str]) -> bool {
+        got.len() == want.len()
+            && got
+                .iter()
+                .zip(want.iter())
+                .all(|(g, w)| g.components().eq(Path::new(*w).components()))
+    }
+
     #[test]
     fn rules_are_off_unless_enabled_and_well_formed() {
         let home = Path::new("/home/u");
@@ -570,22 +580,31 @@ mod tests {
 
     #[test]
     fn lists_are_expanded_and_normalized() {
-        let home = Path::new("/home/u");
+        // Every fixture path is spelled against `home` (`~/…`), because a prefix-less path is
+        // not absolute on Windows and the product's `absolute()` drops such entries there.
+        // The home sits under a root that exists on no platform, so the repos side's
+        // canonical() finds no existing prefix to resolve and answers the path as written —
+        // on macOS `/home` is an automounter mount that would otherwise rewrite the value.
+        let home = Path::new(if cfg!(windows) {
+            r"Q:\nonexistent-moai-c82\home\u"
+        } else {
+            "/nonexistent-moai-c82/home/u"
+        });
         let c = parse(
-            "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\", \"~\", \"/tmp/x/../y\", \"relative/dir\"]\n\
-             [hooks.primary_checkout]\nenabled = true\nrepos = [\"/no/such/repo/./a\"]\nallow_commands = [\"  git switch main  \"]\n",
+            "[hooks.outside_project_writes]\nenabled = true\nallow = [\"~/.claude/\", \"~\", \"~/tmp/x/../y\", \"relative/dir\"]\n\
+             [hooks.primary_checkout]\nenabled = true\nrepos = [\"~/no/such/repo/./a\"]\nallow_commands = [\"  git switch main  \"]\n",
             home,
         );
-        assert_eq!(
-            c.outside.unwrap().allow,
-            vec![
-                PathBuf::from("/home/u/.claude"),
-                PathBuf::from("/home/u"),
-                PathBuf::from("/tmp/y")
-            ]
-        );
+        let home_s = home.to_string_lossy().into_owned();
+        let want_claude = format!("{home_s}/.claude");
+        let want_tmp = format!("{home_s}/tmp/y");
+        let want_repo = format!("{home_s}/no/such/repo/a");
+        assert!(same_paths(
+            &c.outside.unwrap().allow,
+            &[want_claude.as_str(), home_s.as_str(), want_tmp.as_str()]
+        ));
         let p = c.primary.unwrap();
-        assert_eq!(p.repos, vec![PathBuf::from("/no/such/repo/a")]);
+        assert!(same_paths(&p.repos, &[want_repo.as_str()]));
         assert_eq!(p.allow_commands, vec!["git switch main".to_string()]);
         // #2878 E2: absent means none.
         assert!(p.deny_commits_on.is_empty());

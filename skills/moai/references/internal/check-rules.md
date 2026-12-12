@@ -2,7 +2,7 @@
 
 When to read: in RUN step 5, before you decide which checks you run yourself and whether a remote run may stand in for one, and again from the failure-table row for a red check.
 
-The receipt is RUN step 7 and the wide set belongs to the lander; neither is restated here. The tier line of a head and the floor list of paths stand only in the audit contract's section "Audit tiers".
+The check result is RUN step 7 and the wide set belongs to the lander; neither is restated here. The tier line of a head and the floor list of paths stand only in the audit contract's section "Audit tiers".
 
 ## Who runs which check
 
@@ -11,7 +11,7 @@ The receipt is RUN step 7 and the wide set belongs to the lander; neither is res
 | Author: new or changed code | every check of each language and suite the change touches, on the exact tree | no for what the change touches; a remote run there is extra evidence, never a replacement |
 | Author: a language or suite the change does not touch (for example the Rust suite of a change that touches only documents) | nothing for that suite; record its local run as `not_run` | yes, under the citation conditions |
 | Repair lane: the repair changes code | every check on the repair head | no |
-| Auditor: the audited head changes code | what the tier line of the head says: the lane's receipt is cited, the head is not run again, no mutant | no |
+| Auditor: the audited head changes code | what the tier line of the head says: the lane's check result is cited, the head is not run again, no mutant | no |
 | Delta auditor: merge-only delta (the merge-tree result equals the pushed tree and the lane changed nothing itself) | only the tests that target the files the merge brought in; the local full suite is `not_run` | yes, under the citation conditions |
 | Author: a skill package file changes | the file's sha256 entry refreshed in the package's source manifest in the same commit (`shasum -a 256 <file>`), then the package's manifest and route tests | no for the package tests; the rest follows the rows above |
 
@@ -23,9 +23,9 @@ Only a release pull request has a `pull_request` run to cite; a lane opens no re
 2. Every required job of the run is `completed` with conclusion `success`; take the job names from the workflow file, not from memory.
 3. The auditor reads the run back itself and writes one line in the verdict, `ci: ci run=<run id> head=<40-hex head SHA>`, with the run's conclusion. An author's line in that form is also accepted; no verdict waits for one. `moai pr-self-audit-check` passes a release pull request body with or without it and cannot see GitHub.
 
-Where each target runs: a release pull request runs `ci / linux-x86_64` only. A push to the branch it targets runs `ci / linux-x86_64`, `ci / macos-arm64` and `windows-build` (build only) with the same check set, the three supported platforms. The scope moves to after the push; it does not shrink. A failed run after a push never blocks a landing; it becomes one line of `docs/later.md` (`flows/next-flow`).
+Where each target runs: nothing runs on a push to the integration branch, on an ordinary pull request or on a `candidate/**` push. The push of a `release/…` branch runs the check set on `linux-x86_64`, `macos-arm64` and `windows-x86_64` (the three supported platforms), then the release build on the same three, and reports the aggregate check `ci`; the release pull request to `v4` starts only its two audit checks and no test run. A failed release run never blocks a landing; it becomes one line of `docs/later.md` (`flows/next-flow`).
 
-Never cite a remote run for a language or suite the change touches, when the repair changed code in it, when no run exists for the head (a `pull_request` run does not start while the release pull request has a merge conflict: write `ci: not_run` with the reason), or for checks it does not perform (mutations, behavioural probes). Citing never relaxes a gate: the independent audit, `ci` success with no failed `windows-build` on the head, and exact head and base equality stay required.
+Never cite a remote run for a language or suite the change touches, when the repair changed code in it, when no run exists for the head (the push run of the release branch did not start or ran on another commit: write `ci: not_run` with the reason), or for checks it does not perform (mutations, behavioural probes). Citing never relaxes a gate: the independent audit, `ci` success on the head, and exact head and base equality stay required.
 
 A docs-only release pull request gets light CI: when every changed path is under a verified-safe doc root, the heavy steps (installs, toolchain setup, build, test) are skipped and only `git diff --check` runs. The aggregate `ci` check, the verdict's CI citation and every condition above stay unchanged. The project's own CI decides its scope; the safe roots of the MoAI repository are `docs/` files ending `.md`, `.txt`, `.png` or `.svg`, minus files tests read. A failure or an unrecognized path fails safe to the full scope.
 

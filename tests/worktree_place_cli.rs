@@ -443,13 +443,13 @@ fn worktree_place_scans_the_selection_ignores_the_place() {
     assert_eq!(moai_cli::check_affected::area(&changed[0]), None);
 }
 
-/// AC-12 (REQ-15, REQ-16, leader note 6026): the read-only `.worktreeinclude` check names a line
-/// that selects `CLAUDE.local.md` — written out, through a pattern, nested, and kept when a later
-/// negation only un-selects another file — and names nothing for a list of build files or a
-/// list whose later line un-selects it. The check writes nothing.
+/// SPEC-20261207-worktree-include-copy AC-3 (REQ-10, REQ-11; D-1 reverses AC-12 of this SPEC): the
+/// read-only `.worktreeinclude` check names no line that selects `CLAUDE.local.md` — written out,
+/// through a pattern or nested — and still names a line that selects a secret file. The check
+/// writes nothing.
 #[test]
-fn worktree_place_include_names_a_line_that_copies_claude_local_md() {
-    let named = |list: &str| -> Vec<String> {
+fn worktree_place_include_no_longer_names_a_claude_local_md_line_and_keeps_the_secret_lines() {
+    let warnings = |list: &str| -> Vec<String> {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join(".worktreeinclude"), list).unwrap();
         let w = moai_cli::worktree_include::warnings(tmp.path());
@@ -458,22 +458,27 @@ fn worktree_place_include_names_a_line_that_copies_claude_local_md() {
             list,
             "the check wrote the file"
         );
-        w.into_iter()
-            .filter(|l| l.contains("CLAUDE.local.md"))
-            .collect()
+        w
     };
-    for (list, line) in [
-        ("CLAUDE.local.md\n", "line 1"),
-        ("build/gen.rs\n*.local.md\n", "line 2"),
-        ("**/CLAUDE.local.md\n", "line 1"),
-        ("*.md\n!README.md\n", "line 1"),
+    for list in [
+        "CLAUDE.local.md\n",
+        "build/gen.rs\n*.local.md\n",
+        "**/CLAUDE.local.md\n",
+        "*.md\n!README.md\n",
+        "CLAUDE.local.md\n.claude/settings.local.json\n.claude/agents/\n",
     ] {
-        let w = named(list);
-        assert_eq!(w.len(), 1, "{list:?}: {w:?}");
-        assert!(w[0].contains(line), "{list:?}: {w:?}");
+        let w = warnings(list);
+        assert!(w.is_empty(), "{list:?} must name nothing: {w:?}");
     }
-    assert!(named("build/gen.rs\nconfig/local.toml\n").is_empty());
-    assert!(named("*.md\n!CLAUDE.local.md\n").is_empty());
+    // The control: a secret line is still named, with its line number, beside a CLAUDE.local.md
+    // line that is not.
+    let w = warnings("CLAUDE.local.md\n.env\n");
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(
+        w[0].contains("line 2") && w[0].contains("copies secret files"),
+        "{w:?}"
+    );
+    assert!(!w[0].contains("CLAUDE.local.md"), "{w:?}");
 }
 /// Audit B1 (REQ-13): the owner of a place path is found by what the ancestors resolve to. A
 /// path spelled through a linked alias of the project finds the project, a linked `.claude` is
@@ -739,10 +744,13 @@ fn assert_outside_report(w: &World, case: &str, result: &Value) {
         json!("path_outside_place"),
         "{case}: no `would_refuse` for a path outside the place: {result}"
     );
+    // The report names the place with the platform's separators and without the verbatim
+    // `\\?\` prefix `fs::canonicalize` gives the fixture's root; both are read the same way.
+    let slashed = |s: &str| common::git::plain(s).replace('\\', "/");
     assert!(
         report["why"]
             .as_str()
-            .is_some_and(|why| why.contains(&text(&w.place()))),
+            .is_some_and(|why| slashed(why).contains(&slashed(&text(&w.place())))),
         "{case}: `why` names the primary place {}: {result}",
         w.place().display()
     );

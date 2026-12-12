@@ -252,6 +252,17 @@ mod tests {
 
     const H: &str = "/nonexistent-moai-test/h";
 
+    /// An absolute folder of this platform, for a variable value: a spelling without a drive
+    /// prefix is not an absolute path on Windows, so the fixture names the folder the way the
+    /// running platform writes an absolute path.
+    fn abs(folder: &str) -> String {
+        if cfg!(windows) {
+            format!(r"C:\{folder}")
+        } else {
+            format!("/{folder}")
+        }
+    }
+
     #[test]
     fn unset_variables_mean_the_folder_under_home() {
         let home = Path::new(H);
@@ -270,23 +281,31 @@ mod tests {
     #[test]
     fn an_absolute_variable_of_the_account_home_is_the_folder_as_given() {
         let home = Path::new(H);
-        let e = env(&[("CLAUDE_CONFIG_DIR", "/c/conf"), ("CODEX_HOME", "/x/codex")]);
+        let (conf, codex) = (abs("conf"), abs("codex-x"));
+        let e = env(&[
+            ("CLAUDE_CONFIG_DIR", conf.as_str()),
+            ("CODEX_HOME", codex.as_str()),
+        ]);
         assert_eq!(
             resolve_with(Host::Claude, home, Some(home), &e).unwrap(),
-            Path::new("/c/conf")
+            Path::new(conf.as_str())
         );
         assert_eq!(
             resolve_with(Host::Codex, home, Some(home), &e).unwrap(),
-            Path::new("/x/codex")
+            Path::new(codex.as_str())
         );
         // Not canonicalized: `..` stays as written.
-        let e = env(&[("CODEX_HOME", "/x/../y")]);
+        let dotted = format!("{}/../y", abs("x"));
+        let e = env(&[("CODEX_HOME", dotted.as_str())]);
         assert_eq!(
             resolve_with(Host::Codex, home, Some(home), e).unwrap(),
-            Path::new("/x/../y")
+            Path::new(dotted.as_str())
         );
         // OMP reads no variable.
-        let e = env(&[("CLAUDE_CONFIG_DIR", "/c"), ("CODEX_HOME", "/x")]);
+        let e = env(&[
+            ("CLAUDE_CONFIG_DIR", abs("c").as_str()),
+            ("CODEX_HOME", abs("x").as_str()),
+        ]);
         assert_eq!(
             resolve_with(Host::Omp, home, Some(home), e).unwrap(),
             home.join(".omp")

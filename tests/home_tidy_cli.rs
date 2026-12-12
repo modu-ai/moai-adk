@@ -93,9 +93,31 @@ fn result(out: &Out) -> Value {
     v["result"].clone()
 }
 
+/// Writes `t` as the modified time of a file or a directory. A write handle cannot open a
+/// directory on Unix and a read handle cannot set the time on Windows, so each side takes the
+/// handle its platform opens.
+fn set_mtime(p: &Path, t: SystemTime) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::File::options()
+            .write(true)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(p).unwrap().set_modified(t).unwrap();
+    }
+}
+
 fn set_age(p: &Path, days: u64) {
-    let t = SystemTime::now() - Duration::from_secs(days * DAY);
-    fs::File::open(p).unwrap().set_modified(t).unwrap();
+    set_mtime(p, SystemTime::now() - Duration::from_secs(days * DAY));
 }
 
 /// Gives `p` and everything under it the age `days` (children first, so a folder keeps it).
@@ -1088,7 +1110,7 @@ fn readonly_both_operations_leave_the_home_the_memory_index_and_the_path_command
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let path = common::git::path_env_with(&[&bin]);
     let before = snap(&fx.home);
     for op in ["tidy-inventory", "tidy-plan"] {
         let out = run_with(
@@ -1541,16 +1563,35 @@ fn protected_private_keys_are_never_opened_by_the_apply() {
 }
 
 #[test]
-fn protected_an_item_the_walk_could_not_finish_cannot_be_picked() {
+fn protected_an_item_the_plan_keeps_cannot_be_picked() {
     let fx = apply_fixture();
-    // `run` holds more than one entry: the plan keeps it, so the apply refuses the pick.
+    // `releases` is kept by the plan (go run data), so the apply refuses the pick.
+    let p = plan(&fx, &OVER);
+    assert_eq!(p["partial"], false, "{p}");
+    assert_eq!(item(&p, "releases")["action"], "keep", "{p}");
+    let args = apply_args(&fx, &["releases"], text(&p["digest"]), PERMIT);
+    let before = snap(&fx.home);
+    let out = call(&args);
+    assert!(!out.ok && all(&out).contains("`releases`"), "{}", all(&out));
+    assert_eq!(snap(&fx.home), before);
+}
+
+#[test]
+fn an_apply_against_a_plan_the_walk_could_not_finish_is_refused_whole() {
+    let fx = apply_fixture();
+    // The entry limit stops the walk, so the plan is partial and has no digest to confirm.
     let p = plan(&fx, &[OVER[0], OVER[1], "--entry-limit", "1"]);
-    assert_eq!(item(&p, "run")["action"], "keep", "{p}");
-    let mut args = apply_args(&fx, &["run"], text(&p["digest"]), PERMIT);
+    assert_eq!(p["partial"], true, "{p}");
+    assert!(p["digest"].is_null(), "{p}");
+    let mut args = apply_args(&fx, &["run"], &token(&fx), PERMIT);
     args.extend(["--entry-limit".to_string(), "1".to_string()]);
     let before = snap(&fx.home);
     let out = call(&args);
-    assert!(!out.ok && all(&out).contains("`run`"), "{}", all(&out));
+    assert!(
+        !out.ok && all(&out).contains("partial") && all(&out).contains("nothing applied"),
+        "{}",
+        all(&out)
+    );
     assert_eq!(snap(&fx.home), before);
 }
 
@@ -1951,7 +1992,9 @@ fn protected_a_folder_swapped_for_a_link_is_not_followed_at_removal() {
                     .unwrap()
                     .modified()
                     .unwrap();
-                fs::File::open(target.join("tool.sh"))
+                fs::File::options()
+                    .write(true)
+                    .open(target.join("tool.sh"))
                     .unwrap()
                     .set_modified(time)
                     .unwrap();
@@ -2097,9 +2140,16 @@ const PREVIEW_KEYS: [&str; 15] = [
     "notices",
     "confirm_with",
 ];
-const SEARCH: &str = "/usr/bin:/bin";
-/// The home part of the update asks `lsof`, which lives in `/usr/sbin`, whether an item is in use.
-const SEARCH_WITH_LSOF: &str = "/usr/sbin:/usr/bin:/bin:/sbin";
+/// The PATH the update children run with: `git` and the system tools (card C-918 helper).
+fn search() -> String {
+    common::git::path_env()
+}
+
+/// The sbin flavor: the home part of the update asks `lsof`, which lives in `/usr/sbin`,
+/// whether an item is in use.
+fn search_with_lsof() -> String {
+    common::git::path_env_sbin()
+}
 const RUST_FIRST_MARKER: &str = r#"{"schema_version":2,"generation":"moai","created_by":"test"}"#;
 // The Go-generation hook text, as `tests/update_git_hooks_cli.rs` holds it.
 const GO_PRE_COMMIT: &str = "#!/bin/sh\n\
@@ -2239,7 +2289,7 @@ fn moai_in(up: &Up, cwd: &Path, search: &str, args: &[&str]) -> Ran {
 fn update(up: &Up, args: &[&str]) -> Ran {
     let mut all = vec!["update"];
     all.extend_from_slice(args);
-    moai_in(up, &up.home, SEARCH, &all)
+    moai_in(up, &up.home, &search(), &all)
 }
 
 fn preview(up: &Up) -> Value {
@@ -2353,7 +2403,7 @@ fn pick_refused(up: &Up, args: &[&str], causes: &[&str]) {
     let mut beside = vec!["--confirm", layer.as_str()];
     beside.extend_from_slice(args);
     for args in [args.to_vec(), beside] {
-        let message = refusal(up, &up.home, SEARCH, &args);
+        let message = refusal(up, &up.home, &search(), &args);
         assert_names_a_tidy_flag(&message, &args);
         assert_names(&message, causes, &args);
     }
@@ -2363,7 +2413,7 @@ fn pick_refused(up: &Up, args: &[&str], causes: &[&str]) {
 fn update_at_terminal(up: &Up) -> Terminal {
     Terminal::new(&up.exe)
         .args(["update"])
-        .env("PATH", SEARCH)
+        .env("PATH", search())
         .env("HOME", &up.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")
@@ -2381,8 +2431,7 @@ fn age_hours(p: &Path, hours: u64) {
             age_hours(&e.unwrap().path(), hours);
         }
     }
-    let t = SystemTime::now() - Duration::from_secs(hours * 3_600);
-    fs::File::open(p).unwrap().set_modified(t).unwrap();
+    set_mtime(p, SystemTime::now() - Duration::from_secs(hours * 3_600));
 }
 
 /// A repository outside HOME with a Go `pre-commit` hook and its hash file.
@@ -2409,7 +2458,7 @@ fn go_hook_repo(up: &Up) -> PathBuf {
 
 /// The preview from inside `repo`, with the git hooks token it offers.
 fn hooks_preview(up: &Up, repo: &Path) -> (Value, String) {
-    let p = moai_in(up, repo, SEARCH, &["update"]).answer();
+    let p = moai_in(up, repo, &search(), &["update"]).answer();
     let token = text(&p["git_hooks"]["confirm_token"]).to_string();
     assert!(token.starts_with("git-hooks:"), "fixture: {p}");
     (p, token)
@@ -2608,12 +2657,12 @@ fn update_refuse_beside_confirm_cleanup_or_confirm_home() {
         let mut args = confirm;
         args.extend(["--confirm-cleanup", cleanup.as_str()]);
         args.extend(picks(&digest, &["cache"]));
-        let message = refusal(&up, &up.home, SEARCH, &args);
+        let message = refusal(&up, &up.home, &search(), &args);
         assert_names(&message, &["--confirm-tidy", "cleanup"], &args);
     }
     // A real home token: a rust-first HOME has Go items to retire.
     let up = rust_first("[]");
-    let p = moai_in(&up, &up.home, SEARCH_WITH_LSOF, &["update"]).answer();
+    let p = moai_in(&up, &up.home, &search_with_lsof(), &["update"]).answer();
     let home_token = text(&p["home"]["confirm_token"]).to_string();
     assert!(home_token.starts_with("home:"), "fixture: {p}");
     let digest = default_digest(&up);
@@ -2622,7 +2671,7 @@ fn update_refuse_beside_confirm_cleanup_or_confirm_home() {
         let mut args = confirm;
         args.extend(["--confirm-home", home_token.as_str()]);
         args.extend(picks(&digest, &["cache"]));
-        let message = refusal(&up, &up.home, SEARCH_WITH_LSOF, &args);
+        let message = refusal(&up, &up.home, &search_with_lsof(), &args);
         assert_names(&message, &["--confirm-tidy", "home"], &args);
     }
 }
@@ -2647,7 +2696,7 @@ fn update_refuse_before_the_git_hooks_step_writes() {
         let mut args = confirm;
         args.extend(["--confirm-git-hooks", token.as_str()]);
         args.extend(picks(&digest, &["nope"]));
-        let message = refusal(&up, &repo, SEARCH, &args);
+        let message = refusal(&up, &repo, &search(), &args);
         assert_names_a_tidy_flag(&message, &args);
         assert_names(&message, &["nope"], &args);
         assert_eq!(whole(&hooks), before, "{args:?}: a hook changed");
@@ -2662,7 +2711,7 @@ fn update_refuse_a_go_home_with_nothing_written() {
     for confirm in [vec![], vec!["--confirm", layer.as_str()]] {
         let mut args = confirm;
         args.extend(picks(&digest, &["cache"]));
-        let message = refusal(&up, &up.home, SEARCH, &args);
+        let message = refusal(&up, &up.home, &search(), &args);
         assert!(
             message.contains("Nothing was written."),
             "{args:?}: {message}"
@@ -2676,7 +2725,7 @@ fn update_refuse_beside_revert_switch() {
     let digest = default_digest(&up);
     let mut args = vec!["--revert-switch", "20261101T000000Z"];
     args.extend(picks(&digest, &["cache"]));
-    let message = refusal(&up, &up.home, SEARCH, &args);
+    let message = refusal(&up, &up.home, &search(), &args);
     // The tidy flags join the flags `--revert-switch` already refuses, with its own wording.
     assert!(
         message.contains("--revert-switch cannot be combined")
@@ -2819,7 +2868,7 @@ fn update_apply_revert_command_restores_bytes_modes_and_times() {
             other => other,
         })
         .collect();
-    let back = moai_in(&up, &up.home, SEARCH, &args).answer();
+    let back = moai_in(&up, &up.home, &search(), &args).answer();
     assert_eq!(back["state"], "restored", "{back}");
     assert_eq!(whole(&cache), before);
 }
@@ -2888,7 +2937,7 @@ fn update_apply_reports_a_later_git_hooks_failure_beside_the_tidy_result() {
     let alone = moai_in(
         &up,
         &repo,
-        SEARCH,
+        &search(),
         &["update", "--confirm-git-hooks", &token],
     );
     assert_eq!(alone.code, Some(1), "fixture: {}", alone.all());
@@ -2901,7 +2950,7 @@ fn update_apply_reports_a_later_git_hooks_failure_beside_the_tidy_result() {
 
     let mut args = vec!["update", "--confirm-git-hooks", token.as_str()];
     args.extend(picks(&digest, &["cache"]));
-    let r = moai_in(&up, &repo, SEARCH, &args).answer();
+    let r = moai_in(&up, &repo, &search(), &args).answer();
     assert_eq!(item(tidy_result(&r), "cache")["state"], "archived", "{r}");
     assert!(r["revert"]["tidy"].is_string(), "{r}");
     assert_eq!(r["git_hooks_result"]["state"], "error", "{r}");
@@ -3059,7 +3108,7 @@ fn update_outside_the_tidy_flags_add_no_git_or_claude_call() {
             ),
         );
     }
-    let search = format!("{}:{SEARCH}", bin.display());
+    let search = common::git::path_env_with(&[&bin]);
     // One run on a HOME of its own; the calls it made, with the fixture's folders named alike.
     let go = |confirm: bool, tidy: bool| -> (Value, Vec<String>) {
         let up = ready();

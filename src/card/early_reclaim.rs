@@ -14,7 +14,7 @@
 //! rule stays as it was. The proof writes nothing; the ledger transaction that uses it re-checks
 //! the holder and the generation ([`crate::ledger::reservation::reclaim_early`]).
 
-use super::dispatch::{worktree_gate, worktree_gate_or_handover};
+use super::dispatch::{worktree_gate_keeping_commits, worktree_gate_or_handover};
 use crate::host_wake::{
     host_config_dir, host_records_of, process_state, HostProcess, ProcessState,
 };
@@ -131,14 +131,58 @@ fn prove(
                 .to_string(),
         );
     };
-    // The holder's recorded host process has exited: the launcher proofs are not read at all.
-    // Everything else, a process that still runs included, is judged by them as before.
+    let gone = holder_gone(project, cur, now, host)?;
+    worktree_proofs(project, cur, worktree, &gone.name, gone.exited)
+}
+
+/// What shows the holder gone: the registry entry name of a holder whose launcher exited, or
+/// the recorded host process that exited.
+struct Gone<'a> {
+    name: String,
+    exited: Option<&'a HostProcess>,
+}
+
+/// The liveness half of [`prove`], with no look at the worktree. The holder's recorded host
+/// process has exited: the launcher proofs are not read at all. Everything else, a process that
+/// still runs included, is judged by them as before.
+fn holder_gone<'a>(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: Option<&'a HostProcess>,
+) -> Result<Gone<'a>, String> {
     let exited = host.filter(|h| process_exit_proven(project, cur, now, h));
     let name = match exited {
         Some(_) => String::new(),
         None => launcher_proofs(project, cur, now)?,
     };
-    worktree_proofs(project, cur, worktree, &name, exited)
+    Ok(Gone { name, exited })
+}
+
+/// The proof that the holder of `cur` is gone, as the event detail: the same two shapes the early
+/// reclaim and the leader's release record (`launcher-exited` or `host-process-exited`), with no
+/// word about the worktree. `card rescue` asks for it while the lease runs, since the worktree is
+/// what it is about to read and change (SPEC-20261209-card-rescue-wip REQ-2). `Err` names the
+/// first missing part.
+pub(super) fn holder_gone_detail(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    host: Option<&HostProcess>,
+) -> Result<Value, String> {
+    let gone = holder_gone(project, cur, now, host)?;
+    Ok(match gone.exited {
+        Some(host) => json!({
+            "liveness": "host-process-exited",
+            "host_process": host.to_json(),
+        }),
+        None => json!({
+            "liveness": "launcher-exited",
+            "session_name": gone.name,
+            "live_file": true,
+            "registry_lease_ended": true,
+        }),
+    })
 }
 
 /// Whether the host process the holder recorded has exited and nothing else shows the holder
@@ -177,15 +221,16 @@ fn launcher_proofs(
     holder_launcher_proof(project, &cur.holder, now)
 }
 
-/// The launcher proofs about the session `holder` alone: the same three facts [`launcher_proofs`]
-/// reads, for a caller that has no reservation in hand. The work limit leaves a card out of its
-/// count only on this proof (SPEC-20261206-dead-session-blockers REQ-1, REQ-2): `Err` names the
-/// first missing part, and every part that is missing, unknown or unreadable is an `Err`.
-pub(super) fn holder_launcher_proof(
+/// The launcher-exit proof about the session `holder` alone: the liveness lookup answers
+/// `launcher-exited` and the launcher lock file (`.live`) exists. The registry lease is not
+/// looked at (SPEC-20261209-lane-name-resume D-1: a restart happens inside the lease, so the
+/// launcher exit alone is the proof the resume pick judges). `Ok` names the holder's registry
+/// entry and carries the trace, so a caller that also needs the lease end reads it once.
+/// Every part that is missing, unknown or unreadable is an `Err` naming it.
+pub(super) fn holder_launcher_exit_proof(
     project: &Path,
     holder: &str,
-    now: i64,
-) -> Result<String, String> {
+) -> Result<(String, crate::lane_registry::LauncherTrace), String> {
     let (live, why) = crate::lane_registry::liveness_of_session(project, holder);
     let name = why["name"].as_str().unwrap_or("").to_string();
     match live {
@@ -200,11 +245,27 @@ pub(super) fn holder_launcher_proof(
             ));
         }
     }
+    // The host process the session runs now keeps the proof off (REQ-3,
+    // SPEC-20261210-lane-start-many-ended-holders), the way [`process_exit_proven`] reads it:
+    // a readable record whose pid runs — or whose start cannot be compared — is a session
+    // that did not end. A records folder that cannot be read proves nothing (the safe side),
+    // so it is an `Err` too.
+    let records =
+        crate::host_wake::host_records_of(&crate::host_wake::host_config_dir(), holder)
+            .map_err(|e| format!("the host session records cannot be read, never a proof: {e}"))?;
+    if records.iter().any(|r| {
+        r.start
+            .as_deref()
+            .is_none_or(|start| process_state(r.pid, start) != ProcessState::Exited)
+    }) {
+        return Err(format!(
+            "the holder session {name}'s host process is still running"
+        ));
+    }
     // The lookup above answers `launcher-exited` for every session that has no `.live` file:
     // one registered with `session-register` alone (a pane of a session manager, a plain `claude`) never had a
     // launcher, and is not gone for that. The launcher counts only when its lock file exists
-    // (and nobody holds it, the answer above) and the registry lease of the session has ended
-    // (SPEC-20261120-reclaim-dead-holder REQ-1; audit of the early reclaim, B1).
+    // (and nobody holds it, the answer above); the lease end rides along on the trace.
     let trace = crate::lane_registry::launcher_trace_of_session(project, holder).map_err(|e| {
         format!("the holder session's launcher record cannot be read, never a proof: {e}")
     })?;
@@ -215,6 +276,21 @@ pub(super) fn holder_launcher_proof(
              proven gone"
         ));
     }
+    Ok((name, trace))
+}
+
+/// The launcher proofs about the session `holder` alone: the same three facts [`launcher_proofs`]
+/// reads, for a caller that has no reservation in hand. The work limit leaves a card out of its
+/// count only on this proof (SPEC-20261206-dead-session-blockers REQ-1, REQ-2): the
+/// [`holder_launcher_exit_proof`] above with the registry-lease check layered on top of it
+/// (SPEC-20261120-reclaim-dead-holder REQ-1; audit of the early reclaim, B1). `Err` names the
+/// first missing part.
+pub(super) fn holder_launcher_proof(
+    project: &Path,
+    holder: &str,
+    now: i64,
+) -> Result<String, String> {
+    let (name, trace) = holder_launcher_exit_proof(project, holder)?;
     if trace.lease_until > now {
         return Err(format!(
             "the registry lease of the holder session {name} has not ended ({} s left)",
@@ -233,15 +309,17 @@ fn worktree_proofs(
     name: &str,
     exited: Option<&HostProcess>,
 ) -> Result<Proof, String> {
-    // The clean-or-gone gate every takeover passes: a path that exists with uncommitted or
-    // unpushed work, or that cannot be told apart from "gone", is refused.
+    // The gate every takeover passes: a path that exists with uncommitted work, or that cannot be
+    // told apart from "gone", is refused.
     // A holder whose recorded process exited hands its uncommitted changes and unpushed commits
-    // over in place (SPEC-20261206-lane-restart-takeover REQ-8); every other proof stands, and the
-    // takeover of `card reclaim` and `card take` keeps the strict gate (REQ-9).
+    // over in place (SPEC-20261206-lane-restart-takeover REQ-8). A holder whose launcher exited
+    // hands over its unpushed commits in place, which a lane never pushes, and still refuses an
+    // uncommitted change: `card rescue` commits it first (SPEC-20261209-card-rescue-wip REQ-11,
+    // REQ-12). The takeover of `card take` keeps the strict gate.
     let handover = if exited.is_some() {
         worktree_gate_or_handover(project, Some(worktree))
     } else {
-        worktree_gate(project, Some(worktree)).map(|()| None)
+        worktree_gate_keeping_commits(project, Some(worktree))
     }
     .map_err(|e| e.replace("card conflict in ", ""))?;
     let path = Path::new(worktree);
@@ -296,19 +374,25 @@ fn worktree_proofs(
             detail,
         });
     }
+    let mut detail = json!({
+        "liveness": "launcher-exited",
+        "session_name": name,
+        "live_file": true,
+        "registry_lease_ended": true,
+        "worktree": shape,
+        "processes_in_worktree": 0,
+    });
+    // Commits that stay in the worktree are named, and the release marks the worktree and branch
+    // as handed over (SPEC-20261209-card-rescue-wip REQ-11).
+    if let Some(handed) = handed {
+        detail["handover"] = handed;
+    }
     Ok(Proof {
         holder: cur.holder.clone(),
         text: format!(
             "early reclaim: launcher exited (session {name}); worktree {shape}; no process in it"
         ),
-        detail: json!({
-            "liveness": "launcher-exited",
-            "session_name": name,
-            "live_file": true,
-            "registry_lease_ended": true,
-            "worktree": shape,
-            "processes_in_worktree": 0,
-        }),
+        detail,
     })
 }
 
@@ -330,7 +414,7 @@ fn is_regenerable_ignored(state: &str, entry: &str) -> bool {
 
 /// Whether the worktree `path` is on the branch the reservation names: a handover is only made
 /// for work on that branch. `Err` names what is missing or could not be read.
-fn on_reserved_branch(path: &Path, reserved: Option<&str>) -> Result<(), String> {
+pub(super) fn on_reserved_branch(path: &Path, reserved: Option<&str>) -> Result<(), String> {
     let Some(reserved) = reserved.filter(|b| !b.is_empty()) else {
         return Err(
             "the reservation records no branch, so the work in the worktree cannot be tied to \
@@ -455,10 +539,68 @@ fn remaining_work(
 /// `Err` when the platform has no probe or the probe cannot answer: that is "unproven", never
 /// "none". Only whole path components match, so `/w/tree-2` is not inside `/w/tree`.
 pub fn processes_in(dir: &Path) -> Result<usize, String> {
+    processes_in_with(dir, test_skips_unreadable())
+}
+
+/// [`processes_in`] with the choice made for a process of this user whose working folder cannot
+/// be read on Linux: `false` (the product) makes the answer unproven, `true` skips it, as `lsof`
+/// on macOS always does. Only a test chooses `true`, through [`test_skips_unreadable`].
+fn processes_in_with(dir: &Path, skip_unreadable: bool) -> Result<usize, String> {
     let dir = std::fs::canonicalize(dir)
         .map_err(|e| format!("the worktree cannot be resolved for the process check: {e}"))?;
-    let cwds = working_folders()?;
+    let cwds = working_folders(skip_unreadable)?;
     Ok(cwds.iter().filter(|c| c.starts_with(&dir)).count())
+}
+
+/// Test seam (C-873): `MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE=1` makes a debug build skip a
+/// process it cannot read instead of answering unproven, so a runner's own helper process (a
+/// hosted Linux runner has one of this user's that `/proc` refuses) does not decide a fixture's
+/// answer. A build without debug assertions never reads the variable, so the product's rule
+/// (an unreadable process of this user is unproven, never none) is the same everywhere. A test
+/// that calls this library inside its own process asks the same for its own thread with
+/// [`skip_unreadable_in_this_thread`], which changes no process-wide state.
+fn test_skips_unreadable() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        SKIP_UNREADABLE_HERE.with(std::cell::Cell::get)
+            || std::env::var("MOAI_TEST_PROCESS_CHECK_SKIP_UNREADABLE").as_deref() == Ok("1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static SKIP_UNREADABLE_HERE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test seam (C-873): the process check run on the calling thread skips a process it cannot
+/// read, as the environment variable above does for a child. Only a build with debug assertions
+/// reacts; elsewhere the call does nothing.
+#[doc(hidden)]
+pub fn skip_unreadable_in_this_thread() {
+    #[cfg(debug_assertions)]
+    SKIP_UNREADABLE_HERE.with(|here| here.set(true));
+}
+
+/// One `/proc/<pid>/cwd` read of a process of this user: its folder, `None` when it is gone or
+/// (with `skip_unreadable`, test only) cannot be read, else the unproven answer.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn cwd_of_process(
+    read: std::io::Result<std::path::PathBuf>,
+    pid: &str,
+    skip_unreadable: bool,
+) -> Result<Option<std::path::PathBuf>, String> {
+    match read {
+        Ok(p) => Ok(Some(p)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) if skip_unreadable => Ok(None),
+        Err(e) => Err(format!(
+            "the process check cannot read the working folder of process {pid}: {e}"
+        )),
+    }
 }
 
 /// How long the process check waits for `lsof`: a wedged `lsof` (it can stall on a hung network
@@ -511,7 +653,7 @@ fn stdout_within(
 
 /// The working folder of every process this user can see.
 #[cfg(target_os = "macos")]
-fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
+fn working_folders(_skip_unreadable: bool) -> Result<Vec<std::path::PathBuf>, String> {
     // `lsof` has a fixed home on macOS; a child without a PATH must still find it.
     let mut cmd = std::process::Command::new("/usr/sbin/lsof");
     cmd.args(["-a", "-d", "cwd", "-Fn"]);
@@ -536,7 +678,7 @@ fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
 /// user cannot hold an agent's worktree and may not be readable; one of this user that cannot
 /// be read makes the answer unproven.
 #[cfg(target_os = "linux")]
-fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
+fn working_folders(skip_unreadable: bool) -> Result<Vec<std::path::PathBuf>, String> {
     use std::os::unix::fs::MetadataExt;
     let me = std::fs::metadata("/proc/self")
         .map_err(|e| format!("the process check cannot read /proc: {e}"))?
@@ -556,22 +698,16 @@ fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
         if meta.uid() != me {
             continue;
         }
-        match std::fs::read_link(entry.path().join("cwd")) {
-            Ok(p) => folders.push(p),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => {
-                return Err(format!(
-                    "the process check cannot read the working folder of process {}: {e}",
-                    name.to_string_lossy()
-                ))
-            }
+        let read = std::fs::read_link(entry.path().join("cwd"));
+        if let Some(p) = cwd_of_process(read, &name.to_string_lossy(), skip_unreadable)? {
+            folders.push(p);
         }
     }
     Ok(folders)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn working_folders() -> Result<Vec<std::path::PathBuf>, String> {
+fn working_folders(_skip_unreadable: bool) -> Result<Vec<std::path::PathBuf>, String> {
     Err("this platform has no process check, so no early reclaim".to_string())
 }
 
@@ -600,17 +736,21 @@ mod tests {
         for d in [&sub, &sibling] {
             std::fs::create_dir_all(d).unwrap();
         }
-        assert_eq!(processes_in(&tree).unwrap(), 0, "nobody is in it yet");
+        assert_eq!(
+            processes_in_with(&tree, true).unwrap(),
+            0,
+            "nobody is in it yet"
+        );
         let mut in_sibling = sleeper(&sibling);
         assert_eq!(
-            processes_in(&tree).unwrap(),
+            processes_in_with(&tree, true).unwrap(),
             0,
             "a name that only starts alike is not inside"
         );
         let mut in_tree = sleeper(&tree);
         let mut in_sub = sleeper(&sub);
         assert_eq!(
-            processes_in(&tree).unwrap(),
+            processes_in_with(&tree, true).unwrap(),
             2,
             "the folder and a folder below it count"
         );
@@ -618,7 +758,7 @@ mod tests {
             let _ = c.kill();
             let _ = c.wait();
         }
-        assert_eq!(processes_in(&tree).unwrap(), 0, "after they end");
+        assert_eq!(processes_in_with(&tree, true).unwrap(), 0, "after they end");
     }
 
     /// N3 of the audit (REQ-4): a command that does not end within the limit is killed and the
@@ -694,6 +834,29 @@ mod tests {
         ] {
             assert!(!regenerable(&work), "{work}");
         }
+    }
+
+    /// C-873: a process of this user that `/proc` refuses is unproven for the product and skipped
+    /// only when a test asks; a process that is gone is no process either way.
+    #[test]
+    fn an_unreadable_working_folder_is_unproven_unless_a_test_skips_it() {
+        use std::io::{Error, ErrorKind};
+        use std::path::PathBuf;
+        let denied = || Err(Error::from(ErrorKind::PermissionDenied));
+        let gone = || Err(Error::from(ErrorKind::NotFound));
+        let seen = || Ok(PathBuf::from("/w/tree"));
+        let unproven = cwd_of_process(denied(), "1112", false).unwrap_err();
+        assert!(
+            unproven.contains("cannot read the working folder of process 1112"),
+            "{unproven}"
+        );
+        assert_eq!(cwd_of_process(denied(), "1112", true), Ok(None));
+        assert_eq!(cwd_of_process(gone(), "7", false), Ok(None));
+        assert_eq!(cwd_of_process(gone(), "7", true), Ok(None));
+        assert_eq!(
+            cwd_of_process(seen(), "9", false),
+            Ok(Some(PathBuf::from("/w/tree")))
+        );
     }
 
     #[test]

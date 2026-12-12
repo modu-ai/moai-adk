@@ -18,6 +18,8 @@ const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
 const S_C: &str = "cccccccc-0000-4000-8000-00000000000c";
+const S_D: &str = "dddddddd-0000-4000-8000-00000000000d";
+const S_E: &str = "eeeeeeee-0000-4000-8000-00000000000e";
 const PROFILE: &[u8] = b"{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"}}";
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -105,6 +107,43 @@ impl World {
 
     fn assign(&self, by: &str, card: &str, auditor: &str) -> Output {
         self.card(None, &["assign", card, "--auditor", auditor, "--by", by])
+    }
+
+    /// An empty commit on the current branch with a `Moai-Session` trailer; its full id.
+    fn commit_by(&self, trailer: &str) -> String {
+        let project = Path::new(&self.p);
+        let block = format!("Moai-Session: {trailer}");
+        git(
+            project,
+            &[
+                "commit",
+                "--allow-empty",
+                "-q",
+                "-m",
+                "a change",
+                "-m",
+                &block,
+            ],
+        );
+        git(project, &["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    /// A READY note of the card that names `head` and `base`, written by SQL as the review leaves it.
+    fn ready_note(&self, name: &str, base: &str, head: &str) {
+        let n: i64 = name.trim_start_matches("C-").parse().unwrap();
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        w.conn()
+            .execute(
+                "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
+                 VALUES (?1, 'report', 'agent-1', 'local', ?2, 1000)",
+                rusqlite::params![
+                    n,
+                    format!(
+                        "LANE-READY-INTEGRATION {name} head={head}\nbase={base}\nchecks passed"
+                    )
+                ],
+            )
+            .unwrap();
     }
 
     /// Runs `f` on a read-only handle to the ledger.
@@ -342,4 +381,110 @@ fn assign_rows_hold_the_auditor_and_the_caller_and_only_the_leader_writes_them()
     let (payload, _actor) = w.payload_of_last("card.audit_assigned");
     assert_eq!(payload["auditor"], json!(S_C), "{payload}");
     assert_eq!(payload["by"], json!("leader"), "{payload}");
+}
+
+// ---- assign_ and the commit authors of the review range (SPEC-20261209-auditor-auto-assign) ----
+
+/// AC-6 (REQ-6): `card assign` of a session that wrote a commit of the READY range (a trailer with a
+/// worktree key, a bare one, another spelling of either) is refused with `commit_author` and writes
+/// nothing; of a free non-author it writes one event as before.
+#[test]
+fn ac6_assign_of_a_commit_author_is_refused_and_a_free_non_author_is_assigned() {
+    let w = World::new();
+    let name = w.review_card();
+    let keyed = w.commit_by(&format!("{S_C}:0123456789ab"));
+    let head = w.commit_by(S_D);
+    w.ready_note(&name, &w.head, &head);
+    let before = w.events();
+    for who in [
+        S_C.to_string(),
+        format!("{S_C}:0123456789ab"),
+        S_D.to_string(),
+        S_D.to_uppercase(),
+        format!("{S_D}:ba9876543210"),
+    ] {
+        let message = refusal(&w.assign("leader", &name, &who));
+        assert!(message.contains("commit_author"), "{who}: {message}");
+        assert!(message.contains(&name), "{who}: {message}");
+        assert!(message.contains(&who), "{who}: {message}");
+        assert_eq!(w.events(), before, "{who}: an event was written");
+    }
+    assert_eq!(w.count("card.audit_assigned"), 0);
+    assert_ne!(keyed, head);
+
+    let written = result(&w.assign("leader", &name, S_E));
+    assert_eq!(written["written"], json!(true), "{written}");
+    assert!(written.get("warnings").is_none(), "{written}");
+    assert_eq!(w.count("card.audit_assigned"), 1);
+    let (payload, _actor) = w.payload_of_last("card.audit_assigned");
+    assert_eq!(payload["auditor"], json!(S_E), "{payload}");
+}
+
+/// AC-6 (REQ-2, REQ-6): a session the card was offered to is refused as an author although it
+/// never accepted and no reservation row names it (an offer is an event only).
+#[test]
+fn ac6_assign_of_a_session_the_card_was_offered_to_is_refused_as_author() {
+    let w = World::new();
+    let name = w.review_card();
+    let head = w.commit_by(S_D);
+    w.ready_note(&name, &w.head, &head);
+    let id: i64 = name.trim_start_matches("C-").parse().unwrap();
+    {
+        let l = ledger::open_write(w.home.path(), "demo").unwrap();
+        l.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES ('test-offer-1', 400, ?1, ?2, 'card.offer', ?3)",
+                rusqlite::params![S_D, id, json!({"holder": S_D, "to": S_E}).to_string()],
+            )
+            .unwrap();
+    }
+    let before = w.events();
+    for who in [
+        S_E.to_string(),
+        S_E.to_uppercase(),
+        format!("{S_E}:ba9876543210"),
+    ] {
+        let message = refusal(&w.assign("leader", &name, &who));
+        assert!(message.contains("offered"), "{who}: {message}");
+        assert!(message.contains("author"), "{who}: {message}");
+        assert_eq!(w.events(), before, "{who}: an event was written");
+    }
+    assert_eq!(w.count("card.audit_assigned"), 0);
+}
+
+/// AC-6 (REQ-6): a commit that is outside the READY range (before its base) does not make its
+/// author a refused auditor.
+#[test]
+fn ac6_a_commit_before_the_base_does_not_exclude_its_author() {
+    let w = World::new();
+    let name = w.review_card();
+    let early = w.commit_by(S_C);
+    let head = w.commit_by(S_D);
+    w.ready_note(&name, &early, &head);
+    result(&w.assign("leader", &name, S_C));
+    assert_eq!(w.count("card.audit_assigned"), 1);
+    let before = w.events();
+    let message = refusal(&w.assign("leader", &name, S_D));
+    assert!(message.contains("commit_author"), "{message}");
+    assert_eq!(w.events(), before);
+}
+
+/// AC-6 (REQ-6): a READY range whose commit authors cannot be read (a base that is no commit) does
+/// not refuse the assignment; the answer carries one warning that the authors were not checked.
+#[test]
+fn ac6_an_unreadable_range_warns_and_does_not_refuse() {
+    let w = World::new();
+    let name = w.review_card();
+    let head = w.commit_by(S_D);
+    w.ready_note(&name, "ffffffffffffffffffffffffffffffffffffffff", &head);
+    let written = result(&w.assign("leader", &name, S_D));
+    assert_eq!(written["written"], json!(true), "{written}");
+    let warnings = written["warnings"].as_array().expect("a warnings list");
+    assert_eq!(warnings.len(), 1, "{written}");
+    assert!(
+        warnings[0].as_str().unwrap().contains("not checked"),
+        "{written}"
+    );
+    assert_eq!(w.count("card.audit_assigned"), 1);
 }

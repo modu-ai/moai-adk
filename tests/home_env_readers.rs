@@ -24,8 +24,8 @@ type Call = (&'static str, &'static str, &'static str, usize);
 const EDGE_READS: &[Read] = &[
     ("src/hook_entry.rs", "env", 1),
     ("src/ledger/command.rs", "resolve_home", 1),
-    ("src/main.rs", "main", 1),
     ("src/main.rs", "run_internal_classified", 6),
+    ("src/main.rs", "run_program", 1),
     ("src/ops/baseline_inventory.rs", "run", 1),
     ("src/ops/bin_names_apply.rs", "run", 1),
     ("src/ops/bin_names_plan.rs", "run", 1),

@@ -186,7 +186,7 @@ fn work_route_delegates_plan_impl_and_docs_in_turn() {
         &[
             "Whenever you start a background run or begin to wait (for an agent, a check or the leader's message), first write one line: what is running, what you wait for and what comes next.",
             "## When a step stops",
-            "the leader sends `REPAIR <card> fail head=<head>` after a first FAIL",
+            "answers a `card.verdict` event with `verdict: \"fail\"` on a card you wrote, after a first FAIL",
             "A lane hands each card's plan, implementation and documents to the base agents in turn with the host's agent tool; do not do them yourself when the agents are installed.",
             "then `moai-impl` for each planned change one at a time",
             "They work in this worktree (`moai-impl` sets `isolation: none`)",

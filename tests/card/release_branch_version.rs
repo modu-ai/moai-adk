@@ -1,5 +1,7 @@
 //! SPEC-20261125-headver-weekly-release AC-3 and AC-4: the release workflow names a release
-//! `release/v{head}.{yearweek}.{n}`. These tests take the plan script and the verify script out
+//! `release/v{head}.{yearweek}.{n}`; `{yearweek}` is the ISO week of the push's own UTC date
+//! (SPEC-20261208-headver-build-week AC-2 and AC-5, which replaces the earlier next-Monday week).
+//! These tests take the plan script and the verify script out
 //! of `.github/workflows/release.yml` and run them in temporary git repositories and folders
 //! with a fixed clock, so the real HOME, the network and the real repository are never touched.
 //! The week arithmetic of the plan script (plain integer math, because the date commands of
@@ -8,6 +10,7 @@
 #![cfg(unix)]
 
 use crate::common::CleanEnv;
+use crate::github_yaml_read::{read, Yaml};
 use moai_cli::headver;
 use std::{
     collections::HashMap,
@@ -26,7 +29,22 @@ fn repo_text(relative: &str) -> String {
 }
 
 static WORKFLOW: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflows/release.yml"));
-static CI: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflows/ci.yml"));
+/// The reusable workflow the release workflow calls for its checks; the release workflow pins
+/// every action to the same commit it pins.
+static CANDIDATE_TARGET: LazyLock<String> =
+    LazyLock::new(|| repo_text(".github/workflows/candidate-target.yml"));
+/// The two artifact actions of the v3 archives and the commits their tags name (read with
+/// `gh api` on 2026-12-07: upload-artifact v7.0.2, download-artifact v8.0.2).
+const ARTIFACT_PINS: [(&str, &str); 2] = [
+    (
+        "actions/upload-artifact",
+        "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    ),
+    (
+        "actions/download-artifact",
+        "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    ),
+];
 const NUMBER_STEP: &str = "Number the release";
 const VERIFY_STEP: &str = "Binaries, tag and release note agree";
 
@@ -130,11 +148,9 @@ fn noon(y: i64, m: i64, d: i64) -> i64 {
     days(y, m, d) * 86_400 + 12 * 3600
 }
 
-/// The yearweek of the next Monday after `epoch`, by the library's ISO week code.
+/// The yearweek of the UTC date of `epoch`, by the library's ISO week code.
 fn library_yearweek(epoch: i64) -> String {
-    let day = epoch.div_euclid(86_400);
-    let weekday = (day + 3).rem_euclid(7) + 1;
-    let (y, m, d) = headver::civil_from_days(day + 8 - weekday);
+    let (y, m, d) = headver::civil_from_days(epoch.div_euclid(86_400));
     format!("{:04}", headver::yearweek(y, m, d))
 }
 
@@ -197,12 +213,33 @@ fn plan_with(
     }
 }
 
-/// REQ-5: the first release of a head and week is serial 0, and the week is the next Monday's.
+/// REQ-5 and REQ-6: the first release of a head and week is serial 0, the next one is 1, and the
+/// week is the one of the push's own date.
 #[test]
-fn a_push_names_the_next_mondays_week_with_serial_zero() {
+fn a_push_names_its_own_week_with_serial_zero() {
+    // Tuesday 2026-12-08 is in ISO week 2650.
+    let tuesday = repo(Some("4\n"));
+    let run = plan(
+        &tuesday,
+        "release/v4.2650.0",
+        &tuesday.sha,
+        noon(2026, 12, 8),
+    );
+    assert!(run.ok, "{}", run.stderr);
+    assert_eq!(run.outputs["tag"], "moai-adk-v4.2650.0");
+    git(&tuesday.dir, &["tag", "moai-adk-v4.2650.0"]);
+    let second = plan(
+        &tuesday,
+        "release/v4.2650.1",
+        &tuesday.sha,
+        noon(2026, 12, 8),
+    );
+    assert!(second.ok, "{}", second.stderr);
+    assert_eq!(second.outputs["version"], "4.2650.1");
+
     let r = repo(Some("4\n"));
-    // Wednesday 2026-11-25 is ISO week 2648; the next Monday, 2026-11-30, opens week 2649.
-    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 11, 25));
+    // Wednesday 2026-12-02 is in ISO week 2649.
+    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 12, 2));
     assert!(run.ok, "{}", run.stderr);
     for (key, want) in [
         ("version", "4.2649.0"),
@@ -210,46 +247,41 @@ fn a_push_names_the_next_mondays_week_with_serial_zero() {
         ("head", "4"),
         ("yearweek", "2649"),
         ("serial", "0"),
-        ("prerelease", "false"),
     ] {
         assert_eq!(run.outputs[key], want, "{key}: {:?}", run.outputs);
     }
     assert_eq!(run.outputs["sha"], r.sha);
-    assert_eq!(run.outputs["epoch"], noon(2026, 11, 25).to_string());
-    // A release candidate is the same version on a `release/rc/` branch, marked a pre-release.
-    let rc = plan(&r, "release/rc/v4.2649.0", &r.sha, noon(2026, 11, 25));
-    assert!(rc.ok, "{}", rc.stderr);
-    assert_eq!(rc.outputs["version"], "4.2649.0");
-    assert_eq!(rc.outputs["tag"], "moai-adk-v4.2649.0");
-    assert_eq!(rc.outputs["prerelease"], "true");
+    assert_eq!(run.outputs["epoch"], noon(2026, 12, 2).to_string());
+    // There is no pre-release mark any more: the plan writes no such output.
+    assert!(!run.outputs.contains_key("prerelease"), "{:?}", run.outputs);
     // The head comes from HEADVER: a repository at head 12 plans 12.2649.0.
     let twelve = repo(Some("12\n"));
     let run = plan(
         &twelve,
         "release/v12.2649.0",
         &twelve.sha,
-        noon(2026, 11, 25),
+        noon(2026, 12, 2),
     );
     assert!(run.ok, "{}", run.stderr);
     assert_eq!(run.outputs["version"], "12.2649.0");
 }
 
-/// REQ-5 and the year boundary of the SPEC: the week comes from the Monday's ISO week-year.
-/// Literals: Monday 2026-12-28 opens 2653, Monday 2027-01-04 opens 2701.
+/// REQ-5 and the year boundary of the SPEC: the week and its year are the ISO ones of the push's
+/// date. Literals: Monday 2026-12-28 and Sunday 2027-01-03 are in 2653, Monday 2027-01-04 in 2701.
 #[test]
 fn the_release_week_follows_the_iso_week_year_at_a_year_boundary() {
     let r = repo(Some("4\n"));
     for (y, m, d, week) in [
-        (2026, 12, 24, "2653"), // Thursday: the next Monday is 2026-12-28
-        (2026, 12, 27, "2653"), // Sunday: the next Monday is 2026-12-28
-        (2026, 12, 28, "2701"), // Monday: the next Monday is 2027-01-04, never the same day
-        (2026, 12, 30, "2701"),
-        (2027, 1, 3, "2701"), // Sunday of week 2653
-        (2027, 1, 4, "2702"),
-        (2025, 12, 22, "2601"), // the next Monday, 2025-12-29, is ISO week 1 of 2026
-        (2025, 12, 29, "2602"),
-        (2026, 11, 29, "2649"), // Sunday
-        (2026, 11, 30, "2650"), // Monday
+        (2026, 12, 24, "2652"), // Thursday
+        (2026, 12, 27, "2652"), // Sunday
+        (2026, 12, 28, "2653"), // Monday: a push on a Monday names the week it opens
+        (2026, 12, 30, "2653"),
+        (2027, 1, 3, "2653"), // Sunday: still the 53rd week of 2026
+        (2027, 1, 4, "2701"),
+        (2025, 12, 22, "2552"),
+        (2025, 12, 29, "2601"), // already ISO week 1 of 2026
+        (2026, 11, 29, "2648"), // Sunday
+        (2026, 11, 30, "2649"), // Monday
     ] {
         let name = format!("release/v4.{week}.0");
         let run = plan(&r, &name, &r.sha, noon(y, m, d));
@@ -309,7 +341,7 @@ fn the_script_agrees_with_headver_yearweek_over_a_table_of_days() {
 #[test]
 fn the_serial_is_the_lowest_one_no_tag_uses() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     for tag in [
         "moai-adk-v4.2648.0",
         "moai-adk-v5.2649.0",
@@ -335,6 +367,45 @@ fn the_serial_is_the_lowest_one_no_tag_uses() {
     assert!(!plan(&r, "release/v4.2649.2", &r.sha, clock).ok);
 }
 
+/// SPEC-20261208-headver-build-week REQ-14: `CLAUDE.md` states the development form, the release
+/// week and the branch name of the SPEC in Flow 8 and in its HeadVer section.
+#[test]
+fn claude_md_states_the_build_week_rule_in_flow_8_and_the_headver_section() {
+    let text = repo_text("CLAUDE.md");
+    let flow = text
+        .lines()
+        .find(|l| l.starts_with("8. Release."))
+        .expect("Flow 8 is one line that starts with `8. Release.`");
+    let section = text
+        .split_once("\n## Development build versions (HeadVer)\n")
+        .expect("the HeadVer section")
+        .1
+        .split("\n## ")
+        .next()
+        .unwrap();
+    for want in [
+        "`release/v{head}.{yearweek}.{n}`",
+        "ISO week of the push's UTC date",
+        "starts at `.0`",
+        "SPEC-20261208-headver-build-week",
+    ] {
+        assert!(flow.contains(want), "Flow 8 does not say {want:?}: {flow}");
+    }
+    for want in [
+        "`{head}.{yearweek}.0-dev+{build}`",
+        "`release/v{head}.{yearweek}.{n}`",
+        "ISO week of the push's UTC date",
+        "starts at `.0`",
+        "SPEC-20261208-headver-build-week",
+    ] {
+        assert!(
+            section.contains(want),
+            "the HeadVer section does not say {want:?}: {section}"
+        );
+    }
+    assert!(!text.to_lowercase().contains("next monday"));
+}
+
 /// REQ-5: tags of another family, or of another shape of name that merely contains the prefix,
 /// never block the plan.
 #[test]
@@ -349,7 +420,7 @@ fn tags_of_other_families_do_not_block_the_plan() {
     ] {
         git(&r.dir, &["tag", tag]);
     }
-    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 11, 25));
+    let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 12, 2));
     assert!(run.ok, "{}", run.stderr);
     assert_eq!(run.outputs["tag"], "moai-adk-v4.2649.0");
 }
@@ -392,7 +463,7 @@ fn a_malformed_tag_of_the_same_week_stops_the_plan() {
     ] {
         let r = repo(Some("4\n"));
         git(&r.dir, &["tag", bad]);
-        let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 11, 25));
+        let run = plan(&r, "release/v4.2649.0", &r.sha, noon(2026, 12, 2));
         assert!(!run.ok, "{bad} was skipped");
         assert!(run.stderr.contains(bad), "{bad}: {}", run.stderr);
     }
@@ -403,14 +474,13 @@ fn a_malformed_tag_of_the_same_week_stops_the_plan() {
 #[test]
 fn a_name_that_spells_another_version_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     for name in [
         "release/v5.2649.0", // head is not the HEADVER head
         "release/v3.2649.0",
-        "release/v4.2648.0",    // this week, not the next Monday's
-        "release/v4.2650.0",    // two weeks on
-        "release/v4.2649.1",    // a serial no tag precedes
-        "release/rc/v4.2650.0", // the rc shape is held to the same rule
+        "release/v4.2648.0", // the week before
+        "release/v4.2650.0", // the next Monday's week, the earlier rule
+        "release/v4.2649.1", // a serial no tag precedes
     ] {
         let run = plan(&r, name, &r.sha, clock);
         assert!(!run.ok, "{name} was accepted");
@@ -428,11 +498,37 @@ fn a_name_that_spells_another_version_is_refused() {
     }
 }
 
+/// The release candidate form `release/rc/v{head}.{yearweek}.{n}` is gone: the plan refuses it at
+/// the shape check, even when it spells the very version the release should have, and names the
+/// one shape that is left.
+#[test]
+fn a_release_candidate_branch_is_refused() {
+    let r = repo(Some("4\n"));
+    let clock = noon(2026, 12, 2);
+    // The same name without `rc/` is accepted at this clock, so only the shape differs.
+    assert!(plan(&r, "release/v4.2649.0", &r.sha, clock).ok);
+    for name in ["release/rc/v4.2649.0", "release/rc/v4.2650.0"] {
+        let run = plan(&r, name, &r.sha, clock);
+        assert!(!run.ok, "{name} was accepted");
+        assert!(
+            run.stderr
+                .contains("the branch must be release/v{head}.{yearweek}.{n}"),
+            "{name}: {}",
+            run.stderr
+        );
+        assert!(
+            run.outputs.is_empty(),
+            "{name} wrote outputs: {:?}",
+            run.outputs
+        );
+    }
+}
+
 /// REQ-6: the earlier `release/<40 hex>` shape and every other shape is refused.
 #[test]
 fn the_earlier_and_other_shapes_are_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     let hex = r.sha.clone();
     let mut names = vec![
         format!("release/{hex}"),
@@ -478,7 +574,7 @@ fn the_earlier_and_other_shapes_are_refused() {
 #[test]
 fn a_commit_outside_the_remote_next_branch_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     let first = r.sha.clone();
     fs::write(r.dir.join("more.txt"), "y\n").unwrap();
     git(&r.dir, &["add", "-A"]);
@@ -522,7 +618,7 @@ fn a_commit_outside_the_remote_next_branch_is_refused() {
 #[test]
 fn a_pushed_commit_that_is_not_a_full_commit_id_is_refused() {
     let r = repo(Some("4\n"));
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     let upper = r.sha.to_uppercase();
     for pushed in [&r.sha[..12], upper.as_str(), "", "HEAD"] {
         let run = plan(&r, "release/v4.2649.0", pushed, clock);
@@ -533,7 +629,7 @@ fn a_pushed_commit_that_is_not_a_full_commit_id_is_refused() {
 /// REQ-5: the head is the one line of HEADVER, 0 to 9999, no sign, no leading zero.
 #[test]
 fn the_head_file_must_hold_one_head() {
-    let clock = noon(2026, 11, 25);
+    let clock = noon(2026, 12, 2);
     for (text, name, ok) in [
         (Some("0\n"), "release/v0.2649.0", true),
         (Some("9999\r\n"), "release/v9999.2649.0", true),
@@ -551,26 +647,38 @@ fn the_head_file_must_hold_one_head() {
     }
 }
 
-/// Fake `moai-cli` and `moai` that print the given two `--version` lines.
-fn fake_binaries(dir: &Path, first: &str, second: &str) {
+/// The legs of the build matrix as `(target, binary file name)`: the binary is `moai` on Linux
+/// and macOS and `moai.exe` on Windows.
+const TARGETS: [(&str, &str); 3] = [
+    ("linux-x86_64", "moai"),
+    ("macos-arm64", "moai"),
+    ("windows-x86_64", "moai.exe"),
+];
+
+/// A fake binary named `exe` that prints the given two `--version` lines.
+fn fake_binaries(dir: &Path, exe: &str, first: &str, second: &str) {
     let bin = dir.join("target/release");
     fs::create_dir_all(&bin).unwrap();
-    for name in ["moai-cli", "moai"] {
-        let path = bin.join(name);
-        fs::write(
-            &path,
-            format!("#!/bin/sh\nprintf '%s\\n' '{first}'\nprintf '%s\\n' '{second}'\n"),
-        )
-        .unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let path = bin.join(exe);
+    fs::write(
+        &path,
+        format!("#!/bin/sh\nprintf '%s\\n' '{first}'\nprintf '%s\\n' '{second}'\n"),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 struct Verify {
     ok: bool,
     stderr: String,
     summary: String,
+}
+
+/// The matrix leg a verification runs for.
+struct Leg<'a> {
+    target: &'a str,
+    exe: &'a str,
 }
 
 fn verify(
@@ -580,8 +688,13 @@ fn verify(
     serial: &str,
     tag: &str,
     branch: &str,
+    target: (&str, &str),
 ) -> Verify {
-    verify_with(first, second, version, serial, tag, branch, "false")
+    let leg = Leg {
+        target: target.0,
+        exe: target.1,
+    };
+    verify_with(first, second, version, serial, tag, branch, &leg)
 }
 
 fn verify_with(
@@ -591,11 +704,11 @@ fn verify_with(
     serial: &str,
     tag: &str,
     branch: &str,
-    prerelease: &str,
+    leg: &Leg,
 ) -> Verify {
     let tmp = TempDir::new().unwrap();
     let dir = fs::canonicalize(tmp.path()).unwrap();
-    fake_binaries(&dir, first, second);
+    fake_binaries(&dir, leg.exe, first, second);
     let script = dir.join("verify.sh");
     fs::write(&script, step_script(VERIFY_STEP)).unwrap();
     let summary = dir.join("summary.md");
@@ -610,8 +723,9 @@ fn verify_with(
         .env("SERIAL", serial)
         .env("TAG", tag)
         .env("SHA", "a".repeat(40))
-        .env("PRERELEASE", prerelease)
         .env("REF_NAME", branch)
+        .env("TARGET", leg.target)
+        .env("EXE", leg.exe)
         .env("GITHUB_STEP_SUMMARY", &summary)
         .output()
         .unwrap();
@@ -624,10 +738,17 @@ fn verify_with(
 
 const RELEASE_LINE: &str = "release build 0 (MOAI_RELEASE_VERSION), built 2026-11-25 UTC (ISO week 2026-W48), package 2026.11.0-rc.1";
 
-/// REQ-8 and REQ-9: the build job writes the release note only when both binaries and the tag
-/// spell the version.
+/// REQ-8 and REQ-9: the build job writes the release note only when the binary and the tag spell
+/// the version, on every target leg of the matrix (`moai` on Linux and macOS, `moai.exe` on
+/// Windows).
 #[test]
 fn the_build_job_checks_both_lines_and_the_tag() {
+    for target in TARGETS {
+        build_job_checks_both_lines_and_the_tag_on(target);
+    }
+}
+
+fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str)) {
     let good = verify(
         "moai-cli 4.2649.0 (rust)",
         RELEASE_LINE,
@@ -635,29 +756,33 @@ fn the_build_job_checks_both_lines_and_the_tag() {
         "0",
         "moai-adk-v4.2649.0",
         "release/v4.2649.0",
+        target,
     );
-    assert!(good.ok, "{}", good.stderr);
+    assert!(good.ok, "{target:?}: {}", good.stderr);
     for text in [
-        "## Release note: moai-adk-v4.2649.0",
+        format!("## Release note: moai-adk-v4.2649.0 ({})", target.0).as_str(),
         "- version: 4.2649.0",
         "- serial: 0",
-        "- pre-release: no",
     ] {
         assert!(good.summary.contains(text), "{text}: {}", good.summary);
     }
-    // The `moai` binary may say `moai` and the release candidate branch is accepted.
-    let rc = verify_with(
+    // The note has no pre-release line any more.
+    assert!(
+        !good.summary.contains("pre-release"),
+        "the note names a pre-release: {}",
+        good.summary
+    );
+    // The first line of the binary may say `moai` instead of `moai-cli`.
+    let moai = verify(
         "moai 4.2649.0 (rust)",
         RELEASE_LINE,
         "4.2649.0",
         "0",
         "moai-adk-v4.2649.0",
-        "release/rc/v4.2649.0",
-        "true",
+        "release/v4.2649.0",
+        target,
     );
-    assert!(rc.ok, "{}", rc.stderr);
-    // A candidate's note says it is a pre-release.
-    assert!(rc.summary.contains("- pre-release: yes"), "{}", rc.summary);
+    assert!(moai.ok, "{target:?}: {}", moai.stderr);
 
     let bad: Vec<(&str, &str, &str, &str, &str, &str)> = vec![
         // The first line carries another version, a suffix, or the wrong generation mark.
@@ -767,12 +892,21 @@ fn the_build_job_checks_both_lines_and_the_tag() {
             "moai-adk-v4.2649.0",
             "release/4.2649.0",
         ),
+        // The release candidate branch no longer passes, even when it spells the version.
+        (
+            "moai-cli 4.2649.0 (rust)",
+            RELEASE_LINE,
+            "4.2649.0",
+            "0",
+            "moai-adk-v4.2649.0",
+            "release/rc/v4.2649.0",
+        ),
     ];
     for (first, second, version, serial, tag, branch) in bad {
-        let run = verify(first, second, version, serial, tag, branch);
+        let run = verify(first, second, version, serial, tag, branch, target);
         assert!(
             !run.ok,
-            "{first:?} / {second:?} / {tag} / {serial} / {branch} passed"
+            "{target:?}: {first:?} / {second:?} / {tag} / {serial} / {branch} passed"
         );
         assert!(
             !run.summary.contains("Release note"),
@@ -795,8 +929,9 @@ fn the_build_job_checks_both_lines_and_the_tag() {
         .env("SERIAL", "0")
         .env("TAG", "moai-adk-v4.2649.0")
         .env("SHA", "a".repeat(40))
-        .env("PRERELEASE", "false")
         .env("REF_NAME", "release/v4.2649.0")
+        .env("TARGET", target.0)
+        .env("EXE", target.1)
         .env("GITHUB_STEP_SUMMARY", dir.join("summary.md"))
         .output()
         .unwrap();
@@ -834,7 +969,8 @@ fn the_workflow_publishes_nothing() {
     ] {
         assert!(!code.contains(text), "{text}");
     }
-    // Every permissions block is `contents: read` and nothing else.
+    // Every permissions block is `contents: read` and nothing else; the aggregate job holds an
+    // empty token (`permissions: {}`).
     let mut blocks = 0;
     let lines: Vec<&str> = WORKFLOW.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -843,7 +979,18 @@ fn the_workflow_publishes_nothing() {
             assert_eq!(lines[i + 1].trim(), "contents: read", "line {}", i + 1);
         }
     }
-    assert_eq!(blocks, 3, "the workflow and its two jobs");
+    assert_eq!(
+        blocks, 7,
+        "the workflow, the plan, the three checks, the build and the v3 checksums"
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.trim() == "permissions: {}")
+            .count(),
+        1,
+        "the aggregate job holds an empty token"
+    );
     assert!(!code.contains("write"), "no write permission or step");
     for script in all_scripts() {
         for word in [
@@ -884,7 +1031,7 @@ fn the_workflow_publishes_nothing() {
             "{var} is set"
         );
     }
-    // Every action is pinned to a full commit id, the one ci.yml uses.
+    // Every action is pinned to a full commit id, the one candidate-target.yml uses.
     let mut uses = 0;
     for line in WORKFLOW
         .lines()
@@ -896,9 +1043,13 @@ fn the_workflow_publishes_nothing() {
             sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
             "{spec}"
         );
+        // The two artifact actions that keep the v3 archives (SPEC-20261207-upgrade-path-v3,
+        // user decision 2026-12-07) are the only actions this file pins on its own; each SHA is
+        // the commit its tag names, read with `gh api` on 2026-12-07.
+        let artifact_pin = ARTIFACT_PINS.contains(&(action, sha));
         assert!(
-            CI.contains(&format!("{action}@{sha}")),
-            "ci.yml does not pin {spec}"
+            artifact_pin || CANDIDATE_TARGET.contains(&format!("{action}@{sha}")),
+            "candidate-target.yml does not pin {spec}"
         );
         uses += 1;
     }
@@ -920,7 +1071,6 @@ fn the_jobs_keep_their_settings() {
         "secrets:",
         "GITHUB_TOKEN",
         "id-token",
-        "upload-artifact",
         "attest",
         "gh release",
         "gh api",
@@ -928,7 +1078,42 @@ fn the_jobs_keep_their_settings() {
     ] {
         assert!(!code.contains(word), "the workflow holds {word:?}");
     }
-    let (plan_job, build_job) = code.split_once("\n  build:\n").expect("a build job");
+    // The v3 archives are kept as workflow artifacts (SPEC-20261207-upgrade-path-v3, user
+    // decision 2026-12-07): the artifact actions appear only as their two pinned `uses` lines,
+    // three uploads (the v3 archive and the installer archive of each build leg, and the joined
+    // v3 set; SPEC-20261209-release-install-archives) and one download.
+    for (action, sha) in ARTIFACT_PINS {
+        let wanted = format!("uses: {action}@{sha} ");
+        let found = code.matches(&wanted).count();
+        let want = if action.ends_with("upload-artifact") {
+            3
+        } else {
+            1
+        };
+        assert_eq!(
+            found, want,
+            "{action} is used {found} times, expected {want}"
+        );
+    }
+    assert_eq!(
+        code.matches("upload-artifact").count(),
+        3,
+        "upload-artifact appears outside its three pinned uses lines"
+    );
+    // Each upload keeps its artifact for seven days at most (leader order 2026-12-07): the
+    // archives are a check copy for the person who publishes, not a store.
+    assert_eq!(
+        code.matches("retention-days: 7\n").count(),
+        3,
+        "each upload-artifact step keeps its files 7 days"
+    );
+    assert_eq!(
+        code.matches("retention-days").count(),
+        3,
+        "a retention-days line other than the three 7-day ones"
+    );
+    let (plan_job, rest) = code.split_once("\n  build:\n").expect("a build job");
+    let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
     assert!(plan_job.contains("\n  plan:\n"), "a plan job");
     // Every checkout keeps no credential; the plan reads every tag of the clone it checks out.
     assert_eq!(code.matches("uses: actions/checkout@").count(), 2);
@@ -941,13 +1126,32 @@ fn the_jobs_keep_their_settings() {
         plan_job.contains("fetch-depth: 0"),
         "the plan reads the history"
     );
-    // The build waits for the plan, builds the commit the plan checked and takes its clock reading.
-    assert!(build_job.contains("needs: plan"));
+    // The build waits for the plan and the three target checks, runs on each matrix leg's runner,
+    // builds the commit the plan checked and takes its clock reading.
+    assert!(build_job
+        .contains("needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64]"));
+    assert!(build_job.contains("runs-on: ${{ matrix.runner }}"));
+    for (target, exe) in TARGETS {
+        let leg = build_job
+            .split(&format!("- target: {target}\n"))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no matrix leg {target}"));
+        assert!(
+            leg.lines()
+                .take(2)
+                .any(|l| l.trim() == format!("exe: {exe}")),
+            "the leg {target} does not name the binary {exe}"
+        );
+    }
     assert!(build_job.contains("ref: ${{ needs.plan.outputs.sha }}"));
     assert!(build_job.contains("SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}"));
-    // Both jobs run their scripts under bash.
-    assert_eq!(code.matches("shell: bash").count(), 2);
-    assert!(plan_job.contains("shell: bash") && build_job.contains("shell: bash"));
+    // Every job that runs a script runs it under bash.
+    assert_eq!(code.matches("shell: bash").count(), 4);
+    assert!(
+        plan_job.contains("shell: bash")
+            && build_job.contains("shell: bash")
+            && ci_job.contains("shell: bash")
+    );
 }
 
 /// SPEC-20261121-moai-name REQ-25: the tag family the plan script names, the `TAG_PREFIX` of
@@ -990,6 +1194,172 @@ fn the_install_scripts_and_the_release_plan_name_one_tag_family() {
         assert!(
             !text.contains(&earlier),
             "{name} still spells the earlier tag family"
+        );
+    }
+}
+
+// ---- the three target checks run side by side (SPEC-20261209-release-install-archives AC-9) ----
+
+/// The three target check jobs of the release run.
+const CHECK_JOBS: [&str; 3] = [
+    "check-linux-x86_64",
+    "check-macos-arm64",
+    "check-windows-x86_64",
+];
+
+/// The jobs a job's `needs` names: none, a single name or a list.
+fn needed_jobs(job: &Yaml) -> Result<Vec<String>, String> {
+    match job.get("needs") {
+        None => Ok(Vec::new()),
+        Some(Yaml::Str(one)) => Ok(vec![one.clone()]),
+        Some(Yaml::Seq(items)) => items
+            .iter()
+            .map(|item| {
+                item.str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("a `needs` item is not a job name: {item:?}"))
+            })
+            .collect(),
+        Some(other) => Err(format!("`needs` is {other:?}")),
+    }
+}
+
+/// The judge of AC-9 over the text of `release.yml`: no check job waits for another check job,
+/// the build matrix keeps `fail-fast: false` and no `fail-fast: true` stands anywhere, and the
+/// aggregate job still runs when a job failed or was skipped. It reads the text it is given, so a
+/// test can hand it a changed copy held in memory.
+fn parallel_checks_judge(text: &str) -> Result<(), String> {
+    let flow = read(text).map_err(|e| format!("release.yml is not readable: {e}"))?;
+    let jobs = flow
+        .get("jobs")
+        .and_then(Yaml::map)
+        .ok_or("release.yml has no jobs")?;
+    for name in CHECK_JOBS {
+        let job = jobs
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, job)| job)
+            .ok_or_else(|| format!("no job {name}"))?;
+        for need in needed_jobs(job)? {
+            if CHECK_JOBS.contains(&need.as_str()) {
+                return Err(format!("{name} waits for {need}"));
+            }
+        }
+    }
+    let find = |name: &str| {
+        jobs.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, job)| job)
+            .ok_or_else(|| format!("no job {name}"))
+    };
+    let fail_fast = find("build")?
+        .get("strategy")
+        .and_then(|s| s.get("fail-fast"));
+    if fail_fast != Some(&Yaml::Bool(false)) {
+        return Err(format!(
+            "the build matrix does not keep `fail-fast: false`: {fail_fast:?}"
+        ));
+    }
+    if let Some(line) = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .find(|l| l.contains("fail-fast: true"))
+    {
+        return Err(format!("the workflow holds `fail-fast: true`: {line}"));
+    }
+    let ci_if = find("ci")?.get("if").and_then(Yaml::str);
+    if ci_if != Some("${{ !cancelled() }}") {
+        return Err(format!(
+            "the aggregate job `ci` does not run on `!cancelled()`: {ci_if:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// `text` with the one place `from` replaced by `to`; the copy must differ, so a mutant that
+/// matched nothing fails the test instead of passing it.
+fn mutated(text: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        text.matches(from).count(),
+        1,
+        "{from:?} is not in the text once"
+    );
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn parallel_checks_hold_in_the_release_workflow() {
+    assert_eq!(parallel_checks_judge(&WORKFLOW), Ok(()));
+    // A comment that names the retired setting is not a setting.
+    let commented = format!("{}\n# fail-fast: true was never used\n", *WORKFLOW);
+    assert_eq!(parallel_checks_judge(&commented), Ok(()));
+}
+
+#[test]
+fn parallel_checks_refuse_a_check_that_waits_for_another_check() {
+    // A single name, a list that adds one, and the plan kept in the list.
+    for (job, from, to, waits_for) in [
+        (
+            "check-macos-arm64",
+            "    name: release / check / macos-arm64\n    needs: plan\n",
+            "    name: release / check / macos-arm64\n    needs: check-linux-x86_64\n",
+            "check-linux-x86_64",
+        ),
+        (
+            "check-windows-x86_64",
+            "    name: release / check / windows-x86_64\n    needs: plan\n",
+            "    name: release / check / windows-x86_64\n    needs: [plan, check-macos-arm64]\n",
+            "check-macos-arm64",
+        ),
+        (
+            "check-linux-x86_64",
+            "    name: release / check / linux-x86_64\n    needs: plan\n",
+            "    name: release / check / linux-x86_64\n    needs: [plan, check-windows-x86_64]\n",
+            "check-windows-x86_64",
+        ),
+    ] {
+        let text = mutated(&WORKFLOW, from, to);
+        assert_eq!(
+            parallel_checks_judge(&text),
+            Err(format!("{job} waits for {waits_for}"))
+        );
+    }
+}
+
+#[test]
+fn parallel_checks_refuse_a_build_matrix_that_cancels_its_legs() {
+    let flip = mutated(
+        &WORKFLOW,
+        "      fail-fast: false\n",
+        "      fail-fast: true\n",
+    );
+    let err = parallel_checks_judge(&flip).unwrap_err();
+    assert!(err.contains("does not keep `fail-fast: false`"), "{err}");
+    // Dropping the line leaves the default, which cancels the other legs.
+    let dropped = mutated(&WORKFLOW, "      fail-fast: false\n", "");
+    let err = parallel_checks_judge(&dropped).unwrap_err();
+    assert!(err.contains("does not keep `fail-fast: false`"), "{err}");
+    // A second `fail-fast: true` elsewhere is refused by its text, with the false kept.
+    let extra = format!(
+        "{}\n# end\n  extra:\n    strategy:\n      fail-fast: true\n",
+        *WORKFLOW
+    );
+    let err = parallel_checks_judge(&extra).unwrap_err();
+    assert!(err.contains("holds `fail-fast: true`"), "{err}");
+}
+
+#[test]
+fn parallel_checks_refuse_an_aggregate_that_is_skipped_on_failure() {
+    for to in [
+        "    if: ${{ success() }}\n",
+        "    if: ${{ always() }}\n",
+        "",
+    ] {
+        let text = mutated(&WORKFLOW, "    if: ${{ !cancelled() }}\n", to);
+        let err = parallel_checks_judge(&text).unwrap_err();
+        assert!(
+            err.contains("does not run on `!cancelled()`"),
+            "{to:?}: {err}"
         );
     }
 }

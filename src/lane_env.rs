@@ -205,7 +205,7 @@ pub fn folder_name(common: &Path, worktree: &Path) -> Result<String, String> {
 
 /// One git call in `cwd` (environment scrubbed, #2043); its trimmed stdout.
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(args).current_dir(cwd);
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
@@ -490,9 +490,12 @@ mod tests {
         let text = render("a", &e);
         assert!(text.contains("unset CARGO_TARGET_DIR\n"));
         assert!(!text.contains("export CARGO_TARGET_DIR"));
-        assert!(text.contains(
-            "# CARGO_TARGET_DIR: unset, cargo builds in this worktree's own target/ (/h/it's here/repo-a/target)\n"
-        ));
+        // The comment names the own build folder as the render joins it onto the worktree,
+        // with the platform's own separator.
+        let own = e.worktree.join("target").display().to_string();
+        assert!(text.contains(&format!(
+            "# CARGO_TARGET_DIR: unset, cargo builds in this worktree's own target/ ({own})\n"
+        )));
         assert!(text.contains("export CARGO_HOME='/b/it'\\''s/cargo'\n"));
         assert_eq!(text.matches("export CARGO_INCREMENTAL=0\n").count(), 1);
         for line in text.lines() {

@@ -15,9 +15,11 @@
 //! [`HostConnector`] the caller hands in: `src/ledger` never reaches a host. The holder is
 //! checked before the host is asked, so a refused caller causes no request.
 
+use super::auditor_candidates;
 use super::command::{actor, open_for_write, ABSENT_HINT};
 use super::dispatch::{checked_scope, reservation_json, DEFAULT_LEASE_SECS};
 use super::input::{self, CardRef};
+use super::land;
 use super::landed;
 use super::note_terms;
 use super::spec_link;
@@ -379,7 +381,9 @@ pub fn note_at(
     }
     // SPEC-20261124-ready-receipt-gate: a READY or REPAIRED note needs the PASS receipt of its
     // head, and nothing is written without it.
-    super::ready_receipt::check_note(project, &input::card_name(card_id), text)?;
+    // Its warnings (a rerun receipt that skipped a test group) go in the answer; none refuses.
+    let receipt_warnings =
+        super::ready_receipt::check_note_warned(project, &input::card_name(card_id), text)?;
     // SPEC-20261124-lane-leftovers: the same notes carry one `leftovers:` line.
     super::ready_leftovers::check_note(&input::card_name(card_id), text)?;
     let hand_back_head = match super::ready_receipt::marker_head(text, &input::card_name(card_id)) {
@@ -416,7 +420,9 @@ pub fn note_at(
     });
     // The times the text names, against the server clock the note was stamped with: a hand-typed
     // time that is hours off or still has an `x` is called out; the note is kept whatever it finds.
-    answer["warnings"] = json!(input::time_warnings(text, note.created_at));
+    let mut warnings = input::time_warnings(text, note.created_at);
+    warnings.extend(receipt_warnings);
+    answer["warnings"] = json!(warnings);
     if let Some(head) = &hand_back_head {
         // SPEC-20261125-card-no-file-locks: the files the integration branch changed since the
         // lane's base that the lane changed too; the note is kept whatever it finds.
@@ -698,6 +704,18 @@ pub fn review_keeping_with_hold(
     let card_id = card_id("review", reference)?;
     let keep = checked_scope("review", keep)?;
     let (id, mut ledger) = open_for_write(project, home)?;
+    // The SPEC link gate (SPEC-20261209-card-review-spec-link): a tier 2 head of a card with no
+    // approved SPEC is refused here, before the transaction writes anything.
+    let gate = review_spec_gate(project, &ledger, card_id, holder, generation);
+    if let Some(gate) = &gate {
+        if let Some(why) = gate.refusal(&input::card_name(card_id)) {
+            return Err(format!(
+                "card review refused: {}: {why}; the card was not sent to review and the ledger \
+                 is unchanged",
+                input::card_name(card_id)
+            ));
+        }
+    }
     let (moved, given_back, kept) =
         scope_return::review_keeping(&mut ledger, card_id, holder, generation, &keep).map_err(
             |e| match e {
@@ -708,6 +726,11 @@ pub fn review_keeping_with_hold(
     let mut answer = moved_json("review", &id, &moved);
     answer["given_back"] = json!(given_back);
     answer["kept"] = json!(kept);
+    let mut warnings: Vec<String> = Vec::new();
+    if let Some(gate) = &gate {
+        answer["spec_gate"] = spec_link::gate_json(gate);
+        warnings.extend(gate.mismatch.clone());
+    }
     // The card now waits for its audit: its lease runs for a day, so the lane can still close or
     // reopen it when the verdict comes (SPEC-20261125-review-lease-hold REQ-1). This is a second
     // step after the review is recorded, not part of its transaction: when it fails the review
@@ -715,16 +738,106 @@ pub fn review_keeping_with_hold(
     match hold(&mut ledger, card_id, holder, generation) {
         Ok(held) => answer["reservation"] = reservation_json(&held),
         Err(e) => {
-            answer["warnings"] = json!([format!(
+            warnings.push(format!(
                 "{}: the review is recorded but the lease could not be held for the audit ({e}); \
                  the lease keeps the end it had, so renew it with `card renew {} --generation \
                  {generation}` before it ends",
                 input::card_name(card_id),
                 input::card_name(card_id)
-            )]);
+            ));
         }
     }
+    // The third step: one auditor for the card, by the candidate rule
+    // (SPEC-20261209-auditor-auto-assign REQ-7). It never fails the review: a refusal to assign is
+    // an answer (`auditor.reason`) and an error is one more warning. A head that lands on its
+    // card-set check result (it states tier 0 or 1 and changes no floor path) gets no reviewer
+    // (SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6).
+    let assigned = if lands_on_check_result(project, home, card_id) {
+        Ok(json!({"assigned": null, "reason": "below_tier_2"}))
+    } else {
+        auditor_candidates::auto_assign(project, home, card_id)
+    };
+    match assigned {
+        Ok(assigned) => answer["auditor"] = assigned,
+        Err(e) => {
+            warnings.push(format!(
+                "{}: the review is recorded but no auditor was assigned ({e}); the leader assigns \
+                 one with `card assign`",
+                input::card_name(card_id)
+            ));
+        }
+    }
+    if !warnings.is_empty() {
+        answer["warnings"] = json!(warnings);
+    }
     Ok(answer)
+}
+
+/// Whether the newest READY head of the card is one the landing takes on its card-set check
+/// result: its note states tier 0 or 1 and the floor of the paths it changes against the
+/// integration tip stays below 2, the route [`land::receipt`] judges. Whatever cannot be read
+/// answers `false`, so the head keeps the reviewer `card review` assigned before.
+fn lands_on_check_result(project: &Path, home: &Path, card_id: i64) -> bool {
+    let judge = || -> Result<bool> {
+        let id = ledger::command::project_id_of(project)?;
+        let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+        let conn = ledger.conn();
+        let Some(head) = land::receipt::newest_ready_head(conn, card_id)? else {
+            return Ok(false);
+        };
+        let Some(note) = land::receipt::ready_note_of(conn, card_id, &head)? else {
+            return Ok(false);
+        };
+        let Some(stated) = crate::gate::parse_body_tier(&note).filter(|t| *t <= 1) else {
+            return Ok(false);
+        };
+        let tip = landed::tip_of(project, &landed::integration_branch(project)?)?;
+        Ok(land::check::floor_tier(project, &tip, &head, stated)? < 2)
+    };
+    judge().unwrap_or(false)
+}
+
+/// The SPEC link gate for `card review`, or `None` when the review is not the caller's to make
+/// (the card is not `active`, or the live reservation is not the caller's at `generation`): that
+/// stays the transaction's own refusal. A reservation that names no branch, or a worktree that is
+/// not a folder, is a gate that did not run, never a refusal.
+fn review_spec_gate(
+    project: &Path,
+    ledger: &ledger::WriteLedger,
+    card_id: i64,
+    holder: &str,
+    generation: i64,
+) -> Option<spec_link::SpecGate> {
+    let conn = ledger.conn();
+    let state: String = conn
+        .query_row(
+            "SELECT state FROM card WHERE card_id = ?1",
+            [card_id],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let held = reservation::current(conn, card_id).ok()??;
+    if state != "active" || held.holder != holder || held.generation != generation {
+        return None;
+    }
+    let (kind, linked) = spec_link::kind_and_spec(conn, card_id).ok()??;
+    let name = input::card_name(card_id);
+    let (Some(worktree), Some(branch)) = (held.worktree.as_deref(), held.branch.as_deref()) else {
+        return Some(spec_link::SpecGate::unchecked(
+            "the reservation names no worktree and branch",
+        ));
+    };
+    if !Path::new(worktree).is_dir() {
+        return Some(spec_link::SpecGate::unchecked(format!(
+            "the reserved worktree {worktree} is not a folder"
+        )));
+    }
+    Some(match landed::tip_of(project, branch) {
+        Ok(head) => spec_link::spec_gate(project, &name, &kind, linked.as_deref(), &head),
+        Err(why) => spec_link::SpecGate::unchecked(format!(
+            "the head of the reserved branch {branch} cannot be read: {why}"
+        )),
+    })
 }
 
 /// `card give-back C-n --path P…`: the holder gives paths of its reservation back; they are free
@@ -1017,7 +1130,7 @@ fn mflow_landing(
         );
     };
     let git_out = |args: &[&str]| -> Result<String> {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.arg("-C").arg(project).args(args);
         crate::identity::scrub_git_env(&mut cmd);
         let o = cmd
@@ -1033,7 +1146,7 @@ fn mflow_landing(
         Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     let tip = git_out(&["rev-parse", "--verify", &branch])?;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("-C")
         .arg(project)
         .args(["merge-base", "--is-ancestor", &head, &tip]);

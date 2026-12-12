@@ -45,14 +45,6 @@ fn signed(subject: &str) -> String {
     )
 }
 
-fn git_executable() -> PathBuf {
-    let path = std::env::var_os("PATH").expect("PATH");
-    std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|p| p.is_file())
-        .expect("a git on PATH")
-}
-
 fn envelope(out: &Output) -> Value {
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
@@ -138,9 +130,16 @@ impl World {
         }
     }
 
-    /// The top of the lane worktree as git spells it (what a recorded absolute path is).
+    /// The top of the lane worktree as the product records and prints it. Git spells it with
+    /// `/` on Windows; the product writes the platform's own separators, so the components are
+    /// joined again (the same string on unix).
     fn top(&self) -> String {
-        git(&self.wt, &["rev-parse", "--show-toplevel"])
+        PathBuf::from(git(&self.wt, &["rev-parse", "--show-toplevel"]))
+            .components()
+            .collect::<PathBuf>()
+            .to_str()
+            .unwrap()
+            .to_string()
     }
 
     /// `moai card <args>` as `session` from the folder `cwd` (the test's own folder when `None`).
@@ -152,7 +151,7 @@ impl World {
         all.extend_from_slice(args);
         all.extend_from_slice(&["--project", &self.p]);
         let mut cmd: Command = self.home.command(&all);
-        cmd.env("MOAI_GIT_BIN", git_executable());
+        cmd.env("MOAI_GIT_BIN", common::git::git_executable());
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
         }

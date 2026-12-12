@@ -110,6 +110,15 @@ pub struct HostPlan {
     pub files: Vec<FilePlan>,
     /// What this host cannot express, per file (`agent_defs::Rendered::not_supported`).
     pub not_supported: BTreeMap<String, Vec<String>>,
+    /// SPEC-20261207-update-conflict-replace REQ-1: the replacement the person may confirm for
+    /// the files of this host that are in conflict with the file to write (a flat-file conflict
+    /// has its own question). Left out when there is none, so such a plan keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict_replace: Option<crate::update::ConflictReplace>,
+    /// SPEC-20261207-update-conflict-replace REQ-8: the replacement is left undone because the
+    /// HOME's `.moai` cannot take its backup.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backup_blocked: Vec<crate::update::BackupBlocked>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -281,6 +290,8 @@ fn host_plan(
         blocked_reason: None,
         files: Vec::new(),
         not_supported: BTreeMap::new(),
+        conflict_replace: None,
+        backup_blocked: Vec::new(),
     };
     let blocked = |plan: &mut HostPlan, reason: String| {
         plan.preflight = "blocked".into();
@@ -393,6 +404,49 @@ fn host_plan(
     plan
 }
 
+/// A file of the agent folder that is a regular file whose real path lies inside the folder's
+/// real path (SPEC-20261207-update-conflict-replace REQ-9).
+fn plain_file_inside(dir: &Path, file: &str) -> bool {
+    let path = dir.join(file);
+    fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+        && match (fs::canonicalize(dir), fs::canonicalize(&path)) {
+            (Ok(d), Ok(p)) => p.starts_with(d),
+            _ => false,
+        }
+}
+
+/// SPEC-20261207-update-conflict-replace REQ-1, REQ-8, REQ-9: the offer for the files of an
+/// `ok` host that are in conflict with the file to write and are not flat-file conflicts.
+fn attach_conflict_offer(
+    home: &Path,
+    plan: &mut HostPlan,
+    backups: &std::result::Result<PathBuf, String>,
+) {
+    if plan.preflight != "ok" {
+        return;
+    }
+    let Ok(dir) = host_dir(home, &plan.host) else {
+        return;
+    };
+    let offered: Vec<crate::update::ConflictFile> = plan
+        .files
+        .iter()
+        .filter(|f| f.action == "conflict" && !is_flat_conflict(f))
+        .filter(|f| plain_file_inside(&dir, &f.file))
+        .filter_map(|f| {
+            Some(crate::update::ConflictFile {
+                path: f.file.clone(),
+                current_sha256: f.current_sha256.clone()?,
+                new_sha256: f.new_sha256.clone()?,
+            })
+        })
+        .collect();
+    let (offer, blocked) =
+        crate::update::layer_conflict_offer("agents", &plan.host, offered, backups);
+    plan.conflict_replace = offer;
+    plan.backup_blocked.extend(blocked);
+}
+
 /// Every host's rendered agent files: (file name, text, not_supported).
 fn rendered_all(package: &Path, agents: &Path) -> Result<BTreeMap<String, Vec<RenderedFile>>> {
     let defs = package_agents(agents, package)?;
@@ -455,10 +509,15 @@ pub fn plan_for(home: &Path, package: &Path, agents: &Path, hosts: &[&str]) -> R
     // The source folder's own digest (#2721); `None` when there is no folder.
     let agents_digest = crate::agent_defs::source_digest(agents)?;
     let sources = package_file_shas(agents, &rendered)?;
+    let backups = crate::home_root::backup_root(&home);
     let hosts = HOSTS
         .iter()
         .filter(|h| hosts.contains(h))
-        .map(|h| host_plan(&home, h, &rendered[*h], &sources))
+        .map(|h| {
+            let mut plan = host_plan(&home, h, &rendered[*h], &sources);
+            attach_conflict_offer(&home, &mut plan, &backups);
+            plan
+        })
         .collect();
     let mut plan = Plan {
         schema_version: SCHEMA_VERSION,
@@ -577,6 +636,34 @@ pub fn apply_with_choices(
     permission: &str,
     use_moais: &[String],
 ) -> Result<serde_json::Value> {
+    apply_with_replace(
+        home,
+        package,
+        agents,
+        hosts,
+        plan_digest,
+        permission,
+        use_moais,
+        &[],
+    )
+}
+
+/// [`apply_with_choices`] that also replaces the conflicting files of every host whose conflict
+/// offer token is in `replace` (SPEC-20261207-update-conflict-replace REQ-3, REQ-4, REQ-5): the
+/// files are copied into a backup folder first, one folder per host, and are then written like
+/// an update. A copy that fails stops the whole apply before any file is written. A token that
+/// names no offer is ignored here; the caller checked every token against the whole plan.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_with_replace(
+    home: &Path,
+    package: &Path,
+    agents: &Path,
+    hosts: &[&str],
+    plan_digest: &str,
+    permission: &str,
+    use_moais: &[String],
+    replace: &[String],
+) -> Result<serde_json::Value> {
     crate::home_write::check(home)?;
     validate_permission(permission)?;
     let fresh = plan_for(home, package, agents, hosts)?;
@@ -599,18 +686,54 @@ pub fn apply_with_choices(
         .collect();
     let home = PathBuf::from(&fresh.home);
     let rendered = rendered_all(package, agents)?;
+    // The offers whose token the caller confirmed, and the `host:file` names they replace.
+    let confirmed: Vec<(&HostPlan, &crate::update::ConflictReplace)> = fresh
+        .hosts
+        .iter()
+        .filter(|h| h.preflight == "ok")
+        .filter_map(|h| h.conflict_replace.as_ref().map(|o| (h, o)))
+        .filter(|(_, o)| replace.contains(&o.confirm_token))
+        .collect();
+    let replaced = |host: &str, file: &FilePlan| {
+        file.action == "conflict"
+            && confirmed
+                .iter()
+                .any(|(h, o)| h.host == host && o.files.iter().any(|c| c.path == file.file))
+    };
     let writes: Vec<(&HostPlan, &FilePlan)> = fresh
         .hosts
         .iter()
         .filter(|h| h.preflight == "ok")
         .flat_map(|h| h.files.iter().map(move |f| (h, f)))
-        .filter(|(h, f)| writes_anything(f) || chosen(&h.host, f))
+        .filter(|(h, f)| writes_anything(f) || chosen(&h.host, f) || replaced(&h.host, f))
         .collect();
     // Every choice is checked before the first write.
     for (h, f) in &writes {
         if chosen(&h.host, f) {
             chosen_action(f)?;
         }
+    }
+    // Every confirmed replacement is backed up before the first write of the apply: a copy that
+    // fails leaves every file as it is.
+    for (h, o) in &confirmed {
+        let named: Vec<crate::update::AdoptFile> = o
+            .files
+            .iter()
+            .map(|c| crate::update::AdoptFile {
+                path: c.path.clone(),
+                sha256: c.current_sha256.clone(),
+                matched: "conflict".into(),
+            })
+            .collect();
+        crate::update::adopt_backup(
+            &PathBuf::from(&fresh.home),
+            &h.host,
+            &host_dir(&PathBuf::from(&fresh.home), &h.host)?,
+            &named,
+            "agents-conflict",
+            &fresh.plan_digest,
+        )
+        .map_err(|e| format!("conflict backup failed; nothing written: {e}"))?;
     }
     // A host the plan blocked (a link at its folder, say) is never written; the result names it.
     let blocked: Vec<(&str, &str)> = fresh
@@ -674,7 +797,10 @@ pub fn apply_with_choices(
         // A chosen conflict is written like a move: its effective action is decided from the
         // nested file (checked above), its flat file goes after the nested copy.
         let replacing = chosen(&host.host, file);
-        let action = if replacing {
+        let action = if replaced(&host.host, file) {
+            // A confirmed replacement is an update of the bytes on disk (backed up above).
+            "update"
+        } else if replacing {
             chosen_action(file)?
         } else {
             file.action.as_str()

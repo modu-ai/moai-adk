@@ -941,7 +941,7 @@ impl Update {
         Command::new(&self.exe)
             .args(args)
             .clean_env()
-            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("PATH", common::git::path_env_sbin())
             .env("HOME", &self.home)
             .env("LC_ALL", "C")
             .current_dir(&self.home)
@@ -1186,6 +1186,29 @@ fn a_retired_list_that_cannot_be_trusted_proves_nothing() {
     }
 }
 
+/// SPEC-20261207-html-report-in-moai AC-6 (REQ-9): an old `moai-html-report` folder from an
+/// earlier release gets no special case: the clean-up judges it by the rules of every other
+/// `moai-` sibling folder, so it is planned like the proven one beside it.
+#[test]
+fn the_clean_up_treats_an_old_report_skill_folder_like_any_other_sibling() {
+    let u = update_home();
+    lay_go_assets(
+        &u.home,
+        &[
+            (SKILL_SLUG, "moai-html-report/SKILL.md", "report\n"),
+            (SKILL_SLUG, "moai-proven/SKILL.md", "proven\n"),
+        ],
+    );
+    let plan = u.plan();
+    let old = ".claude/skills/moai-html-report";
+    assert_eq!(
+        plan.get(old),
+        plan.get(PROVEN_SKILL),
+        "the old report folder is planned unlike its sibling: {plan:?}"
+    );
+    assert!(is_archived(&plan, old), "{plan:?}");
+}
+
 /// AC-19: what the running build installs stays, whichever list records the same bytes.
 #[test]
 fn the_clean_up_keeps_what_this_build_installs() {
@@ -1193,7 +1216,6 @@ fn the_clean_up_keeps_what_this_build_installs() {
     lay_go_assets(
         &u.home,
         &[
-            (SKILL_SLUG, "moai-html-report/SKILL.md", "report\n"),
             (AGENT_SLUG, "moai-plan.md", "plan\n"),
             (SKILL_SLUG, "moai-proven/SKILL.md", "proven\n"),
             (AGENT_SLUG, "moai-zz.md", "zz\n"),
@@ -1204,12 +1226,8 @@ fn the_clean_up_keeps_what_this_build_installs() {
         for gone in [PROVEN_SKILL, ".claude/agents/moai-zz.md"] {
             assert!(is_archived(&plan, gone), "{label} {gone}: {plan:?}");
         }
-        for kept in [
-            ".claude/skills/moai-html-report",
-            ".claude/agents/moai-plan.md",
-        ] {
-            assert!(!is_archived(&plan, kept), "{label} {kept}: {plan:?}");
-        }
+        let kept = ".claude/agents/moai-plan.md";
+        assert!(!is_archived(&plan, kept), "{label} {kept}: {plan:?}");
     };
     check("list in the state folder");
     u.confirm("--confirm-home", "home");

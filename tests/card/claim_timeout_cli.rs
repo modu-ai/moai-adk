@@ -322,7 +322,7 @@ fn the_binary_prints_the_timeout_line_when_met() {
             ])
             .clean_env()
             .env("HOME", home.path())
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
             .env("MOAI_FORGE_GH_BIN", &gh)

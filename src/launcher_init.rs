@@ -66,7 +66,9 @@ pub fn state_write_stop(root: &Path) -> Option<String> {
     let shown = root.display();
     let next = match state.generation {
         "go" => format!(
-            "run the read-only preview `moai go-state-plan {shown}` and decide from what it shows"
+            "run the read-only preview `moai go-state-plan {shown}` and decide from what it \
+             shows; with markers but no usable manifest, the preview offers the whole-folder \
+             recovery route"
         ),
         "interrupted" => format!(
             "run the read-only preview `moai go-state-revert-plan {shown} --backup <UTC>` \
@@ -327,7 +329,7 @@ fn git_init(dir: &Path, home: Option<&Path>, process_home: Option<&Path>) -> Res
         drop(lock);
         return Ok(());
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("init").arg("-q").arg(dir);
     crate::identity::scrub_git_env(&mut cmd);
     let ok = cmd

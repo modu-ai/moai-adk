@@ -96,7 +96,12 @@ fn shipped_texts() -> Vec<(String, String)> {
         .into_iter()
         .filter_map(|p| {
             let body = std::fs::read_to_string(&p).ok()?;
-            let rel = p.strip_prefix(root).ok()?.to_string_lossy().into_owned();
+            // Always spelled with `/`: the callers compare it with `skills/…` literals.
+            let rel = p
+                .strip_prefix(root)
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
             Some((rel, body))
         })
         .collect()
@@ -632,8 +637,8 @@ fn ac6_sync_keeps_the_lane_part_and_the_rest_moved() {
         );
     }
     assert!(
-        landing.to_lowercase().contains("integration receipt"),
-        "landing-release.md lacks the integration receipt"
+        landing.to_lowercase().contains("integration check result"),
+        "landing-release.md lacks the integration check result"
     );
 }
 

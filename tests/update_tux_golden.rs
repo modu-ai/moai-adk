@@ -6,7 +6,9 @@
 use moai_cli::state_root::MOAI_DIR;
 use moai_cli::ui::Painter;
 use moai_cli::ui_text::Lang;
-use moai_cli::update_tux::{question, screen, Asked, Project, View};
+use moai_cli::update_tux::{
+    question, screen, set_left_in_place, set_notice_language, Asked, Project, View,
+};
 use serde_json::Value;
 use std::{fs, path::PathBuf};
 use unicode_width::UnicodeWidthStr;
@@ -1473,5 +1475,341 @@ fn the_candidate_screen_is_capped_with_per_project_totals() {
             !text.contains("logs"),
             "{lang:?}: a kept row is listed:\n{text}"
         );
+    }
+}
+
+/// SPEC-20261207-update-output AC-1 (REQ-1): on a narrow screen the compare command keeps its
+/// paths whole on a line of their own; nothing in it is cut with an ellipsis.
+#[test]
+fn a_narrow_screen_keeps_the_compare_command_paths_whole() {
+    let mut p = fixture("preview-latest");
+    p["routing"]["hosts"] = serde_json::json!([{
+        "host": "claude", "config_dir": "/home/u/.claude",
+        "file": ROUTING_FILE, "preflight": "ok", "blocked_reason": null,
+        "section": {"path": ROUTING_FILE, "action": "conflict", "detail": null},
+        "flow": null
+    }]);
+    p["agents"]["hosts"] = serde_json::json!([{
+        "host": "claude", "dir": "/home/u/.claude/agents",
+        "preflight": "ok", "blocked_reason": null,
+        "files": [{"file": "moai-update.md", "action": "conflict"}]
+    }]);
+    p["agents_dir"] = serde_json::json!("/home/u/store/versions/2026.11.0-rc.1/agents");
+    let wanted = [
+        "~/store/versions/2026.11.0-rc.1/agents/moai-update.md",
+        "/versions/2026.11.0-rc.1/skills/moai/references/home/routing.md",
+    ];
+    for lang in [Lang::En, Lang::Ko] {
+        for look in [Look::Plain, Look::Ascii] {
+            for width in [30, 40, 59] {
+                let q = question(&p, &view(lang, look, width, None)).replace('\u{a0}', " ");
+                // A path is one word, so a line that holds it whole proves it was not cut.
+                for path in wanted {
+                    assert!(
+                        q.lines()
+                            .any(|l| l.contains(path) && !l.contains('…') && !l.contains("...")),
+                        "{lang:?} {width}: the compare command keeps {path} whole: {q}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// SPEC-20261207-update-output AC-2 (REQ-2): a run that ends partly applied names every layer left
+/// open or in conflict, once each, on two lines: what a rerun applies and what stays for the
+/// person. The record lists only `skills` as remaining; agents and routing are in conflict.
+#[test]
+fn the_end_screen_names_every_layer_left_in_conflict() {
+    let mut p = fixture("applied");
+    // Built from parts: a whole path literal under the skill folder reads as a rule file the
+    // repo scans must name, and this fixture reads nothing from disk.
+    let held_file = format!("skills/{}/workflows/run.md", "moai");
+    p["result"]["hosts"][0]["files"] = serde_json::json!([
+        {"host": "claude", "path": held_file, "action": "conflict", "published": false}
+    ]);
+    p["agents_result"] =
+        serde_json::json!({"state": "partial", "written": [], "kept": ["moai-update.md"]});
+    p["routing_result"] =
+        serde_json::json!({"state": "conflict", "reason": "rules/moai.md is a conflict"});
+    p["run"] = serde_json::json!({
+        "status": "partial", "remaining": ["skills"], "held": [],
+        "files_checked": 0, "files_not_matching": 0, "files": []
+    });
+    for (lang, remaining, held) in [
+        (
+            Lang::En,
+            "left to apply: skills",
+            "left in conflict: agents, routing",
+        ),
+        (
+            Lang::Ko,
+            "남은 부분: 스킬",
+            "충돌로 남은 부분: 에이전트, 라우팅",
+        ),
+    ] {
+        let text = flat(&screen(&p, Asked::Yes, &view(lang, Look::Plain, 200, None)));
+        assert!(text.contains(remaining), "{lang:?}: {text}");
+        assert!(text.contains(held), "{lang:?}: {text}");
+        assert_eq!(
+            text.matches(held).count(),
+            1,
+            "{lang:?}: the held layers are named once: {text}"
+        );
+    }
+}
+
+/// SPEC-20261207-update-output AC-3 (REQ-3, REQ-7): a path that goes through a link whose target
+/// is inside the HOME's `.claude` is printed as the target's path in the home form; a link whose
+/// target cannot be read keeps the path as it was.
+#[cfg(unix)]
+#[test]
+fn a_path_through_a_link_into_dot_claude_is_shown_as_the_dot_claude_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    fs::create_dir_all(home.join(".claude/rules")).unwrap();
+    fs::write(home.join(".claude/guide.md"), "x").unwrap();
+    let profile = home.join("Library/Application Support/orca/claude-profiles/p1/home");
+    fs::create_dir_all(&profile).unwrap();
+    std::os::unix::fs::symlink(home.join(".claude/guide.md"), profile.join("guide.md")).unwrap();
+    std::os::unix::fs::symlink(home.join("missing-target"), profile.join("dead.md")).unwrap();
+    let home_text = home.to_str().unwrap().to_string();
+    let with_file = |file: &std::path::Path| {
+        let mut p = fixture("preview-changes");
+        let mut row = p["routing"]["hosts"][0].clone();
+        row["file"] = serde_json::json!(file.to_str().unwrap());
+        row["section"]["action"] = "merge".into();
+        p["routing"]["hosts"].as_array_mut().unwrap().push(row);
+        p
+    };
+    for lang in [Lang::En, Lang::Ko] {
+        let mut v = view(lang, Look::Plain, 400, None);
+        v.home = home_text.clone();
+        let text = screen(&with_file(&profile.join("guide.md")), Asked::NotAsked, &v);
+        assert!(
+            text.contains("~/.claude/guide.md") && !text.contains("claude-profiles"),
+            "{lang:?}: the link folds to the .claude path: {text}"
+        );
+        let dead = screen(&with_file(&profile.join("dead.md")), Asked::NotAsked, &v);
+        assert!(
+            dead.contains("~/Library/Application Support/orca/claude-profiles/p1/home/dead.md"),
+            "{lang:?}: a link that cannot be read keeps its path: {dead}"
+        );
+    }
+}
+
+// --- SPEC-20261208-star-notice -----------------------------------------------------------------
+
+const DOCS_URL: &str = "https://adk.mo.ai.kr";
+const STAR_URL: &str = "https://github.com/modu-ai/moai-adk";
+
+/// The blank line and the four lines of the notice, as the SPEC's Docs table words them.
+fn closing(code: &str) -> String {
+    let (docs, star) = match code {
+        "ko" => (
+            "공식 문서는 여기에서 볼 수 있어요.",
+            "moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요.",
+        ),
+        "ja" => (
+            "公式ドキュメントはこちらです。",
+            "moai-adk が気に入ったら、GitHub でスターをお願いします。",
+        ),
+        "zh" => (
+            "官方文档在这里：",
+            "如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。",
+        ),
+        _ => (
+            "Read the official documentation:",
+            "If you like moai-adk, please give it a star on GitHub.",
+        ),
+    };
+    format!("\n{docs}\n{DOCS_URL}\n{star}\n{STAR_URL}\n")
+}
+
+/// `result` edited in memory.
+fn edited(result: &Value, edit: impl FnOnce(&mut Value)) -> Value {
+    let mut v = result.clone();
+    edit(&mut v);
+    v
+}
+
+/// AC-4 (REQ-3, REQ-7): "all up to date" and a completely applied run end with the notice, in
+/// the language set for it, whatever the screen's own language, look and width.
+#[test]
+fn star_notice_ends_the_finished_and_up_to_date_screens() {
+    let latest = fixture("preview-latest");
+    let applied = fixture("applied");
+    let cleaned = edited(&latest, |v| {
+        v["cleanup"] = serde_json::json!({"apply_flag": "--confirm-cleanup sha256:aa",
+            "counts": {"archive": 2, "keep": 0, "total": 2}});
+        v["cleanup_result"] = serde_json::json!({"state": "committed", "moved": 2,
+            "stamp": "20261114T080000Z"});
+    });
+    let complete = edited(&applied, |v| {
+        v["run"] = serde_json::json!({"status": "complete", "files": []});
+        v["notices"] = serde_json::json!([{"part": "style", "host": "claude",
+            "reason": "if the style does not show up in Claude Code, `/status` lists a style file it could not load"}]);
+    });
+    for lang in [Lang::En, Lang::Ko] {
+        for (look, width) in [(Look::Plain, 80), (Look::Color, 40), (Look::Ascii, 80)] {
+            let v = view(lang, look, width, moai_project());
+            for (case, result, asked) in [
+                ("up to date", &latest, Asked::NotAsked),
+                ("up to date after a clean-up", &cleaned, Asked::NotAsked),
+                ("applied after y", &applied, Asked::Yes),
+                ("applied by --confirm", &applied, Asked::NotAsked),
+                ("a complete run with a note", &complete, Asked::Yes),
+            ] {
+                set_notice_language(None);
+                let before = screen(result, asked, &v);
+                assert!(!before.contains(DOCS_URL), "{case}: {before}");
+                for (set, code) in [
+                    ("ko", "ko"),
+                    ("ja", "ja"),
+                    ("zh", "zh"),
+                    ("en", "en"),
+                    ("zh_TW.UTF-8", "zh"),
+                    ("ko-KR", "ko"),
+                    ("fr", "en"),
+                    ("C", "en"),
+                ] {
+                    set_notice_language(Some(set));
+                    assert_eq!(
+                        screen(result, asked, &v),
+                        format!("{before}{}", closing(code)),
+                        "{case}, {lang:?}, {set}"
+                    );
+                }
+            }
+        }
+    }
+    // The question of an interactive run, then the applied screen of the same run.
+    set_notice_language(Some("ko"));
+    let v = view(Lang::En, Look::Plain, 80, None);
+    let asked = question(&fixture("preview-changes"), &v);
+    assert!(!asked.contains(DOCS_URL), "{asked}");
+    let done = screen(&applied, Asked::Yes, &v);
+    assert!(done.ends_with(&closing("ko")), "{done}");
+}
+
+/// AC-4 (REQ-4): a declined or stale run, a screen that still names a command to confirm, and a
+/// run that failed or left something undone or in conflict show no notice.
+#[test]
+fn star_notice_is_absent_while_something_is_left_to_do() {
+    let changes = fixture("preview-changes");
+    let latest = fixture("preview-latest");
+    let applied = fixture("applied");
+    let blocked = fixture("preview-blocked");
+    let flag = |name: &str| serde_json::json!({"apply_flag": format!("{name} sha256:aa")});
+    let mut cases: Vec<(String, Value, Asked)> = vec![
+        ("not asked".into(), changes.clone(), Asked::NotAsked),
+        ("declined".into(), changes.clone(), Asked::No),
+        ("stale".into(), changes.clone(), Asked::Stale),
+        ("declined, up to date".into(), latest.clone(), Asked::No),
+        ("stale, up to date".into(), latest.clone(), Asked::Stale),
+        ("blocked".into(), blocked, Asked::NotAsked),
+    ];
+    // A command still to confirm, on the up-to-date screen.
+    for (key, name) in [
+        ("cleanup", "--confirm-cleanup"),
+        ("home", "--confirm-home"),
+        ("switch", "--confirm-switch"),
+        ("go_aside", "--confirm-go-aside"),
+        ("git_hooks", "--confirm-git-hooks"),
+    ] {
+        let v = edited(&latest, |v| v[key] = flag(name));
+        cases.push((format!("waiting {key}"), v, Asked::NotAsked));
+    }
+    // The same on the applied screen, for the commands it shows.
+    for (key, name) in [
+        ("switch", "--confirm-switch"),
+        ("go_aside", "--confirm-go-aside"),
+        ("git_hooks", "--confirm-git-hooks"),
+    ] {
+        let v = edited(&applied, |v| v[key] = flag(name));
+        cases.push((format!("applied, waiting {key}"), v, Asked::Yes));
+    }
+    let failed = serde_json::json!({"state": "error", "message": "it did not finish"});
+    for key in [
+        "cleanup_result",
+        "home_result",
+        "switch_result",
+        "git_hooks_result",
+        "tidy_result",
+        "models",
+    ] {
+        let v = edited(&latest, |v| v[key] = failed.clone());
+        cases.push((format!("{key} failed"), v, Asked::NotAsked));
+        let v = edited(&applied, |v| v[key] = failed.clone());
+        cases.push((format!("applied, {key} failed"), v, Asked::Yes));
+    }
+    cases.push((
+        "a conflict left".into(),
+        edited(&latest, |v| {
+            v["routing"]["hosts"][0]["section"]["action"] = "conflict".into()
+        }),
+        Asked::NotAsked,
+    ));
+    cases.push((
+        "a skipped warning".into(),
+        edited(&latest, |v| {
+            v["notices"] = serde_json::json!([{"part": "style", "host": "claude",
+                "reason": "MoAI-Style.md was not written: blocked"}])
+        }),
+        Asked::NotAsked,
+    ));
+    cases.push((
+        "a step the backup folder holds back".into(),
+        edited(
+            &latest,
+            |v| {
+                v["plan"]["hosts"][0]["backup_blocked"] =
+                    serde_json::json!([{"step": "adopt", "reason": "the folder is a link"}])
+            },
+        ),
+        Asked::NotAsked,
+    ));
+    cases.push((
+        "a part failed".into(),
+        edited(&applied, |v| {
+            v["routing_result"] = serde_json::json!({"state": "error", "message": "changed"})
+        }),
+        Asked::Yes,
+    ));
+    cases.push((
+        "a skill host in conflict".into(),
+        edited(&applied, |v| {
+            v["result"]["hosts"][0]["status"] = "conflict".into()
+        }),
+        Asked::Yes,
+    ));
+    cases.push((
+        "a partial run record".into(),
+        edited(&applied, |v| {
+            v["run"] = serde_json::json!({"status": "partial", "files": []})
+        }),
+        Asked::Yes,
+    ));
+    set_notice_language(Some("ko"));
+    for lang in [Lang::En, Lang::Ko] {
+        let v = view(lang, Look::Plain, 80, None);
+        for (case, result, asked) in &cases {
+            let text = screen(result, *asked, &v);
+            assert!(!text.contains(DOCS_URL), "{case}: {text}");
+            assert!(!text.contains("GitHub star"), "{case}: {text}");
+        }
+        for result in [
+            serde_json::json!({"mode": "revert_switch"}),
+            serde_json::json!({"mode": "go_aside"}),
+        ] {
+            let text = screen(&result, Asked::NotAsked, &v);
+            assert!(!text.contains(DOCS_URL), "{text}");
+        }
+        // The applied result does not name a file the apply passed over; the apply says so
+        // apart from it.
+        set_left_in_place(true);
+        let text = screen(&applied, Asked::Yes, &v);
+        assert!(!text.contains(DOCS_URL), "left in place: {text}");
+        set_left_in_place(false);
     }
 }

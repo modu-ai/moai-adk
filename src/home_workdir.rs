@@ -356,7 +356,7 @@ const PLACE_EXCLUDE_LINE: &str = "/.claude/worktrees/";
 /// One git call in `dir` with the inherited git variables removed; the exit code (when the
 /// process ran and was not killed) and the trimmed stdout.
 fn git_code(dir: &Path, args: &[&str]) -> Option<(i32, String)> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd.args(args).current_dir(dir).output().ok()?;
     Some((

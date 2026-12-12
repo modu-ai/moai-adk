@@ -11,7 +11,7 @@
 //! Nothing in the answer depends on the clock, so two plans of an unchanged state are byte for
 //! byte equal.
 
-use super::{inbox, input, landed, spec_link, work};
+use super::{auditor_candidates, inbox, input, landed, spec_link, work};
 use crate::lane_registry::{self, SessionEntry};
 use crate::ledger::workflow::{self, VerdictEvent};
 use crate::ledger::{self, LedgerError};
@@ -26,9 +26,9 @@ type Result<T> = std::result::Result<T, String>;
 /// The largest host file read, in bytes.
 const MAX_HOST_BYTES: u64 = 4 * 1024 * 1024;
 /// How much of a note's text is read to find its head and base.
-const NOTE_READ_CHARS: usize = 2000;
+pub(super) const NOTE_READ_CHARS: usize = 2000;
 /// Reservation statuses that hold a card.
-const HOLDING: [&str; 3] = ["held", "held_for_review", "expired_candidate"];
+pub(super) const HOLDING: [&str; 3] = ["held", "held_for_review", "expired_candidate"];
 /// Why a `clear` has no channel on the native host.
 const NO_CLEAR_CHANNEL: &str = "a message never runs /clear: it reaches the lane as plain text";
 /// The rule an audit request carries about its runner.
@@ -122,7 +122,7 @@ fn read_host(path: Option<&Path>) -> Host {
 }
 
 /// The sort key of a lane name: `agent-2` before `agent-10`.
-fn lane_key(name: &str) -> (String, u64, String) {
+pub(super) fn lane_key(name: &str) -> (String, u64, String) {
     if let Some((prefix, number)) = name.rsplit_once('-') {
         if let Ok(n) = number.parse::<u64>() {
             return (prefix.to_string(), n, name.to_string());
@@ -132,7 +132,7 @@ fn lane_key(name: &str) -> (String, u64, String) {
 }
 
 /// 40 lowercase hex characters following `key` in `text`.
-fn hex40_after(text: &str, key: &str) -> Option<String> {
+pub(super) fn hex40_after(text: &str, key: &str) -> Option<String> {
     let at = text.find(key)? + key.len();
     let candidate: String = text[at..].chars().take(40).collect();
     (candidate.len() == 40
@@ -142,7 +142,7 @@ fn hex40_after(text: &str, key: &str) -> Option<String> {
     .then_some(candidate)
 }
 
-fn held_by(sessions: &[String], holder: &str) -> bool {
+pub(super) fn held_by(sessions: &[String], holder: &str) -> bool {
     sessions.iter().any(|s| same_identity(s, holder))
 }
 
@@ -197,7 +197,7 @@ fn all_reservations(conn: &Connection) -> Result<Vec<Reservation>> {
 const HAND_BACK_MARKERS: [&str; 3] = ["LANE-READY-INTEGRATION", "REPAIRED", "READY "];
 
 /// A note hands a head back when its first line, blanks before it skipped, starts with a marker.
-fn hands_back(body: &str) -> bool {
+pub(super) fn hands_back(body: &str) -> bool {
     let first = body.lines().next().unwrap_or("").trim_start();
     HAND_BACK_MARKERS.iter().any(|m| first.starts_with(m))
 }
@@ -615,11 +615,36 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
                     .map(|r| r.holder.as_str())
                     .collect();
                 let name = input::card_name(*card_id);
-                audits.push(json!({
+                let mut audit = json!({
                     "kind": "audit", "card": name, "head": head, "base": base,
                     "author_sessions": authors, "runner_rule": RUNNER_RULE,
                     "key": format!("audit:{name}:{head}"),
-                }));
+                });
+                // The auditor the card has, or the lanes the candidate rule names, in its order
+                // (SPEC-20261209-auditor-auto-assign REQ-8). A card with neither waits for the
+                // leader: it is listed under `attention`.
+                if let Some(auditor) = auditor_candidates::assigned_auditor(conn, *card_id)? {
+                    audit["assigned"] = json!(auditor);
+                } else {
+                    let ev = auditor_candidates::evaluate(project, conn, *card_id, now, &entries)?;
+                    audit["candidates"] =
+                        json!(ev.candidates.iter().map(|c| &c.lane).collect::<Vec<_>>());
+                    if ev.candidates.is_empty() {
+                        attention.push(json!({
+                            "kind": "audit_unassigned", "card": name, "head": head, "base": base,
+                            "reason": ev.unassigned_reason(),
+                            "excluded": ev.excluded.iter()
+                                .map(|e| json!({"lane": e.lane, "reason": e.reason}))
+                                .collect::<Vec<_>>(),
+                            "answer": null,
+                            "answered_at": format!(
+                                "the leader: moai card assign {name} --auditor <session> --by leader"
+                            ),
+                            "key": format!("attention:audit_unassigned:{name}:{head}"),
+                        }));
+                    }
+                }
+                audits.push(audit);
             }
         }
     }

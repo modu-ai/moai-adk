@@ -1343,7 +1343,7 @@ pub fn claim_tokens(text: &str) -> Vec<(i64, i64)> {
 }
 
 fn git_out(cwd: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd.arg("-C").arg(cwd).args(args).output().ok()?;
     out.status
@@ -1573,7 +1573,7 @@ fn check_commit_or_push<T: Transport, C: Clock>(
     if push {
         // No recorded base. The lane's own commits are those not on any other `origin`
         // branch: the integration branch need not share history with the default branch
-        // (this repository's `v2026.11.0` and `main` have none), so no single base is assumed.
+        // (this repository's `v4` and `main` have none), so no single base is assumed.
         // With no other remote branch every commit is checked, and the push is refused.
         // With `--remotes`, `--exclude` matches the name without `refs/remotes/` (git
         // rev-parse docs), so the branch's own remote ref is `origin/<branch>`.
@@ -1604,7 +1604,7 @@ fn missing_trailers_since(cwd: &Path, base: &str, tokens: &[String]) -> Result<u
 
 /// [`missing_trailers_since`] over a revision range given as `git log` arguments.
 fn missing_trailers(cwd: &Path, range: &[&str], tokens: &[String]) -> Result<usize> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")

@@ -187,11 +187,17 @@ fn entry_item(e: &Entry) -> Planned {
 /// The project of a reports item (D-1): its first path segment under the reports folder
 /// (`reports/<project>/<file>`); `None` for a file directly in the folder.
 fn project_of(path: &str) -> Option<&str> {
-    let (kind, rest) = path.split_once('/')?;
+    project_split(path, std::path::is_separator)
+}
+
+/// [`project_of`] with the separator test given: a plan names its paths with the platform's own
+/// separator, so on Windows `reports\<project>\<file>` splits like the `/` spelling does.
+fn project_split(path: &str, separator: fn(char) -> bool) -> Option<&str> {
+    let (kind, rest) = path.split_once(separator)?;
     if kind != "reports" {
         return None;
     }
-    let (project, rest) = rest.split_once('/')?;
+    let (project, rest) = rest.split_once(separator)?;
     if project.is_empty() || rest.is_empty() {
         None
     } else {
@@ -301,9 +307,26 @@ fn report_item(it: &Item, over: bool, thresholds: &Thresholds, now: u64) -> Plan
 
 #[cfg(test)]
 mod tests {
+    use super::{project_of, project_split};
     use crate::tidy::{run_plan, Options, DEFAULT_ENTRY_LIMIT, DEFAULT_TIME_LIMIT_SECS};
     use std::fs;
     use std::time::{Duration, SystemTime};
+
+    /// The project of a report path reads the platform's own separator, so a plan spelled
+    /// `reports\<project>\<file>` on Windows groups by project like the `/` spelling does.
+    #[test]
+    fn the_project_of_a_report_reads_the_separator_of_the_platform() {
+        let windows = |c: char| c == '/' || c == '\\';
+        let unix = |c: char| c == '/';
+        assert_eq!(project_split(r"reports\big\a.md", windows), Some("big"));
+        assert_eq!(project_split("reports/big/a.md", windows), Some("big"));
+        assert_eq!(project_split(r"reports\a.md", windows), None);
+        assert_eq!(project_split(r"other\big\a.md", windows), None);
+        // A backslash is an ordinary name character where it is no separator.
+        assert_eq!(project_split("reports/big/a.md", unix), Some("big"));
+        assert_eq!(project_split(r"reports\big\a.md", unix), None);
+        assert_eq!(project_of("reports/small/n.md"), Some("small"));
+    }
 
     /// SPEC-20261203-update-screen-cleanup AC-1 (REQ-1, D-1): the reports thresholds measure
     /// each project (the first path segment under the folder) apart, so one project over a
@@ -321,7 +344,12 @@ mod tests {
             fs::create_dir_all(dir).unwrap();
             let file = dir.join(name);
             fs::write(&file, b"report").unwrap();
-            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
         };
         // `big` holds one file more than the reports `max_files` threshold; `small` holds a few
         // files of the same past-archive age under its own limit. The count comes from the
@@ -351,16 +379,28 @@ mod tests {
             .filter(|i| i["action"].as_str() == Some("archive"))
             .filter_map(|i| i["path"].as_str().map(str::to_string))
             .collect();
+        // The plan names paths with the platform's own separator; the prefixes are built the
+        // same way, so the judgment reads the same spelling it is matched against.
+        let big_prefix = format!(
+            "{}{}",
+            std::path::Path::new("reports").join("big").display(),
+            std::path::MAIN_SEPARATOR
+        );
+        let small_prefix = format!(
+            "{}{}",
+            std::path::Path::new("reports").join("small").display(),
+            std::path::MAIN_SEPARATOR
+        );
         // The premise: `big` is over the threshold and its old files are candidates.
         assert!(
-            archive.iter().any(|p| p.starts_with("reports/big/")),
+            archive.iter().any(|p| p.starts_with(&big_prefix)),
             "big's old files should be archive candidates, got {} of them",
             archive.len()
         );
         // The criterion: only `big`'s files may be candidates; `small`'s files, measured in
         // their own project, stay under every threshold.
         assert!(
-            archive.iter().all(|p| p.starts_with("reports/big/")),
+            archive.iter().all(|p| p.starts_with(&big_prefix)),
             "only big's files may be candidates; another project's leaked in: {archive:?}"
         );
         // And `small`'s files are still in the plan, listed as kept.
@@ -368,12 +408,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .filter(|i| {
-                i["path"]
-                    .as_str()
-                    .unwrap_or("")
-                    .starts_with("reports/small/")
-            })
+            .filter(|i| i["path"].as_str().unwrap_or("").starts_with(&small_prefix))
             .count();
         assert_eq!(kept_small, 3, "small's files stay in the plan");
     }
@@ -394,7 +429,12 @@ mod tests {
         for i in 0..=limit {
             let file = reports.join(format!("day-{i:04}.md"));
             fs::write(&file, b"report").unwrap();
-            fs::File::open(&file).unwrap().set_modified(old).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(&file)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
         }
 
         let opts = Options::new(
@@ -416,8 +456,11 @@ mod tests {
             limit + 1,
             "every old file of the folder is a candidate: {archive:?}"
         );
+        // The plan names paths with the platform's own separator; one separator is one level.
         assert!(
-            archive.iter().all(|p| p.matches('/').count() == 1),
+            archive
+                .iter()
+                .all(|p| p.matches(std::path::MAIN_SEPARATOR).count() == 1),
             "the candidates sit directly in the reports folder: {archive:?}"
         );
         let named = items.iter().filter(|i| i["project"].is_string()).count();

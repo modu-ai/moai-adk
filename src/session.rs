@@ -331,11 +331,11 @@ pub fn access_default(host: &str) -> Access {
 }
 /// The environment that points Claude Code at z.ai GLM. The set follows the Go tool's
 /// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout, the model each Claude alias maps
-/// to, the 1M context window of those models (Claude Code assumes 200K for an id it does not
-/// know) and the switch that strips Anthropic beta headers the proxy rejects. The opus, sonnet
+/// to and the 1M context window of those models (Claude Code assumes 200K for an id it does not
+/// know). The opus, sonnet
 /// and fable aliases map to `glm-5.4[1m]` by the user decision of 2026-11-23
 /// (SPEC-20261123-glm-54-model); haiku stays `glm-5.3-flash`, as no 5.4 flash model was named.
-pub const GLM_ENV: [(&str, &str); 9] = [
+pub const GLM_ENV: [(&str, &str); 8] = [
     ("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic"),
     ("API_TIMEOUT_MS", "3000000"),
     ("ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
@@ -344,8 +344,15 @@ pub const GLM_ENV: [(&str, &str); 9] = [
     ("ANTHROPIC_DEFAULT_FABLE_MODEL", "glm-5.4[1m]"),
     ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
     ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
-    ("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1"),
 ];
+
+/// The one environment pair every launch passes to its host process, whatever the host
+/// (`cc` or `glm`) and whatever the shape (plain, `-l`, `-a`; card C-938, decision log 174):
+/// Claude Code suppresses the experimental beta headers it sends to the Anthropic API, the
+/// ones proxy gateways and Bedrock or Vertex endpoints answer with 400s (official CHANGELOG
+/// entries 2.1.81, 2.1.123, 2.1.287, 2.1.319 and 2.1.328, read 2026-12-10 11:08 KST,
+/// sha256 533b0e861146…). `1` overrides any value the caller's environment carries.
+pub const HOST_ENV: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")];
 /// The z.ai MCP server reads the same key under this name; the launcher passes it along.
 pub const GLM_MCP_KEY_VAR: &str = "Z_AI_API_KEY";
 /// Taken from the caller's environment, else from a key file (#2359). The value is passed to
@@ -403,9 +410,11 @@ impl KeySource {
 }
 
 /// The source a launch from the current directory would take the glm key from, or why it would
-/// stop (`key-which`). It is the launcher's own read, and the key is dropped here.
+/// stop (`key-which`). It is the launcher's own read, and the key is dropped here. A bound
+/// bundle answers the pick the next launch would take, read without recording (REQ-13 of
+/// SPEC-20261209-glm-key-rotation), and no launch's `--key` is known here.
 pub fn glm_key_source() -> Result<KeySource, crate::key_vault::Blocked> {
-    match glm_token()? {
+    match glm_token(None, false)? {
         Some((_, source)) => Ok(source),
         None => Err(glm_key_absent()),
     }
@@ -421,16 +430,33 @@ fn glm_key_absent() -> crate::key_vault::Blocked {
 }
 
 /// The token and its source, in this order (#2393 S2, leader decision on the Issue):
-/// 1. the variable, when it holds a usable value (an empty or blank one does not hide the rest);
-/// 2. the encrypted vault's `glm` key in the order of [`crate::key_vault::read`]: the key bound
+/// 1. the variable, when it holds a usable value (an empty or blank one does not hide the
+///    rest) — also over a `--key` of the launch: the variable keeps its place ahead of every
+///    vault read;
+/// 2. the launch's own named key (`--key`, REQ-8 of SPEC-20261209-glm-key-rotation): exactly
+///    that entry, and no binding record, turn record or lock is read for it; a name that is no
+///    name, an absent name and an unusable entry each stop with the refusal shapes a bound
+///    name gets (REQ-9);
+/// 3. the encrypted vault's `glm` key in the order of [`crate::key_vault::read`]: the key bound
 ///    to the project, the current project's entry, then `_shared` (decision 4 of Issue #2393
-///    comment 6778671862, SPEC-20261201-glm-key-modes) — a binding or an entry that is present
-///    but unsafe or does not decrypt stops the launch with its code instead of falling through,
-///    so a broken one is not bypassed;
-/// 3. with no vault entry, a legacy key file is not read (user decision, Issue #2393 comment
+///    comment 6778671862, SPEC-20261201-glm-key-modes) — with the one addition of the rotation
+///    (REQ-4 of SPEC-20261209-glm-key-rotation): a binding that holds two or more names picks
+///    the next name of the bundle, recorded once under the turn lock when `advance` is true
+///    (REQ-5, REQ-12) and read without recording otherwise (REQ-13). A single-name binding
+///    reads as before (REQ-3), and so does the answer when the binding record cannot be read:
+///    the plain read below refuses with its shapes. A binding or an entry that is present but
+///    unsafe or does not decrypt stops the launch with its code instead of falling through, so
+///    a broken one is not bypassed;
+/// 4. with no vault entry, a legacy key file is not read (user decision, Issue #2393 comment
 ///    6778150969); its presence stops the launch with `legacy_key_only` and the way to move
 ///    the key, and the file is left as it is.
-fn glm_token() -> Result<Option<(String, KeySource)>, crate::key_vault::Blocked> {
+///
+/// `advance` is true for the one resolving read of a real launch; a display (`compose`,
+/// `key-which`) and a dry run pass false, so nothing is recorded.
+fn glm_token(
+    key: Option<&str>,
+    advance: bool,
+) -> Result<Option<(String, KeySource)>, crate::key_vault::Blocked> {
     let from_env = std::env::var(GLM_TOKEN_VAR)
         .ok()
         .and_then(|v| usable_token(&v));
@@ -439,9 +465,36 @@ fn glm_token() -> Result<Option<(String, KeySource)>, crate::key_vault::Blocked>
     }
     if let Ok(home) = crate::key_vault::home() {
         let process_home = crate::layout::environment_home();
-        if let Some((token, scope)) =
-            crate::key_vault::read_here_from(&home, "glm", process_home.as_deref())?
-        {
+        // REQ-8: the launch's own named key outranks the project's binding, and no turn state
+        // is read for it. The name rule is checked first, so the argument never becomes a
+        // folder path.
+        if let Some(name) = key {
+            return named_glm_key(&home, name).map(Some);
+        }
+        // The project of this folder, the way [`crate::key_vault::read_here_from`] resolves
+        // it, so the bundle read below and the plain read name the same folder.
+        let dir = std::env::current_dir()
+            .map_err(|_| unresolved_project("the current directory is unreadable"))?;
+        let project =
+            crate::key_vault::project_scope_in_from(&dir, Some(&home), process_home.as_deref())
+                .map_err(|e| unresolved_project(&e))?;
+        // The rotation (REQ-4): a binding of two or more names picks the next one. A record
+        // that cannot be read and a single-name binding answer through the plain read below,
+        // whose refusal shapes are the ones before this change.
+        if let Some(crate::key_vault::Scope::Project(folder)) = &project {
+            if let Ok(Some(names)) = crate::key_vault::binding_names(&home, folder) {
+                if names.len() > 1 {
+                    let items: Vec<&str> = names.iter().map(String::as_str).collect();
+                    let picked = if advance {
+                        crate::key_vault::advance_turn(&home, folder, &items)?
+                    } else {
+                        crate::key_vault::peek_turn(&home, folder, &items)?
+                    };
+                    return named_glm_key(&home, &picked).map(Some);
+                }
+            }
+        }
+        if let Some((token, scope)) = crate::key_vault::read(&home, project.as_ref(), "glm")? {
             return Ok(Some((token, KeySource::Vault(scope))));
         }
         if let Some(file) = legacy_key_file(&home) {
@@ -449,6 +502,45 @@ fn glm_token() -> Result<Option<(String, KeySource)>, crate::key_vault::Blocked>
         }
     }
     Ok(None)
+}
+
+/// The stored glm key `name` reads to, with the refusal shapes a project bound to that name
+/// gets (REQ-9 of SPEC-20261209-glm-key-rotation): a name that is no name, an absent name and
+/// an entry that breaks a rule each stop the launch, and no sentence quotes a value. No
+/// binding record, turn record or lock is read (REQ-8).
+fn named_glm_key(
+    home: &std::path::Path,
+    name: &str,
+) -> Result<(String, KeySource), crate::key_vault::Blocked> {
+    let scope =
+        crate::key_vault::named_scope(crate::glm_settings::PROVIDER, name).map_err(|e| {
+            crate::key_vault::Blocked {
+                code: "key_name_invalid",
+                reason: e,
+                next: "see the stored names with `moai key-list glm`".into(),
+            }
+        })?;
+    match crate::key_vault::read_entry(home, &scope, crate::glm_settings::PROVIDER) {
+        Ok(Some(value)) => Ok((value, KeySource::Vault(scope))),
+        Ok(None) => Err(crate::key_vault::Blocked {
+            code: "key_absent",
+            reason: format!("no key named `{name}` is stored"),
+            next: format!("store it with `moai key-set glm --name {name}` (value on stdin)"),
+        }),
+        Err(b) => Err(b),
+    }
+}
+
+/// The refusal of a launch whose project cannot be resolved — the same sentence
+/// [`crate::key_vault::read_here_from`] refuses with, so the launcher's bundle read and the
+/// helper's plain read name the same why for one folder. The provider is glm: this helper
+/// serves the glm read only.
+fn unresolved_project(why: &str) -> crate::key_vault::Blocked {
+    crate::key_vault::Blocked {
+        code: "key_absent",
+        reason: format!("cannot resolve the project for the vault: {why}"),
+        next: "run it inside the project, or store the key with `moai key-set glm --shared`".into(),
+    }
 }
 
 /// The launcher's one-line refusal for a vault that cannot give the key: code, reason and the
@@ -470,6 +562,21 @@ pub enum Access {
     // Not ACCESS_DEFAULT: a serialized request without `access` adds no flag (the safe side).
     #[default]
     Prompt,
+}
+
+/// The resume mode of a launch (C-745): continue an existing conversation instead of opening
+/// a new one. `Id` and `Picker` hand the host `--resume` (with or without the id or name);
+/// `Continue` hands it `--continue`, the most recent conversation in this folder. The flags
+/// and their shapes are read from the official CLI reference (2026-12-04).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Resume {
+    /// `--resume <id or name>`: resume that session.
+    Id(String),
+    /// `--resume` with no argument: the host's session picker.
+    Picker,
+    /// `--continue`: the most recent conversation in the current directory.
+    Continue,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -498,11 +605,23 @@ pub struct SessionRequest {
     pub prompt: Option<String>,
     /// The first input a role flag hands the host: [`FIRST_INPUT_LEADER`] or [`FIRST_INPUT_AGENT`],
     /// the last argument of the host command (SPEC-20261125-agent-team-session-names REQ-7 and
-    /// REQ-8). `None` hands the host nothing.
+    /// REQ-8). `None` hands the host nothing. It also says which role flag was given, so a
+    /// resumed request keeps it (same model, effort and notes as a new launch) and the host
+    /// command leaves it out: the role mode is already in the conversation it continues.
     #[serde(default)]
     pub first_input: Option<String>,
+    /// The resume mode (C-745): `Some` hands the host `--resume [<id>]` or `--continue`, and
+    /// then no first input.
+    #[serde(default)]
+    pub resume: Option<Resume>,
     #[serde(default = "default_claude_bin")]
     pub claude_bin: String,
+    /// The named glm key of this launch (`--key`, REQ-8 of SPEC-20261209-glm-key-rotation): it
+    /// is used exactly, the project's bound list is ignored and no turn record, lock or bundle
+    /// is read for it. `None` follows the pick order. A launch of another host with it refuses
+    /// (REQ-16).
+    #[serde(default)]
+    pub key: Option<String>,
 }
 
 fn default_claude_bin() -> String {
@@ -874,10 +993,31 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
         Access::Prompt if r.role.is_none() => notes.push("no permission flag: Claude Code starts in the mode the user's and project's settings choose (--permissions, or launcher.role_access prompt for every launch)"),
         Access::Prompt => {}
     }
-    // The first input is the last argument, after every option (REQ-7, REQ-8).
+    // A resume continues an existing conversation (C-745): the flag goes in before the first
+    // input would, and a resumed conversation carries no first input of its own.
+    if let Some(resume) = &r.resume {
+        match resume {
+            Resume::Id(id) => {
+                clean("resume id", id)?;
+                // The id names a session (an id, a name, or a transcript path) — a value that
+                // starts with `-` would be a flag on the host's command line, not a name.
+                if id.starts_with('-') {
+                    return Err("the resume id or name cannot start with `-`: it names a session, never a flag".into());
+                }
+                argv.push("--resume".into());
+                argv.push(id.clone());
+            }
+            Resume::Picker => argv.push("--resume".into()),
+            Resume::Continue => argv.push("--continue".into()),
+        }
+    }
+    // The first input is the last argument, after every option (REQ-7, REQ-8). A resumed
+    // conversation already holds the role mode, so it carries no first input.
     if let Some(input) = &r.first_input {
-        clean_input(input)?;
-        argv.push(input.clone());
+        if r.resume.is_none() {
+            clean_input(input)?;
+            argv.push(input.clone());
+        }
     }
     Ok(argv)
 }
@@ -1007,13 +1147,21 @@ fn apply_flat_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'static
 
 /// Composes the host command without running it. Returns
 /// `{host, role, name, argv, env_keys, notes, executed:false, host_loaded:false}`.
-/// `env_keys` lists variable names only, never values.
+/// `env_keys` lists variable names only, never values. The glm key is resolved here without
+/// recording (REQ-13 of SPEC-20261209-glm-key-rotation) — a display answer.
 pub fn compose(r: &SessionRequest) -> Result<Value, String> {
     let (resolved, saved) = apply_saved_choice(r)?;
-    compose_resolved(&resolved, saved)
+    compose_resolved(&resolved, saved, None)
 }
 
-fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Value, String> {
+/// [`compose`] with the glm key a launch already resolved. A real launch passes the pick its
+/// one recording read made, so the composition and the lane env reuse exactly that result; a
+/// display passes `None` and the read below is made without recording.
+fn compose_resolved(
+    r: &SessionRequest,
+    saved: Vec<&'static str>,
+    glm_key: Option<&(String, KeySource)>,
+) -> Result<Value, String> {
     if let Some(role) = &r.role {
         if !ROLES.contains(&role.as_str()) {
             return Err("role must be leader or agent".into());
@@ -1021,6 +1169,11 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     }
     if !HOSTS.contains(&r.host.as_str()) {
         return Err(format!("unknown host {} (claude|glm)", r.host));
+    }
+    // REQ-16 (SPEC-20261209-glm-key-rotation): a launch of another host with `--key` refuses
+    // with the named-provider refusal, which never repeats the argument; the glm host passes.
+    if r.key.is_some() {
+        crate::key_vault::check_named_provider(&r.host)?;
     }
     if let Some(n) = &r.name {
         clean("name", n)?;
@@ -1033,6 +1186,9 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         } else {
             "no role: a plain host session; no role or session name is added (#2053)"
         });
+        if r.resume.is_some() && r.first_input.is_some() {
+            notes.push("a resumed conversation takes no first input: the role mode is already in the conversation it continues");
+        }
         if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
             notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role, else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
         } else {
@@ -1047,7 +1203,7 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
         });
         }
     }
-    let mut env_keys: Vec<&str> = Vec::new();
+    let mut env_keys: Vec<&str> = HOST_ENV.iter().map(|(k, _)| *k).collect();
     let mut key_source: Option<String> = None;
     // The moved-folder warning of the glm arm (REQ-5, REQ-6 of
     // SPEC-20261202-key-cli-usability): set only when the launch's own vault read fell
@@ -1057,37 +1213,43 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
     let argv = match r.host.as_str() {
         "glm" => {
             let shell = crate::glm_settings::Shell::host();
-            let token_variable = match glm_token() {
-                Err(b) => return Err(blocked_line(&b)),
-                Ok(None) => {
-                    let b = glm_key_absent();
-                    return Err(format!("blocked: {}: {} ({})", b.code, b.reason, b.next));
-                }
-                Ok(Some((_, source))) => {
-                    key_source = Some(source.name());
-                    // REQ-2, REQ-7: with a vault key the helper is the credential (not yet
-                    // under cmd); a token the caller exported is passed on and named as
-                    // outranking it.
-                    let from_env = source == KeySource::Env;
-                    let kept = crate::glm_settings::token_variable(from_env, shell);
-                    notes.push(if from_env {
-                        "ANTHROPIC_AUTH_TOKEN in this environment outranks the apiKeyHelper; it is passed to the host process only (unset it to use the vault key)"
-                    } else if kept {
-                        "the key comes from the moai key vault: on Windows it is also passed to the host process as ANTHROPIC_AUTH_TOKEN, because no Windows run has confirmed the apiKeyHelper; Z_AI_API_KEY is passed the same way, for the z.ai MCP server"
-                    } else {
-                        "the key comes from the moai key vault: Claude Code reads it through the apiKeyHelper, no ANTHROPIC_AUTH_TOKEN is set; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"
-                    });
-                    // REQ-5, REQ-6 (SPEC-20261202-key-cli-usability): the moved-folder warning
-                    // rides only on a launch whose own vault read fell through to the shared
-                    // entry; a named or project key answers without it, a stopped launch
-                    // returns above, and an env key read no vault.
-                    if source == KeySource::Vault(crate::key_vault::Scope::Shared) {
-                        moved_warning =
-                            crate::key_vault::moved_folder_warning(crate::glm_settings::PROVIDER);
+            // The launch's own resolution when one was made: a real launch recorded its
+            // bundle pick once and this composition reuses exactly that result, so the
+            // `key_source` and the pinned env name cannot disagree with what the host process
+            // gets (REQ-12 of SPEC-20261209-glm-key-rotation). A display resolves here
+            // without recording (REQ-13).
+            let (_, source) = match glm_key {
+                Some(picked) => picked.clone(),
+                None => match glm_token(r.key.as_deref(), false) {
+                    Err(b) => return Err(blocked_line(&b)),
+                    Ok(None) => {
+                        let b = glm_key_absent();
+                        return Err(format!("blocked: {}: {} ({})", b.code, b.reason, b.next));
                     }
-                    kept
-                }
+                    Ok(Some(picked)) => picked,
+                },
             };
+            key_source = Some(source.name());
+            // REQ-2, REQ-7: with a vault key the helper is the credential (not yet
+            // under cmd); a token the caller exported is passed on and named as
+            // outranking it.
+            let from_env = source == KeySource::Env;
+            let token_variable = crate::glm_settings::token_variable(from_env, shell);
+            notes.push(if from_env {
+                "ANTHROPIC_AUTH_TOKEN in this environment outranks the apiKeyHelper; it is passed to the host process only (unset it to use the vault key)"
+            } else if token_variable {
+                "the key comes from the moai key vault: on Windows it is also passed to the host process as ANTHROPIC_AUTH_TOKEN, because no Windows run has confirmed the apiKeyHelper; Z_AI_API_KEY is passed the same way, for the z.ai MCP server"
+            } else {
+                "the key comes from the moai key vault: Claude Code reads it through the apiKeyHelper, no ANTHROPIC_AUTH_TOKEN is set; Z_AI_API_KEY is passed to the host process only, for the z.ai MCP server"
+            });
+            // REQ-5, REQ-6 (SPEC-20261202-key-cli-usability): the moved-folder warning
+            // rides only on a launch whose own vault read fell through to the shared
+            // entry; a named or project key answers without it, a stopped launch
+            // returns above, and an env key read no vault.
+            if source == KeySource::Vault(crate::key_vault::Scope::Shared) {
+                moved_warning =
+                    crate::key_vault::moved_folder_warning(crate::glm_settings::PROVIDER);
+            }
             if std::env::var_os(CALLER_API_KEY_VAR).is_some_and(|v| !v.is_empty()) {
                 notes.push("ANTHROPIC_API_KEY in this environment is not passed to the lane: the launcher removes it, so it never reaches the GLM endpoint");
             }
@@ -1101,6 +1263,12 @@ fn compose_resolved(r: &SessionRequest, saved: Vec<&'static str>) -> Result<Valu
                 env_keys.push(GLM_TOKEN_VAR);
             }
             env_keys.push(GLM_MCP_KEY_VAR);
+            // REQ-10 (SPEC-20261209-glm-key-rotation): a named pick or override pins the host
+            // process to the key's name — the name only, never a value — and the listing says
+            // so; a launch that picked no named key carries no pinned name.
+            if source.key_name().is_some() {
+                env_keys.push(crate::key_vault::GLM_KEY_NAME_VAR);
+            }
             let mut argv = claude_argv(&plain, &mut notes)?;
             // SPEC-20261122-glm-profile REQ-1: this lane alone gets one inline settings object
             // (the pair list and the key-helper command, no credential value); the user's
@@ -1150,7 +1318,8 @@ const CALLER_API_KEY_VAR: &str = "ANTHROPIC_API_KEY";
 
 /// The environment of a GLM lane: the pair list, the token variable where the lane gets one
 /// (not even a caller's empty one otherwise), the MCP name, which carries the value as before,
-/// and never the caller's API key variable.
+/// the picked key's name where a named key was picked or overridden (REQ-10 of
+/// SPEC-20261209-glm-key-rotation), and never the caller's API key variable.
 fn glm_lane_env(
     command: &mut std::process::Command,
     token: &str,
@@ -1164,6 +1333,22 @@ fn glm_lane_env(
         command.env_remove(GLM_TOKEN_VAR);
     }
     command.env(GLM_MCP_KEY_VAR, token);
+    // REQ-10 (SPEC-20261209-glm-key-rotation): the host process is pinned to the picked key's
+    // name, so its helper resolves the entry this launch read for the whole life of the
+    // session (D-4), however the vault's turn record moves afterwards. A launch that picked no
+    // named key removes an inherited variable, so a stale pin cannot steer the helper to an
+    // entry this launch did not read.
+    // @cc:careful the key's value never travels under this name — the name only (REQ-17): the
+    // helper resolves the entry in the vault itself, and the value keeps travelling only in
+    // the two variables above.
+    match source.key_name() {
+        Some(name) => {
+            command.env(crate::key_vault::GLM_KEY_NAME_VAR, name);
+        }
+        None => {
+            command.env_remove(crate::key_vault::GLM_KEY_NAME_VAR);
+        }
+    }
     command.env_remove(CALLER_API_KEY_VAR);
 }
 
@@ -1172,7 +1357,26 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
     let (resolved, saved) = apply_saved_choice(r)?;
     let r = &resolved;
-    let mut v = compose_resolved(r, saved)?;
+    // The glm key of this launch is resolved once, here (REQ-12 of
+    // SPEC-20261209-glm-key-rotation): a real launch records its bundle pick in this one read,
+    // and the composition below and the lane env reuse exactly this result — no second read
+    // can pin the host process to a name other than the one `key_source` names. A dry run
+    // resolves without recording (REQ-13).
+    // @cc:careful this is the launch's only recording read: every other consumer of the glm
+    // key (`compose`, `key-which`, `key-helper`) resolves without recording.
+    let glm_key = if r.host == "glm" {
+        match glm_token(r.key.as_deref(), !dry_run) {
+            Ok(Some(picked)) => Some(picked),
+            Ok(None) => {
+                let b = glm_key_absent();
+                return Err(format!("blocked: {}: {} ({})", b.code, b.reason, b.next));
+            }
+            Err(b) => return Err(blocked_line(&b)),
+        }
+    } else {
+        None
+    };
+    let mut v = compose_resolved(r, saved, glm_key.as_ref())?;
     if dry_run {
         return Ok(v);
     }
@@ -1182,9 +1386,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     let mut command = std::process::Command::new(program);
     command.args(&argv[1..]);
     if r.host == "glm" {
-        let (token, source) = glm_token()
-            .map_err(|b| blocked_line(&b))?
-            .ok_or("blocked: the key changed")?;
+        let (token, source) = glm_key.expect("the glm host resolved its key above");
         glm_lane_env(
             &mut command,
             &token,
@@ -1192,6 +1394,10 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
             crate::glm_settings::Shell::host(),
         );
     }
+    // The host env every launch passes (card C-938, REQ-1): the pair list above holds `1`,
+    // and an `env` write lands after the child inherited the caller's environment, so a
+    // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses.
+    command.envs(HOST_ENV);
     let status = command
         .status()
         .map_err(|e| format!("cannot start {}: {e}", argv[0]))?;

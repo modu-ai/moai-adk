@@ -1192,7 +1192,7 @@ fn is_curator_marker_line(line: &str) -> bool {
 /// A read-only git command in the project: the scrubbed environment, the stored objects, paths
 /// taken literally and no fetch of a missing object.
 fn git(project: &Path) -> Command {
-    let mut command = Command::new("git");
+    let mut command = Command::new(crate::program::resolve("git"));
     command
         .args(["--no-replace-objects", "--literal-pathspecs", "-C"])
         .arg(project);
@@ -1509,7 +1509,7 @@ fn with_ignore_line(before: Option<&[u8]>) -> Vec<u8> {
 /// A git command about ignore rules, built apart from [`git`]: `check-ignore` reads its path the
 /// ordinary way, and git takes no optional lock.
 fn ask_git(root: &Path, args: &[&str]) -> Result<Output, String> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(crate::program::resolve("git"));
     identity::scrub_git_env(&mut command);
     command
         .arg("--no-optional-locks")

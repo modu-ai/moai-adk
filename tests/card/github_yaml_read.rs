@@ -692,7 +692,7 @@ fn mappings_and_sequences_nest_by_indentation() {
 #[test]
 fn plain_scalars_are_typed_and_quoted_ones_are_text() {
     let text = "a: true\nb: false\nc: 'true'\nd: \"1\"\ne: 30\nf: ~\ng: 5319e7\n\
-                h: v2026.11.0\ni: ${{ github.token }}\nj: actions/checkout@0123abc # v7.0.1\n";
+                h: v4\ni: ${{ github.token }}\nj: actions/checkout@0123abc # v7.0.1\n";
     assert_eq!(
         read(text).unwrap(),
         map(&[
@@ -703,7 +703,7 @@ fn plain_scalars_are_typed_and_quoted_ones_are_text() {
             ("e", Yaml::Int(30)),
             ("f", Yaml::Null),
             ("g", s("5319e7")),
-            ("h", s("v2026.11.0")),
+            ("h", s("v4")),
             ("i", s("${{ github.token }}")),
             ("j", s("actions/checkout@0123abc")),
         ])

@@ -600,8 +600,13 @@ fn local_scope_in_a_linked_worktree_names_the_main_checkout() {
         msg.contains("local scope refused in a linked worktree"),
         "{msg}"
     );
+    // The message names the checkout without Windows' verbatim `\\?\` prefix, which
+    // `fs::canonicalize` adds (a no-op on unix).
     let canon = fs::canonicalize(m).unwrap();
-    assert!(msg.contains(canon.to_str().unwrap()), "{msg}");
+    assert!(
+        msg.contains(&common::git::plain(canon.to_str().unwrap())),
+        "{msg}"
+    );
     assert!(!wt.join(".claude").exists());
     // The project scope in the same worktree still plans as before.
     let (code, v) = run_with("claude-settings-plan", &wt, &[], home.path(), &sl());

@@ -483,6 +483,7 @@
       "tests": [
         "tests/agent_defs_package.rs (all 5)",
         "tests/agents_home_cli.rs (package copy)",
+        "tests/go_mcp_cli.rs (package copy)",
         "tests/update_user_layer_cli.rs (package copy)",
         "tests/update_hooks_cli.rs (package copy)",
         "tests/update_keys_cli.rs (package copy)",
@@ -494,13 +495,16 @@
         "tests/home_write_cli.rs (package copy)",
         "tests/host_home_cli.rs (plans hash skills/moai and agents/)",
         "tests/update_run_receipt_cli.rs (package copy)",
-        "tests/update_closing_commit.rs (all 4)"
+        "tests/update_closing_commit.rs (all 4)",
+        "tests/participation_cli.rs (package copy)"
       ],
       "test_targets": [
         "agent_defs_package",
         "agents_home_cli",
+        "go_mcp_cli",
         "home_write_cli",
         "host_home_cli",
+        "participation_cli",
         "project_update_plan_cli",
         "update_closing_commit",
         "update_git_hooks_cli",
@@ -517,6 +521,7 @@
         "src/agent_defs.rs",
         "src/agent_install.rs",
         "tests/agents_home_cli.rs",
+        "tests/go_mcp_cli.rs",
         "tests/update_user_layer_cli.rs",
         "tests/update_hooks_cli.rs",
         "tests/update_keys_cli.rs",
@@ -528,7 +533,8 @@
         "tests/update_run_receipt_cli.rs",
         "tests/home_write_cli.rs",
         "tests/host_home_cli.rs",
-        "tests/update_closing_commit.rs"
+        "tests/update_closing_commit.rs",
+        "tests/participation_cli.rs"
       ],
       "scope": [
         {
@@ -1455,6 +1461,25 @@
       "rejects": "a change to a file that tests/gitignore_block_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
     },
     {
+      "id": "include-str-test-git-path",
+      "always": true,
+      "tests": [
+        "tests/test_git_path.rs (all)"
+      ],
+      "test_targets": [
+        "test_git_path"
+      ],
+      "rules": [
+        "tests/test_git_path.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/test_git_path.sh"
+        }
+      ],
+      "rejects": "a change to tools/test_git_path.sh that tests/test_git_path.rs reads with include_str! that the test did not re-run on the merge tree (card C-870)"
+    },
+    {
       "id": "text-pin-gitignore-launcher-auto-init",
       "always": true,
       "tests": [
@@ -1808,6 +1833,7 @@
       ],
       "test_targets": [
         "codex_question_tool",
+        "eval_cli",
         "git_hooks_cli",
         "home_style_ownership_cli",
         "ops_table_gen_cli",
@@ -1833,6 +1859,7 @@
         "tests/card/card_finish_cli.rs",
         "tests/card/card_guard_cli.rs",
         "tests/codex_question_tool.rs",
+        "tests/eval_cli.rs",
         "tests/git_hooks_cli.rs",
         "tests/home_style_ownership_cli.rs",
         "tests/ops_table_gen_cli.rs",
@@ -1860,7 +1887,7 @@
           "prefix": ".moai-cli/project.yaml"
         },
         {
-          "prefix": ".moai/evals/style"
+          "prefix": ".moai/evals"
         },
         {
           "prefix": ".moai/project.yaml"
@@ -1899,7 +1926,8 @@
       "id": "reads-root-files",
       "always": true,
       "tests": [
-        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/windows_build_config.rs::gitattributes_lf_default_before_bundle_pack_bytes"
       ],
       "test_targets": [
         "ac_command_lint",
@@ -1917,6 +1945,8 @@
         "claude_python_adapter_removed",
         "docs_installer_paths",
         "e2e_temp_home_cli",
+        "eval_cli",
+        "heavy_slot_cli",
         "home_style_ownership_cli",
         "host_small_fixes_cli",
         "improve_plan_cli",
@@ -1942,12 +1972,15 @@
         "spec_branch_name_first",
         "test_home_guard",
         "update_hooks_cli",
+        "windows_build_config",
         "worktree_cli",
+        "worktree_include_copy",
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule::",
-        "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands"
+        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule:: release_branch_version::",
+        "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands",
+        "cargo test --offline --locked --test windows_build_config gitattributes_lf_default_before_bundle_pack_bytes"
       ],
       "rules": [
         "tests/ac_command_lint.rs",
@@ -1966,6 +1999,8 @@
         "tests/claude_python_adapter_removed.rs",
         "tests/docs_installer_paths.rs",
         "tests/e2e_temp_home_cli.rs",
+        "tests/eval_cli.rs",
+        "tests/heavy_slot_cli.rs",
         "tests/home_style_ownership_cli.rs",
         "tests/card/followup_per_spec_rules.rs",
         "tests/host_small_fixes_cli.rs",
@@ -1982,6 +2017,7 @@
         "tests/project_lsp_plugins_cli.rs",
         "tests/protected_paths_one_list.rs",
         "tests/card/recurring_problems_rule.rs",
+        "tests/card/release_branch_version.rs",
         "tests/repo_claude_md.rs",
         "tests/repo_small_mismatches.rs",
         "tests/review_checklist_cli.rs",
@@ -1993,8 +2029,10 @@
         "tests/test_home_guard.rs",
         "tests/update_hooks_cli.rs",
         "tests/worktree_cli.rs",
+        "tests/worktree_include_copy.rs",
         "tests/worktree_report.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/windows_build_config.rs"
       ],
       "scope": [
         {
@@ -2010,6 +2048,9 @@
           "prefix": ".gitignore"
         },
         {
+          "prefix": ".worktreeinclude"
+        },
+        {
           "prefix": "CLAUDE.md"
         },
         {
@@ -2022,10 +2063,16 @@
           "prefix": "LICENSE"
         },
         {
+          "prefix": "README.ja.md"
+        },
+        {
           "prefix": "README.ko.md"
         },
         {
           "prefix": "README.md"
+        },
+        {
+          "prefix": "README.zh.md"
         },
         {
           "prefix": "REVIEW.md"
@@ -2049,6 +2096,8 @@
         "claude_python_adapter_removed",
         "docs_installer_paths",
         "git_hooks_cli",
+        "html_report_skill",
+        "install_archive_cli",
         "integration_guard_install",
         "launcher_reads_models",
         "launcher_retire_role_flags",
@@ -2062,12 +2111,14 @@
         "repo_scans_table",
         "retired_host_words",
         "sdd_guidance",
+        "self_install_cli",
+        "self_package_cli",
         "skill_references_scan",
         "style_banner_scan",
         "worktree_report"
       ],
       "checks": [
-        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_pr_three_os:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_ci_v4:: release_pr_three_os:: release_suite:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
       ],
       "rules": [
         "tests/agent_delegation_text.rs",
@@ -2079,6 +2130,8 @@
         "tests/claude_python_adapter_removed.rs",
         "tests/docs_installer_paths.rs",
         "tests/git_hooks_cli.rs",
+        "tests/html_report_skill.rs",
+        "tests/install_archive_cli.rs",
         "tests/integration_guard_install.rs",
         "tests/card/github_cli.rs",
         "tests/card/github_product_templates.rs",
@@ -2095,10 +2148,14 @@
         "tests/product_cli.rs",
         "tests/protected_paths_one_list.rs",
         "tests/card/release_branch_version.rs",
+        "tests/card/release_ci_v4.rs",
         "tests/card/release_pr_three_os.rs",
+        "tests/card/release_suite.rs",
         "tests/repo_claude_md.rs",
         "tests/retired_host_words.rs",
         "tests/sdd_guidance.rs",
+        "tests/self_install_cli.rs",
+        "tests/self_package_cli.rs",
         "tests/skill_references_scan.rs",
         "tests/style_banner_scan.rs",
         "tests/card/trailer_check_cli.rs",
@@ -2207,6 +2264,7 @@
         "generation_request_record",
         "generic_flow_questions",
         "go_local_reference_cli",
+        "go_mcp_cli",
         "home_retire_cli",
         "home_routing_cli",
         "home_routing_rules",
@@ -2222,6 +2280,7 @@
         "lane_rules_2401",
         "lane_rules_2836",
         "lane_rules_2879",
+        "lane_run_cli",
         "lane_team_names",
         "leader_route",
         "manifest_merge_driver_cli",
@@ -2232,6 +2291,7 @@
         "orca_alignment",
         "orca_claude_config_dir",
         "orca_optional_3005",
+        "participation_cli",
         "plan_output_sections",
         "product_cli",
         "project_ci_interview_skill",
@@ -2260,6 +2320,8 @@
         "run_sync_text",
         "sdd_guidance",
         "self_audit_cli",
+        "self_install_cli",
+        "self_package_cli",
         "skill_entry_order",
         "skill_generalization_scan",
         "skill_references_scan",
@@ -2279,6 +2341,7 @@
         "update_cleanup_cli",
         "update_closing_commit",
         "update_conflict_baseline_cli",
+        "update_conflict_replace_cli",
         "update_flat_agents_tty",
         "update_git_hooks_cli",
         "update_headver",
@@ -2287,6 +2350,7 @@
         "update_keys_cli",
         "update_route",
         "update_run_receipt_cli",
+        "update_screen_words_cli",
         "update_switch_cli",
         "update_user_layer_cli",
         "versioning_release_texts",
@@ -2296,9 +2360,10 @@
         "worktree_place_cli"
       ],
       "checks": [
-        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
+        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: card_rescue_skill_text:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
         "cargo test --offline --locked --test home_routing_rules a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan",
-        "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form"
+        "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form",
+        "cargo test --offline --locked --test self_package_cli embedded_package_digest_equals_source_tree"
       ],
       "rules": [
         "tests/agent_defs_package.rs",
@@ -2312,6 +2377,7 @@
         "tests/base_agents_discovery_record.rs",
         "tests/card/card_hold_gate_cli.rs",
         "tests/card/card_leader_release_cli.rs",
+        "tests/card/card_rescue_skill_text.rs",
         "tests/base_agents_nested.rs",
         "tests/bin_names_signature_cli.rs",
         "tests/bundle_body_cli.rs",
@@ -2337,6 +2403,7 @@
         "tests/generic_flow_questions.rs",
         "tests/interview_nextflow_checks.rs",
         "tests/go_local_reference_cli.rs",
+        "tests/go_mcp_cli.rs",
         "tests/home_retire_cli.rs",
         "tests/home_routing_cli.rs",
         "tests/home_style_cli.rs",
@@ -2350,6 +2417,7 @@
         "tests/lane_rules_2401.rs",
         "tests/lane_rules_2836.rs",
         "tests/lane_rules_2879.rs",
+        "tests/lane_run_cli.rs",
         "tests/lane_team_names.rs",
         "tests/leader_route.rs",
         "tests/manifest_merge_driver_cli.rs",
@@ -2385,6 +2453,8 @@
         "tests/review_checklist_cli.rs",
         "tests/sdd_guidance.rs",
         "tests/self_audit_cli.rs",
+        "tests/self_install_cli.rs",
+        "tests/self_package_cli.rs",
         "tests/skill_entry_order.rs",
         "tests/skill_references_scan.rs",
         "tests/skill_text_fixtures.rs",
@@ -2403,6 +2473,7 @@
         "tests/update_cleanup_cli.rs",
         "tests/update_closing_commit.rs",
         "tests/update_conflict_baseline_cli.rs",
+        "tests/update_conflict_replace_cli.rs",
         "tests/update_flat_agents_tty.rs",
         "tests/update_git_hooks_cli.rs",
         "tests/update_headver.rs",
@@ -2413,6 +2484,7 @@
         "tests/update_switch_cli.rs",
         "tests/update_user_layer_cli.rs",
         "tests/update_run_receipt_cli.rs",
+        "tests/update_screen_words_cli.rs",
         "tests/workflow_size_budget.rs",
         "tests/worktree_include_guard.rs",
         "tests/worktree_new_cli.rs",
@@ -2424,7 +2496,8 @@
         "tests/repo_scans_table.rs",
         "tests/claude_code_cli.rs",
         "tests/home_routing_rules.rs",
-        "tests/spec_cli.rs"
+        "tests/spec_cli.rs",
+        "tests/participation_cli.rs"
       ],
       "scope": [
         {
@@ -2435,9 +2508,6 @@
         },
         {
           "prefix": "skills/moai"
-        },
-        {
-          "prefix": "skills/moai-html-report"
         }
       ],
       "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
@@ -2477,6 +2547,37 @@
       "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
     },
     {
+      "id": "product-version-labels",
+      "always": true,
+      "tests": [
+        "tests/docs_scans.rs::current_product_text_carries_no_rc_label"
+      ],
+      "test_targets": [
+        "docs_scans"
+      ],
+      "rules": [
+        "tests/docs_scans.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/moai/README.md"
+        },
+        {
+          "prefix": ".moai/project.yaml"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "skills/moai/references/internal/versioning.md"
+        },
+        {
+          "prefix": "templates/github/manifest.json"
+        }
+      ],
+      "rejects": "a change to a text that names the current product that the version label check did not re-run on the changed tree (SPEC-20261208-package-version-v4)"
+    },
+    {
       "id": "reads-src",
       "always": true,
       "tests": [
@@ -2491,6 +2592,7 @@
         "codex_home_update_removed",
         "e2e_temp_home_cli",
         "gate_collect",
+        "generic_flow_questions",
         "git_hooks_cli",
         "help_text_names_moai",
         "home_isolation_scan",
@@ -2529,6 +2631,7 @@
         "tests/codex_home_update_removed.rs",
         "tests/e2e_temp_home_cli.rs",
         "tests/gate_collect.rs",
+        "tests/generic_flow_questions.rs",
         "tests/git_hooks_cli.rs",
         "tests/help_text_names_moai.rs",
         "tests/home_isolation_scan.rs",
@@ -2770,9 +2873,6 @@
           "prefix": "src/update.rs"
         },
         {
-          "prefix": "src/update/extra_skill.rs"
-        },
-        {
           "prefix": "src/update/switch.rs"
         },
         {
@@ -2949,6 +3049,7 @@
       ],
       "test_targets": [
         "build_commit_cli",
+        "install_archive_cli",
         "repo_scans_table",
         "workflow_ci_steps"
       ],
@@ -2959,7 +3060,8 @@
         "tests/card/github_yaml_read.rs",
         "tests/repo_scans_table.rs",
         "tests/workflow_ci_steps.rs",
-        "tests/build_commit_cli.rs"
+        "tests/build_commit_cli.rs",
+        "tests/install_archive_cli.rs"
       ],
       "scope": [
         {
@@ -3560,19 +3662,23 @@
       "always": true,
       "tests": [
         "tests/build_commit_cli.rs::the_build_script_watches_existing_paths_and_this_work_trees_head",
-        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/windows_build_config.rs::build_script_pins_windows_stack_link_arg"
       ],
       "test_targets": [
         "build_commit_cli",
-        "repo_scans_table"
+        "repo_scans_table",
+        "windows_build_config"
       ],
       "checks": [
-        "cargo test --offline --locked --test build_commit_cli the_build_script_watches_existing_paths_and_this_work_trees_head"
+        "cargo test --offline --locked --test build_commit_cli the_build_script_watches_existing_paths_and_this_work_trees_head",
+        "cargo test --offline --locked --test windows_build_config build_script_pins_windows_stack_link_arg"
       ],
       "rules": [
         "build.rs",
         "tests/build_commit_cli.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/windows_build_config.rs"
       ],
       "scope": [
         {
@@ -3580,6 +3686,140 @@
         }
       ],
       "rejects": "a build.rs change that watches a path the work tree does not hold, or stops watching its HEAD files, without the test re-running on the merge tree"
+    },
+    {
+      "id": "cargo-manifest-facts",
+      "always": true,
+      "tests": [
+        "tests/cargo_manifest_facts.rs::description_is_the_readme_opening_sentence_without_markdown",
+        "tests/cargo_manifest_facts.rs::the_installers_pick_every_dist_target_and_nothing_else",
+        "tests/cargo_manifest_facts.rs::the_agents_folder_holds_agent_sources_only"
+      ],
+      "test_targets": [
+        "cargo_manifest_facts"
+      ],
+      "rules": [
+        "tests/cargo_manifest_facts.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "LICENSE"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "dist-workspace.toml"
+        },
+        {
+          "prefix": "install/install.sh"
+        },
+        {
+          "prefix": "install/install.ps1"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a package metadata value, release platform or archive include that no longer matches what the repository states (#2500, SPEC-20261117-dist-include-skill, SPEC-20261118-platform-targets)"
+    },
+    {
+      "id": "e2e-host-claude-verdict",
+      "always": true,
+      "tests": [
+        "tests/e2e_host_claude_verdict.rs::the_skill_route_and_a_recorded_denial_pass",
+        "tests/e2e_host_claude_verdict.rs::without_a_credential_the_measured_checks_are_not_run"
+      ],
+      "test_targets": [
+        "e2e_host_claude_verdict"
+      ],
+      "rules": [
+        "tests/e2e_host_claude_verdict.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/e2e/host-claude.sh"
+        },
+        {
+          "prefix": "skills/moai"
+        }
+      ],
+      "rejects": "a host script verdict that no longer fails what it failed (#2014, #2291)"
+    },
+    {
+      "id": "card-scope-glob-expansion",
+      "tests": [
+        "tests/card/card_take_scope_cli.rs::a_wide_glob_scope_is_refused_at_the_take"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_take_scope_cli::"
+      ],
+      "rules": [
+        "tests/card/card_take_scope_cli.rs",
+        "src/card/take_scope.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/"
+        },
+        {
+          "prefix": "src/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a tree shape the card scope's glob expansion misses or miscounts (the entry limit and the concrete-paths ask)"
+    },
+    {
+      "id": "ci-install-ripgrep",
+      "always": true,
+      "tests": [
+        "tests/repo_ci_install_ripgrep.rs::a_digest_mismatch_never_extracts_runs_or_publishes",
+        "tests/repo_ci_install_ripgrep.rs::an_unbounded_retry_loop_is_killed_by_the_budget"
+      ],
+      "test_targets": [
+        "repo_ci_install_ripgrep"
+      ],
+      "rules": [
+        "tests/repo_ci_install_ripgrep.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/ci-install-ripgrep.sh"
+        }
+      ],
+      "rejects": "a release installer that downloads, runs or publishes what its digest or version gate must stop, or that retries without bound (#2469)"
+    },
+    {
+      "id": "local-check-ported-to-rust",
+      "always": true,
+      "tests": [
+        "tests/repo_local_check.rs::local_check_matches_the_ci_linux_steps",
+        "tests/repo_local_check.rs::the_step_uses_the_crate_edition"
+      ],
+      "test_targets": [
+        "repo_local_check"
+      ],
+      "rules": [
+        "tests/repo_local_check.rs",
+        "tools/local_check.sh"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/ops"
+        }
+      ],
+      "rejects": "tools/local_check.sh changed without its Rust port, or the port's reads of the checked-in tree (tools/local_check.sh, Cargo.toml, src/ops) moved without this entry (SPEC-20261208-python-test-port)"
     }
   ]
 }

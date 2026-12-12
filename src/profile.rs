@@ -178,10 +178,11 @@ pub struct Profile {
     /// unchanged and the managed section renders as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub versioning: Option<crate::versioning::VersioningSettings>,
-    /// The git work flow the project follows (card C-70): `m-flow` (MoAI's own, the
-    /// recommended default), `github-flow`, `trunk-based` or `git-flow`, with the integration
-    /// branch when it was named. Absent means the interview recorded no choice; a profile
-    /// written before this key reads unchanged.
+    /// The git work flow the project follows (card C-70):
+    /// `github-flow` (the recommended default), `next-flow` (MoAI's own; old name `m-flow`),
+    /// `trunk-based` or `git-flow`, with the integration branch when it was named. Absent
+    /// means the interview recorded no choice; a profile written before this key reads
+    /// unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_flow: Option<WorkFlowSettings>,
     /// The pick of running a lane non-stop or one card at a time (SPEC-20261122-nonstop-lane
@@ -333,6 +334,27 @@ pub fn flow_display_name(flow: &str) -> &str {
     }
 }
 
+/// REQ-1 of SPEC-20261209-next-flow-rename: a previewed profile that still carries the old
+/// value `m-flow` is planned and applied as `next-flow`, so one apply writes the current
+/// value while both values keep selecting the same flow.
+pub fn migrate_flow(flow: &str) -> String {
+    if flow == "m-flow" {
+        "next-flow".to_string()
+    } else {
+        flow.to_string()
+    }
+}
+
+/// REQ-1 of SPEC-20261209-next-flow-rename: a stored work flow that still carries the old
+/// value `m-flow` and a preview that rewrites it to `next-flow` is the migration itself,
+/// never a user edit — whatever the baseline holds, the apply writes the migrated value.
+fn flow_migration(current: Option<&Value>, desired: Option<&Value>) -> bool {
+    fn flow(v: Option<&Value>) -> Option<&str> {
+        v.and_then(|x| x.get("flow")).and_then(Value::as_str)
+    }
+    flow(current) == Some("m-flow") && flow(desired) == Some("next-flow")
+}
+
 /// The `work_flow` key: one of [`WORK_FLOWS`] and, when named, the integration branch every
 /// card branch starts from.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -364,6 +386,18 @@ pub struct WorkFlowSettings {
     /// profile that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docs_gate: Option<String>,
+    /// How many landings after the last full-set PASS record run the whole check set again
+    /// (SPEC-20261210-land-delta REQ-4, user decision 197): no key means 5. As with
+    /// `sync_sources`, an installed moai older than this field refuses a profile that holds
+    /// the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_set_every: Option<u32>,
+    /// Where a lane's card check runs (SPEC-20261210-card-check-actions REQ-7, D-5): one of
+    /// [`CARD_CHECK_MODES`]; no key means `local`, the local `moai check affected --card`.
+    /// As with `docs_gate`, an installed moai older than this field refuses a profile that
+    /// holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_check: Option<String>,
 }
 
 impl WorkFlowSettings {
@@ -406,6 +440,10 @@ pub const LAND_VERDICT_MODES: &[&str] = &["observe", "enforce"];
 /// The two words of `work_flow.docs_gate`: `observe` reports the refusal the Docs check would
 /// give and lands, `enforce` refuses.
 pub const DOCS_GATE_MODES: &[&str] = &["observe", "enforce"];
+
+/// The two words of `work_flow.card_check`: `local` runs the lane's card check on this
+/// computer, `actions` runs it on GitHub Actions through `moai card ci-check`.
+pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
 
 /// The two values of a lane-run pick (SPEC-20261122-nonstop-lane).
 pub const LANE_RUNS: &[&str] = &["nonstop", "single"];
@@ -751,10 +789,25 @@ fn validate(p: &Profile) -> Result<()> {
                 DOCS_GATE_MODES.join(" or ")
             ));
         }
+        if w.card_check
+            .as_deref()
+            .is_some_and(|m| !CARD_CHECK_MODES.contains(&m))
+        {
+            return Err(format!(
+                "invalid work_flow setting: card_check must be {}; no values were logged",
+                CARD_CHECK_MODES.join(" or ")
+            ));
+        }
         if let Some(why) = sync_sources_problem(w) {
             return Err(format!(
                 "invalid work_flow setting: sync_sources {why}; no values were logged"
             ));
+        }
+        if w.full_set_every == Some(0) {
+            return Err(
+                "invalid work_flow setting: full_set_every is at least 1; no values were logged"
+                    .into(),
+            );
         }
     }
     if let Some(r) = &p.lane_run {
@@ -836,22 +889,20 @@ fn validate(p: &Profile) -> Result<()> {
 /// Resolves a path under `.moai-cli/` and refuses symlinks on the state directory or
 /// the path itself.
 fn state_path(root: &Path, rel: &str) -> Result<PathBuf> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     if !root.is_dir() {
         return Err("project must be a directory".into());
     }
     let dir = crate::state_root::path(&root, "");
     let full = dir.join(rel);
     for path in [&dir, &full] {
-        match fs::symlink_metadata(path) {
+        match crate::apply::retrying_transient(|| fs::symlink_metadata(path)) {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Err("symlink target refused".into())
             }
             Ok(_) => (),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(_) => return Err("target metadata unavailable".into()),
+            Err(e) => return Err(crate::apply::metadata_unavailable(&e, path)),
         }
     }
     Ok(full)
@@ -872,9 +923,7 @@ pub const PROFILE_MISSING: &str = "project profile missing";
 /// marker may be missing, e.g. a worktree where the marker is ignored by git); otherwise the
 /// layout's own folder, exactly as before.
 fn read_dir(root: &Path) -> Result<&'static str> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     let own = crate::state_root::dir(&root);
     let regular = |dir: &str| {
         let folder = root.join(dir);
@@ -900,13 +949,48 @@ pub fn read_rel(root: &Path) -> String {
     )
 }
 
+/// The files `project-apply` writes for `p`, in order, as (project-relative path, `create` or
+/// `update`): the marker of a new project, the profile and the profile baseline. The run's own
+/// receipt is not listed (its name carries the request id), and a plan that is `unchanged` or a
+/// conflict writes none of these. The apply asks for HOME confirmation over this list and the
+/// `profile` step of `project-update-plan` previews it, so the two cannot differ (C-733).
+pub fn planned_writes(root: &Path, p: &Plan) -> Vec<(String, &'static str)> {
+    if !matches!(p.action.as_str(), "create" | "update") {
+        return Vec::new();
+    }
+    let put = |rel: String| {
+        let action = if fs::symlink_metadata(root.join(&rel)).is_ok() {
+            "update"
+        } else {
+            "create"
+        };
+        (rel, action)
+    };
+    let mut out = Vec::new();
+    if p.action == "create" && crate::state_root::is_new_project(root) {
+        out.push(put(crate::state_root::rel(
+            root,
+            crate::state_root::RUST_MARKER,
+        )));
+    }
+    out.push(put(if p.action == "create" {
+        crate::state_root::rel(root, "project.yaml")
+    } else {
+        read_rel(root)
+    }));
+    out.push(put(crate::state_root::rel(
+        root,
+        "manifests/profile-baseline.json",
+    )));
+    out
+}
+
 fn read_target(root: &Path) -> Result<PathBuf> {
     // `target` keeps the symlink and directory refusals of the layout's own folder.
     let own = target(root)?;
     let dir = read_dir(root)?;
     if dir == crate::state_root::MOAI_DIR && crate::state_root::dir(root) != dir {
-        Ok(root
-            .canonicalize()
+        Ok(crate::apply::canonical_plain(root)
             .map_err(|_| "project directory unavailable")?
             .join(dir)
             .join("project.yaml"))
@@ -942,9 +1026,7 @@ fn profile_bytes(root: &Path) -> Result<Option<Vec<u8>>> {
 /// else refuses the read, naming both files and both ids (the delta audit's N3). One profile,
 /// or two that agree, is fine; a rust layout owns `.moai` outright and has no twin to check.
 fn mixed_layout_ids(root: &Path) -> Result<()> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable")?;
+    let root = crate::apply::canonical_plain(root).map_err(|_| "project directory unavailable")?;
     // A rust layout owns `.moai` outright: the earlier folder is legacy data, not a twin, and
     // the check lives only where both files exist (the mixed branch of `read_dir`).
     if crate::state_root::dir(&root) == crate::state_root::MOAI_DIR {
@@ -984,7 +1066,7 @@ fn baseline_path(root: &Path) -> Result<PathBuf> {
     state_path(root, "manifests/profile-baseline.json")
 }
 pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::metadata(path) {
+    match crate::apply::retrying_transient(|| fs::metadata(path)) {
         Ok(m) if !m.is_file() || m.len() > LIMIT => {
             Err("target is not a bounded regular file".into())
         }
@@ -992,7 +1074,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
             .map(Some)
             .map_err(|_| "target read failed".into()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(crate::apply::metadata_unavailable(&e, path)),
     }
 }
 fn read_baseline(root: &Path) -> Result<Option<Value>> {
@@ -1082,7 +1164,9 @@ fn compute_delta(
             } else {
                 KeyDecision::Apply
             }
-        } else if key == "hosts" && retired_hosts_update(active, c, d) {
+        } else if (key == "hosts" && retired_hosts_update(active, c, d))
+            || (key == "work_flow" && flow_migration(c, d))
+        {
             KeyDecision::Apply
         } else {
             decide(b, c, d)
@@ -1185,6 +1269,9 @@ pub fn plan(root: &Path, profile: Profile) -> Result<Plan> {
 /// like a read, and a saved profile that still holds one gets the filtered `hosts` as an update.
 pub fn plan_in(active: &[&str], root: &Path, mut profile: Profile) -> Result<Plan> {
     crate::retired_hosts::retire_hosts(&mut profile.hosts, active);
+    if let Some(wf) = profile.work_flow.as_mut() {
+        wf.flow = migrate_flow(&wf.flow);
+    }
     if profile.project_id.is_empty() {
         profile.project_id = match existing_project_id(root)? {
             Some(id) => id,
@@ -1284,7 +1371,7 @@ pub fn plan_work_flow_remote(root: &Path, work_flow: Option<&WorkFlowSettings>) 
             .ok()
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(10);
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         // Its own process group, so everything a remote check starts can be ended with it.
         #[cfg(unix)]
@@ -1552,29 +1639,17 @@ pub fn apply_in_asking(
     // change. A refused conflict is answered below as before; its receipt is the one write that
     // waits for the confirmation.
     let home_asked = {
-        let exists = |rel: &str| fs::symlink_metadata(root.join(rel)).is_ok();
-        let put = |rel: String| {
-            let action = if exists(&rel) { "replace" } else { "create" };
-            crate::apply::HomeWrite::at(root, action, &rel)
-        };
-        let mut writes = Vec::new();
-        if matches!(p.action.as_str(), "create" | "update") {
-            if p.action == "create" && crate::state_root::is_new_project(root) {
-                writes.push(put(crate::state_root::rel(
-                    root,
-                    crate::state_root::RUST_MARKER,
-                )));
-            }
-            writes.push(put(if p.action == "create" {
-                crate::state_root::rel(root, "project.yaml")
-            } else {
-                read_rel(root)
-            }));
-            writes.push(put(crate::state_root::rel(
-                root,
-                "manifests/profile-baseline.json",
-            )));
-        }
+        let mut writes: Vec<_> = planned_writes(root, &p)
+            .into_iter()
+            .map(|(rel, action)| {
+                let action = if action == "update" {
+                    "replace"
+                } else {
+                    "create"
+                };
+                crate::apply::HomeWrite::at(root, action, &rel)
+            })
+            .collect();
         let asked = crate::apply::HomeWrite::receipt(root).and_then(|receipt| {
             writes.push(receipt);
             crate::apply::confirm_home_writes(
@@ -1959,6 +2034,8 @@ mod tests {
                 wip_limit: None,
                 sync_sources: None,
                 docs_gate: None,
+                full_set_every: None,
+                card_check: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
@@ -2359,7 +2436,7 @@ mod tests {
             assert!(read_profile(tmp.path()).is_err(), "{why}");
         }
         for good in [
-            json!({"flow": "m-flow", "integration_branch": "v2026.11.0"}),
+            json!({"flow": "m-flow", "integration_branch": "v4"}),
             json!({"flow": "m-flow"}),
             json!({"flow": "github-flow", "integration_branch": "main"}),
             json!({"flow": "trunk-based", "integration_branch": "trunk"}),
@@ -2415,6 +2492,49 @@ mod tests {
             "{why}"
         );
         assert!(!why.contains("sentinel"), "{why}");
+    }
+
+    /// SPEC-20261210-card-check-actions REQ-7, D-5: `card_check` is `local` or `actions`, loads
+    /// from a hand-edited file and is kept when the profile is written back; a profile without
+    /// the key reads as no setting (the local default) and another word is refused.
+    #[test]
+    fn card_check_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(
+            profile.work_flow.unwrap().card_check,
+            None,
+            "no key is the local default"
+        );
+        for word in ["local", "actions"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "card_check": word}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.card_check.as_deref(), Some(word));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["card_check"], json!(word), "kept when written back");
+        }
+        for bad in ["sentinel-word", "Actions", "actions "] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "card_check": bad}));
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("another word is refused");
+            assert!(
+                why.contains("card_check") && why.contains("local or actions"),
+                "{why}"
+            );
+            assert!(!why.contains("sentinel"), "{why}");
+        }
     }
 
     #[test]
@@ -2528,8 +2648,8 @@ mod tests {
         for (work_flow, expected) in [
             (
                 json!({"flow": "m-flow", "integration_branch": "main",
-                       "sync_sources": ["sync-a", "release/next", "v2026.11.0"]}),
-                vec!["sync-a", "release/next", "v2026.11.0"],
+                       "sync_sources": ["sync-a", "release/next", "v4"]}),
+                vec!["sync-a", "release/next", "v4"],
             ),
             // The key does not need the integration branch.
             (

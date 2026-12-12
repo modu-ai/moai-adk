@@ -14,7 +14,10 @@
 //! Named glm keys (SPEC-20261201-glm-key-modes):
 //! - `<vault>/_name-<name>/glm.key`: a named key, an entry of the same format sealed to the
 //!   folder `_name-<name>`; no project folder name starts with `_`;
-//! - `<vault>/<project folder>/glm.use`: the binding of a project, one line with a key name.
+//! - `<vault>/<project folder>/glm.use`: the binding of a project, one line of comma-separated
+//!   key names (SPEC-20261209-glm-key-rotation); a launch of a bound bundle picks the next
+//!   name after the last one, which `glm.turn` records in the same folder under the lock file
+//!   `.glm.turn.lock`.
 //!
 //! The vault read picks the binding of the project, then the project's entry, then the shared
 //! one. A binding that cannot be used stops the read. The named reads and writes also refuse a
@@ -55,8 +58,27 @@ pub const SHARED_DIR: &str = "_shared";
 const NAMED_PREFIX: &str = "_name-";
 /// The binding record in a project's vault folder.
 const BINDING_FILE: &str = "glm.use";
-/// Largest binding record read: a name of at most 32 bytes and its line end, with room to spare.
-const BINDING_MAX: u64 = 64;
+/// Largest binding record read: 15 names of at most 32 bytes each, 14 separators and the line
+/// end (495 bytes), with room to spare (SPEC-20261209-glm-key-rotation D-6).
+const BINDING_MAX: u64 = 512;
+/// The turn record in a project's vault folder: the last name the bound bundle picked, one
+/// line (D-1). Absent means no pick yet.
+const TURN_FILE: &str = "glm.turn";
+/// Largest turn record read: one name of at most 32 bytes and its line end, with room to spare.
+const TURN_MAX: u64 = 64;
+/// The lock file a pick of a bound bundle is taken under, in the project's vault folder: held
+/// by a `create_new` private file, never flock (decision 137B: flock is unix-only).
+const TURN_LOCK_FILE: &str = ".glm.turn.lock";
+/// Pause between two attempts to take the turn lock.
+const TURN_LOCK_RETRY_MS: u64 = 10;
+/// Longest a launch waits for the turn lock before refusing with `key_turn_busy`.
+const TURN_LOCK_WINDOW_MS: u64 = 2_000;
+/// A turn lock older than this is stale: removed once and the take retried once.
+const TURN_LOCK_STALE_MS: u64 = 10_000;
+/// The environment variable the launcher pins the picked key's name to its host process with
+/// (REQ-10 of SPEC-20261209-glm-key-rotation): the name only, never a value. [`helper_value`]
+/// prefers it (REQ-11, D-4), so a running session keeps its key for its whole life.
+pub const GLM_KEY_NAME_VAR: &str = "MOAI_GLM_KEY_NAME";
 /// The refusal of a project command run outside a git work tree.
 const OUTSIDE_PROJECT: &str = "not inside a git work tree: run it in the project, or use --shared for a key every project uses";
 /// Largest stdin value read (and the legacy key file bound of #2359).
@@ -777,9 +799,15 @@ pub fn read_entry(
     open_sealed(&key, scope.folder(), provider, &bytes, &path, &hint).map(Some)
 }
 
-/// The name in the binding record of the project folder `folder`, or `None` when there is no
-/// record. A record that exists and cannot be used is a refusal that never quotes its content.
-fn binding(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
+/// The names in the binding record of the project folder `folder`, or `None` when there is no
+/// record: a comma-separated name list on one line, where an earlier single-name record reads
+/// as a list of one (REQ-3 of SPEC-20261209-glm-key-rotation). A record that exists and cannot
+/// be used is a refusal that never quotes its content. Public for a caller outside this
+/// module, such as `key-status`, which shows the bound names of a bundle.
+pub fn binding_names(
+    home: &Path,
+    folder: &str,
+) -> std::result::Result<Option<Vec<String>>, Blocked> {
     let record = binding_path(home, folder);
     match fs::symlink_metadata(&record) {
         Ok(_) => {}
@@ -802,21 +830,36 @@ fn binding(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blo
         return Ok(None);
     };
     let text = String::from_utf8(bytes).unwrap_or_default();
-    let name = text.strip_suffix('\n').unwrap_or(&text);
-    if check_key_name(name).is_err() {
-        return Err(Blocked::new(
-            "key_binding_unusable",
-            format!("{} does not hold one key name", record.display()),
-            "record the name again",
-        ));
-    }
-    Ok(Some(name.to_string()))
+    parse_binding_names(&record, &text).map(Some)
 }
 
-/// [`binding`] for a caller outside this module, such as `key-status`: the same name rules and
-/// refusals, so a reader of the bound name does not duplicate them.
-pub fn binding_name(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
-    binding(home, folder)
+/// The one refusal of a record that cannot be used as a name list: one fixed sentence that
+/// never quotes the record's content — an item may be a key typed in the wrong place.
+fn parse_binding_names(record: &Path, text: &str) -> std::result::Result<Vec<String>, Blocked> {
+    let unusable = || {
+        Blocked::new(
+            "key_binding_unusable",
+            format!("{} does not hold key names", record.display()),
+            "record the names again",
+        )
+    };
+    // The record is split on `,` and nothing is trimmed: a space inside an item fails the name
+    // rule, which is the refusal (REQ-1). Empty items and duplicate items refuse too.
+    let mut names: Vec<String> = Vec::new();
+    for item in text.strip_suffix('\n').unwrap_or(text).split(',') {
+        if item.is_empty() || check_key_name(item).is_err() || names.iter().any(|n| n == item) {
+            return Err(unusable());
+        }
+        names.push(item.to_string());
+    }
+    Ok(names)
+}
+
+/// The first name in the binding record of the project folder `folder` — the name a
+/// single-name record has always held — or `None` when there is no record. A bundle's plain
+/// read answers its first name; the rotation is the launcher's, through [`advance_turn`].
+fn binding(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
+    Ok(binding_names(home, folder)?.and_then(|names| names.into_iter().next()))
 }
 
 /// What the binding of the project folder `folder` picks: `None` when the project has no
@@ -1006,9 +1049,15 @@ fn moved_folder_sentence(name: &str) -> String {
 
 /// `key-helper` (SPEC-20261122-glm-profile REQ-8, REQ-9): the key Claude Code's `apiKeyHelper`
 /// reads from stdout. It resolves the entry through [`read_here_from`], the read the launcher
-/// makes, so the two cannot name different entries for one folder. The key goes only to a
-/// stdout that is not a terminal. A refusal is one plain line that holds no key, no length and
-/// no fingerprint, and never the provider argument as typed (a key typed there stays unechoed).
+/// makes, so the two cannot name different entries for one folder. With the rotation
+/// (SPEC-20261209-glm-key-rotation) it prefers [`GLM_KEY_NAME_VAR`] first (REQ-11, D-4): the
+/// launcher pins the name of the key it picked to the host process, so a running session keeps
+/// its key for its whole life however the vault's turn record moves afterwards. A pinned name
+/// that is no stored glm key falls through to the read below, which is the behavior before
+/// this change; a stored entry that breaks a rule stops with that entry's refusal. The key
+/// goes only to a stdout that is not a terminal. A refusal is one plain line that holds no
+/// key, no length and no fingerprint, and never the provider argument as typed (a key typed
+/// there stays unechoed).
 pub fn helper_value(
     provider: &str,
     stdout_is_terminal: bool,
@@ -1022,6 +1071,29 @@ pub fn helper_value(
     check_provider(provider)
         .map_err(|_| "key-helper: the provider name is not valid".to_string())?;
     let home = home().map_err(|e| format!("key-helper: {e}"))?;
+    // REQ-11: the pinned name outranks the read below, for glm only, and only while it names a
+    // stored entry. The name arrived validated from the launcher, so a name that breaks the
+    // rule here is a stale or hand-set variable and reads as unset.
+    if provider == crate::glm_settings::PROVIDER {
+        if let Some(name) = std::env::var(GLM_KEY_NAME_VAR)
+            .ok()
+            .filter(|n| !n.is_empty())
+        {
+            if let Ok(scope) = named_scope(provider, &name) {
+                match read_entry(&home, &scope, provider) {
+                    Ok(Some(value)) => return Ok(value),
+                    // A name with no stored entry falls through to the read below (REQ-11).
+                    Ok(None) => {}
+                    Err(b) => {
+                        return Err(format!(
+                            "key-helper: blocked: {}: {} (next: {})",
+                            b.code, b.reason, b.next
+                        ))
+                    }
+                }
+            }
+        }
+    }
     let process_home = crate::layout::environment_home();
     match read_here_from(&home, provider, process_home.as_deref()) {
         Ok(Some((value, _))) => Ok(value),
@@ -1292,20 +1364,46 @@ fn publish(dir: &Path, target: &Path, bytes: &[u8], exclusive: bool) -> std::io:
     written
 }
 
-/// `key-use glm <name>`: records the name of the key `named` for the project `project`. The
-/// named key has to read first, and a refusal writes nothing.
-pub fn bind(home: &Path, project: &Scope, named: &Scope) -> Result<Value> {
-    let (Some(name), Scope::Project(folder)) = (named.key_name(), project) else {
-        return Err("a binding needs a project and a key name".into());
+/// `key-use glm <name[,name...]>` (SPEC-20261209-glm-key-rotation REQ-1): records `names` as
+/// the project's binding, one line of comma-separated names. Nothing is written until every
+/// name has passed the name rule and named a stored, readable entry (REQ-2), the list holds no
+/// duplicate, and the record they join to stays within [`BINDING_MAX`] bytes (D-6). This is
+/// the one binding entry: `src/ops/key_use.rs` parses the argument and every name binds
+/// through here.
+pub fn bind_names(home: &Path, project: &Scope, names: &[&str]) -> Result<Value> {
+    let Scope::Project(folder) = project else {
+        return Err("a binding needs a project".into());
     };
-    match read_entry(home, named, crate::glm_settings::PROVIDER) {
-        Ok(Some(_)) => {}
-        Ok(None) => {
-            return Err(format!(
-                "key_absent: no key named `{name}` is stored (next: store it with `moai key-set glm --name {name}`, value on stdin)"
-            ))
+    if names.is_empty() {
+        return Err("a binding needs at least one key name".into());
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    for name in names {
+        named_scope(crate::glm_settings::PROVIDER, name)?;
+        if seen.contains(name) {
+            return Err("a binding list holds no duplicate name".into());
         }
-        Err(b) => return Err(refusal(b)),
+        seen.push(name);
+    }
+    let record_text = format!("{}\n", names.join(","));
+    if record_text.len() > BINDING_MAX as usize {
+        return Err(format!(
+            "the binding record of {} names exceeds {BINDING_MAX} bytes",
+            names.len(),
+        ));
+    }
+    // The single-bind rule per name: the key is stored and readable, else nothing is written.
+    for name in names {
+        let scope = named_scope(crate::glm_settings::PROVIDER, name)?;
+        match read_entry(home, &scope, crate::glm_settings::PROVIDER) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Err(format!(
+                    "key_absent: no key named `{name}` is stored (next: store it with `moai key-set glm --name {name}`, value on stdin)"
+                ))
+            }
+            Err(b) => return Err(refusal(b)),
+        }
     }
     let dir = scope_dir(home, project);
     check_named_folders(home, &dir).map_err(refusal)?;
@@ -1315,11 +1413,13 @@ pub fn bind(home: &Path, project: &Scope, named: &Scope) -> Result<Value> {
     let hint = "remove it with `moai key-use glm --clear` (move a folder away yourself)";
     read_private(home, &record, BINDING_MAX, hint).map_err(refusal)?;
     ensure_dir(home, &dir)?;
-    publish(&dir, &record, format!("{name}\n").as_bytes(), false)
+    publish(&dir, &record, record_text.as_bytes(), false)
         .map_err(|_| format!("cannot write {}", record.display()))?;
+    // `name` stays the first name, so today's readers of the answer stay honest.
     Ok(json!({
         "provider": crate::glm_settings::PROVIDER,
-        "name": name,
+        "name": names[0],
+        "names": names,
         "folder": folder,
         "path": record.to_string_lossy(),
         "written": true,
@@ -1327,8 +1427,9 @@ pub fn bind(home: &Path, project: &Scope, named: &Scope) -> Result<Value> {
     }))
 }
 
-/// `key-use glm --clear`: removes the binding record of `project` and no key entry. A record that
-/// is a link loses the link only.
+/// `key-use glm --clear`: removes the binding record of `project`, the turn record with it
+/// (REQ-14 of SPEC-20261209-glm-key-rotation) and a stale turn lock best-effort, and no key
+/// entry. A record that is a link loses the link only.
 pub fn unbind(home: &Path, project: &Scope) -> Result<Value> {
     let Scope::Project(folder) = project else {
         return Err("a binding needs a project".into());
@@ -1349,18 +1450,214 @@ pub fn unbind(home: &Path, project: &Scope) -> Result<Value> {
             true
         }
     };
+    // The turn record goes with the binding (REQ-14): a bundle recorded again starts from its
+    // first name instead of an older pick.
+    let turn = turn_path(home, folder);
+    let turn_removed = match fs::symlink_metadata(&turn) {
+        Err(e) if nothing_there(&e) => false,
+        Err(_) => return Err(format!("{} cannot be checked", turn.display())),
+        Ok(m) if m.is_dir() => {
+            return Err(format!(
+                "{} is a folder; move it away first",
+                turn.display()
+            ))
+        }
+        Ok(_) => {
+            fs::remove_file(&turn).map_err(|_| format!("cannot remove {}", turn.display()))?;
+            true
+        }
+    };
+    // A stale turn lock is removed best-effort: its holder is gone with the binding. A fresh
+    // one may be the live lock of a launch and is left alone.
+    let lock = turn_lock_path(home, folder);
+    if turn_lock_is_stale(&lock) {
+        let _ = fs::remove_file(&lock);
+    }
     Ok(json!({
         "provider": crate::glm_settings::PROVIDER,
         "folder": folder,
         "path": record.to_string_lossy(),
         "removed": removed,
+        "turn_removed": turn_removed,
         "value_shown": false,
     }))
 }
 
-/// The project folders whose binding record names `name`, and the folders whose record cannot
-/// be read, both sorted. A folder that holds a record and is a link or open to other users is
-/// refused.
+// ---- the turn record and the lock of a bound bundle (SPEC-20261209-glm-key-rotation) ----
+
+/// The turn record path of the project folder `folder`: the sibling of the binding record.
+fn turn_path(home: &Path, folder: &str) -> PathBuf {
+    vault_dir(home).join(folder).join(TURN_FILE)
+}
+
+/// The turn lock path of the project folder `folder`.
+fn turn_lock_path(home: &Path, folder: &str) -> PathBuf {
+    vault_dir(home).join(folder).join(TURN_LOCK_FILE)
+}
+
+/// The last picked name in the project's turn record, or `None` when there is none ("no pick
+/// yet"). The same private-file rules as the binding record; a record that holds no key name
+/// is refused — a launch stops rather than picks from a record it cannot trust.
+fn read_turn(home: &Path, folder: &str) -> std::result::Result<Option<String>, Blocked> {
+    let record = turn_path(home, folder);
+    let hint = "remove it with `moai key-use glm --clear`";
+    let Some(bytes) = read_private(home, &record, TURN_MAX, hint)? else {
+        return Ok(None);
+    };
+    let text = String::from_utf8(bytes).unwrap_or_default();
+    let name = text.strip_suffix('\n').unwrap_or(&text);
+    if check_key_name(name).is_err() {
+        return Err(Blocked::new(
+            "key_turn_unusable",
+            format!("{} does not hold one key name", record.display()),
+            "remove it; the next launch picks the first name of the bundle",
+        ));
+    }
+    Ok(Some(name.to_string()))
+}
+
+/// The name after the last picked one, wrapping past the end to the first. No usable pick yet
+/// (`None`), or a pick that is no longer in `names` — the bundle was recorded again — starts
+/// from the first name (D-1).
+fn next_pick(names: &[&str], last: Option<&str>) -> String {
+    match last.and_then(|picked| names.iter().position(|n| *n == picked)) {
+        Some(i) => names[(i + 1) % names.len()].to_string(),
+        None => names.first().copied().unwrap_or_default().to_string(),
+    }
+}
+
+/// Creates `path` as a new private file and nothing else: the turn lock is the existence of
+/// this file. A link is not followed and nothing that is there is replaced.
+fn create_private_new(path: &Path) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    options.open(path).map(|_| ())
+}
+
+/// Whether the lock file at `path` has sat there longer than the stale window. A lock whose
+/// age cannot be read is never stale: nothing is removed that a live launch might hold.
+fn turn_lock_is_stale(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    meta.modified()
+        .ok()
+        .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok())
+        .map(|age| age.as_millis() as u64 >= TURN_LOCK_STALE_MS)
+        .unwrap_or(false)
+}
+
+/// Takes the project's turn lock: the file is created only when absent (`create_new`, `0600`,
+/// `O_NOFOLLOW`), never flock (decision 137B: flock is unix-only; D-2). Attempts wait
+/// [`TURN_LOCK_RETRY_MS`] apart for up to [`TURN_LOCK_WINDOW_MS`]; a lock older than
+/// [`TURN_LOCK_STALE_MS`] is removed once and the take retried once (REQ-7). When it still
+/// cannot be taken the launch refuses with `key_turn_busy` and the host is not started
+/// (REQ-6, D-3). The refusal names the project folder, never a key name or a value.
+fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked> {
+    let path = turn_lock_path(home, folder);
+    let busy = |why: &str| {
+        Blocked::new(
+            "key_turn_busy",
+            format!("the turn lock of the project folder {folder} {why}"),
+            "wait a moment and launch again",
+        )
+    };
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS);
+    let mut stale_removed = false;
+    loop {
+        match create_private_new(&path) {
+            Ok(()) => return Ok(()),
+            // Held by another launch, or left behind by one that died.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            // A link in the lock's place, a folder, or an unopenable path: refused, never
+            // followed or removed.
+            Err(_) => return Err(busy("cannot be taken")),
+        }
+        if !stale_removed && turn_lock_is_stale(&path) {
+            let _ = fs::remove_file(&path);
+            stale_removed = true;
+            continue;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(busy("is held by another launch"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
+    }
+}
+
+/// The next pick of the bundle `names` for the project folder `folder`, without recording
+/// anything (REQ-13): the name after the last recorded pick, wrapping to the first, or the
+/// first name when there is no usable turn record. A dry run, the compose display and
+/// `key-which` read the pick through this.
+pub fn peek_turn(
+    home: &Path,
+    folder: &str,
+    names: &[&str],
+) -> std::result::Result<String, Blocked> {
+    // A one-name bundle has no turn state: the pick is the name itself, and neither the turn
+    // record nor the lock is read or written (REQ-12, REQ-3).
+    if let [only] = names {
+        return Ok((*only).to_string());
+    }
+    check_named_folders(home, &vault_dir(home).join(folder))?;
+    let last = read_turn(home, folder)?;
+    Ok(next_pick(names, last.as_deref()))
+}
+
+/// The next pick of the bundle `names`, recorded: under the turn lock the turn record is read
+/// again, the pick computed and the record written atomically ([`publish`]), so two concurrent
+/// launches never hand consecutive launches the same name (REQ-5). The lock is removed after
+/// the rename, whatever the rename did. A one-name list answers its name and touches no disk
+/// (REQ-12).
+// @cc:careful the turn record is read and the pick computed under the lock, never before it:
+// picks computed outside the lock would name the same name once both launches got in, and
+// REQ-5's "never the same name consecutively" would break.
+pub fn advance_turn(
+    home: &Path,
+    folder: &str,
+    names: &[&str],
+) -> std::result::Result<String, Blocked> {
+    if let [only] = names {
+        return Ok((*only).to_string());
+    }
+    let dir = vault_dir(home).join(folder);
+    check_named_folders(home, &dir)?;
+    ensure_dir(home, &dir).map_err(|e| {
+        Blocked::new(
+            "key_turn_unwritable",
+            e,
+            "check the permissions of the project's vault folder",
+        )
+    })?;
+    take_turn_lock(home, folder)?;
+    let picked = (|| -> std::result::Result<String, Blocked> {
+        let last = read_turn(home, folder)?;
+        let pick = next_pick(names, last.as_deref());
+        let record = turn_path(home, folder);
+        publish(&dir, &record, format!("{pick}\n").as_bytes(), false).map_err(|_| {
+            Blocked::new(
+                "key_turn_unwritable",
+                format!("{} cannot be written", record.display()),
+                "check the permissions of the project's vault folder",
+            )
+        })?;
+        Ok(pick)
+    })();
+    // The lock is held only while the record is written: a failed write must not hold the
+    // next launch back for the stale window.
+    let _ = fs::remove_file(turn_lock_path(home, folder));
+    picked
+}
+
+/// The project folders whose binding record's name list holds `name`, and the folders whose
+/// record cannot be read, both sorted. A folder that holds a record and is a link or open to
+/// other users is refused.
 fn bound_projects(
     home: &Path,
     name: &str,
@@ -1389,8 +1686,10 @@ fn bound_projects(
             _ => {}
         }
         check_dir(home, &vault.join(&folder))?;
-        match binding(home, &folder) {
-            Ok(Some(found)) if found == name => bound.push(folder),
+        // Inclusion: the name counts for every record whose list holds it (REQ-15), so a
+        // bundle shows under each name it binds.
+        match binding_names(home, &folder) {
+            Ok(Some(found)) if found.iter().any(|n| n == name) => bound.push(folder),
             Ok(_) => {}
             Err(_) => unread.push(folder),
         }
@@ -2234,5 +2533,451 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         let b = read_entry(home, &Scope::Shared, "glm").unwrap_err();
         assert!(b.reason.contains("larger than 65583 bytes"), "{}", b.reason);
+    }
+
+    // ---- the binding record as a name list and the turn of a bundle ----
+
+    /// A project folder with a `0700` vault, for the binding and turn tests.
+    fn bundle_home() -> (tempfile::TempDir, String) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let home = dir.path();
+        let folder = "proj-0123abcd";
+        ensure_dir(home, &vault_dir(home).join(folder)).unwrap();
+        (dir, folder.to_string())
+    }
+
+    /// Stores a named glm key, so a binding list can name it.
+    fn stored(home: &Path, name: &str) {
+        set(
+            home,
+            &named_scope("glm", name).unwrap(),
+            "glm",
+            &format!("moai-test-value-for-{name}"),
+        )
+        .unwrap();
+    }
+
+    /// Writes a binding record directly, private, so the parse rules are tested without a
+    /// stored key.
+    fn write_record(home: &Path, folder: &str, text: &str) {
+        fs::write(binding_path(home, folder), text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                binding_path(home, folder),
+                fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+        }
+    }
+
+    /// Writes a turn record directly, private, so the read rules and the re-bundle case are
+    /// tested without a launch.
+    fn write_turn(home: &Path, folder: &str, text: &str) {
+        fs::write(turn_path(home, folder), text).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(turn_path(home, folder), fs::Permissions::from_mode(0o600))
+                .unwrap();
+        }
+    }
+
+    /// Whether a temporary file of a failed write is left in the folder.
+    fn no_partial_file(dir: &Path) -> bool {
+        fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|item| item.ok())
+            .all(|item| !item.file_name().to_string_lossy().contains(".tmp-"))
+    }
+
+    /// Sets the mtime of `path` back, so a lock counts as stale without a 10-second wait.
+    #[cfg(unix)]
+    fn backdate(path: &Path, seconds_ago: i64) {
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        let stamp = libc::timeval {
+            tv_sec: now - seconds_ago,
+            tv_usec: 0,
+        };
+        let times = [stamp, stamp];
+        assert_eq!(unsafe { libc::utimes(c.as_ptr(), times.as_ptr()) }, 0);
+    }
+
+    /// REQ-1, REQ-3: the record is a comma-separated name list on one line; a single-name
+    /// record reads as a list of one, and the plain read answers its first name.
+    #[test]
+    fn binding_record_parses_as_a_name_list() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        write_record(home, &folder, "alpha\n");
+        assert_eq!(
+            binding_names(home, &folder).unwrap().unwrap(),
+            vec!["alpha".to_string()]
+        );
+        write_record(home, &folder, "alpha,beta\n");
+        assert_eq!(
+            binding_names(home, &folder).unwrap().unwrap(),
+            vec!["alpha".to_string(), "beta".to_string()]
+        );
+        // No line end: the record still reads.
+        write_record(home, &folder, "alpha,beta");
+        assert_eq!(
+            binding_names(home, &folder).unwrap().unwrap(),
+            vec!["alpha".to_string(), "beta".to_string()]
+        );
+        assert_eq!(binding(home, &folder).unwrap().as_deref(), Some("alpha"));
+    }
+
+    /// REQ-1: an empty item, a duplicate and a space inside an item refuse with the one fixed
+    /// sentence, which never quotes the record's content — an item may be a key typed in the
+    /// wrong place.
+    #[test]
+    fn binding_record_refuses_empty_items_duplicates_and_spaces() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        for text in [
+            ",alpha\n",
+            "alpha,\n",
+            "alpha,,beta\n",
+            "\n",
+            "",
+            "alpha,alpha\n",
+            "alpha beta,gamma\n",
+            "alpha,beta \n",
+        ] {
+            write_record(home, &folder, text);
+            let b = binding_names(home, &folder).unwrap_err();
+            assert_eq!(b.code, "key_binding_unusable", "{text:?}");
+            assert!(
+                b.reason.contains("does not hold key names"),
+                "{text:?}: {}",
+                b.reason
+            );
+            for item in text.strip_suffix('\n').unwrap_or(text).split(',') {
+                if !item.is_empty() {
+                    assert!(!b.reason.contains(item), "{text:?}: {}", b.reason);
+                }
+            }
+        }
+        write_record(home, &folder, "alpha,alpha\n");
+        assert_eq!(
+            binding_names(home, &folder).unwrap_err().next,
+            "record the names again"
+        );
+    }
+
+    /// REQ-1, D-6: the bound is 512 bytes — a record of 15 names of 32 bytes (495) reads, one
+    /// of 16 (528) is refused, and a binding that would write one is refused before anything
+    /// is written.
+    #[test]
+    fn binding_record_is_bounded_at_512_bytes() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let names = |count: usize| -> Vec<String> {
+            (0..count)
+                .map(|i| format!("{}{}", "a".repeat(31), char::from(b'a' + i as u8)))
+                .collect()
+        };
+        fn refs(list: &[String]) -> Vec<&str> {
+            list.iter().map(String::as_str).collect()
+        }
+        // The write side: 15 names pass the bound (and reach the existence check), 16 refuse.
+        let err = bind_names(home, &Scope::Project(folder.clone()), &refs(&names(15))).unwrap_err();
+        assert!(err.contains("key_absent"), "{err}");
+        let err = bind_names(home, &Scope::Project(folder.clone()), &refs(&names(16))).unwrap_err();
+        assert!(err.contains("exceeds 512 bytes"), "{err}");
+        assert!(!binding_path(home, &folder).exists(), "nothing is written");
+        // The read side: a record of 528 bytes is over the bound, 495 is not.
+        let over = format!("{}\n", names(16).join(","));
+        assert_eq!(over.len(), 528);
+        write_record(home, &folder, &over);
+        let b = binding_names(home, &folder).unwrap_err();
+        assert!(b.reason.contains("larger than 512 bytes"), "{}", b.reason);
+        let fits = format!("{}\n", names(15).join(","));
+        assert_eq!(fits.len(), 495);
+        write_record(home, &folder, &fits);
+        assert_eq!(binding_names(home, &folder).unwrap().unwrap().len(), 15);
+    }
+
+    /// REQ-1 to REQ-3 through the write path: the bundle record holds the names on one line,
+    /// the answer keeps `name` as the first name and adds `names`, and a one-name binding
+    /// writes the record of one.
+    #[test]
+    fn bind_names_writes_the_bundle_and_one_name_stays_compatible() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        stored(home, "alpha");
+        stored(home, "beta");
+        let project = Scope::Project(folder.clone());
+        let answer = bind_names(home, &project, &["alpha", "beta"]).unwrap();
+        assert_eq!(answer["name"].as_str(), Some("alpha"));
+        assert_eq!(answer["names"][0].as_str(), Some("alpha"));
+        assert_eq!(answer["names"][1].as_str(), Some("beta"));
+        assert_eq!(answer["written"].as_bool(), Some(true));
+        assert_eq!(
+            fs::read(binding_path(home, &folder)).unwrap(),
+            b"alpha,beta\n"
+        );
+        assert_eq!(
+            binding_names(home, &folder).unwrap().unwrap(),
+            vec!["alpha".to_string(), "beta".to_string()]
+        );
+        // One name: today's record, read as a list of one (REQ-3).
+        stored(home, "gamma");
+        let answer = bind_names(home, &project, &["gamma"]).unwrap();
+        assert_eq!(answer["name"].as_str(), Some("gamma"));
+        assert_eq!(answer["names"][0].as_str(), Some("gamma"));
+        assert_eq!(answer["names"].as_array().unwrap().len(), 1);
+        assert_eq!(fs::read(binding_path(home, &folder)).unwrap(), b"gamma\n");
+        assert_eq!(
+            binding_names(home, &folder).unwrap().unwrap(),
+            vec!["gamma".to_string()]
+        );
+    }
+
+    /// REQ-2: a list naming a key that is not stored refuses with the existing shape and
+    /// writes nothing; a name that breaks the name rule is never quoted back.
+    #[test]
+    fn bind_names_refuses_an_absent_or_invalid_name_writing_nothing() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        stored(home, "alpha");
+        let project = Scope::Project(folder.clone());
+        let err = bind_names(home, &project, &["alpha", "beta"]).unwrap_err();
+        assert!(err.contains("key_absent"), "{err}");
+        assert!(err.contains("no key named `beta` is stored"), "{err}");
+        assert!(!binding_path(home, &folder).exists(), "nothing is written");
+        let err = bind_names(home, &project, &["alpha", "has space"]).unwrap_err();
+        assert!(err.contains("a key name is 1-32 characters"), "{err}");
+        assert!(!err.contains("has space"), "{err}");
+        assert!(!binding_path(home, &folder).exists());
+        let err = bind_names(home, &project, &["alpha", "alpha"]).unwrap_err();
+        assert!(err.contains("duplicate"), "{err}");
+        assert!(!binding_path(home, &folder).exists());
+    }
+
+    /// REQ-4, D-1: the pick walks the list, wraps past the end to the first, and starts from
+    /// the first name when there is no pick or the recorded one left the list.
+    #[test]
+    fn next_pick_walks_wraps_and_starts_from_the_first_name() {
+        let names = ["alpha", "beta", "gamma"];
+        assert_eq!(next_pick(&names, None), "alpha");
+        assert_eq!(next_pick(&names, Some("alpha")), "beta");
+        assert_eq!(next_pick(&names, Some("beta")), "gamma");
+        assert_eq!(next_pick(&names, Some("gamma")), "alpha");
+        assert_eq!(next_pick(&names, Some("zeta")), "alpha");
+        assert_eq!(next_pick(&["alpha"], Some("alpha")), "alpha");
+    }
+
+    /// REQ-4, REQ-13: three launches pick alpha, beta, gamma and wrap to alpha; peek answers
+    /// the next pick and records nothing; an unknown turn name starts from the first.
+    #[test]
+    fn advance_turn_walks_the_bundle_and_peek_does_not_advance() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let names = ["alpha", "beta", "gamma"];
+        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "alpha");
+        assert!(!turn_path(home, &folder).exists(), "peek writes nothing");
+        assert!(
+            !turn_lock_path(home, &folder).exists(),
+            "peek takes no lock"
+        );
+        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
+        assert_eq!(fs::read(turn_path(home, &folder)).unwrap(), b"alpha\n");
+        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "beta");
+        assert_eq!(fs::read(turn_path(home, &folder)).unwrap(), b"alpha\n");
+        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "beta");
+        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "gamma");
+        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
+        write_turn(home, &folder, "zeta\n");
+        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "alpha");
+        assert_eq!(fs::read(turn_path(home, &folder)).unwrap(), b"zeta\n");
+    }
+
+    /// A turn record that holds no key name refuses: a launch stops rather than picks from a
+    /// record it cannot trust.
+    #[test]
+    fn a_turn_record_without_a_key_name_refuses() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        write_turn(home, &folder, "not a name\n");
+        let b = peek_turn(home, &folder, &["alpha", "beta"]).unwrap_err();
+        assert_eq!(b.code, "key_turn_unusable");
+        assert!(
+            b.reason.contains("does not hold one key name"),
+            "{}",
+            b.reason
+        );
+    }
+
+    /// REQ-12, REQ-3: a one-name bundle picks its name and writes no turn record and no lock.
+    #[test]
+    fn a_one_name_bundle_touches_no_turn_state() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let names = ["alpha"];
+        assert_eq!(peek_turn(home, &folder, &names).unwrap(), "alpha");
+        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
+        assert!(!turn_path(home, &folder).exists());
+        assert!(!turn_lock_path(home, &folder).exists());
+    }
+
+    /// REQ-5: a failed turn write leaves no temporary file and no lock, so the next launch is
+    /// not held back; the same holds for the atomic write itself.
+    #[test]
+    fn a_failed_turn_write_leaves_no_partial_file_and_no_lock() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let project_dir = vault_dir(home).join(&folder);
+        // The record's place holds a folder: the write cannot go through it.
+        fs::create_dir(turn_path(home, &folder)).unwrap();
+        let b = advance_turn(home, &folder, &["alpha", "beta"]).unwrap_err();
+        assert_eq!(b.code, "key_file_unsafe", "{}", b.reason);
+        assert!(!turn_lock_path(home, &folder).exists(), "no lock is left");
+        assert!(no_partial_file(&project_dir), "no partial file is left");
+        // The atomic write: a rename that cannot go through leaves no temporary file.
+        assert!(publish(&project_dir, &turn_path(home, &folder), b"alpha\n", false).is_err());
+        assert!(no_partial_file(&project_dir));
+    }
+
+    /// REQ-5: launches contending for the lock serialize — four picks over two names are
+    /// exactly two of each, so no two picks in a row can be the same name. The picks are
+    /// compared as a multiset: the order the threads record them in is not the pick order.
+    #[test]
+    fn contending_launches_never_take_the_same_name_twice() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path().to_path_buf();
+        let picks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut handles = Vec::new();
+        for _ in 0..4 {
+            let picks = picks.clone();
+            let home = home.clone();
+            let folder = folder.clone();
+            handles.push(std::thread::spawn(move || {
+                let pick = advance_turn(&home, &folder, &["alpha", "beta"])
+                    .expect("a contended pick succeeds");
+                picks.lock().unwrap().push(pick);
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let mut picks = picks.lock().unwrap().clone();
+        assert_eq!(picks.len(), 4, "{picks:?}");
+        picks.sort();
+        assert_eq!(picks, vec!["alpha", "alpha", "beta", "beta"], "{picks:?}");
+        assert!(
+            !turn_lock_path(&home, &folder).exists(),
+            "the lock is removed"
+        );
+    }
+
+    /// REQ-6, REQ-7: a lock older than the stale window is removed once and the pick succeeds;
+    /// a fresh lock held by another launch refuses with `key_turn_busy`, naming the folder and
+    /// the next action, and no record is written.
+    #[cfg(unix)]
+    #[test]
+    fn a_stale_lock_is_recovered_and_a_fresh_one_refuses_with_key_turn_busy() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let names = ["alpha", "beta"];
+        create_private_new(&turn_lock_path(home, &folder)).unwrap();
+        backdate(&turn_lock_path(home, &folder), 30);
+        assert_eq!(advance_turn(home, &folder, &names).unwrap(), "alpha");
+        assert!(
+            !turn_lock_path(home, &folder).exists(),
+            "the stale lock is gone"
+        );
+        create_private_new(&turn_lock_path(home, &folder)).unwrap();
+        let b = advance_turn(home, &folder, &names).unwrap_err();
+        assert_eq!(b.code, "key_turn_busy", "{}", b.reason);
+        assert!(b.reason.contains("turn lock"), "{}", b.reason);
+        assert!(b.reason.contains(folder.as_str()), "{}", b.reason);
+        assert!(!b.reason.contains("alpha"), "no key name: {}", b.reason);
+        assert_eq!(b.next, "wait a moment and launch again");
+        assert_eq!(
+            fs::read(turn_path(home, &folder)).unwrap(),
+            b"alpha\n",
+            "the refused launch wrote nothing"
+        );
+    }
+
+    /// A link in the turn record's or the lock's place is refused, never followed or removed.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_turn_places_is_refused_not_followed() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let names = ["alpha", "beta"];
+        fs::write(home.join("elsewhere"), "x").unwrap();
+        std::os::unix::fs::symlink(home.join("elsewhere"), turn_path(home, &folder)).unwrap();
+        let b = peek_turn(home, &folder, &names).unwrap_err();
+        assert_eq!(b.code, "key_file_unsafe", "{}", b.reason);
+        std::os::unix::fs::symlink(home.join("elsewhere"), turn_lock_path(home, &folder)).unwrap();
+        let b = advance_turn(home, &folder, &names).unwrap_err();
+        assert_eq!(b.code, "key_turn_busy", "{}", b.reason);
+    }
+
+    /// REQ-14: `--clear` removes the turn record with the binding and a stale lock, and leaves
+    /// a fresh lock alone — a launch may hold it.
+    #[test]
+    fn unbind_removes_the_turn_record_and_the_stale_lock() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        stored(home, "alpha");
+        stored(home, "beta");
+        let project = Scope::Project(folder.clone());
+        bind_names(home, &project, &["alpha", "beta"]).unwrap();
+        advance_turn(home, &folder, &["alpha", "beta"]).unwrap();
+        assert!(turn_path(home, &folder).exists());
+        let answer = unbind(home, &project).unwrap();
+        assert_eq!(answer["removed"].as_bool(), Some(true));
+        assert_eq!(answer["turn_removed"].as_bool(), Some(true));
+        assert!(!binding_path(home, &folder).exists());
+        assert!(!turn_path(home, &folder).exists());
+        // A bundle recorded again starts from its first name (D-1).
+        bind_names(home, &project, &["alpha", "beta"]).unwrap();
+        assert_eq!(
+            peek_turn(home, &folder, &["alpha", "beta"]).unwrap(),
+            "alpha"
+        );
+        #[cfg(unix)]
+        {
+            // A stale lock goes with the clear, best-effort; a fresh one stays.
+            create_private_new(&turn_lock_path(home, &folder)).unwrap();
+            backdate(&turn_lock_path(home, &folder), 30);
+            unbind(home, &project).unwrap();
+            assert!(
+                !turn_lock_path(home, &folder).exists(),
+                "the stale lock goes"
+            );
+            create_private_new(&turn_lock_path(home, &folder)).unwrap();
+            unbind(home, &project).unwrap();
+            assert!(turn_lock_path(home, &folder).exists(), "a fresh lock stays");
+        }
+    }
+
+    /// REQ-15's data: the project counts for every name its record holds, and for no other.
+    #[test]
+    fn bound_projects_matches_every_name_of_a_bundle() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        stored(home, "alpha");
+        stored(home, "beta");
+        bind_names(home, &Scope::Project(folder.clone()), &["alpha", "beta"]).unwrap();
+        for name in ["alpha", "beta"] {
+            let (bound, unread) = bound_projects(home, name).unwrap();
+            assert_eq!(bound, vec![folder.clone()], "{name}");
+            assert!(unread.is_empty(), "{unread:?}");
+        }
+        let (bound, unread) = bound_projects(home, "gamma").unwrap();
+        assert!(bound.is_empty(), "{bound:?}");
+        assert!(unread.is_empty(), "{unread:?}");
     }
 }

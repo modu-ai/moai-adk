@@ -203,13 +203,17 @@ impl Fx {
 }
 
 fn entry<'a>(plan: &'a Value, path: &Path) -> &'a Value {
-    let want = path.to_str().unwrap();
+    // The plan names a folder as git lists it or relative to the project, with `/` or the
+    // platform's separator, where the fixture's path may carry Windows' verbatim `\\?\` prefix:
+    // both are read without the prefix and with `/` (the same on unix).
+    let slashed = |s: &str| common::git::plain(s).replace('\\', "/");
+    let want = slashed(path.to_str().unwrap());
     plan["candidates"]
         .as_array()
         .unwrap()
         .iter()
         .find(|c| {
-            let p = c["path"].as_str().unwrap();
+            let p = slashed(c["path"].as_str().unwrap());
             p == want || want.ends_with(&format!("/{p}"))
         })
         .unwrap_or_else(|| panic!("no candidate {want}: {plan}"))
@@ -338,7 +342,25 @@ fn the_cap_block_orders_removal_candidates_oldest_first_and_counts_what_is_neede
             gitdir.join("logs/HEAD"),
         ] {
             if f.exists() {
-                fs::File::open(&f).unwrap().set_modified(when).unwrap();
+                // A write handle cannot open a directory on Unix and a read handle cannot set
+                // the time on Windows, so each side takes the handle its platform opens.
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+                    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                    fs::File::options()
+                        .write(true)
+                        .custom_flags(BACKUP_SEMANTICS)
+                        .open(&f)
+                        .unwrap()
+                        .set_modified(when)
+                        .unwrap();
+                }
+                #[cfg(not(windows))]
+                {
+                    fs::File::open(&f).unwrap().set_modified(when).unwrap();
+                }
             }
         }
     };

@@ -210,7 +210,7 @@ impl Fx {
         let out = Command::new(EXE)
             .args(args)
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .env("HOME", &self.home)
             .env("MOAI_ACCOUNT_HOME", &self.home)

@@ -112,11 +112,12 @@ pub fn replay_error(name: &str, cases: u64, seed: u64, only: Option<u64>) -> Opt
 }
 
 /// Runs `property` for `cases` generated inputs and asserts the run stays within its budget
-/// (SPEC-20261119-property-tests AC-3: at least 1000 cases, 30 seconds per property, the seed
-/// printed on failure). The hard budget is the CPU time the test thread used (30 s): machine
-/// load stretches wall time but not CPU time (SPEC-20261124-time-budget-tests). Wall time only
-/// prints a warning past the load-scaled budget, and fails as a hang at 240 s. Where the thread
-/// CPU time cannot be read, the load-scaled wall budget is the hard budget again.
+/// (SPEC-20261119-property-tests AC-3: at least 1000 cases, 30 seconds of CPU time per property,
+/// the seed printed on failure). The hard budget is the CPU time the test thread used (30 s):
+/// machine load stretches wall time but not CPU time (SPEC-20261124-time-budget-tests). Wall
+/// time only prints a warning past the load-scaled budget, and fails as a hang at the platform
+/// ceiling — 240 s on unix, 480 s on Windows, where the thread CPU time cannot be read (card
+/// C-910; the ladder consts carry the measured evidence).
 /// A failing case's panic is retold with the property's name, the seed and the case index.
 /// `FnMut` so a property can hold one shared fixture (a ledger, a tree) across its cases.
 pub fn run_property(name: &str, cases: u64, property: impl FnMut(&mut Rng)) {
@@ -165,7 +166,24 @@ fn run_cases(
     };
     // Read when the run ends, the moment the budget is judged.
     let cpus = std::thread::available_parallelism().map_or(0, |n| n.get());
-    match judge(name, cases, seed, wall, cpu, load_average(), cpus) {
+    // The platform ladder: one code path, constants chosen per platform (see the factor consts
+    // above for the measured evidence).
+    let (os_budget_factor, os_hang_factor) = if cfg!(windows) {
+        (WINDOWS_BUDGET_FACTOR, WINDOWS_HANG_FACTOR)
+    } else {
+        (POSIX_BUDGET_FACTOR, POSIX_HANG_FACTOR)
+    };
+    match judge(
+        name,
+        cases,
+        seed,
+        wall,
+        cpu,
+        load_average(),
+        cpus,
+        os_budget_factor,
+        os_hang_factor,
+    ) {
         Verdict::Within => {}
         Verdict::Warn(line) => eprintln!("warning: {line}"),
         Verdict::Fail(message) => panic!("{message}"),
@@ -176,24 +194,37 @@ fn run_cases(
 /// the CPU time a run used, and the base of the load-scaled wall budget that only warns.
 const IDLE_BUDGET_SECS: f64 = 30.0;
 
-/// The most the load-scaled wall budget grows: eight times the idle budget.
+/// The most the load-scaled wall budget grows above its platform base: eight times, on every
+/// platform.
 const MAX_BUDGET_FACTOR: f64 = 8.0;
 
-/// The wall time at which a run fails as a hang whatever its CPU time (SPEC-20261124-time-budget-
-/// tests REQ-4): the load-scaled wall budget at its cap.
-const HANG_CEILING_SECS: f64 = IDLE_BUDGET_SECS * MAX_BUDGET_FACTOR;
+/// The platform ladder of the budgets (card C-910). The wall-time cost of one case is platform
+/// work, not a property of the invariants: Windows measured 425.4 s of wall time for the same
+/// 1000 reservation-interleave cases that unix runs in 15.5 s (win-job.log, run 48272763164,
+/// head a6476a0b13, against the Mac run this change recorded), and on Windows neither the
+/// thread CPU time nor the load average can be read, so the unix judge would fail the run at
+/// its 30 s no-CPU budget no matter where the hang ceiling sat. Unix keeps today's numbers
+/// byte for byte — base ×1, hang ceiling ×8 (240 s); Windows raises both to ×16 (base and
+/// hang ceiling 480 s each): one hard bound, 12.8 % over the measured run, still far under a
+/// real hang. MIN_CASES, the seed and the per-case assertions are untouched — the invariants
+/// are not weakened; only the wall-time ladders move.
+const POSIX_BUDGET_FACTOR: f64 = 1.0;
+const POSIX_HANG_FACTOR: f64 = 8.0;
+const WINDOWS_BUDGET_FACTOR: f64 = 16.0;
+const WINDOWS_HANG_FACTOR: f64 = 16.0;
 
 /// The load-scaled wall-time budget of one property run (SPEC-20261122-test-defects-session-
-/// reclaim REQ-7): 30 s while the one-minute load is at or below the number of logical CPUs, or
-/// when either cannot be read, and 30 s times load / CPUs above it, at most eight times. On a
-/// busy machine the same cases take longer without any invariant being at stake, so a run past
-/// it only warns while the CPU time is within 30 s; it fails when no CPU time was read.
-pub fn budget(load: Option<f64>, cpus: usize) -> Duration {
+/// reclaim REQ-7): `IDLE_BUDGET_SECS * os_budget_factor` while the one-minute load is at or
+/// below the number of logical CPUs, or when either cannot be read, and that times load / CPUs
+/// above it, at most MAX_BUDGET_FACTOR times. On a busy machine the same cases take longer
+/// without any invariant being at stake, so a run past it only warns while the CPU time is
+/// within its budget; it fails when no CPU time was read.
+pub fn budget(load: Option<f64>, cpus: usize, os_budget_factor: f64) -> Duration {
     let factor = match load {
         Some(l) if l.is_finite() && cpus > 0 => (l / cpus as f64).clamp(1.0, MAX_BUDGET_FACTOR),
         _ => 1.0,
     };
-    Duration::from_secs_f64(IDLE_BUDGET_SECS * factor)
+    Duration::from_secs_f64(IDLE_BUDGET_SECS * os_budget_factor * factor)
 }
 
 /// What the time budget says about one finished run.
@@ -207,12 +238,17 @@ pub enum Verdict {
     Fail(String),
 }
 
-/// Judges one finished run (SPEC-20261124-time-budget-tests REQ-1 to REQ-5). Every bound is
-/// inclusive on the failing side. In order:
-/// - wall time at the 240 s hang ceiling fails, whatever the CPU time;
+/// Judges one finished run (SPEC-20261124-time-budget-tests REQ-1 to REQ-5, plus the platform
+/// ladder of card C-910). Every bound is inclusive on the failing side. In order:
+/// - wall time at the platform hang ceiling (240 s on unix, 480 s on Windows) fails, whatever
+///   the CPU time;
 /// - with a CPU reading, 30 s of CPU time fails, and wall time at the load-scaled budget only
 ///   warns;
 /// - with no CPU reading, wall time at the load-scaled budget fails.
+// The run's identity (name, cases, seed), its two readings (wall, cpu), the machine's two
+// readings (load, cpus) and the platform ladder arrive flat at every call site; bundling them
+// would rename the values without making a call clearer.
+#[allow(clippy::too_many_arguments)]
 pub fn judge(
     name: &str,
     cases: u64,
@@ -221,18 +257,22 @@ pub fn judge(
     cpu: Option<Duration>,
     load: Option<f64>,
     cpus: usize,
+    os_budget_factor: f64,
+    os_hang_factor: f64,
 ) -> Verdict {
+    let ceiling = Duration::from_secs_f64(IDLE_BUDGET_SECS * os_hang_factor);
+    let ceiling_secs = ceiling.as_secs_f64();
     let wall_secs = wall.as_secs_f64();
     let cpu_text = cpu.map_or("unknown".to_string(), |c| {
         format!("{:.1} s", c.as_secs_f64())
     });
-    if wall >= Duration::from_secs_f64(HANG_CEILING_SECS) {
+    if wall >= ceiling {
         return Verdict::Fail(format!(
             "property {name} looks like a hang: {cases} cases took {wall_secs:.1} s of wall time, \
-             at or over the ceiling of {HANG_CEILING_SECS:.0} s (seed {seed}, CPU time {cpu_text})"
+             at or over the ceiling of {ceiling_secs:.0} s (seed {seed}, CPU time {cpu_text})"
         ));
     }
-    let budget = budget(load, cpus);
+    let budget = budget(load, cpus, os_budget_factor);
     let load_text = load.map_or("unknown".to_string(), |l| format!("{l:.1}"));
     match cpu {
         Some(cpu) if cpu >= Duration::from_secs_f64(IDLE_BUDGET_SECS) => Verdict::Fail(format!(
@@ -299,10 +339,12 @@ fn load_average() -> Option<f64> {
 pub const MIN_CASES: u64 = 1000;
 
 /// SPEC-20261122-test-defects-session-reclaim AC-7 (REQ-7): 30 s at or below one runnable
-/// thread per CPU or with no reading, in proportion above it, and capped.
+/// thread per CPU or with no reading, in proportion above it, and capped. The Windows base
+/// budget pins the card C-910 ladder.
 #[test]
 fn the_property_budget_grows_with_load_above_the_cpus() {
-    let secs = |load: Option<f64>, cpus: usize| budget(load, cpus).as_secs_f64();
+    let secs =
+        |load: Option<f64>, cpus: usize| budget(load, cpus, POSIX_BUDGET_FACTOR).as_secs_f64();
     assert_eq!(secs(None, 8), 30.0);
     assert_eq!(secs(Some(2.0), 8), 30.0);
     assert_eq!(secs(Some(8.0), 8), 30.0);
@@ -312,6 +354,11 @@ fn the_property_budget_grows_with_load_above_the_cpus() {
     assert_eq!(secs(Some(f64::NAN), 8), 30.0);
     assert_eq!(secs(Some(-1.0), 8), 30.0);
     assert_eq!(secs(Some(16.0), 0), 30.0, "no CPU count, no scaling");
+    assert_eq!(
+        budget(None, 8, WINDOWS_BUDGET_FACTOR).as_secs_f64(),
+        480.0,
+        "the Windows base budget (card C-910)"
+    );
 }
 
 /// The text of a verdict that carries one, `None` for `Within`.
@@ -331,7 +378,17 @@ fn the_property_budget_warns_not_fails_when_only_the_wall_time_passed_the_budget
     let name = "random_interleavings_keep_the_two_invariants";
     let wall = Duration::from_secs_f64(51.7);
     let cpu = Some(Duration::from_secs(15));
-    let warned = judge(name, 1000, 13263398375705, wall, cpu, Some(25.4), 16);
+    let warned = judge(
+        name,
+        1000,
+        13263398375705,
+        wall,
+        cpu,
+        Some(25.4),
+        16,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
+    );
     let Verdict::Warn(line) = &warned else {
         panic!("expected a warning, got {warned:?}");
     };
@@ -347,6 +404,8 @@ fn the_property_budget_warns_not_fails_when_only_the_wall_time_passed_the_budget
         Some(Duration::from_secs(31)),
         Some(25.4),
         16,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
     );
     assert!(matches!(failed, Verdict::Fail(_)), "got {failed:?}");
 }
@@ -364,6 +423,8 @@ fn the_property_budget_fails_at_thirty_seconds_of_cpu_time() {
         Some(Duration::from_secs_f64(30.0)),
         Some(16.0),
         8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
     );
     let Verdict::Fail(text) = &at else {
         panic!("expected a failure at 30.0 s, got {at:?}");
@@ -379,12 +440,15 @@ fn the_property_budget_fails_at_thirty_seconds_of_cpu_time() {
         Some(Duration::from_secs_f64(29.9)),
         Some(1.0),
         8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
     );
     assert!(matches!(below, Verdict::Within), "got {below:?}");
 }
 
 /// AC-3 (REQ-4): 240 s of wall time fails as a hang whatever the CPU time and names the property,
-/// the seed, the wall time and the CPU time; 239.9 s within a 240 s budget does not.
+/// the seed, the wall time and the CPU time; 239.9 s within a 240 s budget does not. This pins
+/// the unix ladder (hang factor 8); the card C-910 test below pins the Windows ladder.
 #[test]
 fn the_property_budget_fails_a_hang_at_two_hundred_forty_seconds() {
     let hang = judge(
@@ -395,6 +459,8 @@ fn the_property_budget_fails_a_hang_at_two_hundred_forty_seconds() {
         Some(Duration::from_secs(1)),
         Some(1000.0),
         8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
     );
     let Verdict::Fail(text) = &hang else {
         panic!("expected a hang, got {hang:?}");
@@ -402,7 +468,17 @@ fn the_property_budget_fails_a_hang_at_two_hundred_forty_seconds() {
     for part in ["property p", "seed 7", "240.0", "1.0", "hang"] {
         assert!(text.contains(part), "{part:?} in {text}");
     }
-    let no_reading = judge("p", 1000, 7, Duration::from_secs(240), None, None, 8);
+    let no_reading = judge(
+        "p",
+        1000,
+        7,
+        Duration::from_secs(240),
+        None,
+        None,
+        8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
+    );
     let text = match &no_reading {
         Verdict::Fail(text) => text,
         other => panic!("expected a hang with no CPU reading, got {other:?}"),
@@ -416,15 +492,70 @@ fn the_property_budget_fails_a_hang_at_two_hundred_forty_seconds() {
         Some(Duration::from_secs(1)),
         Some(1000.0),
         8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
     );
     assert_eq!(verdict_text(&near), None, "got {near:?}");
+}
+
+/// Card C-910: the Windows ladder holds the measured Windows run — 425.4 s of wall time
+/// (win-job.log, run 48272763164) passes under the 480 s ceiling, the ceiling itself fails
+/// naming 480 s, and with no CPU reading the base budget is 480 s so nothing passes silently
+/// past the bound. The case count, the seed and the per-case assertions are the same as on
+/// unix — only the wall-time ladders moved.
+#[test]
+fn the_windows_ladder_holds_the_measured_windows_run() {
+    let measured = judge(
+        "p",
+        1000,
+        13263398375705,
+        Duration::from_secs_f64(425.4),
+        None,
+        None,
+        8,
+        WINDOWS_BUDGET_FACTOR,
+        WINDOWS_HANG_FACTOR,
+    );
+    assert!(matches!(measured, Verdict::Within), "got {measured:?}");
+    let ceiling = judge(
+        "p",
+        1000,
+        7,
+        Duration::from_secs_f64(480.0),
+        Some(Duration::from_secs(1)),
+        None,
+        8,
+        WINDOWS_BUDGET_FACTOR,
+        WINDOWS_HANG_FACTOR,
+    );
+    let Verdict::Fail(text) = &ceiling else {
+        panic!("expected a hang at the Windows ceiling, got {ceiling:?}");
+    };
+    for part in ["property p", "seed 7", "480.0", "hang"] {
+        assert!(text.contains(part), "{part:?} in {text}");
+    }
+    assert_eq!(
+        budget(None, 8, WINDOWS_BUDGET_FACTOR).as_secs_f64(),
+        480.0,
+        "the Windows base budget with no CPU reading is 480 s"
+    );
 }
 
 /// AC-4 (REQ-5): with no CPU reading, the wall time is judged against the load-scaled budget as
 /// before: past it fails, within it passes.
 #[test]
 fn the_property_budget_uses_the_wall_time_when_no_cpu_time_is_read() {
-    let over = judge("p", 1000, 7, Duration::from_secs(61), None, Some(16.0), 8);
+    let over = judge(
+        "p",
+        1000,
+        7,
+        Duration::from_secs(61),
+        None,
+        Some(16.0),
+        8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
+    );
     let Verdict::Fail(text) = &over else {
         panic!("expected a failure, got {over:?}");
     };
@@ -439,7 +570,17 @@ fn the_property_budget_uses_the_wall_time_when_no_cpu_time_is_read() {
     ] {
         assert!(text.contains(part), "{part:?} in {text}");
     }
-    let within = judge("p", 1000, 7, Duration::from_secs(59), None, Some(16.0), 8);
+    let within = judge(
+        "p",
+        1000,
+        7,
+        Duration::from_secs(59),
+        None,
+        Some(16.0),
+        8,
+        POSIX_BUDGET_FACTOR,
+        POSIX_HANG_FACTOR,
+    );
     assert!(matches!(within, Verdict::Within), "got {within:?}");
 }
 

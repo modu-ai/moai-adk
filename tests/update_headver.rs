@@ -82,7 +82,7 @@ fn run(exe: &Path, args: &[&str], stdin: Option<&Value>) -> Output {
         .args(args)
         .clean_env()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -328,7 +328,7 @@ fn update(exe: &Path, home: &Path, args: &[&str]) -> Value {
         .args(args)
         .clean_env()
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home)
         .stdin(Stdio::null())
@@ -430,53 +430,40 @@ fn going_back_to_an_older_build_needs_allow_older() {
     }
 }
 
-/// This build's `(head, yearweek, build)` from `BUILD_VERSION`, without its `-dev` suffix.
+/// This build's `(head, yearweek, build)` from `BUILD_VERSION`: a development build is
+/// `{head}.{yearweek}.0-dev+{build}` (SPEC-20261208-headver-build-week), so its build number is
+/// the one after the `+`; a version without a `+` says it in its third number.
 fn build_parts() -> (u32, u32, u32) {
-    let mut parts = moai_cli::BUILD_VERSION
+    let (numbers, plus) = match moai_cli::BUILD_VERSION.split_once('+') {
+        Some((numbers, plus)) => (numbers, Some(plus)),
+        None => (moai_cli::BUILD_VERSION, None),
+    };
+    let mut parts = numbers
         .trim_end_matches("-dev")
         .split('.')
         .map(|p| p.parse::<u32>().unwrap());
-    (
+    let (head, week, third) = (
         parts.next().unwrap(),
         parts.next().unwrap(),
         parts.next().unwrap(),
-    )
+    );
+    (head, week, plus.map_or(third, |p| p.parse().unwrap()))
 }
 
-/// SPEC-20261119-headver-release-workflow D-6 (leader decision, card C-93 note 2260): only the
-/// numbers `(head, yearweek, build)` order a development build and a release, except that at the
-/// same three numbers the release is above its `-dev` (SPEC-20261125-headver-weekly-release
-/// REQ-4). A release serial starts at 0 and a development build number is already higher, so a release of this build's own week with a
-/// lower number reads as older: this build updates over it without `--allow-older`. The
-/// install record holds the version text only, so `update` cannot tell the two kinds apart.
+/// SPEC-20261208-headver-build-week REQ-8: head, yearweek and third number order a development
+/// build and a release, and a development build (third number 0) is below every release of its
+/// own head and week, whatever its build number after the `+`. A release of an earlier week reads
+/// as older: this build updates over it without `--allow-older`. The install record holds the
+/// version text only, so `update` cannot tell the two kinds apart.
 #[test]
-fn a_build_of_the_same_week_with_a_higher_number_reads_newer_than_the_installed_release() {
-    let (head, week, build) = build_parts();
+fn a_release_of_an_earlier_week_reads_older_so_this_build_updates_over_it() {
+    let (head, _, _) = build_parts();
     let f = fixture();
     let me = version_exe(&f.home, moai_cli::BUILD_VERSION);
     let p = plan(&me, &f.home, &f.v1);
     apply(&me, &f.home, &f.v1, &p);
-    if build < 2 {
-        // Card C-93 follow-up N3: with no build number (a local run or a CI re-run) or the
-        // first-ever run's 1, no release of this week sits below this build — the release
-        // {head}.{week}.{build + 1} reads newer, and the plan says so with `going_back`. This
-        // used to be a silent early return.
-        let release = format!("{head}.{week:04}.{}", build + 1);
-        set_receipt_versions(&f.home, &release);
-        let p = plan(&me, &f.home, &f.v2);
-        assert_eq!(p["source_version"], json!(release), "{p}");
-        for h in HOSTS {
-            let hp = host(&p, h);
-            assert_eq!(hp["preflight"], json!("blocked"), "{h}: {p}");
-            let reason = hp["blocked_reason"].as_str().unwrap();
-            assert!(
-                reason.contains(&release) && reason.contains("moai update --allow-older"),
-                "{h}: {reason}"
-            );
-        }
-        return;
-    }
-    let release = format!("{head}.{week:04}.{}", build - 1);
+    // Week 01 of 2001 is below the week of any build made now.
+    let release = format!("{head}.0101.0");
     set_receipt_versions(&f.home, &release);
 
     let p = plan(&me, &f.home, &f.v2);
@@ -490,39 +477,42 @@ fn a_build_of_the_same_week_with_a_higher_number_reads_newer_than_the_installed_
     }
 }
 
-/// The other side of the same order: an installed release of this build's own week with a
-/// higher number is newer, so this build updates back over it only with `--allow-older`.
+/// The other side of the same order: an installed release of this build's own week is newer
+/// whatever its serial (a release of a week rises from .0), so this build updates back over it
+/// only with `--allow-older`.
 #[test]
-fn a_build_below_the_installed_release_of_the_same_week_needs_allow_older() {
-    let (head, week, build) = build_parts();
-    let f = fixture();
-    let me = version_exe(&f.home, moai_cli::BUILD_VERSION);
-    let p = plan(&me, &f.home, &f.v1);
-    apply(&me, &f.home, &f.v1, &p);
-    let release = format!("{head}.{week:04}.{}", build + 1);
-    set_receipt_versions(&f.home, &release);
+fn a_build_below_the_installed_release_of_its_own_week_needs_allow_older() {
+    let (head, week, _) = build_parts();
+    for serial in [1, 2] {
+        let f = fixture();
+        let me = version_exe(&f.home, moai_cli::BUILD_VERSION);
+        let p = plan(&me, &f.home, &f.v1);
+        apply(&me, &f.home, &f.v1, &p);
+        let release = format!("{head}.{week:04}.{serial}");
+        set_receipt_versions(&f.home, &release);
 
-    let p = plan(&me, &f.home, &f.v2);
-    assert_eq!(p["source_version"], json!(release), "{p}");
-    for h in HOSTS {
-        let hp = host(&p, h);
-        assert_eq!(hp["preflight"], json!("blocked"), "{h}: {p}");
-        let reason = hp["blocked_reason"].as_str().unwrap();
-        assert!(
-            reason.contains(&release) && reason.contains("moai update --allow-older"),
-            "{h}: {reason}"
-        );
+        let p = plan(&me, &f.home, &f.v2);
+        assert_eq!(p["source_version"], json!(release), "{p}");
+        for h in HOSTS {
+            let hp = host(&p, h);
+            assert_eq!(hp["preflight"], json!("blocked"), "{h}: {p}");
+            let reason = hp["blocked_reason"].as_str().unwrap();
+            assert!(
+                reason.contains(&release) && reason.contains("moai update --allow-older"),
+                "{h}: {reason}"
+            );
+        }
     }
 }
 
-/// SPEC-20261125-headver-weekly-release REQ-4: at the same three numbers an installed release
-/// (a version without `-dev`, which is also how a folder from before the suffix reads) is newer
-/// than this `-dev` build, so this build goes back over it only with `--allow-older`.
+/// SPEC-20261208-headver-build-week REQ-8: at the same head and week the first release, `.0`
+/// (also how a folder from before the suffix reads), is newer than this `-dev` build, so this
+/// build goes back over it only with `--allow-older`.
 #[test]
 fn an_installed_release_of_the_same_numbers_reads_newer_than_this_dev_build() {
-    let (head, week, build) = build_parts();
+    let (head, week, _) = build_parts();
     assert!(
-        moai_cli::BUILD_VERSION.ends_with("-dev"),
+        moai_cli::headver::is_dev(moai_cli::BUILD_VERSION),
         "this test runs on a development build: {}",
         moai_cli::BUILD_VERSION
     );
@@ -530,7 +520,7 @@ fn an_installed_release_of_the_same_numbers_reads_newer_than_this_dev_build() {
     let me = version_exe(&f.home, moai_cli::BUILD_VERSION);
     let p = plan(&me, &f.home, &f.v1);
     apply(&me, &f.home, &f.v1, &p);
-    let release = format!("{head}.{week:04}.{build}");
+    let release = format!("{head}.{week:04}.0");
     set_receipt_versions(&f.home, &release);
 
     let p = plan(&me, &f.home, &f.v2);

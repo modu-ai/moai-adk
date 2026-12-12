@@ -7,6 +7,8 @@
 //! points at `tip`, a child of `head`, and a candidate is a commit made with `commit-tree` so the
 //! working tree never changes.
 
+#![cfg(unix)]
+
 use crate::common;
 
 use common::home::TempHome;
@@ -228,7 +230,25 @@ impl World {
                 .unwrap(),
             project,
             git_bin: RefCell::new(git_executable()),
-            extra_env: RefCell::new(Vec::new()),
+            // `card land` makes the join commit with `git commit-tree` inside the moai process,
+            // and CI runs that process with no git identity ("Author identity unknown", Linux
+            // run 48516141268, ac4 and ac50): the fixture gives the process one, the way this
+            // file's own `git` calls carry `-c user.name` and `-c user.email`.
+            extra_env: RefCell::new(vec![
+                ("GIT_AUTHOR_NAME".to_string(), "fixture".to_string()),
+                (
+                    "GIT_AUTHOR_EMAIL".to_string(),
+                    "fixture@example.invalid".to_string(),
+                ),
+                ("GIT_COMMITTER_NAME".to_string(), "fixture".to_string()),
+                (
+                    "GIT_COMMITTER_EMAIL".to_string(),
+                    "fixture@example.invalid".to_string(),
+                ),
+                // The criterion names this exact environment: no global git identity, the way
+                // the CI runner's git looks. The variables above answer for the identity.
+                ("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string()),
+            ]),
             profile: RefCell::new(MFLOW_PROFILE.to_vec()),
             head,
             tip,
@@ -677,30 +697,102 @@ fn ac3_a_candidate_inside_the_tip_closes_the_card_without_a_move() {
 
 // ---- AC-4: stale base --------------------------------------------------------------------------
 
-/// AC-4: a candidate that does not have the tip on its first-parent line refuses with stale_base.
+/// The fixture of the internal-join tests (SPEC-20261209-land-join-shared-files): the lander's
+/// session registers itself as the live leader entry, and a passing check program stands in for
+/// the wide check of the join through the seam every later `moai` child of the world reads.
+impl World {
+    /// Registers `S_LEAD` as the live leader entry of the fixture project; the internal join
+    /// refuses any other session before it builds (REQ-5, REQ-6).
+    fn register_leader(&self) {
+        let out = self.run(
+            Some(S_LEAD),
+            &[
+                "session-register",
+                &self.p,
+                "--name",
+                "leader",
+                "--mode",
+                "leader",
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A check program that exits 0, set as the seam the join's wide check reads.
+    fn join_check_env(&self) {
+        let check = self.dir.path().join("land-join-check.sh");
+        common::write_executable(&check, "#!/bin/sh\nexit 0\n");
+        self.extra_env.borrow_mut().push((
+            "MOAI_TEST_LAND_CHECK".to_string(),
+            check.display().to_string(),
+        ));
+    }
+}
+
+/// AC-4 of SPEC-20261209-land-join-shared-files: a candidate that does not have the tip on its
+/// first-parent line is stale, and when its join with the tip is clean the command lands the
+/// join it builds in one call, covered by the candidate's PASS. A conflicting join stays a
+/// refusal — `card_overlap_cli` pins that judgment.
 #[test]
-fn ac4_a_candidate_without_the_tip_on_its_first_parent_line_is_stale() {
+fn ac4_a_stale_candidate_lands_its_clean_join_in_one_call() {
     let w = World::new();
+    w.register_leader();
+    w.join_check_env();
     let card = w.review_card(&["one"]);
-    let before = w.dump();
     // Branched from an older commit: the tip is not even an ancestor.
     let older = commit_with(&w.project, &w.head, &[&w.head], "from an older tip");
-    let out = w.land(
-        &card,
-        &["--head", &older, "--met", "1=the test", "--by", "leader"],
+    w.pass_of(&card, &older);
+    let got = result(&w.land_as(Some(S_LEAD), &card, &older));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["join_of"], json!(older), "{got}");
+    let join = got["join"]
+        .as_str()
+        .expect("the answer names the join commit")
+        .to_string();
+    assert_eq!(w.integ(), join);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        w.tip,
+        "the join's first parent is the tip"
     );
-    let message = w.refuse(&out, "conflict", &["stale_base"], &before, &w.tip);
-    assert!(
-        message.contains(&w.tip) && message.contains(&older),
-        "{message}"
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        older,
+        "the join's second parent is the head"
     );
-    // The tip only on a second parent: its first-parent line is another history.
-    let second = commit_with(&w.project, &w.head, &[&w.head, &w.tip], "the tip merged in");
-    let out = w.land(
-        &card,
-        &["--head", &second, "--met", "1=the test", "--by", "leader"],
+
+    // The tip only on a second parent: its first-parent line is another history, and its clean
+    // join lands the same way. The head carries a change of its own beyond the merge of its
+    // parents: a merge that holds only the clean merge of its parents counts as no authored
+    // work, so a PASS could not cover it (the authors of the head would be unknown).
+    let w = World::new();
+    w.register_leader();
+    w.join_check_env();
+    let card = w.review_card(&["one"]);
+    let lane = w.lane_adding("notes/second.md", S_A);
+    let ahead = put_on(&w.project, &lane, "notes/third.md", "third\n");
+    let second = commit_with(&w.project, &ahead, &[&lane, &w.tip], "the tip merged in");
+    w.pass_of(&card, &second);
+    let got = result(&w.land_as(Some(S_LEAD), &card, &second));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    let join = got["join"]
+        .as_str()
+        .expect("the answer names the join commit")
+        .to_string();
+    assert_eq!(w.integ(), join);
+    assert_eq!(git(&w.project, &["rev-parse", &format!("{join}^1")]), w.tip);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        second
     );
-    w.refuse(&out, "conflict", &["stale_base"], &before, &w.tip);
 }
 
 // ---- AC-5: every check of finish comes before the move --------------------------------------
@@ -2850,11 +2942,12 @@ fn ac49_a_failure_between_the_steps_is_repaired_by_running_the_call_again() {
 }
 
 /// AC-14 (REQ-6, REQ-18): a moved integration branch gives its three outcomes: `tip_moved` under
-/// the call, which keeps the verdict valid for a later call; `stale_base` when the tip moved
-/// before the call, which does not carry the PASS to the head that merges the new tip; and a
-/// branch that already holds the head, which closes with no second move.
+/// the call, which keeps the verdict valid for a later call; a clean join of the tip that moved
+/// before the call, which lands in the same call covered by the PASS
+/// (SPEC-20261209-land-join-shared-files); and a branch that already holds the head, which closes
+/// with no second move.
 #[test]
-fn ac50_a_moved_integration_branch_gives_tip_moved_stale_base_or_a_close() {
+fn ac50_a_moved_integration_branch_gives_tip_moved_a_join_or_a_close() {
     let w = World::enforced();
     let card = w.review_card(&["one"]);
     let lane = w.lane_adding("notes/x.md", S_A);
@@ -2877,13 +2970,45 @@ fn ac50_a_moved_integration_branch_gives_tip_moved_stale_base_or_a_close() {
     let out = w.land_as(Some(S_LEAD), &card, &cand);
     w.refuse_the_move(&out, "conflict", &["tip_moved"], &before, &other, &card);
 
-    // The tip moved before the call: the head no longer has it on its first-parent line.
-    *w.git_bin.borrow_mut() = git_executable();
-    let before = w.dump();
-    let out = w.land_as(Some(S_LEAD), &card, &cand);
-    w.refuse(&out, "conflict", &["stale_base"], &before, &other);
+    // The tip moved before the call: the head no longer has it on its first-parent line, and its
+    // clean join lands in the same call, covered by the candidate's PASS
+    // (SPEC-20261209-land-join-shared-files).
+    let w2 = World::enforced();
+    w2.register_leader();
+    w2.join_check_env();
+    let card2 = w2.review_card(&["one"]);
+    let lane2 = w2.lane_adding("notes/x.md", S_A);
+    let cand2 = w2.join(&lane2, S_LEAD);
+    w2.verdict(&card2, &cand2, true, 0, S_AUD, None);
+    let other2 = commit_with(
+        &w2.project,
+        &w2.tip,
+        &[&w2.tip],
+        "somebody else landed first",
+    );
+    git(&w2.project, &["update-ref", "refs/heads/integ", &other2]);
+    let got = result(&w2.land_as(Some(S_LEAD), &card2, &cand2));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["join_of"], json!(cand2), "{got}");
+    let join = got["join"]
+        .as_str()
+        .expect("the answer names the join commit")
+        .to_string();
+    assert_eq!(w2.integ(), join);
+    assert_eq!(
+        git(&w2.project, &["rev-parse", &format!("{join}^1")]),
+        other2,
+        "the join's first parent is the new tip"
+    );
+    assert_eq!(
+        git(&w2.project, &["rev-parse", &format!("{join}^2")]),
+        cand2,
+        "the join's second parent is the head"
+    );
 
     // The branch is put back; the PASS of the first head is still valid and lands it.
+    *w.git_bin.borrow_mut() = git_executable();
     git(&w.project, &["update-ref", "refs/heads/integ", &w.tip]);
     let got = result(&w.land_as(Some(S_LEAD), &card, &cand));
     assert_eq!(got["moved"], json!(true), "{got}");
@@ -3766,46 +3891,45 @@ impl World {
     }
 }
 
-/// The evidence line the landing writes for a criterion it marks met.
-fn pass_line(event: i64, head: &str) -> String {
-    format!("verdict event {event} PASS head {}", &head[..12])
-}
-
-/// AC-1 (REQ-1, REQ-3, REQ-11): a head with an independent PASS lands with no `--met` of its own,
-/// every open criterion becomes met with the verdict line and the card is done.
+/// C-833 AC-1 (card criteria 1 and 2): a head with an independent PASS lands with no `--met` of
+/// its own and every criterion open: the branch moves, the landing is recorded, every criterion
+/// stays open, the card stays open and the answer names the open criteria. A verdict never fills a
+/// criterion (it reverses REQ-1 and REQ-3 of SPEC-20261124-land-closes-card).
 #[test]
-fn ac_closes_a_head_with_a_pass_marks_every_open_criterion_met() {
+fn ac_a_pass_does_not_mark_an_open_criterion_met() {
     let w = World::new();
     let (card, cand) = w.signed_card(&["one", "two", "three"]);
-    let event = w.verdict(&card, &cand, true, 0, S_AUD, None);
+    w.verdict(&card, &cand, true, 0, S_AUD, None);
     let got = result(&w.land_plain(Some(S_LEAD), &card, &cand, &[]));
     assert_eq!(got["moved"], json!(true), "{got}");
-    assert_eq!(got["closed"], json!(true), "{got}");
-    assert_eq!(got["state"], json!("done"), "{got}");
-    assert_eq!(got["open_criteria"], json!([]), "{got}");
-    let line = pass_line(event, &cand);
+    assert_eq!(got["closed"], json!(false), "{got}");
+    assert_eq!(got["open_criteria"], json!([1, 2, 3]), "{got}");
+    assert_eq!(got["met"], json!([]), "{got}");
     for seq in 1..=3 {
-        assert_eq!(w.criterion_row(&card, seq), format!("met|{line}"));
+        assert_eq!(w.criterion_row(&card, seq), "open|", "criterion {seq}");
     }
-    let met = got["met"].as_array().unwrap();
-    assert_eq!(met.len(), 3, "{got}");
-    assert!(met.iter().all(|m| m["evidence"] == json!(line)), "{got}");
-    assert_eq!(w.state_of(&card), "done");
-    assert_eq!(w.events(&card, "card.finish"), 1);
+    assert_ne!(w.state_of(&card), "done");
+    assert_eq!(w.events(&card, "card.landed"), 1);
+    assert_eq!(w.events(&card, "card.finish"), 0);
 }
 
-/// AC-2 (REQ-2): an explicit `--met` keeps its own reference and the verdict line fills the rest.
+/// C-833 AC-2: a `--met` for every open criterion keeps its own reference and closes the card; the
+/// verdict line is never written as the evidence of a criterion.
 #[test]
-fn ac_keeps_met_a_given_reference_and_fills_the_others_from_the_verdict() {
+fn ac_a_met_for_every_open_criterion_closes_with_its_own_reference() {
     let w = World::new();
-    let (card, cand) = w.signed_card(&["one", "two", "three"]);
-    let event = w.verdict(&card, &cand, true, 0, S_AUD, None);
-    let got = result(&w.land_plain(Some(S_LEAD), &card, &cand, &["--met", "2=my own reference"]));
+    let (card, cand) = w.signed_card(&["one", "two"]);
+    w.verdict(&card, &cand, true, 0, S_AUD, None);
+    let got = result(&w.land_plain(
+        Some(S_LEAD),
+        &card,
+        &cand,
+        &["--met", "1=first reference", "--met", "2=second reference"],
+    ));
     assert_eq!(got["closed"], json!(true), "{got}");
-    let line = pass_line(event, &cand);
-    assert_eq!(w.criterion_row(&card, 1), format!("met|{line}"));
-    assert_eq!(w.criterion_row(&card, 2), "met|my own reference");
-    assert_eq!(w.criterion_row(&card, 3), format!("met|{line}"));
+    assert_eq!(got["open_criteria"], json!([]), "{got}");
+    assert_eq!(w.criterion_row(&card, 1), "met|first reference");
+    assert_eq!(w.criterion_row(&card, 2), "met|second reference");
 }
 
 /// AC-3 (REQ-4): without a relied PASS and without `--keep-open` the landing refuses in observe
@@ -3929,15 +4053,24 @@ fn ac_slice_then_close_lands_once_and_closes_on_the_later_pass() {
     result(&w.land_plain(Some(S_LEAD), &card, &cand, &["--keep-open"]));
     assert_eq!(w.state_of(&card), "review");
 
-    let event = w.verdict(&card, &cand, true, 0, S_AUD, None);
+    w.verdict(&card, &cand, true, 0, S_AUD, None);
+    // The later PASS alone closes nothing (C-833): the criteria are named by a `--met` each.
     let got = result(&w.land_plain(Some(S_LEAD), &card, &cand, &[]));
+    assert_eq!(got["closed"], json!(false), "{got}");
+    assert_eq!(got["open_criteria"], json!([1, 2]), "{got}");
+    assert_eq!(w.state_of(&card), "review");
+    let got = result(&w.land_plain(
+        Some(S_LEAD),
+        &card,
+        &cand,
+        &["--met", "1=first reference", "--met", "2=second reference"],
+    ));
     assert_eq!(got["moved"], json!(false), "{got}");
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(w.events(&card, "card.landed"), 1);
     assert_eq!(w.events(&card, "card.finish"), 1);
-    let line = pass_line(event, &cand);
-    assert_eq!(w.criterion_row(&card, 1), format!("met|{line}"));
-    assert_eq!(w.criterion_row(&card, 2), format!("met|{line}"));
+    assert_eq!(w.criterion_row(&card, 1), "met|first reference");
+    assert_eq!(w.criterion_row(&card, 2), "met|second reference");
     assert_eq!(w.state_of(&card), "done");
 }
 
@@ -3956,13 +4089,17 @@ fn ac_rerun_closes_on_the_verdict_the_start_row_names() {
 
     w.verdict(&card, &cand, false, 0, S_OTHER, None);
     *w.git_bin.borrow_mut() = git_executable();
-    let rerun = result(&w.land_plain(Some(S_LEAD), &card, &cand, &[]));
+    let rerun = result(&w.land_plain(
+        Some(S_LEAD),
+        &card,
+        &cand,
+        &["--met", "1=first reference", "--met", "2=second reference"],
+    ));
     assert_eq!(rerun["moved"], json!(false), "{rerun}");
     assert_eq!(rerun["closed"], json!(true), "{rerun}");
     assert_eq!(rerun["verdict"]["event"], json!(event), "{rerun}");
-    let line = pass_line(event, &cand);
-    assert_eq!(w.criterion_row(&card, 1), format!("met|{line}"));
-    assert_eq!(w.criterion_row(&card, 2), format!("met|{line}"));
+    assert_eq!(w.criterion_row(&card, 1), "met|first reference");
+    assert_eq!(w.criterion_row(&card, 2), "met|second reference");
 }
 
 /// AC-10 (REQ-1): a card that another session holds in `active` with a live lease keeps today's
@@ -3978,4 +4115,155 @@ fn ac_held_keeps_the_refusal_for_a_live_lease_of_another_session() {
     let before = w.dump();
     let out = w.land_plain(Some(S_LEAD), &card, &cand, &[]);
     w.refuse(&out, "conflict", &["held by"], &before, &w.tip);
+}
+
+// ---- SPEC-20261207-lean-checks-auto-landing REQ-9, REQ-11: a head below tier 2 on its receipt ----
+
+/// A READY-class note of `card` for `head` that states `tier`, written as the ledger keeps notes.
+fn ready_note(w: &World, card: &str, head: &str, tier: Option<u8>) {
+    let tier_line = tier.map_or(String::new(), |t| format!("audit-tier: {t}\n"));
+    let body = format!("LANE-READY-INTEGRATION {card} head={head}\n{tier_line}leftovers: none\n");
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    conn.execute(
+        "INSERT INTO card_note (card_id, kind, author, body, created_at) \
+         VALUES (?1, 'report', 'agent-fixture', ?2, unixepoch())",
+        rusqlite::params![number(card), body],
+    )
+    .unwrap();
+}
+
+/// A linked worktree at `head` that holds `line` as the summary of a check of that head.
+fn receipt_worktree(w: &World, name: &str, head: &str, line: &str) -> PathBuf {
+    let at = fs::canonicalize(w.dir.path()).unwrap().join(name);
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            at.to_str().unwrap(),
+            head,
+        ],
+    );
+    let folder = at
+        .join("target")
+        .join(format!("check-affected-{}", &head[..12]));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("summary.txt"), format!("{line}\n")).unwrap();
+    at
+}
+
+/// The summary line of a card-set check of `head` that began at `base`.
+fn pass_line(base: &str, head: &str, extra: &str) -> String {
+    format!(
+        "check-affected base={} head={} targets=3 scans=listed:0 selection=card diff_check=0 \
+         fmt=0 test=0 {extra}result=PASS",
+        &base[..12],
+        &head[..12]
+    )
+}
+
+/// AC-8 (REQ-9, REQ-11): a head whose tier by code is below 2 lands on the passing card-set check
+/// its READY note names, with no verdict on it; a head of tier 2 still needs an independent PASS
+/// (`no_pass`), whatever tier its note states; a verdict on the head is never overridden.
+#[test]
+fn a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass() {
+    // Enforce mode: no READY note, then a note with no receipt, then the receipt.
+    let w = World::enforced();
+    let card = w.review_card(&["one"]);
+    let lane = w.lane_adding("notes/x.md", S_A);
+    let cand = w.join(&lane, S_LEAD);
+    let before = w.dump();
+    let out = w.land_as(Some(S_LEAD), &card, &cand);
+    w.refuse(&out, "invalid_input", &["no_verdict"], &before, &w.tip);
+
+    ready_note(&w, &card, &lane, Some(0));
+    let before = w.dump();
+    let out = w.land_as(Some(S_LEAD), &card, &cand);
+    w.refuse(&out, "invalid_input", &["receipt_missing"], &before, &w.tip);
+
+    receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+    let got = result(&w.land_as(Some(S_LEAD), &card, &cand));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(got["verdict"]["via"], json!("receipt"), "{got}");
+    assert_eq!(got["verdict"]["tier"], json!(0), "{got}");
+    assert_eq!(w.integ(), cand);
+    assert_eq!(w.events(&card, "card.verdict"), 0);
+    assert_eq!(
+        w.text(&format!(
+            "SELECT state FROM card WHERE card_id = {}",
+            number(&card)
+        )),
+        "done"
+    );
+
+    // A note that states no tier is tier 2 (unknown is audited), and a note that states tier 2
+    // is not on the route.
+    for stated in [None, Some(2u8)] {
+        let w = World::enforced();
+        let card = w.review_card(&["one"]);
+        let lane = w.lane_adding("notes/x.md", S_A);
+        let cand = w.join(&lane, S_LEAD);
+        ready_note(&w, &card, &lane, stated);
+        receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+        let before = w.dump();
+        let out = w.land_as(Some(S_LEAD), &card, &cand);
+        w.refuse(&out, "invalid_input", &["no_verdict"], &before, &w.tip);
+    }
+
+    // A head that changes a floor path is tier 2 whatever its note states: in observe mode the
+    // refusal is `no_pass`, in enforce mode the verdict check's own code.
+    for enforce in [false, true] {
+        let w = if enforce {
+            World::enforced()
+        } else {
+            World::new()
+        };
+        let card = w.review_card(&["one"]);
+        let lane = w.lane_adding("src/card/land/zz.rs", S_A);
+        let cand = w.join(&lane, S_LEAD);
+        ready_note(&w, &card, &lane, Some(0));
+        receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+        let before = w.dump();
+        let out = w.land_as(Some(S_LEAD), &card, &cand);
+        let needle = if enforce { "no_verdict" } else { "no_pass" };
+        w.refuse(&out, "invalid_input", &[needle], &before, &w.tip);
+    }
+
+    // The receipt must be of a card-set run that passed whole: a run that stopped, one that
+    // stands on an earlier run and one that names another head are no receipt.
+    for (extra, other_head) in [
+        ("stopped_at=test_fast ", false),
+        ("rerun_of=/x ", false),
+        ("", true),
+    ] {
+        let w = World::enforced();
+        let card = w.review_card(&["one"]);
+        let lane = w.lane_adding("notes/x.md", S_A);
+        let cand = w.join(&lane, S_LEAD);
+        ready_note(&w, &card, &lane, Some(1));
+        let line = if other_head {
+            pass_line(&w.head, &w.head, "")
+        } else {
+            pass_line(&w.head, &lane, extra)
+        };
+        receipt_worktree(&w, "lane-receipt", &lane, &line);
+        let before = w.dump();
+        let out = w.land_as(Some(S_LEAD), &card, &cand);
+        w.refuse(&out, "invalid_input", &["receipt_missing"], &before, &w.tip);
+    }
+
+    // A FAIL on the head is never overridden by a receipt.
+    let w = World::enforced();
+    let card = w.review_card(&["one"]);
+    let lane = w.lane_adding("notes/x.md", S_A);
+    let cand = w.join(&lane, S_LEAD);
+    ready_note(&w, &card, &lane, Some(0));
+    receipt_worktree(&w, "lane-receipt", &lane, &pass_line(&w.head, &lane, ""));
+    w.verdict(&card, &lane, false, 0, S_AUD, None);
+    let before = w.dump();
+    let out = w.land_as(Some(S_LEAD), &card, &cand);
+    w.refuse(&out, "invalid_input", &["verdict_fail"], &before, &w.tip);
 }

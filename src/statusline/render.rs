@@ -160,21 +160,6 @@ fn join_group<'a>(group: &'a [Piece], write: impl Fn(&'a Piece) -> String) -> St
     text
 }
 
-/// The icon of the stage a card of `situation` (a name `card stats` prints as `situation`) is in:
-/// a decision request is `⛔`, a passed head that waits to land `⏳`, a card whose holder ended
-/// `🚀`, one whose auditor ended or that has none `👀`, a partial landing `☑️`, and a ready or a
-/// draft card that nobody took `📋`.
-fn hand_icon(situation: &str) -> &'static str {
-    match situation {
-        "decision_unanswered" => icons::BLOCKED,
-        "pass_waiting_to_land" => icons::READY,
-        "holder_ended" => icons::WORK,
-        "auditor_ended" | "review_unassigned" => icons::CHECK,
-        "partial_landing" => icons::PARTIAL,
-        _ => icons::TODO,
-    }
-}
-
 /// The plain text of a form: its groups, each group's pieces joined by a space (a glued piece
 /// without one), the groups joined by the separator. Its display width is what the form picker
 /// measures.
@@ -640,6 +625,22 @@ impl Renderer {
                     glue: false,
                 }]
             });
+        // The card or the cards this session works on, `🗂️ C-<number>` and ` +<others>` for more
+        // than one: it follows the MoAI version, belongs to the `cards` option and is left out,
+        // with its separator, when the session holds no card or the ledger could not be read
+        // (SPEC-20261211-statusline-card-number REQ-2 to REQ-4 and REQ-6).
+        let own: Option<Group> = s.own_cards.filter(|_| self.enabled("cards")).map(|own| {
+            let mut text = format!("C-{}", own.first);
+            if own.others > 0 {
+                text = format!("{text} +{}", own.others);
+            }
+            vec![Piece {
+                color: t.cards_active,
+                text: width::icon_text(icons::OWN_CARD, &text),
+                url: String::new(),
+                glue: false,
+            }]
+        });
         // The forms of what follows the versions, from the widest to the narrowest; one empty
         // form when there is no flow to show.
         let tails = match s.flow.filter(|_| self.enabled("cards")) {
@@ -647,9 +648,11 @@ impl Renderer {
             None => vec![Vec::new()],
         };
         let widest = tails.first().cloned().unwrap_or_default();
-        // The ladder: both versions, then the MoAI version alone, then none, each in front of the
-        // widest tail; then each narrower tail alone.
-        let in_front = |with_claude: bool, with_moai: bool| -> Vec<Group> {
+        // The ladder: both versions and the card of the session, then the MoAI version and the
+        // card, then the card alone, then none, each in front of the widest tail; then each
+        // narrower tail alone. The card item goes after the MoAI version and before the left
+        // item of the flow (SPEC-20261211-statusline-card-number REQ-5).
+        let in_front = |with_claude: bool, with_moai: bool, with_own: bool| -> Vec<Group> {
             let mut groups: Vec<Group> = Vec::new();
             if with_claude {
                 groups.extend(claude.clone());
@@ -657,13 +660,17 @@ impl Renderer {
             if with_moai {
                 groups.extend(moai.clone());
             }
+            if with_own {
+                groups.extend(own.clone());
+            }
             groups.extend(widest.clone());
             groups
         };
         let candidates = [
-            in_front(true, true),
-            in_front(false, true),
-            in_front(false, false),
+            in_front(true, true, true),
+            in_front(false, true, true),
+            in_front(false, false, true),
+            in_front(false, false, false),
         ]
         .into_iter()
         .chain(tails.iter().skip(1).cloned());
@@ -750,25 +757,16 @@ impl Renderer {
             )
         });
         // `✋` counts the cards past the limit of their situation, the number `card stats` prints
-        // as `needs_a_hand`, and names the first of them in parentheses by the icon of its stage
-        // and its number written `C-<number>` so that it does not read as a count,
-        // `✋ 6 (⛔ C-<n>)` (SPEC-20261206-dead-session-blockers REQ-17, the card-number form by the
-        // user's instruction of 2026-12-07). It stands after the hold cards, which `🙋` counts.
-        let hand = f
-            .hand
-            .first
-            .filter(|_| f.hand.count > 0)
-            .map(|(card, situation)| {
-                piece(
-                    t.issues,
-                    icons::HAND,
-                    format!(
-                        "{} ({})",
-                        f.hand.count,
-                        width::icon_text(hand_icon(situation), &format!("C-{card}"))
-                    ),
-                )
-            });
+        // as `needs_a_hand` (SPEC-20261206-dead-session-blockers REQ-17). It names no card: the
+        // first of them was the same card in every session's line, so the user's instruction of
+        // 2026-12-10 took the parenthesis away and the line shows the session's own card after
+        // the MoAI version instead (SPEC-20261211-statusline-card-number REQ-1). It stands after
+        // the hold cards, which `🙋` counts.
+        let hand = item(
+            t.issues,
+            icons::HAND,
+            i64::try_from(f.hand.count).unwrap_or(i64::MAX),
+        );
         let beside: Group = [
             partial,
             item(t.issues, icons::BLOCKED, f.blocked),
@@ -1094,11 +1092,11 @@ mod tests {
                 ..Default::default()
             },
             git: Some(segments::parse_porcelain(
-                "## v2026.11.0...origin/v2026.11.0 [ahead 207]\n M a\n M b\n M c\n M d\n M e\nA  f\nA  g\nA  h\n?? i\n?? j\n?? k\n",
+                "## v4.2650.10...origin/v4.2650.10 [ahead 207]\n M a\n M b\n M c\n M d\n M e\nA  f\nA  g\nA  h\n?? i\n?? j\n?? k\n",
             )),
             flow: Some(example_flow()),
             worktree: "c135".into(),
-            integration: Some("v2026.11.0".into()),
+            integration: Some("v4.2650.10".into()),
             integration_tip: "b3ba2b3".into(),
             // The example session sits in a linked worktree: the `🌳` item is its
             // checked-out branch.
@@ -1156,7 +1154,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 0 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) ↑207 | 🌳 v2026.11.0 +11\n\
+                "🧠 Opus 5.5 high·t | 📡 modu-ai/moai-adk, 📮 0 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3) ↑207 | 🌳 v4.2650.10 +11\n\
                  {flow}\n\
                  🪫 CW █████████░ 97% | 🔋 7D ██░░░░░░░░ 21% (6d 21h)",
                 flow = p0_with_versions()
@@ -2284,9 +2282,9 @@ mod flow_line_tests {
             "both, in the order of the table"
         );
         assert_eq!(line(with(0, 0)), chain);
-        // The cards that need a hand: the `✋` item stands after the hold cards and names the
-        // first one by the icon of its stage and its number (SPEC-20261206-dead-session-
-        // blockers REQ-17); with no first card there is no item.
+        // The cards that need a hand: the `✋` item stands after the hold cards and counts them;
+        // it names no card (SPEC-20261211-statusline-card-number REQ-1), whatever the situation
+        // or the number of the first of them is.
         let hand = |count, card, situation| crate::card::stats::Hand {
             count,
             first: Some((card, situation)),
@@ -2296,33 +2294,24 @@ mod flow_line_tests {
                 hand: hand(3, 12, "decision_unanswered"),
                 ..with(3, 7)
             }),
-            format!(
-                "{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3 ({BLOCKED} C-{})",
-                12
-            ),
+            format!("{chain} | {BLOCKED} 3 {QUESTION} 7 {HAND} 3"),
             "the hand item comes last"
         );
-        assert_eq!(
-            line(Flow {
-                hand: hand(1, 5, "pass_waiting_to_land"),
-                ..with(0, 0)
-            }),
-            format!("{chain} | {HAND} 1 ({READY} C-{})", 5)
-        );
-        for (situation, icon) in [
-            ("holder_ended", WORK),
-            ("auditor_ended", CHECK),
-            ("review_unassigned", CHECK),
-            ("partial_landing", PARTIAL),
-            ("ready_idle", TODO),
-            ("draft_idle", TODO),
+        for (situation, card) in [
+            ("pass_waiting_to_land", 5),
+            ("holder_ended", 8),
+            ("auditor_ended", 8),
+            ("review_unassigned", 8),
+            ("partial_landing", 8),
+            ("ready_idle", 8),
+            ("draft_idle", 8),
         ] {
             assert_eq!(
                 line(Flow {
-                    hand: hand(1, 8, situation),
+                    hand: hand(1, card, situation),
                     ..with(0, 0)
                 }),
-                format!("{chain} | {HAND} 1 ({icon} C-{})", 8),
+                format!("{chain} | {HAND} 1"),
                 "{situation}"
             );
         }
@@ -2334,8 +2323,8 @@ mod flow_line_tests {
                 },
                 ..with(0, 4)
             }),
-            format!("{chain} | {QUESTION} 4"),
-            "a count with no first card is not drawn"
+            format!("{chain} | {QUESTION} 4 {HAND} 2"),
+            "the count is drawn whether or not a first card is known"
         );
         // A landed card that keeps open criteria stands beside the flow, before the three, with
         // the partial icon and the number of cards and of open criteria; none of it without a
@@ -2577,6 +2566,63 @@ mod flow_line_tests {
         );
     }
 
+    /// SPEC-20261211-statusline-card-number REQ-2 to REQ-6: the card of the session follows the
+    /// MoAI version, carries `+<others>` for more than one card, drops after the MoAI version
+    /// and before the left item of the flow, and hides with the `cards` option; a session with
+    /// no card leaves the line as it was, with no extra separator.
+    #[test]
+    fn the_card_of_the_session_follows_the_moai_version_and_drops_after_it() {
+        use crate::statusline::state::OwnCards;
+        let flow = format!(
+            "{TODO} 176 → {WORK} 6 → {CHECK} 13 → {READY} 8 → {DONE} 6 | {BLOCKED} 7 {QUESTION} 9"
+        );
+        // The card number is built, not spelled (`statusline_numbers_only`).
+        let own = |first: i64, others: i64| {
+            let mut status = with_versions(Some(spec_flow()));
+            status.own_cards = Some(OwnCards { first, others });
+            status
+        };
+        let line = |status: &Status, off: &[&str], budget| screen(status, off, budget, None);
+        let item = format!("{} C-{}", icons::OWN_CARD, 12);
+        let widest = format!("🤖 2.1.330 | 🗿 4.2648.20 | {item} | {flow}");
+        assert_eq!(line(&own(12, 0), &[], None), widest);
+        // More than one card: the lowest number and the others after it.
+        assert_eq!(
+            line(&own(12, 2), &[], None),
+            widest.replacen(&item, &format!("{item} +2"), 1)
+        );
+        // The width ladder: the Claude Code version goes first, then the MoAI version, then the
+        // card, then the left items of the flow.
+        let ladder = [
+            widest.clone(),
+            format!("🗿 4.2648.20 | {item} | {flow}"),
+            format!("{item} | {flow}"),
+            flow.clone(),
+        ];
+        for form in &ladder {
+            assert_eq!(
+                line(&own(12, 0), &[], Some(width::display_width(form))),
+                *form,
+                "{form}"
+            );
+        }
+        // The options hide their own item and nothing else.
+        assert_eq!(
+            line(&own(12, 0), &["moai_version"], None),
+            format!("🤖 2.1.330 | {item} | {flow}")
+        );
+        assert_eq!(
+            line(&own(12, 0), &["cards"], None),
+            "🤖 2.1.330 | 🗿 4.2648.20"
+        );
+        // No card for the session: the line is as it was.
+        let none = with_versions(Some(spec_flow()));
+        assert_eq!(
+            line(&none, &[], None),
+            format!("🤖 2.1.330 | 🗿 4.2648.20 | {flow}")
+        );
+    }
+
     /// The colored line carries the same text once the escapes are removed, at every form.
     #[test]
     fn the_colored_line_has_the_plain_text_at_every_form() {
@@ -2615,12 +2661,12 @@ mod flow_line_tests {
         }
     }
 
-    /// The hand item writes its card as `C-<number>` (the user's instruction of 2026-12-07), so
-    /// the parenthesis does not read as a count; the other items keep their plain counts; and
-    /// the form picker measures the two added columns: a budget one column short of the widest
-    /// form picks a narrower form.
+    /// The hand item is its count alone, no card in parentheses (the user's instruction of
+    /// 2026-12-10, SPEC-20261211-statusline-card-number REQ-1); the other items keep their plain
+    /// counts; and the form picker measures the line: a budget one column short of the widest
+    /// form picks a narrower form that keeps the hand item.
     #[test]
-    fn the_hand_item_names_its_card_as_a_card_number_and_the_other_items_keep_their_counts() {
+    fn the_hand_item_is_its_count_alone_and_the_other_items_keep_their_counts() {
         let flow = Flow {
             blocked: 3,
             hold: 7,
@@ -2636,9 +2682,10 @@ mod flow_line_tests {
         // (`statusline_numbers_only`).
         let card = |n: i64| format!("C-{n}");
         let widest = plain(flow, None);
+        assert!(widest.ends_with(&format!("{HAND} 4")), "{widest}");
         assert!(
-            widest.ends_with(&format!("{HAND} 4 ({BLOCKED} {})", card(805))),
-            "{widest}"
+            !widest.contains(&card(805)),
+            "no card in the line: {widest}"
         );
         for count in [
             format!("{PARTIAL} 2(5)"),
@@ -2657,7 +2704,7 @@ mod flow_line_tests {
         assert_ne!(narrower, widest);
         assert!(width::display_width(&narrower) < cols, "{narrower}");
         assert!(
-            narrower.contains(&card(805)),
+            narrower.contains(&format!("{HAND} 4")),
             "the hand item stays: {narrower}"
         );
     }
@@ -2681,7 +2728,7 @@ mod flow_line_tests {
                 ready: 169,
                 ..empty()
             },
-            // The hand item (a stage icon in parentheses) and the partial piece stand beside
+            // The hand item (its count alone) and the partial piece stand beside
             // the flow: the scan covers their icons too.
             Flow {
                 hand: crate::card::stats::Hand {
@@ -2774,7 +2821,7 @@ mod flow_line_tests {
 
 /// SPEC-20261123-statusline-order-bars AC-15 (REQ-8 to REQ-12): the first line in each form of
 /// the Layouts section, exactly, changing at its width boundary. The integration branch of the
-/// fixtures is `v2026.11.0`, and its local ref is at `b3ba2b3`.
+/// fixtures is `v4.2650.10`, and its local ref is at `b3ba2b3`.
 #[cfg(test)]
 mod line_one_form_tests {
     use super::*;
@@ -2785,34 +2832,34 @@ mod line_one_form_tests {
     /// (SPEC-20261122-statusline-limits-left REQ-5), and their display widths.
     const L: [(&str, usize); 5] = [
         (
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
             137,
         ),
         (
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234 pending",
             126,
         ),
         (
-            "🧠 Sonnet high | 📡 moai-adk | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
+            "🧠 Sonnet high | 📡 moai-adk | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
             104,
         ),
         (
-            "🧠 Sonnet | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
+            "🧠 Sonnet | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123 | 🔗 #1234",
             85,
         ),
         (
-            "🧠 Sonnet | 🅱️ v2026.11.0 | 🌳 spec/ready-mutant-line-20261123",
+            "🧠 Sonnet | 🅱️ v4.2650.10 | 🌳 spec/ready-mutant-line-20261123",
             62,
         ),
     ];
     /// The detached leader: no `🌳`, and no request either (the fixture has none).
     const DETACHED: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3)",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3)",
         81,
     );
     /// The integration ref cannot be read: `n/a`, never a guessed commit.
     const NO_REF: (&str, usize) = (
-        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ n/a) | 🌳 spec/ready-mutant-line-20261123",
+        "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ n/a) | 🌳 spec/ready-mutant-line-20261123",
         114,
     );
     /// Neither the profile nor the remote names an integration branch: no `🅱️` item.
@@ -2821,7 +2868,7 @@ mod line_one_form_tests {
         63,
     );
     /// The narrowest form of the detached leader: the model and the integration name.
-    const DETACHED_NARROWEST: &str = "🧠 Sonnet | 🅱️ v2026.11.0";
+    const DETACHED_NARROWEST: &str = "🧠 Sonnet | 🅱️ v4.2650.10";
 
     fn pull_request(number: i64, state: &str, merge_request: bool) -> Option<PrInfo> {
         Some(PrInfo {
@@ -2851,7 +2898,7 @@ mod line_one_form_tests {
                 branch: "spec/ready-mutant-line-20261123".into(),
                 ..Default::default()
             }),
-            integration: Some("v2026.11.0".into()),
+            integration: Some("v4.2650.10".into()),
             integration_tip: "b3ba2b3".into(),
             pr: pull_request(1234, "pending", false),
             worktree_linked: true,
@@ -2966,7 +3013,7 @@ mod line_one_form_tests {
         assert_eq!(plain(&detached, Some(DETACHED.1)), DETACHED.0);
         assert_eq!(
             plain(&detached, Some(DETACHED.1 - 1)),
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v2026.11.0(🏷️ b3ba2b3)"
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk | 🅱️ v4.2650.10(🏷️ b3ba2b3)"
         );
         assert_eq!(plain(&detached, Some(0)), DETACHED_NARROWEST);
 
@@ -2979,7 +3026,7 @@ mod line_one_form_tests {
         // At the narrowest step the commit part goes whether it is a commit or `n/a`.
         assert_eq!(
             plain(&no_ref, Some(0)),
-            "🧠 Sonnet | 🅱️ v2026.11.0 | 🌳 spec/ready-mutant-line-20261123"
+            "🧠 Sonnet | 🅱️ v4.2650.10 | 🌳 spec/ready-mutant-line-20261123"
         );
 
         let mut unknown = lane_session();
@@ -3071,7 +3118,7 @@ mod line_one_form_tests {
         });
         assert!(plain(&status, None).contains("(🏷️ b3ba2b3)"));
         status.integration_tip = "1234567".into();
-        assert!(plain(&status, None).contains("🅱️ v2026.11.0(🏷️ 1234567) | "));
+        assert!(plain(&status, None).contains("🅱️ v4.2650.10(🏷️ 1234567) | "));
         assert!(!plain(&status, None).contains("ffffff0"));
     }
 
@@ -3086,7 +3133,7 @@ mod line_one_form_tests {
         );
         assert_eq!(
             first_line_with(&status, None, None, &["worktree"]),
-            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🔗 #1234 pending"
+            "🧠 Sonnet 5.5 high·t | 📡 modu-ai/moai-adk, 📮 1 🔀 0 | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🔗 #1234 pending"
         );
     }
 
@@ -3133,12 +3180,12 @@ mod line_one_form_tests {
         status.pr = None;
         assert_eq!(
             plain(&status, None),
-            "🧠 Sonnet 5.5 high·t | 🅱️ v2026.11.0(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123"
+            "🧠 Sonnet 5.5 high·t | 🅱️ v4.2650.10(🏷️ b3ba2b3) | 🌳 spec/ready-mutant-line-20261123"
         );
         status.git = Some(GitStatus::default());
         assert_eq!(
             plain(&status, None),
-            "🧠 Sonnet 5.5 high·t | 🅱️ v2026.11.0(🏷️ b3ba2b3)"
+            "🧠 Sonnet 5.5 high·t | 🅱️ v4.2650.10(🏷️ b3ba2b3)"
         );
         assert_eq!(plain(&Status::default(), None), "MoAI");
     }

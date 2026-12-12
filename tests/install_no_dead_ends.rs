@@ -71,7 +71,7 @@ fn run(exe: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home)
@@ -139,6 +139,78 @@ fn update_preview_offers_guided_backup_replace() {
     assert!(
         text.contains("--confirm-backup-replace backup-replace:claude:"),
         "the preview offers the apply flag: {text}"
+    );
+}
+
+/// C-948 (REQ-1, REQ-2): the guided command the preview spells is one `moai update --confirm`
+/// actually takes — with the offered token the apply does the backup-then-replace, so the
+/// blocked host ends with the package installed and the old folder moved into backups.
+#[test]
+fn the_guided_backup_replace_flag_is_taken_by_update_confirm() {
+    let f = fx();
+    let exe = install_version(&f.home, "4.2647.1");
+    let foreign = plant_foreign_package(&f.home);
+
+    let preview = run(&exe, &f.home, &["update"]);
+    let v = envelope(&preview);
+    let digest = v["result"]["plan_digest"]
+        .as_str()
+        .unwrap_or_else(|| panic!("plan_digest: {v}"))
+        .to_string();
+    let token = v["result"]["plan"]["hosts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("plan hosts: {v}"))
+        .iter()
+        .find_map(|h| h["backup_then_replace"]["confirm_token"].as_str())
+        .unwrap_or_else(|| panic!("the preview offers the backup-replace token: {v}"))
+        .to_string();
+
+    let apply = run(
+        &exe,
+        &f.home,
+        &[
+            "update",
+            "--confirm",
+            &digest,
+            "--confirm-backup-replace",
+            &token,
+        ],
+    );
+    assert_eq!(
+        apply.status.code(),
+        Some(0),
+        "the guided command is taken: {}{}",
+        String::from_utf8_lossy(&apply.stdout),
+        String::from_utf8_lossy(&apply.stderr)
+    );
+    let av = envelope(&apply);
+    let host = av["result"]["result"]["hosts"]
+        .as_array()
+        .unwrap_or_else(|| panic!("hosts in the apply result: {av}"))
+        .iter()
+        .find(|h| h["host"] == json!("claude"))
+        .unwrap_or_else(|| panic!("claude host in the apply result: {av}"));
+    assert_eq!(
+        host["status"],
+        json!("replaced"),
+        "the host is applied with the token: {host}"
+    );
+    assert!(
+        host["backup_dir"].as_str().is_some(),
+        "the old folder is backed up: {host}"
+    );
+    let skill = fs::read_to_string(&foreign).unwrap();
+    assert!(
+        skill.contains("staged v1"),
+        "the foreign folder is replaced by the package: {skill}"
+    );
+    let backups = moai_cli::home_root::path(&f.home).join("backups");
+    assert!(
+        fs::read_dir(&backups)
+            .map(|mut d| d.next().is_some())
+            .unwrap_or(false),
+        "the old folder is backed up: {}",
+        backups.display()
     );
 }
 

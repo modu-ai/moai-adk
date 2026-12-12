@@ -23,8 +23,9 @@ use std::process::Command;
 type Result<T> = std::result::Result<T, String>;
 
 /// Branch names that are never deleted (REQ-2), beside the `archive/` prefix and the local
-/// branch the integration ref names.
-const PRESERVED_NAMES: [&str; 4] = ["main", "master", "v2026.11.0", "2026.11.0-rc.1"];
+/// branch the integration ref names. `v4` is the integration branch of the remote; the local
+/// `v2026.11.0` is the recovery ref that stays on this machine.
+const PRESERVED_NAMES: [&str; 5] = ["main", "master", "v4", "v2026.11.0", "2026.11.0-rc.1"];
 const PRESERVED_PREFIX: &str = "archive/";
 
 /// Active reservation statuses; the same set `src/ledger/reservation.rs` calls active.
@@ -270,7 +271,7 @@ fn delete_one(
         Ok(_) => {}
         Err(e) => return Err(("refused", e)),
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")

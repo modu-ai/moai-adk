@@ -5,16 +5,16 @@
 #   - the binary from $CARGO_TARGET_DIR (built by the caller; debug/release is
 #     recorded by the caller in the report)
 #   - WARMUP discarded runs, then SAMPLES timed runs per operation
-#   - per run: wall time via time.perf_counter_ns around the child process; max
-#     RSS via /usr/bin/time -l (macOS: bytes) in a separate sampling pass
-#   - p50/p95 over the SAMPLES (nearest-rank on the sorted list)
+#   - per run: wall time via $EPOCHREALTIME around the child process; max RSS
+#     via /usr/bin/time -l (macOS: bytes) in a separate sampling pass
+#   - p50/p95 over the SAMPLES (nearest-rank on the sorted list), computed by jq
 #
 # Emits one markdown table row per operation on stdout. The caller records the
 # environment, commands and iteration counts in the report (REQ-D4-01).
 # Comparisons are allowed only against this baseline (no reduction-rate claims).
 #
 # Usage: benchmark.sh [SAMPLES] [WARMUP]   (defaults: 12 2)
-# Requires: the binary built at ${CARGO_TARGET_DIR:-target}/debug/moai.
+# Requires: the binary built at ${CARGO_TARGET_DIR:-target}/debug/moai, jq, awk.
 
 set -euo pipefail
 
@@ -34,59 +34,85 @@ printf '%s\n' '{"schema_version":2,"project_id":"bench","purpose":"Benchmark fix
     > "$FIXTURE/project-request.json"
 trap 'rm -rf "$FIXTURE"' EXIT
 
+# One timed run of the operation: wall time from bash's `time` keyword with
+# TIMEFORMAT='%6R' (microsecond resolution — macOS bash has no EPOCHREALTIME),
+# written to stdout in milliseconds.
+run_timed() {
+    local stdin_file="$1" workdir="$2"
+    shift 2
+    local TIMEFORMAT='%6R'
+    local ms
+    if [ "$stdin_file" = "-" ]; then
+        ms="$({ time ( cd "$workdir" && "$BIN" "$@" < /dev/null > /dev/null 2> /dev/null ) ; } 2>&1)"
+    else
+        ms="$({ time ( cd "$workdir" && "$BIN" "$@" < "$stdin_file" > /dev/null 2> /dev/null ) ; } 2>&1)"
+    fi
+    awk -v s="$ms" 'BEGIN { printf "%.6f\n", s * 1000 }'
+}
+
 # Timing loop for one operation (wall time only): label via $BENCH_LABEL, the
 # operation's argv after the binary as positional arguments.
 bench_op_time() {
     local stdin_file="$1" workdir="$2"
     shift 2
-    BENCH_LABEL="$label" python3 - "$BIN" "$stdin_file" "$workdir" "$SAMPLES" "$WARMUP" "$@" <<'PYEOF'
-import math, os, subprocess, sys, time
-bin = sys.argv[1]
-stdin_file, workdir = sys.argv[2], sys.argv[3]
-samples, warmup = int(sys.argv[4]), int(sys.argv[5])
-label = os.environ["BENCH_LABEL"]
-op_args = sys.argv[6:]
-stdin_bytes = open(stdin_file, "rb").read() if stdin_file != "-" else b""
-def run_once():
-    t0 = time.perf_counter_ns()
-    subprocess.run([bin] + op_args, input=stdin_bytes, cwd=workdir,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-    return time.perf_counter_ns() - t0
-for _ in range(warmup):
-    run_once()
-rows = sorted(run_once() for _ in range(samples))
-def pct(p):
-    idx = max(0, math.ceil(p * len(rows)) - 1)
-    return rows[idx] / 1e6  # ms
-print(f"| {label} | {pct(0.5):.1f} | {pct(0.95):.1f} | {rows[0]/1e6:.1f} | {rows[-1]/1e6:.1f} |")
-PYEOF
+    local -a times=()
+    local i t0 t1 p50 p95 pmin pmax
+    for ((i = 0; i < WARMUP; i++)); do
+        run_timed "$stdin_file" "$workdir" "$@" > /dev/null
+    done
+    for ((i = 0; i < SAMPLES; i++)); do
+        times+=("$(run_timed "$stdin_file" "$workdir" "$@")")
+    done
+    read -r p50 p95 pmin pmax < <(
+        printf '%s\n' "${times[@]}" | jq -rs '
+            [.[] | tonumber] | sort_by(.) as $r | ($r | length) as $n |
+            [
+                $r[([((0.5 * $n) | ceil) - 1, 0] | max)],
+                $r[([((0.95 * $n) | ceil) - 1, 0] | max)],
+                $r[0],
+                $r[-1]
+            ] | join(" ")'
+    )
+    printf '| %s | %.1f | %.1f | %.1f | %.1f |\n' "$label" "$p50" "$p95" "$pmin" "$pmax"
+}
+
+# One RSS run of the operation: max resident set size (bytes) from
+# /usr/bin/time -l on macOS, read back from its stderr.
+run_rss_once() {
+    local stdin_file="$1" workdir="$2"
+    shift 2
+    local out rss
+    if [ "$stdin_file" = "-" ]; then
+        out="$( ( cd "$workdir" && /usr/bin/time -l "$BIN" "$@" < /dev/null > /dev/null ) 2>&1 )"
+    else
+        out="$( ( cd "$workdir" && /usr/bin/time -l "$BIN" "$@" < "$stdin_file" > /dev/null ) 2>&1 )"
+    fi
+    rss="$(printf '%s\n' "$out" | grep 'maximum resident set size' | awk '{print $1}')"
+    [ -n "$rss" ] || rss=0
+    printf '%s\n' "$rss"
 }
 
 # RSS sampling loop for one operation: max RSS per run via /usr/bin/time -l.
 bench_op_rss() {
     local stdin_file="$1" workdir="$2"
     shift 2
-    BENCH_LABEL="$label" python3 - "$BIN" "$stdin_file" "$workdir" "$SAMPLES" "$WARMUP" "$@" <<'PYEOF'
-import math, os, re, subprocess, sys
-bin = sys.argv[1]
-stdin_file, workdir = sys.argv[2], sys.argv[3]
-samples, warmup = int(sys.argv[4]), int(sys.argv[5])
-label = os.environ["BENCH_LABEL"]
-op_args = sys.argv[6:]
-stdin_bytes = open(stdin_file, "rb").read() if stdin_file != "-" else b""
-def run_once():
-    out = subprocess.run(["/usr/bin/time", "-l"] + [bin] + op_args, input=stdin_bytes,
-                         cwd=workdir, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    m = re.search(rb"(\d+)\s+maximum resident set size", out.stderr)
-    return int(m.group(1)) if m else 0
-for _ in range(warmup):
-    run_once()
-rows = sorted(run_once() for _ in range(samples))
-def pct(p):
-    idx = max(0, math.ceil(p * len(rows)) - 1)
-    return rows[idx] / 1024 / 1024  # MiB
-print(f"| {label} | {pct(0.5):.1f} | {pct(0.95):.1f} |")
-PYEOF
+    local -a rss=()
+    local i p50 p95
+    for ((i = 0; i < WARMUP; i++)); do
+        run_rss_once "$stdin_file" "$workdir" "$@" > /dev/null
+    done
+    for ((i = 0; i < SAMPLES; i++)); do
+        rss+=("$(run_rss_once "$stdin_file" "$workdir" "$@")")
+    done
+    read -r p50 p95 < <(
+        printf '%s\n' "${rss[@]}" | jq -rs '
+            [.[] | tonumber] | sort_by(.) as $r | ($r | length) as $n |
+            [
+                ($r[([((0.5 * $n) | ceil) - 1, 0] | max)] / 1048576),
+                ($r[([((0.95 * $n) | ceil) - 1, 0] | max)] / 1048576)
+            ] | join(" ")'
+    )
+    printf '| %s | %.1f | %.1f |\n' "$label" "$p50" "$p95"
 }
 
 run_time_ops() {
@@ -120,29 +146,20 @@ run_loc_ops() {
 
 # One bytes/LOC row: sums the byte size and newline count of every tracked file
 # matching the pathspec, from the repository top level. An empty pathspec means
-# every tracked file.
+# every tracked file. The counts come from `cat | wc` over the same file list,
+# and the thousands separators are re-inserted to keep the table's format.
 bench_loc() {
     local pathspec="$1"
-    BENCH_LABEL="$label" BENCH_REPO="$REPO" python3 - "$pathspec" <<'PYEOF'
-import os, subprocess, sys
-label = os.environ["BENCH_LABEL"]
-repo = os.environ["BENCH_REPO"]
-pathspec = sys.argv[1] if len(sys.argv) > 1 else ""
-cmd = ["git", "-C", repo, "ls-files", "-z"]
-if pathspec:
-    cmd += ["--", pathspec]
-files = subprocess.run(cmd, capture_output=True, check=True).stdout.split(b"\0")
-bytes_total = 0
-lines_total = 0
-for name in files:
-    if not name:
-        continue
-    with open(os.path.join(repo, os.fsdecode(name)), "rb") as f:
-        data = f.read()
-    bytes_total += len(data)
-    lines_total += data.count(b"\n")
-print(f"| {label} | {bytes_total:,} | {lines_total:,} |")
-PYEOF
+    local -a cmd=(ls-files -z)
+    local bytes lines bytes_c lines_c
+    if [ -n "$pathspec" ]; then
+        cmd+=(-- "$pathspec")
+    fi
+    bytes="$(git -C "$REPO" "${cmd[@]}" | xargs -0 cat | wc -c | tr -d ' ')"
+    lines="$(git -C "$REPO" "${cmd[@]}" | xargs -0 cat | wc -l | tr -d ' ')"
+    bytes_c="$(printf '%s' "$bytes" | awk '{ n = $1; s = ""; while (length(n) > 3) { s = "," substr(n, length(n) - 2) s; n = substr(n, 1, length(n) - 3) } print n s }')"
+    lines_c="$(printf '%s' "$lines" | awk '{ n = $1; s = ""; while (length(n) > 3) { s = "," substr(n, length(n) - 2) s; n = substr(n, 1, length(n) - 3) } print n s }')"
+    printf '| %s | %s | %s |\n' "$label" "$bytes_c" "$lines_c"
 }
 
 echo "| 연산 | p50 (ms) | p95 (ms) | 최소 (ms) | 최대 (ms) |"

@@ -18,7 +18,7 @@ Only the maintainers and you can see the report. We will work with you on a fix 
 
 | Generation | Branch | State |
 | --- | --- | --- |
-| Rust release candidate `moai 2026.11.0-rc.1` | `v2026.11.0` | prerelease, not yet released |
+| Rust v4 (`moai`, version form `4.<yearweek>.<n>`) | `v4` | in development, no release yet |
 | Go 3.x (`moai`) | `main` | latest release `v3.1.2` |
 
 Which versions receive security fixes is [PENDING MAINTAINER DECISION].
@@ -34,7 +34,7 @@ In scope:
 
 Out of scope (please report these to their owners):
 
-- Claude Code itself (report to Anthropic) and Codex itself (report to OpenAI);
+- Claude Code itself (report to Anthropic);
 - third-party MCP servers.
 
 ## Handling secrets

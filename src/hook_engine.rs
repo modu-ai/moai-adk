@@ -471,7 +471,7 @@ fn work_flow_line(cwd: &Path) -> Option<String> {
 /// `rev-parse --verify --quiet`. A lookup that cannot run, or fails any other way, is not
 /// "absent" and adds no note.
 fn local_branch_absent(cwd: &Path, branch: &str) -> bool {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("-C")
         .arg(cwd)
@@ -512,7 +512,7 @@ fn session_check(input: &Value, cwd: &Path) -> Verdict {
     let mut text = format!(
         "MoAI session-check (moai {}): project state directory {}: {state_dir}; lane branch: \
          {lane}; local claim record: {record}. Read locally; no network was used.",
-        env!("CARGO_PKG_VERSION"),
+        crate::BUILD_VERSION,
         crate::state_root::dir(cwd),
     );
     if crate::agents::project_apply_is_older(&state_path) {
@@ -1021,6 +1021,18 @@ fn tool_preflight_deny(
     ) {
         return Verdict::Deny(message);
     }
+    // SPEC-20261210-card-check-actions REQ-3: a lane session pushes only a plain `candidate/**`
+    // branch; the sentence names the one allowed form, so it is built here and `fixed_reason`
+    // stays unset.
+    if tool == "Bash" {
+        if let Some(message) = crate::hook_guards::lane_push_guard(
+            command,
+            &write_dir,
+            &crate::hook_guards::session_ids(input),
+        ) {
+            return Verdict::Deny(message);
+        }
+    }
     if tool != "Bash" || !crate::claim_verify::is_commit(command) {
         return Verdict::Allow;
     }
@@ -1107,7 +1119,7 @@ fn loggable(s: &str, limit: usize) -> bool {
 /// The commit `HEAD` names in `dir` (40 hex), or `None` outside git or on an unborn branch.
 /// One local `git rev-parse`; the working tree is not digested.
 fn head_commit(dir: &Path) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")

@@ -125,13 +125,14 @@ fn common_module_readers() -> Vec<(String, String)> {
 
 #[test]
 fn a_changed_module_selects_the_test_that_reads_its_answer_key() {
-    // A path of the audit floor: the card run answers the full set, which holds the reader too.
+    // A path of the audit floor: the card run keeps the card set, which holds the reader too
+    // (SPEC-20261207-lean-checks-auto-landing REQ-2 defers the wide check to the landing).
     let fx = Fixture::new(
         &[holds("update_end_to_end_cli", "state_root")],
         &["src/state_root.rs"],
     );
     let card = fx.list(&["--card"]);
-    assert_eq!(card["selection"], "full", "{card}");
+    assert_eq!(card["selection"], "card", "{card}");
     assert_eq!(card["card_wide"]["reason"], "audit floor", "{card}");
     for answer in [card, fx.list(&[]), fx.list(&["--lane"])] {
         assert!(

@@ -443,7 +443,7 @@ fn test_functions(path: &str, text: &str) -> Vec<(usize, String)> {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("-C").arg(root).args(args);
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd.output().map_err(|_| "git unavailable".to_string())?;

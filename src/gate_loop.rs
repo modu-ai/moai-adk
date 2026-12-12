@@ -370,7 +370,7 @@ fn fetch_refspecs(base: &str, prs: &[u64]) -> Vec<String> {
 /// One `git fetch origin` with `refspecs`; FETCH_HEAD is not written. The operator's git
 /// configuration stays in effect (credentials, URL rewrites), as in the shell loop.
 fn fetch(dir: &Path, refspecs: &[String]) -> Result<()> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .env("GIT_TERMINAL_PROMPT", "0")

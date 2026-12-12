@@ -1,52 +1,44 @@
 ---
 title: SPEC 与 TDD
-description: 写一份 SPEC，让它在 digest 上获得批准，并在工作期间保持 RED 测试锁定。
+description: 这次变更要不要写 SPEC、SPEC 的 GEARS 形式、批准用的 digest，以及锁住 RED 测试的 TDD 锁。
 sidebar:
   order: 2
-source_blob: "c2f3ac1f5b1afb1a19016b156c2c9bf74d79db90"
+source_blob: "a70fe83569246dbf3f33e20736707115bc40ef96"
 ---
 
-一份 **SPEC**（一张卡片所实现的设计，写在 `.moai/specs/<SPEC-ID>/spec.md`）是 MoAI 把设计放在风险所在之处的方式：只有 **tier 2** 变更才写 SPEC — 即变更路径属于审计的下限清单，或变更会删除、改变权限、改变门禁或 HOME。其他所有变更以卡片的正文和验收标准为设计，不写 SPEC。一份 SPEC 配一个分支 `spec/<slug>-<yyyymmdd>`，只落地一次 — 一次**落地**（landing，把一个完成且已审计的变更用命令并入集成分支）；更大的工作拆成多份用 `parent` 链接的 SPEC。
+## 这份变更要写 SPEC 吗？
 
-## SPEC 的格式
+**SPEC**（一份变更所实现的设计，写在 `.moai/specs/<SPEC-ID>/spec.md`）只给 **tier 2** 变更写：动了审计下限清单上的路径，或者删除、改权限、改门（变更必须通过的检查）、改 HOME 的变更。其余一切都以卡片正文和验收标准为设计，不写 SPEC。tier 2 就从 `moai spec new <slug> --title <title> --minimal` 开始。一份 SPEC 乘一条分支，`spec/<slug>-<yyyymmdd>`，只落地一次；更大的工作拆成用 `parent` 连起来的几份 SPEC。
 
-`moai spec new <slug> --title <title> --minimal` 写出骨架 — Intent、Requirements、Acceptance、Scope 和 Plan。不带 `--minimal` 时还会加上 Non-goals、Risks 和 Decisions（Non-goals 或 Risks 一旦出现，两者都必须有）。标题保持英文；正文跟随对话语言。`moai spec check <id>` 拒绝格式损坏的 SPEC，并在超过 12 条需求或 400 行时发出警告 — 解决办法是拆分 SPEC，而不是硬塞。
+## SPEC 的形式
 
-- **Requirements**，每行一条：`- REQ-<n>: <sentence>`。采用 **GEARS** 形式 — `[Where …] [While …] [When …] <subject> shall <behavior>`。`moai spec check` 强制两条规则：每条需求恰好一个 `shall`（第二个行为放到单独的 REQ 行），且每条 `When` 需求都带失败路径 — 一条链接到它所覆盖需求的 `IF <condition>, THEN <subject> shall …` 行，或一条明确的 `· failure: none — <reason>`。
+`--minimal` 写出 Intent、Requirements、Acceptance、Scope、Plan 骨架；不写它，还会带上 Non-goals、Risks、Decisions。标题保持英文，正文跟随会话语言。`moai spec check <id>` 拒绝坏掉的形式，并在超过 12 条要求或 400 行时警告 — 别硬塞，把 SPEC 拆开。
 
-![GEARS 需求一行的解剖：三个标签、主语、一个 shall、失败路径的两种形式](../../../../assets/b-gears-anatomy.png)
+- **Requirements**：`- REQ-<n>: [Where …] [While …] [When …] <主语> shall <行为>` 的 **GEARS** 形式。`moai spec check` 强制两条规则：一条 REQ 里恰好一个 `shall`；每条 `When` REQ 都带失败路径 — 一行覆盖它的 `IF <条件>, THEN <主语> shall …`，或者明写 `· failure: none — <理由>`。
 
-*把一行需求按部分拆开的图。*
-- **Acceptance** — 验收标准（评判工作的可检验句子）：`- AC-<n> (REQ-…): <result>`，每条标准配一条 `verify:` 命令。没有人能检查的标准不会写成已满足。
-- **Scope**：`write:`（卡片可以修改的路径）、`read-only:`（可以读但不许碰的）、`forbidden:`（完全不许碰的）。项目 profile 的共享文件绝不列为 forbidden — 卡片只通过行租约（对文件具体行的短期租约）写它。
+![一条 GEARS 要求行的解剖：三个括号标签、主语、恰好一个 shall、两种失败路径的形状](../../../../assets/b-gears-anatomy.png)
+
+*一条要求行，逐部分看。*
+
+- **Acceptance**（用来判定工作的、可测试的句子）：`- AC-<n> (REQ-…): <结果>`，每条标准一个 `verify:` 命令。没人能检验的标准不会写成 met。
+- **Scope**：`write:`（变更可以动的路径）、`read-only:`（可读不可动）、`forbidden:`（绝不触碰）。
 
 ## 批准 digest
 
-草稿没有批准，除了用户自己在会话中的选择，没有任何东西能批准一份 SPEC。Interview 段落载有这些选择：问了什么、答了什么。批准记录在 frontmatter（文件顶部的 `---` 元数据块）中 — `approval: {by: user, at: <date>, basis: "<the selection>", digest: "<the digest moai spec show prints>"}` — 状态随之变为 `approved`。digest 覆盖需求、验收标准、`forbidden:` 条目和 `## Decisions` 的内容：这些是后续编辑不得悄悄改动的东西。改动 digest 覆盖的任何内容都会提升 `revision` 并需要一次新的批准；plan、risks、result 和 interview 文本无需批准即可修改。
+能批准 SPEC 的，只有用户本人在会话里做的选择。批准记录在 front matter 里 — `approval: {by: user, at: <日期>, basis: "<那次选择>", digest: "<moai spec show 打印的 digest>"}` — 状态随之变成 `approved`。digest 覆盖要求、验收标准、`forbidden:` 条目和 `## Decisions` 的行：动了其中任何一处，`revision` 就上涨，需要新的批准。plan、risks、result 的文字不需要批准就能改。
 
-```mermaid
-flowchart TD
-    draft["moai spec new<br/>骨架段落"] --> check["moai spec check<br/>点名格式错误"]
-    check --> intv["Interview<br/>选择，有问有答"]
-    intv --> appr["在 digest 上批准<br/>用户在会话中选择"]
-    appr --> impl["在 spec/slug-date 上实现<br/>tdd red 锁定 RED 测试"]
-    impl --> res["Result<br/>每条标准一行 AC-n met"]
-```
+## 从 take 到 close
 
-## 在 SPEC 上工作
-
-`moai spec take <SPEC-ID> [--card <card>]` 开始这项工作：它创建或切换到 SPEC 的分支，并打印提交 trailer（提交消息中的身份行）、推送和草稿 pull request 命令（只有 `--push` 和 `--draft-pr` 会真的执行其中任何一个）。`moai spec list` 和 `moai spec show <id>` 只读 — 它们只会读 `verify:` 命令，从不运行。合并之后，`moai spec close <SPEC-ID> [--card <card> --generation <n>]` 完成 SPEC：只有已批准、其工作可从 base 到达、且 Result 通过 `--closure` 的 SPEC 才会得到 `completed` 状态。Result 为每条标准载有一行 — `- AC-<n>: met — <evidence>` — 而 verify 命令没有运行过的标准是 `not_run`，绝不是 met。
+`moai spec take <SPEC-ID> [--card <card>]` 创建或切换到 SPEC 分支，打印接下来的命令 — 提交 trailer、推送、draft pull request — 但在给出 `--push` 或 `--draft-pr` 之前一条也不执行。卡片流程里，通道只提交：不推送，也不开 pull request（v4 唯一的 pull request 是发布的那条，见 [Review and merge](/workflow/review-and-merge/)）。`moai spec list` 和 `moai spec show <id>` 只读。落地之后，`moai spec close <SPEC-ID>` 完成 SPEC：状态 approved、工作可从 base 到达、Result 通过 `moai spec check --closure` — 每条 AC 都是 `met` 或 `withdrawn`；连同 `--card <card> --generation <n>` 一起给，还会经 `card done` 把卡片也关掉。Result 每条标准一行 — `- AC-<n>: met — <证据>` — verify 命令没跑过的标准是 `not_run`，绝不是 met。
 
 ## TDD 锁
 
-`moai tdd` 记录在 GREEN 期间锁定 RED 测试的 TDD 循环。`moai tdd red --check <command> …` 把 head 提交记录为一个新循环的 RED：该提交带着 `Moai-Phase: red` trailer，改动测试路径，且每行 `--check` 都在那个 head 上运行，只能以断言失败的方式失败（构建失败、网络失败或空选择都不是 RED）。从那一刻起 — 循环处于 GREEN 或 REFACTOR 期间 — tool-preflight 钩子拒绝写入 RED 提交改过的测试和新的测试文件。`moai tdd green` 在当前 head 重放每条记录过的 RED 检查；全部通过后循环才能继续。`moai tdd reopen --reason <why>` 在被锁测试确实必须改动时结束锁定，`moai tdd done` 结束循环，`moai tdd status` 显示阶段、记录和日志。
+`moai tdd red --check <命令> …`（最多 8 个）把这个头提交记录为周期的新 RED：提交带 trailer `Moai-Phase: red`，改动测试路径，且每条检查都只因 assertion 失败而失败 — 构建失败、网络失败、空选择都不算 RED。周期处于 GREEN 或 REFACTOR 时，tool-preflight 钩子拒绝对 RED 提交改过的测试和新测试文件的写入。`moai tdd green` 在当前头重放每一条记录在案的检查，全过才进入下一步。锁住的测试真必须改时，`moai tdd reopen --reason <原因>` 解锁；`moai tdd done` 结束周期；`moai tdd status` 显示阶段、记录和日志。
 
-## 准入 plan，归档其余
+## plan 的准入
 
-`moai plan-admit` 把一份 plan 准入一次运行：它从 SPEC、任务和批准出发重新计算这项工作是否可以开始 — `ready`、`stale`（它获批或锁定时所依据的东西变了）或 `blocked`（它需要的东西缺失）。什么都不存储；这个决策每次都从输入重新计算。
+`moai plan-admit <project>` 把一份批准过的 plan 准入执行：读取标准输入的 typed request（`moai plan-admit . < request.json` 示例里的 request.json）和项目的 `HEAD` 提交，重新计算工作能否开始 — `ready`、`stale`（它批准或钉住的东西变了）或 `blocked`（缺它需要的东西）。什么都不写，判断每次都从输入重新算出。
 
-旧 SPEC 离开工作树但仍可检索，走同样的 plan → apply 路子：`moai archive-plan` 预览哪些 SPEC 可以归档，`moai archive-apply` 归档预览的那些，`moai archive-restore` 恢复一份已归档的 SPEC，`moai archive-search` 检索归档。
+## 接下来
 
-## 接下来该看哪里
-
-[卡片](/zh/workflow/cards/)把 SPEC 的验收标准带进台账，[评审与合并](/zh/workflow/review-and-merge/)则是已批准、已实现的 SPEC 对照这些标准接受评判的地方。
+[Cards](/workflow/cards/) 把 SPEC 的验收标准带进台账，[Review and merge](/workflow/review-and-merge/) 用这些标准评判一份批准且实现过的 SPEC。

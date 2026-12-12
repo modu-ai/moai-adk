@@ -187,6 +187,49 @@ fn install_receipt_schema_roundtrip_rejects_unknown_and_secrets() {
     }
 }
 
+/// SPEC-20261208-receipt-path-key-prefix REQ-1: `sk-` glued to a letter or digit is part of an
+/// ordinary folder name, so such a binary path is recorded.
+#[test]
+fn install_receipt_path_accepts_ordinary_words_that_hold_the_key_prefix() {
+    for path in [
+        "/home/u/disk-floor/bin/moai",
+        "/home/u/task-board/bin/moai",
+        "~/desk-top/bin/moai",
+        "C:\\risk-free\\bin\\moai.exe",
+        "/srv/DISK-1/moai",
+        // A percent sign that is not followed by two hexadecimal digits is no escape.
+        "/home/u/50%disk-x/moai",
+    ] {
+        let mut r = receipt_fixture();
+        r.binary_path = path.into();
+        assert!(validate_receipt(&r).is_ok(), "{path}");
+    }
+}
+
+/// REQ-2, REQ-3, REQ-5: a key prefix at a word start or right after a percent escape, and every
+/// other credential shape anywhere, still refuse the path.
+#[test]
+fn install_receipt_path_refuses_key_shapes() {
+    for path in [
+        "/home/u/sk-abc/moai",
+        "/home/u/SK-abc/moai",
+        "/home/u/key-sk-abc/moai",
+        "/home/u/key_sk-abc/moai",
+        "/home/u/key.sk-abc/moai",
+        "/home/u/key=sk-abc/moai",
+        // An ordinary word earlier in the path does not hide a later key.
+        "/home/u/disk-floor/sk-abc/moai",
+        "~/bin/key%3Dsk-abc/moai",
+        "~/bin/key%20sk-abc/moai",
+        "/home/u/disk-floor/xghp_abc/moai",
+        "/home/u/disk-floor/xtoken=abc/moai",
+    ] {
+        let mut r = receipt_fixture();
+        r.binary_path = path.into();
+        assert!(validate_receipt(&r).is_err(), "{path}");
+    }
+}
+
 /// AC-04A-05: recording the same input twice is `created` then `unchanged`, byte-identical;
 /// a different receipt for the same binary path is refused, never silently rewritten.
 /// The Go generation's fake `.moai/` tree in the same home is untouched throughout
@@ -208,7 +251,7 @@ fn install_receipt_rerun_is_unchanged() {
     let go_digest_before = tree_digest(&go_tree, &["installations"]).unwrap();
 
     let plan1 = plan_receipt(&exe, home, InstallerOwner::Unknown).unwrap();
-    assert_eq!(plan1.receipt.channel, "rc"); // version contains -rc
+    assert_eq!(plan1.receipt.channel, "stable"); // the package version has no pre-release part
     assert_eq!(plan1.receipt.binary_path, "~/.moai-cli/bin/moai-cli");
     assert_eq!(plan1.receipt.created_at, plan1.receipt.updated_at);
 
@@ -1015,7 +1058,13 @@ fn install_ps1_reads_the_same_tag_family_when_pwsh_exists() {
     let probe_home = TempDir::new().unwrap();
     let probe = Command::new("pwsh")
         .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
-        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
+        .env(
+            "PATH",
+            common::git::path_env_with(&[
+                std::path::Path::new("/usr/local/bin"),
+                std::path::Path::new("/opt/homebrew/bin"),
+            ]),
+        )
         .env("HOME", probe_home.path())
         .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
         .stdin(Stdio::null())
@@ -1343,7 +1392,13 @@ fn ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exis
     let probe_home = TempDir::new().unwrap();
     let probe = Command::new("pwsh")
         .args(["-NoProfile", "-NonInteractive", "-Command", "exit 0"])
-        .env("PATH", "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin")
+        .env(
+            "PATH",
+            common::git::path_env_with(&[
+                std::path::Path::new("/usr/local/bin"),
+                std::path::Path::new("/opt/homebrew/bin"),
+            ]),
+        )
         .env("HOME", probe_home.path())
         .env("POWERSHELL_TELEMETRY_OPTOUT", "1")
         .stdin(Stdio::null())

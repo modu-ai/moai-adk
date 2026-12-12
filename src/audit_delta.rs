@@ -107,11 +107,20 @@ fn null_device() -> &'static str {
     }
 }
 
+/// One canonicalize output as a plain path. On Windows the device/UNC verbatim prefixes
+/// the canonical form carries reach git's own argument handling here (the scratch under a
+/// verbatim temporary root made `git init --bare --template` fail with cannot mkdir —
+/// release run 48398445067, C-893 R-E), so the prefix goes before any path leaves this
+/// file; on POSIX the canonical form has no prefix and the path is unchanged.
+fn plain(path: PathBuf) -> PathBuf {
+    PathBuf::from(crate::install::plain_windows_path(&path.to_string_lossy()).into_owned())
+}
+
 /// Strip all caller Git variables, including object redirects, config injection, exec
 /// paths, alternate stores and tracing. Never mutate the process environment or cwd.
 /// Also used by `review-package` (#2614), whose bytes must not depend on the caller.
 pub(crate) fn command(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     for (key, _) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("GIT_") {
@@ -194,27 +203,28 @@ fn source_boundaries(project: &Path) -> Result<(PathBuf, Option<PathBuf>)> {
     if !path.is_absolute() {
         return Err(malformed("relative common directory"));
     }
-    let common = fs::canonicalize(path)
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve common directory: {e}"))?;
-    let worktree =
-        if bare {
-            None
-        } else {
-            let raw = git(
-                project,
-                &["rev-parse", "--path-format=absolute", "--show-toplevel"],
-            )?;
-            let raw = raw
-                .strip_suffix(b"\n")
-                .ok_or_else(|| malformed("worktree root output"))?;
-            let path = Path::new(text(raw)?);
-            if !path.is_absolute() {
-                return Err(malformed("relative worktree root"));
-            }
-            Some(fs::canonicalize(path).map_err(|e| {
-                format!("audit delta I/O failed: cannot resolve worktree root: {e}")
-            })?)
-        };
+    let common =
+        plain(fs::canonicalize(path).map_err(|e| {
+            format!("audit delta I/O failed: cannot resolve common directory: {e}")
+        })?);
+    let worktree = if bare {
+        None
+    } else {
+        let raw = git(
+            project,
+            &["rev-parse", "--path-format=absolute", "--show-toplevel"],
+        )?;
+        let raw = raw
+            .strip_suffix(b"\n")
+            .ok_or_else(|| malformed("worktree root output"))?;
+        let path = Path::new(text(raw)?);
+        if !path.is_absolute() {
+            return Err(malformed("relative worktree root"));
+        }
+        Some(plain(fs::canonicalize(path).map_err(|e| {
+            format!("audit delta I/O failed: cannot resolve worktree root: {e}")
+        })?))
+    };
     Ok((common, worktree))
 }
 
@@ -510,7 +520,12 @@ fn inspect_scratch(repo: &Path, request: Request) -> Result<Report> {
             code: RefusalCode::NotMerge,
             message: "head is not a merge commit".into(),
         }),
-        2 if actual_parents[0] != request.pass_head || actual_parents[1] != request.tip => {
+        // @cc:careful SPEC-20261211-audit-delta-parents D-1: the two parents must be exactly
+        // {tip, pass_head} as a set, in either order; `card land` joins with the tip as the
+        // first parent, and the replay comparison below looks at trees only, not the order.
+        2 if !(actual_parents[0] == request.pass_head && actual_parents[1] == request.tip
+            || actual_parents[0] == request.tip && actual_parents[1] == request.pass_head) =>
+        {
             Some(Refusal {
                 code: RefusalCode::ParentMismatch,
                 message: "head parents are not exactly [pass_head, tip] in that order".into(),
@@ -565,14 +580,20 @@ pub fn inspect(project: &Path, request: Request) -> Result<Report> {
             ));
         }
     }
-    let project = fs::canonicalize(project)
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve project: {e}"))?;
+    let project = plain(
+        fs::canonicalize(project)
+            .map_err(|e| format!("audit delta I/O failed: cannot resolve project: {e}"))?,
+    );
     let (common, worktree) = source_boundaries(&project)?;
-    let objects_dir = fs::canonicalize(common.join("objects"))
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve object directory: {e}"))?;
+    let objects_dir =
+        plain(fs::canonicalize(common.join("objects")).map_err(|e| {
+            format!("audit delta I/O failed: cannot resolve object directory: {e}")
+        })?);
     let objects = alternates_path(&objects_dir)?;
-    let temp_root = fs::canonicalize(std::env::temp_dir())
-        .map_err(|e| format!("audit delta I/O failed: cannot resolve temporary root: {e}"))?;
+    let temp_root = plain(
+        fs::canonicalize(std::env::temp_dir())
+            .map_err(|e| format!("audit delta I/O failed: cannot resolve temporary root: {e}"))?,
+    );
     // Guard the passed directory itself as well: with `core.worktree` pointing at
     // another folder, --show-toplevel is that folder (not an ancestor of PROJECT)
     // and --git-common-dir is PROJECT/.git, so a temporary root under PROJECT

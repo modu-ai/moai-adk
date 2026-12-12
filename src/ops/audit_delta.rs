@@ -6,6 +6,9 @@ use std::path::PathBuf;
 /// Compare a two-parent merge with a replay
 ///
 /// Compare one local two-parent merge with a controlled replay; evidence only, not AUDIT PASS.
+/// The two parents must be exactly the pass head and the tip, in either order
+/// ([pass_head, tip] or [tip, pass_head]); `card land` builds its join with the tip
+/// as the first parent, the canonical order.
 #[derive(clap::Args)]
 pub struct Args {
     #[arg(default_value = ".")]

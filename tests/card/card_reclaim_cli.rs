@@ -1188,6 +1188,77 @@ fn reclaim_gates_refuse_a_recorded_path_that_is_not_absolute() {
     assert_eq!(w.dump(), before, "the refusal leaves every row as it was");
 }
 
+impl World {
+    /// The project folder as a git repository with one checkout of its own at
+    /// `.claude/worktrees/<name>` (a clean one, or one with an untracked file), and a card whose
+    /// ended reservation names it the way the earlier takes did: relative to the primary
+    /// checkout. Returns the card.
+    fn card_at_relative_worktree(&self, name: &str, dirty: bool) -> String {
+        let project = PathBuf::from(&self.project);
+        common::git::git_in(&project, &["init"]);
+        let wt = project.join(".claude/worktrees").join(name);
+        fs::create_dir_all(&wt).unwrap();
+        common::git::git_in(&wt, &["init"]);
+        fs::write(wt.join("f.txt"), "one\n").unwrap();
+        common::git::git_in(&wt, &["add", "."]);
+        common::git::git_in(&wt, &["commit", "-m", "one"]);
+        // Pushed, so git can count the commits no remote holds (the clean case of `git_worktree`).
+        let bare = self.dir.join(format!("bare-{name}.git"));
+        fs::create_dir_all(&bare).unwrap();
+        common::git::git_in(&bare, &["init", "--bare"]);
+        common::git::git_in(&wt, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        common::git::git_in(&wt, &["push", "origin", "HEAD"]);
+        if dirty {
+            fs::write(wt.join("g.txt"), "two\n").unwrap();
+        }
+        let card = self.ended_card_at(&format!("/placeholder/{name}"));
+        let n: i64 = card.trim_start_matches("C-").parse().unwrap();
+        self.sql(&format!(
+            "UPDATE reservation SET worktree = '.claude/worktrees/{name}' \
+             WHERE card_id = {n} AND status = 'held'"
+        ));
+        card
+    }
+}
+
+/// Card C-783 (the card C-569 case of 2026-12-07): a worktree an earlier take recorded as
+/// `.claude/worktrees/<name>` is read from the primary checkout, so a clean one no longer stops
+/// the takeover with "not an absolute path".
+#[test]
+fn reclaim_reads_a_relative_worktree_under_claude_worktrees() {
+    let w = world();
+    let card = w.card_at_relative_worktree("lane-clean", false);
+    let done = result(&w.reclaim(Some(S_B), &card, "1"));
+    assert_eq!(done["reservation"]["status"], json!("held"), "{done}");
+}
+
+/// The same read still refuses a relative worktree that holds uncommitted work, and any other
+/// relative path (not under `.claude/worktrees/`, or a folder that is not there) keeps the old
+/// refusal.
+#[test]
+fn a_relative_worktree_is_judged_by_what_it_holds() {
+    let w = world();
+    let dirty = w.card_at_relative_worktree("lane-dirty", true);
+    let before = w.dump();
+    let (kind, message) = refusal(&w.reclaim(Some(S_B), &dirty, "1"));
+    assert_eq!(kind, "conflict", "{message}");
+    assert!(message.contains("uncommitted"), "{message}");
+    assert_eq!(w.dump(), before, "the refusal leaves every row as it was");
+
+    let n: i64 = dirty.trim_start_matches("C-").parse().unwrap();
+    for recorded in [".claude/worktrees/not-there", "other/lane-dirty"] {
+        w.sql(&format!(
+            "UPDATE reservation SET worktree = '{recorded}' WHERE card_id = {n} AND status = 'held'"
+        ));
+        let (kind, message) = refusal(&w.reclaim(Some(S_B), &dirty, "1"));
+        assert_eq!(kind, "conflict", "{recorded}: {message}");
+        assert!(
+            message.contains("not an absolute path"),
+            "{recorded}: {message}"
+        );
+    }
+}
+
 /// Gives a folder's permissions back when the test ends, passed or not.
 #[cfg(unix)]
 struct Unlock(PathBuf);

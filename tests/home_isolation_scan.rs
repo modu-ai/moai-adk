@@ -21,8 +21,12 @@
 
 mod common;
 
+// The temp-home child test is unix-only (/usr/bin/env); its imports are gated with it.
+#[cfg(unix)]
 use common::home::TempHome;
-use std::collections::{BTreeMap, BTreeSet};
+#[cfg(unix)]
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -521,6 +525,9 @@ fn the_ledger_library_has_no_external_call_names() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
+// The env-printing child is `/usr/bin/env` or `env`, unix programs; what `clean_env` passes
+// a Windows child is pinned when a Windows run can measure it (C-897 READY note).
+#[cfg(unix)]
 #[test]
 fn a_temp_home_child_sees_only_the_temp_home() {
     let home = TempHome::new();

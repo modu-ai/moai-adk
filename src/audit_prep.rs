@@ -41,7 +41,8 @@ pub struct Prep<'a> {
     pub slot_dir: Option<PathBuf>,
     /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
     pub max: Option<u32>,
-    pub min_free_gb: u32,
+    /// The caller's `--min-free-gb`; `None` takes the machine's floor (`limits.json`, else 50).
+    pub min_free_gb: Option<u32>,
 }
 
 /// A card name: `C-` and one to nine digits.
@@ -186,7 +187,7 @@ fn build(slot: &Path, rel: &str, o: &Prep) -> Result<Value> {
     let (max, limits, notes) = crate::heavy_slot::resolve(
         &folder,
         o.max.map(|m| m as usize),
-        Some(u64::from(o.min_free_gb)),
+        o.min_free_gb.map(u64::from),
         None,
         None,
     )

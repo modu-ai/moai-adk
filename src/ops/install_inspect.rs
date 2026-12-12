@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-/// Show the installed MoAI binaries
+/// Show the installed MoAI
 ///
 /// Read-only installation inspection (04-A #1998): PATH generations, receipts under
 /// `<home>/.moai/installations/` (`install::inspect` reads them from the current state

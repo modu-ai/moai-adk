@@ -170,6 +170,13 @@ enum Action {
     /// Writes the ledger. Stores one `draft` card, its acceptance criteria (numbered from 1 in the
     /// order given) and one `card.add` event in a single transaction. The ledger must already
     /// exist; this action never creates it (`ledger-register-plan`, then `ledger-register-apply`).
+    ///
+    /// An open card (not `done`, withdrawn or folded) that looks like the new one, by the words of
+    /// the title and body, a shared `--scope` path or a card number the text names, refuses the
+    /// add and writes nothing: the answer lists the candidates (name, state, title, why). Update
+    /// that card instead (`card note`, `card criterion-add`, `card scope`). When the new card is a
+    /// different one, add it again with `--differs-from <card>` for every candidate and
+    /// `--differs-because "<why>"`; the reason is kept on the `card.add` event.
     Add {
         /// The card's title: one line, 1 to 300 characters.
         #[arg(long)]
@@ -214,6 +221,22 @@ enum Action {
         /// With `--spec`: the card this one is split from; it must name the same SPEC.
         #[arg(long = "split-of", requires = "spec", value_name = "CARD")]
         split_of: Option<String>,
+        /// An open card that looks like this one and is a different card (repeat for more); it
+        /// needs `--differs-because`. Name every candidate the refusal lists.
+        #[arg(
+            long = "differs-from",
+            value_name = "CARD",
+            requires = "differs_because"
+        )]
+        differs_from: Vec<String>,
+        /// Why the card is different from the ones in `--differs-from`: one line, at most 300
+        /// characters; kept on the `card.add` event.
+        #[arg(
+            long = "differs-because",
+            value_name = "TEXT",
+            requires = "differs_from"
+        )]
+        differs_because: Option<String>,
         /// Who adds the card (default `user`).
         #[arg(long)]
         by: Option<String>,
@@ -526,6 +549,28 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Also reads git objects (nothing is written).
+    ///
+    /// Reads the ledger only. Also reads git objects (nothing is written). Answers the verdict
+    /// `card review` would give for a head, before the card is sent to review or landed:
+    /// `refuse` (a tier 2 head whose card names no approved SPEC; `problem` holds the text
+    /// `card review` refuses with and `floor_paths` the tier 2 paths), `ok`, or `not_checked`
+    /// (the head, the profile or the reservation cannot be read; `reason` says which). All three
+    /// exit 0. `warnings` names a `Moai-Spec` trailer that differs from the card's linked SPEC.
+    /// Without `--head` the head is the tip of the card's reserved branch; any session may ask.
+    SpecGate {
+        /// The card to judge (`C-12`).
+        card: String,
+        /// The commit to judge (40 lowercase hex); default the tip of the reserved branch.
+        #[arg(long)]
+        head: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Record that this card's head landed on the local integration branch
     ///
     /// Writes the ledger. A `review` card gains one `card.landed` event naming the head and the
@@ -553,6 +598,38 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Writes the ledger. Move the open criteria of a landed card to a new card
+    ///
+    /// Writes the ledger. For a card in `active` or `review` whose `--head` landed on the
+    /// integration branch but that still has open criteria: proves and records the landing, takes
+    /// the reservation over as this session unless its own live lease holds it (a refused
+    /// `card reclaim` stops the command with nothing else changed), adds a new `draft` card that
+    /// carries the open criteria (linked `--split-of` when the card names a SPEC), withdraws each
+    /// of them on the old card with `moved to C-n`, and closes the old card on the landing. A
+    /// card with no met criterion cannot close, so it is withdrawn instead, without a reclaim
+    /// and only once its lease ended: its criteria are copied and stay open on the withdrawn
+    /// card, and a lease that still runs is refused before anything is written. A card with no
+    /// open criterion is refused (use `card finish`). A second run moves only what is still
+    /// open.
+    Split {
+        /// The card to split (`C-12`).
+        card: String,
+        /// The head that landed (40 lowercase hex).
+        #[arg(long)]
+        head: String,
+        /// The new card's title (default: the old card's name and `remaining criteria`).
+        #[arg(long)]
+        title: Option<String>,
+        /// Who splits the card (one line, 1..=200 characters).
+        #[arg(long)]
+        by: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Name the auditor of a card in review
     ///
     /// Writes the ledger. One `card.audit_assigned` event for a card in `review` with the
@@ -561,9 +638,14 @@ enum Action {
     /// case and a `:<12hex>` worktree suffix are ignored), and when the card is not in review. A
     /// `ready` card takes the assignment only for the reviewer of a PASS verdict of the card
     /// (`conflict` for any other identity); no other state does.
+    /// Refused too (`conflict`, reason `commit_author`) when the identity wrote a commit of the
+    /// card's READY range (a `Moai-Session` trailer in `base..head`); a range whose authors cannot
+    /// be read refuses nothing and the answer carries a `warnings` line instead.
     /// Refused too when the value is not a session identity, a lane name such as `agent-4`
     /// included: a session id (hex digits and dashes, 8 to 64 characters), optionally followed
     /// by `:` and 12 hex digits. Nothing is written then.
+    /// `card review` and `card submit` assign the first candidate of `card auditor-candidates` by
+    /// themselves (event actor `auto`); this command is for the leader's own pick.
     Assign {
         /// The card, `C-12`.
         card: String,
@@ -577,6 +659,28 @@ enum Action {
         #[arg(long, default_value = ".")]
         project: PathBuf,
         /// The HOME to use (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Reads the ledger only. List the lanes that may audit a card, and why the others may not
+    ///
+    /// Reads the ledger only. The ledger is opened read-only and nothing is written. Prints
+    /// `candidates` (a lane, its session and its `open_assigned` count, fewest open reviews first,
+    /// then by lane name), `excluded` (each other registered agent lane with the first reason:
+    /// `lease_ended`, `no_session_id`, `author`, `commit_author`, `no_ready_range`,
+    /// `range_unreadable` or `busy`), the card's READY `range`, and `assigned`, the auditor it has.
+    /// A lane is judged by all its sessions: one that ever held the card's reservation (any
+    /// generation, status or reclaim) or wrote a commit of the READY range is never a candidate. It
+    /// is the same rule `card review` uses to assign an auditor by itself and the one
+    /// `card orchestrate plan` lists under `audit`.
+    #[command(name = "auditor-candidates")]
+    AuditCandidates {
+        /// The card, `C-12`.
+        card: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
     },
@@ -624,8 +728,10 @@ enum Action {
     /// With `--by leader --reason <why>` this is the leader's release of another session's
     /// reservation: only the confirmed leader session (the live registered `leader` entry in
     /// leader mode) may use it. It ends another session's `held` reservation as `released` when
-    /// its lease ended or every early proof holds (the launcher exited, the worktree is clean or
-    /// gone, no process works in it); a `review` card goes back through `active`, and the card
+    /// its lease ended or every early proof holds (the launcher exited, the worktree holds no
+    /// uncommitted change or is gone, no process works in it; commits on no remote stay in the
+    /// worktree and the answer names them as `kept_commits`); a `review` card goes back through
+    /// `active`, and the card
     /// returns to ready. Refusals: `not_leader`, `lease_live` (the first missing proof is named),
     /// `verdict_pass` (a card in `review` with a `pass` verdict is landed with `card land`
     /// instead) and `holder_changed`. No reclaim is counted: a card at the reclaim limit is taken
@@ -642,6 +748,47 @@ enum Action {
         /// Why the reservation of the other session is released (with `--by leader`).
         #[arg(long, requires = "by")]
         reason: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Commit what a gone holder left uncommitted
+    ///
+    /// Writes the ledger. The leader's rescue of the uncommitted work in the worktree of a card
+    /// held by another session whose end is shown: the lease ended, or the launcher or the
+    /// recorded host process of the holder exited (the proof `release --by leader` reads, without
+    /// its word about the worktree). It commits every uncommitted change git sees there, new
+    /// files included, tool cache and ignored files left out, as one commit on the reserved branch
+    /// in that worktree, with the `Moai-*` trailers and the subject `wip(<SPEC id>): rescued
+    /// unfinished work of session <8 hex>`. Nothing is deleted, moved, reset, stashed or checked
+    /// out, and nothing is pushed. Refused, with the worktree and the ledger as they were: a
+    /// caller that is not the confirmed leader session (`not_leader`), a generation that is not
+    /// the current one, a reservation that is not `held` or is the caller's own, a live lease with
+    /// no proof of the holder's end (`lease_live`), a worktree on another branch than the reserved
+    /// one, one with a merge, rebase, cherry-pick or revert in progress or an unmerged path, one
+    /// that a process has as its working folder, and a change that has a credential-shaped name
+    /// or an added line shaped like a credential (`secret`; the value is never named). A worktree
+    /// with no uncommitted change answers `nothing_to_rescue` and writes nothing. One
+    /// `card.rescue` event names the holder, generation, reason, commit and counts; the answer
+    /// carries the commit and the one command that takes it back (`undo`). The reclaim or release
+    /// that follows hands the commits over as `kept_commits`.
+    ///
+    /// Example: `moai card rescue C-12 --generation 3 --by leader --reason "session ended"`.
+    Rescue {
+        /// `C-12`.
+        card: String,
+        /// The generation `take` or `handoff` answered with.
+        #[arg(long)]
+        generation: i64,
+        /// Who rescues: `leader`.
+        #[arg(long)]
+        by: String,
+        /// Why the work of the other session is committed.
+        #[arg(long)]
+        reason: String,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -691,9 +838,11 @@ enum Action {
     /// session's own id, never typed. The new holder continues in the recorded worktree. Once the
     /// lease has ended, commits that sit on no remote-tracking ref do not stop the takeover: the
     /// event and the answer name them as `kept_commits` (the count and up to twenty ids, newest
-    /// first). While the lease is still live, such commits stop it (`conflict`, nothing written),
-    /// as does a reservation that is not `held`. An uncommitted change in that worktree stops
-    /// either takeover (`conflict`, nothing written): commit or give it up first.
+    /// first). While the lease is still live, such commits stop it (`conflict`, nothing written)
+    /// unless the early proof shows the holder gone (its launcher exited and no process works in
+    /// the worktree): then they are kept the same way. A reservation that is not `held` stops it.
+    /// An uncommitted change in that worktree stops either takeover (`conflict`, nothing
+    /// written): commit or give it up first, or let the leader commit it with `card rescue`.
     Reclaim {
         /// `C-12`.
         card: String,
@@ -871,7 +1020,10 @@ enum Action {
     /// Reads the ledger, the session registry and the reservations only, and prints one JSON
     /// object: `open` (cards that are not `done` and not withdrawn or folded, the count `card
     /// list` prints too) and `closed` (withdrawn or folded), `waiting_to_land` (the cards in
-    /// review whose current head passed, with the oldest age), `ended_reservations` (cards whose
+    /// review whose current head passed and that the integration branch does not hold yet, with
+    /// the oldest age), `landed_open_criteria` (the cards in review whose passed head the
+    /// integration branch already holds: landed, with criteria still open; read with one
+    /// read-only git question, and empty when the branch cannot be read), `ended_reservations` (cards whose
     /// holder session has ended, with the time the lease runs out), `ended_auditors` (assigned
     /// auditors whose launcher has exited), `decisions` (decision requests nobody answered) and
     /// `proposals`: one for each card that has stayed in its situation longer than that
@@ -929,6 +1081,32 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger and git. The files that open cards changed in common and whether their heads merge
+    ///
+    /// Reads the ledger and git; changes no ref, no ledger row, no index and no work tree. A card in
+    /// review has given its write scope back, so the overlaps of `card take` and `card scope` never
+    /// name it; this command reads the files each open card (`active` or `review`) changed on its
+    /// branch since the merge base with the integration branch. `cards` lists them (a card whose
+    /// branch cannot be read is `unjudged` with the reason), `pairs` lists each pair that changed a
+    /// file in common (`same`, with the `shared_files` among them in `shared`) or that conflicts,
+    /// judged by `git merge-tree --write-tree` (`merge`: `clean`, `conflict` with `conflict_paths`,
+    /// or `unjudged` when git ends with a status other than 0 and 1), and `order` puts a card in
+    /// review before an active one, the earlier review first, with `land_after` naming the earlier
+    /// cards each later one pairs with. `--paths a.txt,src/` answers instead which open cards
+    /// changed files those paths cover (`matches`), for a card that has not started. The answer is
+    /// advice: nothing is refused for it.
+    Overlap {
+        /// Paths of a card that has not started, comma separated; without them the open cards are
+        /// compared among themselves.
+        #[arg(long = "paths", value_delimiter = ',', value_name = "PATH")]
+        paths: Vec<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Reads the ledger only. The coordination window's plan of one round
     ///
     /// Reads the ledger only. `moai card orchestrate plan` prints what one round of the
@@ -955,24 +1133,38 @@ enum Action {
     /// finds the ledger busy counts as a poll that found nothing, and the timeout is counted from
     /// before the first read of the ledger. A wait started in the background with `&` from a
     /// shell that is not interactive ignores SIGINT (Ctrl-C); end it with SIGTERM
-    /// (`kill <pid>`).
+    /// (`kill <pid>`). With `--as reviewer` it waits for no note: it ends on the ledger event
+    /// that assigns an audit to this session (the one `card submit` writes), whatever the
+    /// card, and `--since` is then an event id (`--since 0` lists the assignments still open).
+    /// `--as leader` ends on a PASS verdict that joins the landing queue; `--as author` ends on
+    /// a verdict or a landing on a card this session held. Neither writes anything.
     Wait {
         /// A card to watch, `C-<n>` or `#<number>` as `card show` reads it (repeat, or join with
-        /// commas).
-        #[arg(long = "card", required = true, value_delimiter = ',')]
+        /// commas). Not with `--as`.
+        #[arg(
+            long = "card",
+            required_unless_present = "role",
+            conflicts_with = "role",
+            value_delimiter = ','
+        )]
         cards: Vec<String>,
+        /// Wait as a role for the events that call it, not for notes: `reviewer` (an audit
+        /// assigned to this session, the session id from `CLAUDE_CODE_SESSION_ID`), `leader` or `author`.
+        #[arg(long = "as", value_parser = moai_cli::card::wait::role_arg)]
+        role: Option<String>,
         /// The longest wait: `<n>`, `<n>s`, `<n>m` or `<n>h`, 1 second to 12 hours.
         #[arg(long, value_parser = moai_cli::card::wait::timeout_arg)]
         timeout: u64,
         /// The time between two polls, written as `--timeout` is: 1 to 300 seconds (default 15).
         #[arg(long, value_parser = moai_cli::card::wait::every_arg)]
         every: Option<u64>,
-        /// Return only notes with a larger note id (default: the largest note id at the start).
+        /// Return only notes with a larger note id (default: the largest note id at the start);
+        /// with `--as`, only events with a larger event id.
         #[arg(long, value_parser = clap::value_parser!(i64).range(0..))]
         since: Option<i64>,
         /// Leave out the notes this author wrote, for example the lane's own name (repeat for
-        /// more).
-        #[arg(long = "not-author")]
+        /// more). Not with `--as`.
+        #[arg(long = "not-author", conflicts_with = "role")]
         not_authors: Vec<String>,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
@@ -996,7 +1188,7 @@ enum Action {
     /// a head back and must read `<marker> <card> head=<40 lowercase hex>`. It is kept only when
     /// a worktree that is at that head holds `target/check-affected-<head12>/summary.txt` with
     /// the `result=PASS` line of a bare or `--card` `moai check affected` run of that head (a
-    /// `--lane` run is no receipt). Otherwise the note is refused with the way out and nothing is written.
+    /// `--lane` run is no check result). Otherwise the note is refused with the way out and nothing is written.
     /// A first line with a blank before the marker is refused the same way, and the `base` of the
     /// receipt's summary line must be an ancestor of that head.
     ///
@@ -1142,7 +1334,53 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
-    /// Writes the ledger. Hand in a finished card: gates, receipt, READY note and review in one
+    /// Pushes and waits. Run this card's check on GitHub Actions and leave the receipt locally
+    ///
+    /// As this session, holding the card at `--generation`, and only when the project setting
+    /// `work_flow.card_check` is `actions` (without it the card check runs locally and the local
+    /// `moai check affected --card` is the evidence): pushes HEAD to
+    /// `candidate/<card>-<head12>-from-<base12>`, a plain push whose branch name carries the
+    /// range (the base is `--base`, else the merge base of HEAD and the integration branch), and
+    /// waits for the workflow run of that head, at most `--timeout` minutes (default 30). The
+    /// run's artifacts are downloaded into `target/check-affected-<head12>/` and its summary line
+    /// is written to `summary.txt` there with ` runner=actions-linux` before its `result=` word,
+    /// so `card submit` and `card land-batch` read it unchanged. When the run ends the pushed
+    /// branch is deleted, pass or fail. When the workflow file is not in the pushed tree, no run
+    /// appears within 90 seconds, the run ends without a usable receipt, GitHub cannot be asked,
+    /// or the wait passes `--timeout`, the command says so on stderr, deletes the branch and
+    /// runs the local `moai check affected --card <base>..<head>` with the session id unset; the
+    /// fallback's receipt carries no runner word. A completed run whose receipt says
+    /// `result=FAIL` is kept as the FAIL receipt and the command exits non-zero; no PASS is
+    /// recorded without a receipt. Only a lane session (the session registry's `agent` mode) may
+    /// run it.
+    CiCheck {
+        /// `C-12`.
+        card: String,
+        /// The generation `take` or `handoff` answered with.
+        #[arg(long)]
+        generation: i64,
+        /// The longest wait for the workflow run, in minutes (default 30, 1 to 120).
+        #[arg(long, value_parser = moai_cli::card::ci_check::timeout_arg)]
+        timeout: Option<u64>,
+        /// The commit the check range starts from, a 40-hex commit id or a branch name
+        /// (default: the merge base of HEAD and the integration branch the profile names).
+        #[arg(long)]
+        base: Option<String>,
+        /// Run the card check on Windows and macOS runners instead of Linux: `win`, `mac` or
+        /// `all`. Pushes `candidate/os-<card>-<head12>-from-<base12>`, compares the head's
+        /// failing tests with the base's per OS and writes `os-<windows|macos>.txt` into the
+        /// receipt folder. The result is evidence only and never the gate receipt; a missing
+        /// run is `UNKNOWN`, not a local fallback.
+        #[arg(long, value_parser = moai_cli::card::ci_check_os::os_arg)]
+        os: Option<moai_cli::card::ci_check_os::OsSelection>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Hand in a finished card: gates, check result, READY note and review in one
     ///
     /// Writes the ledger, and only after every step before the write passed. As this session,
     /// holding the card at `--generation`: (1) the reserved worktree is clean, its HEAD is the
@@ -1150,8 +1388,8 @@ enum Action {
     /// (2) the fast gates all run, so one refusal lists every failure: `diff_check`, `fmt`,
     /// `ops_rustfmt`, `tables` and `trailers`; a failing gate starts no long step; (3) a PASS
     /// summary of the same head and base is quoted, otherwise `check affected --card` runs once;
-    /// (4) the READY note is written from the receipt: first line `LANE-READY-INTEGRATION
-    /// <card> head=<40hex>`, base, tier (the floor of the changed paths), receipt line, fast-gate
+    /// (4) the READY note is written from the check result: first line `LANE-READY-INTEGRATION
+    /// <card> head=<40hex>`, base, tier (the floor of the changed paths), check result line, fast-gate
     /// exits, each criterion, the paths outside the reserved scope on one `outside-scope:` line
     /// (never a refusal), the `--mutants` lines and `leftovers: none`; (5) the card goes to
     /// `review` and its paths are given back, as `card review` does. The answer names the head,
@@ -1339,9 +1577,16 @@ enum Action {
     /// finish` with `--head` as the landed head. Only `--by leader` lands until the typed verdict
     /// exists. Everything `card finish` would refuse is refused before the branch moves; so is a
     /// candidate that is no commit, a SPEC that fails at the candidate, a candidate that does not
-    /// have the tip on its first-parent line (`stale_base`; the cure is a merge whose first
-    /// parent is the tip — `git merge --no-ff <head>` at a fresh worktree of the tip — and
-    /// landing that merge head) and a worktree that has the branch
+    /// have the tip on its first-parent line (`stale_base`) and a worktree that has the branch
+    /// checked out and cannot be brought along: a tracked change, an operation in progress, a
+    /// HEAD that is not the tip, a file no commit tracks where the head adds one, a sparse
+    /// checkout, a skip-worktree or assume-unchanged entry, a submodule change or a second
+    /// worktree on the branch. A `stale_base` candidate is judged for its join
+    /// (SPEC-20261209-land-join-shared-files): a conflicting or unjudgeable join is refused with
+    /// the judgment named (`join: conflict in <paths>`, `join: unjudged`); a clean join lands in
+    /// the same call — the call builds the merge commit (first parent the tip), wide-checks it
+    /// in a private worktree and lands it covered by the candidate's PASS; only the registered
+    /// leader session joins, and a tip that moved under the join refuses without a second join.
     /// checked out and cannot be brought along: a tracked change, an operation in progress, a
     /// HEAD that is not the tip, a file no commit tracks where the head adds one, a sparse
     /// checkout, a skip-worktree or assume-unchanged entry, a submodule change or a second
@@ -1353,9 +1598,11 @@ enum Action {
     /// already `done` with the same head answers done and writes nothing.
     ///
     /// The close needs an independent PASS of the exact head (SPEC-20261124-land-closes-card): when
-    /// `card verdict` recorded one that the verdict check relies on, every open criterion not
-    /// named by a `--met` becomes met with the line `verdict event <n> PASS head <12 hex>` and the
-    /// card is done. Without such a PASS the call is refused as `no_pass` in every mode of
+    /// `card verdict` recorded one that the verdict check relies on, the card is done once every
+    /// open criterion is named by a `--met`. A verdict never marks a criterion met: an open
+    /// criterion that no `--met` names stays open, the landing is only recorded (`card.landed`),
+    /// the card stays open and the answer lists `open_criteria`, as `card finish` does. Without
+    /// such a PASS the call is refused as `no_pass` in every mode of
     /// `work_flow.land_verdict`. `--keep-open` lands a slice instead: the landing is recorded
     /// (`card.landed` with `keep_open` true), nothing is closed and the answer names the open
     /// criteria; the mode of `land_verdict` still judges the verdict, and `--keep-open` is refused
@@ -1369,7 +1616,9 @@ enum Action {
     /// With `--preflight` the call runs every refusal of the landing up to its first write and
     /// stops: it starts no check, writes no ledger row and moves no ref. A head that would land
     /// answers `would_land: true`; a head that would be refused answers the same refusal, with
-    /// the same text, that a landing gives now. The landing itself judges again when it runs.
+    /// the same text, that a landing gives now. A stale head whose join is clean answers
+    /// `would_land` naming the join commit it would land (`join`). The landing itself judges
+    /// again when it runs.
     Land {
         /// The card to land (`C-12`).
         card: String,
@@ -1392,6 +1641,14 @@ enum Action {
         /// Judge the landing only: every refusal up to the first write, no check, nothing written.
         #[arg(long)]
         preflight: bool,
+        /// The tree a human resolved for a conflicting merge (SPEC-20261210): the call
+        /// builds the resolution join with commit-tree plumbing, wide-checks it in a
+        /// private worktree and refuses until the join holds its own recorded PASS verdict
+        /// (`card verdict --head <join>` by a session that did not author the resolution);
+        /// then `card land --head <join>` lands it. The resolved tree is made outside this
+        /// command with read-tree, hash-object, update-index and write-tree (see the card).
+        #[arg(long)]
+        resolve_tree: Option<String>,
         /// The project folder (its profile holds the project id and the integration branch).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -1399,7 +1656,7 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
-    /// Writes the integration branch and the ledger. Land 2 to 4 audited heads on one wide check
+    /// Writes the integration branch and the ledger. Land 2 to 8 audited heads on one wide check
     ///
     /// `card land-batch C-1=<head> C-2=<head> ... --by leader` joins the heads one after another
     /// onto the integration tip (a head the tip already holds or stands on needs no join), runs
@@ -1424,13 +1681,41 @@ enum Action {
     /// no check, writes no ledger row and moves no ref, and answers `would_land`, `dropped` (with
     /// the reason) and `unjudged` (a head whose refusal could not be read, with the reason).
     LandBatch {
-        /// Each `C-n=<head>`: a card and its audited head (40 lowercase hex), 2 to 4 in all.
+        /// Each `C-n=<head>`: a card and its audited head (40 lowercase hex), 2 to 8 in all.
         #[arg(required = true)]
         pairs: Vec<String>,
         /// Who lands: only `leader` is accepted, from the registered leader session.
         #[arg(long)]
         by: String,
         /// Judge the heads only: every refusal of the landing, no check, nothing written.
+        #[arg(long)]
+        preflight: bool,
+        /// The project folder (its profile holds the project id and the integration branch).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the integration branch and the ledger. Land the heads of the cards in review, grouped
+    ///
+    /// `card land-queue --by leader` reads the cards in `review`, takes the head of each card's
+    /// newest verdict when that verdict is a PASS and no HOLD is in force, orders them by the
+    /// time of that PASS, groups them 2 to 8 at a time (as few groups as the cap allows, as even
+    /// as possible) and lands each group through `card land-batch`, so the wide check runs once
+    /// per group and each head lands by its own compare-and-swap. A head the batch refuses (a
+    /// tier 2 head without an independent PASS of that exact head, no check receipt, a conflict
+    /// with the tip) is left out and listed in `exceptions` with its card, its head and the
+    /// reason; it never stops the rest. A single qualifying head has no partner and waits
+    /// (`waiting`). `--preflight` asks the batch for its own preflight of every group and writes
+    /// nothing: no ledger row, no worktree, no process that stays. Only the session of the live
+    /// `leader` entry of the lane registry may call it. The answer has `queued`, `groups` (the
+    /// answer of each batch), `landed`, `exceptions`, `waiting`, `not_run` and `stopped`.
+    LandQueue {
+        /// Who lands: only `leader` is accepted, from the registered leader session.
+        #[arg(long)]
+        by: String,
+        /// Judge every group only: the refusals of the landing, no check, nothing written.
         #[arg(long)]
         preflight: bool,
         /// The project folder (its profile holds the project id and the integration branch).
@@ -1476,7 +1761,7 @@ enum Action {
     /// Writes one `card.verdict` event of the card: the head and the base it was judged against
     /// (40 lowercase hex, commits of this repository, the base an ancestor of the head), `pass`
     /// or `fail`, the tier the reviewer judged (0 to 2), the evidence (one line that passes the
-    /// secret screen) and, for a PASS above tier 0, the check receipt (`--receipt-head` and
+    /// secret screen) and, for a PASS above tier 0, the check result (`--receipt-head` and
     /// `--receipt-step NAME=EXIT` for each step). The reviewer is the session id the host sets;
     /// no option names one. The same call again writes nothing and answers the event it wrote,
     /// unless it changes what a PASS of this reviewer holds on the head now.
@@ -1502,10 +1787,10 @@ enum Action {
         /// What was read and run, on one line.
         #[arg(long)]
         evidence: String,
-        /// The head the check receipt names.
+        /// The head the check result names.
         #[arg(long)]
         receipt_head: Option<String>,
-        /// One step of the receipt, `NAME=EXIT`; repeat for each step.
+        /// One step of the check result, `NAME=EXIT`; repeat for each step.
         #[arg(long = "receipt-step", requires = "receipt_head")]
         receipt_step: Vec<String>,
         /// A criterion this PASS holds open; repeat for each.
@@ -1745,6 +2030,30 @@ fn criterion_add(
     }))
 }
 
+/// The tests' seam for the check program of `card land-batch` and `card land-queue`: the one place
+/// that reads `MOAI_TEST_LAND_BATCH_CHECK`. The command line has no flag for it and a release
+/// build does not read the variable at all.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn land_check_seam(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let check_cmd: Option<PathBuf> = None;
+    check_cmd
+}
+
+/// The tests' seam for the wide check of the internal join of `card land`
+/// (SPEC-20261209-land-join-shared-files): the one place that reads `MOAI_TEST_LAND_CHECK`. The
+/// command line has no flag for it and a release build does not read the variable at all.
+#[cfg_attr(not(debug_assertions), allow(unused_variables))]
+fn land_join_check_seam(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    let check_cmd = env("MOAI_TEST_LAND_CHECK").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let check_cmd: Option<PathBuf> = None;
+    check_cmd
+}
+
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     use moai_cli::card::command as c;
     use moai_cli::card::dispatch as d;
@@ -1818,6 +2127,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             follow_up,
             follow_up_of,
             split_of,
+            differs_from,
+            differs_because,
             by,
             project,
             home,
@@ -1835,8 +2146,12 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 criteria: &criteria,
                 by: by.as_deref(),
             };
+            let differs = moai_cli::card::similar::Differs {
+                from: &differs_from,
+                because: differs_because.as_deref(),
+            };
             match spec.as_deref() {
-                None => c::add(&project, &resolve_home(home)?, &request),
+                None => c::add_checked(&project, &resolve_home(home)?, &request, &differs),
                 Some(spec) => {
                     use moai_cli::card::spec_link::Relation;
                     let relation = match (follow_up, follow_up_of.as_deref(), split_of.as_deref()) {
@@ -1845,7 +2160,14 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                         (false, None, Some(origin)) => Relation::SplitOf(origin),
                         (false, None, None) => Relation::Plain,
                     };
-                    c::add_with_spec(&project, &resolve_home(home)?, &request, spec, relation)
+                    c::add_with_spec_checked(
+                        &project,
+                        &resolve_home(home)?,
+                        &request,
+                        spec,
+                        relation,
+                        &differs,
+                    )
                 }
             }
         }
@@ -1919,6 +2241,17 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Action::HoldCandidates { project, home } => {
             moai_cli::card::hold_candidates::candidates(&project, &resolve_home(home)?)
         }
+        Action::SpecGate {
+            card,
+            head,
+            project,
+            home,
+        } => moai_cli::card::spec_link::spec_gate_answer(
+            &project,
+            &resolve_home(home)?,
+            &card,
+            head.as_deref(),
+        ),
         Action::Fold {
             card,
             into,
@@ -1955,6 +2288,24 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => w::landed(&project, &resolve_home(home)?, &card, &head, &by),
+        Action::Split {
+            card,
+            head,
+            title,
+            by,
+            project,
+            home,
+        } => moai_cli::card::split::split(
+            &project,
+            &resolve_home(home)?,
+            &card,
+            &moai_cli::card::split::SplitRequest {
+                session: &d::session_holder("split", env)?,
+                head: &head,
+                by: &by,
+                title: title.as_deref(),
+            },
+        ),
         Action::Take {
             card,
             lease_secs,
@@ -1995,6 +2346,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => moai_cli::card::roles::assign(&project, &resolve_home(home)?, &card, &auditor, &by),
+        Action::AuditCandidates {
+            card,
+            project,
+            home,
+        } => moai_cli::card::auditor_candidates::candidates(&project, &resolve_home(home)?, &card),
         Action::Spec {
             card,
             spec,
@@ -2036,6 +2392,27 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 generation,
             ),
         },
+        Action::Rescue {
+            card,
+            generation,
+            by,
+            reason,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("rescue", env).ok();
+            moai_cli::card::rescue::rescue(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::rescue::RescueRequest {
+                    generation,
+                    session: session.as_deref(),
+                    by: &by,
+                    reason: &reason,
+                },
+            )
+        }
         Action::Handoff {
             card,
             generation,
@@ -2172,6 +2549,15 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 notes,
             },
         ),
+        Action::Overlap {
+            paths,
+            project,
+            home,
+        } => moai_cli::card::overlap::overlap(
+            &project,
+            &resolve_home(home)?,
+            &moai_cli::card::overlap::OverlapRequest { paths: &paths },
+        ),
         Action::Orchestrate {
             action:
                 OrchestrateAction::Plan {
@@ -2187,6 +2573,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         ),
         Action::Wait {
             cards,
+            role,
             timeout,
             every,
             since,
@@ -2202,6 +2589,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 every_secs: every.unwrap_or(moai_cli::card::wait::EVERY_DEFAULT_SECS),
                 since,
                 not_authors: &not_authors,
+                role: role.as_deref(),
             },
         ),
         Action::Note {
@@ -2329,6 +2717,35 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             generation,
             &keep,
         ),
+        Action::CiCheck {
+            card,
+            generation,
+            timeout,
+            base,
+            os,
+            project,
+            home,
+        } => {
+            // The tests' seam for the fallback's local check program; the command line has no
+            // flag for it and a release build does not read the variable at all.
+            #[cfg(debug_assertions)]
+            let fallback_check = env("MOAI_TEST_CI_CHECK").map(PathBuf::from);
+            #[cfg(not(debug_assertions))]
+            let fallback_check: Option<PathBuf> = None;
+            moai_cli::card::ci_check::run(
+                &project,
+                &resolve_home(home)?,
+                &moai_cli::card::ci_check::CiCheckRequest {
+                    card: &card,
+                    generation,
+                    timeout_minutes: timeout
+                        .unwrap_or(moai_cli::card::ci_check::TIMEOUT_DEFAULT_MINS),
+                    base: base.as_deref(),
+                    check_cmd: fallback_check.as_deref(),
+                    os: os.as_ref().map(|s| s.0.as_slice()).unwrap_or(&[]),
+                },
+            )
+        }
         Action::Submit {
             card,
             generation,
@@ -2448,10 +2865,12 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             by,
             keep_open,
             preflight,
+            resolve_tree,
             project,
             home,
         } => {
             let session = d::session_holder("land", env).ok();
+            let check_cmd = land_join_check_seam(env);
             let request = moai_cli::card::land::LandRequest {
                 session: session.as_deref(),
                 head: &head,
@@ -2460,20 +2879,49 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 by: &by,
                 keep_open,
                 audited: None,
+                check_cmd: check_cmd.as_deref(),
+                internal_join: true,
             };
-            if preflight {
-                // Judged only: nothing is written, so there is no remote copy to make.
-                moai_cli::card::land::land_preview(&project, &resolve_home(home)?, &card, &request)
-            } else {
-                let mut landed =
-                    moai_cli::card::land::land(&project, &resolve_home(home)?, &card, &request)?;
-                // The remote copy never fails the landing; its state rides in the answer.
-                let copy = moai_cli::card::remote_copy::copy(&project, "land");
-                if let serde_json::Value::Object(map) = &mut landed {
-                    map.insert("remote_copy".to_string(), copy.json());
+            let landed = match resolve_tree.as_deref() {
+                Some(tree) if preflight => moai_cli::card::land::land_preview_with_resolve_tree(
+                    &project,
+                    &resolve_home(home)?,
+                    &card,
+                    &request,
+                    Some(tree),
+                )?,
+                Some(tree) => moai_cli::card::land::land_with_resolve_tree(
+                    &project,
+                    &resolve_home(home)?,
+                    &card,
+                    &request,
+                    Some(tree),
+                )?,
+                None if preflight => {
+                    // Judged only: nothing is written, so there is no remote copy to make.
+                    moai_cli::card::land::land_preview(
+                        &project,
+                        &resolve_home(home)?,
+                        &card,
+                        &request,
+                    )?
                 }
-                Ok(landed)
-            }
+                None => {
+                    let mut landed = moai_cli::card::land::land(
+                        &project,
+                        &resolve_home(home)?,
+                        &card,
+                        &request,
+                    )?;
+                    // The remote copy never fails the landing; its state rides in the answer.
+                    let copy = moai_cli::card::remote_copy::copy(&project, "land");
+                    if let serde_json::Value::Object(map) = &mut landed {
+                        map.insert("remote_copy".to_string(), copy.json());
+                    }
+                    landed
+                }
+            };
+            Ok(landed)
         }
         Action::LandBatch {
             pairs,
@@ -2483,12 +2931,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             home,
         } => {
             let session = d::session_holder("land", env).ok();
-            // The tests' seam for the check program; the command line has no flag for it and a
-            // release build does not read the variable at all.
-            #[cfg(debug_assertions)]
-            let check_cmd = env("MOAI_TEST_LAND_BATCH_CHECK").map(PathBuf::from);
-            #[cfg(not(debug_assertions))]
-            let check_cmd: Option<PathBuf> = None;
+            let check_cmd = land_check_seam(env);
             let mut answer = moai_cli::card::land::batch::land_batch(
                 &project,
                 &resolve_home(home)?,
@@ -2501,6 +2944,31 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 },
             )?;
             // One copy for the whole batch, after the last landing.
+            if answer["landed"].as_array().is_some_and(|l| !l.is_empty()) {
+                let copy = moai_cli::card::remote_copy::copy(&project, "land");
+                answer["remote_copy"] = copy.json();
+            }
+            Ok(answer)
+        }
+        Action::LandQueue {
+            by,
+            preflight,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("land", env).ok();
+            let check_cmd = land_check_seam(env);
+            let mut answer = moai_cli::card::land::queue::land_queue(
+                &project,
+                &resolve_home(home)?,
+                &moai_cli::card::land::queue::QueueRequest {
+                    session: session.as_deref(),
+                    by: &by,
+                    preflight,
+                    check_cmd: check_cmd.as_deref(),
+                },
+            )?;
+            // One copy for the whole queue, after the last landing.
             if answer["landed"].as_array().is_some_and(|l| !l.is_empty()) {
                 let copy = moai_cli::card::remote_copy::copy(&project, "land");
                 answer["remote_copy"] = copy.json();

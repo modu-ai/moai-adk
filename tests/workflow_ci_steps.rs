@@ -13,13 +13,11 @@ use github_yaml_read::{crlf, file_text, not_allowed, read, Yaml};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 
-const CI: &str = ".github/workflows/ci.yml";
-const CANDIDATE: &str = ".github/workflows/candidate.yml";
+const RELEASE: &str = ".github/workflows/release.yml";
 const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
 const AUDIT_GATE: &str = ".github/workflows/audit-gate.yml";
-const FULL_ONLY: &str = "${{ env.CI_SCOPE == 'full' }}";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER: &str = "fedcba9876543210fedcba9876543210fedcba98";
 
@@ -53,10 +51,6 @@ fn word<'a>(value: &'a Yaml, path: &[&str]) -> Option<&'a str> {
     at(value, path).and_then(Yaml::str)
 }
 
-fn job<'a>(doc: &'a Yaml, name: &str) -> &'a Yaml {
-    at(doc, &["jobs", name]).unwrap_or_else(|| panic!("no job `{name}`"))
-}
-
 fn jobs(doc: &Yaml) -> &[(String, Yaml)] {
     at(doc, &["jobs"])
         .and_then(Yaml::map)
@@ -68,62 +62,8 @@ fn steps(job: &Yaml) -> &[Yaml] {
     job.get("steps").and_then(Yaml::seq).unwrap_or_default()
 }
 
-fn step_name(step: &Yaml) -> &str {
-    word(step, &["name"]).unwrap_or("")
-}
-
-fn step<'a>(job: &'a Yaml, name: &str) -> &'a Yaml {
-    steps(job)
-        .iter()
-        .find(|s| step_name(s) == name)
-        .unwrap_or_else(|| panic!("no step `{name}`"))
-}
-
 fn script_of(step: &Yaml) -> &str {
     word(step, &["run"]).unwrap_or("")
-}
-
-/// Runs a step's script in `dir` as the runner does: `shell: bash` is
-/// `bash --noprofile --norc -eo pipefail`, a step without `shell:` is `bash -e`. The environment
-/// holds only what is given, `dir/bin` before the system programs, and a HOME inside `dir`.
-fn run_step(dir: &Path, step: &Yaml, env: &[(&str, &str)]) -> Output {
-    let script = script_of(step);
-    assert!(
-        !script.is_empty() && !script.contains("${{"),
-        "the script cannot run as it is: {script}"
-    );
-    let flags: &[&str] = match word(step, &["shell"]) {
-        Some("bash") => &["--noprofile", "--norc", "-eo", "pipefail"],
-        None => &["-e"],
-        other => panic!("unknown shell {other:?}"),
-    };
-    let file = dir.join("step.sh");
-    fs::write(&file, script).unwrap();
-    let home = dir.join("home");
-    fs::create_dir_all(&home).unwrap();
-    Command::new("/bin/bash")
-        .args(flags)
-        .arg(&file)
-        .current_dir(dir)
-        .clean_env()
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", dir.join("bin").display()),
-        )
-        .env("HOME", home)
-        .envs(env.iter().copied())
-        .output()
-        .expect("run the step script")
-}
-
-/// `dir/target/debug/moai`, the path a step calls, is the binary this test was built with.
-fn built_moai_in(dir: &Path) {
-    let target = dir.join("target/debug");
-    fs::create_dir_all(&target).unwrap();
-    common::write_executable(
-        &target.join("moai"),
-        &format!("#!/bin/sh\nexec \"{}\" \"$@\"\n", common::MOAI_BIN),
-    );
 }
 
 // --- running the two commands ----------------------------------------------------------------
@@ -175,142 +115,44 @@ fn assert_refused(done: &Done, operation: &str, code: i32, message: &str) {
     assert_eq!(done.output, "", "{done:?}");
 }
 
-// --- scope: every run is a full run ----------------------------------------------------------
+// --- scope: the workflows run no Python -------------------------------------------------------
 
-/// A job whose heavy steps hang on `env.CI_SCOPE == 'full'` must say so itself: with the variable
-/// unset every such step is skipped and the job is green having run nothing.
-fn assert_full_scope(name: &str) {
-    let (_, doc) = workflow(CI);
-    let job = job(&doc, name);
-    assert_eq!(
-        word(job, &["env", "CI_SCOPE"]),
-        Some("full"),
-        "{name}: the job does not set CI_SCOPE to full, so every full-scope step is skipped"
-    );
-    for step in steps(job) {
-        let script = script_of(step);
-        assert!(
-            at(step, &["env", "CI_SCOPE"]).is_none()
-                && !script.contains("CI_SCOPE=")
-                && !script.contains("GITHUB_ENV"),
-            "{name}: a step changes the scope: {step:?}"
-        );
-    }
-    assert!(
-        steps(job)
-            .iter()
-            .any(|s| word(s, &["if"]).is_some_and(|c| c == FULL_ONLY)),
-        "{name}: no step hangs on the full scope"
-    );
-}
-
+/// No script of these workflows runs `python` any more: the setup-python and PyYAML steps are
+/// gone (SPEC-20261210-drop-python-check-step REQ-4) and the unittest step is gone from
+/// `tools/local_check.sh` (REQ-1). A line naming `python` fails the check unless it is a
+/// comment.
 #[test]
-fn scope_the_check_job_runs_the_full_scope() {
-    assert_full_scope("check");
-}
-
-#[test]
-fn scope_the_windows_build_job_runs_the_full_scope() {
-    assert_full_scope("windows-build");
-}
-
-#[test]
-fn scope_every_job_that_reads_the_full_scope_sets_it() {
-    let (_, doc) = workflow(CI);
-    let mut reading = Vec::new();
-    for (name, job) in jobs(&doc) {
-        if steps(job)
-            .iter()
-            .any(|s| word(s, &["if"]).is_some_and(|c| c.contains("env.CI_SCOPE")))
-        {
-            reading.push(name.as_str());
-            assert_eq!(word(job, &["env", "CI_SCOPE"]), Some("full"), "{name}");
-        }
-    }
-    assert_eq!(reading, ["check", "windows-build"]);
-}
-
-#[test]
-fn scope_the_targets_job_asks_no_classifier() {
-    let (_, doc) = workflow(CI);
-    let targets = job(&doc, "targets");
-    let decide = step(targets, "Decide check matrix");
-    let script = script_of(decide);
-    for gone in ["ci_scope", "git diff", "python", "linux="] {
-        assert!(!script.contains(gone), "the decide script holds {gone:?}");
-    }
-    // `gh` as a word of its own: `through` ends in the same two letters.
-    assert!(
-        !script
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-            .any(|word| word == "gh"),
-        "the decide script calls gh: {script}"
-    );
-    assert_eq!(
-        script.matches("matrix=").count(),
-        2,
-        "one assignment and one output line: {script}"
-    );
-    // The token and the pull request read served the classifier only.
-    assert_eq!(
-        at(targets, &["permissions"]),
-        Some(&Yaml::Map(vec![(
-            "contents".into(),
-            Yaml::Str("read".into())
-        )]))
-    );
-    let env: Vec<&str> = at(decide, &["env"])
-        .and_then(Yaml::map)
-        .expect("the decide env")
-        .iter()
-        .map(|(k, _)| k.as_str())
-        .collect();
-    assert_eq!(env, ["HEAD_REF"]);
-}
-
-/// The only Python a script of these workflows may start is the install of the package the
-/// remaining unittest step needs (AC-2).
-#[test]
-fn scope_the_four_workflows_run_python_only_to_install() {
-    let mut installs = 0;
-    for file in [CI, CANDIDATE, CANDIDATE_TARGET, AUDIT_GATE] {
+fn scope_no_workflow_script_runs_python() {
+    for file in [RELEASE, CANDIDATE_TARGET, AUDIT_GATE] {
         let (_, doc) = workflow(file);
         for (name, job) in jobs(&doc) {
             for step in steps(job) {
                 assert_ne!(word(step, &["shell"]), Some("python"), "{file} {name}");
                 for line in script_of(step).split('\n') {
                     let line = line.trim_start();
-                    if line.starts_with('#') || !line.contains("python") {
-                        continue;
-                    }
                     assert!(
-                        line.starts_with("python -m pip install "),
+                        line.starts_with('#') || !line.contains("python"),
                         "{file} {name}: {line}"
                     );
-                    installs += 1;
                 }
             }
         }
     }
-    assert_eq!(
-        installs, 2,
-        "ci.yml and candidate-target.yml install PyYAML"
-    );
 }
 
 #[test]
 fn scope_a_hidden_lone_cr_is_refused_by_this_loader() {
-    let (text, _) = workflow(CI);
+    let (text, _) = workflow(RELEASE);
     let at = text.find("jobs:\n").expect("a jobs key") + "jobs:".len();
     let line = text[..at].matches('\n').count() + 1;
     let broken = format!("{}\r{}", &text[..at], &text[at..].replacen('\n', "x\n", 1));
     assert_eq!(
-        load(CI, &broken).map(|_| ()),
-        Err(not_allowed(CI, line, '\r'))
+        load(RELEASE, &broken).map(|_| ()),
+        Err(not_allowed(RELEASE, line, '\r'))
     );
     // `read` refuses the same break on its own. The text this loader gives back for a CRLF
     // checkout is what shows that it reads through `file_text`.
-    assert_eq!(load(CI, &crlf(&text)).map(|(text, _)| text), Ok(text));
+    assert_eq!(load(RELEASE, &crlf(&text)).map(|(text, _)| text), Ok(text));
 }
 
 // --- candidate: the three-target verdict -----------------------------------------------------
@@ -689,91 +531,6 @@ fn candidate_a_summary_that_cannot_be_written_is_no_pass() {
         1,
         "cannot write GITHUB_STEP_SUMMARY (is a directory)",
     );
-}
-
-/// The real Verdict step, run as the runner runs it, with the built command.
-#[test]
-fn candidate_the_verdict_step_ends_with_the_verdict() {
-    let (_, doc) = workflow(CANDIDATE);
-    let verdict = step(job(&doc, "candidate"), "Verdict");
-    assert_eq!(
-        script_of(verdict),
-        "./target/debug/moai gate-candidate-summary"
-    );
-    assert_eq!(
-        word(verdict, &["env", "NEEDS"]),
-        Some("${{ toJSON(needs) }}")
-    );
-    let mut broken = all_good();
-    broken["linux-x86_64"]["result"] = json!("failure");
-    for (needs, code, word) in [
-        (all_good().to_string(), 0, "verdict: PASS"),
-        (broken.to_string(), 1, "verdict: FAIL"),
-        ("not json".to_string(), 1, "- NEEDS is not JSON"),
-    ] {
-        let dir = tempfile::TempDir::new().unwrap();
-        built_moai_in(dir.path());
-        let summary = dir.path().join("summary.md");
-        let out = run_step(
-            dir.path(),
-            verdict,
-            &[
-                ("NEEDS", &needs),
-                ("GITHUB_SHA", SHA),
-                ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
-            ],
-        );
-        assert_eq!(
-            out.status.code(),
-            Some(code),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let written = fs::read_to_string(summary).unwrap();
-        assert!(written.contains(word), "{written}");
-    }
-}
-
-/// A job that runs a verdict builds the command from the tree it checked out, with the toolchain,
-/// cache and time limit of the audit gate job.
-fn assert_builds_the_verdict(file: &str, name: &str, last: &str) {
-    let (_, doc) = workflow(file);
-    let verdict = job(&doc, name);
-    let (_, audit) = workflow(AUDIT_GATE);
-    let gate = job(&audit, "audit-gate");
-    let all = steps(verdict);
-    assert_eq!(
-        all.iter().map(step_name).collect::<Vec<_>>(),
-        [
-            "",
-            "Toolchain (rust-toolchain.toml)",
-            "Dependency cache (restore only)",
-            "Build the verdict command",
-            last,
-        ],
-        "{file} {name}"
-    );
-    assert!(word(&all[0], &["uses"]).is_some_and(|u| u.starts_with("actions/checkout@")));
-    assert!(at(&all[0], &["with", "ref"]).is_none());
-    for shared in [
-        "Toolchain (rust-toolchain.toml)",
-        "Dependency cache (restore only)",
-    ] {
-        assert_eq!(step(verdict, shared), step(gate, shared), "{file} {name}");
-    }
-    assert_eq!(
-        script_of(step(verdict, "Build the verdict command")),
-        "cargo build --locked --bin moai"
-    );
-    assert_eq!(
-        at(verdict, &["timeout-minutes"]),
-        at(gate, &["timeout-minutes"])
-    );
-}
-
-#[test]
-fn candidate_the_verdict_job_builds_the_command_from_its_checkout() {
-    assert_builds_the_verdict(CANDIDATE, "candidate", "Verdict");
 }
 
 // --- superseded: a cancelled push run --------------------------------------------------------
@@ -1335,404 +1092,6 @@ fn superseded_a_live_job_without_a_name_fails() {
     );
 }
 
-/// The real verdict step, run as the runner runs it, with the built command and a fake gh.
-#[test]
-fn superseded_the_verdict_step_writes_a_state_only_for_a_read_run() {
-    let (_, doc) = workflow(CI);
-    let verdict_job = job(&doc, "ci-verdict");
-    let verdict = step(verdict_job, "Superseded or failed");
-    assert_eq!(script_of(verdict), "./target/debug/moai gate-ci-superseded");
-    for (key, value) in [
-        ("EVENT", "${{ github.event_name }}"),
-        ("CHECK_RESULT", "${{ needs.check.result }}"),
-        ("GH_TOKEN", "${{ github.token }}"),
-    ] {
-        assert_eq!(word(verdict, &["env", key]), Some(value));
-    }
-    assert_eq!(word(verdict, &["id"]), Some("verdict"));
-    assert_eq!(
-        word(verdict_job, &["outputs", "state"]),
-        Some("${{ steps.verdict.outputs.state }}")
-    );
-    for (gh, code, state) in [
-        (FakeGh::recorded(), 0, "state=superseded\n"),
-        (FakeGh::new(), 2, ""),
-    ] {
-        let dir = tempfile::TempDir::new().unwrap();
-        built_moai_in(dir.path());
-        let output = dir.path().join("output.txt");
-        let summary = dir.path().join("summary.md");
-        let bin = gh.dir.path().join("gh");
-        let out = run_step(
-            dir.path(),
-            verdict,
-            &[
-                ("EVENT", "push"),
-                ("CHECK_RESULT", "cancelled"),
-                ("GITHUB_REPOSITORY", "owner/repo"),
-                ("GITHUB_RUN_ID", "111"),
-                ("GITHUB_RUN_ATTEMPT", "2"),
-                ("GITHUB_OUTPUT", output.to_str().unwrap()),
-                ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
-                ("MOAI_FORGE_GH_BIN", bin.to_str().unwrap()),
-            ],
-        );
-        assert_eq!(
-            out.status.code(),
-            Some(code),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        assert_eq!(fs::read_to_string(output).unwrap_or_default(), state);
-    }
-}
-
-#[test]
-fn superseded_the_verdict_job_builds_the_command_from_its_checkout() {
-    assert_builds_the_verdict(CI, "ci-verdict", "Superseded or failed");
-}
-
-// --- smoke: the harness step of the check job ------------------------------------------------
-
-const SMOKE: &str = "Smoke harness (install, update)";
-
-/// What the workflow text lacks of the smoke step, one phrase per part; empty when whole.
-fn smoke_problems(text: &str) -> Vec<&'static str> {
-    let (_, doc) = load(CI, text).unwrap_or_else(|e| panic!("{e}"));
-    let check = job(&doc, "check");
-    let all = steps(check);
-    let Some(own) = all.iter().position(|s| step_name(s) == SMOKE) else {
-        let elsewhere = jobs(&doc)
-            .iter()
-            .any(|(_, j)| steps(j).iter().any(|s| step_name(s) == SMOKE));
-        return vec![if elsewhere {
-            "smoke step is not in the check job"
-        } else {
-            "smoke step missing"
-        }];
-    };
-    let smoke = &all[own];
-    let run = script_of(smoke);
-    let mut found = Vec::new();
-    // "After the check set" is read by order, not by one step's name: a check set step comes
-    // before this one, and no later step is named so or names the check set script in any form.
-    let named = |s: &Yaml| step_name(s).starts_with("Check set");
-    let before = all[..own]
-        .iter()
-        .any(|s| named(s) || script_of(s).contains("bash tools/local_check.sh"));
-    let after = all[own + 1..]
-        .iter()
-        .any(|s| named(s) || script_of(s).contains("local_check.sh"));
-    if !before || after {
-        found.push("smoke step is not after the check set");
-    }
-    if word(smoke, &["if"]) != Some(FULL_ONLY) {
-        found.push("smoke step lacks the full-scope condition");
-    }
-    let build = run.find("cargo build --offline --locked --bin moai\n");
-    let harness = run.find("tools/smoke/run.sh");
-    if build.is_none() || harness.is_none() || build > harness {
-        found.push("smoke step lacks the build of moai before the harness");
-    }
-    if !run.contains("bin=\"${CARGO_TARGET_DIR:-target}/debug/moai\"\n") {
-        found.push("smoke step lacks the debug binary path");
-    }
-    if !run.contains("tools/smoke/run.sh \"$area\" --bin \"$bin\"") {
-        found.push("smoke step lacks --bin");
-    }
-    if !run.contains("for area in install update; do") {
-        found.push("smoke step lacks the areas install and update");
-    }
-    if !["$GITHUB_STEP_SUMMARY", "tail -n 1", "$code"]
-        .iter()
-        .all(|part| run.contains(part))
-    {
-        found.push("smoke step lacks the summary line");
-    }
-    if !["|| code=$?", "failed=1", "exit \"$failed\""]
-        .iter()
-        .all(|part| run.contains(part))
-    {
-        found.push("smoke step lacks the failing exit");
-    }
-    // A step that may fail without failing the job keeps the exit above from reaching the PR.
-    if smoke.get("continue-on-error").is_some() || check.get("continue-on-error").is_some() {
-        found.push("smoke step continues on error");
-    }
-    found
-}
-
-/// The real workflow, and the byte range of its smoke step inside it.
-fn smoke_text() -> (String, std::ops::Range<usize>) {
-    let (text, _) = workflow(CI);
-    let start = text
-        .find(&format!("      - name: {SMOKE}\n"))
-        .expect("the smoke step");
-    let last = "          exit \"$failed\"\n";
-    let end = start + text[start..].find(last).expect("the step's exit") + last.len();
-    (text, start..end)
-}
-
-/// The workflow with the one `old` of the smoke step as `new`.
-fn broken_smoke(old: &str, new: &str) -> String {
-    let (text, at) = smoke_text();
-    let step = &text[at.clone()];
-    assert_eq!(step.matches(old).count(), 1, "{old:?}");
-    format!(
-        "{}{}{}",
-        &text[..at.start],
-        step.replace(old, new),
-        &text[at.end..]
-    )
-}
-
-#[test]
-fn smoke_the_check_job_runs_the_harness_for_install_and_update() {
-    assert_eq!(smoke_problems(&workflow(CI).0), Vec::<&str>::new());
-}
-
-#[test]
-fn smoke_a_workflow_without_the_step_says_so_and_nothing_else() {
-    let text = broken_smoke(SMOKE, "Another step");
-    assert_eq!(smoke_problems(&text), ["smoke step missing"]);
-}
-
-#[test]
-fn smoke_the_step_in_another_job_is_not_the_check_job_step() {
-    let (text, at) = smoke_text();
-    // `windows-build` is the last job of the file, so the step appended is one of its steps.
-    let moved = format!("{}{}{}", &text[..at.start], &text[at.end..], &text[at]);
-    assert_eq!(
-        smoke_problems(&moved),
-        ["smoke step is not in the check job"]
-    );
-}
-
-#[test]
-fn smoke_the_step_before_the_check_set_is_refused() {
-    let (text, at) = smoke_text();
-    let rest = format!("{}{}", &text[..at.start], &text[at.end..]);
-    let set = "      - name: Check set\n";
-    assert_eq!(rest.matches(set).count(), 1);
-    let before = rest.replace(set, &format!("{}{set}", &text[at]));
-    assert_eq!(
-        smoke_problems(&before),
-        ["smoke step is not after the check set"]
-    );
-}
-
-#[test]
-fn smoke_the_place_is_read_by_order_not_by_one_name() {
-    let (text, at) = smoke_text();
-    let renamed = text.replace("      - name: Check set\n", "      - name: Bridge\n");
-    assert_ne!(renamed, text);
-    assert_eq!(smoke_problems(&renamed), Vec::<&str>::new());
-    for call in ["bash tools/local_check.sh", "cd tools && ./local_check.sh"] {
-        let late = format!(
-            "{}      - name: Late bridge\n        run: |\n          {call}\n{}",
-            &text[..at.end],
-            &text[at.end..]
-        );
-        assert_eq!(
-            smoke_problems(&late),
-            ["smoke step is not after the check set"],
-            "{call}"
-        );
-    }
-    let none = renamed.replace("bash tools/local_check.sh || failed=1", "true || failed=1");
-    assert_ne!(none, renamed);
-    assert_eq!(
-        smoke_problems(&none),
-        ["smoke step is not after the check set"]
-    );
-}
-
-#[test]
-fn smoke_continue_on_error_is_refused() {
-    let text = broken_smoke(
-        "        run: |\n",
-        "        continue-on-error: true\n        run: |\n",
-    );
-    assert_eq!(smoke_problems(&text), ["smoke step continues on error"]);
-}
-
-#[test]
-fn smoke_each_missing_part_is_named() {
-    for (old, new, problem) in [
-        (
-            "        if: ${{ env.CI_SCOPE == 'full' }}\n",
-            "",
-            "smoke step lacks the full-scope condition",
-        ),
-        (
-            "          cargo build --offline --locked --bin moai\n",
-            "",
-            "smoke step lacks the build of moai before the harness",
-        ),
-        (
-            "bin=\"${CARGO_TARGET_DIR:-target}/debug/moai\"",
-            "bin=\"target/release/moai\"",
-            "smoke step lacks the debug binary path",
-        ),
-        (" --bin \"$bin\"", "", "smoke step lacks --bin"),
-        (
-            "for area in install update; do",
-            "for area in install; do",
-            "smoke step lacks the areas install and update",
-        ),
-        (
-            ">> \"$GITHUB_STEP_SUMMARY\"",
-            ">> smoke.txt",
-            "smoke step lacks the summary line",
-        ),
-        (" || code=$?", "", "smoke step lacks the failing exit"),
-        ("failed=1", "failed=0", "smoke step lacks the failing exit"),
-    ] {
-        assert_eq!(
-            smoke_problems(&broken_smoke(old, new)),
-            [problem],
-            "{old:?}"
-        );
-    }
-    let (text, at) = smoke_text();
-    let no_exit = format!(
-        "{}{}",
-        &text[..at.end - "          exit \"$failed\"\n".len()],
-        &text[at.end..]
-    );
-    assert_eq!(
-        smoke_problems(&no_exit),
-        ["smoke step lacks the failing exit"]
-    );
-}
-
-#[test]
-fn smoke_the_build_after_the_harness_is_refused() {
-    let build = "          cargo build --offline --locked --bin moai\n";
-    let (text, at) = smoke_text();
-    let moved = format!("{}{build}", text[at.clone()].replace(build, ""));
-    let text = format!("{}{moved}{}", &text[..at.start], &text[at.end..]);
-    assert_eq!(
-        smoke_problems(&text),
-        ["smoke step lacks the build of moai before the harness"]
-    );
-}
-
-#[test]
-fn smoke_the_step_comes_after_the_dependency_cache() {
-    let (_, doc) = workflow(CI);
-    let names: Vec<&str> = steps(job(&doc, "check")).iter().map(step_name).collect();
-    let at = |name: &str| names.iter().position(|n| *n == name);
-    let (cache, smoke) = (at("Dependency cache"), at(SMOKE));
-    assert!(
-        cache.is_some() && smoke.is_some() && cache < smoke,
-        "{names:?}"
-    );
-}
-
-/// Runs the smoke step of `text` with a fake `cargo` and a fake `tools/smoke/run.sh` in a
-/// temporary folder; the areas of `failing` fail. Returns the exit, the calls and the summary.
-fn run_smoke(text: &str, failing: &str) -> (Option<i32>, Vec<String>, Vec<String>) {
-    let (_, doc) = load(CI, text).unwrap_or_else(|e| panic!("{e}"));
-    let smoke = step(job(&doc, "check"), SMOKE);
-    let dir = tempfile::TempDir::new().unwrap();
-    let calls = dir.path().join("calls.txt");
-    fs::create_dir_all(dir.path().join("bin")).unwrap();
-    fs::create_dir_all(dir.path().join("tools/smoke")).unwrap();
-    common::write_executable(
-        &dir.path().join("bin/cargo"),
-        "#!/bin/sh\necho \"cargo $*\" >> \"$CALLS\"\n",
-    );
-    common::write_executable(
-        &dir.path().join("tools/smoke/run.sh"),
-        "#!/bin/bash\necho \"$*\" >> \"$CALLS\"\ncase \" $FAIL_AREAS \" in\n  *\" $1 \"*) echo \"smoke: $1 fail steps=2 (fake)\"; exit 1 ;;\nesac\necho \"smoke: $1 pass steps=4 (fake)\"\n",
-    );
-    let summary = dir.path().join("summary.md");
-    let out = run_step(
-        dir.path(),
-        smoke,
-        &[
-            ("CALLS", calls.to_str().unwrap()),
-            ("FAIL_AREAS", failing),
-            ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
-        ],
-    );
-    let lines = |path: &Path| {
-        fs::read_to_string(path)
-            .unwrap_or_default()
-            .split_terminator('\n')
-            .map(str::to_string)
-            .collect()
-    };
-    (out.status.code(), lines(&calls), lines(&summary))
-}
-
-/// Both areas run whatever the first one does, the exit is 1 when any area failed, and each has
-/// one summary line.
-fn assert_smoke_run(failing: &str, code: i32) {
-    let (exit, calls, summary) = run_smoke(&workflow(CI).0, failing);
-    assert_eq!(exit, Some(code), "{calls:?} {summary:?}");
-    assert_eq!(
-        calls,
-        [
-            "cargo build --offline --locked --bin moai",
-            "install --bin target/debug/moai",
-            "update --bin target/debug/moai",
-        ]
-    );
-    let expected: Vec<String> = ["install", "update"]
-        .iter()
-        .map(|area| {
-            let (code, word, count) = if failing.split(' ').any(|f| f == *area) {
-                (1, "fail", 2)
-            } else {
-                (0, "pass", 4)
-            };
-            format!("- smoke {area}: exit {code} · `smoke: {area} {word} steps={count} (fake)`")
-        })
-        .collect();
-    assert_eq!(summary, expected);
-}
-
-#[test]
-fn smoke_both_areas_passing_exits_zero() {
-    assert_smoke_run("", 0);
-}
-
-#[test]
-fn smoke_a_failing_first_area_still_runs_the_second_and_exits_one() {
-    assert_smoke_run("install", 1);
-}
-
-#[test]
-fn smoke_a_failing_second_area_exits_one() {
-    assert_smoke_run("update", 1);
-}
-
-#[test]
-fn smoke_both_areas_failing_exits_one() {
-    assert_smoke_run("install update", 1);
-}
-
-/// The reading cannot tell `|| failed=1` from `|| { failed=1; break; }`; the run can.
-#[test]
-fn smoke_a_break_after_a_failure_is_seen_by_the_run() {
-    let text = broken_smoke(
-        "[ \"$code\" -eq 0 ] || failed=1",
-        "[ \"$code\" -eq 0 ] || { failed=1; break; }",
-    );
-    assert_eq!(smoke_problems(&text), Vec::<&str>::new());
-    let (exit, calls, _) = run_smoke(&text, "install");
-    assert_eq!(exit, Some(1));
-    assert_eq!(
-        calls,
-        [
-            "cargo build --offline --locked --bin moai",
-            "install --bin target/debug/moai",
-        ]
-    );
-}
-
 // --- gate: the checker lists -----------------------------------------------------------------
 
 const NEW_SOURCES: [&str; 4] = [
@@ -1742,11 +1101,13 @@ const NEW_SOURCES: [&str; 4] = [
     "src/ops/gate_candidate_summary.rs",
 ];
 
-/// The lists as they were before this change: nothing may leave them.
+/// The lists as they were before the swap: the protected list's tools/check_guard.py entry
+/// was replaced by src/check_guard.rs (SPEC-20261210-rust-check-guard D-2), and nothing may
+/// leave the list silently.
 const PROTECTED_BEFORE: [&str; 16] = [
     ".github/workflows/**",
     "tools/ci_scope.py",
-    "tools/check_guard.py",
+    "src/check_guard.rs",
     "tools/protected_checks.json",
     "src/gate*.rs",
     "src/test_weakening.rs",
@@ -1863,4 +1224,448 @@ fn gate_the_checker_lists_keep_their_entries() {
         );
     }
     assert!(moai_cli::gate::TIER2_PREFIXES.contains(&"tools/ci_scope.py"));
+}
+
+// --- release check limits and the runner environment step -------------------------------------
+// SPEC-20261208-release-check-macos-limit: the macOS check gets 90 minutes (the Windows check
+// follows it by SPEC-20261209-release-install-archives, revision 2), and every target prints the
+// same four environment values right after the checkout of the pinned commit.
+
+/// The `timeout` the release workflow gives each target check, and the build job's limit: all
+/// three target checks get 90 minutes (macOS by SPEC-20261208-release-check-macos-limit, Windows
+/// by SPEC-20261209-release-install-archives revision 2, and Linux raised to match by card C-917
+/// after release run 48398445067's Linux check job hit the 30-minute limit mid-set).
+#[test]
+fn release_gives_the_macos_and_windows_checks_ninety_minutes() {
+    let (_, doc) = workflow(RELEASE);
+    let job = |name: &str| {
+        jobs(&doc)
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, job)| job)
+            .unwrap_or_else(|| panic!("release.yml has no job {name}"))
+    };
+    for (name, minutes) in [
+        ("check-linux-x86_64", 90),
+        ("check-macos-arm64", 90),
+        ("check-windows-x86_64", 90),
+    ] {
+        assert_eq!(
+            at(job(name), &["with", "timeout"]),
+            Some(&Yaml::Int(minutes)),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        at(job("build"), &["timeout-minutes"]),
+        Some(&Yaml::Int(45)),
+        "the build job keeps its limit"
+    );
+}
+
+/// The `Runner environment` step of the reusable check workflow and what its script prints.
+fn environment_script() -> String {
+    let (_, doc) = workflow(CANDIDATE_TARGET);
+    let (_, job) = jobs(&doc)
+        .iter()
+        .find(|(n, _)| n == "check")
+        .expect("candidate-target.yml has a check job");
+    let names: Vec<&str> = steps(job)
+        .iter()
+        .map(|s| word(s, &["name"]).unwrap_or(""))
+        .collect();
+    let pinned = names
+        .iter()
+        .position(|n| *n == "Checked out the pinned commit")
+        .expect("the pinned checkout step");
+    assert_eq!(
+        names.get(pinned + 1),
+        Some(&"Runner environment"),
+        "the environment step follows the pinned checkout: {names:?}"
+    );
+    let script = script_of(&steps(job)[pinned + 1]).to_string();
+    assert!(
+        !script.contains("${{"),
+        "no expression inside a run script: {script}"
+    );
+    script
+}
+
+/// Run the script under bash as the runner would, for one `RUNNER_OS`, with a PATH that holds
+/// no program at all, so every read falls back to `unavailable`.
+fn run_environment(script: &str, os: &str, path: &Path) -> (Option<i32>, String) {
+    let out = Command::new("/bin/bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", script])
+        .current_dir(path)
+        .clean_env()
+        .env("PATH", path)
+        .env("RUNNER_OS", os)
+        .env("NUMBER_OF_PROCESSORS", "8")
+        .output()
+        .expect("run bash");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn the_runner_environment_step_prints_four_values_and_never_fails() {
+    let script = environment_script();
+    let dir = tempfile::TempDir::new().unwrap();
+    for os in ["Linux", "macOS", "Windows", "Other"] {
+        let (code, stdout) = run_environment(&script, os, dir.path());
+        assert_eq!(code, Some(0), "{os}: {stdout}");
+        assert!(stdout.contains("git path: unavailable"), "{os}: {stdout}");
+        assert!(
+            stdout.contains("git version: unavailable"),
+            "{os}: {stdout}"
+        );
+        assert!(
+            stdout.contains("disk free of the workspace:\nunavailable"),
+            "{os}: {stdout}"
+        );
+        let cores = if os == "Windows" { "8" } else { "unavailable" };
+        assert!(
+            stdout.contains(&format!("logical cores: {cores}\n")),
+            "{os}: {stdout}"
+        );
+    }
+}
+
+// --- candidate.yml: the card check of a lane's pushed head (SPEC-20261210-card-check-actions) --
+
+const CANDIDATE: &str = ".github/workflows/candidate.yml";
+
+fn candidate_job() -> Yaml {
+    let (_, doc) = workflow(CANDIDATE);
+    let all = jobs(&doc);
+    assert_eq!(all.len(), 1, "candidate.yml has one job");
+    all[0].1.clone()
+}
+
+#[test]
+fn candidate_runs_on_candidate_pushes_only_and_carries_the_contract_name() {
+    let (text, doc) = workflow(CANDIDATE);
+    assert_eq!(
+        word(&doc, &["name"]),
+        Some(moai_cli::card::ci_check::WORKFLOW_NAME),
+        "the run name is the contract with `card ci-check`"
+    );
+    let on = doc.get("on").expect("an `on` key");
+    assert_eq!(on.map().map(<[_]>::len), Some(1), "one trigger: {on:?}");
+    let branches: Vec<&str> = at(on, &["push", "branches"])
+        .and_then(Yaml::seq)
+        .expect("push branches")
+        .iter()
+        .filter_map(Yaml::str)
+        .collect();
+    assert_eq!(branches, ["candidate/**"]);
+    assert!(
+        doc.get("concurrency").is_none() && candidate_job().get("concurrency").is_none(),
+        "a newer push never cancels an older run"
+    );
+    assert!(!text.contains("pull_request"), "no pull request trigger");
+    assert_eq!(word(&doc, &["permissions", "contents"]), Some("read"));
+    let job = candidate_job();
+    assert_eq!(word(&job, &["runs-on"]), Some("ubuntu-24.04"));
+}
+
+#[test]
+fn candidate_keeps_the_file_rules_of_the_other_workflows() {
+    let job = candidate_job();
+    for step in steps(&job) {
+        let script = script_of(step);
+        assert!(
+            !script.contains("${{"),
+            "no expression inside a run script: {script}"
+        );
+        if let Some(uses) = word(step, &["uses"]) {
+            let (_, pin) = uses.split_once('@').expect("a pinned action");
+            assert!(
+                pin.len() == 40 && pin.chars().all(|c| c.is_ascii_hexdigit()),
+                "pinned to a full commit: {uses}"
+            );
+        }
+    }
+}
+
+#[test]
+fn candidate_runs_the_card_check_and_keeps_the_receipt_whatever_it_answered() {
+    let job = candidate_job();
+    let all = steps(&job);
+    let check = all
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Card check"))
+        .expect("a Card check step");
+    assert!(
+        script_of(check).contains("check affected --card \"${BASE}..${HEAD_SHA}\""),
+        "{}",
+        script_of(check)
+    );
+    let upload = all
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Card check receipt"))
+        .expect("a receipt step");
+    assert_eq!(word(upload, &["with", "name"]), Some("card-check"));
+    assert_eq!(
+        word(upload, &["if"]),
+        Some("${{ always() }}"),
+        "the receipt is kept after a FAIL too"
+    );
+    assert_eq!(
+        word(upload, &["with", "path"]),
+        Some("target/check-affected-*/")
+    );
+}
+
+/// The range script, run as the runner would with a real throwaway repository: the branch name
+/// names the head and the range start, and the script answers their full ids.
+#[test]
+fn candidate_reads_the_range_from_the_branch_name() {
+    check_range_step(&candidate_job(), "candidate/");
+}
+
+/// The range step of a candidate workflow's job, run with branch names that start with `prefix`.
+fn check_range_step(job: &Yaml, prefix: &str) {
+    let script = steps(job)
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Range from the branch name"))
+        .map(|s| script_of(s).to_string())
+        .expect("the range step");
+    let dir = tempfile::TempDir::new().unwrap();
+    let git = |args: &[&str]| -> String {
+        let out = common::git::command()
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .current_dir(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let run = |branch: &str, pushed: &str| -> (Option<i32>, String) {
+        let out_file = dir.path().join("github-output");
+        let _ = fs::remove_file(&out_file);
+        let out = Command::new("/bin/bash")
+            .args(["--noprofile", "--norc", "-c", &script])
+            .current_dir(dir.path())
+            .clean_env()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("BRANCH", branch)
+            .env("PUSHED", pushed)
+            .env("GITHUB_OUTPUT", &out_file)
+            .output()
+            .expect("run bash");
+        (
+            out.status.code(),
+            fs::read_to_string(&out_file).unwrap_or_default(),
+        )
+    };
+    let name = format!("{prefix}C-9-{}-from-{}", &head[..12], &base[..12]);
+    let (code, answer) = run(&name, &head);
+    assert_eq!(code, Some(0), "{answer}");
+    assert!(answer.contains(&format!("base={base}\n")), "{answer}");
+    assert!(answer.contains(&format!("head={head}\n")), "{answer}");
+    // A name that names another head, no range start, or a start that is no ancestor is refused.
+    let other = format!("{prefix}C-9-{}-from-{}", &base[..12], &base[..12]);
+    assert_ne!(run(&other, &head).0, Some(0), "another head");
+    assert_ne!(
+        run(&format!("{prefix}C-9-nofrom"), &head).0,
+        Some(0),
+        "no range start"
+    );
+    assert_ne!(
+        run(&name, &base).0,
+        Some(0),
+        "the push is not the named head"
+    );
+    // A range start that is no ancestor of the pushed head: a side commit cut from the base.
+    git(&["checkout", "-q", "-b", "side", &base]);
+    git(&["commit", "-q", "--allow-empty", "-m", "side"]);
+    let side = git(&["rev-parse", "HEAD"]);
+    let sideways = format!("{prefix}C-9-{}-from-{}", &side[..12], &head[..12]);
+    assert_ne!(
+        run(&sideways, &side).0,
+        Some(0),
+        "the start is not an ancestor"
+    );
+}
+
+// --- candidate-os.yml: the card check on Windows and macOS (SPEC-20261211-candidate-os-check) --
+
+const CANDIDATE_OS: &str = ".github/workflows/candidate-os.yml";
+
+fn candidate_os_job() -> Yaml {
+    let (_, doc) = workflow(CANDIDATE_OS);
+    let all = jobs(&doc);
+    assert_eq!(all.len(), 1, "candidate-os.yml has one job");
+    all[0].1.clone()
+}
+
+/// The strings of a sequence at `path`.
+fn strings<'a>(value: &'a Yaml, path: &[&str]) -> Vec<&'a str> {
+    at(value, path)
+        .and_then(Yaml::seq)
+        .unwrap_or_else(|| panic!("a sequence at {path:?}"))
+        .iter()
+        .filter_map(Yaml::str)
+        .collect()
+}
+
+/// REQ-1, REQ-10: the one trigger is a push of `candidate/os-**`, the run name is the contract
+/// with `card ci-check --os`, there is no `concurrency`, and the token is read-only.
+#[test]
+fn candidate_os_runs_on_candidate_os_pushes_only_and_carries_the_contract_name() {
+    let (text, doc) = workflow(CANDIDATE_OS);
+    assert_eq!(
+        word(&doc, &["name"]),
+        Some(moai_cli::card::ci_check_os::OS_WORKFLOW_NAME),
+        "the run name is the contract with `card ci-check --os`"
+    );
+    assert_ne!(
+        moai_cli::card::ci_check_os::OS_WORKFLOW_NAME,
+        moai_cli::card::ci_check::WORKFLOW_NAME,
+        "the two workflows never take each other's run"
+    );
+    let on = doc.get("on").expect("an `on` key");
+    assert_eq!(on.map().map(<[_]>::len), Some(1), "one trigger: {on:?}");
+    assert_eq!(strings(on, &["push", "branches"]), ["candidate/os-**"]);
+    assert!(
+        doc.get("concurrency").is_none() && candidate_os_job().get("concurrency").is_none(),
+        "a newer push never cancels an older run"
+    );
+    assert!(!text.contains("pull_request"), "no pull request trigger");
+    assert_eq!(word(&doc, &["permissions", "contents"]), Some("read"));
+    assert_eq!(
+        word(&candidate_os_job(), &["permissions", "contents"]),
+        Some("read")
+    );
+    assert_eq!(
+        moai_cli::card::ci_check_os::OS_WORKFLOW_FILE,
+        CANDIDATE_OS,
+        "the file the command looks for in the pushed tree"
+    );
+}
+
+/// REQ-10: no expression inside a `run:` script and every `uses` pinned to a full commit.
+#[test]
+fn candidate_os_keeps_the_file_rules_of_the_other_workflows() {
+    let job = candidate_os_job();
+    for step in steps(&job) {
+        let script = script_of(step);
+        assert!(
+            !script.contains("${{"),
+            "no expression inside a run script: {script}"
+        );
+        if let Some(uses) = word(step, &["uses"]) {
+            let (_, pin) = uses.split_once('@').expect("a pinned action");
+            assert!(
+                pin.len() == 40 && pin.chars().all(|c| c.is_ascii_hexdigit()),
+                "pinned to a full commit: {uses}"
+            );
+        }
+    }
+}
+
+/// REQ-1, REQ-3: both runners, both sides; the artifact names are the ones the command reads.
+#[test]
+fn candidate_os_runs_both_sides_on_both_runners_and_names_the_artifacts_the_command_reads() {
+    let job = candidate_os_job();
+    let matrix = at(&job, &["strategy", "matrix"]).expect("a matrix");
+    assert_eq!(strings(matrix, &["side"]), ["head", "base"]);
+    let os: Vec<&str> = strings(matrix, &["os"]);
+    use moai_cli::card::ci_check_os::OsKind;
+    assert_eq!(os, [OsKind::Windows.word(), OsKind::Macos.word()]);
+    let runners: Vec<(&str, &str)> = at(matrix, &["include"])
+        .and_then(Yaml::seq)
+        .expect("include entries")
+        .iter()
+        .map(|e| (word(e, &["os"]).unwrap(), word(e, &["runner"]).unwrap()))
+        .collect();
+    assert_eq!(
+        runners,
+        [("windows", "windows-2025"), ("macos", "macos-15")],
+        "the runner labels of the release"
+    );
+    assert_eq!(word(&job, &["runs-on"]), Some("${{ matrix.runner }}"));
+    // The upload name is `os-<os>-<side>`, the artifact name `OsKind::artifact` reads.
+    let all = steps(&job);
+    let upload = all
+        .iter()
+        .find(|s| word(s, &["name"]) == Some("Card check logs"))
+        .expect("the log upload step");
+    assert_eq!(
+        word(upload, &["with", "name"]),
+        Some("os-${{ matrix.os }}-${{ matrix.side }}")
+    );
+    assert_eq!(OsKind::Windows.artifact("head"), "os-windows-head");
+    assert_eq!(OsKind::Macos.artifact("base"), "os-macos-base");
+    assert_eq!(
+        word(upload, &["if"]),
+        Some("${{ always() }}"),
+        "the logs are kept after a FAIL too"
+    );
+    assert_eq!(
+        word(upload, &["with", "path"]),
+        Some("target/check-affected-*/")
+    );
+}
+
+/// REQ-3: the base side moves to the base tree before the check and runs the same program.
+#[test]
+fn candidate_os_runs_the_same_card_check_on_the_base_tree() {
+    let job = candidate_os_job();
+    let all = steps(&job);
+    let position = |name: &str| {
+        all.iter()
+            .position(|s| word(s, &["name"]) == Some(name))
+            .unwrap_or_else(|| panic!("a step named {name}"))
+    };
+    let (build, to_base, check) = (
+        position("Build moai"),
+        position("Move to the base tree"),
+        position("Card check"),
+    );
+    assert!(
+        build < to_base && to_base < check,
+        "the program is built from the head tree before the base tree is checked out"
+    );
+    assert_eq!(
+        word(&all[to_base], &["if"]),
+        Some("${{ matrix.side == 'base' }}")
+    );
+    assert!(
+        script_of(&all[to_base]).contains("git checkout --detach \"$BASE\""),
+        "{}",
+        script_of(&all[to_base])
+    );
+    assert!(
+        script_of(&all[check]).contains("\"$BIN\" check affected --card \"${BASE}..${HEAD_SHA}\""),
+        "{}",
+        script_of(&all[check])
+    );
+    assert!(
+        script_of(&all[build]).contains("moai-bin"),
+        "the built program is copied out of target/ so the base build never replaces it"
+    );
+}
+
+/// AC-2: the range step reads the range from the branch name and refuses a name whose head or
+/// range start does not match.
+#[test]
+fn candidate_os_reads_the_range_from_the_branch_name() {
+    check_range_step(&candidate_os_job(), "candidate/os-");
 }

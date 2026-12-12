@@ -285,7 +285,7 @@ fn git(dir: &Path) -> Command {
 /// `literal: false` lets a pathspec carry magic (`:(exclude)`); only fixed strings of this
 /// module may be passed that way, never a caller's text.
 fn git_with(dir: &Path, literal: bool) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     if literal {
         cmd.arg("--literal-pathspecs");
     }

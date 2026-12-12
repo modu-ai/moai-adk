@@ -81,7 +81,7 @@ fn run(exe: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home)
@@ -396,7 +396,7 @@ fn run_env(exe: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
     Command::new(exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .envs(env.iter().copied())
@@ -690,7 +690,6 @@ fn screen_facts_ac1_only_a_visible_change_opens_the_model_step() {
         ("style_result", json!({"state": "applied"})),
         ("bin_names_result", json!({"state": "applied"})),
         ("hooks_result", json!({"state": "partial"})),
-        ("extra_skills_result", json!({"state": "applied"})),
         ("keys_result", json!({"state": "applied"})),
     ] {
         let v = applied_with(json!({ key: state.clone() }));
@@ -1160,7 +1159,7 @@ fn run_stdin(exe: &Path, home: &Path, args: &[&str], stdin: &Value) -> Output {
     let mut child = Command::new(exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home)

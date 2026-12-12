@@ -86,7 +86,11 @@ struct Fixture {
 impl Fixture {
     fn new(conflict: bool, attributes: bool) -> Self {
         let dir = tempfile::TempDir::new().unwrap();
-        let base = fs::canonicalize(dir.path()).unwrap();
+        // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the
+        // verbatim form as a command argument, so the fixture strips it (a no-op on unix).
+        let base = PathBuf::from(common::git::plain(
+            &fs::canonicalize(dir.path()).unwrap().to_string_lossy(),
+        ));
         let project = base.join("project");
         let home = base.join("home");
         let tmp = base.join("tmp");
@@ -356,14 +360,53 @@ fn manual_commit_tree_hunk_is_delta_and_preserves_dirty_source_and_object_databa
     assert_eq!(r["conflicted_files"], json!([]));
 }
 
+// SPEC-20261211-audit-delta-parents AC-2/D-1: the committed parent order stays in the
+// report exactly as committed, and [tip, pass_head] alone is no longer a refusal.
 #[test]
-fn reversed_actual_parents_are_preserved_and_refused_without_replay() {
+fn reversed_actual_parents_are_preserved_and_accepted_without_refusal() {
     let fx = Fixture::new(false, false);
     let clean = fx.clean_merge();
     let tree = git(&fx.project, &["rev-parse", &format!("{clean}^{{tree}}")]);
     let head = fx.commit_tree(&tree, &[&fx.tip, &fx.pass]);
+    let r = fx.report(&fx.project, &head, 0, "pure_merge");
+    assert_eq!(r["actual_parents"], json!([fx.tip, fx.pass]));
+    assert_eq!(r["replayed_tree"], r["actual_tree"]);
+    assert_eq!(r["replay_exit"], 0);
+    assert_eq!(r["refusal"], Value::Null);
+}
+
+// SPEC-20261211-audit-delta-parents AC-1: `card land` joins with the tip as the first
+// parent (src/card/land.rs), so that order passes the parent check the same way.
+#[test]
+fn card_land_join_order_tip_first_pass_head_second_passes_the_parent_check() {
+    let fx = Fixture::new(false, false);
+    let expected = fx.automatic_tree_without_writing();
+    let clean = fx.clean_merge();
+    let tree = git(&fx.project, &["rev-parse", &format!("{clean}^{{tree}}")]);
+    let head = fx.commit_tree(&tree, &[&fx.tip, &fx.pass]);
+    let r = fx.report(&fx.project, &head, 0, "pure_merge");
+    assert_eq!(r["actual_parents"], json!([fx.tip, fx.pass]));
+    assert_eq!(r["actual_tree"], expected);
+    assert_eq!(r["replayed_tree"], expected);
+    assert_eq!(r["replay_exit"], 0);
+    assert_eq!(r["refusal"], Value::Null);
+}
+
+// SPEC-20261211-audit-delta-parents AC-3: a stranger parent stays refused even when the
+// other slot matches one of the two, in both slots.
+#[test]
+fn one_matching_parent_and_a_stranger_are_still_refused_as_parent_mismatch() {
+    let fx = Fixture::new(false, false);
+    let tree = git(
+        &fx.project,
+        &["rev-parse", &format!("{}^{{tree}}", fx.pass)],
+    );
+    let head = fx.commit_tree(&tree, &[&fx.pass, &fx.root]);
     let r = fx.report(&fx.project, &head, 1, "refused");
-    assert_refused(&r, &[&fx.tip, &fx.pass], "parent_mismatch");
+    assert_refused(&r, &[&fx.pass, &fx.root], "parent_mismatch");
+    let head = fx.commit_tree(&tree, &[&fx.tip, &fx.root]);
+    let r = fx.report(&fx.project, &head, 1, "refused");
+    assert_refused(&r, &[&fx.tip, &fx.root], "parent_mismatch");
 }
 
 #[test]

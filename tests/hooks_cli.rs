@@ -33,6 +33,62 @@ fn plan_apply(root: &Path, host: &str) -> (Value, Value) {
     (plan, applied)
 }
 
+/// What the preview of a hook set tells a person about each command it would install, and
+/// where those commands appear in the help: every entry of `hooks` (the plan) and of
+/// `hooks_generated` (the apply) carries its own one-line `does`; the three commands the host
+/// runs (`hook-dispatch`, `claim-verify`, `hook-receipt`) stay out of the root help, which lists
+/// what a person types, and `help --all` lists them.
+#[test]
+fn the_hooks_preview_says_what_each_command_does_and_the_root_help_keeps_them_out() {
+    let p = project();
+    let (plan, applied) = plan_apply(p.path(), "claude");
+    for (name, list) in [
+        ("hooks", &plan["hooks"]),
+        ("hooks_generated", &applied["hooks_generated"]),
+    ] {
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), 4, "{name}");
+        let mut lines = std::collections::BTreeSet::new();
+        for hook in list {
+            let does = hook["does"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name}: no `does` in {hook}"));
+            assert!(
+                !does.is_empty() && !does.contains('\n') && does.chars().count() <= 120,
+                "{name}: `does` is not one short line: {does:?}"
+            );
+            lines.insert(does.to_string());
+        }
+        assert_eq!(
+            lines.len(),
+            4,
+            "{name}: two commands share one line: {lines:?}"
+        );
+    }
+    // The line is for the preview only: the written settings carry the handler, not the line.
+    let settings = read_json(&p.path().join(".claude/settings.json"));
+    assert!(
+        !settings["hooks"].to_string().contains("\"does\""),
+        "the settings file carries a preview field"
+    );
+    for word in ["hook-dispatch", "claim-verify", "hook-receipt"] {
+        let shown_in_root = moai_cli::help::GROUPS
+            .iter()
+            .flat_map(|g| g.commands.iter())
+            .find(|(w, _)| *w == word)
+            .map(|(_, shown)| *shown);
+        assert_eq!(
+            shown_in_root,
+            Some(false),
+            "{word} is in the root help, or in no group"
+        );
+        assert!(
+            moai_cli::help::group_of(word).is_some(),
+            "{word} is not in `help --all`"
+        );
+    }
+}
+
 /// AC-1 (Claude): plan writes nothing, apply writes `hooks` and the receipt, re-plan is a no-op.
 #[test]
 fn claude_plan_apply_replan_is_noop() {
@@ -440,7 +496,7 @@ fn cli(args: &[&str], cwd: &Path, home: &Path, stdin: &[u8]) -> (i32, Value) {
         .env("HOME", home)
         // A PATH with no `moai`: the gate (#3004 P4-2) reads the PATH, and the machine's own
         // `moai` must not decide this test.
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1382,8 +1438,35 @@ fn mixed_line_merge_writes_nothing_for_a_refused_line() {
 
 // ---- SPEC-20261125-preflight-safe-force-push: two force pushes that overwrite nothing ----------
 
+/// `path` as one shell word that the hook's command reader keeps as written. The reader removes
+/// backslashes the way a POSIX shell does, so a Windows path typed on a command line is spelled
+/// plain with forward slashes (`\\?\C:\x\y` as `C:/x/y`), which is also how the shell the hooks
+/// guard would read it. Elsewhere the path is that word already.
+fn shell_path(path: &Path) -> String {
+    let text = path.to_str().unwrap();
+    if cfg!(windows) {
+        text.strip_prefix(r"\\?\")
+            .unwrap_or(text)
+            .replace('\\', "/")
+    } else {
+        text.to_string()
+    }
+}
+
+/// The `file://` URL of a [`shell_path`] word: `file:///srv/x.git`, and `file:///C:/x/y.git` for a
+/// drive path (a `file://` URL carries a third slash before the drive letter).
+fn file_url(shell_path: &str) -> String {
+    if shell_path.starts_with('/') {
+        format!("file://{shell_path}")
+    } else {
+        format!("file:///{shell_path}")
+    }
+}
+
 /// A temporary work tree `repo` (a real `git init`, so remote names resolve) next to a bare
-/// repository on this computer; returns the temporary folder, the work tree and the bare path.
+/// repository on this computer; returns the temporary folder, the work tree and the bare path as
+/// a shell word ([`shell_path`]). The remote `loc` keeps the path as the file system spells it
+/// (on Windows the verbatim `\\?\C:\…` form), so its push URL is judged in that form.
 fn push_repo() -> (tempfile::TempDir, std::path::PathBuf, String) {
     let tmp = tempfile::TempDir::new().unwrap();
     let base = fs::canonicalize(tmp.path()).unwrap();
@@ -1393,8 +1476,8 @@ fn push_repo() -> (tempfile::TempDir, std::path::PathBuf, String) {
     let git = common::git::git_ok;
     git(&base, &["init", "-q", "--bare", "bare.git"]);
     git(&repo, &["init", "-q"]);
-    let bare = bare.to_str().unwrap().to_string();
-    git(&repo, &["remote", "add", "loc", &bare]);
+    git(&repo, &["remote", "add", "loc", bare.to_str().unwrap()]);
+    let bare = shell_path(&bare);
     git(
         &repo,
         &["remote", "add", "net", "https://example.invalid/x.git"],
@@ -1417,7 +1500,7 @@ fn safe_force_push_is_not_asked_and_the_rest_is_as_before() {
         format!("git push --force {bare} feature"),
         format!("git push {bare} +feature"),
         "git push -f ../bare.git feature".to_string(),
-        format!("git push -f file://{bare} feature"),
+        format!("git push -f {} feature", file_url(&bare)),
     ] {
         assert_eq!(answer(&command), "", "asked: {command}");
     }
@@ -1759,6 +1842,111 @@ fn force_push_decisions_are_unchanged() {
     }
 }
 
+/// SPEC-20261210-windows-hook-verdicts REQ-1 (AC-3): the force-push remote judgment reads a
+/// Windows push URL as a place on this computer when it is a drive path, plain or verbatim, and
+/// only where the platform reads such a word as a path (`windows`); a share (UNC, verbatim or
+/// not) is another computer. The forms that were local before stay local on both.
+#[test]
+fn local_url_normalization_reads_windows_drive_forms_only_on_windows() {
+    use moai_cli::hook_guards::is_local_url_on;
+    for url in [
+        r"C:\work\bare.git",
+        "C:/work/bare.git",
+        r"c:\work\bare.git",
+        r"\\?\C:\work\bare.git",
+        r"\\?\c:\work/bare.git",
+    ] {
+        assert!(is_local_url_on(url, true), "windows: {url}");
+        assert!(!is_local_url_on(url, false), "elsewhere: {url}");
+    }
+    for url in [
+        // A share is another computer, verbatim or not.
+        r"\\srv\share\x.git",
+        r"\\?\UNC\srv\share\x.git",
+        "//srv/share/x.git",
+        // A drive letter needs its separator; one letter only; the prefix alone names nothing.
+        "C:x.git",
+        "CC:/x.git",
+        "C:",
+        r"\\?\x.git",
+        r"\\?\C:",
+        // The network forms.
+        "~/x.git",
+        "git@example.invalid:x.git",
+        "example.invalid:x.git",
+        "https://example.invalid/x.git",
+        "file://example.invalid/x.git",
+        "",
+    ] {
+        for windows in [true, false] {
+            assert!(!is_local_url_on(url, windows), "windows={windows}: {url}");
+        }
+    }
+    for url in [
+        "/srv/x.git",
+        "./x.git",
+        "../x.git",
+        "file:///srv/x.git",
+        "file://localhost/srv/x.git",
+        "file:///C:/work/bare.git",
+    ] {
+        for windows in [true, false] {
+            assert!(is_local_url_on(url, windows), "windows={windows}: {url}");
+        }
+    }
+}
+
+/// SPEC-20261210-windows-hook-verdicts REQ-2 (AC-3): a command word with the verbatim prefix
+/// reads as its plain path where the platform has that prefix, so the locked-folder match sees
+/// the same word whatever the spelling; elsewhere a word is read as written, and a plain word
+/// never changes.
+#[test]
+fn path_word_normalization_strips_the_verbatim_prefix_on_windows_only() {
+    use moai_cli::hook_guards::plain_path_word;
+    assert_eq!(plain_path_word(r"\\?\C:\w\tests", true), r"C:\w\tests");
+    assert_eq!(
+        plain_path_word(r"\\?\UNC\srv\sh\tests", true),
+        r"\\srv\sh\tests"
+    );
+    assert_eq!(plain_path_word(r"C:\w\tests", true), r"C:\w\tests");
+    assert_eq!(plain_path_word("C:/w/tests", true), "C:/w/tests");
+    assert_eq!(
+        plain_path_word("tests/locked_test.rs", true),
+        "tests/locked_test.rs"
+    );
+    assert_eq!(plain_path_word("/srv/w/tests", true), "/srv/w/tests");
+    assert_eq!(plain_path_word(r"\\?\C:\w\tests", false), r"\\?\C:\w\tests");
+    assert_eq!(plain_path_word("tests/x", false), "tests/x");
+}
+
+/// SPEC-20261210-windows-hook-verdicts REQ-2 (AC-3): a glob word is split at its first component
+/// that holds a wildcard, and only a name component can: the root and a drive or verbatim
+/// prefix (`\\?\C:`, whose `?` is no pattern) always stay in the fixed part.
+#[test]
+fn glob_normalization_splits_at_the_first_wildcard_name_only() {
+    use moai_cli::hook_guards::split_glob_path;
+    let (fixed, rest) = split_glob_path(Path::new("/w/tests/[a-l]ocked_test.rs"));
+    assert!(fixed.ends_with("tests"), "{fixed:?}");
+    assert_eq!(rest, ["[a-l]ocked_test.rs"]);
+    let (fixed, rest) = split_glob_path(Path::new("/w/te*/locked_test.rs"));
+    assert!(fixed.ends_with("w"), "{fixed:?}");
+    assert_eq!(rest, ["te*", "locked_test.rs"]);
+    let (fixed, rest) = split_glob_path(Path::new("/w/tests/locked_test.rs"));
+    assert!(fixed.ends_with("locked_test.rs"), "{fixed:?}");
+    assert!(rest.is_empty(), "{rest:?}");
+    // Only a Windows build splits a path into a prefix and a root.
+    #[cfg(windows)]
+    {
+        let (fixed, rest) = split_glob_path(Path::new(r"\\?\C:\w\tests\locked_*.rs"));
+        assert!(fixed.starts_with(r"\\?\C:"), "{fixed:?}");
+        assert!(fixed.ends_with("tests"), "{fixed:?}");
+        assert_eq!(rest, ["locked_*.rs"]);
+        let (fixed, rest) = split_glob_path(Path::new(r"\\?\C:\w\tests"));
+        assert!(fixed.ends_with("tests"), "{fixed:?}");
+        assert!(rest.is_empty(), "{rest:?}");
+    }
+}
+
 /// REQ-6: the Claude `capabilities` answer names both cases the confirmation leaves out.
 #[test]
 fn safe_force_push_capabilities() {
@@ -1912,6 +2100,8 @@ impl GreenRepo {
     }
 
     /// Creates `files` (relative paths) and makes them the whole locked list of the record.
+    // Used by the gated pattern-character test only; decision 137 B.
+    #[cfg(unix)]
     fn lock_only(&self, files: &[&str]) {
         for file in files {
             let path = self.root.join(file);
@@ -1998,8 +2188,7 @@ impl GreenRepo {
 fn green_lock_bash_refuses_removing_or_moving_a_locked_test() {
     for phase in ["green", "refactor"] {
         let repo = GreenRepo::new(phase);
-        let absolute = repo.root.join("tests/locked_test.rs");
-        let absolute = absolute.to_str().unwrap();
+        let absolute = shell_path(&repo.root.join("tests/locked_test.rs"));
         for command in [
             "rm tests/locked_test.rs".to_string(),
             "rm -f tests/locked_test.rs".to_string(),
@@ -2025,6 +2214,28 @@ fn green_lock_bash_refuses_removing_or_moving_a_locked_test() {
                 reason.contains("GREEN or REFACTOR"),
                 "{phase} {command}: {reason}"
             );
+        }
+        // SPEC-20261210-windows-hook-verdicts REQ-2: the verbatim spelling (`\\?\C:\…`, as the
+        // file system spells it) and the drive spelling with backslashes name the same file;
+        // they are quoted so that the command reader keeps their backslashes.
+        #[cfg(windows)]
+        {
+            let verbatim = repo.root.join(r"tests\locked_test.rs");
+            let verbatim = verbatim.to_str().unwrap();
+            assert!(verbatim.starts_with(r"\\?\"), "{verbatim}");
+            let plain = &verbatim[4..];
+            for command in [
+                format!("rm '{verbatim}'"),
+                format!("rm '{plain}'"),
+                format!("mv '{verbatim}' '{plain}.moved'"),
+                format!("git rm -f -- '{verbatim}'"),
+            ] {
+                let reason = repo.deny_reason(&command);
+                assert!(
+                    reason.contains("GREEN or REFACTOR"),
+                    "{phase} {command}: {reason}"
+                );
+            }
         }
     }
 }
@@ -2096,8 +2307,7 @@ fn green_lock_bash_follows_the_record_and_the_input_cwd() {
 #[test]
 fn green_lock_bash_covers_folders_globs_and_braces() {
     let repo = GreenRepo::new("green");
-    let absolute = repo.root.join("tests");
-    let absolute = absolute.to_str().unwrap();
+    let absolute = shell_path(&repo.root.join("tests"));
     for command in [
         "rm -rf tests".to_string(),
         "rm -r tests/".to_string(),
@@ -2131,6 +2341,29 @@ fn green_lock_bash_covers_folders_globs_and_braces() {
     ] {
         let reason = repo.deny_reason(&command);
         assert!(reason.contains("GREEN or REFACTOR"), "{command}: {reason}");
+    }
+    // SPEC-20261210-windows-hook-verdicts REQ-2: the folder and a glob under it, spelled as the
+    // file system spells them (`\\?\C:\…`, whose `?` is no wildcard) and as a drive path with
+    // backslashes, both quoted so that the command reader keeps their backslashes.
+    #[cfg(windows)]
+    {
+        let verbatim = repo.root.join("tests");
+        let verbatim = verbatim.to_str().unwrap();
+        assert!(verbatim.starts_with(r"\\?\"), "{verbatim}");
+        let plain = &verbatim[4..];
+        for command in [
+            format!("rm -rf '{verbatim}'"),
+            format!("rm -rf '{plain}'"),
+            format!("rm '{verbatim}\\locked_*.rs'"),
+            format!("rm '{verbatim}\\[a-m]ocked_test.rs'"),
+            format!("rm '{plain}\\locked_*.rs'"),
+            format!("mv '{verbatim}' '{plain}_old'"),
+        ] {
+            let reason = repo.deny_reason(&command);
+            assert!(reason.contains("GREEN or REFACTOR"), "{command}: {reason}");
+        }
+        repo.assert_allowed(&format!("rm '{verbatim}\\other_*.rs'"));
+        repo.assert_allowed(&format!("rm '{verbatim}\\[!l]ocked_test.rs'"));
     }
     for command in [
         "rm -rf src",
@@ -2189,6 +2422,8 @@ fn green_lock_bash_reads_dash_names_after_double_dash() {
 /// still protected when the word is written as it is: the word is read literally as well as
 /// matched as a pattern.
 #[test]
+// Unconstructible on Windows: the fixture writes files named with '*' and '?' (decision 141).
+#[cfg(unix)]
 fn green_lock_bash_reads_locked_names_with_pattern_characters() {
     let repo = GreenRepo::new("green");
     repo.lock_only(&[
@@ -2259,7 +2494,7 @@ fn green_lock_bash_reads_wrapped_grouped_and_rebased_commands() {
     // A folder above the work tree holds the whole tree. The tree sits three folders down, so
     // the parent is no top-level directory and the static `rm` guard does not answer first.
     let deep = GreenRepo::nested("green");
-    let parent = deep.root.parent().unwrap().to_str().unwrap().to_string();
+    let parent = shell_path(deep.root.parent().unwrap());
     for command in [
         format!("rm -rf {parent}"),
         format!("rm -rf {parent}/"),
@@ -2473,7 +2708,6 @@ fn green_lock_bash_named_limits_are_not_guarded() {
         "tee tests/locked_test.rs < /dev/null",
         "bash cleanup.sh",
         "python3 -c \"import os; os.remove('tests/locked_test.rs')\"",
-        "rm ~/../tests/locked_test.rs",
         // #3216 re-audit round 3 N1, N6: named, not guarded.
         "coproc rm tests/locked_test.rs",
         "cp /dev/null tests/locked_test.rs",
@@ -2489,6 +2723,12 @@ fn green_lock_bash_named_limits_are_not_guarded() {
     ] {
         repo.assert_allowed(command);
     }
+    // `~` is not read, and a folder that does not exist makes a path through it name nothing
+    // where the file system resolves a path step by step. Windows collapses `~/..` before it
+    // looks (Win32 path normalization), so there the same word names the locked file and is
+    // refused, which is the stricter answer and no named limit to pin.
+    #[cfg(unix)]
+    repo.assert_allowed("rm ~/../tests/locked_test.rs");
 }
 
 /// REQ-5: a denied call leaves one line with the reason text, and no command, path or content.

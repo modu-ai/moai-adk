@@ -337,16 +337,35 @@ fn limits_stdin(used: u32, resets_at: i64) -> String {
     )
 }
 
+/// On Windows the status line takes a cache folder only under the user's own temp folder
+/// (`%TEMP%`: `private_folder` and its reader check `under_user_temp`). A cleared environment
+/// leaves the child no `TEMP` or `TMP`, so its temp folder falls back to the Windows folder and
+/// no record is written or found. The child gets the test process's own two values, as a user's
+/// session has them; `TMPDIR` stays the one the test pins. Nothing happens on other hosts.
+fn carry_user_temp(command: &mut Command) -> &mut Command {
+    if cfg!(windows) {
+        for key in ["TEMP", "TMP"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+    }
+    command
+}
+
 /// One render of `stdin` with HOME `home`, the given `TMPDIR` and working directory `cwd`.
 fn render_with(home: &Path, cwd: &Path, tmpdir: impl AsRef<std::ffi::OsStr>, stdin: &str) {
-    let mut child = Command::new(crate::common::MOAI_BIN)
+    let mut command = Command::new(crate::common::MOAI_BIN);
+    command
         .args(["statusline", "--render-budget-ms", "3600000"])
         .current_dir(cwd)
         .clean_env()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("TMPDIR", tmpdir)
-        .env("NO_COLOR", "1")
+        .env("NO_COLOR", "1");
+    carry_user_temp(&mut command);
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -402,12 +421,24 @@ fn moai_result(
     tmpdir: impl AsRef<std::ffi::OsStr>,
     input: &str,
 ) -> serde_json::Value {
-    let mut child = Command::new(crate::common::MOAI_BIN)
+    let mut builder = Command::new(crate::common::MOAI_BIN);
+    builder
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("TMPDIR", tmpdir)
-        .env("LC_ALL", "C")
+        .env("LC_ALL", "C");
+    if cfg!(windows) {
+        // A fully stripped child loses the system variables Windows programs take for
+        // granted; the record's cache-folder creation is one of them. Carry the two
+        // system variables a minimal Windows environment cannot lose.
+        let sys = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        builder
+            .env("SystemRoot", &sys)
+            .env("SystemDrive", format!("{}\\", sys.chars().next().unwrap()));
+    }
+    carry_user_temp(&mut builder);
+    let mut child = builder
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

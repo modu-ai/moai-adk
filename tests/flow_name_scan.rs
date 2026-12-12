@@ -1,15 +1,18 @@
-//! The repository text test of the flow rename (SPEC-20261122-next-flow REQ-3, REQ-4): no
-//! shipped text names M-Flow except the one line that says it is the old name, and a text
-//! that plants the old display name is refused. The scanner is a function over a root, so
-//! the planted case runs it on a temporary copy instead of touching the repository.
+//! The repository text test of the flow rename (SPEC-20261122-next-flow REQ-3, REQ-4;
+//! SPEC-20261209-next-flow-rename REQ-6): no shipped text names the old flow name in either
+//! spelling — the stored value `m-flow` or the display name `M-Flow` — except the one line
+//! that says it is the old name, and a text that plants either spelling is refused. The
+//! scanner is a function over a root, so the planted case runs it on a temporary copy
+//! instead of touching the repository.
 
 use std::{
     fs,
     path::{Path, PathBuf},
 };
 
-/// Every line of every shipped text under `root` that carries the old display name,
-/// as `relative/path:line-number: the line`, sorted for a stable message.
+/// Every line of every shipped text under `root` that carries the old name, in either
+/// spelling — the stored value `m-flow` or the display name `M-Flow` — as
+/// `relative/path:line-number: the line`, sorted for a stable message.
 fn m_flow_lines(root: &Path) -> Vec<String> {
     let skills = root.join("skills");
     let mut hits = Vec::new();
@@ -34,7 +37,7 @@ fn m_flow_lines(root: &Path) -> Vec<String> {
             continue;
         };
         for (number, line) in text.lines().enumerate() {
-            if line.contains("M-Flow") {
+            if line.contains("M-Flow") || line.contains("m-flow") {
                 let rel = file.strip_prefix(root).unwrap_or(&file);
                 hits.push(format!("{}:{}: {}", rel.display(), number + 1, line.trim()));
             }
@@ -47,7 +50,8 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// REQ-4: exactly one line of the shipped texts carries M-Flow, and it is the
+/// REQ-4 of SPEC-20261122-next-flow and REQ-6 of SPEC-20261209-next-flow-rename: exactly
+/// one line of the shipped texts carries the old name, in either spelling, and it is the
 /// old-name line of the one text that explains the flow.
 #[test]
 fn flow_name_one_old_name_line_only() {
@@ -55,7 +59,7 @@ fn flow_name_one_old_name_line_only() {
     assert_eq!(
         hits.len(),
         1,
-        "shipped texts must say NeXT-Flow; the old display name may appear once, on the old-name line. hits: {hits:#?}"
+        "shipped texts must say NeXT-Flow; the old name may appear once, in either spelling, on the old-name line. hits: {hits:#?}"
     );
     assert!(
         hits[0].contains("old name"),
@@ -108,7 +112,8 @@ fn flow_display_name_is_next_flow_for_both_local_values() {
     }
 }
 
-/// REQ-4's refusal bites: a planted shipped text is detected, so the scan above
+/// REQ-4's refusal bites and SPEC-20261209-next-flow-rename REQ-6 adds the stored value's
+/// spelling: a planted shipped text is detected for either spelling, so the scan above
 /// cannot pass by scanning nothing.
 #[test]
 fn flow_name_a_planted_text_is_refused() {
@@ -120,7 +125,23 @@ fn flow_name_a_planted_text_is_refused() {
         "The M-Flow text that must not ship.\n",
     )
     .unwrap();
+    fs::write(
+        dir.join("planted-value.md"),
+        "A stored m-flow text that must not ship.\n",
+    )
+    .unwrap();
     let hits = m_flow_lines(tmp.path());
-    assert_eq!(hits.len(), 1, "the scanner must find the planted text");
-    assert!(hits[0].contains("planted.md"));
+    assert_eq!(
+        hits.len(),
+        2,
+        "the scanner must find both planted texts: {hits:#?}"
+    );
+    assert!(
+        hits.iter().any(|h| h.contains("planted.md")),
+        "the display name plant is found: {hits:#?}"
+    );
+    assert!(
+        hits.iter().any(|h| h.contains("planted-value.md")),
+        "the stored value plant is found: {hits:#?}"
+    );
 }

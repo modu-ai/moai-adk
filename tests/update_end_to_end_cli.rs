@@ -422,23 +422,14 @@ fn shape_g_reaches_all_unchanged() {
         )),
         "{after}"
     );
-    // What the Go tool left behind is told as facts and still exists: the earlier state folder
-    // (empty here) and, in the backup, the Go folder.
-    assert_eq!(leftover_paths(&w.last), [".moai-cli/"], "{}", w.last);
-    let fact = leftover(&w.last, ".moai-cli/")["fact"].as_str().unwrap();
-    assert!(fact.contains("empty folder"), "{fact}");
+    // The earlier state folder the profile came from is empty now and is no leftover: it holds
+    // nothing a question could be about (REQ-6). It stays where it was, untouched, and the Go
+    // folder is in the backup.
+    assert_eq!(leftover_paths(&w.last), Vec::<&str>::new(), "{}", w.last);
     assert!(fx.root.join(".moai-cli").is_dir());
     assert!(fx.root.join(".moai-backup/manifest.json").is_file());
-    // The end is reached by the user's answer to the one open leftover: its printed keep command
-    // ran, and the plan reads the item as kept.
-    let earlier = format!("{EARLIER_PROJECT_DIR}/");
-    assert_eq!(w.kept, [earlier.as_str()], "{}", w.last);
-    assert_eq!(
-        leftover(&w.last, &earlier)["kept"],
-        json!(true),
-        "{}",
-        w.last
-    );
+    // The end is reached with no question to answer.
+    assert!(w.kept.is_empty(), "{:?}", w.kept);
     assert!(
         fx.root.join(".moai/plans/a.md").is_file(),
         "the plans were moved, not deleted"
@@ -462,7 +453,8 @@ fn shape_h_reaches_all_unchanged() {
         go_settings()["permissions"],
         "{after}"
     );
-    assert_eq!(leftover_paths(&w.last), [".moai-cli/"], "{}", w.last);
+    // The earlier state folder is empty once the walk ended: no leftover to ask about.
+    assert_eq!(leftover_paths(&w.last), Vec::<&str>::new(), "{}", w.last);
 }
 
 #[test]
@@ -795,10 +787,14 @@ fn kept_record() -> String {
     format!("{EARLIER_PROJECT_DIR}/manifests/update-declined.json")
 }
 
-/// What the chain adds and an undo does not take away: the receipts, the set-aside folder of the
-/// Rust state, and the one record of the kept earlier state folder.
+/// What the chain adds and an undo does not take away: the receipts (in the earlier state folder
+/// when one was already there, otherwise in the new one), the set-aside folder of the Rust state,
+/// and the one record of the kept earlier state folder.
 fn may_stay_behind(rel: &str) -> bool {
-    rel.starts_with(".moai-cli/receipts") || rel.starts_with(".moai.rust-") || rel == kept_record()
+    rel.starts_with(".moai-cli/receipts")
+        || rel.starts_with(&format!("{MOAI_DIR}/receipts"))
+        || rel.starts_with(".moai.rust-")
+        || rel == kept_record()
 }
 
 fn applied<'a>(w: &'a Walk, step: &str) -> &'a Value {
@@ -1012,17 +1008,19 @@ fn the_earlier_state_folder_is_stated_once_the_state_lives_in_moai() {
     assert!(fx.root.join(".moai-cli").is_dir());
     assert_eq!(leftover_paths(&fx.update_plan()), Vec::<&str>::new());
     walk(&fx);
+    // After the move the earlier folder is empty, and an empty folder is no leftover (REQ-6).
     let plan = fx.update_plan();
-    assert_eq!(leftover_paths(&plan), [".moai-cli/"], "{plan}");
-    let l = leftover(&plan, ".moai-cli/");
-    assert_eq!(l["note"], json!("not removed by update"), "{l}");
-    assert!(l["fact"].as_str().unwrap().contains("empty folder"), "{l}");
+    assert_eq!(leftover_paths(&plan), Vec::<&str>::new(), "{plan}");
+    assert!(fx.root.join(".moai-cli").is_dir());
     // Entries are named (a few), never read.
     for n in 0..10 {
         fx.write(&format!(".moai-cli/f{n}.txt"), "x");
     }
     let plan = fx.update_plan();
-    let fact = leftover(&plan, ".moai-cli/")["fact"].as_str().unwrap();
+    assert_eq!(leftover_paths(&plan), [".moai-cli/"], "{plan}");
+    let l = leftover(&plan, ".moai-cli/");
+    assert_eq!(l["note"], json!("not removed by update"), "{l}");
+    let fact = l["fact"].as_str().unwrap();
     assert!(
         fact.contains("still holds 10 entries (f0.txt, f1.txt,"),
         "{fact}"

@@ -101,6 +101,156 @@ pub fn asked() -> Asked {
     }
 }
 
+// --- the closing notice (SPEC-20261208-star-notice) ----------------------------------------
+
+thread_local! {
+    /// The notice language of this thread: one of `ko`, `ja`, `zh`, `en`. None: no notice.
+    static NOTICE_LANGUAGE: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+    /// The apply of this thread passed over a file the result does not name.
+    static LEFT_IN_PLACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the closing notice starts in the last screen text of this thread.
+    static NOTICE_AT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Prints a screen text. Where the text carries the closing notice, the participation question
+/// (SPEC-20261208-improvement-participation REQ-2, REQ-26) is asked just before it, when the run
+/// is a person's and no answer is recorded yet.
+pub fn show(text: &str) {
+    use std::io::Write;
+    let at = NOTICE_AT
+        .with(std::cell::Cell::get)
+        .filter(|i| text.is_char_boundary(*i));
+    let (Some(at), Some(code)) = (at, NOTICE_LANGUAGE.with(std::cell::Cell::get)) else {
+        print!("{text}");
+        return;
+    };
+    print!("{}", &text[..at]);
+    let args: Vec<String> = std::env::args().collect();
+    let person = crate::participation::Run::of_this_process(&args, false).interactive();
+    if let (true, Ok(home)) = (person, crate::key_vault::home()) {
+        if crate::participation::consent_wanted(&home) {
+            println!();
+            let stdin = std::io::stdin();
+            let mut out = std::io::stdout();
+            crate::participation::ask_consent(&home, code, &mut stdin.lock(), &mut out);
+            let _ = out.flush();
+        }
+    }
+    print!("{}", &text[at..]);
+}
+
+/// The notice language a language tag stands for: the part before the first `-`, `_`, `.` or
+/// `@` picks `ko`, `ja` or `zh`; every other tag is English (REQ-7).
+fn notice_code(tag: &str) -> &'static str {
+    let primary = tag
+        .split(['-', '_', '.', '@'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match primary.as_str() {
+        "ko" => "ko",
+        "ja" => "ja",
+        "zh" => "zh",
+        _ => "en",
+    }
+}
+
+/// The language of the closing notice for this thread; no value, no notice.
+pub fn set_notice_language(code: Option<&str>) {
+    NOTICE_LANGUAGE.with(|c| c.set(code.map(notice_code)));
+}
+
+/// The apply of this thread passed over a file in conflict or a blocked place.
+pub fn set_left_in_place(on: bool) {
+    LEFT_IN_PLACE.with(|c| c.set(on));
+}
+
+/// The language of the notice (REQ-11): the first of `MOAI_LANG`, the project's
+/// `language.user_chat`, the conversation language recorded in `home` and the locale
+/// (`LC_ALL`, `LC_MESSAGES`, `LANG`) that has a value. Reads only; an empty value is no value,
+/// and a value of an unsupported language gives English without asking the next source.
+pub fn notice_language(
+    var: &dyn Fn(&str) -> Option<String>,
+    cwd: &std::path::Path,
+    home: &std::path::Path,
+) -> &'static str {
+    let set = |name: &str| var(name).filter(|v| !v.is_empty());
+    if let Some(tag) = set("MOAI_LANG") {
+        return notice_code(&tag);
+    }
+    let home_known = !home.as_os_str().is_empty();
+    if let Some(tag) =
+        crate::ui_text::profile_chat(cwd, home_known.then_some(home)).filter(|tag| !tag.is_empty())
+    {
+        return notice_code(&tag);
+    }
+    if home_known {
+        if let Some(tag) = crate::language::home_conversation(home) {
+            return notice_code(&tag);
+        }
+    }
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(set)
+        .map_or("en", |tag| notice_code(&tag))
+}
+
+/// The four lines of the notice: a sentence that points to the documentation, its address, a
+/// sentence that asks for a GitHub star and the repository address (REQ-6, REQ-7).
+pub const NOTICE_DOCS_URL: &str = "https://adk.mo.ai.kr";
+pub const NOTICE_STAR_URL: &str = "https://github.com/modu-ai/moai-adk";
+
+fn notice_lines(code: &str) -> [&'static str; 4] {
+    let (docs, star) = match code {
+        "ko" => (
+            "공식 문서는 여기에서 볼 수 있어요.",
+            "moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요.",
+        ),
+        "ja" => (
+            "公式ドキュメントはこちらです。",
+            "moai-adk が気に入ったら、GitHub でスターをお願いします。",
+        ),
+        "zh" => (
+            "官方文档在这里：",
+            "如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。",
+        ),
+        _ => (
+            "Read the official documentation:",
+            "If you like moai-adk, please give it a star on GitHub.",
+        ),
+    };
+    [docs, NOTICE_DOCS_URL, star, NOTICE_STAR_URL]
+}
+
+/// Whether the screen of `v` ends with nothing left to do: no command still to confirm, nothing
+/// held back by the backup folder, no model step that failed and no file the apply passed over
+/// without naming it (REQ-4). A file in conflict is a row of the screen, so the rows and the
+/// head of each screen decide the rest.
+fn nothing_waits(v: &Value) -> bool {
+    let flag_waits =
+        |key: &str, result: &str| v[key]["apply_flag"].as_str().is_some() && v[result].is_null();
+    let backup_blocked = [&v["plan"]["hosts"], &v["routing"]["hosts"]]
+        .into_iter()
+        .filter_map(|list| list.as_array())
+        .flatten()
+        .any(|h| {
+            h["backup_blocked"]
+                .as_array()
+                .is_some_and(|b| !b.is_empty())
+        });
+    !(flag_waits("cleanup", "cleanup_result")
+        || flag_waits("home", "home_result")
+        || flag_waits("switch", "switch_result")
+        || flag_waits("go_aside", "go_aside_result")
+        || flag_waits("git_hooks", "git_hooks_result")
+        || tidy::waiting(v)
+        || backup_blocked
+        || v["models"]["state"].as_str() == Some("error")
+        || !(cleanup_ok(v) && home_ok(v) && switch_ok(v) && git_hooks_ok(v) && tidy::ok(v))
+        || LEFT_IN_PLACE.with(std::cell::Cell::get))
+}
+
 // --- words ---------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -174,6 +324,7 @@ enum W {
     BackupBlocked,
     HostBackup,
     ToAdopt,
+    ToRemove,
     Adopted,
     Held,
     ModelSaved,
@@ -201,6 +352,7 @@ enum W {
     KeyKeep,
     Remaining,
     RemainingNext,
+    HeldParts,
     NotMatching,
 }
 
@@ -371,6 +523,13 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "남은 부분"
             } else {
                 "left to apply"
+            }
+        }
+        HeldParts => {
+            if ko {
+                "충돌로 남은 부분"
+            } else {
+                "left in conflict"
             }
         }
         RemainingNext => {
@@ -717,6 +876,13 @@ fn w(lang: Lang, word: W) -> &'static str {
                 "Backup folder made before the update wrote:"
             }
         }
+        ToRemove => {
+            if ko {
+                "제거"
+            } else {
+                "to remove"
+            }
+        }
         ToAdopt => {
             if ko {
                 "기록 예정"
@@ -895,7 +1061,7 @@ fn counted(lang: Lang, word: W, n: usize) -> String {
 /// The label of a part the run receipt names.
 fn part_label(lang: Lang, part: &str) -> String {
     let word = match part {
-        "skills" | "extra_skills" => W::Skills,
+        "skills" => W::Skills,
         "agents" => W::Agents,
         "routing" => W::Routing,
         "style" => W::Style,
@@ -993,10 +1159,21 @@ fn tally(files: &[Value]) -> (usize, usize, usize, usize, usize) {
             "create" | "append" | "merge" | "set" => t.1 += 1,
             "update" | "replace" | "replace_copy" | "retire" => t.2 += 1,
             "conflict" => t.3 += 1,
+            // Counted on its own by the skill rows (`removed_count`), never as "other".
+            "remove" => {}
             _ => t.4 += 1,
         }
     }
     t
+}
+
+/// How many files of a plan's list a confirmed update moves into the backup folder because the
+/// new package dropped them (SPEC-20261207-update-output D-4).
+fn removed_count(files: &[Value]) -> usize {
+    files
+        .iter()
+        .filter(|f| f["action"].as_str() == Some("remove"))
+        .count()
 }
 
 fn tally_text(lang: Lang, t: (usize, usize, usize, usize, usize)) -> (Mark, String) {
@@ -1028,6 +1205,13 @@ fn tally_text(lang: Lang, t: (usize, usize, usize, usize, usize)) -> (Mark, Stri
 
 /// The labels of the rows still open — in conflict, skipped for a reason that is not a plain note,
 /// or blocked — once each, in the order the rows are shown.
+/// `label` added to `open` once: the layer the end screen drew as a warning.
+fn note_open(open: &mut Vec<String>, label: &str) {
+    if !open.iter().any(|l| l == label) {
+        open.push(label.to_string());
+    }
+}
+
 fn open_labels(rows: &[Row]) -> Vec<String> {
     let mut labels: Vec<String> = Vec::new();
     for r in rows
@@ -1076,102 +1260,13 @@ fn blocked_row(lang: Lang, label: String, reason: &Value, home: &str) -> Row {
     )
 }
 
-/// The label of a skill folder installed beside the moai skill
-/// (SPEC-20261122-html-report-install): `skills claude moai-html-report`.
-fn extra_label(lang: Lang, p: &Value) -> String {
-    format!(
-        "{} {} {}",
-        w(lang, W::Skills),
-        p["host"].as_str().unwrap_or(""),
-        p["skill"].as_str().unwrap_or("")
-    )
-}
-
-/// One preview row per skill folder beside the moai skill, like the moai skill's row.
-fn extra_preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
-    let mut rows = Vec::new();
-    for p in v["extra_skills"]["parts"].as_array().into_iter().flatten() {
-        let label = extra_label(lang, p);
-        if p["preflight"].as_str() != Some("ok") {
-            rows.push(blocked_row(lang, label, &p["blocked_reason"], home));
-            continue;
-        }
-        let (m, text) = tally_text(lang, tally(p["files"].as_array().map_or(&[], |a| a)));
-        rows.push(row(m, label.clone(), text));
-        if let Some(g) = p["going_back"].as_str() {
-            rows.push(row(Mark::Warn, label, g.to_string()));
-        }
-    }
-    rows
-}
-
-/// The applied rows of the skill folders beside the moai skill, the files they wrote and whether
-/// one did not land.
-fn extra_applied_rows(v: &Value, lang: Lang, home: &str) -> (Vec<Row>, usize, bool) {
-    let r = &v["extra_skills_result"];
-    let (mut rows, mut total, mut bad) = (Vec::new(), 0usize, false);
-    if r.is_null() {
-        return (rows, total, bad);
-    }
-    if !r["parts"].is_array() {
-        // `update` reports a refused or failed step as `state` with a reason or message.
-        let msg = r["reason"]
-            .as_str()
-            .or(r["message"].as_str())
-            .unwrap_or(r["state"].as_str().unwrap_or(""));
-        rows.push(row(Mark::Warn, w(lang, W::Skills).into(), msg.to_string()));
-        return (rows, total, true);
-    }
-    for p in r["parts"].as_array().into_iter().flatten() {
-        let label = extra_label(lang, p);
-        let files = p["files"].as_array().map_or(&[][..], |a| a);
-        let n = files
-            .iter()
-            .filter(|f| f["published"].as_bool() == Some(true))
-            .count();
-        match p["status"].as_str().unwrap_or("") {
-            "applied" => {
-                total += n;
-                rows.push(row(
-                    Mark::Ok,
-                    label,
-                    format!("{} {}", count(lang, n), w(lang, W::Changed)),
-                ));
-            }
-            "unchanged" => {}
-            "conflict" => {
-                bad = true;
-                let c = files
-                    .iter()
-                    .filter(|f| f["action"].as_str() == Some("conflict"))
-                    .count();
-                rows.push(row(Mark::Warn, label, counted(lang, W::Conflict, c)));
-            }
-            _ => {
-                bad = true;
-                let reason = p["blocked_reason"]
-                    .as_str()
-                    .map(str::to_string)
-                    .or_else(|| {
-                        files
-                            .iter()
-                            .find_map(|f| f["error"].as_str().map(str::to_string))
-                    })
-                    .unwrap_or_default();
-                rows.push(blocked_row(lang, label, &Value::String(reason), home));
-            }
-        }
-    }
-    (rows, total, bad)
-}
-
 /// The next action a routing or agents conflict row shows (REQ-4, D-5): the apply command when
-/// the host carries a conflict-replace flag, else the manual guidance. conflict-replace stays
-/// host-config only: routing and agents carry no flag today, so their rows name the manual
-/// guidance. That guidance ends in the compare command `diff` against the new file's folded
-/// path (SPEC-20261205-update-conflict-visibility D-3); the row already names the conflicting
-/// file's folded path in front of it, and the screen pins count one occurrence of the file per
-/// row, so the command carries the new file alone.
+/// the host carries a conflict-replace flag for that file (the agents and the rules layers carry
+/// one since SPEC-20261207-update-conflict-replace; their rows hand in the host only when the
+/// offer names the row's file), else the manual guidance. That guidance ends in the compare
+/// command `diff` against the new file's folded path (SPEC-20261205-update-conflict-visibility
+/// D-3); the row already names the conflicting file's folded path in front of it, and the screen
+/// pins count one occurrence of the file per row, so the command carries the new file alone.
 fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) -> String {
     if let Some(flag) = host["conflict_replace"]["apply_flag"]
         .as_str()
@@ -1183,6 +1278,22 @@ fn conflict_next_text(lang: Lang, host: &Value, digest: &str, new_file: &str) ->
         format!("해결하려면 내 파일과 새 파일을 비교해 하나를 고르세요: diff {new_file}")
     } else {
         format!("to resolve, compare yours with the new file and keep one: diff {new_file}")
+    }
+}
+
+/// What an agents or rules row hands to [`conflict_next_text`] (SPEC-20261207-update-conflict-
+/// replace REQ-7): the host when its `conflict_replace` offer names a file for which `named`
+/// answers true, else an empty value, so a conflict the offer leaves out keeps its `diff`
+/// guidance (a flat agent file, a rules file that is a link).
+fn offer_host(host: &Value, named: impl Fn(&str) -> bool) -> &Value {
+    static NO_OFFER: Value = Value::Null;
+    let offered = host["conflict_replace"]["files"]
+        .as_array()
+        .is_some_and(|files| files.iter().any(|f| f["path"].as_str().is_some_and(&named)));
+    if offered {
+        host
+    } else {
+        &NO_OFFER
     }
 }
 
@@ -1199,7 +1310,21 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             rows.push(blocked_row(lang, label, &h["blocked_reason"], home));
             continue;
         }
-        let (m, text) = tally_text(lang, tally(h["files"].as_array().map_or(&[], |a| a)));
+        let host_files = h["files"].as_array().map_or(&[][..], |a| a);
+        let (m, text) = tally_text(lang, tally(host_files));
+        // SPEC-20261207-update-output REQ-4: the files the new package dropped show as removed.
+        let (m, text) = match removed_count(host_files) {
+            0 => (m, text),
+            n => {
+                let removed = counted(lang, W::ToRemove, n);
+                let text = if text.is_empty() {
+                    removed
+                } else {
+                    format!("{text} · {removed}")
+                };
+                (m.max(Mark::Update), text)
+            }
+        };
         // SPEC-20261125-update-screen-facts REQ-3: the files the update will adopt are counted.
         let adopt_n = h["adopt"]["files"].as_array().map_or(0, Vec::len);
         let (m, text) = if adopt_n > 0 {
@@ -1216,8 +1341,6 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             rows.push(row(Mark::Warn, label, w.to_string()));
         }
     }
-    // SPEC-20261122-html-report-install: each skill folder beside the moai skill, its own row.
-    rows.extend(extra_preview_rows(v, lang, home));
     // Agents: one row over the hosts.
     let hosts: Vec<&Value> = v["agents"]["hosts"]
         .as_array()
@@ -1281,7 +1404,7 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
                             w(lang, W::Conflict),
                             conflict_next_text(
                                 lang,
-                                h,
+                                offer_host(h, |p| p == name),
                                 digest,
                                 &fold_home(home, &format!("{agents_src}/{name}"))
                             )
@@ -1408,7 +1531,12 @@ fn preview_rows(v: &Value, lang: Lang, home: &str) -> Vec<Row> {
             parts.push(format!(
                 "{} {word}: {}",
                 fold_home(home, path),
-                conflict_next_text(lang, h, v["plan_digest"].as_str().unwrap_or(""), &new_file)
+                conflict_next_text(
+                    lang,
+                    offer_host(h, |p| path.ends_with(&format!("/{p}"))),
+                    v["plan_digest"].as_str().unwrap_or(""),
+                    &new_file,
+                )
             ));
         } else {
             parts.push(format!("{file} {word}"));
@@ -1644,6 +1772,13 @@ fn fold_home(view_home: &str, s: &str) -> String {
         if start && (after.is_empty() || after.starts_with('/')) {
             out.push_str(&rest[..i]);
             out.push('~');
+            // A link into the HOME's `.claude` folder is shown as the path of its target
+            // (SPEC-20261207-update-output D-3).
+            if let Some((shown, used)) = through_link(h, after) {
+                out.push_str(&shown);
+                rest = &after[used..];
+                continue;
+            }
         } else {
             out.push_str(&rest[..i + h.len()]);
         }
@@ -1651,6 +1786,70 @@ fn fold_home(view_home: &str, s: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// The first link on the path `home` + `after` whose target is inside `home/.claude`: the text
+/// that replaces the path up to and including the link (it starts with `/.claude`, the `~`
+/// goes before it) and how many bytes of `after` it replaces. `after` starts with `/`. The path
+/// is read segment by segment (a name may hold a space); the last segment of a sentence ends at
+/// a space, so `…/CLAUDE.md conflict: …` finds `CLAUDE.md`. A missing or unreadable link, or a
+/// target outside `.claude`, gives `None`, and the caller keeps the path as it is
+/// (SPEC-20261207-update-output REQ-3, REQ-7).
+fn through_link(home: &str, after: &str) -> Option<(String, usize)> {
+    use std::path::Path;
+    // A path already inside `.claude` is shown as it is, a link there included.
+    let inside = after
+        .strip_prefix("/.claude")
+        .is_some_and(|r| r.is_empty() || r.starts_with(['/', ' ']));
+    if !after.starts_with('/') || inside {
+        return None;
+    }
+    let claude = std::fs::canonicalize(Path::new(home).join(".claude")).ok()?;
+    let mut from = 1;
+    loop {
+        let ends: Vec<usize> = match after[from..].find('/') {
+            Some(i) => vec![from + i],
+            None => after[from..]
+                .match_indices(' ')
+                .map(|(i, _)| from + i)
+                .chain(std::iter::once(after.len()))
+                .collect(),
+        };
+        let last = after[from..].find('/').is_none();
+        for end in ends {
+            let end = from
+                + after[from..end]
+                    .trim_end_matches([',', ';', ':', ')', '"', '\''])
+                    .len();
+            if end <= from {
+                continue;
+            }
+            let path = format!("{home}{}", &after[..end]);
+            match std::fs::symlink_metadata(&path) {
+                Err(_) => {
+                    if !last {
+                        return None;
+                    }
+                }
+                Ok(m) if m.file_type().is_symlink() => {
+                    let target = std::fs::canonicalize(&path).ok()?;
+                    let rel = target.strip_prefix(&claude).ok()?;
+                    let rel = rel.to_string_lossy();
+                    let shown = if rel.is_empty() {
+                        "/.claude".to_string()
+                    } else {
+                        format!("/.claude/{rel}")
+                    };
+                    return Some((shown, end));
+                }
+                Ok(_) => {}
+            }
+        }
+        if last {
+            return None;
+        }
+        from += after[from..].find('/')? + 1;
+    }
 }
 
 // --- drawing -------------------------------------------------------------------------------
@@ -1681,7 +1880,7 @@ fn cut(s: &str, max: usize, unicode: bool) -> String {
 }
 
 /// Lines of `text` (already safe) wrapped to `width` cells after `indent` spaces; the first
-/// line starts at `first` cells.
+/// line starts at `first` cells. A word longer than the room is never cut.
 fn wrap(text: &str, first: usize, indent: usize, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut cur = String::new();
@@ -1704,19 +1903,10 @@ fn wrap(text: &str, first: usize, indent: usize, width: usize) -> Vec<String> {
     if !cur.is_empty() {
         lines.push(cur);
     }
-    // A single word longer than the room is cut.
+    // A single word longer than the room keeps its own line whole, so a path or a command in
+    // the text can be copied: the line is wider than the screen and the terminal folds it
+    // (SPEC-20261207-update-output D-1).
     lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, l)| {
-            let r = if i == 0 {
-                width.saturating_sub(first)
-            } else {
-                width.saturating_sub(indent)
-            };
-            cut(&l, r.max(4), true)
-        })
-        .collect()
 }
 
 struct Out<'a> {
@@ -1750,7 +1940,11 @@ impl Out<'_> {
     }
     /// C-513 S7: what the run receipt says after the head: the written skill files that read back
     /// as written, and the parts left to apply with the one command that continues the run.
-    fn run_lines(&mut self, run: &Value) {
+    ///
+    /// `open` names the layers the screen drew as a warning, so a layer left in conflict or kept
+    /// for the person to choose is named even when the record's `held` does not list it; the
+    /// layers a rerun applies stay on their own line (SPEC-20261207-update-output D-2).
+    fn run_lines(&mut self, run: &Value, open: &[String]) {
         if !run.is_object() {
             return;
         }
@@ -1777,6 +1971,25 @@ impl Out<'_> {
                 &format!("{}: {}", w(lang, W::Remaining), left.join(", ")),
             );
             self.muted(w(lang, W::RemainingNext));
+        }
+        // Layers a rerun does not change: in conflict, or a file of the person's kept.
+        let mut held: Vec<String> = Vec::new();
+        let named = run["held"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| part_label(lang, p.as_str().unwrap_or("")))
+            .chain(open.iter().cloned());
+        for label in named {
+            if !left.contains(&label) && !held.contains(&label) {
+                held.push(label);
+            }
+        }
+        if !held.is_empty() {
+            self.status(
+                Mark::Warn,
+                &format!("{}: {}", w(lang, W::HeldParts), held.join(", ")),
+            );
         }
     }
     /// A status line at the left edge: mark, then the sentence.
@@ -1998,6 +2211,36 @@ impl Out<'_> {
         );
         self.buf.push_str(&line);
     }
+    /// SPEC-20261207-v3-stop-and-update-aside: the Go `moai` first on PATH is stopped and moved
+    /// aside only with its own token, never by the `y`; the step and the command are shown whole
+    /// so they can be copied.
+    fn go_aside_next(&mut self, v: &Value) {
+        let Some(flag) = v["go_aside"]["apply_flag"].as_str() else {
+            return;
+        };
+        if !v["go_aside_result"].is_null() {
+            return;
+        }
+        let ko = self.lang() == Lang::Ko;
+        self.blank();
+        let head = if ko {
+            "PATH 의 첫 moai 가 Go 세대(v3)예요. 돌고 있으면 종료하고(SIGTERM 한 번) 백업 이름으로 옮기려면:"
+        } else {
+            "The first moai on PATH is the Go edition (v3). To stop it if it runs (SIGTERM once) and move it aside:"
+        };
+        let line = format!("{} {}\n", self.p().mark(Token::Info), visible(head));
+        self.buf.push_str(&line);
+        if let Some(text) = v["go_aside"]["summary"].as_str() {
+            let line = format!("  {}\n", visible(text));
+            self.buf.push_str(&line);
+        }
+        let line = format!(
+            "  {}\n",
+            self.p()
+                .paint(Token::Code, &visible(&format!("moai update {flag}")))
+        );
+        self.buf.push_str(&line);
+    }
     /// SPEC-20261121-go-path-removal: the git hooks are confirmed with their own token too; the
     /// command is shown whole so it can be copied.
     fn git_hooks_next(&mut self, v: &Value) {
@@ -2113,6 +2356,8 @@ impl Out<'_> {
                 ("backup-replace", false) => "backing up and replacing the folder",
                 ("flow-rule-removal", true) => "옛 flow 규칙 파일 지우기",
                 ("flow-rule-removal", false) => "removing the earlier flow rule file",
+                ("remove-dropped", true) => "새 버전에서 빠진 파일 치우기",
+                ("remove-dropped", false) => "moving the files the new version dropped",
                 (other, _) => other,
             }
             .to_string()
@@ -2371,6 +2616,23 @@ impl Out<'_> {
             }
         }
     }
+    /// The closing notice (REQ-3, REQ-6): a blank line and the four lines, as plain text and
+    /// never cut to the width, so an address stays whole. It comes only after a screen that
+    /// ends with nothing left to do, and only when a language was set for this run.
+    fn star_notice(&mut self, v: &Value) {
+        let Some(code) = NOTICE_LANGUAGE.with(std::cell::Cell::get) else {
+            return;
+        };
+        if !nothing_waits(v) {
+            return;
+        }
+        NOTICE_AT.with(|c| c.set(Some(self.buf.len())));
+        self.blank();
+        for line in notice_lines(code) {
+            self.buf.push_str(line);
+            self.buf.push('\n');
+        }
+    }
     /// The files that change, per layer; unchanged ones are only counted above.
     fn changes(&mut self, v: &Value) {
         let lang = self.lang();
@@ -2383,7 +2645,13 @@ impl Out<'_> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|f| file_change(f, "path"))
+                .filter_map(|f| {
+                    // A skill file the new package dropped is listed: the update moves it away.
+                    file_change(f, "path").or_else(|| {
+                        (f["action"].as_str() == Some("remove"))
+                            .then(|| (Mark::Update, f["path"].as_str().unwrap_or("").to_string()))
+                    })
+                })
                 .collect();
             if !items.is_empty() {
                 groups.push((
@@ -2394,20 +2662,6 @@ impl Out<'_> {
                     ),
                     items,
                 ));
-            }
-        }
-        for p in v["extra_skills"]["parts"].as_array().into_iter().flatten() {
-            if p["preflight"].as_str() != Some("ok") {
-                continue;
-            }
-            let items: Vec<(Mark, String)> = p["files"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|f| file_change(f, "path"))
-                .collect();
-            if !items.is_empty() {
-                groups.push((extra_label(lang, p), items));
             }
         }
         let mut agent_items = Vec::new();
@@ -2581,11 +2835,15 @@ pub fn question(preview: &Value, view: &View) -> String {
 
 /// The screen printed on stdout when the command ends.
 pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
+    NOTICE_AT.with(|c| c.set(None));
     if result["mode"].as_str() == Some("applied") {
         return applied(result, view);
     }
     if result["mode"].as_str() == Some("revert_switch") {
         return reverted_switch(result, view);
+    }
+    if result["mode"].as_str() == Some("go_aside") {
+        return go_aside_done(result, view);
     }
     let mut o = Out {
         v: view,
@@ -2603,6 +2861,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
             o.home_next(result);
             o.tidy_next(result);
             o.switch_next(result);
+            o.go_aside_next(result);
             o.git_hooks_next(result);
             o.conflict_next(result);
             o.models_done(result);
@@ -2635,17 +2894,6 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
                 h["host"].as_str().unwrap_or(""),
                 h["files"].as_array().map_or(0, Vec::len),
                 w(lang, W::Checked)
-            ));
-        }
-        for p in result["extra_skills"]["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
-            totals.push(format!(
-                "{} {}",
-                extra_label(lang, p),
-                p["files"].as_array().map_or(0, Vec::len)
             ));
         }
         let agents: usize = result["agents"]["hosts"]
@@ -2682,12 +2930,17 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
         o.tidy_next(result);
         o.switch_done(result, true);
         o.switch_next(result);
+        o.go_aside_next(result);
         o.git_hooks_done(result, true);
         o.git_hooks_next(result);
         o.conflict_next(result);
         o.models_done(result);
         o.backup_blocked_note(result);
         o.project_next();
+        // A stale answer was refused: the run is not finished, whatever the preview says.
+        if open.is_empty() && asked != Asked::Stale {
+            o.star_notice(result);
+        }
         return o.buf;
     }
     o.heading(W::Checking);
@@ -2717,6 +2970,7 @@ pub fn screen(result: &Value, asked: Asked, view: &View) -> String {
     o.tidy_next(result);
     o.switch_done(result, true);
     o.switch_next(result);
+    o.go_aside_next(result);
     o.git_hooks_done(result, true);
     o.git_hooks_next(result);
     o.conflict_next(result);
@@ -2745,6 +2999,86 @@ fn reverted_switch(v: &Value, view: &View) -> String {
     o.buf
 }
 
+/// The end of `--confirm-go-aside` (SPEC-20261207-v3-stop-and-update-aside): which processes got
+/// SIGTERM, which still run, where the Go file went and the command that puts it back.
+fn go_aside_done(v: &Value, view: &View) -> String {
+    let mut o = Out {
+        v: view,
+        buf: String::new(),
+    };
+    let ko = o.lang() == Lang::Ko;
+    let r = &v["go_aside_result"];
+    let pids = |key: &str| -> String {
+        r[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .map(|p| format!("pid {p}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    if r["state"].as_str() == Some("applied") {
+        let line = if ko {
+            format!(
+                "Go moai 를 옮겼어요, 아무것도 지우지 않았어요: {}",
+                r["saved_as"].as_str().unwrap_or("")
+            )
+        } else {
+            format!(
+                "Moved the Go moai aside, nothing was deleted: {}",
+                r["saved_as"].as_str().unwrap_or("")
+            )
+        };
+        o.status(Mark::Ok, &visible(&line));
+    } else {
+        let line = if ko {
+            format!(
+                "Go moai 를 옮기지 못했어요: {}",
+                r["error"].as_str().unwrap_or("")
+            )
+        } else {
+            format!(
+                "Could not move the Go moai: {}",
+                r["error"].as_str().unwrap_or("")
+            )
+        };
+        o.status(Mark::Error, &visible(&line));
+    }
+    for (key, ko_word, en_word) in [
+        ("signalled", "SIGTERM 을 보낸 프로세스", "Sent SIGTERM to"),
+        (
+            "no_longer_that_file",
+            "더 이상 그 파일이 아니라 건드리지 않은 프로세스",
+            "Left alone (no longer that file)",
+        ),
+        (
+            "still_running",
+            "10초 뒤에도 돌고 있는 프로세스(다시 건드리지 않아요)",
+            "Still running after 10 seconds (not signalled again)",
+        ),
+    ] {
+        let list = pids(key);
+        if !list.is_empty() {
+            let line = format!("  {}: {}\n", if ko { ko_word } else { en_word }, list);
+            o.buf.push_str(&line);
+        }
+    }
+    if let Some(undo) = r["undo"].as_str() {
+        let line = format!(
+            "  {} {}\n",
+            if ko {
+                "되돌리려면:"
+            } else {
+                "To undo it:"
+            },
+            o.p().paint(Token::Code, &visible(undo))
+        );
+        o.buf.push_str(&line);
+    }
+    o.buf
+}
+
 /// The end of a confirmed run: what each layer did, how to revert.
 fn applied(v: &Value, view: &View) -> String {
     let mut o = Out {
@@ -2755,6 +3089,8 @@ fn applied(v: &Value, view: &View) -> String {
     let mut rows = Vec::new();
     let mut total = 0usize;
     let mut bad = false;
+    // The layers drawn as a warning: the end screen names them (`Out::run_lines`).
+    let mut open: Vec<String> = Vec::new();
     for h in v["result"]["hosts"].as_array().into_iter().flatten() {
         let label = format!(
             "{} {}",
@@ -2787,6 +3123,7 @@ fn applied(v: &Value, view: &View) -> String {
                     .collect();
                 if !left.is_empty() {
                     bad = true;
+                    note_open(&mut open, w(lang, W::Skills));
                     let shown = left.iter().take(4).copied().collect::<Vec<_>>().join(", ");
                     let more = left.len().saturating_sub(4);
                     let tail = if more > 0 {
@@ -2804,6 +3141,7 @@ fn applied(v: &Value, view: &View) -> String {
             "unchanged" => {}
             "conflict" => {
                 bad = true;
+                note_open(&mut open, w(lang, W::Skills));
                 let c = files
                     .iter()
                     .filter(|f| f["action"].as_str() == Some("conflict"))
@@ -2812,6 +3150,7 @@ fn applied(v: &Value, view: &View) -> String {
             }
             _ => {
                 bad = true;
+                note_open(&mut open, w(lang, W::Skills));
                 // A failed host names its error on the file that failed, not as a reason.
                 let reason = h["blocked_reason"]
                     .as_str()
@@ -2826,10 +3165,6 @@ fn applied(v: &Value, view: &View) -> String {
             }
         }
     }
-    let (extra_rows, extra_total, extra_bad) = extra_applied_rows(v, lang, &view.home);
-    rows.extend(extra_rows);
-    total += extra_total;
-    bad |= extra_bad;
     let mut part = |label: W, r: &Value, rows: &mut Vec<Row>| {
         let label = w(lang, label).to_string();
         match r["state"].as_str() {
@@ -2847,6 +3182,7 @@ fn applied(v: &Value, view: &View) -> String {
             // ends partly applied.
             Some("partial") => {
                 bad = true;
+                note_open(&mut open, &label);
                 let n = r["written"].as_array().map_or(0, Vec::len);
                 let kept = r["kept"].as_array().map_or(0, Vec::len);
                 total += n;
@@ -2866,6 +3202,7 @@ fn applied(v: &Value, view: &View) -> String {
             Some("unchanged") | None => {
                 if r["blocked"].as_array().is_some_and(|b| !b.is_empty()) {
                     bad = true;
+                    note_open(&mut open, &label);
                     let msg = r["reason"].as_str().unwrap_or("blocked");
                     rows.push(row(Mark::Warn, label, msg.to_string()));
                 }
@@ -2873,6 +3210,7 @@ fn applied(v: &Value, view: &View) -> String {
             Some("skipped") => rows.push(row(Mark::Skip, label, w(lang, W::Skipped).into())),
             Some(other) => {
                 bad = true;
+                note_open(&mut open, &label);
                 let msg = r["message"]
                     .as_str()
                     .or(r["reason"].as_str())
@@ -2940,7 +3278,7 @@ fn applied(v: &Value, view: &View) -> String {
         format!("{total} {}", w(lang, W::Changed))
     };
     o.status(m, &format!("{} — {total}", w(lang, head)));
-    o.run_lines(run);
+    o.run_lines(run, &open);
     // Last applied first, from the one order `update::revert_order` holds; the cleanup and home
     // commands are in it (their status rows follow, without a second revert line).
     let reverts: Vec<String> = crate::update::revert_order(&v["revert"])
@@ -2967,12 +3305,6 @@ fn applied(v: &Value, view: &View) -> String {
         .into_iter()
         .flatten()
         .any(|h| h["reload_required"].as_str() == Some("yes"));
-    let reload = reload
-        || v["extra_skills_result"]["parts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|p| p["reload_required"].as_str() == Some("yes"));
     if reload {
         o.muted(w(lang, W::Reload));
     }
@@ -2981,6 +3313,7 @@ fn applied(v: &Value, view: &View) -> String {
     o.switch_done(v, false);
     // A switch the update did not confirm still waits for its own token.
     o.switch_next(v);
+    o.go_aside_next(v);
     o.git_hooks_done(v, false);
     // Its restore command is already among the revert lines above.
     o.tidy_done(v, false);
@@ -2990,6 +3323,7 @@ fn applied(v: &Value, view: &View) -> String {
     // A partly applied run ends with what failed, not the next step (#2894 7b).
     if !bad {
         o.project_next();
+        o.star_notice(v);
     }
     o.buf
 }

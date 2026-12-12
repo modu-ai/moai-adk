@@ -322,7 +322,7 @@ impl Scripted {
         ])
         .current_dir(&self.project)
         .clean_env()
-        .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
+        .env("PATH", common::git::path_env_with(&[&self.bin]))
         .env("HOME", &self.home)
         .env("MOAI_HOME", self.home.join(moai_cli::home_root::MOAI_DIR))
         .env("TMPDIR", &self.tmp)

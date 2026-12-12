@@ -534,7 +534,7 @@ pub fn doctor(project: &Path) -> Result<Value> {
 /// `env` and `model` (#2936 R8) are managed only so the user's earlier values can be merged back
 /// on the user's say-so; they are never set by default.
 /// `worktree` (card C-70) is managed only as `{"baseRef": "head" | "fresh"}`, set when the user
-/// picks m-flow in `/moai project`.
+/// picks the local flow in `/moai project`.
 pub const MANAGED_SETTINGS: &[&str] = &[
     "outputStyle",
     "statusLine",
@@ -936,7 +936,7 @@ pub fn user_settings_desired_in(
 
 /// [`user_settings_desired_in`] for `--keep-owned` (card C-70): every key MoAI owns in that
 /// scope's file and the request does not name keeps its owned value, so a request that sets
-/// one key (m-flow's `worktree`) never drops another. Without the flag a key the request leaves
+/// one key (the flow's `worktree`) never drops another. Without the flag a key the request leaves
 /// out is removed, as before.
 pub fn user_settings_desired_keep_owned(
     project: &Path,
@@ -1164,9 +1164,9 @@ const SETTINGS_LOCAL_RECEIPT: &str = "manifests/claude-settings-local.json";
 const SETTINGS_LIMIT: u64 = 262_144;
 
 pub(crate) fn read_existing(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::symlink_metadata(path) {
+    match crate::apply::retrying_transient(|| fs::symlink_metadata(path)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err("target metadata unavailable".into()),
+        Err(e) => Err(format!("target metadata unavailable ({e})")),
         Ok(m) if m.file_type().is_symlink() => Err("symlink target refused".into()),
         Ok(m) if !m.is_file() || m.len() > SETTINGS_LIMIT => {
             Err("target is not a bounded regular file".into())
@@ -1486,7 +1486,7 @@ pub fn current_settings(project: &Path) -> Result<Map<String, Value>> {
 /// `git check-ignore`): a tracked file that matches an ignore pattern is `not_ignored`. The
 /// caller's git environment is scrubbed so PROJECT is the repository read (#2054).
 fn settings_ignored(root: &Path, file: &str) -> &'static str {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(root)
@@ -1523,7 +1523,7 @@ fn worktree_sessions(ignored: &str) -> &'static str {
 pub(crate) fn settings_reach(root: &Path) -> (&'static str, &'static str) {
     // Same answer as `settings_ignored`, but a repository's own fsmonitor program never runs for
     // it: the secret deny preview starts no program the repository configures.
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(root)
         .args(["check-ignore", "-q", "--", SETTINGS_FILE]);

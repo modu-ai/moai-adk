@@ -446,6 +446,18 @@ pub fn session_entries(project: &Path) -> Result<Vec<SessionEntry>, String> {
     Ok(out)
 }
 
+/// The lane name whose registry entry names the host session id `session` — the entry whose
+/// `session` (or one of its `previous_sessions`) records it (SPEC-20261210-lane-start-many-ended-holders
+/// REQ-2). `Ok(None)` when no entry names it; `Err` when the registry cannot be read, so the
+/// caller keeps today's refusal instead of guessing a name. Reads only.
+pub fn name_of_session(project: &Path, session: &str) -> Result<Option<String>, String> {
+    Ok(session_entries(project)?.into_iter().find_map(|entry| {
+        let names_it = entry.session.as_deref() == Some(session)
+            || entry.previous_sessions.iter().any(|s| s == session);
+        names_it.then_some(entry.name)
+    }))
+}
+
 /// What a reader of the whole registry folder finds
 /// (SPEC-20261125-wip-limit-live-lock-lanes REQ-1, REQ-5).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -980,19 +992,78 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         }
         Err(e) => return not_lane(format!("session registry folder cannot be read: {e}")),
     }
+    // SPEC-20261209-lane-name-resume REQ-8: a lane whose entry was written from another
+    // configuration folder than the caller's cannot be reached by cross-session messages, so
+    // the answer names the mismatch and one line says so — on the `live_lock` lanes as much
+    // as on the `registry_lease` ones. An entry recorded without a folder (written before
+    // REQ-7), an unreadable one and an unresolvable caller warn nothing.
+    let attach_mismatch = |mut answer: Value| -> Value {
+        if answer["status"] == "lane" {
+            match (entry_config_dir_of(&dir, name), caller_config_dir()) {
+                (Some(recorded), Some(caller)) if recorded != caller => {
+                    eprintln!(
+                        "moai: {name} is registered from another config folder ({recorded}); 메시지가 닿지 않아요"
+                    );
+                    answer["config_dir_mismatch"] =
+                        json!({ "recorded": recorded, "caller": caller });
+                }
+                _ => {}
+            }
+        }
+        answer
+    };
     let lock_error = match crate::session::live_lock_held(&dir.join(format!("{name}.live"))) {
-        Ok(true) => return json!({"status": "lane", "name": name, "basis": "live_lock"}),
+        Ok(true) => {
+            return attach_mismatch(json!({"status": "lane", "name": name, "basis": "live_lock"}))
+        }
         Ok(false) => None,
         Err(e) => Some(e),
     };
     match is_live(&dir, name, now) {
-        Ok(true) => json!({"status": "lane", "name": name, "basis": "registry_lease"}),
+        Ok(true) => {
+            attach_mismatch(json!({"status": "lane", "name": name, "basis": "registry_lease"}))
+        }
         Ok(false) => not_lane(lock_error.unwrap_or_else(|| {
             "no live lock of this name is held and no registry entry of it has a running lease"
                 .into()
         })),
         Err(e) => not_lane(e),
     }
+}
+
+/// The caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute), when this
+/// process's environment resolves one (SPEC-20261209-lane-name-resume REQ-8).
+fn caller_config_dir() -> Option<String> {
+    let home = crate::home_workdir::home().ok()?;
+    crate::host_home::resolve(crate::host_home::Host::Claude, &home)
+        .ok()
+        .map(|dir| dir.display().to_string())
+}
+
+/// The `config_dir` recorded in the entry of `name` (SPEC-20261209-lane-name-resume REQ-7),
+/// longest lease first, the tie-break [`registered_entry_of`] uses. `None` when no readable
+/// entry of the name carries a folder — an entry written before REQ-7 warns nothing (REQ-8).
+fn entry_config_dir_of(dir: &Path, name: &str) -> Option<String> {
+    let found = scan_by_name(dir, name).ok()?;
+    let mut best: Option<(i64, String)> = None;
+    for item in found {
+        let Ok(text) = fs::read_to_string(&item.file) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let Some(recorded) = v["config_dir"].as_str() else {
+            continue;
+        };
+        if best
+            .as_ref()
+            .is_none_or(|(lease, _)| item.entry.lease_until > *lease)
+        {
+            best = Some((item.entry.lease_until, recorded.to_string()));
+        }
+    }
+    best.map(|(_, recorded)| recorded)
 }
 
 /// Release `name` held by `instance` (before a lane's session is cleared), so the next
@@ -1134,6 +1205,296 @@ pub fn held_lane_names(project: &Path) -> Result<std::collections::BTreeSet<Stri
         })
         .map(|e| e.name)
         .collect())
+}
+
+/// The renewal of the `card land-batch` gate (C-739, SPEC-20261208-leader-lease-renew-same-session
+/// REQ-1, REQ-2): the caller's session owns a leader entry whose lease may have quietly ended, and
+/// this extends that entry's lease in place under the registry lock, so a coordination window
+/// that sits past its lease keeps landing. The entry names the caller's session already, so this
+/// is the registry's own maintenance write and no session proof is read again. Returns the name
+/// of the entry that is live afterwards, or `None` when the session owns no leader entry (the
+/// gate then refuses and names the register command). A live leader entry of another name is an
+/// error: one coordination window is in charge at a time, and the ended entry stays ended.
+pub fn renew_leader_lease(
+    project: &Path,
+    session: &str,
+    now: i64,
+) -> Result<Option<String>, String> {
+    let owns = |e: &SessionEntry| {
+        e.session.as_deref() == Some(session) && e.mode.as_deref() == Some("leader")
+    };
+    if !session_entries(project)?.iter().any(owns) {
+        return Ok(None);
+    }
+    let (dir, lock) = open_locked(project)?;
+    let _held = lock;
+    let entries = session_entries(project)?;
+    let Some(own) = entries.iter().find(|e| owns(e)) else {
+        return Ok(None);
+    };
+    if own.lease_until > now {
+        return Ok(Some(own.name.clone()));
+    }
+    if let Some(other) = entries
+        .iter()
+        .find(|e| e.name != own.name && e.mode.as_deref() == Some("leader") && e.lease_until > now)
+    {
+        return Err(format!(
+            "conflict in session registry: the leader entry `{}` is live until {}; one \
+             coordination window registers as leader at a time",
+            other.name,
+            crate::forge::policy::format_utc(other.lease_until)
+        ));
+    }
+    let found = scan_by_name(&dir, &own.name)?;
+    let Some(item) = found.iter().find(|f| owns(&f.entry)) else {
+        return Ok(None);
+    };
+    let mut renewed = json!({
+        "schema_version": 1,
+        "name": item.entry.name,
+        "instance": item.entry.instance,
+        "lease_until": now + DEFAULT_LEASE_SECS as i64,
+        "registered_at": now,
+        "mode": item.entry.mode,
+        "session": item.entry.session,
+    });
+    if let Some(w) = &item.entry.worktree {
+        renewed["worktree"] = json!(w);
+    }
+    if !item.entry.previous_sessions.is_empty() {
+        renewed["previous_sessions"] = json!(item.entry.previous_sessions);
+    }
+    refuse_symlink(&item.file)?;
+    let mut tmp_name = item.file.clone().into_os_string();
+    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_name);
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(format!("{renewed}\n").as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, &item.file));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "session registry entry {} write failed: {e}",
+            item.file.display()
+        ));
+    }
+    Ok(Some(own.name.clone()))
+}
+
+/// Every entry of the registry folder `dir` with the file it was read from, in the order of
+/// the file names, both file forms. The strict reader [`session_entries`] walks the same
+/// files and refuses the same shapes; this one keeps each path, so a writer that judges one
+/// entry ([`rename_session`]) can name and replace the file it judged. A missing folder
+/// holds no entry; an entry that cannot be read is an error that names the file, never a
+/// silent skip.
+fn session_files(dir: &Path) -> Result<Vec<Found>, String> {
+    let read = match fs::read_dir(dir) {
+        Ok(read) => read,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(format!(
+                "session registry {} cannot be read: {e}",
+                dir.display()
+            ))
+        }
+    };
+    let mut files = Vec::new();
+    for item in read {
+        let item =
+            item.map_err(|e| format!("session registry {} cannot be read: {e}", dir.display()))?;
+        files.push(item.path());
+    }
+    // File order first, so the pick below reads the same on every walk of one folder.
+    files.sort();
+    let mut out = Vec::new();
+    for path in files {
+        if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        if !path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(valid_name)
+        {
+            continue;
+        }
+        if let Some(entry) = read_any(&path)? {
+            out.push(Found { entry, file: path });
+        }
+    }
+    Ok(out)
+}
+
+/// The entry a rename of the conversation `session` writes, judged against `new_name`: the
+/// entry whose `session` is the id — the pick the liveness lookup reads, the longest lease
+/// when several carry it — or a refusal when none does, or when another entry of the folder,
+/// live or ended in either file form, already holds `new_name`: a rename onto it would merge
+/// two lanes. An entry that already records `new_name` is the answer too; the caller answers
+/// `unchanged` for it.
+fn pick_entry_to_rename<'a>(
+    found: &'a [Found],
+    session: &str,
+    new_name: &str,
+) -> Result<&'a Found, String> {
+    let Some(picked) = found
+        .iter()
+        .filter(|f| f.entry.session.as_deref() == Some(session))
+        .max_by_key(|f| f.entry.lease_until)
+    else {
+        return Err(format!("no registry entry names this session id {session}"));
+    };
+    if picked.entry.name != new_name {
+        if let Some(other) = found.iter().find(|f| f.entry.name == new_name) {
+            return Err(format!(
+                "conflict in session registry: name `{new_name}` is already the name of another \
+                 entry in this clone ({}); pick another name",
+                other.file.display()
+            ));
+        }
+    }
+    Ok(picked)
+}
+
+/// Renames the registry entry that carries the host session id `session` to the valid name
+/// `new_name` (SPEC-20261210-launcher-name-ownership REQ-10): the launcher's resume path
+/// calls it when a resumed conversation is named with a `--name` different from the one its
+/// entry records, so the lane keeps one entry, under the name it now runs under, for the
+/// leader, the statusline and `--lane-check` to reach. Everything but the `name` value stays
+/// as it was — the session id, the instance, the lease, the mode, the worktree, the previous
+/// sessions and every key the schema does not name — and the card ledger is not read: the
+/// reservation is the ownership, not the name (D-5 of the SPEC).
+///
+/// Refuses, with every entry left as it was, when `new_name` is not a valid session name,
+/// when no entry carries `session`, or when another entry of this clone already holds
+/// `new_name` (REQ-11). Renaming to the name the entry already records is a no-op that
+/// answers `unchanged`. The same exclusive `registry.lock` discipline as the other writers:
+/// the judgement is made before the lock is opened, so a refusal creates nothing, and made
+/// again under it, so a state that moved in between refuses; the write goes through a
+/// temporary file and a rename, and the file moves with the name when the entry is in the
+/// old name-keyed form (`<name>.json`) — `read_any` accepts a file only under its entry's
+/// name or its own session id, so a name-keyed file left behind would read as broken.
+pub fn rename_session(project: &Path, session: &str, new_name: &str) -> Result<Value, String> {
+    check_name(new_name)?;
+    if !crate::session_current::well_formed(session) {
+        return Err("the session id is not well formed".into());
+    }
+    // @cc:careful judged before the lock is opened, so a refusal leaves the registry exactly
+    // as it was: open_locked creates the sessions folder and the lock file, and a rename of
+    // nothing must not leave them behind.
+    let dir = registry_dir_unlinked(project)?;
+    let present = match fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => true,
+        Ok(_) => {
+            return Err(format!(
+                "session registry {} is not a folder",
+                dir.display()
+            ))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            return Err(format!(
+                "session registry {} cannot be read: {e}",
+                dir.display()
+            ))
+        }
+    };
+    let found = if present {
+        session_files(&dir)?
+    } else {
+        Vec::new()
+    };
+    let picked = pick_entry_to_rename(&found, session, new_name)?;
+    if picked.entry.name == new_name {
+        return Ok(json!({
+            "status": "unchanged",
+            "name": new_name,
+            "entry": picked.file.to_string_lossy(),
+        }));
+    }
+    let (locked_dir, lock) = open_locked(project)?;
+    // The same judgement again under the lock (the read-then-write discipline of the other
+    // writers): the entry, its name and the new name may all have moved in between.
+    let found = session_files(&locked_dir)?;
+    let picked = pick_entry_to_rename(&found, session, new_name)?;
+    if picked.entry.name == new_name {
+        drop(lock);
+        return Ok(json!({
+            "status": "unchanged",
+            "name": new_name,
+            "entry": picked.file.to_string_lossy(),
+        }));
+    }
+    // The renamed entry is the same object with only the name changed, so every key the
+    // schema does not name (`config_dir`, `registered_at`) rides along unchanged.
+    let mut raw: Value = {
+        let text = fs::read_to_string(&picked.file).map_err(|_| broken(&picked.file))?;
+        serde_json::from_str(&text).map_err(|_| broken(&picked.file))?
+    };
+    let old_name = picked.entry.name.clone();
+    // A reader refuses an entry over the size bound, so one that would not be read back is
+    // never written (the rule a registration keeps).
+    if format!("{raw}\n").len() as u64 > MAX_ENTRY_BYTES {
+        return Err(format!(
+            "session rename refused: the renamed entry of `{old_name}` would be over the registry's size limit"
+        ));
+    }
+    // The file follows the name in the old name-keyed form; an entry keyed by its session id
+    // (`<session>.json`, the form every registration writes today) keeps its file.
+    let stem = picked.file.file_stem().and_then(|s| s.to_str());
+    let target = if stem == Some(session) {
+        picked.file.clone()
+    } else {
+        locked_dir.join(format!("{new_name}.json"))
+    };
+    raw["name"] = json!(new_name);
+    refuse_symlink(&target)?;
+    let mut tmp_name = target.clone().into_os_string();
+    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    let tmp = PathBuf::from(tmp_name);
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| {
+            f.write_all(format!("{raw}\n").as_bytes())?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, &target));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!(
+            "session registry entry {} write failed: {e}",
+            target.display()
+        ));
+    }
+    // Written first, removed second (the order every registry write keeps): a failure here
+    // leaves the renamed entry in place, and the error names the file that stayed.
+    if target != picked.file {
+        match fs::remove_file(&picked.file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(format!(
+                    "session registry entry {} removal failed: {e}",
+                    picked.file.display()
+                ))
+            }
+        }
+    }
+    drop(lock);
+    Ok(json!({
+        "status": "renamed",
+        "from": old_name,
+        "to": new_name,
+        "entry": target.to_string_lossy(),
+    }))
 }
 
 /// Whether `running` is a worktree that a `held` reservation of the entry's session or of a
@@ -1301,6 +1662,20 @@ pub fn register_with(
     let running_worktree = running_worktree();
     let (dir, lock) = open_locked(project)?;
     let found = scan_by_name(&dir, name)?;
+    // C-739 (SPEC-20261208-leader-lease-renew-same-session REQ-5, REQ-6): a session that
+    // registers the name its own live entry holds, with no instance of its own to give, renews
+    // that entry. The host session id is the proof, so the entry is not "another instance"; the
+    // live entry of another session keeps the name.
+    let own_instance = (instance.is_none() && !continue_session)
+        .then_some(own.as_deref())
+        .flatten()
+        .and_then(|me| {
+            found
+                .iter()
+                .find(|f| f.entry.session.as_deref() == Some(me) && f.entry.lease_until > now)
+        })
+        .map(|f| f.entry.instance.clone());
+    let instance = instance.or(own_instance.as_deref());
     // The entry that holds the name, in whichever file it is. Two live entries of one name exist
     // only by hand: it is a conflict unless every one carries the instance the caller gives.
     let held = holder(&found, now, instance);
@@ -1377,6 +1752,15 @@ pub fn register_with(
         "lease_until": lease_until,
         "registered_at": now,
     });
+    // SPEC-20261209-lane-name-resume REQ-7: the caller's resolved configuration folder rides
+    // along in every entry this call writes, so `--lane-check` can warn when the reader's
+    // folder differs from the lane's and messages cannot reach it. A caller whose folder
+    // cannot be resolved records none.
+    if let Ok(home) = crate::home_workdir::home() {
+        if let Ok(folder) = crate::host_home::resolve(crate::host_home::Host::Claude, &home) {
+            entry["config_dir"] = json!(folder.display().to_string());
+        }
+    }
     // A renewal of a live leader entry keeps the mode when the caller gives none.
     if let Some(m) = mode.or(live_leader.then_some("leader")) {
         entry["mode"] = json!(m);

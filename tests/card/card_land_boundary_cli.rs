@@ -39,8 +39,9 @@ const FIXED_DATE: &str = "2026-11-01T00:00:00 +0000";
 const BATCH_CHECK: &str = "#!/bin/sh\nif [ -e notes/poison.md ]; then exit 3; fi\nexit 0\n";
 const RED_CHECK: &str = "#!/bin/sh\nexit 3\n";
 const NO_PROGRAM: &str = "git could not run: No such file or directory (os error 2)";
-// @cc:careful these goldens record the calls from before the move: a change that moves the git
-// calls must pass them as they are, never by writing them again.
+// @cc:careful these goldens pin the recorded calls, the workshop location included
+// (SPEC-20261210-land-join-private-worktree): a change that moves the git calls again must pass
+// through the card that owns the move, never by writing them again on the way.
 const GOLDEN_DIR: &str = "tests/fixtures/land_boundary";
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -167,13 +168,15 @@ const LAND_AGAIN_KEYS: &str =
     "action already_done by card_id closed head moved name project_id state writes";
 
 const BATCH_KEYS: &str = "action branch checks_run dropped dropped[0].card dropped[0].head \
-    dropped[0].reason dropped[1].card dropped[1].head dropped[1].reason landed \
+    dropped[0].reason dropped[1].card dropped[1].head dropped[1].reason landings_until_full landed \
     landed[0].candidate landed[0].card landed[0].closed landed[0].head landed[0].moved \
     landed[1].candidate landed[1].card landed[1].closed landed[1].head landed[1].moved not_run \
-    receipts_used runs runs[0].cards runs[0].exit runs[0].log runs[0].logs runs[0].logs_note \
-    runs[0].range runs[0].scans_covered runs[1].cards runs[1].exit runs[1].log runs[1].range \
-    runs[1].scans_covered runs[2].cards runs[2].exit runs[2].log runs[2].logs runs[2].logs_note \
-    runs[2].range runs[2].scans_covered stopped writes";
+    ran receipts_refused receipts_used reused runs \
+    runs[0].cards runs[0].exit runs[0].log runs[0].logs runs[0].logs_note runs[0].ran \
+    runs[0].range runs[0].reused runs[0].scans_covered runs[1].cards runs[1].exit runs[1].log \
+    runs[1].ran runs[1].range runs[1].reused runs[1].scans_covered runs[2].cards runs[2].exit \
+    runs[2].log runs[2].logs runs[2].logs_note runs[2].ran runs[2].range runs[2].reused \
+    runs[2].scans_covered stopped writes";
 
 /// A moved sync and an already done one; only the moved one has the remote copy and a run.
 const SYNC_KEYS: &str = "action already_synced branch closed_previous from from_tip merge moved \
@@ -237,6 +240,11 @@ struct World {
     project: PathBuf,
     p: String,
     scripts: tempfile::TempDir,
+    /// The fixed temp folder every `moai` child of this world gets as `TMPDIR`, so the private
+    /// worktree of a join check is made in a folder whose path the goldens can name
+    /// (SPEC-20261210-land-join-private-worktree REQ-1). It holds only what the child removed
+    /// again: the per-run `moai-land-workshop-` folder is gone when the run answers.
+    workshop_tmp: PathBuf,
     /// The first commit; `integ` starts on it.
     c0: String,
 }
@@ -291,11 +299,16 @@ impl World {
             .unwrap();
         fs::create_dir_all(scripts.path().join("fakes")).unwrap();
         common::write_executable(&scripts.path().join("fakes/cargo"), "#!/bin/sh\nexit 0\n");
+        // The child's temp: an existing fixed folder, so the workshop of a join check is made
+        // here and the goldens can name it through the `<workshop>` substitution.
+        let workshop_tmp = scripts.path().join("workshop-tmp");
+        fs::create_dir_all(&workshop_tmp).unwrap();
         let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             project,
             scripts,
+            workshop_tmp,
             c0,
         };
         w.write_recorder();
@@ -341,6 +354,10 @@ impl World {
             .env("MOAI_GIT_BIN", git_bin)
             .env("PATH", path)
             .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
+            // The workshop of a join check is made under this folder
+            // (SPEC-20261210-land-join-private-worktree REQ-1), the way the machine's own temp
+            // would hold it.
+            .env("TMPDIR", &self.workshop_tmp)
             // Not `C`, so a recorded `C` can only come from the command's own scrub.
             .env("LC_ALL", "en_US.UTF-8")
             .env("GIT_CONFIG_KEY_0", "moai.boundary.planted")
@@ -527,12 +544,17 @@ impl World {
     /// `text` with paths replaced and every commit or tree id numbered in order of appearance.
     fn normalized(&self, texts: &[String]) -> Vec<String> {
         let replacements = self.replacements();
+        let root = self.workshop_tmp.display().to_string();
         let plain: Vec<String> = texts
             .iter()
+            // The workshop folder of a run before the exact replacements: its name is only the
+            // child's to know, so the whole folder becomes the goldens' `<workshop>` while the
+            // raw path is still on the table.
+            .map(|t| workshop_replaced(t, &root))
             .map(|t| {
                 replacements
                     .iter()
-                    .fold(t.clone(), |t, (from, to)| t.replace(from.as_str(), to))
+                    .fold(t, |t, (from, to)| t.replace(from.as_str(), to))
             })
             .collect();
         number_ids(&plain)
@@ -669,10 +691,32 @@ impl World {
         name
     }
 
-    /// [`World::ready_card`] taken by the lane and sent to review.
+    /// [`World::ready_card`] taken by the lane and sent to review, its criterion still open.
+    fn review_card_open(&self, scope: &str, spec: Option<&str>) -> String {
+        let name = self.ready_card(scope, spec);
+        result(&self.card(Some(S_A), &["take", &name]));
+        result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
+        name
+    }
+
+    /// [`World::review_card_open`] with the criterion recorded met by the lane before the review
+    /// (a landing never does it, C-833).
     fn review_card(&self, scope: &str, spec: Option<&str>) -> String {
         let name = self.ready_card(scope, spec);
         result(&self.card(Some(S_A), &["take", &name]));
+        result(&self.card(
+            Some(S_A),
+            &[
+                "criterion",
+                &name,
+                "1",
+                "--generation",
+                "1",
+                "--met",
+                "--evidence",
+                "the lane's receipt",
+            ],
+        ));
         result(&self.card(Some(S_A), &["review", &name, "--generation", "1"]));
         name
     }
@@ -740,6 +784,25 @@ fn hex_runs(text: &str) -> Vec<(usize, usize)> {
         }
     }
     runs
+}
+
+/// Every `root/moai-land-workshop-<name>` folder of `text` becomes `<workshop>`: the run makes
+/// the folder under the fixed temp root the harness hands the child as `TMPDIR`, and its random
+/// name lives only while the run does
+/// (SPEC-20261210-land-join-private-worktree REQ-1, REQ-9). The span ends at the next path
+/// separator, so the `<join12>-<n>` folder the golden names stays outside the substitution.
+fn workshop_replaced(text: &str, root: &str) -> String {
+    let mut out = text.to_string();
+    let marker = format!("{root}/moai-land-workshop-");
+    let mut at = 0;
+    while let Some(found) = out[at..].find(&marker) {
+        let start = at + found;
+        let rest = &out[start + marker.len()..];
+        let end = start + marker.len() + rest.find('/').unwrap_or(rest.len());
+        out.replace_range(start..end, "<workshop>");
+        at = start + "<workshop>".len();
+    }
+    out
 }
 
 /// Numbers each 40-hex id in order of first appearance; a 12-hex prefix of one gets its number.
@@ -870,24 +933,73 @@ fn strs(list: &[String]) -> Vec<&str> {
 
 // ---- refusals (AC-1) --------------------------------------------------------------------------
 
+/// The stale_base refusal keeps its kind and its join judgment for a conflicting or unjudgeable
+/// head, and a clean stale head is no refusal any more: one call lands the join it builds,
+/// covered by the head's PASS (SPEC-20261209-land-join-shared-files AC-3, AC-7). The clean clause
+/// runs through the seam check program as the registered leader session.
 #[test]
 fn card_land_boundary_land_stale_base_keeps_its_kind_and_text() {
     let w = World::new();
     let card = w.review_card("apps/a/", None);
+    // A conflicting head: both sides add notes/x.md with different content.
+    let tip = w.lane(&w.c0, &[("notes/x.md", "one\ntwo\nthree\n")]);
+    w.point("integ", &tip);
+    let head = w.lane(&w.c0, &[("notes/x.md", "one\nRIGHT\nthree\n")]);
+    let (kind, message) = refusal(&w.land(None, &card, &head));
+    assert_eq!(kind, "conflict");
+    assert!(message.contains("stale_base"), "{message}");
+    assert!(
+        message.contains("(join: conflict in notes/x.md)"),
+        "{message}"
+    );
+    // A git that refuses merge-tree the way an old git does (usage error, status 129).
+    let old = w.script(
+        "old-git.sh",
+        &format!(
+            "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = merge-tree ]; then\n    echo 'usage: \
+             git merge-tree <base-tree> <branch1> <branch2>' >&2\n    exit 129\n  fi\ndone\nexec \
+             '{}' \"$@\"\n",
+            real_git().display()
+        ),
+    );
+    let (kind, message) = refusal(&w.card_by(
+        &old,
+        None,
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[],
+        None,
+    ));
+    assert_eq!(kind, "conflict");
+    assert!(message.contains("(join: unjudged"), "{message}");
+    assert!(message.contains("129"), "{message}");
+    // A clean stale head: the command lands the join it builds in one call.
     let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
     w.point("integ", &tip);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
+    w.pass(&card, &head, false);
+    let check = w.script("land-check.sh", "#!/bin/sh\nexit 0\n");
+    let r = result(&w.card_by(
+        &real_git(),
+        Some(S_LEAD),
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[("MOAI_TEST_LAND_CHECK", check.into_os_string())],
+        None,
+    ));
+    assert_eq!(&r["moved"], &json!(true), "{r}");
+    assert_eq!(&r["closed"], &json!(true), "{r}");
+    let join = r["join"]
+        .as_str()
+        .expect("the answer names the join commit");
+    assert_eq!(git(&w.project, &["rev-parse", "refs/heads/integ"]), join);
     assert_eq!(
-        refusal(&w.land(None, &card, &head)),
-        pair(
-            "conflict",
-            format!(
-                "card conflict in landing: stale_base: the integration tip {tip} is not on the \
-                 first-parent line of {head}: a merge with the tip as its first parent passes — \
-                 from a fresh worktree at the tip run `git merge --no-ff <head>`, then land that \
-                 merge head; nothing was changed"
-            )
-        )
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        tip,
+        "the join's first parent is the tip"
+    );
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^2")]),
+        head,
+        "the join's second parent is the head"
     );
 }
 
@@ -968,12 +1080,25 @@ fn card_land_boundary_sync_check_failed_keeps_its_kind_and_text() {
 #[test]
 fn card_land_boundary_land_success_keys_and_events() {
     let w = World::new();
-    let card = w.review_card("apps/a/", None);
+    // The criterion stays open and the call names it, so the answer carries the `met` entry.
+    let card = w.review_card_open("apps/a/", None);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
     w.pass(&card, &head, false);
 
     let since = w.last_event();
-    let r = result(&w.land(None, &card, &head));
+    let r = result(&w.card(
+        None,
+        &[
+            "land",
+            &card,
+            "--head",
+            &head,
+            "--by",
+            "leader",
+            "--met",
+            "1=the lane's receipt",
+        ],
+    ));
     assert_eq!(
         (&r["moved"], &r["closed"]),
         (&json!(true), &json!(true)),
@@ -997,9 +1122,14 @@ fn card_land_boundary_batch_success_keys_and_events() {
     let r = result(&b.w.card_by(&real_git(), Some(S_LEAD), &args, &b.w.batch_env(), None));
     assert_eq!(r["landed"].as_array().unwrap().len(), 2, "{r}");
     assert_keys(&r, &format!("{BATCH_KEYS} {REMOTE_COPY_KEYS}"));
+    // The batch names no criterion: the lane recorded each one before the review, so the close
+    // event carries an empty `met` (C-833).
+    let mut closed_met_free = LANDING_EVENTS;
+    closed_met_free[2] = "card.finish: by closed_at from head met note previous \
+     previous.generation previous.holder previous.lease_until released report session tip via";
     assert_eq!(
         b.w.events_after(since),
-        [LANDING_EVENTS, LANDING_EVENTS].concat()
+        [closed_met_free, closed_met_free].concat()
     );
 }
 
@@ -1108,7 +1238,10 @@ fn card_land_boundary_git_calls_of_land() {
         w.recorded(session, &args, &[], None)
     };
 
-    // A stale head.
+    // A stale head whose join is clean: the command builds the join, wide-checks it in a private
+    // worktree through the seam check program and lands it as the registered leader
+    // (SPEC-20261209-land-join-shared-files); a session that is not the leader's is refused
+    // before the join is built.
     let w = World::new();
     w.assert_recorder_sees_the_planted_key();
     let card = w.review_card("apps/a/", None);
@@ -1116,8 +1249,37 @@ fn card_land_boundary_git_calls_of_land() {
     w.point("integ", &tip);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
     let (out, calls) = land(&w, None, &card, &head, false);
-    assert!(refusal(&out).1.contains("stale_base"), "{}", said(&out));
-    text.push_str(&w.rendered("refusal: stale_base", &calls, &[]));
+    assert!(
+        refusal(&out)
+            .1
+            .contains("only the registered leader session"),
+        "{}",
+        said(&out)
+    );
+    text.push_str(&w.rendered(
+        "refusal: the internal join needs the leader session",
+        &calls,
+        &[],
+    ));
+    w.pass(&card, &head, false);
+    let check = w.script("land-join-check.sh", "#!/bin/sh\nexit 0\n");
+    let (out, calls) = w.recorded(
+        Some(S_LEAD),
+        &["land", &card, "--head", &head, "--by", "leader"],
+        &[("MOAI_TEST_LAND_CHECK", check.into_os_string())],
+        None,
+    );
+    let r = result(&out);
+    assert_eq!(&r["moved"], &json!(true), "{}", said(&out));
+    assert_eq!(&r["closed"], &json!(true), "{r}");
+    let join = r["join"].as_str().unwrap_or_default().to_string();
+    assert_eq!(git(&w.project, &["rev-parse", "refs/heads/integ"]), join);
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{join}^1")]),
+        tip,
+        "the join's first parent is the tip"
+    );
+    text.push_str(&w.rendered("success: the internal join of a stale head", &calls, &[]));
 
     // A dated SPEC, a head that changes the scan table, `integ` checked out in a worktree.
     let w = World::new();
@@ -1167,7 +1329,7 @@ fn card_land_boundary_git_calls_of_land() {
 
     // A slice, then the same call with the worktree left on the old tip.
     let w = World::new();
-    let card = w.review_card("apps/a/", None);
+    let card = w.review_card_open("apps/a/", None);
     let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
     w.pass(&card, &head, false);
     let linked = w.check_out_integ();

@@ -232,11 +232,18 @@ fn repeated_opens(opened: &[String], targets: usize) -> Vec<(String, usize)> {
 /// Files opened outside the three folders the lint scans (recorded documents, recorded reports and
 /// the test sources), under `root`.
 fn outside_opens<'a>(opened: &'a [String], root: &str) -> Vec<&'a String> {
-    let reports = format!("{}/reports", moai_cli::PROJECT_STATE_DIR);
-    let allowed = ["docs", reports.as_str(), "tests"].map(|d| format!("{root}/{d}/"));
+    // The recorded opens carry the platform's separator, so compare path components, not a
+    // `/`-joined text prefix.
+    let allowed = [
+        Path::new(root).join("docs"),
+        Path::new(root)
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("reports"),
+        Path::new(root).join("tests"),
+    ];
     opened
         .iter()
-        .filter(|p| !allowed.iter().any(|a| p.starts_with(a.as_str())))
+        .filter(|p| !allowed.iter().any(|a| Path::new(p.as_str()).starts_with(a)))
         .collect()
 }
 
@@ -321,8 +328,23 @@ fn the_read_counter_sees_each_read_and_the_bounds_catch_a_second_read_or_a_stray
     let (report, opened) = lint_counted(&root);
     assert!(report.ok(), "{}", report.text());
     assert_eq!((report.files, report.targets), (1, 1));
-    let doc_path = format!("{root}/{}", doc("a.md"));
-    assert_eq!(opened, vec![doc_path.clone(), format!("{root}/tests/t.rs")]);
+    // The recorded opens carry the platform's separator; build the expectations with joins.
+    let doc_path = Path::new(&root)
+        .join("docs")
+        .join("a.md")
+        .display()
+        .to_string();
+    assert_eq!(
+        opened,
+        vec![
+            doc_path.clone(),
+            Path::new(&root)
+                .join("tests")
+                .join("t.rs")
+                .display()
+                .to_string()
+        ]
+    );
     assert!(repeated_opens(&opened, report.targets).is_empty());
     assert!(outside_opens(&opened, &root).is_empty());
 
@@ -356,6 +378,12 @@ fn the_read_counter_sees_each_read_and_the_bounds_catch_a_second_read_or_a_stray
 /// quoted `docs/…` strings as repository documents, does not read these temporary paths as such.
 fn doc(name: &str) -> String {
     format!("{}/{name}", "docs")
+}
+
+/// How the lint prints `docs/<name>` in a message: joined from the walk's components, so it
+/// carries the platform's separator (`docs\x.md` on Windows), where `doc` always writes `/`.
+fn doc_shown(name: &str) -> String {
+    Path::new("docs").join(name).display().to_string()
 }
 
 /// Writes `files` (relative path, text) under a new temporary tree.
@@ -436,7 +464,7 @@ fn test_names_are_read_from_the_sources_with_their_module_paths() {
         .filter(|l| l.starts_with("VIOLATION:"))
         .collect();
     assert!(
-        violations.iter().all(|l| l.contains(&doc("bad.md"))),
+        violations.iter().all(|l| l.contains(&doc_shown("bad.md"))),
         "every good filter must select a read test:\n{text}"
     );
     for filter in [
@@ -471,7 +499,7 @@ fn a_filter_on_macro_made_tests_says_the_names_cannot_be_read() {
     assert!(!run.ok, "{}", run.text);
     assert!(
         run.text.lines().any(|l| l.starts_with("VIOLATION:")
-            && l.contains(&doc("record.md"))
+            && l.contains(&doc_shown("record.md"))
             && l.contains("macro")),
         "the violation must say the names are made by a macro:\n{}",
         run.text

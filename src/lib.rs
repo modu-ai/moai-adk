@@ -27,6 +27,7 @@ pub mod check_affected;
 pub mod check_fast;
 pub mod check_fix;
 pub mod check_flaky;
+pub mod check_guard;
 pub mod check_tree;
 pub mod claim;
 pub mod claim_cache;
@@ -67,6 +68,7 @@ pub mod git_hooks;
 pub mod github_templates;
 pub mod glm_settings;
 pub mod go_hooks;
+pub mod go_mcp;
 pub mod go_residue;
 pub mod go_residue_apply;
 pub mod go_settings;
@@ -141,10 +143,13 @@ pub mod model_effort_settings;
 pub mod move_journal;
 pub mod ontology;
 pub mod optimize;
+pub mod package_embed;
 pub mod parity;
+pub mod participation;
 pub mod plan;
 pub mod pr_link;
 pub mod profile;
+pub mod program;
 pub mod progress;
 pub mod project_check;
 pub mod project_ci;
@@ -175,6 +180,7 @@ pub mod scopes;
 pub mod search;
 pub mod secret_deny;
 pub mod self_audit;
+pub mod self_package;
 pub mod self_update;
 pub mod session;
 pub mod session_current;
@@ -182,6 +188,9 @@ pub mod settings_write;
 pub mod shim_check;
 pub mod skill_manifest;
 pub mod skills_legacy;
+// The smoke harness (SPEC-20261210-rust-smoke-harness): a lib module, so its unit tests run
+// under the `--lib` filter.
+pub mod smoke;
 pub mod spec;
 pub mod spec_close;
 pub mod spec_doc;
@@ -432,8 +441,9 @@ pub(crate) const SECRET_SHAPES: [&str; 7] = [
 /// so ordinary words such as `task-based`, `risk-free` or `desk-top` are not refused (card
 /// C-90); every other shape counts anywhere. `spec::check_text` used this `sk-` rule first
 /// (#2001 r26); profile text, scope paths and spec text share it — text a person writes, where a
-/// false refusal is the cost. Logs and receipts (`redact::contains_secret_shape`, install
-/// receipts) keep counting `sk-` anywhere (C-90 audit B1, N2).
+/// false refusal is the cost. Logs (`redact::contains_secret_shape`) and the `channel` and
+/// `version` of an install receipt keep counting `sk-` anywhere (C-90 audit B1, N2); a receipt's
+/// `binary_path` uses this rule and also counts `sk-` right after a percent escape.
 pub(crate) fn secret_shaped(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     SECRET_SHAPES.iter().any(|shape| match *shape {
@@ -446,8 +456,9 @@ pub(crate) fn secret_shaped(s: &str) -> bool {
         _ => lower.contains(shape),
     })
 }
-// Digest v1: sorted UTF-8 relative file paths and bytes, each framed by a u64 big-endian length.
-// Symlinks and special files are rejected. This is content integrity, not publisher trust.
+// Digest v1: sorted relative file paths (components joined with `/`) and bytes, each framed by a
+// u64 big-endian length. Symlinks and special files are rejected. This is content integrity, not
+// publisher trust.
 pub fn package_digest(root: &Path) -> Result<String> {
     if fs::symlink_metadata(root)
         .map_err(|_| "package unavailable")?
@@ -503,11 +514,24 @@ pub fn package_digest(root: &Path) -> Result<String> {
     h.update(b"moai-package-tree-v1\0");
     let mut total = 0;
     for rel in files {
-        let raw = rel.to_str().ok_or("non UTF-8 package path")?;
-        if raw.contains('\\') {
-            return Err("nonportable package path".into());
+        // Digest v1 names are built from the path's components joined with `/`, so the
+        // Windows `\` separator stops refusing every package; a component that itself
+        // contains `\` (a Unix file name) is still refused as nonportable.
+        let mut name = String::new();
+        for part in rel.components() {
+            let part = match part {
+                std::path::Component::Normal(part) => part,
+                _ => return Err("nonportable package path".into()),
+            };
+            let part = part.to_str().ok_or("non UTF-8 package path")?;
+            if part.contains('\\') {
+                return Err("nonportable package path".into());
+            }
+            if !name.is_empty() {
+                name.push('/');
+            }
+            name.push_str(part);
         }
-        let name = raw.replace('\\', "/");
         let bytes = read(&root.join(&rel))?.ok_or("package file disappeared")?;
         total += bytes.len();
         if total > 16 * 1024 * 1024 {
@@ -519,6 +543,37 @@ pub fn package_digest(root: &Path) -> Result<String> {
         h.update(bytes);
     }
     Ok(format!("sha256:{:x}", h.finalize()))
+}
+
+#[cfg(test)]
+mod package_digest_tests {
+    use super::*;
+
+    /// REQ-2: a component that itself contains `\` — a Unix file name — is still refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_with_a_literal_backslash_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("SKILL.md"), "x").unwrap();
+        std::fs::create_dir(root.path().join("references")).unwrap();
+        std::fs::write(root.path().join("references").join("weird\\name.md"), "x").unwrap();
+        let error = package_digest(root.path()).unwrap_err();
+        assert_eq!(error, "nonportable package path");
+    }
+
+    /// REQ-1: a normal package tree digests and is stable. Runs on Windows only; the
+    /// cross-compile check keeps it compiling on this host.
+    #[cfg(windows)]
+    #[test]
+    fn a_normal_package_digests_and_is_stable() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("SKILL.md"), "x").unwrap();
+        std::fs::create_dir(root.path().join("references")).unwrap();
+        std::fs::write(root.path().join("references").join("a.md"), "x").unwrap();
+        let first = package_digest(root.path()).unwrap();
+        let second = package_digest(root.path()).unwrap();
+        assert_eq!(first, second);
+    }
 }
 
 pub fn resolve(root: &Path, repo: Option<&Path>, user: Option<&Path>) -> Result<Value> {

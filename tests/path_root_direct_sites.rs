@@ -111,7 +111,7 @@ const SPELLINGS: [&str; 2] = ["PROJECT_STATE_DIR", ".moai-cli"];
 /// file may spell it less often and still pass; a file that is not here, or spells it more
 /// often, fails the scan. A spelling that is deliberate (a read of the earlier folder, the
 /// resolver, the move) is added here by a card whose scope names this file.
-const BASELINE: [(&str, usize); 17] = [
+const BASELINE: [(&str, usize); 18] = [
     ("agents.rs", 5),
     ("apply.rs", 1),
     ("bin_names.rs", 1),
@@ -127,6 +127,7 @@ const BASELINE: [(&str, usize); 17] = [
     ("ops/star_ask.rs", 1),
     ("project_detect.rs", 3),
     ("project_update.rs", 3),
+    ("smoke.rs", 1),
     ("state_root.rs", 6),
     ("update.rs", 1),
 ];
@@ -521,7 +522,7 @@ fn run_update(
         .arg("update")
         .args(extra)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(cwd)
@@ -566,7 +567,7 @@ fn a_read_command_leaves_the_earlier_folder_alone() {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_moai"))
         .current_dir(&repo)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &home)
         .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null())
@@ -599,7 +600,7 @@ fn a_home_given_as_the_project_is_never_moved() {
     std::process::Command::new(&exe)
         .current_dir(&home)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &home)
         .env("LC_ALL", "C")
         .stdin(std::process::Stdio::null())
@@ -654,7 +655,7 @@ fn a_new_project_and_home_never_gain_the_earlier_folder() {
         let mut child = std::process::Command::new(&exe)
             .args(args)
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("HOME", &home)
             .env("TMPDIR", &scratch)
             .env("LC_ALL", "C")

@@ -47,7 +47,7 @@ fn stub_lsof(dir: &Path, log: &Path) {
 }
 
 fn plan(home: &TempHome, stub_dir: &Path, env: &[(&str, &str)]) -> Value {
-    let path = format!("{}:/usr/bin:/bin", stub_dir.display());
+    let path = common::git::path_env_with(&[stub_dir]);
     let mut c = home.command(&[
         "home-state-plan",
         "--home",
@@ -72,6 +72,8 @@ fn reads_proc() -> bool {
 }
 
 /// REQ-1, REQ-2: the scan leaves out name lookups and blocking kernel calls.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn the_process_scans_run_lsof_without_name_lookups_or_blocking_calls() {
     if reads_proc() {

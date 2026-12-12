@@ -22,7 +22,7 @@ fn run(bin: &str, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
     cmd.args(args)
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin");
+        .env("PATH", common::git::path_env());
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -302,6 +302,151 @@ fn the_getting_started_and_example_commands_are_real() {
     assert!(checked.len() >= 5, "{checked:?}");
 }
 
+/// The lines of one block of the root help, from the line after its heading to the blank line.
+fn root_block(root: &str, heading: &str) -> Vec<String> {
+    root.lines()
+        .skip_while(|l| *l != heading)
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A root help row split into its left cell and its about: the cells are two spaces apart.
+fn cells(line: &str) -> (String, String) {
+    match line.trim_start().split_once("  ") {
+        Some((left, about)) => (left.trim().to_string(), about.trim().to_string()),
+        None => (line.trim().to_string(), String::new()),
+    }
+}
+
+/// C-851 (user instruction 2026-12-07): the root help lists what a person types, nothing else.
+/// Four blocks, in this order: three first steps, the commands in four groups, three examples
+/// and two pointers; one usage line.
+#[test]
+fn the_root_help_lists_only_what_a_person_types() {
+    let root = String::from_utf8(run(common::MOAI_BIN, &["--help"], &[]).stdout).unwrap();
+    let left_cells = |heading: &str| -> Vec<String> {
+        root_block(&root, heading)
+            .iter()
+            .map(|l| cells(l).0)
+            .collect()
+    };
+    assert_eq!(
+        left_cells("Getting started"),
+        ["1. moai update", "2. moai cc", "3. /moai project"],
+        "{root}"
+    );
+    assert_eq!(
+        left_cells("Commands"),
+        [
+            "Start",
+            "cc, glm",
+            "Update",
+            "update",
+            "Keys",
+            "key-set",
+            "key-status",
+            "key-remove",
+            "key-use",
+            "Diagnose",
+            "doctor",
+            "install-inspect",
+        ],
+        "{root}"
+    );
+    assert_eq!(
+        left_cells("Examples"),
+        ["moai cc", "moai cc -r", "moai update"],
+        "{root}"
+    );
+    assert_eq!(
+        left_cells("More"),
+        ["moai help --all", "moai <command> --help"],
+        "{root}"
+    );
+    assert!(
+        root.contains("\nUsage: moai <command> [options]\n\nGetting started\n"),
+        "the root help has more than one usage line:\n{root}"
+    );
+    assert!(!root.contains("cc|glm"), "{root}");
+}
+
+/// C-851: every description of the root help is the first line of that command's own `--help`,
+/// so the two never say different things. The one exception is the launcher line, which names
+/// `cc` and `glm` together, and the first step that starts a session.
+#[test]
+fn every_root_description_is_the_first_line_of_the_commands_help() {
+    let root = String::from_utf8(run(common::MOAI_BIN, &["--help"], &[]).stdout).unwrap();
+    let mut compared = Vec::new();
+    for heading in ["Getting started", "Commands"] {
+        for line in root_block(&root, heading) {
+            let (left, about) = cells(&line);
+            let word = left
+                .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ' ')
+                .trim_start_matches("moai ");
+            // A group heading has no about; a step typed inside the session is no command; the
+            // launcher line and the step that starts a session name `cc` and `glm` together.
+            if about.is_empty() || word.starts_with('/') || ["cc", "cc, glm"].contains(&word) {
+                continue;
+            }
+            let help = run(common::MOAI_BIN, &[word, "--help"], &[]);
+            let help = String::from_utf8(help.stdout).unwrap();
+            assert_eq!(
+                help.lines().next(),
+                Some(about.as_str()),
+                "the root help says another thing about `{word}` than `moai {word} --help`"
+            );
+            compared.push(word.to_string());
+        }
+    }
+    // `update` twice (first step and the Update group), the four key commands, `doctor` and
+    // `install-inspect`.
+    assert_eq!(compared.len(), 8, "{compared:?}");
+}
+
+/// C-851: a command taken off the root help is still listed by `help --all`.
+#[test]
+fn the_commands_taken_off_the_root_help_stay_in_help_all() {
+    let all = String::from_utf8(run(common::MOAI_BIN, &["help", "--all"], &[]).stdout).unwrap();
+    let root = String::from_utf8(run(common::MOAI_BIN, &["--help"], &[]).stdout).unwrap();
+    let first_word = |text: &str, word: &str| {
+        text.lines()
+            .any(|l| l.split_whitespace().next() == Some(word))
+    };
+    for word in [
+        "project-detect",
+        "project-plan",
+        "project-apply",
+        "work-flow-plan",
+        "language-setup",
+        "index-build",
+        "go-state-plan",
+        "go-state-apply",
+        "go-state-revert-plan",
+        "go-state-revert",
+        "go-residue-apply",
+        "go-residue-revert",
+        "home-state-plan",
+        "home-state-apply",
+        "home-state-revert",
+        "worktree-move-plan",
+        "worktree-move-apply",
+        "key-which",
+        "key-list",
+        "key-import-plan",
+        "key-import-apply",
+        "claude-doctor",
+        "identity",
+        "worktree-report",
+        "optimize-plan",
+        "baseline-inventory",
+    ] {
+        assert!(first_word(&all, word), "help --all lacks {word}");
+        assert!(!first_word(&root, word), "the root help still lists {word}");
+    }
+}
+
 /// The help layer never reaches stdout's envelope (D2 section 1): a usage error prints the same
 /// envelope bytes under both names.
 #[test]
@@ -340,10 +485,14 @@ fn help_all_lists_every_command_and_the_root_a_subset() {
     };
     for g in moai_cli::help::GROUPS {
         assert!(all.contains(&format!("\n{}\n", g.heading)), "{}", g.heading);
-        for (word, on_root) in g.commands {
+        for (word, _korean_root) in g.commands {
             assert!(listed(&all, word), "help --all lacks {word}");
             if !["cc", "glm"].contains(word) {
-                assert_eq!(listed(&root, word), *on_root, "root help and {word}");
+                assert_eq!(
+                    listed(&root, word),
+                    moai_cli::help::ENGLISH_ROOT.contains(word),
+                    "root help and {word}"
+                );
             }
         }
     }
@@ -416,7 +565,7 @@ fn on_a_terminal(bin: &str, args: &[&str], env: &[(&str, &str)]) -> String {
     cmd.args(args)
         .clean_env()
         .env("HOME", home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("TERM", "xterm-256color")
         .env("COLUMNS", "80")
         .stdin(Stdio::null())
@@ -489,7 +638,7 @@ fn the_root_help_is_styled_on_a_terminal_and_no_color_turns_it_off() {
     }
     let step = help
         .lines()
-        .find(|l| without_styles(l).starts_with("  1. moai install-inspect"))
+        .find(|l| without_styles(l).starts_with("  1. moai update"))
         .unwrap();
     assert!(step.contains("\x1b["), "command not styled: {step:?}");
     assert_eq!(

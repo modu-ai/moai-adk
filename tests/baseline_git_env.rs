@@ -2,7 +2,11 @@
 //! git at another repository (`GIT_DIR`, `GIT_WORK_TREE`, injected config).
 mod common;
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -99,7 +103,11 @@ fn baseline_git_failures_follow_the_identity_rule() {
 #[test]
 fn a_home_place_worktree_reads_outside_project() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(tmp.path()).unwrap();
+    // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the
+    // verbatim form as a command argument, so the fixture strips it (a no-op on unix).
+    let root = PathBuf::from(common::git::plain(
+        &fs::canonicalize(tmp.path()).unwrap().to_string_lossy(),
+    ));
     let project = root.join("repo");
     fs::create_dir_all(&project).unwrap();
     repo(&project, "p");
@@ -141,7 +149,14 @@ fn a_home_place_worktree_reads_outside_project() {
         .iter()
         .map(|w| w["path"].as_str().unwrap())
         .collect();
-    assert_eq!(paths, [".", ".moai-cli/worktrees/1-y", "<outside-project>"]);
+    // The relative path is printed with the platform's separator, so the expectation is joined
+    // from components.
+    let inside = Path::new(".moai-cli")
+        .join("worktrees")
+        .join("1-y")
+        .display()
+        .to_string();
+    assert_eq!(paths, [".", inside.as_str(), "<outside-project>"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         !text.contains(home.to_str().unwrap()),
@@ -240,7 +255,11 @@ fn a_commit_only_in_the_go_repo_is_read_from_it() {
 #[test]
 fn the_earlier_lane_worktrees_stay_excluded() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(tmp.path()).unwrap();
+    // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the
+    // verbatim form as a command argument, so the fixture strips it (a no-op on unix).
+    let root = PathBuf::from(common::git::plain(
+        &fs::canonicalize(tmp.path()).unwrap().to_string_lossy(),
+    ));
     let project = root.join("repo");
     fs::create_dir_all(&project).unwrap();
     repo(&project, "p");

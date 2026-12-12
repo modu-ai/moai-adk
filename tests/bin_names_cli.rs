@@ -38,7 +38,7 @@ fn call(exe: &Path, home: &Path, args: &[&str]) -> Value {
     let out = Command::new(exe)
         .args(args)
         .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .current_dir(home)
         .stdin(Stdio::null())
         .output()
@@ -242,7 +242,7 @@ fn update(runner: &Path, home: &Path, args: &[&str]) -> Value {
     cmd.arg("update")
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home);

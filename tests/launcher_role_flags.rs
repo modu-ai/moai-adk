@@ -67,10 +67,7 @@ impl Fixture {
             .clean_env()
             .env("HOME", self.home.path())
             .env("ANTHROPIC_AUTH_TOKEN", TOKEN)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.stub.path().display()),
-            );
+            .env("PATH", common::git::path_env_with(&[self.stub.path()]));
         cmd
     }
 
@@ -355,7 +352,7 @@ fn register_running(f: &Fixture, name: &str) {
         .arg(&f.project)
         .clean_env()
         .env("HOME", f.home.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .output()
         .unwrap();
     assert!(registered.status.success(), "{}", text(&registered));
@@ -651,6 +648,72 @@ fn ac6_the_launcher_help_names_the_four_flags() {
     }
 }
 
+/// AC-1 (SPEC-20261210-launcher-name-ownership REQ-1, REQ-2): `-n` is the short form of
+/// `--name` on both launchers and plans the same session name.
+#[test]
+fn ac1_short_n_names_the_same_session_as_the_long_form() {
+    let f = Fixture::new("shortnproj");
+    for host in ["cc", "glm"] {
+        let (code, short, said) = f.dry(&[host, "-n", "agent-probe-check"]);
+        assert_eq!(code, 0, "{host} -n: {said}");
+        let (code, long, said) = f.dry(&[host, "--name", "agent-probe-check"]);
+        assert_eq!(code, 0, "{host} --name: {said}");
+        assert_eq!(
+            short["name"], long["name"],
+            "{host}: the short form plans the same session name"
+        );
+        assert_eq!(short["name"], "agent-probe-check", "{host}");
+        assert!(
+            pair(&argv(&short), "--name", "agent-probe-check"),
+            "{host}: the host still receives `--name`: {short}"
+        );
+    }
+    // REQ-1 names the legacy `session` command too: its `-n` names the same session.
+    let (code, v, said) = f.dry(&["session", "-n", "agent-probe-check"]);
+    assert_eq!(code, 0, "legacy session -n: {said}");
+    assert_eq!(v["name"], "agent-probe-check", "{said}");
+    assert!(
+        pair(&argv(&v), "--name", "agent-probe-check"),
+        "the host still receives `--name`: {v}"
+    );
+}
+
+/// AC-1 (REQ-2): `-n` and `--name` carrying two different names in one run are refused before
+/// anything starts, with one line naming both spellings.
+#[test]
+fn ac1_short_n_and_long_name_disagreeing_are_refused_in_one_line() {
+    let f = Fixture::new("shortdisagree");
+    let (code, _, said) = f.dry(&["cc", "-n", "agent-a", "--name", "agent-b"]);
+    assert_ne!(
+        code, 0,
+        "a disagreement of the two spellings is refused: {said}"
+    );
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 1, "one refusal line: {said:?}");
+    assert!(lines[0].contains("`-n`"), "the short form is named: {said}");
+    assert!(
+        lines[0].contains("`--name`"),
+        "the long form is named: {said}"
+    );
+}
+
+/// AC-1 (REQ-2): `-n` and `--name` spelling the same name in one run are accepted, and the
+/// launch plans that name once.
+#[test]
+fn ac1_short_n_and_long_name_spelling_one_name_are_accepted() {
+    let f = Fixture::new("shortagree");
+    let (code, v, said) = f.dry(&["cc", "-n", "agent-a", "--name", "agent-a"]);
+    assert_eq!(code, 0, "equal spellings are accepted: {said}");
+    assert_eq!(v["name"], "agent-a", "{said}");
+    let a = argv(&v);
+    assert_eq!(
+        a.iter().filter(|x| x.as_str() == "--name").count(),
+        1,
+        "one `--name` reaches the host: {a:?}"
+    );
+    assert!(pair(&a, "--name", "agent-a"), "{a:?}");
+}
+
 impl Fixture {
     /// Writes the user launcher settings file the launcher reads from the temporary HOME.
     fn user_launcher(&self, text: &str) {
@@ -839,5 +902,387 @@ fn bible_ac5_help_says_the_name_is_chosen_at_random() {
         for old in OLD_PICK_PHRASES {
             assert!(!flat.contains(old), "{path} still says `{old}`");
         }
+    }
+}
+
+/// SPEC-20261209-lane-name-resume AC-9 (REQ-9, REQ-10, REQ-11): a role launch prints one line
+/// naming the resolved configuration folder before the host starts, prints the reason in that
+/// line's place when the folder cannot be resolved and goes on, and a dry run prints the same
+/// plan — the resume pick and the configuration-folder line included — while making no folder,
+/// no file, no lock, and starting no host.
+/// Card C-938 (decision log 174, REQ-1): every launch shape — plain, `-l`, `-a`, both
+/// hosts — carries `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` in its host env list.
+#[test]
+fn every_launch_shape_passes_the_host_env() {
+    let f = Fixture::new("envproj");
+    for args in [
+        &["cc"][..],
+        &["glm"],
+        &["cc", "-l"],
+        &["glm", "-l"],
+        &["cc", "-a"],
+        &["glm", "-a"],
+    ] {
+        let (code, v, said) = f.dry(args);
+        assert_eq!(code, 0, "{args:?}: {said}");
+        assert!(
+            v["env_keys"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")),
+            "{args:?}: {}",
+            v["env_keys"]
+        );
+    }
+}
+
+/// Card C-938 (REQ-1): a real launch overrides a value the caller's environment carries —
+/// the host process sees the launcher's `1`, not the caller's `0`.
+#[test]
+fn the_real_launch_overrides_the_callers_host_env_value() {
+    let f = Fixture::new("envoverproj");
+    // The stub claude is rewritten for this test only: it records the one env value the
+    // host process actually saw.
+    let env_file = f.stub.path().join("host-env");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS\" >> '{}'\nexit 0\n",
+        env_file.display()
+    );
+    let path = f.stub.path().join("claude");
+    fs::write(&path, script).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut cmd = f.command(&["cc"]);
+    cmd.env("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "0");
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let seen = fs::read_to_string(&env_file).unwrap();
+    assert_eq!(
+        seen.trim(),
+        "1",
+        "the launcher's 1 overrides the caller's 0"
+    );
+}
+
+mod config_folder {
+    use super::*;
+
+    /// The environment variable that names the holder session to the `card` commands.
+    const HOLDER: &str = "CLAUDE_CODE_SESSION_ID";
+    /// The project id of the dry-run fixture's ledger.
+    const PROJECT_ID: &str = "config-folder-demo";
+    /// What the stub host prints, so the merged terminal text tells the host's output from
+    /// the launcher's lines. Only the macOS-only terminal tests read it, so the constant
+    /// carries their cfg — Linux clippy counts it dead_code otherwise (C-969).
+    #[cfg(target_os = "macos")]
+    const MARK: &str = "STUB-HOST-RAN";
+
+    /// The resolved configuration folder of the fixture HOME: the relocation variable does
+    /// not count for a temporary HOME (`host_home::resolve`), so the folder is the default
+    /// under it.
+    fn folder(f: &Fixture) -> String {
+        f.home.path().join(".claude").display().to_string()
+    }
+
+    /// The unique configuration folder the folder-line tests pin: an absolute
+    /// `CLAUDE_CONFIG_DIR` beside `MOAI_ACCOUNT_HOME` naming the temporary HOME, so the
+    /// resolved folder is a path no other line of a launch names (the init note names the
+    /// HOME's own `.claude`, never this folder).
+    fn pinned_folder(f: &Fixture) -> PathBuf {
+        f._root.path().join("config-folder-line-pin")
+    }
+
+    /// The launcher command with the caller's configuration folder pinned to [`pinned_folder`].
+    fn command_with_pinned_folder(f: &Fixture, args: &[&str]) -> Command {
+        let mut cmd = f.command(args);
+        cmd.env("MOAI_ACCOUNT_HOME", f.home.path())
+            .env("CLAUDE_CONFIG_DIR", pinned_folder(f));
+        cmd
+    }
+
+    /// A well-formed host session id for `n`.
+    fn sid(n: u64) -> String {
+        format!("{n:08x}-0000-4000-8000-{n:012x}")
+    }
+
+    /// Every path under `dir` with its size, sorted; a folder carries its entry count, so
+    /// what the command under test created, changed or removed shows.
+    fn snapshot(dir: &std::path::Path) -> Vec<(String, u64)> {
+        fn walk(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, u64)>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                let rel = p.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                match fs::symlink_metadata(&p) {
+                    Ok(m) if m.is_dir() => {
+                        let count = fs::read_dir(&p).map(|d| d.count() as u64).unwrap_or(0);
+                        out.push((format!("{rel}/"), count));
+                        walk(root, &p, out);
+                    }
+                    Ok(m) => out.push((rel, m.len())),
+                    Err(_) => out.push((rel, u64::MAX)),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// Builds the one qualifying fixture in `f`'s project: a profile, a registered ledger,
+    /// the card `C-1` held by `sid(1)`, and the holder's launcher ended under the registry
+    /// name `agent-priscilla` (lock file present, unlocked, lease still running).
+    fn qualifying_holder(f: &Fixture) {
+        let state = f.project.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).unwrap();
+        fs::write(
+            state.join("project.yaml"),
+            format!("{{\"schema_version\":2,\"project_id\":\"{PROJECT_ID}\"}}\n"),
+        )
+        .unwrap();
+        moai_cli::ledger::register(f.home.path(), PROJECT_ID).unwrap();
+        let card = |session: Option<&str>, args: &[&str]| {
+            let mut all = vec!["card"];
+            all.extend_from_slice(args);
+            all.extend_from_slice(&["--project", f.project.to_str().unwrap()]);
+            let mut cmd = Command::new(common::MOAI_BIN);
+            cmd.args(&all)
+                .current_dir(&f._root)
+                .clean_env()
+                .env("HOME", f.home.path())
+                .env("PATH", common::git::path_env())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env_remove(HOLDER);
+            if let Some(s) = session {
+                cmd.env(HOLDER, s);
+            }
+            let out = cmd.output().unwrap();
+            assert!(out.status.success(), "{}", text(&out));
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            v["result"].clone()
+        };
+        let added = card(
+            None,
+            &[
+                "add", "--title", "t", "--scope", "tests/", "--ac", "fixture",
+            ],
+        );
+        let name = added["name"].as_str().unwrap().to_string();
+        card(None, &["ready", &name]);
+        card(Some(&sid(1)), &["take", &name]);
+        let reg = Command::new(common::MOAI_BIN)
+            .arg("session-register")
+            .arg(&f.project)
+            .args(["--name", "agent-priscilla"])
+            .current_dir(&f._root)
+            .clean_env()
+            .env("HOME", f.home.path())
+            .env("PATH", common::git::path_env())
+            .env(HOLDER, sid(1))
+            .output()
+            .unwrap();
+        assert!(reg.status.success(), "{}", text(&reg));
+        fs::write(f.sessions().join("agent-priscilla.live"), b"").unwrap();
+    }
+
+    /// AC-9 (REQ-9, D-5): `-l` and `-a` each print one stderr line with the resolved
+    /// configuration folder before the host starts. The folder is pinned, so only the folder
+    /// line itself can name it.
+    #[test]
+    fn a_role_launch_prints_the_resolved_config_folder() {
+        let f = Fixture::new("folderproj");
+        for flag in ["-l", "-a"] {
+            let out = command_with_pinned_folder(&f, &["cc", flag])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{flag}: {}", text(&out));
+            let seen = fs::read_to_string(&f.args_file)
+                .ok()
+                .map(|s| s.lines().map(str::to_string).collect::<Vec<_>>());
+            assert!(seen.is_some(), "{flag}: the host ran");
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let pin = pinned_folder(&f).display().to_string();
+            let lines: Vec<&str> = stderr
+                .lines()
+                .filter(|l| l.starts_with("moai: config folder "))
+                .collect();
+            assert_eq!(
+                lines.len(),
+                1,
+                "one stderr line names the resolved folder: {stderr:?}"
+            );
+            assert!(
+                lines[0].contains(&pin),
+                "the folder line names the pin: {stderr:?}"
+            );
+        }
+    }
+
+    /// AC-9 (REQ-9): the folder line comes before the host's own output — the launcher
+    /// prints it before the host starts. On a pseudo terminal both arrive in one stream, in
+    /// order (macOS only, the way `tests/launcher_terminal_output.rs` runs its terminal
+    /// tests).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_folder_line_is_printed_before_the_host_starts() {
+        let f = Fixture::new("orderproj");
+        // A stub that prints a mark of its own, so the order in the merged stream is readable.
+        let stub = f.stub.path().join("claude");
+        fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}'\necho {MARK}\n",
+                f.args_file.display()
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let mut cmd = Command::new("/usr/bin/script");
+        cmd.args(["-q", "/dev/null", common::MOAI_BIN, "cc", "-l"])
+            .current_dir(&f.project)
+            .clean_env()
+            .env("HOME", f.home.path())
+            .env("ANTHROPIC_AUTH_TOKEN", TOKEN)
+            .env("MOAI_ACCOUNT_HOME", f.home.path())
+            .env("CLAUDE_CONFIG_DIR", pinned_folder(&f))
+            .env("PATH", common::git::path_env_with(&[f.stub.path()]))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null());
+        let out = cmd.output().unwrap();
+        let merged = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+        let pin = pinned_folder(&f).display().to_string();
+        let at = merged
+            .find(&pin)
+            .unwrap_or_else(|| panic!("the folder line is printed: {merged}"));
+        let mark = merged
+            .find(MARK)
+            .unwrap_or_else(|| panic!("the host ran: {merged}"));
+        assert!(at < mark, "the folder line comes first: {merged}");
+    }
+
+    /// AC-9 (REQ-10): a configuration folder that cannot be resolved prints the reason in the
+    /// line's place, and the line itself stops nothing: the launch goes on to its own checks,
+    /// which answer as they did before — an empty or relative `CLAUDE_CONFIG_DIR` is refused
+    /// by the user-scope settings gate, the refusal it already gave before this change.
+    #[test]
+    fn an_unresolvable_folder_prints_the_reason_and_todays_refusal_stands() {
+        let f = Fixture::new("unresolvableproj");
+        let mut cmd = f.command(&["cc", "-l"]);
+        // Beside `MOAI_ACCOUNT_HOME` naming the temporary HOME, a relative
+        // `CLAUDE_CONFIG_DIR` is refused by the resolver (`host_home::variable_dir`) and
+        // by the settings gate after it.
+        cmd.env("MOAI_ACCOUNT_HOME", f.home.path())
+            .env("CLAUDE_CONFIG_DIR", "claude-config-relative");
+        let out = cmd.output().unwrap();
+        assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let reason = stderr
+            .lines()
+            .find(|l| l.starts_with("moai: config folder cannot be resolved"))
+            .unwrap_or_else(|| panic!("the line names the reason: {stderr:?}"));
+        assert!(
+            reason.contains("CLAUDE_CONFIG_DIR"),
+            "the reason names the variable: {reason}"
+        );
+        assert!(
+            !reason.contains(&folder(&f)),
+            "no folder is named where the reason stands: {stderr:?}"
+        );
+        assert!(
+            stderr.contains("user-scope claude settings refused"),
+            "the refusal is today's settings gate, not the line: {stderr:?}"
+        );
+    }
+
+    /// `--dry-run` with the pinned configuration folder: the composed plan as JSON on stdout,
+    /// the launcher's stderr beside it.
+    fn dry_pinned(f: &Fixture, args: &[&str]) -> (i32, Value, String) {
+        let mut all = args.to_vec();
+        all.push("--dry-run");
+        let out = command_with_pinned_folder(f, &all).output().unwrap();
+        let v = without_settings(serde_json::from_slice(&out.stdout).unwrap_or(Value::Null));
+        (
+            out.status.code().unwrap_or(-1),
+            v,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// AC-9 (REQ-11): the dry run prints the same plan — the resume pick and the
+    /// configuration-folder line included — while making no folder, no file, no lock, and
+    /// starting no host.
+    #[test]
+    fn a_dry_run_prints_the_plan_and_makes_nothing() {
+        let f = Fixture::new("dryplanproj");
+        qualifying_holder(&f);
+        // Every launcher name is locked except `agent-noah`, so today's fresh pick has
+        // exactly one name and can never land on the holder's name by chance.
+        let _locked: Vec<fs::File> = moai_cli::session::AGENT_NAMES
+            .iter()
+            .map(|n| format!("agent-{n}"))
+            .filter(|name| name != "agent-noah" && name != "agent-priscilla")
+            .map(|name| moai_cli::session::lock_named_live(&f.sessions(), &name).unwrap())
+            .collect();
+        let sessions = f.sessions();
+        let home_before = snapshot(f.home.path());
+        let sessions_before = snapshot(&sessions);
+        let (code, v, stderr) = dry_pinned(&f, &["cc", "-a"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"], "agent-priscilla",
+            "the plan resumes the holder: {stderr}"
+        );
+        let a = argv(&v);
+        let at = a
+            .iter()
+            .position(|x| x == "--resume")
+            .unwrap_or_else(|| panic!("no --resume in the plan: {stderr}"));
+        assert_eq!(a[at + 1], sid(1), "the holder session id: {stderr}");
+        let pin = pinned_folder(&f).display().to_string();
+        assert!(
+            stderr.contains(&pin),
+            "the folder line is in the plan: {stderr:?}"
+        );
+        let lines: Vec<&str> = stderr
+            .lines()
+            .filter(|l| l.contains("agent-priscilla"))
+            .collect();
+        assert_eq!(
+            lines.len(),
+            1,
+            "one stderr line names the resume: {stderr:?}"
+        );
+        let line = lines[0];
+        assert!(line.contains("C-1"), "the card is named: {line}");
+        assert!(line.contains("active"), "the state is named: {line}");
+        assert!(
+            !f.args_file.exists(),
+            "no host started: {}",
+            fs::read_to_string(&f.args_file).unwrap_or_default()
+        );
+        assert_eq!(
+            home_before,
+            snapshot(f.home.path()),
+            "the dry run wrote nothing into the HOME"
+        );
+        assert_eq!(
+            sessions_before,
+            snapshot(&sessions),
+            "the dry run wrote nothing into the registry"
+        );
+        let machine_wide = moai_cli::session::machine_names::folder(f.home.path());
+        assert!(
+            !machine_wide.exists(),
+            "the dry run took no machine-wide lock: {}",
+            machine_wide.display()
+        );
     }
 }

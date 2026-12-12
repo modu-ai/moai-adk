@@ -157,7 +157,7 @@ impl Fx {
         let mut child = self
             .home
             .command(args)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .envs(envs.iter().copied())
             .stdin(Stdio::piped())
@@ -418,8 +418,10 @@ fn home_references_keep_the_folder_and_the_pick_refuses_them() {
         } else {
             form.to_string()
         };
-        let path = format!("{prefix}/{}", go("bin"));
-        fx.local(&json!({"env": {"PATH": format!("/usr/bin:{path}")}}).to_string());
+        // A HOME path in a status line command still holds the folder; only the bin entry of
+        // an `env.PATH` is exempt (D-5, `bin_` tests below).
+        let path = format!("{prefix}/{}", go("status_line.sh"));
+        fx.local(&status(&format!("bash {path}")));
         let plain = fx.plan(false);
         assert_eq!(plain["layout"], json!("folder_stays"), "{form}: {plain}");
         assert_eq!(references(&plain)[0].2, "other", "{form}: {plain}");
@@ -428,8 +430,124 @@ fn home_references_keep_the_folder_and_the_pick_refuses_them() {
         assert_eq!(picked["layout"], json!("folder_stays"), "{form}: {picked}");
         assert_eq!(picked["plan_digest"], plain["plan_digest"], "{form}");
         let why = fx.refuses(&picked);
-        assert!(why.contains("/env/PATH"), "{form}: {why}");
+        assert!(why.contains("/statusLine/command"), "{form}: {why}");
         assert!(fx.root.join(FREE).is_file(), "{form}");
+    }
+}
+
+// ---- AC-8: the HOME bin entry of env.PATH holds nothing (D-5) ----
+
+/// The four spellings of HOME for `fx`, the last one its absolute path.
+fn home_forms(fx: &Fx) -> Vec<String> {
+    let home = fs::canonicalize(fx.home.path()).unwrap();
+    vec![
+        "~".to_string(),
+        "$HOME".to_string(),
+        "${HOME}".to_string(),
+        home.to_str().unwrap().to_string(),
+    ]
+}
+
+#[test]
+fn bin_a_home_bin_path_entry_alone_holds_nothing() {
+    for form in 0..4 {
+        // A project of its own per spelling: the absolute one names that project's HOME.
+        let fx = Fx::new();
+        let prefix = home_forms(&fx)[form].clone();
+        let text =
+            json!({"env": {"PATH": format!("/usr/bin:{prefix}/{}:/bin", go("bin"))}}).to_string();
+        fx.local(&text);
+        let plain = fx.plan(false);
+        assert_eq!(plain["layout"], json!("folder_moves"), "{prefix}: {plain}");
+        assert!(plain["local_references"].is_null(), "{prefix}: {plain}");
+        let (v, out) = fx.apply(&plain, false, None);
+        assert_eq!(v["ok"], json!(true), "{prefix}: {out}");
+        assert_eq!(fx.read(LOCAL), text, "{prefix}: the file stays as it was");
+        assert!(!fx.root.join(go("status_line.sh")).exists(), "{prefix}");
+    }
+}
+
+#[test]
+fn bin_a_project_value_beside_the_home_entry_still_holds_and_only_it_is_rewritten() {
+    let fx = Fx::new();
+    let text = json!({
+        "env": {"PATH": format!("/usr/bin:~/{}", go("bin"))},
+        "statusLine": {"type": "command", "command": format!("bash {}", go("status_line.sh"))},
+    })
+    .to_string();
+    fx.local(&text);
+    let plain = fx.plan(false);
+    assert_eq!(plain["layout"], json!("folder_stays"), "{plain}");
+    let listed = references(&plain);
+    assert_eq!(listed.len(), 1, "the PATH entry is not listed: {plain}");
+    assert_eq!(listed[0].0, "/statusLine/command", "{plain}");
+    assert_eq!(listed[0].2, "project", "{plain}");
+    fx.applied();
+    let after = fx.read(LOCAL);
+    assert!(after.contains(&format!("~/{}", go("bin"))), "{after}");
+    assert!(
+        !after.contains(&format!("bash {}", go("status_line.sh"))),
+        "{after}"
+    );
+}
+
+#[test]
+fn bin_a_string_that_mixes_in_another_path_or_another_bin_holds() {
+    let fx = Fx::new();
+    let home = fs::canonicalize(fx.home.path()).unwrap();
+    let home = home.to_str().unwrap();
+    for path in [
+        // Another path of the Go folder under HOME in the same string.
+        format!("~/{}:~/{}", go("bin"), go("hooks")),
+        // A bin folder of the Go layout that is not HOME's.
+        format!("/usr/bin:/opt/tools/{}", go("bin")),
+        format!("/usr/bin:{home}/other/{}", go("bin")),
+        // A longer name, a trailing slash.
+        format!("~/{}2", go("bin")),
+        format!("~/{}/", go("bin")),
+        // The project's own bin folder of the Go layout.
+        format!("/usr/bin:{}/{}", fx.shown(), go("bin")),
+    ] {
+        fx.local(&json!({"env": {"PATH": path}}).to_string());
+        let plain = fx.plan(false);
+        assert_eq!(plain["layout"], json!("folder_stays"), "{path}: {plain}");
+        assert!(!references(&plain).is_empty(), "{path}: {plain}");
+    }
+}
+
+#[test]
+fn bin_a_project_that_is_home_itself_gets_no_exemption() {
+    // The bin entry of HOME is then the project's own folder, so the entry is a real reference.
+    let home = TempHome::new();
+    let root = fs::canonicalize(home.path()).unwrap();
+    let mut fx = Fx {
+        home,
+        root,
+        files: serde_json::Map::new(),
+    };
+    fx.deployed(&go("config/sections/a.yaml"), "a: 1\n");
+    fx.deployed(FREE, "# free\n");
+    fx.manifest();
+    fx.local(&json!({"env": {"PATH": format!("/usr/bin:~/{}", go("bin"))}}).to_string());
+    let plain = fx.plan(false);
+    assert_eq!(plain["layout"], json!("folder_stays"), "{plain}");
+    assert!(!references(&plain).is_empty(), "{plain}");
+}
+
+#[test]
+fn bin_only_the_env_path_value_is_exempt_and_unreadable_json_holds() {
+    let fx = Fx::new();
+    for text in [
+        // The same text under another pointer or as a key.
+        json!({"env": {"OTHER": format!("~/{}", go("bin"))}}).to_string(),
+        json!({"hooks": {"PATH": format!("~/{}", go("bin"))}}).to_string(),
+        json!({format!("~/{}", go("bin")): 1}).to_string(),
+        // The exempt value in a file that cannot be read as a JSON object.
+        format!("{{\"env\": {{\"PATH\": \"~/{}\"}},", go("bin")),
+    ] {
+        fx.local(&text);
+        let plain = fx.plan(false);
+        assert_eq!(plain["layout"], json!("folder_stays"), "{text}: {plain}");
     }
 }
 
@@ -838,7 +956,7 @@ fn next_step_is_named_by_the_update_plan_and_the_project_workflow() {
 
 /// A fixture whose local settings hold the Go folder through `env` and a status line, with or
 /// without a proven file outside the folder.
-fn held_by_local(others_move: bool, env_path: Option<&str>) -> Fx {
+fn held_by_local(others_move: bool, extra_env: Option<(&str, &str)>) -> Fx {
     let fx = Fx::new();
     if !others_move {
         fs::remove_file(fx.root.join(FREE)).unwrap();
@@ -847,8 +965,8 @@ fn held_by_local(others_move: bool, env_path: Option<&str>) -> Fx {
         "env": {"TOKEN": KEPT_VALUE},
         "statusLine": {"type": "command", "command": format!("bash {}", go("status_line.sh"))},
     });
-    if let Some(path) = env_path {
-        local["env"]["PATH"] = json!(path);
+    if let Some((key, value)) = extra_env {
+        local["env"][key] = json!(value);
     }
     fx.local(&local.to_string());
     fx
@@ -937,13 +1055,14 @@ fn update_holds_the_later_steps_for_a_move_but_not_for_the_pick_alone() {
 fn update_with_a_value_the_pick_cannot_rewrite_prints_no_command_and_names_it() {
     // The state is the one the step had before: a decision while files move, else blocked.
     for (others_move, expected) in [(true, "needs_decision"), (false, "blocked")] {
-        let path = format!("/usr/bin:$HOME/{}", go("bin"));
-        let fx = held_by_local(others_move, Some(&path));
+        // A HOME path in a value other than the `env.PATH` entry (that one holds nothing, D-5).
+        let path = format!("$HOME/{}", go("hooks"));
+        let fx = held_by_local(others_move, Some(("EXTRA_DIR", &path)));
         let state = update_go_state(&fx);
         assert_eq!(state["state"], json!(expected), "{state}");
         assert_eq!(state["apply"], Value::Null, "{state}");
         let why = state["reason"].as_str().unwrap();
-        for needle in [PICK, "/env/PATH", "a session never edits"] {
+        for needle in [PICK, "/env/EXTRA_DIR", "a session never edits"] {
             assert!(why.contains(needle), "{needle:?}: {why}");
         }
         assert!(!why.contains("edit or remove these keys yourself"), "{why}");

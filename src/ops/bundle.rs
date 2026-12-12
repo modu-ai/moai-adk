@@ -13,7 +13,7 @@ use std::path::PathBuf;
 /// `body --out`, `Reads only. Writes one new file.` None of them fetches, pushes or opens a pull
 /// request: fetch first, and the leader chooses the heads, pushes and opens the pull request.
 /// `build` is the one action that writes: `Writes a new branch and worktree.` It creates
-/// `m-flow/bundle-<date>-<n>` and a worktree under `<project>/.claude/worktrees/`, merges the heads one
+/// `next-flow/bundle-<date>-<n>` and a worktree under `<project>/.claude/worktrees/`, merges the heads one
 /// merge commit each, drops a head that conflicts and names it; it never moves or deletes an
 /// existing branch or worktree.
 /// `verify` is the one action that runs commands: `Runs commands.` It runs the check list in the
@@ -51,7 +51,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -89,7 +89,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -128,13 +128,13 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
     /// Writes a new branch and worktree. Merge heads, one merge commit each
     ///
-    /// Writes a new branch and worktree. Creates `m-flow/bundle-<date>-<n>` (the lowest unused
+    /// Writes a new branch and worktree. Creates `next-flow/bundle-<date>-<n>` (the lowest unused
     /// `n`) and the worktree `<project>/.claude/worktrees/<project>-bundle-<n>` at the tip, merges each
     /// head in the order given with one merge commit under the text merge GitHub runs, and prints
     /// the pinned SHA. HEADS are `C-<n>` (the card's newest readable READY head) or
@@ -160,7 +160,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -222,7 +222,7 @@ enum Action {
         dir: PathBuf,
         /// The branch bundles are merged into; without it the profile's NeXT-Flow
         /// integration branch becomes the local refs/heads/<branch> (origin/<branch>
-        /// only when the local branch does not exist), else origin/v2026.11.0.
+        /// only when the local branch does not exist), else origin/v4.
         #[arg(long)]
         tip: Option<String>,
     },
@@ -246,7 +246,7 @@ enum Action {
 
 pub const OPERATION: &str = "bundle";
 
-const DEFAULT_TIP: &str = "origin/v2026.11.0";
+const DEFAULT_TIP: &str = "origin/v4";
 
 /// The tip an action judges: an explicit `--tip` wins; without one, the project
 /// profile's NeXT-Flow integration branch becomes the local `refs/heads/<branch>` of the

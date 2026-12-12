@@ -142,10 +142,21 @@ fn both(out: &Output) -> String {
     )
 }
 
+/// The author the export's `git commit-tree` writes with. The command runs with a clean
+/// environment and a temporary HOME, so the identity must come from here: a runner without a
+/// dotted host name cannot make one up, and `commit-tree` ends with 128 (C-873).
+const AUTHOR: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "fixture"),
+    ("GIT_AUTHOR_EMAIL", "fixture@example.invalid"),
+    ("GIT_COMMITTER_NAME", "fixture"),
+    ("GIT_COMMITTER_EMAIL", "fixture@example.invalid"),
+];
+
 /// `moai ledger-export` with the temporary HOME, run inside `repo` (the export reads the
 /// repository of the current directory and the ledger of the HOME).
 fn run_export(home: &TempHome, repo: &Path) -> Output {
     home.command(&["ledger-export"])
+        .envs(AUTHOR)
         .current_dir(repo)
         .output()
         .expect("run moai ledger-export")
@@ -616,6 +627,7 @@ fn a_moved_ref_is_reread_and_never_moved_backwards() {
 
     let child = home
         .command(&["ledger-export"])
+        .envs(AUTHOR)
         .current_dir(repo.path())
         .env(SEAM, pause.to_str().unwrap())
         .stdout(Stdio::piped())

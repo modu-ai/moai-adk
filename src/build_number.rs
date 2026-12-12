@@ -9,7 +9,8 @@
 //!
 //! The next number is one above the larger of two things: the last recorded number and the
 //! highest build number of an installed version folder (`<home>/.moai/versions/<head>.<yearweek>.
-//! <n>[-dev]`) of the project's head. The second makes the first run continue from what is
+//! <n>[-dev]` or `<head>.<yearweek>.0-dev+<build>`) of the project's head. The second makes the
+//! first run continue from what is
 //! installed. A record that is not whole numbers, strictly increasing and ending in a line break
 //! is refused and left as it is. The folder of the record is created by project registration and
 //! never by this module; a link in its path is refused.
@@ -77,22 +78,36 @@ pub fn parse_log(text: &str) -> std::result::Result<Vec<Entry>, String> {
 }
 
 /// The highest build number among folder names of the form `<head>.<yearweek>.<n>` with an
-/// optional `-dev`, for this `head` only; 0 when none. Anything else in the list is ignored.
+/// optional `-dev`, and of the development form `<head>.<yearweek>.<n>-dev+<build>` whose build
+/// number is the one after the `+` (SPEC-20261208-headver-build-week REQ-10), for this `head`
+/// only; 0 when none. Anything else in the list is ignored.
 pub fn installed_floor<'a>(head: u32, names: impl IntoIterator<Item = &'a str>) -> u32 {
     names
         .into_iter()
         .filter_map(|name| {
-            let name = name.strip_suffix(headver::DEV_SUFFIX).unwrap_or(name);
+            let plain = |s: &str| {
+                !s.is_empty()
+                    && s.bytes().all(|b| b.is_ascii_digit())
+                    && (s == "0" || !s.starts_with('0'))
+            };
+            // `+<build>` belongs to the new dev form only: a name with a `+` part and no `-dev`
+            // before it is no version folder of this counter.
+            let (numbers, plus) = match name.split_once('+') {
+                Some((numbers, plus)) => (numbers, Some(plus)),
+                None => (name, None),
+            };
+            let stripped = numbers.strip_suffix(headver::DEV_SUFFIX);
+            let name = stripped.unwrap_or(numbers);
+            let plus_build = match (plus, stripped) {
+                (None, _) => None,
+                (Some(p), Some(_)) if plain(p) => Some(p),
+                _ => return None,
+            };
             let mut parts = name.split('.');
             let (Some(h), Some(yearweek), Some(build), None) =
                 (parts.next(), parts.next(), parts.next(), parts.next())
             else {
                 return None;
-            };
-            let plain = |s: &str| {
-                !s.is_empty()
-                    && s.bytes().all(|b| b.is_ascii_digit())
-                    && (s == "0" || !s.starts_with('0'))
             };
             if !(plain(h)
                 && yearweek.len() == 4
@@ -101,7 +116,10 @@ pub fn installed_floor<'a>(head: u32, names: impl IntoIterator<Item = &'a str>) 
             {
                 return None;
             }
-            (h.parse::<u32>().ok()? == head).then(|| build.parse::<u32>().ok())?
+            // The new dev form says its build number after the `+`; every other form says it
+            // in its third number.
+            let number = plus_build.unwrap_or(build);
+            (h.parse::<u32>().ok()? == head).then(|| number.parse::<u32>().ok())?
         })
         .max()
         .unwrap_or(0)
@@ -350,6 +368,28 @@ mod tests {
         assert_eq!(installed_floor(5, names), 99);
         assert_eq!(installed_floor(6, names), 0);
         assert_eq!(installed_floor(4, []), 0);
+    }
+
+    /// SPEC-20261208-headver-build-week REQ-10: a folder of the new dev form says its build
+    /// number after the `+`, and the counter keeps going above the folders of both forms.
+    #[test]
+    fn the_floor_reads_both_dev_forms() {
+        let names = [
+            "4.2648.36-dev",
+            "4.2650.0-dev+41",
+            "4.2650.0-dev+7",
+            "4.2650.0-dev+041",
+            "4.2650.0-dev+x",
+            "4.2650.0-dev+",
+            "4.2650.0+90",
+            "4.2650.0-dev+4294967296",
+            "5.2650.0-dev+77",
+        ];
+        assert_eq!(installed_floor(4, names), 41);
+        assert_eq!(installed_floor(5, names), 77);
+        // The earlier form alone, then the new form alone: neither form hides the other.
+        assert_eq!(installed_floor(4, ["4.2648.36-dev", "4.2650.0-dev+3"]), 36);
+        assert_eq!(installed_floor(4, ["4.2648.36-dev", "4.2650.0-dev+40"]), 40);
     }
 
     #[test]

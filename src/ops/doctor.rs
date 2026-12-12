@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-/// Diagnose the moai layer of your Claude Code setup
+/// Check the MoAI part of your Claude Code setup
 ///
 /// Read-only: checks the Claude config folder, the Claude Code version against the features
 /// moai uses, the login source and an API key that overrides it, the managed locks and the

@@ -53,46 +53,11 @@ fn setup() -> (TempDir, PathBuf, PathBuf, PathBuf) {
     (tmp, home, exe, pkg)
 }
 
-/// SPEC-20261122-html-report-install: the skill folder a release carries beside `skills/moai`.
-const HTML_REPORT: &str = moai_cli::update::extra_skill::SKILLS[0];
-
-/// Copies the repository's `skills/moai-html-report` beside the fixture's `skills/moai`, as a
-/// release that carries it lays it out; returns the copy.
-fn with_html_report(pkg: &Path) -> PathBuf {
-    let dest = pkg.parent().unwrap().join(HTML_REPORT);
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("skills")
-            .join(HTML_REPORT),
-        &dest,
-    );
-    dest
-}
-
-/// Every file under `dir`, relative, with its bytes.
-fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
-    let mut out: Vec<(PathBuf, Vec<u8>)> = state(dir)
-        .into_iter()
-        .map(|(p, b)| (p.strip_prefix(dir).unwrap().to_path_buf(), b))
-        .collect();
-    out.sort();
-    out
-}
-
-/// The receipts of the html-report skill under HOME's state folder.
-fn html_report_receipts(home: &Path) -> Vec<Value> {
-    let tail = Path::new("hosts").join(HTML_REPORT).join("claude.json");
-    state(home)
-        .into_iter()
-        .filter(|(p, _)| p.ends_with(&tail))
-        .map(|(_, b)| serde_json::from_slice(&b).unwrap())
-        .collect()
-}
-
 /// #2721 AC-3: an install from a package that still carried the agent sources inside the skill
 /// (`references/agents/`) moves to the new layout. The base agents are found by name, so they
-/// stay unchanged; the five old skill-tree files are reported `remove_blocked` and kept — no
-/// host loads an agent from a skill folder, and the updater never deletes.
+/// stay unchanged; the five old skill-tree files, installed by us and untouched since, are
+/// planned as `remove` (SPEC-20261207-update-output D-4: a confirmed update moves them into the
+/// backup folder, a preview moves nothing) — no host loads an agent from a skill folder.
 #[test]
 fn an_install_with_agents_inside_the_skill_moves_to_the_new_layout() {
     let (_t, home, exe, pkg) = setup();
@@ -130,22 +95,27 @@ fn an_install_with_agents_inside_the_skill_moves_to_the_new_layout() {
         })
         .map(|f| f["action"].as_str().unwrap())
         .collect();
-    assert_eq!(stale, ["remove_blocked"; 5], "{p}");
+    assert_eq!(stale, ["remove"; 5], "{p}");
     assert!(copied.is_file(), "a preview deletes nothing");
 }
 
-/// #2721: a release folder without `agents/` (or with a symlink there) is refused with the
-/// expected path; nothing is written.
+/// #2721: a release folder with a symlink or a file where `agents/` belongs is refused with the
+/// path named; nothing is written. A folder without `agents/` gets the agents the binary carries
+/// (SPEC-20261207-upgrade-path-v3 REQ-2), so a missing folder is no longer an error there.
 #[test]
 fn a_release_without_a_real_agent_folder_is_refused() {
     let (_t, home, exe, pkg) = setup();
     let agents = pkg.parent().unwrap().parent().unwrap().join("agents");
     fs::remove_dir_all(&agents).unwrap();
-    let before = state(&home);
     let out = run(&exe, &home, &["update"]);
-    assert!(!out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("no agent sources installed"), "{text}");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(agents.join("impl.md").is_file(), "the agents were unpacked");
+    fs::remove_dir_all(&agents).unwrap();
+    let before = state(&home);
     std::os::unix::fs::symlink(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("agents"),
         &agents,
@@ -153,10 +123,11 @@ fn a_release_without_a_real_agent_folder_is_refused() {
     .unwrap();
     let out = run(&exe, &home, &["update"]);
     assert!(!out.status.success());
-    // Refused where the release folder is resolved, before any source is read.
+    // Refused before anything is unpacked or read, with the path named.
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("installed agent source folder is a symlink"),
+        text.contains(&format!("{}", agents.display()))
+            && text.contains("is a link or not a folder"),
         "{text}"
     );
     // A file in its place is refused the same way.
@@ -165,7 +136,8 @@ fn a_release_without_a_real_agent_folder_is_refused() {
     let out = run(&exe, &home, &["update"]);
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("the installed agent source path is not a folder"),
+        text.contains(&format!("{}", agents.display()))
+            && text.contains("is a link or not a folder"),
         "{text}"
     );
     assert_eq!(state(&home), before);
@@ -175,7 +147,7 @@ fn run(exe: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home)
@@ -311,23 +283,22 @@ fn update_previews_and_installs_the_whole_user_layer_then_has_nothing_to_apply()
     assert_eq!(settings["outputStyle"], json!("MoAI-Style"));
     // Every `references/…` path an installed agent names exists in the skill copy it reads.
     let mut checked = 0;
-    for host in ["claude"] {
-        let dir = agents_dir(&home, host);
-        let files: Vec<PathBuf> = fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .collect();
-        assert_eq!(files.len(), 5, "{host}: {files:?}");
-        for f in files {
-            let text = fs::read_to_string(&f).unwrap();
-            for part in text.split('`').filter(|s| s.starts_with("references/")) {
-                assert!(
-                    skill_dir(&home, host).join(part).is_file(),
-                    "{host} {}: {part}",
-                    f.display()
-                );
-                checked += 1;
-            }
+    let host = "claude";
+    let dir = agents_dir(&home, host);
+    let files: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 5, "{host}: {files:?}");
+    for f in files {
+        let text = fs::read_to_string(&f).unwrap();
+        for part in text.split('`').filter(|s| s.starts_with("references/")) {
+            assert!(
+                skill_dir(&home, host).join(part).is_file(),
+                "{host} {}: {part}",
+                f.display()
+            );
+            checked += 1;
         }
     }
     assert!(checked > 0, "no references checked");
@@ -542,7 +513,7 @@ fn current_skills_with_missing_agents_still_have_something_to_apply() {
             "fixture-approved",
         ])
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -933,705 +904,6 @@ fn a_package_changed_after_the_preview_is_refused_with_nothing_written() {
         "{v}"
     );
     assert_eq!(state(&home), before, "nothing was written");
-}
-
-/// SPEC-20261122-html-report-install AC-1: a release that carries `skills/moai-html-report`
-/// previews it as its own part, and the terminal screen shows it as its own skills row beside
-/// the moai skill's row. A preview writes nothing.
-#[test]
-fn the_preview_lists_the_html_report_skill_on_its_own_row_beside_the_moai_skill() {
-    let (_t, home, exe, pkg) = setup();
-    let src = with_html_report(&pkg);
-    let before = state(&home);
-    let p = result(&run(&exe, &home, &["update"]));
-    assert_eq!(state(&home), before, "a preview writes nothing");
-    let mut with: Vec<&str> = PREVIEW_KEYS.to_vec();
-    with.push("extra_skills");
-    assert_eq!(keys(&p), with, "{p}");
-    let parts = p["extra_skills"]["parts"].as_array().unwrap();
-    assert_eq!(parts.len(), 1, "{p}");
-    let part = &parts[0];
-    assert_eq!(part["skill"], json!(HTML_REPORT), "{p}");
-    assert_eq!(part["host"], json!("claude"), "{p}");
-    assert_eq!(part["preflight"], json!("ok"), "{p}");
-    assert_eq!(
-        part["projection_root"],
-        json!(home.join(".claude/skills").join(HTML_REPORT)),
-        "{p}"
-    );
-    let files = part["files"].as_array().unwrap();
-    assert_eq!(files.len(), tree(&src).len(), "{p}");
-    assert!(files.iter().all(|f| f["action"] == json!("create")), "{p}");
-    // The moai skill keeps its own plan; the html-report files are not in it.
-    let moai = &p["plan"]["hosts"][0];
-    assert_eq!(moai["projection_root"], json!(skill_dir(&home, "claude")));
-    let view = moai_cli::update_tux::View {
-        painter: moai_cli::ui::Painter::plain(),
-        width: 120,
-        home: home.display().to_string(),
-        project: None,
-    };
-    let text = common::screens::strip_colors(&moai_cli::update_tux::screen(
-        &p,
-        moai_cli::update_tux::Asked::NotAsked,
-        &view,
-    ));
-    let row = |line: &str| -> Vec<String> {
-        line.split_whitespace()
-            .skip(1)
-            .take(3)
-            .map(str::to_string)
-            .collect()
-    };
-    assert!(
-        text.lines()
-            .any(|l| row(l) == ["skills", "claude", HTML_REPORT] && l.contains("new")),
-        "{text}"
-    );
-    assert!(
-        text.lines().any(|l| {
-            let r = row(l);
-            r.len() == 3 && r[..2] == ["skills", "claude"] && r[2] != HTML_REPORT
-        }),
-        "{text}"
-    );
-}
-
-/// SPEC-20261122-html-report-install AC-2: a confirmed update copies both skill folders byte
-/// for byte, the html-report skill stays out of the `/` menu (`user-invocable: false`), its
-/// receipt is committed under its own name, and the next run has nothing to apply.
-#[test]
-fn confirm_installs_both_skill_folders_and_the_html_report_is_not_user_invocable() {
-    let (_t, home, exe, pkg) = setup();
-    let src = with_html_report(&pkg);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(r["applied"], json!(true), "{r}");
-    assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
-    let skills = home.join(".claude/skills");
-    assert_eq!(tree(&skills.join("moai")), tree(&pkg));
-    let installed = skills.join(HTML_REPORT);
-    assert_eq!(tree(&installed), tree(&src));
-    let text = fs::read_to_string(installed.join("SKILL.md")).unwrap();
-    let head = text.strip_prefix("---\n").unwrap();
-    let head = &head[..head.find("\n---\n").unwrap()];
-    let lines: Vec<&str> = head.lines().map(str::trim_end).collect();
-    assert!(
-        lines.contains(&format!("name: {HTML_REPORT}").as_str()),
-        "{head}"
-    );
-    assert!(lines.contains(&"user-invocable: false"), "{head}");
-    let receipts = html_report_receipts(&home);
-    assert_eq!(receipts.len(), 1, "{receipts:?}");
-    assert_eq!(receipts[0]["status"], json!("committed"));
-    assert_eq!(receipts[0]["host"], json!("claude"));
-    assert_eq!(
-        receipts[0]["owned"].as_array().unwrap().len(),
-        tree(&src).len()
-    );
-    let again = result(&run(&exe, &home, &["update"]));
-    assert_eq!(again["nothing_to_apply"], json!(true), "{again}");
-    let part = &again["extra_skills"]["parts"][0];
-    assert_eq!(part["preflight"], json!("ok"), "{again}");
-    assert!(
-        part["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|f| f["action"] == json!("unchanged")),
-        "{again}"
-    );
-}
-
-/// SPEC-20261122-html-report-install AC-3: a `moai-html-report` folder whose package file no
-/// moai receipt owns blocks only that part; the reason names the folder, the confirmed update
-/// leaves its bytes as they are and still installs the moai skill.
-#[test]
-fn an_html_report_folder_moai_did_not_install_is_named_and_left_untouched() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let foreign = home.join(".claude/skills").join(HTML_REPORT);
-    fs::create_dir_all(&foreign).unwrap();
-    let mine = "---\nname: moai-html-report\ndescription: my own copy\n---\nmine\n";
-    fs::write(foreign.join("SKILL.md"), mine).unwrap();
-    let p = result(&run(&exe, &home, &["update"]));
-    let part = &p["extra_skills"]["parts"][0];
-    assert_eq!(part["preflight"], json!("blocked"), "{p}");
-    let why = part["blocked_reason"].as_str().unwrap();
-    assert!(why.contains(foreign.to_str().unwrap()), "{why}");
-    assert!(why.contains("moai did not install"), "{why}");
-    assert_eq!(p["plan"]["hosts"][0]["preflight"], json!("ok"), "{p}");
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(r["applied"], json!(true), "{r}");
-    assert_eq!(
-        r["extra_skills_result"]["parts"][0]["status"],
-        json!("blocked"),
-        "{r}"
-    );
-    assert_eq!(
-        tree(&foreign),
-        [(PathBuf::from("SKILL.md"), mine.as_bytes().to_vec())]
-    );
-    assert!(skill_dir(&home, "claude").join("SKILL.md").is_file());
-    assert!(html_report_receipts(&home).is_empty());
-}
-
-/// SPEC-20261122-html-report-install: the next version folder takes the html-report baseline
-/// from the receipt the earlier folder committed, as the moai skill does, so the folder moai
-/// installed is not taken for one it did not.
-#[test]
-fn a_second_version_folder_adopts_the_html_report_receipt_instead_of_blocking_it() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    result(&run(&exe, &home, &["update", "--confirm", top]));
-    // Beside the first version folder, whatever the state folder is named: exe is
-    // `<versions>/a/bin/moai-cli`.
-    let versions = exe
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .unwrap();
-    let next = versions.join("b");
-    fs::create_dir_all(next.join("bin")).unwrap();
-    let exe_b = next.join("bin/moai-cli");
-    common::copy_executable(Path::new(EXE), &exe_b);
-    let pkg_b = next.join("skills/moai");
-    copy_tree(&package(), &pkg_b);
-    with_html_report(&pkg_b);
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("agents"),
-        &next.join("agents"),
-    );
-    let p = result(&run(&exe_b, &home, &["update"]));
-    let part = &p["extra_skills"]["parts"][0];
-    assert_eq!(part["preflight"], json!("ok"), "{p}");
-    assert!(part["receipt_from"].is_string(), "{p}");
-    assert!(
-        part["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|f| f["action"] == json!("unchanged")),
-        "{p}"
-    );
-}
-
-/// SPEC-20261124-installed-version-by-name: the earlier folder installed under `bin/moai-cli`; the
-/// running build is a `bin/moai` alone (its own identity). The html-report baseline is still read
-/// from the receipt the earlier folder wrote under the other executable name.
-#[test]
-fn a_build_named_moai_reads_the_html_report_receipt_written_under_moai_cli() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    result(&run(&exe, &home, &["update", "--confirm", top]));
-    let versions = exe
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .unwrap();
-    let next = versions.join("b");
-    fs::create_dir_all(next.join("bin")).unwrap();
-    let exe_b = next.join("bin/moai");
-    common::copy_executable(Path::new(EXE), &exe_b);
-    let pkg_b = next.join("skills/moai");
-    copy_tree(&package(), &pkg_b);
-    with_html_report(&pkg_b);
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("agents"),
-        &next.join("agents"),
-    );
-    let p = result(&run(&exe_b, &home, &["update"]));
-    let part = &p["extra_skills"]["parts"][0];
-    assert_eq!(part["preflight"], json!("ok"), "{p}");
-    assert!(part["receipt_from"].is_string(), "{p}");
-    assert!(
-        part["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|f| f["action"] == json!("unchanged")),
-        "{p}"
-    );
-}
-
-/// [`run`] with one more variable set, such as the debug builds' fault seam.
-fn run_with(exe: &Path, home: &Path, args: &[&str], var: (&str, &str)) -> Output {
-    Command::new(exe)
-        .args(args)
-        .clean_env()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", home)
-        .env("LC_ALL", "C")
-        .env(var.0, var.1)
-        .current_dir(home)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
-}
-
-/// The fault seam that fails the last publish of a skill folder beside the moai skill.
-const LAST_PUBLISH_FAULT: (&str, &str) = ("MOAI_TEST_FAULT", "extra_skill_last_publish");
-
-/// The receipt files of the html-report skill under HOME's state folder.
-fn html_report_receipt_files(home: &Path) -> Vec<PathBuf> {
-    let tail = Path::new("hosts").join(HTML_REPORT).join("claude.json");
-    state(home)
-        .into_iter()
-        .map(|(p, _)| p)
-        .filter(|p| p.ends_with(&tail))
-        .collect()
-}
-
-/// The installed html-report folder under the temporary HOME.
-fn html_report_dir(home: &Path) -> PathBuf {
-    home.join(".claude/skills").join(HTML_REPORT)
-}
-
-/// The preview's html-report part and its blocked reason (empty when it is not blocked).
-fn html_report_part(p: &Value) -> (Value, String) {
-    let part = p["extra_skills"]["parts"][0].clone();
-    let why = part["blocked_reason"].as_str().unwrap_or("").to_string();
-    (part, why)
-}
-
-/// SPEC-20261122-html-report-install AC-6: a path of a package file that the apply would fail on
-/// blocks the part at preview time and the reason names that path: a regular file named
-/// `references` where the package needs a folder, a folder named `SKILL.md` where it needs a
-/// file, and a folder moai cannot write in. The confirmed update writes nothing there.
-#[test]
-fn a_path_the_apply_would_fail_on_blocks_the_html_report_part_at_preview() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let dest = html_report_dir(&home);
-    fs::create_dir_all(&dest).unwrap();
-    let blocker = dest.join("references");
-    fs::write(&blocker, "not a folder\n").unwrap();
-    let p = result(&run(&exe, &home, &["update"]));
-    let (part, why) = html_report_part(&p);
-    assert_eq!(part["preflight"], json!("blocked"), "{p}");
-    assert!(why.contains(blocker.to_str().unwrap()), "{why}");
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(
-        r["extra_skills_result"]["parts"][0]["status"],
-        json!("blocked"),
-        "{r}"
-    );
-    assert_eq!(
-        tree(&dest),
-        [(PathBuf::from("references"), b"not a folder\n".to_vec())]
-    );
-    assert!(html_report_receipts(&home).is_empty());
-    // A folder where the package puts a file.
-    fs::remove_file(&blocker).unwrap();
-    let folder = dest.join("SKILL.md");
-    fs::create_dir_all(&folder).unwrap();
-    let (part, why) = html_report_part(&result(&run(&exe, &home, &["update"])));
-    assert_eq!(part["preflight"], json!("blocked"), "{part}");
-    assert!(why.contains(folder.to_str().unwrap()), "{why}");
-    // A folder of the package that moai cannot write in.
-    fs::remove_dir(&folder).unwrap();
-    fs::create_dir_all(&blocker).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&blocker, fs::Permissions::from_mode(0o555)).unwrap();
-    let (part, why) = html_report_part(&result(&run(&exe, &home, &["update"])));
-    fs::set_permissions(&blocker, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(part["preflight"], json!("blocked"), "{part}");
-    assert!(why.contains(blocker.to_str().unwrap()), "{why}");
-    assert!(html_report_receipts(&home).is_empty());
-}
-
-/// SPEC-20261122-html-report-install AC-7: a publish that fails during the apply (the fault seam
-/// fails the last one) undoes this apply's own files: the files it created are removed with the
-/// folders it made, the files it replaced get their earlier bytes back, and the receipt is
-/// `recovered`, not left pending. No half-installed skill stays and the next preview is not
-/// blocked.
-#[test]
-fn a_failed_html_report_apply_undoes_its_own_files_and_the_next_preview_is_not_blocked() {
-    let (_t, home, exe, pkg) = setup();
-    let src = with_html_report(&pkg);
-    let dest = html_report_dir(&home);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap().to_string();
-    let r = result(&run_with(
-        &exe,
-        &home,
-        &["update", "--confirm", &top],
-        LAST_PUBLISH_FAULT,
-    ));
-    let part = &r["extra_skills_result"]["parts"][0];
-    assert_eq!(part["status"], json!("failed"), "{r}");
-    assert_eq!(part["receipt_status"], json!("recovered"), "{r}");
-    assert!(!dest.exists(), "a half-installed skill: {:?}", tree(&dest));
-    // The way back it prints is the undo that ran, not `recovery-plan`.
-    let revert = r["revert"]["extra_skills"].as_str().unwrap();
-    assert!(revert.contains("removes the files it created"), "{r}");
-    assert!(!revert.contains("recovery-plan"), "{r}");
-    let receipts = html_report_receipts(&home);
-    assert_eq!(receipts.len(), 1, "{receipts:?}");
-    assert_eq!(receipts[0]["status"], json!("recovered"), "{receipts:?}");
-    // The next preview plans the whole folder again and its confirm installs it.
-    let p = result(&run(&exe, &home, &["update"]));
-    let (part, why) = html_report_part(&p);
-    assert_eq!(part["preflight"], json!("ok"), "{why}");
-    assert!(
-        part["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|f| f["action"] == json!("create")),
-        "{p}"
-    );
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
-    assert_eq!(tree(&dest), tree(&src));
-    // An update that fails puts back the bytes it replaced.
-    let installed = tree(&dest);
-    for rel in ["SKILL.md", "references/fonts.md"] {
-        let mut bytes = fs::read(src.join(rel)).unwrap();
-        bytes.extend_from_slice(b"\nchanged in the next release\n");
-        fs::write(src.join(rel), bytes).unwrap();
-    }
-    let updates = |p: &Value| {
-        p["extra_skills"]["parts"][0]["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|f| f["action"] == json!("update"))
-            .count()
-    };
-    let p = result(&run(&exe, &home, &["update"]));
-    assert_eq!(updates(&p), 2, "{p}");
-    let top = p["plan_digest"].as_str().unwrap().to_string();
-    let r = result(&run_with(
-        &exe,
-        &home,
-        &["update", "--confirm", &top],
-        LAST_PUBLISH_FAULT,
-    ));
-    let part = &r["extra_skills_result"]["parts"][0];
-    assert_eq!(part["status"], json!("failed"), "{r}");
-    assert_eq!(part["receipt_status"], json!("recovered"), "{r}");
-    assert_eq!(tree(&dest), installed, "the replaced bytes are back");
-    assert_eq!(html_report_receipts(&home)[0]["status"], json!("recovered"));
-    let p = result(&run(&exe, &home, &["update"]));
-    let (part, why) = html_report_part(&p);
-    assert_eq!(part["preflight"], json!("ok"), "{why}");
-    assert_eq!(updates(&p), 2, "{p}");
-}
-
-/// SPEC-20261122-html-report-install AC-8: the confirm digest binds the skill folders beside
-/// the moai skill: a file of `skills/moai-html-report` changed after the preview is refused as a
-/// stale plan and nothing is written, the moai skill included.
-#[test]
-fn an_html_report_package_changed_after_the_preview_is_refused_with_nothing_written() {
-    let (_t, home, exe, pkg) = setup();
-    let src = with_html_report(&pkg);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap().to_string();
-    let file = src.join("references/fonts.md");
-    let mut bytes = fs::read(&file).unwrap();
-    bytes.extend_from_slice(b"\nchanged after the preview\n");
-    fs::write(&file, bytes).unwrap();
-    let before = state(&home);
-    let out = run(&exe, &home, &["update", "--confirm", &top]);
-    assert!(!out.status.success());
-    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(
-        v["error"]["message"].as_str().unwrap().contains("stale"),
-        "{v}"
-    );
-    assert_eq!(state(&home), before, "nothing was written");
-}
-
-/// SPEC-20261122-html-report-install AC-9: a pending receipt of the html-report skill blocks the
-/// part, in this version folder and in the next one. The reason names the receipt and the folder
-/// and gives the way out; it does not send the user to `recovery-plan`, which reads only the moai
-/// skill's receipts. The confirmed update leaves the folder as it is.
-#[test]
-fn a_pending_html_report_receipt_blocks_the_part_and_names_the_way_out() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let dest = html_report_dir(&home);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    result(&run(&exe, &home, &["update", "--confirm", top]));
-    let files = html_report_receipt_files(&home);
-    assert_eq!(files.len(), 1, "{files:?}");
-    let receipt = &files[0];
-    let mut v: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
-    v["status"] = json!("pending");
-    fs::write(receipt, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
-    let way_out = |why: &str| {
-        assert!(why.contains(receipt.to_str().unwrap()), "{why}");
-        assert!(why.contains(dest.to_str().unwrap()), "{why}");
-        assert!(why.contains("move the folder aside"), "{why}");
-        assert!(!why.contains("recovery-plan"), "{why}");
-    };
-    let p = result(&run(&exe, &home, &["update"]));
-    let (part, why) = html_report_part(&p);
-    assert_eq!(part["preflight"], json!("blocked"), "{p}");
-    way_out(&why);
-    let installed = tree(&dest);
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(
-        r["extra_skills_result"]["parts"][0]["status"],
-        json!("blocked"),
-        "{r}"
-    );
-    assert_eq!(tree(&dest), installed);
-    // The next version folder finds the earlier folder's pending receipt the same way: exe is
-    // `<versions>/a/bin/moai-cli`, whatever the state folder is named.
-    let next = exe
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .unwrap()
-        .join("b");
-    fs::create_dir_all(next.join("bin")).unwrap();
-    let exe_b = next.join("bin/moai-cli");
-    common::copy_executable(Path::new(EXE), &exe_b);
-    let pkg_b = next.join("skills/moai");
-    copy_tree(&package(), &pkg_b);
-    with_html_report(&pkg_b);
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("agents"),
-        &next.join("agents"),
-    );
-    let (part, why) = html_report_part(&result(&run(&exe_b, &home, &["update"])));
-    assert_eq!(part["preflight"], json!("blocked"), "{part}");
-    way_out(&why);
-}
-
-/// SPEC-20261122-html-report-install AC-10: a symlink or a file where the html-report folder
-/// goes blocks the part, and the reason names that folder.
-#[test]
-fn a_symlink_or_a_file_at_the_html_report_folder_is_named_in_the_reason() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let dest = html_report_dir(&home);
-    let elsewhere = home.join("elsewhere");
-    fs::create_dir_all(&elsewhere).unwrap();
-    fs::create_dir_all(dest.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &dest).unwrap();
-    let before = state(&home);
-    let (part, why) = html_report_part(&result(&run(&exe, &home, &["update"])));
-    assert_eq!(part["preflight"], json!("blocked"), "{part}");
-    assert!(why.contains(dest.to_str().unwrap()), "{why}");
-    assert!(why.contains("symlink"), "{why}");
-    assert_eq!(state(&home), before, "a preview writes nothing");
-    fs::remove_file(&dest).unwrap();
-    fs::write(&dest, "a file\n").unwrap();
-    let (part, why) = html_report_part(&result(&run(&exe, &home, &["update"])));
-    assert_eq!(part["preflight"], json!("blocked"), "{part}");
-    assert!(why.contains(dest.to_str().unwrap()), "{why}");
-    assert!(why.contains("not a folder"), "{why}");
-}
-
-/// SPEC-20261122-html-report-install AC-11: on a first install the html-report receipt records
-/// that the top skills folder did not exist before this run, though the moai skill's apply of the
-/// same run made it first, so the result asks for the skill reload.
-#[test]
-fn a_first_html_report_install_records_that_the_skills_folder_was_new_to_this_run() {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    assert!(!home.join(".claude/skills").exists());
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    let part = &r["extra_skills_result"]["parts"][0];
-    assert_eq!(part["status"], json!("applied"), "{r}");
-    assert_eq!(part["reload_required"], json!("yes"), "{r}");
-    let receipts = html_report_receipts(&home);
-    assert_eq!(
-        receipts[0]["top_skills_existed_before"],
-        json!(false),
-        "{receipts:?}"
-    );
-}
-
-/// Characterisation of the known-good copies an extra-skill update makes
-/// (`extra_skill::known_good_copies`): an update over an older installed version copies each
-/// file it replaces to `hosts/<skill>/claude/known-good/<sha256 hex>` of this installation, with
-/// the bytes that were installed.
-#[test]
-fn extra_skill_update_keeps_the_replaced_bytes_as_known_good_copies() {
-    let (_t, home, exe, pkg) = setup();
-    let src = with_html_report(&pkg);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    result(&run(&exe, &home, &["update", "--confirm", top]));
-    let receipts = html_report_receipt_files(&home);
-    assert_eq!(receipts.len(), 1, "{receipts:?}");
-    let known_good = receipts[0].parent().unwrap().join("claude/known-good");
-    assert!(!known_good.exists(), "a first install replaces nothing");
-    // The next release changes two files; keep the bytes they have now.
-    let mut old: Vec<Vec<u8>> = Vec::new();
-    for rel in ["SKILL.md", "references/fonts.md"] {
-        let before = fs::read(src.join(rel)).unwrap();
-        let mut after = before.clone();
-        after.extend_from_slice(b"\nchanged in the next release\n");
-        fs::write(src.join(rel), after).unwrap();
-        old.push(before);
-    }
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
-    for before in &old {
-        let digest = moai_cli::digest(before);
-        let copy = known_good.join(digest.strip_prefix("sha256:").unwrap());
-        assert_eq!(
-            fs::read(&copy).unwrap(),
-            *before,
-            "known-good copy {}",
-            copy.display()
-        );
-    }
-    assert_eq!(fs::read_dir(&known_good).unwrap().count(), old.len());
-}
-
-/// Characterisation of the same step when it fails: a regular file where the known-good folder
-/// goes makes the part `failed` before its transaction starts, so no file of the skill folder
-/// changes and the committed receipt stays as it was.
-#[test]
-fn extra_skill_known_good_copy_failure_stops_the_part_before_it_starts() {
-    let (_t, home, exe, pkg) = setup();
-    let src = with_html_report(&pkg);
-    let dest = html_report_dir(&home);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    result(&run(&exe, &home, &["update", "--confirm", top]));
-    let installed = tree(&dest);
-    let receipts = html_report_receipt_files(&home);
-    assert_eq!(receipts.len(), 1, "{receipts:?}");
-    let claude = receipts[0].parent().unwrap().join("claude");
-    fs::create_dir_all(&claude).unwrap();
-    fs::write(claude.join("known-good"), "not a folder\n").unwrap();
-    let mut bytes = fs::read(src.join("SKILL.md")).unwrap();
-    bytes.extend_from_slice(b"\nchanged in the next release\n");
-    fs::write(src.join("SKILL.md"), bytes).unwrap();
-    let p = result(&run(&exe, &home, &["update"]));
-    let (part, why) = html_report_part(&p);
-    assert_eq!(part["preflight"], json!("ok"), "{why}");
-    let top = p["plan_digest"].as_str().unwrap();
-    let r = result(&run(&exe, &home, &["update", "--confirm", top]));
-    let part = &r["extra_skills_result"]["parts"][0];
-    assert_eq!(part["status"], json!("failed"), "{r}");
-    assert_eq!(part["reload_required"], json!("no"), "{r}");
-    assert_eq!(part["receipt_status"], Value::Null, "{r}");
-    let basis = part["reload_basis"].as_str().unwrap();
-    assert!(
-        basis.starts_with("known-good copy failed; part not started"),
-        "{basis}"
-    );
-    assert!(
-        basis.ends_with("known-good directory unavailable"),
-        "{basis}"
-    );
-    assert_eq!(tree(&dest), installed, "the part wrote nothing");
-    assert_eq!(html_report_receipts(&home)[0]["status"], json!("committed"));
-}
-
-/// A second version folder `b` beside the fixture's first one, carrying the package and the
-/// html-report folder as a later release does; returns its binary.
-fn next_version_with_html_report(exe: &Path) -> PathBuf {
-    let next = exe
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .unwrap()
-        .join("b");
-    fs::create_dir_all(next.join("bin")).unwrap();
-    let exe_b = next.join("bin/moai-cli");
-    common::copy_executable(Path::new(EXE), &exe_b);
-    let pkg_b = next.join("skills/moai");
-    copy_tree(&package(), &pkg_b);
-    with_html_report(&pkg_b);
-    copy_tree(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("agents"),
-        &next.join("agents"),
-    );
-    exe_b
-}
-
-/// Installs the html-report skill from the fixture's first version folder, lets `damage` change
-/// the receipt that folder wrote (given its path), then previews from a second folder. Returns
-/// the id of the earlier installation and the blocked reason of the html-report part.
-fn blocked_reason_after_damaging_the_earlier_html_report_receipt(
-    damage: impl Fn(&Path),
-) -> (String, String) {
-    let (_t, home, exe, pkg) = setup();
-    with_html_report(&pkg);
-    let p = result(&run(&exe, &home, &["update"]));
-    let top = p["plan_digest"].as_str().unwrap();
-    result(&run(&exe, &home, &["update", "--confirm", top]));
-    let receipts = html_report_receipt_files(&home);
-    assert_eq!(receipts.len(), 1, "{receipts:?}");
-    damage(&receipts[0]);
-    // `<state>/installations/<id>/hosts/<skill>/claude.json`
-    let id = receipts[0]
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .and_then(Path::file_name)
-        .unwrap()
-        .to_str()
-        .unwrap()
-        .to_string();
-    let exe_b = next_version_with_html_report(&exe);
-    let p = result(&run(&exe_b, &home, &["update"]));
-    let (part, why) = html_report_part(&p);
-    assert_eq!(part["preflight"], json!("blocked"), "{p}");
-    assert!(part.get("receipt_from").is_none(), "{p}");
-    (id, why)
-}
-
-/// Characterisation of `extra_skill::resolve_receipt`: an unreadable receipt of the skill in an
-/// earlier installation blocks the part instead of being skipped; the reason names the skill and
-/// the installation and says nothing was adopted.
-#[test]
-fn extra_skill_unreadable_earlier_receipt_blocks_the_part_and_says_nothing_was_adopted() {
-    let (id, why) = blocked_reason_after_damaging_the_earlier_html_report_receipt(|receipt| {
-        fs::write(receipt, b"{ not json").unwrap();
-    });
-    let start =
-        format!("the {HTML_REPORT} receipt of the earlier installation {id} is unreadable (");
-    assert!(why.starts_with(&start), "{why}");
-    assert!(why.ends_with("); nothing was adopted"), "{why}");
-}
-
-/// Characterisation of the same function: a receipt of an earlier installation that names another
-/// installation, or another host (a copied file), lends nothing and blocks the part.
-#[test]
-fn extra_skill_receipt_naming_another_installation_or_host_blocks_the_part() {
-    let edit = |receipt: &Path, key: &str, value: Value| {
-        let mut v: Value = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
-        v[key] = value;
-        fs::write(receipt, serde_json::to_vec_pretty(&v).unwrap()).unwrap();
-    };
-    for (key, value) in [
-        ("install_id", json!("0".repeat(64))),
-        ("host", json!("another-host")),
-    ] {
-        let (id, why) = blocked_reason_after_damaging_the_earlier_html_report_receipt(|receipt| {
-            edit(receipt, key, value.clone())
-        });
-        let start = format!("the {HTML_REPORT} receipt of the earlier installation {id} names");
-        assert!(why.starts_with(&start), "{key}: {why}");
-        assert!(
-            why.ends_with("names another installation or host; nothing was adopted"),
-            "{key}: {why}"
-        );
-    }
 }
 
 /// SPEC-20261122-claude-md-home-routing REQ-5 and REQ-8, through the real `moai update`: the

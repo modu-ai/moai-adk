@@ -98,7 +98,7 @@ fn git_reason(stderr: &str) -> &str {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.args(args)
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -133,7 +133,10 @@ pub(crate) fn primary_of(common: &Path) -> Result<PathBuf> {
     let root = common
         .parent()
         .ok_or("the repository has no primary checkout")?;
-    Ok(fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()))
+    // The verbatim spelling `fs::canonicalize` answers on Windows reaches the slot
+    // paths and from there the `git worktree add` argument, which git refuses
+    // ("could not create leading directories"); the primary is spelled plain.
+    Ok(crate::identity::plain_absolute(root))
 }
 
 pub(crate) fn same(a: &Path, b: &Path) -> bool {
@@ -152,6 +155,7 @@ pub(crate) fn linked(primary: &Path) -> Result<Vec<WorktreeEntry>> {
 
 /// The free share of the disk that holds `path`, in whole percent, from `df -P -k`. A `df`
 /// that fails or prints no block counts refuses.
+#[cfg(unix)]
 pub(crate) fn free_percent(path: &Path) -> Result<u64> {
     let out = Command::new("df")
         .args(["-P", "-k"])
@@ -178,6 +182,35 @@ pub(crate) fn free_percent(path: &Path) -> Result<u64> {
         return Err("df printed an empty disk".into());
     }
     Ok(avail.saturating_mul(100) / total)
+}
+
+/// The free share of the disk that holds `path`, in whole percent, from
+/// `GetDiskFreeSpaceExW` — the user-available bytes over the total bytes, the same
+/// ratio the Unix `df -P -k` branch reads. A refusal from the call or an empty disk
+/// refuses (the caller then refuses the slot operation with the error's text).
+#[cfg(windows)]
+pub(crate) fn free_percent(path: &Path) -> Result<u64> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut available = 0u64;
+    let mut total = 0u64;
+    let mut free_extra = 0u64;
+    // SAFETY: `wide` is a nul-terminated wide string and the three outputs are valid
+    // u64 locals that live across the call.
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free_extra) };
+    if ok == 0 {
+        return Err("the free disk share is unknown: GetDiskFreeSpaceExW refused".into());
+    }
+    if total == 0 {
+        return Err("the disk reports no bytes".into());
+    }
+    Ok(available.saturating_mul(100) / total)
 }
 
 fn caps_json(count: usize, free: u64, caps: Caps) -> Value {
@@ -325,7 +358,8 @@ fn seed_target(primary: &Path, linked: &[WorktreeEntry]) -> Result<Option<PathBu
 
 /// Copies the seed's `target/` to a temporary name beside the slot's `target/`, then renames
 /// it into place. Returns the method; on failure the temporary copy is removed and the slot
-/// has no `target/`.
+/// has no `target/`. macOS keeps the `cp -c` clone fast path; other Unix systems use `cp -R`.
+#[cfg(unix)]
 fn warm(seed_target: &Path, slot: &Path) -> Result<&'static str> {
     let (method, flags): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("clone", &["-c", "-R", "-p"])
@@ -350,10 +384,84 @@ fn warm(seed_target: &Path, slot: &Path) -> Result<&'static str> {
     };
     if renamed.is_err() {
         // Only this run's own temporary copy inside the slot.
+        unlock_tree(&temp);
         let _ = fs::remove_dir_all(&temp);
     }
     renamed.map(|()| method)
 }
+
+/// Windows: there is no `cp`, so the same contract runs as a plain recursive copy through
+/// the standard library — a temporary directory beside the slot's `target/`, renamed into
+/// place; on failure the temporary copy is removed and the slot has no `target/`. A
+/// symlinked or special entry inside a target/ tree refuses the copy like the Unix `cp -R`
+/// refusing the same, and the caller's rollback covers it.
+#[cfg(windows)]
+fn warm(seed_target: &Path, slot: &Path) -> Result<&'static str> {
+    let temp = slot.join(format!(".target-warming-{}", std::process::id()));
+    let copied = copy_dir_std(seed_target, &temp)
+        .map_err(|e| format!("the seed's target/ could not be copied: {e}"));
+    let renamed = copied.and_then(|()| {
+        fs::rename(&temp, slot.join("target"))
+            .map_err(|e| format!("the warm copy could not be put in place: {e}"))
+    });
+    if renamed.is_err() {
+        // Only this run's own temporary copy inside the slot.
+        unlock_tree(&temp);
+        let _ = fs::remove_dir_all(&temp);
+    }
+    renamed.map(|()| "copy")
+}
+
+/// The std-library recursive copy behind the Windows warm branch and the audit slot's lane
+/// inherit: directories first (created), then files copied byte by byte (`fs::copy` keeps the
+/// modification time on Windows). Symlinks and other special entries error, which the caller
+/// treats like a failed `cp`.
+#[cfg(windows)]
+pub(crate) fn copy_dir_std(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let dest = to.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_std(&entry.path(), &dest)?;
+        } else if ty.is_file() {
+            fs::copy(entry.path(), &dest)?;
+        } else {
+            return Err(std::io::Error::other(format!(
+                "not a regular file or folder: {}",
+                entry.path().display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Gives the owner read, write and search rights on every folder of `root`, so that a copy which
+/// kept a folder's mode (`cp -p` of a folder with mode 000 on Linux) can be listed and removed.
+/// Best effort; only a temporary copy of this run or of a killed run goes through it.
+#[cfg(unix)]
+fn unlock_tree(root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::symlink_metadata(root) else {
+        return;
+    };
+    if !meta.file_type().is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = fs::set_permissions(root, fs::Permissions::from_mode(mode | 0o700));
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            unlock_tree(&entry.path());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn unlock_tree(_root: &Path) {}
 
 /// Removes the temporary copies a killed warm or inherit left in a present slot. The caller holds
 /// the slot lock, so no other run is copying into the slot now. Returns the names removed.
@@ -362,7 +470,10 @@ fn clean_leftovers(slot: &Path) -> Result<Vec<String>> {
     for name in &removed {
         let p = slot.join(name);
         let gone = match fs::symlink_metadata(&p) {
-            Ok(m) if m.file_type().is_dir() => fs::remove_dir_all(&p),
+            Ok(m) if m.file_type().is_dir() => {
+                unlock_tree(&p);
+                fs::remove_dir_all(&p)
+            }
             _ => fs::remove_file(&p),
         };
         gone.map_err(|e| format!("{} could not be removed: {e}", p.display()))?;

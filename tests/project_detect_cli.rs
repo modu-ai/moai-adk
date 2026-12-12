@@ -68,7 +68,13 @@ fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, base: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
         for e in fs::read_dir(dir).unwrap().flatten() {
             let path = e.path();
-            let rel = path.strip_prefix(base).unwrap().display().to_string();
+            // Spelled with `/` on every platform: the callers match `/` prefixes and keys.
+            let rel = path
+                .strip_prefix(base)
+                .unwrap()
+                .display()
+                .to_string()
+                .replace('\\', "/");
             let kind = fs::symlink_metadata(&path).unwrap().file_type();
             if kind.is_dir() {
                 out.insert(format!("{rel}/"), Vec::new());

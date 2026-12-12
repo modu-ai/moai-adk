@@ -22,6 +22,16 @@ fn pending(v: &Value) -> Option<&Value> {
     Some(&v["tidy"]).filter(|t| t.is_object() && v["tidy_result"].is_null())
 }
 
+/// Whether the screen still names the pick command: the plan has a candidate to archive or
+/// delete and no tidy result yet (what `tidy_next` shows).
+pub(super) fn waiting(v: &Value) -> bool {
+    pending(v).is_some_and(|t| {
+        items(t)
+            .iter()
+            .any(|i| matches!(i["action"].as_str(), Some("archive" | "delete")))
+    })
+}
+
 /// Whether a tidy step, when there is one, ended committed.
 pub(super) fn ok(v: &Value) -> bool {
     let r = &v["tidy_result"];
@@ -180,6 +190,15 @@ impl Out<'_> {
             .as_str()
             .filter(|_| candidates.iter().any(|i| !i["held"].is_string()))
         else {
+            // REQ-5 (SPEC-20261207-update-tidy-stable): a partial walk has no digest to
+            // confirm, so the reason stands where the command would be.
+            if t["partial"].as_bool() == Some(true) {
+                self.info(if ko {
+                    "일부만 훑어서 이 목록은 확인할 수 없어요. 기계가 한가할 때 미리보기를 다시 해 주세요."
+                } else {
+                    "the walk reached only part of the folder, so this list cannot be confirmed; preview again when the machine is idle."
+                });
+            }
             return;
         };
         self.info(if ko {

@@ -4,9 +4,9 @@
 //! user HOME or the Go generation's state. The interrupt is real (a read-only projection
 //! directory fails the apply mid-transaction after an earlier file published), matching
 //! the end state a crash leaves; no injection hook exists in `apply_update` and none is
-//! added here. T2 (real host loading, AC-08C-3·4·6) is out of this file's scope:
-//! `tests/e2e/host-claude.sh` and `tests/e2e/host-codex.sh` carry those commands for the
-//! operator's measured run, recorded as not_run in `docs/e2e-matrix.md`.
+//! added here. T2 (real host loading, AC-08C-3·6) is out of this file's scope:
+//! `tests/e2e/host-claude.sh` carries those commands for the operator's measured run,
+//! recorded as not_run in `docs/e2e-matrix.md`.
 //! AC command names must match this file: `cargo test --offline --locked --test
 //! e2e_host_fixture`.
 

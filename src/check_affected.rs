@@ -5,7 +5,7 @@
 
 use crate::project_ci::CheckEntry;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod tmp;
@@ -647,6 +647,15 @@ fn names_member(text: &str, parent: &str, item_name: &str) -> bool {
     false
 }
 
+/// The path of a file inside the moai skill package, as the tests join it onto `skills/moai`
+/// (`references/flows/next-flow.md` for `skills/moai/references/flows/next-flow.md`). A file
+/// directly under the package folder has no folder in its tail, and a tail that short (`SKILL.md`)
+/// would name too many tests, so it gives `None`.
+fn package_tail(path: &str) -> Option<&str> {
+    path.strip_prefix("skills/moai/")
+        .filter(|tail| tail.contains('/'))
+}
+
 /// Pick the full set of Rust test targets a change can break (REQ-1 to REQ-6 of the earlier SPEC).
 /// A Python test module is never picked: the Python tests that remain run in CI only.
 pub fn select(
@@ -697,10 +706,16 @@ fn select_pick_in(
         // rule's territory alone (SPEC-20261126 REQ-10): a look-alike line such as a commented
         // out or quoted declaration is not a declaration, so the text match must not pick it
         // either — lines without the marker are the text match's own.
+        // A skill document is also named by its path inside the package (`package("references/
+        // flows/next-flow.md")` or a const that holds it), because the tests join it onto
+        // `skills/moai`: that tail names the document too (C-1001, after two red wide checks
+        // that the card set had passed).
+        let package_tail = package_tail(path);
         for t in tests.iter().filter(|t| {
-            t.text
-                .lines()
-                .any(|l| l.contains(path.as_str()) && !l.contains(WHEN_CHANGED))
+            t.text.lines().any(|l| {
+                !l.contains(WHEN_CHANGED)
+                    && (l.contains(path.as_str()) || package_tail.is_some_and(|p| l.contains(p)))
+            })
         }) {
             rust.insert(t.name.clone());
         }
@@ -860,6 +875,11 @@ const COMMON_WORD_CAP: usize = 10;
 pub struct Wide {
     pub reason: &'static str,
     pub paths: Vec<String>,
+    /// SPEC-20261207-lean-checks-auto-landing REQ-2: `true` when every wide path is of a class
+    /// the landing's wide check covers (dependencies, build settings, common settings, ledger
+    /// storage, permission, audit floor), so the card set is kept; `false` when the area table or
+    /// the scan table is missing, which only the full set can stand in for.
+    pub deferrable: bool,
 }
 
 /// What the card set decided (SPEC-20261124-card-select-batch-land).
@@ -968,10 +988,7 @@ pub(crate) fn wide_class(path: &str) -> Option<&'static str> {
     // The audit floor (`gate::TIER2_PREFIXES`, the paths a full audit covers) and the git hooks: a
     // change there can break a test that does not name its module. The floor's ordinary source
     // paths (see [`NARROWED_FLOOR`]) take their area instead.
-    if (crate::gate::TIER2_PREFIXES
-        .iter()
-        .any(|p| path.starts_with(p))
-        && !narrowed_floor(path))
+    if (crate::gate::on_floor(path) && !narrowed_floor(path))
         || path.starts_with("install/git-hooks/")
         || path.starts_with("src/git_hooks/")
     {
@@ -991,12 +1008,11 @@ pub(crate) fn wide_class(path: &str) -> Option<&'static str> {
 /// list: the landing code under `src/card/land/`. The floor entry `src/card/land` also holds
 /// `src/card/land.rs`, `src/card/landed.rs` and any other path that starts the same way; those are
 /// not narrowed and stay on the audit floor.
-const NARROWED_FLOOR: [&str; 8] = [
+const NARROWED_FLOOR: [&str; 7] = [
     "src/update.rs",
     "src/update_models.rs",
     "src/update_tux.rs",
     "src/update/switch.rs",
-    "src/update/extra_skill.rs",
     "src/home_style.rs",
     "src/home_routing.rs",
     "src/home_routing/rules.rs",
@@ -1128,7 +1144,9 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a s
 /// carry, a path that reaches no test) takes the carrying targets of its table area, or the whole
 /// area, never the full set; the library's unit tests narrow to the changed modules. A wide path
 /// (see [`wide_class`]), a source path that needs the area table when it is absent, or a scan
-/// list that cannot be read sets `wide`: the caller then uses the full set.
+/// list that cannot be read sets `wide`. Only the last two make the caller use the full set
+/// (`Wide::deferrable` is false); a wide path of a class the landing's wide check covers keeps the
+/// card set and is named in the summary line (SPEC-20261207-lean-checks-auto-landing REQ-2).
 pub fn select_card(
     changed: &[String],
     tests: &[TestFile],
@@ -1339,6 +1357,7 @@ pub fn select_card_with_registry(
     let mut wide = wide_paths.first().map(|(reason, _)| Wide {
         reason,
         paths: wide_paths.iter().map(|(_, p)| p.clone()).collect(),
+        deferrable: wide_paths.iter().all(|(r, _)| *r != "area table"),
     });
     // The tests whose source names any changed path by name join the card set too: the same
     // rule the lane and the full set apply to every tracked path (C-743 note 12753), added the
@@ -1397,10 +1416,16 @@ pub fn select_card_with_registry(
             }
             None => {
                 scans = Scans::Unreadable;
-                wide.get_or_insert(Wide {
-                    reason: "scan table",
-                    paths: vec!["tools/repo_scans.json".to_string()],
-                });
+                match wide.as_mut() {
+                    Some(w) => w.deferrable = false,
+                    None => {
+                        wide = Some(Wide {
+                            reason: "scan table",
+                            paths: vec!["tools/repo_scans.json".to_string()],
+                            deferrable: false,
+                        })
+                    }
+                }
             }
         }
     }
@@ -1460,6 +1485,18 @@ impl Chosen {
             }
         })
     }
+
+    /// The words the summary line writes after `selection=card`: the `card_by=` word and, when
+    /// the range holds a path the card set cannot narrow, ` card_deferred=<reason>` naming why
+    /// the landing's wide check covers it (SPEC-20261207-lean-checks-auto-landing REQ-2; the
+    /// reason's spaces are hyphens so the line stays one word per key).
+    pub fn card_words(&self) -> Option<String> {
+        let by = self.card_by()?;
+        match self.card.as_ref().and_then(|(wide, _)| wide.as_ref()) {
+            Some(w) => Some(format!("{by} card_deferred={}", w.reason.replace(' ', "-"))),
+            None => Some(by),
+        }
+    }
 }
 
 pub fn choose(
@@ -1500,7 +1537,13 @@ pub fn choose_with_registry(
     let card = select_card_with_registry(
         lib, changed, tests, scan_list, areas_text, registry, host_os,
     );
-    if card.wide.is_some() {
+    // SPEC-20261207-lean-checks-auto-landing REQ-2: a path the selection cannot narrow (a
+    // dependency, build, common-settings, ledger-storage, permission or floor path) keeps the card
+    // set and names the deferral; the landing's wide check covers the full set. A missing area or
+    // scan table is no path class: the card set would miss tests for lack of a table, so the full
+    // set stays the answer there.
+    let deferrable = card.wide.as_ref().is_some_and(|w| w.deferrable);
+    if card.wide.is_some() && !deferrable {
         return Chosen {
             pick: Pick::Full,
             selection: select_pick_in(lib, Pick::Full, changed, tests, scan_list, host_os),
@@ -1511,9 +1554,62 @@ pub fn choose_with_registry(
     Chosen {
         pick: Pick::Card,
         selection: card.selection,
-        card: Some((None, card.ignored_words)),
+        card: Some((card.wide, card.ignored_words)),
         picks: card.picks,
     }
+}
+
+/// The read and the choice a run of `range` with `pick` makes on the checkout `dir`, before any
+/// step runs: [`read_facts`], then [`choose_with_registry`] and the SPEC `verify:` targets. The
+/// run and every caller that re-derives a selection call this one function, so a re-derived
+/// selection is what the run would have picked (SPEC-20261210-land-delta REQ-1). Reads git and
+/// the files only.
+pub(crate) fn choose_facts(
+    dir: &Path,
+    range: &str,
+    pick: Pick,
+) -> Result<(Facts, Result<CrateNames>, Chosen)> {
+    let facts = read_facts(dir, range)?;
+    command_rules_readable(&facts)?;
+    let names = crate_names(&facts.root);
+    let mut chosen = choose_with_registry(
+        lib_of(&names),
+        pick,
+        &facts.changed,
+        &facts.tests,
+        facts.scan_list.as_deref(),
+        facts.areas_text.as_deref(),
+        facts.registry.as_ref(),
+        host_os(),
+    );
+    // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
+    add_spec_targets(&facts, chosen.pick, &mut chosen.selection);
+    Ok((facts, names, chosen))
+}
+
+/// [`choose_facts`] with the pick the choice landed on: the selection a run with `pick` would
+/// execute (SPEC-20261210-land-delta REQ-1, the batch's re-derived coverage), and the pick the
+/// choice made — a card request whose range the choice widens to the full set names it, and a
+/// caller that trusts a card receipt only when the choice stays card reads the pick beside the
+/// selection.
+pub(crate) fn choice_for(dir: &Path, range: &str, pick: Pick) -> Result<(Pick, Selection)> {
+    choose_facts(dir, range, pick).map(|(_, _, chosen)| (chosen.pick, chosen.selection))
+}
+
+/// The targets of `facts`' tree that `paths` reach, the way the full pick of a range that changed
+/// exactly `paths` picks them. The batch marks the join targets that a file two or more moving
+/// heads changed as forced (SPEC-20261210-land-delta REQ-2). Reads nothing.
+pub(crate) fn targets_of(facts: &Facts, paths: &[String]) -> BTreeSet<String> {
+    let names = crate_names(&facts.root);
+    select_pick_in(
+        lib_of(&names),
+        Pick::Full,
+        paths,
+        &facts.tests,
+        facts.scan_list.as_deref(),
+        host_os(),
+    )
+    .rust
 }
 
 /// The answer fields a `--card` request adds: `card_wide` (`{reason, paths}` or null),
@@ -2747,7 +2843,7 @@ pub struct Facts {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     unnumbered(&mut cmd);
     let o = cmd
@@ -3369,7 +3465,8 @@ pub struct RunOptions {
     pub slot_dir: Option<std::path::PathBuf>,
     /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
     pub max: Option<u32>,
-    pub min_free_gb: u32,
+    /// The caller's `--min-free-gb`; `None` takes the machine's floor (`limits.json`, else 50).
+    pub min_free_gb: Option<u32>,
     /// Where each step's log goes (default: `<dir>/target/check-affected-<head12>`).
     pub out: Option<std::path::PathBuf>,
     /// The full set (the bare command) or the precise lane set (`--lane`).
@@ -3507,6 +3604,182 @@ fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString
     run_step_into(dir, s, file, extra)
 }
 
+/// Whether the `fmt` step runs `rustfmt` over batches of files instead of one `cargo fmt`: only
+/// on Windows, where `cargo fmt --all -- --check` hands every module path to one rustfmt and the
+/// command line passes the 32,767-character limit (os error 206, C-1012 run 48915481153).
+fn fmt_in_batches() -> bool {
+    cfg!(windows)
+}
+
+/// The most files one rustfmt batch holds.
+const FMT_BATCH_FILES: usize = 40;
+
+/// The most characters of path text one rustfmt batch holds, well under the Windows limit once
+/// the program, its flags and the separators are added.
+const FMT_BATCH_CHARS: usize = 16_000;
+
+/// The tracked Rust files the batched `fmt` step checks: what `cargo fmt --all` reaches, without
+/// `src/ops/` (the `ops_rustfmt` step owns those, `build.rs` reaches them through `#[path]`) and
+/// `experiments/` (not a crate member). The same set as `tools/local_check.sh`.
+fn fmt_files(tracked: &[String]) -> Vec<String> {
+    tracked
+        .iter()
+        .filter(|p| {
+            p.ends_with(".rs") && !p.starts_with("src/ops/") && !p.starts_with("experiments/")
+        })
+        .cloned()
+        .collect()
+}
+
+/// Splits `files` into rustfmt batches in order: a batch ends when it holds
+/// [`FMT_BATCH_FILES`] files or adding the next path (with its separator and quotes) would pass
+/// [`FMT_BATCH_CHARS`]. A path longer than the budget gets a batch of its own, and every file is
+/// in exactly one batch.
+fn fmt_batches(files: &[String]) -> Vec<Vec<String>> {
+    let mut batches: Vec<Vec<String>> = Vec::new();
+    let mut chars = 0;
+    for file in files {
+        let cost = file.len() + 3;
+        let fits = batches
+            .last()
+            .is_some_and(|b| b.len() < FMT_BATCH_FILES && chars + cost <= FMT_BATCH_CHARS);
+        if fits {
+            chars += cost;
+            if let Some(batch) = batches.last_mut() {
+                batch.push(file.clone());
+            }
+        } else {
+            chars = cost;
+            batches.push(vec![file.clone()]);
+        }
+    }
+    batches
+}
+
+/// Runs the `fmt` step as `rustfmt --check --edition 2021` over the batches of [`fmt_batches`]
+/// (the edition of `Cargo.toml`, as `tools/local_check.sh` runs it). Every batch runs, so the log
+/// holds every difference; the exit is the first non-zero one. The step's output goes to `log`.
+fn run_fmt_batched(dir: &Path, log: &Path) -> i32 {
+    use std::io::Write as _;
+    let Ok(mut file) = std::fs::File::create(log) else {
+        return 127;
+    };
+    let tracked = match git(dir, &["ls-files", "-z", "--", "*.rs"]) {
+        Ok(out) => out
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+        Err(why) => {
+            let _ = writeln!(file, "not run: the tracked files cannot be listed: {why}");
+            return 127;
+        }
+    };
+    // A tracked file the checkout deleted has nothing to check.
+    let files: Vec<String> = fmt_files(&tracked)
+        .into_iter()
+        .filter(|p| dir.join(p).is_file())
+        .collect();
+    let batches = fmt_batches(&files);
+    let _ = writeln!(
+        file,
+        "rustfmt --check --edition 2021 in {} batches over {} files (the Windows command-line limit)",
+        batches.len(),
+        files.len()
+    );
+    let mut code = 0;
+    for batch in &batches {
+        let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) else {
+            return 127;
+        };
+        let mut cmd = Command::new(crate::program::resolve("rustfmt"));
+        cmd.args(["--check", "--edition", "2021"])
+            .args(batch)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(out)
+            .stderr(err);
+        unnumbered(&mut cmd);
+        let one = match cmd.status() {
+            Ok(status) => exit_of(status),
+            Err(_) => 127,
+        };
+        if code == 0 {
+            code = one;
+        }
+    }
+    code
+}
+
+/// Which bash the `bash_n` step runs.
+#[derive(Debug, PartialEq, Eq)]
+enum Bash {
+    /// The `bash` of the `PATH`, as it was.
+    AsIs,
+    /// A Git for Windows bash, this path.
+    Found(PathBuf),
+    /// No bash that runs scripts, for this reason: the step is `not_run`.
+    NotRun(String),
+}
+
+/// The bash for `bash -n` on a host. On Windows the `bash` of the `PATH` is often
+/// `C:\Windows\System32\bash.exe`, the WSL launcher, which fails without an installed
+/// distribution; Git for Windows' bash is looked up beside git (`git --exec-path` is
+/// `<root>/mingw64/libexec/git-core`) and in the program folders `roots`, and the WSL launcher is
+/// never taken. `exists` tells whether a file is there.
+fn choose_bash(
+    windows: bool,
+    exec_path: Option<&str>,
+    roots: &[String],
+    exists: impl Fn(&Path) -> bool,
+) -> Bash {
+    if !windows {
+        return Bash::AsIs;
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(git_root) = exec_path.and_then(|p| Path::new(p).ancestors().nth(3)) {
+        for sub in ["bin/bash.exe", "usr/bin/bash.exe"] {
+            candidates.push(git_root.join(sub));
+        }
+    }
+    for root in roots.iter().filter(|r| !r.is_empty()) {
+        for sub in ["Git/bin/bash.exe", "Git/usr/bin/bash.exe"] {
+            candidates.push(Path::new(root).join(sub));
+        }
+    }
+    let launcher = |p: &Path| {
+        p.to_string_lossy()
+            .to_ascii_lowercase()
+            .replace('\\', "/")
+            .contains("/windows/system32/")
+    };
+    match candidates.into_iter().find(|p| !launcher(p) && exists(p)) {
+        Some(found) => Bash::Found(found),
+        None => Bash::NotRun(
+            "not run: Git for Windows' bash is not found (looked beside `git --exec-path` and in the program folders); `bash` of the PATH may be the WSL launcher, which `bash -n` cannot use".to_string(),
+        ),
+    }
+}
+
+/// [`choose_bash`] with this host's answers: `git --exec-path` of `dir`, the program folders of
+/// the environment and the file system.
+fn choose_bash_here(dir: &Path) -> Bash {
+    if !cfg!(windows) {
+        return Bash::AsIs;
+    }
+    let exec_path = git(dir, &["--exec-path"]).ok();
+    let roots: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect();
+    choose_bash(
+        true,
+        exec_path.as_deref().map(str::trim),
+        &roots,
+        Path::is_file,
+    )
+}
+
 /// The nextest profiles of the test groups (SPEC-20261206-test-split REQ-1, REQ-3), run in this
 /// order. `.config/nextest.toml` defines each profile's filterset and the time limit of `slow`.
 pub const TEST_GROUPS: [&str; 3] = ["scan", "fast", "slow"];
@@ -3605,9 +3878,16 @@ impl GroupReport {
             .map(|(group, secs)| format!("{group}_s={secs}s"))
             .collect();
         if let Some(group) = self.failed {
-            out.push(format!("stopped_at=test_{group}"));
-            if !self.not_run.is_empty() {
-                out.push(format!("test_not_run={}", self.not_run.join("+")));
+            // A first-batch group is told as its profile (`first_fast` as `fast`): the readers of
+            // an earlier summary know only the names of `TEST_GROUPS`.
+            out.push(format!("stopped_at=test_{}", summary_group(group)));
+            let not_run: Vec<&str> = TEST_GROUPS
+                .iter()
+                .copied()
+                .filter(|g| self.not_run.iter().any(|n| summary_group(n) == *g))
+                .collect();
+            if !not_run.is_empty() {
+                out.push(format!("test_not_run={}", not_run.join("+")));
             }
         }
         out
@@ -3638,6 +3918,291 @@ pub fn timeout_words(log: &str) -> Vec<String> {
         }
     }
     seen.into_iter().map(|n| format!("timeout={n}")).collect()
+}
+
+/// The groups of `narrowed` with each group of `unrun` replaced by the same group of `plain`: a
+/// group an earlier run never started runs on the selection a plain run of the range uses, while
+/// every other group keeps its narrowed arguments (SPEC-20261208-rerun-runs-unrun-groups REQ-1,
+/// REQ-3). A step without groups stays without.
+pub fn with_plain_groups(
+    narrowed: Vec<TestGroup>,
+    plain: &[TestGroup],
+    unrun: &[&str],
+) -> Vec<TestGroup> {
+    narrowed
+        .into_iter()
+        .map(
+            |(name, args)| match plain.iter().find(|(p, _)| *p == name) {
+                Some((_, plain_args)) if unrun.contains(&name) => (name, plain_args.clone()),
+                _ => (name, args),
+            },
+        )
+        .collect()
+}
+
+/// The two groups of the first batch (C-946): the tests most likely to fail run right after `scan`,
+/// one nextest run for each profile (`fast`, `slow`), before the rest of the profile. Their
+/// summary words carry the name of the profile they belong to ([`summary_group`]), so the readers
+/// of an earlier summary (`test_not_run=`) know only the three names of [`TEST_GROUPS`].
+pub const FIRST_GROUPS: [&str; 2] = ["first_fast", "first_slow"];
+
+/// The group name a `stopped_at=` or `test_not_run=` word uses: a first-batch group is told as the
+/// profile it belongs to.
+fn summary_group(name: &str) -> &str {
+    match name {
+        "first_fast" => "fast",
+        "first_slow" => "slow",
+        other => other,
+    }
+}
+
+/// `args` with the filterset `extra` joined to the filtersets they already carry: `(<old>) &
+/// (<extra>)`, or `(<old>) & not (<extra>)` with `negate`. Without a filterset of its own the
+/// arguments get exactly `(<extra>)` or `not (<extra>)`. The profile's own default filter
+/// intersects the result, as it did the old one. The new `-E` stands where the first old one did,
+/// else before a `--`, else last.
+fn args_with_filter(args: &[String], extra: &str, negate: bool) -> Vec<String> {
+    let (mut rest, mut filters) = (Vec::new(), Vec::new());
+    let mut at = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "-E" && i + 1 < args.len() {
+            at.get_or_insert(rest.len());
+            filters.push(args[i + 1].clone());
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let wanted = if negate {
+        format!("not ({extra})")
+    } else {
+        format!("({extra})")
+    };
+    let filter = if filters.is_empty() {
+        wanted
+    } else {
+        let old: Vec<String> = filters.iter().map(|f| format!("({f})")).collect();
+        format!("({}) & {wanted}", old.join(" | "))
+    };
+    let at = at.unwrap_or_else(|| rest.iter().position(|a| a == "--").unwrap_or(rest.len()));
+    rest.splice(at..at, ["-E".to_string(), filter]);
+    rest
+}
+
+/// The groups of a plain test step with the first batch put in (C-946): `scan`, then the tests of
+/// the filterset `first` of `fast` and of `slow`, then what is left of `fast` and of `slow`. Each
+/// profile's two groups are the profile's old group cut in two by `first`, so the tests that run
+/// are the ones that ran before and no test runs twice; only the order changes. Groups that are not
+/// exactly scan, fast and slow stay as they are.
+pub fn with_first_groups(groups: Vec<TestGroup>, first: &str) -> Vec<TestGroup> {
+    if groups.iter().map(|(n, _)| *n).ne(TEST_GROUPS) {
+        return groups;
+    }
+    let (mut head, mut rest) = (Vec::new(), Vec::new());
+    for (name, args) in groups {
+        match name {
+            "fast" | "slow" => {
+                let batch = if name == "fast" {
+                    FIRST_GROUPS[0]
+                } else {
+                    FIRST_GROUPS[1]
+                };
+                head.push((batch, args_with_filter(&args, first, false)));
+                rest.push((name, args_with_filter(&args, first, true)));
+            }
+            _ => head.push((name, args)),
+        }
+    }
+    head.extend(rest);
+    head
+}
+
+/// A name that is safe to put in a filterset as text: letters, digits and `_`, `:`, plus `-` and
+/// `/` where a binary id has them.
+fn filter_safe(text: &str, binary: bool) -> bool {
+    !text.is_empty()
+        && text.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | ':')
+                || (binary && matches!(c, '-' | '/'))
+        })
+}
+
+/// The parts of the first batch's filterset, in the order they are read: the tests an earlier run
+/// failed (`binary id`, `test name`), then the tests of the test files the range
+/// changed (a target of its own, or a module of an area crate). A name or path that is not plain text adds nothing, and no part is repeated.
+/// With no part, the run has no first batch.
+pub fn first_parts(
+    failed: &[(String, String)],
+    changed: &[String],
+    tests: &[TestFile],
+) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    let mut add = |part: String| {
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    };
+    for (binary, name) in failed {
+        if filter_safe(binary, true) && filter_safe(name, false) {
+            add(format!("(binary_id(={binary}) & test(={name}))"));
+        }
+    }
+    for path in changed {
+        let Some(rest) = path
+            .strip_prefix("tests/")
+            .and_then(|r| r.strip_suffix(".rs"))
+        else {
+            continue;
+        };
+        match rest.split_once('/') {
+            None if filter_safe(rest, false) => add(format!("binary(={rest})")),
+            Some((area, "main")) if filter_safe(area, false) => add(format!("binary(={area})")),
+            Some((area, module))
+                if filter_safe(area, false)
+                    && tests
+                        .iter()
+                        .any(|t| t.name == module && t.area.as_deref() == Some(area)) =>
+            {
+                add(format!("(binary(={area}) & test(/^{module}::/))"));
+            }
+            _ => {}
+        }
+    }
+    parts
+}
+
+/// At most this many of the newest check folders are read for the tests they failed.
+const FIRST_FOLDERS: usize = 4;
+
+/// The most flaky ledger names that join the first batch.
+const FIRST_LEDGER: usize = 20;
+
+/// The tests the newest `check-affected-*` folders of the worktree beside `out` (and `out` itself)
+/// whose summary ends in `result=FAIL` say failed, from their test step logs, as (binary id, test
+/// name). Folders moved aside by a narrowed rerun (`.run-<n>`) count too: they hold the failure.
+fn failed_before(out: &Path) -> Vec<(String, String)> {
+    let mut folders = vec![out.to_path_buf()];
+    if let Some(Ok(entries)) = out.parent().map(std::fs::read_dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("check-affected-") && e.path() != out {
+                folders.push(e.path());
+            }
+        }
+    }
+    let mut dated: Vec<(std::time::SystemTime, std::path::PathBuf, String)> = folders
+        .into_iter()
+        .filter_map(|f| {
+            let summary = f.join("summary.txt");
+            let at = std::fs::metadata(&summary).ok()?.modified().ok()?;
+            let text = std::fs::read_to_string(&summary).ok()?;
+            Some((at, f, text))
+        })
+        .collect();
+    dated.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut names: std::collections::BTreeSet<crate::check_flaky::TestName> = Default::default();
+    for (_, folder, text) in dated.into_iter().take(FIRST_FOLDERS) {
+        if !text.trim_end().ends_with("result=FAIL") {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let mut logs: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with("-test.log"))
+            .collect();
+        logs.sort();
+        let Some(log) = logs.pop() else { continue };
+        let log_text = std::fs::read_to_string(log).unwrap_or_default();
+        names.extend(crate::check_flaky::read_log(&log_text).0);
+    }
+    names.into_iter().map(|t| (t.binary, t.name)).collect()
+}
+
+/// The names of the flaky ledger of the project at `root`, the most often seen first, at most
+/// [`FIRST_LEDGER`] of them, as (binary id, test name). A ledger that cannot be read gives none.
+fn flaky_names(root: &Path) -> Vec<(String, String)> {
+    let Ok(report) = crate::check_flaky::report(root) else {
+        return Vec::new();
+    };
+    report["flaky"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["name"].as_str())
+        .filter_map(|name| name.split_once(' '))
+        .map(|(binary, test)| (binary.to_string(), test.to_string()))
+        .take(FIRST_LEDGER)
+        .collect()
+}
+
+/// The filterset of the first batch (C-946), read before the run writes anything: the tests the
+/// earlier failed check folders of the worktree beside `out` name, the tests of the flaky ledger of
+/// the project at `root`, and the tests of the files `changed` and the test files `tests` hold.
+/// It reads the check folders and the ledger only and writes nothing. `None` when nothing is
+/// first.
+pub fn first_filter_in(
+    out: &Path,
+    root: &Path,
+    changed: &[String],
+    tests: &[TestFile],
+) -> Option<String> {
+    let mut failed = failed_before(out);
+    for name in flaky_names(root) {
+        if !failed.contains(&name) {
+            failed.push(name);
+        }
+    }
+    let mut parts = first_parts(&failed, changed, tests);
+    // The argument list stays far below the command-line limit of a host.
+    parts.truncate(120);
+    (!parts.is_empty()).then(|| parts.join(" | "))
+}
+
+/// The tests a nextest `Summary` line of the log says it ran (`Summary [ 1.2s] 75 tests run: ..`).
+fn tests_run(line: &str) -> Option<u64> {
+    let after = line.trim_start().strip_prefix("Summary [")?;
+    let (_, after) = after.split_once("] ")?;
+    let (count, tail) = after.split_once(' ')?;
+    tail.starts_with("test").then(|| count.parse().ok())?
+}
+
+/// The one summary word of the first batch: `first=<tests run>tests:<pass|fail>`, from the log of
+/// the groups and their report. `None` when no first-batch group ran. The count is read from the
+/// `Summary` lines of the first groups' sections; the word never is all digits, which the receipt
+/// reader would take for a step's exit code.
+pub fn first_batch_word(log: &str, report: &GroupReport) -> Option<String> {
+    if !report.seconds.iter().any(|(n, _)| FIRST_GROUPS.contains(n)) {
+        return None;
+    }
+    let (mut tests, mut inside) = (0u64, false);
+    for line in log.lines() {
+        if let Some(rest) = line.strip_prefix("== group ") {
+            inside = FIRST_GROUPS.contains(&rest.split(':').next().unwrap_or(""));
+        } else if inside {
+            tests += tests_run(line).unwrap_or(0);
+        }
+    }
+    let failed = report.failed.is_some_and(|g| FIRST_GROUPS.contains(&g));
+    let result = if failed { "fail" } else { "pass" };
+    Some(format!("first={tests}tests:{result}"))
+}
+
+/// The summary word `rerun_unrun=<groups joined by +>` for the groups of `unrun` that `report`
+/// shows were started (a group that failed was started), in test-group order; `None` when none
+/// was (REQ-4).
+pub fn rerun_unrun_word(report: &GroupReport, unrun: &[&str]) -> Option<String> {
+    let ran: Vec<&str> = TEST_GROUPS
+        .iter()
+        .copied()
+        .filter(|g| unrun.contains(g) && report.seconds.iter().any(|(n, _)| n == g))
+        .collect();
+    (!ran.is_empty()).then(|| format!("rerun_unrun={}", ran.join("+")))
 }
 
 /// Runs the groups of a test step one after the other into one log: the first group that fails
@@ -3772,7 +4337,7 @@ fn hold_slot(
     let (max, limits, notes) = match crate::heavy_slot::resolve(
         &folder,
         opts.max.map(|m| m as usize),
-        Some(u64::from(opts.min_free_gb)),
+        opts.min_free_gb.map(u64::from),
         None,
         None,
     ) {
@@ -3896,7 +4461,7 @@ pub fn run_with(
                 .to_string(),
         );
     }
-    run_measured(dir, range, opts, keep_going, &mut Times::default())
+    run_measured(dir, range, opts, keep_going, &mut Times::default(), None)
 }
 
 /// REQ-5: whether the wide set is refused here. The session registry of the clone is where a
@@ -3927,8 +4492,21 @@ fn wide_set_refused(dir: &Path) -> bool {
 
 /// [`run_with`] without `--keep-going`, with what the run measured.
 pub fn run_timed(dir: &Path, range: &str, opts: &RunOptions) -> Result<(serde_json::Value, Times)> {
+    run_timed_delta(dir, range, opts, None)
+}
+
+/// [`run_timed`] with a caller's pre-computed selection: the run executes exactly those targets
+/// instead of the pick's own (SPEC-20261210-land-delta REQ-1, the landing batch's delta). The
+/// summary line names `delta=<targets>` so no reader takes the narrowed run for a full one; the
+/// options' other meanings (`--full` reads and writes no reuse record) stand as they are.
+pub fn run_timed_delta(
+    dir: &Path,
+    range: &str,
+    opts: &RunOptions,
+    delta: Option<&Selection>,
+) -> Result<(serde_json::Value, Times)> {
     let mut times = Times::default();
-    let answer = run_measured(dir, range, opts, false, &mut times)?;
+    let answer = run_measured(dir, range, opts, false, &mut times, delta)?;
     Ok((answer, times))
 }
 
@@ -4227,9 +4805,9 @@ fn run_measured(
     opts: &RunOptions,
     keep_going: bool,
     times: &mut Times,
+    delta: Option<&Selection>,
 ) -> Result<serde_json::Value> {
-    let mut facts = read_facts(dir, range)?;
-    command_rules_readable(&facts)?;
+    let (mut facts, names, chosen) = choose_facts(dir, range, opts.pick)?;
     let base_given = fork_point(&mut facts);
     let dir = facts.root.as_path();
     let at = git(dir, &["rev-parse", "HEAD"])?.trim().to_string();
@@ -4252,22 +4830,11 @@ fn run_measured(
     let refresh = refresh_changed(dir, &facts.present);
     // The test threads do not depend on the slot count; the one function gives the cap.
     let threads = crate::heavy_slot::parallelism_here(1).test_threads;
-    let names = crate_names(&facts.root);
-    let mut chosen = choose_with_registry(
-        lib_of(&names),
-        opts.pick,
-        &facts.changed,
-        &facts.tests,
-        facts.scan_list.as_deref(),
-        facts.areas_text.as_deref(),
-        facts.registry.as_ref(),
-        host_os(),
-    );
     let pick = chosen.pick;
-    // The targets the range's SPECs name on their `verify:` lines (the bare and the card pick).
-    // The run answer keeps its keys: only the `--list` answer counts the unread SPEC texts.
-    add_spec_targets(&facts, pick, &mut chosen.selection);
-    let sel = chosen.selection.clone();
+    // A caller's pre-computed selection (the landing batch's delta, SPEC-20261210-land-delta
+    // REQ-1) replaces the pick's own: the run executes exactly those targets. The pick stays as
+    // it is, so the line keeps its shape and the `delta=` word marks the narrowing (below).
+    let sel = delta.map_or_else(|| chosen.selection.clone(), |d| d.clone());
     let target = target_dir(&std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
     let range3 = format!("{}...{}", facts.base, facts.head);
     let out = opts
@@ -4275,11 +4842,16 @@ fn run_measured(
         .clone()
         .unwrap_or_else(|| target.join(format!("check-affected-{}", short(&facts.head))));
     // SPEC-20261125-check-affected-rerun: what an earlier failed run of this project lets this run
-    // skip. A moved head selects the targets of the diff between the two heads instead.
+    // skip. A moved head selects the targets of the diff between the two heads instead. A caller's
+    // pre-computed selection is not replaced: the run executes exactly those targets.
     let rerun = crate::check_flaky::plan(dir, &facts, pick, opts.full, &out);
-    let sel = match &rerun {
-        crate::check_flaky::Mode::Moved { selection, .. } => selection.clone(),
-        _ => sel,
+    // The selection of a plain run of this range: a test group the earlier run never started runs
+    // on it, not on the narrowed one (SPEC-20261208-rerun-runs-unrun-groups D-1).
+    let plain_sel = sel.clone();
+    let sel = match (&rerun, delta) {
+        (_, Some(d)) => d.clone(),
+        (crate::check_flaky::Mode::Moved { selection, .. }, None) => selection.clone(),
+        (_, None) => sel,
     };
     let tuned = |mut steps: Vec<Step>| {
         steps
@@ -4309,6 +4881,32 @@ fn run_measured(
             card_run,
         ),
     ));
+    // The test step's arguments on the plain selection, only for a run that has a test group to
+    // run unnarrowed; planned again with the runner, like `planned`.
+    let plain_test = |r: Runner| -> Option<Vec<String>> {
+        if rerun.unrun().is_empty() {
+            return None;
+        }
+        plan(
+            &in_process,
+            plan_steps(&facts, &plain_sel, &range3, r, cap_for(r), card_run),
+        )
+        .into_iter()
+        .find(|s| s.label == "test")
+        .map(|mut s| {
+            crate::check_flaky::tune(&mut s, &crate::check_flaky::Mode::Plain);
+            s.args
+        })
+    };
+    let mut plain_test_args = plain_test(Runner::Nextest);
+    // C-946: the tests most likely to fail run first, read from the earlier check folders and the
+    // flaky ledger before this run writes anything. A narrowed rerun already runs only the tests
+    // that failed (and the diff's targets), so it has no first batch.
+    let first_filter = if rerun.continues().is_none() {
+        first_filter_in(&out, &facts.root, &facts.changed, &facts.tests)
+    } else {
+        None
+    };
     // The earlier folder a narrowed run continues is kept (moved aside when it sits at `out`).
     let kept = crate::check_flaky::keep_earlier(&rerun, &out);
     std::fs::create_dir_all(&out).map_err(|e| {
@@ -4337,7 +4935,11 @@ fn run_measured(
     // of the S2 slice): the toolchain fingerprint is a rustc read, so two runs of different
     // language runtimes would share one key and a PASS could be reused wrongly.
     let stack_is_rust = facts.stack == Stack::Rust;
-    let mut reuse_off_reason = (!stack_is_rust && !opts.full).then(|| {
+    // A narrowed run reads and writes no record either: its evidence is the batch's own, and a
+    // record keyed with the pick's word would stand for a set the run did not run
+    // (SPEC-20261210-land-delta REQ-9).
+    let reuse_off = opts.full || delta.is_some();
+    let mut reuse_off_reason = (!stack_is_rust && !reuse_off).then(|| {
         format!(
             "reuse off: no toolchain fingerprint for {}",
             if facts.detected.is_empty() {
@@ -4350,7 +4952,7 @@ fn run_measured(
     // A plan with a heavy step reads the records after its cheap steps passed (in the loop
     // below), so a failing cheap step never waits on another run's lock; a plan with none reads
     // them here, as before.
-    let mut reuse = if opts.full || has_heavy || !stack_is_rust {
+    let mut reuse = if reuse_off || has_heavy || !stack_is_rust {
         Reuse::Off
     } else {
         reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick)
@@ -4436,6 +5038,8 @@ fn run_measured(
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
     let mut windows_not_run = false;
+    // A `bash -n` step that found no bash it can use (Windows without Git for Windows' bash).
+    let mut bash_not_run = false;
     // The summary words of the test groups (scan_s=, fast_s=, slow_s=, stopped_at=test_<group>).
     let mut group_words: Vec<String> = Vec::new();
     for i in 0..planned.len() {
@@ -4453,7 +5057,7 @@ fn run_measured(
         // seat is requested; only a run that has such a record probes the runner here (the
         // probe is a cargo start), and a run with none asks the seat first and probes under it.
         if i == cheap {
-            if !opts.full && stack_is_rust {
+            if !reuse_off && stack_is_rust {
                 reuse = reuse_prepare(dir, &target, &facts.base, &facts.head, &sel, pick);
             }
             if stack_is_rust
@@ -4504,6 +5108,7 @@ fn run_measured(
                 &in_process,
                 plan_steps(&facts, &sel, &range3, r, cap_for(r), card_run),
             ));
+            plain_test_args = plain_test(r);
             if let Some(theirs) = caller_threads(r, env) {
                 shown = theirs;
             }
@@ -4567,6 +5172,28 @@ fn run_measured(
                 }
             }
         }
+        // `bash -n` runs Git for Windows' bash on Windows; a host without it reports the step
+        // `not_run` with the reason, never a launcher failure that reads as a script error.
+        let bash_step;
+        let s = if s.program == "bash" {
+            match choose_bash_here(dir) {
+                Bash::AsIs => s,
+                Bash::Found(path) => {
+                    let mut own = s.clone();
+                    own.program = path.to_string_lossy().into_owned();
+                    bash_step = own;
+                    &bash_step
+                }
+                Bash::NotRun(reason) => {
+                    let _ = std::fs::write(&log, format!("{reason}\n"));
+                    records.push(windows::not_run_record(s, &log, &reason));
+                    bash_not_run = true;
+                    continue;
+                }
+            }
+        } else {
+            s
+        };
         let code = match (&s.report, s.heavy, &held, refused) {
             (Some(lines), _, _, _) => run_report(lines, &log),
             (None, true, Some(_), _) if stand_ins_refused => 1,
@@ -4602,11 +5229,20 @@ fn run_measured(
                 let started = std::time::Instant::now();
                 // SPEC-20261206-test-split REQ-1: a nextest test step of a tree with the three
                 // group profiles runs scan, fast, slow in that order; any other step is one run.
-                let groups = if s.label == "test" {
+                let mut groups = if s.label == "test" {
                     test_groups(dir, &s.args)
                 } else {
                     Vec::new()
                 };
+                // A group the earlier run never started runs on the plain selection
+                // (SPEC-20261208-rerun-runs-unrun-groups REQ-1).
+                if let Some(plain) = plain_test_args.as_deref().filter(|_| s.label == "test") {
+                    groups = with_plain_groups(groups, &test_groups(dir, plain), rerun.unrun());
+                }
+                // C-946: the first batch runs after `scan`; the rest of fast and slow follows.
+                if let Some(first) = first_filter.as_deref().filter(|_| s.label == "test") {
+                    groups = with_first_groups(groups, first);
+                }
                 let code = if groups.is_empty() {
                     run_step(dir, s, &log, &extra)
                 } else {
@@ -4614,6 +5250,8 @@ fn run_measured(
                     group_words = report.words();
                     let text = std::fs::read_to_string(&log).unwrap_or_default();
                     group_words.extend(timeout_words(&text));
+                    group_words.extend(rerun_unrun_word(&report, rerun.unrun()));
+                    group_words.extend(first_batch_word(&text, &report));
                     code
                 };
                 if s.label == "test" {
@@ -4631,6 +5269,7 @@ fn run_measured(
                 );
                 code
             }
+            _ if s.label == "fmt" && fmt_in_batches() => run_fmt_batched(dir, &log),
             _ => run_step(dir, s, &log, &[]),
         };
         let mut words = vec![s.program.clone()];
@@ -4697,7 +5336,7 @@ fn run_measured(
                 pass: verdict == Verdict::Pass,
             },
             verdict,
-            chosen.card_by().as_deref(),
+            chosen.card_words().as_deref(),
         ),
         base_given.as_deref(),
     );
@@ -4717,7 +5356,17 @@ fn run_measured(
         eprintln!("check affected: FLAKY not fully recorded: {why}");
     }
     let mut extra = rerun.words(kept.as_deref());
+    // A `bash -n` that could not run is named in the line, so a PASS never reads as if it had.
+    if bash_not_run {
+        extra.push("bash_n=not_run".to_string());
+    }
     extra.extend(group_words.iter().cloned());
+    // SPEC-20261210-land-delta REQ-9: a narrowed run names what it is on its own line — the
+    // count of the targets it ran — so no reader of the line takes it for the full set. The
+    // word is no step and no receipt: `receipt_covers` and `passed_run_base` refuse it.
+    if delta.is_some() {
+        extra.push(format!("delta={}", sel.rust.len()));
+    }
     if !flaky.is_empty() {
         extra.push(format!("flaky={}", flaky.len()));
     }
@@ -4815,6 +5464,21 @@ pub struct SummaryParts<'a> {
     pub pass: bool,
 }
 
+/// The words of a summary line that are never a step, also when their value is all digits. The
+/// two readers of a line (the READY gate in `card::ready_receipt` and the receipt count of
+/// `flow_measure`) read every other `<word>=<integer>` as a step's exit code. A word the run writes
+/// with a number goes here when it is added to the line.
+pub(crate) const NOT_STEP_WORDS: [&str; 8] = [
+    "base",
+    "head",
+    "base_from",
+    "targets",
+    "test-threads",
+    "flaky",
+    "slot_wait",
+    "reuse_wait",
+];
+
 /// The one summary line of a finished run: the receipt that `card note` and `card land-batch`
 /// read. A `--lane` or `--card` run says so right after `scans=`; the bare line has no such word
 /// (SPEC-20261124-ready-receipt-followup REQ-6, REQ-9).
@@ -4906,7 +5570,7 @@ pub(crate) mod name_fixture {
         [[bin]]\nname = \"moai\"\npath = \"src/main.rs\"\n";
 
     fn git(root: &Path, home: &Path, args: &[&str]) -> String {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd
             .env("HOME", home)
@@ -6118,6 +6782,61 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         assert_eq!(select(&changed, &tests, Some(list), host_os()), full);
     }
 
+    /// C-1001: tests read a skill document through `skills/moai` joined with the path inside the
+    /// package, so the full repository path never appears in them. The tail names the document:
+    /// the lane set, the full set and the card set all pick the tests that hold it, and a tail
+    /// that only looks like it (another document, a line the declaration rule owns) picks none.
+    #[test]
+    fn a_skill_document_is_named_by_its_path_inside_the_package() {
+        let tests = [
+            pinned(
+                "handshake",
+                "fn package(rel: &str) -> String { read(Path::new(\"skills/moai\").join(rel)) }\nconst FLOW: &str = \"references/flows/next-flow.md\";",
+                &[],
+                &[],
+            ),
+            pinned("other_doc", "const D: &str = \"references/flows/other.md\";", &[], &[]),
+            pinned(
+                "declared",
+                "// check-affected: when-changed references/flows/next-flow.md",
+                &[],
+                &[],
+            ),
+            pinned("entry", "const E: &str = \"SKILL.md\";", &[], &[]),
+        ];
+        let changed = paths(&["skills/moai/references/flows/next-flow.md"]);
+        for pick in [Pick::Lane, Pick::Full] {
+            let sel = select_pick(pick, &changed, &tests, None, "linux");
+            assert!(sel.rust.contains("handshake"), "{pick:?}: {sel:?}");
+            assert!(!sel.rust.contains("other_doc"), "{pick:?}: {sel:?}");
+            assert!(!sel.rust.contains("entry"), "{pick:?}: {sel:?}");
+            assert!(!sel.rust.contains("declared"), "{pick:?}: {sel:?}");
+        }
+        let card = select_card(&changed, &tests, None, None, "linux");
+        assert!(card.selection.rust.contains("handshake"), "{card:?}");
+        assert!(!card.selection.rust.contains("other_doc"), "{card:?}");
+        assert!(
+            card.wide.is_none(),
+            "a document change stays narrow: {card:?}"
+        );
+        // A file directly under the package folder has no folder in its tail: the whole
+        // repository path is the only name that counts.
+        assert_eq!(package_tail("skills/moai/SKILL.md"), None);
+        assert_eq!(
+            package_tail("skills/moai/workflows/agent.md"),
+            Some("workflows/agent.md")
+        );
+        assert_eq!(package_tail("docs/a.md"), None);
+        let entry = select_pick(
+            Pick::Lane,
+            &paths(&["skills/moai/SKILL.md"]),
+            &tests,
+            None,
+            "linux",
+        );
+        assert!(!entry.rust.contains("entry"), "{entry:?}");
+    }
+
     /// C-456: the managed-block text of `src/agents.rs` is pinned by two tests whose names do not
     /// start with `agents`, so the area rule alone misses them (the red tip of 2026-11-24). The
     /// repository's own scan list picks them for that file, in the lane set and in the full set,
@@ -6239,7 +6958,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         for changed in [
             paths(&["src/update_models.rs"]),
             paths(&["src/ops/x.rs"]),
-            paths(&["tests/update_tux_tty_test.py", "tools/mutate.py"]),
+            paths(&["tests/update_tux_tty_test.py", "tools/other_tool.py"]),
         ] {
             let sel = select(&changed, &tests, Some(SCANS), "linux");
             let planned = steps(&sel, &changed, "a...b", Runner::Nextest, None);
@@ -6347,6 +7066,57 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         assert_eq!(all.rust.len(), 2);
         let none = select(&paths(&["tests/card/notes.txt"]), &tests, None, "linux");
         assert!(none.rust.is_empty(), "{:?}", none.rust);
+    }
+
+    /// SPEC-20261207-lean-checks-auto-landing AC-1 (REQ-1, REQ-2): a range with a path the
+    /// selection cannot narrow keeps the card set, names the reason in the answer and in the
+    /// summary words, and does not choose the full set (the landing's wide check covers it).
+    #[test]
+    fn a_wide_path_defers_to_the_landing_and_keeps_the_card_set() {
+        let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
+        for (wide, reason, word) in [
+            ("Cargo.toml", "dependencies", "dependencies"),
+            (".cargo/config.toml", "build settings", "build-settings"),
+            (".moai/project.yaml", "common settings", "common-settings"),
+            ("src/ledger/schema.rs", "ledger storage", "ledger-storage"),
+            ("src/hook_guards.rs", "permission", "permission"),
+            ("tools/local_check.sh", "audit floor", "audit-floor"),
+        ] {
+            let changed = paths(&[wide, "tests/card/card_cli.rs"]);
+            let chosen = choose(Pick::Card, &changed, &tests, None, None, "linux");
+            assert_eq!(chosen.pick, Pick::Card, "{wide}");
+            assert!(chosen.selection.rust.contains("card_cli"), "{wide}");
+            assert!(!chosen.selection.rust.contains("solo_cli"), "{wide}");
+            let deferred = chosen.card.as_ref().and_then(|(w, _)| w.as_ref());
+            assert_eq!(deferred.map(|w| w.reason), Some(reason), "{wide}");
+            assert!(deferred.is_some_and(|w| w.paths == [wide]), "{wide}");
+            let words = chosen.card_words().unwrap();
+            assert!(
+                words.ends_with(&format!(" card_deferred={word}")),
+                "{wide}: {words}"
+            );
+        }
+    }
+
+    /// SPEC-20261207-lean-checks-auto-landing REQ-2: a range without a wide path says nothing
+    /// about a deferral, and a range whose source path needs an area table that is not there
+    /// still runs the full set, also next to a path that would defer (the card set would miss the
+    /// tests the missing table names).
+    #[test]
+    fn only_a_missing_table_keeps_the_card_pick_the_full_set() {
+        let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
+        let plain = paths(&["tests/card/card_cli.rs"]);
+        let chosen = choose(Pick::Card, &plain, &tests, None, None, "linux");
+        assert_eq!(chosen.pick, Pick::Card);
+        assert!(!chosen.card_words().unwrap().contains("card_deferred"));
+        for changed in [
+            paths(&["src/lonely.rs"]),
+            paths(&["Cargo.toml", "src/lonely.rs"]),
+        ] {
+            let chosen = choose(Pick::Card, &changed, &tests, None, None, "linux");
+            assert_eq!(chosen.pick, Pick::Full, "{changed:?}");
+            assert!(chosen.card_words().is_none(), "{changed:?}");
+        }
     }
 
     /// Audit B2: the card pick of a changed test module (`tests/card/<module>.rs`) names the
@@ -6602,6 +7372,121 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
                 .any(|w| matches!(w.as_str(), "--bin" | "--lib" | "--test")),
             "every target runs: {command:?}"
         );
+    }
+
+    fn texts(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn fmt_files_keep_the_crate_rust_files_only() {
+        let kept = fmt_files(&texts(&[
+            "src/lib.rs",
+            "tests/a.rs",
+            "build.rs",
+            "src/ops/mod.rs",
+            "experiments/spike/src/main.rs",
+            "README.md",
+            "tools/run.sh",
+        ]));
+        assert_eq!(kept, ["src/lib.rs", "tests/a.rs", "build.rs"]);
+    }
+
+    #[test]
+    fn fmt_batches_hold_every_file_once_in_order_and_stay_short() {
+        assert!(fmt_batches(&[]).is_empty());
+        let many: Vec<String> = (0..3000)
+            .map(|n| format!("tests/some/deep/folder/of/modules/module_number_{n:05}_test.rs"))
+            .collect();
+        let batches = fmt_batches(&many);
+        assert_eq!(batches.concat(), many, "every file once, in order");
+        for batch in &batches {
+            let line: usize = batch.iter().map(|p| p.len() + 3).sum();
+            assert!(batch.len() <= FMT_BATCH_FILES, "{} files", batch.len());
+            assert!(line <= FMT_BATCH_CHARS, "{line} characters of paths");
+            // The Windows limit is 32,767 characters for the whole command line.
+            assert!(line + "rustfmt --check --edition 2021 ".len() < 32_767);
+        }
+        assert!(batches.len() > 1, "the whole set does not fit one command");
+    }
+
+    #[test]
+    fn fmt_batches_split_on_characters_before_the_file_count() {
+        let long: Vec<String> = (0..10)
+            .map(|n| format!("{n}{}", "x".repeat(4_000)))
+            .collect();
+        let batches = fmt_batches(&long);
+        assert_eq!(batches.concat(), long);
+        assert!(batches.iter().all(|b| b.len() <= 3), "{batches:?}");
+        // One path past the budget still gets a batch of its own.
+        let huge = vec!["y".repeat(FMT_BATCH_CHARS + 10)];
+        assert_eq!(fmt_batches(&huge), vec![huge.clone()]);
+    }
+
+    #[test]
+    fn a_batched_fmt_step_fails_on_an_unformatted_file_and_names_the_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| {
+            let mut cmd = Command::new("git");
+            crate::identity::scrub_git_env(&mut cmd);
+            let status = cmd
+                .args(args)
+                .current_dir(root)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-q"]);
+        std::fs::write(root.join("a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(root.join("b.rs"), "fn b( ) {  }\n").unwrap();
+        std::fs::create_dir_all(root.join("src/ops")).unwrap();
+        // Outside the step's set: unformatted, yet never checked here.
+        std::fs::write(root.join("src/ops/x.rs"), "fn x( ) {  }\n").unwrap();
+        run(&["add", "-A"]);
+        let log = root.join("fmt.log");
+        assert_ne!(run_fmt_batched(root, &log), 0, "b.rs is not formatted");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("batches over 2 files"), "{text}");
+        assert!(text.contains("b.rs"), "{text}");
+        std::fs::write(root.join("b.rs"), "fn b() {}\n").unwrap();
+        assert_eq!(run_fmt_batched(root, &log), 0);
+    }
+
+    #[test]
+    fn bash_is_the_path_bash_off_windows() {
+        assert_eq!(choose_bash(false, None, &[], |_| true), Bash::AsIs);
+    }
+
+    #[test]
+    fn windows_takes_git_bash_beside_git_before_the_program_folders() {
+        let exec = "C:/Program Files/Git/mingw64/libexec/git-core";
+        let roots = texts(&["C:/Program Files", "D:/Apps"]);
+        let beside = Path::new("C:/Program Files/Git").join("bin/bash.exe");
+        assert_eq!(
+            choose_bash(true, Some(exec), &roots, |p| p == beside),
+            Bash::Found(beside.clone())
+        );
+        let folder = Path::new("D:/Apps").join("Git/usr/bin/bash.exe");
+        assert_eq!(
+            choose_bash(true, None, &roots, |p| p == folder),
+            Bash::Found(folder)
+        );
+    }
+
+    #[test]
+    fn windows_never_takes_the_wsl_launcher_and_says_why_when_nothing_is_found() {
+        // `git --exec-path` inside System32 would make `<root>/bin/bash.exe` the launcher.
+        let exec = "C:/Windows/System32/mingw64/libexec/git-core";
+        match choose_bash(true, Some(exec), &[], |_| true) {
+            Bash::NotRun(reason) => assert!(reason.contains("WSL"), "{reason}"),
+            other => panic!("the launcher was taken: {other:?}"),
+        }
+        match choose_bash(true, None, &texts(&["C:/Program Files"]), |_| false) {
+            Bash::NotRun(reason) => assert!(reason.starts_with("not run:"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

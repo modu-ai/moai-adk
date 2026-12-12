@@ -2,6 +2,9 @@
 //! coordination window `leader-<project name>`, and no other session on the machine holds the
 //! same name. A name is claimed first in `<name>.live` of the `session-names` folder of the home state folder (an exclusive
 //! lock the OS drops when the launcher or its host ends), then in the clone's own `.live` lock.
+//! The first claim of a name also writes a permanent ownership record `<name>.owner` beside the
+//! lock (the owning project and the recorded time), and a record naming another project gates
+//! the name for this launcher, live lock or not (SPEC-20261210-launcher-name-ownership).
 //! Real launches run a stub `claude` executable from a temporary PATH in temporary git projects
 //! that share one temporary HOME; no real host starts and the real HOME is never touched.
 #![cfg(unix)]
@@ -74,7 +77,7 @@ fn command(e: &Env, p: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(crate::common::MOAI_BIN);
     c.args(args)
         .current_dir(p)
-        .env("PATH", format!("{}:/usr/bin:/bin", e.bin.path().display()))
+        .env("PATH", common::git::path_env_with(&[e.bin.path()]))
         .env("HOME", e.home.path())
         .env("USERPROFILE", e.home.path())
         .env("MOAI_TEST_HOST_MARKER", p.join("host-started"))
@@ -134,7 +137,7 @@ fn leader_name(p: &Path) -> String {
 }
 
 /// What another launcher does: an exclusive lock on the machine-wide file of `name`, with a body
-/// that says which project holds it.
+/// that says which project holds it and the process id and epoch it started with.
 fn hold_machine(e: &Env, name: &str, project: &str) -> fs::File {
     fs::create_dir_all(machine_dir(e)).unwrap();
     let f = fs::OpenOptions::new()
@@ -145,8 +148,10 @@ fn hold_machine(e: &Env, name: &str, project: &str) -> fs::File {
         .open(machine_live(e, name))
         .unwrap();
     f.lock().unwrap();
-    (&f).write_all(format!("project={project}\n").as_bytes())
-        .unwrap();
+    (&f).write_all(
+        format!("name={name}\nproject={project}\npid=424242\ntime=1700000000\n").as_bytes(),
+    )
+    .unwrap();
     f
 }
 
@@ -157,6 +162,30 @@ fn hold_all_but(e: &Env, except: Option<&str>) -> Vec<fs::File> {
         .filter(|n| Some(**n) != except)
         .map(|n| hold_machine(e, &format!("agent-{n}"), "other-project"))
         .collect()
+}
+
+fn machine_owner(e: &Env, name: &str) -> PathBuf {
+    machine_dir(e).join(format!("{name}.owner"))
+}
+
+/// An ownership record of `name` as if `project` had claimed it at a known epoch, with no lock.
+fn own_machine(e: &Env, name: &str, project: &str) {
+    fs::create_dir_all(machine_dir(e)).unwrap();
+    fs::write(
+        machine_owner(e, name),
+        format!("project={project}\ntime=1700000000\n"),
+    )
+    .unwrap();
+}
+
+/// Writes an ownership record naming `project` for every name of the launcher's list except
+/// `except`, with no lock anywhere: ownership gates a name whether its lock is live or not
+/// (AC-3 of SPEC-20261210-launcher-name-ownership).
+fn own_all_but(e: &Env, except: Option<&str>, project: &str) {
+    moai_cli::session::AGENT_NAMES
+        .iter()
+        .filter(|n| Some(**n) != except)
+        .for_each(|n| own_machine(e, &format!("agent-{n}"), project));
 }
 
 /// Whether the lock of the file at `path` is held by someone else right now.
@@ -198,6 +227,10 @@ fn wait_exit(mut child: Child) -> Output {
 
 /// AC-1 (REQ-1, REQ-3, REQ-5): another project's launchers hold 47 of the 48 names, so a lane of
 /// this project can only be the free one, and a held `leader-<project>` refuses the second `-l`.
+/// The name the first project claimed stays its property once the launch ends
+/// (SPEC-20261210-launcher-name-ownership REQ-6, D-2: ownership is permanent, the earlier leg
+/// that let project B reuse it is replaced by this): with the other names still held B's pick
+/// is used up, and with them released B starts on a name A does not own.
 #[test]
 fn collision_two_projects_never_share_a_name() {
     let e = env();
@@ -211,13 +244,17 @@ fn collision_two_projects_never_share_a_name() {
         format!("agent-{free}")
     );
     assert!(started(a.path()));
-    // And the same for project B: the host of A has exited, so the name is claimable again.
-    assert_eq!(
-        name(&run(&e, b.path(), &["glm", "-a"])),
-        format!("agent-{free}")
-    );
     assert!(machine_live(&e, &format!("agent-{free}")).is_file());
+    assert!(machine_owner(&e, &format!("agent-{free}")).is_file());
+    // Project B cannot take the name A claimed though its lock is free again: the ownership
+    // record gates it (REQ-6), so with the other 47 still held B's pick is used up (REQ-7).
+    let err = refused(&run(&e, b.path(), &["glm", "-a"]));
+    assert!(err.contains("is taken on this machine"), "{err}");
+    assert!(!started(b.path()));
+    // With the locks released B starts, on a name A does not own.
     drop(held);
+    let taken = name(&run(&e, b.path(), &["glm", "-a"]));
+    assert_ne!(taken, format!("agent-{free}"), "{taken}");
     // The leader of a project name another launcher holds is refused, with a hint to `--name`.
     let leader = leader_name(b.path());
     let other = hold_machine(&e, &leader, "some-other-project");
@@ -238,6 +275,142 @@ fn used_up_every_name_held_machine_wide_refuses_a_lane() {
     let _held = hold_all_but(&e, None);
     let err = refused(&run(&e, p.path(), &["cc", "-a"]));
     assert!(err.contains("--name"), "{err}");
+    assert!(!started(p.path()));
+}
+
+// ---- ownership records (SPEC-20261210-launcher-name-ownership REQ-4..REQ-9) ----
+
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-4, REQ-5): a launch's claim writes the
+/// ownership record beside the lock — the owning project and the recorded time, and no path
+/// (D-7 of SPEC-20261127); a direct claim records its project too, a record naming another
+/// project is never overwritten and the claim refuses with the owning project named, and a
+/// record naming the same project is refreshed with the new time.
+#[test]
+fn claim_writes_the_owner_record_and_never_overwrites_another_projects() {
+    let e = env();
+    let p = project();
+    let holder = moai_cli::session::project_name(p.path());
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-l"])),
+        leader_name(p.path())
+    );
+    let body = fs::read_to_string(machine_owner(&e, &leader_name(p.path()))).unwrap();
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.len(), 2, "{body}");
+    assert_eq!(lines[0], format!("project={holder}"), "{body}");
+    let secs: u64 = lines[1].strip_prefix("time=").unwrap().parse().unwrap();
+    assert!(secs > 0, "{body}");
+    assert!(!body.contains('/'), "the record names no path: {body}");
+    // A direct claim of another name records this project too.
+    let held =
+        moai_cli::session::machine_names::claim(e.home.path(), "agent-ben", &holder).unwrap();
+    let body = fs::read_to_string(machine_owner(&e, "agent-ben")).unwrap();
+    assert!(body.contains(&format!("project={holder}")), "{body}");
+    drop(held);
+    // A record naming another project is never overwritten; the claim refuses with the owning
+    // project named (REQ-5).
+    let refused_claim =
+        moai_cli::session::machine_names::claim(e.home.path(), "agent-ben", "another-project");
+    match refused_claim {
+        Err(moai_cli::session::machine_names::Refusal::Held { project, .. }) => {
+            assert_eq!(project.as_deref(), Some(holder.as_str()));
+        }
+        other => panic!("the foreign-owned name is refused, got {other:?}"),
+    }
+    let body = fs::read_to_string(machine_owner(&e, "agent-ben")).unwrap();
+    assert!(body.contains(&format!("project={holder}")), "{body}");
+    // A record naming the same project is refreshed: the new claim rewrites the time.
+    fs::write(
+        machine_owner(&e, "agent-ben"),
+        format!("project={holder}\ntime=0\n"),
+    )
+    .unwrap();
+    let held =
+        moai_cli::session::machine_names::claim(e.home.path(), "agent-ben", &holder).unwrap();
+    drop(held);
+    let body = fs::read_to_string(machine_owner(&e, "agent-ben")).unwrap();
+    assert!(!body.contains("time=0\n"), "{body}");
+    assert!(body.contains(&format!("project={holder}")), "{body}");
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-6): a candidate whose ownership record names
+/// another project is skipped with no live lock anywhere, and the pick is the next free name —
+/// in the preview and in the real launch.
+#[test]
+fn plan_lane_skips_a_foreign_owned_name_and_picks_the_next() {
+    let e = env();
+    let p = project();
+    let free = moai_cli::session::AGENT_NAMES[33];
+    own_all_but(&e, Some(free), "other-project");
+    // The preview names the free name: the skip needs no lock.
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a", "--dry-run"])),
+        format!("agent-{free}")
+    );
+    // And the real launch starts it.
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a"])),
+        format!("agent-{free}")
+    );
+    assert!(started(p.path()));
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-7): when every name of the launcher's list is
+/// owned by another project, with no live lock anywhere, the pick refuses with the used-up
+/// wording and no host starts.
+#[test]
+fn used_up_when_every_name_is_owned_by_another_project() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-a"]));
+    assert!(err.contains("is taken on this machine"), "{err}");
+    assert!(err.contains("--name"), "{err}");
+    assert!(!started(p.path()));
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-4 (REQ-8, REQ-9): a fixed name whose ownership
+/// record names another project is refused with no live lock, and the message names the owning
+/// project, the lock body's process id and start time, and both ways past it. The leader name
+/// of `-l` is refused the same way.
+#[test]
+fn plan_fixed_refuses_a_foreign_owned_name_with_the_holder_facts() {
+    let e = env();
+    let p = project();
+    own_machine(&e, "agent-ben", "other-project");
+    fs::write(
+        machine_live(&e, "agent-ben"),
+        "name=agent-ben\nproject=other-project\npid=4242\ntime=1700000000\n",
+    )
+    .unwrap();
+    let err = refused(&run(&e, p.path(), &["cc", "-l", "--name", "agent-ben"]));
+    assert!(err.contains("other-project"), "{err}");
+    assert!(err.contains("pid 4242"), "{err}");
+    assert!(err.contains("started 2023-11-14T22:13:20Z"), "{err}");
+    assert!(err.contains("stop that session"), "{err}");
+    assert!(err.contains("--name agent-<other>"), "{err}");
+    assert!(err.contains("card reservation"), "{err}");
+    assert!(!started(p.path()));
+    // The same refusal for the leader name of `-l`, with no explicit `--name`.
+    own_machine(&e, &leader_name(p.path()), "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-l"]));
+    assert!(err.contains("other-project"), "{err}");
+    assert!(!started(p.path()));
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-4 (REQ-9): a live lock refuses with the holder
+/// project, process id and start time of its body, and keeps both ways past it in the text.
+#[test]
+fn a_live_held_name_refuses_with_the_holder_facts_and_both_ways() {
+    let e = env();
+    let p = project();
+    let _held = hold_machine(&e, "agent-ben", "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-a", "--name", "agent-ben"]));
+    assert!(err.contains("a session of project other-project"), "{err}");
+    assert!(err.contains("pid 424242"), "{err}");
+    assert!(err.contains("started 2023-11-14T22:13:20Z"), "{err}");
+    assert!(err.contains("stop that session"), "{err}");
+    assert!(err.contains("--name agent-<other>"), "{err}");
     assert!(!started(p.path()));
 }
 
@@ -478,6 +651,17 @@ fn all_but_one_are_holder_names(e: &Env, p: &Path, except: &str) {
     }
 }
 
+/// SPEC-20261209-lane-name-resume REQ-9: a `-a` launch prints exactly one line that starts
+/// with `moai: config folder `, whatever else its stderr carries (REQ-11 makes that line the
+/// only one of a clean pick's stderr).
+fn assert_config_folder_line(stderr: &str) {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("moai: config folder "))
+        .collect();
+    assert_eq!(lines.len(), 1, "exactly one config folder line: {stderr}");
+}
+
 /// AC-5 (REQ-11): every name but one belongs to a holder of a `held` reservation, as its session
 /// or as a previous one, so the dry run names the remaining one, however often it is asked.
 #[test]
@@ -490,11 +674,11 @@ fn holder_name_all_but_one_picks_the_remaining_name() {
     for _ in 0..3 {
         let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
         assert_eq!(name(&out), format!("agent-{free}"));
-        assert!(
-            out.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        // The clean pick's stderr is exactly the config-folder line (REQ-11 of
+        // SPEC-20261209-lane-name-resume) and nothing else.
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert_config_folder_line(&stderr);
     }
 }
 
@@ -527,14 +711,18 @@ fn holder_name_without_a_held_reservation_is_picked_as_before() {
     // An entry that lists a session which holds no card.
     let out = picked(p.path());
     assert_eq!(name(&out), format!("agent-{keep}"));
-    assert!(out.stderr.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_config_folder_line(&stderr);
     // A released reservation of that session, and a held one of a session no entry lists.
     hold_card(&e, "holder-keep", "scope-a/");
     release_cards_of(&e, "holder-keep");
     hold_card(&e, "nobody-lists-this-session", "scope-b/");
     let out = picked(p.path());
     assert_eq!(name(&out), format!("agent-{keep}"));
-    assert!(out.stderr.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_config_folder_line(&stderr);
     // The session holds a card again: the only name left is skipped, so no name is left.
     hold_card(&e, "holder-keep", "scope-c/");
     let err = refused(&picked(p.path()));
@@ -558,7 +746,11 @@ fn holder_name_unreadable_ledger_picks_as_today_and_says_so_once() {
     let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
     assert_eq!(name(&out), format!("agent-{keep}"));
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    // The two skip lines of the unreadable ledger (the resume pick's and the holder names')
+    // stand, and the config-folder line is the one line that follows them (REQ-9 of
+    // SPEC-20261209-lane-name-resume).
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert_config_folder_line(&stderr);
     assert!(stderr.contains("ledger"), "{stderr}");
     assert!(stderr.contains("cannot be read"), "{stderr}");
 }
@@ -581,6 +773,9 @@ fn holder_name_unreadable_registry_picks_as_today_and_says_so_once() {
     let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
     assert_eq!(name(&out), format!("agent-{keep}"));
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    // The skip lines of the unreadable registry stand, and the config-folder line is the one
+    // line that follows them (REQ-9 of SPEC-20261209-lane-name-resume).
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert_config_folder_line(&stderr);
     assert!(stderr.contains("session registry"), "{stderr}");
 }

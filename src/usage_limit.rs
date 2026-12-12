@@ -308,9 +308,11 @@ mod tests {
         fn tmpdir(&self) -> Option<&str> {
             self.tmp.path().to_str()
         }
+        #[cfg(unix)]
         fn record(&self, w: BTreeMap<String, Window>) -> Result<bool, String> {
             record(self.path(), self.tmpdir(), w, NOW)
         }
+        #[cfg(unix)]
         fn evaluate(&self, now: i64) -> Value {
             evaluate(self.path(), self.tmpdir(), now)
         }
@@ -328,10 +330,12 @@ mod tests {
         }
         w
     }
+    #[cfg(unix)]
     fn put(home: &Place, five: Option<Window>, seven: Option<Window>) {
         home.record(windows(five, seven)).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn near_starts_at_the_threshold_and_reached_at_one_hundred() {
         let home = Place::new();
@@ -356,6 +360,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn renew_until_follows_the_latest_window_at_or_above_the_threshold() {
         let home = Place::new();
@@ -380,6 +385,7 @@ mod tests {
         assert_eq!(v["renew_until"], format_utc(NOW + 3600 + MARGIN_SECS));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_passed_window_is_not_open_and_no_record_is_unknown() {
         let home = Place::new();
@@ -394,6 +400,7 @@ mod tests {
 
     /// REQ-7: only a changed percentage or reset time, or a missing or unreadable record, is
     /// written; the same windows leave the file and its modified time alone.
+    #[cfg(unix)]
     #[test]
     fn the_record_is_written_only_when_a_window_changed() {
         let home = Place::new();
@@ -517,6 +524,7 @@ mod tests {
         assert!(windows_from(&[("five_hour", Some(1.0), Some(NOW))], NOW).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn empty_windows_keep_the_previous_record() {
         let home = Place::new();
@@ -544,6 +552,7 @@ mod tests {
         assert_eq!(home.evaluate(NOW)["state"], "near");
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_unknown_schema_or_garbage_reads_as_unknown() {
         let home = Place::new();
@@ -582,6 +591,7 @@ mod tests {
     /// A reset further ahead than the longest window allows is neither recorded nor judged,
     /// and an absurd one never overflows (a plain `resets_at + MARGIN_SECS` panicked in a debug
     /// build); the edge itself is kept.
+    #[cfg(unix)]
     #[test]
     fn a_reset_too_far_ahead_is_left_out_and_never_overflows() {
         let edge = NOW + MAX_RESET_AHEAD_SECS;

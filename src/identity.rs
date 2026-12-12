@@ -117,7 +117,7 @@ pub(crate) fn failure_summary(stderr: &[u8]) -> String {
 /// SPEC-20261124-identity-home-arg REQ-32..34; git(1), FILES and ENVIRONMENT). No environment
 /// variable named HOME is read here.
 fn rev_parse(dir: &Path, args: &[&str], home: Option<&Path>, process_home: Option<&Path>) -> Git {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(dir)
@@ -161,8 +161,13 @@ fn failed(summary: &str, home: Value) -> Result<Value> {
     }
 }
 
+/// The real path of a folder git reported, in the spelling git itself uses: on Windows
+/// `fs::canonicalize` answers the verbatim form (`\\?\C:\…`), which no later comparison with
+/// git's own `C:/…` text, no join with a repo-relative path and no `git -C` argument accepts
+/// (C-986). The prefix is stripped; on unix nothing changes.
 fn canonical(raw: &str) -> Result<PathBuf> {
-    fs::canonicalize(raw).map_err(|_| "git reported a path that cannot be resolved".into())
+    crate::install::canonical_plain(Path::new(raw))
+        .map_err(|_| "git reported a path that cannot be resolved".into())
 }
 fn text(p: &Path) -> Result<String> {
     p.to_str()
@@ -398,6 +403,66 @@ fn ask_git(
     }))
 }
 
+/// `fs::canonicalize` hands the verbatim form back on Windows (`\\?\C:\…`, `\\?\UNC\…`),
+/// and verbatim paths reject mixed separators on joins while git rejects the verbatim
+/// spelling as a command argument — the two Windows failure classes of the release runs
+/// (`target metadata unavailable`, `could not create leading directories`). Every absolute
+/// path a canonicalize produces for further use goes through this: the prefix is stripped,
+/// everything else is the canonical path as it was. On unix the prefixes never occur, so
+/// this is the canonical path unchanged.
+pub(crate) fn plain_absolute(path: &Path) -> PathBuf {
+    plain_of(&fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// [`plain_absolute`]'s string-level half, without the canonicalize: the verbatim
+/// prefixes stripped, everything else as it was. A path whose bytes are not UTF-8
+/// carries no verbatim prefix (the prefix is ASCII), so it goes back exactly as it
+/// was instead of through a lossy string.
+pub(crate) fn plain_of(path: &Path) -> PathBuf {
+    let Some(text) = path.as_os_str().to_str() else {
+        return path.to_path_buf();
+    };
+    let stripped = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        text.strip_prefix(r"\\?\").unwrap_or(text).to_string()
+    };
+    PathBuf::from(stripped)
+}
+
+#[cfg(test)]
+mod plain_of_tests {
+    use super::plain_of;
+    use std::path::PathBuf;
+
+    #[test]
+    fn plain_of_strips_the_windows_verbatim_prefixes_and_leaves_the_rest() {
+        assert_eq!(
+            plain_of(std::path::Path::new(r"\\?\C:\w\a.txt")),
+            PathBuf::from(r"C:\w\a.txt")
+        );
+        assert_eq!(
+            plain_of(std::path::Path::new(r"\\?\UNC\host\share\w")),
+            PathBuf::from(r"\\host\share\w")
+        );
+        assert_eq!(
+            plain_of(std::path::Path::new("/tmp/w/a.txt")),
+            PathBuf::from("/tmp/w/a.txt")
+        );
+    }
+
+    /// A path with non-UTF-8 bytes has no verbatim prefix, so it must come back with
+    /// its bytes exactly as they were — never through a lossy string.
+    #[cfg(unix)]
+    #[test]
+    fn plain_of_keeps_a_non_utf8_path_exactly_as_it_was() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let raw = std::path::Path::new(OsStr::from_bytes(b"/tmp/w/\xff\xfe.txt"));
+        assert_eq!(plain_of(raw), raw.to_path_buf());
+    }
+}
+
 /// SPEC-20261126-card-next-speed AC-6: what one [`with_memo`] scope reuses and what it asks again.
 /// Whether git was asked again shows in the answer: the repository is broken (or made) between the
 /// two calls. No call here is given the environment HOME.
@@ -407,7 +472,7 @@ mod tests {
     use std::{fs, path::Path, process::Command};
 
     fn init(dir: &Path) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.arg("-C").arg(dir).args(["init", "-q"]);
         scrub_git_env(&mut cmd);
         assert!(cmd.status().unwrap().success());
@@ -514,7 +579,7 @@ mod scrub_tests {
     /// (`trace2.normalTarget` and its siblings) would otherwise turn the trace on again.
     #[test]
     fn the_trace2_targets_are_switched_off_for_the_child() {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
         let envs: Vec<_> = cmd.get_envs().collect();
         for name in ["GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"] {
@@ -591,7 +656,7 @@ pub(crate) mod linked_home_test {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         cmd.args([
             "-c",
             "user.name=test",

@@ -51,11 +51,22 @@ struct Fx {
     home: PathBuf,
 }
 
+fn participation_off(home: &Path) {
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("participation.yaml"),
+        b"{\"participation\":{\"enabled\":false,\"shown\":[]}}\n",
+    )
+    .unwrap();
+}
+
 fn fx() -> Fx {
     let tmp = TempDir::new().unwrap();
     let root = fs::canonicalize(tmp.path()).unwrap();
     let home = root.join("home");
     fs::create_dir_all(&home).unwrap();
+    participation_off(&home);
     Fx {
         _tmp: tmp,
         root,
@@ -92,7 +103,7 @@ fn run(exe: &Path, home: &Path, args: &[&str]) -> Output {
     let mut cmd = Command::new(exe);
     cmd.args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home);
@@ -328,7 +339,7 @@ fn no_package_beside_the_binary_is_an_error() {
 fn at_terminal(exe: &Path, home: &Path, args: &[&str]) -> Terminal {
     Terminal::new(exe)
         .args(args)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")
@@ -595,8 +606,13 @@ fn stdin_that_is_not_a_terminal_is_never_asked() {
 #[test]
 fn an_error_on_a_terminal_is_the_frame_not_json() {
     let f = fx();
-    let a = install_version(&f.home, "a", &v1());
-    fs::remove_dir_all(a.parent().unwrap().parent().unwrap().join("skills/moai")).unwrap();
+    // A binary outside a version folder: a version folder without its package now unpacks the
+    // one the binary carries (SPEC-20261207-upgrade-path-v3), so the no-package error is the
+    // one a binary elsewhere gets.
+    let bin = f.root.join("elsewhere/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let a = bin.join("moai-cli");
+    common::copy_executable(Path::new(EXE), &a);
     let s = at_terminal(&a, &f.home, &["update"]).run();
     assert_eq!(s.code, Some(1), "{}", s.text);
     assert!(s.text.contains("no skill package installed"), "{}", s.text);
@@ -631,7 +647,7 @@ fn a_yes_piped_without_a_terminal_writes_nothing() {
     let mut cmd = Command::new(&a);
     cmd.arg("update")
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &f.home)
         .env("LC_ALL", "C")
         .current_dir(&f.home);
@@ -653,7 +669,13 @@ fn a_linked_package_folder_is_refused() {
     let out = run(&a, &f.home, &["update"]);
     assert!(!out.status.success());
     let v = envelope(&out);
-    assert!(v.to_string().contains("symlink; refused"), "{v}");
+    // The package folder is a target of the unpack (SPEC-20261207-upgrade-path-v3 REQ-3), so the
+    // refusal names the path and says nothing was written.
+    let text = v.to_string();
+    assert!(
+        text.contains("skills/moai") && text.contains("is a link or not a folder"),
+        "{v}"
+    );
     assert_eq!(state(&f.home), before);
 }
 

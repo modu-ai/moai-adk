@@ -563,84 +563,147 @@ fn card_verdict_stores_only_a_hold_it_can_keep() {
     assert_eq!(w.events(&card, "card.verdict"), 2);
 
     // A stored `open` that is no list of positive numbers is no verdict: the head has no PASS.
-    for stored in [json!("1"), json!(["1"]), json!([1.5]), json!([0])] {
-        let w = World::new();
-        let card = w.review_card("apps/a/", 1);
-        let head = w.lane("notes/a.md");
-        w.insert_event(
-            &card,
-            S_AUD,
-            "card.verdict",
-            &json!({"head": head, "base": w.c0, "verdict": "pass", "tier": 0,
-                    "evidence": "hand written", "receipt": null, "reviewer": S_AUD,
-                    "open": stored}),
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for stored in [json!("1"), json!(["1"]), json!([1.5]), json!([0])] {
+            let named = stored.to_string();
+            handles.push((
+                named,
+                s.spawn(move || {
+                    let w = World::new();
+                    let card = w.review_card("apps/a/", 1);
+                    let head = w.lane("notes/a.md");
+                    w.insert_event(
+                        &card,
+                        S_AUD,
+                        "card.verdict",
+                        &json!({"head": head, "base": w.c0, "verdict": "pass", "tier": 0,
+                            "evidence": "hand written", "receipt": null, "reviewer": S_AUD,
+                            "open": stored}),
+                    );
+                    let why = refusal(&w.land(&card, &head, &[]));
+                    assert!(why.contains("no_pass"), "{stored}: {why}");
+                    assert_eq!(w.integ(), w.c0, "{stored}");
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        let why = refusal(&w.land(&card, &head, &[]));
-        assert!(why.contains("no_pass"), "{stored}: {why}");
-        assert_eq!(w.integ(), w.c0, "{stored}");
-    }
+    });
 }
 
 /// REQ-3: a verdict recorded after a held landing, on the landed merge or on the audited head,
 /// does not drop the hold on a rerun; a newer PASS of the held head without `--open` releases it.
 #[test]
 fn a_rerun_after_a_later_verdict_keeps_the_hold() {
-    for (on_merge, word) in [(true, "fail"), (true, "pass"), (false, "fail")] {
-        let case = format!("on_merge={on_merge} {word}");
-        let w = World::new();
-        let card = w.review_card("apps/a/", 2);
-        let (audited, merge) = w.merge_on_a_moved_tip();
-        let held_event = w.pass(&card, &audited, S_AUD, &[2]);
-        let held = json!([{"seq": 2, "reviewer": S_AUD, "event": held_event}]);
+    // The cases share nothing (each builds its own world in its own temporary HOME), so they
+    // run side by side; every assertion stays inside its own case thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for (on_merge, word) in [(true, "fail"), (true, "pass"), (false, "fail")] {
+            let case = format!("on_merge={on_merge} {word}");
+            handles.push((
+                case.clone(),
+                s.spawn(move || {
+                    let w = World::new();
+                    let card = w.review_card("apps/a/", 2);
+                    let (audited, merge) = w.merge_on_a_moved_tip();
+                    let held_event = w.pass(&card, &audited, S_AUD, &[2]);
+                    let held = json!([{"seq": 2, "reviewer": S_AUD, "event": held_event}]);
 
-        let first = result(&w.land(&card, &merge, &[]));
-        assert_eq!(first["held"], held, "{case}: {first}");
-        assert_eq!(first["closed"], json!(false), "{case}: {first}");
-        assert_eq!(w.integ(), merge, "{case}");
+                    let first = result(&w.land(&card, &merge, &[]));
+                    assert_eq!(first["held"], held, "{case}: {first}");
+                    assert_eq!(first["closed"], json!(false), "{case}: {first}");
+                    assert_eq!(w.integ(), merge, "{case}");
 
-        let later = if on_merge { &merge } else { &audited };
-        let later = result(&w.verdict(&card, later, S_AUD, word, &[]))["event"]
-            .as_i64()
-            .unwrap();
+                    let later = if on_merge { &merge } else { &audited };
+                    let later = result(&w.verdict(&card, later, S_AUD, word, &[]))["event"]
+                        .as_i64()
+                        .unwrap();
 
-        let again = result(&w.land(&card, &merge, &[]));
-        assert_eq!(again["closed"], json!(false), "{case}: {again}");
-        assert_eq!(again["held"], held, "{case}: {again}");
-        assert_eq!(again["met"], json!([]), "{case}: {again}");
-        assert_ne!(w.state(&card), "done", "{case}");
-        assert_eq!(w.statuses(&card), ["open", "open"], "{case}");
-        let why = refusal(&w.land(&card, &merge, &["--met", "2=ref"]));
-        assert!(why.contains("criterion 2"), "{case}: {why}");
-        assert_eq!(w.events(&card, "card.finish"), 0, "{case}");
+                    let again = result(&w.land(&card, &merge, &[]));
+                    assert_eq!(again["closed"], json!(false), "{case}: {again}");
+                    assert_eq!(again["held"], held, "{case}: {again}");
+                    assert_eq!(again["met"], json!([]), "{case}: {again}");
+                    assert_ne!(w.state(&card), "done", "{case}");
+                    assert_eq!(w.statuses(&card), ["open", "open"], "{case}");
+                    let why = refusal(&w.land(&card, &merge, &["--met", "2=ref"]));
+                    assert!(why.contains("criterion 2"), "{case}: {why}");
+                    assert_eq!(w.events(&card, "card.finish"), 0, "{case}");
 
-        // The release lets the card close, on a verdict recorded now and never on the PASS that
-        // held: the newest verdict of the head the check reads, so a FAIL on the merge refuses
-        // until the merge is passed again.
-        let release = w.pass(&card, &audited, S_AUD, &[]);
-        let relied = match (on_merge, word) {
-            (true, "fail") => {
-                let why = refusal(&w.land(&card, &merge, &[]));
-                assert!(why.contains("verdict_fail"), "{case}: {why}");
-                assert_ne!(w.state(&card), "done", "{case}");
-                w.pass(&card, &merge, S_AUD, &[])
-            }
-            (true, _) => later,
-            (false, _) => release,
-        };
-        let released = result(&w.land(&card, &merge, &[]));
-        assert_eq!(released["closed"], json!(true), "{case}: {released}");
-        assert!(released.get("held").is_none(), "{case}: {released}");
-        assert_eq!(
-            released["verdict"]["event"],
-            json!(relied),
-            "{case}: {released}"
-        );
-        let cited = format!("verdict event {relied} PASS head ");
-        for (_, evidence) in w.criteria(&card) {
-            assert!(evidence.unwrap().starts_with(&cited), "{case}: {released}");
+                    // The release lets the card close, on a verdict recorded now and never on the
+                    // PASS that held: the newest verdict of the head the check reads, so a FAIL on
+                    // the merge refuses until the merge is passed again.
+                    let release = w.pass(&card, &audited, S_AUD, &[]);
+                    let relied = match (on_merge, word) {
+                        (true, "fail") => {
+                            let why = refusal(&w.land(&card, &merge, &[]));
+                            assert!(why.contains("verdict_fail"), "{case}: {why}");
+                            assert_ne!(w.state(&card), "done", "{case}");
+                            w.pass(&card, &merge, S_AUD, &[])
+                        }
+                        (true, _) => later,
+                        (false, _) => release,
+                    };
+                    let released = result(&w.land(
+                        &card,
+                        &merge,
+                        &["--met", "1=ref one", "--met", "2=ref two"],
+                    ));
+                    assert_eq!(released["closed"], json!(true), "{case}: {released}");
+                    assert!(released.get("held").is_none(), "{case}: {released}");
+                    assert_eq!(
+                        released["verdict"]["event"],
+                        json!(relied),
+                        "{case}: {released}"
+                    );
+                    // The evidence is what the call named: the verdict never writes one (C-833).
+                    let evidence: Vec<Option<String>> =
+                        w.criteria(&card).into_iter().map(|c| c.1).collect();
+                    assert_eq!(
+                        evidence,
+                        [Some("ref one".to_string()), Some("ref two".to_string())],
+                        "{case}: {released}"
+                    );
+                    assert_eq!(w.state(&card), "done", "{case}");
+                }),
+            ));
         }
-        assert_eq!(w.state(&card), "done", "{case}");
-    }
+        let mut failed = Vec::new();
+        for (name, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("{name}: {detail}"));
+            }
+        }
+        assert!(
+            failed.is_empty(),
+            "{} failing case(s):\n{}",
+            failed.len(),
+            failed.join("\n")
+        );
+    });
 }
 
 /// REQ-5: a held criterion marked met after the landing is open again on a rerun, and the
@@ -700,7 +763,7 @@ fn a_hold_set_again_after_a_release_applies() {
     // The release is the same call as the first release, and it is written again.
     let released = result(&w.verdict(&card, &head, S_AUD, "pass", &[]));
     assert_eq!(released["written"], json!(true), "{released}");
-    let got = result(&w.land(&card, &head, &[]));
+    let got = result(&w.land(&card, &head, &["--met", "1=ref one", "--met", "2=ref two"]));
     assert_eq!(got["closed"], json!(true), "{got}");
     assert_eq!(got["verdict"]["event"], released["event"], "{got}");
 
@@ -767,7 +830,18 @@ fn the_hold_is_the_union_of_each_reviewers_newest_pass() {
 
     // With both released the same head closes the card, and the answer names no hold.
     let release = w.pass(&card, &head, S_AUD2, &[]);
-    let got = result(&w.land(&card, &head, &[]));
+    let got = result(&w.land(
+        &card,
+        &head,
+        &[
+            "--met",
+            "1=ref one",
+            "--met",
+            "2=ref two",
+            "--met",
+            "3=ref three",
+        ],
+    ));
     assert_eq!(got["closed"], json!(true), "{got}");
     assert!(got.get("held").is_none(), "{got}");
     // The start row relied on a PASS that held, so the close relies on a release instead.
@@ -780,7 +854,10 @@ fn the_hold_is_the_union_of_each_reviewers_newest_pass() {
 fn land_batch_lands_a_held_head_as_a_slice() {
     let w = World::new();
     let held = w.review_card("apps/a/", 1);
-    let clean = w.review_card("apps/b/", 1);
+    // The clean card's lane records its criterion as met before the review (C-833).
+    let clean = w.active_card("apps/b/", 1);
+    w.met(&clean, 1, "the lane's receipt");
+    w.to_review(&clean);
     let held_head = w.lane("notes/a.md");
     let clean_head = w.lane("notes/b.md");
     let event = w.pass(&held, &held_head, S_AUD, &[1]);
@@ -815,6 +892,43 @@ fn land_batch_lands_a_held_head_as_a_slice() {
     assert_eq!(w.state(&clean), "done");
 }
 
+/// C-833: a batch lands a head whose card still has an open criterion without marking it met: the
+/// landing is recorded, the card stays open and the entry lists `open_criteria`; the card whose
+/// criterion the lane recorded met closes.
+#[test]
+fn land_batch_leaves_an_open_criterion_open_and_closes_the_met_card() {
+    let w = World::new();
+    let open = w.review_card("apps/a/", 2);
+    let met = w.active_card("apps/b/", 1);
+    w.met(&met, 1, "the lane's receipt");
+    w.to_review(&met);
+    let open_head = w.lane("notes/a.md");
+    let met_head = w.lane("notes/b.md");
+    w.pass(&open, &open_head, S_AUD, &[]);
+    w.pass(&met, &met_head, S_AUD, &[]);
+    let check = w.scripts.path().join("check.sh");
+    fs::write(&check, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&check, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let open_pair = format!("{open}={open_head}");
+    let met_pair = format!("{met}={met_head}");
+    let got = result(&w.card_with(
+        Some(S_LEAD),
+        &["land-batch", &met_pair, &open_pair, "--by", "leader"],
+        Some(&check),
+    ));
+    assert!(got["stopped"].is_null(), "{got}");
+    assert_eq!(got["landed"][0]["card"], json!(met), "{got}");
+    assert_eq!(got["landed"][0]["closed"], json!(true), "{got}");
+    assert_eq!(got["landed"][1]["card"], json!(open), "{got}");
+    assert_eq!(got["landed"][1]["closed"], json!(false), "{got}");
+    assert_eq!(got["landed"][1]["open_criteria"], json!([1, 2]), "{got}");
+    assert_eq!(w.statuses(&open), ["open", "open"]);
+    assert_ne!(w.state(&open), "done");
+    assert_eq!(w.events(&open, "card.landed"), 1);
+    assert_eq!(w.state(&met), "done");
+}
+
 /// A hold opens no way around the PASS a closing landing needs: a head asked to close whose PASS
 /// the check does not rely on (tier 1 with no receipt) is refused as before, held or not.
 #[test]
@@ -822,25 +936,27 @@ fn a_hold_asks_for_the_same_pass_as_a_close() {
     let w = World::new();
     let card = w.review_card("apps/a/", 2);
     let head = w.lane("notes/a.md");
-    result(&w.card(
-        Some(S_AUD),
-        &[
-            "verdict",
-            &card,
-            "--head",
-            &head,
-            "--base",
-            &w.c0,
-            "--verdict",
-            "pass",
-            "--tier",
-            "1",
-            "--evidence",
-            "no receipt",
-            "--open",
-            "2",
-        ],
-    ));
+    // The verdict command now refuses a tier 1 PASS with no receipt
+    // (SPEC-20261211-verdict-receipt-required), so the event an older build could write is put
+    // in the ledger directly: the landing's own refusal is what this test pins.
+    {
+        let mut l = ledger::open_write(w.home.path(), "demo").unwrap();
+        ledger::workflow::record_verdict(
+            &mut l,
+            card.trim_start_matches("C-").parse().unwrap(),
+            &ledger::workflow::NewVerdict {
+                head: &head,
+                base: &w.c0,
+                pass: true,
+                tier: 1,
+                evidence: "no receipt",
+                receipt: None,
+                reviewer: S_AUD,
+                open: &[2],
+            },
+        )
+        .unwrap();
+    }
     let why = refusal(&w.land(&card, &head, &[]));
     assert!(why.contains("receipt_missing"), "{why}");
     assert_eq!(w.integ(), w.c0);
@@ -868,6 +984,8 @@ fn a_withdrawn_criterion_is_held_no_longer() {
             "no longer needed",
         ],
     ));
+    // The lane records the other criterion as met (a landing never does it, C-833).
+    w.met(&card, 1, "the lane's receipt");
     w.to_review(&card);
 
     let got = result(&w.land(&card, &head, &[]));

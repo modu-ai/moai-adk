@@ -8,6 +8,8 @@
 //! The acceptance lines (a) to (d) are the peer proposal the leader took as this slice's criteria
 //! on 2026-11-22; AC-1 also carries the parent SPEC's first acceptance.
 
+#![cfg(unix)]
+
 use crate::common;
 
 use common::home::TempHome;

@@ -29,7 +29,9 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "-c",
             "user.name=test",
         ])
-        .args(args)
+        // `fs::canonicalize` hands back verbatim `\\?\` paths on Windows and git refuses them
+        // as command arguments; the strip is a no-op on unix.
+        .args(args.iter().map(|arg| common::git::plain(arg)))
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -253,14 +255,19 @@ fn worktree_plan_idempotent() {
     assert_eq!(r["branch"], "lane/7-06-C-e1");
     assert_eq!(r["writes"], false);
     assert_eq!(r["base_sha"], f.base);
-    // The default is <project>/.claude/worktrees/<project>-<issue>-<logical_key>.
+    // The default is <project>/.claude/worktrees/<project>-<issue>-<logical_key>. The plan prints
+    // `C:/…` joined with the platform's separator where `fs::canonicalize` answers `\\?\C:\…`;
+    // both sides are read without the prefix and with `/` (the same on unix).
+    let slashed = |s: &str| crate::common::git::plain(s).replace('\\', "/");
     assert_eq!(
-        r["path"],
-        fs::canonicalize(&f.repo)
-            .unwrap()
-            .join(".claude/worktrees/primary-7-06-C")
-            .to_string_lossy()
-            .as_ref()
+        slashed(r["path"].as_str().unwrap()),
+        slashed(
+            fs::canonicalize(&f.repo)
+                .unwrap()
+                .join(".claude/worktrees/primary-7-06-C")
+                .to_string_lossy()
+                .as_ref()
+        )
     );
     // Planning created nothing.
     let refs = git(&f.repo, &["for-each-ref", "refs/heads"]);
@@ -632,7 +639,7 @@ fn render(f: &Fixture, receipts: &str, extra: &[&str]) -> Output {
             "--base-sha",
             &f.base,
             "--base-branch",
-            "v2026.11.0",
+            "v4",
             "--default-branch",
             "main",
         ],
@@ -670,7 +677,7 @@ fn pr_body_has_required_fields() {
         "https://github.com/acme/widgets/issues/7",
         "`06-C`",
         "`SPEC-RC1-06-C` · revision `proposed` · digest `sha256:abc`",
-        &format!("`v2026.11.0` @ `{}`", f.base),
+        &format!("`v4` @ `{}`", f.base),
         &format!("candidate head: `{head}`"),
         "epoch: 1",
         &format!("`Moai-Claim: 7#{COMMENT_ID}`"),
@@ -726,7 +733,7 @@ fn pr_body_no_closing_keyword() {
                 "--base-sha",
                 &f.base[..12],
                 "--base-branch",
-                "v2026.11.0",
+                "v4",
                 "--default-branch",
                 "main",
             ],
@@ -926,7 +933,15 @@ fn worktree_apply_conflict_names_claim_link() {
     let env = envelope(&out);
     let r = &env["result"];
     assert_eq!(r["reason"], "path_exists", "{env}");
-    assert_eq!(r["next"], json!(expect(&existing_path)), "{env}");
+    // The link names the path as git lists it: no verbatim prefix and `/` separators on
+    // Windows (`canonicalize` gave `existing_path` the prefix); both rewrites are no-ops on unix.
+    let listed = r["existing"][0]["path"].as_str().unwrap();
+    assert_eq!(
+        common::git::plain(&existing_path).replace('\\', "/"),
+        listed,
+        "{env}"
+    );
+    assert_eq!(r["next"], json!(expect(listed)), "{env}");
 
     // task_has_worktree: the task's own locked worktree, then another branch and path.
     let f = fixture();
@@ -1384,16 +1399,21 @@ fn without_a_home_the_project_place_still_plans() {
     };
     let env = envelope(&bare(&[]));
     assert_eq!(env["ok"], true, "{env}");
+    // The planned path carries the platform's separator; read it with `/`.
     assert!(
         env["result"]["path"]
             .as_str()
             .unwrap()
+            .replace('\\', "/")
             .ends_with(".claude/worktrees/primary-7-06-C"),
         "{env}"
     );
-    let env = envelope(&bare(&["--path", "/tmp/elsewhere-wt"]));
+    // An absolute folder of the platform outside the project (`/tmp/…` has no drive on Windows).
+    let elsewhere = f._tmp.path().join("elsewhere-wt");
+    let elsewhere = elsewhere.to_str().unwrap();
+    let env = envelope(&bare(&["--path", elsewhere]));
     assert_eq!(env["ok"], true, "{env}");
-    assert_eq!(env["result"]["path"], "/tmp/elsewhere-wt");
+    assert_eq!(env["result"]["path"], elsewhere);
     // SPEC-20261122-worktree-place REQ-2: the path goes on as given and is named as outside.
     assert_eq!(
         env["result"]["would_refuse"]["code"], "path_outside_place",

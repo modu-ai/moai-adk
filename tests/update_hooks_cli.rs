@@ -65,7 +65,7 @@ fn setup() -> Fixture {
         home,
         exe,
         project,
-        path: format!("{}:/usr/bin:/bin", bin.display()),
+        path: common::git::path_env_with(&[&bin]),
     }
 }
 
@@ -550,78 +550,106 @@ fn modes_below(dir: &Path, out: &mut Vec<(PathBuf, bool, u32)>) {
 #[test]
 fn the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask() {
     use std::os::unix::fs::PermissionsExt;
-    for umask in ["000", "022", "077"] {
-        let f = setup();
-        let receipt = install_hooks(&f, "claude");
-        update_confirm(&f); // the rest of the user layer is current from here on
-        let settings_path = f.project.join(".claude/settings.json");
-        let mut settings: Value =
-            serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
-        settings["env"] = json!({"TOKEN_FOR_TEST": "TESTVALUE-not-secret"});
-        fs::write(
-            &settings_path,
-            serde_json::to_vec_pretty(&settings).unwrap(),
-        )
-        .unwrap();
-        fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o600)).unwrap();
-        make_claude_hooks_four_event(&f, &receipt);
+    // The umask units share nothing (each builds its own fixture in its own temporary HOME, and
+    // the umask applies inside the child shell only), so they run side by side; every assertion
+    // stays inside its own unit thread.
+    std::thread::scope(|s| {
+        let mut handles = Vec::new();
+        for umask in ["000", "022", "077"] {
+            handles.push((
+                umask,
+                s.spawn(move || {
+                    let f = setup();
+                    let receipt = install_hooks(&f, "claude");
+                    update_confirm(&f); // the rest of the user layer is current from here on
+                    let settings_path = f.project.join(".claude/settings.json");
+                    let mut settings: Value =
+                        serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
+                    settings["env"] = json!({"TOKEN_FOR_TEST": "TESTVALUE-not-secret"});
+                    fs::write(
+                        &settings_path,
+                        serde_json::to_vec_pretty(&settings).unwrap(),
+                    )
+                    .unwrap();
+                    fs::set_permissions(&settings_path, fs::Permissions::from_mode(0o600)).unwrap();
+                    make_claude_hooks_four_event(&f, &receipt);
 
-        let digest = update_preview(&f)["plan_digest"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let out = Command::new("/bin/sh")
-            .args(["-c", &format!("umask {umask}; exec \"$0\" \"$@\"")])
-            .arg(&f.exe)
-            .args(["update", "--confirm", &digest])
-            .clean_env()
-            .env("PATH", &f.path)
-            .env("HOME", &f.home)
-            .env("LC_ALL", "C")
-            .current_dir(&f.project)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        let r = result(&out);
-        assert_eq!(
-            r["hooks_result"]["state"],
-            json!("applied"),
-            "umask {umask}: {r}"
-        );
+                    let digest = update_preview(&f)["plan_digest"]
+                        .as_str()
+                        .unwrap()
+                        .to_string();
+                    let out = Command::new("/bin/sh")
+                        .args(["-c", &format!("umask {umask}; exec \"$0\" \"$@\"")])
+                        .arg(&f.exe)
+                        .args(["update", "--confirm", &digest])
+                        .clean_env()
+                        .env("PATH", &f.path)
+                        .env("HOME", &f.home)
+                        .env("LC_ALL", "C")
+                        .current_dir(&f.project)
+                        .stdin(Stdio::null())
+                        .output()
+                        .unwrap();
+                    let r = result(&out);
+                    assert_eq!(
+                        r["hooks_result"]["state"],
+                        json!("applied"),
+                        "umask {umask}: {r}"
+                    );
 
-        let receipts = moai_cli::state_root::path(&f.project, "receipts");
-        let mut seen = Vec::new();
-        modes_below(&receipts, &mut seen);
-        let own = fs::symlink_metadata(&receipts)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
-        assert_eq!(own & 0o077, 0, "umask {umask}: receipts folder is {own:o}");
-        let mut kept = 0;
-        for (path, is_dir, mode) in &seen {
-            if path.file_name().is_some_and(|n| n == ".gitignore") {
-                continue;
-            }
-            assert_eq!(
-                mode & 0o077,
-                0,
-                "umask {umask}: {} is {mode:o}",
-                path.display()
-            );
-            if !is_dir && path.to_string_lossy().contains("/before/") {
-                let text = fs::read_to_string(path).unwrap();
-                kept += usize::from(text.contains("TESTVALUE-not-secret"));
+                    let receipts = moai_cli::state_root::path(&f.project, "receipts");
+                    let mut seen = Vec::new();
+                    modes_below(&receipts, &mut seen);
+                    let own = fs::symlink_metadata(&receipts)
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777;
+                    assert_eq!(own & 0o077, 0, "umask {umask}: receipts folder is {own:o}");
+                    let mut kept = 0;
+                    for (path, is_dir, mode) in &seen {
+                        if path.file_name().is_some_and(|n| n == ".gitignore") {
+                            continue;
+                        }
+                        assert_eq!(
+                            mode & 0o077,
+                            0,
+                            "umask {umask}: {} is {mode:o}",
+                            path.display()
+                        );
+                        if !is_dir && path.to_string_lossy().contains("/before/") {
+                            let text = fs::read_to_string(path).unwrap();
+                            kept += usize::from(text.contains("TESTVALUE-not-secret"));
+                        }
+                    }
+                    assert_eq!(
+                        kept, 1,
+                        "umask {umask}: the kept settings copy must exist: {seen:?}"
+                    );
+                    assert_eq!(
+                        fs::read_to_string(receipts.join(".gitignore")).unwrap(),
+                        "*\n",
+                        "umask {umask}"
+                    );
+                }),
+            ));
+        }
+        let mut failed = Vec::new();
+        for (umask, h) in handles {
+            if let Err(payload) = h.join() {
+                let detail = payload
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_string()))
+                    .unwrap_or_else(|| "a panic without a string payload".to_string());
+                failed.push(format!("umask {umask}: {detail}"));
             }
         }
-        assert_eq!(
-            kept, 1,
-            "umask {umask}: the kept settings copy must exist: {seen:?}"
+        assert!(
+            failed.is_empty(),
+            "{} failing umask unit(s):\n{}",
+            failed.len(),
+            failed.join("\n")
         );
-        assert_eq!(
-            fs::read_to_string(receipts.join(".gitignore")).unwrap(),
-            "*\n",
-            "umask {umask}"
-        );
-    }
+    });
 }

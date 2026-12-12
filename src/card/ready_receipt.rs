@@ -194,8 +194,66 @@ fn worktrees_at(project: &Path, head: &str) -> Result<Vec<PathBuf>> {
 /// The refusal of a hand-back note whose head has no PASS receipt, or `Ok` when one holds it.
 /// `text` is the note; a note that starts with no marker is not judged.
 pub fn check_note(project: &Path, card: &str, text: &str) -> Result<()> {
+    check_note_warned(project, card, text).map(|_| ())
+}
+
+/// The warnings about a receipt line that continues an earlier run (SPEC-20261208-rerun-runs-
+/// unrun-groups REQ-5, REQ-6), none when the line has no `rerun_of=` word. The warnings start in
+/// observe: they never refuse a note (D-3).
+///
+/// - `rerun_unrun_missing`: the earlier summary's `test_not_run` names a test group that the
+///   line's `rerun_unrun` word does not, so that group may have run in neither run.
+/// - `rerun_earlier_unreadable`: the summary `rerun_of=` names is not a small regular file with
+///   one `check-affected` line, so the groups cannot be compared.
+pub fn rerun_warnings(line: &str) -> Vec<String> {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let words: Vec<&str> = line.split(' ').collect();
+    let Some(folder) = words.iter().find_map(|w| w.strip_prefix("rerun_of=")) else {
+        return Vec::new();
+    };
+    let ran: Vec<&str> = words
+        .iter()
+        .find_map(|w| w.strip_prefix("rerun_unrun="))
+        .map(|v| v.split('+').collect())
+        .unwrap_or_default();
+    let path = Path::new(folder).join(SUMMARY_FILE);
+    let unreadable = |why: &str| {
+        vec![format!(
+            "rerun_earlier_unreadable: {} ({why})",
+            path.display()
+        )]
+    };
+    let text = match receipt_text(&path) {
+        Ok(text) => text,
+        Err(why) => return unreadable(&why),
+    };
+    let earlier = text.strip_suffix('\n').unwrap_or(&text);
+    let earlier_words: Vec<&str> = earlier.split(' ').collect();
+    if earlier.contains('\n') || earlier_words.first() != Some(&"check-affected") {
+        return unreadable("not one check-affected summary line");
+    }
+    let Some(not_run) = earlier_words
+        .iter()
+        .find_map(|w| w.strip_prefix("test_not_run="))
+    else {
+        return Vec::new();
+    };
+    not_run
+        .split('+')
+        .filter(|group| !ran.contains(group))
+        .map(|group| {
+            format!(
+                "rerun_unrun_missing: the earlier run {folder} never started the {group} test \
+                 group and this receipt's rerun_unrun word does not name it"
+            )
+        })
+        .collect()
+}
+
+/// [`check_note`], answering the observe-only warnings of the PASS receipt that held the note.
+pub fn check_note_warned(project: &Path, card: &str, text: &str) -> Result<Vec<String>> {
     let Some(head) = marker_head(text, card)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let mut seen = Vec::new();
     let worktrees = worktrees_at(project, &head)?;
@@ -208,7 +266,8 @@ pub fn check_note(project: &Path, card: &str, text: &str) -> Result<()> {
             // The range of the run began at a commit the head grew from.
             Receipt::Pass(base) => {
                 if git_text(project, &["merge-base", "--is-ancestor", &base, &head]).is_ok() {
-                    return Ok(());
+                    let warned = receipt_text(&path).map(|t| rerun_warnings(&t));
+                    return Ok(warned.unwrap_or_default());
                 }
                 seen.push(format!(
                     "  - {}: base {base} is not an ancestor of the head (or not a commit of this repository)",
@@ -253,10 +312,6 @@ fn fail_diagnosis(project: &Path, summary: &Path) -> String {
     super::base_failures::diagnosis(project, &base, summary.parent().unwrap_or(summary))
 }
 
-/// The words of a summary line that are counts, not steps: every other `<key>=<digits>` word is a
-/// step's exit code.
-const COUNT_WORDS: [&str; 3] = ["targets", "test-threads", "reuse_wait"];
-
 /// The base a receipt line names when it is the summary of a full run of `head` that passed
 /// whole (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16): the line is a PASS of `head` (what
 /// [`judge`] reads) and
@@ -266,11 +321,20 @@ const COUNT_WORDS: [&str; 3] = ["targets", "test-threads", "reuse_wait"];
 ///
 /// `Err` says in words which of these the line breaks.
 pub fn full_run_base(text: &str, head: &str) -> Result<String> {
+    passed_run_base(text, head, false)
+}
+
+/// [`full_run_base`], or with `part_ok` the same for the summary of a card-set run
+/// (`selection=card`), which checks the part of the tree a range changes or names (SPEC-20261207-
+/// lean-checks-auto-landing REQ-11). A `selection=lane` run is no receipt either way, and no run
+/// that stopped, stands on an earlier result or has a failing step is one. The landing's receipt
+/// route reads its card-set summary here, so the two readers cannot disagree about a line.
+pub(crate) fn passed_run_base(text: &str, head: &str, part_ok: bool) -> Result<String> {
     // The words come first, so no change of what [`judge`] accepts (it reads a reused result as a
     // receipt once the result word may stand anywhere) can let such a line through.
     let line = text.strip_suffix('\n').unwrap_or(text);
     for word in line.split(' ') {
-        if word.starts_with("selection=") {
+        if word.starts_with("selection=") && !(part_ok && word == "selection=card") {
             return Err(format!("a part run ({word}), not a full run"));
         }
         if word.starts_with("reused_of=") || word.starts_with("rerun_of=") {
@@ -281,7 +345,10 @@ pub fn full_run_base(text: &str, head: &str) -> Result<String> {
         }
         if let Some((key, value)) = word.split_once('=') {
             let is_code = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-            if is_code && !COUNT_WORDS.contains(&key) && value != "0" {
+            // Every other `<word>=<digits>` is a step's exit code (an id of digits only, a count
+            // or a wait in seconds stands on the list).
+            let named = crate::check_affected::NOT_STEP_WORDS.contains(&key);
+            if is_code && !named && value != "0" {
                 return Err(format!("a step did not exit 0 ({word})"));
             }
         }
@@ -521,6 +588,165 @@ mod tests {
         assert_eq!(judge(&card, HEAD), not("result=not_run"));
     }
 
+    /// A folder that holds the earlier run's `summary.txt` with `earlier` as its text.
+    fn earlier_folder(earlier: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(SUMMARY_FILE), format!("{earlier}\n")).unwrap();
+        dir
+    }
+
+    /// SPEC-20261208-rerun-runs-unrun-groups AC-5 (REQ-5, REQ-6): a receipt that continues an
+    /// earlier run which never started a test group, and does not name that group in
+    /// `rerun_unrun`, is warned about; one that names it, or continues a run that started every
+    /// group, is not; an earlier summary that cannot be read is warned about with its path.
+    #[test]
+    fn a_rerun_receipt_that_skipped_a_group_is_warned() {
+        let own = short(HEAD);
+        let stopped = earlier_folder(
+            "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb test=100 stopped_at=test_fast \
+             test_not_run=fast+slow result=FAIL",
+        );
+        let of = stopped.path().display();
+        let line = |words: &str| {
+            format!(
+                "check-affected base=aaaaaaaaaaaa head={own} targets=3 rerun_of={of} {words}result=PASS\n"
+            )
+        };
+        // Neither group named: one warning for each.
+        let warned = rerun_warnings(&line(""));
+        assert_eq!(warned.len(), 2, "{warned:?}");
+        assert!(warned[0].starts_with("rerun_unrun_missing:") && warned[0].contains("fast"));
+        assert!(warned[1].starts_with("rerun_unrun_missing:") && warned[1].contains("slow"));
+        // One named: the other is still warned about.
+        let warned = rerun_warnings(&line("rerun_unrun=slow "));
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].contains("fast"), "{warned:?}");
+        // Both named: no warning.
+        assert!(rerun_warnings(&line("rerun_unrun=fast+slow ")).is_empty());
+        // No `rerun_of=` word: nothing to read.
+        let plain = format!("check-affected base=aaaaaaaaaaaa head={own} targets=3 result=PASS\n");
+        assert!(rerun_warnings(&plain).is_empty());
+        // An earlier run that started every group (or has no `test_not_run`) needs nothing named.
+        let failed_last = earlier_folder(
+            "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb test=100 stopped_at=test_slow \
+             result=FAIL",
+        );
+        let text = format!(
+            "check-affected base=aaaaaaaaaaaa head={own} rerun_of={} result=PASS\n",
+            failed_last.path().display()
+        );
+        assert!(rerun_warnings(&text).is_empty());
+        // REQ-6: a missing folder, a folder with a link, a large file and text that is not a
+        // summary line are each one `rerun_earlier_unreadable` warning that names the path.
+        let gone = stopped.path().join("gone");
+        let text = format!(
+            "check-affected base=aaaaaaaaaaaa head={own} rerun_of={} result=PASS\n",
+            gone.display()
+        );
+        let warned = rerun_warnings(&text);
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].starts_with("rerun_earlier_unreadable:")
+                && warned[0].contains(&gone.display().to_string()),
+            "{warned:?}"
+        );
+        let big = earlier_folder(&"x".repeat(5000));
+        let junk = earlier_folder("not a summary line");
+        for dir in [big.path(), junk.path()] {
+            let text = format!(
+                "check-affected base=aaaaaaaaaaaa head={own} rerun_of={} result=PASS\n",
+                dir.display()
+            );
+            let warned = rerun_warnings(&text);
+            assert_eq!(warned.len(), 1, "{warned:?}");
+            assert!(
+                warned[0].starts_with("rerun_earlier_unreadable:"),
+                "{warned:?}"
+            );
+        }
+    }
+
+    /// REQ-5 through the note gate: the note is kept (`Ok`) and its answer carries the warnings of
+    /// the PASS receipt that held it.
+    #[test]
+    fn the_note_gate_answers_the_rerun_warnings_of_its_receipt() {
+        let git = |dir: &Path, args: &[&str]| {
+            let mut cmd = std::process::Command::new(crate::program::resolve("git"));
+            crate::identity::scrub_git_env(&mut cmd);
+            let out = cmd
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("a"), "1").unwrap();
+        git(root, &["add", "a"]);
+        git(root, &["commit", "-q", "-m", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        fs::write(root.join("a"), "2").unwrap();
+        git(root, &["commit", "-q", "-am", "change"]);
+        let head = git(root, &["rev-parse", "HEAD"]);
+        let stopped = earlier_folder(
+            "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb test=100 stopped_at=test_fast \
+             test_not_run=slow result=FAIL",
+        );
+        let folder = root
+            .join("target")
+            .join(format!("check-affected-{}", short(&head)));
+        fs::create_dir_all(&folder).unwrap();
+        let note = format!("LANE-READY-INTEGRATION C-1 head={head}");
+        let write = |words: &str| {
+            let line = format!(
+                "check-affected base={} head={} rerun_of={} {words}result=PASS\n",
+                short(&base),
+                short(&head),
+                stopped.path().display()
+            );
+            fs::write(folder.join(SUMMARY_FILE), line).unwrap();
+        };
+        write("");
+        let warned = check_note_warned(root, "C-1", &note).unwrap();
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(warned[0].starts_with("rerun_unrun_missing:"), "{warned:?}");
+        write("rerun_unrun=slow ");
+        assert_eq!(check_note_warned(root, "C-1", &note), Ok(Vec::new()));
+        // A note that is no hand-back is not judged and warns about nothing.
+        assert_eq!(check_note_warned(root, "C-1", "plain note"), Ok(Vec::new()));
+    }
+
+    /// REQ-6: a `summary.txt` that is a link is not read.
+    #[cfg(unix)]
+    #[test]
+    fn a_rerun_receipt_whose_earlier_summary_is_a_link_is_warned() {
+        let real = earlier_folder(
+            "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb test=100 stopped_at=test_fast \
+             test_not_run=slow result=FAIL",
+        );
+        let linked = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(
+            real.path().join(SUMMARY_FILE),
+            linked.path().join(SUMMARY_FILE),
+        )
+        .unwrap();
+        let text = format!(
+            "check-affected base=aaaaaaaaaaaa head={} rerun_of={} result=PASS\n",
+            short(HEAD),
+            linked.path().display()
+        );
+        let warned = rerun_warnings(&text);
+        assert_eq!(warned.len(), 1, "{warned:?}");
+        assert!(
+            warned[0].starts_with("rerun_earlier_unreadable:"),
+            "{warned:?}"
+        );
+    }
+
     #[test]
     fn a_summary_line_is_a_receipt_only_for_its_own_head_and_a_pass() {
         let line = |head: &str, result: &str| {
@@ -638,5 +864,84 @@ mod tests {
         // The counts are no steps: a run of many targets and threads is still whole.
         let wide = line("", "PASS").replace("targets=3", "targets=213");
         assert!(full_run_base(&wide, HEAD).is_ok());
+        // A run in which a test passed on a retry carries `flaky=<n>`: a count, not a failed step.
+        let flaky = line("", "PASS").replace("test=0", "test=0 flaky=1");
+        assert!(full_run_base(&flaky, HEAD).is_ok(), "{flaky}");
+        // The same reader serves the card-set receipt of the landing, which allows `selection=card`
+        // and nothing else that stops it.
+        let card = line(" selection=card", "PASS");
+        assert!(passed_run_base(&card, HEAD, true).is_ok());
+        assert!(passed_run_base(&card, HEAD, false).is_err());
+        let lane = line(" selection=lane", "PASS");
+        assert!(passed_run_base(&lane, HEAD, true).is_err());
+    }
+
+    /// `base` and `head` name commits, never a step: a short id of digits only is a commit id like
+    /// any other (about one in 280 is), and a release run's landing test drew one.
+    #[test]
+    fn a_commit_id_of_digits_only_is_no_failed_step() {
+        let head = format!("003138599819{}", "a".repeat(28));
+        let line = "check-affected base=120000000009 head=003138599819 targets=3 scans=listed:0 \
+                    selection=card diff_check=0 fmt=0 test=0 result=PASS\n";
+        assert_eq!(
+            passed_run_base(line, &head, true),
+            Ok("120000000009".to_string())
+        );
+        // A failed step beside such ids is still refused, and another head stays another head.
+        let failed = line.replace("test=0", "test=101");
+        assert!(passed_run_base(&failed, &head, true)
+            .unwrap_err()
+            .contains("test=101"));
+        assert!(passed_run_base(line, HEAD, true).is_err());
+    }
+
+    /// Every word the run writes that is no step stands on the list, so a PASS line that carries
+    /// one with a number is a receipt. `slot_wait=262` (a run that waited for CPU headroom, note
+    /// 13601) and `base_from=<12 digits>` were refused as a step that did not exit 0.
+    #[test]
+    fn a_pass_line_with_every_word_that_is_no_step_is_a_receipt() {
+        let head = format!("003138599819{}", "a".repeat(28));
+        let line = "check-affected base=120000000009 head=003138599819 targets=3 scans=listed:0 \
+                    selection=card test-threads=4 diff_check=0 fmt=0 test=0 flaky=1 slot_wait=262 \
+                    base_from=140000000004 result=PASS\n";
+        assert_eq!(
+            passed_run_base(line, &head, true),
+            Ok("120000000009".to_string())
+        );
+        // The words the run writes with a number, spelled out so that the list cannot lose one.
+        for key in [
+            "targets",
+            "test-threads",
+            "flaky",
+            "slot_wait",
+            "reuse_wait",
+            "base_from",
+        ] {
+            let one = line.replace(" test=0", &format!(" test=0 {key}=262"));
+            assert!(
+                passed_run_base(&one, &head, true).is_ok(),
+                "{key}: {:?}",
+                passed_run_base(&one, &head, true)
+            );
+        }
+    }
+
+    /// The rule for a word that is not on the list: a number other than 0 is a step's exit code,
+    /// so the line is refused, naming the word. A new word of the run goes on the list.
+    #[test]
+    fn an_unknown_word_with_a_number_is_read_as_a_failed_step() {
+        let head = format!("003138599819{}", "a".repeat(28));
+        let line = "check-affected base=120000000009 head=003138599819 targets=3 scans=none \
+                    selection=card test-threads=4 test=0 result=PASS\n";
+        for value in ["262", "7", "101"] {
+            let unknown = line.replace(" test=0", &format!(" test=0 brand_new={value}"));
+            let why = passed_run_base(&unknown, &head, true).unwrap_err();
+            assert!(why.contains(&format!("brand_new={value}")), "{why}");
+        }
+        // Zero, a word with a unit and a word that is no number are no failed step.
+        for value in ["0", "262s", "none"] {
+            let unknown = line.replace(" test=0", &format!(" test=0 brand_new={value}"));
+            assert!(passed_run_base(&unknown, &head, true).is_ok(), "{value}");
+        }
     }
 }

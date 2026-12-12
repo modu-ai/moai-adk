@@ -722,24 +722,20 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// SPEC-20261122-html-report-install AC-4: from a release laid out as installed (a copy of the
-/// binary in `versions/a/bin` of the HOME state folder, `skills/moai`, `skills/moai-html-report` and
-/// `agents` beside it), `moai update` puts both skill folders under `$CLAUDE_CONFIG_DIR/skills`
-/// and writes only the routing rules, no skill, under `~/.claude` of the temporary HOME.
+/// SPEC-20261207-html-report-in-moai AC-5: from a release laid out as installed (a copy of the
+/// binary in `versions/a/bin` of the HOME state folder, `skills/moai` and `agents` beside it),
+/// `moai update` puts the moai skill folder under `$CLAUDE_CONFIG_DIR/skills`, names no second
+/// skill folder, and writes only the routing rules, no skill, under `~/.claude` of the temporary
+/// HOME.
 #[test]
-fn the_html_report_skill_follows_claude_config_dir_beside_the_moai_skill() {
+fn the_moai_skill_follows_claude_config_dir_and_names_no_second_skill_folder() {
     let w = World::new();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let skill = moai_cli::update::extra_skill::SKILLS[0];
     let folder = moai_cli::home_root::path(&w.base).join("versions/a");
     fs::create_dir_all(folder.join("bin")).unwrap();
     let exe = folder.join("bin/moai-cli");
     common::copy_executable(Path::new(common::MOAI_BIN), &exe);
     copy_tree(&w.package, &folder.join("skills/moai"));
-    copy_tree(
-        &repo.join("skills").join(skill),
-        &folder.join("skills").join(skill),
-    );
     copy_tree(&repo.join("agents"), &folder.join("agents"));
     let conf = w.outside("claude-conf");
     let run = |args: &[&str]| -> Output {
@@ -747,7 +743,7 @@ fn the_html_report_skill_follows_claude_config_dir_beside_the_moai_skill() {
         cmd.env("HOME", &w.base)
             .env("MOAI_ACCOUNT_HOME", &w.base)
             .env("CLAUDE_CONFIG_DIR", &conf)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .current_dir(&w.base)
             .stdin(std::process::Stdio::null());
         cmd.output().expect("run moai")
@@ -758,21 +754,25 @@ fn the_html_report_skill_follows_claude_config_dir_beside_the_moai_skill() {
         json!(s(&conf.join("skills/moai"))),
         "{p}"
     );
-    let part = &p["extra_skills"]["parts"][0];
-    assert_eq!(part["skill"], json!(skill), "{p}");
-    assert_eq!(
-        part["projection_root"],
-        json!(s(&conf.join("skills").join(skill))),
-        "{p}"
-    );
+    assert!(p.get("extra_skills").is_none(), "{p}");
     let r = ok(&run(&[
         "update",
         "--confirm",
         p["plan_digest"].as_str().unwrap(),
     ]));
-    assert_eq!(r["extra_skills_result"]["state"], json!("applied"), "{r}");
+    assert!(r.get("extra_skills_result").is_none(), "{r}");
     assert!(conf.join("skills/moai/SKILL.md").is_file(), "{r}");
-    assert!(conf.join("skills").join(skill).join("SKILL.md").is_file());
+    assert!(
+        conf.join("skills/moai/references/report/report.md")
+            .is_file(),
+        "{r}"
+    );
+    let mut folders: Vec<String> = fs::read_dir(conf.join("skills"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    folders.sort();
+    assert_eq!(folders, ["moai"], "{r}");
     // The routing rules of the same update go to the default folder, the one copy; no skill and
     // no other file lands there.
     assert!(w.base.join(".claude/rules/moai.md").is_file(), "{r}");

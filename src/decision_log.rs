@@ -41,7 +41,7 @@ pub struct AppendRequest {
 }
 
 fn git(project: &Path, args: &[&str]) -> Result<(bool, Vec<u8>)> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(project)

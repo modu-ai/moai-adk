@@ -18,7 +18,7 @@ const CANDIDATE_NAMESPACES: &[&str] = &["pr", "pull", "patch", "review", "mr"];
 
 /// Runs one read-only git command in `project`; `Err` on a failing command.
 fn git_out(project: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     // Its own process group, so nothing it starts outlives this process (the
     // plan_work_flow_remote shape; the commands here are local reads).

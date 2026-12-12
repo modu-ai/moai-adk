@@ -244,8 +244,12 @@ fn set(root: &Path, value: &str, lane: Option<&str>) -> Result<Value, String> {
 fn prompt(lane: &str) -> String {
     format!(
         "Lane {lane}: keep working without stopping, as a self-paced loop with no interval.\n\
-         At every wake, first run `moai session-register --show --name leader`. held means a \
-         leader is registered. free means there is none, unless this session has already seen a \
+         At every wake, first renew your lane registration: `moai session-register . --name \
+         {lane} --mode agent --instance <the instance your registration answered>`; if you no \
+         longer have it, follow the restart rule of the moai agent workflow. A refused renewal goes into one \
+         note; never take another name.\n\
+         Then run `moai session-register --show --name leader`. held means a leader is \
+         registered. free means there is none, unless this session has already seen a \
          registered leader or received a dispatch: then the entry has lapsed. On a lapsed \
          entry, any other answer or a failure, take no new card, continue only the cards you \
          hold, and write one note that names the answer on the card you worked last.\n\
@@ -253,7 +257,10 @@ fn prompt(lane: &str) -> String {
          2. With a leader registered: after your READY note, hand the card back, send the one \
          completion message and wait for the leader's dispatch; never take the next card on \
          your own. With no leader: when the ledger shows the previous card done or released, \
-         run `moai card next`, take the card it names and read its body and notes whole.\n\
+         first run `moai heavy-slot-status`; while it shows a waiting run or as many held \
+         slots as allowed_now, or a bottleneck card is open, or it cannot be read, take no new \
+         card and wake again later. Otherwise run `moai card next`, take the card it names and \
+         read its body and notes whole.\n\
          3. Watch your cards: those `moai card next` lists under mine, and each card of `moai \
          card list --state review` whose `moai card show` roles.authors holds the \
          source_session_id that `moai session-current` prints. Keep a Monitor, with its timeout \

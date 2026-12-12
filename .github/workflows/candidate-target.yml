@@ -1,15 +1,14 @@
-# One target of the candidate verification (#2554 PR-A, user decision #1975 6907950823).
-# Called three times by candidate.yml, once per supported platform, for the one commit that run
-# is pinned to, and once by ci.yml (its `windows-check` job) for the Windows check set of a
-# release pull request (SPEC-20261120-release-pr-three-os).
-# It runs the same check set as the `ci` workflow (tools/local_check.sh, so CI and a local run
+# One target of the release check (#2554 PR-A, user decision #1975 6907950823).
+# Called three times by release.yml (its `check-<target>` jobs), once per supported platform, for
+# the one commit the release run planned (SPEC-20261207-release-ci-v4).
+# It runs the repository check set (tools/local_check.sh, so CI and a local run
 # cannot drift apart) on that exact commit, then reports the commit it checked out and how many
 # tests ran. It never builds a release, publishes, tags, uploads or reads a secret: the token is
 # read-only. Nothing here is a required status.
 # Rules this file keeps (tests/github_assets_test.py pins them):
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer run never cancels an older one (the older run is a measurement);
-#   - every `uses` is pinned to a full commit SHA, the same three actions `ci.yml` uses.
+#   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use.
 name: candidate-target
 
 on:
@@ -91,11 +90,22 @@ jobs:
             exit 1
           fi
           echo "candidate commit: $head"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install PyYAML (tests/github_assets_test.py)
-        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+      # Measurement only (SPEC-20261208-release-check-macos-limit): the values that tell a CI-only
+      # failure from a code failure. A value that cannot be read prints `unavailable`; the step
+      # never fails.
+      - name: Runner environment
+        run: |
+          echo "git path: $(command -v git || echo unavailable)"
+          echo "git version: $(git --version 2>/dev/null || echo unavailable)"
+          echo "disk free of the workspace:"
+          df -h . 2>/dev/null || echo "unavailable"
+          case "$RUNNER_OS" in
+            Linux) cores="$(nproc 2>/dev/null || echo unavailable)" ;;
+            macOS) cores="$(sysctl -n hw.ncpu 2>/dev/null || echo unavailable)" ;;
+            Windows) cores="${NUMBER_OF_PROCESSORS:-unavailable}" ;;
+            *) cores="unavailable" ;;
+          esac
+          echo "logical cores: ${cores}"
       - name: Install and verify ripgrep
         run: |
           if ! command -v rg >/dev/null 2>&1; then
@@ -183,7 +193,18 @@ jobs:
           fi
           mkdir -p "$HOME/.cargo/bin"
           tar xzf "$file" -C "$HOME/.cargo/bin" "$member"
-          cargo nextest --version
+          # The checksum above names the archive; this names the program that runs: its first
+          # version line must be exactly the pinned version, nothing before or after it.
+          reported="$(cargo nextest --version)"
+          first="$(printf '%s\n' "$reported" | sed -n 1p)"
+          echo "$first"
+          case "$first" in
+            "cargo-nextest ${version}" | "cargo-nextest ${version} "*) ;;
+            *)
+              echo "cargo-nextest ${version} is expected, but the installed version is: ${first:-none}" >&2
+              exit 1
+              ;;
+          esac
       - name: Check set
         id: check
         env:
@@ -207,8 +228,33 @@ jobs:
           } >> "$summary"
           failed=0
           # In place: this checkout already is the commit. The diff check reads the commit
-          # against its first parent, the change the merge brought in.
+          # against its first parent, the change the merge brought in. SPEC-20261210-drop-python-check-step
+          # REQ-8: on a non-macOS runner the test step leaves out the two development-tool
+          # targets that directly run `python3` (atlas_three_arm, search_atlas); macOS keeps
+          # the full set, as does every local run.
+          if [ "${RUNNER_LABEL#macos*}" = "$RUNNER_LABEL" ]; then
+            export MOAI_LOCAL_CHECK_TEST_FILTER='not (binary(atlas_three_arm) or binary(search_atlas))'
+          fi
           LOCAL_CHECK_MODE=in-place LOCAL_CHECK_KEEP_GOING=1 LOCAL_CHECK_BASE=HEAD~1 LOCAL_CHECK_DIFF_HEAD=HEAD bash tools/local_check.sh || failed=1
+          exit "$failed"
+      # The smoke harness boots the built binary through its install and update paths in a
+      # temporary HOME (SPEC-20261207-release-smoke-nextest-pin). It has no `if` and no
+      # `continue-on-error`: one failing area fails this job and so the aggregate `ci`. Both
+      # areas always run, so one run shows both results.
+      - name: Smoke
+        shell: bash
+        run: |
+          set -u
+          cargo build --locked --bin moai
+          failed=0
+          for area in install update; do
+            code=0
+            out="$(bash tools/smoke/run.sh "$area" 2>&1)" || code=$?
+            printf '%s\n' "$out"
+            last="$(printf '%s\n' "$out" | tail -n 1)"
+            echo "- smoke ${area}: exit ${code} · \`${last}\`" >> "$GITHUB_STEP_SUMMARY" || true
+            if [ "$code" -ne 0 ]; then failed=1; fi
+          done
           exit "$failed"
       # What the commit and the tests really were, whatever the check set did.
       - name: Record result

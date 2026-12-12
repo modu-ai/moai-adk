@@ -354,6 +354,7 @@ impl Fake {
     }
 
     /// The same fake program, but at a path of about 300 characters.
+    #[cfg(unix)] // only the unix-only tests use it
     fn with_long_program_path(list: &str) -> Fake {
         let dir = tempfile::tempdir().unwrap();
         let mut folder = dir.path().to_path_buf();
@@ -377,6 +378,7 @@ impl Fake {
         .unwrap();
     }
 
+    #[cfg(unix)] // only the unix-only tests use it
     fn flag(&self, name: &str) {
         fs::write(self.dir.path().join(name), "").unwrap();
     }
@@ -502,9 +504,13 @@ fn lane_send_refuses_a_question_row_ending_in_a_choice_shape_and_sends_nothing()
 
 // ---- AC-2 and AC-3: the --scan follow-ups ----
 
+// Every test of this module starts the /bin/sh stand-in for orca, which Windows cannot start.
+#[cfg(unix)]
 mod scan_followups {
     use super::*;
 
+    // Windows cannot start the stand-in for orca, a /bin/sh script, so this test stays unix-only.
+    #[cfg(unix)]
     #[test]
     fn scan_stops_at_the_total_time_cap_and_reports_the_rest_unreachable() {
         let fake = Fake::new(&list(
@@ -538,6 +544,8 @@ mod scan_followups {
         assert_eq!(terminals[2]["state"], json!("unreachable"), "{v}");
     }
 
+    // Windows cannot start the stand-in for orca, a /bin/sh script, so this test stays unix-only.
+    #[cfg(unix)]
     #[test]
     fn a_list_over_the_terminal_count_cap_fails_naming_the_size() {
         let fake = Fake::new(&list(
@@ -566,6 +574,8 @@ mod scan_followups {
 
     /// D-7: a list answer longer than the output limit (1 MiB) fails with a reason that names
     /// the size, not with the wrong reason that the answer is not an Orca answer.
+    // Windows cannot start the stand-in for orca, a /bin/sh script, so this test stays unix-only.
+    #[cfg(unix)]
     #[test]
     fn a_list_output_over_the_output_limit_fails_naming_the_size() {
         let mut big = term("t1", "huge");
@@ -584,6 +594,8 @@ mod scan_followups {
         );
     }
 
+    // Windows cannot start the stand-in for orca, a /bin/sh script, so this test stays unix-only.
+    #[cfg(unix)]
     #[test]
     fn a_long_program_path_does_not_hide_the_timeout_reason() {
         let t = json!({

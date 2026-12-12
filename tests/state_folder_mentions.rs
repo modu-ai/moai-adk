@@ -33,6 +33,11 @@ const KEPT: &[(&str, usize)] = &[
     ("src/help.rs", 1),
     ("src/home_root.rs", 4),
     ("src/lib.rs", 1),
+    // The smoke harness names the earlier state root where the product's install-inspect
+    // answers it: the doc comment carries the Python harness's wrapper wording, and the fake
+    // binaries echo the answer the real install-inspect gives (SPEC-20261210-rust-smoke-harness).
+    ("src/smoke.rs", 1),
+    ("tests/smoke_harness_cli.rs", 2),
     ("src/update.rs", 3),
     ("tests/binary_state_cli.rs", 1),
     ("tests/help_layout.rs", 1),

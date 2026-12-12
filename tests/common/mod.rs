@@ -1,4 +1,6 @@
 //! Helpers shared by integration tests.
+pub mod atlas_baseline;
+pub mod atlas_three_arm;
 pub mod cargo;
 pub mod cli;
 pub mod fake_exe;
@@ -9,6 +11,7 @@ pub mod pty;
 pub mod screens;
 use moai_cli::forge::transport::{Exchange, HttpRequest, HttpResponse};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// The `moai` executable this build produced: the public name every test runs (#2792 R4).
 /// One place names it, so a later rename touches this line and not every test.
@@ -168,7 +171,20 @@ impl CleanEnv for std::process::Command {
         if let Some(dir) = std::env::var_os("DEVELOPER_DIR").filter(|d| Path::new(d).is_dir()) {
             self.env("DEVELOPER_DIR", dir);
         }
-        self.envs([process_table()])
+        self.envs([process_table()]);
+        // A Windows child with a cleared environment has no PATH, so its first git spawn
+        // fails with "program not found" (card C-918); git's own children then need
+        // SystemRoot for their Winsock/crypto start-up (the card C-910 lesson; the launcher
+        // fix C-913 is the pattern). Unix children keep the cleared environment, and the
+        // child environment a test pins (`tests/cargo_env_developer_dir.rs`) stays exact.
+        #[cfg(windows)]
+        {
+            if let Some(root) = std::env::var_os("SystemRoot") {
+                self.env("SystemRoot", root);
+            }
+            self.env("PATH", git::path_env());
+        }
+        self
     }
 }
 
@@ -241,6 +257,40 @@ pub fn copy_executable(src: &Path, dest: &Path) {
     #[cfg(not(unix))]
     {
         std::fs::copy(src, dest).unwrap();
+    }
+}
+
+/// Waits until the wall-clock second is strictly later than the second of `t`, polling
+/// every 25 ms. Receipts and ledger events carry second-resolution timestamps, so a test
+/// that records an event and then starts a child that must read it as older waits for the
+/// clock to pass it instead of sleeping a fixed 1.1 s: the property (the next read sits in
+/// a later second) is identical and the cost is only the real gap. A clock that cannot be
+/// read falls back to the old fixed sleep; 10 s without the second advancing is a panic.
+#[allow(dead_code)] // only the participation tests wait out the recorded second
+pub fn wait_second_after(t: SystemTime) {
+    let started = SystemTime::now();
+    loop {
+        let now = SystemTime::now();
+        match now.duration_since(t) {
+            // The clock sits before `t` (it went backwards past it): the fixed sleep waits
+            // long enough whatever the clock did, so keep it as the fallback.
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(1100));
+                return;
+            }
+            Ok(elapsed) => {
+                if elapsed >= Duration::from_secs(1) {
+                    return;
+                }
+            }
+        }
+        if let Ok(waited) = now.duration_since(started) {
+            assert!(
+                waited < Duration::from_secs(10),
+                "wait_second_after: 10 s without the clock passing the recorded second"
+            );
+        }
+        std::thread::sleep(Duration::from_millis(25));
     }
 }
 

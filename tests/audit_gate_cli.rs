@@ -4,8 +4,12 @@
 
 mod common;
 
+// The workflow-step test runs the gate under a unix shell with /usr/bin/jq (decision 137 B);
+// its helpers are gated with it.
+#[cfg(unix)]
 use common::CleanEnv;
 use serde_json::{json, Value};
+#[cfg(unix)]
 use std::fs;
 use std::process::{Command, Output, Stdio};
 
@@ -213,6 +217,7 @@ fn the_result_names_the_comment_and_the_workflow_posts_the_status() {
 
 /// One run of the Audit gate step: the gate's answer and exit, then the one status the step has
 /// to post (state, comment anchor of the target URL, description) and the step's exit code.
+#[cfg(unix)]
 struct Scenario {
     name: &'static str,
     /// What the gate prints, as bytes: an answer that is not UTF-8 text is a case too.
@@ -224,8 +229,10 @@ struct Scenario {
     code: i32,
 }
 
+#[cfg(unix)]
 const PASS: &str = r#"{"ok":true,"result":{"state":"pass","comment":6822993459}}"#;
 
+#[cfg(unix)]
 fn posts(name: &'static str, envelope: &'static str, anchor: &'static str) -> Scenario {
     Scenario {
         name,
@@ -239,6 +246,7 @@ fn posts(name: &'static str, envelope: &'static str, anchor: &'static str) -> Sc
 }
 
 /// An answer the step cannot read as a decision: failure, and no comment anchor.
+#[cfg(unix)]
 fn unread(name: &'static str, envelope: &'static str, gate_exit: i32) -> Scenario {
     Scenario {
         name,
@@ -258,6 +266,8 @@ fn unread(name: &'static str, envelope: &'static str, gate_exit: i32) -> Scenari
 /// gate error posts `failure` too and exits 1 (audit N1 — an earlier success must not survive a
 /// broken gate run). SPEC-20261130-ci-python-removal: no Python is called, and an answer that is
 /// not exactly one JSON document with `ok: true` and a state is a failure.
+// Needs /usr/bin/jq, the program the workflow step reads the gate's answer with; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn the_workflow_step_posts_the_status_the_gate_decides() {
     assert!(
@@ -425,7 +435,7 @@ fn the_workflow_step_posts_the_status_the_gate_decides() {
             .args(["--noprofile", "--norc", "-eo", "pipefail"])
             .arg(&script)
             .clean_env()
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("PATH", common::git::path_env_with(&[&bin]))
             .env("GH_TOKEN", "fixture-token")
             .env("PR_NUMBER", "9")
             .env("PR_HEAD", H)

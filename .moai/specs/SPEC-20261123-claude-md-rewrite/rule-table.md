@@ -73,7 +73,7 @@ Each row is one rule or one group of lines of `CLAUDE.md` as it stood at `b3ba2b
 | R-67 | 103 | audit clone of a pull-request head | moved-corrected | docs/lane-rules.md | «Audit clone (release pull request only)» |
 | R-68 | 104 | a card whose only open blocker is a pull request in the leader queue may start from that head | discarded | no pull request per card; the leader's refill order in `docs/leader-rules.md` keeps the same idea for a head in the landing queue |  |
 | R-69 | 105 | report a real block with the exact command and stop; never route around a gate; stop after three failures; no forced deletion | kept | CLAUDE.md | «Report a real block (permission or hook denial, missing decision, failing gate) with the exact command and stop.» |
-| R-70 | 106 | one card at a time and one receipt check at a time | kept | CLAUDE.md | «One card at a time and one receipt check at a time» |
+| R-70 | 106 | one card at a time and one check run at a time | kept | CLAUDE.md | «One card at a time and one check run at a time» |
 | R-71 | 107 | a change that deletes, resets, starts a process or builds a permission rule runs the dangerous path in a throwaway | kept | CLAUDE.md | «Dangerous path: a change that deletes, resets, starts a process or builds a permission rule» |
 | R-72 | 108 | tests are Rust only; no Python test module by hand | kept-corrected | CLAUDE.md | «Tests are Rust only.» |
 | R-73 | 109 | a session-end notice means finish the card in hand, take no new card, report `SESSION-END-READY` | kept | CLAUDE.md | «A session-end notice means finish the card in hand» |
@@ -90,10 +90,10 @@ Each row is one rule or one group of lines of `CLAUDE.md` as it stood at `b3ba2b
 | R-84 | 137 | cards from a confirmed report wait for the user's confirmation | moved-corrected | docs/leader-rules.md | «Publishes new cards from a report before the user confirms the report» |
 | R-85 | 138 | the leader never invents work, never splits a card between two writers, never lifts a HOLD | kept | CLAUDE.md | «it never invents work outside the ledger» |
 | R-86 | 138 | a duplicate session found after a restart freezes until the operator assigns it | moved | docs/leader-rules.md | «Uses a duplicate session found after a restart» |
-| R-87 | 139 | bundles stay small; a failing head is dropped (now a 2 to 4 head landing batch, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «A landing batch is 2 to 4 audited heads» |
+| R-87 | 139 | bundles stay small; a failing head is dropped (now a 2 to 8 head landing batch, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «A landing batch is 2 to 8 audited heads» |
 | R-88 | 140 | recurring problems change the source (recursive self-improvement; now the RSI item and a one-line later list, `SPEC-20261125-completion-flow`) | kept-corrected | CLAUDE.md | «Recursive self-improvement (RSI)» |
 | R-89 | 141 | clear after every card; `LANE-DONE` as the last line; `/clear` only when the ledger shows done or released | moved | docs/leader-rules.md | «Clear after every card» |
-| R-90 | 142 | the whole Rust suite every five landings | kept | CLAUDE.md | «every five landings on the integration tip» |
+| R-90 | 142 | the whole Rust suite every five landings | kept-corrected | CLAUDE.md | «The full set runs every Nth landing» |
 | R-91 | 143 | a reservation lease defaults to four hours; expiry is displayed only | moved-corrected | docs/leader-rules.md | «Lease: a card reservation lasts four hours» |
 | R-92 | 147 | the integration gate ruleset requires a PR, the `moai/audit` status and no force-push; author, auditor and integrator differ | kept-corrected | CLAUDE.md | «Ruleset `RC1 integration gate (v2026.11.0)` (id 26791615, read 2026-11-23)» |
 | R-93 | 147 | author, auditor and lander of one change are three different sessions | kept | CLAUDE.md | «The author, the auditor and the lander of one change are three different sessions» |

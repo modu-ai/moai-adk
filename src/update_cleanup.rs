@@ -649,11 +649,7 @@ fn go_items(
         for name in names(&home.join(root)) {
             if name.starts_with("moai-") {
                 let path = format!("{root}/{name}");
-                items.push(if crate::update::extra_skill::SKILLS.contains(&&*name) {
-                    Item::keep(&path, GO_SKILL, INSTALLED)
-                } else {
-                    sibling_item(home, &path, manifest, busy, limits)
-                });
+                items.push(sibling_item(home, &path, manifest, busy, limits));
             }
         }
     }

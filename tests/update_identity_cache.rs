@@ -49,7 +49,7 @@ use std::fs;
 use std::fs::FileTimes;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
 const EXE: &str = common::MOAI_BIN;
@@ -77,6 +77,14 @@ struct World {
     count: PathBuf,
 }
 
+/// Moves the modification stamp of the executable at `path` ten seconds into the past. A hard
+/// link shares the file, so doing it for both names is harmless.
+fn age_executable(path: &Path) {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
+}
+
 /// A self-contained temporary world: a temporary HOME whose state folder holds one version
 /// folder `a` with both binary names, plus a synthetic-minimal `skills/moai` package (any
 /// file tree with a `SKILL.md` at its root stages) and an `agents` folder with one valid FAKE
@@ -100,6 +108,13 @@ fn world(sibling: Sibling) -> World {
             common::copy_executable(Path::new(EXE), &cli);
             common::copy_executable(Path::new(EXE), &moai);
         }
+    }
+    // The identity cache trusts a file stamp only when it lies a window behind the hash (a
+    // coarse file system clock, Windows: 64 ms), so a fixture copied a moment ago would be
+    // hashed afresh on every call. Age both names, well past any window, so the reuse these
+    // tests count does not depend on how fast the runner starts the child.
+    for exe in [&cli, &moai] {
+        age_executable(exe);
     }
     let pkg = folder.join("skills").join("moai");
     fs::create_dir_all(pkg.join("workflows")).unwrap();
@@ -137,7 +152,7 @@ fn run(world: &World, args: &[&str], extra: &[(&str, &str)]) -> Output {
         .clean_env()
         .env("HOME", &world.home)
         .env("USERPROFILE", &world.home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(&world.home)
         .stdin(Stdio::null());
@@ -282,7 +297,15 @@ fn the_identity_digest_stays_the_same_when_the_bytes_are_reused() {
 /// answer exactly as a run whose binary never changed: the same exit, envelope truth, mode
 /// and preview decision as the control run beside it (no new refusal). On the base neither
 /// seam exists, so this fails at its premise (EXPECTED_RED).
+///
+/// Not run on Linux (C-873): the kernel refuses to open a running executable for writing
+/// (`ETXTBSY`), so the seam's append never happens there. The fallback it proves is the same code
+/// on every platform; macOS runs it.
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux refuses a write to a running executable (ETXTBSY), so the seam cannot rewrite it"
+)]
 fn a_changed_binary_falls_back_to_the_full_hash_and_refuses_alike() {
     // The control: the same layout and command without the mutation.
     let control = world(Sibling::Hardlink);
@@ -404,7 +427,15 @@ fn a_different_sibling_is_hashed_itself() {
 /// base today (every hash is fresh); the fresh-hash assertion below is seam-based
 /// (`MOAI_TEST_IDENTITY_READS`) and fails at its premise on a base built before the seam
 /// landed.
+///
+/// Not run on Linux (C-873): the rewrite renames a file over the running executable, and
+/// there `current_exe()` then names the path with " (deleted)", so the update ends with
+/// `binary metadata unavailable` before it reaches the comparison under test. macOS runs it.
 #[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux names a renamed-over running executable '(deleted)', so the rewrite ends the update early"
+)]
 fn a_same_second_rewrite_still_refuses() {
     let world = world(Sibling::Hardlink);
 
@@ -454,7 +485,7 @@ fn a_same_second_rewrite_still_refuses() {
     let window_bytes = exe_before.clone();
     let screen = Terminal::new(&world.moai)
         .args(["update"])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &world.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

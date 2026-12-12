@@ -212,6 +212,188 @@ fn path_shaped(entry: &str) -> bool {
     })
 }
 
+/// The entry limit of a scope entry's glob expansion (card SPEC-20261210-early-card-gates
+/// REQ-1): a glob that names more than this many files is refused with the ask for concrete
+/// paths — the wide globs (`tests/*.rs`) three lanes collided with today.
+pub const SCOPE_ENTRY_LIMIT: usize = 20;
+
+/// Whether `entry` carries a glob character: `*`, `?` or `[`.
+fn glob_shaped(entry: &str) -> bool {
+    entry.contains(['*', '?', '['])
+}
+
+/// Whether `entry` names more files than the entry limit. A glob-shaped entry is matched over
+/// the project tree with a depth and entry cap (the shapes a shell expands: `*` and `?` stay
+/// inside one path segment), a path-shaped entry is itself. An unreadable folder matches
+/// nothing, so the entry stays as it is.
+pub fn over_entry_limit(entry: &str, project: &Path) -> bool {
+    if !glob_shaped(entry) {
+        return false;
+    }
+    let mut matches = 0usize;
+    let mut visited = 0usize;
+    return_matches(project, project, entry, &mut matches, &mut visited);
+    matches > SCOPE_ENTRY_LIMIT
+}
+
+/// Whether `name` (a path below the root, `/`-separated) matches the glob `pattern`: `*` and
+/// `?` stay inside one path segment.
+fn glob_match(pattern: &str, name: &str) -> bool {
+    glob_match_bytes(pattern.as_bytes(), name.as_bytes())
+}
+
+fn glob_match_bytes(p: &[u8], n: &[u8]) -> bool {
+    match (p.first(), n.first()) {
+        (None, None) => true,
+        (Some(b'*'), _) => {
+            let rest = &p[1..];
+            let mut i = 0usize;
+            loop {
+                if glob_match_bytes(rest, &n[i..]) {
+                    return true;
+                }
+                if i >= n.len() || n[i] == b'/' {
+                    return false;
+                }
+                i += 1;
+            }
+        }
+        (Some(b'?'), Some(&c)) if c != b'/' => glob_match_bytes(&p[1..], &n[1..]),
+        (Some(&c), Some(&d)) if c == d => glob_match_bytes(&p[1..], &n[1..]),
+        _ => false,
+    }
+}
+
+/// Recursively counts files below `dir` whose path relative to `root` matches `pattern`.
+/// `visited` caps the walk so a big tree cannot make a take slow.
+fn return_matches(
+    root: &Path,
+    dir: &Path,
+    pattern: &str,
+    matches: &mut usize,
+    visited: &mut usize,
+) {
+    const VISIT_CAP: usize = 20_000;
+    const DEPTH_CAP: usize = 32;
+    if *visited > VISIT_CAP {
+        return;
+    }
+    if dir
+        .strip_prefix(root)
+        .map(|r| r.components().count())
+        .unwrap_or(0)
+        > DEPTH_CAP
+    {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        *visited += 1;
+        if *visited > VISIT_CAP {
+            return;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            // The walk skips the folders a repo scope never means: the build folder, git
+            // internals and the worktree folder — their tens of thousands of files eat the
+            // visit cap before the entry limit of a real glob is seen (review note 14336).
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if name == "target" || name == ".git" || name == ".claude" {
+                continue;
+            }
+            return_matches(root, &path, pattern, matches, visited);
+        } else {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            if glob_match(pattern, &rel) {
+                *matches += 1;
+                if *matches > SCOPE_ENTRY_LIMIT {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// The scope entries that sit on the tier 2 floor (`gate::on_floor`): a take or a scope of
+/// them without an approved SPEC is refused (card SPEC-20261210-early-card-gates REQ-4) —
+/// the same judgment submit makes, seen at the take.
+pub fn floor_paths(entries: &[String]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| crate::gate::on_floor(e))
+        .cloned()
+        .collect()
+}
+
+/// The refusal of a wide glob scope: the limit and the ask for concrete paths.
+pub fn wide_glob_refusal(action: &str, entry: &str) -> String {
+    format!(
+        "card {action} refused: `{entry}` expands past the entry limit of {SCOPE_ENTRY_LIMIT} \
+         files; write the scope as concrete paths (a directory path without a glob character \
+         is one entry)"
+    )
+}
+
+/// The refusal of a floor path while the card names no SPEC: the paths and the SPEC-first ask.
+pub fn floor_refusal(card: &str, paths: &[String]) -> String {
+    format!(
+        "card {card} refused: the scope holds tier 2 floor paths ({}) which land only under \
+         an approved SPEC; link the approved SPEC first with `moai card spec {card} <SPEC-ID>`",
+        paths.join("; ")
+    )
+}
+
+/// The one warning line per overlap of a take or a widening (card C-962 REQ-2): the other
+/// card, its holder and the lease end, and that this is not a refusal — two lanes mistook the
+/// overlap of C-843's wide glob for one and waited. A pair caused by a wide glob of the own
+/// scope says so. The gate stays `no-file-locks`: the take and the widening are made.
+pub fn overlap_warnings(
+    card: &str,
+    overlaps: &[crate::ledger::reservation::Overlap],
+    scope: &[String],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    for o in overlaps {
+        let wide = scope.iter().any(|s| glob_shaped(s));
+        let reason = if wide {
+            "; the overlap comes from a wide glob — concrete paths would narrow it"
+        } else {
+            ""
+        };
+        out.push(format!(
+            "{card}: it overlaps card C-{card_id} ({theirs}) — held by {holder}, lease ends \
+             {when}; overlaps are not a refusal (no file locks){reason}",
+            card_id = o.other_card,
+            theirs = o.theirs,
+            holder = o.holder,
+            when = crate::card::input::iso_utc(o.lease_until),
+            reason = reason,
+        ));
+    }
+    out
+}
+
+/// The warning about a scope that already holds a wide glob (card C-962 REQ-3): an open card
+/// that has one is left as it is — the answer says so and no data changes.
+pub fn wide_glob_warnings(card: &str, scope: &[String]) -> Vec<String> {
+    scope
+        .iter()
+        .filter(|s| glob_shaped(s))
+        .map(|s| {
+            format!(
+                "{card}: the scope holds a wide glob (`{s}`); it is left as it is — write \
+                 concrete paths when this card is next taken or widened"
+            )
+        })
+        .collect()
+}
+
 /// `list` with each entry once (the first place kept), and the entries that were there again.
 fn merge_repeats(list: &[String]) -> (Vec<String>, Vec<String>) {
     let mut kept: Vec<String> = Vec::with_capacity(list.len());

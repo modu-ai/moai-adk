@@ -2,18 +2,25 @@
 //! under a fresh temporary HOME no longer starts `xcodebuild -license check` each time
 //! (measured in the Issue: tests/worktree_cli.rs 27 → 0 xcodebuild processes, 7.1 s → 3.3 s).
 mod common;
+// The env-printing test below is unix-only; its child and clean-env helper with it.
+#[cfg(unix)]
 use common::CleanEnv;
-use std::{fs, path::Path, process::Command};
+#[cfg(unix)]
+use std::process::Command;
+use std::{fs, path::Path};
 
 const CLT: &str = "/Library/Developer/CommandLineTools";
 
 /// AUDIT #2704 B1: a child started with a cleared environment still gets the developer folder,
 /// so moai-cli's git calls in `env_clear` tests skip the license check too.
+// The env-printing child is `/usr/bin/env`, a unix program; what `clean_env` passes a
+// Windows child is pinned when a Windows run can measure it (C-897 READY note).
+#[cfg(unix)]
 #[test]
 fn a_cleared_child_environment_keeps_the_developer_dir() {
     let out = Command::new("/usr/bin/env")
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .output()
         .expect("/usr/bin/env");
     let child = String::from_utf8_lossy(&out.stdout);
@@ -41,6 +48,9 @@ fn a_cleared_child_environment_keeps_the_developer_dir() {
 /// The `.rs` files under `dir` that contain `needle`, as paths relative to `dir`: the files
 /// directly in it and the modules of an area crate (`<area>/<name>.rs`, SPEC-20261123-test-area-
 /// crates). `common/` holds the helper itself and `fixtures/` holds data, so neither is read.
+/// `mutate_runner/` is the port of the mutation runner, whose children get exactly the
+/// environment map the caller passes (the ported tests assert it, DEVELOPER_DIR included), so it
+/// builds that environment itself and is not read either.
 fn files_clearing_the_environment(dir: &Path, needle: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -53,7 +63,7 @@ fn files_clearing_the_environment(dir: &Path, needle: &str) -> Vec<String> {
                 .to_string_lossy()
                 .into_owned();
             if path.is_dir() {
-                if rel != "common" && rel != "fixtures" {
+                if rel != "common" && rel != "fixtures" && rel != "mutate_runner" {
                     stack.push(path);
                 }
             } else if path.extension().is_some_and(|e| e == "rs")
@@ -67,7 +77,8 @@ fn files_clearing_the_environment(dir: &Path, needle: &str) -> Vec<String> {
     found
 }
 
-/// A file inside an area folder is read too; the helper folder and the data folder are not.
+/// A file inside an area folder is read too; the helper folder, the data folder and the mutation
+/// runner crate are not.
 #[test]
 fn the_environment_scan_reads_area_folders_and_skips_helper_and_data() {
     let needle = format!(".env_{}()", "clear");
@@ -77,13 +88,18 @@ fn the_environment_scan_reads_area_folders_and_skips_helper_and_data() {
         "repo/git_a.rs",
         "common/mod.rs",
         "fixtures/x/y.rs",
+        "mutate_runner/runner.rs",
     ] {
         let path = dir.path().join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, format!("fn f() {{ c{needle}; }}\n")).unwrap();
     }
+    // The scanner reports paths in the platform's shape; compare with `/` everywhere.
     assert_eq!(
-        files_clearing_the_environment(dir.path(), &needle),
+        files_clearing_the_environment(dir.path(), &needle)
+            .iter()
+            .map(|p| p.replace('\\', "/"))
+            .collect::<Vec<_>>(),
         ["repo/git_a.rs", "top.rs"]
     );
 }

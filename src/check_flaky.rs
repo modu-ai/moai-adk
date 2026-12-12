@@ -115,6 +115,26 @@ struct Earlier {
     selection: String,
     test: Option<i32>,
     failed: bool,
+    /// The value of its `test_not_run=` word: the test groups that run never started.
+    not_run: Option<String>,
+}
+
+/// The test groups a `test_not_run=` value names (`slow`, `fast+slow`), in the order it names
+/// them, as the group names this tree defines. `None` when the value is empty, has an empty or
+/// unknown name, or names one twice (SPEC-20261208-rerun-runs-unrun-groups REQ-2).
+fn unrun_groups(value: &str) -> Option<Vec<&'static str>> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for name in value.split('+') {
+        let group = crate::check_affected::TEST_GROUPS
+            .iter()
+            .copied()
+            .find(|g| *g == name)?;
+        if out.contains(&group) {
+            return None;
+        }
+        out.push(group);
+    }
+    Some(out)
 }
 
 fn read_earlier(folder: &Path) -> Option<Earlier> {
@@ -140,6 +160,7 @@ fn read_earlier(folder: &Path) -> Option<Earlier> {
         selection: get("selection=").unwrap_or_else(|| "full".to_string()),
         test: get("test=").and_then(|v| v.parse().ok()),
         failed: words.last() == Some(&"result=FAIL"),
+        not_run: get("test_not_run="),
     })
 }
 
@@ -187,17 +208,32 @@ pub enum Mode {
     /// An earlier run failed but cannot be used: the full set, and the summary says why.
     Full(String),
     /// The same head failed before: only the failed tests run (`of` is the earlier folder).
-    Same { of: PathBuf, failed: Vec<TestName> },
+    /// `unrun` are the test groups the earlier run never started: they run on the plain
+    /// selection, not narrowed (SPEC-20261208-rerun-runs-unrun-groups REQ-1).
+    Same {
+        of: PathBuf,
+        failed: Vec<TestName>,
+        unrun: Vec<&'static str>,
+    },
     /// The head moved since the earlier failed run: the targets of the diff between the two heads
-    /// and the earlier failures run.
+    /// and the earlier failures run; `unrun` as in `Same`.
     Moved {
         of: PathBuf,
         failed: Vec<TestName>,
         selection: Selection,
+        unrun: Vec<&'static str>,
     },
 }
 
 impl Mode {
+    /// The test groups the earlier run never started, which this run runs unnarrowed.
+    pub fn unrun(&self) -> &[&'static str] {
+        match self {
+            Mode::Same { unrun, .. } | Mode::Moved { unrun, .. } => unrun,
+            _ => &[],
+        }
+    }
+
     /// The folder a narrowed run continues, if it narrows.
     pub fn continues(&self) -> Option<&Path> {
         match self {
@@ -232,7 +268,7 @@ fn plain_binary(s: &str) -> bool {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd.args(args).current_dir(dir).output().ok()?;
     out.status
@@ -299,6 +335,12 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     if earlier.test.is_none() {
         return Mode::Full("stopped_before_test".to_string());
     }
+    // The groups the earlier run never started (REQ-1, REQ-2).
+    let unrun = match earlier.not_run.as_deref().map(unrun_groups) {
+        None => Vec::new(),
+        Some(Some(groups)) => groups,
+        Some(None) => return Mode::Full("unrun_groups_unreadable".to_string()),
+    };
     let Some(log) = test_log(&earlier.folder) else {
         return Mode::Full("log_missing".to_string());
     };
@@ -327,6 +369,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
         return Mode::Same {
             of: earlier.folder,
             failed,
+            unrun,
         };
     }
     let Some(from) = git(
@@ -340,7 +383,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
     ) else {
         return Mode::Full("earlier_head_unknown".to_string());
     };
-    let mut ancestry = Command::new("git");
+    let mut ancestry = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut ancestry);
     let ancestor = ancestry
         .args(["merge-base", "--is-ancestor", &from, &facts.head])
@@ -381,6 +424,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
         of: earlier.folder,
         failed,
         selection: chosen.selection,
+        unrun,
     }
 }
 
@@ -700,6 +744,29 @@ mod tests {
         assert_eq!(with_words(line, &[]), line);
     }
 
+    /// SPEC-20261208-rerun-runs-unrun-groups REQ-2: only names of the groups this tree defines,
+    /// each once and none empty, are readable.
+    #[test]
+    fn a_test_not_run_value_reads_only_as_group_names() {
+        assert_eq!(unrun_groups("slow"), Some(vec!["slow"]));
+        assert_eq!(unrun_groups("fast+slow"), Some(vec!["fast", "slow"]));
+        assert_eq!(
+            unrun_groups("scan+fast+slow"),
+            Some(vec!["scan", "fast", "slow"])
+        );
+        for bad in [
+            "",
+            "+",
+            "slow+",
+            "Slow",
+            "slow+nope",
+            "slow+slow",
+            "slow fast",
+        ] {
+            assert_eq!(unrun_groups(bad), None, "{bad:?}");
+        }
+    }
+
     fn test_step(args: &[&str]) -> Step {
         Step {
             label: "test".to_string(),
@@ -719,6 +786,7 @@ mod tests {
                 binary: "moai-cli::a".to_string(),
                 name: "t_b".to_string(),
             }],
+            unrun: Vec::new(),
         };
         let mut step = test_step(&[
             "nextest",

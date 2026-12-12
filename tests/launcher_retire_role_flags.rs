@@ -42,14 +42,34 @@ fn text(out: &Output) -> String {
     )
 }
 
-/// The launcher in `dir` with a clean environment; `home` is the HOME it sees.
+/// The launcher in `dir` with a clean environment; `home` is the HOME it sees. Windows reads the
+/// home directory from USERPROFILE ("home directory missing: USERPROFILE is not set"), so both
+/// name `home`.
 fn launcher(dir: &Path, home: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(common::MOAI_BIN);
     cmd.args(args)
         .current_dir(dir)
         .clean_env()
         .env("HOME", home)
+        .env("USERPROFILE", home)
         .env("ANTHROPIC_AUTH_TOKEN", "dummy-token-for-tests");
+    // clean_env() clears PATH, and the launcher refuses a launch whose PATH has no git on
+    // it ("git is not installed (not found on PATH)") — on Windows there is no POSIX-style
+    // default search path to fall back to, which is how the Windows check leg lost these
+    // dry runs (card C-913). Hand the child the machine's git directory, the same way the
+    // stub cases hand over their stub dir.
+    let git_dir = common::git::git_executable()
+        .parent()
+        .expect("the resolved git executable has a parent directory")
+        .to_path_buf();
+    cmd.env("PATH", git_dir);
+    if cfg!(windows) {
+        // Git's children need SystemRoot for their Winsock/crypto start-up (the card C-910
+        // lesson about Windows-essential variables); every other variable stays cleared.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            cmd.env("SystemRoot", root);
+        }
+    }
     cmd
 }
 
@@ -91,7 +111,9 @@ fn a_refused_form_says_why_and_names_no_old_word() {
     }
 }
 
-/// A `claude` stub that leaves a mark when it runs.
+/// A `claude` stub that leaves a mark when it runs. POSIX writes a sh script; Windows writes a
+/// `claude.cmd` that hands to a `claude.ps1`, because CreateProcess does not run an
+/// extensionless sh script (card C-910). A refused launch must never run either.
 fn write_stub(dir: &Path, mark: &Path) {
     #[cfg(unix)]
     {
@@ -101,11 +123,33 @@ fn write_stub(dir: &Path, mark: &Path) {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
     #[cfg(not(unix))]
-    let _ = (dir, mark);
+    {
+        let script = dir.join("claude.ps1");
+        fs::write(
+            &script,
+            format!(
+                "New-Item -ItemType File -Force -Path '{}' | Out-Null\n",
+                mark.display()
+            ),
+        )
+        .unwrap();
+        let cmd = dir.join("claude.cmd");
+        fs::write(
+            &cmd,
+            format!(
+                "@powershell -NoProfile -ExecutionPolicy Bypass -File \"{}\"\n",
+                script.display()
+            ),
+        )
+        .unwrap();
+    }
 }
 
 fn stub_path(stub: &Path) -> String {
-    format!("{}:/usr/bin:/bin", stub.display())
+    // The stub folder first; the platform tail (`common::git::path_env_with`) then carries the
+    // machine's git, and on Windows the `;` separator and the System32 folders cmd.exe needs
+    // to run the .cmd stub.
+    common::git::path_env_with(&[stub])
 }
 
 /// Every file and folder under `dir`, relative, sorted; `.git` is listed as one entry only

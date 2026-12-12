@@ -213,7 +213,8 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 39] = [
+const RESOLVER_CALLS: [(&str, &str); 40] = [
+    ("src/participation.rs", "state_file"),
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
     ("src/claim.rs", "journal_root_in"),
@@ -259,9 +260,10 @@ const RESOLVER_CALLS: [(&str, &str); 39] = [
 /// `RESOLVER_CALLS` does not hold, and one entry for each module that re-exports such a function
 /// under its name (D-1, D-2 of SPEC-20261201-home-scan-misses). Only the later rules count their
 /// uses, so the judgements of the earlier and the newer rules do not read this list.
-const LATER_RESOLVER_CALLS: [(&str, &str); 26] = [
+const LATER_RESOLVER_CALLS: [(&str, &str); 27] = [
     ("src/apply.rs", "receipt_path"),
     ("src/claim.rs", "journal_root"),
+    ("src/go_mcp.rs", "receipts_parent"),
     ("src/home_layout.rs", "rust_path"),
     ("src/home_layout.rs", "rust_path_in"),
     ("src/home_root.rs", "backup_root"),
@@ -5757,8 +5759,8 @@ fn the_repository_run_judges_the_remaining_rules_with_their_switch() {
 /// function has been read; a function that no class describes truthfully gets none, so its use
 /// stays a line that fails the run.
 const CALL_ROWS: &[Row] = &[
-    ("src/agent_install.rs", "apply_with_choices", 2, Class::Entry, "cli: agents-home-apply"),
-    ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_choices"),
+    ("src/agent_install.rs", "apply_with_replace", 2, Class::Entry, "cli: agents-home-apply"),
+    ("src/agent_install.rs", "new_receipt_dir", 1, Class::Under, "src/agent_install.rs::apply_with_replace"),
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
     ("src/agent_install.rs", "revert_in", 3, Class::Entry, "cli: agents-home-revert"),
     ("src/apply.rs", "before_bytes_path", 1, Class::Read, "finds the kept before bytes of a file and reads their link status; writes nothing"),
@@ -5772,6 +5774,10 @@ const CALL_ROWS: &[Row] = &[
     ("src/auto_update.rs", "write_pending", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
     ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
+    ("src/participation.rs", "read_with_bytes", 1, Class::Read, "reads the participation record; writes nothing"),
+    ("src/participation.rs", "record_shown", 1, Class::BestEffort, "remembers a shown failure; checks HOME and its caller ignores a refusal"),
+    ("src/participation.rs", "report", 1, Class::Read, "names the record path in the answer"),
+    ("src/participation.rs", "set", 1, Class::Under, "src/participation.rs::set"),
     ("src/gate_schedule.rs", "new_receipt_dir", 1, Class::Under, "src/gate_schedule.rs::apply"),
     ("src/gate_schedule.rs", "plan", 4, Class::Read, "plans the gate schedule and prints its enable and disable commands; writes nothing"),
     ("src/go_settings_clean.rs", "chosen_launcher", 1, Class::Read, "picks the launcher the settings should call; it may start it as `statusline --help` to try it and writes nothing itself"),
@@ -5779,8 +5785,8 @@ const CALL_ROWS: &[Row] = &[
     ("src/home_layout.rs", "rust_path_in", 1, Class::Resolver, "returns a path below the layout root"),
     ("src/home_root.rs", "backup_root", 1, Class::Resolver, "returns the backup folder, or refuses a HOME that cannot take one; writes nothing"),
     ("src/home_root.rs", "is_not_a_folder", 1, Class::Read, "reads the metadata of the state root; writes nothing"),
-    ("src/home_routing.rs", "apply_with", 1, Class::Entry, "cli: home-routing-apply"),
-    ("src/home_routing.rs", "new_receipt_dir", 2, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing.rs", "apply_with_replace", 1, Class::Entry, "cli: home-routing-apply"),
+    ("src/home_routing.rs", "new_receipt_dir", 2, Class::Under, "src/home_routing.rs::apply_with_replace"),
     ("src/home_routing.rs", "read_state", 1, Class::Read, "reads the routing state record; writes nothing"),
     ("src/home_routing.rs", "revert_in", 2, Class::Entry, "cli: home-routing-revert"),
     ("src/home_state_retire.rs", "apply", 2, Class::Entry, "cli: home-archive-apply"),
@@ -5842,7 +5848,6 @@ const CALL_ROWS: &[Row] = &[
     ("src/update.rs", "run_backup_then_replace", 1, Class::Under, "src/update.rs::apply_update_in"),
     // The callers in `src/recovery.rs` run under `recovery_apply`, after its own check.
     ("src/update.rs", "save_host_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/extra_skill.rs", "apply", 1, Class::Under, "src/update.rs::update_command_core"),
     ("src/update/switch.rs", "apply_for", 1, Class::Entry, "cli: update --confirm-switch"),
     ("src/update/switch.rs", "plan_for", 1, Class::Read, "previews the name switch; it may start the build's launcher with `--version` and writes nothing itself"),
     ("src/update/switch.rs", "revert", 1, Class::Entry, "cli: update --revert-switch"),
@@ -5899,7 +5904,7 @@ const LATER_CALL_ROWS: &[Row] = &[
     ("src/handoff.rs", "open_journal", 1, Class::Under, "src/claim.rs::open"),
     ("src/home_layout.rs", "rust_path", 1, Class::Resolver, "returns the path of a HOME item in this generation's layout"),
     ("src/home_routing/rules.rs", "plan_folder", 1, Class::Read, "plans the routing of one rules folder, naming the backup folder; writes nothing"),
-    ("src/home_routing/rules.rs", "remove_legacy_flow", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing/rules.rs", "remove_legacy_flow", 1, Class::Under, "src/home_routing.rs::apply_with_replace"),
     ("src/home_workdir.rs", "go_worktrees_root", 1, Class::Resolver, "returns the Go generation's worktrees folder below the state folder"),
     ("src/home_workdir.rs", "location_of", 2, Class::Read, "compares a path with the worktree folders of the HOME and the project; writes nothing"),
     ("src/home_workdir.rs", "projects_root", 1, Class::Resolver, "returns the projects folder of the state folder"),
@@ -6013,13 +6018,13 @@ const REMAINING_CALL_ROWS: &[Row] = &[
     ("src/home_routing/rules.rs", "read_rules_state", 2, Class::Read, "reads the link status of the routing state folder and the state file of a config folder; writes nothing"),
     ("src/home_routing/rules.rs", "recorded_legacy_flow_digests", 1, Class::Read, "lists the routing receipts and reads the flow rule digests they record; writes nothing"),
     // Only `apply_folder` calls it, and only `apply_with` calls that, after its own check.
-    ("src/home_routing/rules.rs", "remove_old_block", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing/rules.rs", "remove_old_block", 1, Class::Under, "src/home_routing.rs::apply_with_replace"),
     // Only `revert_in` calls it, after its own check.
     ("src/home_routing/rules.rs", "revert_entry", 1, Class::Under, "src/home_routing.rs::revert_in"),
     ("src/home_routing/rules.rs", "state_file", 1, Class::Resolver, "returns the state file path of a config folder; writes nothing"),
     // `write_rules_file` calls it under `apply_with`; `revert_entry` calls it too, under the
     // check of `revert_in`.
-    ("src/home_routing/rules.rs", "update_rules_state", 1, Class::Under, "src/home_routing.rs::apply_with"),
+    ("src/home_routing/rules.rs", "update_rules_state", 1, Class::Under, "src/home_routing.rs::apply_with_replace"),
 ];
 
 /// The join table of these rules: the home-function joins that may be on a HOME.
@@ -6076,12 +6081,13 @@ const METHOD_WRITE_EXCEPTIONS: &[HelperException] = &[];
 /// been read; an `Entry` note names its runtime check in `tests/home_write_cli.rs` as
 /// `cli: <command>`, or says why there is none as `no_runtime: <reason>`.
 const ROWS: &[Row] = &[
-    ("src/agent_install.rs", "apply_with_choices", 0, Class::Entry, "cli: agents-home-apply"),
+    ("src/agent_install.rs", "apply_with_replace", 0, Class::Entry, "cli: agents-home-apply"),
     ("src/agent_install.rs", "read_state", 1, Class::Read, "reads the agent state record; writes nothing"),
     ("src/agent_install.rs", "revert_in", 0, Class::Entry, "cli: agents-home-revert"),
     ("src/agent_install.rs", "state_root", 1, Class::Resolver, "returns the agents state root"),
     ("src/agents.rs", "agents_apply_amended_asking", 0, Class::Entry, "cli: agents-apply"),
     ("src/apply.rs", "check_switched_receipts", 0, Class::Entry, "cli: project-apply"),
+    ("src/apply.rs", "guard_recoverable_path", 1, Class::Read, "names the receipt store a switched layout keeps in HOME, to refuse a recovery path into it; writes nothing"),
     ("src/apply.rs", "receipts_dir", 1, Class::Resolver, "returns the project receipts folder through the layout"),
     // The background auto-update install (SPEC-20261204-auto-install-update): the hidden
     // auto-update-check command is the entry; `check` gates it with the off setting, the off
@@ -6105,6 +6111,7 @@ const ROWS: &[Row] = &[
     ("src/gate_schedule.rs", "plan", 1, Class::Read, "schedule preview; writes nothing"),
     ("src/gate_schedule.rs", "schedule_dir", 1, Class::Resolver, "returns the schedule folder"),
     ("src/github_templates.rs", "github_apply", 0, Class::Entry, "cli: github-apply"),
+    ("src/go_mcp.rs", "receipts_parent", 1, Class::Resolver, "returns the folder that holds a retire's receipts under the HOME state folder; writes nothing"),
     ("src/go_settings_clean.rs", "launcher_path", 1, Class::Resolver, "returns the launcher path"),
     ("src/go_settings_clean.rs", "launcher_shown", 2, Class::Read, "writes the launcher path as text; writes nothing"),
     ("src/home_install.rs", "registration_blocked", 1, Class::Read, "answers whether the ledger may register; writes nothing"),
@@ -6114,7 +6121,7 @@ const ROWS: &[Row] = &[
     ("src/home_retire.rs", "revert", 1, Class::WayOut, "go clean-up revert: renames the items back; same stops"),
     ("src/home_root.rs", "adopt_new", 2, Class::Resolver, "defines the HOME resolver; creates the folder only for a new HOME and checks that itself"),
     ("src/home_root.rs", "path", 1, Class::Resolver, "defines the HOME resolver; reads only"),
-    ("src/home_routing.rs", "apply_with", 0, Class::Entry, "cli: home-routing-apply"),
+    ("src/home_routing.rs", "apply_with_replace", 0, Class::Entry, "cli: home-routing-apply"),
     ("src/home_routing.rs", "new_receipt_dir", 1, Class::Resolver, "makes the receipt folder for the apply entries"),
     ("src/home_routing.rs", "read_state", 1, Class::Read, "reads the earlier block's state record; writes nothing"),
     ("src/home_routing.rs", "revert_in", 1, Class::Entry, "cli: home-routing-revert"),
@@ -6149,6 +6156,9 @@ const ROWS: &[Row] = &[
     ("src/key_vault.rs", "state_dir", 1, Class::Resolver, "returns the vault root; the key commands get their check at the command"),
     ("src/language.rs", "home_conversation", 1, Class::Read, "reads the recorded conversation language; writes nothing"),
     ("src/language.rs", "set_home_mode", 1, Class::Entry, "cli: language-set"),
+    ("src/participation.rs", "consent_wanted", 1, Class::Read, "whether the question is wanted: no answer recorded and a state folder exists; ask_consent asks through it and writes through src/participation.rs::set"),
+    ("src/participation.rs", "set", 1, Class::Entry, "cli: participation"),
+    ("src/participation.rs", "state_file", 1, Class::Resolver, "returns the participation record; set and record_shown call the check before writing"),
     ("src/layout.rs", "apply_cli", 0, Class::Entry, "cli: layout-apply"),
     ("src/ledger/folders.rs", "components", 2, Class::Resolver, "names the ledger folder chain for the folder walks"),
     ("src/ledger/folders.rs", "modes", 1, Class::Read, "reads the permission modes of the ledger folders; writes nothing"),
@@ -6167,6 +6177,7 @@ const ROWS: &[Row] = &[
     ("src/recovery.rs", "recovery_apply", 0, Class::Entry, "cli: recovery-apply"),
     ("src/reports_move.rs", "apply", 0, Class::Entry, "cli: reports-move-apply"),
     ("src/reports_move.rs", "plan", 3, Class::Read, "reports move preview; writes nothing"),
+    ("src/self_package.rs", "settle_steps", 1, Class::Entry, "cli: update, run as `moai --moai-reexeced update` from a binary outside a version folder; its first call is the HOME write check"),
     ("src/session.rs", "user_launcher", 1, Class::Read, "reads the user's launcher configuration; writes nothing"),
     ("src/session/machine_names.rs", "claim", 0, Class::Entry, "cli: cc -l"),
     ("src/session/machine_names.rs", "folder", 1, Class::Resolver, "returns the session names folder"),
@@ -6204,9 +6215,6 @@ const ROWS: &[Row] = &[
     ("src/update.rs", "known_good_copies", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update.rs", "refuse_backup_roots", 1, Class::Read, "refuses a link on the way to the backup and state folders; reads only"),
     ("src/update.rs", "resolve_host_receipt", 1, Class::Resolver, "finds the host receipt; reads only"),
-    ("src/update/extra_skill.rs", "known_good_copies", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/extra_skill.rs", "receipt_path", 1, Class::Under, "src/update.rs::apply_update_in"),
-    ("src/update/extra_skill.rs", "resolve_receipt", 1, Class::Under, "src/update.rs::apply_update_in"),
     ("src/update/run_receipt.rs", "write_record", 1, Class::Under, "src/update.rs::apply_update_in"),
     // Replaces the name-switch script, and puts the saved one back.
     ("src/update/switch.rs", "apply_for", 0, Class::Entry, "cli: update --confirm-switch"),

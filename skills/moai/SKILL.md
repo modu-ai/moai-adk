@@ -1,6 +1,6 @@
 ---
 name: moai
-description: Sets up and updates a project, then plans requirements, implements, verifies, audits, and syncs docs and work cards through one shared workflow.
+description: Sets up and updates a project, then plans requirements, implements, verifies, audits, and syncs docs and work cards through one shared workflow. Also takes every request for an artifact or an html report (아티팩트, html 보고서, HTML report) and renders it through one report reference.
 ---
 
 # MoAI
@@ -17,6 +17,7 @@ Claude Code loads the project's `CLAUDE.md` and the personal `CLAUDE.local.md` b
 
 `/moai project` picks PROJECT: detect a new or existing project, interview, record the detected tools, and offer the code map. `/moai agent` picks AGENT, which works through the cards one at a time as its route text says. `/moai leader` picks LEADER, which registers this window as the project's coordination window as its route text says. A request whose first word after the skill name is `agent` picks AGENT, and one whose first word is `leader` picks LEADER; `work` and `worker` are not route words, not even as an alias. These two words set a mode and are not commands: when text follows one of them, set the mode, run nothing from that text and say in one line, in the user's conversation language, that instructions come as a message (`flows/team-messages`). Any other request picks its route from the route table.
 A word of the request that is not a route, a dash option included, is request text and picks no route.
+A request for an artifact or an html report (아티팩트, html 보고서, HTML report), and every report moai writes, reads the `report/report.md` file of this skill's references folder first and builds the md record, the html file and the artifact as it says; it is no route of its own, so the route table is unchanged.
 Before a route takes, runs, audits or lands a card, read the flow reference, `flows/next-flow`.
 Before a session arms `/loop`, a cron task or a wakeup for the leader round, read `internal/loop`.
 Use the current host's native tools. Read this skill's own files (the route table and the chosen workflow) with the host's file-reading tool, not with a shell command such as `ls` or `cat`; keep the shell for `moai` and the project's own commands. Before the first `moai` command, run `moai --version`: when its first line is not the Rust signature `moai <version> (rust)` (a build from before the rename prints `moai-cli <version> (rust)`, the same signature under the earlier name) — another `moai` comes first on PATH, or none is installed — report the route as blocked, say that another `moai` is first on PATH, and stop; name no other command to run. For local generation and for applying managed files, use the internal MoAI execution contract: a plan digest plus a caller-supplied permission reference. The reference is not an authorization verifier; authorization stays with the host and the user.

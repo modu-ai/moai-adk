@@ -4,14 +4,16 @@
 
 mod common;
 use common::home::TempHome;
+#[cfg(unix)] // only the unix-only tests use these
 use common::{git, MOAI_BIN};
 use serde_json::{json, Value};
 use std::{
     fs,
-    path::{Path, PathBuf},
-    process::Command,
+    path::Path,
     time::{Duration, Instant},
 };
+#[cfg(unix)] // only the unix-only tests use these
+use std::{path::PathBuf, process::Command};
 
 const NOW: &str = "2026-11-21T05:00:00Z";
 
@@ -51,7 +53,7 @@ fn stub_lsof(dir: &Path, log: &Path, then: &str) {
 }
 
 fn plan(home: &TempHome, stub_dir: &Path, env: &[(&str, &str)]) -> Value {
-    let path = format!("{}:/usr/bin:/bin", stub_dir.display());
+    let path = common::git::path_env_with(&[stub_dir]);
     let mut c = home.command(&[
         "home-state-plan",
         "--home",
@@ -90,6 +92,8 @@ fn reads_proc() -> bool {
 
 /// REQ-1: the working-folder check asks only for the cwd descriptors (`-a -d cwd`) and the
 /// open-file check is the machine listing; each runs at most once per command, cheaply.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn the_cwd_check_asks_only_cwd_descriptors_and_the_open_check_the_machine_listing() {
     if reads_proc() {
@@ -215,6 +219,7 @@ fn a_stuck_lsof_is_stopped_and_the_check_reports_unavailable() {
 // ---------------------------------------------------------------------------
 
 /// A day from now: every fixture change is older than the default window.
+#[cfg(unix)] // only the unix-only tests use it
 fn later() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -226,6 +231,7 @@ fn later() -> u64 {
 /// A synthetic repository with two merged, clean, built worktrees `a` and `b` — the removal
 /// candidates of `worktree-gc-plan`/`apply` (the worktree_gc_apply fixture, reduced) — in a
 /// temporary folder only. Never this machine's real worktrees.
+#[cfg(unix)] // only the unix-only tests use it
 struct GcFixture {
     _dir: tempfile::TempDir,
     root: PathBuf,
@@ -233,9 +239,14 @@ struct GcFixture {
     wts: [PathBuf; 2],
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_fixture() -> GcFixture {
     let dir = tempfile::TempDir::new().unwrap();
-    let base = fs::canonicalize(dir.path()).unwrap();
+    // Windows `fs::canonicalize` hands back a verbatim `\\?\` path and git refuses the verbatim
+    // form as a command argument, so the fixture strips it (a no-op on unix).
+    let base = PathBuf::from(git::plain(
+        &fs::canonicalize(dir.path()).unwrap().to_string_lossy(),
+    ));
     let root = base.join("repo");
     let home = base.join("home");
     fs::create_dir_all(&root).unwrap();
@@ -288,7 +299,9 @@ fn gc_fixture() -> GcFixture {
         .unwrap();
         fs::write(p.join("target/debug/.cargo-lock"), "").unwrap();
         fs::write(p.join("target/debug/deps/lib.rlib"), vec![7u8; 4096]).unwrap();
-        wts[i] = fs::canonicalize(&p).unwrap();
+        // Re-canonicalized on purpose; the strip keeps it comparable with the paths the
+        // product lists (git spells plain paths) on Windows too.
+        wts[i] = PathBuf::from(git::plain(&fs::canonicalize(&p).unwrap().to_string_lossy()));
     }
     GcFixture {
         _dir: dir,
@@ -298,6 +311,7 @@ fn gc_fixture() -> GcFixture {
     }
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_run(fx: &GcFixture, args: &[String], stub_dir: Option<&Path>, env: &[(&str, &str)]) -> Value {
     let mut c = Command::new(MOAI_BIN);
     c.args(args)
@@ -306,7 +320,7 @@ fn gc_run(fx: &GcFixture, args: &[String], stub_dir: Option<&Path>, env: &[(&str
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null");
     if let Some(stub) = stub_dir {
-        c.env("PATH", format!("{}:/usr/bin:/bin", stub.display()));
+        c.env("PATH", common::git::path_env_with(&[stub]));
     }
     for (k, v) in env {
         c.env(k, v);
@@ -320,6 +334,7 @@ fn gc_run(fx: &GcFixture, args: &[String], stub_dir: Option<&Path>, env: &[(&str
     })
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_plan(fx: &GcFixture, now: u64, stub_dir: Option<&Path>, env: &[(&str, &str)]) -> Value {
     let args = [
         "worktree-gc-plan".to_string(),
@@ -334,6 +349,7 @@ fn gc_plan(fx: &GcFixture, now: u64, stub_dir: Option<&Path>, env: &[(&str, &str
     v["result"].clone()
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn gc_apply(
     fx: &GcFixture,
     now: u64,
@@ -358,6 +374,7 @@ fn gc_apply(
     v["result"].clone()
 }
 
+#[cfg(unix)] // only the unix-only tests use it
 fn entry<'a>(v: &'a Value, field: &str, name: &str) -> &'a Value {
     v[field]
         .as_array()
@@ -374,6 +391,8 @@ fn entry<'a>(v: &'a Value, field: &str, name: &str) -> &'a Value {
 /// B2: the re-check right before a deletion runs its own scan and never trusts the plan's
 /// snapshot. From the second scan on the table says a process is working inside `b`: the
 /// fresh read refuses `b`; a cached one would remove it.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn the_deletion_recheck_runs_its_own_scan() {
     if reads_proc() {
@@ -436,6 +455,8 @@ fn the_deletion_recheck_runs_its_own_scan() {
 
 /// B3: an `lsof` that does not answer within its time limit is stopped, the table is unknown,
 /// and the deletion re-check refuses — the worktree stays in place.
+// Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn an_lsof_cut_off_by_the_time_limit_refuses_the_removal() {
     if reads_proc() || !cfg!(debug_assertions) {
@@ -513,7 +534,7 @@ fn busy_after_the_first_read(stub: &Path, busy: &Path) {
 #[cfg(unix)]
 fn home_json(home: &TempHome, stub: &Path, args: &[&str]) -> Value {
     let mut c = home.command(args);
-    c.env("PATH", format!("{}:/usr/bin:/bin", stub.display()));
+    c.env("PATH", common::git::path_env_with(&[stub]));
     c.env(common::PROCESS_TABLE_SWITCH, "real");
     let out = c.output().unwrap();
     serde_json::from_slice(&out.stdout)

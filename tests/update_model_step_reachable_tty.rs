@@ -36,6 +36,16 @@ struct Fx {
     exe: PathBuf,
 }
 
+fn participation_off(home: &Path) {
+    let dir = moai_cli::home_root::path(home).join("config");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("participation.yaml"),
+        b"{\"participation\":{\"enabled\":false,\"shown\":[]}}\n",
+    )
+    .unwrap();
+}
+
 /// A temporary HOME whose state folder holds `versions/a/bin/moai-cli` with its package beside
 /// it (the release layout), after the installer's scripted `--confirm` has applied everything.
 fn installed_like_the_installer() -> Fx {
@@ -60,6 +70,7 @@ fn installed_like_the_installer() -> Fx {
         home,
         exe,
     };
+    participation_off(&fx.home);
     let preview = envelope(&piped(&fx, &["update"]));
     let digest = preview["plan_digest"].as_str().unwrap().to_string();
     let applied = envelope(&piped(&fx, &["update", "--confirm", &digest]));
@@ -73,7 +84,7 @@ fn installed_like_the_installer() -> Fx {
 fn base_command(fx: &Fx, program: &str) -> Command {
     let mut cmd = Command::new(program);
     cmd.clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

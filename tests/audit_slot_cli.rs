@@ -48,6 +48,11 @@ fn repo(files: &[(&str, &str)]) -> Repo {
     let root = base.join("repo");
     fs::create_dir_all(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
+    // The test's own git runs with `core.autocrlf=false`, but the binary's git reads the
+    // machine's config, where Git for Windows ships `autocrlf=true`: a file it checks out in a
+    // slot would then differ from the index for the test's `git status`. A repository-local
+    // value (shared by every worktree) makes both read the same.
+    git(&root, &["config", "core.autocrlf", "false"]);
     for (rel, text) in files {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -125,6 +130,16 @@ impl Repo {
         cmd.current_dir(&self.root)
             .args(args)
             .args(["--project", self.root.to_str().unwrap()]);
+        // The free-disk floor reads this machine's real disk, so a test that is not about
+        // the floor injects a floor of 0 and never depends on the host. A test about the
+        // floor passes its own `--min-free-percent`.
+        let adds_a_slot = matches!(
+            (op, args.first()),
+            ("audit-slot", Some(&"prep")) | ("worktree-slot", Some(&"ensure"))
+        );
+        if adds_a_slot && !args.contains(&"--min-free-percent") {
+            cmd.args(["--min-free-percent", "0"]);
+        }
         // `prep` and `done` name a holder; the tests act as one auditor unless they name another.
         if op == "audit-slot"
             && matches!(args.first(), Some(&"prep") | Some(&"done"))

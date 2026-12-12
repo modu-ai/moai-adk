@@ -1,61 +1,76 @@
 ---
 title: v3.x에서 v4.x로 마이그레이션
-description: 프로젝트와 홈 상태를 MoAI v3.x(Go 세대)에서 v4.x(이번 릴리스)로 옮겨 옵니다.
+description: 프로젝트와 홈 상태를 MoAI v3.x(Go 세대)에서 v4.x(Rust 세대)로 옮긴다.
 sidebar:
   order: 3
-source_blob: "ceb517e2974a7751a41b2a0a0fcc9d745e3c78b3"
+source_blob: "309e798625a66d1cb5cb8302dc9dfabca898bc71"
 ---
 
-MoAI에는 지금 두 세대가 있습니다. **Go 세대**(Go로 쓰인 v3.x, 저장소 `main` 브랜치의 릴리스 판)와 **Rust 세대**(Rust로 쓰인 v4.x, 이번 릴리스)가 둘 다 `moai`라는 이름의 명령어를 설치합니다. `moai --version`이 둘을 구별해 줍니다. v4.x 세대의 버전 줄은 `(rust)`로 끝납니다. 두 세대는 서로를 갱신하지 않으므로, 한 세대에서 다른 세대로 옮기는 머신은 이 페이지의 무버(mover) 명령어로 상태를 옮겨야 합니다.
+MoAI의 두 세대가 같은 이름의 명령 `moai`를 설치한다. **Go 세대**(v3.x. 공개된 최신 릴리스는 `v3.1.2`)와 **Rust 세대**(v4.x. 첫 v4 릴리스 전까지는 소스에서 빌드한다. [설치](/start/install/) 참고). `moai --version`이 둘을 구별한다 — v4 줄은 `(rust)`로 끝난다 — 그리고 두 세대는 서로를 갱신하지 않는다. 그러므로 세대를 옮기는 머신은 이 페이지의 무버(mover) 명령으로 상태를 함께 옮긴다.
+
+## v3가 있는 머신에 v4 설치하기
+
+PATH의 `moai`가 아직 v3라면, 새 설치가 v3에 가려지지 않게 막아 준다. 설치 스크립트(`install.sh`. Windows는 `install.ps1`)는 v4를 먼저 설치하고 링크한 다음, 셸이 처음 찾는 `moai`가 무엇인지 확인한다. v3이면 질문 두 개를 하고, 각 질문은 예가 무엇을 하는지 보여 준다. macOS와 Linux에서는 이 순서로 동작한다.
+
+1. **v4를 설치하고 링크한다.** v3의 아무것도 아직 바뀌지 않는다.
+2. **v3를 묻고, 멈춘다.** 첫 질문은 v3 파일(링크이면 그 뒤의 실제 파일), 그 파일로 아직 돌고 있는 v3 프로세스의 pid, 파일이 받을 이름을 보여 준다. 예이면 그 프로세스마다 종료 신호(SIGTERM)를 한 번 보내고 최대 10초 기다린다. SIGKILL은 절대 보내지 않는다. 그 뒤에도 살아 있는 프로세스는 이름만 남긴다. 다른 `moai` 프로그램과 설치 스크립트 자신은 건드리지 않는다.
+3. **스킬과 에이전트를 묻고, `~/.moai`를 백업한다.** 두 번째 질문은 스킬과 에이전트가 놓일 곳을 보여 주고 — 홈 상태 폴더에 아직 Go 세대 파일이 있으면 — 그 파일들이 옮겨질 날짜가 찍힌 백업 폴더도 보여 준다. 지워지는 것은 없다. 예이면 설치 스크립트가 `moai update --confirm-home <token>`으로 그 파일들을 옮긴 다음, `moai update --confirm <digest>`로 스킬과 에이전트를 설치한다. `--yes`는 두 질문에 모두 답한다.
+4. **v3 파일의 이름을 마지막에 바꾼다.** 첫 질문에 예이면 v3 파일의 이름이 자기 폴더 안에서 `moai.v3-backup-<UTC>`로 바뀐다. 링크는 링크만 바꾸고, 가리키던 파일은 제자리에 남는다. 설치 스크립트는 이름 바꾸기를 되돌리는 한 줄 명령을 출력하고, v4 `moai`가 이제 PATH에서 처음인지 알려 준다.
+
+각 질문은 따로 답한다. 첫 질문의 아니요는 v3 파일과 그 프로세스를 그대로 두고 정확한 `mv` 명령을 출력한다. 두 번째 질문의 아니요는 홈 폴더에 아무것도 쓰지 않고 직접 실행할 `moai update --confirm-home <token>`과 `moai update`를 출력한다. 물어볼 터미널이 없고 `--yes`도 없으면 둘 다 아니요로 처리한다. 설치 스크립트는 `sudo`를 쓰지 않고, 이미 있는 백업 이름을 덮어쓰지 않는다.
+
+Windows의 `install.ps1`에는 보낼 수 있는 정중한 정지 신호가 없으므로, 프로세스를 하나도 끝내지 않는다. 돌고 있는 파일은 이름이 바뀌어도 프로세스는 옮겨진 파일에서 계속 돈다. 순서도 다르다 — 스킬과 에이전트를 먼저 설치하고(같은 홈 백업 단계를 포함한다), 그다음 v3에 관한 질문 하나를 한다. 질문은 아직 돌고 있는 pid를 보여 주고, 예이면 파일 이름을 `moai.v3-backup-<UTC>.exe`로 바꾸고, 직접 실행할 `Stop-Process` 명령을 출력한다. 이 Windows 스크립트는 Windows에서 아직 실행된 적이 없다(`not_verified`).
+
+## v4의 `moai update`
+
+v4에서 `moai update`는 PATH에서 처음인 v3에 대해 같은 것을 제안한다. 그러나 정지 단계는 `moai update --confirm-go-aside <token>`을 붙였을 때만 적용된다. 토큰은 미리보기가 보여 준 것 그대로에 대한 다이제스트이므로, 미리보기 뒤에 시작된 프로세스가 있으면 토큰이 낡아서 다시 미리본다. 확인된 실행은 그 프로세스마다 SIGTERM을 한 번씩 보내고, 최대 10초 기다리고, 다른 신호는 보내지 않고, 아직 돌고 있는 프로세스는 이름을 남긴 다음, 파일 이름을 자기 폴더 안에서 `moai.v3-backup-<UTC>`로 바꾼다. 이 단계는 혼자 실행되고, 터미널 질문의 평범한 예는 절대 그것을 적용하지 않는다. Windows에서는 프로세스에 신호를 보내지 않는다. 프로젝트 폴더는 건드리지 않는다. 설치 스크립트가 프로젝트 폴더를 알지 못하기 때문이다. 각 프로젝트에서 `moai update`를 실행해 그 v3 `.moai/`를 옮긴다(계획이 먼저 오고, 아무것도 쓰지 않는다).
+
+## v3 안에서 갱신해도 v4는 오지 않는다
+
+v3의 `moai update`는 v4를 가져오지 않는다. v4 릴리스는 `--latest=false`로 게시되므로 Go 에디션의 업데이터는 자기 latest를 그대로 지키고, v3 안에서 갱신해서는 v4가 오지 않는다. v4는 새 설치로만 받는다.
+
+1. 설치 스크립트(`install.sh`. Windows는 `install.ps1`)를 실행한다. v4를 설치하고 링크한다.
+2. PATH에 있는 v3 파일에 대한 설치 스크립트의 질문에 답한다. 예이면 그 파일로 돌고 있는 v3 프로세스를 멈추고(SIGTERM) 파일 이름을 `moai.v3-backup-<UTC>`로 바꾼다. 두 단계는 위 절에서 설명한다.
+3. 각 프로젝트에서 `moai update`(또는 호스트 세션에서 `/moai update`)를 실행해 그 프로젝트의 v3 `.moai/`를 옮긴다(계획이 먼저 오고, 아무것도 쓰지 않는다).
 
 ## 상태 폴더 규칙
 
-일반 Rust 세대 명령어는 프로젝트 상태를 프로젝트의 `.moai/` 폴더에, 사용자 상태를 홈의 `.moai/` 폴더(`~/.moai/`)에 둡니다. `.moai/` 안에서 무언가를 바꾸기 전에 **마커**(어느 세대가 그 폴더를 소유하는지 기록해 둔 폴더 안의 작은 파일들)를 읽고, Rust라고 적혀 있을 때만 씁니다. 일반 명령어는 Go 세대의 `~/.moai/`에 절대 쓰지 않으므로, 아직 Go 상태가 있는 머신에서 Rust 세대 명령어를 실행해도 아무것도 바뀌지 않습니다. **무버**(아래 이전 명령어 중 하나로, 의도적으로 Go 세대 상태를 변환합니다)는 그 경계를 넘어 쓰고, 검사를 모두 통과한 다음에야 씁니다.
+일반 v4 명령은 프로젝트 상태를 프로젝트의 `.moai/` 폴더에, 사용자 상태를 `~/.moai/`에 둔다. `.moai/` 안에 쓰기 전에 **마커**(폴더 안에서 어느 세대가 소유하는지 기록한 작은 파일)를 읽고, Rust라고 말할 때만 쓴다. Go 세대 파일이 든 폴더, 멈춘 이동이 반쯤 남긴 폴더, 쓸 수 없는 폴더에 쓰려는 일반 명령은 거부하고 아무것도 쓰지 않는다. **무버**(아래의 마이그레이션 명령)는 그 줄을 일부러 넘는다. 그것도 검사가 통과한 뒤에만.
 
-## plan, apply, revert: 모든 무버가 따르는 패턴
+## 계획, 적용, 영수증, 되돌리기
 
-```mermaid
-flowchart TD
-    plan["Plan<br/>미리보기와 다이제스트를 출력하고<br/>아무것도 쓰지 않음"] --> read["여러분이 미리보기를<br/>경로별로 읽음"]
-    read --> apply["Apply<br/>다이제스트를 받아서<br/>바이트를 옮김"]
-    apply --> receipt["Receipt<br/>무엇이 옮겨졌는지 기록"]
-    receipt --> revert["Revert<br/>리시트에서<br/>모든 바이트를 되돌림"]
-```
+모든 무버는 하나의 패턴을 따른다. **계획** 단계는 미리보기를 출력한다 — 읽거나 옮기거나 다시 쓰는 모든 파일과, 각각이 어디로 가는지 — 거기에 **다이제스트**(그 미리보기에 대한 체크섬)를 더하고, 아무것도 쓰지 않는다. **적용** 단계는 그 다이제스트를 받아 바이트를 옮긴다. 다이제스트 없이는 거부하므로, 적용되는 것은 항상 미리본 것과 정확히 같다. 적용은 **영수증**(실제로 옮겨진 것의 기록, 백업 옆에 둠)을 쓰고, **되돌리기** 단계는 그 영수증을 읽어 모든 바이트를 제자리에 돌려 놓는다. 무버는 아무것도 지우지 않는다. 옮겨진 원본은 백업 폴더로 가고 거기에 남는다.
 
-모든 무버는 **plan → apply** 쌍입니다. plan 단계는 미리보기(읽거나 옮기거나 다시 쓰는 모든 파일과 각각이 어디로 가는지)와 **다이제스트**(그 미리보기 위의 체크섬)를 출력합니다. apply 단계는 plan의 다이제스트 없이는 실행을 거부하므로, 적용되는 것은 언제나 미리 본 것과 정확히 같습니다. apply는 **리시트**(실제로 무엇이 옮겨졌는지의 기록으로, 백업 옆에 둡니다)를 쓰고, revert 단계(대부분의 무버가 가지고 있고, 이동이 있을 때는 자기 plan이 먼저 옵니다)는 그 리시트를 읽어 모든 바이트를 되돌려 놓습니다. 무버는 아무것도 지우지 않습니다. 옮겨진 원본은 백업 폴더로 가고 그 자리에 남습니다.
-
-## 무버, 그룹별로
+## 무버
 
 ### 프로젝트 상태
-
-- `moai go-state-plan`, `moai go-state-apply`: 프로젝트의 Go 세대 `.moai/` 폴더를 옆의 백업(이름이 이미 있으면 `.moai-backup-<UTC>`, 아니면 `.moai-backup`)으로 미리 보고, 그다음 옮깁니다. `moai go-state-revert-plan`과 `moai go-state-revert`는 폴더 이동을 미리 보고 되돌립니다.
-- `moai go-residue-apply`, `moai go-residue-revert`: 고른 Go 세대 잔여물(`go-state-plan` 미리보기가 찾은, 두 세대가 모두 쓸 수 있는 파일)을 `.moai/backups/` 아래 백업으로 옮기고 되돌려 놓습니다. 고른 집합 밖의 것은 아무것도 옮기지 않습니다.
-- `moai go-hooks-plan`, `moai go-hooks-apply`, `moai go-hooks-revert`: Go 세대 프로젝트 **훅**(이전 설정이 호스트 설정에 넣어 둔 작은 스크립트로, 호스트가 정해진 시점에 실행합니다)을 이 세대의 훅 집합으로 바꾸고, 그 교체를 되돌립니다.
-- `moai go-settings-plan`, `moai go-settings-apply`, `moai go-settings-revert`: Go 세대 설정 키(Rust 세대가 읽지 않는, Go 세대가 쓴 설정 항목)를 프로젝트 설정에서 치우고, 그 정리를 되돌립니다.
+- `moai go-state-plan`, `moai go-state-apply`: 프로젝트의 Go 시대 `.moai/`를 옆의 백업(`.moai-backup`, 이름이 이미 있으면 `.moai-backup-<UTC>`)으로 미리 보고, 옮긴다. `moai go-state-revert-plan`과 `moai go-state-revert`는 폴더 이동을 미리 보고 되돌린다.
+- `moai go-residue-apply`, `moai go-residue-revert`: 골라진 Go 세대 잔여물(`go-state-plan` 미리보기가 찾은, 두 세대가 모두 쓸 수 있는 파일)을 `.moai/backups/` 아래 백업으로 옮기고 제자리에 돌려 놓는다. 골라진 집합 밖은 아무것도 옮기지 않는다.
+- `moai go-hooks-plan`, `moai go-hooks-apply`, `moai go-hooks-revert`: Go 시대 프로젝트 **훅**(오래된 설정이 호스트 설정에 쓴 작은 스크립트)을 이 세대의 집합으로 교체하고, 교체를 되돌린다.
+- `moai go-settings-plan`, `moai go-settings-apply`, `moai go-settings-revert`: 프로젝트 설정의 Go 시대 설정 키를 정리하고, 정리를 되돌린다.
 
 ### 홈 상태
-
-- `moai home-state-plan`, `moai home-state-apply`, `moai home-state-revert`: 홈의 Go 세대 `~/.moai/` 폴더 이동을 미리 보고, 옮기고, 되돌립니다.
-- `moai home-retire-plan`, `moai home-retire-apply`, `moai home-retire-revert`: `~/.moai`의 Go 항목을 은퇴시키고(Go 세대가 남겨 둔 것을 따로 치워 둡니다), 은퇴를 되돌립니다.
-- `moai home-archive-plan`, `moai home-archive-apply`, `moai home-archive-revert`: 이전 HOME 상태 폴더를 `~/.moai/archive` 아래로 보관하고, 보관을 되돌립니다.
-- `moai layout-plan`, `moai layout-apply`: 프로젝트별 저장소(프로젝트가 쌓아 두는 기록: 리시트, 포지(forge, MoAI의 GitHub 쪽)로 보낼 영속 메시지의 아웃박스, 그리고 세션이 예약한 작업의 클레임 저널)를 홈 레이아웃으로 옮깁니다. 복사하고, 복사본을 검증한 다음에 갈아끼웁니다. 원본은 지우지 않으므로, 이 옵트인을 실행하기 전까지 기본은 프로젝트 쪽입니다.
+- `moai home-state-plan`, `moai home-state-apply`, `moai home-state-revert`: 홈의 Go 시대 `~/.moai/`를 미리 보고, 옮기고, 되돌린다.
+- `moai home-retire-plan`, `moai home-retire-apply`, `moai home-retire-revert`: `~/.moai`의 Go 항목을 은퇴시키고(Go 세대가 남긴 것을 치워 둔다), 은퇴를 되돌린다.
+- `moai home-archive-plan`, `moai home-archive-apply`, `moai home-archive-revert`: 홈의 이전 상태 폴더를 `~/.moai/archive` 아래 보관하고, 보관을 되돌린다.
+- `moai layout-plan`, `moai layout-apply`: 프로젝트별 저장소(프로젝트가 쌓는 기록. 영수증, outbox, 클레임 저널)를 홈 레이아웃으로 옮긴다. 복사하고, 복사본을 검증하고, 그다음에 갈아탄다. 원본은 지워지지 않으므로, 이 옵트인이 실행되기 전까지는 프로젝트 쪽이 기본이다.
 
 ### 데이터
-
-- `moai migrate-plan`, `moai migrate-apply`: **테스트 HOME**(리허설 픽스처로 표시된, 직접 지정한 임시 홈 디렉터리)에서 Go MoAI 데이터를 이전합니다. 명령어는 실제 홈을 거부하므로 이전 리허설이 살아 있는 데이터를 건드릴 수 없고, 실제 홈에 대한 실행은 별도의 확인된 단계입니다.
-- `moai migrate-recovery-plan`, `moai migrate-recover`: 한 이전 apply가 만든 임포트를 미리 보고 제거합니다.
-- `moai skills-legacy`: 머신에서 발견한 레거시 `moai-*` 스킬 폴더를 나열합니다. 오래된 스킬 사본을 손으로 치울 수 있게 해 줍니다.
+- `moai migrate-plan`, `moai migrate-apply`: **테스트 HOME**(직접 준비한 임시 홈 디렉터리. 리허설 픽스처로 표시한다)에서 Go MoAI 데이터를 마이그레이션한다. 명령은 진짜 홈을 거부한다.
+- `moai migrate-recovery-plan`, `moai migrate-recover`: 한 번의 마이그레이션 적용이 만든 임포트를 미리 보고 지운다.
+- `moai skills-legacy`: 머신에서 찾은 옛 `moai-*` 스킬 폴더를 나열해, 손으로 정리할 수 있게 한다.
 
 ### 지침 파일
+**지침 파일**은 호스트가 세션 시작에 읽어 들이는 파일이다. `CLAUDE.md`, `AGENTS.md`와 그 로컬 짝.
 
-**지침 파일**은 호스트가 세션 시작 때 읽어 들이는 파일입니다: `CLAUDE.md`, `AGENTS.md`와 그 로컬 짝들.
+- `moai agents-merge-plan`, `moai agents-merge-apply`, `moai agents-merge-revert`: `AGENTS.local.md`를 `CLAUDE.local.md`로 합치고, 합침을 되돌린다.
+- `moai claude-md-plan`, `moai claude-md-apply`, `moai claude-md-revert`: 오래된 지침 파일과 그 안의 프로젝트 줄을 미리 보고, 새것으로 교체하고, 교체를 되돌린다.
 
-- `moai agents-merge-plan`, `moai agents-merge-apply`, `moai agents-merge-revert`: `AGENTS.local.md`를 `CLAUDE.local.md`로 머지하고, 그 머지를 되돌립니다.
-- `moai claude-md-plan`, `moai claude-md-apply`, `moai claude-md-revert`: 오래된 지침 파일과 그 안의 프로젝트 줄을 미리 보고, 새 파일로 교체하고, 교체를 되돌립니다.
+## 안전 노트
 
-## 안전하게 쓰기
+- 계획을 먼저 실행하고, 이름 붙은 모든 경로를 읽는다. 적용은 계획의 다이제스트에 묶여 있으므로, 대충 읽은 미리보기도 결국 적용되는 미리보기다.
+- 무버는 상태가 Go 세대 폴더일 때, 이전 이동이 중간에 멈춰 남았을 때, 폴더에 쓸 수 없을 때, 만질 경로가 링크일 때 쓰기를 거부한다. 첫 실패한 쓰기에서 멈춘다.
+- 모든 바이트가 보존된다. 이동은 백업으로 가고, 적용은 영수증을 기록하고, 되돌리기는 영수증에서 복원하고, 무버 자신은 아무것도 지우지 않는다.
+- 데이터 마이그레이션은 진짜 홈을 거부한다. 직접 준비한 테스트 HOME에서 리허설한다.
 
-- plan을 먼저 실행하고, 이름을 대는 모든 경로를 읽은 다음에 apply합니다. apply는 plan의 다이제스트에 묶여 있으므로, 대충 읽은 미리보기라도 결국 적용되는 것은 그 미리보기입니다.
-- 무버는 상태가 Go 세대 폴더일 때, 이전 이동이 중단된 채 남아 있을 때, 폴더에 쓸 수 없을 때 쓰기를 거부합니다. 손대려는 경로가 링크일 때도 거부하고, 첫 번째 실패한 쓰기에서 멈추지 그 다음으로 계속 진행하지 않습니다.
-- 모든 바이트를 보관합니다. 이동은 백업으로 가고, apply는 리시트를 기록하고, revert는 리시트에서 되살리며, 무버 자체는 아무것도 지우지 않습니다.
-- 데이터 이전은 실제 홈을 무조건 거부합니다. 여러분이 지정한 테스트 HOME 위에서 리허설합니다.
+**다음:** 옮길 상태의 계획 명령을 실행하고, 이름 붙은 모든 경로를 읽고, 그다음에 적용한다.

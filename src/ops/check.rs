@@ -44,11 +44,14 @@ enum Action {
     /// (with its path), `left` (with the reason it was not removed), `inherited` (with the
     /// reason) or `not_run`. The answer has one `summary` line of `key=value` words in a fixed
     /// order: `check-affected`, base, head, targets, scans, `selection=lane` (only a `--lane` run
-    /// writes it: its `summary.txt` is no receipt for a READY or REPAIRED note, a bare run is),
+    /// writes it: its `summary.txt` is no check result for a READY or REPAIRED note, a bare run is),
     /// `selection=card` (only a `--card` run that narrowed writes it; its `summary.txt` is a
-    /// receipt for a READY or REPAIRED note, and a `--card` run that fell back to the full set
+    /// check result for a READY or REPAIRED note, and a `--card` run that fell back to the full set
     /// writes the bare line) followed by `card_by=<reasons>` (the sorted `area:<name>`,
-    /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`),
+    /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`) and,
+    /// when the range holds a path the card set cannot narrow, `card_deferred=<reason>` (dependencies,
+    /// build-settings, common-settings, ledger-storage, permission or audit-floor: the landing's
+    /// wide check covers it),
     /// `test-threads=<n>` (the cap the
     /// `test` step ran with), the exit status of each step in the order they ran, then
     /// `result=PASS` when every status is 0 and `result=FAIL` otherwise. A run whose slot waited
@@ -60,11 +63,11 @@ enum Action {
     /// `.moai/project.yaml` (a heavy step each, in the declared order). When it declares none (no
     /// profile, one that cannot be read, or no `checks`) and no step failed, the result is
     /// `not_run`, never `PASS`: the line ends in `result=not_run`, the answer's `not_run.next`
-    /// says what to write in the profile, and the READY note gate takes no receipt from it.
+    /// says what to write in the profile, and the READY note gate takes no check result from it.
     /// The command exits 0 only when the summary says `result=PASS`; `result=FAIL` and
     /// `result=not_run` exit 1 with the same answer printed (`--list` has no result and exits 0).
     /// Writes the step logs,
-    /// `heavy-slot.log` and `summary.txt` (the summary line, whatever its result: the receipt
+    /// `heavy-slot.log` and `summary.txt` (the summary line, whatever its result: the check result
     /// `card note` reads before it keeps a READY or REPAIRED note of this head) under
     /// `<build folder>/check-affected-<head>` (or `--out`). The bare command
     /// selects the full set; `--lane` selects the precise lane set, a subset of it: a scan of
@@ -115,9 +118,11 @@ enum Action {
         /// (`limits.json` of the slot folder, 3 without one).
         #[arg(long)]
         max: Option<u32>,
-        /// The free disk space, in GB, a heavy build needs.
-        #[arg(long, default_value_t = 50)]
-        min_free_gb: u32,
+        /// The free disk space, in GB, a heavy build needs; without this flag the floor is the
+        /// `min_free_gb` of `limits.json` in the slot folder (50 without one), and the flag can
+        /// only raise it.
+        #[arg(long)]
+        min_free_gb: Option<u32>,
         /// Where the step logs go.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -140,7 +145,9 @@ enum Action {
         integration_ref: Option<String>,
         /// Run the full selection and read no earlier run: without this flag a run on a head
         /// whose earlier run failed re-runs only the tests that failed there (`rerun_of=` in the
-        /// summary), and a head that moved runs the diff's targets and the earlier failures.
+        /// summary), and a head that moved runs the diff's targets and the earlier failures. A
+        /// test group the earlier run never started (`test_not_run=` in its summary) is not
+        /// narrowed: it runs on the plain selection and the summary says `rerun_unrun=`.
         #[arg(long)]
         full: bool,
         /// Run every step even after one failed; the default stops before the first step that
@@ -158,7 +165,7 @@ enum Action {
     /// `PASS` or `FAIL`, and `FAIL` exits 1. The range is `<base>..<head>` and the checkout must
     /// be at the head with no modified tracked file, otherwise nothing runs. The ledger step
     /// runs under one heavy slot. The step logs go under `<build folder>/check-fast-<head>` (or
-    /// `--out`); no `summary.txt` is written, because only `check affected` writes the receipt
+    /// `--out`); no `summary.txt` is written, because only `check affected` writes the check result
     /// of a READY note.
     Fast {
         /// The range, `<base>..<head>`.
@@ -173,9 +180,11 @@ enum Action {
         /// (`limits.json` of the slot folder, 3 without one).
         #[arg(long)]
         max: Option<u32>,
-        /// The free disk space, in GB, a heavy build needs.
-        #[arg(long, default_value_t = 50)]
-        min_free_gb: u32,
+        /// The free disk space, in GB, a heavy build needs; without this flag the floor is the
+        /// `min_free_gb` of `limits.json` in the slot folder (50 without one), and the flag can
+        /// only raise it.
+        #[arg(long)]
+        min_free_gb: Option<u32>,
         /// Where the step logs go.
         #[arg(long)]
         out: Option<PathBuf>,
@@ -267,11 +276,26 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 integration_ref,
                 full,
             };
-            let answer = moai_cli::check_affected::run_with(&dir, &range, &opts, keep_going)?;
+            let mut answer = moai_cli::check_affected::run_with(&dir, &range, &opts, keep_going)?;
             // SPEC-20261124-ready-receipt-gate: the summary line is the receipt `card note` reads.
-            if let (Some(out), Some(summary)) = (answer["out"].as_str(), answer["summary"].as_str())
-            {
-                moai_cli::card::ready_receipt::write_summary(std::path::Path::new(out), summary)?;
+            let written = match (answer["out"].as_str(), answer["summary"].as_str()) {
+                (Some(out), Some(summary)) => {
+                    let out = std::path::PathBuf::from(out);
+                    moai_cli::card::ready_receipt::write_summary(&out, summary)?;
+                    Some((out, summary.to_string()))
+                }
+                _ => None,
+            };
+            // SPEC-20261206-batch-runner-row: the runner's own ledger row, which a batch asks for
+            // before it reuses the file. A row that cannot be written changes no result.
+            if let Some((out, summary)) = written {
+                let row = match moai_cli::ledger::command::resolve_home(None) {
+                    Ok(home) => {
+                        moai_cli::card::land::runner_row::record(&dir, &home, &out, &summary)
+                    }
+                    Err(why) => serde_json::json!({"written": false, "why": why}),
+                };
+                answer["runner_row"] = row;
             }
             Ok(answer)
         }

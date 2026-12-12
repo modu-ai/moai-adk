@@ -239,7 +239,7 @@ fn count_item(root: &Path, item: &Item) -> Counted {
 /// How many files git tracks under `rels` (the index is read; no file is). Zero when the project
 /// is not a git repository or git cannot answer.
 fn tracked_count(root: &Path, rels: &[&str]) -> u64 {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     cmd.args(["--no-optional-locks", "--literal-pathspecs", "-C"])
         .arg(root)
         .args(["ls-files", "-z", "--"])
@@ -702,8 +702,15 @@ mod tests {
         (tmp, root)
     }
 
-    /// The pid of a process that has finished: no live process has it now.
+    /// The pid of a process that has finished: no live process has it now. The child is
+    /// platform-selected (`true` does not exist on Windows).
     fn dead_pid() -> u32 {
+        #[cfg(windows)]
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        #[cfg(not(windows))]
         let mut child = std::process::Command::new("true").spawn().unwrap();
         let pid = child.id();
         child.wait().unwrap();
@@ -740,12 +747,34 @@ mod tests {
             "nothing was written: {err}"
         );
 
+        // Confirming a dead pid reads the process table, which Windows has no source for, so
+        // the dead-lock half runs on unix only; the Windows fail-closed answer is pinned by the
+        // cfg(windows) test below (decision 141).
+        #[cfg(unix)]
+        {
+            let dead = lock_item(&root, dead_pid());
+            let out = apply_items(&root, STAMP, std::slice::from_ref(&dead), "d", "ref").unwrap();
+            assert_eq!(out["state"], json!("committed"), "{out}");
+            assert!(fs::symlink_metadata(root.join(&dead.path)).is_err());
+            let archived = root.join(format!("{}/{}", area_rel(STAMP), dead.path));
+            assert!(archived.is_file());
+        }
+    }
+
+    /// Windows cannot confirm a dead pid, so the apply fail-closes: the lock is refused and
+    /// nothing is written, even for a pid whose process has already exited (decision 141).
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_dead_pid_lock_is_fail_closed_to_a_refusal() {
+        let (_tmp, root) = project();
         let dead = lock_item(&root, dead_pid());
-        let out = apply_items(&root, STAMP, std::slice::from_ref(&dead), "d", "ref").unwrap();
-        assert_eq!(out["state"], json!("committed"), "{out}");
-        assert!(fs::symlink_metadata(root.join(&dead.path)).is_err());
-        let archived = root.join(format!("{}/{}", area_rel(STAMP), dead.path));
-        assert!(archived.is_file());
+        let err = apply_items(&root, STAMP, std::slice::from_ref(&dead), "d", "ref").unwrap_err();
+        assert!(err.contains("refused"), "{err}");
+        assert!(root.join(&dead.path).is_file(), "the lock stays");
+        assert!(
+            fs::symlink_metadata(root.join(MOAI_DIR)).is_err(),
+            "nothing was written: {err}"
+        );
     }
 
     /// The receipt keeps one size limit: a receipt of exactly the limit is encoded, one byte

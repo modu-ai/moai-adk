@@ -44,9 +44,9 @@ created: 2026-11-20
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-4, REQ-10): none of the scoped files has an `OMP` word, a `/skill:moai` entry or a card or Issue number, apart from the named exceptions.
-  verify: `python3 -I .moai/specs/SPEC-20261120-guidance-sweep-core/check.py`
+  verify: manual: read the files under Scope; the one-time `check.py` of this folder was removed with the Python files (card C-843).
 - AC-2 (REQ-1, REQ-2, REQ-3, REQ-5, REQ-6, REQ-7, REQ-8, REQ-9, REQ-11): the new sentences are present, each once, in the file named for it.
-  verify: `python3 -I .moai/specs/SPEC-20261120-guidance-sweep-core/check.py --sentences`
+  verify: manual: read the file named for each sentence; the one-time `check.py --sentences` was removed with the Python files (card C-843).
 - AC-3 (REQ-3): the core rules file is under the cap its test names and keeps rules 3, 7 and 19 to 21.
   verify: `cargo test --locked --offline --test core_rules_2876`
 - AC-4 (REQ-12): the source manifest check passes.

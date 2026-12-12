@@ -338,7 +338,7 @@ fn plain_en(root: &Path) -> String {
 Project `demo` · tools: Rust.
 Checks: `moai check affected`.
 SPECs: `{state}/specs/` · cards: `moai card list`.
-Project scripts: `{state}/tools/`.
+New project scripts go in `{state}/tools/` (create it when it is missing).
 <!-- moai:managed:end id=moai-workflow -->
 "
     )

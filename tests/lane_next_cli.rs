@@ -326,8 +326,8 @@ fn an_external_pull_request_is_not_audited_by_a_lane() {
         "FIRST_TIMER",
         "NONE",
     ] {
-        let r = next(&json!({"tip_branch": "v2026.11.0",
-            "prs": [ext(50, assoc, "v2026.11.0", json!([]))]}));
+        let r = next(&json!({"tip_branch": "v4",
+            "prs": [ext(50, assoc, "v4", json!([]))]}));
         assert_eq!(r["next"], json!(null), "{assoc}: {r}");
         assert_eq!(
             r["waiting"][0]["reason"],
@@ -337,31 +337,31 @@ fn an_external_pull_request_is_not_audited_by_a_lane() {
         assert_eq!(r["waiting"][0]["number"], json!(50));
     }
     // A member's pull request into another branch than the integration branch.
-    let r = next(&json!({"tip_branch": "v2026.11.0",
+    let r = next(&json!({"tip_branch": "v4",
         "prs": [ext(51, "MEMBER", "main", json!([]))]}));
     assert_eq!(r["next"], json!(null), "{r}");
     assert_eq!(r["waiting"][0]["reason"], json!("external_pr"), "{r}");
     // Even with this lane's reservation on it, the audit is not run by the lane.
-    let r = next(&json!({"tip_branch": "v2026.11.0",
-        "prs": [ext(52, "NONE", "v2026.11.0", json!([audit_claim(1, LANE, &h('x'))]))]}));
+    let r = next(&json!({"tip_branch": "v4",
+        "prs": [ext(52, "NONE", "v4", json!([audit_claim(1, LANE, &h('x'))]))]}));
     assert_eq!(r["next"], json!(null), "{r}");
     // Members, owners and collaborators into the integration branch stay lane work, and so does
     // a pull request whose association, base or tip branch was not read.
     for assoc in ["OWNER", "MEMBER", "COLLABORATOR"] {
-        let r = next(&json!({"tip_branch": "v2026.11.0",
-            "prs": [ext(53, assoc, "v2026.11.0", json!([]))]}));
+        let r = next(&json!({"tip_branch": "v4",
+            "prs": [ext(53, assoc, "v4", json!([]))]}));
         assert_eq!(kind(&r), json!("reserve_audit"), "{assoc}: {r}");
         assert_eq!(r["waiting"], json!([]), "{assoc}: {r}");
     }
     let r = next(&json!({"prs": [ext(54, "", "", json!([]))]}));
     assert_eq!(kind(&r), json!("reserve_audit"), "{r}");
-    let r = next(&json!({"tip_branch": "v2026.11.0", "prs": [ext(58, "MEMBER", "", json!([]))]}));
+    let r = next(&json!({"tip_branch": "v4", "prs": [ext(58, "MEMBER", "", json!([]))]}));
     assert_eq!(kind(&r), json!("reserve_audit"), "no base read: {r}");
     let r = next(&json!({"prs": [ext(55, "MEMBER", "main", json!([]))]}));
     assert_eq!(kind(&r), json!("reserve_audit"), "no tip branch read: {r}");
     // An external pull request never hides the next lane task behind it.
-    let r = next(&json!({"tip_branch": "v2026.11.0", "prs": [
-        ext(56, "NONE", "v2026.11.0", json!([])),
+    let r = next(&json!({"tip_branch": "v4", "prs": [
+        ext(56, "NONE", "v4", json!([])),
         pr(57, &h('y'), Some("agent-29"), json!([])),
     ]}));
     assert_eq!(kind(&r), json!("reserve_audit"), "{r}");

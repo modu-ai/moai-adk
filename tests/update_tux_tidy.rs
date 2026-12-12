@@ -25,7 +25,6 @@ use tempfile::TempDir;
 
 /// The folder under HOME the operations tidy, named once through the product's constant.
 const MOAI: &str = moai_cli::home_root::MOAI_DIR;
-const SEARCH: &str = "/usr/bin:/bin";
 const LANGS: [Lang; 2] = [Lang::En, Lang::Ko];
 /// Wide enough that no sentence wraps: a content assertion is not about layout.
 const WIDE: usize = 1_000;
@@ -93,7 +92,25 @@ fn age(p: &Path) {
         }
     }
     let t = SystemTime::now() - Duration::from_secs(3 * 86_400);
-    fs::File::open(p).unwrap().set_modified(t).unwrap();
+    // A write handle cannot open a directory on Unix and a read handle cannot set the time on
+    // Windows, so each side takes the handle its platform opens.
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        fs::File::options()
+            .write(true)
+            .custom_flags(BACKUP_SEMANTICS)
+            .open(p)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(p).unwrap().set_modified(t).unwrap();
+    }
 }
 
 /// A HOME with the candidates `files` (a folder with one file of that many bytes) and `empty`
@@ -154,7 +171,7 @@ fn command(up: &Up, args: &[&str]) -> Value {
         .args(args)
         .arg("--json")
         .clean_env()
-        .env("PATH", SEARCH)
+        .env("PATH", common::git::path_env())
         .env("HOME", &up.home)
         .env("LC_ALL", "C")
         .current_dir(&up.home);
@@ -571,6 +588,31 @@ fn screen_preview_at_width_40_cuts_no_path_and_no_command() {
     }
 }
 
+// SPEC-20261208-star-notice AC-4 (REQ-4): the pick command is a step still to confirm, so the
+// up-to-date screen that names it ends with no notice; once the pick ran, it does.
+#[test]
+fn star_notice_waits_for_the_pick_of_the_tidy_step() {
+    const DOCS_URL: &str = "https://adk.mo.ai.kr";
+    let up = ready();
+    layer_applied(&up);
+    let p = preview(&up);
+    let mut without = p.clone();
+    without.as_object_mut().unwrap().remove("tidy");
+    moai_cli::update_tux::set_notice_language(Some("en"));
+    for lang in LANGS {
+        let clean = drawn(&up, &without, lang);
+        assert!(clean.contains(DOCS_URL), "fixture: {clean}");
+        let waiting = drawn(&up, &p, lang);
+        assert!(!waiting.contains(DOCS_URL), "{lang:?}: {waiting}");
+    }
+    let r = picked(&up, false, &["tmp-alpha", "tmp-beta", "rescue"]);
+    assert_eq!(r["tidy_result"]["state"], "committed", "fixture: {r}");
+    for lang in LANGS {
+        let out = drawn(&up, &r, lang);
+        assert!(out.contains(DOCS_URL), "{lang:?}: {out}");
+    }
+}
+
 // -------------------------------------------------------------------------- screen_result_
 
 // SPEC-20261128-home-tidy-update-step AC-9
@@ -796,7 +838,6 @@ fn screen_result_run_record_leaves_tidy_remaining_when_not_committed() {
     // built here from an edited result with no skill files in it, so nothing is read from disk.
     let mut edited = partial.clone();
     edited["result"] = Value::Null;
-    edited["extra_skills_result"] = Value::Null;
     edited["tidy_result"]["receipt"] = json!("not_written");
     let run = moai_cli::update::run_receipt::build(&skipping.home, &edited);
     assert!(names_tidy(&run["remaining"]), "{run}");
@@ -815,7 +856,7 @@ fn terminal(up: &Up, args: &[String]) -> String {
     let shown = Terminal::new(&up.exe)
         .args(["update"])
         .args(args)
-        .env("PATH", SEARCH)
+        .env("PATH", common::git::path_env())
         .env("HOME", &up.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")
@@ -1118,6 +1159,45 @@ fn a_plan_whose_scan_hits_its_limit_is_marked_partial() {
         "the reports candidate stays listed beside the limit: {plan}"
     );
     assert_eq!(plan["partial"], json!(true), "{plan}");
+    // SPEC-20261207-update-tidy-stable REQ-3, REQ-6: no digest, and `tidy-apply` refuses the
+    // partial walk before anything moves, whatever digest it is given.
+    assert!(plan["digest"].is_null(), "{plan}");
+    let picks = ["reports/p/day-0001.md".to_string()];
+    for confirm in [moai_cli::digest(b""), "sha256:anything".to_string()] {
+        let request = moai_cli::tidy::apply::Request {
+            picks: &picks,
+            confirm: &confirm,
+            permission: "tidy-stable test pick",
+        };
+        let refused = moai_cli::tidy::apply::apply(home, &opts, &request).unwrap_err();
+        assert!(refused.contains("partial"), "{refused}");
+        assert!(refused.contains("nothing applied"), "{refused}");
+    }
+    assert!(moai.join("reports/p/day-0001.md").exists());
+}
+
+// SPEC-20261207-update-tidy-stable AC-5 (REQ-5): a partial plan has no digest and no confirm
+// command, so the candidates it did reach are listed with the reason instead of a pick command.
+#[test]
+fn screen_preview_a_partial_plan_says_why_it_has_no_confirm_command() {
+    let up = ready();
+    let mut p = preview(&up);
+    p["tidy"]["partial"] = json!(true);
+    p["tidy"]["digest"] = json!(null);
+    p["tidy"].as_object_mut().unwrap().remove("confirm_with");
+    for lang in LANGS {
+        let reason = if lang == Lang::Ko {
+            "확인할 수 없어요"
+        } else {
+            "cannot be confirmed"
+        };
+        let out = drawn(&up, &p, lang);
+        assert!(out.contains(reason), "{lang:?}: no reason line:\n{out}");
+        assert!(
+            !out.contains("--confirm-tidy"),
+            "{lang:?}: a pick command for a partial plan:\n{out}"
+        );
+    }
 }
 
 // SPEC-20261204-update-progress-tidy AC-2 (REQ-4): the tidy row names a partial scan in both

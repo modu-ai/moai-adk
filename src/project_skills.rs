@@ -308,11 +308,14 @@ pub fn project_skill_plan(req: &ProjectSkillRequest) -> Result<ProjectSkillPlan>
         }
     }
     // The digest binds the project (its canonical path), the package and every entry, so a plan
-    // of one project or package cannot be applied to another (#2936 R9 S5c).
-    let root = req
-        .project_root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable".to_string())?;
+    // of one project or package cannot be applied to another (#2936 R9 S5c). The root is
+    // normalized once (verbatim prefix stripped) so the plan and the apply bind the same
+    // spelling on Windows.
+    let root = plain_windows_path(
+        &req.project_root
+            .canonicalize()
+            .map_err(|_| "project directory unavailable".to_string())?,
+    );
     let plan_digest = plan_digest_of(&root, &staged.digest, &entries, &warnings)?;
     Ok(ProjectSkillPlan {
         protocol_version: PROJECT_SKILL_SCHEMA_VERSION,
@@ -490,6 +493,39 @@ pub struct ProjectSkillRevertRequest {
     pub request_id: String,
 }
 
+/// Strips the Windows verbatim prefix that `fs::canonicalize` adds, once at the start:
+/// `\\?\UNC\server\share\…` becomes `\\server\share\…` and `\\?\C:\…` becomes `C:\…`.
+/// Everything else — every other spelling, any platform — comes back unchanged. The
+/// verbatim form is the same location spelled differently, but a canonicalized root fed
+/// into the rollback paths made `create_dir_all` fail on Windows (release run
+/// 48364982772); the plain form is what receipts record and what the folder calls see.
+fn plain_windows_path(path: &Path) -> PathBuf {
+    let Some(s) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    let plain = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s.to_string()
+    };
+    if plain == s {
+        path.to_path_buf()
+    } else {
+        PathBuf::from(plain)
+    }
+}
+
+/// The rollback folder name for one apply: the digest's hex head and the apply's
+/// nanosecond stamp. The digest's `sha256:` prefix is stripped — a colon in a path
+/// component is an alternate data stream on Windows and made `create_dir_all` fail with
+/// os error 267 (release run 48398445067).
+fn rollback_request_id(digest: &str, nanos: u128) -> String {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    format!("project-skill-{}-{nanos}", &hex[..hex.len().min(12)])
+}
+
 fn rollback_root(project_root: &Path) -> PathBuf {
     crate::state_root::path(project_root, "project-skill-rollback")
 }
@@ -547,10 +583,11 @@ fn apply_core(
             blocked.blocked_reason.as_deref().unwrap_or("blocked")
         ));
     }
-    let root = req
-        .project_root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable".to_string())?;
+    let root = plain_windows_path(
+        &req.project_root
+            .canonicalize()
+            .map_err(|_| "project directory unavailable".to_string())?,
+    );
     let staged = crate::update::stage_package(&req.source_dir)?;
     // The plan above read the package once and this staging reads it again; a package that
     // changed between the two is a stale plan, refused before the rollback folder exists.
@@ -561,10 +598,11 @@ fn apply_core(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let request_id = format!("project-skill-{}-{nanos}", &staged.digest[..12]);
+    let request_id = rollback_request_id(&staged.digest, nanos);
     let rollback_dir = rollback_root(&root).join(&request_id);
     let rollback_made = missing_dirs(&root, &rollback_dir);
-    fs::create_dir_all(&rollback_dir).map_err(|_| "rollback directory unavailable".to_string())?;
+    fs::create_dir_all(&rollback_dir)
+        .map_err(|e| format!("rollback directory unavailable: {e}"))?;
 
     let mut applied: Vec<AppliedCopy> = Vec::new();
     let step_failed =
@@ -768,12 +806,18 @@ pub fn project_skill_revert(req: &ProjectSkillRevertRequest) -> Result<Value> {
         || request_id.contains("..")
         || request_id.contains('/')
         || request_id.contains('\\')
+        // A colon in a path component is an alternate data stream on Windows; a
+        // receipt id carrying one would send the restore through the same shape the
+        // apply used to fail with (os error 267).
+        || request_id.contains(':')
     {
         return Err("invalid request id; refused".into());
     }
-    let root = project_root
-        .canonicalize()
-        .map_err(|_| "project directory unavailable".to_string())?;
+    let root = plain_windows_path(
+        &project_root
+            .canonicalize()
+            .map_err(|_| "project directory unavailable".to_string())?,
+    );
     // #2936 R9 S4: a rollback or skill folder that became a link, or a file, would send the
     // removal and the moves below outside the project; refuse before anything is read or moved.
     if let Some(why) = unsafe_parent(
@@ -1262,5 +1306,81 @@ mod tests {
         req.hosts = vec!["claude".into()];
         // apply without home: home reporting is skipped, apply still works.
         assert!(project_skill_apply(&req).is_ok());
+    }
+
+    /// SPEC-20261209-install-verbatim-path family: the Windows verbatim prefix that
+    /// `fs::canonicalize` adds (`\\?\C:\…`, `\\?\UNC\s\…`) is stripped once at the start,
+    /// so the rollback paths a canonicalized root feeds stay plain. Pure normalization,
+    /// pinned on every host; a path without either prefix moves not at all.
+    #[test]
+    fn plain_windows_path_strips_the_verbatim_prefixes_once_at_the_start() {
+        assert_eq!(
+            plain_windows_path(Path::new(r"\\?\C:\proj\.moai")).to_str(),
+            Some(r"C:\proj\.moai")
+        );
+        assert_eq!(
+            plain_windows_path(Path::new(r"\\?\UNC\srv\share\proj")).to_str(),
+            Some(r"\\srv\share\proj")
+        );
+        assert_eq!(
+            plain_windows_path(Path::new(r"C:\proj\.moai")).to_str(),
+            Some(r"C:\proj\.moai")
+        );
+        assert_eq!(
+            plain_windows_path(Path::new("/home/u/proj")).to_str(),
+            Some("/home/u/proj")
+        );
+    }
+
+    /// The rollback creation failure keeps the raw OS error in its message: on Windows
+    /// the verbatim root made `create_dir_all` fail and the swallowed error hid the
+    /// cause (release run 48364982772). A rollback folder without write permission
+    /// reproduces the failure deterministically; it stays a folder, so the earlier
+    /// blocked-host gate passes and the creation itself fails.
+    #[cfg(unix)]
+    #[test]
+    fn a_rollback_creation_failure_keeps_the_raw_os_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = tempfile::TempDir::new().unwrap();
+        let source = tempfile::TempDir::new().unwrap();
+        write_source(source.path());
+        let rollback_root = crate::state_root::path(project.path(), "project-skill-rollback");
+        fs::create_dir_all(&rollback_root).unwrap();
+        let mut perms = fs::metadata(&rollback_root).unwrap().permissions();
+        perms.set_mode(0o500);
+        fs::set_permissions(&rollback_root, perms).unwrap();
+        let req = request(project.path(), None, source.path(), true);
+        let err = project_skill_apply(&req).unwrap_err();
+        assert!(err.contains("rollback directory unavailable: "), "{err}");
+    }
+
+    /// The rollback folder name never carries the digest prefix colon: a colon in a
+    /// path component is an alternate data stream on Windows and made `create_dir_all`
+    /// fail with os error 267 (release run 48398445067, revealed by this card's
+    /// diagnostic). The id spells the digest's hex head only.
+    #[test]
+    fn rollback_request_id_never_carries_the_digest_prefix_colon() {
+        let id = rollback_request_id(
+            "sha256:abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+            1739,
+        );
+        assert!(id.starts_with("project-skill-"), "{id}");
+        assert!(!id.contains(':'), "{id}");
+        assert!(!id.contains('/'), "{id}");
+        assert!(!id.contains('\\'), "{id}");
+    }
+
+    /// A request id that carries a colon is refused on revert: restoring through it
+    /// would spell an alternate data stream path on Windows, the same shape the apply
+    /// used to fail with (os error 267).
+    #[test]
+    fn a_request_id_with_a_colon_is_refused_on_revert() {
+        let err = project_skill_revert(&ProjectSkillRevertRequest {
+            protocol_version: PROJECT_SKILL_SCHEMA_VERSION,
+            project_root: Path::new("/tmp/whatever").to_path_buf(),
+            request_id: "project-skill-sha256:abcdef-1".into(),
+        })
+        .unwrap_err();
+        assert!(err.contains("invalid request id"), "{err}");
     }
 }

@@ -428,10 +428,9 @@ fn update_preserves_user_edits_and_reports_conflict_per_file() {
         plan_action(&p3, "claude", "workflows/update.md"),
         "remove_blocked"
     );
-    assert_eq!(
-        plan_action(&p3, "claude", "workflows/new.md"),
-        "remove_blocked"
-    );
+    // SPEC-20261207-update-output D-4: a file the install record owns and nobody edited moves
+    // into the backup folder, so only the edited one stays blocked.
+    assert_eq!(plan_action(&p3, "claude", "workflows/new.md"), "remove");
     assert_eq!(plan_action(&p3, "claude", "SKILL.md"), "update");
     let r3 = apply_ok(&home, &stage3, &p3, p3["plan_digest"].as_str().unwrap());
     assert_eq!(r3["status"], json!("applied"));
@@ -446,8 +445,8 @@ fn update_preserves_user_edits_and_reports_conflict_per_file() {
         "dropped file kept"
     );
     assert!(
-        home.join(".claude/skills/moai/workflows/new.md").exists(),
-        "dropped file kept"
+        !home.join(".claude/skills/moai/workflows/new.md").exists(),
+        "the untouched dropped file moved into the backup folder"
     );
     assert_eq!(
         fs::read_to_string(home.join(".claude/skills/moai/SKILL.md")).unwrap(),
@@ -885,7 +884,7 @@ fn tux_piped(fx: &Tux, args: &[&str]) -> std::process::Output {
     let child = Command::new(&fx.exe)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .current_dir(&fx.home)
@@ -913,7 +912,7 @@ fn tux_envelope(out: &std::process::Output) -> Value {
 /// colour.
 fn terminal_env(mut t: common::pty::Terminal, fx: &Tux) -> common::pty::Terminal {
     t = t
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("HOME", &fx.home)
         .env("LC_ALL", "C")
         .env("TERM", "xterm-256color")

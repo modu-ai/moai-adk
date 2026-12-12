@@ -1,6 +1,6 @@
 # check-guard (C-97, SPEC-20261119-check-guard): a pull request cannot weaken the checks
 # that judge it. The protected path list lives in tools/protected_checks.json ON THE BASE
-# BRANCH; this job checks out the base commit and runs THAT copy of tools/check_guard.py,
+# BRANCH; this job checks out the base commit and runs the moai binary built from it,
 # so a PR never executes or reads its own copy of the rule (the audit-gate.yml precedent:
 # the gate is built from the base commit for the same reason).
 #
@@ -19,7 +19,7 @@ name: check-guard
 
 on:
   pull_request:
-    branches: [v2026.11.0]
+    branches: [v4]
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -71,6 +71,9 @@ jobs:
         run: |
           gh pr view "$PR_NUMBER" --repo "$REPO" --json body --jq '.body // ""' \
             > "$RUNNER_TEMP/check-guard-body.md"
+      - name: Build moai from the base commit
+        shell: bash
+        run: cargo build --locked --bin moai
       - name: check-guard (the base checkout's copy)
         shell: bash
         env:
@@ -78,9 +81,23 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
-          python3 tools/check_guard.py \
-            --list tools/protected_checks.json \
-            --files "$RUNNER_TEMP/check-guard-files.txt" \
-            --body "$RUNNER_TEMP/check-guard-body.md" \
-            --summary "$GITHUB_STEP_SUMMARY" \
+          args=(
+            --list tools/protected_checks.json
+            --files "$RUNNER_TEMP/check-guard-files.txt"
+            --body "$RUNNER_TEMP/check-guard-body.md"
+            --summary "$GITHUB_STEP_SUMMARY"
             --pr "$PR_NUMBER" --repo "$REPO" --label "self-modifying check"
+          )
+          # Both judges below come from the base checkout, never from the PR head. The binary
+          # built from the base is the judge when it has the command; a base from before the
+          # command existed (the first release that carries it) is judged by the checker file
+          # that base still holds. Neither present fails the check. A command that exists and
+          # refuses is a verdict, never a reason to try the file.
+          if ./target/debug/moai check-guard --help >/dev/null 2>&1; then
+            ./target/debug/moai check-guard "${args[@]}"
+          elif [ -f tools/check_guard.py ]; then
+            python3 tools/check_guard.py "${args[@]}"
+          else
+            echo "check-guard: the base has neither the moai check-guard command nor tools/check_guard.py; refusing to judge" >&2
+            exit 1
+          fi

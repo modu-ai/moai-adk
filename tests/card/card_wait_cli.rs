@@ -611,3 +611,390 @@ fn an_unknown_card_or_an_absent_ledger_is_refused_before_the_wait() {
     assert!(message.contains("ledger_unavailable"), "{message}");
     assert_eq!(w.home.snapshot(), before);
 }
+
+// --- `card wait --as reviewer`: the ledger event that `card submit` writes (and `card assign`
+// overwrites) calls the assigned session, with no message tool in between.
+
+const ME: &str = "11111111-2222-3333-4444-555555555555";
+const SOMEONE: &str = "66666666-7777-8888-9999-000000000000";
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+impl World {
+    /// A card that is in `review`, inserted whole, with the hand-back note `card submit` writes.
+    fn review_card(&self, id: i64, title: &str) {
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        w.conn()
+            .execute(
+                "INSERT INTO card (card_id, title, state, created_by, created_at, updated_at) \
+                 VALUES (?1, ?2, 'review', 'tester', 1, 2)",
+                rusqlite::params![id, title],
+            )
+            .unwrap();
+        drop(w);
+        self.note(
+            id,
+            "lane",
+            "local",
+            &format!("LANE-READY-INTEGRATION C-{id} head={HEAD}\nbase: {BASE}"),
+        );
+    }
+
+    /// `card assign C-n --auditor SESSION --by leader`: the write a submit's auto assignment shares.
+    fn assign(&self, card: &str, session: &str) -> Value {
+        let out = self
+            .home
+            .command(&[
+                "card",
+                "assign",
+                card,
+                "--auditor",
+                session,
+                "--by",
+                "leader",
+                "--project",
+                &self.project,
+            ])
+            .output()
+            .unwrap();
+        result(&out)
+    }
+
+    /// An event inserted with SQL, for a row a case needs without the command that writes it.
+    fn event(&self, key: &str, card: i64, kind: &str) {
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        w.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES (?1, 1, 'tester', ?2, ?3, '{}')",
+                rusqlite::params![key, card, kind],
+            )
+            .unwrap();
+    }
+
+    /// A verdict event of `word` (`pass` or `fail`) on `head`, as `card verdict` writes it for the
+    /// columns the leader's wait reads.
+    fn verdict(&self, key: &str, card: i64, word: &str, head: &str) {
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        let payload = json!({"verdict": word, "head": head}).to_string();
+        w.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES (?1, 1, 'reviewer-session', ?2, 'card.verdict', ?3)",
+                rusqlite::params![key, card, payload],
+            )
+            .unwrap();
+    }
+
+    /// A reservation of `card` in generation `generation` held by `holder`, released: an author.
+    fn held_once(&self, card: i64, generation: i64, holder: &str) {
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        w.conn()
+            .execute(
+                "INSERT INTO reservation (card_id, generation, holder, status, acquired_at, \
+                 lease_until, updated_at) VALUES (?1, ?2, ?3, 'released', 1, 2, 2)",
+                rusqlite::params![card, generation, holder],
+            )
+            .unwrap();
+    }
+
+    /// A landing event on `head`, as `card land` writes it for the columns the author's wait reads.
+    fn landing(&self, key: &str, card: i64, head: &str) {
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        let payload = json!({"head": head, "by": "leader"}).to_string();
+        w.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES (?1, 1, 'leader-session', ?2, 'card.landed', ?3)",
+                rusqlite::params![key, card, payload],
+            )
+            .unwrap();
+    }
+
+    /// `card wait --as author …` as the session `session`, run to its end.
+    fn wait_author(&self, session: &str, extra: &[&str]) -> Output {
+        let mut tail: Vec<&str> = vec!["--as", "author"];
+        tail.extend_from_slice(extra);
+        let args = self.wait_args(&tail);
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let child = self
+            .home
+            .command(&argv)
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start moai card wait --as author");
+        finish(child, Instant::now() + HARD_LIMIT)
+    }
+
+    /// `card wait --as leader …`, started without a session id: the leader's wait needs none.
+    fn spawn_leader(&self, extra: &[&str]) -> Child {
+        let mut tail: Vec<&str> = vec!["--as", "leader"];
+        tail.extend_from_slice(extra);
+        let args = self.wait_args(&tail);
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut cmd = self.home.command(&argv);
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start moai card wait --as leader")
+    }
+
+    /// `card wait --as reviewer …` as the session `session` (none: a host that gives no id).
+    fn spawn_reviewer(&self, session: Option<&str>, extra: &[&str]) -> Child {
+        let mut tail: Vec<&str> = vec!["--as", "reviewer"];
+        tail.extend_from_slice(extra);
+        let args = self.wait_args(&tail);
+        let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut cmd = self.home.command(&argv);
+        if let Some(s) = session {
+            cmd.env("CLAUDE_CODE_SESSION_ID", s);
+        }
+        cmd.stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start moai card wait --as reviewer")
+    }
+
+    /// [`World::spawn_reviewer`] run to its end.
+    fn wait_reviewer(&self, session: Option<&str>, extra: &[&str]) -> Output {
+        let child = self.spawn_reviewer(session, extra);
+        finish(child, Instant::now() + HARD_LIMIT)
+    }
+}
+
+#[test]
+fn an_assignment_to_the_caller_ends_a_reviewer_wait_and_one_to_someone_else_does_not() {
+    let w = world();
+    w.review_card(1, "reviewed");
+    w.review_card(2, "someone else's");
+    let started = Instant::now();
+    let mut child = w.spawn_reviewer(Some(ME), &["--timeout", "50s", "--every", "1s"]);
+    // The wait fixes its event mark when it starts, which cannot be seen from outside: it gets a
+    // head start, then an assignment to another session is written and the wait gets polls to
+    // ignore it before the assignment that names this session.
+    std::thread::sleep(Duration::from_millis(1500));
+    w.assign("C-2", SOMEONE);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "an assignment to another session must not end the wait"
+    );
+    w.assign("C-1", ME);
+    let out = finish(child, started + HARD_LIMIT);
+    let r = result(&out);
+    assert_eq!(r["action"], json!("wait"), "{r}");
+    assert_eq!(r["role"], json!("reviewer"), "{r}");
+    assert_eq!(r["session"], json!(ME), "{r}");
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(r["count"], json!(1), "{r}");
+    let got = &r["items"][0];
+    assert_eq!(got["card"], json!("C-1"), "{got}");
+    assert_eq!(got["kind"], json!("card.audit_assigned"), "{got}");
+    assert_eq!(got["auditor"], json!(ME), "{got}");
+    assert_eq!(
+        got["head"],
+        json!(HEAD),
+        "the head comes from the READY note: {got}"
+    );
+    assert_eq!(got["base"], json!(BASE), "{got}");
+    assert!(
+        got["event_id"].as_i64().unwrap() > r["mark"].as_i64().unwrap(),
+        "{r}"
+    );
+}
+
+#[test]
+fn since_zero_lists_the_open_assignments_and_a_verdict_or_a_newer_assignment_closes_one() {
+    let w = world();
+    w.review_card(1, "still open");
+    w.review_card(2, "already judged");
+    w.assign("C-1", ME);
+    w.assign("C-2", ME);
+    w.event("verdict-2", 2, "card.verdict");
+    let out = w.wait_reviewer(Some(ME), &["--since", "0", "--timeout", "50s"]);
+    let r = result(&out);
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    let cards: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["card"].as_str().unwrap())
+        .collect();
+    assert_eq!(cards, vec!["C-1"], "{r}");
+
+    // The newest assignment of a card is the one that counts: it moved to someone else.
+    w.assign("C-1", SOMEONE);
+    let out = w.wait_reviewer(Some(ME), &["--since", "0", "--timeout", "1s"]);
+    let r = result(&out);
+    assert_eq!(r["outcome"], json!("timeout"), "{r}");
+    assert_eq!(r["items"], json!([]), "{r}");
+    assert_eq!(r["count"], json!(0), "{r}");
+}
+
+#[test]
+fn a_pass_verdict_ends_the_leaders_wait_and_a_fail_or_a_card_not_in_review_does_not() {
+    let w = world();
+    w.review_card(1, "passes");
+    w.review_card(2, "fails");
+    let started = Instant::now();
+    let mut child = w.spawn_leader(&["--timeout", "50s", "--every", "1s"]);
+    // The wait fixes its event mark when it starts: it gets a head start, then a FAIL is written
+    // and the wait gets polls to ignore it before the PASS that joins the queue.
+    std::thread::sleep(Duration::from_millis(1500));
+    w.verdict("verdict-2", 2, "fail", HEAD);
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "a FAIL must not end the leader's wait"
+    );
+    w.verdict("verdict-1", 1, "pass", HEAD);
+    let out = finish(child, started + HARD_LIMIT);
+    let r = result(&out);
+    assert_eq!(r["action"], json!("wait"), "{r}");
+    assert_eq!(r["role"], json!("leader"), "{r}");
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(r["count"], json!(1), "{r}");
+    let got = &r["items"][0];
+    assert_eq!(got["card"], json!("C-1"), "{got}");
+    assert_eq!(got["kind"], json!("card.verdict"), "{got}");
+    assert_eq!(got["head"], json!(HEAD), "{got}");
+    assert!(
+        got["event_id"].as_i64().unwrap() > r["mark"].as_i64().unwrap(),
+        "{r}"
+    );
+}
+
+#[test]
+fn since_zero_lists_the_passes_waiting_and_a_newer_fail_or_a_reopen_takes_one_out() {
+    let w = world();
+    w.review_card(1, "waiting");
+    w.review_card(2, "failed after its pass");
+    w.review_card(3, "reopened after its pass");
+    w.verdict("v-1", 1, "pass", HEAD);
+    w.verdict("v-2a", 2, "pass", HEAD);
+    w.verdict("v-2b", 2, "fail", BASE);
+    w.verdict("v-3", 3, "pass", HEAD);
+    {
+        let wr = ledger::open_write(w.home.path(), "demo").unwrap();
+        wr.conn()
+            .execute("UPDATE card SET state = 'active' WHERE card_id = 3", [])
+            .unwrap();
+    }
+    let child = w.spawn_leader(&["--since", "0", "--timeout", "50s"]);
+    let out = finish(child, Instant::now() + HARD_LIMIT);
+    let r = result(&out);
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    let cards: Vec<&str> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["card"].as_str().unwrap())
+        .collect();
+    assert_eq!(cards, vec!["C-1"], "{r}");
+}
+
+#[test]
+fn a_reviewer_wait_needs_the_session_and_takes_no_card_name_or_unknown_role() {
+    let w = world();
+    w.review_card(1, "reviewed");
+    let out = w.wait_reviewer(None, &["--timeout", "5s"]);
+    let (_kind, message) = refusal(&out);
+    assert!(message.contains("CLAUDE_CODE_SESSION_ID"), "{message}");
+    // A card name belongs to the note wait: the command line refuses the mix before any read.
+    let out = w.wait_reviewer(Some(ME), &["--card", "C-1", "--timeout", "5s"]);
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+    // A role that does not exist is a usage error too.
+    let args = w.wait_args(&["--as", "manager", "--timeout", "5s"]);
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = w.home.command(&argv).output().unwrap();
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+}
+
+#[test]
+fn a_landing_or_a_verdict_on_a_card_the_caller_held_ends_an_author_wait_and_others_do_not() {
+    let w = world();
+    w.review_card(1, "mine");
+    w.review_card(2, "someone else's");
+    w.held_once(1, 1, ME);
+    w.held_once(2, 1, SOMEONE);
+    w.verdict("verdict-1", 1, "fail", HEAD);
+    w.verdict("verdict-2", 2, "pass", HEAD);
+    w.landing("landed-1", 1, BASE);
+    w.landing("landed-2", 2, BASE);
+    let out = w.wait_author(ME, &["--since", "0", "--timeout", "50s"]);
+    let r = result(&out);
+    assert_eq!(r["role"], json!("author"), "{r}");
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(r["count"], json!(2), "{r}");
+    let got: Vec<(String, String, Option<String>)> = r["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["card"].as_str().unwrap().to_string(),
+                i["kind"].as_str().unwrap().to_string(),
+                i["verdict"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("C-1".into(), "card.verdict".into(), Some("fail".into())),
+            ("C-1".into(), "card.landed".into(), None),
+        ],
+        "{r}"
+    );
+    assert_eq!(r["items"][1]["head"], json!(BASE), "{r}");
+}
+
+#[test]
+fn an_author_wait_returns_only_the_events_above_its_mark_and_an_empty_one_times_out() {
+    let w = world();
+    w.review_card(1, "mine");
+    w.held_once(1, 1, ME);
+    w.landing("landed-old", 1, BASE);
+    let first = w.wait_author(ME, &["--since", "0", "--timeout", "50s"]);
+    let first = result(&first);
+    let old_id = first["items"][0]["event_id"].as_i64().unwrap();
+    // The mark is a strict bound: a wait that starts at the first landing's id sees none of it.
+    let quiet = w.wait_author(ME, &["--since", &old_id.to_string(), "--timeout", "1s"]);
+    let quiet = result(&quiet);
+    assert_eq!(quiet["outcome"], json!("timeout"), "{quiet}");
+    assert_eq!(quiet["count"], json!(0), "{quiet}");
+    // A newer landing is the only item the same mark returns.
+    w.landing("landed-new", 1, HEAD);
+    let out = w.wait_author(ME, &["--since", &old_id.to_string(), "--timeout", "50s"]);
+    let r = result(&out);
+    assert_eq!(r["outcome"], json!("event"), "{r}");
+    assert_eq!(r["count"], json!(1), "{r}");
+    assert_eq!(r["items"][0]["head"], json!(HEAD), "{r}");
+}
+
+#[test]
+fn an_author_wait_needs_the_session_and_takes_no_card_name() {
+    let w = world();
+    w.review_card(1, "mine");
+    w.held_once(1, 1, ME);
+    let args = w.wait_args(&["--as", "author", "--timeout", "5s"]);
+    let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = w
+        .home
+        .command(&argv)
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .output()
+        .unwrap();
+    let (_kind, message) = refusal(&out);
+    assert!(message.contains("CLAUDE_CODE_SESSION_ID"), "{message}");
+    let out = w.wait_author(ME, &["--card", "C-1", "--timeout", "5s"]);
+    assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+}

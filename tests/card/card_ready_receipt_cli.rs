@@ -205,6 +205,59 @@ fn a_ready_and_a_repaired_note_with_a_pass_receipt_are_kept() {
     assert_eq!(w.note_count(&card), 2);
 }
 
+/// SPEC-20261208-rerun-runs-unrun-groups AC-5 (REQ-5): a note whose receipt continues a run that
+/// never started a test group is kept, and the answer's `warnings` name the group the receipt's
+/// `rerun_unrun` word leaves out; naming it takes the warning away.
+#[test]
+fn a_note_on_a_rerun_receipt_that_skipped_a_group_is_kept_with_a_warning() {
+    let w = World::new();
+    let card = w.new_card();
+    let earlier = w.home.path().join("earlier-run");
+    fs::create_dir_all(&earlier).unwrap();
+    fs::write(
+        earlier.join("summary.txt"),
+        "check-affected base=aaaaaaaaaaaa head=bbbbbbbbbbbb test=100 stopped_at=test_fast \
+         test_not_run=slow result=FAIL\n",
+    )
+    .unwrap();
+    let path = ready_receipt::write_receipt_based(&w.project, &w.head, &w.base);
+    let pass = fs::read_to_string(&path).unwrap();
+    let warnings_of = |text: &str| -> Vec<String> {
+        let line = text.lines().next().unwrap_or("");
+        let v: Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {text}"));
+        v["result"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_string())
+            .collect()
+    };
+    let with = |words: &str| {
+        pass.trim_end().replace(
+            " result=PASS",
+            &format!(" rerun_of={} {words}result=PASS", earlier.display()),
+        )
+    };
+    fs::write(&path, format!("{}\n", with(""))).unwrap();
+    let (ok, text) = w.note(&card, &w.ready(&card, &w.head));
+    assert!(ok, "{text}");
+    let warned = warnings_of(&text);
+    assert!(
+        warned
+            .iter()
+            .any(|s| s.starts_with("rerun_unrun_missing:") && s.contains("slow")),
+        "{warned:?}"
+    );
+    fs::write(&path, format!("{}\n", with("rerun_unrun=slow "))).unwrap();
+    let (ok, text) = w.note(&card, &w.repaired(&card, &w.head));
+    assert!(ok, "{text}");
+    let warned = warnings_of(&text);
+    assert!(
+        !warned.iter().any(|s| s.starts_with("rerun_")),
+        "{warned:?}"
+    );
+}
+
 #[test]
 fn a_ready_note_without_a_receipt_is_refused_with_the_way_out() {
     let w = World::new();

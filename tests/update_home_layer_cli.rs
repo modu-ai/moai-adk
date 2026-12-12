@@ -84,7 +84,7 @@ fn run(exe: &Path, home: &Path, args: &[&str]) -> Output {
         .clean_env()
         // `lsof` lives in /usr/sbin: with it out of reach the process table cannot be read and
         // the home part rightly moves nothing (see the unreadable-table test below).
-        .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+        .env("PATH", common::git::path_env_sbin())
         .env("HOME", home)
         .env("LC_ALL", "C")
         .current_dir(home)
@@ -516,7 +516,7 @@ fn update_home_with_an_unreadable_process_table_offers_nothing() {
         Command::new(&exe)
             .arg("update")
             .clean_env()
-            .env("PATH", "/usr/sbin:/usr/bin:/bin:/sbin")
+            .env("PATH", common::git::path_env_sbin())
             .env("HOME", &home)
             .env("LC_ALL", "C")
             .env("MOAI_TEST_PROCESS_CHECK", "unavailable")

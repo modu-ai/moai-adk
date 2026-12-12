@@ -43,8 +43,20 @@ const PUBLIC_FILES: &[&str] = &[
 /// sha256 of `LICENSE` (Apache-2.0, recognised by GitHub as `Apache-2.0`).
 const LICENSE_SHA256: &str = "955dae34deb3b002225a6e3fee61c7b7570b289a8a6957f78cf8cf4da2102707";
 
-/// URLs that may carry a query string (referral or sponsor codes). Exact match only.
-const ALLOWED_QUERY_URLS: &[&str] = &["https://z.ai/subscribe?ic=1NDV03BGWU"];
+/// URLs that may carry a query string (referral, sponsor, badge and chart parameters). Exact
+/// match only.
+const ALLOWED_QUERY_URLS: &[&str] = &[
+    "https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw",
+    "https://api.star-history.com/chart?repos=modu-ai/moai-adk&type=date&theme=dark&legend=top-left&sealed_token=9wFuBO5GMKxHZsaknxlIW3oypXLJlyW1qqq8T--aTRyfp6j9EK9KTR2vJvyAG8AKSs3Lindw7LUt-m-I6ysz9BoV6kdtrKlJYTViQAYR56A_3ie4ZVOqIw",
+    "https://img.shields.io/badge/Claude%20Code-D97757?style=flat",
+    "https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white",
+    "https://img.shields.io/badge/docs-adk.mo.ai.kr-08C?style=flat",
+    "https://img.shields.io/badge/license-Apache--2.0-08C?style=flat",
+    "https://img.shields.io/badge/macOS%20arm64%20%7C%20Linux%20x86__64%20%7C%20Windows%20x86__64-4493F8?style=flat",
+    "https://img.shields.io/github/stars/modu-ai/moai-adk?style=flat&label=%E2%98%85&color=08C",
+    "https://www.star-history.com/?type=date&repos=modu-ai%2Fmoai-adk",
+    "https://z.ai/subscribe?ic=1NDV03BGWU",
+];
 
 /// Decisions that are still on HOLD must stay visible as placeholders.
 const PLACEHOLDERS: &[(&str, &str)] = &[
@@ -64,9 +76,9 @@ const TIME_PROMISE_FILES: &[&str] = &[
 const BINARY_LINES: &[(&str, &[&str])] = &[
     (
         "README.md",
-        &["- RC1 implementation language: ", "| Command | "],
+        &["- Implementation language: ", "| Command | "],
     ),
-    ("README.ko.md", &["- RC1 구현 언어: ", "| 명령 | "]),
+    ("README.ko.md", &["- 구현 언어: ", "| 명령 | "]),
     // The in-scope list a vulnerability reporter reads.
     ("SECURITY.md", &["- the `moai"]),
 ];
@@ -570,8 +582,8 @@ fn version_mark() -> String {
 /// Does a backticked span quote the real `moai --version` signature, the shape
 /// `{prefix}<yearweek>.<build>{mark}` with `prefix = moai <head>.`? The shape is asserted
 /// instead of one build's numbers because build.rs sets the yearweek and the build number
-/// per build — a development build's build number ends with `-dev`, a release build's is
-/// bare — while the head comes from the tracked `HEADVER` file.
+/// per build — a development build's third part is `0-dev+<build>` (the earlier form ends with
+/// `-dev`), a release build's is bare — while the head comes from the tracked `HEADVER` file.
 fn quotes_the_signature_shape(span: &str, prefix: &str, mark: &str) -> bool {
     let Some(rest) = span.strip_prefix(prefix) else {
         return false;
@@ -585,8 +597,13 @@ fn quotes_the_signature_shape(span: &str, prefix: &str, mark: &str) -> bool {
     if yearweek.len() != 4 || !yearweek.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }
-    let build = build.strip_suffix("-dev").unwrap_or(build);
-    !build.is_empty() && build.bytes().all(|b| b.is_ascii_digit())
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    // A development build is `0-dev+<build>` (SPEC-20261208-headver-build-week), or in the
+    // earlier form `<build>-dev`; a release's third number is bare.
+    if let Some((third, plus)) = build.split_once("-dev+") {
+        return third == "0" && digits(plus);
+    }
+    digits(build.strip_suffix("-dev").unwrap_or(build))
 }
 
 /// The one line of a file that starts with `prefix`, or a failure naming the count.
@@ -686,6 +703,36 @@ fn readmes_link_each_other_and_keep_referral_link() {
     for text in [en, ko] {
         assert!(text.contains("https://z.ai/subscribe?ic=1NDV03BGWU"));
     }
+    // Every language of the README keeps the referral link and says that the link and its credit
+    // are used for moai-adk open-source development (user decision 2026-12-07).
+    for (rel, sentence) in [
+        (
+            "README.md",
+            "The referral link and the referral credit it earns are used for moai-adk open-source development.",
+        ),
+        (
+            "README.ko.md",
+            "이 레퍼럴 링크와 그로 얻는 레퍼럴 크레딧은 moai-adk 오픈소스 개발에 쓰입니다.",
+        ),
+        (
+            "README.ja.md",
+            "このリファラルリンクと、それで得られるリファラルクレジットは、moai-adk のオープンソース開発に使われます。",
+        ),
+        (
+            "README.zh.md",
+            "这个推荐链接以及由它获得的推荐奖励额度，都用于 moai-adk 的开源开发。",
+        ),
+    ] {
+        let text = read_rel(rel);
+        assert!(
+            text.contains("https://z.ai/subscribe?ic=1NDV03BGWU"),
+            "{rel}: the referral link is missing"
+        );
+        assert!(
+            text.contains(sentence),
+            "{rel}: the sentence that the referral link and credit fund open-source development is missing"
+        );
+    }
 }
 
 #[test]
@@ -696,11 +743,11 @@ fn readmes_name_every_binary() {
         for prefix in *prefixes {
             let mut line = one_line(rel, prefix);
             if prefix.starts_with('|') {
-                // Only the RC1 cell: the Go 3.x cell after it is also `moai`.
+                // Only the v4 cell: the Go 3.x cell after it is also `moai`.
                 line = line
                     .split('|')
                     .nth(2)
-                    .expect("the table row has an RC1 cell")
+                    .expect("the table row has a v4 cell")
                     .to_string();
             }
             for name in &names {
@@ -743,6 +790,79 @@ fn readmes_quote_the_version_signature() {
             );
         }
     }
+}
+
+/// SPEC-20261208-package-version-v4: the build script stamps the real HeadVer version, so the
+/// package carries the head alone, and the GitHub templates name the same value.
+#[test]
+fn package_version_is_the_head_alone() {
+    let want = format!("{}.0.0", version_head());
+    assert_eq!(package_version(), want, "Cargo.toml");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read_rel("templates/github/manifest.json"))
+            .expect("the templates manifest is JSON");
+    assert_eq!(manifest["template_version"], want.as_str());
+    let files = manifest["files"].as_array().expect("`files` is a list");
+    assert!(!files.is_empty(), "the templates manifest lists no file");
+    for file in files {
+        assert_eq!(
+            file["template_version"],
+            want.as_str(),
+            "{}",
+            file["template_path"]
+        );
+    }
+}
+
+/// SPEC-20261208-package-version-v4: the text that names the current product carries no label
+/// of the earlier release candidate. Lines that record it (preserved refs, approved SPECs) are
+/// not read here.
+#[test]
+fn current_product_text_carries_no_rc_label() {
+    let unlabelled = |what: &str, text: &str| {
+        assert!(
+            !text.contains("2026.11.0-rc") && !text.contains("RC1"),
+            "{what} still names the release candidate: {text}"
+        );
+    };
+    let profile_path = format!("{}/project.yaml", moai_cli::PROJECT_STATE_DIR);
+    let profile: serde_json::Value =
+        serde_json::from_str(&read_rel(&profile_path)).expect("the project profile is JSON");
+    let purpose = profile["purpose"].as_str().expect("`purpose`");
+    assert!(purpose.starts_with("MoAI ADK v4: "), "{purpose}");
+    unlabelled("the project purpose", purpose);
+
+    let scope = one_line("CLAUDE.md", "- Scope is ");
+    assert!(scope.contains("first v4 release"), "{scope}");
+    unlabelled("the scope rule", &scope);
+    assert_eq!(
+        one_line("CLAUDE.md", "Purpose: "),
+        format!("Purpose: {purpose}")
+    );
+    let rules = read_rel("CLAUDE.md");
+    let managed = rules
+        .split_once("## MoAI workflow (managed section)")
+        .expect("the managed section")
+        .1;
+    unlabelled("the managed section", managed);
+
+    let readme = read_rel(".github/moai/README.md");
+    let opening: Vec<&str> = readme
+        .lines()
+        .take_while(|line| !line.starts_with("## "))
+        .collect();
+    let opening = opening.join("\n");
+    assert!(
+        opening.contains("v4") && opening.contains("moai card"),
+        "{opening}"
+    );
+    unlabelled("the GitHub assets README opening", &opening);
+
+    let versioning = read_rel("skills/moai/references/internal/versioning.md");
+    assert!(
+        versioning.contains("(`2026.12.0-rc.1`)") && !versioning.contains("2026.11.0-rc"),
+        "the CalVer pre-release example"
+    );
 }
 
 #[test]

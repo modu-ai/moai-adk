@@ -49,10 +49,7 @@ fn ctx(platform_root: &Path) -> RunContext {
 /// credential, a nested-session marker, and the record path the stand-in writes to.
 fn parent_env(fixtures: &Path, record: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([
-        (
-            "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", fixtures.display()),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[fixtures])),
         ("HOME".to_string(), "/tmp".to_string()),
         ("ANTHROPIC_API_KEY".to_string(), SECRET.to_string()),
         ("CLAUDECODE".to_string(), "1".to_string()),
@@ -78,10 +75,7 @@ printf '%s' '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"s
 /// assert on the built argv without starting the run.
 fn standin_env(fixtures: &Path) -> BTreeMap<String, String> {
     BTreeMap::from([
-        (
-            "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", fixtures.display()),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[fixtures])),
         ("HOME".to_string(), "/tmp".to_string()),
     ])
 }
@@ -1163,11 +1157,15 @@ while [ ! -f {flag:?} ]; do sleep 0.05; done\nexit 0\n"
     fs::create_dir_all(&root).unwrap();
     let built = build(&audit_spec(), &ctx(&root), &parent_env(&fixtures, &record)).unwrap();
     let started = Instant::now();
-    let raw = run_with_limit(&built, tmp.path(), Duration::from_secs(1)).unwrap();
+    // The wall limit only has to outlast the stand-in's wait for the escapee's flag file, which
+    // includes a cold start of /usr/bin/python3 (a slow first run on a loaded CI runner). It
+    // stays under the escapee's 30 s sleep and the elapsed bound stays under it too, so a
+    // removed join bound still fails: the call would then last as long as the escapee.
+    let raw = run_with_limit(&built, tmp.path(), Duration::from_secs(20)).unwrap();
     let elapsed = started.elapsed();
     assert!(raw.success, "{}", raw.stderr);
     assert!(
-        elapsed < Duration::from_secs(6),
+        elapsed < Duration::from_secs(25),
         "the bounded join must abandon the pipe, not wait out the escapee: {elapsed:?}"
     );
 }
@@ -1194,11 +1192,12 @@ while [ ! -f {flag:?} ]; do sleep 0.05; done\nexit 0\n"
     fs::create_dir_all(&root).unwrap();
     let built = build(&audit_spec(), &ctx(&root), &parent_env(&fixtures, &record)).unwrap();
     let started = Instant::now();
-    let raw = run_with_limit(&built, tmp.path(), Duration::from_secs(1)).unwrap();
+    // Same limits as the case above: outlast the python3 cold start, stay under the 30 s sleep.
+    let raw = run_with_limit(&built, tmp.path(), Duration::from_secs(20)).unwrap();
     let elapsed = started.elapsed();
     assert!(raw.success, "{}", raw.stderr);
     assert!(
-        elapsed < Duration::from_secs(6),
+        elapsed < Duration::from_secs(25),
         "the bounded join must not wait out the escapee: {elapsed:?}"
     );
     assert!(

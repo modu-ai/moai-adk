@@ -39,11 +39,42 @@ fn commit(dir: &Path, message: &str) {
     );
 }
 
+/// Links the run's own git into `bin`, a folder that holds nothing else.
+#[cfg(unix)]
+fn link_run_git(bin: &Path) {
+    let path = std::env::var_os("PATH").expect("PATH");
+    let git = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|p| p.is_file())
+        .expect("a git on PATH");
+    fs::create_dir_all(bin).unwrap();
+    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
+}
+
+/// Git for Windows' `usr/bin` (its `sh.exe` and the tools a hook script calls), looked for above
+/// the folder of the run's git: that folder is `cmd` or `bin` of the install, one level below.
+/// `None` where there is no such install (every other host).
+#[cfg(windows)]
+fn git_for_windows_usr_bin() -> Option<PathBuf> {
+    common::git::git_executable()
+        .ancestors()
+        .skip(1)
+        .map(|dir| dir.join("usr").join("bin"))
+        .find(|dir| dir.join("sh.exe").is_file())
+}
+
+#[cfg(not(windows))]
+fn git_for_windows_usr_bin() -> Option<PathBuf> {
+    None
+}
+
 /// A repository with the branch `integ` recorded as the protected one and the hook installed.
 fn repo() -> Repo {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap().join("repo");
     fs::create_dir_all(&root).unwrap();
+    #[cfg(unix)]
+    link_run_git(&root.with_file_name("bin"));
     git(&root, &["init", "-q", "-b", "integ"]);
     fs::write(root.join("a.txt"), "a\n").unwrap();
     git(&root, &["add", "a.txt"]);
@@ -52,6 +83,10 @@ fn repo() -> Repo {
     git(&root, &["switch", "-q", "-c", "side"]);
     let hooks = root.join(".git/hooks");
     fs::create_dir_all(&hooks).unwrap();
+    // The product's own hook text on every host. git looks a hook up as `hooks/<name>` and, in
+    // a Windows build, `hooks/<name>.exe` (`find_hook`, `STRIP_EXTENSION`); it never consults
+    // `PATHEXT`, so a `.bat` beside it is never started. Git for Windows runs the extensionless
+    // script through its own `sh` (see `bare_path`).
     common::write_executable(&hooks.join("reference-transaction"), guard::hook_text());
     fs::create_dir_all(root.join(".git/moai")).unwrap();
     fs::write(
@@ -67,12 +102,29 @@ impl Repo {
         fs::read_to_string(self.root.join(".git").join(QUEUE)).ok()
     }
 
+    /// A search path with no `moai` on it and the run's own git first. `/usr/bin/git` alone is
+    /// the developer folder's git on macOS; the release runner's one queued a delete twice.
+    /// The platform tail keeps a git findable on Windows too, where the POSIX literal left
+    /// every spawn without one (card C-918): the run's git folder, the system folders, and
+    /// Git for Windows' own `usr/bin` — the hook is a POSIX script that git starts through
+    /// that folder's `sh` and that calls `cat`, `tr` and `mkdir` — and still no moai.
+    fn bare_path(&self) -> String {
+        if cfg!(unix) {
+            let bin = self.root.with_file_name("bin");
+            common::git::path_env_with(&[&bin])
+        } else if let Some(usr_bin) = git_for_windows_usr_bin() {
+            common::git::path_env_with(&[&usr_bin])
+        } else {
+            common::git::path_env()
+        }
+    }
+
     /// git with the hook on, no `moai` anywhere on the path: the queue part must not need it.
     fn try_git(&self, args: &[&str]) -> Output {
         common::git::command()
             .args(args)
             .current_dir(&self.root)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", self.bare_path())
             .env("HOME", &self.root)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -165,7 +217,7 @@ fn only_a_committed_branch_delete_queues_a_line() {
     let aborted = common::git::command()
         .args(["update-ref", "--stdin"])
         .current_dir(&r.root)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", r.bare_path())
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -307,6 +359,9 @@ fn a_cleanup_that_fails_after_taking_the_queue_puts_every_line_back() {
 // None of these tests sets `NOW_SEAM`: every worktree is seconds old, so a cleanup that waited for
 // the recent-change window or the empty-worktree guard would keep all of them.
 
+// The landing reads the real process scan, which needs lsof; Windows has none, so the scan is
+// unavailable there and every test of this module stays unix-only.
+#[cfg(unix)]
 mod real_clock {
     use super::{commit, git, Path, PathBuf, QUEUE};
     use crate::common::home::TempHome;

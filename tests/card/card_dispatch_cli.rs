@@ -172,7 +172,10 @@ fn a_card_goes_from_draft_to_taken_handed_over_and_released() {
     assert_eq!(ready["events"], json!(1));
 
     // Take: the holder is the session; the card's own scope is used; the answer carries what
-    // release and handoff need.
+    // release and handoff need. The worktree is an absolute path of the platform (`/w/a` has no
+    // drive on Windows, so it would not be absolute there) and is recorded as given.
+    let worktree = home.path().join("w").join("a");
+    let worktree = worktree.to_str().unwrap();
     let taken = result(&as_session(
         &home,
         S_A,
@@ -183,7 +186,7 @@ fn a_card_goes_from_draft_to_taken_handed_over_and_released() {
             "--lease-secs",
             "3600",
             "--worktree",
-            "/w/a",
+            worktree,
             "--branch",
             "issue/1-a",
             "--project",
@@ -196,7 +199,7 @@ fn a_card_goes_from_draft_to_taken_handed_over_and_released() {
     assert_eq!(r["holder"], json!(S_A));
     assert_eq!(r["status"], json!("held"));
     assert_eq!(r["write_scope"], json!(["src/a.rs"]));
-    assert_eq!(r["worktree"], json!("/w/a"));
+    assert_eq!(r["worktree"], json!(worktree));
     assert_eq!(r["branch"], json!("issue/1-a"));
     assert_eq!(
         r["lease_until"].as_i64().unwrap() - r["acquired_at"].as_i64().unwrap(),
@@ -998,12 +1001,14 @@ fn a_release_of_a_review_card_by_another_session_is_a_fence_refusal() {
     );
 }
 
-/// The holder starts `card release` and `card review` at the same moment, 100 times (two
+/// The holder starts `card release` and `card review` at the same moment, `ROUNDS` times (two
 /// processes per round, the one started first alternates). The state check of `release` runs
 /// inside its transaction, so exactly one of the two succeeds and no card is left in `review`
 /// with a reservation that was given back.
 #[test]
 fn a_hundred_release_and_review_races_never_strand_a_review_card() {
+    // A hundred rounds: the sample count is the race's detection power (the review asked the
+    // hundred back, note 14346), and the round count is also what the test's name says.
     const ROUNDS: usize = 100;
     let (home, project) = registered();
     let mut stranded = Vec::new();
@@ -1425,11 +1430,13 @@ fn reserved_scope(home: &TempHome, card_id: i64) -> Vec<String> {
 }
 
 /// Audit B1 of card C-53: `card take` without `--scope` and `card scope` start at the same
-/// moment, 100 times (two processes per round, the one started first alternates). Whenever
+/// moment, `ROUNDS` times (two processes per round, the one started first alternates). Whenever
 /// both succeed, `scope` committed first, so the reservation holds the card's new scope; a
 /// reservation that keeps the old scope while the card row holds the new one is counted.
 #[test]
 fn a_hundred_take_and_scope_races_never_reserve_a_scope_the_card_no_longer_has() {
+    // A hundred rounds: the sample count is the race's detection power (the review asked the
+    // hundred back, note 14346), and the round count is also what the test's name says.
     const ROUNDS: usize = 100;
     let (home, project) = registered();
     let mut split = Vec::new();

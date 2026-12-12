@@ -216,7 +216,7 @@ fn installed() -> Installed {
 fn run(home: &TempHome, exe: &Path, args: &[&str], stdin: Option<&str>) -> Output {
     let mut child = home
         .command_for(exe, args)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home.path())
         .stdin(Stdio::piped())
@@ -736,16 +736,24 @@ fn legacy_key(home: &TempHome) {
 }
 
 fn git(home: &TempHome, dir: &Path, args: &[&str]) {
+    // No automatic maintenance or gc: git runs it detached after a commit, and its
+    // `.git/objects/maintenance.lock` would show up as a HOME change in the strict comparisons.
     let mut all = vec![
         "-c",
         "user.name=test",
         "-c",
         "user.email=test@example.invalid",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "gc.autoDetach=false",
     ];
     all.extend_from_slice(args);
     let out = home
         .command_for("git", &all)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .current_dir(dir)
@@ -770,6 +778,10 @@ fn claim_project(home: &TempHome) -> PathBuf {
     )
     .unwrap();
     git(home, &project, &["init", "-q", "-b", "main"]);
+    // Kept in the repository's own config too, so a git the command under test starts runs no
+    // maintenance either.
+    git(home, &project, &["config", "maintenance.auto", "false"]);
+    git(home, &project, &["config", "gc.auto", "0"]);
     git(
         home,
         &project,
@@ -1167,6 +1179,84 @@ fn refused_home(name: &str, make: Fixture) -> TempHome {
     home
 }
 
+/// What differs between two snapshots of the HOME, in words: the entries that are new, the ones
+/// that are gone, and for an entry in both what changed (kind, length, bytes or modification
+/// time), at most five of each. A run that failed on "HOME changed" with no new entry once left
+/// nothing to read (a release Linux run); this names the entry and the field.
+fn home_changes(before: &[common::home::Entry], after: &[common::home::Entry]) -> String {
+    let find = |list: &'_ [common::home::Entry], path: &str| -> Option<common::home::Entry> {
+        list.iter().find(|e| e.path == path).cloned()
+    };
+    let new: Vec<&str> = after
+        .iter()
+        .filter(|e| find(before, &e.path).is_none())
+        .map(|e| e.path.as_str())
+        .take(5)
+        .collect();
+    let gone: Vec<&str> = before
+        .iter()
+        .filter(|e| find(after, &e.path).is_none())
+        .map(|e| e.path.as_str())
+        .take(5)
+        .collect();
+    let changed: Vec<String> = after
+        .iter()
+        .filter_map(|now| {
+            let was = find(before, &now.path)?;
+            let mut fields = Vec::new();
+            if was.kind != now.kind {
+                fields.push(format!("kind {} -> {}", was.kind, now.kind));
+            }
+            if was.len != now.len {
+                fields.push(format!("len {} -> {}", was.len, now.len));
+            }
+            if was.bytes != now.bytes {
+                fields.push("bytes".to_string());
+            }
+            if was.mtime_ns != now.mtime_ns {
+                fields.push("mtime".to_string());
+            }
+            (!fields.is_empty()).then(|| format!("{} ({})", now.path, fields.join(", ")))
+        })
+        .take(5)
+        .collect();
+    format!("new entries {new:?}, gone {gone:?}, changed {changed:?}")
+}
+
+/// The words of a "HOME changed" failure name the entry and the field, also when no entry is new.
+#[test]
+fn home_changes_names_the_entry_and_the_field() {
+    let entry = |path: &str, kind: &'static str, len: u64, mtime_ns: u128, bytes: &[u8]| {
+        common::home::Entry {
+            path: path.to_string(),
+            kind,
+            len,
+            mtime_ns,
+            bytes: bytes.to_vec(),
+        }
+    };
+    let before = vec![
+        entry("work", "dir", 64, 1, b""),
+        entry("work/a", "file", 1, 1, b"x"),
+        entry("gone", "file", 0, 1, b""),
+    ];
+    let after = vec![
+        entry("work", "dir", 64, 2, b""),
+        entry("work/a", "file", 2, 1, b"xy"),
+        entry("fresh", "file", 0, 1, b""),
+    ];
+    let said = home_changes(&before, &after);
+    assert!(said.contains(r#"new entries ["fresh"]"#), "{said}");
+    assert!(said.contains(r#"gone ["gone"]"#), "{said}");
+    assert!(said.contains("work (mtime)"), "{said}");
+    assert!(said.contains("work/a (len 1 -> 2, bytes)"), "{said}");
+    // The same snapshot names nothing.
+    assert_eq!(
+        home_changes(&before, &before),
+        r#"new entries [], gone [], changed []"#
+    );
+}
+
 /// What is wrong with the answer of a command that had to refuse, one line each.
 fn refusal_problems(
     home: &TempHome,
@@ -1184,14 +1274,15 @@ fn refusal_problems(
     }
     let after = home.snapshot();
     if after != before {
-        let had: Vec<&str> = before.iter().map(|e| e.path.as_str()).collect();
-        let new: Vec<&str> = after
-            .iter()
-            .map(|e| e.path.as_str())
-            .filter(|p| !had.contains(p))
-            .take(3)
-            .collect();
-        problems.push(format!("HOME changed, new entries {new:?}"));
+        // Whether the HOME is still changing after the command ended tells a writer that
+        // outlives it (a git child of the fixture) from the command's own write.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let later = home.snapshot();
+        problems.push(format!(
+            "HOME changed, {}; still changing half a second later: {}",
+            home_changes(before, &after),
+            later != after
+        ));
     }
     problems
 }
@@ -1472,7 +1563,7 @@ fn committed_repo(home: &TempHome, repo: &Path, files: &[(String, &str)]) {
 fn head_of(home: &TempHome, repo: &Path) -> String {
     let out = home
         .command_for("git", &["rev-parse", "HEAD"])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .current_dir(repo)
         .output()
         .unwrap();
@@ -2762,7 +2853,7 @@ impl Case {
 
     fn command(&self, home: &TempHome, exe: &Path, args: &[&str]) -> std::process::Command {
         let mut cmd = home.command_for(exe, args);
-        cmd.env("PATH", "/usr/bin:/bin")
+        cmd.env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .envs(self.envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .current_dir(&self.cwd);
@@ -2912,10 +3003,7 @@ fn stub_host(case: &mut Case, project: PathBuf) {
         "#!/bin/sh\nprintf started > \"$MOAI_TEST_HOST_MARKER\"\nexit 0\n",
     );
     case.envs.extend([
-        (
-            "PATH".to_string(),
-            format!("{}:/usr/bin:/bin", bin.display()),
-        ),
+        ("PATH".to_string(), common::git::path_env_with(&[&bin])),
         (
             "MOAI_TEST_HOST_MARKER".to_string(),
             project.join("host-started").display().to_string(),
@@ -3386,9 +3474,21 @@ fn ready_slice4_row(label: &str, home: &TempHome, package: &Installed) -> Result
                 "the host did not start",
             )?;
             let names = moai_cli::home_workdir::root(home.path()).join("session-names");
+            // SPEC-20261210-launcher-name-ownership REQ-4: one claimed name leaves two files in
+            // the folder — the `.live` lock and the `.owner` record — so the folder entry count
+            // for one claimed session is two, not one.
+            let entries: Vec<String> = match fs::read_dir(&names) {
+                Ok(d) => d
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
+            let locks = entries.iter().filter(|e| e.ends_with(".live")).count();
+            let records = entries.iter().filter(|e| e.ends_with(".owner")).count();
             expect(
-                fs::read_dir(names).map(|d| d.count()).unwrap_or(0) == 1,
-                "no machine name lock",
+                locks == 1 && records == 1,
+                &format!("no machine name lock (locks {locks}, records {records}: {entries:?})"),
             )
         }
         _ => {
@@ -3446,7 +3546,7 @@ fn hook_project(home: &TempHome) -> (TempDir, PathBuf) {
 fn dispatch(home: &TempHome, project: &Path, event: &str, input: &Value) -> Output {
     let mut child = home
         .command(&["hook-dispatch", "--host", "claude", "--event", event])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
         .current_dir(project)
@@ -4087,7 +4187,25 @@ fn tidy_home() -> TempHome {
     // Children first, so a folder keeps its age.
     for rel in ["cache/v1/bin", "cache/v1", "cache"] {
         let at = home.path().join(MOAI_DIR).join(rel);
-        fs::File::open(at).unwrap().set_modified(past).unwrap();
+        // A write handle cannot open a directory on Unix and a read handle cannot set the time
+        // on Windows, so each side takes the handle its platform opens.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS lets Windows open a directory.
+            const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            fs::File::options()
+                .write(true)
+                .custom_flags(BACKUP_SEMANTICS)
+                .open(&at)
+                .unwrap()
+                .set_modified(past)
+                .unwrap();
+        }
+        #[cfg(not(windows))]
+        {
+            fs::File::open(&at).unwrap().set_modified(past).unwrap();
+        }
     }
     home
 }

@@ -17,15 +17,19 @@
 #
 # <state home> is the `home_state_root` that `moai install-inspect` reports, so the one
 # rule for it lives in the binary, not here. The shell configuration and PATH are
-# never edited, and an existing Go-edition `moai` is never touched: the script prints what to
-# run next instead. POSIX sh, so it runs under `sh` and `bash` alike.
+# never edited. A Go-edition `moai` that is first on PATH is shown and asked about once (--yes
+# answers); on a yes it is renamed in its own folder to `moai.v3-backup-<UTC>`, never deleted,
+# and otherwise left as it is while the script prints the exact `mv` command and what to run
+# next (SPEC-20261207-install-go-aside). The script never raises its rights.
+# POSIX sh, so it runs under `sh` and `bash` alike.
 #
 # The language of the conversation with the model comes from --language, else
 # MOAI_LANGUAGE, else (at a terminal) a numbered menu, else the locale, else English. After the
 # commands are linked the script runs `moai language-set --home --if-absent <code>` once;
 # that records only when nothing is recorded yet, so a reinstall never overwrites an earlier
 # choice, and a moai without it only costs a warning. Everything this script prints stays
-# English whatever the language.
+# English whatever the language, except the four-line documentation and star notice that ends
+# a finished install at a terminal (SPEC-20261208-star-notice): it speaks that language.
 #
 # A release archive carries the skill package and the base agents beside the binary (`skills/`,
 # `agents/`); they go into the version folder next to `bin/`, where `moai update` reads them
@@ -81,11 +85,16 @@ Options:
   --channel CHANNEL     stable (default) or rc: rc also takes releases marked as pre-releases
   --language CODE       Language of your conversation with the model, for example en, ko, ja or
                         zh (default: asked at a terminal, else MOAI_LANGUAGE, else your locale,
-                        else en). MoAI's own messages stay English.
-  --yes                 Install the MoAI skill and agents into the hosts found without asking
-                        (the preview is still shown); without a terminal and without --yes
-                        nothing is written into your home folder's host settings
-  -h, --help            Show this help message
+                        else en). MoAI's own messages stay English, except the documentation
+                        and star notice that ends a finished install.
+  --yes                 Answer yes to the questions: install the MoAI skill and agents into the
+                        hosts found (the preview is still shown) and rename a Go edition moai
+                        that is first on your PATH to moai.v3-backup-<UTC> in its own folder;
+                        without a terminal and without --yes nothing is written into your home
+                        folder's host settings and the Go moai is left as it is; --yes never
+                        asks the improvement participation question, which is asked once at
+                        a terminal when no answer is recorded (moai participation shows it)
+  -h, --help           Show this help message
 
 Examples:
   curl -fsSL https://adk.mo.ai.kr/install.sh | sh
@@ -406,8 +415,19 @@ inspect() {
         *) die "The downloaded moai did not name an absolute state folder: nothing is installed" ;;
     esac
     GO_ON_PATH=""
+    GO_PATH=""
     case "$out" in
         *'"path_first_moai":{'*'"generation":"go"'*) GO_ON_PATH=1 ;;
+    esac
+    # The path of that first `moai` is read from its own object only, and only when that object
+    # says Go: another candidate being Go must never name the file to move
+    # (SPEC-20261207-install-go-aside). A path that cannot be read leaves GO_PATH empty and the
+    # file untouched.
+    first_obj=$(printf '%s' "$out" | sed -n 's/.*"path_first_moai":{\([^}]*\)}.*/\1/p')
+    case "$first_obj" in
+        *'"generation":"go"'*)
+            GO_PATH=$(printf '%s' "$first_obj" | sed -n 's/.*"path":"\([^"\\]*\)".*/\1/p')
+            ;;
     esac
 }
 
@@ -444,6 +464,8 @@ place() {
 # that variable is set and not empty, else `.claude` in HOME.
 detect_hosts() {
     HOSTS=""
+    # One host today; the loop stays for the next one.
+    # shellcheck disable=SC2043
     for host in claude; do
         if command -v "$host" >/dev/null 2>&1 || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.$host}" ]; then
             HOSTS="$HOSTS $host"
@@ -459,10 +481,21 @@ update_failed() {
     print_info "The moai command is installed; try again later with: moai update"
 }
 
+# The commands that do by hand what a declined or unasked skill step did not: `moai update`
+# and, when the preview had a home clean-up step ($1 is its token), `--confirm-home` first.
+skill_commands_shown() {
+    if [ -n "$1" ]; then
+        print_info "To do it yourself, run these two commands, one after the other:"
+        echo "  moai update --confirm-home $1"
+        echo "  moai update"
+    fi
+}
+
 # Installs the skill and the agents into the hosts found, through `moai update` run from the
 # version folder (so the hooks of the project the user stands in are not part of the plan).
 install_skill() {
     SKILL_READY=""
+    NOTICE_HOLD=""
     detect_hosts
     echo ""
     if [ -z "$HOSTS" ]; then
@@ -482,25 +515,55 @@ install_skill() {
         *'"ok":true'*) ;;
         *) update_failed "$preview"; return 0 ;;
     esac
+    note_left_over "$preview"
+    # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
+    # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
+    # `moai update` writes nothing else until that is done.
+    home_token=$(printf '%s' "$preview" | sed -n 's/.*"apply_flag":"--confirm-home \([^"]*\)".*/\1/p')
+    home_backup=$(printf '%s' "$preview" | sed -n 's/.*"home":{[^}]*"backup_root":"\([^"]*\)".*/\1/p')
     case "$preview" in
         *'"nothing_to_apply":true'*)
-            print_success "The MoAI skill and agents are already installed and up to date"
-            SKILL_READY=1
-            return 0
+            if [ -z "$home_token" ]; then
+                # A blocked host is not "up to date": the script names what is
+                # blocked, why, and the exact command that finishes it — never a success line.
+                if printf '%s' "$preview" | grep -q '"preflight":"blocked"'; then
+                    print_error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
+                    printf '%s' "$preview" | grep -o '"blocked_reason":"[^"]*"' | sed 's/^"blocked_reason":"\(.*\)"$/  reason: \1/' | head -1
+                    token=$(printf '%s' "$preview" | sed -n 's/.*"apply_flag":"--confirm-backup-replace \([^"]*\)".*/\1/p')
+                    digest=$(printf '%s' "$preview" | grep -o '"plan_digest":"sha256:[0-9a-f]*"' | head -1 | sed 's/.*"plan_digest":"\(.*\)"/\1/')
+                    if [ -n "$token" ] && [ -n "$digest" ]; then
+                        print_info "To finish this host yourself, run:"
+                        echo "  cd $DEST && bin/moai update --confirm $digest --confirm-backup-replace $token"
+                        echo "  (the old folder moves to a dated backup under ~/.moai/backups first; nothing is deleted)"
+                    fi
+                    return 0
+                fi
+                print_success "The MoAI skill and agents are already installed and up to date"
+                SKILL_READY=1
+                return 0
+            fi
             ;;
     esac
     digest=$(printf '%s' "$preview" | sed -n 's/.*"confirm_with":"moai update --confirm \(sha256:[0-9a-f]\{64\}\)".*/\1/p')
-    if [ -z "$digest" ]; then
+    if [ -z "$digest" ] && [ -z "$home_token" ]; then
         update_failed '"message":"the preview named no plan to confirm"'
         return 0
     fi
     printf '%s' "$preview" | grep -o '"projection_root":"[^"]*"' | sed 's/^"projection_root":"\(.*\)"$/  skill:  \1/' || true
     printf '%s' "$preview" | grep -o '"dir":"[^"]*"' | sed 's/^"dir":"\(.*\)"$/  agents: \1/' || true
     echo "  and MoAI's sections in those hosts' settings files (moai update lists every file)"
+    if [ -n "$home_token" ]; then
+        print_warning "Your home state folder still holds files of the Go edition; moai update writes nothing else until they are moved."
+        echo "  home:   the Go files move to ${home_backup:-a dated backup folder} (nothing is deleted)"
+    fi
     if [ -n "$YES" ]; then
         print_info "--yes: installing them"
     elif answer_source && [ -n "$ANSWER_FROM" ]; then
-        printf 'Install them now? [y/N]: '
+        if [ -n "$home_token" ]; then
+            printf 'Move the Go home files aside and install them now? [y/N] '
+        else
+            printf 'Install them now? [y/N] '
+        fi
         if ! ask_line; then
             echo ""
             answer=""
@@ -509,12 +572,46 @@ install_skill() {
             y | Y | yes | Yes | YES) ;;
             *)
                 print_info "Nothing was written to your home folder. Install them later with: moai update"
+                skill_commands_shown "$home_token"
                 return 0
                 ;;
         esac
     else
         print_info "Nothing was written to your home folder (no terminal to ask at). Install them with: moai update (or run this installer with --yes)"
+        skill_commands_shown "$home_token"
         return 0
+    fi
+    if [ -n "$home_token" ]; then
+        if ! out=$(cd "$DEST" && "$DEST/bin/moai" update --confirm-home "$home_token" --json </dev/null 2>"$TMP_DIR/update.err"); then
+            update_failed "$out"
+            print_info "Nothing else was changed. Run these two commands, one after the other:"
+            echo "  moai update --confirm-home $home_token"
+            echo "  moai update"
+            return 0
+        fi
+        print_success "Moved the Go files in your home state folder to ${home_backup:-the backup folder}"
+        if ! preview=$(cd "$DEST" && "$DEST/bin/moai" update --json </dev/null 2>"$TMP_DIR/update.err"); then
+            update_failed "$preview"
+            return 0
+        fi
+        case "$preview" in
+            *'"ok":true'*) ;;
+            *) update_failed "$preview"; return 0 ;;
+        esac
+        note_left_over "$preview"
+        case "$preview" in
+            *'"nothing_to_apply":true'*)
+                print_success "The MoAI skill and agents are already installed and up to date"
+                SKILL_READY=1
+                return 0
+                ;;
+        esac
+        digest=$(printf '%s' "$preview" | sed -n 's/.*"confirm_with":"moai update --confirm \(sha256:[0-9a-f]\{64\}\)".*/\1/p')
+        if [ -z "$digest" ]; then
+            update_failed '"message":"the preview after the home clean-up named no plan to confirm"'
+            print_info "The home clean-up is done; install them with: moai update"
+            return 0
+        fi
     fi
     if ! out=$(cd "$DEST" && "$DEST/bin/moai" update --confirm "$digest" --json </dev/null 2>"$TMP_DIR/update.err"); then
         update_failed "$out"
@@ -524,6 +621,8 @@ install_skill() {
         *'"ok":true'*'"applied":true'*)
             print_success "Installed the MoAI skill and agents"
             SKILL_READY=1
+            note_left_over "$out"
+            note_run_record "$out"
             ;;
         *) update_failed "$out" ;;
     esac
@@ -534,6 +633,8 @@ link_commands() {
     mkdir -p "$LINK_DIR"
     # The link `moai` only; a `moai-cli` link an earlier install left is never touched
     # (SPEC-20261127-installed-binary-name-moai REQ-4).
+    # One link today; the loop stays for the next one.
+    # shellcheck disable=SC2043
     for name in moai; do
         link="$LINK_DIR/$name"
         if [ -L "$link" ]; then
@@ -561,22 +662,496 @@ link_commands() {
     done
 }
 
-finish() {
-    "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
-    if [ -n "$GO_ON_PATH" ]; then
-        echo ""
+NL='
+'
+
+# Follows a link to the file it leads to, one step at a time (a relative target is read against
+# the folder of the link that holds it; twenty steps at most). Prints the path.
+resolve_link() {
+    rl_path=$1
+    rl_steps=0
+    while [ -L "$rl_path" ] && [ "$rl_steps" -lt 20 ]; do
+        rl_target=$(readlink "$rl_path") || break
+        case "$rl_target" in
+            /*) rl_path=$rl_target ;;
+            *) rl_path="$(dirname "$rl_path")/$rl_target" ;;
+        esac
+        rl_steps=$((rl_steps + 1))
+    done
+    printf '%s' "$rl_path"
+}
+
+# Whether GO_PATH names a file this installer may offer to rename: an absolute path with no
+# quote or line break in it (it is printed inside a command), that exists, and that is the
+# `moai` this shell finds first too, so the file the binary named and the one on PATH agree.
+go_path_usable() {
+    case "$GO_PATH" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "$GO_PATH" in
+        *\'* | *"$NL"*) return 1 ;;
+    esac
+    [ -e "$GO_PATH" ] || [ -L "$GO_PATH" ] || return 1
+    go_here=$(command -v moai 2>/dev/null) || return 1
+    # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
+    [ "$go_here" -ef "$GO_PATH" ]
+}
+
+# The PATH hint, in the words of the one the installer always had: the link folder is missing
+# from PATH, or another moai comes before it.
+print_path_line() {
+    case ":$PATH:" in
+        *":$LINK_DIR:"*) print_info "$LINK_DIR is on your PATH but another moai comes first. Put it first in ~/.zshrc or ~/.bashrc:" ;;
+        *) print_info "$LINK_DIR is not on your PATH. Add it to ~/.zshrc or ~/.bashrc:" ;;
+    esac
+    echo "  export PATH=\"$LINK_DIR:\$PATH\""
+    PATH_SHOWN=1
+}
+
+# The `lsof` program, also where it sits outside a short PATH (it is in /usr/sbin on macOS).
+find_lsof() {
+    fl_found=$(command -v lsof 2>/dev/null || true)
+    if [ -n "$fl_found" ]; then
+        printf '%s' "$fl_found"
+        return 0
+    fi
+    for fl_try in /usr/sbin/lsof /usr/bin/lsof; do
+        if [ -x "$fl_try" ]; then
+            printf '%s' "$fl_try"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# This shell and its parents, as " pid pid pid ": none of them is ever signalled, so a Go moai
+# that started this installer is left alone.
+go_ancestors() {
+    ga_list=" $$ "
+    ga_pid=$$
+    ga_n=0
+    while [ "$ga_n" -lt 64 ]; do
+        ga_parent=$(ps -o ppid= -p "$ga_pid" 2>/dev/null | tr -d ' ' || true)
+        case "$ga_parent" in
+            '' | 0 | 1 | *[!0-9]*) break ;;
+        esac
+        ga_list="$ga_list$ga_parent "
+        ga_pid=$ga_parent
+        ga_n=$((ga_n + 1))
+    done
+    printf '%s' "$ga_list"
+}
+
+# Whether a process is still there; a process that ended and waits to be collected is not.
+pid_alive() {
+    pa_state=$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ' || true)
+    [ -n "$pa_state" ] || return 1
+    case "$pa_state" in
+        Z*) return 1 ;;
+    esac
+    return 0
+}
+
+# The processes of this user that run the Go moai file (a link is followed to the file): GO_PIDS
+# is their pids, "123 456", and GO_LIST is `unreadable` when they cannot be listed. The file is
+# told by what the system says the process runs (`lsof` text entries, or /proc/<pid>/exe), never
+# by a name. This shell and its parents are left out.
+go_list_pids() {
+    GO_PIDS=""
+    GO_LIST=""
+    GO_REAL=$(resolve_link "$GO_PATH")
+    GO_LSOF=$(find_lsof || true)
+    gl_uid=$(id -u 2>/dev/null || true)
+    if [ -z "$gl_uid" ]; then
+        GO_LIST=unreadable
+        return 0
+    fi
+    gl_found=""
+    if [ -n "$GO_LSOF" ]; then
+        "$GO_LSOF" -nP -F pRuf -- "$GO_REAL" >"$TMP_DIR/lsof.out" 2>"$TMP_DIR/lsof.err" &
+        gl_job=$!
+        gl_i=0
+        while kill -0 "$gl_job" 2>/dev/null; do
+            if [ "$gl_i" -ge 15 ]; then
+                kill "$gl_job" 2>/dev/null || true
+                GO_LIST=unreadable
+                return 0
+            fi
+            sleep 1
+            gl_i=$((gl_i + 1))
+        done
+        gl_rc=0
+        wait "$gl_job" || gl_rc=$?
+        if [ "$gl_rc" -gt 1 ]; then
+            GO_LIST=unreadable
+            return 0
+        fi
+        gl_found=$(awk -v uid="$gl_uid" '
+            /^p/ { pid = substr($0, 2); owner = "" }
+            /^u/ { owner = substr($0, 2) }
+            /^ftxt/ { if (owner == uid && !(pid in seen)) { seen[pid] = 1; print pid } }
+        ' "$TMP_DIR/lsof.out")
+    elif [ -d /proc/self ]; then
+        for gl_exe in /proc/[0-9]*/exe; do
+            [ -e "$gl_exe" ] || continue
+            gl_p=${gl_exe#/proc/}
+            gl_p=${gl_p%/exe}
+            [ -O "/proc/$gl_p" ] || continue
+            # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
+            if [ "$gl_exe" -ef "$GO_REAL" ]; then
+                gl_found="$gl_found$gl_p$NL"
+            fi
+        done
+    else
+        GO_LIST=unreadable
+        return 0
+    fi
+    gl_anc=$(go_ancestors)
+    for gl_pid in $gl_found; do
+        case "$gl_pid" in
+            *[!0-9]*) continue ;;
+        esac
+        case "$gl_anc" in
+            *" $gl_pid "*) continue ;;
+        esac
+        GO_PIDS="${GO_PIDS:+$GO_PIDS }$gl_pid"
+    done
+}
+
+# Whether the process still runs the Go moai file, read again just before it is signalled: a pid
+# can be given to another program between the listing and the signal.
+go_pid_is_go() {
+    if [ -n "$GO_LSOF" ]; then
+        gp_out=$("$GO_LSOF" -nP -a -p "$1" -d txt -F n 2>/dev/null || true)
+        printf '%s\n' "$gp_out" | sed -n 's/^n//p' >"$TMP_DIR/pidfiles"
+        while IFS= read -r gp_file; do
+            # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
+            if [ -n "$gp_file" ] && [ "$gp_file" -ef "$GO_REAL" ]; then
+                return 0
+            fi
+        done <"$TMP_DIR/pidfiles"
+        return 1
+    fi
+    # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
+    [ "/proc/$1/exe" -ef "$GO_REAL" ]
+}
+
+# SIGTERM, once, to each process of GO_PIDS that still runs the Go moai file, then up to ten
+# seconds of waiting. Nothing else is ever sent. GO_REMAIN is what is left.
+go_stop() {
+    gs_sent=""
+    GO_REMAIN=""
+    for gs_pid in $GO_PIDS; do
+        if ! go_pid_is_go "$gs_pid"; then
+            print_info "pid $gs_pid no longer runs it; not signalled."
+            continue
+        fi
+        if kill -TERM "$gs_pid" 2>/dev/null; then
+            gs_sent="${gs_sent:+$gs_sent }$gs_pid"
+            print_info "Sent SIGTERM to pid $gs_pid"
+        else
+            GO_REMAIN="${GO_REMAIN:+$GO_REMAIN }$gs_pid"
+        fi
+    done
+    gs_wait=0
+    while [ -n "$gs_sent" ] && [ "$gs_wait" -lt 10 ]; do
+        gs_left=""
+        for gs_pid in $gs_sent; do
+            if pid_alive "$gs_pid"; then
+                gs_left="${gs_left:+$gs_left }$gs_pid"
+            fi
+        done
+        gs_sent=$gs_left
+        [ -n "$gs_sent" ] || break
+        sleep 1
+        gs_wait=$((gs_wait + 1))
+    done
+    for gs_pid in $gs_sent; do
+        if pid_alive "$gs_pid"; then
+            GO_REMAIN="${GO_REMAIN:+$GO_REMAIN }$gs_pid"
+        fi
+    done
+    if [ -n "$GO_REMAIN" ]; then
+        print_warning "Not signalled again, still running: $GO_REMAIN (it goes on running from the moved file)"
+    fi
+}
+
+# The Go edition's `moai` first on PATH (SPEC-20261207-install-go-aside): shown and asked about
+# once, before the skill and agents are installed (SPEC-20261207-v3-stop-and-update-aside D-10),
+# so a running Go session no longer blocks the home clean-up of that step. On a yes the
+# processes that run the file get SIGTERM here (go_stop); the rename comes last (go_aside).
+# GO_STAGE is `unusable` when the file cannot be moved from here, `asked` otherwise.
+go_aside_ask() {
+    GO_CONSENT=""
+    GO_STAGE=""
+    GO_PIDS=""
+    GO_LIST=""
+    [ -n "$GO_ON_PATH" ] || return 0
+    echo ""
+    if ! go_path_usable; then
+        GO_STAGE=unusable
         print_warning "The moai first on your PATH is the Go edition; it was not changed."
         print_info "Preview what moving to the Rust edition changes (writes nothing):"
         echo "  $DEST/bin/moai update"
+        return 0
     fi
-    case ":$PATH:" in
-        *":$LINK_DIR:"*) ;;
-        *)
-            echo ""
-            print_info "$LINK_DIR is not on your PATH. Add it to ~/.zshrc or ~/.bashrc:"
-            echo "  export PATH=\"$LINK_DIR:\$PATH\""
+    GO_DIR=$(dirname "$GO_PATH")
+    go_base="$GO_DIR/moai.v3-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+    GO_BACKUP="$go_base"
+    go_n=2
+    while [ -e "$GO_BACKUP" ] || [ -L "$GO_BACKUP" ]; do
+        GO_BACKUP="$go_base-$go_n"
+        go_n=$((go_n + 1))
+    done
+    print_warning "The moai first on your PATH is the Go edition (v3):"
+    echo "  $GO_PATH"
+    if [ -L "$GO_PATH" ]; then
+        echo "  a link to: $(resolve_link "$GO_PATH")"
+    fi
+    if [ ! -w "$GO_DIR" ]; then
+        print_warning "$GO_DIR is not writable by you, so it cannot be moved from here."
+    elif [ "$GO_BACKUP" != "$go_base" ]; then
+        print_warning "$go_base already exists; it is never overwritten."
+    else
+        go_list_pids
+        if [ "$GO_LIST" = unreadable ]; then
+            print_warning "This installer could not list the processes that run it, so none will be stopped (the move itself does not need that)."
+        elif [ -n "$GO_PIDS" ]; then
+            go_pid_text=""
+            for go_one in $GO_PIDS; do
+                go_pid_text="${go_pid_text:+$go_pid_text, }pid $go_one"
+            done
+            print_warning "It is running now: $go_pid_text. Moving it aside first sends each of them SIGTERM (a request to stop, never SIGKILL) and waits up to 10 seconds."
+        fi
+        print_info "Move it aside so the moai you just installed is found instead? It is only renamed in its own folder, never deleted:"
+        echo "  $GO_PATH -> $GO_BACKUP"
+        case ":$PATH:" in
+            *":$LINK_DIR:"*) ;;
+            *) print_warning "$LINK_DIR is not on your PATH: after the move, moai is not found until you add it (the line is shown below)." ;;
+        esac
+        if [ -n "$YES" ]; then
+            GO_CONSENT=1
+            print_info "--yes: moving it aside"
+        elif answer_source && [ -n "$ANSWER_FROM" ]; then
+            if [ -n "$GO_PIDS" ]; then
+                printf 'Stop them and move it aside now? [y/N] '
+            else
+                printf 'Move it aside now? [y/N] '
+            fi
+            if ! ask_line; then
+                echo ""
+                answer=""
+            fi
+            case "$answer" in
+                y | Y | yes | Yes | YES) GO_CONSENT=1 ;;
+            esac
+        else
+            print_info "No terminal to ask at, so nothing was moved (run this installer with --yes to move it)."
+        fi
+    fi
+    GO_STAGE=asked
+    if [ -n "$GO_CONSENT" ] && [ -n "$GO_PIDS" ]; then
+        go_stop
+    fi
+}
+
+# The rename of the Go edition's `moai` to `moai.v3-backup-<UTC>` in its own folder, when the
+# one question was answered yes: never deleted, its bytes never changed. A no, no terminal to
+# ask at without --yes, a folder the person cannot write to and a backup name already taken
+# change nothing and print the exact `mv` command. This script never raises its rights.
+go_aside() {
+    [ "$GO_STAGE" = asked ] || return 0
+    echo ""
+    GO_MOVED=""
+    if [ -n "$GO_CONSENT" ]; then
+        if mv -- "$GO_PATH" "$GO_BACKUP" 2>"$TMP_DIR/mv.err"; then
+            GO_MOVED=1
+            print_success "Moved aside, nothing was deleted: $GO_PATH -> $GO_BACKUP"
+            print_info "To undo it:"
+            echo "  mv -- '$GO_BACKUP' '$GO_PATH'"
+            # When the Go moai sat in the folder the new command is linked into, that place is
+            # free now: link again (a link already made stays as it is).
+            link_commands
+            hash -r 2>/dev/null || true
+        else
+            print_warning "Could not move it: $(head -n 1 "$TMP_DIR/mv.err" 2>/dev/null)"
+        fi
+    fi
+    if [ -z "$GO_MOVED" ]; then
+        print_info "The Go edition's moai was not changed. To move it aside yourself:"
+        echo "  mv -- '$GO_PATH' '$GO_BACKUP'"
+        if [ ! -w "$GO_DIR" ]; then
+            print_info "Run it as a user who can write to $GO_DIR."
+        fi
+        print_info "Or put the moai you just installed first on your PATH instead:"
+        echo "  export PATH=\"$LINK_DIR:\$PATH\""
+        PATH_SHOWN=1
+    else
+        go_first=$(command -v moai 2>/dev/null || true)
+        # -ef is not in POSIX, but every sh this script runs under has it.
+# shellcheck disable=SC3013
+        if [ -n "$go_first" ] && [ "$go_first" -ef "$LINK_DIR/moai" ]; then
+            print_success "The moai first on your PATH is now the one just installed: $go_first"
+        else
+            print_path_line
+        fi
+    fi
+    print_info "Preview what moving to the Rust edition changes (writes nothing):"
+    echo "  $DEST/bin/moai update"
+}
+
+# Notes that a preview or an applied answer still leaves something for the person: a file in
+# conflict, a folder the plan could not take, a conflict that stayed beside what was written.
+# The closing notice is for an install that has nothing left to do (SPEC-20261208-star-notice
+# REQ-4). `moai update --json` answers one compact line, so a plain match is enough.
+note_left_over() {
+    case "$1" in
+        *'"action":"conflict"'* | *'"status":"conflict"'* | *'"preflight":"blocked"'*) NOTICE_HOLD=1 ;;
+    esac
+}
+
+# The run record has the last word on an applied answer: anything but a complete run leaves a
+# part undone.
+note_run_record() {
+    case "$1" in
+        *'"run":{'*)
+            run_tail=${1#*'"run":{'}
+            case "$run_tail" in
+                *'"status":"complete"'*) ;;
+                *) NOTICE_HOLD=1 ;;
+            esac
             ;;
     esac
+}
+
+# Whether the install ends with the documentation and star notice (REQ-1, REQ-4, REQ-5): the
+# skill and agents are installed or up to date, nothing is left over, no Go edition moai stays
+# first on PATH, and standard output is a terminal (a pipe or a file prints what it printed).
+star_notice_wanted() {
+    [ -n "$SKILL_READY" ] || return 1
+    [ -z "$NOTICE_HOLD" ] || return 1
+    [ -t 1 ] || return 1
+    case "$GO_STAGE" in
+        unusable) return 1 ;;
+        asked) [ -n "${GO_MOVED:-}" ] || return 1 ;;
+    esac
+    return 0
+}
+
+# The notice in the conversation language this run settled: a sentence that points to the
+# documentation, its address, a sentence that asks for a GitHub star and the repository
+# address. The only text of this script that is not English (REQ-7, REQ-10). Plain lines, no
+# network call and no file written (REQ-8, REQ-9).
+print_star_notice() {
+    case "$LANGUAGE_CODE" in
+        ko)
+            docs_line="공식 문서는 여기에서 볼 수 있어요."
+            star_line="moai-adk가 마음에 드셨다면 GitHub star를 눌러 주세요."
+            ;;
+        ja)
+            docs_line="公式ドキュメントはこちらです。"
+            star_line="moai-adk が気に入ったら、GitHub でスターをお願いします。"
+            ;;
+        zh)
+            docs_line="官方文档在这里："
+            star_line="如果您喜欢 moai-adk，请在 GitHub 上为它点个 Star。"
+            ;;
+        *)
+            docs_line="Read the official documentation:"
+            star_line="If you like moai-adk, please give it a star on GitHub."
+            ;;
+    esac
+    printf '%s\n%s\n%s\n%s\n' "$docs_line" "https://adk.mo.ai.kr" "$star_line" "$REPO_URL"
+}
+
+# The improvement participation question in the language this run settled (the same sentences
+# as `moai update` asks; SPEC-20261208-improvement-participation REQ-1). Plain lines; the last
+# one waits for the answer.
+print_participation_question() {
+    case "$LANGUAGE_CODE" in
+        ko)
+            printf '%s\n%s\n%s' \
+                "사용자 개선 참여에 동의할까요?" \
+                "moai 안에서 오류가 나면 가린 이슈 초안을 보여 드리고, 보낼지 그때마다 다시 물어요." \
+                '지금은 아무것도 보내지 않고, moai participation off로 언제든 끌 수 있어요. [Y/n] '
+            ;;
+        ja)
+            printf '%s\n%s\n%s' \
+                "ユーザー改善プログラムに参加しますか？" \
+                "moai の内部でエラーが起きると、伏せ字にした Issue の下書きを表示し、送るかどうかをその都度たずねます。" \
+                '今は何も送信しません。moai participation off でいつでもやめられます。 [Y/n] '
+            ;;
+        zh)
+            printf '%s\n%s\n%s' \
+                "是否参与用户改进计划？" \
+                "当 moai 内部出错时，会显示隐去敏感内容的 Issue 草稿，并且每次发送前都会再问您。" \
+                '现在不会发送任何内容，随时可用 moai participation off 关闭。 [Y/n] '
+            ;;
+        *)
+            printf '%s\n%s\n%s' \
+                "Take part in improving MoAI?" \
+                "When moai fails inside, it shows you a masked issue draft and asks each time before sending it." \
+                'Nothing is sent now, and moai participation off turns this off. [Y/n] '
+            ;;
+    esac
+}
+
+# Asks the participation question once, before the closing notice (REQ-1, REQ-3, REQ-7, REQ-26,
+# REQ-27): only at a terminal, never with --yes, never in a CI or agent session, only when the
+# installed moai knows the command, no answer is recorded and the home state folder is there to
+# hold one. An empty line, y or yes in any case records on, every other line records off, and
+# the end of input records nothing. A failure to record is not an install failure.
+ask_participation() {
+    [ -z "$YES" ] || return 0
+    [ -z "${CI:-}" ] && [ -z "${CLAUDECODE:-}" ] && [ -z "${CLAUDE_CODE_CHILD_SESSION:-}" ] || return 0
+    answer_source
+    [ -n "$ANSWER_FROM" ] || return 0
+    state=$("$DEST/bin/moai" participation </dev/null 2>/dev/null) || return 0
+    case "$state" in
+        *'"recorded":null'*) ;;
+        *) return 0 ;;
+    esac
+    state_file=$(printf '%s' "$state" | sed -n 's/.*"path":"\([^"]*\)".*/\1/p')
+    [ -n "$state_file" ] || return 0
+    [ -d "${state_file%/config/participation.yaml}" ] || return 0
+    echo ""
+    print_participation_question
+    if ! ask_line; then
+        echo ""
+        return 0
+    fi
+    reply=$(printf '%s' "$answer" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+    case "$reply" in
+        '' | y | yes) word=on ;;
+        *) word=off ;;
+    esac
+    "$DEST/bin/moai" participation "$word" --if-absent </dev/null >/dev/null 2>&1 || true
+    echo ""
+}
+
+finish() {
+    "$DEST/bin/moai" --version </dev/null || print_warning "moai did not report its version"
+    PATH_SHOWN=""
+    go_aside
+    # The language is recorded once the Go edition's file has been moved aside (go_aside
+    # above): a Go-era HOME state folder refuses every HOME write, so recording it before
+    # that move only printed a warning and left the language unrecorded. Still before the
+    # closing notice, so the last screen lines stay the notice.
+    record_language
+    if [ -z "$PATH_SHOWN" ]; then
+        case ":$PATH:" in
+            *":$LINK_DIR:"*) ;;
+            *)
+                echo ""
+                print_path_line
+                ;;
+        esac
+    fi
     echo ""
     print_success "Installation complete!"
     echo ""
@@ -597,7 +1172,12 @@ finish() {
         esac
     done
     echo ""
-    print_info "Documentation: $REPO_URL"
+    ask_participation
+    if star_notice_wanted; then
+        print_star_notice
+    else
+        print_info "Documentation: $REPO_URL"
+    fi
 }
 
 main() {
@@ -612,7 +1192,7 @@ main() {
         case "$1" in
             --version)
                 [ $# -ge 2 ] || die "--version needs a value"
-                # `v2026.11.0` and the tag `moai-adk-v2026.11.0` name the same version.
+                # `v4.2650.0` and the tag `moai-adk-v4.2650.0` name the same version.
                 VERSION="${2#"$TAG_PREFIX"}"
                 VERSION="${VERSION#v}"
                 valid_version "$VERSION" || die "Not a version: '$2'"
@@ -676,7 +1256,7 @@ main() {
     inspect
     place
     link_commands
-    record_language
+    go_aside_ask
     install_skill
     finish
 }

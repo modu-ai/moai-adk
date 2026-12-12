@@ -4,6 +4,8 @@
 //! repository whose integration branch is `integ`; the lane works in a linked worktree on `lane`.
 //! The long check is replaced by a debug-only test program (`MOAI_TEST_SUBMIT_CHECK`).
 
+#![cfg(unix)]
+
 // check-affected: when-changed src/card/work.rs
 use crate::common;
 
@@ -533,6 +535,7 @@ fn a_passing_receipt_writes_the_ready_note_and_sends_the_card_to_review() {
         "1 met: the fixture test",
         "outside-scope: none",
         "tier: 0",
+        "\\naudit-tier: 0\\n",
         "leftovers: none",
         "result=PASS",
     ] {
@@ -961,6 +964,7 @@ fn a_tier_two_head_needs_the_guard_mutant_lines_and_the_note_carries_them() {
     let notes = w.shown(&card)["notes"].to_string();
     for line in [
         "tier: 2",
+        "\\naudit-tier: 2\\n",
         "guard-mutant: test_a | removed the check | exit 100",
         "guard-mutant: test_b | removed the scan | exit 100",
     ] {

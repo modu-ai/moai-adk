@@ -311,6 +311,9 @@ fn ac5_a_slot_of_a_dead_pid_that_nobody_holds_is_taken_by_the_next_acquire() {
     let home = TempHome::new();
     let slots = home.path().join("slots");
     fs::create_dir_all(&slots).unwrap();
+    // The machine's file asks for no free disk, so a runner with less than 50 GB still starts
+    // (a flag cannot lower the floor; only this file does).
+    fs::write(slots.join("limits.json"), r#"{"min_free_gb":0}"#).unwrap();
     // A pid that was alive a moment ago and has been reaped.
     let mut gone = std::process::Command::new("true").spawn().unwrap();
     let pid = gone.id();

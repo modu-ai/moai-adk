@@ -472,10 +472,7 @@ impl Stub {
             .clean_env()
             .env("HOME", home)
             .env("GIT_CEILING_DIRECTORIES", home)
-            .env(
-                "PATH",
-                format!("{}:/usr/bin:/bin", self.dir.path().display()),
-            )
+            .env("PATH", common::git::path_env_with(&[self.dir.path()]))
             .envs(extra.iter().copied());
         let out =
             common::pty::output_within_limit(&mut cmd, None, std::time::Duration::from_secs(60));

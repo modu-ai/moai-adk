@@ -63,7 +63,7 @@ pub fn registration_blocked(home: &Path) -> Option<String> {
 /// earlier folder is never read any more: this opens no path under `home` at all, and a receipt
 /// left under an earlier install id is not inherited. The first `update` of a build at its new
 /// place writes a new receipt under its own id. The signature stays so that the callers in
-/// `install.rs`, `update.rs` and `update/extra_skill.rs` keep compiling.
+/// `install.rs` and `update.rs` keep compiling.
 pub fn committed_aliases(_home: &Path) -> BTreeMap<String, String> {
     BTreeMap::new()
 }

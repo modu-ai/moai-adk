@@ -16,7 +16,7 @@ use std::path::PathBuf;
 pub struct Args {
     /// Any checkout of the repository whose worktrees are looked at.
     project: PathBuf,
-    /// The integration branch a worktree must be merged into, e.g. `origin/v2026.11.0`.
+    /// The integration branch a worktree must be merged into, e.g. `origin/v4`.
     #[arg(long)]
     integration_ref: String,
     /// The temporary folder whose direct children are looked at (default: the system one).

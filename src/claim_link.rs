@@ -229,7 +229,7 @@ pub struct Probe {
 
 /// Exit code and stdout of `git -C dir args`; `Err` only when git cannot be started.
 fn git_code(dir: &Path, args: &[&str]) -> Result<(i32, String)> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")
@@ -304,9 +304,9 @@ pub fn probe_target(project: &Path, target: &Path, base: &str) -> Result<Probe> 
         ));
     }
     let top = ident["work_tree"].as_str().unwrap_or_default().to_string();
-    let registered = crate::worktree::worktrees(project)?
-        .iter()
-        .any(|e| std::fs::canonicalize(&e.path).is_ok_and(|p| p == Path::new(&top)));
+    let registered = crate::worktree::worktrees(project)?.iter().any(|e| {
+        crate::install::canonical_plain(Path::new(&e.path)).is_ok_and(|p| p == Path::new(&top))
+    });
     if !registered {
         return Err(refuse(
             "not_a_worktree",
@@ -364,7 +364,7 @@ pub fn probe_target(project: &Path, target: &Path, base: &str) -> Result<Probe> 
 /// still resolve, as written otherwise.
 pub fn held_by_other(records: &[ClaimRecord], key: &str, id: &WorktreeId) -> Result<()> {
     let canon = |p: &str| {
-        std::fs::canonicalize(p)
+        crate::install::canonical_plain(Path::new(p))
             .map_or_else(|_| p.to_string(), |c| c.to_string_lossy().into_owned())
     };
     for r in records.iter().filter(|r| r.task_key != key) {
@@ -439,7 +439,7 @@ pub fn mismatch_hint(project: &Path, req: &crate::claim_verify::VerifyRequest) -
         })?;
     let ident = crate::identity::identity_in(project, None).ok()?;
     let this = ident["work_tree"].as_str()?.to_string();
-    let contains = std::fs::canonicalize(&rec.worktree.path)
+    let contains = crate::install::canonical_plain(Path::new(&rec.worktree.path))
         .is_ok_and(|recorded| Path::new(&this).starts_with(recorded));
     if contains {
         return None;
@@ -580,6 +580,19 @@ pub fn link_cli<T: Transport, C: Clock>(
         out["ignored_control_lines"] = ignored.clone();
     }
     Ok(out)
+}
+
+/// Strips a Windows verbatim path prefix (`\\?\UNC\…` to `\\…`, `\\?\C:\…` to `C:\…`).
+/// `fs::canonicalize` hands back the verbatim form on Windows and git rejects it as a
+/// command argument, so the test runners strip it before spawning; the prefixes never occur
+/// on unix, so this is a no-op there by construction. Test fixtures also spell recorded
+/// paths through it, because a `/` has no separator meaning inside a verbatim path.
+#[cfg(test)]
+fn plain(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
 }
 
 #[cfg(test)]
@@ -919,14 +932,25 @@ mod tests {
         let dir = tempfile::TempDir::new().unwrap();
         let real = std::fs::canonicalize(dir.path()).unwrap();
         let mine = record("0000000000000001", 7, 100, "lane-a", "assigned");
-        // The other record spells the path with a `.` component; it resolves to `real`.
-        let spelled = format!("{}/./", real.display());
+        // The other record spells the path with a `.` component; it resolves to `real`. The
+        // spelling goes without the verbatim prefix a Windows canonicalize hands back: inside
+        // a verbatim path the `.` is literal (NT reads a verbatim path byte by byte), so only
+        // the plain spelling resolves on every platform, and the record is held only when the
+        // written path still resolves.
+        let spelled = format!("{}/./", plain(real.to_str().unwrap()));
         let other = held(
             &record("0000000000000002", 8, 200, "lane-b", "running"),
             &spelled,
             None,
         );
-        let id = WorktreeId::new("/c/.git", "/c/.git", real.to_str().unwrap(), "b".repeat(40));
+        // The identity of a worktree names its path through `canonical_plain` (no verbatim
+        // prefix), the spelling the recorded path resolves to; the fixture spells it the same way.
+        let id = WorktreeId::new(
+            "/c/.git",
+            "/c/.git",
+            plain(real.to_str().unwrap()),
+            "b".repeat(40),
+        );
         let err = held_by_other(&[mine.clone(), other], &mine.task_key, &id).unwrap_err();
         assert!(err.contains("path_held"), "{err}");
     }
@@ -958,7 +982,7 @@ mod probe_tests {
 
     /// `git` with the fixture guards; returns trimmed stdout, panics on failure.
     pub(super) fn git(dir: &Path, args: &[&str]) -> String {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd
             .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
@@ -974,7 +998,7 @@ mod probe_tests {
             .env("LC_ALL", "C")
             .arg("-C")
             .arg(dir)
-            .args(args)
+            .args(args.iter().map(|arg| plain(arg)))
             .output()
             .unwrap();
         assert!(
@@ -986,11 +1010,15 @@ mod probe_tests {
     }
 
     /// A clone with one commit on `main`, in `<temp dir>/project`; the returned folder is
-    /// canonical. Its siblings (worktrees, links) live in the same temp dir, so a test never
-    /// writes into the shared system temp folder and the whole tree goes with the guard.
+    /// canonical, spelled the way the product records a path (no Windows verbatim prefix), so
+    /// a test compares it with a recorded path as it is. Its siblings (worktrees, links) live
+    /// in the same temp dir, so a test never writes into the shared system temp folder and the
+    /// whole tree goes with the guard.
     pub(super) fn repo() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::TempDir::new().unwrap();
-        let root = fs::canonicalize(dir.path()).unwrap().join("project");
+        let root = crate::install::canonical_plain(dir.path())
+            .unwrap()
+            .join("project");
         fs::create_dir(&root).unwrap();
         git(&root, &["init", "-q", "-b", "main"]);
         git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
@@ -1011,7 +1039,7 @@ mod probe_tests {
                 from,
             ],
         );
-        fs::canonicalize(path).unwrap()
+        crate::install::canonical_plain(&path).unwrap()
     }
 
     fn code(err: &str) -> &str {
@@ -1120,8 +1148,14 @@ mod probe_tests {
             .unwrap()
             .map(|e| e.unwrap().path())
             .find(|p| {
-                fs::read_to_string(p.join("gitdir"))
-                    .is_ok_and(|g| g.trim().starts_with(w.to_str().unwrap()))
+                fs::read_to_string(p.join("gitdir")).is_ok_and(|g| {
+                    // git writes the gitdir file in its own spelling (forward slashes, no
+                    // verbatim prefix); the folder it names is compared by what the file
+                    // system resolves it to, which reads both spellings as the same place.
+                    Path::new(g.trim()).parent().is_some_and(|dir| {
+                        crate::install::canonical_plain(dir).is_ok_and(|c| c == w)
+                    })
+                })
             })
             .unwrap();
         fs::remove_dir_all(admin).unwrap();

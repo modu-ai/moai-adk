@@ -26,7 +26,7 @@ fn moai(dir: &Path, args: &[&str]) -> (Option<i32>, Value) {
     cmd.args(args)
         .clean_env()
         .env("HOME", dir)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(dir);
     let out = cmd.output().unwrap();
@@ -73,6 +73,8 @@ fn ac1_a_split_block_is_refused_with_the_key_the_line_and_the_fix() {
     assert!(last.contains("Moai-Verified on line 7"), "{last}");
 }
 
+// Runs the installed commit-msg hook through /bin/sh; decision 137 B.
+#[cfg(unix)]
 #[test]
 fn ac2_the_installed_hook_refuses_the_split_message_and_passes_the_joined_one() {
     let tmp = tempfile::tempdir().unwrap();

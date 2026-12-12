@@ -361,12 +361,12 @@ fn count(line: &str, icon: &str) -> i64 {
 #[test]
 fn the_0732z_ledger_shape_draws_what_the_ledger_holds() {
     let f = fixture();
-    let first_blocked = build_ledger(&f);
+    build_ledger(&f);
     let line = flow_line(&f, Some("UTC"));
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 77 → {WORK} 12 → {CHECK} 12 → {READY} 7 → {DONE} 50 | {BLOCKED} 4 {HAND} 89 ({BLOCKED} C-{first_blocked})",
+            "{} | {TODO} 77 → {WORK} 12 → {CHECK} 12 → {READY} 7 → {DONE} 50 | {BLOCKED} 4 {HAND} 89",
             moai()
         )
     );
@@ -441,13 +441,11 @@ fn an_old_submission_on_a_ready_card_counts_as_ready() {
         .unwrap();
     }
     let line = flow_line(&f, Some("UTC"));
-    // The hand holds the three ready cards, the passed head and the draft; the passed head is the
-    // first (the order of the situations).
-    let audited = counted[5];
+    // The hand holds the three ready cards, the passed head and the draft, counted together.
     assert_eq!(
         line,
         format!(
-            "{} | {TODO} 3 → {CHECK} 4 → {READY} 1 | {QUESTION} 1 {HAND} 5 ({READY} C-{audited})",
+            "{} | {TODO} 3 → {CHECK} 4 → {READY} 1 | {QUESTION} 1 {HAND} 5",
             moai()
         ),
         "{line}"
@@ -460,8 +458,23 @@ fn an_old_submission_on_a_ready_card_counts_as_ready() {
     assert_eq!(drawn, counted.len() as i64, "{line}");
 }
 
+/// AC-2 where the zone is not read (REQ-10, no `libc` on Windows): `TZ` is ignored and the day is
+/// the UTC day, so every zone counts the 50 cards closed in the UTC day (C-984; the unix test below
+/// sets the zone through `TZ`, which only `localtime_r` honors).
+#[cfg(not(unix))]
+#[test]
+fn the_done_count_is_the_utc_day_where_the_zone_is_not_read() {
+    let f = fixture();
+    build_ledger(&f);
+    for tz in ["Asia/Seoul", "Etc/GMT-9", "Etc/GMT+8", "UTC"] {
+        let line = flow_line(&f, Some(tz));
+        assert_eq!(count(&line, DONE), 50, "TZ={tz}: {line}");
+    }
+}
+
 /// AC-2: the same ledger for a user in Seoul (`TZ` for the child only): their day began at 15:00Z
 /// the day before, so 103 cards were closed today; in UTC the count is 50.
+#[cfg(unix)]
 #[test]
 fn the_done_count_follows_the_local_day() {
     let f = fixture();
@@ -482,7 +495,6 @@ fn the_done_count_follows_the_local_day() {
 #[test]
 fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     let f = fixture();
-    let mut ready = 0;
     {
         let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
         l.with_write_tx(|tx, _| {
@@ -490,17 +502,13 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
                 let c = card(tx, "hold", T0, None);
                 event(tx, c, kind, T0 - HOUR);
             }
-            ready = card(tx, "ready", T0, None);
+            card(tx, "ready", T0, None);
             Ok(())
         })
         .unwrap();
     }
     let line = flow_line(&f, Some("UTC"));
-    assert_eq!(
-        line,
-        format!("{} | {TODO} 1 | {HAND} 1 ({TODO} C-{ready})", moai()),
-        "{line}"
-    );
+    assert_eq!(line, format!("{} | {TODO} 1 | {HAND} 1", moai()), "{line}");
     {
         let mut l = ledger::open_write(f.home.path(), "demo").unwrap();
         l.with_write_tx(|tx, _| {
@@ -512,10 +520,7 @@ fn a_withdrawn_hold_card_is_not_a_pick_the_user_owes() {
     let line = flow_line(&f, Some("UTC"));
     assert_eq!(
         line,
-        format!(
-            "{} | {TODO} 1 | {QUESTION} 1 {HAND} 1 ({TODO} C-{ready})",
-            moai()
-        ),
+        format!("{} | {TODO} 1 | {QUESTION} 1 {HAND} 1", moai()),
         "{line}"
     );
 }

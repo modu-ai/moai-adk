@@ -592,30 +592,18 @@ pub fn failed_tests(log: &str) -> Vec<String> {
 }
 
 /// What `run` needs besides the range.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Options {
     pub slot_dir: Option<PathBuf>,
     /// The caller's `--max`; `None` takes the machine's value (`limits.json`).
     pub max: Option<u32>,
-    pub min_free_gb: u32,
+    /// The caller's `--min-free-gb`; `None` takes the machine's floor (`limits.json`, else 50).
+    pub min_free_gb: Option<u32>,
     /// Where each step's log goes (default: `<root>/target/check-fast-<head12>`).
     pub out: Option<PathBuf>,
     pub integration_ref: Option<String>,
     /// The cargo program to run (default: `cargo` from the search path).
     pub cargo: Option<PathBuf>,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Options {
-            slot_dir: None,
-            max: None,
-            min_free_gb: 50,
-            out: None,
-            integration_ref: None,
-            cargo: None,
-        }
-    }
 }
 
 fn short(sha: &str) -> &str {
@@ -624,7 +612,7 @@ fn short(sha: &str) -> &str {
 
 /// One git call in `dir`, with the inherited git environment scrubbed.
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let o = cmd
         .args(args)
@@ -756,7 +744,7 @@ fn hold_slot(
     let (max, limits, notes) = match crate::heavy_slot::resolve(
         &folder,
         opts.max.map(|m| m as usize),
-        Some(u64::from(opts.min_free_gb)),
+        opts.min_free_gb.map(u64::from),
         None,
         None,
     ) {
@@ -1046,8 +1034,9 @@ mod tests {
     }
 
     /// AC-7: the ledger step of the plan holds every ledger test whatever the pick: the plan of a
-    /// wide change (the dependency file gives the full set) and the plan of a narrow one carry the
-    /// same ledger step, so the ledger runs in the wide check unchanged.
+    /// wide change (the dependency file, which a card check defers to the landing's wide check
+    /// and keeps the card set for, SPEC-20261207-lean-checks-auto-landing REQ-2) and the plan of a
+    /// narrow one carry the same ledger step, so the ledger runs in the wide check unchanged.
     #[test]
     fn the_plan_of_a_wide_change_holds_every_ledger_target() {
         let facts = live();
@@ -1062,8 +1051,17 @@ mod tests {
         );
         assert_eq!(
             chosen.pick,
-            Pick::Full,
-            "the dependency file is a wide path"
+            Pick::Card,
+            "the dependency file keeps the card set"
+        );
+        assert_eq!(
+            chosen
+                .card
+                .as_ref()
+                .and_then(|(w, _)| w.as_ref())
+                .map(|w| w.reason),
+            Some("dependencies"),
+            "and is named as the wide path the landing covers"
         );
         let ledger = |changed: &[&str]| {
             let mut f = live();

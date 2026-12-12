@@ -127,8 +127,8 @@ fn valid_sha256_field(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Every shape anywhere, `sk-` included (C-90 audit N2): a receipt field is machine-written, so
-/// a false match costs nothing a person typed.
+/// Every shape anywhere, `sk-` included (C-90 audit N2): the rule of `channel` and `version`,
+/// short words where a false match costs nothing a person typed.
 fn secret_shaped(s: &str) -> bool {
     let lower = s.to_ascii_lowercase();
     crate::SECRET_SHAPES
@@ -147,14 +147,35 @@ fn portable_word(s: &str) -> bool {
 
 fn is_windows_absolute(s: &str) -> bool {
     let b = s.as_bytes();
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+    // A leading double backslash is the UNC rooted form (SPEC-20261209-install-verbatim-path
+    // AC-1): the stripped UNC variant of a real install location must validate. The secret
+    // and control rules below are unchanged by this.
+    (b.len() >= 2 && b[0] == b'\\' && b[1] == b'\\')
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && (b[2] == b'\\' || b[2] == b'/'))
+}
+
+/// The rule of `binary_path`: a folder such as `disk-1` or `task-board` is no key, so `sk-`
+/// counts only at a word start (`crate::secret_shaped`) or right after a percent escape such as
+/// `%3D` (C-90 audit N2). Every other shape still counts anywhere.
+fn secret_shaped_path(s: &str) -> bool {
+    // Lowering ASCII keeps every byte position, so an index of the copy is one of `s`.
+    crate::secret_shaped(s)
+        || s.to_ascii_lowercase().match_indices("sk-").any(|(i, _)| {
+            matches!(
+                &s.as_bytes()[..i],
+                [.., b'%', high, low] if high.is_ascii_hexdigit() && low.is_ascii_hexdigit()
+            )
+        })
 }
 
 /// `binary_path` is a path by design, so unlike `portable` it allows `/`, `~/` and a
 /// Windows drive prefix — but still refuses credential shapes and control characters.
 fn valid_binary_path(s: &str) -> bool {
     let rooted = s == "~" || s.starts_with("~/") || s.starts_with('/') || is_windows_absolute(s);
-    rooted && s.len() <= 2048 && no_control(s) && !secret_shaped(s)
+    rooted && s.len() <= 2048 && no_control(s) && !secret_shaped_path(s)
 }
 
 /// RFC3339 UTC second precision, `YYYY-MM-DDTHH:MM:SSZ` — the only form this module writes.
@@ -241,6 +262,37 @@ fn normalize_home(canonical_home: &Path, canonical_exe: &Path) -> Result<String>
         }
     }
     Ok(abs)
+}
+
+/// Strips, once and only at the start, the verbatim prefixes `fs::canonicalize` returns on
+/// Windows (SPEC-20261209-install-verbatim-path REQ-1): the device form (`\\?\C:\...`) loses
+/// the prefix, the UNC form (`\\?\UNC\srv\share\...`) keeps its leading double backslash.
+/// Any other path returns unchanged, so the receipt validates ordinary rooted paths and two
+/// spellings of one location strip to one string (REQ-2). Shared with the other product
+/// sites that hand a canonicalized path to git or compare it against one (C-893).
+pub(crate) fn plain_windows_path(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        // The leading two backslashes are the UNC form's own; only `?\UNC\` goes.
+        return std::borrow::Cow::Owned(format!(r"\\{rest}"));
+    }
+    std::borrow::Cow::Borrowed(path.strip_prefix(r"\\?\").unwrap_or(path))
+}
+
+/// [`plain_windows_path`] for a [`Path`]: what `fs::canonicalize` answers, spelled without the
+/// Windows verbatim prefix, so the path can be stored, shown, compared with the spelling git
+/// reports and used as a command argument (C-986). A path with non-UTF-8 bytes has no verbatim
+/// prefix (the prefix is ASCII) and comes back exactly as it was; on unix every path does.
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    match path.to_str() {
+        Some(text) => PathBuf::from(plain_windows_path(text).into_owned()),
+        None => path.to_path_buf(),
+    }
+}
+
+/// `fs::canonicalize` with the verbatim prefix stripped ([`plain_path`]): the one spelling of
+/// "the real path of this folder" a product site keeps or compares (C-986).
+pub(crate) fn canonical_plain(path: &Path) -> std::io::Result<PathBuf> {
+    fs::canonicalize(path).map(|real| plain_path(&real))
 }
 
 /// Expands a receipt's `~` token against `home`, for comparison only.
@@ -371,11 +423,48 @@ fn cached_identity_digest(path: &Path) -> Option<String> {
 /// captured before the hash and re-verified after it, and a changed key leaves nothing
 /// cached — the digest value is returned exactly as before the cache existed.
 fn fresh_identity_digest(path: &Path) -> Result<String> {
+    fresh_identity_digest_with(path, coarse_mtime_window())
+}
+
+/// How far an mtime must lie behind the moment a hash began for the cache to trust it: the
+/// coarse clock a Windows file system stamps files with ticks about every 16 ms, so a file
+/// rewritten in place inside one tick keeps its size and its mtime and nothing else in the key
+/// tells it from the file that was hashed (the file index of an in-place rewrite is the same).
+/// Four ticks leave a margin. Unix stamps and compares at full resolution and keeps the inode
+/// proof, so its window is zero and its behavior is as before.
+const COARSE_MTIME_WINDOW: Duration = Duration::from_millis(64);
+
+/// The window this platform needs ([`COARSE_MTIME_WINDOW`] on Windows, none elsewhere).
+fn coarse_mtime_window() -> Duration {
+    if cfg!(windows) {
+        COARSE_MTIME_WINDOW
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// Whether a file stamped `mtime` can still be rewritten to the same stamp after a hash that
+/// began at `hash_began`: not when the stamp lies at least `window` behind it, because any
+/// later write is stamped later than that. A stamp inside the window, or ahead of the clock,
+/// is racy and proves nothing (the same rule git applies to a racily clean index entry). With
+/// no window every stamp is settled.
+fn mtime_is_settled(mtime: SystemTime, hash_began: SystemTime, window: Duration) -> bool {
+    window.is_zero()
+        || hash_began
+            .duration_since(mtime)
+            .is_ok_and(|age| age >= window)
+}
+
+/// [`fresh_identity_digest`] under an explicit window, so a test can stand for the coarse clock
+/// on any platform. The digest is cached only when the key survives the hash AND its mtime is
+/// settled by `window`; a racy file is hashed afresh on every call, as before the cache.
+fn fresh_identity_digest_with(path: &Path, window: Duration) -> Result<String> {
+    let hash_began = SystemTime::now();
     let before = identity_key(path);
     let digest = sha256_file(path)?;
     test_record_identity_read(path, &digest);
     if let (Some(key), Some(after)) = (before, identity_key(path)) {
-        if key == after {
+        if key == after && mtime_is_settled(key.mtime, hash_began, window) {
             if let Ok(mut cache) = IDENTITY_CACHE.lock() {
                 cache.retain(|entry| entry.key.path != key.path);
                 cache.push(IdentityDigest {
@@ -538,6 +627,14 @@ pub fn plan_receipt(
         return Err("binary path is not a regular file".into());
     }
     let canonical_exe = identity_exe(canonical_exe);
+    // SPEC-20261209-install-verbatim-path REQ-1: on Windows `fs::canonicalize` returns the
+    // verbatim `\\?\` form, which the receipt's rooted-path rule refuses; strip it once at
+    // the start so `binary_path`, the digest and the install id all see the ordinary form
+    // of the same location (REQ-2). A non-UTF-8 path stays and is refused below, as before.
+    let canonical_exe = canonical_exe
+        .to_str()
+        .map(|p| std::path::PathBuf::from(plain_windows_path(p).into_owned()))
+        .unwrap_or(canonical_exe);
     let canonical_home = fs::canonicalize(home).map_err(|_| "home directory unavailable")?;
     let version = env!("CARGO_PKG_VERSION").to_string();
     let receipt = InstallReceipt {
@@ -1291,6 +1388,94 @@ mod receipt_read_tests {
     }
 }
 
+/// The coarse-clock rule of the identity cache (a file rewritten in place inside one tick of
+/// the file system's clock keeps its size and mtime, so the key alone cannot tell it from the
+/// file that was hashed). The window is injected, so the Windows case runs on any platform.
+#[cfg(test)]
+mod identity_cache_window_tests {
+    use super::{
+        cached_identity_digest, fresh_identity_digest_with, mtime_is_settled, sha256_file,
+        COARSE_MTIME_WINDOW,
+    };
+    use std::fs::{self, FileTimes, OpenOptions};
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    fn set_mtime(path: &Path, mtime: SystemTime) {
+        let f = OpenOptions::new().write(true).open(path).unwrap();
+        f.set_times(FileTimes::new().set_modified(mtime)).unwrap();
+    }
+
+    fn mtime_of(path: &Path) -> SystemTime {
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    #[test]
+    fn a_stamp_is_settled_only_when_it_lies_a_window_behind_the_hash() {
+        let began = SystemTime::now();
+        let window = Duration::from_millis(64);
+        assert!(!mtime_is_settled(began, began, window), "the same instant");
+        assert!(
+            !mtime_is_settled(began - Duration::from_millis(63), began, window),
+            "inside the window"
+        );
+        assert!(
+            mtime_is_settled(began - window, began, window),
+            "exactly a window behind"
+        );
+        assert!(
+            !mtime_is_settled(began + Duration::from_secs(5), began, window),
+            "a stamp ahead of the clock proves nothing"
+        );
+        assert!(
+            mtime_is_settled(began + Duration::from_secs(5), began, Duration::ZERO),
+            "no window, every stamp is settled"
+        );
+        assert!(COARSE_MTIME_WINDOW >= Duration::from_millis(32));
+    }
+
+    /// The Windows failure: the file is rewritten in place with the same size inside one tick,
+    /// so its stamp is the stamp that was hashed. A racy stamp is never cached, so the second
+    /// hash reads the new bytes.
+    #[test]
+    fn a_file_rewritten_inside_one_tick_is_hashed_again() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("moai-cli");
+        fs::write(&p, b"build-1").unwrap();
+        // The window stands for a clock coarse enough to hold both writes in one stamp.
+        let coarse = Duration::from_secs(3600);
+        let first = fresh_identity_digest_with(&p, coarse).unwrap();
+        assert_eq!(
+            cached_identity_digest(&p),
+            None,
+            "a racy stamp is not cached"
+        );
+        let stamp = mtime_of(&p);
+        fs::write(&p, b"build-2").unwrap();
+        set_mtime(&p, stamp);
+        assert_eq!(mtime_of(&p), stamp, "the premise: the same stamp and size");
+        let second = fresh_identity_digest_with(&p, coarse).unwrap();
+        assert_ne!(second, first, "the rewritten bytes were not read");
+        assert_eq!(second, {
+            let q = d.path().join("expected");
+            fs::write(&q, b"build-2").unwrap();
+            sha256_file(&q).unwrap()
+        });
+    }
+
+    /// A stamp that lies behind the hash by the window is trusted: the digest is cached and
+    /// served again, so the reuse the identity cache exists for is kept for settled files.
+    #[test]
+    fn a_settled_file_is_cached_and_served_again() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("moai");
+        fs::write(&p, b"build-1").unwrap();
+        set_mtime(&p, SystemTime::now() - Duration::from_secs(3600));
+        let digest = fresh_identity_digest_with(&p, COARSE_MTIME_WINDOW).unwrap();
+        assert_eq!(cached_identity_digest(&p), Some(digest));
+    }
+}
+
 #[cfg(test)]
 mod identity_tests {
     use super::identity_exe;
@@ -1425,5 +1610,110 @@ mod generation_tests {
     fn the_probe_output_caps_are_pinned() {
         assert_eq!(super::PROBE_LINE_CAP, 200);
         assert_eq!(super::PROBE_STDOUT_CAP, 4096);
+    }
+}
+
+#[cfg(test)]
+mod plain_windows_path_tests {
+    use super::plain_windows_path;
+
+    /// REQ-1 (SPEC-20261209-install-verbatim-path): the verbatim prefixes a Windows
+    /// `fs::canonicalize` returns strip exactly once, at the start only — the device
+    /// form loses the prefix, the UNC form keeps a leading double backslash — and a
+    /// path without the prefix returns unchanged.
+    #[test]
+    fn verbatim_prefixes_strip_once_at_the_start() {
+        assert_eq!(plain_windows_path(r"\\?\C:\x\moai.exe"), r"C:\x\moai.exe");
+        assert_eq!(
+            plain_windows_path(r"\\?\UNC\srv\share\moai.exe"),
+            r"\\srv\share\moai.exe"
+        );
+        assert_eq!(plain_windows_path(r"C:\x\moai.exe"), r"C:\x\moai.exe");
+        assert_eq!(plain_windows_path(r"/home/u/moai"), r"/home/u/moai");
+    }
+
+    /// REQ-1: a prefix-shaped sequence that is not at the start is content, not a
+    /// prefix, and stays exactly as it is.
+    #[test]
+    fn a_prefix_shape_past_the_start_is_content() {
+        assert_eq!(
+            plain_windows_path(r"C:\dir\\?\weird.exe"),
+            r"C:\dir\\?\weird.exe"
+        );
+        assert_eq!(
+            plain_windows_path(r"\\?\UNC\a\b\\?\UNC\c\d"),
+            r"\\a\b\\?\UNC\c\d"
+        );
+    }
+
+    /// REQ-2 (SPEC-20261209-install-verbatim-path): the verbatim and plain spellings
+    /// of one location strip to one identical string, so the receipt's `binary_path`
+    /// and the install id do not depend on the spelling — and the stripped forms pass
+    /// the receipt's own rooted-path rule unchanged.
+    #[test]
+    fn one_location_strips_to_one_string_that_validates() {
+        assert_eq!(
+            plain_windows_path(r"\\?\C:\Users\me\AppData\Local\Temp\moai.exe"),
+            plain_windows_path(r"C:\Users\me\AppData\Local\Temp\moai.exe")
+        );
+        assert!(super::valid_binary_path(
+            plain_windows_path(r"\\?\C:\Users\me\AppData\Local\Temp\moai.exe").as_ref()
+        ));
+        assert!(super::valid_binary_path(
+            plain_windows_path(r"\\?\UNC\srv\share\moai.exe").as_ref()
+        ));
+    }
+}
+
+#[cfg(test)]
+mod plain_path_tests {
+    use super::{canonical_plain, plain_path};
+    use std::path::{Path, PathBuf};
+
+    /// C-986: the verbatim prefixes go once at the start; every other path, relative or
+    /// absolute, comes back with the same bytes.
+    #[test]
+    fn plain_path_strips_the_verbatim_prefixes_and_leaves_the_rest() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\w\a.txt")),
+            PathBuf::from(r"C:\w\a.txt")
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\host\share\w")),
+            PathBuf::from(r"\\host\share\w")
+        );
+        assert_eq!(
+            plain_path(Path::new("/tmp/w/a.txt")),
+            PathBuf::from("/tmp/w/a.txt")
+        );
+        assert_eq!(plain_path(Path::new("rel/a")), PathBuf::from("rel/a"));
+    }
+
+    /// C-986: on a real folder `canonical_plain` is the canonical path without the prefix, and
+    /// it is the same location; an absent folder is an error as `canonicalize` is.
+    #[test]
+    fn canonical_plain_is_the_canonical_path_without_a_verbatim_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let plain = canonical_plain(dir.path()).unwrap();
+        assert!(
+            !plain.to_string_lossy().starts_with(r"\\?\"),
+            "verbatim prefix kept: {plain:?}"
+        );
+        assert_eq!(
+            plain.canonicalize().unwrap(),
+            dir.path().canonicalize().unwrap()
+        );
+        #[cfg(unix)]
+        assert_eq!(plain, dir.path().canonicalize().unwrap());
+        assert!(canonical_plain(&dir.path().join("absent")).is_err());
+    }
+
+    /// C-986: a path with non-UTF-8 bytes has no verbatim prefix and keeps its bytes.
+    #[cfg(unix)]
+    #[test]
+    fn plain_path_keeps_a_non_utf8_path_exactly_as_it_was() {
+        use std::os::unix::ffi::OsStrExt;
+        let raw = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/w/\xff\xfe.txt"));
+        assert_eq!(plain_path(raw), raw.to_path_buf());
     }
 }

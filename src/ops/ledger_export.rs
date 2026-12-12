@@ -330,8 +330,16 @@ fn sanitize(key: &str) -> String {
 /// HOME path, or a session id's shape. The text is judged, never echoed.
 fn shaped(event: &Export, home_path: &str) -> bool {
     !moai_cli::card::input::secret_positions(&event.text).is_empty()
-        || (!home_path.is_empty() && event.text.contains(home_path))
+        || holds_home_path(&event.text, home_path)
         || holds_session_id_shape(&event.text)
+}
+
+/// Whether `text` names the HOME folder `home_path`. The record text is JSON, where every
+/// backslash of a Windows path is escaped (`C:\Users\x` reads `C:\\Users\\x`), so the escaped
+/// spelling is looked for too; on unix the two spellings are the same string.
+fn holds_home_path(text: &str, home_path: &str) -> bool {
+    !home_path.is_empty()
+        && (text.contains(home_path) || text.contains(&home_path.replace('\\', "\\\\")))
 }
 
 /// Whether `text` holds a session id's shape anywhere: eight, four, four, four and twelve
@@ -417,7 +425,7 @@ fn pause_after_read() {
 /// The answer is the trimmed stdout; a failure names the command and the exit code and never
 /// repeats git's own text, so no repository path reaches the answer.
 fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(moai_cli::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -439,7 +447,7 @@ fn git_text(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// answer one short line, so writing the whole input before reading cannot deadlock.
 fn git_feed(dir: &Path, args: &[&str], input: &[u8]) -> Result<String, String> {
     use std::io::Write as _;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(moai_cli::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let mut child = cmd
         .arg("--no-optional-locks")
@@ -531,4 +539,26 @@ fn scrub_git_env(cmd: &mut Command) {
         cmd.env(key, "0");
     }
     cmd.env("LC_ALL", "C");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds_home_path;
+
+    #[test]
+    fn the_home_screen_reads_a_plain_path_as_before() {
+        // A unix HOME has no backslash: the screen is the plain substring test it always was.
+        assert!(holds_home_path("at /home/dev/work now", "/home/dev"));
+        assert!(!holds_home_path("at /home/other now", "/home/dev"));
+        assert!(!holds_home_path("anything", ""));
+    }
+
+    #[test]
+    fn the_home_screen_also_reads_a_windows_path_as_json_escapes_it() {
+        let home = r"C:\Users\dev\home";
+        // The record text is JSON: each backslash of the path is doubled there.
+        assert!(holds_home_path(r#"{"note":"C:\\Users\\dev\\home"}"#, home));
+        assert!(holds_home_path(r"plain C:\Users\dev\home text", home));
+        assert!(!holds_home_path(r"C:\\Users\\other", home));
+    }
 }

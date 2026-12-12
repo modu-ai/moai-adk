@@ -85,7 +85,7 @@ impl MovePlan {
 
 /// Runs git in `dir` with the caller's repository redirects removed; stdout on success.
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .env("GIT_TERMINAL_PROMPT", "0")

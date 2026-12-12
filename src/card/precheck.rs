@@ -180,7 +180,7 @@ pub fn precheck(
 
 /// One `git` call under the shared environment rules.
 fn git(project: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     cmd.arg("--no-optional-locks")
         .arg("-C")

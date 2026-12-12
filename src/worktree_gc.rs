@@ -405,7 +405,7 @@ fn examination_key(wt: &Path, now: u64) -> (bool, Reverse<u64>, Reverse<usize>) 
 }
 
 pub(crate) fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
@@ -421,7 +421,7 @@ pub(crate) fn git_out(dir: &Path, args: &[&str]) -> Option<String> {
 
 /// `Some(true)` when `head` is an ancestor of (or equal to) `tip`, `Some(false)` when not.
 fn merged(primary: &Path, head: &str, tip: &str) -> Option<bool> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let st = cmd
         .arg("--no-optional-locks")
@@ -466,7 +466,7 @@ pub fn squash_merged(primary: &Path, head: &str, tip: &str) -> Option<bool> {
     if paths.is_empty() {
         return Some(false);
     }
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let st = cmd
         .arg("--no-optional-locks")
@@ -865,6 +865,80 @@ const REGENERABLE_PREFIXES: &[&str] = &[".moai/state/context-usage/", ".moai/sta
 /// More ignored files than this in one worktree and the census is unknown (fail closed).
 const IGNORED_FILE_LIMIT: usize = 20_000;
 
+/// How one disposable rule matches a path relative to the worktree, with `/` as the separator.
+#[derive(Clone, Copy)]
+enum Match {
+    /// This one file.
+    File(&'static str),
+    /// Any file below this folder (the string ends in `/`).
+    Folder(&'static str),
+    /// Any file below this folder (the string ends in `/`) of the earlier project state folder,
+    /// whose name comes from the product's constant and is never spelled here.
+    EarlierStateFolder(&'static str),
+    /// Any file below a folder of `target/` whose name starts with this.
+    TargetFolderStarting(&'static str),
+}
+
+/// SPEC-20261211-worktree-remove-disposable-ignored D-1: the ignored files a merged (ancestor)
+/// worktree may lose with its removal — the one table, by the user's decision 233. Each rule is an
+/// exact file or a folder prefix, never an extension or a bare name, and only a regular file
+/// matches. Used by the removal preview and its apply re-check only ([`ignored_split`] with
+/// `disposable`); the trim plan and every other caller keep [`ignored_file_is_safe`] alone.
+const DISPOSABLE_RULES: &[(&str, Match)] = &[
+    // The earlier name of the state folder: the statusline rewrites it on its next run.
+    (
+        "old_state_github",
+        Match::EarlierStateFolder("state/github/"),
+    ),
+    // Copies the worktree include list made, which the primary has since moved past.
+    (
+        "local_settings_copy",
+        Match::File(".claude/settings.local.json"),
+    ),
+    ("local_claude_md_copy", Match::File("CLAUDE.local.md")),
+    // Results `check affected` writes into the build folder and that are not build output.
+    (
+        "check_affected_folders",
+        Match::TargetFolderStarting("check-affected-"),
+    ),
+    (
+        "hook_test_scratch",
+        Match::Folder("target/hook-bash-boundary-tests/"),
+    ),
+    ("nextest_git_bin", Match::Folder("target/.nextest-git-bin/")),
+    ("astro_cache", Match::Folder("docs-site/.astro/")),
+    (
+        "check_flaky_log",
+        Match::File(".moai/local/check-flaky.jsonl"),
+    ),
+];
+
+/// The name of the disposable rule `shown` (a path relative to the worktree, `/`-separated)
+/// matches, if any.
+fn disposable_rule(shown: &str) -> Option<&'static str> {
+    DISPOSABLE_RULES.iter().find_map(|(name, m)| {
+        let hit = match m {
+            Match::File(f) => shown == *f,
+            Match::Folder(p) => shown.starts_with(p) && shown.len() > p.len(),
+            Match::EarlierStateFolder(p) => shown
+                .strip_prefix(crate::state_root::EARLIER_PROJECT_DIR)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .is_some_and(|rest| rest.starts_with(p) && rest.len() > p.len()),
+            Match::TargetFolderStarting(start) => shown
+                .strip_prefix("target/")
+                .and_then(|rest| rest.split_once('/'))
+                .is_some_and(|(dir, file)| {
+                    dir.starts_with(start)
+                        && !file.is_empty()
+                        // A folder of the receipt form is the evidence SPEC's: it is disposable
+                        // only once the classifier recognized it ([`disposable_split`]).
+                        && !dir.strip_prefix("check-affected-").is_some_and(short_hash)
+                }),
+        };
+        hit.then_some(*name)
+    })
+}
+
 /// A `target/` entry that is a lane's own temporary folder: `agent-9`, `agent9`, `lane-3`.
 pub(crate) fn lane_temp_dir(name: &str) -> bool {
     ["agent", "lane"].iter().any(|p| {
@@ -944,11 +1018,19 @@ fn walk_files(
 /// folder there is walked and its files are safe. A `.git` anywhere (a nested clone or
 /// worktree) and another worktree of this clone inside `wt` are kept. `None` when git fails
 /// or there are too many files.
+///
+/// With `disposable` (the removal preview and its apply re-check, for a merged worktree only;
+/// SPEC-20261211-worktree-remove-disposable-ignored) a regular file that [`disposable_rule`]
+/// names is neither kept nor counted safe: it goes into [`IgnoredSplit::disposed`] with its rule,
+/// and its modification time still counts toward the newest time (D-5). A `target/` folder of
+/// the table is walked and is disposable only whole — one file that matches no rule, a link, or
+/// a `.git` inside keeps the folder, as it is kept today.
 pub(crate) fn ignored_split(
     wt: &Path,
     primary: &Path,
     preserved: &[String],
-) -> Option<(usize, Vec<String>, Option<u64>)> {
+    disposable: bool,
+) -> Option<IgnoredSplit> {
     let s = git_out(
         wt,
         &[
@@ -961,6 +1043,8 @@ pub(crate) fn ignored_split(
     )?;
     let (mut safe, mut kept, mut seen) = (0usize, Vec::new(), 0usize);
     let (mut git_marks, mut safe_files) = (Vec::new(), Vec::new());
+    let mut disposed_files: Vec<PathBuf> = Vec::new();
+    let (mut disposed, mut rules): (Vec<String>, Vec<&'static str>) = (Vec::new(), Vec::new());
     for rec in s.split('\0').filter(|r| r.len() > 3) {
         let (code, entry) = rec.split_at(3);
         if code != "!! " || entry == "target/" {
@@ -969,9 +1053,18 @@ pub(crate) fn ignored_split(
         let top = wt.join(entry.trim_end_matches('/'));
         for f in walk_files(top, &mut seen, &mut git_marks)? {
             let rel = f.strip_prefix(wt).ok()?.to_path_buf();
+            let shown = rel.to_string_lossy().replace('\\', "/");
             if ignored_file_is_safe(wt, primary, &rel) {
                 safe += 1;
                 safe_files.push(f);
+            } else if let Some(rule) = disposable
+                .then(|| disposable_rule(&shown))
+                .flatten()
+                .filter(|_| fs::symlink_metadata(&f).is_ok_and(|m| m.is_file()))
+            {
+                rules.push(rule);
+                disposed.push(shown);
+                disposed_files.push(f);
             } else {
                 kept.push(rel.to_string_lossy().into_owned());
             }
@@ -979,11 +1072,33 @@ pub(crate) fn ignored_split(
     }
     for name in preserved {
         let dir = wt.join("target").join(name);
-        if lane_temp_dir(name) && fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        let is_dir = fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+        if lane_temp_dir(name) && is_dir {
             // Audit B1 on PR #2896: the lane folder is walked like any other ignored folder.
             let files = walk_files(dir, &mut seen, &mut git_marks)?;
             safe += files.len();
             safe_files.extend(files);
+        } else if let Some(folder_rule) = disposable
+            .then(|| disposable_rule(&format!("target/{name}/x")))
+            .flatten()
+            .filter(|_| is_dir)
+        {
+            let mut inner_marks = Vec::new();
+            let files = walk_files(dir, &mut seen, &mut inner_marks)?;
+            let whole = inner_marks.is_empty()
+                && files.iter().all(|f| {
+                    fs::symlink_metadata(f).is_ok_and(|m| m.is_file())
+                        && f.strip_prefix(wt).ok().is_some_and(|rel| {
+                            disposable_rule(&rel.to_string_lossy().replace('\\', "/")).is_some()
+                        })
+                });
+            if whole {
+                rules.push(folder_rule);
+                disposed.push(format!("target/{name}"));
+                disposed_files.extend(files);
+            } else {
+                kept.push(format!("target/{name}"));
+            }
         } else {
             kept.push(format!("target/{name}"));
         }
@@ -1001,15 +1116,109 @@ pub(crate) fn ignored_split(
             kept.push(p.strip_prefix(&here).ok()?.to_string_lossy().into_owned());
         }
     }
-    let newest = safe_files
-        .iter()
-        .filter_map(|f| fs::symlink_metadata(f).ok())
-        .filter_map(|m| m.modified().ok())
-        .filter_map(unix_secs)
-        .max();
+    let newest_of = |files: &[PathBuf]| {
+        files
+            .iter()
+            .filter_map(|f| fs::symlink_metadata(f).ok())
+            .filter_map(|m| m.modified().ok())
+            .filter_map(unix_secs)
+            .max()
+    };
+    let newest = newest_of(&safe_files);
+    let disposed_newest = newest_of(&disposed_files);
     kept.sort();
     kept.dedup();
-    Some((safe, kept, newest))
+    rules.sort_unstable();
+    rules.dedup();
+    Some(IgnoredSplit {
+        safe,
+        kept,
+        newest,
+        disposed,
+        disposed_newest,
+        rules,
+    })
+}
+
+/// What [`ignored_split`] read: the safe count, the kept paths, the newest modification time
+/// among the safe files, and — only with `disposable` — the disposed entries (a
+/// file's path, or `target/<folder>` for a whole disposable folder, in the form the kept list
+/// uses) with the sorted, distinct names of the rules that matched.
+pub(crate) struct IgnoredSplit {
+    pub(crate) safe: usize,
+    pub(crate) kept: Vec<String>,
+    pub(crate) newest: Option<u64>,
+    pub(crate) disposed: Vec<String>,
+    /// The newest modification time among the disposed files: they still count toward the
+    /// recent-change window (D-5) unless the evidence classifier takes the entries over.
+    pub(crate) disposed_newest: Option<u64>,
+    pub(crate) rules: Vec<&'static str>,
+}
+
+/// [`ignored_split`] with the disposable table on, for a merged worktree of the removal preview
+/// or its apply re-check, with the evidence SPEC's classifier applied (SPEC-20261211-worktree-
+/// remove-disposable-ignored D-2):
+/// - when the kept and disposed entries together are all moai evidence, the evidence path keeps
+///   them — its receipts are moved, never dropped — and nothing is disposed;
+/// - otherwise, when only listed files and genuine receipts remain, the receipts count
+///   disposable with them (deleted, not moved); a receipt the classifier does not recognize
+///   (another head named in its summary, a missing record) stays kept, as the evidence SPEC pins.
+///
+/// Without a `tip` or a `reports` folder nothing is recognized, so every receipt-form folder
+/// stays kept (fail closed).
+fn disposable_split(
+    wt: &Path,
+    primary: &Path,
+    preserved: &[String],
+    tip: Option<&str>,
+    reports: Option<&Path>,
+) -> Option<IgnoredSplit> {
+    let mut split = ignored_split(wt, primary, preserved, true)?;
+    let Some(tip) = tip else {
+        return Some(split);
+    };
+    let mut all = split.kept.clone();
+    all.extend(split.disposed.iter().cloned());
+    if !all.is_empty() && evidence_moves(wt, &all, reports, primary, tip).is_some() {
+        split.kept = all;
+        split.disposed.clear();
+        split.disposed_newest = None;
+        split.rules.clear();
+        return Some(split);
+    }
+    if split.disposed.is_empty() {
+        return Some(split);
+    }
+    let (receipts, rest): (Vec<String>, Vec<String>) = split.kept.iter().cloned().partition(|e| {
+        e.strip_prefix("target/check-affected-")
+            .is_some_and(short_hash)
+            && evidence_kind(wt, e, primary, tip).is_some()
+    });
+    if receipts.is_empty() || !rest.is_empty() {
+        return Some(split);
+    }
+    let mut seen = 0usize;
+    let mut marks = Vec::new();
+    for entry in &receipts {
+        let files = walk_files(wt.join(entry), &mut seen, &mut marks)?;
+        let newest = files
+            .iter()
+            .filter_map(|f| fs::symlink_metadata(f).ok())
+            .filter_map(|m| m.modified().ok())
+            .filter_map(unix_secs)
+            .max();
+        split.disposed_newest = split.disposed_newest.max(newest);
+    }
+    // A `.git` mark inside a receipt keeps it, as it keeps any folder.
+    if !marks.is_empty() {
+        return Some(split);
+    }
+    split.kept = rest;
+    split.disposed.extend(receipts);
+    split.rules.push("check_affected_folders");
+    split.rules.sort_unstable();
+    split.rules.dedup();
+    Some(split)
 }
 
 // ---- moai evidence recognition (SPEC-20261204-worktree-gc-moai-evidence REQ-1, REQ-2,
@@ -1351,6 +1560,19 @@ pub(crate) fn install_proof(wt: &Path) -> (bool, bool) {
         )
         .is_some_and(|s| !s.trim().is_empty());
     (install_dir, lockfile_tracked)
+}
+
+/// Whether `folders` appear as consecutive folder names of `path` with at least one more
+/// component after them (`a/.claude/worktrees/x` has `.claude/worktrees` before a child, `a/.claude/worktrees`
+/// does not). It compares components, so the platform's separator never decides the answer;
+/// matching the path as `/`-joined text missed every Windows path.
+fn has_folders_before_a_child(path: &Path, folders: &[&str]) -> bool {
+    let parts: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
+    parts.windows(folders.len() + 1).any(|run| {
+        run.iter()
+            .zip(folders)
+            .all(|(part, folder)| *part == std::ffi::OsStr::new(folder))
+    })
 }
 
 /// Whether `path` is a worktree Codex made: `<home>/.codex/worktrees/<id>/<repo>`. A host-made
@@ -1749,12 +1971,8 @@ pub fn plan_settled(
             // Without a known home the Go folder's shape alone still keeps it (fail-safe).
             preserved_location: location == "go"
                 || location == "codex"
-                || path
-                    .to_string_lossy()
-                    .contains("/.moai/worktrees/projects/")
-                || (!place
-                    && path.components().any(|c| c.as_os_str() == ".claude")
-                    && path.to_string_lossy().contains("/.claude/worktrees/")),
+                || has_folders_before_a_child(&path, &[".moai", "worktrees", "projects"])
+                || (!place && has_folders_before_a_child(&path, &[".claude", "worktrees"])),
             current_directory: cwd.as_ref().is_some_and(|c| c.starts_with(&path)) && i != 0,
             locked: e.locked,
             prunable: e.prunable,
@@ -1785,6 +2003,7 @@ pub fn plan_settled(
         let mut ignored_safe: Option<usize> = None;
         let mut ignored_kept: Vec<String> = Vec::new();
         let mut safe_newest: Option<u64> = None;
+        let mut disposable_rules: Vec<&'static str> = Vec::new();
         let over_count = i != 0 && pace.max_checked.is_some_and(|m| checked >= m);
         if nothing_to_trim || listed_only {
             // Answered below from the facts already read.
@@ -1824,9 +2043,32 @@ pub fn plan_settled(
             } else if !place || f.removable {
                 // A removable entry's census is a decision input ([`decide`]'s tail), so it is
                 // read like any linked worktree's, not only as a change-age input.
-                if let (Some((u, _, _)), Some((safe, kept, newest))) =
-                    (census(&path), ignored_split(&path, &primary, &preserved))
-                {
+                // SPEC-20261211-worktree-remove-disposable-ignored REQ-1: only a removable entry
+                // that is an ancestor of the tip may lose its disposable ignored files.
+                let disposable = f.removable && merged_by == Some("ancestor");
+                let split = if disposable {
+                    disposable_split(
+                        &path,
+                        &primary,
+                        &preserved,
+                        Some(&*tip),
+                        evidence_reports.as_deref(),
+                    )
+                } else {
+                    ignored_split(&path, &primary, &preserved, false)
+                };
+                if let (Some((u, _, _)), Some(split)) = (census(&path), split) {
+                    let IgnoredSplit {
+                        safe,
+                        kept,
+                        newest,
+                        disposed_newest,
+                        rules,
+                        ..
+                    } = split;
+                    disposable_rules = rules;
+                    // D-5: a disposable file's time counts toward the recent-change window.
+                    let newest = newest.max(disposed_newest);
                     f.untracked = Some(u);
                     f.ignored_outside_build = Some(kept.len());
                     ignored_safe = Some(safe);
@@ -1867,11 +2109,11 @@ pub fn plan_settled(
                     let mut other_checks = f.clone();
                     other_checks.change_age_secs = Some(u64::MAX);
                     if decide(&other_checks, window).1.is_empty() {
-                        match ignored_split(&path, &primary, &preserved) {
-                            Some((safe, kept, newest)) => {
-                                ignored_safe = Some(safe);
-                                ignored_kept = kept;
-                                safe_newest = newest;
+                        match ignored_split(&path, &primary, &preserved, false) {
+                            Some(split) => {
+                                ignored_safe = Some(split.safe);
+                                ignored_kept = split.kept;
+                                safe_newest = split.newest;
                             }
                             None => f.census_failed = true,
                         }
@@ -1917,6 +2159,9 @@ pub fn plan_settled(
             "ignored_outside_build": f.ignored_outside_build,
             "ignored_safe": ignored_safe,
             "ignored_kept": ignored_kept.iter().take(5).collect::<Vec<_>>(),
+            // SPEC-20261211-worktree-remove-disposable-ignored REQ-2: the disposable rules the
+            // ignored files of a merged worktree matched (removal preview only; empty otherwise).
+            "disposable_rules": disposable_rules,
             // SPEC-20261204-worktree-gc-moai-evidence REQ-2: the moves an apply performs for an
             // evidence-only candidate (every pair, uncapped) and their kinds; `null` otherwise.
             "evidence_moves": evidence_moves_json(&f),
@@ -1947,16 +2192,39 @@ pub fn plan_settled(
     // an evidence-only candidate also binds its move pairs, so the digest binds the
     // destinations (SPEC-20261204-worktree-gc-moai-evidence REQ-2). Other candidates keep the
     // record they had, so their digests do not move.
-    let bound: Vec<Value> = candidates
-        .iter()
-        .map(|c| {
-            let mut record = json!({"path": c["path"], "head": c["head"], "action": c["action"], "reasons": c["reasons"], "trim_paths": c["trim_paths"]});
-            if c["evidence_moves"].is_array() {
-                record["evidence_moves"] = c["evidence_moves"].clone();
-            }
-            record
-        })
-        .collect();
+    //
+    // SPEC-20261211-worktree-remove-disposable-ignored REQ-6, REQ-8: the removal preview binds
+    // only its `remove` candidates — path, head and the basis of the verdict — so a skip entry
+    // that changes while the long preview runs, or the totals, leave the digest as it was. A
+    // skip entry is never acted on, and the apply re-checks each removal right before it.
+    let bound: Vec<Value> = if pace.remove_place {
+        candidates
+            .iter()
+            .filter(|c| c["action"] == "remove")
+            .map(|c| {
+                json!({
+                    "path": c["path"],
+                    "head": c["head"],
+                    "basis": {
+                        "reasons": c["reasons"],
+                        "evidence_moves": c["evidence_moves"],
+                        "disposable_rules": c["disposable_rules"],
+                    },
+                })
+            })
+            .collect()
+    } else {
+        candidates
+            .iter()
+            .map(|c| {
+                let mut record = json!({"path": c["path"], "head": c["head"], "action": c["action"], "reasons": c["reasons"], "trim_paths": c["trim_paths"]});
+                if c["evidence_moves"].is_array() {
+                    record["evidence_moves"] = c["evidence_moves"].clone();
+                }
+                record
+            })
+            .collect()
+    };
     let plan_digest = crate::digest(serde_json::to_string(&bound).unwrap_or_default().as_bytes());
     let count = |a: &str| candidates.iter().filter(|c| c["action"] == a).count();
     let linked = entries.iter().skip(1).filter(|e| !e.bare).count();
@@ -2253,11 +2521,25 @@ fn removal_file_refusal(
     planned: &[String],
 ) -> Option<&'static str> {
     let (_, preserved) = split_target(&wt.join("target"));
-    let split = primary.and_then(|p| ignored_split(wt, p, &preserved));
+    // SPEC-20261211-worktree-remove-disposable-ignored REQ-5: the disposable table applies
+    // again, with the plan's own conditions — a plan that named evidence moves read every kept
+    // entry as evidence, so it used none, and the worktree is still an ancestor of the tip.
+    let disposable = planned.is_empty()
+        && primary.zip(tip).is_some_and(|(p, t)| {
+            git_out(wt, &["rev-parse", "HEAD"])
+                .is_some_and(|head| merged(p, head.trim(), t) == Some(true))
+        });
+    let split = primary.and_then(|p| {
+        if disposable {
+            disposable_split(wt, p, &preserved, tip, reports)
+        } else {
+            ignored_split(wt, p, &preserved, false)
+        }
+    });
     match (census(wt), split) {
-        (Some((0, _, _)), Some((_, kept, _))) if kept.is_empty() => {}
-        (Some((0, _, _)), Some((_, kept, _)))
-            if evidence_only_now(wt, &kept, planned, primary, tip, reports) => {}
+        (Some((0, _, _)), Some(split)) if split.kept.is_empty() => {}
+        (Some((0, _, _)), Some(split))
+            if evidence_only_now(wt, &split.kept, planned, primary, tip, reports) => {}
         (Some(_), Some(_)) => return Some("files_outside_build_output"),
         _ => return Some("file_census_unknown"),
     }
@@ -2461,7 +2743,7 @@ fn act_on(
                 return Err(format!("refused: {why}"));
             }
         }
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
         match cmd
             .arg("-C")
@@ -2679,6 +2961,7 @@ pub fn apply_settled(
 /// paths stay listed as `skip`, and no worktree outside the folder is listed. The `cap` block
 /// reports against `max_worktrees`; the envelope stays read-only and its `plan_digest` binds
 /// the `remove` set.
+#[allow(clippy::too_many_arguments)]
 pub fn plan_remove_place(
     project: &Path,
     integration_ref: &str,
@@ -2686,6 +2969,8 @@ pub fn plan_remove_place(
     budget: Duration,
     now_unix: Option<u64>,
     max_worktrees: usize,
+    cursor: Option<&str>,
+    max_checked: Option<usize>,
 ) -> Result<Value> {
     plan_settled(
         project,
@@ -2696,10 +2981,13 @@ pub fn plan_remove_place(
         false,
         // Not `claude_place_only`: that filter lists direct children only, and the preview must
         // keep the folder's fixed slots and deeper paths visible (D-8). `remove_place` scopes
-        // the listing to the folder itself.
+        // the listing to the folder itself. C-856 (REQ-1): the cursor and the check cap make
+        // the plan a page — the answer names what it examined and what is left.
         &Pace {
             remove_place: true,
             max_worktrees: Some(max_worktrees),
+            cursor: cursor.map(str::to_string),
+            max_checked,
             ..Pace::default()
         },
         &[],
@@ -2713,12 +3001,15 @@ pub fn plan_remove_place(
 /// in the repository and its outcome is reported in the answer's `prune` key, and the
 /// per-entry results stand whatever the prune did. With no removal the key says `ran: false`
 /// and no prune runs.
+#[allow(clippy::too_many_arguments)]
 pub fn apply_remove_place(
     project: &Path,
     integration_ref: &str,
     recent: Duration,
     budget: Duration,
     now_unix: Option<u64>,
+    cursor: Option<&str>,
+    max_checked: Option<usize>,
     plan_digest: &str,
     permission_reference: &str,
 ) -> Result<Value> {
@@ -2728,8 +3019,13 @@ pub fn apply_remove_place(
         recent,
         budget,
         now_unix,
+        // C-856 (SPEC-20261210-cleanup-pages REQ-2): the plan's next_cursor and check cap
+        // bound the recomputation to the page the user confirmed — the apply examines that
+        // page, not a fresh page the budget might land on.
         &Pace {
             remove_place: true,
+            cursor: cursor.map(str::to_string),
+            max_checked,
             ..Pace::default()
         },
         &[],
@@ -2754,7 +3050,7 @@ pub fn apply_remove_place(
     )
     .map(|s| PathBuf::from(s.trim()))
     .ok_or("not inside a git work tree")?;
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let (prune_ok, detail) = match cmd.arg("-C").arg(&top).args(["worktree", "prune"]).output() {
         Ok(o) if o.status.success() => (true, "ok".to_string()),
@@ -2795,6 +3091,37 @@ mod tests {
         *OPEN_CACHE.slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    /// The preserved-place check reads folder names, not a `/`-joined string: a child of the folder
+    /// run matches, the run itself and a near-miss spelling do not.
+    #[test]
+    fn a_folder_run_matches_only_before_a_child_component() {
+        let run = [".claude", "worktrees"];
+        assert!(has_folders_before_a_child(
+            Path::new("repo/.claude/worktrees/lane-01"),
+            &run
+        ));
+        assert!(has_folders_before_a_child(
+            Path::new("repo/.claude/worktrees/lane-01/deeper"),
+            &run
+        ));
+        assert!(!has_folders_before_a_child(
+            Path::new("repo/.claude/worktrees"),
+            &run
+        ));
+        assert!(!has_folders_before_a_child(
+            Path::new("repo/x.claude/worktrees/lane-01"),
+            &run
+        ));
+        assert!(!has_folders_before_a_child(
+            Path::new("repo/.claude/other/worktrees/lane-01"),
+            &run
+        ));
+        assert!(has_folders_before_a_child(
+            Path::new("/h/.moai/worktrees/projects/p/w"),
+            &[".moai", "worktrees", "projects"]
+        ));
+    }
+
     fn eligible() -> Facts {
         Facts {
             merged: Some(true),
@@ -2810,6 +3137,8 @@ mod tests {
 
     /// SPEC-20261121-cheap-process-scan REQ-3: the cheap `lsof` options still see a file another
     /// process holds open and the working folder of another process (a real `lsof` or `/proc`).
+    // Windows has no lsof and the test feeds the scan a /bin/sh stand-in, so this test stays unix-only.
+    #[cfg(unix)]
     #[test]
     fn the_cheap_scans_still_see_a_held_file_and_a_working_folder() {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -3446,7 +3775,7 @@ mod tests {
 
     #[cfg(unix)]
     fn gc_git(dir: &Path, args: &[&str]) {
-        let mut cmd = Command::new("git");
+        let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
         let ok = cmd
             .args([
@@ -3544,6 +3873,82 @@ mod tests {
         );
         fs::remove_dir_all(wt.join("node_modules")).unwrap();
         assert_eq!(probe(true), None);
+    }
+
+    /// SPEC-20261211-worktree-remove-disposable-ignored REQ-5: the re-check right before a
+    /// removal applies the disposable table only to a worktree that is an ancestor of the tip and
+    /// whose plan named no evidence moves; a file no rule names, a rule match that is a link and
+    /// a `target/` folder with a stranger inside each keep the refusal.
+    #[cfg(unix)]
+    #[test]
+    fn the_recheck_applies_the_disposable_table_to_a_merged_worktree_only() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(
+            primary.join(".gitignore"),
+            "target/\nCLAUDE.local.md\nstray.dat\n",
+        )
+        .unwrap();
+        fs::write(primary.join("a.txt"), "a\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore", "a.txt"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let wt = base.join("wt");
+        gc_git(
+            &primary,
+            &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
+        );
+        let tip = Some("main");
+        let recheck =
+            |tip, planned: &[String]| recheck_entry(&wt, "remove", &primary, tip, None, planned);
+
+        fs::write(wt.join("CLAUDE.local.md"), "mine\n").unwrap();
+        assert_eq!(
+            recheck(tip, &[]),
+            None,
+            "a listed file of a merged worktree"
+        );
+        assert_eq!(
+            recheck(None, &[]),
+            Some("files_outside_build_output"),
+            "no tip, no table (fail closed)"
+        );
+        assert_eq!(
+            recheck(tip, &["target/check-affected-0123456789ab".to_string()]),
+            Some("files_outside_build_output"),
+            "a plan that named evidence moves read every kept entry as evidence"
+        );
+        fs::create_dir_all(wt.join("target/check-affected-x")).unwrap();
+        fs::write(wt.join("target/check-affected-x/summary.txt"), "r\n").unwrap();
+        assert_eq!(recheck(tip, &[]), None, "a whole disposable folder");
+        std::os::unix::fs::symlink("../../a.txt", wt.join("target/check-affected-x/l")).unwrap();
+        assert_eq!(
+            recheck(tip, &[]),
+            Some("files_outside_build_output"),
+            "a link inside the folder keeps it"
+        );
+        fs::remove_file(wt.join("target/check-affected-x/l")).unwrap();
+        fs::write(wt.join("stray.dat"), "mine\n").unwrap();
+        assert_eq!(
+            recheck(tip, &[]),
+            Some("files_outside_build_output"),
+            "a file no rule names"
+        );
+        fs::remove_file(wt.join("stray.dat")).unwrap();
+        assert_eq!(recheck(tip, &[]), None, "the refusal ends with its cause");
+
+        // The branch gains a commit `main` does not hold: not merged, so no table.
+        fs::write(wt.join("b.txt"), "b\n").unwrap();
+        gc_git(&wt, &["add", "b.txt"]);
+        gc_git(&wt, &["commit", "-q", "-m", "b"]);
+        assert_eq!(
+            recheck(tip, &[]),
+            Some("files_outside_build_output"),
+            "a worktree that is not an ancestor of the tip"
+        );
     }
 
     /// The empty table of [`use_empty_table`] is the holding thread's own: another thread of the

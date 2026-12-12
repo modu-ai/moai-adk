@@ -1239,7 +1239,10 @@ fn launcher_default_claude() {
         (v["host"].clone(), v["role"].clone()),
         (json!("claude"), Value::Null)
     );
-    assert_eq!(v["env_keys"], json!([]));
+    assert_eq!(
+        v["env_keys"],
+        json!(["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"])
+    );
     let v = launched(&launcher(&["cc", "--name", "lane-1", "--dry-run"], None));
     assert_eq!(
         v["argv"],
@@ -1372,6 +1375,7 @@ fn launcher_glm_requires_token_name_only() {
     assert_eq!(
         v["env_keys"],
         json!([
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_BASE_URL",
             "API_TIMEOUT_MS",
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -1380,7 +1384,6 @@ fn launcher_glm_requires_token_name_only() {
             "ANTHROPIC_DEFAULT_FABLE_MODEL",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_AUTH_TOKEN",
             "Z_AI_API_KEY"
         ])
@@ -1633,6 +1636,9 @@ fn tree_digest_stable_sensitive_and_excludes() {
     fs::rename(r.join("a.txt"), r.join("z.txt")).unwrap();
     assert_ne!(d1, moai_cli::tree_digest(r, &["skip/"]).unwrap());
 }
+// C-985: `back\slash.txt` is a path separator on Windows, so no file of that name exists there and
+// the fixture cannot write the case (decision 137 list of platform gates).
+#[cfg(unix)]
 #[test]
 fn baseline_lists_paths_the_checksum_format_cannot_carry() {
     let (root, _) = baseline_fixture();
@@ -3102,9 +3108,8 @@ mod skill_package {
         assert!(String::from_utf8_lossy(&out.stderr).contains("SKILL.md"));
     }
 
-    /// SPEC-20261122-html-report-install REQ-4: every skill folder the package installs, and
-    /// every folder `moai update` copies beside the moai skill, is a bundle base name, so
-    /// `moai bundle remove` never deletes an installed skill file.
+    /// SPEC-20261122-html-report-install REQ-4: every skill folder the package installs is a
+    /// bundle base name, so `moai bundle remove` never deletes an installed skill file.
     #[test]
     fn the_bundle_base_names_hold_every_installed_skill_folder() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3129,9 +3134,6 @@ mod skill_package {
             checked += 1;
         }
         assert!(checked > 0, "no skill folder checked");
-        for skill in moai_cli::update::extra_skill::SKILLS {
-            assert!(base.contains(&skill), "{skill} is not a bundle base name");
-        }
     }
 }
 
@@ -3139,6 +3141,7 @@ mod skill_package {
 
 /// A PATH directory holding a fake `claude` that prints `version_line` (or nothing on PATH
 /// when `None`), so no real Claude Code runs.
+#[cfg(unix)] // only the unix-only claude-doctor tests use it
 fn fake_claude(version_line: Option<&str>) -> TempDir {
     let bin = TempDir::new().unwrap();
     if let Some(line) = version_line {
@@ -3149,12 +3152,13 @@ fn fake_claude(version_line: Option<&str>) -> TempDir {
 }
 /// Runs `moai-cli claude-doctor <project>` with a fixture HOME and fake claude; returns the
 /// envelope's `result` (Null on failure).
+#[cfg(unix)] // only the unix-only claude-doctor tests use it
 fn doctor(
     project: &std::path::Path,
     home: &std::path::Path,
     bin: &TempDir,
 ) -> (std::process::Output, Value) {
-    let path = format!("{}:/usr/bin:/bin", bin.path().display());
+    let path = common::git::path_env_with(&[bin.path()]);
     let out = Command::new(crate::common::MOAI_BIN)
         .arg("claude-doctor")
         .arg(project)
@@ -3170,6 +3174,7 @@ fn doctor(
 
 /// A killed orphan can remain a zombie under a non-reaping container PID 1.
 /// Only absence or a terminated state proves that the fixture is no longer running.
+#[cfg(unix)] // only the unix-only claude-doctor tests use it
 fn assert_fixture_process_stopped(pid: &str) {
     for _ in 0..40 {
         let out = Command::new("ps")
@@ -3192,6 +3197,8 @@ fn assert_fixture_process_stopped(pid: &str) {
 /// #2349 (e): a `claude` that never answers `--version` is bounded. The doctor returns
 /// `unknown` with a timeout reason, and the process group ends with it — the hanging
 /// script's own child is gone too.
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_bounds_a_hanging_claude() {
     let home = TempDir::new().unwrap();
@@ -3227,6 +3234,8 @@ fn claude_doctor_bounds_a_hanging_claude() {
     assert_fixture_process_stopped(&pid);
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_waits_for_inherited_stdout_within_the_deadline() {
     let home = TempDir::new().unwrap();
@@ -3243,6 +3252,8 @@ fn claude_doctor_waits_for_inherited_stdout_within_the_deadline() {
     assert_eq!(v["agents_md_status"], json!("loaded"));
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_stops_inherited_stdout_after_the_launcher_exits() {
     let home = TempDir::new().unwrap();
@@ -3314,6 +3325,8 @@ fn claude_doctor_cleans_groups_without_trusting_path_kill() {
 }
 
 /// HA-03-CLAUDE: the four AGENTS/CLAUDE combinations, judged without writing anything.
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_agents_loading_combinations() {
     let home = TempDir::new().unwrap();
@@ -3380,6 +3393,8 @@ fn claude_doctor_agents_loading_combinations() {
 
 /// A project under HOME: the user's own ~/.claude/CLAUDE.md does not suppress AGENTS.md,
 /// while a CLAUDE.md in HOME itself is an ordinary directory above and does (agent-2 #2044).
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_ignores_the_user_claude_md() {
     let home = TempDir::new().unwrap();
@@ -3396,6 +3411,8 @@ fn claude_doctor_ignores_the_user_claude_md() {
     assert_eq!(v["agents_md_status"], json!("suppressed_by_claude_md"));
 }
 
+// Windows cannot start this /bin/sh stand-in for claude, moai or git, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn claude_doctor_versions_and_user_settings() {
     let home = TempDir::new().unwrap();
@@ -4046,7 +4063,7 @@ fn card_ledger_wording_base_agents_name_cards_not_issues() {
 fn card_ledger_wording_readme_says_cards_and_keeps_the_gate() {
     let text = repo_text("README.md");
     // The opening sentence is pinned equal to the `Cargo.toml` description
-    // (tests/cargo_metadata_test.py); both change together in a follow-up SPEC.
+    // (tests/cargo_manifest_facts.rs); both change together in a follow-up SPEC.
     assert!(
         !text.contains("Work ledger: GitHub Issues") && !text.contains("GitHub Issue<br/>"),
         "no GitHub Issue ledger wording is left in the facts list or the diagram"

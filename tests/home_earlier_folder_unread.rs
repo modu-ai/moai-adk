@@ -57,7 +57,7 @@ fn plant_keys(folder: &Path) {
 fn run_in(home: &TempHome, cwd: &Path, args: &[&str]) -> Output {
     home.command(args)
         .current_dir(cwd)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CEILING_DIRECTORIES", home.path())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -237,7 +237,7 @@ fn never_reads_the_earlier_folder_glm_key_file_fifo() {
     let mut plan_cmd = h.command(&["key-import-plan", "glm", "--shared"]);
     plan_cmd
         .current_dir(&work)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CEILING_DIRECTORIES", h.path());
     let plan = envelope_of(&finish_within(&mut plan_cmd, limit, "key-import-plan"));
     assert_eq!(plan["ok"], json!(true), "{plan}");
@@ -253,7 +253,7 @@ fn never_reads_the_earlier_folder_glm_key_file_fifo() {
     let mut glm_cmd = h.command(&["glm", "--dry-run"]);
     glm_cmd
         .current_dir(project.path())
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1");
     let out = finish_within(&mut glm_cmd, limit, "glm --dry-run");
@@ -461,7 +461,7 @@ fn dangerous_path_real_binary_never_opens_the_earlier_folder() {
     for (cwd, args) in runs {
         let mut cmd = h.command(args);
         cmd.current_dir(cwd)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("GIT_CEILING_DIRECTORIES", h.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1");
@@ -570,7 +570,7 @@ fn result_in(h: &TempHome, home: &Path, args: &[&str], stdin: Option<&Value>) ->
         .command(args)
         .env("HOME", home)
         .env("USERPROFILE", home)
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .current_dir(home)
         .stdin(Stdio::piped())

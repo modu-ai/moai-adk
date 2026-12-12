@@ -15,16 +15,19 @@
 # (SPEC-20261127-installed-binary-name-moai). A `moai-cli` that an earlier install left is never
 # changed or removed.
 #
-# The User PATH and shell profiles are never edited, and an existing Go-edition `moai` is never
-# touched: the script prints what to run next instead. Requires PowerShell 5.1 or later; on
-# macOS and Linux `pwsh` runs the same flow with the `.tar.xz` archive.
+# The User PATH and shell profiles are never edited. A Go-edition `moai` that is first on PATH is
+# shown and asked about once (--yes answers); on a yes it is renamed in its own folder to
+# `moai.v3-backup-<UTC>.exe`, never deleted, and otherwise left as it is while the script prints
+# the exact `Move-Item` command and what to run next (SPEC-20261207-install-go-aside). Requires
+# PowerShell 5.1 or later; on macOS and Linux `pwsh` runs the same flow with the `.tar.xz` archive.
 #
 # The language of the conversation with the model comes from --language, else
 # MOAI_LANGUAGE, else (at a terminal) a numbered menu, else the locale, else English. After the
 # commands are linked the script runs `moai language-set --home --if-absent <code>` once;
 # that records only when nothing is recorded yet, so a reinstall never overwrites an earlier
 # choice, and a moai without it only costs a warning. Everything this script prints stays
-# English whatever the language.
+# English whatever the language, except the four-line documentation and star notice that ends
+# a finished install at a terminal (SPEC-20261208-star-notice): it speaks that language.
 #
 # A release archive carries the skill package and the base agents beside the binary (`skills\`,
 # `agents\`); they go into the version folder next to `bin\`, where `moai update` reads them
@@ -35,6 +38,10 @@
 # run without one) and then names the next steps for each host it found.
 
 $ErrorActionPreference = "Stop"
+# PowerShell's progress bar (a download, a copy, a removal) is redrawn on a terminal and leaves its
+# text between the installer's lines and after the last one; the installer prints its own lines,
+# so the notice that ends a finished install is the last text on the screen.
+$ProgressPreference = "SilentlyContinue"
 
 $RepoUrl = "https://github.com/modu-ai/moai-adk"
 $ReleaseBase = if ($env:MOAI_RELEASE_BASE) { $env:MOAI_RELEASE_BASE } else { "$RepoUrl/releases/download" }
@@ -72,11 +79,16 @@ function Show-Usage {
     Write-Host "  --channel CHANNEL     stable (default) or rc: rc also takes releases marked as pre-releases"
     Write-Host "  --language CODE       Language of your conversation with the model, for example en, ko, ja or"
     Write-Host "                        zh (default: asked at a terminal, else MOAI_LANGUAGE, else your locale,"
-    Write-Host "                        else en). MoAI's own messages stay English."
-    Write-Host "  --yes                 Install the MoAI skill and agents into the hosts found without asking"
-    Write-Host "                        (the preview is still shown); without a terminal and without --yes"
-    Write-Host "                        nothing is written into your home folder's host settings"
-    Write-Host "  -h, --help            Show this help message"
+    Write-Host "                        else en). MoAI's own messages stay English, except the documentation"
+    Write-Host "                        and star notice that ends a finished install."
+    Write-Host "  --yes                 Answer yes to the questions: install the MoAI skill and agents into the"
+    Write-Host "                        hosts found (the preview is still shown) and rename a Go edition moai"
+    Write-Host "                        that is first on your PATH to moai.v3-backup-<UTC> in its own folder;"
+    Write-Host "                        without a terminal and without --yes nothing is written into your home"
+    Write-Host "                        folder's host settings and the Go moai is left as it is; --yes never"
+    Write-Host "                        asks the improvement participation question, which is asked once at"
+    Write-Host "                        a terminal when no answer is recorded (moai participation shows it)"
+    Write-Host "  -h, --help           Show this help message"
     Write-Host ""
     Write-Host "Examples:"
     Write-Host '  irm https://adk.mo.ai.kr/install.ps1 | iex'
@@ -324,6 +336,17 @@ function Write-UpdateFailed($Answer) {
     Print-Info "The moai command is installed; try again later with: moai update"
 }
 
+# Set when the install leaves something for the person: a file in conflict, a folder the plan
+# could not take, a part undone, or a Go edition moai that stays where it is. The closing notice
+# is for an install with nothing left to do (SPEC-20261208-star-notice REQ-4).
+$script:NoticeHold = $false
+
+# A preview or an applied answer that still names a conflict or a folder it could not take.
+function Set-NoticeHold($Result) {
+    $text = ($Result | ConvertTo-Json -Depth 30 -Compress)
+    if ($text -match '"action":"conflict"' -or $text -match '"status":"conflict"' -or $text -match '"preflight":"blocked"') { $script:NoticeHold = $true }
+}
+
 # Installs the skill and the agents into the hosts found, through the product's preview and
 # confirmed apply. Returns $true when they are installed and up to date.
 function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
@@ -337,29 +360,78 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
     $preview = Invoke-Update $Cli $Folder @("--json")
     if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
     $result = $preview.Json.result
-    if ($result.nothing_to_apply -eq $true) {
+    Set-NoticeHold $result
+    # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
+    # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
+    # `moai update` writes nothing else until that is done.
+    $homeToken = ""
+    $homeBackup = ""
+    if ($result.home -and "$($result.home.apply_flag)" -match '^--confirm-home (\S+)$') {
+        $homeToken = $Matches[1]
+        $homeBackup = [string]$result.home.backup_root
+    }
+    if ($result.nothing_to_apply -eq $true -and -not $homeToken) {
         Print-Success "The MoAI skill and agents are already installed and up to date"
         return $true
     }
     $digest = [string]$result.plan_digest
-    if ($digest -notmatch '^sha256:[0-9a-f]{64}$') {
+    if ($digest -notmatch '^sha256:[0-9a-f]{64}$' -and -not $homeToken) {
         Write-UpdateFailed ([pscustomobject]@{ Json = $null; Err = "the preview named no plan to confirm" })
         return $false
     }
     foreach ($h in @($result.plan.hosts)) { if ($h.projection_root) { Write-Host "  skill:  $($h.projection_root)" } }
     foreach ($h in @($result.agents.hosts)) { if ($h.dir) { Write-Host "  agents: $($h.dir)" } }
     Write-Host "  and MoAI's sections in those hosts' settings files (moai update lists every file)"
+    if ($homeToken) {
+        Print-Warning "Your home state folder still holds files of the Go edition; moai update writes nothing else until they are moved."
+        $where = if ($homeBackup) { $homeBackup } else { "a dated backup folder" }
+        Write-Host "  home:   the Go files move to $where (nothing is deleted)"
+    }
+    $byHand = {
+        if ($homeToken) {
+            Print-Info "To do it yourself, run these two commands, one after the other:"
+            Write-Host "  moai update --confirm-home $homeToken"
+            Write-Host "  moai update"
+        }
+    }
     if ($Yes) { Print-Info "--yes: installing them" }
     elseif (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
-        $answer = Read-Answer "Install them now? [y/N]"
+        $ask = if ($homeToken) { "Move the Go home files aside and install them now? [y/N]" } else { "Install them now? [y/N]" }
+        $answer = Read-Answer $ask
         if ("$answer".Trim() -notin "y", "yes") {
             Print-Info "Nothing was written to your home folder. Install them later with: moai update"
+            & $byHand
             return $false
         }
     }
     else {
         Print-Info "Nothing was written to your home folder (no terminal to ask at). Install them with: moai update (or run this installer with --yes)"
+        & $byHand
         return $false
+    }
+    if ($homeToken) {
+        $cleaned = Invoke-Update $Cli $Folder @("--confirm-home", $homeToken, "--json")
+        if ($cleaned.Code -ne 0 -or -not $cleaned.Json -or $cleaned.Json.ok -ne $true) {
+            Write-UpdateFailed $cleaned
+            Print-Info "Nothing else was changed. Run these two commands, one after the other:"
+            Write-Host "  moai update --confirm-home $homeToken"
+            Write-Host "  moai update"
+            return $false
+        }
+        Print-Success "Moved the Go files in your home state folder to $(if ($homeBackup) { $homeBackup } else { 'the backup folder' })"
+        $preview = Invoke-Update $Cli $Folder @("--json")
+        if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
+        Set-NoticeHold $preview.Json.result
+        if ($preview.Json.result.nothing_to_apply -eq $true) {
+            Print-Success "The MoAI skill and agents are already installed and up to date"
+            return $true
+        }
+        $digest = [string]$preview.Json.result.plan_digest
+        if ($digest -notmatch '^sha256:[0-9a-f]{64}$') {
+            Write-UpdateFailed ([pscustomobject]@{ Json = $null; Err = "the preview after the home clean-up named no plan to confirm" })
+            Print-Info "The home clean-up is done; install them with: moai update"
+            return $false
+        }
     }
     $applied = Invoke-Update $Cli $Folder @("--confirm", $digest, "--json")
     if ($applied.Code -ne 0 -or -not $applied.Json -or $applied.Json.ok -ne $true -or $applied.Json.result.applied -ne $true) {
@@ -367,7 +439,150 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         return $false
     }
     Print-Success "Installed the MoAI skill and agents"
+    Set-NoticeHold $applied.Json.result
+    # The run record has the last word: anything but a complete run leaves a part undone.
+    $record = $applied.Json.result.run
+    if ($record -and "$($record.status)" -ne "complete") { $script:NoticeHold = $true }
     return $true
+}
+
+# Whether a file can be created in $Dir: a file of a name no one has is made and removed again.
+function Test-Writable([string]$Dir) {
+    $probe = Join-Path $Dir (".moai-write-check-" + [System.Guid]::NewGuid().ToString("N"))
+    try {
+        [System.IO.File]::WriteAllText($probe, "")
+        Remove-Item -LiteralPath $probe -Force
+        return $true
+    }
+    catch { return $false }
+}
+
+# The Go edition's moai first on PATH (SPEC-20261207-install-go-aside): shown, asked about once,
+# and, on a yes, renamed to moai.v3-backup-<UTC> in its own folder: never deleted, its bytes
+# never changed. A no, no terminal to ask at without --yes, a folder the person cannot write to
+# and a backup name already taken change nothing and print the exact Move-Item command. This
+# script never raises its rights. Returns $true when the caller must print the PATH hint (the
+# installed moai is not the first on PATH), and runs $RelinkCommands after a move, since the Go
+# moai may have sat in the folder the new command is linked into. Windows results are not verified from a Mac (the same text runs under pwsh there).
+# The processes whose program is the Go moai file (a link is followed to the file), without this
+# process and its parents. Ids is the list and Listed is false when the processes could not be
+# read. Windows has no polite stop signal, so this installer only names them (it ends nothing).
+function Get-GoProcesses([string]$GoPath, $Item) {
+    $result = @{ Ids = @(); Listed = $true }
+    try {
+        $real = $GoPath
+        if ($Item.LinkType) {
+            try { $target = $Item.ResolveLinkTarget($true); if ($target) { $real = $target.FullName } } catch { }
+        }
+        $skip = @($PID)
+        try {
+            $me = Get-Process -Id $PID -ErrorAction Stop
+            while ($me.Parent) { $skip += $me.Parent.Id; $me = $me.Parent }
+        }
+        catch { }
+        $ids = @()
+        foreach ($proc in (Get-Process -ErrorAction Stop)) {
+            $procPath = $null
+            try { $procPath = $proc.Path } catch { }
+            if ($procPath -and [string]::Equals($procPath, $real, [System.StringComparison]::OrdinalIgnoreCase) -and ($skip -notcontains $proc.Id)) {
+                $ids += $proc.Id
+            }
+        }
+        $result.Ids = $ids
+    }
+    catch { $result.Listed = $false }
+    return $result
+}
+
+function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$Yes, [scriptblock]$RelinkCommands) {
+    Write-Host ""
+    $item = $null
+    if ($GoPath -and [System.IO.Path]::IsPathRooted($GoPath) -and -not $GoPath.Contains("'") -and $GoPath -notmatch "[\r\n]") {
+        $item = Get-Item -LiteralPath $GoPath -Force -ErrorAction SilentlyContinue
+    }
+    $here = Get-Command moai -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $item -or -not $here -or -not [string]::Equals([string]$here.Source, $GoPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Print-Warning "The moai first on your PATH is the Go edition; it was not changed."
+        Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
+        Write-Host "  $Cli update"
+        $script:NoticeHold = $true
+        return $false
+    }
+    $dir = Split-Path -Parent $GoPath
+    $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd'T'HHmmss'Z'")
+    $base = Join-Path $dir "moai.v3-backup-$stamp"
+    $backup = "$base$Exe"
+    $firstName = $backup
+    $n = 2
+    while (Test-Path -LiteralPath $backup) { $backup = "$base-$n$Exe"; $n++ }
+    Print-Warning "The moai first on your PATH is the Go edition (v3):"
+    Write-Host "  $GoPath"
+    if ($item.LinkType) { Write-Host "  a link to: $($item.Target)" }
+    $consent = $false
+    $running = $null
+    $sep = [System.IO.Path]::PathSeparator
+    if (-not (Test-Writable $dir)) {
+        Print-Warning "$dir is not writable by you, so it cannot be moved from here."
+    }
+    elseif ($backup -ne $firstName) {
+        Print-Warning "$firstName already exists; it is never overwritten."
+    }
+    else {
+        $running = Get-GoProcesses $GoPath $item
+        if (-not $running.Listed) {
+            Print-Warning "This installer could not list the processes that run it (the move itself does not need that)."
+        }
+        elseif ($running.Ids.Count -gt 0) {
+            $pidText = ($running.Ids | ForEach-Object { "pid $_" }) -join ", "
+            Print-Warning "It is running now: $pidText. This installer ends no process on Windows; renaming a running file works, and they go on running from the moved file."
+        }
+        Print-Info "Move it aside so the moai you just installed is found instead? It is only renamed in its own folder, never deleted:"
+        Write-Host "  $GoPath -> $backup"
+        if (-not ("$sep$env:PATH$sep".Contains("$sep$LinkDir$sep"))) {
+            Print-Warning "$LinkDir is not on your PATH: after the move, moai is not found until you add it (the line is shown below)."
+        }
+        if ($Yes) { $consent = $true; Print-Info "--yes: moving it aside" }
+        elseif (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
+            $answer = Read-Answer "Move it aside now? [y/N]"
+            if ("$answer".Trim() -in "y", "yes") { $consent = $true }
+        }
+        else { Print-Info "No terminal to ask at, so nothing was moved (run this installer with --yes to move it)." }
+    }
+    if ($running -and $running.Ids.Count -gt 0) {
+        Print-Info "To end them yourself (Stop-Process ends a process at once; Windows has no polite stop):"
+        Write-Host "  Stop-Process -Id $($running.Ids -join ',')"
+    }
+    $moved = $false
+    if ($consent) {
+        try {
+            Move-Item -LiteralPath $GoPath -Destination $backup -ErrorAction Stop
+            $moved = $true
+            Print-Success "Moved aside, nothing was deleted: $GoPath -> $backup"
+            Print-Info "To undo it:"
+            Write-Host "  Move-Item -LiteralPath '$backup' -Destination '$GoPath'"
+        }
+        catch { Print-Warning "Could not move it: $($_.Exception.Message)" }
+    }
+    $shown = $false
+    if ($moved) {
+        $null = & $RelinkCommands
+        $first = Get-Command moai -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $mine = Join-Path $LinkDir "moai$Exe"
+        if ($first -and [string]::Equals([string]$first.Source, $mine, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Print-Success "The moai first on your PATH is now the one just installed: $($first.Source)"
+        }
+        else { $shown = $true }
+    }
+    else {
+        Print-Info "The Go edition's moai was not changed. To move it aside yourself:"
+        Write-Host "  Move-Item -LiteralPath '$GoPath' -Destination '$backup'"
+        if (-not (Test-Writable $dir)) { Print-Info "Run it as a user who can write to $dir." }
+        $shown = $true
+        $script:NoticeHold = $true
+    }
+    Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
+    Write-Host "  $Cli update"
+    return $shown
 }
 
 function Main {
@@ -383,7 +598,7 @@ function Main {
         if ($arg -in "--version", "-version") {
             if ($i + 1 -ge $Arguments.Count) { Fail "--version needs a value" }
             $given = [string]$Arguments[++$i]
-            # `v2026.11.0` and the tag `moai-adk-v2026.11.0` name the same version.
+            # `v4.2650.0` and the tag `moai-adk-v4.2650.0` name the same version.
             $Version = $given
             if ($Version.StartsWith($TagPrefix)) { $Version = $Version.Substring($TagPrefix.Length) }
             if ($Version.StartsWith("v")) { $Version = $Version.Substring(1) }
@@ -493,6 +708,9 @@ function Main {
         Fail "The downloaded moai did not name an absolute state folder: nothing is installed"
     }
     $goOnPath = ("$($inspect.result.path_first_moai.generation)" -eq "go")
+    # The path comes from that same object, so another candidate being Go never names the file to
+    # move (SPEC-20261207-install-go-aside).
+    $goPath = if ($goOnPath) { [string]$inspect.result.path_first_moai.path } else { "" }
 
     # Place: a new version folder is staged beside its final name and renamed into place; an
     # existing one is kept when it holds these bytes and refused otherwise.
@@ -530,43 +748,47 @@ function Main {
     $linkDir = if ($InstallDir) { $InstallDir } else { Join-Path $stateHome "path" }
     New-Item -ItemType Directory -Path $linkDir -Force | Out-Null
     $versionsPrefix = (Join-Path $stateHome "versions") + [System.IO.Path]::DirectorySeparatorChar
-    # The command `moai` only; a `moai-cli` an earlier install left is never touched.
-    foreach ($name in @("moai$Exe")) {
-        $link = Join-Path $linkDir $name
-        $src = Join-Path (Join-Path $dest "bin") $name
-        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-        $tmp = Join-Path $linkDir ".$name.install-$PID"
-        if ($IsWin) {
-            if ($item) {
-                $have = Get-Sha256 $link
-                if ($have -eq (Get-Sha256 $src)) { continue }
-                # A copy of a version this installer placed is its own and is replaced on an
-                # upgrade; any other file is someone else's.
-                $owned = Get-ChildItem -LiteralPath (Join-Path $stateHome "versions") -Directory -ErrorAction SilentlyContinue |
-                    Where-Object { $f = Join-Path (Join-Path $_.FullName "bin") $name; (Test-Path -LiteralPath $f) -and ((Get-Sha256 $f) -eq $have) }
-                if (-not $owned) { Print-Warning "$link is not a copy this installer placed; left as it is"; continue }
-            }
-            Copy-Item -LiteralPath $src -Destination $tmp
-            Move-Item -LiteralPath $tmp -Destination $link -Force
-            Print-Success "Copied: $link"
-            continue
-        }
-        if ($item -and -not $item.LinkType) { Print-Warning "$link is not a link made by this installer; left as it is"; continue }
-        if ($item) {
-            $current = "$($item.Target)"
-            if ($current -eq $src) { continue }
-            # Only a link into a version folder this installer placed is replaced; a link to the
-            # Go edition's moai, say, is someone else's.
-            if (-not $current.StartsWith($versionsPrefix)) {
-                Print-Warning "$link points to $current, not a version this installer placed; left as it is"
+    # The command `moai` only; a `moai-cli` an earlier install left is never touched. It is a
+    # block of its own so that it can run again after a Go `moai` was moved out of this folder.
+    $linkCommands = {
+        foreach ($name in @("moai$Exe")) {
+            $link = Join-Path $linkDir $name
+            $src = Join-Path (Join-Path $dest "bin") $name
+            $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+            $tmp = Join-Path $linkDir ".$name.install-$PID"
+            if ($IsWin) {
+                if ($item) {
+                    $have = Get-Sha256 $link
+                    if ($have -eq (Get-Sha256 $src)) { continue }
+                    # A copy of a version this installer placed is its own and is replaced on an
+                    # upgrade; any other file is someone else's.
+                    $owned = Get-ChildItem -LiteralPath (Join-Path $stateHome "versions") -Directory -ErrorAction SilentlyContinue |
+                        Where-Object { $f = Join-Path (Join-Path $_.FullName "bin") $name; (Test-Path -LiteralPath $f) -and ((Get-Sha256 $f) -eq $have) }
+                    if (-not $owned) { Print-Warning "$link is not a copy this installer placed; left as it is"; continue }
+                }
+                Copy-Item -LiteralPath $src -Destination $tmp
+                Move-Item -LiteralPath $tmp -Destination $link -Force
+                Print-Success "Copied: $link"
                 continue
             }
+            if ($item -and -not $item.LinkType) { Print-Warning "$link is not a link made by this installer; left as it is"; continue }
+            if ($item) {
+                $current = "$($item.Target)"
+                if ($current -eq $src) { continue }
+                # Only a link into a version folder this installer placed is replaced; a link to the
+                # Go edition's moai, say, is someone else's.
+                if (-not $current.StartsWith($versionsPrefix)) {
+                    Print-Warning "$link points to $current, not a version this installer placed; left as it is"
+                    continue
+                }
+            }
+            # Made under a temporary name and renamed over the old link, so moai never goes missing.
+            New-Item -ItemType SymbolicLink -Path $tmp -Target $src | Out-Null
+            Move-Item -LiteralPath $tmp -Destination $link -Force
+            Print-Success "Linked: $link -> $src"
         }
-        # Made under a temporary name and renamed over the old link, so moai never goes missing.
-        New-Item -ItemType SymbolicLink -Path $tmp -Target $src | Out-Null
-        Move-Item -LiteralPath $tmp -Destination $link -Force
-        Print-Success "Linked: $link -> $src"
     }
+    & $linkCommands
 
     # Record the language once, with the installed moai. It passes the record-once mode
     # (--if-absent), so a value that is already recorded is never overwritten: only an explicit
@@ -592,16 +814,14 @@ function Main {
 
     Remove-Temp
     Write-Host (& $cli --version | Out-String).Trim()
-    if ($goOnPath) {
-        Write-Host ""
-        Print-Warning "The moai first on your PATH is the Go edition; it was not changed."
-        Print-Info "Preview what moving to the Rust edition changes (writes nothing):"
-        Write-Host "  $cli update"
-    }
+    $needPathHint = $false
+    if ($goOnPath) { $needPathHint = [bool](Invoke-GoAside $goPath $cli $linkDir $Yes $linkCommands) }
     $sep = [System.IO.Path]::PathSeparator
-    if (-not ("$sep$env:PATH$sep".Contains("$sep$linkDir$sep"))) {
+    $linkDirOnPath = "$sep$env:PATH$sep".Contains("$sep$linkDir$sep")
+    if ($needPathHint -or -not $linkDirOnPath) {
         Write-Host ""
-        Print-Info "$linkDir is not on your PATH. Add it (this installer does not edit PATH):"
+        if ($linkDirOnPath) { Print-Info "$linkDir is on your PATH but another moai comes first. Put it first (this installer does not edit PATH):" }
+        else { Print-Info "$linkDir is not on your PATH. Add it (this installer does not edit PATH):" }
         if ($IsWin) { Write-Host "  [Environment]::SetEnvironmentVariable('Path', '$linkDir;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')" }
         else { Write-Host "  export PATH=""$linkDir`:`$PATH""" }
     }
@@ -624,7 +844,105 @@ function Main {
         }
     }
     Write-Host ""
-    Print-Info "Documentation: $RepoUrl"
+    Ask-Participation $cli $Language $Yes
+    # The notice only for a finished install with nothing left to do at a terminal: the skill and
+    # agents are installed or up to date and the output is not redirected (REQ-2, REQ-4, REQ-5).
+    if ($skillReady -and -not $script:NoticeHold -and -not [Console]::IsOutputRedirected) { Write-StarNotice $Language }
+    else { Print-Info "Documentation: $RepoUrl" }
+}
+
+# The improvement participation question in the language this run settled: the same sentences
+# `moai update` asks (SPEC-20261208-improvement-participation REQ-1). The words are built from
+# character codes so that this file stays ASCII.
+function Get-ParticipationQuestion([string]$Code) {
+    switch ($Code) {
+        "ko" {
+            $lines = @(
+                [string]::Concat([char]0xC0AC, [char]0xC6A9, [char]0xC790, ' ', [char]0xAC1C, [char]0xC120, ' ', [char]0xCC38, [char]0xC5EC, [char]0xC5D0, ' ', [char]0xB3D9, [char]0xC758, [char]0xD560, [char]0xAE4C, [char]0xC694, '?'),
+                [string]::Concat('moai ', [char]0xC548, [char]0xC5D0, [char]0xC11C, ' ', [char]0xC624, [char]0xB958, [char]0xAC00, ' ', [char]0xB098, [char]0xBA74, ' ', [char]0xAC00, [char]0xB9B0, ' ', [char]0xC774, [char]0xC288, ' ', [char]0xCD08, [char]0xC548, [char]0xC744, ' ', [char]0xBCF4, [char]0xC5EC, ' ', [char]0xB4DC, [char]0xB9AC, [char]0xACE0, ', ', [char]0xBCF4, [char]0xB0BC, [char]0xC9C0, ' ', [char]0xADF8, [char]0xB54C, [char]0xB9C8, [char]0xB2E4, ' ', [char]0xB2E4, [char]0xC2DC, ' ', [char]0xBB3C, [char]0xC5B4, [char]0xC694, '.'),
+                [string]::Concat([char]0xC9C0, [char]0xAE08, [char]0xC740, ' ', [char]0xC544, [char]0xBB34, [char]0xAC83, [char]0xB3C4, ' ', [char]0xBCF4, [char]0xB0B4, [char]0xC9C0, ' ', [char]0xC54A, [char]0xACE0, ', `moai participation off`', [char]0xB85C, ' ', [char]0xC5B8, [char]0xC81C, [char]0xB4E0, ' ', [char]0xB04C, ' ', [char]0xC218, ' ', [char]0xC788, [char]0xC5B4, [char]0xC694, '. [Y/n]')
+            )
+        }
+        "ja" {
+            $lines = @(
+                [string]::Concat([char]0x30E6, [char]0x30FC, [char]0x30B6, [char]0x30FC, [char]0x6539, [char]0x5584, [char]0x30D7, [char]0x30ED, [char]0x30B0, [char]0x30E9, [char]0x30E0, [char]0x306B, [char]0x53C2, [char]0x52A0, [char]0x3057, [char]0x307E, [char]0x3059, [char]0x304B, [char]0xFF1F),
+                [string]::Concat('moai ', [char]0x306E, [char]0x5185, [char]0x90E8, [char]0x3067, [char]0x30A8, [char]0x30E9, [char]0x30FC, [char]0x304C, [char]0x8D77, [char]0x304D, [char]0x308B, [char]0x3068, [char]0x3001, [char]0x4F0F, [char]0x305B, [char]0x5B57, [char]0x306B, [char]0x3057, [char]0x305F, ' Issue ', [char]0x306E, [char]0x4E0B, [char]0x66F8, [char]0x304D, [char]0x3092, [char]0x8868, [char]0x793A, [char]0x3057, [char]0x3001, [char]0x9001, [char]0x308B, [char]0x304B, [char]0x3069, [char]0x3046, [char]0x304B, [char]0x3092, [char]0x305D, [char]0x306E, [char]0x90FD, [char]0x5EA6, [char]0x305F, [char]0x305A, [char]0x306D, [char]0x307E, [char]0x3059, [char]0x3002),
+                [string]::Concat([char]0x4ECA, [char]0x306F, [char]0x4F55, [char]0x3082, [char]0x9001, [char]0x4FE1, [char]0x3057, [char]0x307E, [char]0x305B, [char]0x3093, [char]0x3002, '`moai participation off` ', [char]0x3067, [char]0x3044, [char]0x3064, [char]0x3067, [char]0x3082, [char]0x3084, [char]0x3081, [char]0x3089, [char]0x308C, [char]0x307E, [char]0x3059, [char]0x3002, ' [Y/n]')
+            )
+        }
+        "zh" {
+            $lines = @(
+                [string]::Concat([char]0x662F, [char]0x5426, [char]0x53C2, [char]0x4E0E, [char]0x7528, [char]0x6237, [char]0x6539, [char]0x8FDB, [char]0x8BA1, [char]0x5212, [char]0xFF1F),
+                [string]::Concat([char]0x5F53, ' moai ', [char]0x5185, [char]0x90E8, [char]0x51FA, [char]0x9519, [char]0x65F6, [char]0xFF0C, [char]0x4F1A, [char]0x663E, [char]0x793A, [char]0x9690, [char]0x53BB, [char]0x654F, [char]0x611F, [char]0x5185, [char]0x5BB9, [char]0x7684, ' Issue ', [char]0x8349, [char]0x7A3F, [char]0xFF0C, [char]0x5E76, [char]0x4E14, [char]0x6BCF, [char]0x6B21, [char]0x53D1, [char]0x9001, [char]0x524D, [char]0x90FD, [char]0x4F1A, [char]0x518D, [char]0x95EE, [char]0x60A8, [char]0x3002),
+                [string]::Concat([char]0x73B0, [char]0x5728, [char]0x4E0D, [char]0x4F1A, [char]0x53D1, [char]0x9001, [char]0x4EFB, [char]0x4F55, [char]0x5185, [char]0x5BB9, [char]0xFF0C, [char]0x968F, [char]0x65F6, [char]0x53EF, [char]0x7528, ' `moai participation off` ', [char]0x5173, [char]0x95ED, [char]0x3002, ' [Y/n]')
+            )
+        }
+        default {
+            $lines = @(
+                'Take part in improving MoAI?',
+                'When moai fails inside, it shows you a masked issue draft and asks each time before sending it.',
+                'Nothing is sent now, and `moai participation off` turns this off. [Y/n]'
+            )
+        }
+    }
+    return ($lines -join "`n") + " "
+}
+
+# Asks the participation question once, before the closing notice (REQ-1, REQ-3, REQ-7, REQ-26,
+# REQ-27): only at a terminal, never with -Yes, never in a CI or agent session, only when the
+# installed moai knows the command, no answer is recorded and the home state folder is there to
+# hold one. An empty line, y or yes in any case records on, every other line records off, and
+# the end of input records nothing. A failure to record is not an install failure.
+function Ask-Participation([string]$Cli, [string]$Code, [bool]$Yes) {
+    if ($Yes) { return }
+    if ($env:CI -or $env:CLAUDECODE -or $env:CLAUDE_CODE_CHILD_SESSION) { return }
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { return }
+    try {
+        $text = (& $Cli participation 2>$null | Out-String)
+        if ($LASTEXITCODE -ne 0) { return }
+        $state = $text | ConvertFrom-Json
+    }
+    catch { return }
+    if ($null -ne $state.result.recorded) { return }
+    $file = "$($state.result.path)"
+    if (-not $file) { return }
+    if (-not (Test-Path -LiteralPath (Split-Path -Parent (Split-Path -Parent $file)) -PathType Container)) { return }
+    Write-Host ""
+    Write-Host (Get-ParticipationQuestion $Code) -NoNewline
+    try { $line = [Console]::In.ReadLine() } catch { $line = $null }
+    if ($null -eq $line) { Write-Host ""; return }
+    $word = if ("$line".Trim().ToLowerInvariant() -in "", "y", "yes") { "on" } else { "off" }
+    try { & $Cli participation $word --if-absent *> $null } catch { }
+    Write-Host ""
+}
+
+# The notice in the conversation language this run settled: a sentence that points to the
+# documentation, its address, a sentence that asks for a GitHub star and the repository
+# address. The only text of this script that is not English (REQ-7, REQ-10). The words are
+# built from character codes so that this file stays ASCII.
+function Write-StarNotice([string]$Code) {
+    switch ($Code) {
+        "ko" {
+            $docs = [string]::Concat([char]0xACF5, [char]0xC2DD, " ", [char]0xBB38, [char]0xC11C, [char]0xB294, " ", [char]0xC5EC, [char]0xAE30, [char]0xC5D0, [char]0xC11C, " ", [char]0xBCFC, " ", [char]0xC218, " ", [char]0xC788, [char]0xC5B4, [char]0xC694, ".")
+            $star = [string]::Concat("moai-adk", [char]0xAC00, " ", [char]0xB9C8, [char]0xC74C, [char]0xC5D0, " ", [char]0xB4DC, [char]0xC168, [char]0xB2E4, [char]0xBA74, " GitHub star", [char]0xB97C, " ", [char]0xB20C, [char]0xB7EC, " ", [char]0xC8FC, [char]0xC138, [char]0xC694, ".")
+        }
+        "ja" {
+            $docs = [string]::Concat([char]0x516C, [char]0x5F0F, [char]0x30C9, [char]0x30AD, [char]0x30E5, [char]0x30E1, [char]0x30F3, [char]0x30C8, [char]0x306F, [char]0x3053, [char]0x3061, [char]0x3089, [char]0x3067, [char]0x3059, [char]0x3002)
+            $star = [string]::Concat("moai-adk ", [char]0x304C, [char]0x6C17, [char]0x306B, [char]0x5165, [char]0x3063, [char]0x305F, [char]0x3089, [char]0x3001, "GitHub ", [char]0x3067, [char]0x30B9, [char]0x30BF, [char]0x30FC, [char]0x3092, [char]0x304A, [char]0x9858, [char]0x3044, [char]0x3057, [char]0x307E, [char]0x3059, [char]0x3002)
+        }
+        "zh" {
+            $docs = [string]::Concat([char]0x5B98, [char]0x65B9, [char]0x6587, [char]0x6863, [char]0x5728, [char]0x8FD9, [char]0x91CC, [char]0xFF1A)
+            $star = [string]::Concat([char]0x5982, [char]0x679C, [char]0x60A8, [char]0x559C, [char]0x6B22, " moai-adk", [char]0xFF0C, [char]0x8BF7, [char]0x5728, " GitHub ", [char]0x4E0A, [char]0x4E3A, [char]0x5B83, [char]0x70B9, [char]0x4E2A, " Star", [char]0x3002)
+        }
+        default {
+            $docs = "Read the official documentation:"
+            $star = "If you like moai-adk, please give it a star on GitHub."
+        }
+    }
+    Write-Host $docs
+    Write-Host "https://adk.mo.ai.kr"
+    Write-Host $star
+    Write-Host $RepoUrl
 }
 
 Main -Arguments $args

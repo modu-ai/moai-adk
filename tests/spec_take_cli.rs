@@ -10,7 +10,9 @@ use common::home::TempHome;
 use moai_cli::ledger;
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(unix)] // only the unix-only test's fake gh takes a Path
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Output;
 
 const BRANCH: &str = "spec/login-fix-20261117";
@@ -680,6 +682,7 @@ fn draft_pr_with_another_remote_is_refused_before_any_write() {
 }
 
 /// A fake `gh` that records its arguments and prints a pull request URL.
+#[cfg(unix)] // only the unix-only test uses it
 fn fake_gh(dir: &Path) -> (PathBuf, PathBuf) {
     let log = dir.join("gh-args.txt");
     let bin = dir.join("fake-gh");
@@ -693,6 +696,8 @@ fn fake_gh(dir: &Path) -> (PathBuf, PathBuf) {
     (bin, log)
 }
 
+// Windows cannot start the stand-in for gh, a /bin/sh script, so this test stays unix-only.
+#[cfg(unix)]
 #[test]
 fn push_and_draft_pr_run_only_when_asked() {
     let w = World::new();

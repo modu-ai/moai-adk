@@ -13,7 +13,8 @@
 //!   key leaves it on; a key that is not a boolean counts as off, never as on; an absent
 //!   file leaves it on).
 //! - Local development builds (D-4, REQ-5): every non-release build's version ends in
-//!   `-dev` (`headver::build_numbered`, the local build counter included), so a `-dev`
+//!   `-dev` (`<head>.<yearweek>.0-dev+<build>`, `headver::build_numbered`, the local build
+//!   counter included; the earlier `<head>.<yearweek>.<build>-dev` too), so a `-dev`
 //!   running build never schedules a check, a `-dev` installed build is never updated, and
 //!   a check that sees a non-empty `MOAI_LOCAL_BUILD` in its environment downloads nothing
 //!   and changes nothing.
@@ -27,6 +28,12 @@
 //!   (`<64 hex>  <asset name>`). The built-in client speaks plain HTTP only, so a release
 //!   flow that publishes over HTTPS is quietly waited for until a TLS client or a plain
 //!   HTTP mirror exists; every failure stays quiet and retries in the next window (REQ-2).
+//! - Input guard (SPEC-20261207-auto-update-version-guard): a release is used only when its tag
+//!   version is `<head>.<yearweek>.<build>` with an optional `-dev` and its `+<build>`
+//!   ([`version_allowed`]) and
+//!   its asset URLs, like the base URL, are `https` or an `http` URL whose host is a loopback
+//!   name ([`url_allowed`], the seam the tests use); any other release is skipped before a
+//!   request. Signature verification is not part of it.
 //! - Channel (D-5): the installed binary's version decides — a version that carries a
 //!   pre-release suffix (any `-suffix` other than `dev`) follows the rc channel (newest
 //!   release whose `prerelease` is true), every other version the release channel (newest
@@ -125,9 +132,10 @@ pub fn should_check(home: &Path) -> bool {
 
 /// The gate the running `moai` applies before it schedules a child (REQ-5): a development
 /// build of the running binary never schedules anything. Every non-release build ends in
-/// `-dev` (`headver::build_numbered`), the local build counter included.
+/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.0-dev+
+/// <build>`, or the earlier `<head>.<yearweek>.<build>-dev`.
 pub fn running_build_is_dev() -> bool {
-    moai_cli::BUILD_VERSION.ends_with(moai_cli::headver::DEV_SUFFIX)
+    moai_cli::headver::is_dev(moai_cli::BUILD_VERSION)
 }
 
 /// Runs the check and stays quiet whatever it answers; the hidden `auto-update-check`
@@ -156,7 +164,7 @@ pub fn check(opts: &Opts) -> Outcome {
     let Some((version, channel, _link)) = installed_build(home) else {
         return Outcome::Skipped("no installed layout");
     };
-    if version.ends_with(moai_cli::headver::DEV_SUFFIX) {
+    if moai_cli::headver::is_dev(&version) {
         return Outcome::Skipped("development build");
     }
     if !should_check(home) {
@@ -359,6 +367,11 @@ fn newest_of_channel(
         let Some(version) = tag.strip_prefix("moai-adk-v") else {
             continue;
         };
+        // The version names an install folder and a link target: only the HeadVer shape goes
+        // on, the first candidate included (SPEC-20261207-auto-update-version-guard REQ-1..3).
+        if !version_allowed(version) {
+            continue;
+        }
         let prerelease = release
             .get("prerelease")
             .and_then(|p| p.as_bool())
@@ -385,6 +398,15 @@ fn newest_of_channel(
                 checksum_url = Some(url.to_string());
             }
         }
+        // A plain `http` URL on a host that is not a loopback name skips the release before any
+        // request (REQ-4, REQ-5); a checksum URL that is refused leaves the release without a
+        // checksum, which the install already refuses.
+        if !binary_url.as_deref().is_some_and(url_allowed) {
+            continue;
+        }
+        if !checksum_url.as_deref().is_none_or(url_allowed) {
+            continue;
+        }
         let Some(binary_url) = binary_url else {
             continue;
         };
@@ -397,6 +419,74 @@ fn newest_of_channel(
         }
     }
     best
+}
+
+/// Whether a release tag's version may name an install folder and a link target
+/// (SPEC-20261207-auto-update-version-guard REQ-1): `<head>.<yearweek>.<build>` with an
+/// optional `-dev` (and, only when the third number is `0`, the build number of the development
+/// form after `-dev`, `+<build>`, 1-9 digits; SPEC-20261208-headver-build-week REQ-12), digits only: head 1-4 digits, yearweek
+/// 4 digits whose week is 1-53, build 1-9 digits. Anything else — a path character, a space,
+/// another suffix, a `+` part on anything but `-dev`, the earlier `YYYY.M.P[-rc.N]` scheme — is
+/// refused, so a tag never reaches a path or a link target.
+fn version_allowed(version: &str) -> bool {
+    let digits = |s: &str, min: usize, max: usize| {
+        (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+    };
+    let core = match version.split_once('+') {
+        Some((numbers, plus)) => match numbers.strip_suffix("-dev") {
+            Some(core) if digits(plus, 1, 9) && core.ends_with(".0") => core,
+            _ => return false,
+        },
+        None => version.strip_suffix("-dev").unwrap_or(version),
+    };
+    let mut parts = core.split('.');
+    let (Some(head), Some(yearweek), Some(build), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    digits(head, 1, 4)
+        && digits(yearweek, 4, 4)
+        && digits(build, 1, 9)
+        && matches!(yearweek[2..].parse::<u32>(), Ok(1..=53))
+}
+
+/// Whether a metadata, binary or checksum URL may be fetched (REQ-4 to REQ-6): `https`, or
+/// `http` whose host is a loopback name (the seam the tests use). The authority is cut where
+/// [`parse_url`] cuts it, at the first `/`, and a character that could make the two readings
+/// differ (`@`, `#`, `?`, `\`, white space) refuses the URL.
+fn url_allowed(url: &str) -> bool {
+    if url.starts_with("https://") {
+        return true;
+    }
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority
+        .chars()
+        .any(|c| matches!(c, '@' | '#' | '?' | '\\') || c.is_whitespace())
+    {
+        return false;
+    }
+    // `host` and the rest (`:<port>` or nothing): a bracketed host ends at `]`, any other at
+    // the first `:`.
+    let (host, port) = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(i) => authority.split_at(i + 1),
+            None => return false,
+        }
+    } else {
+        match authority.find(':') {
+            Some(i) => authority.split_at(i),
+            None => (authority, ""),
+        }
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    port_ok && (host == "[::1]" || host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost"))
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -551,7 +641,10 @@ fn install(home: &Path, version: &str, bytes: &[u8]) -> Result<(), ()> {
     if std::fs::symlink_metadata(&temp).is_ok() || std::fs::symlink_metadata(&temp_link).is_ok() {
         return Err(());
     }
-    // The first write: the verified bytes beside their final name.
+    // The first write: the verified bytes beside their final name. Whether this run creates the
+    // version folder is read before it does, so a failure removes only what this run made.
+    let version_dir = state.join("versions").join(version);
+    let created_version_folder = std::fs::symlink_metadata(&version_dir).is_err();
     std::fs::create_dir_all(&bin_dir).map_err(|_| ())?;
     write_new(&temp, bytes)?;
     #[cfg(unix)]
@@ -567,6 +660,18 @@ fn install(home: &Path, version: &str, bytes: &[u8]) -> Result<(), ()> {
         let _ = std::fs::remove_file(&temp);
         return Err(());
     }
+    // The whole version before the link (SPEC-20261207-upgrade-path-v3 REQ-6): the written
+    // binary lays out the package it carries and reads it back; only an exit 0 lets the link
+    // switch. A failed or timed out check leaves the link as it was and removes the version
+    // folder this run created (REQ-7), nothing else.
+    if !package_check(&exe) {
+        if created_version_folder {
+            let _ = std::fs::remove_dir_all(&version_dir);
+        }
+        return Err(());
+    }
+    // The target the link names now, read before the swap so a failed read-back can put it back.
+    let previous = std::fs::read_link(&link).map_err(|_| ())?;
     // The link swap: made beside, renamed over, so the name never goes missing and no
     // running binary is written in place.
     if make_link(&target, &temp_link).is_err() {
@@ -584,10 +689,64 @@ fn install(home: &Path, version: &str, bytes: &[u8]) -> Result<(), ()> {
     }
     sync_dir(&bin_dir);
     sync_dir(&path_dir);
-    // Read back: the link names the new version.
+    // Read back: the link names the new version; any other answer puts the previous target
+    // back (REQ-8).
     match std::fs::read_link(&link) {
         Ok(read) if read.to_str().is_some_and(|read| read == target) => Ok(()),
-        _ => Err(()),
+        _ => {
+            restore_link(&link, &temp_link, &previous);
+            Err(())
+        }
+    }
+}
+
+/// How long the written binary may take to lay out and read back its package.
+const PACKAGE_CHECK_LIMIT: Duration = Duration::from_secs(60);
+
+/// Runs the binary at `exe` once as `package-ensure`, quiet, with the automatic check off so it
+/// schedules nothing, and answers whether it exited 0 within [`PACKAGE_CHECK_LIMIT`]. A binary
+/// that cannot start, exits otherwise or runs over the limit (killed) is a failed check.
+fn package_check(exe: &Path) -> bool {
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new(exe)
+        .arg("package-ensure")
+        .env(OFF_ENV, "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + PACKAGE_CHECK_LIMIT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
+/// Puts `previous` back as the target of `link`: made beside at `temp_link`, renamed over, so
+/// the name never goes missing. Quiet on failure; the caller already answers `Err`.
+fn restore_link(link: &Path, temp_link: &Path, previous: &Path) {
+    let Some(previous) = previous.to_str() else {
+        return;
+    };
+    let _ = std::fs::remove_file(temp_link);
+    if make_link(previous, temp_link).is_err() {
+        let _ = std::fs::remove_file(temp_link);
+        return;
+    }
+    if std::fs::rename(temp_link, link).is_err() {
+        let _ = std::fs::remove_file(temp_link);
     }
 }
 
@@ -659,6 +818,10 @@ fn parse_url(url: &str) -> Option<Url> {
 /// body that fits is a failure.
 fn fetch_bytes(url: &str, cap: usize) -> Result<Vec<u8>, ()> {
     use std::io::{Read as _, Write as _};
+    // The one choke point of every request, the base URL included (REQ-6).
+    if !url_allowed(url) {
+        return Err(());
+    }
     let url = parse_url(url).ok_or(())?;
     let addr = (url.host.as_str(), url.port)
         .to_socket_addrs()
@@ -826,5 +989,147 @@ fn read_line(pending: &mut Vec<u8>, mut stream: &TcpStream) -> Result<String, ()
         if pending.len() > HEAD_CAP {
             return Err(());
         }
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::{url_allowed, version_allowed};
+
+    /// SPEC-20261207-auto-update-version-guard REQ-1: a version names an install folder only
+    /// as `<head>.<yearweek>.<build>` with an optional `-dev`.
+    #[test]
+    fn a_headver_version_is_allowed() {
+        for v in [
+            "4.2650.0",
+            "4.2650.12-dev",
+            // SPEC-20261208-headver-build-week REQ-12: the development form with its build.
+            "4.2650.0-dev+123",
+            "4.2650.0-dev+0",
+            "4.2650.0-dev+123456789",
+            "0.2601.1",
+            "9999.2653.999999999",
+        ] {
+            assert!(version_allowed(v), "{v:?} is a HeadVer version");
+        }
+    }
+
+    /// REQ-2: every other shape is refused: path characters, spaces, other suffixes, the
+    /// earlier `YYYY.M.P[-rc.N]` scheme, a wrong week, missing or extra parts.
+    #[test]
+    fn every_other_version_shape_is_refused() {
+        for v in [
+            "",
+            "4.2650",
+            "4.2650.0.1",
+            "4.265.0",
+            "4.26500.0",
+            "4.2600.0",
+            "4.2654.0",
+            "4.2650.0-rc.1",
+            "4.2650.0-DEV",
+            "4.2650.0-dev-x",
+            // A `+` part is the build number of the development form and nothing else.
+            "4.2650.0+123",
+            "4.2650.0-dev+",
+            "4.2650.0-dev+x",
+            // The development form's third number is 0: any other would rank above releases of
+            // the week, and a `+` part was refused for it before (REQ-12).
+            "4.2650.5-dev+3",
+            "4.2650.12-dev+0",
+            "4.2650.00-dev+1",
+            "4.2650.0-dev+1+2",
+            "4.2650.0-dev+1234567890",
+            "4.2650.0-dev+1/..",
+            "4.2650.0-dev+ 1",
+            "4.2650.0-dev+-1",
+            "4.2650.0-rc.1+1",
+            "4.2650.0-DEV+1",
+            "4.2650.0/..",
+            "../4.2650.0",
+            "4.2650.1/../../x",
+            "4.2650.0 ",
+            " 4.2650.0",
+            "4.2650.-1",
+            "4.2650.",
+            "a.2650.0",
+            "4.2650.1234567890",
+            "12345.2650.0",
+            "2026.11.0-rc.1",
+            "..",
+        ] {
+            assert!(!version_allowed(v), "{v:?} must be refused");
+        }
+    }
+
+    /// REQ-4: `https` and a loopback `http` are fetched.
+    #[test]
+    fn an_https_or_loopback_http_url_is_allowed() {
+        for u in [
+            "https://api.github.com/repos/o/r/releases",
+            "https://example.com/x",
+            "http://127.0.0.1:8080/releases",
+            "http://127.0.0.1/x",
+            "http://localhost/x",
+            "http://LOCALHOST:9/x",
+            "http://[::1]:9/x",
+        ] {
+            assert!(url_allowed(u), "{u:?} is allowed");
+        }
+    }
+
+    /// REQ-5 and REQ-6: any other scheme or host is refused, a userinfo that fakes a loopback
+    /// host included.
+    #[test]
+    fn every_other_url_is_refused() {
+        for u in [
+            "",
+            "http://example.com/x",
+            "http://127.0.0.1.evil.example/x",
+            "http://127.0.0.1@evil.example/x",
+            "http://evil.example#@127.0.0.1/x",
+            "http://127.0.0.1#.evil.example/x",
+            "http://127.0.0.1?.evil.example/x",
+            "http://127.0.0.1:80:90/x",
+            "http://127.0.0.1:port/x",
+            "http://127.0.0.1 .evil.example/x",
+            "http://[::1]x/x",
+            "http://0.0.0.0:80/x",
+            "http://localhost.evil.example/x",
+            "ftp://127.0.0.1/x",
+            "file:///etc/passwd",
+            "//127.0.0.1/x",
+            "127.0.0.1/x",
+        ] {
+            assert!(!url_allowed(u), "{u:?} must be refused");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // The only test is unix-only (it makes a symbolic link), so the import is too: a Windows
+    // build of the test target has nothing that uses it.
+    #[cfg(unix)]
+    use super::*;
+
+    /// AC-8 (REQ-8): when the link read back after the swap names another target, the previous
+    /// target is put back and no temporary link is left.
+    #[cfg(unix)]
+    #[test]
+    fn link_readback_mismatch_restores_the_previous_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("moai");
+        let temp_link = dir.path().join(".moai.link-1");
+        std::os::unix::fs::symlink("../versions/new/bin/moai", &link).unwrap();
+        restore_link(&link, &temp_link, Path::new("../versions/old/bin/moai"));
+        assert_eq!(
+            std::fs::read_link(&link).unwrap(),
+            Path::new("../versions/old/bin/moai")
+        );
+        assert!(
+            std::fs::symlink_metadata(&temp_link).is_err(),
+            "no temporary link is left"
+        );
     }
 }

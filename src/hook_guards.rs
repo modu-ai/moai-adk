@@ -447,21 +447,78 @@ fn create_only_lease_push(rest: &[String]) -> bool {
 }
 
 /// Whether a path or `file://` URL names a place on this computer: `/…` (not `//…`), `./…`,
-/// `../…`, `file:///…` and `file://localhost/…`. A `~`, a drive letter, a `host:path` and every
-/// network scheme are not read as local.
+/// `../…`, `file:///…` and `file://localhost/…`, and on Windows a drive path (`C:\…`, `C:/…`)
+/// in its plain or verbatim (`\\?\C:\…`) spelling. A `~`, a share (`\\host\share`, also
+/// verbatim), a `host:path` and every network scheme are not read as local.
 fn is_local_url(url: &str) -> bool {
+    is_local_url_on(url, cfg!(windows))
+}
+
+/// [`is_local_url`] for a platform given as an argument, so every platform's reading is tested
+/// everywhere (SPEC-20261210-windows-hook-verdicts REQ-1). A drive path is read only where
+/// `windows` is true: elsewhere git reads `C:/x` as a network `host:path`, so the question
+/// about it stays. The word is normalized with the shared helper of the receipt checks before
+/// the test ([`plain_path_word`]), so the verbatim spelling is the plain one; a share stays a
+/// network place whatever its spelling.
+pub fn is_local_url_on(url: &str, windows: bool) -> bool {
     if let Some(rest) = url.strip_prefix("file://") {
         return rest.starts_with('/') && !rest.starts_with("//") || rest.starts_with("localhost/");
     }
-    (url.starts_with('/') && !url.starts_with("//"))
+    if (url.starts_with('/') && !url.starts_with("//"))
         || url.starts_with("./")
         || url.starts_with("../")
+    {
+        return true;
+    }
+    windows && is_drive_path(&plain_path_word(url, true))
+}
+
+/// Whether `path` is a Windows drive path: one ASCII letter, `:` and a separator (`C:\x`,
+/// `C:/x`). `C:x` is relative to a drive's own folder and names no place of its own.
+fn is_drive_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// A command word with the Windows verbatim prefix removed (`\\?\C:\x` as `C:\x`,
+/// `\\?\UNC\srv\sh` as `\\srv\sh`), through the one helper the receipt checks use, when
+/// `windows` says the platform has that prefix; every other word, and every word elsewhere, is
+/// as written (SPEC-20261210-windows-hook-verdicts REQ-2). The two spellings of one place so
+/// reach the same verdict.
+pub fn plain_path_word(word: &str, windows: bool) -> std::borrow::Cow<'_, str> {
+    if windows {
+        crate::install::plain_windows_path(word)
+    } else {
+        std::borrow::Cow::Borrowed(word)
+    }
+}
+
+/// A lexical path split at its first component that holds a wildcard (`*`, `?`, `[`): the fixed
+/// part before it and the components from it on. Only a name can be a pattern; the root and a
+/// Windows drive or verbatim prefix (`\\?\C:`, whose `?` is no wildcard) always stay in the
+/// fixed part (SPEC-20261210-windows-hook-verdicts REQ-2).
+pub fn split_glob_path(lexical: &Path) -> (PathBuf, Vec<String>) {
+    let mut fixed = PathBuf::new();
+    let mut rest: Vec<String> = Vec::new();
+    for component in lexical.components() {
+        let text = component.as_os_str().to_string_lossy().into_owned();
+        let pattern = matches!(component, Component::Normal(_)) && text.contains(['*', '?', '[']);
+        if rest.is_empty() && !pattern {
+            fixed.push(component.as_os_str());
+        } else {
+            rest.push(text);
+        }
+    }
+    (fixed, rest)
 }
 
 /// A read-only `git -C <dir> <args>` lookup with the inherited git environment scrubbed, stdin
 /// closed and stderr dropped; `None` when git cannot be started.
 fn git_lookup(dir: &Path, args: &[&str]) -> Option<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     cmd.arg("-C")
         .arg(dir)
@@ -591,7 +648,7 @@ fn remote_is_on_this_computer(rest: &[String], global: &[String], dir: Option<&P
     if is_local_url(remote) {
         return !url_is_rewritten(dir, remote);
     }
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let Ok(out) = cmd
         .arg("-C")
@@ -931,6 +988,151 @@ fn force_push_to_protected(rest: &[String]) -> bool {
         let forced = force_flag || spec.starts_with('+');
         forced && PROTECTED_BRANCHES.contains(&branch_of_refspec(spec))
     })
+}
+
+/// SPEC-20261210-card-check-actions REQ-3: the refusal for a push by a lane session that is not
+/// the one form the lane may push, a plain push of a `candidate/**` branch.
+const LANE_PUSH: &str = "MoAI tool-preflight: a lane session may push only a plain `git push origin <ref>:candidate/<name>` (no force, no deletion, no tags, no other option); every other push is the leader's. `moai card ci-check` makes the candidate push itself.";
+
+/// The one branch family a lane may push (SPEC-20261210-card-check-actions D-6).
+const LANE_PUSH_PREFIX: &str = "candidate/";
+
+/// Options a lane's candidate push may carry, exactly as written; git reads prefixes of long
+/// options, so an abbreviation is not here and is refused with the rest.
+const LANE_PUSH_OPTIONS: &[&str] = &[
+    "--",
+    "--porcelain",
+    "--no-follow-tags",
+    "-q",
+    "--quiet",
+    "-v",
+    "--verbose",
+    "-n",
+    "--dry-run",
+    "-u",
+    "--set-upstream",
+];
+
+/// The words one ref name of the candidate push may be written with: no variable, quote,
+/// substitution, wildcard or `..` can stand in a name the guard judged by its text.
+fn lane_ref_text(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains("..")
+        && !name.contains("//")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+}
+
+/// Whether `git <global> push <rest>` is the lane's one allowed push: the remote `origin`, at
+/// least one refspec, every refspec `<ref>:candidate/<name>` (or the bare `candidate/<name>`)
+/// with a plain source and no `+`, and no option beyond [`LANE_PUSH_OPTIONS`]; the only global
+/// options are `-C <path>`, `--no-pager` and `--no-optional-locks`.
+fn candidate_only_push(global: &[String], rest: &[String]) -> bool {
+    let mut skip = false;
+    for g in global {
+        if skip {
+            skip = false;
+            continue;
+        }
+        match g.as_str() {
+            "-C" => skip = true,
+            "--no-pager" | "--no-optional-locks" => {}
+            _ => return false,
+        }
+    }
+    if skip {
+        return false;
+    }
+    // Every word before `--` that starts with `-` is an option and must be listed; a short
+    // cluster (`-qv`) is not, so it is refused rather than guessed at.
+    let mut after_dashes = false;
+    for a in rest {
+        if after_dashes {
+            break;
+        }
+        if a == "--" {
+            after_dashes = true;
+        } else if a.starts_with('-') && a.len() > 1 && !LANE_PUSH_OPTIONS.contains(&a.as_str()) {
+            return false;
+        }
+    }
+    let positionals = push_positionals(rest);
+    if positionals.len() < 2 || positionals[0] != "origin" {
+        return false;
+    }
+    positionals.iter().skip(1).all(|spec| {
+        // `+<ref>` forces, `:<ref>` deletes; neither is the candidate push.
+        let (src, dst) = match spec.split_once(':') {
+            Some((s, d)) => (s, d),
+            None => (spec.as_str(), spec.as_str()),
+        };
+        if src.is_empty() || !lane_ref_text(src) || !lane_ref_text(dst) {
+            return false;
+        }
+        let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
+        dst.strip_prefix(LANE_PUSH_PREFIX).is_some_and(|name| {
+            !name.is_empty() && !name.ends_with('/') && !name.ends_with(".lock")
+        })
+    })
+}
+
+/// The refusal for a `git push` on `command` when `is_lane` says the session is a lane and the
+/// push is not the candidate push; `None` otherwise. `is_lane` is asked only when the line
+/// holds a push, so no other command reads the session registry.
+fn lane_push_verdict(command: &str, is_lane: impl FnOnce() -> bool) -> Option<&'static str> {
+    let mut pushes: Vec<(Vec<String>, Vec<String>)> = Vec::new();
+    for (name, args) in crate::claim_verify::shell_commands(command) {
+        if name != "git" {
+            continue;
+        }
+        for sub in crate::claim_verify::git_subcommands(&args) {
+            if sub.verb == "push" {
+                pushes.push((sub.global, sub.rest));
+            }
+        }
+    }
+    if pushes.is_empty() || !is_lane() {
+        return None;
+    }
+    // A lane's push line may not carry git's own config or repository variables: they can
+    // rewrite the remote, the refspec or the repository the parser judged.
+    if command.contains("GIT_CONFIG") || command.contains("GIT_DIR") {
+        return Some(LANE_PUSH);
+    }
+    pushes
+        .iter()
+        .any(|(global, rest)| !candidate_only_push(global, rest))
+        .then_some(LANE_PUSH)
+}
+
+/// SPEC-20261210-card-check-actions REQ-3 (D-6): a session that the session registry holds as
+/// a lane (an `agent` entry that is live, whatever other entry the same session holds) pushes
+/// only a plain `candidate/**` branch; a Bash line with any other push by that session is
+/// refused. A session that is no lane and a session with no well-formed id are not judged here
+/// (the push rules that stood before this one still apply to them); an unreadable registry or
+/// project is judged as a lane's push, never as no lane.
+///
+/// @cc:careful this rule only narrows what a lane may push; it never allows a push the other
+/// push rules refuse. A rule that widened it past `candidate/<name>` (a force marker, a
+/// deletion, a tag, a refspec glob or a remote other than `origin`) would hand a lane the
+/// leader's push.
+pub fn lane_push_guard(command: &str, write_dir: &Path, session_ids: &[String]) -> Option<String> {
+    lane_push_verdict(command, || {
+        // Fail closed: a push line whose project or registry cannot be read is judged as a
+        // lane's push; a session that proves no lane only ever has a readable registry.
+        let Some(project) = work_tree_top(write_dir) else {
+            return !session_ids.is_empty();
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or_default();
+        session_ids
+            .iter()
+            .any(|id| crate::card::ci_check::lane_entry_live(&project, id, now).unwrap_or(true))
+    })
+    .map(str::to_string)
 }
 
 fn force_delete_protected(rest: &[String]) -> bool {
@@ -1765,16 +1967,8 @@ fn locked_inside(word: &str, cwd: &Path) -> Vec<String> {
 /// wildcard is resolved like any path.
 fn locked_matching(word: &str, cwd: &Path) -> Vec<String> {
     let lexical = crate::hook_config::normalize(&cwd.join(word));
-    let mut fixed = PathBuf::new();
-    let mut rest: Vec<String> = Vec::new();
-    for component in lexical.components() {
-        let text = component.as_os_str().to_string_lossy().into_owned();
-        if rest.is_empty() && !text.contains(['*', '?', '[']) {
-            fixed.push(component.as_os_str());
-        } else {
-            rest.push(text);
-        }
-    }
+    // The first wildcard name splits the path; a root or a drive or verbatim prefix never does.
+    let (fixed, rest) = split_glob_path(&lexical);
     let resolved = crate::hook_config::canonical(&fixed);
     let Some((top, record)) = green_record(&resolved) else {
         return Vec::new();
@@ -1900,8 +2094,10 @@ pub fn bash_lock_guard(command: &str, cwd: &Path) -> Option<&'static str> {
     let mut paths: Vec<String> = Vec::new();
     let mut collect = |words: Vec<String>, removal: bool| {
         for word in words {
-            // The word as written (the tokenizer has already removed quotes and backslashes),
-            // then each spelling its braces open to.
+            // The word as written (the tokenizer has already removed quotes and backslashes; a
+            // quoted Windows verbatim spelling `\\?\C:\…` is read as its plain path, REQ-2 of
+            // SPEC-20261210-windows-hook-verdicts), then each spelling its braces open to.
+            let word = plain_path_word(&word, cfg!(windows)).into_owned();
             let mut spellings = vec![word.clone()];
             for spelled in expand_braces(&word) {
                 if !spellings.contains(&spelled) {
@@ -2608,7 +2804,7 @@ fn email_of(ident: &str) -> Option<String> {
 /// `git var <name>` in `dir` with the inherited git environment scrubbed, so the probe reads
 /// the identity the repository's configuration gives; `None` on any failure.
 fn git_ident(dir: &Path, name: &str) -> Option<String> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     let out = cmd
         .arg("-C")
@@ -3493,7 +3689,7 @@ fn reports_git(
     args: &[&str],
     overrides: &[(String, &str)],
 ) -> Option<std::process::Output> {
-    let mut cmd = std::process::Command::new("git");
+    let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     // Set after the scrub, which removes the numbered pairs. A pair carries a name that holds
     // `=`, which `-c` would split.
@@ -4232,7 +4428,7 @@ mod tests {
             "git push origin main",
             "git push --force origin feature",
             "git push -f origin issue/1-x",
-            "git push --force origin v2026.11.0",
+            "git push --force origin v4",
             // The first word is the remote, even when it is spelled like a protected branch.
             "git push --force master feature",
             "git branch -d main",
@@ -4296,7 +4492,7 @@ mod tests {
         // do not matter here, so only that version is compared.
         // Every git spawn runs with a scrubbed environment (#2337, tests/git_env_scrub.rs).
         let git = |args: &[&str]| {
-            let mut cmd = std::process::Command::new("git");
+            let mut cmd = std::process::Command::new(crate::program::resolve("git"));
             cmd.args(args);
             crate::identity::scrub_git_env(&mut cmd);
             cmd.output()
@@ -4726,7 +4922,7 @@ mod tests {
 
     /// Runs git in `dir` with the inherited git environment scrubbed, as every test spawn does.
     fn push_confirm_git(dir: &Path, args: &[&str]) {
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         crate::identity::scrub_git_env(&mut cmd);
         let out = cmd.arg("-C").arg(dir).args(args).output().unwrap();
         assert!(
@@ -4736,9 +4932,34 @@ mod tests {
         );
     }
 
+    /// `path` as one shell word the command reader keeps as written: it removes backslashes the
+    /// way a POSIX shell does, so a Windows path is spelled plain with forward slashes
+    /// (`\\?\C:\x\y` as `C:/x/y`); elsewhere the path is that word already.
+    fn push_confirm_shell_path(path: &Path) -> String {
+        let text = path.to_str().unwrap();
+        if cfg!(windows) {
+            text.strip_prefix(r"\\?\")
+                .unwrap_or(text)
+                .replace('\\', "/")
+        } else {
+            text.to_string()
+        }
+    }
+
+    /// The `file://` URL of a shell word (`file:///srv/x.git`, `file:///C:/x/y.git`), with
+    /// `host` between the slashes when it is given.
+    fn push_confirm_file_url(host: &str, shell_path: &str) -> String {
+        if shell_path.starts_with('/') {
+            format!("file://{host}{shell_path}")
+        } else {
+            format!("file://{host}/{shell_path}")
+        }
+    }
+
     /// A temporary work tree `repo` with remotes on a bare repository next to it, on the network
     /// and rewritten to the network (`insteadOf`, a push URL), and the absolute path of the bare
-    /// repository.
+    /// repository as a shell word ([`push_confirm_shell_path`]). The remotes that name the bare
+    /// repository keep the path as the file system spells it (on Windows the verbatim form).
     fn push_confirm_repo() -> (tempfile::TempDir, PathBuf, String) {
         let tmp = tempfile::TempDir::new().unwrap();
         let root = std::fs::canonicalize(tmp.path()).unwrap();
@@ -4746,13 +4967,14 @@ mod tests {
         std::fs::create_dir_all(&repo).unwrap();
         push_confirm_git(&root, &["init", "-q", "--bare", "bare.git"]);
         push_confirm_git(&root, &["init", "-q", "repo"]);
-        let bare = bare.to_str().unwrap().to_string();
+        let spelled = bare.to_str().unwrap().to_string();
+        let bare = push_confirm_shell_path(&bare);
         for (name, url) in [
-            ("loc", bare.as_str()),
+            ("loc", spelled.as_str()),
             ("net", "https://example.invalid/x.git"),
             ("ssh", "git@example.invalid:x.git"),
             ("rewritten", "rewritten-base/x.git"),
-            ("pushnet", bare.as_str()),
+            ("pushnet", spelled.as_str()),
         ] {
             push_confirm_git(&repo, &["remote", "add", name, url]);
         }
@@ -4789,8 +5011,11 @@ mod tests {
             format!("git push -f {bare} feature"),
             "git push -f ../bare.git feature".to_string(),
             "git push -f ./bare.git feature".to_string(),
-            format!("git push -f file://{bare} feature"),
-            format!("git push -f file://localhost{bare} feature"),
+            format!("git push -f {} feature", push_confirm_file_url("", &bare)),
+            format!(
+                "git push -f {} feature",
+                push_confirm_file_url("localhost", &bare)
+            ),
         ] {
             assert_eq!(at(&cmd), None, "asked: {cmd}");
         }
@@ -4887,7 +5112,7 @@ mod tests {
     fn push_confirm_remote_written_path_is_judged_by_insteadof() {
         let (_tmp, repo, bare) = push_confirm_repo();
         let root = repo.parent().unwrap();
-        let prefix = format!("{}/", root.display());
+        let prefix = format!("{}/", push_confirm_shell_path(root));
         let cmd = format!("git push -f {bare} feature");
         let at = |c: &str| bash_confirm_at(c, Some(&repo));
         // The repository has an `insteadOf` rule, but not one that begins this path.
@@ -4904,7 +5129,8 @@ mod tests {
                 push_confirm_git(&repo, &["config", "--unset-all", key]);
             }
             // A rule whose value begins the path asks, whole path or only its first folder.
-            for value in [prefix.as_str(), bare.as_str(), "/"] {
+            // The whole path, its first folder, and its first character (`/`, or a drive letter).
+            for value in [prefix.as_str(), bare.as_str(), &bare[..1]] {
                 push_confirm_git(&repo, &["config", key, value]);
                 assert_eq!(
                     at(&cmd),
@@ -5023,7 +5249,7 @@ mod tests {
         std::fs::create_dir_all(repo.join(".git/worktrees/lane-1")).unwrap();
         let rule = crate::hook_config::PrimaryRule {
             repos: vec![repo.clone()],
-            allow_commands: vec!["git switch v2026.11.0".into()],
+            allow_commands: vec!["git switch v4".into()],
             deny_commits_on: vec![],
         };
         for (cmd, want) in [
@@ -5042,7 +5268,7 @@ mod tests {
             ("git stash show", None),
             ("git status", None),
             ("git log --oneline", None),
-            ("git switch v2026.11.0", None),
+            ("git switch v4", None),
             ("echo git switch main", None),
         ] {
             assert_eq!(primary_checkout_guard(cmd, &repo, &rule), want, "{cmd}");
@@ -5810,5 +6036,157 @@ mod tests {
         ] {
             assert_eq!(spans(line), 1, "{line}");
         }
+    }
+
+    // ---- SPEC-20261210-card-check-actions REQ-3: the lane's one push -------------------------
+
+    fn lane_verdict(command: &str) -> Option<&'static str> {
+        lane_push_verdict(command, || true)
+    }
+
+    #[test]
+    fn lane_push_allows_the_plain_candidate_push() {
+        for line in [
+            "git push origin HEAD:candidate/C-960-0123456789ab-from-fedcba098765",
+            "git push origin HEAD:refs/heads/candidate/C-960-x",
+            "git push --porcelain origin HEAD:candidate/C-960-x",
+            "git push -u origin candidate/C-960-x",
+            "git push origin candidate/C-960-x",
+            "git -C /tmp/work push origin HEAD:candidate/C-960-x",
+            "git push --dry-run -v origin HEAD:candidate/a HEAD:candidate/b",
+            "git push origin HEAD:candidate/a && git status",
+        ] {
+            assert_eq!(lane_verdict(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_refuses_every_other_branch() {
+        for line in [
+            "git push origin HEAD:NeXT",
+            "git push origin NeXT",
+            "git push origin HEAD:v4",
+            "git push origin HEAD:main",
+            "git push origin HEAD:release/v4.2650.0",
+            "git push origin HEAD:spec/card-check-actions-20261210",
+            "git push origin HEAD",
+            "git push origin",
+            "git push",
+            "git push origin HEAD:candidate/",
+            "git push origin HEAD:candidate",
+            "git push origin HEAD:xcandidate/a",
+            "git push origin HEAD:candidate/a HEAD:NeXT",
+            "echo done; git push origin HEAD:NeXT",
+            "cd sub && git push origin HEAD:release/v4",
+        ] {
+            assert_eq!(lane_verdict(line), Some(LANE_PUSH), "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_refuses_force_deletion_tags_and_unlisted_options() {
+        for line in [
+            "git push --force origin HEAD:candidate/a",
+            "git push -f origin HEAD:candidate/a",
+            "git push --force-with-lease origin HEAD:candidate/a",
+            "git push origin +HEAD:candidate/a",
+            "git push origin +candidate/a",
+            "git push --delete origin candidate/a",
+            "git push -d origin candidate/a",
+            "git push origin :candidate/a",
+            "git push --tags origin HEAD:candidate/a",
+            "git push --follow-tags origin HEAD:candidate/a",
+            "git push --mirror origin",
+            "git push --all origin",
+            "git push --prune origin HEAD:candidate/a",
+            "git push --no-verify origin HEAD:candidate/a",
+            "git push --atomic origin HEAD:candidate/a",
+            "git push -qv origin HEAD:candidate/a",
+            "git push --porc origin HEAD:candidate/a",
+            "git push --receive-pack=evil origin HEAD:candidate/a",
+            "git push -o ci.skip origin HEAD:candidate/a",
+        ] {
+            assert_eq!(lane_verdict(line), Some(LANE_PUSH), "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_refuses_other_remotes_globals_and_unreadable_names() {
+        for line in [
+            "git push upstream HEAD:candidate/a",
+            "git push https://example.invalid/r.git HEAD:candidate/a",
+            "git push ../other HEAD:candidate/a",
+            "git -c push.default=matching push origin HEAD:candidate/a",
+            "git --git-dir=/x push origin HEAD:candidate/a",
+            "git push origin HEAD:candidate/*",
+            "git push origin 'HEAD:candidate/$X'",
+            "git push origin HEAD:candidate/a..b",
+            "git push origin HEAD:candidate/a//b",
+            "git push origin HEAD:candidate/a.lock",
+            "git push origin HEAD:candidate/a/",
+            "git push origin ^HEAD:candidate/a",
+        ] {
+            assert_eq!(lane_verdict(line), Some(LANE_PUSH), "{line}");
+        }
+    }
+
+    #[test]
+    fn lane_push_judges_only_lane_sessions_and_only_pushes() {
+        // A session that is no lane is not judged by this rule, whatever it pushes.
+        assert_eq!(
+            lane_push_verdict("git push origin HEAD:NeXT", || false),
+            None
+        );
+        // A line with no push never asks the registry.
+        for line in [
+            "git status",
+            "git commit -m x",
+            "echo git push origin HEAD:NeXT",
+            "ls",
+        ] {
+            let got = lane_push_verdict(line, || panic!("the registry was read for {line:?}"));
+            assert_eq!(got, None, "{line}");
+        }
+        // The wrapper finds no lane entry for a session id the registry does not hold.
+        let dir = tempfile::tempdir().unwrap();
+        let mut init = std::process::Command::new(crate::program::resolve("git"));
+        crate::identity::scrub_git_env(&mut init);
+        let init = init
+            .args(["init", "-q"])
+            .arg(dir.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let ids = vec!["00000000-0000-4000-8000-000000000000".to_string()];
+        assert_eq!(
+            lane_push_guard("git push origin HEAD:NeXT", dir.path(), &ids),
+            None
+        );
+        // Fail closed: no readable project under the folder is a lane's push, not no lane.
+        let bare = tempfile::tempdir().unwrap();
+        assert!(lane_push_guard("git push origin HEAD:NeXT", bare.path(), &ids).is_some());
+        // A session with no id is never judged.
+        assert_eq!(
+            lane_push_guard("git push origin HEAD:NeXT", bare.path(), &[]),
+            None
+        );
+    }
+
+    #[test]
+    fn lane_push_refuses_git_config_and_repository_variables() {
+        for line in [
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.pushurl GIT_CONFIG_VALUE_0=x git push origin HEAD:candidate/c-1",
+            "GIT_DIR=/elsewhere git push origin HEAD:candidate/c-1",
+            "GIT_CONFIG_PARAMETERS=\"'push.default=matching'\" git push origin HEAD:candidate/c-1",
+        ] {
+            assert!(lane_push_verdict(line, || true).is_some(), "{line}");
+            assert!(lane_push_verdict(line, || false).is_none(), "{line}");
+        }
+        assert!(
+            lane_push_verdict("git push origin HEAD:candidate/c-1", || true).is_none(),
+            "the plain candidate push stays allowed"
+        );
     }
 }

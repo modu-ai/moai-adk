@@ -279,7 +279,7 @@ impl Fx {
     fn env(&self) -> Env {
         env_with(
             &[
-                ("PATH", "/usr/bin:/bin"),
+                ("PATH", &common::git::path_env()),
                 ("HOME", self.home.to_str().unwrap()),
                 ("LANG", "C"),
                 ("TERM", "xterm"),

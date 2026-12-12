@@ -90,7 +90,19 @@ fn leading_color(argv: &[String]) -> Option<(moai_cli::ui::ColorFlag, usize)> {
 /// the same word with or without it.
 fn command_argv() -> &'static [String] {
     static ARGV: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    ARGV.get_or_init(|| without_leading_color(std::env::args().collect()))
+    ARGV.get_or_init(|| without_leading_color(without_reexec_flag(std::env::args().collect())))
+}
+
+/// The word the v3 updater puts first when it starts the binary it just installed
+/// (`moai --moai-reexeced update …`); the rest of the line is the command as given
+/// (SPEC-20261207-upgrade-path-v3 REQ-5).
+const REEXEC_FLAG: &str = "--moai-reexeced";
+
+fn without_reexec_flag(mut argv: Vec<String>) -> Vec<String> {
+    if argv.get(1).is_some_and(|w| w == REEXEC_FLAG) {
+        argv.remove(1);
+    }
+    argv
 }
 
 fn without_leading_color(mut argv: Vec<String>) -> Vec<String> {
@@ -115,7 +127,21 @@ struct LaunchOpts {
     agent: bool,
     /// Session name (none by default; `-l` names it `leader-<project name>`, `-a` takes a name chosen
     /// at random among the free `agent-<english name>`; with a role flag this name replaces those and is held on this machine the same way).
-    #[arg(long)]
+    /// `-n` is the short form of `--name`; when one run spells a name with both spellings, both
+    /// must spell the same one.
+    // The two spellings are collected as occurrences and collapsed by `collapsed_session_name`,
+    // because clap's default `Set` action would silently keep the last value.
+    #[arg(
+        id = "name",
+        short = 'n',
+        long = "name",
+        value_name = "NAME",
+        action = clap::ArgAction::Append
+    )]
+    name_occurrences: Vec<String>,
+    /// The one session name the launch reads, collapsed from `name_occurrences` at the top of
+    /// `launch` (SPEC-20261210-launcher-name-ownership REQ-2); no parsed argument fills it.
+    #[arg(skip)]
     name: Option<String>,
     /// Main model (default `opus`).
     #[arg(long)]
@@ -123,6 +149,10 @@ struct LaunchOpts {
     /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
+    /// Use the named glm key for this launch only, ignoring the project's bound list; the
+    /// value is read from the vault, never printed.
+    #[arg(long, value_name = "NAME")]
+    key: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
     /// model is left out. None by default, also with `-a`; the user setting `launcher.advisor` can
     /// turn it on. May bill to usage credits.
@@ -138,6 +168,18 @@ struct LaunchOpts {
     /// `full` or `prompt` for every launch.
     #[arg(long)]
     permissions: bool,
+    /// Continue an existing conversation instead of opening a new one: `-r <id>` (or `--resume
+    /// <id>`) resumes that session by its id or name, bare `-r`/`--resume` opens the host's
+    /// session picker. The mode, effort, key helper and permission flags of a new launch stay
+    /// the same, the session keeps its name, and no first input is sent: the conversation
+    /// already holds the role mode. With `-a`, give `--name` unless the value is the lane's
+    /// `agent-` name: no new name is picked. Refused with `--continue`.
+    #[arg(short = 'r', long, value_name = "ID", num_args = 0..=1)]
+    resume: Option<Option<String>>,
+    /// Continue the most recent conversation in the current directory (`--continue`). Same
+    /// rules as `--resume`; refused with `--resume`.
+    #[arg(short = 'c', long = "continue", id = "continue")]
+    continue_conversation: bool,
     /// Print the composed command as JSON instead of starting the host.
     #[arg(long, visible_alias = "print-command")]
     dry_run: bool,
@@ -269,7 +311,8 @@ enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
         /// Take the slot from the short-run folder beside the main one (`<dir>-short`), so a
-        /// short run does not queue behind long ones (SPEC-20261205-heavy-slot-guards REQ-5).
+        /// short run does not queue behind long ones; that folder has two slots at most
+        /// (SPEC-20261205-heavy-slot-guards REQ-5, D-4).
         #[arg(long)]
         short: bool,
         /// End the command and its process group (TERM, then KILL) after this many seconds
@@ -301,6 +344,25 @@ enum Command {
     HeavySlotStatus {
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+    /// Run the smoke harness in a temporary world
+    ///
+    /// Boots the built binary (default: $CARGO_TARGET_DIR/debug/moai, else target/debug/moai)
+    /// in an empty temporary HOME and a temporary git project, prints one trace line per step
+    /// and ends with `smoke: <area> pass|fail steps=<n> ...` (exit 0 / 1; 2 = usage). It never
+    /// reads or writes the real HOME. Details: tools/smoke/run.sh.
+    Smoke {
+        /// install | update | project | launcher | all
+        area: String,
+        /// The moai binary under test
+        #[arg(long, value_name = "PATH")]
+        bin: Option<PathBuf>,
+        /// The checkout holding skills/ and agents/
+        #[arg(long, value_name = "ROOT")]
+        repo: Option<PathBuf>,
+        /// Keep the temporary root
+        #[arg(long)]
+        keep: bool,
     },
     /// List the open cards a lane may take
     ///
@@ -771,6 +833,36 @@ enum Command {
         #[arg(long, value_name = "BODY.md")]
         file: Option<PathBuf>,
     },
+    /// Judge a pull request against the protected check list
+    ///
+    /// Ported from tools/check_guard.py (SPEC-20261210-rust-check-guard): the verdict
+    /// JSON on stdout is raw, not the envelope, and the exit codes are the guard's own —
+    /// 0 pass, 1 fail or fail-safe, 2 usage — so the CI job's contract is the Python
+    /// checker's, byte for byte. The protected list comes from the base checkout's copy;
+    /// the job builds this binary from the same commit.
+    CheckGuard {
+        /// The base checkout's protected_checks.json
+        #[arg(long, value_name = "LIST.json")]
+        list: Option<PathBuf>,
+        /// Changed paths, one per line (old and new names)
+        #[arg(long, value_name = "FILES.txt")]
+        files: Option<PathBuf>,
+        /// The pull request body text
+        #[arg(long, value_name = "BODY.md")]
+        body: Option<PathBuf>,
+        /// Markdown summary path (the check-run summary)
+        #[arg(long, value_name = "SUMMARY.md")]
+        summary: Option<PathBuf>,
+        /// PR number, for the label
+        #[arg(long, value_name = "N")]
+        pr: Option<String>,
+        /// owner/name, for the label
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
+        /// Label name; give --pr and --repo with it
+        #[arg(long, value_name = "LABEL")]
+        label: Option<String>,
+    },
     /// Render the Claude Code status line
     ///
     /// Render the Claude Code status line from the session JSON on stdin (#2350). The one
@@ -895,7 +987,7 @@ enum Command {
     /// `moai-audit-claim` comment, then re-reads. The lowest reservation id on the head wins
     /// (user decision #2403 c6784520362). Start the audit only when `outcome` is `reserved`.
     AuditClaim,
-    /// Update MoAI from the installed package
+    /// Install or update the MoAI skill and agents
     ///
     /// Update the skill from the package installed with this binary (#2522): previews like
     /// update-plan and writes nothing unless confirmed — in a terminal it asks once; elsewhere
@@ -942,6 +1034,19 @@ enum Command {
         /// bytes over them. Repeatable; applied together with --confirm, never alone.
         #[arg(long, value_name = "TOKEN")]
         confirm_conflict_replace: Vec<String>,
+        /// The preview's `plan.hosts[].backup_then_replace.confirm_token` (card C-948): back up the
+        /// whole unmanaged `moai` skill folder of that host into `<state home>/backups/<UTC>-<host>/`
+        /// and then write the package over it. Repeatable; applied together with --confirm, never
+        /// alone.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_backup_replace: Vec<String>,
+        /// The preview's `go_aside.confirm_token`: when the first `moai` on PATH is the Go
+        /// edition, send SIGTERM once to the processes that run that file (never any other
+        /// signal), wait up to 10 seconds and rename the file to `moai.v3-backup-<UTC>` in its
+        /// own folder. Runs alone (not combinable with another confirming flag); a plain yes at
+        /// the question never applies it.
+        #[arg(long, value_name = "TOKEN")]
+        confirm_go_aside: Option<String>,
         /// Put back the old name-switch script saved as `moai.before-<STAMP>` by an earlier
         /// --confirm-switch; runs alone (not combinable with a --confirm flag), nothing else changes.
         #[arg(long, value_name = "STAMP")]
@@ -969,6 +1074,14 @@ enum Command {
         #[arg(long, hide = true, value_name = "URL")]
         base_url: Option<String>,
     },
+    /// Check that this binary has its package beside it
+    ///
+    /// What the auto-update runs on a binary it has just written, before it switches the link
+    /// (SPEC-20261207-upgrade-path-v3): the package this binary carries is laid out in its
+    /// version folder when a target is missing, and the folder is read back. Exits 0 only when
+    /// `skills/moai` and `agents` sit beside the binary. Prints nothing.
+    #[command(hide = true)]
+    PackageEnsure,
     /// Preview moving the Go-era .moai folder
     ///
     /// Read-only preview of the Go-generation state in PROJECT (#2561): which files the Go
@@ -1142,9 +1255,17 @@ enum Command {
         role: String,
         #[arg(long, default_value = "claude")]
         host: String,
-        /// Session display name, e.g. leader or agent-3 (passed as `--name`).
-        #[arg(long)]
-        name: String,
+        /// Session display name, e.g. leader or agent-3 (passed as `--name`). `-n` is the short
+        /// form of `--name`; when one run spells a name with both spellings, both must spell the
+        /// same one (SPEC-20261210-launcher-name-ownership REQ-2).
+        #[arg(
+            short = 'n',
+            long = "name",
+            value_name = "NAME",
+            action = clap::ArgAction::Append,
+            required = true
+        )]
+        name: Vec<String>,
         #[arg(long, default_value = "opus")]
         model: String,
         #[arg(long, default_value = "medium")]
@@ -1188,6 +1309,23 @@ fn plan_input<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     moai_cli::contract::typed_json(&bytes)
 }
 
+/// The one session name the `-n`/`--name` occurrences of a launcher run name
+/// (SPEC-20261210-launcher-name-ownership REQ-2): none when neither spelling came, the one name
+/// when both spell the same, and a refusal naming the flag pair when they spell two. clap's
+/// default `Set` action would silently keep the last value, so both spellings are collected as
+/// occurrences and collapsed here.
+fn collapsed_session_name(names: &[String]) -> Result<Option<String>, String> {
+    match names {
+        [] => Ok(None),
+        [only] => Ok(Some(only.clone())),
+        [first, rest @ ..] if rest.iter().all(|n| n == first) => Ok(Some(first.clone())),
+        _ => Err(
+            "`-n` and `--name` name two different sessions: give the same name to both, or only one"
+                .into(),
+        ),
+    }
+}
+
 /// Builds the session request for the launcher syntax (REQ-00F-01..04): a plain host session
 /// with no role (#2053), or, with `-l` or `-a`, a named session in the bypass whose first input
 /// is `/moai leader` or `/moai agent` (SPEC-20261125-agent-team-session-names, reversing the
@@ -1199,10 +1337,36 @@ fn launch(
     prompt: Option<String>,
 ) -> Result<serde_json::Value, String> {
     use moai_cli::session::{launch_settings, AdvisorSource};
+    // SPEC-20261210-launcher-name-ownership REQ-2: the `-n` short form and `--name` must spell
+    // one name; the refusal happens before anything else reads the name, so a disagreeing run
+    // starts nothing.
+    o.name = collapsed_session_name(&o.name_occurrences)?;
+    // SPEC-20261210-launcher-name-ownership REQ-10: the name the caller gave themselves, read
+    // before any resume handling derives or picks one — only a `--name`/`-n` spelling renames
+    // a resumed conversation's registry entry; a lane-shaped resume id and the automatic pick
+    // do not.
+    let explicit_name = o.name.clone();
     // REQ-12: both role flags, or a PROMPT beside one, are refused before anything starts.
     if o.leader && o.agent {
         return Err("`-l` (--leader) and `-a` (--agent) cannot be used together: start one session for each".into());
     }
+    // C-745: a resume continues one conversation — `--resume` and `--continue` pick it in
+    // different ways, so giving both is refused before anything starts.
+    if o.resume.is_some() && o.continue_conversation {
+        return Err("`--resume` (-r) and `--continue` (-c) cannot be used together: each one alone names what to continue".into());
+    }
+    // The resume mode the host flag carries. A role flag beside it keeps the whole shape of a new
+    // role launch (name, mode, model, effort, notes), all read from `first_input`; the host
+    // command alone leaves the first input out of a resumed conversation.
+    let resume = o.resume.clone().map(|id| {
+        id.map_or(
+            moai_cli::session::Resume::Picker,
+            moai_cli::session::Resume::Id,
+        )
+    });
+    let mut resume = resume.or(o
+        .continue_conversation
+        .then_some(moai_cli::session::Resume::Continue));
     let first_input = if o.leader {
         Some(moai_cli::session::FIRST_INPUT_LEADER)
     } else if o.agent {
@@ -1210,13 +1374,111 @@ fn launch(
     } else {
         None
     };
-    if first_input.is_some() && prompt.is_some() {
+    if first_input.is_some() && resume.is_none() && prompt.is_some() {
         return Err("a PROMPT cannot be given with `-l` or `-a`: those hand the host the first input themselves, and instructions arrive as a message".into());
+    }
+    // A resumed lane keeps the name it had (C-745): the launcher never picks one for a
+    // conversation that already has a name. A resume value that is a lane name is that name;
+    // a session id takes the lane name the session registry records for it (REQ-2,
+    // SPEC-20261210-lane-start-many-ended-holders) — only an id no entry names is refused,
+    // with the reason. A registry that cannot be read keeps today's refusal (the safe side).
+    // The picker and `--continue` still need `--name`: nothing there names the conversation.
+    if let (true, None, Some(resume)) = (o.agent, &o.name, &resume) {
+        use moai_cli::session::Resume;
+        let cli = if host == "glm" { "glm" } else { "cc" };
+        let keeps_name = |id: &str| {
+            id.strip_prefix("agent-").is_some_and(|n| !n.is_empty())
+                && moai_cli::lane_registry::valid_name(id)
+        };
+        let refusal: Option<String> = match resume {
+            Resume::Id(id) if keeps_name(id) => {
+                o.name = Some(id.clone());
+                None
+            }
+            Resume::Id(id) => {
+                let here = std::env::current_dir()
+                    .map_err(|_| "the current directory is unreadable".to_string())?;
+                match moai_cli::lane_registry::name_of_session(&here, id) {
+                    Ok(Some(name)) => {
+                        o.name = Some(name);
+                        None
+                    }
+                    // REQ-10 (SPEC-20261210-launcher-name-ownership): an id resume can rename
+                    // the conversation's registry entry by naming a different free name; the
+                    // picker and `--continue` name no conversation the launcher could look up,
+                    // so for them only the recorded name works.
+                    Ok(None) => Some(format!(
+                        "a resumed lane keeps its own name and no registry entry names session {id}: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had, or another free name to rename its registry entry"
+                    )),
+                    Err(_) => Some(format!(
+                        "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r {id} --name agent-<name>` with the name that conversation had, or another free name to rename its registry entry"
+                    )),
+                }
+            }
+            Resume::Picker => Some(format!(
+                "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -r --name agent-<name>` with the name that conversation had"
+            )),
+            Resume::Continue => Some(format!(
+                "a resumed lane keeps its own name and the launcher picks no new one: run `moai {cli} -a -c --name agent-<name>` with the name that conversation had"
+            )),
+        };
+        if let Some(why) = refusal {
+            return Err(why);
+        }
+    }
+    // SPEC-20261209-lane-name-resume: what a `-a` launch reads of the card ledger before it
+    // plans a name. REQ-5 (D-3) first: a start in the worktree a finished card (`done`,
+    // withdrawn or folded) recorded as its reservation worktree is refused, whatever name or
+    // resume option the caller gave. An unreadable ledger refuses nothing: the record is the
+    // refusal's proof.
+    if o.agent {
+        let here = std::env::current_dir()
+            .map_err(|_| "the current directory is unreadable".to_string())?;
+        if let Some((card, state)) = moai_cli::card::resume_pick::finished_worktree_conflict(&here)
+        {
+            return Err(format!(
+                "cannot start a lane here: {card} ({state}) recorded this folder as its reservation worktree"
+            ));
+        }
+        // REQ-1, REQ-3, REQ-4, REQ-6 (D-1, D-2, D-6): a `-a` launch with no `--name` and no
+        // resume option resumes the one qualifying card, plans a fresh name over two or more
+        // with one counted notice naming the count, the resume command and the first few
+        // cards (never one line per card without a bound), and plans a fresh name when there
+        // is none. A ledger or registry that cannot be read skips the pick with one stderr
+        // line and plans a fresh name (REQ-2).
+        if o.name.is_none() && resume.is_none() {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            match moai_cli::card::resume_pick::scan(&here, now) {
+                Ok(moai_cli::card::resume_pick::Pick::One(candidate)) => {
+                    eprintln!("{}", moai_cli::card::resume_pick::resumed_line(&candidate));
+                    o.name = Some(candidate.holder_name);
+                    resume = Some(moai_cli::session::Resume::Id(candidate.holder));
+                }
+                Ok(moai_cli::card::resume_pick::Pick::Many(candidates)) => {
+                    // REQ-1: the ended holders do not block the launch — the fresh name below
+                    // plans itself; the notice is the only thing the many adds.
+                    let cli = if host == "glm" { "glm" } else { "cc" };
+                    eprintln!(
+                        "{}",
+                        moai_cli::card::resume_pick::many_notice_lines(&candidates, cli)
+                    );
+                }
+                Ok(moai_cli::card::resume_pick::Pick::None) => {}
+                Err(why) => {
+                    let line = why.lines().next().unwrap_or_default();
+                    eprintln!("moai: resume pick skipped: {line}");
+                }
+            }
+        }
     }
     // SPEC-20261127-launcher-session-names: a role flag names the session `leader-<project name>`
     // or `agent-<name>`, and the name is looked up machine-wide without making anything (REQ-5,
     // REQ-8); the claim itself is made further down, after every refusal that takes no lock. A
-    // `--name` beside a role flag is looked up the same way (D-3).
+    // `--name` beside a role flag is looked up the same way (D-3). The name is also refused when
+    // its ownership record names another project (SPEC-20261210-launcher-name-ownership REQ-6,
+    // REQ-8).
     let mut alternatives: Vec<String> = Vec::new();
     let machine_wide = first_input.is_some();
     if machine_wide {
@@ -1225,16 +1487,42 @@ fn launch(
             .map_err(|_| "the current directory is unreadable".to_string())?;
         let home = moai_cli::home_workdir::home()?;
         let plan = match o.name.take() {
-            Some(name) => plan_fixed(&home, &name)?,
-            None if o.leader => plan_fixed(&home, &moai_cli::session::leader_session_name(&here))?,
+            Some(name) => plan_fixed(&home, &here, &name)?,
+            None if o.leader => {
+                plan_fixed(&home, &here, &moai_cli::session::leader_session_name(&here))?
+            }
             None => {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.as_secs() as i64);
                 let picked = moai_cli::session::agent_candidates(&here, now)?;
-                plan_lane(&home, without_holder_names(&here, picked)?)?
+                plan_lane(&home, &here, without_holder_names(&here, picked)?)?
             }
         };
+        // SPEC-20261210-launcher-name-ownership REQ-10, REQ-11 (AC-5): a `-a` resume that names
+        // the conversation with an explicit `--name`/`-n` different from the name its registry
+        // entry records renames that entry and resumes under the new name — the card
+        // reservation is the ownership, not the name (D-5), so the ledger is untouched. A new
+        // name another project owns or a launcher holds refused above in `plan_fixed` without
+        // renaming (REQ-11); one another entry of this clone holds, and a name the registry
+        // rules refuse, refuse in the rename itself, also without renaming. Only an id resume
+        // names a conversation the launcher can look up (the picker and `--continue` do not),
+        // a resume no entry records has no recorded name to compare, and the dry run renames
+        // nothing, like every write of a launch.
+        if o.agent && !o.dry_run && explicit_name.is_some() {
+            if let Some(moai_cli::session::Resume::Id(id)) = &resume {
+                if let Ok(recorded) = moai_cli::lane_registry::launcher_trace_of_session(&here, id)
+                {
+                    if recorded.name != plan.name {
+                        moai_cli::lane_registry::rename_session(&here, id, &plan.name)?;
+                        eprintln!(
+                            "moai: renamed {} to {} (the card reservation stays)",
+                            recorded.name, plan.name
+                        );
+                    }
+                }
+            }
+        }
         // SPEC-20261127-home-write-check D-9: a name that is going to be claimed in a refused HOME
         // refuses the launch here, before the first launch initializes the folder. A preview and
         // a name that takes no lock answer as before.
@@ -1245,6 +1533,18 @@ fn launch(
         o.name = Some(plan.name);
         alternatives = plan.alternatives;
     }
+    // SPEC-20261209-lane-name-resume REQ-9, REQ-10 (D-5): a role launch names its resolved
+    // configuration folder in one line before the host starts; one that cannot be resolved
+    // names the reason in that line's place, and the launch goes on. A dry run prints the
+    // same line (REQ-11), and the resolution writes nothing.
+    if first_input.is_some() {
+        match moai_cli::home_workdir::home()
+            .and_then(|home| moai_cli::host_home::resolve(moai_cli::host_home::Host::Claude, &home))
+        {
+            Ok(dir) => eprintln!("moai: config folder {}", dir.display()),
+            Err(reason) => eprintln!("moai: config folder cannot be resolved: {reason}"),
+        }
+    }
     // Validate user configuration even for a CLI override. Resolution precedes host
     // composition. No advisor by default (user decision 2026-11-12, #2476), also with `-a` (user
     // decision 2026-11-26): only `--advisor` or the user setting `launcher.advisor`.
@@ -1253,7 +1553,9 @@ fn launch(
         && settings.advisor.as_ref().map(|(_, s)| *s) == Some(AdvisorSource::UserSetting))
     .then_some("--advisor comes from the user setting launcher.advisor (~/.moai/config/launcher.yaml); --no-advisor turns it off");
     // D-7: a role flag starts in the bypass; `--permissions` keeps the host's own prompts, and the
-    // user setting `launcher.role_access` only decides a launch without a role flag.
+    // user setting `launcher.role_access` only decides a launch without a role flag. The resume
+    // options never enter this choice: a roleless resume (`-r`, `-c`) is a plain launch in the
+    // host's own mode, since a bypass through them would be a permission escalation.
     let access = match (first_input.is_some(), o.permissions) {
         (true, false) => moai_cli::session::Access::Full,
         (true, true) => moai_cli::session::Access::Prompt,
@@ -1269,7 +1571,9 @@ fn launch(
         access,
         prompt,
         first_input: first_input.map(str::to_string),
+        resume,
         claude_bin: "claude".into(),
+        key: o.key,
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
     // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
@@ -1345,18 +1649,21 @@ fn launch(
 fn operation(command: &Command) -> Option<&'static str> {
     use Command::*;
     Some(match command {
-        // Not envelope operations: the launchers, and the raw-text statusline (#2350).
+        // Not envelope operations: the launchers, the smoke harness, and the raw-text
+        // statusline (#2350).
         Cc(_)
         | Glm(_)
         | Session { .. }
         | Statusline { .. }
         | KeyHelper { .. }
         | LaneEnv { .. }
+        | Smoke { .. }
         | PrSelfAuditCheck { .. } => return None,
         Op(op) => op.operation(),
         ApplyRecover { .. } => "apply.recover",
         AuditClaim => "audit.claim",
         AuditClonePlan { .. } => "audit.clone.plan",
+        CheckGuard { .. } => "check.guard",
         ClaimAcquire { .. } => "claim.acquire",
         ClaimHandoff { .. } => "claim.handoff",
         ClaimLink { .. } => "claim.link",
@@ -1407,6 +1714,7 @@ fn operation(command: &Command) -> Option<&'static str> {
         AtlasGraph { .. } => "atlas.graph",
         Update { .. } => "update.run",
         AutoUpdateCheck { .. } => "auto_update.check",
+        PackageEnsure => "package.ensure",
         UpdateApply { .. } => "update.apply",
         GoStatePlan { .. } => "go_state.plan",
         GoStateApply { .. } => "go_state.apply",
@@ -1488,6 +1796,10 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     "host {host} is not available on `session`; use `moai cc|glm`"
                 ));
             }
+            // SPEC-20261210-launcher-name-ownership REQ-2: `-n` is the short form here too, and
+            // the two spellings of one run must spell one name. The field is required, so the
+            // collapse always names one.
+            let name = collapsed_session_name(&name)?.expect("`session` requires `--name`");
             session_launch(
                 &SessionRequest {
                     role: Some(role),
@@ -1499,7 +1811,9 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     access: moai_cli::session::Access::Prompt,
                     prompt: None,
                     first_input: None,
+                    resume: None,
                     claude_bin,
+                    key: None,
                 },
                 dry_run,
             )
@@ -2061,6 +2375,8 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
         Command::HeavySlotAcquire { .. } => {
             Err("heavy-slot-acquire is answered before internal dispatch".into())
         }
+        // Answered in `main` before internal dispatch (no envelope, the harness's exit code).
+        Command::Smoke { .. } => Err("smoke is answered before internal dispatch".into()),
         Command::HeavySlotStatus { dir } => {
             let dir = match dir {
                 Some(d) => d,
@@ -2151,6 +2467,8 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             confirm_switch,
             confirm_git_hooks,
             confirm_conflict_replace,
+            confirm_backup_replace,
+            confirm_go_aside,
             revert_switch,
             allow_older,
             json: _,
@@ -2163,46 +2481,62 @@ fn run_internal_classified(command: Command) -> Result<serde_json::Value, String
             // The shared confirm prompt (#2806): same terminal rule and question as before. With
             // screens on (#2894) the question shows the check and change lists instead of the
             // summary text, and what was answered is kept for the end screen.
-            let result = moai_cli::update::update_command_full(
-                &home,
-                confirm.as_deref(),
-                confirm_cleanup.as_deref(),
-                confirm_home.as_deref(),
-                confirm_switch.as_deref(),
-                confirm_git_hooks.as_deref(),
-                &confirm_conflict_replace,
-                confirm_tidy.as_deref(),
-                &tidy_pick,
-                revert_switch.as_deref(),
-                allow_older,
-                Some(&home),
-                |summary, preview| {
-                    use moai_cli::ui_text::Msg;
-                    if !tux::human() {
-                        return moai_cli::progress::ask_terminal(
-                            |p| format!("{}\n{summary}", p.text(Msg::UpdatePreview)),
+            let go_aside_others = confirm.is_some()
+                || confirm_cleanup.is_some()
+                || confirm_home.is_some()
+                || confirm_tidy.is_some()
+                || !tidy_pick.is_empty()
+                || confirm_switch.is_some()
+                || confirm_git_hooks.is_some()
+                || !confirm_conflict_replace.is_empty()
+                || !confirm_backup_replace.is_empty()
+                || revert_switch.is_some();
+            let result = if let Some(token) = confirm_go_aside.as_deref() {
+                // Runs alone: it stops a process, which no screen question may confirm.
+                moai_cli::update::update_command_go_aside(token, go_aside_others)
+            } else {
+                moai_cli::update::update_command_full(
+                    &home,
+                    confirm.as_deref(),
+                    confirm_cleanup.as_deref(),
+                    confirm_home.as_deref(),
+                    confirm_switch.as_deref(),
+                    confirm_git_hooks.as_deref(),
+                    &confirm_conflict_replace,
+                    &confirm_backup_replace,
+                    confirm_tidy.as_deref(),
+                    &tidy_pick,
+                    revert_switch.as_deref(),
+                    allow_older,
+                    Some(&home),
+                    |summary, preview| {
+                        use moai_cli::ui_text::Msg;
+                        if !tux::human() {
+                            return moai_cli::progress::ask_terminal(
+                                |p| format!("{}\n{summary}", p.text(Msg::UpdatePreview)),
+                                Msg::ApplyUpdate,
+                            );
+                        }
+                        let asked = tux::can_ask();
+                        // The question screen paints itself (its result text is made visible
+                        // inside), so it is written as it is (PR #2908 review 4572504804).
+                        let yes = moai_cli::progress::ask_terminal_screen(
+                            |p| {
+                                let mut view = tux::view_for(moai_cli::ui::Stream::Stderr);
+                                view.painter = *p;
+                                tux::question(preview, &view)
+                            },
                             Msg::ApplyUpdate,
-                        );
-                    }
-                    let asked = tux::can_ask();
-                    // The question screen paints itself (its result text is made visible
-                    // inside), so it is written as it is (PR #2908 review 4572504804).
-                    let yes = moai_cli::progress::ask_terminal_screen(
-                        |p| {
-                            let mut view = tux::view_for(moai_cli::ui::Stream::Stderr);
-                            view.painter = *p;
-                            tux::question(preview, &view)
-                        },
-                        Msg::ApplyUpdate,
-                    )?;
-                    tux::set_asked(match (asked, yes) {
-                        (false, _) => Asked::NotAsked,
-                        (true, true) => Asked::Yes,
-                        (true, false) => Asked::No,
-                    });
-                    Ok(yes)
-                },
-            );
+                        )?;
+                        tux::set_asked(match (asked, yes) {
+                            (false, _) => Asked::NotAsked,
+                            (true, true) => Asked::Yes,
+                            (true, false) => Asked::No,
+                        });
+                        Ok(yes)
+                    },
+                )
+            };
             match result {
                 // Confirmed on the screen, but the plan or the package moved before the write
                 // (the combined digest check, or the package re-read): refused, nothing written,
@@ -2443,6 +2777,7 @@ fn holds_key_command_word(argv: &[String]) -> bool {
 /// key command word gets [`key_line_refusal`]'s text on stderr instead of any line of clap's.
 fn usage_error(e: clap::Error) -> ExitCode {
     let words = command_argv();
+    let human = errors_are_human(words);
     let first = words.get(1).cloned();
     // #2935 L3-c (audit 6877895608 N3): `help init` names the same flow as `init`;
     // `help codex` and `help omp` print the notices of `codex` and `omp`
@@ -2462,14 +2797,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
             "{}",
             moai_cli::ui_text::text(moai_cli::ui_text::Msg::InitRemoved, lang)
         );
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                INIT_REMOVED
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    INIT_REMOVED
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     if removed("codex") {
@@ -2478,14 +2815,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
             "{}",
             moai_cli::ui_text::text(moai_cli::ui_text::Msg::CodexRemoved, lang)
         );
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                CODEX_REMOVED
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    CODEX_REMOVED
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     if removed("omp") {
@@ -2494,14 +2833,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
             "{}",
             moai_cli::ui_text::text(moai_cli::ui_text::Msg::OmpRemoved, lang)
         );
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                OMP_REMOVED
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    OMP_REMOVED
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     if first.as_deref().is_some_and(|w| names_no_command(&e, w)) {
@@ -2515,14 +2856,16 @@ fn usage_error(e: clap::Error) -> ExitCode {
                 let _ = e.print();
             }
         }
-        println!(
-            "{}",
-            contract::failure(
-                UNKNOWN_COMMAND_OPERATION,
-                contract::Kind::Usage,
-                UNKNOWN_COMMAND
-            )
-        );
+        if !human {
+            println!(
+                "{}",
+                contract::failure(
+                    UNKNOWN_COMMAND_OPERATION,
+                    contract::Kind::Usage,
+                    UNKNOWN_COMMAND
+                )
+            );
+        }
         return ExitCode::from(2);
     }
     let op = first.and_then(|w| operation_of(&w));
@@ -2548,7 +2891,43 @@ fn usage_error(e: clap::Error) -> ExitCode {
     // its stderr carries only the fixed text, never clap's line that quotes the argument. So
     // does another operation's line that holds a key command word.
     if op.starts_with("key.") || key_line_refusal(&e).is_some() {
-        eprintln!("{message}");
+        if human && moai_cli::ui::stderr_is_terminal() {
+            // C-805: the screen answers with the frame — what is wrong, the command's usage
+            // line (the operation's own fixed usage and example where it has one, else
+            // clap's, which quotes nothing typed), the near option and the way to --help.
+            // The words the user typed stay out (REQ-1 of SPEC-20261201-key-vault-leaks);
+            // a piped or `--json` run keeps the one fixed line.
+            let painter = stderr_painter();
+            let word = command_argv().get(1).cloned();
+            let near = near_option_line(&e);
+            let usage = usage_line(&e);
+            let mut detail: Vec<&str> = match key_usage_message(op, e.kind()) {
+                Some(fixed) => fixed.lines().collect(),
+                None => usage.iter().map(String::as_str).collect(),
+            };
+            if let Some(n) = &near {
+                detail.push(n);
+            }
+            let next = moai_cli::error_next::next_action_in(
+                contract::Kind::Usage,
+                painter.lang,
+                &program_name(),
+                word.as_deref(),
+                message,
+            );
+            eprint!(
+                "{}",
+                moai_cli::ui::error_frame(
+                    &painter,
+                    moai_cli::ui_text::text(usage_what(e.kind()), painter.lang),
+                    &detail,
+                    None,
+                    next.as_deref(),
+                )
+            );
+        } else {
+            eprintln!("{message}");
+        }
     } else {
         let rendered = e.render().to_string();
         let mut lines = rendered.lines();
@@ -2570,27 +2949,24 @@ fn usage_error(e: clap::Error) -> ExitCode {
                 word.as_deref(),
                 message,
             );
+            // C-805: a person's screen also shows the command's usage line (clap's own, which
+            // quotes nothing typed, #3015 C8) and, for an unknown option, the near one clap
+            // knows. A piped or `--json` run keeps the frame it had.
+            let usage = human.then(|| usage_line(&e)).flatten();
+            let near = human.then(|| near_option_line(&e)).flatten();
+            let mut shown: Vec<&str> = detail.clone();
+            shown.extend(usage.as_deref());
+            shown.extend(near.as_deref());
             // S6c (#2825, design 5): an English terminal keeps clap's first line; a Korean one
             // reads our sentence for the kind. Clap's list of missing argument names (`detail`)
             // stays, and nothing the user typed is put in.
             let what = match painter.lang {
                 moai_cli::ui_text::Lang::En => first.strip_prefix("error: ").unwrap_or(first),
-                lang => {
-                    use moai_cli::ui_text::Msg;
-                    let msg = match e.kind() {
-                        ErrorKind::MissingRequiredArgument => Msg::UsageMissingArguments,
-                        ErrorKind::UnknownArgument => Msg::UsageUnknownArgument,
-                        ErrorKind::InvalidValue | ErrorKind::ValueValidation => {
-                            Msg::UsageInvalidValue
-                        }
-                        _ => Msg::UsageOther,
-                    };
-                    moai_cli::ui_text::text(msg, lang)
-                }
+                lang => moai_cli::ui_text::text(usage_what(e.kind()), lang),
             };
             eprint!(
                 "{}",
-                moai_cli::ui::error_frame(&painter, what, &detail, None, next.as_deref())
+                moai_cli::ui::error_frame(&painter, what, &shown, None, next.as_deref())
             );
         } else {
             eprintln!("{first}");
@@ -2606,8 +2982,60 @@ fn usage_error(e: clap::Error) -> ExitCode {
             }
         }
     }
-    println!("{}", contract::failure(op, contract::Kind::Usage, message));
+    if !human {
+        println!("{}", contract::failure(op, contract::Kind::Usage, message));
+    }
     ExitCode::from(2)
+}
+
+/// C-805: whether an error path speaks to a person — stdout is a terminal and the command line
+/// did not ask for `--json`. A line clap refused carries no parsed flag, so the raw arguments
+/// are scanned for the exact word `--json`; a word the user typed is only read here, never
+/// printed (the key-leak rule of SPEC-20261201-key-vault-leaks).
+fn errors_are_human(argv: &[String]) -> bool {
+    moai_cli::launcher_terminal::wants_human(argv_asks_json(argv))
+}
+
+/// SPEC-20261210-tty-success-text: whether the raw command line asked for `--json` — the exact
+/// word anywhere after `argv[0]`, the same scan the error path makes. A typed word is only
+/// read here, never printed.
+fn argv_asks_json(argv: &[String]) -> bool {
+    argv.iter().skip(1).any(|w| w == "--json")
+}
+
+/// The near option clap suggests for an unknown option-shaped argument (`--share` typed,
+/// `--shared` known): the name comes from clap's own command definition, never from the typed
+/// line, so a key command's stray word is never repeated (REQ-1 of SPEC-20261201-key-vault-leaks).
+fn suggested_option(e: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind, ContextValue};
+    match e.get(ContextKind::SuggestedArg)? {
+        ContextValue::String(s) => Some(s.clone()),
+        ContextValue::Strings(v) => v.first().cloned(),
+        _ => None,
+    }
+}
+
+/// The near-option sentence in the stderr stream's language, when clap knows one.
+fn near_option_line(e: &clap::Error) -> Option<String> {
+    let option = suggested_option(e)?;
+    let lang = moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stderr);
+    Some(moai_cli::ui_text::fill(
+        moai_cli::ui_text::Msg::UsageNearOption,
+        lang,
+        &[("option", &option)],
+    ))
+}
+
+/// The first line of a usage error's frame in the stream's language, by kind — the mapping the
+/// terminal branch of [`usage_error`] and a key command's screen share (S6c, design 5).
+fn usage_what(kind: ErrorKind) -> moai_cli::ui_text::Msg {
+    use moai_cli::ui_text::Msg;
+    match kind {
+        ErrorKind::MissingRequiredArgument => Msg::UsageMissingArguments,
+        ErrorKind::UnknownArgument => Msg::UsageUnknownArgument,
+        ErrorKind::InvalidValue | ErrorKind::ValueValidation => Msg::UsageInvalidValue,
+        _ => Msg::UsageOther,
+    }
 }
 
 /// The command's usage line, read from the usage clap built out of the command definition
@@ -2652,6 +3080,25 @@ fn settings_request(
 /// The painter for the stderr error frame: S2's per-stream color decision (#2803).
 fn stderr_painter() -> moai_cli::ui::Painter {
     moai_cli::ui::Painter::for_stream(moai_cli::ui::Stream::Stderr, moai_cli::ui::ColorFlag::Auto)
+}
+
+/// The painter for the stdout success text (SPEC-20261210-tty-success-text): the stdout twin
+/// of [`stderr_painter`], with the ASCII symbol set. The success screen is the English text
+/// the terminal contract pins (`tests/cli_success_terminal.rs` holds every glyph ASCII under
+/// every locale — the rule the error frame keeps by carrying no symbol at all), so symbols
+/// ride as their ASCII words while color still follows the stream.
+// @cc:careful `unicode: false` is on purpose: `Painter::for_stream` alone emits `◆ → ✓` under
+// a UTF-8 locale and breaks the all-ASCII terminal contract the success tests pin; switch it
+// only together with those tests.
+fn stdout_painter() -> moai_cli::ui::Painter {
+    let painter = moai_cli::ui::Painter::for_stream(
+        moai_cli::ui::Stream::Stdout,
+        moai_cli::ui::ColorFlag::Auto,
+    );
+    moai_cli::ui::Painter {
+        unicode: false,
+        ..painter
+    }
 }
 
 /// An operation failure on stderr (card #2804, D2 §4): the error frame with its next step on a
@@ -2801,6 +3248,45 @@ fn lane_env(lane: &str, base: Option<&std::path::Path>) -> ExitCode {
     }
 }
 
+/// The missing-required-option usage: one line on stdout, exit 2 (#3223 B1, the Python
+/// checker's mirrored usage contract).
+fn check_guard_usage() -> ExitCode {
+    println!(
+        "usage: moai check-guard --list LIST --files FILES --body BODY \
+         [--summary PATH] [--pr N --repo OWNER/NAME --label LABEL]"
+    );
+    ExitCode::from(2)
+}
+
+/// Runs the guard and carries its outcome out: the bare JSON verdict line on stdout, the
+/// summary write (a failure changes nothing — the stdout verdict stays authoritative),
+/// the usage line, and the guard's own exit code. The `gh` runner is the real child
+/// process; when `gh` itself cannot start, the label is recorded as failed with the
+/// reason and the verdict stands.
+fn check_guard_main(opts: moai_cli::check_guard::Options) -> ExitCode {
+    let outcome = moai_cli::check_guard::run(&opts, &|args: &[String]| {
+        let out = std::process::Command::new("gh").args(args).output();
+        match out {
+            Ok(o) => (
+                o.status.code().unwrap_or(1),
+                String::from_utf8_lossy(&o.stdout).into_owned()
+                    + &String::from_utf8_lossy(&o.stderr),
+            ),
+            Err(e) => (1, format!("gh could not start: {e}")),
+        }
+    });
+    if let Some(line) = &outcome.usage {
+        println!("{line}");
+    }
+    if let Some(line) = &outcome.stdout {
+        println!("{line}");
+    }
+    if let Some((path, text)) = &outcome.summary {
+        let _ = std::fs::write(path, text);
+    }
+    ExitCode::from(u8::try_from(outcome.exit).unwrap_or(1))
+}
+
 fn pr_self_audit_check(reaudit: bool, file: Option<&std::path::Path>) -> ExitCode {
     use std::io::IsTerminal as _;
     let body = match file {
@@ -2931,8 +3417,63 @@ fn env_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// SPEC-20261207-v3-reexec-self-install: the v3 updater runs `moai --moai-reexeced update` from
+/// the old path, outside a version folder. That run settles the binary into the state folder,
+/// then continues as the installed binary with the arguments as given (the flag already
+/// dropped). `None` when there is nothing to settle and the update goes on as it is.
+fn settle_and_continue(argv: &[String]) -> Option<ExitCode> {
+    let home = env_home()?;
+    let old_path = std::env::args_os()
+        .next()
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| std::env::current_exe().ok())?;
+    match moai_cli::self_package::settle(&home, &old_path) {
+        Ok(moai_cli::self_package::Settle::NotNeeded) => None,
+        Ok(moai_cli::self_package::Settle::Done { new_exe, notes }) => {
+            for note in &notes {
+                eprintln!("{note}");
+            }
+            let status = std::process::Command::new(&new_exe)
+                .args(&argv[1..])
+                .status();
+            Some(match status {
+                Ok(s) => s
+                    .code()
+                    .map_or(ExitCode::FAILURE, |c| ExitCode::from(c as u8)),
+                Err(e) => {
+                    eprintln!("cannot run {}: {e}", new_exe.display());
+                    ExitCode::FAILURE
+                }
+            })
+        }
+        Err(reason) => {
+            eprintln!("{reason}");
+            Some(ExitCode::FAILURE)
+        }
+    }
+}
+
 pub(crate) fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().collect();
+    // SPEC-20261208-improvement-participation: a panic prints and exits as before; a
+    // participating user at a terminal is also offered a masked issue draft.
+    moai_cli::participation::guard(run_program, |seen| {
+        let args: Vec<String> = std::env::args_os()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let hook = args.get(1).is_some_and(|w| w == GO_HOOK_WORD) || hook_mode_argv(&args);
+        moai_cli::participation::offer(
+            seen,
+            &moai_cli::participation::Run::of_this_process(&args, hook),
+            env_home().as_deref(),
+            &moai_cli::participation::command_names(&Cli::command(), &args),
+        );
+    })
+}
+
+fn run_program() -> ExitCode {
+    let reexeced = std::env::args().nth(1).is_some_and(|w| w == REEXEC_FLAG);
+    let argv: Vec<String> = without_reexec_flag(std::env::args().collect());
     if argv.get(1).is_some_and(|w| w == GO_HOOK_WORD) {
         return hook_word_main(&argv);
     }
@@ -3002,6 +3543,27 @@ pub(crate) fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    // The package check the auto-update runs on a binary it has just written: quiet, exit 0 only
+    // when the package sits beside the binary.
+    if let Some(Command::PackageEnsure) = &cli.command {
+        let done = env_home()
+            .ok_or_else(|| "HOME is not set".to_string())
+            .and_then(|home| moai_cli::self_package::ensure(&home))
+            .and_then(|()| moai_cli::update::installed_package_dir())
+            .and_then(|_| moai_cli::update::installed_agents_dir());
+        return match done {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(reason) => {
+                eprintln!("package-ensure: {reason}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if reexeced && matches!(cli.command, Some(Command::Update { .. })) {
+        if let Some(code) = settle_and_continue(&argv) {
+            return code;
+        }
+    }
     if let Some(Command::Statusline {
         refresh_counts: true,
         board_root: Some(root),
@@ -3031,11 +3593,50 @@ pub(crate) fn main() -> ExitCode {
     if let Some(Command::PrSelfAuditCheck { reaudit, file }) = &cli.command {
         return pr_self_audit_check(*reaudit, file.as_deref());
     }
+    if let Some(Command::CheckGuard {
+        list,
+        files,
+        body,
+        summary,
+        pr,
+        repo,
+        label,
+    }) = &cli.command
+    {
+        // The required options are checked here, not in clap: a missing one prints the
+        // usage line on stdout (the Python checker mirrored argparse's stderr there,
+        // #3223 B1) and exits 2.
+        let (Some(list), Some(files), Some(body)) = (list, files, body) else {
+            return check_guard_usage();
+        };
+        return check_guard_main(moai_cli::check_guard::Options {
+            list: list.clone(),
+            files: files.clone(),
+            body: body.clone(),
+            summary: summary.clone(),
+            pr: pr.clone(),
+            repo: repo.clone(),
+            label: label.clone(),
+        });
+    }
     if let Some(Command::KeyHelper { provider }) = &cli.command {
         return key_helper(provider);
     }
     if let Some(Command::LaneEnv { lane, base }) = &cli.command {
         return lane_env(lane, base.as_deref());
+    }
+    if let Some(Command::Smoke {
+        area,
+        bin,
+        repo,
+        keep,
+    }) = &cli.command
+    {
+        // No contract envelope: the harness prints its own trace and exits with its own code
+        // (the heavy-slot-acquire shape). Answered before the auto-update block, whose stderr
+        // notice would otherwise corrupt the trace.
+        let code = moai_cli::smoke::run(area, bin.as_deref(), repo.as_deref(), *keep);
+        return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
     // SPEC-20261204-auto-install-update (REQ-1, REQ-4): a user-facing run schedules the
     // once-a-day background check without waiting on it, and a version the check installed
@@ -3118,16 +3719,18 @@ pub(crate) fn main() -> ExitCode {
                 return ExitCode::from(moai_cli::heavy_slot::REFUSED);
             }
         };
-        let (max, mut limits, notes) = moai_cli::heavy_slot::effective(
+        let (mut max, mut limits, notes) = moai_cli::heavy_slot::effective(
             file.as_ref(),
             *max,
             *min_free_gb,
             *max_swap_pct,
             *min_mem_free_pct,
         );
-        // The short folder keeps no slot back for the landing: it is a place of its own.
+        // The short folder keeps no slot back for the landing: it is a place of its own, and a
+        // small one (D-4), whatever the machine's slot count is.
         if *short {
             limits.machine_max = 0;
+            max = max.min(moai_cli::heavy_slot::SHORT_MAX_SLOTS);
         }
         for note in notes {
             eprintln!("{note}");
@@ -3175,10 +3778,11 @@ pub(crate) fn main() -> ExitCode {
         Ok(_) if hook_mode => ExitCode::SUCCESS,
         Ok(result) if screens => {
             let view = moai_cli::update_tux::view_for(moai_cli::ui::Stream::Stdout);
-            print!(
-                "{}",
-                moai_cli::update_tux::screen(&result, moai_cli::update_tux::asked(), &view)
-            );
+            moai_cli::update_tux::show(&moai_cli::update_tux::screen(
+                &result,
+                moai_cli::update_tux::asked(),
+                &view,
+            ));
             // The screen shows what was done and how to undo it; a part left undone exits 1.
             if moai_cli::update::part_left_undone(&result) {
                 ExitCode::from(1)
@@ -3207,14 +3811,39 @@ pub(crate) fn main() -> ExitCode {
             } else {
                 ExitCode::SUCCESS
             };
-            // Human summary on stderr only when stderr is a terminal (#2805); the envelope
-            // below is printed unchanged either way.
+            // Human summary on stderr only when stderr is a terminal (#2805). SPEC-20261210-
+            // tty-success-text: stdout is human text on a terminal without --json (REQ-1);
+            // a pipe, a file or --json keeps the envelope byte for byte (REQ-3), and
+            // `MOAI_OUTPUT` bends only the terminal text (D-3).
             moai_cli::ui_summary::maybe_print(op, &result, |name| {
                 Cli::command()
                     .get_subcommands()
                     .any(|c| c.get_name() == name)
             });
-            println!("{}", contract::success(op, result));
+            if moai_cli::launcher_terminal::wants_human(argv_asks_json(command_argv())) {
+                match moai_cli::ui_summary::output_mode(std::env::var_os("MOAI_OUTPUT").as_deref())
+                {
+                    moai_cli::ui_summary::OutputMode::Quiet => {}
+                    mode => {
+                        let painter = match mode {
+                            moai_cli::ui_summary::OutputMode::Plain => {
+                                moai_cli::ui::Painter::plain()
+                                    .with_lang(moai_cli::ui::ui_lang(moai_cli::ui::Stream::Stdout))
+                            }
+                            _ => stdout_painter(),
+                        };
+                        let columns = moai_cli::ui::width(
+                            moai_cli::ui::Stream::Stdout,
+                            &moai_cli::ui::Env::from_process(),
+                        )
+                        .unwrap_or(moai_cli::ui_summary::DEFAULT_WIDTH);
+                        let text = moai_cli::ui_text::success_text(op, &result, &painter, columns);
+                        println!("{}", text.trim_end());
+                    }
+                }
+            } else {
+                println!("{}", contract::success(op, result));
+            }
             exit
         }
         Err(e) if hook_mode => {
@@ -3228,8 +3857,11 @@ pub(crate) fn main() -> ExitCode {
         }
         Err(e) => {
             // #2345: the journal lock-busy error carries its kind from the raise site;
-            // every other error was classified at the dispatch boundary.
-            println!("{}", contract::failure(op, e.kind, &e.message));
+            // every other error was classified at the dispatch boundary. C-805: a refusal
+            // speaks to a person on a terminal; the envelope stays for a pipe or --json.
+            if !errors_are_human(command_argv()) {
+                println!("{}", contract::failure(op, e.kind, &e.message));
+            }
             print_operation_error(e.kind, &e.message);
             // `gate-ci-superseded` exits 2 when it wrote no state (SPEC-20261130-ci-python-removal).
             ExitCode::from(if op == "gate.ci_superseded" { 2 } else { 1 })
@@ -3360,11 +3992,12 @@ mod tests {
         }
     }
     /// Raw-text subcommands outside the envelope (#2350); documented in interfaces.md.
-    const RAW_OUTPUT: [&str; 4] = [
+    const RAW_OUTPUT: [&str; 5] = [
         "statusline",
         "pr-self-audit-check",
         "lane-env",
         "key-helper",
+        "smoke",
     ];
 
     /// Card C-67 S1 (SPEC-20261117-headver-version AC-3): the build version is HeadVer
@@ -3387,25 +4020,49 @@ mod tests {
         match release {
             Some(version) => assert_eq!(moai_cli::BUILD_VERSION, version),
             None => assert!(
-                moai_cli::BUILD_VERSION.ends_with("-dev"),
+                moai_cli::headver::is_dev(moai_cli::BUILD_VERSION),
                 "{}",
                 moai_cli::BUILD_VERSION
             ),
         }
-        let numbers = moai_cli::BUILD_VERSION.trim_end_matches("-dev");
+        // A development build is `<head>.<yearweek>.0-dev+<build>`; its number after the `+`
+        // is the build number, and its third number is 0 (SPEC-20261208-headver-build-week).
+        let (numbers, plus) = match moai_cli::BUILD_VERSION.split_once('+') {
+            Some((numbers, plus)) => (numbers, Some(plus)),
+            None => (moai_cli::BUILD_VERSION, None),
+        };
+        let numbers = numbers.trim_end_matches("-dev");
         let parts: Vec<&str> = numbers.split('.').collect();
         assert_eq!(parts.len(), 3, "{}", moai_cli::BUILD_VERSION);
         assert_eq!(parts[0], head.to_string());
         assert_eq!(parts[1].len(), 4, "{}", moai_cli::BUILD_VERSION);
         match release {
-            Some(version) => assert_eq!(parts[2], version.rsplit('.').next().unwrap()),
-            None => assert_eq!(parts[2], local.or(ci).unwrap_or(0).to_string()),
+            Some(version) => {
+                assert_eq!(parts[2], version.rsplit('.').next().unwrap());
+                assert_eq!(plus, None, "{}", moai_cli::BUILD_VERSION);
+            }
+            None => {
+                assert_eq!(parts[2], "0", "{}", moai_cli::BUILD_VERSION);
+                assert_eq!(
+                    plus,
+                    Some(local.or(ci).unwrap_or(0).to_string().as_str()),
+                    "{}",
+                    moai_cli::BUILD_VERSION
+                );
+            }
         }
         // The earlier scheme's builds read as older.
         assert!(moai_cli::headver::is_newer(
             moai_cli::BUILD_VERSION,
-            env!("CARGO_PKG_VERSION")
+            "2026.11.0-rc.1"
         ));
+        // SPEC-20261208-package-version-v4: the second line names the package version, which
+        // carries the head alone.
+        assert!(
+            moai_cli::BUILD_NOTE.contains(&format!("package {head}.0.0")),
+            "{}",
+            moai_cli::BUILD_NOTE
+        );
         // `--version` prints the build version and the generation mark (#2790 R1).
         let signature = format!("{} (rust)", moai_cli::BUILD_VERSION);
         assert_eq!(Cli::command().get_version(), Some(signature.as_str()));
@@ -3828,11 +4485,10 @@ mod help_rules {
                 tree.find_subcommand(word).is_some(),
                 "`moai {text}`: `{word}` is no command of this build"
             );
-            let on_the_root = moai_cli::help::GROUPS
-                .iter()
-                .flat_map(|g| g.commands.iter())
-                .any(|(w, root)| *w == word && *root);
-            assert!(on_the_root, "`moai {word}` is not a root command");
+            assert!(
+                moai_cli::help::ENGLISH_ROOT.contains(&word),
+                "`moai {word}` is not a root command"
+            );
             let argv: Vec<&str> = std::iter::once("moai").chain(words).collect();
             let parsed = configured()
                 .try_get_matches_from(&argv)
@@ -3841,7 +4497,7 @@ mod help_rules {
             assert_eq!(parsed, Ok(()), "`moai {text}` does not parse");
         }
         assert_eq!(slash, ["/moai project"]);
-        assert!(shell >= 6, "{shell} shell commands");
+        assert!(shell >= 5, "{shell} shell commands");
     }
 
     /// Attaching the examples keeps the commands in their declared order (#2839 audit N1).

@@ -37,17 +37,25 @@ if [ "$1" != nextest ]; then
   exit 0
 fi
 if [ "$2" = "--version" ]; then exit 0; fi
-filter=""; retries=0
+filter=""; retries=0; profile=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -E) filter="$2"; shift;;
     --retries) retries="$2"; shift;;
+    --profile) profile="$2"; shift;;
   esac
   shift
 done
 code=0; n=0
 for pair in $FAKE_TESTS; do
   bin="${pair%%:*}"; t="${pair##*:}"
+  # The test groups: the scan profile holds no fake test, a test of FAKE_SLOW belongs to the
+  # slow profile and every other one to the fast profile. A call with no profile runs them all.
+  case "$profile" in
+    scan) continue;;
+    fast) case " $FAKE_SLOW " in *" $t "*) continue;; esac;;
+    slow) case " $FAKE_SLOW " in *" $t "*) ;; *) continue;; esac;;
+  esac
   if [ -n "$filter" ]; then
     case "$filter" in
       *"test(=$t)"*) ;;
@@ -88,8 +96,24 @@ struct Fixture {
     base: String,
 }
 
+/// The nextest profiles of the test groups (scan, fast, slow); a tree that has them runs its test
+/// step as three runs.
+const PROFILES: &str = "[profile.scan]\ndefault-filter = 'all()'\n\n[profile.fast]\ndefault-filter = 'all()'\n\n[profile.slow]\ndefault-filter = 'all()'\n";
+
+/// The fake test that belongs to the slow group.
+const SLOW_TESTS: &str = "t_c";
+
 impl Fixture {
     fn new() -> Fixture {
+        Fixture::build(false)
+    }
+
+    /// A fixture whose tree defines the three group profiles.
+    fn grouped() -> Fixture {
+        Fixture::build(true)
+    }
+
+    fn build(grouped: bool) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path();
         git_ok(p, &["init", "-q", "-b", "main"]);
@@ -101,6 +125,9 @@ impl Fixture {
         put(p, "src/bundle_pack.rs", "// a\n");
         put(p, "tests/update_command_cli.rs", "fn main() {}\n");
         put(p, "tests/bundle_run_cli.rs", "fn main() {}\n");
+        if grouped {
+            put(p, ".config/nextest.toml", PROFILES);
+        }
         git_ok(p, &["add", "-A"]);
         git_ok(p, &["commit", "-q", "-m", "base"]);
         let base = git(p, &["rev-parse", "HEAD"]).trim().to_string();
@@ -188,15 +215,11 @@ impl Run {
     /// and `step_fail` steer the fake cargo for this one call.
     fn go(&self, fx: &Fixture, extra: &[&str], fail: &str, flaky: &str, step_fail: &str) -> Value {
         let tests: Vec<String> = TESTS.iter().map(|(b, t)| format!("{b}:{t}")).collect();
-        let git_dir = Command::new("sh")
-            .args(["-c", "dirname \"$(command -v git)\""])
-            .output()
-            .unwrap();
-        let path = format!(
-            "{}:{}:/usr/bin:/bin",
-            self.tools.path().display(),
-            String::from_utf8_lossy(&git_dir.stdout).trim()
-        );
+        let git_dir = common::git::git_executable()
+            .parent()
+            .expect("the resolved git executable has a parent directory")
+            .to_path_buf();
+        let path = common::git::path_env_with(&[self.tools.path(), &git_dir]);
         let out = Command::new(BIN)
             .args(["check", "affected", &fx.range(), "--dir"])
             .arg(fx.root())
@@ -216,6 +239,7 @@ impl Run {
             .env("PATH", path)
             .env("FAKE_CALLS", self.calls())
             .env("FAKE_TESTS", tests.join(" "))
+            .env("FAKE_SLOW", SLOW_TESTS)
             .env("FAKE_FAIL", fail)
             .env("FAKE_FLAKY", flaky)
             .env("FAKE_STEP_FAIL", step_fail)
@@ -580,4 +604,134 @@ fn ac7_the_combined_summary_is_one_receipt_line() {
     assert!(line.contains(" rerun_of="), "{line}");
     assert!(line.ends_with(" result=PASS"), "{line}");
     assert_eq!(summary(&v), line);
+}
+
+/// The nextest calls of `runs` that belong to one test group (`--profile <group>`).
+fn group_calls<'a>(runs: &'a [String], group: &str) -> Vec<&'a String> {
+    let word = format!(" --profile {group}");
+    runs.iter().filter(|c| c.contains(&word)).collect()
+}
+
+/// Every test step log of the run folder, as one text.
+fn test_logs(r: &Run) -> String {
+    let mut names: Vec<PathBuf> = fs::read_dir(r.out())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with("-test.log"))
+        .collect();
+    names.sort();
+    names
+        .iter()
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect()
+}
+
+/// SPEC-20261208-rerun-runs-unrun-groups AC-1 (REQ-1, REQ-3, REQ-4): the first run stopped in the
+/// fast group, so the slow group never ran; the second run on the same head runs the slow group
+/// on the plain selection, keeps narrowing the fast group to the failed test, and says so.
+#[test]
+fn rerun_runs_the_groups_the_earlier_run_never_ran() {
+    let fx = Fixture::grouped();
+    let r = Run::new();
+    let first = r.go(&fx, &[], "t_b", "", "");
+    let line = summary(&first);
+    assert!(line.contains(" stopped_at=test_fast"), "{line}");
+    assert!(line.contains(" test_not_run=slow"), "{line}");
+    let before = r.nextest_runs().len();
+    let second = r.go(&fx, &[], "", "", "");
+    let line = summary(&second);
+    assert!(line.contains(" rerun_of="), "{line}");
+    assert!(line.ends_with(" result=PASS"), "{line}");
+    let word = line.find(" rerun_unrun=slow").expect(&line);
+    assert!(word < line.find(" result=").unwrap(), "{line}");
+    let runs = r.nextest_runs()[before..].to_vec();
+    // The group the earlier run did run stays narrowed to the failed test (REQ-3).
+    let fast = group_calls(&runs, "fast");
+    assert_eq!(fast.len(), 1, "{runs:?}");
+    assert!(fast[0].contains("test(=t_b)"), "{}", fast[0]);
+    assert!(!fast[0].contains("test(=t_a)"), "{}", fast[0]);
+    // The group it never ran takes the selection of a plain run of the range (REQ-1).
+    let slow = group_calls(&runs, "slow");
+    assert_eq!(slow.len(), 1, "{runs:?}");
+    assert!(!slow[0].contains("test(=t_b)"), "{}", slow[0]);
+    assert!(slow[0].contains("--test update_command_cli"), "{}", slow[0]);
+    assert!(test_logs(&r).contains(" t_c"), "the slow test never ran");
+}
+
+/// AC-6 (REQ-1): the shape of the two past cases. The first run stops in the fast group, the head
+/// moves to a change that touches another target, and the second run still plans the slow test of
+/// the first target, which neither the diff between the heads nor the earlier failure names.
+#[test]
+fn a_slow_target_is_planned_after_a_run_that_stopped_in_fast() {
+    let fx = Fixture::grouped();
+    let r = Run::new();
+    r.go(&fx, &[], "t_b", "", "");
+    fx.commit(&[("src/bundle_pack.rs", "// b\n")]);
+    let before = r.nextest_runs().len();
+    let second = r.go(&fx, &[], "", "", "");
+    let line = summary(&second);
+    assert!(line.contains(" rerun_of="), "{line}");
+    assert!(!line.contains("rerun=full"), "{line}");
+    assert!(line.contains(" rerun_unrun=slow"), "{line}");
+    assert!(line.ends_with(" result=PASS"), "{line}");
+    let runs = r.nextest_runs()[before..].to_vec();
+    let slow = group_calls(&runs, "slow");
+    assert_eq!(slow.len(), 1, "{runs:?}");
+    // The plain selection of the whole range: both targets, no narrowing to the failed test.
+    assert!(slow[0].contains("--test update_command_cli"), "{}", slow[0]);
+    assert!(slow[0].contains("--test bundle_run_cli"), "{}", slow[0]);
+    assert!(!slow[0].contains("test(=t_b)"), "{}", slow[0]);
+    // The fast group is still narrowed: the diff target and the earlier failure.
+    let fast = group_calls(&runs, "fast");
+    assert!(fast[0].contains("test(=t_b)"), "{}", fast[0]);
+    assert!(!fast[0].contains("test(=t_a)"), "{}", fast[0]);
+    assert!(test_logs(&r).contains(" t_c"), "the slow test never ran");
+}
+
+/// AC-2 (REQ-2): a `test_not_run` word that does not name the groups this tree defines gives the
+/// full set, and the summary says why.
+#[test]
+fn an_unreadable_unrun_word_gives_the_full_set() {
+    for word in ["slow+nope", "", "Slow", "slow++slow"] {
+        let fx = Fixture::grouped();
+        let r = Run::new();
+        r.go(&fx, &[], "t_b", "", "");
+        let path = r.out().join("summary.txt");
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            text.replace("test_not_run=slow", &format!("test_not_run={word}")),
+        )
+        .unwrap();
+        let second = r.go(&fx, &[], "", "", "");
+        let line = summary(&second);
+        assert!(
+            line.contains(" rerun=full reason=unrun_groups_unreadable"),
+            "{word:?}: {line}"
+        );
+        assert!(!line.contains(" rerun_of="), "{word:?}: {line}");
+        assert!(!line.contains(" rerun_unrun="), "{word:?}: {line}");
+    }
+}
+
+/// AC-3, AC-4 (REQ-3, REQ-4): when the last group is the one that failed there is no group the
+/// earlier run never ran, so both groups stay narrowed and the summary carries no such word.
+#[test]
+fn a_rerun_after_a_failed_last_group_names_no_unrun_group() {
+    let fx = Fixture::grouped();
+    let r = Run::new();
+    let first = r.go(&fx, &[], "t_c", "", "");
+    let line = summary(&first);
+    assert!(line.contains(" stopped_at=test_slow"), "{line}");
+    assert!(!line.contains(" test_not_run="), "{line}");
+    let before = r.nextest_runs().len();
+    let second = r.go(&fx, &[], "", "", "");
+    let line = summary(&second);
+    assert!(line.contains(" rerun_of="), "{line}");
+    assert!(!line.contains(" rerun_unrun="), "{line}");
+    assert!(line.ends_with(" result=PASS"), "{line}");
+    let runs = r.nextest_runs()[before..].to_vec();
+    let slow = group_calls(&runs, "slow");
+    assert!(slow[0].contains("test(=t_c)"), "{}", slow[0]);
+    assert!(!slow[0].contains("test(=t_a)"), "{}", slow[0]);
 }

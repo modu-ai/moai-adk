@@ -19,8 +19,9 @@ pub struct Group {
 }
 
 /// Every command word in exactly one group (pinned by `help_table_names_every_command_once`).
-/// `true` marks the commands the root help shows (#2799 B 6865555998, root draft 6865796537);
-/// the rest appear only in `help --all`.
+/// `true` marks the commands the Korean root help shows (#2799 B 6865555998, root draft
+/// 6865796537); the English root help shows [`ENGLISH_ROOT`], the commands a person types
+/// (user instruction 2026-12-07). The rest appear only in `help --all`.
 pub const GROUPS: &[Group] = &[
     Group {
         heading: "Start",
@@ -90,6 +91,9 @@ pub const GROUPS: &[Group] = &[
             ("go-settings-plan", false),
             ("go-settings-apply", false),
             ("go-settings-revert", false),
+            ("go-mcp-plan", false),
+            ("go-mcp-apply", false),
+            ("go-mcp-revert", false),
             ("agents-merge-plan", false),
             ("agents-merge-apply", false),
             ("agents-merge-revert", false),
@@ -120,6 +124,7 @@ pub const GROUPS: &[Group] = &[
             ("home-archive-revert", false),
             ("host-wake", false),
             ("star-ask", false),
+            ("participation", false),
             ("worktree-move-plan", true),
             ("worktree-move-apply", true),
             ("update-plan", false),
@@ -235,6 +240,7 @@ pub const GROUPS: &[Group] = &[
             ("usage-limit", false),
             ("heavy-slot-acquire", false),
             ("heavy-slot-status", false),
+            ("smoke", false),
             ("goal-show", false),
             ("goal-plan", false),
             ("goal-apply", false),
@@ -255,6 +261,7 @@ pub const GROUPS: &[Group] = &[
             ("audit-claim", false),
             ("audit-verdict-line", false),
             ("audit-gate", false),
+            ("check-guard", false),
             ("release-audit-summary", false),
             ("trailers", false),
             ("trailer-check", false),
@@ -296,6 +303,7 @@ pub const GROUPS: &[Group] = &[
             ("parity-check", false),
             ("plan-admit", false),
             ("run-verify", false),
+            ("eval", false),
         ],
     },
     Group {
@@ -401,6 +409,9 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("go-settings-plan", &["go-settings-plan .", "go-settings-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-settings-apply", &["go-settings-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-settings-revert", &["go-settings-revert --receipt <id> --permission-reference <ref> ."]),
+    ("go-mcp-plan", &["go-mcp-plan --target project .", "go-mcp-apply --target project --plan-digest <digest> --permission-reference <ref> ."]),
+    ("go-mcp-apply", &["go-mcp-apply --target user --plan-digest <digest> --permission-reference <ref>"]),
+    ("go-mcp-revert", &["go-mcp-revert --target project --receipt <id> --permission-reference <ref> ."]),
     ("agents-merge-plan", &["agents-merge-plan .", "agents-merge-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("agents-merge-apply", &["agents-merge-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("agents-merge-revert", &["agents-merge-revert --receipt <id> --permission-reference <ref> ."]),
@@ -456,6 +467,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("ledger-recover-plan", &["ledger-recover-plan --source <copy> .", "ledger-recover-apply --source <copy> --plan-digest <digest> --permission-reference <ref> ."]),
     ("ledger-recover-apply", &["ledger-recover-apply --source <copy> --plan-digest <digest> --permission-reference <ref> ."]),
     ("update", &["update", "update --confirm-tidy <digest> --tidy-pick <path>"]),
+    ("participation", &["participation off"]),
     ("go-state-plan", &["go-state-plan .", "go-state-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-state-apply", &["go-state-apply --plan-digest <digest> --permission-reference <ref> ."]),
     ("go-state-revert-plan", &["go-state-revert-plan --backup <UTC> ."]),
@@ -662,6 +674,10 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("usage-limit", &["usage-limit ~"]),
     ("heavy-slot-acquire", &["heavy-slot-acquire --name agent-1 -- cargo test"]),
     ("heavy-slot-status", &["heavy-slot-status"]),
+    (
+        "smoke",
+        &["smoke install --bin target/debug/moai", "smoke all --keep"],
+    ),
     ("goal-show", &["goal-show ."]),
     ("goal-plan", &["goal-plan --request <request> .", "goal-apply --request <request> --plan-digest <digest> ."]),
     ("goal-apply", &["goal-apply --request <request> --plan-digest <digest> ."]),
@@ -682,12 +698,19 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("audit-claim", &["audit-claim < request.json"]),
     ("audit-verdict-line", &["audit-verdict-line --pr 2850 --head <head> --verdict PASS --title <scope>", "audit-verdict-line --pr 2850 --head <head> --verdict FAIL --title <scope> --base <earlier-head>"]),
     ("trailers", &["trailers --spec SPEC-20261117-session-trailer"]),
-    ("trailer-check", &["trailer-check origin/v2026.11.0..HEAD"]),
+    ("trailer-check", &["trailer-check origin/v4..HEAD"]),
     ("bundle", &["bundle check C-1 C-2", "bundle build C-1 C-2"]),
     ("build-number", &["build-number next", "build-number show"]),
     (
         "audit-gate",
         &["audit-gate < input.json", "audit-gate --require-pass < input.json"],
+    ),
+    (
+        "check-guard",
+        &[
+            "check-guard --list tools/protected_checks.json --files files.txt --body body.md",
+            "check-guard --list tools/protected_checks.json --files files.txt --body body.md --summary summary.md --pr 9 --repo owner/name",
+        ],
     ),
     (
         "release-audit-summary",
@@ -725,6 +748,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("audit-reduce", &["audit-reduce . < request.json"]),
     ("parity-check", &["parity-check template generated"]),
     ("plan-admit", &["plan-admit . < request.json"]),
+    ("eval", &["eval run audit --out target/eval/audit", "eval score audit --findings findings.json"]),
     ("run-verify", &["run-verify . < request.json"]),
     ("statusline", &["statusline < session.json"]),
     ("hook-receipt", &["hook-receipt --host claude < hook.json"]),
@@ -755,8 +779,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("archive-restore", &["archive-restore --spec SPEC-001 --permission-reference <ref> ."]),
     ("archive-search", &["archive-search --query cache ."]),
     ("worktree-gc-plan", &["worktree-gc-plan --integration-ref origin/main .", "worktree-gc-apply --integration-ref origin/main --plan-digest <digest> --permission-reference <ref> ."]),
-    ("branch-gc-plan", &["branch-gc-plan --integration-ref v2026.11.0 .", "branch-gc-apply --integration-ref v2026.11.0 --plan-digest <digest> --permission-reference <ref> ."]),
-    ("branch-gc-apply", &["branch-gc-apply --integration-ref v2026.11.0 --plan-digest <digest> --permission-reference <ref> ."]),
+    ("branch-gc-plan", &["branch-gc-plan --integration-ref v4 .", "branch-gc-apply --integration-ref v4 --plan-digest <digest> --permission-reference <ref> ."]),
+    ("branch-gc-apply", &["branch-gc-apply --integration-ref v4 --plan-digest <digest> --permission-reference <ref> ."]),
     ("worktree-slot", &["worktree-slot plan","worktree-slot ensure lane-01 --at origin/main"]),
     ("worktree-new", &["worktree-new lane-a --branch spec/<slug>-<yyyymmdd>"]),
     ("worktree-install-plan", &["worktree-install-plan --scope web ."]),
@@ -900,7 +924,7 @@ pub const ARG_HELP_FOR: &[(&str, &str, &str)] = &[
     (
         "worktree-gc-apply",
         "integration_ref",
-        "Local ref of the integration branch, e.g. `origin/v2026.11.0`; nothing is fetched",
+        "Local ref of the integration branch, e.g. `origin/v4`; nothing is fetched",
     ),
     (
         "worktree-gc-apply",
@@ -915,7 +939,7 @@ pub const ARG_HELP_FOR: &[(&str, &str, &str)] = &[
     (
         "worktree-remove-apply",
         "integration_ref",
-        "Local ref of the integration branch, e.g. `origin/v2026.11.0`; nothing is fetched",
+        "Local ref of the integration branch, e.g. `origin/v4`; nothing is fetched",
     ),
     (
         "worktree-remove-apply",
@@ -1034,7 +1058,7 @@ pub fn arg_help(command: &str, id: &str) -> Option<&'static str> {
 
 /// The launchers the root help shows on one line.
 const LAUNCHERS: [&str; 2] = ["cc", "glm"];
-const LAUNCHER_LINE: (&str, &str) = ("cc, glm", "Start a Claude Code or GLM session");
+const LAUNCHER_LINE: (&str, &str) = ("cc, glm", "Start a session (-r resume, -c continue)");
 
 /// The Korean one-line about of each command the root help shows (S6d, #2825; design 8). The
 /// other commands keep their English about in `help --all` until S6e moves the command help.
@@ -1201,6 +1225,20 @@ pub fn render_groups_in(cmd: &Command, all: bool, width: usize, lang: Lang) -> S
     out
 }
 
+/// The commands the English root help lists, and no others: what a person types. Every other
+/// command stays in `help --all` (`the_commands_taken_off_the_root_help_stay_in_help_all`).
+pub const ENGLISH_ROOT: &[&str] = &[
+    "cc",
+    "glm",
+    "update",
+    "key-set",
+    "key-status",
+    "key-remove",
+    "key-use",
+    "doctor",
+    "install-inspect",
+];
+
 /// The first steps the root help names, in the order a new person takes them (#3004 P1): the
 /// command after the binary name and what it does. A command starting with `/` is typed inside
 /// the session, not to the shell. `the_getting_started_and_example_commands_exist` (in
@@ -1208,27 +1246,34 @@ pub fn render_groups_in(cmd: &Command, all: bool, width: usize, lang: Lang) -> S
 /// `update` comes before the session (SPEC-20261117-installer-skill-agents REQ-11): it installs
 /// the skill that `/moai project` needs.
 pub const GETTING_STARTED: &[(&str, &str)] = &[
-    ("install-inspect", "Check the installed MoAI"),
     ("update", "Install or update the MoAI skill and agents"),
-    ("cc", "Start a session in this folder (or: glm)"),
+    ("cc", "Start a Claude Code session here (or: glm)"),
     ("/moai project", "In the session: set up this project"),
 ];
 
 /// A few commands to copy, each with what it does (#3004 P1); parsed against the real command
 /// tree by the same test.
 pub const ROOT_EXAMPLES: &[(&str, &str)] = &[
-    // SPEC-20261124-launcher-retire-role-flags: a session is named by `--name` and the role
-    // is entered inside it; at 60 columns this ends before column 59, so it never wraps.
-    ("cc --name lane-1", "start a named session"),
+    ("cc", "start a session in this folder"),
+    ("cc -r", "resume the last session"),
     ("update", "preview and apply an update"),
-    ("project-detect .", "show the facts of this project"),
 ];
 
 /// Where the root help sends a reader for more: the word after the binary name and why.
 const ROOT_MORE: &[(&str, &str)] = &[
     ("help --all", "every command"),
-    ("<command> --help", "options and examples of one command"),
+    ("<command> --help", "options of one command"),
 ];
+
+/// The heading the root help gives a group: the update group lists only `update` there, so it
+/// reads `Update`; `help --all` keeps the full heading.
+fn root_heading(heading: &'static str) -> &'static str {
+    if heading == "Update and move" {
+        "Update"
+    } else {
+        heading
+    }
+}
 
 /// One row of the root help: `lead` spaces, the left cell (`plain` is what it reads, `styled`
 /// the same with style codes), then the about in the column every block shares.
@@ -1277,6 +1322,7 @@ pub fn render_root(cmd: &Command, bin: &str, width: usize, color: bool) -> Strin
     }
     let mut commands = Vec::new();
     for (heading, list) in group_rows(cmd, false, Lang::En) {
+        let heading = root_heading(heading);
         // A group heading is a row without an about: its own line, one level in.
         commands.push(Row {
             lead: 2,
@@ -1354,7 +1400,11 @@ fn group_rows(cmd: &Command, all: bool, lang: Lang) -> Vec<(&'static str, Vec<(S
     for g in GROUPS {
         let mut list = Vec::new();
         for (word, root) in g.commands {
-            if !all && !root {
+            let on_root = match lang {
+                Lang::En => ENGLISH_ROOT.contains(word),
+                Lang::Ko => *root,
+            };
+            if !all && !on_root {
                 continue;
             }
             if !all && LAUNCHERS.contains(word) {
@@ -1472,7 +1522,7 @@ pub fn configure_styled(
     };
     // The English root help ends with its own "More" block instead of the footer lines.
     let template = if root_en {
-        format!("MoAI-ADK {version} — agentic development kit\n\n{usage_lines}\n\n{groups}")
+        format!("MoAI-ADK {version} — agentic development kit\n\nUsage: {bin} <command> [options]\n\n{groups}")
     } else {
         format!(
             "MoAI-ADK {version} — agentic development kit\n\n{usage_lines}\n\n{groups}{options}\n{footer}\n"
@@ -1938,7 +1988,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "cc|glm",
         "name",
-        "세션 이름(기본 없음, 역할은 세션 안에서 들어가요)",
+        "세션 이름(기본 없음). `-n` 은 `--name` 의 짧은 형태이고, 한 실행에서 두 표기를 모두 쓰면 같은 이름이어야 해요",
     ),
     (
         "cc|glm",
@@ -1971,8 +2021,24 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     (
         "cc|glm",
+        "resume",
+        "기존 대화를 이어 붙임: `-r <id>` 는 그 세션(id나 이름)을, 값을 빼면 호스트의 세션 고르기 화면을 엽니다. 권한 모드·모델·effort·키 helper 는 새 실행과 같고 세션 이름을 유지하며 첫 입력은 보내지 않습니다(이어 붙인 대화가 이미 역할 모드를 담음). `-a` 는 값이 그 레인의 `agent-` 이름이 아니면 `--name` 이 필요합니다(새 이름을 고르지 않음). `--continue` 와 함께 쓰면 거절",
+    ),
+    (
+        "cc|glm",
+        "continue",
+        "현재 폴더의 가장 최근 대화를 이어 붙임(`--continue`). `--resume` 과 같은 규칙이고 함께 쓰면 거절",
+    ),
+    (
+        "cc|glm",
         "dry_run",
         "호스트를 시작하는 대신 만든 명령을 JSON 으로 찍기(`--print-command` 도 같은 뜻)",
+    ),
+    (
+        "cc|glm",
+        "key",
+        "이번 실행만 쓸 이름 있는 glm 키. 프로젝트에 묶은 목록과 상관없이 그 키로 시작하고, 묶은 \
+         목록의 차례는 그대로예요. 값은 볼트에서 읽고 어디에도 보이지 않아요",
     ),
     (
         "install-inspect",
@@ -2000,7 +2066,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "optimize-plan",
         "integration_ref",
-        "통합 가지의 로컬 ref, 예: `origin/v2026.11.0`. 아무것도 fetch 하지 않음",
+        "통합 가지의 로컬 ref, 예: `origin/v4`. 아무것도 fetch 하지 않음",
     ),
     (
         "optimize-plan",
@@ -2089,6 +2155,21 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "미리 보기의 `plan.hosts[].conflict_replace.confirm_token`: 그 호스트에서 충돌한 파일을 \
          `<상태 폴더>/backups/<UTC>-<호스트>-conflict/` 에 복사한 뒤 패키지 바이트로 덮음. \
          --confirm 과 함께만 쓰며 여러 번 쓸 수 있음",
+    ),
+    (
+        "update",
+        "confirm_backup_replace",
+        "미리 보기의 `plan.hosts[].backup_then_replace.confirm_token`: 소유 기록이 없는 \
+         그 호스트의 `moai` 스킬 폴더 전체를 `<상태 폴더>/backups/<UTC>-<호스트>/` 에 보관한 뒤 \
+         패키지로 덮음. --confirm 과 함께만 쓰며 여러 번 쓸 수 있음",
+    ),
+    (
+        "update",
+        "confirm_go_aside",
+        "미리 보기의 `go_aside.confirm_token`: PATH 의 첫 `moai` 가 Go 세대이면 그 파일로 도는 \
+         프로세스에 SIGTERM 을 한 번 보내고(다른 신호는 없음) 최대 10초 기다린 뒤 파일을 같은 \
+         폴더의 `moai.v3-backup-<UTC>` 로 옮김. 혼자 실행되며 다른 확인 플래그와 같이 못 쓰고, \
+         터미널의 일반 예 답으로는 적용되지 않음",
     ),
     (
         "update",
@@ -2714,8 +2795,12 @@ mod tests {
         assert!(ko.starts_with("시작\n  cc, glm  "), "{ko}");
         assert!(ko.contains(LAUNCHER_LINE_KO), "{ko}");
         assert!(!ko.contains("About "), "{ko}");
+        // The Korean root list keeps its own commands (its abouts are keyed on the `true`
+        // flags); the English root help lists only ENGLISH_ROOT, a subset of them.
         assert!(ko.contains("  project-detect  "), "{ko}");
-        assert_eq!(ko.lines().count(), en.lines().count());
+        for word in ENGLISH_ROOT.iter().filter(|w| !LAUNCHERS.contains(w)) {
+            assert!(ko.contains(&format!("  {word}  ")), "{word}: {ko}");
+        }
     }
 
     /// `text` without its SGR style codes (`ESC [ … m`).
@@ -2757,10 +2842,7 @@ mod tests {
                 text.contains("\n\nCommands\n  Start\n    cc, glm  "),
                 "{text}"
             );
-            assert!(
-                text.contains("\n\nExamples\n  moai cc --name lane-1  "),
-                "{text}"
-            );
+            assert!(text.contains("\n\nExamples\n  moai cc  "), "{text}");
             assert!(text.ends_with("command\n"), "{text}");
             assert!(!text.contains("\n\n\n"), "{text}");
             for line in text.lines() {
@@ -2773,8 +2855,8 @@ mod tests {
                 .lines()
                 .filter_map(|l| {
                     [
-                        "  1. moai install-inspect",
-                        "  moai cc --name lane-1",
+                        "  1. moai update",
+                        "  moai update",
                         "  moai help --all",
                         "    cc, glm",
                     ]
@@ -2798,10 +2880,7 @@ mod tests {
             styled.contains("\x1b[1mGetting started\x1b[0m"),
             "{styled:?}"
         );
-        assert!(
-            styled.contains("\x1b[1mmoai install-inspect\x1b[0m"),
-            "{styled:?}"
-        );
+        assert!(styled.contains("\x1b[1mmoai update\x1b[0m"), "{styled:?}");
         assert_eq!(without_styles(&styled), plain);
     }
 
@@ -2809,12 +2888,7 @@ mod tests {
     /// tree is checked in `main.rs`), and the binary name is the one given.
     #[test]
     fn the_first_steps_name_root_commands_and_the_given_binary() {
-        let root_words: std::collections::BTreeSet<&str> = GROUPS
-            .iter()
-            .flat_map(|g| g.commands.iter())
-            .filter(|(_, root)| *root)
-            .map(|(w, _)| *w)
-            .collect();
+        let root_words: std::collections::BTreeSet<&str> = ENGLISH_ROOT.iter().copied().collect();
         for (text, _) in GETTING_STARTED.iter().chain(ROOT_EXAMPLES.iter()) {
             if text.starts_with('/') {
                 continue;
@@ -2823,7 +2897,7 @@ mod tests {
             assert!(root_words.contains(word), "{text}");
         }
         let text = render_root(&root_cmd(), "bin-x", 80, false);
-        assert!(text.contains("  1. bin-x install-inspect  "), "{text}");
+        assert!(text.contains("  1. bin-x update  "), "{text}");
         assert!(!text.contains(" moai "), "{text}");
     }
 
@@ -2840,7 +2914,7 @@ mod tests {
         assert!(at("update") < at("cc"));
         assert!(at("cc") < at("/moai project"));
         let text = render_root(&root_cmd(), "moai", 80, false);
-        assert!(text.contains("  2. moai update  "), "{text}");
+        assert!(text.contains("  1. moai update  "), "{text}");
     }
 
     /// S6d AC-2: `help --all` shows the root commands in Korean and keeps the other abouts in
@@ -2996,7 +3070,7 @@ mod tests {
         };
         let en = render(false, Lang::En);
         assert!(
-            en.contains("\nUsage: moai <command> [options]\n       moai cc|"),
+            en.contains("\nUsage: moai <command> [options]\n\nGetting started\n"),
             "{en}"
         );
         // The English root help ends with its "More" block (#3004 P1), not the footer lines;

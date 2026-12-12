@@ -67,7 +67,7 @@ pub struct PrRecord {
 }
 
 fn git(project: &Path, args: &[&str]) -> Result<String> {
-    let mut command = Command::new("git");
+    let mut command = Command::new(crate::program::resolve("git"));
     command
         .arg("--no-optional-locks")
         .arg("-C")

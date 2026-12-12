@@ -69,15 +69,18 @@ impl Repo {
     }
 
     fn run_env(&self, args: &[&str], envs: &[(&str, &str)]) -> (i32, Value) {
-        let out = self
-            .home
-            .command(&["worktree-slot"])
-            .envs(envs.iter().copied())
+        let mut cmd = self.home.command(&["worktree-slot"]);
+        cmd.envs(envs.iter().copied())
             .current_dir(&self.root)
             .args(args)
-            .args(["--project", self.root.to_str().unwrap()])
-            .output()
-            .unwrap();
+            .args(["--project", self.root.to_str().unwrap()]);
+        // The free-disk floor reads this machine's real disk, so a test that is not about
+        // the floor injects a floor of 0 and never depends on the host. A test about the
+        // floor passes its own `--min-free-percent`, and `plan` reports the default as it is.
+        if args.first() == Some(&"ensure") && !args.contains(&"--min-free-percent") {
+            cmd.args(["--min-free-percent", "0"]);
+        }
+        let out = cmd.output().unwrap();
         let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
             panic!(
                 "{args:?}: not JSON: {} / {}",
@@ -594,7 +597,7 @@ fn a_failing_df_refuses() {
     let df = bin.join("df");
     fs::write(&df, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&df, fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let path = common::git::path_env_with(&[&bin]);
     for args in [
         vec!["plan"],
         vec!["ensure", "lane-10", "--at", r.head.as_str()],
@@ -610,6 +613,50 @@ fn a_failing_df_refuses() {
         );
     }
     assert!(!r.slot("lane-10").exists());
+}
+
+/// The slot tests do not depend on the host disk: on a disk reported as 9 percent free the
+/// default floor of 10 still refuses and adds nothing, and the floor a test injects lets
+/// the same `ensure` add the slot.
+#[cfg(unix)]
+#[test]
+fn a_disk_under_the_default_floor_refuses_and_an_injected_floor_adds_the_slot() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = repo(&[("a.txt", "a\n")]);
+    let bin = r.root.parent().unwrap().join("fake-bin-low");
+    fs::create_dir_all(&bin).unwrap();
+    let df = bin.join("df");
+    fs::write(
+        &df,
+        "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n\
+         echo 'fake 1000 910 90 91% /'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&df, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = common::git::path_env_with(&[&bin]);
+    let before = r.worktrees();
+    let (code, v) = r.run_env(
+        &[
+            "ensure",
+            "lane-01",
+            "--at",
+            &r.head,
+            "--min-free-percent",
+            "10",
+        ],
+        &[("PATH", &path)],
+    );
+    assert_ne!(code, 0, "{v}");
+    let m = v["error"]["message"].as_str().unwrap();
+    assert!(
+        m.contains("free disk under the floor: limit 10 percent, free 9 percent"),
+        "{m}"
+    );
+    assert_eq!(r.worktrees(), before);
+    assert!(!r.slot("lane-01").exists());
+    let (code, v) = r.run_env(&["ensure", "lane-01", "--at", &r.head], &[("PATH", &path)]);
+    assert_eq!((code, &v["ok"]), (0, &json!(true)), "{v}");
+    assert!(r.slot("lane-01").is_dir());
 }
 
 // ---- follow-ups of the slice 1 and 2 verdict

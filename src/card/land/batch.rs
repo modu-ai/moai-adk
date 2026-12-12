@@ -1,4 +1,4 @@
-//! `moai card land-batch` (SPEC-20261124-card-select-batch-land): 2 to 4 audited heads are joined
+//! `moai card land-batch` (SPEC-20261124-card-select-batch-land): 2 to 8 audited heads are joined
 //! one after another onto the integration tip, the wide check runs once on the last join in a
 //! private worktree, and each head lands through [`super::land`] in the given order.
 //!
@@ -12,10 +12,21 @@
 //!    `--preflight` stops at this step and answers `would_land`, `dropped` and `unjudged` for
 //!    every head ([`preview`], SPEC-20261206-land-preflight);
 //! 3. the check runs on the last join, in the one private worktree of the batch that each run
-//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). On PASS the heads
-//!    land in order, each by its own compare-and-swap; the tip has moved, so what is still pending
-//!    is joined and checked again. A tip that moved between the run and the landing sends the same
-//!    set through step 1 again;
+//!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). The worktree
+//!    stands in a per-run workshop folder under the system temp, never inside the primary
+//!    checkout (SPEC-20261210-land-join-private-worktree REQ-1), so no module resolution of the
+//!    check reaches the primary checkout's own dependencies by walking up. The join tree's own
+//!    dependencies are installed at the workshop root before the check. What it runs is
+//!    the delta rule of SPEC-20261210-land-delta: the full join set when the landings since the
+//!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
+//!    exists, else only the part of the join selection that the moving heads' qualified receipts
+//!    do not cover — a qualified receipt is the head's bare full-run PASS or its card-set PASS
+//!    (`selection=card`) with its base an ancestor and the ledger's runner row confirming the
+//!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
+//!    When the receipts cover every join target, no check runs. On PASS the heads land in order,
+//!    each by its own compare-and-swap; the tip has moved, so what is still pending is joined and
+//!    checked again. A tip that moved between the run and the landing sends the same set through
+//!    step 1 again;
 //! 4. on FAIL a set of one head drops that head. The log folder of the failed run is kept under
 //!    `target/land-batch/`; when its failing tests belong to the file one head changed
 //!    ([`check::suspect_of`]), the set without that head runs once, and a passing set lands and
@@ -37,7 +48,9 @@
 //!   type;
 //! - a wide run that passed on the last join leaves a summary line in its private worktree; a
 //!   full-selection PASS line of that join covers the scans the merge tree needs, so the heads land
-//!   in enforce mode without a scan receipt of their own ([`receipt_covers`]);
+//!   in enforce mode without a scan receipt of their own ([`receipt_covers`]). A delta run never
+//!   covers the scans (SPEC-20261210-land-delta REQ-9): only a full join run does, and the batch's
+//!   own full PASS is the ledger's next full-set record ([`Checker::run`], REQ-4);
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
@@ -48,13 +61,16 @@ use crate::landcore;
 use crate::ledger::workflow::{self, LEADER_BY};
 use rusqlite::Connection;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod triage;
+
 type Result<T> = std::result::Result<T, String>;
 
-/// The most heads one batch lands (the card says 2 to 4).
-pub const MAX_HEADS: usize = 4;
+/// The most heads one batch lands (the card says 2 to 8).
+pub const MAX_HEADS: usize = 8;
 
 /// The most times a passing check is thrown away because the integration branch moved before the
 /// heads landed. Every re-run is a cold build, so a branch that moves after each check ends the
@@ -273,7 +289,7 @@ fn floor_paths_between(
     Ok(names
         .split('\0')
         .filter(|p| !p.is_empty())
-        .filter(|p| crate::gate::TIER2_PREFIXES.iter().any(|f| p.starts_with(f)))
+        .filter(|p| crate::gate::on_floor(p))
         .map(str::to_string)
         .collect())
 }
@@ -420,12 +436,13 @@ pub(crate) fn confirm_leader(project: &Path, session: Option<&str>, now: i64) ->
     leader_reason(project, session, now, "land-batch")
 }
 
-/// The one leader gate of the card commands that move the integration branch for more than one
-/// card: [`confirm_leader`] for `land-batch` and `land-sync`. `what` is the command's name
-/// (`land-batch`, `land-sync`); it starts the refusal (`card <what> refused: ...`) and picks what
-/// only the leader may do there. The gate binds mode, a live lease and the session, and reads no
-/// entry name (SPEC-20261203-release-leader-name D-1); the four causes and their words are the
-/// same for both.
+/// The one leader gate of the card commands that move the integration branch beyond the head a
+/// card submitted: [`confirm_leader`] for `land-batch` and `land-sync`, and the internal join of
+/// a single `card land` (SPEC-20261209-land-join-shared-files REQ-5). `what` is the command's
+/// name (`land-batch`, `land-sync`, `land`); it starts the refusal (`card <what> refused: ...`)
+/// and picks what only the leader may do there. The gate binds mode, a live lease and the
+/// session, and reads no entry name (SPEC-20261203-release-leader-name D-1); the four causes and
+/// their words are the same for all.
 pub(super) fn leader_reason(
     project: &Path,
     session: Option<&str>,
@@ -436,6 +453,7 @@ pub(super) fn leader_reason(
     let does = match what {
         "land-batch" => "lands a batch",
         "land-sync" => "syncs a branch",
+        "land" => "lands a card by its internal join",
         _ => "runs this command",
     };
     let Some(me) = session else {
@@ -466,9 +484,12 @@ pub(super) fn leader_reason(
                     name = entry.name,
                     at = crate::baseline::utc_from_epoch(entry.lease_until),
                 ),
+                // REQ-3: with no entry at all the command names the project's own leader name,
+                // so it works as printed.
                 None => format!(
                     "{said} the leader window registers itself with `moai session-register . \
-                     --name <name> --mode leader` (`/moai leader`)"
+                     --name leader-{} --mode leader` (`/moai leader`)",
+                    crate::session::project_names(project).current
                 ),
             }))
         }
@@ -480,9 +501,10 @@ pub(super) fn leader_reason(
 }
 
 /// Whether `line` is the summary of a full wide run of `last`: a `check-affected` line that names
-/// the head `last` (12 hex digits), ends in `result=PASS` and carries no `selection=` word (a
-/// `--card` or `--lane` run checked a part). Such a run ran every listed scan on the tree that
-/// lands, so its receipt covers the scans of the heads it holds (SPEC D-11).
+/// the head `last` (12 hex digits), ends in `result=PASS`, carries no `selection=` word (a
+/// `--card` or `--lane` run checked a part) and no `delta=` word (the landing batch's narrowed
+/// run checked a part too, SPEC-20261210-land-delta REQ-9). Such a run ran every listed scan on
+/// the tree that lands, so its receipt covers the scans of the heads it holds (SPEC D-11).
 pub(super) fn receipt_covers(line: &str, last: &str) -> bool {
     let line = line.strip_suffix('\n').unwrap_or(line);
     if line.contains('\n') {
@@ -495,6 +517,17 @@ pub(super) fn receipt_covers(line: &str, last: &str) -> bool {
             .any(|w| w.strip_prefix("head=") == Some(short(last)))
         && words.last() == Some(&"result=PASS")
         && !words.iter().any(|w| w.starts_with("selection="))
+        && !words.iter().any(|w| w.starts_with("delta="))
+}
+
+/// Whether a summary line names a landing batch's delta run: the `delta=` word the narrowed run
+/// writes on its own line (SPEC-20261210-land-delta REQ-9). Such a line is no receipt of any
+/// kind — it ran a part, and its own word says so.
+fn delta_line(line: &str) -> bool {
+    line.strip_suffix('\n')
+        .unwrap_or(line)
+        .split(' ')
+        .any(|w| w.starts_with("delta="))
 }
 
 /// Writes the summary line of an in-process run where `moai check affected` writes it for its
@@ -506,7 +539,8 @@ pub(super) fn wide_options() -> crate::check_affected::RunOptions {
     crate::check_affected::RunOptions {
         slot_dir: None,
         max: None,
-        min_free_gb: 50,
+        // No caller floor: the wide check follows the machine's `limits.json`, else 50 GB.
+        min_free_gb: None,
         out: None,
         pick: crate::check_affected::Pick::Full,
         integration_ref: None,
@@ -560,11 +594,18 @@ fn session_trailers(project: &Path, session: Option<&str>) -> String {
     text
 }
 
-/// The message of the join commit of `item`: named for the SPEC of its card, or for the head
-/// alone when the card names none. Never a card number.
-fn join_message(project: &Path, session: Option<&str>, branch: &str, item: &Item) -> String {
-    let head = short(&item.head);
-    match &item.spec {
+/// The message of a join commit of `head` (12 digits shown) that lands for `spec`: named for the
+/// SPEC, or for the head alone when there is none. Never a card number. The one form the batch's
+/// joins and the single land's internal join use (SPEC-20261209-land-join-shared-files D-4).
+pub(super) fn join_message(
+    project: &Path,
+    session: Option<&str>,
+    branch: &str,
+    spec: Option<&str>,
+    head: &str,
+) -> String {
+    let head = short(head);
+    match spec {
         Some(spec) => format!(
             "merge(next-flow): {spec} into {branch}, head {head}\n\n{}",
             trailers(project, session, spec)
@@ -626,11 +667,21 @@ fn join(
         let tree = match landcore::merge_tree_text(project, &cursor, &item.head) {
             Ok(text) => text.lines().next().unwrap_or("").trim().to_string(),
             Err(why) => {
+                // A conflict says which paths and which card or tip it conflicts with; any other
+                // failure keeps git's own text (SPEC-20261209-card-overlap-merge-tree REQ-10).
+                let before: Vec<(&str, &str)> = out
+                    .iter()
+                    .map(|c: &Candidate| (c.item.name.as_str(), c.item.head.as_str()))
+                    .collect();
+                let why = super::super::overlap::conflict_reason(
+                    project, tip, &cursor, &item.name, &item.head, &before,
+                )
+                .unwrap_or(why);
                 bad.push((item.clone(), format!("join_failed: {why}")));
                 continue;
             }
         };
-        let message = join_message(project, session, branch, item);
+        let message = join_message(project, session, branch, item.spec.as_deref(), &item.head);
         let commit = landcore::commit_tree(project, &tree, &cursor, &item.head, &message)
             .map_err(|why| {
                 format!(
@@ -662,29 +713,94 @@ pub(super) struct Run {
     pub(super) logs_note: Option<String>,
 }
 
+/// The variable that the boundary suite of the hook reads (`tests/hook_bash_boundary_cli.rs`,
+/// `tests/hook_preflight_bypass_cli.rs`): a checkout under a temporary root builds its fixture
+/// world only in the folder this names, because a sibling folder it calls "outside" would lie
+/// "inside" a temporary root. The private worktree of a landing check stands in a folder under
+/// the system temp (SPEC-20261210-land-join-private-worktree REQ-1), so every wide check names it
+/// (SPEC-20261211-land-workshop-boundary-world REQ-1).
+const BOUNDARY_WORLD_VAR: &str = "MOAI_BOUNDARY_TEST_WORLD";
+
+/// The folder under the project's `target/` that a landing check names as that world. The reader
+/// of the variable makes the folder; the checker makes none.
+const BOUNDARY_WORLD_DIR: &str = "land-boundary-world";
+
+/// A variable of this process that every check inherits, set for as long as the guard lives and
+/// only when the caller named none (SPEC-20261211-land-workshop-boundary-world REQ-2); when the
+/// guard goes, the process holds what it held before (REQ-3): the variable was unset, so it is
+/// unset again.
+struct EnvDefault {
+    name: &'static str,
+    /// The guard set the variable, so it takes it out again.
+    set: bool,
+}
+
+impl EnvDefault {
+    fn unless_named(name: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
+        let set = std::env::var_os(name).is_none();
+        if set {
+            std::env::set_var(name, value);
+        }
+        EnvDefault { name, set }
+    }
+}
+
+impl Drop for EnvDefault {
+    fn drop(&mut self) {
+        if self.set {
+            std::env::remove_var(self.name);
+        }
+    }
+}
+
 /// What one batch keeps across its checks (SPEC-20261206-batch-landing-reuse): the heavy slot of
-/// its in-process checks, taken once with the queue's front place, and the one private worktree
-/// under `<project>/target/land-batch/`, which each later check moves to its join so that the
-/// build folder of the earlier check carries over. Both go back when the batch ends: the explicit
-/// [`Checker::finish`] says what stayed, and dropping the value on an error path does the same
-/// without an answer.
+/// its in-process checks, taken once with the queue's front place, and the one private worktree,
+/// which each later check moves to its join so that the build folder of the earlier check carries
+/// over. The worktree stands in a per-run workshop folder under the system temp
+/// (SPEC-20261210-land-join-private-worktree REQ-1); the folder goes when the batch ends, and
+/// only what the batch created inside it is removed (REQ-9). Both go back when the batch ends:
+/// the explicit [`Checker::finish`] says what stayed, and dropping the value on an error path
+/// does the same without an answer.
 pub(super) struct Checker<'a> {
     project: &'a Path,
+    /// The ledger's HOME the batch's own full-set PASS is recorded in
+    /// (SPEC-20261210-land-delta REQ-4); `None` records nothing, for the one private run of
+    /// `card land` and `card land-sync`, which is no batch record.
+    home: Option<&'a Path>,
     work: Option<PathBuf>,
+    /// The join `work` is checked out at: a place for the same join is no git call at all.
+    placed: Option<String>,
+    /// The workshop folder of this run, under the system temp: the parent of the private
+    /// worktree. It is made when the first worktree is placed and removed, its content
+    /// included, when the batch ends (REQ-1, REQ-9).
+    workshop: Option<tempfile::TempDir>,
+    /// The worktree was newly made or replaced and its dependencies are not installed yet
+    /// (SPEC-20261210-land-join-private-worktree REQ-7). The coverage read of
+    /// SPEC-20261210-land-delta places the worktree before the run that installs, so the
+    /// placement and the install are apart: the next run installs once, inside its held slot.
+    install_pending: bool,
     slot: Option<crate::heavy_slot::Held>,
     /// The seconds the batch queued for its slot, recorded with the first run that used it.
     slot_wait: Option<u64>,
     env_set: bool,
+    /// The world folder this process names for its checks while the batch runs, unless the caller
+    /// named one (SPEC-20261211-land-workshop-boundary-world REQ-1 to REQ-3).
+    world: Option<EnvDefault>,
 }
 
 impl<'a> Checker<'a> {
-    pub(super) fn new(project: &'a Path) -> Self {
+    pub(super) fn new(project: &'a Path, home: Option<&'a Path>) -> Self {
         Checker {
             project,
+            home,
             work: None,
+            placed: None,
+            workshop: None,
+            install_pending: false,
             slot: None,
             slot_wait: None,
             env_set: false,
+            world: None,
         }
     }
 
@@ -698,7 +814,7 @@ impl<'a> Checker<'a> {
         let (max, limits, _) = crate::heavy_slot::resolve(
             &folder,
             opts.max.map(|m| m as usize),
-            Some(u64::from(opts.min_free_gb)),
+            opts.min_free_gb.map(u64::from),
             None,
             None,
         )
@@ -733,24 +849,59 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// The private worktree at `last`, placed without running anything: the tree the batch
+    /// re-derives the coverage of its receipts on, and the tree the check runs on
+    /// (SPEC-20261210-land-delta REQ-1). A run reuses what this placed. The worktree stands in
+    /// this run's workshop folder under the system temp (SPEC-20261210-land-join-private-worktree
+    /// REQ-1), so this makes no folder in the primary checkout.
+    fn worktree(&mut self, last: &str, number: usize) -> Result<PathBuf> {
+        self.place(last, number)
+    }
+
     /// The private worktree at `last`: the first check makes it, each later one moves it (REQ-5);
-    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6).
-    fn place(&mut self, base: &Path, last: &str, number: usize) -> Result<PathBuf> {
+    /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6). A place for
+    /// the join it already sits at is no git call: the coverage read and the run share it. The
+    /// worktree stands in this run's workshop folder under the system temp, never inside the
+    /// primary checkout, so nothing the check resolves through upward traversal is the checkout's
+    /// (SPEC-20261210-land-join-private-worktree REQ-1). A worktree newly made or replaced marks
+    /// its dependencies as not yet installed, so they are installed once per placement (REQ-7).
+    fn place(&mut self, last: &str, number: usize) -> Result<PathBuf> {
         if let Some(work) = self.work.clone() {
+            if self.placed.as_deref() == Some(last) {
+                return Ok(work);
+            }
             if landcore::worktree::move_detached(&work, last).is_ok() {
+                self.placed = Some(last.to_string());
                 return Ok(work);
             }
             let text = work.to_string_lossy().to_string();
             let _ = landcore::worktree::remove(self.project, &text);
             let _ = landcore::worktree::prune(self.project);
             self.work = None;
+            self.placed = None;
         }
-        let work = base.join(format!("{}-{number}", short(last)));
+        let workshop = match self.workshop.as_ref() {
+            Some(dir) => dir.path().to_path_buf(),
+            None => {
+                let dir = tempfile::Builder::new()
+                    .prefix("moai-land-workshop-")
+                    .tempdir()
+                    .map_err(|e| {
+                        format!("check_not_started: the workshop folder cannot be made: {e}")
+                    })?;
+                let path = dir.path().to_path_buf();
+                self.workshop = Some(dir);
+                path
+            }
+        };
+        let work = workshop.join(format!("{}-{number}", short(last)));
         let text = work.to_string_lossy().to_string();
         landcore::worktree::add_detached(self.project, &text, last).map_err(|why| {
             format!("check_not_started: the private worktree cannot be made: {why}")
         })?;
+        self.placed = Some(last.to_string());
         self.work = Some(work.clone());
+        self.install_pending = true;
         Ok(work)
     }
 
@@ -765,22 +916,34 @@ impl<'a> Checker<'a> {
             self.env_set = false;
         }
         self.slot = None;
+        self.world = None;
+        self.placed = None;
+        self.install_pending = false;
         let work = self.work.take()?;
         let text = work.to_string_lossy().to_string();
         let _ = landcore::worktree::remove(self.project, &text);
         let _ = landcore::worktree::prune(self.project);
-        std::fs::symlink_metadata(&work).is_ok().then_some(text)
+        let left = std::fs::symlink_metadata(&work).is_ok().then_some(text);
+        // The workshop folder itself goes with everything it still holds, before the answer is
+        // made; only this run's own folder is removed, nothing outside it
+        // (SPEC-20261210-land-join-private-worktree REQ-9). A workshop that could not be emptied
+        // (a worktree that stayed) is the folder the answer names above.
+        self.workshop = None;
+        left
     }
 
     /// Run the check on `last` in the private worktree of the batch. `Err` means the check could
     /// not start; an exit code other than 0 is a FAIL, and the log folder of a failed run is moved
-    /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9).
+    /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9). A `delta`
+    /// selection narrows the in-process run to exactly those targets
+    /// (SPEC-20261210-land-delta REQ-1); `None` runs the full join set.
     pub(super) fn run(
         &mut self,
         check: Option<&Path>,
         tip: &str,
         last: &str,
         number: usize,
+        delta: Option<&crate::check_affected::Selection>,
     ) -> Result<Run> {
         let project = self.project;
         let base = project.join("target").join("land-batch");
@@ -789,46 +952,50 @@ impl<'a> Checker<'a> {
         if check.is_none() && self.slot.is_none() {
             self.take_slot(&base, last)?;
         }
-        let work = self.place(&base, last, number)?;
+        // The world folder of the boundary suite, named for every check this checker starts, the
+        // program of the test seam and the steps of the wide run alike; the placement of the
+        // private worktree and its removal are not touched by it (REQ-1, REQ-4).
+        if self.world.is_none() {
+            self.world = Some(EnvDefault::unless_named(
+                BOUNDARY_WORLD_VAR,
+                project.join("target").join(BOUNDARY_WORLD_DIR),
+            ));
+        }
+        let work = self.place(last, number)?;
         let log = base.join(format!("{}-{number}.log", short(last)));
         let range = format!("{tip}..{last}");
         let slot_wait = self.slot_wait.take();
+        // The dependencies of a workshop that was just made or replaced: installed at its root,
+        // inside the held slot, before the check (SPEC-20261210-land-join-private-worktree
+        // REQ-5, REQ-7). The placement may have come from the coverage read before this run
+        // (SPEC-20261210-land-delta REQ-1), so the pending mark, not this call's placement,
+        // decides. A refusal here is `check_not_started` and nothing lands (REQ-6).
+        if self.install_pending {
+            install_dependencies(&work, &log)?;
+            self.install_pending = false;
+        }
         let result = match check {
             Some(program) => {
-                let file = std::fs::File::create(&log)
-                    .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()));
-                match file {
-                    Err(e) => Err(e),
-                    Ok(file) => {
-                        let again = file
-                            .try_clone()
-                            .map_err(|e| format!("check_not_started: {e}"));
-                        match again {
-                            Err(e) => Err(e),
-                            Ok(again) => Command::new(program)
-                                .arg(&range)
-                                .current_dir(&work)
-                                .stdin(Stdio::null())
-                                .stdout(file)
-                                .stderr(again)
-                                .status()
-                                .map(|s| s.code().unwrap_or(1))
-                                .map_err(|e| {
-                                    format!(
-                                        "check_not_started: {} cannot run: {e}",
-                                        program.display()
-                                    )
-                                }),
-                        }
-                    }
-                }
+                // The log may already hold the install of this run, so the check's own output
+                // is appended, never truncated (REQ-5).
+                run_logged(program, &[range.as_str()], &work, &log).and_then(|started| {
+                    started.map(|s| s.code().unwrap_or(1)).map_err(|e| {
+                        format!("check_not_started: {} cannot run: {e}", program.display())
+                    })
+                })
             }
             None => {
                 let opts = wide_options();
-                match crate::check_affected::run_timed(&work, &range, &opts) {
+                let started = match delta {
+                    Some(sel) => {
+                        crate::check_affected::run_timed_delta(&work, &range, &opts, Some(sel))
+                    }
+                    None => crate::check_affected::run_timed(&work, &range, &opts),
+                };
+                match started {
                     Ok((answer, mut times)) => {
                         let summary = answer["summary"].as_str().unwrap_or_default();
-                        let _ = std::fs::write(&log, format!("{summary}\n"));
+                        append_log(&log, &format!("{summary}\n"));
                         record_summary(&answer);
                         // The check inherited the slot the batch took, so its own wait is none; the
                         // first run records the wait of the batch for it.
@@ -836,6 +1003,18 @@ impl<'a> Checker<'a> {
                             times.slot_wait_sec = slot_wait;
                         }
                         record_times(&log, times);
+                        // REQ-4: the batch's own full PASS is the ledger's next full-set record; a
+                        // delta run records none. A row that cannot be written changes no result.
+                        if delta.is_none() && answer["result"] == "PASS" {
+                            if let (Some(home), Some(out)) = (self.home, answer["out"].as_str()) {
+                                let _ = super::runner_row::record_full(
+                                    project,
+                                    home,
+                                    Path::new(out),
+                                    summary,
+                                );
+                            }
+                        }
                         Ok(i32::from(answer["result"] != "PASS"))
                     }
                     Err(why) => Err(format!("check_not_started: {why}")),
@@ -843,8 +1022,10 @@ impl<'a> Checker<'a> {
             }
         };
         // The receipt of the run is read before the worktree goes (SPEC D-11). Only this program's own
-        // wide run covers the scans (REQ-20): a replaced check program may write any line.
+        // wide run covers the scans (REQ-20): a replaced check program may write any line, and a
+        // delta run claims no scan coverage at all (REQ-9).
         let scans_covered = check.is_none()
+            && delta.is_none()
             && matches!(result, Ok(0))
             && read_run_receipt(&work, last).is_some_and(|line| receipt_covers(&line, last));
         // A failed run keeps its log folder before the worktree moves on or goes (REQ-9, REQ-10).
@@ -862,8 +1043,48 @@ impl<'a> Checker<'a> {
     }
 }
 
+/// What one probe gave (SPEC-20261211-land-batch-triage): its exit and the text its failing tests
+/// are read from.
+pub(super) struct ProbeRun {
+    pub(super) exit: i32,
+    pub(super) text: String,
+}
+
+impl Checker<'_> {
+    /// Runs the check with the test targets `targets` on `join` in the private worktree of the
+    /// batch, which moves to the join like for a check (REQ-4, REQ-11): the delta run of
+    /// SPEC-20261210-land-delta with a selection of nothing but those targets, so the one
+    /// process this file starts is still the check program and the in-process check does the
+    /// rest. A probe is no landing check: its result drops a head and never stands for a
+    /// landing (D-5), and it records no full-set row. `Err` means the probe could not start.
+    pub(super) fn probe(
+        &mut self,
+        check: Option<&Path>,
+        tip: &str,
+        join: &str,
+        seq: usize,
+        targets: &BTreeSet<String>,
+    ) -> Result<ProbeRun> {
+        let selection = crate::check_affected::Selection {
+            rust: targets.clone(),
+            scans: crate::check_affected::Scans::None,
+            areas: std::collections::BTreeMap::new(),
+            units: Vec::new(),
+            whole: BTreeSet::new(),
+            lib_tests: BTreeSet::new(),
+        };
+        let run = self.run(check, tip, join, seq, Some(&selection))?;
+        let text = check::failure_text(run.logs.as_deref(), &run.log).unwrap_or_default();
+        Ok(ProbeRun {
+            exit: run.exit,
+            text,
+        })
+    }
+}
+
 /// One check in a private worktree of its own, removed when the check ended: what `card land-sync`
-/// needs, a single run with nothing to carry over.
+/// needs, a single run with nothing to carry over. No full-set record: one head's check is no
+/// batch record (SPEC-20261210-land-delta REQ-4).
 pub(super) fn run_check(
     project: &Path,
     check: Option<&Path>,
@@ -871,10 +1092,111 @@ pub(super) fn run_check(
     last: &str,
     number: usize,
 ) -> Result<Run> {
-    let mut checker = Checker::new(project);
-    let run = checker.run(check, tip, last, number);
+    let mut checker = Checker::new(project, None);
+    let run = checker.run(check, tip, last, number, None);
     let _ = checker.finish();
     run
+}
+
+/// Appends `text` to `log`, creating it. A run log may already hold the install of the same run
+/// (REQ-5), and a log that cannot be written never changes a result.
+fn append_log(log: &Path, text: &str) {
+    use std::io::Write;
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .and_then(|mut file| file.write_all(text.as_bytes()));
+    let _ = written;
+}
+
+/// The tool and its arguments for the package-manager lockfile at the root of the join tree
+/// (SPEC-20261210-land-join-private-worktree REQ-5): the first lockfile of the table wins. A tree
+/// with none at its root (a Rust-only project) gets no install step.
+fn install_command(root: &Path) -> Option<(&'static str, &'static str, &'static [&'static str])> {
+    const TABLE: &[(&str, &str, &[&str])] = &[
+        ("bun.lock", "bun", &["install", "--frozen-lockfile"]),
+        ("bun.lockb", "bun", &["install", "--frozen-lockfile"]),
+        ("package-lock.json", "npm", &["ci"]),
+        ("pnpm-lock.yaml", "pnpm", &["install", "--frozen-lockfile"]),
+        ("yarn.lock", "yarn", &["install", "--immutable"]),
+    ];
+    TABLE
+        .iter()
+        .find(|(lock, _, _)| root.join(lock).is_file())
+        .map(|(lock, tool, args)| (*lock, *tool, *args))
+}
+
+/// The tests' seam for the install command (REQ-5): the one place that reads it, and a release
+/// build does not read the variable at all, like the check seams of `ops/card.rs`. The command
+/// line has no flag for it. When it names a program, that program replaces the install tool and
+/// runs at the workshop root with the lockfile's arguments.
+fn install_seam() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("MOAI_TEST_LAND_INSTALL").map(PathBuf::from)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+/// Starts `program` with `args` in `dir`, its output appended to `log` (created when missing), and
+/// waits for it. The one process this file starts, as the landing boundary scan allows: the check
+/// program and the dependency install of the workshop both run through it. The outer `Err` is a
+/// log that cannot be written, the inner one a program that cannot start; each caller words its
+/// own refusal.
+fn run_logged(
+    program: &Path,
+    args: &[&str],
+    dir: &Path,
+    log: &Path,
+) -> Result<std::io::Result<std::process::ExitStatus>> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .map_err(|e| format!("check_not_started: cannot write {}: {e}", log.display()))?;
+    let again = file
+        .try_clone()
+        .map_err(|e| format!("check_not_started: {e}"))?;
+    Ok(Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(file)
+        .stderr(again)
+        .status())
+}
+
+/// Installs the join tree's dependencies at the workshop root `work`, before the check, while the
+/// batch holds its heavy slot (REQ-5, REQ-7). The output goes beside the check's into the run
+/// log. A tool that cannot start or exits non-zero refuses the run as `check_not_started`,
+/// naming the tool the lockfile names and the error; nothing is landed (REQ-6). A tree with no
+/// lockfile at its root is installed by no step.
+fn install_dependencies(work: &Path, log: &Path) -> Result<()> {
+    let Some((lock, tool, args)) = install_command(work) else {
+        return Ok(());
+    };
+    let program = install_seam().unwrap_or_else(|| PathBuf::from(tool));
+    let status = run_logged(&program, args, work, log)?.map_err(|e| {
+        format!(
+            "check_not_started: the join tree holds {lock}, and the install with {tool} \
+             does not start: {e}; nothing was landed"
+        )
+    })?;
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(code) => Err(format!(
+            "check_not_started: the join tree holds {lock}, and the install with {tool} \
+             exited {code}; nothing was landed"
+        )),
+        None => Err(format!(
+            "check_not_started: the join tree holds {lock}, and the install with {tool} \
+             ended as {status}; nothing was landed"
+        )),
+    }
 }
 
 impl Drop for Checker<'_> {
@@ -886,8 +1208,11 @@ impl Drop for Checker<'_> {
 }
 
 /// Moves the log folder of the failed run of `last` out of the private worktree to a free name
-/// under `base`, which is under the primary checkout's `target/land-batch/`. The answer is the new
-/// path, or why there is none.
+/// under `base`, which is under the primary checkout's `target/land-batch/`. The worktree now
+/// stands outside the checkout, so a rename can cross a device; when it does, the folder is
+/// copied into place and deleted from the workshop
+/// (SPEC-20261210-land-join-private-worktree REQ-4). The answer is the new path, or why there is
+/// none.
 fn keep_logs(
     work: &Path,
     base: &Path,
@@ -908,10 +1233,49 @@ fn keep_logs(
         }
         return match std::fs::rename(&from, &to) {
             Ok(()) => (Some(to), None),
+            Err(e) if cross_device(&e) => match copy_tree(&from, &to) {
+                Ok(()) => match std::fs::remove_dir_all(&from) {
+                    Ok(()) => (Some(to), None),
+                    Err(e) => (
+                        Some(to),
+                        Some(format!(
+                            "the log folder was copied into place, and its original in the \
+                             workshop cannot be deleted: {e}"
+                        )),
+                    ),
+                },
+                Err(e) => (
+                    None,
+                    Some(format!("the log folder cannot be copied into place: {e}")),
+                ),
+            },
             Err(e) => (None, Some(format!("the log folder cannot be moved: {e}"))),
         };
     }
     (None, Some("no free name for the log folder".to_string()))
+}
+
+/// Whether `e` is the error a rename gives when it would cross a device: `EXDEV` (Linux/macOS
+/// errno 18) or `ERROR_NOT_SAME_DEVICE` (Windows 17), as `apply.rs` reads it.
+fn cross_device(e: &std::io::Error) -> bool {
+    matches!(e.raw_os_error(), Some(18) | Some(17))
+}
+
+/// Copies the folder `from` to `to`, folders and files included, for the cross-device fallback of
+/// [`keep_logs`]. A link is copied by its target's content, so a link whose target cannot be read
+/// fails the copy, and the note names it.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), &dest)?;
+        }
+    }
+    Ok(())
 }
 
 fn entry(item: &Item, why: Option<&str>) -> Value {
@@ -1004,6 +1368,14 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
+    // C-739 (SPEC-20261208-leader-lease-renew-same-session REQ-1, REQ-2): the leader window's own
+    // lease ends quietly, and a batch refused for it stops every landing. An ended entry of this
+    // session is renewed here and nowhere else: `land-sync`, `card release` and `check affected`
+    // share the gate below and keep refusing an ended lease (REQ-4).
+    if let Some(me) = req.session {
+        crate::lane_registry::renew_leader_lease(project, me, now)
+            .map_err(|why| refused(format!("the leader lease cannot be renewed ({why})")))?;
+    }
     confirm_leader(project, req.session, now)?;
     let parsed = parse_pairs(req.pairs)?;
     let branch = landed::integration_branch(project).map_err(|why| {
@@ -1023,7 +1395,14 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     let mut moved_tips = 0usize;
     // The lane receipts that stood in for a check, for the heads that then landed.
     let mut receipts_used: Vec<Value> = Vec::new();
-    let mut checker = Checker::new(project);
+    // The lane receipts that qualified but that the ledger does not confirm, with the reason
+    // (SPEC-20261206-batch-runner-row REQ-3).
+    let mut receipts_refused: Vec<Value> = Vec::new();
+    // The join targets the receipts reused and the ones the batch ran, over every check of the
+    // batch (SPEC-20261210-land-delta REQ-5).
+    let mut reused_total = 0usize;
+    let mut ran_total = 0usize;
+    let mut checker = Checker::new(project, Some(home));
 
     'outer: while !pending.is_empty() {
         // The heads this round checks, in landing order, and the head left out of the set for the
@@ -1057,57 +1436,186 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 }
             }
             let mut scans_covered = false;
-            // A set whose every head has the full-run PASS receipt of its lane on the commit it
-            // lands on needs no new check (SPEC-20261206-batch-landing-reuse REQ-15); any other
-            // set is checked as before (REQ-16).
             let mut used_now: Vec<Value> = Vec::new();
-            let reused = if moves {
-                receipts_cover(project, &tip, &cands)
-            } else {
-                None
-            };
+            // What this round's check does (SPEC-20261210-land-delta REQ-1 to REQ-4): the full
+            // join set when the landings recorded since the ledger's newest full-set record
+            // reach the period or no record exists; else only the delta of the join selection
+            // that the qualified receipts do not cover, with the targets a file two or more
+            // moving heads changed forced back in; nothing at all when every target is covered.
+            enum Round {
+                /// No branch move: nothing to check.
+                Still,
+                /// Every join target is covered: no check runs, as the whole-set skip of
+                /// SPEC-20261206-batch-landing-reuse did, now per target.
+                Skip,
+                /// The full join set: the cadence said so, or the join selection cannot be read.
+                Full,
+                /// The named delta of the join selection.
+                Delta(crate::check_affected::Selection),
+            }
+            let mut reused_now = 0usize;
+            let mut ran_now = 0usize;
             let mut failed_logs: Option<PathBuf> = None;
-            let exit = if let Some(used) = reused {
-                used_now = used;
-                scans_covered = true;
-                0
-            } else if moves {
-                match checker.run(req.check_cmd, &tip, &last, runs.len() + 1) {
-                    Ok(run) => {
-                        let mut record = json!({
-                            "cards": set.iter().map(|i| i.name.clone()).collect::<Vec<_>>(),
-                            "range": format!("{tip}..{last}"),
-                            "exit": run.exit,
-                            "log": run.log.to_string_lossy(),
-                            "scans_covered": run.scans_covered,
-                        });
-                        if run.exit != 0 {
-                            record["logs"] = json!(run.logs.as_ref().map(|p| p.to_string_lossy()));
-                            if let Some(note) = &run.logs_note {
-                                record["logs_note"] = json!(note);
-                            }
-                        }
-                        runs.push(record);
-                        scans_covered = run.scans_covered;
-                        failed_logs = run.logs;
-                        run.exit
-                    }
+            let round = if !moves {
+                Round::Still
+            } else {
+                let number = runs.len() + 1;
+                // The tree of the join: the coverage is re-derived on it, so the delta matches
+                // what a run on the join would pick (REQ-1).
+                let work = match checker.worktree(&last, number) {
+                    Ok(work) => work,
                     Err(why) => {
                         stopped = json!({"code": "check_not_started", "why": why});
                         break 'outer;
                     }
+                };
+                let join_range = format!("{tip}..{last}");
+                // What a run on the join would pick, with the same function the run uses (REQ-1).
+                let join = crate::check_affected::choose_facts(
+                    &work,
+                    &join_range,
+                    crate::check_affected::Pick::Full,
+                );
+                let forced_full = match landings_after_full_record(home, project) {
+                    None => true,
+                    Some(n) => n >= full_set_every(project) as usize,
+                };
+                match join {
+                    // The join selection cannot be read: the wide check runs as before, and its
+                    // own answer names what could not be read.
+                    Err(_) => Round::Full,
+                    Ok((join_facts, _, join_chosen)) => {
+                        ran_now = join_chosen.selection.rust.len();
+                        // The receipts are read whatever the cadence decided, so a file that
+                        // stands as a receipt without the ledger's row is named
+                        // (SPEC-20261206-batch-runner-row REQ-3) whether the check runs or not.
+                        let cov = cover(project, home, &tip, &cands, &work, &join_facts);
+                        for refused in cov.refused {
+                            if !receipts_refused.contains(&refused) {
+                                receipts_refused.push(refused);
+                            }
+                        }
+                        if forced_full {
+                            // The cadence said so: the wide check runs and no receipt stands in.
+                            Round::Full
+                        } else {
+                            used_now = cov.used;
+                            let mut delta: BTreeSet<String> = join_chosen
+                                .selection
+                                .rust
+                                .difference(&cov.covered)
+                                .cloned()
+                                .collect();
+                            delta.extend(cov.forced);
+                            if cov.all_qualified && delta.is_empty() {
+                                // Every join target is covered: no check runs, as the whole-set
+                                // skip did, now per target. Only bare full-run receipts stand in
+                                // for the scans (REQ-9).
+                                reused_now = join_chosen.selection.rust.len();
+                                ran_now = 0;
+                                scans_covered = cov.all_bare;
+                                Round::Skip
+                            } else {
+                                reused_now =
+                                    join_chosen.selection.rust.len().saturating_sub(delta.len());
+                                ran_now = delta.len();
+                                Round::Delta(crate::check_affected::Selection {
+                                    rust: delta,
+                                    ..join_chosen.selection.clone()
+                                })
+                            }
+                        }
+                    }
                 }
-            } else {
-                0
             };
+            let exit = match round {
+                Round::Still | Round::Skip => 0,
+                Round::Full | Round::Delta(_) => {
+                    let narrowed = match &round {
+                        Round::Delta(sel) => Some(sel),
+                        _ => None,
+                    };
+                    match checker.run(req.check_cmd, &tip, &last, runs.len() + 1, narrowed) {
+                        Ok(run) => {
+                            let mut record = json!({
+                                "cards": set.iter().map(|i| i.name.clone()).collect::<Vec<_>>(),
+                                "range": format!("{tip}..{last}"),
+                                "exit": run.exit,
+                                "log": run.log.to_string_lossy(),
+                                "scans_covered": run.scans_covered,
+                                "reused": reused_now,
+                                "ran": ran_now,
+                            });
+                            if let Round::Delta(sel) = &round {
+                                record["delta"] = json!(sel.rust.len());
+                            }
+                            if run.exit != 0 {
+                                record["logs"] =
+                                    json!(run.logs.as_ref().map(|p| p.to_string_lossy()));
+                                if let Some(note) = &run.logs_note {
+                                    record["logs_note"] = json!(note);
+                                }
+                            }
+                            runs.push(record);
+                            scans_covered = run.scans_covered;
+                            failed_logs = run.logs;
+                            run.exit
+                        }
+                        Err(why) => {
+                            stopped = json!({"code": "check_not_started", "why": why});
+                            break 'outer;
+                        }
+                    }
+                }
+            };
+            reused_total += reused_now;
+            ran_total += ran_now;
             if exit != 0 {
+                // SPEC-20261211-land-batch-triage: what the failing tests say, read once. A run
+                // whose failures all name the machine is no verdict on a head (REQ-2).
+                let failure = runs
+                    .last()
+                    .and_then(|r| r["log"].as_str())
+                    .and_then(|log| check::failure_text(failed_logs.as_deref(), Path::new(log)));
+                if let Some(text) = failure.as_deref() {
+                    let failed = check::failed_tests(text);
+                    let machine = check::machine_failures(text, &failed);
+                    if !failed.is_empty() && machine.len() == failed.len() {
+                        if let Some(last_run) = runs.last_mut() {
+                            last_run["triage"] = json!({
+                                "failed": triage::show(&failed),
+                                "machine": triage::show(&machine),
+                                "stopped": "check_environment",
+                            });
+                        }
+                        stopped = json!({
+                            "code": "check_environment",
+                            "why": format!(
+                                "every failing test of the check says `{}`: the machine, not a \
+                                 head, failed it, so no head is dropped and nothing landed; free \
+                                 the disk and run the batch again",
+                                check::MACHINE_TEXT
+                            ),
+                            "tests": triage::show(&machine),
+                        });
+                        break 'outer;
+                    }
+                }
                 if set.len() == 1 {
                     let item = set[0].clone();
                     pending.retain(|p| p.name != item.name);
+                    // The kept failed-detail folder is named beside the record's log line, so
+                    // the details a TSCONFIG_ERROR class of failure holds are found without
+                    // guessing (SPEC-20261210-land-join-private-worktree REQ-8, D-3).
+                    let kept = match failed_logs.as_ref() {
+                        Some(folder) => format!("; its kept folder is {}", folder.display()),
+                        None => String::new(),
+                    };
                     dropped.push(entry(
                         &item,
                         Some(&format!(
-                            "check_failed: the check exited {exit} on the join of this head alone"
+                            "check_failed: the check exited {exit} on the join of this head \
+                             alone{kept}"
                         )),
                     ));
                     continue 'outer;
@@ -1145,6 +1653,64 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                             before,
                         });
                         continue;
+                    }
+                }
+                // REQ-4 to REQ-8: no one head owns the failing tests' files, so the failing tests
+                // themselves name the head before the set is halved. The suspect above costs one
+                // check, a probe per head more, so the suspect keeps its place where it names a
+                // head (SPEC-20261206-batch-landing-reuse REQ-11 to REQ-13 stay as they were).
+                if aside.is_none() {
+                    // A log that names no failing test, or a failing test that belongs to no file,
+                    // is no estimate and has nothing to ask a probe about: the set is halved as
+                    // before (REQ-9).
+                    let named = failure.as_deref().filter(|t| {
+                        let failed = check::failed_tests(t);
+                        let machine = check::machine_failures(t, &failed);
+                        let heads: Vec<_> = failed
+                            .into_iter()
+                            .filter(|f| !machine.contains(f))
+                            .collect();
+                        check::every_test_has_a_file(project, &last, &heads)
+                    });
+                    if let Some(text) = named {
+                        match triage::triage(
+                            &mut checker,
+                            project,
+                            req.session,
+                            &branch,
+                            req.check_cmd,
+                            &tip,
+                            &set,
+                            text,
+                            runs.len(),
+                        ) {
+                            triage::Outcome::Environment { why, record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                                stopped = json!({"code": "check_environment", "why": why});
+                                break 'outer;
+                            }
+                            triage::Outcome::Named { drops, record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                                for (item, why) in drops {
+                                    pending.retain(|p| p.name != item.name);
+                                    set.retain(|s| s.name != item.name);
+                                    dropped.push(entry(&item, Some(&why)));
+                                }
+                                if set.is_empty() {
+                                    continue 'outer;
+                                }
+                                continue;
+                            }
+                            triage::Outcome::Fallback { record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                            }
+                        }
                     }
                 }
                 set.truncate(set.len().div_ceil(2));
@@ -1192,6 +1758,8 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         by: req.by,
                         keep_open: false,
                         audited: cand.joined.then_some(cand.item.head.as_str()),
+                        check_cmd: None,
+                        internal_join: false,
                     },
                     scans_covered,
                 );
@@ -1201,9 +1769,16 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         e["candidate"] = json!(cand.commit);
                         e["moved"] = done["moved"].clone();
                         e["closed"] = done["closed"].clone();
-                        // A held head stays open: the batch says which verdicts hold it.
+                        // A held head stays open: the batch says which verdicts hold it. A card
+                        // with an open criterion that no `--met` names stays open too (C-833):
+                        // the entry lists those criteria, as the landing's own answer does.
                         if let Some(held) = done.get("held") {
                             e["held"] = held.clone();
+                        }
+                        let open_left = done["open_criteria"]
+                            .as_array()
+                            .is_some_and(|left| !left.is_empty());
+                        if done.get("held").is_some() || open_left {
                             e["open_criteria"] = done["open_criteria"].clone();
                         }
                         // What the Docs check would have refused under `enforce`.
@@ -1245,11 +1820,20 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         ));
     }
     let worktree_left = checker.finish();
+    // REQ-5: what the batch reused from receipts and what it ran, and the landings left before
+    // the next full set — read from the ledger of this moment, after the batch's own landings.
+    let until_full = match landings_after_full_record(home, project) {
+        None => 0,
+        Some(n) => (full_set_every(project) as usize).saturating_sub(n),
+    };
     let mut answer = json!({
         "action": "land-batch", "branch": branch,
         "landed": landed_cards, "dropped": dropped, "not_run": not_run,
         "runs": runs, "checks_run": runs.len(), "stopped": stopped,
         "receipts_used": receipts_used,
+        "receipts_refused": receipts_refused,
+        "reused": reused_total, "ran": ran_total,
+        "landings_until_full": until_full,
         "writes": !landed_cards.is_empty(),
     });
     // A private worktree that could not be removed is named, so it is not lost (REQ-8).
@@ -1264,34 +1848,282 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     Ok(answer)
 }
 
-/// The receipts that stand in for a check of `cands` landed on `tip`, or `None` when the check must
-/// run (SPEC-20261206-batch-landing-reuse REQ-15, REQ-16). Every head that moves the branch must
-/// stand on the commit before it in the chain (it is no join) and have the full-run PASS receipt
-/// of its lane ([`ready_receipt::full_pass_receipt`]) whose base is that commit: the tip for the
-/// first, the commit of the head before for the next. A head the tip already holds needs none.
-/// One entry per receipt used: the card, the head, the base and the file.
-fn receipts_cover(project: &Path, tip: &str, cands: &[Candidate]) -> Option<Vec<Value>> {
+/// The full-set period: `work_flow.full_set_every` of the profile, 5 without the key or without
+/// the `work_flow` block (SPEC-20261210-land-delta REQ-6; the profile validation refuses 0). A
+/// profile that cannot be read gives the default: the branch read refused such a project already.
+fn full_set_every(project: &Path) -> u32 {
+    crate::profile::read_profile(project)
+        .ok()
+        .and_then(|(p, _)| p.work_flow)
+        .and_then(|w| w.full_set_every)
+        .unwrap_or(5)
+}
+
+/// The `card.landed` events recorded after the ledger's newest `check.run` row that names a
+/// full-set run (`pick: "full"`, SPEC-20261210-land-delta REQ-4), or `None` when no such row
+/// exists. The batch runs the full join set when the count reaches the period or there is no row;
+/// a delta run records no row, so the delta batches only let their landings count. A ledger that
+/// cannot be read is no record: the full set runs. Read at the moment of the call, never cached.
+fn landings_after_full_record(home: &Path, project: &Path) -> Option<usize> {
+    let read = || -> std::result::Result<Option<usize>, String> {
+        let id = crate::ledger::command::project_id_of(project).map_err(|e| e.to_string())?;
+        let ledger = crate::ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+        let last: Option<i64> = ledger
+            .conn()
+            .query_row(
+                "SELECT MAX(event_id) FROM event WHERE kind = ?1 \
+                 AND json_extract(payload, '$.pick') = 'full'",
+                [super::runner_row::KIND],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let Some(last) = last else {
+            return Ok(None);
+        };
+        let count: i64 = ledger
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM event WHERE kind = 'card.landed' AND event_id > ?1",
+                [last],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Some(usize::try_from(count.max(0)).unwrap_or(0)))
+    };
+    read().ok().flatten()
+}
+
+/// Which receipt a head qualified on (SPEC-20261210-land-delta REQ-1).
+enum ReceiptKind {
+    /// The bare full-run PASS receipt of the lane (`ready_receipt::full_pass_receipt`): the
+    /// head's own range ran the whole set on the commit before it.
+    Bare,
+    /// The card-set PASS receipt of the head (`receipt::card_set_receipt`, a `selection=card`
+    /// line): the head's own range ran the part its card selection names.
+    Card,
+}
+
+/// A qualified receipt of one moving head: its kind, the base its summary line names and the file.
+struct Qualified {
+    kind: ReceiptKind,
+    base: String,
+    file: PathBuf,
+}
+
+/// What the moving heads' qualified receipts cover and what is left to run on the join
+/// (SPEC-20261210-land-delta REQ-1 to REQ-3).
+struct Coverage {
+    /// One entry per receipt that qualified, in landing order, for the answer's `receipts_used`.
+    used: Vec<Value>,
+    /// Receipts that read as receipts but that the ledger does not confirm, with the reason
+    /// (SPEC-20261206-batch-runner-row REQ-3).
+    refused: Vec<Value>,
+    /// The union of the join targets the receipts' own ranges select, re-derived on the join tree.
+    covered: BTreeSet<String>,
+    /// The join targets a file that two or more moving heads changed forces back (REQ-2).
+    forced: BTreeSet<String>,
+    /// Whether every moving head holds a qualified receipt. One without one covers nothing
+    /// (REQ-3): its own targets run.
+    all_qualified: bool,
+    /// Whether every qualified receipt is a bare full-run receipt: only such a stand-in covers
+    /// the scans, as the whole-set skip of SPEC-20261206-batch-landing-reuse always did (REQ-9).
+    all_bare: bool,
+}
+
+/// The receipts of the moving heads of `cands` that qualify, and the join targets they cover,
+/// re-derived on the join tree `work` with the facts `join` of the join range
+/// (SPEC-20261210-land-delta REQ-1): a bare receipt covers every join target that the range its
+/// summary names selects over the full pick, a card receipt the part the card pick names there;
+/// a head with no qualified receipt, a join included, covers nothing (REQ-3). The targets a file
+/// two or more moving heads changed come back as forced (REQ-2): the join merges their changes,
+/// so no receipt's run saw the tree that lands. Nothing runs; every read failure leaves the head
+/// without its receipt. The refusals are read whatever the cadence decided, and the first ledger
+/// refusal ends the receipt read: the heads after it stay unqualified, so their targets run.
+fn cover(
+    project: &Path,
+    home: &Path,
+    tip: &str,
+    cands: &[Candidate],
+    work: &Path,
+    join: &crate::check_affected::Facts,
+) -> Coverage {
     let mut parent = tip.to_string();
-    let mut used = Vec::new();
+    let mut files_of: Vec<BTreeSet<String>> = Vec::new();
+    let mut cov = Coverage {
+        used: Vec::new(),
+        refused: Vec::new(),
+        covered: BTreeSet::new(),
+        forced: BTreeSet::new(),
+        all_qualified: true,
+        all_bare: true,
+    };
+    let mut stop_receipts = false;
     for cand in cands {
         if !landed_moves(project, &cand.commit, tip) {
             continue;
         }
-        if cand.joined {
-            return None;
+        // The head's own changed files, for the same-file rule (REQ-2). Every moving head counts,
+        // a join included: its changes are in the join tree.
+        files_of.push(head_files(project, &parent, &cand.commit));
+        let qualified = if stop_receipts {
+            (None, None)
+        } else if cand.joined {
+            // A join commit is made by this batch: no receipt can exist for it yet.
+            (None, None)
+        } else {
+            receipt_of(project, home, cand, &parent)
+        };
+        match qualified {
+            (None, refused) => {
+                cov.all_qualified = false;
+                cov.all_bare = false;
+                if let Some(entry) = refused {
+                    cov.refused.push(entry);
+                    stop_receipts = true;
+                }
+                // REQ-3: the head's own targets run even when a qualified head's selection
+                // also covers them: they join the forced set, a join included, so a head
+                // with no qualified receipt never lands on another head's evidence alone.
+                let range = format!("{}..{}", parent, cand.commit);
+                if let Ok((_, sel)) = crate::check_affected::choice_for(
+                    work,
+                    &range,
+                    crate::check_affected::Pick::Full,
+                ) {
+                    cov.forced.extend(sel.rust);
+                }
+            }
+            (Some(q), refused) => {
+                if let Some(entry) = refused {
+                    cov.refused.push(entry);
+                    stop_receipts = true;
+                }
+                if !matches!(q.kind, ReceiptKind::Bare) {
+                    cov.all_bare = false;
+                }
+                // The join targets the receipt's own run covered, re-derived on the join tree
+                // with the same function a run picks with (REQ-1). A card receipt counts only
+                // when the choice on the join tree stays card: a range the choice would widen
+                // is no evidence for the part it names.
+                let pick = match q.kind {
+                    ReceiptKind::Bare => crate::check_affected::Pick::Full,
+                    ReceiptKind::Card => crate::check_affected::Pick::Card,
+                };
+                let range = format!("{}..{}", q.base, cand.commit);
+                match crate::check_affected::choice_for(work, &range, pick) {
+                    Ok((landed, sel)) if landed == pick => cov.covered.extend(sel.rust),
+                    _ => {
+                        cov.all_qualified = false;
+                        cov.all_bare = false;
+                    }
+                }
+                cov.used.push(json!({
+                    "card": cand.item.name, "head": cand.commit, "base": q.base,
+                    "receipt": q.file.to_string_lossy(),
+                    "kind": match q.kind {
+                        ReceiptKind::Bare => "full",
+                        ReceiptKind::Card => "card",
+                    },
+                }));
+            }
         }
-        let (base, file) =
-            crate::card::ready_receipt::full_pass_receipt(project, &cand.commit).ok()?;
-        if !parent.starts_with(&base) {
-            return None;
-        }
-        used.push(json!({
-            "card": cand.item.name, "head": cand.commit, "base": base,
-            "receipt": file.to_string_lossy(),
-        }));
         parent = cand.commit.clone();
     }
-    (!used.is_empty()).then_some(used)
+    // REQ-2: a file two or more moving heads changed marks every join target whose selection
+    // names it as forced, receipts or not.
+    let mut seen: BTreeSet<&String> = BTreeSet::new();
+    let shared: Vec<&String> = files_of
+        .iter()
+        .flat_map(|files| files.iter())
+        .filter(|f| !seen.insert(f))
+        .collect();
+    if !shared.is_empty() {
+        let shared: Vec<String> = shared.into_iter().cloned().collect();
+        // Extend, never assign: the forced set already carries the targets the unqualified
+        // heads' REQ-3 extends collected, and the shared rule adds to it (C-974) — an
+        // assignment would wipe them and re-open the gap C-956 closed.
+        cov.forced
+            .extend(crate::check_affected::targets_of(join, &shared));
+    }
+    cov
+}
+
+/// The files `base..head` changes, as the same-file rule reads them (REQ-2); a range that cannot
+/// be read names no file.
+fn head_files(project: &Path, base: &str, head: &str) -> BTreeSet<String> {
+    landcore::changed_names(project, base, head)
+        .map(|text| {
+            text.split('\0')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The receipt of `cand` that qualifies (SPEC-20261210-land-delta REQ-1), read in landing order:
+/// first the bare full-run PASS receipt of the lane, whose base must be `parent` (the commit
+/// before it in the chain, the tip for the first) — today's qualification of
+/// SPEC-20261206-batch-landing-reuse REQ-15; then the card-set PASS receipt of the head, a
+/// `selection=card` line whose base is any ancestor of the head. Either way the line names no
+/// `delta=` word and the ledger's runner row confirms it (SPEC-20261206-batch-runner-row REQ-1).
+/// The second answer names a file that reads as a receipt but that the ledger does not confirm;
+/// the head is unqualified either way.
+fn receipt_of(
+    project: &Path,
+    home: &Path,
+    cand: &Candidate,
+    parent: &str,
+) -> (Option<Qualified>, Option<Value>) {
+    let head12 = short(&cand.commit);
+    let entry = |why| json!({"card": cand.item.name, "head": cand.commit, "why": why});
+    // The receipt's own line, when the file holds one that names no delta run.
+    let line_of = |file: &Path| -> Option<String> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let line = text.strip_suffix('\n').unwrap_or(text.as_str()).to_string();
+        (!delta_line(&line)).then_some(line)
+    };
+    let confirmed = |line: &str| super::runner_row::confirms(project, home, head12, line);
+    if let Ok((base, file)) = crate::card::ready_receipt::full_pass_receipt(project, &cand.commit) {
+        if parent.starts_with(&base) {
+            return match line_of(&file) {
+                Some(line) => match confirmed(&line) {
+                    Ok(()) => (
+                        Some(Qualified {
+                            kind: ReceiptKind::Bare,
+                            base,
+                            file,
+                        }),
+                        None,
+                    ),
+                    Err(why) => (None, Some(entry(why))),
+                },
+                None => (None, None),
+            };
+        }
+    }
+    let Ok((file, base)) = super::receipt::card_set_receipt(project, &cand.commit) else {
+        return (None, None);
+    };
+    // A card receipt is a `selection=card` line: a bare line that is no chain receipt either way
+    // is no card receipt.
+    let Some(line) = line_of(&file) else {
+        return (None, None);
+    };
+    if !line.split(' ').any(|w| w == "selection=card") {
+        return (None, None);
+    }
+    match confirmed(&line) {
+        Ok(()) => (
+            Some(Qualified {
+                kind: ReceiptKind::Card,
+                base,
+                file,
+            }),
+            None,
+        ),
+        Err(why) => (None, Some(entry(why))),
+    }
 }
 
 /// A head left out of the set for the estimate run (SPEC-20261206-batch-landing-reuse REQ-11): the
@@ -1326,6 +2158,8 @@ fn refused_by_landing(
             by: req.by,
             keep_open: false,
             audited: cand.joined.then_some(cand.item.head.as_str()),
+            check_cmd: None,
+            internal_join: false,
         };
         match super::land_preflight(project, home, &cand.item.name, &one, &parent, scans_covered) {
             Ok(_) => parent = cand.commit.clone(),
@@ -1357,10 +2191,11 @@ mod tests {
         assert!(matches!(opts.pick, crate::check_affected::Pick::Full));
     }
 
-    /// SPEC-20261124-card-select-batch-land REQ-24: the `Verify` section of `CLAUDE.md` and the
-    /// flow reference say that the READY receipt is the card set, that the wide set runs once per
-    /// batch in `card land-batch`, and that the full run every five landings stays. The texts are
-    /// compiled in, so the check reads no file at run time.
+    /// SPEC-20261124-card-select-batch-land REQ-24, SPEC-20261210-land-delta: the `Verify`
+    /// section of `CLAUDE.md` and the flow reference say that the READY receipt is the card set,
+    /// that the batch check in `card land-batch` runs only the delta the qualified card receipts
+    /// do not cover, and that the full set runs every Nth landing by `work_flow.full_set_every`.
+    /// The texts are compiled in, so the check reads no file at run time.
     #[test]
     fn the_verify_section_and_the_flow_reference_name_the_new_order() {
         let docs = [
@@ -1374,11 +2209,46 @@ mod tests {
             for needle in [
                 "check affected --card",
                 "card land-batch",
-                "every five landings",
+                "work_flow.full_set_every",
             ] {
                 assert!(text.contains(needle), "{file} does not say `{needle}`");
             }
         }
+    }
+
+    /// SPEC-20261211-land-workshop-boundary-world REQ-2, REQ-3: the guard sets a variable nobody
+    /// named and takes it out when it goes; a variable the caller named keeps its value and stays
+    /// after the guard. The names are the test's own, so no other test reads them.
+    #[test]
+    fn boundary_world_a_default_is_set_only_for_an_unnamed_variable_and_put_back() {
+        const FREE: &str = "MOAI_TEST_ENV_DEFAULT_FREE_C1003";
+        const NAMED: &str = "MOAI_TEST_ENV_DEFAULT_NAMED_C1003";
+        std::env::remove_var(FREE);
+        std::env::set_var(NAMED, "caller");
+        {
+            let _free = EnvDefault::unless_named(FREE, "given");
+            let _named = EnvDefault::unless_named(NAMED, "given");
+            assert_eq!(std::env::var(FREE).as_deref(), Ok("given"));
+            assert_eq!(std::env::var(NAMED).as_deref(), Ok("caller"));
+        }
+        assert!(
+            std::env::var_os(FREE).is_none(),
+            "the guard left its variable set"
+        );
+        assert_eq!(std::env::var(NAMED).as_deref(), Ok("caller"));
+        std::env::remove_var(NAMED);
+    }
+
+    /// REQ-1: the world folder is a folder of the primary checkout's `target/`, and the variable
+    /// is the one the boundary suite reads.
+    #[test]
+    fn boundary_world_names_the_variable_the_boundary_suite_reads() {
+        assert_eq!(BOUNDARY_WORLD_VAR, "MOAI_BOUNDARY_TEST_WORLD");
+        let suite = include_str!("../../../tests/hook_bash_boundary_cli.rs");
+        assert!(
+            suite.contains(&format!("\"{BOUNDARY_WORLD_VAR}\"")),
+            "the boundary suite no longer reads {BOUNDARY_WORLD_VAR}"
+        );
     }
 
     const OTHER: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1415,6 +2285,27 @@ mod tests {
         assert!(!full.contains("selection="), "{full}");
         assert!(receipt_covers(&full, LAST), "{full}");
         assert!(receipt_covers(&format!("{full}\n"), LAST));
+    }
+
+    /// SPEC-20261210-land-delta REQ-9: the summary of the batch's delta run names `delta=` and
+    /// covers nothing — the scans of a landing come only from a full join run. The word is read
+    /// as a failed step by the receipt readers too, so a delta line is no receipt of any kind.
+    #[test]
+    fn a_delta_summary_covers_nothing_and_is_no_receipt() {
+        use crate::check_affected::Pick;
+        let full = made(Pick::Full, LAST, true);
+        let delta = crate::check_flaky::with_words(&full, &["delta=3".to_string()]);
+        assert!(delta.contains(" delta=3 "), "{delta}");
+        assert!(delta.ends_with("result=PASS"), "{delta}");
+        assert!(!receipt_covers(&delta, LAST), "{delta}");
+        // The card-set receipt reader refuses the line the same way: the delta word is no step
+        // and no count the readers know.
+        assert!(
+            crate::card::ready_receipt::passed_run_base(&delta, LAST, true).is_err(),
+            "{delta}"
+        );
+        assert!(delta_line(&delta), "{delta}");
+        assert!(!delta_line(&full));
     }
 
     #[test]
@@ -1537,7 +2428,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path();
         let git = |args: &[&str]| {
-            let mut cmd = std::process::Command::new("git");
+            let mut cmd = std::process::Command::new(crate::program::resolve("git"));
             cmd.arg("-C").arg(project).args(args);
             crate::identity::scrub_git_env(&mut cmd);
             let out = cmd.output().unwrap();
@@ -1576,7 +2467,7 @@ mod tests {
     /// A throwaway repository with a lane registry that holds `entries` (file name and JSON text).
     fn registry(entries: &[(&str, String)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = std::process::Command::new(crate::program::resolve("git"));
         cmd.arg("-C")
             .arg(dir.path())
             .args(["init", "-q", "-b", "main"]);
@@ -1620,15 +2511,21 @@ mod tests {
             call(ok.path(), Some(LANE)).unwrap_err(),
             format!("{prefix}this session is not the session of the registered leader entry{tail}")
         );
-        // No entry: the command to type has a `--name` placeholder, because `session-register`
-        // refuses a call with no name.
-        let none_live = "no live leader entry in mode `leader` for this session is registered: \
-                         the leader window registers itself with \
-                         `moai session-register . --name <name> --mode leader` (`/moai leader`)";
+        // No entry: the command to type names the project's own leader name, because
+        // `session-register` refuses a call with no name and a placeholder would not run as
+        // printed (SPEC-20261208-leader-lease-renew-same-session REQ-3).
+        let none_live = |dir: &Path| {
+            format!(
+                "no live leader entry in mode `leader` for this session is registered: \
+                 the leader window registers itself with \
+                 `moai session-register . --name leader-{} --mode leader` (`/moai leader`)",
+                crate::session::project_names(dir).current
+            )
+        };
         let nobody = registry(&[]);
         assert_eq!(
             call(nobody.path(), Some(ME)).unwrap_err(),
-            format!("{prefix}{none_live}{tail}")
+            format!("{prefix}{}{tail}", none_live(nobody.path()))
         );
         // The entry of this session whose lease ended: the refusal says `expired`, when the lease
         // ended and the command that renews it with the entry's own name.
@@ -1641,16 +2538,16 @@ mod tests {
                  with `moai session-register . --name leader --mode leader` (`/moai leader`){tail}"
             )
         );
-        // An ended entry of another session is no entry of this one: the placeholder sentence.
+        // An ended entry of another session is no entry of this one: the sentence of no entry.
         let other_ended = registry(&[("leader.json", entry_text("leader", "leader", LANE, 100))]);
         assert_eq!(
             call(other_ended.path(), Some(ME)).unwrap_err(),
-            format!("{prefix}{none_live}{tail}")
+            format!("{prefix}{}{tail}", none_live(other_ended.path()))
         );
         let lane_mode = registry(&[("leader.json", entry_text("leader", "agent", ME, 1_000))]);
         assert_eq!(
             call(lane_mode.path(), Some(ME)).unwrap_err(),
-            format!("{prefix}{none_live}{tail}")
+            format!("{prefix}{}{tail}", none_live(lane_mode.path()))
         );
         // A registry that is a file, not a folder, cannot be read: a refusal, never a pass.
         let broken = registry(&[]);
@@ -1690,5 +2587,50 @@ mod tests {
         let dir = registry(&[]);
         let text = leader_reason(dir.path(), None, 500, "land-sync").unwrap_err();
         assert!(!text.contains("land-batch"), "{text}");
+    }
+
+    /// SPEC-20261210-land-join-private-worktree REQ-4: the copy of the cross-device fallback
+    /// takes the whole folder tree, and a run that left the workshop's folder empty-handed leaves
+    /// nothing behind.
+    #[test]
+    fn the_log_folder_copy_takes_folders_files_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("check-affected-x");
+        std::fs::create_dir_all(from.join("nested/deeper")).unwrap();
+        std::fs::write(from.join("06-test.log"), "the log\n").unwrap();
+        std::fs::write(
+            from.join("nested/deeper/summary.txt"),
+            "check-affected ...\n",
+        )
+        .unwrap();
+        let to = dir.path().join("kept-failed");
+        copy_tree(&from, &to).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(to.join("06-test.log")).unwrap(),
+            "the log\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.join("nested/deeper/summary.txt")).unwrap(),
+            "check-affected ...\n"
+        );
+        // A copy into an occupied name fails rather than mixing the two folders.
+        assert!(copy_tree(&from, &to.join("06-test.log")).is_err());
+        // A source that is not a folder fails; the note would name it.
+        assert!(copy_tree(&to.join("06-test.log"), &dir.path().join("nope")).is_err());
+    }
+
+    /// SPEC-20261210-land-join-private-worktree REQ-4: the cross-device test names exactly the
+    /// two errnos of a rename across devices, and no other error.
+    #[test]
+    fn the_cross_device_test_names_the_two_rename_errnos_only() {
+        for code in [18, 17] {
+            let e = std::io::Error::from_raw_os_error(code);
+            assert!(cross_device(&e), "errno {code} is a cross-device rename");
+        }
+        for code in [13, 2, 20, 21] {
+            let e = std::io::Error::from_raw_os_error(code);
+            assert!(!cross_device(&e), "errno {code} is not");
+        }
+        assert!(!cross_device(&std::io::Error::other("not an errno")));
     }
 }

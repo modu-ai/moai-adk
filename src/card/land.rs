@@ -26,11 +26,38 @@
 //!    so; the same call run again finds the candidate inside the tip, skips the move and closes
 //!    (or repeats the refusal).
 //!
+//! A head the tip does not hold on its first-parent line (stale) is judged for the join the tip
+//! and the head make (SPEC-20261209-land-join-shared-files): a conflicting or unjudgeable join
+//! keeps the `stale_base` refusal with its judgment; a clean join is made by the call itself —
+//! a merge commit whose first parent is the tip, named like the batch's join commits — wide
+//! checked in a private worktree of its own and landed in the same call, covered by the
+//! original head's PASS. Only the session of the registered leader entry joins; a tip that
+//! moved under the join refuses without a second join, and `--preflight` answers `would_land`
+//! naming the join it would land. The batch's landing joins its own heads before it calls, so
+//! a stale candidate of it keeps the refusal ([`batch::land_batch`]).
+//!
+//! A stale head whose merge with the tip conflicts gains the sanctioned two-call path
+//! (SPEC-20261210-land-join-shared-lander): `card land --resolve-tree <tree-ish>` — the
+//! registered leader only — reads the flag's tree, builds the resolution join with the same
+//! commit-tree plumbing (first parent the tip, second the head, tree the flag names, message
+//! the batch join form plus one fixed resolution line), wide checks the join in a private
+//! worktree and then refuses naming the join: an authored join lands only on a recorded PASS of
+//! its own, so a session that did not author the resolution records `card verdict --head <join>`
+//! and the leader lands it with `card land --head <join>` — today's on-tip path. A tree that
+//! does not qualify (not a tree object, the unmerged merge-tree result, a clean or unjudgeable
+//! join) refuses before anything is built, the preview answers the same refusal with no check
+//! run, and a call without the flag keeps the behavior above.
+//!
 //! The answer names `variants` (branches that differ from the integration branch's name only in
 //! letter case) and `profile_disagrees` (the profile's branch when it is not the recorded one).
 
 pub mod batch;
 pub mod check;
+/// `moai card land-queue`: the heads of the cards in review, grouped and landed through the batch.
+pub mod queue;
+/// The landing route of a head of tier 0 or 1 that lands on its card-set check with no verdict.
+pub mod receipt;
+pub mod runner_row;
 pub mod scans;
 pub mod sync;
 
@@ -71,6 +98,14 @@ pub struct LandRequest<'a> {
     /// two-parent candidate whose second parent is this head and whose tree is the clean merge of
     /// its parents qualifies.
     pub audited: Option<&'a str>,
+    /// The tests' seam for the wide check of an internal join (`MOAI_TEST_LAND_CHECK`, read by a
+    /// debug build only); `None` runs the wide `check affected` in this process
+    /// (SPEC-20261209-land-join-shared-files REQ-2, D-3). It says nothing about the join itself.
+    pub check_cmd: Option<&'a Path>,
+    /// Whether a stale head is joined internally (SPEC-20261209-land-join-shared-files): the
+    /// command's own call joins; the batch's landing joins its own heads before it calls, and a
+    /// stale candidate of it keeps today's refusal.
+    pub internal_join: bool,
 }
 
 /// The refusal of an `audited` head that the candidate is not a clean join of.
@@ -147,7 +182,12 @@ fn covering(
         return Ok(Covering::Own);
     };
     let ids: Vec<&str> = line.split_whitespace().collect();
-    if ids.len() != 3 || !events.iter().any(|e| e.head == ids[2]) {
+    // The second parent counts when the card has a verdict on it or, for a head on its card-set
+    // check (SPEC-20261207-lean-checks-auto-landing REQ-11), a READY note that names it.
+    if ids.len() != 3
+        || !(events.iter().any(|e| e.head == ids[2])
+            || receipt::ready_note_of(conn, card_id, ids[2])?.is_some())
+    {
         return Ok(Covering::Own);
     }
     let (first, second) = (ids[1], ids[2]);
@@ -199,6 +239,44 @@ fn unchanged(why: impl std::fmt::Display) -> String {
 /// A refusal about the state of the repository (a conflict, not a mistake in the call).
 fn conflict(why: impl std::fmt::Display) -> String {
     format!("card conflict in landing: {why}; nothing was changed")
+}
+
+/// The text of the `stale_base` refusal (SPEC-20261209-land-join-shared-files REQ-3): the tip is
+/// not on the head's first-parent line and `join` names what a merge of the tip and the head
+/// would make, as [`super::overlap::join_note`] words it.
+fn stale_base_refusal(head: &str, tip: &str, join: &str) -> String {
+    format!(
+        "stale_base: the integration tip {tip} is not on the first-parent line of {head}: \
+         a merge with the tip as its first parent passes — from a fresh worktree at the \
+         tip run `git merge --no-ff <head>`, then land that merge head ({join})"
+    )
+}
+
+/// The one fixed body line of a resolution join's message (REQ-12, D-4): a reader of the history
+/// must be able to tell a join that carries a hand-made conflict resolution from a clean join.
+const RESOLUTION_LINE: &str =
+    "Its tree holds a conflict resolution of the changes of its two parents, resolved by hand \
+     outside this command.";
+
+/// The tree object `value` names: its own id when `value` is a tree of this repository (REQ-8).
+/// A commit, a blob, a tag and a name git does not know each refuse — the flag's value must be a
+/// tree object itself, not something that peels to one.
+fn resolve_tree_object(project: &Path, value: &str) -> Result<String> {
+    let out = landcore::batch_check(project, &format!("{value}\n"))
+        .map_err(|why| unchanged(format!("--resolve-tree cannot be read ({why})")))?;
+    let line = String::from_utf8_lossy(&out.stdout);
+    let fields: Vec<&str> = line
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
+    match fields.as_slice() {
+        [id, "tree", ..] => Ok(id.to_string()),
+        _ => Err(unchanged(format!(
+            "--resolve-tree {value} is not a tree object of this repository"
+        ))),
+    }
 }
 
 fn card_id(reference: &str) -> Result<i64> {
@@ -276,7 +354,23 @@ fn no_pass_reason(would_refuse: Option<&Value>) -> String {
 
 /// `card land C-n`: see the module comment.
 pub fn land(project: &Path, home: &Path, reference: &str, req: &LandRequest<'_>) -> Result<Value> {
-    match land_inner(project, home, reference, req, None, false) {
+    land_with_resolve_tree(project, home, reference, req, None)
+}
+
+/// [`land`] with the flag's value of `--resolve-tree` (SPEC-20261210-land-join-shared-lander):
+/// `Some(tree)` joins a stale head whose merge with the integration tip conflicts from the tree
+/// the caller resolved; `None` is [`land`].
+// @cc:later the `--resolve-tree` argument of `Action::Land` lands in src/ops/card.rs through the
+// parent's line-lease: it parses the flag and calls this entry with the flag's value (and
+// `land_preview_with_resolve_tree` for `--preflight`); `None` is today's `card land`.
+pub fn land_with_resolve_tree(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    req: &LandRequest<'_>,
+    resolve_tree: Option<&str>,
+) -> Result<Value> {
+    match land_inner(project, home, reference, req, None, false, resolve_tree) {
         Ok(mut answer) => {
             warn_in_linked_worktree(&mut answer);
             Ok(answer)
@@ -388,7 +482,7 @@ pub fn land_in_batch(
     req: &LandRequest<'_>,
     scans_by_run: bool,
 ) -> Result<Value> {
-    land_inner(project, home, reference, req, None, scans_by_run)
+    land_inner(project, home, reference, req, None, scans_by_run, None)
 }
 
 /// Every refusal of [`land`] that comes before the first write, and nothing written: the batch asks
@@ -403,7 +497,15 @@ pub fn land_preflight(
     parent: &str,
     scans_by_run: bool,
 ) -> Result<Value> {
-    land_inner(project, home, reference, req, Some(parent), scans_by_run)
+    land_inner(
+        project,
+        home,
+        reference,
+        req,
+        Some(parent),
+        scans_by_run,
+        None,
+    )
 }
 
 /// `card land --preflight` (SPEC-20261206-land-preflight REQ-5, REQ-6): every refusal of [`land`]
@@ -417,6 +519,20 @@ pub fn land_preview(
     reference: &str,
     req: &LandRequest<'_>,
 ) -> Result<Value> {
+    land_preview_with_resolve_tree(project, home, reference, req, None)
+}
+
+/// [`land_preview`] with the flag's value of `--resolve-tree`
+/// (SPEC-20261210-land-join-shared-lander): a stale conflicting head is judged for the
+/// resolution join the flag's tree builds, and the preview answers the refusal the landing
+/// gives.
+pub fn land_preview_with_resolve_tree(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    req: &LandRequest<'_>,
+    resolve_tree: Option<&str>,
+) -> Result<Value> {
     let tip = landed::integration_branch(project)
         .and_then(|branch| landed::tip_of(project, &branch))
         .map_err(|why| {
@@ -424,7 +540,15 @@ pub fn land_preview(
                 "the integration tip cannot be read ({why})"
             )))
         })?;
-    match land_preflight(project, home, reference, req, &tip, false) {
+    match land_inner(
+        project,
+        home,
+        reference,
+        req,
+        Some(&tip),
+        false,
+        resolve_tree,
+    ) {
         Ok(mut answer) => {
             // A card that is already done with this head is answered as done by the landing, and
             // nothing would land: the preview says so instead of promising a landing.
@@ -449,6 +573,7 @@ fn land_inner(
     req: &LandRequest<'_>,
     preflight: Option<&str>,
     scans_by_run: bool,
+    resolve_tree: Option<&str>,
 ) -> Result<Value> {
     let card_id = card_id(reference)?;
     if req.by != LEADER_BY {
@@ -470,6 +595,15 @@ fn land_inner(
         if let Some(why) = audited_refusal(project, req.head, audited) {
             return Err(unchanged(why));
         }
+    }
+    // SPEC-20261210-land-join-shared-lander REQ-6, REQ-7: the gate of the resolution path, before
+    // the ledger is opened, so a refused caller writes nothing at all. Only the session of the
+    // registered leader entry resolves; the batch never carries the flag (D-3, D-5).
+    if resolve_tree.is_some() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        batch::leader_reason(project, req.session, now, "land")?;
     }
     let sql_err = |e: rusqlite::Error| LedgerError::from(e).to_string();
     let (id, mut ledger) = open_for_write(project, home)?;
@@ -565,6 +699,21 @@ fn land_inner(
         Containment::Inside | Containment::Outside => {}
     }
     let standing = landed::standing(project, req.head, &tip).map_err(unchanged)?;
+    // SPEC-20261210-land-join-shared-lander REQ-8: the flag runs only on the conflicting arm of
+    // the stale branch; a head the branch already holds or stands on refuses before anything is
+    // built.
+    if resolve_tree.is_some() && standing != Standing::Stale {
+        let place = match standing {
+            Standing::OnTip => "stands on the tip of",
+            _ => "is already held by",
+        };
+        return Err(unchanged(format!(
+            "--resolve-tree resolves a conflicting stale head only, and the head {} {place} the \
+             integration branch {branch}: there is no conflict to resolve, so land it without \
+             the flag",
+            req.head
+        )));
+    }
 
     // The criteria the verdicts hold open (SPEC-20261126-land-open-criteria): such a head lands as
     // a slice, whatever the criteria say, and no --met option goes with it. A verdict recorded
@@ -619,12 +768,275 @@ fn land_inner(
                 follow::plan(project, &full, &branch, &tip, req.head).map_err(conflict)?;
         }
         Standing::Stale => {
-            return Err(conflict(format!(
-                "stale_base: the integration tip {tip} is not on the first-parent line of {}: \
-                 a merge with the tip as its first parent passes — from a fresh worktree at the \
-                 tip run `git merge --no-ff <head>`, then land that merge head",
-                req.head
-            )))
+            // SPEC-20261209-land-join-shared-files: the refusal order of the stale branch, before
+            // any worktree is made and nothing written:
+            // 1. the batch's landing (internal_join false) keeps today's refusal: it joins its
+            //    own heads before it calls (REQ-9);
+            // 2. a re-entry that carries a built join (`audited` names the head it was joined
+            //    of) never builds a second join in the same call (REQ-4, D-6): a run of the same
+            //    call again joins on the new tip;
+            // 3. a conflicting or unjudgeable join keeps today's refusal with its judgment
+            //    (REQ-3);
+            // 4. a clean join lands only for the session of the registered leader entry
+            //    (REQ-5, REQ-6), is built (REQ-1, REQ-11), judged by the landing's read-only
+            //    refusals, wide checked in a private worktree (REQ-2, D-3) and landed by this
+            //    call (REQ-10).
+            if !req.internal_join {
+                let join = super::overlap::join_note(project, &tip, req.head);
+                return Err(conflict(stale_base_refusal(req.head, &tip, &join)));
+            }
+            if let Some(audited) = req.audited {
+                return Err(conflict(format!(
+                    "stale_base: the integration tip {tip} moved under the join of {audited} \
+                     that this call built, so it builds no second join: run the same call again \
+                     and it joins on the new tip"
+                )));
+            }
+            // Whether the join is clean, before any worktree is made for it
+            // (SPEC-20261209-card-overlap-merge-tree REQ-11).
+            let judgment = super::overlap::judge_merge(project, &tip, req.head);
+            // SPEC-20261210-land-join-shared-lander: the conflicting arm of the stale branch
+            // carries `--resolve-tree`. The refusal order of the resolution path — beside the
+            // join commit object nothing is written, and no ledger row, no ref move:
+            // 1. the tree qualifies (REQ-8): a tree object of this repository, never the
+            //    unmerged merge-tree result of the tip and the head, on a join that is neither
+            //    clean nor unjudgeable;
+            // 2. the join is built with the caller's tree (REQ-1), its message the batch join
+            //    form plus the one fixed resolution line (REQ-12);
+            // 3. the preview answers the refusal the landing gives (REQ-9, REQ-10);
+            // 4. the wide check runs in a private worktree (REQ-2); a failure refuses with its
+            //    result (REQ-3), a pass refuses naming the join: an authored join lands only on
+            //    a recorded PASS of its own (REQ-4), and the follow-up call `card land --head
+            //    <join>` is today's on-tip landing (REQ-5).
+            if let Some(tree) = resolve_tree {
+                let tree_id = resolve_tree_object(project, tree)?;
+                match &judgment {
+                    super::overlap::Merge::Clean => {
+                        return Err(unchanged(format!(
+                            "--resolve-tree names a resolution, but the join of {tip} and {} is \
+                             clean: there is nothing to resolve, so land it without the flag",
+                            req.head
+                        )));
+                    }
+                    super::overlap::Merge::Unjudged(why) => {
+                        return Err(unchanged(format!(
+                            "the merge of the integration tip {tip} and {} cannot be judged, so \
+                             no resolution join can be built ({why})",
+                            req.head
+                        )));
+                    }
+                    super::overlap::Merge::Conflict(_) => {}
+                }
+                let unmerged = match landcore::merge_tree(project, &tip, req.head) {
+                    Ok(out) if out.status.code() == Some(1) => String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
+                    Ok(_) => String::new(),
+                    Err(why) => {
+                        return Err(unchanged(format!(
+                            "join_failed: git merge-tree failed: {why}"
+                        )))
+                    }
+                };
+                if unmerged.is_empty() {
+                    return Err(unchanged(
+                        "join_failed: the unmerged merge-tree result cannot be read",
+                    ));
+                }
+                if tree_id == unmerged {
+                    return Err(unchanged(format!(
+                        "--resolve-tree {tree} is the unmerged merge-tree result of {tip} and \
+                         {}: it still holds the conflict markers, so resolve the conflicted \
+                         paths first",
+                        req.head
+                    )));
+                }
+                // The join commit: first parent the tip, second the head, the caller's tree,
+                // named like the batch's joins plus the one fixed resolution line
+                // (REQ-1, REQ-12).
+                let base_message =
+                    batch::join_message(project, req.session, &branch, spec.as_deref(), req.head);
+                let message =
+                    base_message.replacen("\n\n", &format!("\n\n{RESOLUTION_LINE}\n\n"), 1);
+                let join = landcore::commit_tree(project, &tree_id, &tip, req.head, &message)
+                    .map_err(|why| {
+                        unchanged(format!(
+                            "join_failed: the join commit cannot be made: {why}"
+                        ))
+                    })?
+                    .trim()
+                    .to_string();
+                // REQ-9, REQ-10: the preview answers the same refusal the landing gives — the
+                // join named, the own-verdict rule and the landing call — with no check run.
+                let refusal = refused(format!(
+                    "the resolution join {join} of the integration tip {tip} and {} is made and \
+                     not landed here: a join that holds a conflict resolution is authored work, \
+                     so it lands only on a recorded PASS verdict of its own; a session that did \
+                     not author the resolution records one with `card verdict --head {join}`, \
+                     then the landing call is `card land --head {join}`",
+                    req.head
+                ));
+                if preflight.is_some() {
+                    return Err(refusal);
+                }
+                // REQ-2: the wide check of the join, in a private worktree of its own, before
+                // any ledger row or ref move; REQ-3: a failure refuses with its result.
+                let run =
+                    batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+                if run.exit != 0 {
+                    return Err(unchanged(format!(
+                        "check_failed: the wide check exited {} on the resolution join {join}; \
+                         its log is {}",
+                        run.exit,
+                        run.log.display()
+                    )));
+                }
+                // REQ-4: the pass refuses naming the join; the follow-up call is REQ-5's, the
+                // landing of every on-tip head.
+                return Err(refusal);
+            }
+            if !matches!(judgment, super::overlap::Merge::Clean) {
+                let join = super::overlap::join_note(project, &tip, req.head);
+                return Err(conflict(stale_base_refusal(req.head, &tip, &join)));
+            }
+            // Only the session of the registered leader entry joins (REQ-5, REQ-6): the refusal
+            // comes before the join commit is built.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            batch::leader_reason(project, req.session, now, "land")?;
+            // The join commit: first parent the tip, second the head, the tree of the clean
+            // merge, named like the batch's join commits (REQ-1, REQ-11).
+            let tree = landcore::merge_tree_text(project, &tip, req.head)
+                .map_err(|why| unchanged(format!("join_failed: git merge-tree failed: {why}")))?
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if tree.is_empty() {
+                return Err(unchanged("join_failed: git merge-tree named no tree"));
+            }
+            let message =
+                batch::join_message(project, req.session, &branch, spec.as_deref(), req.head);
+            let join = landcore::commit_tree(project, &tree, &tip, req.head, &message)
+                .map_err(|why| {
+                    unchanged(format!(
+                        "join_failed: the join commit cannot be made: {why}"
+                    ))
+                })?
+                .trim()
+                .to_string();
+            // The landing's read-only refusals, judged with the join as the head and the original
+            // head as the audited one (the batch's order: judge before the check), so a candidate
+            // the landing refuses pays no wide check. The preview answers here: `would_land`
+            // naming the join (REQ-7), with no ref moved, no ledger write and no check run, and
+            // the refusals the landing would give now (SPEC-20261206-land-preflight).
+            let judged = land_inner(
+                project,
+                home,
+                reference,
+                &LandRequest {
+                    session: req.session,
+                    head: &join,
+                    met: req.met,
+                    generation: req.generation,
+                    by: req.by,
+                    keep_open: req.keep_open,
+                    audited: Some(req.head),
+                    check_cmd: req.check_cmd,
+                    internal_join: req.internal_join,
+                },
+                Some(&tip),
+                false,
+                None,
+            )?;
+            if preflight.is_some() {
+                let mut answer = judged;
+                answer["join"] = json!(join);
+                answer["join_of"] = json!(req.head);
+                return Ok(answer);
+            }
+            // Every refusal the landing makes without a write, judged with the join as the head
+            // and the original head as the audited one (the batch's order: judge before the
+            // check), so a candidate the landing refuses pays no wide check.
+            land_inner(
+                project,
+                home,
+                reference,
+                &LandRequest {
+                    session: req.session,
+                    head: &join,
+                    met: req.met,
+                    generation: req.generation,
+                    by: req.by,
+                    keep_open: req.keep_open,
+                    audited: Some(req.head),
+                    check_cmd: req.check_cmd,
+                    internal_join: req.internal_join,
+                },
+                Some(&tip),
+                false,
+                None,
+            )?;
+            // The wide check of the join, in a private worktree of its own (REQ-2, D-3): a check
+            // that refuses names its result and, when its log folder was kept, the folder beside
+            // the log line, before any ledger row or ref move
+            // (SPEC-20261210-land-join-private-worktree REQ-8, D-3).
+            let run =
+                batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+            if run.exit != 0 {
+                let kept = run
+                    .logs
+                    .as_ref()
+                    .map(|folder| format!("; its kept folder is {}", folder.display()))
+                    .unwrap_or_default();
+                return Err(unchanged(format!(
+                    "check_failed: the wide check exited {} on the join {join}; its log is \
+                     {}{kept}",
+                    run.exit,
+                    run.log.display()
+                )));
+            }
+            // The landing of the join itself: the move and the close are the code of every other
+            // step above, run by this call with the join as the head and the original head as
+            // the audited one. The scans the join's own wide run covered are covered (D-3); a
+            // tip that moved under the join is the refusal of the re-entry's stale branch.
+            let mut answer = land_inner(
+                project,
+                home,
+                reference,
+                &LandRequest {
+                    session: req.session,
+                    head: &join,
+                    met: req.met,
+                    generation: req.generation,
+                    by: req.by,
+                    keep_open: req.keep_open,
+                    audited: Some(req.head),
+                    check_cmd: req.check_cmd,
+                    internal_join: req.internal_join,
+                },
+                None,
+                run.scans_covered,
+                None,
+            )?;
+            // The answer names the join, the original head and the run record (REQ-10). A failed
+            // run never gets here: its refusal above names the kept failed-detail folder, so the
+            // record of a landed join is today's (SPEC-20261210-land-join-private-worktree REQ-8).
+            let record = json!({
+                "range": format!("{tip}..{join}"),
+                "exit": run.exit,
+                "log": run.log.to_string_lossy(),
+                "scans_covered": run.scans_covered,
+            });
+            answer["join"] = json!(join);
+            answer["join_of"] = json!(req.head);
+            answer["runs"] = json!([record]);
+            return Ok(answer);
         }
     }
     // A join candidate is landed from the commit it was made on: its first parent is the tip read
@@ -699,43 +1111,12 @@ fn land_inner(
     // (SPEC-20261124-land-closes-card REQ-4): `no_pass` for a head with no usable verdict, the
     // check's own code and reason for a FAIL or anything else it found. A slice (`--keep-open`)
     // goes on as the mode says. A held head asked to close needs that PASS too, so a hold lets
-    // through nothing that was refused before it, and it fills no criterion. Nothing has been
-    // written yet.
-    let met = if req.keep_open {
-        met
-    } else {
-        let Some(relied) = relied.as_ref() else {
-            return Err(unchanged(no_pass_reason(would_refuse.as_ref())));
-        };
-        let Some(event) = relied["event"].as_i64() else {
-            return Err(unchanged(
-                "no_pass: the verdict the landing relies on names no event, so it cannot be \
-                 cited as evidence",
-            ));
-        };
-        let line = format!("verdict event {event} PASS head {}", &verdict_head[..12]);
-        let mut filled = met;
-        if held.is_empty() {
-            for seq in &open {
-                if !filled.iter().any(|(named, _)| named == seq) {
-                    filled.push((*seq, line.clone()));
-                }
-            }
-        }
-        // The same checks again with the criteria filled, still before the first write.
-        workflow::finish_preflight(
-            ledger.conn(),
-            card_id,
-            req.session,
-            req.by,
-            &evidence,
-            &filled,
-            req.generation,
-            &held,
-        )
-        .map_err(finish_refusal)?;
-        filled
-    };
+    // through nothing that was refused before it. A verdict never marks a criterion met
+    // (C-833): an open criterion that no `--met` names stays open, the landing is only recorded
+    // and the answer lists `open_criteria`, as `card finish` does. Nothing has been written yet.
+    if !req.keep_open && relied.is_none() {
+        return Err(unchanged(no_pass_reason(would_refuse.as_ref())));
+    }
 
     // The scans the merge tree needs (SPEC-20261123-land-repo-scans): only a landing that moves the
     // branch asks for them; a head the branch already holds was judged when it moved (REQ-9).

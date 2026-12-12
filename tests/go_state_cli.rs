@@ -107,7 +107,7 @@ fn run_env(args: &[&str], envs: &[(&str, &str)]) -> Output {
     Command::new(EXE)
         .args(args)
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .envs(envs.iter().copied())
         .output()
@@ -293,27 +293,50 @@ fn a_worktreeinclude_that_copies_secrets_is_reported_and_left_alone() {
     assert!(!has(&plan(&Fx::new()), ".worktreeinclude"));
 }
 
+/// #2561: neither a manifest nor any Go marker — nothing is proven tool-made, so nothing
+/// moves and the dead-end answer stays (SPEC-20261210-v3-no-manifest leaves this case where
+/// it was; only a state with Go markers opens the route).
 #[test]
-fn without_a_valid_manifest_nothing_moves() {
-    for body in [
-        None,
-        Some("not json"),
-        Some(r#"{"version":"v3","files":[]}"#),
-    ] {
+fn without_a_manifest_or_markers_nothing_moves() {
+    let fx = Fx::new();
+    fx.write(".moai/config/a.yaml", "a\n");
+    let p = plan(&fx);
+    assert_eq!(p["items"], json!([]), "{p}");
+    assert!(
+        p["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("no usable Go manifest")),
+        "{p}"
+    );
+}
+
+/// SPEC-20261210-v3-no-manifest REQ-1: a `manifest.json` that is on disk but not usable is
+/// still Go state — `go_markers` counts the file itself — so the whole-folder route fires
+/// instead of the dead end.
+#[test]
+fn an_unusable_manifest_offers_the_whole_folder_route() {
+    for body in ["not json", r#"{"version":"v3","files":[]}"#] {
         let fx = Fx::new();
         fx.write(".moai/config/a.yaml", "a\n");
-        if let Some(b) = body {
-            fx.write(".moai/manifest.json", b);
-        }
+        fx.write(".moai/manifest.json", body);
         let p = plan(&fx);
-        assert_eq!(p["items"], json!([]), "{body:?}: {p}");
+        assert_eq!(
+            action(&p, ".moai"),
+            (
+                "move",
+                "no usable manifest: nothing is proven file by file, so the whole .moai/ moves \
+                 to the Go backup and a fresh .moai/ holds the user-data folders copied from it"
+            ),
+            "{body}: {p}"
+        );
         assert!(
-            p["warnings"]
-                .as_array()
+            p["warnings"].as_array().unwrap().iter().any(|w| w
+                .as_str()
                 .unwrap()
-                .iter()
-                .any(|w| w.as_str().unwrap().contains("no usable Go manifest")),
-            "{p}"
+                .contains("the plan moves the whole .moai/ folder to the Go backup")),
+            "{body}: {p}"
         );
     }
 }
@@ -639,7 +662,7 @@ fn a_failure_right_after_the_rename_puts_the_go_folder_back() {
             REF,
         ])
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .env("MOAI_TEST_FAULT", "go_state_after_rename")
         .output()
@@ -1955,7 +1978,7 @@ fn the_unrecorded_count_stops_at_its_entry_limit() {
         let out = Command::new(EXE)
             .args(["go-state-plan", fx.root.to_str().unwrap()])
             .clean_env()
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", common::git::path_env())
             .env("LC_ALL", "C")
             .env("MOAI_TEST_UNRECORDED_LIMIT", n)
             .output()
@@ -2033,7 +2056,7 @@ fn a_moai_folder_past_the_entry_limit_stays() {
     let out = Command::new(EXE)
         .args(["go-state-plan", fx.root.to_str().unwrap()])
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .env("MOAI_TEST_UNRECORDED_LIMIT", "2")
         .output()
@@ -2557,7 +2580,7 @@ fn an_earlier_root_move_failing_after_the_new_folder_leaves_nothing() {
             REF,
         ])
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .env("MOAI_TEST_FAULT", "go_state_legacy_after_mkdir")
         .output()
@@ -2581,7 +2604,7 @@ fn apply_with_fault(fx: &Fx, digest: &str, point: &str) -> Value {
             REF,
         ])
         .clean_env()
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", common::git::path_env())
         .env("LC_ALL", "C")
         .env("MOAI_TEST_FAULT", point)
         .output()

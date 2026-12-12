@@ -312,12 +312,14 @@ pub fn valid_lane(name: &str) -> bool {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let mut cmd = Command::new("git");
+    let mut cmd = Command::new(crate::program::resolve("git"));
     scrub_git_env(&mut cmd);
     let out = cmd
         .arg("--no-optional-locks")
         .arg("-C")
-        .arg(dir)
+        // The verbatim prefix `fs::canonicalize` answers on Windows is one git refuses
+        // as a command argument; a path without the prefix keeps its own bytes.
+        .arg(crate::identity::plain_of(dir))
         .args(args)
         .output()
         .ok()?;
@@ -543,7 +545,9 @@ pub fn check_full(
     let cwd_real = obs
         .session_cwd
         .as_ref()
-        .map(|c| c.path.canonicalize().unwrap_or_else(|_| c.path.clone()));
+        // Spelled plain: git lists `C:/…` on Windows, and the verbatim `\\?\C:\…` that
+        // `canonicalize` answers there never starts with it (C-986).
+        .map(|c| crate::install::canonical_plain(&c.path).unwrap_or_else(|_| c.path.clone()));
     let cwd = cwd_real.as_deref();
     if obs.session_cwd.is_none() {
         unknowns.push("no session_cwd observation: the session's own folder unchecked".into());

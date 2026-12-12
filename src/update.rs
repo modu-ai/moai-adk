@@ -35,12 +35,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The skill folders installed beside the moai skill (SPEC-20261122-html-report-install).
-pub mod extra_skill;
 /// The record one confirmed `moai update` leaves, with the written skill files read back (C-513).
 pub mod run_receipt;
 /// The name-switch script part of `moai update` (card C-33 S3, SPEC-20261119-update-switch-layer).
 pub mod switch;
+
+/// The Go `moai` first on PATH, stopped if it runs and moved aside
+/// (SPEC-20261207-v3-stop-and-update-aside).
+pub mod go_aside;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -218,7 +220,11 @@ fn walk_files(
 pub struct FilePlan {
     pub host: String,
     pub path: String,
-    /// create | update | unchanged | conflict | preserved | remove_blocked
+    /// create | update | unchanged | conflict | preserved | remove | remove_blocked
+    ///
+    /// `remove` (SPEC-20261207-update-output D-4) is a file we installed that the new package
+    /// dropped and whose bytes still equal the install record: a confirmed apply moves it into
+    /// the backup folder. `remove_blocked` is one we installed that was edited since.
     pub action: String,
     pub baseline_sha256: Option<String>,
     pub current_sha256: Option<String>,
@@ -317,7 +323,7 @@ pub struct ConflictReplace {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BackupBlocked {
-    /// `conflict-replace`, `adopt`, `backup-replace` or `flow-rule-removal`.
+    /// `conflict-replace`, `adopt`, `backup-replace`, `flow-rule-removal` or `remove-dropped`.
     pub step: String,
     /// Why the backup folder is unusable.
     pub reason: String,
@@ -335,6 +341,72 @@ fn conflict_files(files: &[FilePlan]) -> Vec<ConflictFile> {
                 new_sha256: f.new_sha256.clone()?,
             })
         })
+        .collect()
+}
+
+/// The offer of the agents layer or the rules layer for the conflicting files of one host
+/// (SPEC-20261207-update-conflict-replace REQ-1, REQ-2, REQ-8, REQ-10): the token binds the layer,
+/// the host and each file's path and both sha256 values. `offered` holds the files the layer found
+/// in conflict, as plain paths below the folder the backup reads them from. With no file nothing
+/// is offered; with a HOME that cannot take a backup the step is named instead of the offer.
+pub(crate) fn layer_conflict_offer(
+    layer: &str,
+    host: &str,
+    offered: Vec<ConflictFile>,
+    backup_root: &std::result::Result<PathBuf, String>,
+) -> (Option<ConflictReplace>, Option<BackupBlocked>) {
+    if offered.is_empty() {
+        return (None, None);
+    }
+    let root = match backup_root {
+        Ok(root) => root,
+        Err(why) => {
+            return (
+                None,
+                Some(BackupBlocked {
+                    step: "conflict-replace".into(),
+                    reason: why.clone(),
+                }),
+            )
+        }
+    };
+    let listing: String = offered
+        .iter()
+        .map(|f| format!("{}\t{}\t{}\n", f.path, f.current_sha256, f.new_sha256))
+        .collect();
+    let digest = sha256_hex(format!("{layer}\n{host}\n{listing}").as_bytes());
+    let hex = digest.strip_prefix("sha256:").unwrap_or(&digest);
+    let token = format!("conflict-replace:{layer}:{host}:{}", &hex[..16]);
+    let offer = ConflictReplace {
+        files: offered,
+        backup_root: root.to_string_lossy().into_owned(),
+        backup_layout: format!(
+            "<apply UTC>-{host}-{layer}-conflict/{ADOPT_MANIFEST} and <apply UTC>-{host}-{layer}-\
+             conflict/{ADOPT_FILES}/<path> (a copy of every replaced file, taken before any file \
+             is written; a second run in the same second uses <apply UTC>.2-{host}-{layer}-\
+             conflict)"
+        ),
+        apply_flag: format!("--confirm-conflict-replace {token}"),
+        confirm_token: token,
+    };
+    (Some(offer), None)
+}
+
+/// The conflict offers of the agents and the rules layer of a layer plan, in plan order.
+fn layer_offers<'a>(
+    agents: &'a crate::agent_install::Plan,
+    routing: &'a crate::home_routing::Plan,
+) -> Vec<&'a ConflictReplace> {
+    agents
+        .hosts
+        .iter()
+        .filter_map(|h| h.conflict_replace.as_ref())
+        .chain(
+            routing
+                .hosts
+                .iter()
+                .filter_map(|h| h.conflict_replace.as_ref()),
+        )
         .collect()
 }
 
@@ -1756,12 +1828,27 @@ pub fn plan_update_in(
                     continue;
                 }
                 let owned_here = owned.contains_key(rel);
+                // SPEC-20261207-update-output D-4: a file we applied that the new package
+                // dropped and that still has the bytes the install record owns is planned as
+                // `remove`: a confirmed apply moves it into the backup folder. An edited one
+                // stays `remove_blocked`; a HOME without a usable backup folder blocks them all.
+                let untouched = owned.get(rel) == Some(current_sha);
+                if owned_here && untouched {
+                    if let Err(why) = &backup_root {
+                        if !backup_blocked.iter().any(|b| b.step == "remove-dropped") {
+                            backup_blocked.push(BackupBlocked {
+                                step: "remove-dropped".into(),
+                                reason: why.clone(),
+                            });
+                        }
+                    }
+                }
                 files.push(FilePlan {
                     host: (*host).to_string(),
                     path: rel.clone(),
-                    action: if owned_here {
-                        // We applied it before and the new package dropped it: removal
-                        // would be needed, but RC1 never deletes (04-C decides).
+                    action: if owned_here && untouched && backup_root.is_ok() {
+                        "remove"
+                    } else if owned_here {
                         "remove_blocked"
                     } else {
                         "preserved"
@@ -1968,9 +2055,10 @@ pub fn installed_package_dir() -> Result<PathBuf> {
             Err("the installed skill package folder is a symlink; refused".into())
         }
         _ => Err(format!(
-            "no skill package installed with this binary (expected {}); use update-plan and \
-             update-apply with a package folder instead",
-            dir.display()
+            "no skill package installed with this binary (expected {}); install a whole version \
+             with `{}`, or use update-plan and update-apply with a package folder instead",
+            dir.display(),
+            crate::self_package::INSTALL_COMMAND
         )),
     }
 }
@@ -2028,16 +2116,13 @@ pub struct UserLayerPlan {
     /// The git-hook retire and install (SPEC-20261121-go-path-removal), confirmed apart like
     /// the switch part.
     pub git_hooks: crate::git_hooks::update::Layer,
-    /// The skill folders beside the moai skill (SPEC-20261122-html-report-install); bound into
-    /// `plan_digest`.
-    pub extra_skills: extra_skill::Layer,
     /// Agent, routing and style hosts left out because their skill copy is blocked.
     pub skipped: Vec<serde_json::Value>,
     /// Things the user should know that are no skipped write: a project setting that hides the
     /// style, and the `/status` pointer after a style write
     /// (SPEC-20261122-output-style-install-checks D-6). Read only and outside every digest.
     pub notices: Vec<serde_json::Value>,
-    /// One digest over the eight plan digests; the only value `--confirm` accepts.
+    /// One digest over the seven plan digests; the only value `--confirm` accepts.
     pub plan_digest: String,
     /// #2872 stage 2: the cleanup preview (`update_cleanup::plan`) from the same staged
     /// package, only when it archives something. Not part of `plan_digest`: only
@@ -2129,8 +2214,6 @@ fn user_layer_plan_in(
     // SPEC-20261126-guard-record-repoint REQ-9: one notice while the guard record is stale,
     // read-only and built after every digest, so it changes no digest and no token.
     notices.extend(repoint_notice(&cwd));
-    // SPEC-20261122-html-report-install: planned on its own, whatever the moai skill copy says.
-    let extra_skills = extra_skill::plan(home, package, allow_older)?;
     // One snapshot: what the agents and the section were rendered from is the staged package.
     if agents.package_digest != staged.digest
         || routing.package_digest != staged.digest
@@ -2146,7 +2229,6 @@ fn user_layer_plan_in(
             bin_names.plan_digest,
             hooks.plan_digest,
             style.plan_digest,
-            extra_skills.plan_digest,
             keys.plan_digest
         ]))
         .map_err(|_| "encode failed")?,
@@ -2166,7 +2248,6 @@ fn user_layer_plan_in(
         home: home_layer,
         switch: switch_layer,
         git_hooks: git_hooks_layer,
-        extra_skills,
         skipped,
         notices,
         plan_digest,
@@ -2497,6 +2578,7 @@ fn routing_part(
     hosts: &[&str],
     previewed: &crate::home_routing::Plan,
     permission: &str,
+    replace: &[String],
 ) -> Result<serde_json::Value> {
     let p = crate::home_routing::plan_for(home, package, hosts)?;
     if routing_recheck_moved(hosts, previewed, &p) {
@@ -2504,13 +2586,40 @@ fn routing_part(
             json!({"state": "refused", "reason": "the routing plan changed after the confirmed preview; nothing written"}),
         );
     }
-    crate::home_routing::apply_for(home, package, hosts, &p.plan_digest, permission)
+    crate::home_routing::apply_with_replace(
+        home,
+        package,
+        hosts,
+        &crate::home_routing::Options::default(),
+        &p.plan_digest,
+        permission,
+        replace,
+    )
 }
 
 /// Whether the agents part has something to confirm: a write, or a flat-file conflict the person
 /// can choose for (SPEC-20261124-update-flat-agent-ownership REQ-11).
 fn agents_write_anything(p: &crate::agent_install::Plan) -> bool {
     crate::agent_install::asks_anything(p)
+}
+
+/// Whether a confirmed routing host has a rules file in conflict that no confirmed token
+/// replaces: the apply leaves that file as it is.
+fn routing_conflict_left(p: &crate::home_routing::Plan, hosts: &[&str], tokens: &[String]) -> bool {
+    p.hosts
+        .iter()
+        .filter(|h| hosts.contains(&h.host.as_str()))
+        .any(|h| {
+            let conflicting = [&h.section, &h.flow]
+                .into_iter()
+                .flatten()
+                .any(|f| f.action == "conflict");
+            let replaced = h
+                .conflict_replace
+                .as_ref()
+                .is_some_and(|c| tokens.contains(&c.confirm_token));
+            conflicting && !replaced
+        })
 }
 
 fn routing_writes_anything(p: &crate::home_routing::Plan) -> bool {
@@ -2539,7 +2648,6 @@ fn routing_summary_file(h: &crate::home_routing::HostPlan) -> &str {
 pub fn layer_summary(p: &UserLayerPlan) -> String {
     let mut out = String::from("skills\n");
     out.push_str(&plan_summary(&p.skills));
-    out.push_str(&p.extra_skills.summary());
     out.push_str("agents\n");
     for h in &p.agents.hosts {
         let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -2652,6 +2760,7 @@ fn update_command_core(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_backup_replace: &[String],
     confirm_tidy: Option<&str>,
     tidy_pick: &[String],
     allow_older: bool,
@@ -2661,6 +2770,11 @@ fn update_command_core(
     if !confirm_conflict_replace.is_empty() && confirm.is_none() {
         return Err(
             "--confirm-conflict-replace is applied together with --confirm <plan digest>; nothing applied".into(),
+        );
+    }
+    if !confirm_backup_replace.is_empty() && confirm.is_none() {
+        return Err(
+            "--confirm-backup-replace is applied together with --confirm <plan digest>; nothing applied".into(),
         );
     }
     // SPEC-20261204-update-progress-tidy REQ-1: the first progress line, before the preview
@@ -2673,6 +2787,9 @@ fn update_command_core(
     )?;
     const PERMISSION: &str = "moai-cli update confirmation";
     crate::progress::note_msg(crate::ui_text::Msg::UpdatePackage, &[]);
+    // A binary that landed alone in its version folder lays out the package it carries first
+    // (SPEC-20261207-upgrade-path-v3 REQ-2); a link at a target is refused (REQ-3).
+    crate::self_package::ensure(home)?;
     let package = installed_package_dir()?;
     let agents_dir = installed_agents_dir()?;
     let staged = stage_package(&package)?;
@@ -2700,7 +2817,6 @@ fn update_command_core(
         || routing_writes_anything(&layer.routing)
         || crate::home_style::writes_anything(&layer.style)
         || layer.bin_names.writes()
-        || layer.extra_skills.writes()
         || layer.hooks.writes()
         || layer.keys.writes()
         // A pending git-hooks install is work too (SPEC-20261204-git-hooks-common-folder
@@ -2769,10 +2885,6 @@ fn update_command_core(
         if let Some(v) = execution_link_version(home) {
             out["installed_version"] = json!(v);
         }
-        // SPEC-20261122-html-report-install: only a release with another skill folder shows it.
-        if let Some(x) = layer.extra_skills.to_json() {
-            out["extra_skills"] = x;
-        }
         // #2871 I2 S3: only a HOME with legacy key files has a `keys` part.
         if !layer.keys.rows.is_empty() {
             out["keys"] = layer.keys.to_json();
@@ -2792,6 +2904,11 @@ fn update_command_core(
         // shows a `git_hooks` part.
         if let Some(g) = layer.git_hooks.to_json() {
             out["git_hooks"] = g.clone();
+        }
+        // SPEC-20261210-v3-mcp-entries D-3: only a HOME whose `.claude.json` names a `moai`
+        // server shows a read-only `go_mcp` part; it sits outside the plan and its digest.
+        if let Some(g) = crate::go_mcp::update_part(home) {
+            out["go_mcp"] = g;
         }
         if let Some(t) = &tidy {
             out["tidy"] = summarize_tidy_keeps(t);
@@ -2895,14 +3012,69 @@ fn update_command_core(
     if fresh.plan_digest != digest {
         return Err("stale or altered plan; re-preview required".into());
     }
+    // Every conflict replacement token must name an offer of this plan, in any layer, before the
+    // first write (SPEC-20261207-update-conflict-replace REQ-6). The skills apply takes the
+    // tokens of the skill hosts; the agents and the rules part take the ones of their layers.
+    let skill_offered = |t: &String| {
+        fresh.skills.hosts.iter().any(|h| {
+            h.conflict_replace
+                .as_ref()
+                .is_some_and(|c| &c.confirm_token == t)
+        })
+    };
+    let layer_tokens: Vec<String> = confirm_conflict_replace
+        .iter()
+        .filter(|t| {
+            layer_offers(&fresh.agents, &fresh.routing)
+                .iter()
+                .any(|c| &c.confirm_token == *t)
+        })
+        .cloned()
+        .collect();
+    let skill_tokens: Vec<String> = confirm_conflict_replace
+        .iter()
+        .filter(|t| skill_offered(t))
+        .cloned()
+        .collect();
+    if confirm_conflict_replace
+        .iter()
+        .any(|t| !skill_tokens.contains(t) && !layer_tokens.contains(t))
+    {
+        return Err(
+            "confirmation token does not match any conflict replacement in the plan; nothing written"
+                .into(),
+        );
+    }
+    // C-948: a backup-then-replace token must name an offer of this plan before the first
+    // write; the skills apply does the backup and the replace for its hosts.
+    let backup_tokens: Vec<String> = confirm_backup_replace
+        .iter()
+        .filter(|t| {
+            fresh.skills.hosts.iter().any(|h| {
+                h.backup_then_replace
+                    .as_ref()
+                    .is_some_and(|b| &b.confirm_token == *t)
+            })
+        })
+        .cloned()
+        .collect();
+    if confirm_backup_replace
+        .iter()
+        .any(|t| !backup_tokens.contains(t))
+    {
+        return Err(
+            "confirmation token does not match any backup-then-replace in the plan; nothing written"
+                .into(),
+        );
+    }
     let skills = apply_update_in(
         home,
         &staged,
         &fresh.skills,
         &fresh.skills.plan_digest,
         PERMISSION,
-        &[],
-        confirm_conflict_replace,
+        &backup_tokens,
+        &skill_tokens,
         allow_older,
     )?;
     let gate = gate_on_skills(&skills, &fresh);
@@ -2910,6 +3082,14 @@ fn update_command_core(
     skipped.extend(gate.skipped);
     let agent_hosts: Vec<&str> = gate.agents.iter().map(String::as_str).collect();
     let routing_hosts: Vec<&str> = gate.routing.iter().map(String::as_str).collect();
+    // SPEC-20261208-star-notice REQ-4: a rules file in conflict that no confirmed token replaces
+    // stays as it is and the applied result does not name it; the screen is told so it shows no
+    // closing notice.
+    crate::update_tux::set_left_in_place(routing_conflict_left(
+        &fresh.routing,
+        &routing_hosts,
+        &layer_tokens,
+    ));
     let style_hosts: Vec<&str> = gate.style.iter().map(String::as_str).collect();
     // From here the skills are written: every later part goes through `part`.
     let agents = part((|| {
@@ -2952,7 +3132,7 @@ fn update_command_core(
             }
             Vec::new()
         };
-        crate::agent_install::apply_with_choices(
+        crate::agent_install::apply_with_replace(
             home,
             &package,
             &agents_dir,
@@ -2960,12 +3140,19 @@ fn update_command_core(
             &p.plan_digest,
             PERMISSION,
             &chosen,
+            &layer_tokens,
         )
     })());
-    let routing =
-        part(test_fault("update_part_routing").and_then(|()| {
-            routing_part(home, &package, &routing_hosts, &fresh.routing, PERMISSION)
-        }));
+    let routing = part(test_fault("update_part_routing").and_then(|()| {
+        routing_part(
+            home,
+            &package,
+            &routing_hosts,
+            &fresh.routing,
+            PERMISSION,
+            &layer_tokens,
+        )
+    }));
     // #2875: the style, for the same confirmed hosts whose skill copy applied.
     let style = part((|| {
         test_fault("update_part_style")?;
@@ -3001,14 +3188,6 @@ fn update_command_core(
     ));
     // #2871 I2 S3: the vault import of a legacy key file; its plan was confirmed.
     let keys = part(crate::update_keys::apply(home, &fresh.keys, PERMISSION));
-    // SPEC-20261122-html-report-install: the skill folders beside the moai skill, on their own.
-    let extra_skills = part(extra_skill::apply(
-        home,
-        &package,
-        &fresh.extra_skills,
-        PERMISSION,
-        allow_older,
-    ));
     // #2540: `applied` says whether files were written, not only that the apply steps ran.
     let applied = keys["state"] == json!("applied")
         || matches!(skills["status"].as_str(), Some("applied" | "partial"))
@@ -3019,7 +3198,6 @@ fn update_command_core(
         || routing["state"] == json!("applied")
         || style["state"] == json!("applied")
         || bin_names["state"] == json!("applied")
-        || matches!(extra_skills["state"].as_str(), Some("applied" | "partial"))
         || matches!(hooks["state"].as_str(), Some("applied" | "partial"));
     // #2872 stage 2: the confirmed cleanup, after the layer; an error is reported beside it.
     let cleanup = cleanup.map(|t| part(run_cleanup(home, &staged, t, PERMISSION)));
@@ -3067,16 +3245,6 @@ fn update_command_core(
             "skills": "recovery-plan / recovery-apply for a moai skill host left pending",
         },
     });
-    if !fresh.extra_skills.parts.is_empty() {
-        out["extra_skills_result"] = extra_skills;
-        // `recovery-plan` reads only the moai skill's receipts: these parts undo their own
-        // failed apply, and a pending receipt's blocked reason gives the way out by hand.
-        out["revert"]["extra_skills"] = json!(
-            "none: a failed apply of a skill folder beside the moai skill removes the files it \
-             created and restores the ones it replaced; if that undo fails too, the part's \
-             reason names the pending receipt and the way out"
-        );
-    }
     if !fresh.keys.rows.is_empty() {
         out["revert"]["keys"] = json!(revert("keys-revert", &keys));
         out["keys_result"] = keys;
@@ -3186,6 +3354,7 @@ pub fn update_command(
         None,
         None,
         &[],
+        &[],
         None,
         &[],
         None,
@@ -3193,6 +3362,31 @@ pub fn update_command(
         process_home,
         ask,
     )
+}
+
+/// `moai update --confirm-go-aside <token>` (SPEC-20261207-v3-stop-and-update-aside REQ-11 to
+/// REQ-13): stops the processes that run the Go `moai` first on PATH (SIGTERM once, never
+/// anything else) and moves the file aside as `moai.v3-backup-<UTC>`. It runs alone: beside any
+/// other confirming flag it is refused before anything is read or written (`others` says one
+/// was given), and a token that is not the fresh preview's applies nothing. A plain yes at the
+/// terminal question never reaches this function.
+pub fn update_command_go_aside(token: &str, others: bool) -> Result<serde_json::Value> {
+    if others {
+        return Err(
+            "--confirm-go-aside runs alone and cannot be combined with another confirming flag; nothing changed"
+                .into(),
+        );
+    }
+    let cwd = std::env::current_dir().map_err(|_| "current directory unavailable")?;
+    let env = std::env::var("PATH").unwrap_or_default();
+    let layer = go_aside::plan_for(&env, &cwd);
+    go_aside::check_token(&layer, Some(token))?;
+    let r = go_aside::apply(&env, &cwd, token, &crate::audit::utc_now())?;
+    Ok(json!({
+        "mode": "go_aside",
+        "applied": r["state"] == json!("applied"),
+        "go_aside_result": r,
+    }))
 }
 
 /// [`update_command`] with the switch part (SPEC-20261119-update-switch-layer, ended by
@@ -3221,6 +3415,7 @@ pub fn update_command_switch(
         confirm_switch,
         confirm_git_hooks,
         &[],
+        &[],
         None,
         &[],
         revert_switch,
@@ -3232,7 +3427,9 @@ pub fn update_command_switch(
 
 /// [`update_command_switch`] with the conflict replacement tokens
 /// (SPEC-20261125-update-conflict-baseline revision 2): `confirm_conflict_replace` carries the
-/// `--confirm-conflict-replace` tokens, applied together with `confirm` only. `confirm_tidy` and
+/// `--confirm-conflict-replace` tokens, applied together with `confirm` only. `confirm_backup_replace`
+/// carries the `--confirm-backup-replace` tokens of an unmanaged skill folder (card C-948), applied
+/// together with `confirm` only. `confirm_tidy` and
 /// `tidy_pick` are the tidy flags (SPEC-20261128-home-tidy-update-step).
 #[allow(clippy::too_many_arguments)]
 pub fn update_command_full(
@@ -3243,6 +3440,7 @@ pub fn update_command_full(
     confirm_switch: Option<&str>,
     confirm_git_hooks: Option<&str>,
     confirm_conflict_replace: &[String],
+    confirm_backup_replace: &[String],
     confirm_tidy: Option<&str>,
     tidy_pick: &[String],
     revert_switch: Option<&str>,
@@ -3257,6 +3455,7 @@ pub fn update_command_full(
             || confirm_switch.is_some()
             || confirm_git_hooks.is_some()
             || !confirm_conflict_replace.is_empty()
+            || !confirm_backup_replace.is_empty()
             || confirm_tidy.is_some()
             || !tidy_pick.is_empty()
         {
@@ -3271,12 +3470,23 @@ pub fn update_command_full(
     // binary's notice has said what it had to; the pending marker goes (best effort), and
     // the next run prints no line. A refused combination above changed nothing.
     clear_installed_pending(home);
+    // SPEC-20261208-star-notice REQ-11: a run that draws screens takes the language of its
+    // closing notice from the settings it reads anyway; a run that prints the envelope sets none.
+    crate::update_tux::set_left_in_place(false);
+    crate::update_tux::set_notice_language(crate::update_tux::human().then(|| {
+        crate::update_tux::notice_language(
+            &|name| std::env::var(name).ok(),
+            &std::env::current_dir().unwrap_or_default(),
+            home,
+        )
+    }));
     let scripted = confirm.is_some()
         || confirm_cleanup.is_some()
         || confirm_home.is_some()
         || confirm_switch.is_some()
         || confirm_git_hooks.is_some()
         || !confirm_conflict_replace.is_empty()
+        || !confirm_backup_replace.is_empty()
         || confirm_tidy.is_some()
         || !tidy_pick.is_empty();
     let mut out = update_command_core(
@@ -3287,12 +3497,24 @@ pub fn update_command_full(
         confirm_switch,
         confirm_git_hooks,
         confirm_conflict_replace,
+        confirm_backup_replace,
         confirm_tidy,
         tidy_pick,
         allow_older,
         process_home,
         ask,
     )?;
+    // SPEC-20261207-v3-stop-and-update-aside REQ-10: a preview also names the Go `moai` first
+    // on PATH, the pids that run it and the name it would be moved to; the preview writes
+    // nothing and only `--confirm-go-aside <token>` applies the step.
+    if out["mode"] == json!("preview") {
+        if let Some(g) = std::env::current_dir()
+            .ok()
+            .and_then(|cwd| go_aside::plan(&cwd).to_json().cloned())
+        {
+            out["go_aside"] = g;
+        }
+    }
     // SPEC-20261205-plain-state-dir REQ-5: a confirmed update carries the earlier state folder
     // of the folder it runs in into `.moai`, after the apply; a preview moves nothing. A move
     // that stopped is reported beside the apply, which stays.
@@ -3362,7 +3584,6 @@ pub fn visible_change(out: &serde_json::Value) -> bool {
         || state("routing_result") == Some("applied")
         || state("style_result") == Some("applied")
         || state("bin_names_result") == Some("applied")
-        || matches!(state("extra_skills_result"), Some("applied" | "partial"))
         || matches!(state("hooks_result"), Some("applied" | "partial"))
 }
 
@@ -3400,7 +3621,7 @@ pub fn plan_writes_anything(plan: &UpdatePlan) -> bool {
                 || baseline_moves(h).next().is_some()
                 || h.files
                     .iter()
-                    .any(|f| f.action == "create" || f.action == "update"))
+                    .any(|f| matches!(f.action.as_str(), "create" | "update" | "remove")))
     })
 }
 
@@ -3642,7 +3863,11 @@ fn apply_update_in(
         let conflict_only = host_files.iter().any(|f| f.action == "conflict");
 
         let moves: Vec<&FilePlan> = baseline_moves(host_plan).collect();
-        if writes.is_empty() && host_plan.adopt.is_none() && moves.is_empty() {
+        // SPEC-20261207-update-output D-4: the files the new package dropped, moved into the
+        // backup folder after the writes.
+        let removes: Vec<&FilePlan> = host_files.iter().filter(|f| f.action == "remove").collect();
+        if writes.is_empty() && host_plan.adopt.is_none() && moves.is_empty() && removes.is_empty()
+        {
             // Nothing to write: report, never touch (REQ-04B-07 rerun; conflicts keep
             // the user bytes, REQ-04B-09).
             let status = if conflict_only {
@@ -3897,6 +4122,17 @@ fn apply_update_in(
                 return Err("a file changed during apply; run recovery-plan".into());
             }
         }
+        // SPEC-20261207-update-output REQ-5, REQ-8: the dropped files move into the backup
+        // folder; a file that changed or a backup folder that cannot be used leaves it in place.
+        let moved = if removes.is_empty() {
+            DroppedMove::default()
+        } else {
+            move_dropped(&canonical_home, host, &root, &removes, plan_digest)
+        };
+        for path in &moved.moved {
+            owned_now.remove(path);
+        }
+        published_anywhere |= !moved.moved.is_empty();
         // SPEC-20261126-keep-restore-backup REQ-1, REQ-2: the restore offer stays. Recovery
         // restores only when every file under the root has an entry with its bytes, so each owned
         // path this apply did not write gets one after the writes. Only the commit save carries
@@ -3936,11 +4172,25 @@ fn apply_update_in(
             .iter()
             .filter(|f| f.action != "create" && f.action != "update")
         {
-            all.push(file_result(f, false, None));
+            if f.action != "remove" {
+                all.push(file_result(f, false, None));
+            } else if moved.moved.contains(&f.path) {
+                all.push(file_result(f, true, None));
+            } else {
+                // Left in place: reported as the blocked removal it is, with the reason.
+                let mut left = f.clone();
+                left.action = "remove_blocked".into();
+                let why = moved
+                    .left
+                    .iter()
+                    .find(|(p, _)| p == &f.path)
+                    .map(|(_, why)| why.clone());
+                all.push(file_result(&left, false, why));
+            }
         }
         // A host whose receipt alone moved (REQ-1) wrote no file: it is unchanged, or a conflict
         // when files of it are in conflict.
-        let wrote = host_published > 0 || host_plan.adopt.is_some();
+        let wrote = host_published > 0 || host_plan.adopt.is_some() || !moved.moved.is_empty();
         any_conflict_only |= !wrote && conflict_only;
         outcomes.push(HostOutcome {
             host: host.to_string(),
@@ -3957,7 +4207,9 @@ fn apply_update_in(
             reload_required: reload.into(),
             reload_basis: basis,
             blocked_reason: None,
-            backup_dir: conflict_backup_dir.or(adopt_backup_dir),
+            backup_dir: conflict_backup_dir
+                .or(adopt_backup_dir)
+                .or(moved.backup_dir),
         });
     }
 
@@ -4049,7 +4301,7 @@ pub(crate) fn create_backup_dir(backups: &Path, stamp: &str, host: &str) -> Resu
 ///
 /// Revision 2 of SPEC-20261125-update-conflict-baseline takes the same copy (`kind` `conflict`,
 /// folder `<stamp>-<host>-conflict`) of the files a confirmed replacement overwrites.
-fn adopt_backup(
+pub(crate) fn adopt_backup(
     home: &Path,
     host: &str,
     root: &Path,
@@ -4075,7 +4327,9 @@ fn adopt_backup(
         }
         copies.push((a.path.clone(), bytes, file_mode(&meta)));
     }
-    if kind == "conflict" {
+    // The skill conflicts (`conflict`) and the agents and rules layers (`agents-conflict`,
+    // `routing-conflict`) share one fault point.
+    if kind.ends_with("conflict") {
         test_fault("conflict_backup_copy")?;
     }
     let backups = crate::home_root::backup_root(home)?;
@@ -4110,6 +4364,100 @@ fn adopt_backup(
         }
     }
     Ok(dir)
+}
+
+/// What a confirmed apply did with the files the new package dropped
+/// (SPEC-20261207-update-output D-4).
+#[derive(Default)]
+struct DroppedMove {
+    /// The paths moved into the backup folder: no longer on disk and no longer owned.
+    moved: Vec<String>,
+    /// The paths left in place, each with why.
+    left: Vec<(String, String)>,
+    /// The backup folder the moved files were copied into.
+    backup_dir: Option<String>,
+}
+
+/// SPEC-20261207-update-output REQ-5, REQ-6, REQ-8: moves each `remove` file of a host into a new
+/// `<stamp>-<host>-remove` folder under the HOME's `backups` (the copy and manifest of
+/// `adopt_backup`, each copy read back), and only then takes it off the skill folder. A file that
+/// is not a plain file, or whose bytes are not the plan's, stays where it is and is named in
+/// `left`; a backup folder that cannot be used leaves every file in place. Nothing is deleted
+/// without its verified copy, and an emptied folder inside the skill folder goes with its last
+/// file.
+fn move_dropped(
+    home: &Path,
+    host: &str,
+    root: &Path,
+    files: &[&FilePlan],
+    plan_digest: &str,
+) -> DroppedMove {
+    let mut out = DroppedMove::default();
+    let mut ready: Vec<AdoptFile> = Vec::new();
+    for f in files {
+        let target = root.join(&f.path);
+        let plain =
+            relative_ok(&f.path) && fs::symlink_metadata(&target).is_ok_and(|m| m.is_file());
+        let bytes = if plain {
+            read_opt(&target).ok().flatten()
+        } else {
+            None
+        };
+        match (bytes, &f.current_sha256) {
+            (Some(b), Some(want)) if &sha256_hex(&b) == want => ready.push(AdoptFile {
+                path: f.path.clone(),
+                sha256: want.clone(),
+                matched: "remove".into(),
+            }),
+            _ => out.left.push((
+                f.path.clone(),
+                "the file is not the one the plan saw; left in place".into(),
+            )),
+        }
+    }
+    if ready.is_empty() {
+        return out;
+    }
+    let dir = match adopt_backup(home, host, root, &ready, "remove", plan_digest) {
+        Ok(dir) => dir,
+        Err(why) => {
+            for a in ready {
+                out.left
+                    .push((a.path, format!("no backup folder: {why}; left in place")));
+            }
+            return out;
+        }
+    };
+    out.backup_dir = Some(dir.to_string_lossy().into_owned());
+    for a in ready {
+        let target = root.join(&a.path);
+        // Read again right before the file goes: it must still be the copied bytes.
+        let same = read_opt(&target)
+            .ok()
+            .flatten()
+            .is_some_and(|b| sha256_hex(&b) == a.sha256);
+        if !same {
+            out.left.push((
+                a.path,
+                "the file changed after its backup; left in place".into(),
+            ));
+            continue;
+        }
+        if let Err(e) = fs::remove_file(&target) {
+            out.left.push((a.path, format!("could not be moved: {e}")));
+            continue;
+        }
+        // A folder the move emptied goes too, never the skill folder itself.
+        let mut parent = target.parent().map(Path::to_path_buf);
+        while let Some(p) = parent {
+            if p == root || !p.starts_with(root) || fs::remove_dir(&p).is_err() {
+                break;
+            }
+            parent = p.parent().map(Path::to_path_buf);
+        }
+        out.moved.push(a.path);
+    }
+    out
 }
 
 /// #2483: one confirmed backup-then-replace. Order: fresh scan equal to the preview →
@@ -4734,6 +5082,7 @@ mod user_layer_tests {
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         };
         assert_eq!(
             routing_summary_file(&row(Some(section("linked")))),
@@ -4789,6 +5138,7 @@ mod user_layer_tests {
                 old_block: None,
                 legacy_flow: None,
                 backup_blocked: Vec::new(),
+                conflict_replace: None,
             }
         };
         let default_file = "/home/u/.claude/rules/moai.md";
@@ -5052,6 +5402,7 @@ mod routing_recheck_tests {
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
+            conflict_replace: None,
         }
     }
 
@@ -5153,12 +5504,12 @@ mod routing_recheck_tests {
             "conflict"
         );
         fs::remove_file(rules.join("moai.md")).unwrap();
-        let out = routing_part(&home, &pkg, &["claude"], &previewed, PERMISSION).unwrap();
+        let out = routing_part(&home, &pkg, &["claude"], &previewed, PERMISSION, &[]).unwrap();
         assert_eq!(out["state"], json!("refused"), "{out}");
         assert_eq!(fs::read_dir(&rules).unwrap().count(), 0, "{out}");
         // Control: the plan the preview saw is applied, so the refusal above is the re-check's.
         let fresh = crate::home_routing::plan_for(&home, &pkg, &["claude"]).unwrap();
-        let out = routing_part(&home, &pkg, &["claude"], &fresh, PERMISSION).unwrap();
+        let out = routing_part(&home, &pkg, &["claude"], &fresh, PERMISSION, &[]).unwrap();
         assert_eq!(out["state"], json!("applied"), "{out}");
         assert!(rules.join("moai.md").is_file());
     }

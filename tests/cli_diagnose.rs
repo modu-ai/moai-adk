@@ -47,8 +47,15 @@ fn ident_env(
         .unwrap_or(Value::Null);
     (out, v)
 }
+/// The real path of `p` in the spelling the product prints: on Windows `fs::canonicalize`
+/// answers the verbatim form (`\\?\C:\…`, `\\?\UNC\…`) and identity strips it; a unix path is
+/// unchanged.
 fn canon(p: &std::path::Path) -> String {
-    fs::canonicalize(p).unwrap().to_str().unwrap().to_string()
+    let real = fs::canonicalize(p).unwrap().to_str().unwrap().to_string();
+    if let Some(rest) = real.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    real.strip_prefix(r"\\?\").unwrap_or(&real).to_string()
 }
 fn committed_repo(dir: &std::path::Path) {
     git_in(dir, &["init", "-q", "-b", "main"]);
@@ -97,11 +104,11 @@ fn identity_primary_checkout() {
     assert_eq!(v["work_tree"], json!(canon(repo.path())));
     assert_eq!(
         v["project_state_root"],
-        json!(format!(
-            "{}/{}",
-            canon(repo.path()),
-            moai_cli::state_root::dir(repo.path())
-        ))
+        // Joined from components: the root is printed with the platform's separator.
+        json!(std::path::Path::new(&canon(repo.path()))
+            .join(moai_cli::state_root::dir(repo.path()))
+            .to_str()
+            .unwrap())
     );
     assert_eq!(
         v["home_state_root"],
@@ -151,7 +158,11 @@ fn identity_linked_worktree_shares_clone_id() {
     assert_eq!(linked["work_tree"], json!(canon(&wt)));
     assert_eq!(
         linked["project_state_root"],
-        json!(format!("{}/{}", canon(&wt), moai_cli::state_root::dir(&wt)))
+        // Joined from components: the root is printed with the platform's separator.
+        json!(std::path::Path::new(&canon(&wt))
+            .join(moai_cli::state_root::dir(&wt))
+            .to_str()
+            .unwrap())
     );
     assert_no_go_state(&linked);
 }

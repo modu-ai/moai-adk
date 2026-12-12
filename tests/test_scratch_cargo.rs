@@ -137,8 +137,12 @@ fn the_scan_names_the_file_and_line_of_a_direct_start() {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();
     }
+    // The scanner reports paths in the platform's shape; compare with `/` everywhere.
     assert_eq!(
-        violations(dir.path()),
+        violations(dir.path())
+            .iter()
+            .map(|v| v.replace('\\', "/"))
+            .collect::<Vec<_>>(),
         [
             "tests/a_name.rs:2",
             "tests/area/c_call.rs:3",

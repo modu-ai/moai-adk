@@ -47,6 +47,16 @@ fn dev_and_test_profiles_pin_line_tables_only() {
     }
 }
 
+/// A renamed or dropped sha2 dependency would leave its dev override silently unused.
+#[test]
+fn the_sha2_override_names_a_real_dependency() {
+    let dependencies = table(&manifest(), "[dependencies]").expect("Cargo.toml has [dependencies]");
+    assert!(
+        dependencies.lines().any(|line| line.starts_with("sha2 =")),
+        "sha2 is a dependency of this package"
+    );
+}
+
 #[test]
 fn dist_profile_and_sha2_override_stay_untouched() {
     let toml = manifest();

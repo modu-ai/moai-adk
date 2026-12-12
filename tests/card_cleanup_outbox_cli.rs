@@ -8,6 +8,9 @@
 //! second executor, a branch another worktree takes meanwhile) run through the library function
 //! with an `Options` value, so no test needs an environment variable that a parallel test could
 //! disturb.
+
+#![cfg(unix)]
+
 mod common;
 
 use common::home::TempHome;
@@ -304,11 +307,17 @@ impl World {
     /// parent and a lane commit as its second.
     fn candidate_now(&self) -> String {
         let base = self.integ();
+        // A number in the message keeps two candidates of one run apart: the same tree, parent,
+        // author and message within one second give the same commit, and a second landing would
+        // find that lane commit already inside the tip, so no commit of its range would carry
+        // the session trailer (C-873; a slower machine happened to make the seconds differ).
+        static CANDIDATES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = CANDIDATES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let lane = commit_with(
             &self.project,
             &self.head,
             &[&self.head],
-            &format!("the lane head\n\nMoai-Session: {S_A}:0123456789ab"),
+            &format!("the lane head {n}\n\nMoai-Session: {S_A}:0123456789ab"),
         );
         commit_with(
             &self.project,
@@ -1068,6 +1077,11 @@ fn ac3_a_worktree_under_the_preserved_place_stays_with_its_branch() {
 /// AC-4: after a settled request another executor run writes no event and moves no ref.
 #[test]
 fn ac4_a_second_run_after_a_settled_request_writes_nothing() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let wt = w.linked_worktree("wt-once");
     w.branch("lane/once");
@@ -1098,6 +1112,11 @@ fn ac4_a_second_run_after_a_settled_request_writes_nothing() {
 /// AC-5: two executors that start together on one request leave one claim and one result.
 #[test]
 fn ac5_two_executors_on_one_request_leave_one_claim_and_one_result() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("dup");
     // The close's own run took attempt 1 and gave the claim back.
@@ -1129,6 +1148,11 @@ fn ac5_two_executors_on_one_request_leave_one_claim_and_one_result() {
 /// next run, once the lease ended, deletes the branch and writes one result.
 #[test]
 fn ac5_a_run_that_stopped_after_the_worktree_step_is_finished_by_the_next() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("stop");
     w.release(&claimer);
@@ -1177,6 +1201,11 @@ fn ac5_a_run_that_stopped_after_the_worktree_step_is_finished_by_the_next() {
 /// card runs it once the claim is over.
 #[test]
 fn ac6_a_claimed_worktree_keeps_the_request_pending_until_a_later_close() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("claim");
     assert_eq!(w.events(&card, "cleanup.result"), 0);
@@ -1211,6 +1240,11 @@ fn ac6_a_claimed_worktree_keeps_the_request_pending_until_a_later_close() {
 /// until the cause is gone.
 #[test]
 fn ac6_a_git_failure_on_the_branch_delete_leaves_the_request_pending() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let wt = w.linked_worktree("wt-lock");
     w.branch("lane/lock");
@@ -1250,6 +1284,11 @@ fn ac6_a_git_failure_on_the_branch_delete_leaves_the_request_pending() {
 /// that worktree is not touched.
 #[test]
 fn ac7_a_branch_checked_out_after_the_worktree_step_is_kept() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("race");
     w.release(&claimer);
@@ -1281,6 +1320,11 @@ fn ac7_a_branch_checked_out_after_the_worktree_step_is_kept() {
 /// AC-7: a card that is no longer done in the ledger is skipped: nothing is removed.
 #[test]
 fn ac7_a_card_reopened_after_its_request_is_skipped() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, _claimer, wt, branch) = w.pending("reopen");
     let file = ledger::ledger_path(w.home.path(), "demo").unwrap();
@@ -1304,6 +1348,11 @@ fn ac7_a_card_reopened_after_its_request_is_skipped() {
 /// nothing, leaves the request pending, and the card stays closed.
 #[test]
 fn ac8_a_problem_of_the_executor_is_reported_and_the_card_stays_closed() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("noref");
     w.release(&claimer);
@@ -1507,6 +1556,11 @@ fn fu1_an_attempt_that_is_not_live_writes_nothing_and_the_newest_live_one_finish
 /// that names the attempt, writes no step and no result, and the next run settles the request.
 #[test]
 fn fu1_an_executor_whose_lease_ended_reports_lease_lost_and_the_next_run_settles() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("fu1-lost");
     w.release(&claimer);
@@ -1547,6 +1601,11 @@ fn fu1_an_executor_whose_lease_ended_reports_lease_lost_and_the_next_run_settles
 /// line from that run.
 #[test]
 fn fu1_a_lease_lost_answer_names_what_the_run_removed_and_the_ledger_gets_no_line() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, wt, branch) = w.pending("fu1-carry");
     w.release(&claimer);
@@ -1589,6 +1648,11 @@ fn fu1_a_lease_lost_answer_names_what_the_run_removed_and_the_ledger_gets_no_lin
 /// removal, so `wrote` stays false for it.
 #[test]
 fn fu1_a_lease_lost_answer_of_a_run_that_removed_nothing_says_so() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, _claimer, wt, branch) = w.pending("fu1-kept");
     // The claimer keeps its reservation: the worktree is held, nothing can be removed, and a lease
@@ -1610,6 +1674,11 @@ fn fu1_a_lease_lost_answer_of_a_run_that_removed_nothing_says_so() {
 /// line for it, and only for it.
 #[test]
 fn fu2_the_next_attempt_leaves_one_abandoned_line_for_a_run_that_died() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, _wt, _branch) = w.pending("fu2");
     w.release(&claimer);
@@ -1647,6 +1716,11 @@ fn fu2_the_next_attempt_leaves_one_abandoned_line_for_a_run_that_died() {
 /// its lease ended (it wrote nothing either way), so the `abandoned` line says both.
 #[test]
 fn fu2_the_abandoned_line_of_a_run_whose_lease_ended_does_not_claim_it_died() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     let (card, claimer, _wt, _branch) = w.pending("fu2-lost");
     w.release(&claimer);
@@ -1675,6 +1749,11 @@ fn fu2_the_abandoned_line_of_a_run_whose_lease_ended_does_not_claim_it_died() {
 /// FU-3 (REQ-5): the ref queue a run drains leaves one `queue` step per ref; no queue, no step.
 #[test]
 fn fu3_a_drained_ref_queue_leaves_one_step_per_ref() {
+    // The assertions below inspect outcomes, not the process table: the scan the in-process
+    // executor would run adds 0.7-6 s of real lsof per removal and reads nothing this test
+    // judges. (Per-test processes under nextest make this set_var safe; it is not safe under
+    // plain `cargo test`.)
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
     let w = World::new();
     w.branch("lane/fu3-keep");
     let (card, claimer, _wt, _branch) = w.pending("fu3");

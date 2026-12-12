@@ -124,6 +124,22 @@ pub(crate) fn log_spec_trailers(project: &Path, tip: &str, limit: usize) -> Raw 
     )
 }
 
+/// Hash and `Moai-Spec` trailers of each commit of `range` that is not a merge, in the format of
+/// [`log_spec_trailers`]. Git's own trailer parsing reads the values.
+pub(crate) fn log_range_spec_trailers(project: &Path, range: &str) -> Raw {
+    git(
+        project,
+        &[
+            "log",
+            "--no-merges",
+            "--format=%H%x1f%(trailers:key=Moai-Spec,valueonly,separator=%x1e)",
+            "--end-of-options",
+            range,
+            "--",
+        ],
+    )
+}
+
 /// Hash, parents and message of each commit of `range`.
 pub(crate) fn log_messages(project: &Path, range: &str) -> Text {
     git_text(project, &["log", "--format=%H%x1f%P%x1f%B%x1e", range])
@@ -141,6 +157,23 @@ pub(crate) fn changed_names(project: &Path, base: &str, head: &str) -> Text {
     git_text(
         project,
         &["diff", "--name-only", "--no-renames", "-z", base, head],
+    )
+}
+
+/// The unified diff from `base` to `head` with no context lines and no rename detection, the text
+/// the weakened-test scan reads.
+pub(crate) fn diff_text(project: &Path, base: &str, head: &str) -> Text {
+    git_text(
+        project,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-color",
+            "--no-renames",
+            "--unified=0",
+            base,
+            head,
+        ],
     )
 }
 
@@ -203,6 +236,23 @@ pub(crate) fn merge_tree(project: &Path, first: &str, second: &str) -> Raw {
     git(
         project,
         &["merge-tree", "--write-tree", "--no-messages", first, second],
+    )
+}
+
+/// The merge tree of `first` and `second` with the names of the conflicting files only, raw: exit
+/// 1 is a conflict, and the lines after the tree id up to the empty line are the file names
+/// (`card overlap`, SPEC-20261209-card-overlap-merge-tree REQ-4).
+pub(crate) fn merge_tree_names(project: &Path, first: &str, second: &str) -> Raw {
+    git(
+        project,
+        &[
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            first,
+            second,
+        ],
     )
 }
 

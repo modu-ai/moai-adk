@@ -45,6 +45,12 @@ impl Env {
             .args(args)
             .env("HOME", home)
             .env("TMPDIR", tmp)
+            // Windows' `std::env::temp_dir()` reads `TMP` and `TEMP`, never `TMPDIR`; without
+            // these the child's temporary directory stays the real one and a redirected
+            // `TMPDIR` admits what it must refuse. Unix reads only `TMPDIR`, so these change
+            // nothing there.
+            .env("TMP", tmp)
+            .env("TEMP", tmp)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -378,10 +384,12 @@ fn a_home_that_is_not_a_prepared_synthetic_home_is_refused() {
     // A marker with other bytes, or a link to a valid marker, is not the marker.
     fs::write(bare.join(SYNTHETIC_MARKER), b"something else\n").unwrap();
     assert_ne!(env.run(&["migrate-plan", s(&bare)], &req).0, 0);
+    // The marker with other bytes goes away on every platform, so the folder digest below is
+    // taken against the folder as it was; only the link case after it is Unix-only.
+    fs::remove_file(bare.join(SYNTHETIC_MARKER)).unwrap();
     #[cfg(unix)]
     {
         let good = env.home("good");
-        fs::remove_file(bare.join(SYNTHETIC_MARKER)).unwrap();
         std::os::unix::fs::symlink(good.join(SYNTHETIC_MARKER), bare.join(SYNTHETIC_MARKER))
             .unwrap();
         assert_ne!(env.run(&["migrate-plan", s(&bare)], &req).0, 0);

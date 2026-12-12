@@ -66,6 +66,9 @@ Project
   go-settings-plan                 Preview cleaning Go-era settings keys
   go-settings-apply                Clean Go-era settings keys
   go-settings-revert               Undo a Go-era settings clean-up
+  go-mcp-plan                      Preview retiring the v3 moai mcp-server entry
+  go-mcp-apply                     Retire the v3 moai mcp-server entry
+  go-mcp-revert                    Undo a v3 MCP entry retire
   agents-merge-plan                Preview merging AGENTS.local.md into CLAUDE.local.md
   agents-merge-apply               Merge AGENTS.local.md into CLAUDE.local.md
   agents-merge-revert              Undo an AGENTS.local.md merge
@@ -73,7 +76,7 @@ Project
   claude-md-apply                  Replace the old instruction files with new ones
   claude-md-revert                 Undo a replacement of the instruction files
 Update and move
-  update                           Update MoAI from the installed package
+  update                           Install or update the MoAI skill and agents
   go-state-plan                    Preview moving the Go-era .moai folder
   go-state-apply                   Move a previewed Go-era .moai folder
   go-state-revert-plan             Preview undoing a Go-era folder move
@@ -91,6 +94,7 @@ Update and move
   home-archive-revert              Undo the archiving of the earlier HOME state folder
   host-wake                        One wake through the host adapter
   star-ask                         The polite star ask
+  participation                    Show or change your improvement participation answer
   worktree-move-plan               Preview moving this clone's worktrees
   worktree-move-apply              Move the previewed worktrees
   update-plan                      Preview what update writes to host copies
@@ -127,11 +131,11 @@ Update and move
   home-style-apply                 Write a previewed output style into HOME
   home-style-revert                Undo one output style apply
 Keys
-  key-set                          Store a provider key in the vault
-  key-status                       Check a provider key without showing it
-  key-remove                       Remove a provider key from the vault
-  key-use                          Choose the named glm key of this project
-  key-which                        Say which glm key a launch from this folder uses
+  key-set                          Store a provider key
+  key-status                       Check a key without showing it
+  key-remove                       Remove a stored key
+  key-use                          Bind this project's GLM key, or a rotation of names
+  key-which                        Say which key a launch takes and the rotation's next pick
   key-list                         List the stored named glm keys and their bound projects
   key-helper                       Print the stored provider key for Claude Code
   key-import-plan                  Preview importing an old key file
@@ -140,8 +144,8 @@ Keys
   models-revert                    Undo the model settings one update saved
 Diagnose
   claude-doctor                    Check that Claude Code reads your own AGENTS.md
-  doctor                           Diagnose the moai layer of your Claude Code setup
-  install-inspect                  Show the installed MoAI binaries
+  doctor                           Check the MoAI part of your Claude Code setup
+  install-inspect                  Show the installed MoAI
   identity                         Show where a path sits in its clone
   worktree-report                  Report the space worktrees use
   optimize-plan                    Preview space that can be freed
@@ -191,6 +195,7 @@ Lane and leader
   usage-limit                      Report how close the usage limits are
   heavy-slot-acquire               Run a heavy command in a machine-wide slot
   heavy-slot-status                List the heavy-run slots held now
+  smoke                            Run the smoke harness in a temporary world
   goal-show                        Show the standing goal of this clone
   goal-plan                        Preview a change of the standing goal
   goal-apply                       Write a previewed change of the standing goal
@@ -211,6 +216,7 @@ Lane and leader
   audit-claim                      Reserve the audit of one pull request head
   audit-verdict-line               Print the verdict first line for the audited head
   audit-gate                       Decide whether a PR head has the audit its tier needs
+  check-guard                      Judge a pull request against the protected check list
   release-audit-summary            Gather a release range's verdicts into one PR comment
   trailers                         Print the identity trailers for a commit
   trailer-check                    Report commits with missing or malformed trailers
@@ -247,6 +253,7 @@ Checks
   parity-check                     Compare a template and its generated files
   plan-admit                       Admit a plan to a run
   run-verify                       Re-check a run's pinned verification
+  eval                             Run the tracked evaluation sets or score their findings
 Internal
   statusline                       Render the Claude Code status line
   hook-receipt                     Record one hook receipt line
@@ -299,12 +306,15 @@ Options:
                            among the names of the launcher's list that no other session on this
                            machine holds), the permission bypass unless `--permissions` is given,
                            and the first input `/moai agent`
-      --name <NAME>        Session name (none by default; `-l` names it `leader-<project name>`,
+  -n, --name <NAME>        Session name (none by default; `-l` names it `leader-<project name>`,
                            `-a` takes a name chosen at random among the free `agent-<english name>`;
                            with a role flag this name replaces those and is held on this machine the
-                           same way)
+                           same way). `-n` is the short form of `--name`; when one run spells a name
+                           with both spellings, both must spell the same one
       --model <MODEL>      Main model (default `opus`)
       --effort <EFFORT>    Effort (default `medium` on `cc` and `glm`)
+      --key <NAME>         Use the named glm key for this launch only, ignoring the project's bound
+                           list; the value is read from the vault, never printed
       --advisor [<MODEL>]  Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id);
                            `opus` when the model is left out. None by default, also with `-a`; the
                            user setting `launcher.advisor` can turn it on. May bill to usage credits
@@ -316,6 +326,15 @@ Options:
                            auto`), `glm` in the bypass (`--dangerously-skip-permissions`); the user
                            setting `launcher.role_access` sets `auto`, `full` or `prompt` for every
                            launch
+  -r, --resume [<ID>]      Continue an existing conversation instead of opening a new one: `-r <id>`
+                           (or `--resume <id>`) resumes that session by its id or name, bare
+                           `-r`/`--resume` opens the host's session picker. The mode, effort, key
+                           helper and permission flags of a new launch stay the same, the session
+                           keeps its name, and no first input is sent: the conversation already
+                           holds the role mode. With `-a`, give `--name` unless the value is the
+                           lane's `agent-` name: no new name is picked. Refused with `--continue`
+  -c, --continue           Continue the most recent conversation in the current directory
+                           (`--continue`). Same rules as `--resume`; refused with `--resume`
       --dry-run            Print the composed command as JSON instead of starting the host [aliases:
                            --print-command]
   -h, --help               Print help

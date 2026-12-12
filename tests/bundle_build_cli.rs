@@ -406,7 +406,7 @@ fn two_heads_make_one_branch_and_worktree_with_a_merge_commit_each() {
     assert_eq!(r["ok"], true, "{v}");
     assert_eq!(r["number"], 1);
     assert_eq!(r["rebuild"], "");
-    let branch = format!("m-flow/bundle-{DATE}-1");
+    let branch = format!("next-flow/bundle-{DATE}-1");
     assert_eq!(r["branch"], branch.as_str());
     let wt = w.worktree_of(1);
     assert_eq!(
@@ -458,6 +458,7 @@ fn heads_that_cannot_be_used_are_refused_before_anything_is_created() {
     let before = w.repo_state();
     let nothing_made = |w: &World| {
         assert_eq!(w.git(&["branch", "--list", "m-flow/*"]), "");
+        assert_eq!(w.git(&["branch", "--list", "next-flow/*"]), "");
         assert!(
             !w.home.path().join(".moai").join("worktrees").exists(),
             "no worktrees folder was made"
@@ -583,7 +584,7 @@ fn a_conflicting_head_is_dropped_and_named_and_the_rest_merge() {
     assert_eq!(v2["result"]["ok"], true, "{v2}");
     assert_eq!(
         v2["result"]["branch"],
-        format!("m-flow/bundle-{DATE}-2").as_str()
+        format!("next-flow/bundle-{DATE}-2").as_str()
     );
     // The same heads merged in the same order give the same tree (the commits differ in time).
     let pinned2 = v2["result"]["pinned"].as_str().unwrap();
@@ -642,6 +643,9 @@ fn the_number_is_the_lowest_unused_and_existing_names_are_never_touched() {
     let c = w.ready_card(&a);
     let name = |n: u32| format!("m-flow/bundle-{DATE}-{n}");
     // -1: a local branch; -2: an `origin` branch; -3: a folder; -4: a registered worktree.
+    // The seeds carry the old `m-flow/` name on purpose: those branches still count under the new
+    // prefix, and the created branch takes the new one (SPEC-20261209-next-flow-rename REQ-5).
+    let new_name = |n: u32| format!("next-flow/bundle-{DATE}-{n}");
     w.git(&["branch", &name(1), TIP]);
     w.git(&[
         "push",
@@ -668,7 +672,7 @@ fn the_number_is_the_lowest_unused_and_existing_names_are_never_touched() {
     let (v, code) = w.build(&[&c]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["result"]["number"], 5, "{v}");
-    assert_eq!(v["result"]["branch"], name(5).as_str());
+    assert_eq!(v["result"]["branch"], new_name(5).as_str());
     // Every earlier ref is byte-equal; the only new ref is the new branch.
     let refs_after = w.refs();
     for line in &refs_before {
@@ -677,7 +681,7 @@ fn the_number_is_the_lowest_unused_and_existing_names_are_never_touched() {
     assert_eq!(refs_after.len(), refs_before.len() + 1);
     assert!(refs_after
         .iter()
-        .any(|l| l.ends_with(&format!("refs/heads/{}", name(5)))));
+        .any(|l| l.ends_with(&format!("refs/heads/{}", new_name(5)))));
     assert!(w.worktree_of(3).is_dir(), "the folder of -3 is still there");
     assert!(w
         .git(&["worktree", "list", "--porcelain"])
@@ -687,6 +691,50 @@ fn the_number_is_the_lowest_unused_and_existing_names_are_never_touched() {
     assert_eq!(v2["result"]["number"], 6, "{v2}");
     // The folder of -3 was never written into: `remove_dir` succeeds only on an empty folder.
     fs::remove_dir(w.worktree_of(3)).expect("the folder of -3 is still empty");
+}
+
+/// SPEC-20261209-next-flow-rename AC-2 (REQ-5): the branch a new build creates is named
+/// `next-flow/bundle-<date>-<n>`.
+#[test]
+fn a_new_build_names_the_branch_next_flow_bundle_date_n() {
+    let w = World::new();
+    w.identity();
+    let a = w.head("spec/a", TIP, &[("notes/a.md", "a\n")], SPEC, &[1, 2], true);
+    let c = w.ready_card(&a);
+    let (v, code) = w.build(&[&c]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["result"]["number"], 1, "{v}");
+    assert_eq!(
+        v["result"]["branch"],
+        format!("next-flow/bundle-{DATE}-1").as_str(),
+        "{v}"
+    );
+}
+
+/// SPEC-20261209-next-flow-rename AC-2 (REQ-5): an old `m-flow/bundle-<date>-1` branch of the same
+/// date still takes its number: the search counts the old prefix, so the new branch is the next
+/// free number under `next-flow/`, and the old branch itself is never renamed or deleted.
+#[test]
+fn an_old_name_branch_of_the_same_date_still_takes_its_number() {
+    let w = World::new();
+    w.identity();
+    let tip = w.tip_sha();
+    w.git(&["branch", &format!("m-flow/bundle-{DATE}-1"), TIP]);
+    let a = w.head("spec/a", TIP, &[("notes/a.md", "a\n")], SPEC, &[1, 2], true);
+    let c = w.ready_card(&a);
+    let (v, code) = w.build(&[&c]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["result"]["number"], 2, "{v}");
+    assert_eq!(
+        v["result"]["branch"],
+        format!("next-flow/bundle-{DATE}-2").as_str(),
+        "{v}"
+    );
+    assert_eq!(
+        w.git(&["rev-parse", &format!("m-flow/bundle-{DATE}-1")]),
+        tip,
+        "the old branch did not move"
+    );
 }
 
 #[test]
@@ -822,7 +870,7 @@ fn a_date_that_is_not_a_date_is_refused_and_a_tag_head_is_the_commit() {
         assert_eq!(v["result"]["number"], n, "{d}: {v}");
         assert_eq!(
             v["result"]["branch"],
-            format!("m-flow/bundle-{d}-{n}").as_str(),
+            format!("next-flow/bundle-{d}-{n}").as_str(),
             "{v}"
         );
     }
@@ -984,7 +1032,7 @@ fn a_git_failure_after_creation_names_what_is_left_behind() {
     let (v, code) = w.build(&[&c]);
     assert_eq!(code, 1, "{v}");
     let m = v["error"]["message"].as_str().unwrap();
-    let branch = format!("m-flow/bundle-{DATE}-1");
+    let branch = format!("next-flow/bundle-{DATE}-1");
     assert!(m.contains("bundle build stopped"), "{m}");
     assert!(m.contains(&format!("the branch `{branch}`")), "{m}");
     assert!(m.contains("work-bundle-1"), "{m}");
@@ -1016,7 +1064,7 @@ fn build_changes_only_the_new_branch_and_worktree() {
     let new: Vec<&String> = after.iter().filter(|l| !refs.contains(l)).collect();
     assert_eq!(new.len(), 1, "{new:?}");
     assert!(
-        new[0].ends_with(&format!("refs/heads/m-flow/bundle-{DATE}-1")),
+        new[0].ends_with(&format!("refs/heads/next-flow/bundle-{DATE}-1")),
         "{new:?}"
     );
     assert_eq!(after.len(), refs.len() + 1, "no ref was removed or changed");

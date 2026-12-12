@@ -1,44 +1,41 @@
 ---
-title: 检查
-description: 挑出变更可能破坏的检查，运行它们，并记录通过的结果。
+title: 验证
+description: 不跑整个测试套件，只跑这次变更可能弄坏的那些检查，并把检查结果留在手上。
 sidebar:
   order: 5
-source_blob: "1cc6dd22ecf4fc4d07cf729367449d2f9519b26b"
+source_blob: "848e80c116a2f607b98a6f04d7c50057c707e0a4"
 ---
 
-变更之后，问题不是“整套测试过没过”，而是“这个范围会破坏什么”。`moai check affected <base>..<head>` 回答它：选出这个范围可能破坏的测试、扫描、`cargo fmt`、`git diff --check` 和 `cargo clippy`，在一个 heavy slot 下运行。结果是一份回执 — 每条命令连同其退出码 — 随变更一起走。
+变更之后把整个套件跑一遍很慢，而且"全部通过"回答的是错误的问题。问题是：**这个范围会弄坏什么**。一条命令只挑出它来跑：
 
-## check affected
-
-```mermaid
-flowchart TD
-    range["一个变更范围<br/>base..head"] --> pick["check affected 选出<br/>测试、扫描、fmt、diff check、clippy"]
-    pick --> slot["在一台机器范围<br/>的 slot 下运行"]
-    slot --> receipt["回执<br/>每条命令及其退出码"]
+```sh
+moai check affected <base>..<head>
 ```
 
-`moai check affected --list <range>` 只显示选择，不运行任何东西。`--card` 变体 `moai check affected --card <base>..<head>` 是递交所带的那个：它的回执就是卡片 READY 备注中引用的检查回执，每条命令连同其退出码。没有选中任何测试的运行是 `not_run`，绝不是通过 — `0 passed` 证明的是什么都没运行。
+## 检查结果
+
+`moai check affected <base>..<head>` 挑出这个范围可能弄坏的测试、扫描、`cargo fmt`、`git diff --check` 和 `cargo clippy`，在一个 heavy slot 里跑完。答案就是检查结果：一行摘要，载着每一步的退出码，以 `result=PASS` 或 `result=FAIL` 结尾，跟着变更加一起走。`--list` 只显示选择，什么都不跑。检出必须停在 head 上、没有已修改的被跟踪文件；某一步失败后，除非给 `--keep-going`，后面的步骤不会开始。
+
+## --card 变体
+
+`moai check affected --card <base>..<head>` 把集合缩到这个范围会改动或点名的目标 — 摘要行会写 `selection=card` — 而提交带的就是这次运行的检查结果。裸命令跑全量集合，不是每张卡片一次，而是每次落地批次一次。`--lane` 运行是更窄的子集，不能当作 READY 笔记的检查结果。摘要写在构建文件夹 `check-affected-<head12>` 之下的 `summary.txt`。没有 `Cargo.toml` 也没有声明检查的仓库，得到的是 `result=not_run` — 绝不是 `PASS` — 并以退出码 1 结束。
 
 ## heavy slot
 
-重型命令在一个**全机 slot**（一把锁，让机器上所有会话同一时间只跑一个重型作业）中运行，因此并行会话不会挤垮这台机器：`moai heavy-slot-acquire --name <lane> --max <n> -- <command>` 取得一个 slot 并在其中运行命令，`moai heavy-slot-status` 列出当前持有的 slot。
+重活从整台机器共有的几个 slot 里占一个，让并行会话不至于把这台机器踩烂。上限来自 slot 文件夹里的 `limits.json`：默认 3 个 slot、最少 50 GB 空闲磁盘、时限 3600 秒 — 超时的运行连同它的进程组被结束，wrapper 以 124 退出。旗标只能把上限调低，不能调高。`moai heavy-slot-acquire --name <lane> -- <命令>` 等到一个 slot 后在里面跑命令；`moai heavy-slot-status` 列出现在被占的 slot、负载和空闲磁盘。
 
 ## 项目声明的检查
 
-`moai project-check` 运行项目自己声明的命令 — 项目 profile 的检查清单，而不是对项目的猜测。检查首先来自项目自己的声明（一个 CI 步骤、一个清单脚本、一个 Makefile 目标、它的 `CLAUDE.md`）；机器上缺失的已配置工具报告为 `blocked`，绝不被悄悄跳过。
+`moai project-check` 按声明顺序运行项目档案里保存的检查命令。前面一步失败了，每一步照样跑完，答案以一行摘要收尾，`result=PASS` 或 `result=FAIL`。没有声明检查的项目会被连解释一起拒绝。
 
-## 复查一次运行与全仓库扫描
+## 重验、全仓扫描、flaky
 
-`moai run-verify` 复查一次运行所固定的验证：把那次运行记录的确切检查再跑一遍，而不是轻信早先的记录。`moai repo-scans --refs <tip> HEAD` 列出一次合并必须运行的全仓库扫描测试 — 读取整棵树的扫描，任何单张卡片的范围选择都选不中它们，因此落地一侧点名要求它们。
-
-## 不稳定测试
-
-`moai flake-classify` 从两份 CI 日志 — 同一 head 的两次运行 — 归类不稳定（flaky）测试。重跑变绿不是修复；它是归类工作的证据。`moai flake-record` 把归类出的不稳定测试记录到它们的 issue 上，让 flake 在测试所在之处被跟踪。
+`moai run-verify` 把某次运行钉住的验证命令再跑一遍、返回检查结果，而不是相信早前的记录。`moai repo-scans --refs <tip> <head>` 列出合并前必须先跑的全仓扫描测试 — 读整棵树、任何一张卡片的范围选择都捞不到的那些扫描。`moai flake-classify` 从两份 CI 日志里分类 flaky 测试：先失败后通过的是 flaky，两次都失败是仍然失败，后一份日志里没有的也会列出。变绿的重新运行不是修复。`moai flake-record` 在追踪每个 flaky 测试的 issue 上留言，没有开着的就建一个 `[flake] <测试>`，这些写入要收取操作者的 permission reference。
 
 ## 模板与成本
 
-`moai parity-check` 比较模板与它的生成文件：当生成器的输出偏离模板时，点名差距而不是把它藏起来。`moai cost-report` 汇总运行回执的成本条目，让一个批次的验证成本成为从回执里读出的数字，而不是一种感觉。
+`moai parity-check` 点名模板和生成文件之间的漂移。`moai cost-report` 把运行检查结果里的成本项加总。
 
-## 接下来该看哪里
+## 接下来
 
-本页产出的回执就是递交所带的东西 — [卡片](/zh/workflow/cards/)说明它在哪里被引用，[评审与合并](/zh/workflow/review-and-merge/)是读取它的审计。
+[Cards](/workflow/cards/) 是检查结果被引用的地方；[Review and merge](/workflow/review-and-merge/) 是读它的那场评审。

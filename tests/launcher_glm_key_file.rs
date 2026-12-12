@@ -202,6 +202,7 @@ fn the_variable_wins_and_the_legacy_file_is_not_touched() {
     assert_eq!(
         v["env_keys"],
         json!([
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_BASE_URL",
             "API_TIMEOUT_MS",
             "ANTHROPIC_DEFAULT_OPUS_MODEL",
@@ -210,7 +211,6 @@ fn the_variable_wins_and_the_legacy_file_is_not_touched() {
             "ANTHROPIC_DEFAULT_FABLE_MODEL",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
             "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
             "ANTHROPIC_AUTH_TOKEN",
             "Z_AI_API_KEY"
         ])
@@ -235,7 +235,7 @@ fn host_token(home: &Path, env_token: Option<&str>) -> String {
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     let out = launcher(home, env_token)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+        .env("PATH", common::git::path_env_with(&[bin.path()]))
         .args(["glm"])
         .output()
         .unwrap();
