@@ -1474,6 +1474,8 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
     )?;
     let flow = load(file, text)?;
     is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
+    // The artifact steps the reusable check workflow holds: (job, the step).
+    let mut artifact_steps: Vec<(&str, &Yaml)> = Vec::new();
     for (job_id, job) in map_at(file, &flow, "jobs")? {
         need(
             job.get("secrets").is_none(),
@@ -1483,9 +1485,11 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
         for step in job_steps(file, job)? {
             // The reusable check workflow keeps the counts of a test bucket as a one-day artifact
             // and reads them back in its tally job (SPEC-20261212-release-ci-time): those two
-            // pinned uses are the only uploads and downloads it may hold.
+            // pinned uses are the only uploads and downloads it may hold, and what each does is
+            // pinned below (SPEC-20261212-review-followups).
             let uses = uses_of(step);
             let uses = if file == CANDIDATE_TARGET && CHECK_ARTIFACT_USES.contains(&uses) {
+                artifact_steps.push((job_id.as_str(), step));
                 ""
             } else {
                 uses
@@ -1517,6 +1521,31 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
                 )?;
             }
         }
+    }
+    if file == CANDIDATE_TARGET {
+        let (uploads, downloads): (Vec<_>, Vec<_>) = artifact_steps
+            .iter()
+            .partition(|(_, step)| uses_of(step).starts_with("actions/upload-artifact@"));
+        need(
+            uploads.len() == 1 && downloads.len() == 1,
+            file,
+            format!(
+                "{} uploads and {} downloads, not one of each",
+                uploads.len(),
+                downloads.len()
+            ),
+        )?;
+        let (upload_job, upload) = uploads[0];
+        let (download_job, download) = downloads[0];
+        need(
+            upload_job == "check" && download_job == "tally",
+            file,
+            format!("the upload is in job `{upload_job}` and the download in `{download_job}`, not `check` and `tally`"),
+        )?;
+        is_text(file, upload, "with.path", "bucket-record/")?;
+        is(file, upload, "with.retention-days", &Yaml::Int(1))?;
+        is_text(file, upload, "with.if-no-files-found", "error")?;
+        is_text(file, download, "with.path", "records")?;
     }
     Ok(())
 }
@@ -1559,6 +1588,33 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1".to_string(),
             "actions/upload-artifact@3d3c42e5aac5ba805825da76410c181273ba90b1".to_string(),
             "holds `upload-artifact`".to_string(),
+        ),
+        // What the two allowed artifact steps do is pinned (SPEC-20261212-review-followups).
+        (
+            "path: bucket-record/".to_string(),
+            "path: elsewhere/".to_string(),
+            "`with.path` is Str(\"elsewhere/\")".to_string(),
+        ),
+        (
+            "retention-days: 1".to_string(),
+            "retention-days: 30".to_string(),
+            "`with.retention-days` is Int(30)".to_string(),
+        ),
+        (
+            "if-no-files-found: error".to_string(),
+            "if-no-files-found: ignore".to_string(),
+            "`with.if-no-files-found` is Str(\"ignore\")".to_string(),
+        ),
+        (
+            "path: records".to_string(),
+            "path: /tmp/records".to_string(),
+            "`with.path` is Str(\"/tmp/records\")".to_string(),
+        ),
+        // A second upload in place of the download: two uploads and no download.
+        (
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333".to_string(),
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9".to_string(),
+            "2 uploads and 0 downloads".to_string(),
         ),
     ];
     for word in [
