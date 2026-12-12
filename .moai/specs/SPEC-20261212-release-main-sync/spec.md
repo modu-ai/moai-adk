@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-release-main-sync
 title: "릴리스 뒤 동기화: origin/main을 NeXT에 기록만 합치고 절차에 넣기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(C-1034 SPEC 승인, 2026-12-12 20:00 KST; 리더 USER-DECISION 노트, 결정 로그 272행)", digest: "sha256:4416874e152fd80415d0ca207ea616adc7ffae55a15adfa2adbfe94f3c7a4b23"}
 ---
 
 # 릴리스 뒤 동기화: origin/main을 NeXT에 기록만 합치고 절차에 넣기
@@ -70,4 +71,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(not yet)
+- 절차: `skills/moai/references/flows/landing-release.md`에 "Record main in the integration branch after the release" 절을 더했어요. `origin/main`을 가져와 릴리스 PR의 머지 커밋을 읽어 확인하고, 통합 팁에서 딴 worktree에서 `git merge --no-ff --no-commit origin/main`을 하고, `git diff HEAD --stat`가 비어야 커밋하며(출력이 있으면 멈추고 보고), 작성자가 아닌 세션이 리뷰한 뒤 배치로 랜딩해요. 로컬 `main`은 쓰지 않고 `origin/main`만 써요. 소스 매니페스트의 문서 sha256을 `11f4178b…`로 바꿨고 `source_manifest_covers_every_package_file`가 통과해요.
+- 이번 릴리스의 합침: 이 브랜치의 마지막 커밋이 `origin/main`(`0096c948be`)을 합치는 머지 커밋이고, 첫 부모와 트리가 같아요(`git diff HEAD^1 HEAD --stat` 0줄).
+- 열린 질문 Q1(`moai` 명령으로 자동화)은 기본값(문서 단계)으로 남아요.
+- 한계: GitHub 쪽 PR #3243의 상태는 읽지 않았고 `origin/main` 팁만 `git fetch`로 읽었어요.
