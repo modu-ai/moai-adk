@@ -84,10 +84,13 @@ pub struct ContextReading {
 }
 
 /// The `CW` percentage (SPEC-20261122-statusline-limits REQ-2, D-1): `used_percentage` as the
-/// host gives it; when it is null, the input tokens of `current_usage` over the window size, else
-/// `used` over `total` of an older host — rescaled by nothing. `size_override` is the GLM / env
-/// override of the window size (0 = none). `None` when the window names none of them, so the
-/// line says `CW n/a`, never a guessed zero.
+/// host gives it, which counts against the auto-compact window since Claude Code 2.1.336 (C-1033);
+/// when it is null, the input tokens of `current_usage` over the window size, else `used` over
+/// `total` of an older host — rescaled by nothing. `size_override` is the window the fallback
+/// counts against when this line can see it: the statusline size override, the
+/// `CLAUDE_CODE_AUTO_COMPACT_WINDOW` window or the GLM table (0 = none, then the host's
+/// `context_window_size`). `None` when the window names none of them, so the line says `CW n/a`,
+/// never a guessed zero.
 pub fn context_percent(cw: Option<ContextReading>, size_override: i64) -> Option<f64> {
     let cw = cw?;
     if let Some(pct) = cw.used_percentage {
