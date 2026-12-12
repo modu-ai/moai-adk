@@ -423,11 +423,48 @@ fn cached_identity_digest(path: &Path) -> Option<String> {
 /// captured before the hash and re-verified after it, and a changed key leaves nothing
 /// cached — the digest value is returned exactly as before the cache existed.
 fn fresh_identity_digest(path: &Path) -> Result<String> {
+    fresh_identity_digest_with(path, coarse_mtime_window())
+}
+
+/// How far an mtime must lie behind the moment a hash began for the cache to trust it: the
+/// coarse clock a Windows file system stamps files with ticks about every 16 ms, so a file
+/// rewritten in place inside one tick keeps its size and its mtime and nothing else in the key
+/// tells it from the file that was hashed (the file index of an in-place rewrite is the same).
+/// Four ticks leave a margin. Unix stamps and compares at full resolution and keeps the inode
+/// proof, so its window is zero and its behavior is as before.
+const COARSE_MTIME_WINDOW: Duration = Duration::from_millis(64);
+
+/// The window this platform needs ([`COARSE_MTIME_WINDOW`] on Windows, none elsewhere).
+fn coarse_mtime_window() -> Duration {
+    if cfg!(windows) {
+        COARSE_MTIME_WINDOW
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// Whether a file stamped `mtime` can still be rewritten to the same stamp after a hash that
+/// began at `hash_began`: not when the stamp lies at least `window` behind it, because any
+/// later write is stamped later than that. A stamp inside the window, or ahead of the clock,
+/// is racy and proves nothing (the same rule git applies to a racily clean index entry). With
+/// no window every stamp is settled.
+fn mtime_is_settled(mtime: SystemTime, hash_began: SystemTime, window: Duration) -> bool {
+    window.is_zero()
+        || hash_began
+            .duration_since(mtime)
+            .is_ok_and(|age| age >= window)
+}
+
+/// [`fresh_identity_digest`] under an explicit window, so a test can stand for the coarse clock
+/// on any platform. The digest is cached only when the key survives the hash AND its mtime is
+/// settled by `window`; a racy file is hashed afresh on every call, as before the cache.
+fn fresh_identity_digest_with(path: &Path, window: Duration) -> Result<String> {
+    let hash_began = SystemTime::now();
     let before = identity_key(path);
     let digest = sha256_file(path)?;
     test_record_identity_read(path, &digest);
     if let (Some(key), Some(after)) = (before, identity_key(path)) {
-        if key == after {
+        if key == after && mtime_is_settled(key.mtime, hash_began, window) {
             if let Ok(mut cache) = IDENTITY_CACHE.lock() {
                 cache.retain(|entry| entry.key.path != key.path);
                 cache.push(IdentityDigest {
@@ -1348,6 +1385,94 @@ mod receipt_read_tests {
             super::validate_receipt(&malformed).is_err(),
             "a malformed build_commit value is refused"
         );
+    }
+}
+
+/// The coarse-clock rule of the identity cache (a file rewritten in place inside one tick of
+/// the file system's clock keeps its size and mtime, so the key alone cannot tell it from the
+/// file that was hashed). The window is injected, so the Windows case runs on any platform.
+#[cfg(test)]
+mod identity_cache_window_tests {
+    use super::{
+        cached_identity_digest, fresh_identity_digest_with, mtime_is_settled, sha256_file,
+        COARSE_MTIME_WINDOW,
+    };
+    use std::fs::{self, FileTimes, OpenOptions};
+    use std::path::Path;
+    use std::time::{Duration, SystemTime};
+
+    fn set_mtime(path: &Path, mtime: SystemTime) {
+        let f = OpenOptions::new().write(true).open(path).unwrap();
+        f.set_times(FileTimes::new().set_modified(mtime)).unwrap();
+    }
+
+    fn mtime_of(path: &Path) -> SystemTime {
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    #[test]
+    fn a_stamp_is_settled_only_when_it_lies_a_window_behind_the_hash() {
+        let began = SystemTime::now();
+        let window = Duration::from_millis(64);
+        assert!(!mtime_is_settled(began, began, window), "the same instant");
+        assert!(
+            !mtime_is_settled(began - Duration::from_millis(63), began, window),
+            "inside the window"
+        );
+        assert!(
+            mtime_is_settled(began - window, began, window),
+            "exactly a window behind"
+        );
+        assert!(
+            !mtime_is_settled(began + Duration::from_secs(5), began, window),
+            "a stamp ahead of the clock proves nothing"
+        );
+        assert!(
+            mtime_is_settled(began + Duration::from_secs(5), began, Duration::ZERO),
+            "no window, every stamp is settled"
+        );
+        assert!(COARSE_MTIME_WINDOW >= Duration::from_millis(32));
+    }
+
+    /// The Windows failure: the file is rewritten in place with the same size inside one tick,
+    /// so its stamp is the stamp that was hashed. A racy stamp is never cached, so the second
+    /// hash reads the new bytes.
+    #[test]
+    fn a_file_rewritten_inside_one_tick_is_hashed_again() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("moai-cli");
+        fs::write(&p, b"build-1").unwrap();
+        // The window stands for a clock coarse enough to hold both writes in one stamp.
+        let coarse = Duration::from_secs(3600);
+        let first = fresh_identity_digest_with(&p, coarse).unwrap();
+        assert_eq!(
+            cached_identity_digest(&p),
+            None,
+            "a racy stamp is not cached"
+        );
+        let stamp = mtime_of(&p);
+        fs::write(&p, b"build-2").unwrap();
+        set_mtime(&p, stamp);
+        assert_eq!(mtime_of(&p), stamp, "the premise: the same stamp and size");
+        let second = fresh_identity_digest_with(&p, coarse).unwrap();
+        assert_ne!(second, first, "the rewritten bytes were not read");
+        assert_eq!(second, {
+            let q = d.path().join("expected");
+            fs::write(&q, b"build-2").unwrap();
+            sha256_file(&q).unwrap()
+        });
+    }
+
+    /// A stamp that lies behind the hash by the window is trusted: the digest is cached and
+    /// served again, so the reuse the identity cache exists for is kept for settled files.
+    #[test]
+    fn a_settled_file_is_cached_and_served_again() {
+        let d = tempfile::TempDir::new().unwrap();
+        let p = d.path().join("moai");
+        fs::write(&p, b"build-1").unwrap();
+        set_mtime(&p, SystemTime::now() - Duration::from_secs(3600));
+        let digest = fresh_identity_digest_with(&p, COARSE_MTIME_WINDOW).unwrap();
+        assert_eq!(cached_identity_digest(&p), Some(digest));
     }
 }
 
