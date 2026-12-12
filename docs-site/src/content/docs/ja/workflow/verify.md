@@ -38,4 +38,4 @@ moai check affected <base>..<head>
 
 ## 次は
 
-[Cards](/workflow/cards/) はチェック結果が引用されるところで、[Review and merge](/workflow/review-and-merge/) はそれを読むレビューです。
+[Cards](/ja/workflow/cards/) はチェック結果が引用されるところで、[Review and merge](/ja/workflow/review-and-merge/) はそれを読むレビューです。

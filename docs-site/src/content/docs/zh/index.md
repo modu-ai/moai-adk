@@ -7,9 +7,9 @@ hero:
   tagline: 从计划到落地的一条工作流，每一步都带有记录在案的证据。
   actions:
     - text: 安装
-      link: /start/install/
+      link: /zh/start/install/
     - text: 工作原理
-      link: /concepts/how-it-works/
+      link: /zh/concepts/how-it-works/
       variant: secondary
 source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
 ---
@@ -26,7 +26,7 @@ MoAI-ADK 通过一个共享的 `moai` 技能，在 Claude Code 内部把 **计�
 
 ## 试一试
 
-1. 拿到二进制文件：[安装](/start/install/)。今天这意味着从源码构建 — 因为 v4 发行版尚未发布；安装脚本将随首个 v4 发行版一起上线。
+1. 拿到二进制文件：[安装](/zh/start/install/)。今天这意味着从源码构建 — 因为 v4 发行版尚未发布；安装脚本将随首个 v4 发行版一起上线。
 2. 运行 `moai update` — 它把 `moai` 技能和基础代理安装进你的 Claude Code。
 3. 在项目文件夹里运行 `moai cc` 来启动一个会话。
 4. 输入 `/moai project` 来设置项目。
@@ -38,10 +38,10 @@ MoAI-ADK 通过一个共享的 `moai` 技能，在 Claude Code 内部把 **计�
 
 ## 适合谁
 
-用 Claude Code — 或通过同一个启动器用 z.ai GLM — 构建软件、并希望每个变更都带有记录在案的验证和一次独立审查的开发者和团队。如果你使用 z.ai GLM，设置在[密钥与模型](/setup/keys-and-models/)。
+用 Claude Code — 或通过同一个启动器用 z.ai GLM — 构建软件、并希望每个变更都带有记录在案的验证和一次独立审查的开发者和团队。如果你使用 z.ai GLM，设置在[密钥与模型](/zh/setup/keys-and-models/)。
 
 ## 接下来去哪
 
-- [安装](/start/install/) — 把 `moai` 二进制文件装到这台机器上并确认安装。
-- [工作原理](/concepts/how-it-works/) — `/moai` 的路由、基础代理，以及卡片、SPEC 和证据如何衔接。
-- [Agentic Git Flow](/concepts/agentic-git-flow/) — "Work in parallel. Land once." 背后的分支、工作树、落地与发行版。
+- [安装](/zh/start/install/) — 把 `moai` 二进制文件装到这台机器上并确认安装。
+- [工作原理](/zh/concepts/how-it-works/) — `/moai` 的路由、基础代理，以及卡片、SPEC 和证据如何衔接。
+- [Agentic Git Flow](/zh/concepts/agentic-git-flow/) — "Work in parallel. Land once." 背后的分支、工作树、落地与发行版。

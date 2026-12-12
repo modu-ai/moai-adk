@@ -49,12 +49,12 @@ moai --version
 
 ## `moai update`
 
-`moai update`는 발견한 Claude Code에 `moai` 스킬과 기본 에이전트를 설치한다. 쓰려는 것을 먼저 보여 주고 묻는다. 예라고 답해야만 쓴다. 터미널에서는 MoAI 개선에 참여할지도 한 번 묻고, 설치나 업데이트가 끝나면 문서 주소(https://adk.mo.ai.kr)와 GitHub star 요청으로 닫는다. 자세한 것과 복구 명령은 [업데이트](/setup/update/)에 있다.
+`moai update`는 발견한 Claude Code에 `moai` 스킬과 기본 에이전트를 설치한다. 쓰려는 것을 먼저 보여 주고 묻는다. 예라고 답해야만 쓴다. 터미널에서는 MoAI 개선에 참여할지도 한 번 묻고, 설치나 업데이트가 끝나면 문서 주소(https://adk.mo.ai.kr)와 GitHub star 요청으로 닫는다. 자세한 것과 복구 명령은 [업데이트](/ko/setup/update/)에 있다.
 
 ## 상태가 놓이는 곳
 
-프로젝트 상태는 프로젝트의 `.moai/` 폴더에, 사용자 상태는 `~/.moai/`에 둔다. 관리 파일(호스트 설정, 훅, 스킬 사본)을 쓰려는 명령은 먼저 쓰기 계획을 보여 준다. 일반 v4 명령은 Go 세대 마커 파일이 들어 있는 `.moai/` 폴더에 쓰려고 하면 거부하고 아무것도 쓰지 않는다. 그런 폴더를 옮기는 방법은 [v3.x에서 v4.x로 마이그레이션](/start/migrate-from-go/)이 다룬다.
+프로젝트 상태는 프로젝트의 `.moai/` 폴더에, 사용자 상태는 `~/.moai/`에 둔다. 관리 파일(호스트 설정, 훅, 스킬 사본)을 쓰려는 명령은 먼저 쓰기 계획을 보여 준다. 일반 v4 명령은 Go 세대 마커 파일이 들어 있는 `.moai/` 폴더에 쓰려고 하면 거부하고 아무것도 쓰지 않는다. 그런 폴더를 옮기는 방법은 [v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/)이 다룬다.
 
 ## 세션 시작
 
-`moai cc`는 Claude Code 세션을 시작하고, `moai glm`은 z.ai GLM 세션을 시작한다. 실행 옵션은 [세션](/setup/sessions/)에, 첫 세션의 순서는 [첫 실행](/start/first-run/)에 있다.
+`moai cc`는 Claude Code 세션을 시작하고, `moai glm`은 z.ai GLM 세션을 시작한다. 실행 옵션은 [세션](/ko/setup/sessions/)에, 첫 세션의 순서는 [첫 실행](/ko/start/first-run/)에 있다.

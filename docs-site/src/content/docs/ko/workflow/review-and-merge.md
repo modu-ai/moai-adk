@@ -51,4 +51,4 @@ pull request 헤드에 `ci` 검사가 없으면 CI는 `not_run`이지 통과가 
 
 ## 다음은
 
-[Cards](/workflow/cards/)가 제출과 랜딩의 장부 쪽을 쥐고, [Checks](/workflow/verify/)는 리뷰어가 읽는 체크 결과이며, GitHub 명령은 [GitHub](/reference/github/)에 나열되어 있습니다.
+[Cards](/ko/workflow/cards/)가 제출과 랜딩의 장부 쪽을 쥐고, [Checks](/ko/workflow/verify/)는 리뷰어가 읽는 체크 결과이며, GitHub 명령은 [GitHub](/ko/reference/github/)에 나열되어 있습니다.

@@ -29,7 +29,7 @@ SPEC を承認するのは、ユーザー自身のセッション内での選択
 
 ## take から close まで
 
-`moai spec take <SPEC-ID> [--card <card>]` が SPEC ブランチを作るか移って、次のコマンドたち — コミットトレーラー、プッシュ、draft プルリクエスト — を表示しますが、`--push` や `--draft-pr` を渡すまで何も実行しません。カードフローではレーンはコミットだけです: プッシュせず、プルリクエストも開きません（v4 のプルリクエストはリリースの 1 つだけ、[Review and merge](/workflow/review-and-merge/) 参照）。`moai spec list` と `moai spec show <id>` は読み取り専用です。ランディングの後、`moai spec close <SPEC-ID>` が SPEC を完成させます: approved 状態、作業が base から到達可能、Result が `moai spec check --closure` を通る — すべての AC が `met` か `withdrawn`。`--card <card> --generation <n>` を一緒に渡すと、`card done` でカードまで閉じます。Result は基準ごとに 1 行 — `- AC-<n>: met — <証拠>` — を載せ、verify コマンドが走らなかった基準は `not_run` であって met ではありません。
+`moai spec take <SPEC-ID> [--card <card>]` が SPEC ブランチを作るか移って、次のコマンドたち — コミットトレーラー、プッシュ、draft プルリクエスト — を表示しますが、`--push` や `--draft-pr` を渡すまで何も実行しません。カードフローではレーンはコミットだけです: プッシュせず、プルリクエストも開きません（v4 のプルリクエストはリリースの 1 つだけ、[Review and merge](/ja/workflow/review-and-merge/) 参照）。`moai spec list` と `moai spec show <id>` は読み取り専用です。ランディングの後、`moai spec close <SPEC-ID>` が SPEC を完成させます: approved 状態、作業が base から到達可能、Result が `moai spec check --closure` を通る — すべての AC が `met` か `withdrawn`。`--card <card> --generation <n>` を一緒に渡すと、`card done` でカードまで閉じます。Result は基準ごとに 1 行 — `- AC-<n>: met — <証拠>` — を載せ、verify コマンドが走らなかった基準は `not_run` であって met ではありません。
 
 ## TDD ロック
 
@@ -41,4 +41,4 @@ SPEC を承認するのは、ユーザー自身のセッション内での選択
 
 ## 次は
 
-[Cards](/workflow/cards/) が SPEC の受け入れ基準を台帳へ運び、[Review and merge](/workflow/review-and-merge/) が、承認されて実装された SPEC をその基準で判定します。
+[Cards](/ja/workflow/cards/) が SPEC の受け入れ基準を台帳へ運び、[Review and merge](/ja/workflow/review-and-merge/) が、承認されて実装された SPEC をその基準で判定します。

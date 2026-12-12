@@ -51,4 +51,4 @@ READY ノートが掲げる tier は、その変更パスのフロアより下�
 
 ## 次は
 
-[Cards](/workflow/cards/) が提出とランディングの台帳側を握り、[Checks](/workflow/verify/) はレビューアが読むチェック結果で、GitHub のコマンドは [GitHub](/reference/github/) に列挙されています。
+[Cards](/ja/workflow/cards/) が提出とランディングの台帳側を握り、[Checks](/ja/workflow/verify/) はレビューアが読むチェック結果で、GitHub のコマンドは [GitHub](/ja/reference/github/) に列挙されています。

@@ -51,4 +51,4 @@ pull request 头上没有 `ci` 检查时，CI 是 `not_run`，不是通过。发
 
 ## 接下来
 
-[Cards](/workflow/cards/) 握着提交和落地的台账一侧；[Checks](/workflow/verify/) 是评审者读的检查结果；GitHub 命令列在 [GitHub](/reference/github/)。
+[Cards](/zh/workflow/cards/) 握着提交和落地的台账一侧；[Checks](/zh/workflow/verify/) 是评审者读的检查结果；GitHub 命令列在 [GitHub](/zh/reference/github/)。

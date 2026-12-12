@@ -30,4 +30,4 @@ SPEC は、ユーザー向けの `## Docs` セクションを載せられます:
 
 ## 次は
 
-[Spec and TDD](/workflow/spec-and-tdd/) は SPEC の書き方であり、[Project setup](/workflow/project-setup/) は、この作業のまわりのカードとノートが書く言語を記録します。
+[Spec and TDD](/ja/workflow/spec-and-tdd/) は SPEC の書き方であり、[Project setup](/ja/workflow/project-setup/) は、この作業のまわりのカードとノートが書く言語を記録します。

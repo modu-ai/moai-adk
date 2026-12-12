@@ -18,7 +18,7 @@ MoAI 把 计划 → 实现 → 真实验证 → 独立评审 → 落地 这条�
 
 - `tools` — 访谈确认的语言和工具事实。
 - `work_flow` — 项目跑的工作流，包括**集成分支**（所有完成的变更汇入的本地分支，默认 `NeXT`）。
-- `shared_files` — 多张卡片可能都要写的文件。绝不进卡片的 write scope，只通过**行租约**（对文件特定几行的短期租用，`moai card line-lease`）写入（见 [Cards](/workflow/cards/)）。
+- `shared_files` — 多张卡片可能都要写的文件。绝不进卡片的 write scope，只通过**行租约**（对文件特定几行的短期租用，`moai card line-lease`）写入（见 [Cards](/zh/workflow/cards/)）。
 - `forbidden_paths` — 会话工具不许触碰的路径模式（下一节）。
 
 ## forbidden_paths
@@ -56,4 +56,4 @@ manifest 还记录上次应用项目的是哪个构建。那个记录比现在�
 
 ## 接下来
 
-日常工作在其他 workflow 页面上：本地卡片台账在 [Cards](/workflow/cards/)，变更验证在 [Checks](/workflow/verify/)，SPEC 欠项目文档的东西在 [Documentation](/workflow/docs/)。
+日常工作在其他 workflow 页面上：本地卡片台账在 [Cards](/zh/workflow/cards/)，变更验证在 [Checks](/zh/workflow/verify/)，SPEC 欠项目文档的东西在 [Documentation](/zh/workflow/docs/)。
