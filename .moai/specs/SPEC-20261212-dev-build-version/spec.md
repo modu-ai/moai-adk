@@ -69,7 +69,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261212-dev-build-version/`, `CLAUDE.md`, `build.rs`, `src/headver.rs`, `src/local_build.rs`, `src/build_number.rs`, `src/ops/build_number.rs`, `src/main.rs`, `src/auto_update.rs`, `tests/build_number_cli.rs`, `tests/update_headver.rs`, `tests/auto_update_cli.rs`, `tests/card/release_branch_version.rs`
+- write: `.moai/specs/SPEC-20261212-dev-build-version/`, `CLAUDE.md`, `build.rs`, `src/headver.rs`, `src/local_build.rs`, `src/build_number.rs`, `src/ops/build_number.rs`, `src/main.rs`, `src/auto_update.rs`, `tests/build_number_cli.rs`, `tests/update_headver.rs`, `tests/auto_update_cli.rs`, `tests/card/release_branch_version.rs`, `tests/home_write_cli.rs`
 - read-only: `src/versioning.rs`, `skills/moai/references/internal/versioning.md`, `.github/workflows/release.yml`
 - forbidden: the release plan and the tags, the release workflow, `Cargo.toml` version, `HEADVER`, any step that pushes or tags
 
@@ -107,13 +107,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-구현 완료(커밋 `ed38d3f91f`). 개발 빌드가 그 주의 다음 릴리스 번호를 달고, 빌드 번호는 버전마다 1부터 세요.
+구현 완료(커밋 `ed38d3f91f`와 이어진 수정 커밋들). 개발 빌드가 그 주의 다음 릴리스 번호를 달고, 빌드 번호는 버전마다 1부터 세요.
 
 - REQ-1, REQ-2: `MOAI_DEV_SERIAL`(0부터의 십진수, 앞자리 0·부호 없음, `u32` 안)이 개발 빌드의 세 번째 숫자예요(`src/local_build.rs`의 `serial`, `src/headver.rs`의 `dev_version_at`·`build_numbered`, `build.rs`가 넘겨요). 없으면 0이고 일반 `cargo build`는 `….0-dev+0` 그대로예요. 모양이 틀린 값과 정식 빌드(`MOAI_RELEASE_VERSION`)와 함께 준 값은 빌드가 변수 이름을 말하고 멈춰요.
 - REQ-3, REQ-4: `moai build-number next`·`show`가 프로젝트의 `origin`에서 `git ls-remote --tags origin`을 한 번 돌려(기본 30초, `MOAI_BUILD_NUMBER_REMOTE_SECS`로 1~120초) 태그 `moai-adk-v{head}.{yearweek}.*`를 읽고 serial = 가장 높은 serial+1(없으면 0)로 정해요. `origin` 없음, 닿지 않는 remote, 시간 초과, 같은 head·주의 모양이 다른 태그는 이유를 말하고 멈추며 아무것도 기록하지 않아요(`.0`으로 대신하지 않아요). 시간 초과는 자식 프로세스를 멈추고 바로 돌아와요.
 - REQ-5~REQ-9: 기록 줄은 `<번호>\t<UTC>\t<세션>\t<버전>`이에요. 번호는 같은 버전 안에서만 올라가고 새 serial이나 새 주면 1부터예요. 설치된 `versions/` 폴더는 같은 버전의 것만 바닥값을 올려요(새 모양과 옛 모양 `…<build>-dev`, 옛 모양은 serial 0). 세 칸 줄(옛 기록)은 계속 읽히고 어느 버전에도 안 세요. 번호가 버전 안에서 올라가지 않는 기록은 거절하고 그대로 둬요. 답에는 `build`, `serial`, `version`, 그리고 두 변수가 모두 든 `env`(`MOAI_LOCAL_BUILD=<n> MOAI_DEV_SERIAL=<s>`)가 있어요.
 - REQ-10: `show`가 같은 태그 읽기로 버전·serial·다음 번호를 말하고 아무것도 쓰지 않아요.
-- REQ-11, REQ-12: `headver::compare`는 고치지 않았고 순서를 테스트로 고정했어요(`4.2650.0 < 4.2650.1-dev+1 < 4.2650.1-dev+2 < 4.2650.1 < 4.2651.0-dev+1`, 이전 `4.2650.0-dev+128`은 정식 4.2650.0 아래). 업데이트 게이트와 버전 가드는 `4.2650.1-dev+3`을 개발 빌드로 읽는다는 테스트를 더했어요.
+- REQ-11, REQ-12: `headver::compare`는 고치지 않았고 순서를 테스트로 고정했어요(`4.2650.0 < 4.2650.1-dev+1 < 4.2650.1-dev+2 < 4.2650.1 < 4.2651.0-dev+1`, 이전 `4.2650.0-dev+128`은 정식 4.2650.0 아래). 업데이트 게이트는 `4.2650.1-dev+3`을 개발 빌드로 읽는다는 테스트를 더했어요. 버전 가드(`auto_update::version_allowed`)는 고쳤어요: 개발 형태의 `+<build>`를 세 번째 숫자가 0일 때만 받던 것을, 0이거나 앞자리 0이 없는 숫자(`4.2650.1-dev+1`, `4.2650.5-dev+3`)에서 받도록 했고 앞자리 0(`4.2650.00-dev+1`)·다른 접미사·경로 문자는 계속 거절해요. 이 가드는 카드 체크의 바이너리 테스트에서 걸려서 알게 됐어요.
+- 이 카드가 더 고친 곳: 저장소의 git 하위 프로세스 규칙에 따라 원격 태그 읽기가 `program::resolve("git")`와 `scrub_git_env`를 거치고(`GIT_TERMINAL_PROMPT=0`은 스크럽 뒤에 줘요), `tests/home_write_cli.rs`의 `build-number next` 픽스처 프로젝트가 `origin`이 있는 저장소가 됐어요(그 명령이 이제 태그를 읽어야 해서요).
 - REQ-13: `CLAUDE.md` HeadVer 절이 새 모양, 다음 릴리스 번호인 serial, 버전마다 1부터, 두 변수와 `moai build-number next`를 말해요.
 
 AC-1~AC-6은 met이에요.
