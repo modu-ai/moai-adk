@@ -104,3 +104,29 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-4 | The record line gains a fourth field, the version; older three-field lines count for no version | the counter must restart for each version and the older record must stay readable | read the old record only |
 | D-5 | The `env` text of the answer holds both variables | giving only one of them would build a version that compares below the release again | print two fields |
 | D-6 | `headver::compare` stays as it is; the order is pinned by a test | it already ranks `-dev` below the release of the same three numbers and above the earlier release | none |
+
+## Result
+
+구현 완료(커밋 `ed38d3f91f`). 개발 빌드가 그 주의 다음 릴리스 번호를 달고, 빌드 번호는 버전마다 1부터 세요.
+
+- REQ-1, REQ-2: `MOAI_DEV_SERIAL`(0부터의 십진수, 앞자리 0·부호 없음, `u32` 안)이 개발 빌드의 세 번째 숫자예요(`src/local_build.rs`의 `serial`, `src/headver.rs`의 `dev_version_at`·`build_numbered`, `build.rs`가 넘겨요). 없으면 0이고 일반 `cargo build`는 `….0-dev+0` 그대로예요. 모양이 틀린 값과 정식 빌드(`MOAI_RELEASE_VERSION`)와 함께 준 값은 빌드가 변수 이름을 말하고 멈춰요.
+- REQ-3, REQ-4: `moai build-number next`·`show`가 프로젝트의 `origin`에서 `git ls-remote --tags origin`을 한 번 돌려(기본 30초, `MOAI_BUILD_NUMBER_REMOTE_SECS`로 1~120초) 태그 `moai-adk-v{head}.{yearweek}.*`를 읽고 serial = 가장 높은 serial+1(없으면 0)로 정해요. `origin` 없음, 닿지 않는 remote, 시간 초과, 같은 head·주의 모양이 다른 태그는 이유를 말하고 멈추며 아무것도 기록하지 않아요(`.0`으로 대신하지 않아요). 시간 초과는 자식 프로세스를 멈추고 바로 돌아와요.
+- REQ-5~REQ-9: 기록 줄은 `<번호>\t<UTC>\t<세션>\t<버전>`이에요. 번호는 같은 버전 안에서만 올라가고 새 serial이나 새 주면 1부터예요. 설치된 `versions/` 폴더는 같은 버전의 것만 바닥값을 올려요(새 모양과 옛 모양 `…<build>-dev`, 옛 모양은 serial 0). 세 칸 줄(옛 기록)은 계속 읽히고 어느 버전에도 안 세요. 번호가 버전 안에서 올라가지 않는 기록은 거절하고 그대로 둬요. 답에는 `build`, `serial`, `version`, 그리고 두 변수가 모두 든 `env`(`MOAI_LOCAL_BUILD=<n> MOAI_DEV_SERIAL=<s>`)가 있어요.
+- REQ-10: `show`가 같은 태그 읽기로 버전·serial·다음 번호를 말하고 아무것도 쓰지 않아요.
+- REQ-11, REQ-12: `headver::compare`는 고치지 않았고 순서를 테스트로 고정했어요(`4.2650.0 < 4.2650.1-dev+1 < 4.2650.1-dev+2 < 4.2650.1 < 4.2651.0-dev+1`, 이전 `4.2650.0-dev+128`은 정식 4.2650.0 아래). 업데이트 게이트와 버전 가드는 `4.2650.1-dev+3`을 개발 빌드로 읽는다는 테스트를 더했어요.
+- REQ-13: `CLAUDE.md` HeadVer 절이 새 모양, 다음 릴리스 번호인 serial, 버전마다 1부터, 두 변수와 `moai build-number next`를 말해요.
+
+AC-1~AC-6은 met이에요.
+- AC-1: `headver::`·`local_build::` 단위 테스트(serial이 든 버전, 정식 빌드의 거절, 변수 값 검사).
+- AC-2: `build_number_cli`의 serial 테스트(임시 bare origin: 태그 없음 0, `.0` 뒤 1, `.0`·`.2` 뒤 3, 다른 head·주·계열 태그는 안 셈, `origin` 없음, 닿지 않는 remote, 모양이 다른 태그 셋, 1초 제한에서 멈추는 걸림, 잘못된 제한 값).
+- AC-3: 같은 파일의 카운터 테스트(1·2·3, 새 태그에서 1부터, 새 주에서 1부터, 다른 버전의 설치 폴더 무시, 세 칸 옛 기록, 깨진 기록 거절, 동시 8개 실행, 파일 권한)와 `build_number::` 단위 테스트.
+- AC-4: `show`가 버전·serial·다음 번호를 말하고 HOME을 바꾸지 않는 테스트.
+- AC-5: `headver::` 순서 테스트와 `auto_update` 테스트(`4.2650.1-dev+1` 허용, 설치된 `4.2650.1-dev+3`은 갱신 대상이 아님).
+- AC-6: `release_branch_version::claude_md…`가 새 문구를 고정해요.
+- 실제 빌드: `MOAI_LOCAL_BUILD=3 MOAI_DEV_SERIAL=2 cargo build --bin moai` 뒤 `moai --version`이 `moai 4.2650.2-dev+3 (rust)`를 찍었고, `MOAI_RELEASE_VERSION=4.2650.1 MOAI_DEV_SERIAL=2`는 "a release build has no other number source; unset MOAI_DEV_SERIAL"로 멈췄어요.
+
+AC-7은 not_run이에요: 랜딩 뒤 리더가 `moai build-number next`로 빌드·설치하고 `moai --version`과 `moai update --check`를 읽어 확인해요.
+
+바꾸지 않은 것: `tests/update_headver.rs`(범위에 적었지만 고칠 곳이 없었어요), `src/versioning.rs`와 `skills/moai/references/internal/versioning.md`(사용자 프로젝트용 일반 설명이에요).
+
+남은 위험: `build-number next`가 이제 네트워크가 필요해요(이유와 함께 멈춰요). 옛 `moai`가 새 기록 줄(네 칸)을 읽으면 그 줄을 거절해요(기록은 그대로예요). 릴리스가 먼저 나가면 같은 serial의 개발 빌드는 정식보다 아래가 되는데 의도한 순서예요.
