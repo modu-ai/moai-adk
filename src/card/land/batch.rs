@@ -1962,9 +1962,12 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "receipts_refused": receipts_refused,
         "reused": reused_total, "ran": ran_total,
         "landings_until_full": until_full,
-        "left": gate_left,
         "writes": !landed_cards.is_empty(),
     });
+    // A gate branch that could not be deleted is named (SPEC-20261212-land-gate-ci REQ-8).
+    if !gate_left.is_empty() {
+        answer["left"] = json!(gate_left);
+    }
     // A private worktree that could not be removed is named, so it is not lost (REQ-8).
     if let Some(folder) = worktree_left {
         answer["worktree_left"] = json!(folder);

@@ -57,6 +57,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - The protection hook is git's `reference-transaction` hook, which runs `moai card guard`. It refuses every create, move and delete of the integration branch that the landing command did not announce, renames and copies onto its name included. Land with `moai card land`; never look for a way around the hook.
 - `guard_record_stale` in a landing answer, or a `moai update` notice, says the guard record names another branch than the profile; it only reports it. Preview with `moai card guard-repoint`; only the leader runs `--apply --plan-digest <digest> --permission-reference <ref>`, after the user's yes; `--revert <stamp>` undoes it. The old branch is unguarded afterwards.
 - After a landing the command pushes the integration branch to the remote, fast-forward only, and only when the user has turned the remote copy on: the `remote_copy` setting, off by default, and the remote is not read. An unfinished copy waits for the next landing.
-- The land gate waits for its run (one hour at most) and falls back to the local wide check; other remote checks never block a landing, and a failed remote run becomes one line of `docs/later.md`.
+- Remote checks never block a landing; a failed remote run becomes one line of `docs/later.md`.
+- The one wait is the land gate: it waits for its run (one hour at most) and falls back to the local wide check when GitHub does not answer.
 - The leader removes landed worktrees in `.claude/worktrees/`: `moai worktree-remove-plan` previews read-only, the user confirms, `moai worktree-remove-apply` removes.
 - Nobody moves the integration branch by hand, by a reset or by a push to it, and only an audited head lands (below tier 2: one on its receipt).
