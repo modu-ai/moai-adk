@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-ledger-gate-floor
 title: "the tier 2 floor names the ledger, the card command, the write-scope predicate and the landing git core"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(이 SPEC의 승인, 2026-12-12 20:29 KST; 리더 USER-DECISION 노트 14804, 결정 로그 274행)", digest: "sha256:65f321aba6b20d24e36ae487cefec00dc7995fcf57be794516c24635ac5e1d66"}
 ---
 
 # the tier 2 floor names the ledger, the card command, the write-scope predicate and the landing git core
