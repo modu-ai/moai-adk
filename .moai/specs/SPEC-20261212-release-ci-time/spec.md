@@ -121,3 +121,39 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-8 | The range check for patch releases (decision 263 C) is not in this SPEC | see Interview Q1 | revise this SPEC with the user's pick |
 | D-9 | `docs` mode needs a previous release tag that is an ancestor and a non-empty list of paths all in `docs-site/`, `docs/` or a root `README*`; any doubt is `full` | decision 263 D and the fail-closed rule | set the mode step to always answer `full` |
 | D-10 | The smoke harness runs in the last bucket of each target, not in a leg of its own | keeps the macOS job count at 4 | add a `smoke` leg |
+
+## Result
+
+구현 완료(커밋 `ebd902e2c1`, 이어서 테스트 수정 4개; 카드 체크 head `4dbcb07337`). 릴리스 run이 target마다 nextest를 버킷으로 나눠 동시에 돌리고, 빌드가 plan만 기다리고, 문서만 바뀐 릴리스가 Rust check를 건너뛰어요.
+
+- REQ-1~REQ-10, REQ-12, REQ-13: `candidate-target.yml`이 `legs` 입력(기본 `["all"]`)을 받아 `check` 잡을 레그 matrix로 돌려요. 버킷 `p<k>of<N>`은 `tools/local_check.sh`의 nextest 레그에 `MOAI_LOCAL_CHECK_PARTITION=slice:k/N`을 줘요. 버킷 1이 doctest를, 마지막 버킷이 smoke를 돌려요. `rest` 레그(Linux만)가 clippy·rustfmt·diff 검사를 한 번 돌려요. 버킷은 run·passed·skipped를 하루짜리 산출물로 남기고 `tally` 잡이 읽어요. `release.yml`은 macOS 3, Linux 2+`rest`, Windows 2예요.
+- REQ-11: `land-gate.yml`은 새 입력을 주지 않아 한 잡(`all`)을 그대로 받아요. 잡 이름은 기본 레그에서 `check`로 같아요.
+- REQ-14, REQ-15, REQ-18~REQ-20: `build`는 `needs: plan`만이고, `ci`는 모드별 기대 결과(`full`: 체크·빌드·checksums 성공에 `docs-site` skipped, `docs`: 반대)와 다르면 실패해요. `docs-site` 잡은 `actions/setup-node` v7.2.0(커밋 `8fccf151e3ba`)으로 Node 24에서 `npm ci`·`npm run build`를 돌려요.
+- REQ-16, REQ-17: `plan`의 모드 단계가 이전 릴리스 태그(조상, 버전 정렬로 가장 높은 것)부터 바뀐 경로가 모두 `docs-site/`·`docs/`·루트 `README*`일 때만 `docs`이고, 태그 없음·모양이 다른 태그·조상 아님·빈 변경·목록 밖 경로·읽기 실패는 모두 `full`이에요. 이름이 바뀐 파일은 두 이름 다 보도록 이름 변경 감지를 꺼요.
+- REQ-21: `MOAI_LOCAL_CHECK_PARTITION`은 CI의 nextest 레그에서만 받고 `--partition`으로 넘기며, 잘못된 값·k>N·그 밖의 사용은 단계 전에 exit 2예요.
+- REQ-22, REQ-23: 워크플로 규칙(읽기 전용 토큰, 비밀 없음, `concurrency` 없음, `run`에 `${{ }}` 없음, 모든 `uses` 커밋 고정)을 지켜요. 올리는 것은 버킷 기록 산출물 하나예요.
+
+AC-1~AC-7은 met이에요.
+- AC-1: `release_ci_time_legs`(레그 구성, macOS 동시 잡 예산, `build`의 `needs`)와 레그 단계 테스트 둘.
+- AC-2: `release_ci_time_tally_*` 테스트 10개가 완전한 세트의 합과 누락·총합 불일치·passed≠run·0개·비숫자·다른 커밋·계획에 없는 기록·버킷 수 불일치를 가려요.
+- AC-3: `release_ci_time_default_leg`와 `land-gate.yml`에 `legs`가 없는 것.
+- AC-4: `tests/repo_local_check.rs`의 `local_check_partition_*` 4개(AC-4의 verify 명령을 이 테스트 파일로 고쳤어요).
+- AC-5: 집계 스크립트를 모드 두 개 × 결과 일곱 개 표로 돌려요.
+- AC-6: `release_ci_time_plan_mode_*`가 임시 git 저장소에서 `docs`와 `full` 경우를 가려요.
+- AC-7: `github_workflow_rules`·`release_branch_version`·`release_suite`가 새 잡 그래프에서 통과해요.
+- 카드 체크: GitHub Linux 러너에서 `result=PASS`(run 48957751533, head `4dbcb07337`; `targets=244`, 테스트 단계 exit 0, clippy 0).
+
+AC-8은 not_run이에요: 랜딩 뒤 첫 릴리스 run으로 확인해요(`plan`이 푸시한 커밋이 원격 NeXT에 있어야 해서 랜딩 전에는 `release/**` 브랜치가 돌지 않아요). 그 전의 실측은 `candidate/probe-c1026-*` 브랜치(READY head 위의 임시 커밋, 랜딩 대상 아님)에서 같은 레그를 실제 러너에서 돌린 값이에요.
+- 프로브 1(run 48953782920, 전체 테스트): 버킷 시간 macOS 31·33·36분, Windows 17·21분, Linux 15·18분과 `rest` 3분, `docs-site` 1분 미만. 가장 긴 줄은 macOS 36분이고 릴리스 전체는 plan·tally를 더해 약 38분이에요(계산, 지금 77~87분). 실행·총합 수: macOS 4,359개 × 3 버킷에 어느 버킷도 안 도는 11개, Linux 6,518 × 2에 13개, Windows 3,338+3,337에 4개로 이전 전체 실행의 skipped 값과 같아요.
+- 프로브 2(run 48958961324, 필터를 `test(release_ci_time)`로 좁힘): 세 target 모두 성공하고 `tally`가 실제로 돌았어요(Linux 2 버킷 23개 실행·총 13,051, Windows 2 버킷 3개·총 6,681, macOS 3 버킷 23개·총 13,088). 기록 산출물 7개가 하루 만료로 남았고 `rest` 레그(clippy·fmt·diff)와 `docs-site` 잡(setup-node v7.2.0, Node 24)도 실제 러너에서 성공했어요. 컴파일과 준비에 쓰는 시간은 macOS 약 10분, Windows 약 7.5분, Linux 약 5분이에요.
+
+계획과 달라진 점:
+- 새 테스트는 별도 파일 대신 `tests/card/release_ci_v4.rs`에 합쳤어요(스캔 표에 이미 있는 파일이라 공유 파일 `tools/repo_scans.json`을 건드리지 않아요). 파일이 길어졌어요.
+- 이 워크플로를 읽는 오래된 고정 테스트 둘을 새 구조에 맞췄어요: `release_suite`는 허용 액션 목록에 `actions/setup-node`를 더했고, `install_archive_cli`의 "파일 전체가 옛 기준 + 블록 하나" 비교는 빌드 잡 단계 영역만 비교하도록 좁혔어요(설치 아카이브 단계를 넣을 때 다른 단계가 안 바뀌었다는 보증은 그대로예요).
+- `candidate_check_names_are_the_ones_the_tip_gate_ignores`의 규칙은 기본 레그의 이름이 `check`로 풀리는 식을 가려요.
+
+남은 위험과 확인 못 한 것:
+- 릴리스 run 전체는 아직 못 봤어요: `plan`의 모드 단계와 `ci`의 모드 표는 임시 저장소와 스크립트 테스트로만 가렸고 실제 `release/**` push에서는 랜딩 뒤 첫 run이 증거예요.
+- macOS는 버킷 3개와 빌드 1개로 동시 4개예요(문서상 한도 5). 한도를 넘으면 대기인지 취소인지는 문서에 없어요(미확인). 버킷을 4개로 늘리면 약 6분 줄지만 한도에 닿아요.
+- 버킷은 개수로 나뉘어 시간이 고르지 않아요(Windows 21분과 17분).
+- 프로브 브랜치 `candidate/probe-c1026-ebd902e2c1`와 `candidate/probe-c1026-4dbcb07337`가 원격에 남아 있어요(레인은 삭제를 못 해서 리더가 지워야 해요).
