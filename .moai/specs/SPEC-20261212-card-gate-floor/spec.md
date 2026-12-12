@@ -82,9 +82,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Result
 
 - AC-1 충족: `tests/card/card_gate_floor.rs`가 열아홉 접두사를 한 번씩, 클래스와 함께, 접두사마다 tier 2 예시 파일 하나로 확인하고, 이전 바닥 항목 전부가 클래스까지 그대로 있는지 확인해요. `FLOOR_OUTSIDE`는 바뀌지 않았어요. verify `cargo test --locked --offline --test card card_gate_floor`: 2개 중 2개 통과.
-- AC-2 충족: `tests/gate_registry_tier.rs`의 `card_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate`가 게이트 영역 파일마다 `bundle check`·랜딩 바닥·`audit-gate`에서 `audit_floor` 2를 확인하고, 바닥 밖인 `src/card/command.rs`는 2 미만이에요. 카드 체크에서 통과했어요.
-- AC-3 충족: `skills/moai/references/audit.md`의 tier 2 목록이 열아홉 접두사를 이름으로 담고, `refs_audit_tier_list`가 통과했어요(`next_flow_skill_scan` 80개 중 80개). 이 파일은 크기 한도 8192바이트에 딱 맞아서, 테스트가 pin하지 않는 서술을 줄였어요.
+- AC-2 충족: `tests/gate_registry_tier.rs`의 `card_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate`가 열아홉 접두사마다 파일 하나씩 `bundle check`·랜딩 바닥·`audit-gate`에서 `audit_floor` 2를 확인하고, 바닥 밖인 `src/card/command.rs`는 2 미만이에요. 카드 체크에서 통과했어요.
+- AC-3 충족: `skills/moai/references/audit.md`의 tier 2 목록이 열아홉 접두사를 이름으로 담고, `refs_audit_tier_list`가 통과했어요(`next_flow_skill_scan` 80개 중 80개). 이 파일은 크기 한도 8192바이트 안(8177바이트)이에요. 한도를 맞추려고 규칙이 아닌 서술만 줄였고, 리뷰 FAIL 뒤에 보류 해제 규칙의 "그 리뷰어의 같은 head" 조건과 "바뀐 규칙은 그 규칙으로 판단받지 않는다", "작성한 세션은 별도 컨텍스트에 넘긴다" 문장을 원문 그대로 되돌렸어요.
 - AC-4 충족: `src/gate.rs`의 `card_floor_walk`가 `src/card`를 훑어 바닥에도 바닥 밖 목록에도 없는 파일을 이름으로 거절하고, 바닥 밖 목록의 각 항목이 실제로 있고 바닥 밖인지 확인해요. verify `cargo test --locked --offline --lib card_floor_walk`: 2개 중 2개 통과. 훑기는 단위 테스트라서 저장소 스캔 훑기를 새로 만들지 않고, `tools/repo_scans.json`에 항목 하나로 올렸어요.
+- 리뷰가 짚은 비차단 항목: D-3의 이유가 코드와 다른 파일이 있어요(`input.rs`는 카드 글의 비밀값 검사를 하고, `take_scope.rs`는 공유 파일 목록과 쓰기 범위를 다루며, `overlap.rs`는 모듈 문서만 조언이라고 해요). 이 SPEC의 승인된 요구는 열아홉 접두사로 고정돼 있어서 바꾸지 않았고, 별도 카드가 다시 판단해요.
 - 카드 체크: base `143975bf320b` head `04940cfdb166`, `selection=card`, `card_deferred=audit-floor`, `diff_check=0 fmt=0 ledger=0 clippy=0 windows_clippy=0`, `result=PASS`. 앞선 head는 추가 테스트 표 검사(영역이 옮겨졌고 훑기에 스캔 항목이 필요함)와, `src/card/work.rs`를 평범한 경로로 쓰던 테스트 3개, 줄인 계약 문장 pin 1개에서 실패했고, 모두 테스트를 약하게 하지 않고 고쳤어요.
 - 하지 않은 일(결정에 따라): `src/ledger/`, `src/ops/card.rs`, `src/landcore.rs`, `src/scope.rs`의 게이트 규칙은 바닥 밖이에요. 별도 카드가 조사해요.
 - 설치된 `moai`는 컴파일된 바닥을 읽으므로, 초록 팁에서 다시 빌드해 설치할 때까지(결정 245) `bundle check`와 `land-queue`는 이 경로를 예전대로 판단해요.
