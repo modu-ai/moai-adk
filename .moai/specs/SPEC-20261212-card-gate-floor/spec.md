@@ -40,20 +40,20 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1, REQ-2, REQ-6, REQ-7): `tier_of(Some(0), …)` and `on_floor` give tier 2 and true for a file under each of the nineteen prefixes, the table holds each prefix once with its class, and every entry of the earlier table is still there with its class · verify: `cargo test --locked --offline --test card_gate_floor`
+- AC-1 (REQ-1, REQ-2, REQ-6, REQ-7): `tier_of(Some(0), …)` and `on_floor` give tier 2 and true for a file under each of the nineteen prefixes, the table holds each prefix once with its class, and every entry of the earlier table is still there with its class · verify: `cargo test --locked --offline --test card card_gate_floor`
 - AC-2 (REQ-3, REQ-4): a head that changes one file under each new prefix gets `audit_floor` 2 from `bundle check`, the same from the landing floor and from `audit-gate`, and `src/card/command.rs` (off the floor) stays below 2 · verify: `cargo test --locked --offline --test gate_registry_tier card_gate_code`
 - AC-3 (REQ-5): the audit contract's tier 2 list and `TIER2_PREFIXES` agree (the existing equality test) and the list names the nineteen · verify: `cargo test --locked --offline --test next_flow_skill_scan refs_audit_tier_list`
-- AC-4 (REQ-8): every file under `src/card` is on the floor or on the off list of the test, each off entry exists and is off the floor, and the test names the file it would refuse · verify: `cargo test --locked --offline --test card_gate_floor every_src_card_file`
+- AC-4 (REQ-8): every file under `src/card` is on the floor or on the off list of the test, each off entry exists and is off the floor, and the test names the file it would refuse · verify: `cargo test --locked --offline --lib card_floor_walk`
 
 ## Scope
 
-- write: `src/gate.rs`, `skills/moai/references/audit.md`, `skills/moai/references/source-manifest.json` (the sha256 line of audit.md, through `card line-lease`), `tests/card_gate_floor.rs` (new), `tests/gate_registry_tier.rs`
+- write: `src/gate.rs`, `skills/moai/references/audit.md`, `skills/moai/references/source-manifest.json` (the sha256 line of audit.md, through `card line-lease`), `tests/card/card_gate_floor.rs` (new), `tests/card/main.rs` (its module line), `tests/gate_registry_tier.rs`
 - read-only: every file under `src/card/`, `src/check_affected.rs`, `src/bundle.rs`, `src/ledger/`, `tests/next_flow_skill_scan.rs`
 - forbidden: removing, narrowing or renaming an existing floor entry, changing `FLOOR_OUTSIDE` or `NARROWED_FLOOR`, and any change of a gate's behaviour
 
 ## Plan
 
-1. Write `tests/card_gate_floor.rs` and the new test of `tests/gate_registry_tier.rs` first and see them fail (RED).
+1. Write `tests/card/card_gate_floor.rs`, the walk unit test of `src/gate.rs` and the new test of `tests/gate_registry_tier.rs` first and see them fail (RED).
 2. Add the nineteen entries to `FLOOR_CLASSES` in `src/gate.rs`, with the doc comment that says why `src/card` is listed file by file.
 3. Add the same prefixes to the tier 2 list of `skills/moai/references/audit.md` and update the sha256 line of the manifest.
 4. Run the targets of AC-1 to AC-4, then `cargo fmt --all` and `check affected --card`.
