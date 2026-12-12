@@ -847,9 +847,14 @@ fn candidate_values_reach_scripts_through_env_only() {
     );
 }
 
-/// The reusable job is reported as `<caller job name> / check`.
+/// The name of the reusable job: `check` for the one default leg, so a caller still reports
+/// `<caller job name> / check`, and `check <leg>` for a bucket or the rest leg
+/// (SPEC-20261212-release-ci-time).
+const CHECK_JOB_NAME: &str =
+    "${{ matrix.leg == 'all' && 'check' || format('check {0}', matrix.leg) }}";
+
 fn reusable_job_is_named_check(file: &str, text: &str) -> Checked {
-    is_text(file, &load(file, text)?, "jobs.check.name", "check")
+    is_text(file, &load(file, text)?, "jobs.check.name", CHECK_JOB_NAME)
 }
 
 #[test]
@@ -858,7 +863,18 @@ fn candidate_check_names_are_the_ones_the_tip_gate_ignores() {
         CANDIDATE_TARGET,
         &repo(CANDIDATE_TARGET),
         reusable_job_is_named_check,
-        &[("    name: check\n", "    name: test\n", "`jobs.check.name`")],
+        &[
+            (
+                "    name: ${{ matrix.leg == 'all' && 'check' || format('check {0}', matrix.leg) }}\n",
+                "    name: test\n",
+                "`jobs.check.name`",
+            ),
+            (
+                "&& 'check' ||",
+                "&& 'test' ||",
+                "`jobs.check.name`",
+            ),
+        ],
     );
 }
 
@@ -1020,11 +1036,23 @@ fn candidate_target_checks_out_the_pinned_commit_and_counts_the_tests() {
     refused(
         target_checks_out_the_pinned_commit(
             CANDIDATE_TARGET,
-            &format!("{text}      - name: After\n        run: true\n"),
+            &with_step_after_the_check_steps(&text, "      - name: After\n        run: true\n"),
         ),
         CANDIDATE_TARGET,
         "is not the last step",
     );
+}
+
+/// `text` with `added` put behind the last step of the `check` job and before the `tally` job
+/// that follows it (SPEC-20261212-release-ci-time): where `Tests ran` must stay last.
+fn with_step_after_the_check_steps(text: &str, added: &str) -> String {
+    let marker = "\n  # The counts of every bucket of this target";
+    assert_eq!(
+        text.matches(marker).count(),
+        1,
+        "the tally job's comment is not in the text once"
+    );
+    text.replacen(marker, &format!("{added}{marker}"), 1)
 }
 
 // ---- the smoke step and the nextest version check (SPEC-20261207-release-smoke-nextest-pin) ----
@@ -1249,9 +1277,36 @@ mod step_bodies {
                 ("CALLS", calls.to_str().unwrap()),
                 ("FAILING", failing),
                 ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
+                // The leg step names the one leg of a target that runs the harness
+                // (SPEC-20261212-release-ci-time); this run is that leg.
+                ("SMOKE", "true"),
             ],
         );
         (code, lines(&calls), lines(&summary))
+    }
+
+    /// Any other leg of the target runs nothing of the harness and ends 0.
+    #[test]
+    fn the_smoke_step_does_nothing_in_a_leg_that_does_not_own_it() {
+        let work = TempDir::new().unwrap();
+        let calls = work.path().join("calls.log");
+        write_script(
+            &work.path().join("fakes/cargo"),
+            "#!/bin/sh\necho \"cargo $*\" >> \"$CALLS\"\n",
+        );
+        for value in ["false", ""] {
+            let (code, _) = run(
+                work.path(),
+                &body("Smoke"),
+                &[("CALLS", calls.to_str().unwrap()), ("SMOKE", value)],
+            );
+            assert_eq!(code, 0, "SMOKE={value:?}");
+            assert!(
+                lines(&calls).is_empty(),
+                "SMOKE={value:?}: {:?}",
+                lines(&calls)
+            );
+        }
     }
 
     #[test]
@@ -1420,10 +1475,19 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
             format!("job `{job_id}` passes secrets"),
         )?;
         for step in job_steps(file, job)? {
+            // The reusable check workflow keeps the counts of a test bucket as a one-day artifact
+            // and reads them back in its tally job (SPEC-20261212-release-ci-time): those two
+            // pinned uses are the only uploads and downloads it may hold.
+            let uses = uses_of(step);
+            let uses = if file == CANDIDATE_TARGET && CHECK_ARTIFACT_USES.contains(&uses) {
+                ""
+            } else {
+                uses
+            };
             let words = format!(
                 "{}{}",
                 step.get("run").and_then(Yaml::str).unwrap_or(""),
-                uses_of(step)
+                uses
             )
             .to_ascii_lowercase();
             for forbidden in [
@@ -1451,6 +1515,13 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
     Ok(())
 }
 
+/// The two artifact actions the reusable check workflow may use, pinned to the commits their tags
+/// name (upload-artifact v7.0.2, download-artifact v8.0.2, read with `gh api` on 2026-12-07).
+const CHECK_ARTIFACT_USES: [&str; 2] = [
+    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+];
+
 #[test]
 fn candidate_path_has_no_release_publish_secret_or_write_scope() {
     let text = repo(CANDIDATE_TARGET);
@@ -1474,8 +1545,8 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
             "`permissions`".to_string(),
         ),
         (
-            "    name: check\n".to_string(),
-            "    name: check\n    secrets: all\n".to_string(),
+            format!("    name: {CHECK_JOB_NAME}\n"),
+            format!("    name: {CHECK_JOB_NAME}\n    secrets: all\n"),
             "passes secrets".to_string(),
         ),
         (
@@ -2476,10 +2547,10 @@ fn a_permission_hidden_behind_a_lone_cr_is_refused() {
 #[test]
 fn a_step_hidden_behind_a_lone_cr_is_refused() {
     let text = repo(CANDIDATE_TARGET);
-    // The step goes behind the last step of the file, where `Tests ran` must stay last.
+    // The step goes behind the last step of the check job, where `Tests ran` must stay last.
     assert!(text.ends_with('\n'));
     let step = "      - uses: someone/action@main\n";
-    let seen = format!("{text}#\n{step}");
+    let seen = with_step_after_the_check_steps(&text, &format!("#\n{step}"));
     refused(
         actions_pinned(CANDIDATE_TARGET, &seen),
         CANDIDATE_TARGET,

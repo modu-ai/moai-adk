@@ -581,6 +581,121 @@ fn an_unknown_leg_refuses_with_exit_2_before_any_step() {
     }
 }
 
+/// SPEC-20261212-release-ci-time REQ-21: `MOAI_LOCAL_CHECK_PARTITION=slice:k/N` splits the test
+/// step of the nextest leg into buckets. The test step passes it to nextest as `--partition`,
+/// and the doctest step runs in bucket 1 only, once per target.
+#[test]
+fn local_check_partition_reaches_nextest_and_only_bucket_one_runs_the_doctests() {
+    for (value, doctest) in [
+        ("slice:1/3", true),
+        ("slice:2/3", false),
+        ("slice:3/3", false),
+    ] {
+        let repo = FakeRepo::new(None, false);
+        let run = dry_steps(
+            &repo,
+            &[
+                ("GITHUB_ACTIONS", Some("true")),
+                ("LOCAL_CHECK_LEG", Some("nextest")),
+                ("MOAI_LOCAL_CHECK_PARTITION", Some(value)),
+            ],
+        );
+        let steps = steps_of(&run.stdout);
+        let labels: Vec<&str> = steps.iter().map(|(label, _)| label.as_str()).collect();
+        let want: &[&str] = if doctest {
+            &["fetch", "test", "doctest"]
+        } else {
+            &["fetch", "test"]
+        };
+        assert_eq!(labels, want, "{value}: {}", run.stdout);
+        let test = &steps[1].1;
+        assert!(
+            test.contains(&format!("--partition {value} 2>&1")),
+            "{value}: {test}"
+        );
+    }
+}
+
+/// A run without the value keeps today's test command byte for byte (no `--partition`).
+#[test]
+fn local_check_partition_unset_leaves_the_test_command_unchanged() {
+    let repo = FakeRepo::new(None, false);
+    let run = dry_steps(
+        &repo,
+        &[
+            ("GITHUB_ACTIONS", Some("true")),
+            ("LOCAL_CHECK_LEG", Some("nextest")),
+        ],
+    );
+    assert_eq!(steps_of(&run.stdout), steps_expected(0..3));
+    assert!(!run.stdout.contains("--partition"), "{}", run.stdout);
+}
+
+#[test]
+fn local_check_partition_refuses_a_bad_value_with_exit_2_before_any_step() {
+    for value in [
+        "slice:0/3",
+        "slice:4/3",
+        "slice:1/0",
+        "slice:01/3",
+        "slice:1/1000",
+        "count:1/3",
+        "hash:1/3",
+        "slice:1/3 ",
+        "slice:1",
+        "1/3",
+        "slice:1/3;ls",
+    ] {
+        let repo = FakeRepo::new(None, false);
+        let run = repo.run(&[
+            ("GITHUB_ACTIONS", Some("true")),
+            ("LOCAL_CHECK_LEG", Some("nextest")),
+            ("MOAI_LOCAL_CHECK_PARTITION", Some(value)),
+        ]);
+        assert_eq!(run.code, Some(2), "{value}: {}{}", run.stdout, run.stderr);
+        assert!(
+            run.stderr.contains("MOAI_LOCAL_CHECK_PARTITION"),
+            "{value}: {}",
+            run.stderr
+        );
+        assert!(!run.stdout.contains("step "), "{value}");
+        assert!(!run.stdout.contains("local-check:"), "{value}");
+    }
+}
+
+/// A partition is a CI value of the nextest leg: without the leg, with another leg, outside
+/// CI, or in candidate mode it refuses, so a local run can never read as a full-set pass.
+#[test]
+fn local_check_partition_refuses_outside_the_nextest_leg_in_ci() {
+    let cases: [(&str, Vec<(&str, Option<&str>)>); 4] = [
+        ("no leg", vec![("GITHUB_ACTIONS", Some("true"))]),
+        (
+            "rest leg",
+            vec![
+                ("GITHUB_ACTIONS", Some("true")),
+                ("LOCAL_CHECK_LEG", Some("rest")),
+            ],
+        ),
+        ("outside CI", vec![("LOCAL_CHECK_LEG", Some("nextest"))]),
+        (
+            "candidate mode",
+            vec![
+                ("GITHUB_ACTIONS", Some("true")),
+                ("LOCAL_CHECK_LEG", Some("nextest")),
+                ("LOCAL_CHECK_MODE", Some("candidate")),
+            ],
+        ),
+    ];
+    for (name, mut extra) in cases {
+        extra.push(("MOAI_LOCAL_CHECK_PARTITION", Some("slice:1/2")));
+        let repo = FakeRepo::new(None, false);
+        let run = repo.run(&extra);
+        assert_eq!(run.code, Some(2), "{name}: {}{}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains("step "), "{name}");
+        assert!(!run.stdout.contains("local-check:"), "{name}");
+    }
+}
+
 /// Leader repair N1 (2026-11-19): candidate mode prints the evidence line a gate reads as a
 /// full-set pass, so a one-leg run must never get there. Any set leg value refuses before
 /// any stage, with no result line — while in-place mode (CI) keeps it.

@@ -100,7 +100,8 @@ fn check_job_names() -> Vec<String> {
 #[test]
 fn release_run_holds_the_plan_three_checks_one_build_matrix_and_one_aggregate() {
     let flow = workflow(RELEASE);
-    let mut want: BTreeSet<String> = names(&["plan", "build", "v3-checksums", "ci"]);
+    // SPEC-20261212-release-ci-time adds the `docs-site` job of a docs-only release.
+    let mut want: BTreeSet<String> = names(&["plan", "build", "v3-checksums", "docs-site", "ci"]);
     want.extend(check_job_names());
     assert_eq!(keys(at(&flow, "jobs")), want, "the jobs of {RELEASE}");
 }
@@ -111,6 +112,11 @@ fn release_run_checks_call_the_target_workflow_with_the_planned_commit_and_the_t
     for (target, runner, timeout, asset, sha256) in TARGETS {
         let job = at(&flow, &format!("jobs.check-{target}"));
         assert_eq!(needs(job), names(&["plan"]), "{target}: needs");
+        assert_eq!(
+            text_at(job, "if"),
+            "${{ needs.plan.outputs.mode == 'full' }}",
+            "{target}: the check runs in mode full only"
+        );
         assert_eq!(text_at(job, "uses"), CHECK_CALL, "{target}: uses");
         assert_eq!(
             text_at(job, "with.sha"),
@@ -150,15 +156,15 @@ fn release_run_checks_call_the_target_workflow_with_the_planned_commit_and_the_t
 }
 
 #[test]
-fn release_run_build_is_one_matrix_over_the_three_targets_after_the_three_checks() {
+fn release_run_build_is_one_matrix_over_the_three_targets_and_waits_for_the_plan_only() {
     let flow = workflow(RELEASE);
     let build = at(&flow, "jobs.build");
-    let mut want = vec!["plan".to_string()];
-    want.extend(check_job_names());
+    // SPEC-20261212-release-ci-time REQ-14: the build starts as soon as the plan is done; the
+    // aggregate `ci` is what fails when a check failed.
     assert_eq!(
         needs(build),
-        want.into_iter().collect(),
-        "build needs the plan and every check"
+        names(&["plan"]),
+        "build needs the plan and nothing else"
     );
     assert_eq!(text_at(build, "runs-on"), "${{ matrix.runner }}");
     let include = at(build, "strategy.matrix.include")
@@ -220,6 +226,7 @@ fn release_run_aggregate_is_named_ci_waits_for_every_job_and_is_never_skipped() 
         "plan".to_string(),
         "build".to_string(),
         "v3-checksums".to_string(),
+        "docs-site".to_string(),
     ];
     want.extend(check_job_names());
     assert_eq!(
@@ -319,14 +326,26 @@ mod aggregate_script {
     use tempfile::TempDir;
 
     /// The env variable each needed job's result arrives in, and the job name the script reports.
-    const RESULTS: [(&str, &str); 6] = [
+    const RESULTS: [(&str, &str); 7] = [
         ("PLAN", "plan"),
         ("CHECK_LINUX", "check-linux-x86_64"),
         ("CHECK_MACOS", "check-macos-arm64"),
         ("CHECK_WINDOWS", "check-windows-x86_64"),
         ("BUILD", "build"),
         ("V3_CHECKSUMS", "v3-checksums"),
+        ("DOCS_SITE", "docs-site"),
     ];
+
+    /// SPEC-20261212-release-ci-time REQ-15: the result each job must have, per mode. In mode
+    /// `full` the three checks ran and `docs-site` was skipped; in mode `docs` it is the other
+    /// way round. The builds and the checksums always run.
+    const FULL: [&str; 7] = [
+        "success", "success", "success", "success", "success", "success", "skipped",
+    ];
+    const DOCS: [&str; 7] = [
+        "success", "skipped", "skipped", "skipped", "success", "success", "success",
+    ];
+    const MODES: [(&str, [&str; 7]); 2] = [("full", FULL), ("docs", DOCS)];
 
     fn script() -> String {
         let flow = workflow(RELEASE);
@@ -338,8 +357,8 @@ mod aggregate_script {
         text_at(step, "run").to_string()
     }
 
-    /// Runs the real aggregate script the way the runner does, with these results.
-    fn run(results: [&str; 6]) -> (bool, String) {
+    /// Runs the real aggregate script the way the runner does, with this mode and these results.
+    fn run(mode: &str, results: [&str; 7]) -> (bool, String) {
         let dir = TempDir::new().unwrap();
         let summary = dir.path().join("summary.md");
         fs::write(&summary, "").unwrap();
@@ -348,6 +367,7 @@ mod aggregate_script {
             .args(["-eo", "pipefail", "-c", &script()])
             .current_dir(dir.path())
             .env("GITHUB_STEP_SUMMARY", &summary)
+            .env("MODE", mode)
             .stdin(Stdio::null());
         for ((var, _), result) in RESULTS.iter().zip(results) {
             command.env(var, result);
@@ -360,43 +380,89 @@ mod aggregate_script {
     }
 
     #[test]
-    fn aggregate_succeeds_when_every_job_succeeded() {
-        let (ok, stderr) = run(["success"; 6]);
-        assert!(ok, "{stderr}");
-    }
-
-    #[test]
-    fn aggregate_fails_and_names_each_job_that_did_not_succeed() {
-        for (at_index, (_, job)) in RESULTS.iter().enumerate() {
-            for result in ["failure", "cancelled", "skipped"] {
-                let mut results = ["success"; 6];
-                results[at_index] = result;
-                let (ok, stderr) = run(results);
-                assert!(!ok, "{job} {result}: the aggregate passed");
-                assert!(
-                    stderr.contains(&format!("ci: {job} did not succeed ({result})")),
-                    "{job} {result}: {stderr}"
-                );
-            }
+    fn aggregate_succeeds_for_exactly_the_two_expected_rows() {
+        for (mode, results) in MODES {
+            let (ok, stderr) = run(mode, results);
+            assert!(ok, "mode {mode}: {stderr}");
         }
     }
 
     #[test]
-    fn aggregate_names_every_failed_job_not_only_the_first() {
-        let (ok, stderr) = run([
-            "failure",
-            "success",
-            "failure",
-            "success",
-            "cancelled",
-            "success",
-        ]);
+    fn aggregate_fails_and_names_each_job_whose_result_is_not_the_one_its_mode_expects() {
+        for (mode, expected) in MODES {
+            for (at_index, (_, job)) in RESULTS.iter().enumerate() {
+                for result in ["success", "failure", "cancelled", "skipped"] {
+                    if result == expected[at_index] {
+                        continue;
+                    }
+                    let mut results = expected;
+                    results[at_index] = result;
+                    let (ok, stderr) = run(mode, results);
+                    assert!(!ok, "mode {mode}, {job} {result}: the aggregate passed");
+                    let message = if expected[at_index] == "success" {
+                        format!("ci: {job} did not succeed ({result})")
+                    } else {
+                        format!(
+                            "ci: {job} was {result}, expected {} in mode {mode}",
+                            expected[at_index]
+                        )
+                    };
+                    assert!(
+                        stderr.contains(&message),
+                        "mode {mode}, {job} {result}: {stderr}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A skipped job never stands for a required success, whatever the other results say.
+    #[test]
+    fn aggregate_never_reads_a_skipped_check_as_a_success_in_mode_full() {
+        let (ok, stderr) = run(
+            "full",
+            [
+                "success", "skipped", "success", "success", "success", "success", "skipped",
+            ],
+        );
         assert!(!ok);
-        for job in ["plan", "check-macos-arm64", "build"] {
-            assert!(
-                stderr.contains(&format!("ci: {job} did not succeed")),
-                "{stderr}"
-            );
+        assert!(
+            stderr.contains("ci: check-linux-x86_64 did not succeed (skipped)"),
+            "{stderr}"
+        );
+    }
+
+    #[test]
+    fn aggregate_names_every_wrong_job_not_only_the_first() {
+        let (ok, stderr) = run(
+            "full",
+            [
+                "failure",
+                "success",
+                "failure",
+                "success",
+                "cancelled",
+                "success",
+                "success",
+            ],
+        );
+        assert!(!ok);
+        for job in ["plan", "check-macos-arm64", "build", "docs-site"] {
+            assert!(stderr.contains(&format!("ci: {job} ")), "{job}: {stderr}");
+        }
+    }
+
+    #[test]
+    fn aggregate_fails_for_a_mode_that_is_neither_full_nor_docs() {
+        for mode in ["", "fulll", "FULL", "docs "] {
+            for results in [FULL, DOCS] {
+                let (ok, stderr) = run(mode, results);
+                assert!(!ok, "mode '{mode}': the aggregate passed");
+                assert!(
+                    stderr.contains("neither full nor docs"),
+                    "mode '{mode}': {stderr}"
+                );
+            }
         }
     }
 
@@ -407,9 +473,13 @@ mod aggregate_script {
             !script.contains("${{"),
             "an expression inside the script:\n{script}"
         );
-        for (var, _) in RESULTS {
+        for var in RESULTS
+            .iter()
+            .map(|(var, _)| var)
+            .chain(std::iter::once(&"MODE"))
+        {
             assert!(
-                script.contains(&format!("${var}")),
+                script.contains(&format!("${var}")) || script.contains(&format!("${{{var}}}")),
                 "the script never reads ${var}"
             );
         }
@@ -699,4 +769,755 @@ fn v4_scan_every_listed_place_exists_names_the_old_branch_and_says_why() {
             "{entry} no longer names {OLD_BRANCH}: remove it from the list"
         );
     }
+}
+
+// ==== SPEC-20261212-release-ci-time ====
+//
+// The release run splits each target's check into legs that run at the same time (nextest
+// buckets, one `rest` leg on Linux), starts the builds beside the checks, reads the buckets'
+// counts together in a tally job, and treats a docs-only release as its own mode. These tests
+// read the checked-in workflow files offline and run the scripts of the workflow steps with bash
+// the way the runner does.
+
+const CHECK_FILE: &str = ".github/workflows/candidate-target.yml";
+const LAND_GATE: &str = ".github/workflows/land-gate.yml";
+
+/// The legs each target of the release run gets: the bucket count after `of` and whether the
+/// target also runs the `rest` leg (clippy, rustfmt, the diff check; the one place they run).
+/// macOS has the fewest runners to spare: a plan allows five concurrent macOS jobs (GitHub
+/// Actions limits page, read 2026-12-12), so its buckets and the one build job stay at four.
+const LEGS: [(&str, usize, bool); 3] = [
+    ("linux-x86_64", 2, true),
+    ("macos-arm64", 3, false),
+    ("windows-x86_64", 2, false),
+];
+const MACOS_CONCURRENT_BUDGET: usize = 4;
+
+/// The `run:` script of the step with this `id` in this job.
+fn step_script(rel: &str, job: &str, id: &str) -> String {
+    let flow = workflow(rel);
+    let steps = at(&flow, &format!("jobs.{job}.steps"))
+        .seq()
+        .expect("steps");
+    let step = steps
+        .iter()
+        .find(|s| s.get("id").and_then(Yaml::str) == Some(id))
+        .unwrap_or_else(|| panic!("no step {id} in {job}"));
+    text_at(step, "run").to_string()
+}
+
+/// A JSON array of plain strings, read by hand: `["a","b"]`.
+fn json_names(text: &str) -> Vec<String> {
+    let inner = text
+        .trim()
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or_else(|| panic!("not a JSON array: {text}"));
+    inner
+        .split(',')
+        .map(|item| item.trim().trim_matches('"').to_string())
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+// ---- the legs (REQ-1, REQ-3 to REQ-6, REQ-12, REQ-13, REQ-14) ----
+
+#[test]
+fn release_ci_time_legs() {
+    let flow = workflow(RELEASE);
+    let mut macos_buckets = 0;
+    for (target, buckets, rest) in LEGS {
+        let job = at(&flow, &format!("jobs.check-{target}"));
+        let legs = json_names(text_at(job, "with.legs"));
+        let mut want: Vec<String> = (1..=buckets).map(|k| format!("p{k}of{buckets}")).collect();
+        if rest {
+            want.push("rest".to_string());
+        }
+        assert_eq!(legs, want, "{target}: the legs the check is called with");
+        if target.starts_with("macos") {
+            macos_buckets = buckets;
+        }
+    }
+    assert!(
+        macos_buckets + 1 <= MACOS_CONCURRENT_BUDGET,
+        "the macOS buckets and the build job use more than {MACOS_CONCURRENT_BUDGET} macOS runners at once"
+    );
+    // The build starts after the plan and the checks and the builds run in parallel (REQ-14).
+    assert_eq!(text_at(at(&flow, "jobs.build"), "needs"), "plan");
+}
+
+/// The leg step of the reusable check workflow, run with bash for these leg names.
+#[cfg(unix)]
+mod leg_step {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use tempfile::TempDir;
+
+    fn run(leg: &str) -> (bool, String, String) {
+        let dir = TempDir::new().unwrap();
+        let output = dir.path().join("output.txt");
+        fs::write(&output, "").unwrap();
+        let out = Command::new("bash")
+            .args([
+                "-eo",
+                "pipefail",
+                "-c",
+                &step_script(CHECK_FILE, "check", "leg"),
+            ])
+            .current_dir(dir.path())
+            .env("LEG", leg)
+            .env("GITHUB_OUTPUT", &output)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            fs::read_to_string(&output).unwrap(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    #[test]
+    fn release_ci_time_legs_the_leg_step_names_what_each_leg_runs() {
+        // `all` is today's one job and runs the smoke harness; the last bucket runs it, the
+        // others and `rest` do not.
+        let (ok, out, err) = run("all");
+        assert!(ok, "{err}");
+        assert!(
+            out.contains("kind=all") && out.contains("smoke=true"),
+            "{out}"
+        );
+        let (ok, out, err) = run("rest");
+        assert!(ok, "{err}");
+        assert!(
+            out.contains("kind=rest") && out.contains("smoke=false"),
+            "{out}"
+        );
+        for (leg, partition, smoke) in [
+            ("p1of3", "slice:1/3", "false"),
+            ("p2of3", "slice:2/3", "false"),
+            ("p3of3", "slice:3/3", "true"),
+            ("p1of1", "slice:1/1", "true"),
+            ("p12of999", "slice:12/999", "false"),
+        ] {
+            let (ok, out, err) = run(leg);
+            assert!(ok, "{leg}: {err}");
+            assert!(out.contains("kind=p"), "{leg}: {out}");
+            assert!(
+                out.contains(&format!("partition={partition}")),
+                "{leg}: {out}"
+            );
+            assert!(out.contains(&format!("smoke={smoke}")), "{leg}: {out}");
+        }
+    }
+
+    #[test]
+    fn release_ci_time_legs_the_leg_step_refuses_every_other_name() {
+        for leg in [
+            "", "p0of3", "p4of3", "p1of0", "p01of3", "p1of1000", "pxof3", "rest ", "all,rest",
+            "ALL", "p1of3x", "check",
+        ] {
+            let (ok, out, err) = run(leg);
+            assert!(!ok, "'{leg}' was accepted: {out}");
+            assert!(
+                err.contains("is not all, rest or p<k>of<N>"),
+                "'{leg}': {err}"
+            );
+        }
+    }
+}
+
+// ---- the default leg (REQ-11) ----
+
+#[test]
+fn release_ci_time_default_leg() {
+    let flow = workflow(CHECK_FILE);
+    assert_eq!(
+        text_at(&flow, "on.workflow_call.inputs.legs.default"),
+        "[\"all\"]"
+    );
+    assert_eq!(
+        at(&flow, "on.workflow_call.inputs.legs.required"),
+        &Yaml::Bool(false)
+    );
+    assert_eq!(
+        text_at(&flow, "jobs.check.strategy.matrix.leg"),
+        "${{ fromJSON(inputs.legs) }}"
+    );
+    assert_eq!(
+        at(&flow, "jobs.check.strategy.fail-fast"),
+        &Yaml::Bool(false),
+        "one failing leg never cancels the others"
+    );
+    // The outputs the callers always read now come from the tally, under the same names.
+    for name in ["sha", "tests_run", "tests_passed", "tests_skipped"] {
+        assert_eq!(
+            text_at(&flow, &format!("on.workflow_call.outputs.{name}.value")),
+            format!("${{{{ jobs.tally.outputs.{name} }}}}"),
+            "{name}"
+        );
+    }
+    // The land gate gives the check workflow no `legs`, so it runs the one default job.
+    let gate = repo(LAND_GATE);
+    assert!(!gate.contains("legs:"), "{LAND_GATE} passes a legs input");
+    // The job keeps its name `check` for the default leg.
+    assert!(text_at(&flow, "jobs.check.name").contains("matrix.leg == 'all' && 'check'"));
+}
+
+// ---- the tally (REQ-5 to REQ-10) ----
+
+#[cfg(unix)]
+mod tally {
+    use super::*;
+    use std::process::{Command, Stdio};
+    use tempfile::TempDir;
+
+    const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+    const TARGET: &str = "linux-x86_64";
+
+    /// One bucket's record: leg, commit, run, passed, skipped.
+    struct Record(
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+
+    fn good(leg: &'static str, run: &'static str, skipped: &'static str) -> Record {
+        Record(leg, SHA, run, run, skipped)
+    }
+
+    /// Runs the tally script over these named legs and records; returns whether it passed, the
+    /// `key=value` lines it wrote to `GITHUB_OUTPUT`, and its standard error.
+    fn run(legs: &str, records: &[Record]) -> (bool, String, String) {
+        let dir = TempDir::new().unwrap();
+        let output = dir.path().join("output.txt");
+        fs::write(&output, "").unwrap();
+        for Record(leg, sha, run, passed, skipped) in records {
+            let folder = dir
+                .path()
+                .join("records")
+                .join(format!("check-record-{TARGET}-{leg}"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                folder.join("record.txt"),
+                format!("leg={leg}\nsha={sha}\nrun={run}\npassed={passed}\nskipped={skipped}\n"),
+            )
+            .unwrap();
+        }
+        let out = Command::new("bash")
+            .args([
+                "-eo",
+                "pipefail",
+                "-c",
+                &step_script(CHECK_FILE, "tally", "tally"),
+            ])
+            .current_dir(dir.path())
+            .env("LEGS", legs)
+            .env("TARGET", TARGET)
+            .env("PINNED", SHA)
+            .env("ALL_SHA", SHA)
+            .env("ALL_RUN", "7")
+            .env("ALL_PASSED", "7")
+            .env("ALL_SKIPPED", "2")
+            .env("GITHUB_OUTPUT", &output)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            fs::read_to_string(&output).unwrap(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn refused(legs: &str, records: &[Record], message: &str) {
+        let (ok, out, err) = run(legs, records);
+        assert!(!ok, "the tally passed: {out}");
+        assert!(err.contains(message), "want {message:?} in: {err}");
+        assert!(out.is_empty(), "a failed tally wrote outputs: {out}");
+    }
+
+    const THREE: &str = "[\"p1of3\",\"p2of3\",\"p3of3\"]";
+
+    fn complete() -> Vec<Record> {
+        // Total 311 tests: the buckets run 100, 101 and 100, and 10 are run by no bucket.
+        vec![
+            good("p1of3", "100", "211"),
+            good("p2of3", "101", "210"),
+            good("p3of3", "100", "211"),
+        ]
+    }
+
+    #[test]
+    fn release_ci_time_tally_returns_the_sums_of_a_complete_set() {
+        let (ok, out, err) = run(THREE, &complete());
+        assert!(ok, "{err}");
+        for line in [
+            &format!("sha={SHA}"),
+            "tests_run=301",
+            "tests_passed=301",
+            "tests_skipped=10",
+        ] {
+            assert!(out.lines().any(|l| l == line), "{line} not in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn release_ci_time_tally_ignores_the_rest_leg_and_keeps_the_default_leg_outputs() {
+        let (ok, out, err) = run("[\"p1of3\",\"p2of3\",\"p3of3\",\"rest\"]", &complete());
+        assert!(ok, "{err}");
+        assert!(out.lines().any(|l| l == "tests_run=301"), "{out}");
+        // The one default leg passes its own, already checked, outputs on.
+        let (ok, out, err) = run("[\"all\"]", &[]);
+        assert!(ok, "{err}");
+        for line in ["tests_run=7", "tests_passed=7", "tests_skipped=2"] {
+            assert!(out.lines().any(|l| l == line), "{line} not in:\n{out}");
+        }
+    }
+
+    #[test]
+    fn release_ci_time_tally_names_a_missing_record() {
+        let mut records = complete();
+        records.remove(1);
+        refused(THREE, &records, "bucket p2of3: its record is missing");
+    }
+
+    #[test]
+    fn release_ci_time_tally_names_a_differing_total() {
+        let records = vec![
+            good("p1of3", "100", "211"),
+            good("p2of3", "101", "999"),
+            good("p3of3", "100", "211"),
+        ];
+        refused(
+            THREE,
+            &records,
+            "bucket p2of3: run plus skipped is 1100, another bucket sees 311",
+        );
+    }
+
+    #[test]
+    fn release_ci_time_tally_names_a_bucket_whose_passed_is_not_its_run() {
+        let mut records = complete();
+        records[2] = Record("p3of3", SHA, "100", "99", "211");
+        refused(THREE, &records, "bucket p3of3: 99 of 100 tests passed");
+    }
+
+    #[test]
+    fn release_ci_time_tally_names_a_bucket_that_ran_nothing_or_gave_no_number() {
+        let mut records = complete();
+        records[0] = Record("p1of3", SHA, "0", "0", "311");
+        refused(THREE, &records, "bucket p1of3: no tests ran (run=0)");
+        let mut records = complete();
+        records[1] = Record("p2of3", SHA, "", "", "");
+        refused(
+            THREE,
+            &records,
+            "bucket p2of3: run is '', not a whole number",
+        );
+        let mut records = complete();
+        records[1] = Record("p2of3", SHA, "10x", "10x", "5");
+        refused(
+            THREE,
+            &records,
+            "bucket p2of3: run is '10x', not a whole number",
+        );
+    }
+
+    #[test]
+    fn release_ci_time_tally_names_a_bucket_that_checked_another_commit() {
+        let mut records = complete();
+        records[0] = Record(
+            "p1of3",
+            "fedcba9876543210fedcba9876543210fedcba98",
+            "100",
+            "100",
+            "211",
+        );
+        refused(
+            THREE,
+            &records,
+            "bucket p1of3: it checked 'fedcba9876543210",
+        );
+    }
+
+    #[test]
+    fn release_ci_time_tally_names_a_record_nobody_planned() {
+        let mut records = complete();
+        records.push(good("p4of4", "10", "301"));
+        refused(
+            THREE,
+            &records,
+            "the record 'check-record-linux-x86_64-p4of4' is not one of the 3 buckets",
+        );
+    }
+
+    #[test]
+    fn release_ci_time_tally_refuses_a_set_of_legs_that_is_not_one_to_n() {
+        // Two names for three buckets, a repeated name, buckets of different counts, a
+        // bucket above its count, and no bucket at all.
+        refused(
+            "[\"p1of3\",\"p2of3\"]",
+            &complete(),
+            "2 buckets named, 3 expected",
+        );
+        refused(
+            "[\"p1of3\",\"p1of3\",\"p3of3\"]",
+            &complete(),
+            "the leg 'p1of3' is named twice",
+        );
+        refused(
+            "[\"p1of3\",\"p2of2\"]",
+            &complete(),
+            "the leg 'p2of2' names 2 buckets, another leg names 3",
+        );
+        refused("[\"p4of3\"]", &complete(), "is above its own bucket count");
+        refused("[\"rest\"]", &[], "the caller named no bucket");
+        refused("[]", &[], "the caller named no leg");
+        refused(
+            "[\"check\"]",
+            &[],
+            "the leg 'check' is not rest or p<k>of<N>",
+        );
+    }
+
+    #[test]
+    fn release_ci_time_tally_reads_its_inputs_from_the_environment_only() {
+        let script = step_script(CHECK_FILE, "tally", "tally");
+        assert!(!script.contains("${{"), "an expression inside the script");
+        for var in [
+            "LEGS",
+            "TARGET",
+            "PINNED",
+            "ALL_RUN",
+            "ALL_PASSED",
+            "ALL_SKIPPED",
+        ] {
+            assert!(
+                script.contains(&format!("${var}")) || script.contains(&format!("${{{var}}}")),
+                "{var}"
+            );
+        }
+    }
+}
+
+// ---- the plan's mode (REQ-16, REQ-17) ----
+
+#[cfg(unix)]
+mod plan_mode {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use tempfile::TempDir;
+
+    /// A throwaway repository with the git environment of the test process taken out.
+    struct World {
+        dir: TempDir,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let world = World {
+                dir: TempDir::new().unwrap(),
+            };
+            world.git(&["init", "-q", "-b", "main"]);
+            assert!(
+                world.path().join(".git").exists(),
+                "git init made no repository"
+            );
+            world
+        }
+
+        fn path(&self) -> PathBuf {
+            self.dir.path().join("work")
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let work = self.path();
+            fs::create_dir_all(&work).unwrap();
+            let out = Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "tag.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(&work)
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        /// Writes these files, commits them and returns the commit.
+        fn commit(&self, files: &[(&str, &str)]) -> String {
+            for (name, body) in files {
+                let path = self.path().join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, body).unwrap();
+            }
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", "change"]);
+            self.git(&["rev-parse", "HEAD"])
+        }
+
+        fn tag(&self, name: &str, commit: &str) {
+            self.git(&["tag", name, commit]);
+        }
+
+        /// Runs the mode step for this pushed commit; returns (mode, previous_tag, log).
+        fn mode(&self, pushed: &str) -> (String, String, String) {
+            run_in(&self.path(), pushed)
+        }
+    }
+
+    fn run_in(work: &Path, pushed: &str) -> (String, String, String) {
+        let out_dir = TempDir::new().unwrap();
+        let output = out_dir.path().join("output.txt");
+        fs::write(&output, "").unwrap();
+        let out = Command::new("bash")
+            .args([
+                "-eo",
+                "pipefail",
+                "-c",
+                &step_script(RELEASE, "plan", "mode"),
+            ])
+            .current_dir(work)
+            .env_remove("GIT_DIR")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("PUSHED", pushed)
+            .env("GITHUB_OUTPUT", &output)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "the mode step exited non-zero: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let written = fs::read_to_string(&output).unwrap();
+        let value = |key: &str| {
+            written
+                .lines()
+                .find_map(|l| l.strip_prefix(&format!("{key}=")))
+                .unwrap_or_else(|| panic!("no {key} in {written:?}"))
+                .to_string()
+        };
+        (
+            value("mode"),
+            value("previous_tag"),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    }
+
+    /// A release history: a first commit with source and a README, tagged as a release.
+    fn released() -> (World, String) {
+        let world = World::new();
+        let first = world.commit(&[
+            ("src/fixture_a.rs", "pub fn a() {}\n"),
+            ("README.txt", "one\n"),
+            ("docs/guide.md", "guide\n"),
+            ("docs-site/index.md", "site\n"),
+        ]);
+        world.tag("moai-adk-v4.2650.0", &first);
+        (world, first)
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_docs_when_only_docs_paths_changed_since_an_ancestor_tag() {
+        for files in [
+            vec![("docs-site/index.md", "new site\n")],
+            vec![("docs/guide.md", "new guide\n")],
+            vec![("README.txt", "two\n")],
+            vec![
+                ("docs-site/new/page.md", "page\n"),
+                ("docs/other.md", "other\n"),
+                ("README.txt", "three\n"),
+            ],
+            vec![("README-ko.md", "ko\n")],
+        ] {
+            let (world, _) = released();
+            let pushed = world.commit(&files);
+            let (mode, previous, log) = world.mode(&pushed);
+            assert_eq!(mode, "docs", "{files:?}: {log}");
+            assert_eq!(previous, "moai-adk-v4.2650.0", "{files:?}");
+        }
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_full_for_a_path_outside_the_docs_list() {
+        for files in [
+            vec![("src/fixture_a.rs", "pub fn b() {}\n")],
+            // A source file beside a docs file is still a source change.
+            vec![
+                ("src/fixture_a.rs", "pub fn c() {}\n"),
+                ("docs/guide.md", "g\n"),
+            ],
+            vec![("tools/fixture.toml", "[package]\n")],
+            vec![(".github/workflows/release.yml", "name: x\n")],
+            // A README that is not a root file, and a folder named README, are not root files.
+            vec![("sub/README.txt", "x\n")],
+            vec![("README/page.md", "x\n")],
+            vec![("docsx/guide.md", "x\n")],
+        ] {
+            let (world, _) = released();
+            let pushed = world.commit(&files);
+            let (mode, previous, log) = world.mode(&pushed);
+            assert_eq!(mode, "full", "{files:?}: {log}");
+            assert_eq!(previous, "", "{files:?}");
+            assert!(log.contains("mode full: "), "{files:?}: {log}");
+        }
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_full_when_a_source_file_moves_into_docs() {
+        // A rename shows only its new name unless renames are turned off.
+        let (world, _) = released();
+        world.git(&["mv", "src/fixture_a.rs", "docs/lib.rs"]);
+        world.git(&["commit", "-q", "-m", "move"]);
+        let pushed = world.git(&["rev-parse", "HEAD"]);
+        let (mode, _, log) = world.mode(&pushed);
+        assert_eq!(mode, "full", "{log}");
+        assert!(log.contains("src/fixture_a.rs"), "{log}");
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_full_without_a_usable_previous_tag() {
+        // No tag at all.
+        let world = World::new();
+        world.commit(&[("README.txt", "one\n")]);
+        let pushed = world.commit(&[("README.txt", "two\n")]);
+        let (mode, _, log) = world.mode(&pushed);
+        assert_eq!(mode, "full", "{log}");
+        assert!(log.contains("no release tag exists"), "{log}");
+        // A tag that is not an ancestor of the pushed commit.
+        let (world, first) = released();
+        world.git(&["checkout", "-q", "-b", "side"]);
+        let side = world.commit(&[("docs/side.md", "side\n")]);
+        world.tag("moai-adk-v4.2650.1", &side);
+        world.git(&["checkout", "-q", "main"]);
+        let _ = first;
+        world.git(&["tag", "-d", "moai-adk-v4.2650.0"]);
+        let pushed = world.commit(&[("README.txt", "two\n")]);
+        let (mode, _, log) = world.mode(&pushed);
+        assert_eq!(mode, "full", "{log}");
+        assert!(log.contains("no release tag is an ancestor"), "{log}");
+        // The pushed commit is the tagged commit itself.
+        let (world, first) = released();
+        let (mode, _, log) = world.mode(&first);
+        assert_eq!(mode, "full", "{log}");
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_full_when_nothing_changed_or_a_tag_has_another_shape() {
+        // An empty change since the tag.
+        let (world, _) = released();
+        world.git(&["commit", "-q", "--allow-empty", "-m", "empty"]);
+        let pushed = world.git(&["rev-parse", "HEAD"]);
+        let (mode, _, log) = world.mode(&pushed);
+        assert_eq!(mode, "full", "{log}");
+        assert!(log.contains("no path changed"), "{log}");
+        // A tag of the family that does not spell moai-adk-v{head}.{yearweek}.{serial}.
+        for bad in [
+            "moai-adk-v4.2650.00",
+            "moai-adk-v4.265.0",
+            "moai-adk-vnext",
+            "moai-adk-v4.2650.0-rc1",
+        ] {
+            let (world, first) = released();
+            world.tag(bad, &first);
+            let pushed = world.commit(&[("README.txt", "two\n")]);
+            let (mode, _, log) = world.mode(&pushed);
+            assert_eq!(mode, "full", "{bad}: {log}");
+            assert!(log.contains("has another shape"), "{bad}: {log}");
+        }
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_picks_the_highest_version_among_the_ancestor_tags() {
+        // 4.2650.10 is above 4.2650.9 by number, not by text.
+        let world = World::new();
+        let first = world.commit(&[("src/fixture_a.rs", "a\n")]);
+        world.tag("moai-adk-v4.2650.9", &first);
+        let second = world.commit(&[("src/fixture_a.rs", "b\n")]);
+        world.tag("moai-adk-v4.2650.10", &second);
+        let pushed = world.commit(&[("docs/a.md", "a\n")]);
+        let (mode, previous, log) = world.mode(&pushed);
+        assert_eq!(mode, "docs", "{log}");
+        assert_eq!(previous, "moai-adk-v4.2650.10");
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_full_in_a_folder_that_is_no_repository() {
+        let dir = TempDir::new().unwrap();
+        let (mode, previous, log) = run_in(dir.path(), "0123456789abcdef0123456789abcdef01234567");
+        assert_eq!(mode, "full", "{log}");
+        assert_eq!(previous, "");
+    }
+
+    #[test]
+    fn release_ci_time_plan_mode_reads_its_input_from_the_environment_only() {
+        let script = step_script(RELEASE, "plan", "mode");
+        assert!(!script.contains("${{"), "an expression inside the script");
+        assert!(script.contains("$PUSHED"));
+    }
+}
+
+// ---- the docs-site job and the check calls (REQ-15, REQ-19, REQ-20) ----
+
+#[test]
+fn release_ci_time_docs_site_runs_in_mode_docs_only_and_the_checks_in_mode_full_only() {
+    let flow = workflow(RELEASE);
+    assert_eq!(
+        text_at(at(&flow, "jobs.docs-site"), "if"),
+        "${{ needs.plan.outputs.mode == 'docs' }}"
+    );
+    for (target, _, _) in LEGS {
+        assert_eq!(
+            text_at(at(&flow, &format!("jobs.check-{target}")), "if"),
+            "${{ needs.plan.outputs.mode == 'full' }}"
+        );
+    }
+    let steps = at(&flow, "jobs.docs-site.steps").seq().expect("steps");
+    let runs: Vec<(&str, &str)> = steps
+        .iter()
+        .filter_map(|s| {
+            Some((
+                s.get("name").and_then(Yaml::str)?,
+                s.get("run").and_then(Yaml::str)?,
+            ))
+        })
+        .collect();
+    assert_eq!(runs, [("Install", "npm ci"), ("Build", "npm run build")]);
+    for name in ["Install", "Build"] {
+        let step = steps
+            .iter()
+            .find(|s| s.get("name").and_then(Yaml::str) == Some(name))
+            .unwrap();
+        assert_eq!(text_at(step, "working-directory"), "docs-site", "{name}");
+    }
+    let node = steps
+        .iter()
+        .find(|s| {
+            s.get("uses")
+                .and_then(Yaml::str)
+                .is_some_and(|u| u.starts_with("actions/setup-node@"))
+        })
+        .expect("a setup-node step");
+    assert_eq!(at(node, "with.node-version"), &Yaml::Int(24));
 }

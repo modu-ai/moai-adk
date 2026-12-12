@@ -79,6 +79,11 @@
 #                           REQ-8); a local run, and the macOS runner, leave it empty and run
 #                           the full set.
 #   GITHUB_STEP_SUMMARY     when set, one `| step | command | exit |` row per step is appended
+#   MOAI_LOCAL_CHECK_PARTITION (empty by default; SPEC-20261212-release-ci-time): `slice:k/N`
+#                           (1 <= k <= N <= 999), a CI value of LOCAL_CHECK_LEG=nextest only. The
+#                           test step passes it to nextest as `--partition`, and the doctest step
+#                           runs in bucket k=1 only. Any other value, or a use outside the
+#                           nextest leg in CI, exits 2 before any step runs.
 #   MOAI_HEAVY_SLOT_MAX (default 3), MOAI_HEAVY_SLOT_MIN_FREE_GB (default 50),
 #   MOAI_HEAVY_SLOT_NAME (default local-check): when `moai heavy-slot-acquire` exists, the
 #                           heavy cargo steps (test, doctest, clippy) each run in one of the
@@ -128,6 +133,27 @@ if [ -n "$leg" ]; then
   fi
   if [ "${GITHUB_ACTIONS:-}" != true ]; then
     echo "tools/local_check.sh: LOCAL_CHECK_LEG is for CI (in-place under GITHUB_ACTIONS); a local run always checks the full set, unset LOCAL_CHECK_LEG" >&2
+    exit 2
+  fi
+fi
+
+# SPEC-20261212-release-ci-time REQ-21: the release check splits the test step of one target
+# into nextest buckets. MOAI_LOCAL_CHECK_PARTITION is `slice:k/N` (1 <= k <= N <= 999), passed
+# to nextest as `--partition`; it is a CI value of the nextest leg only, and the doctests run
+# in bucket 1 only. Any other value, or a use outside the nextest leg in CI, refuses before a
+# single stage runs (a typo must be loud, never a silent full run in every bucket).
+partition="${MOAI_LOCAL_CHECK_PARTITION:-}"
+partition_k=""
+if [ -n "$partition" ]; then
+  if [[ "$partition" =~ ^slice:([1-9][0-9]{0,2})/([1-9][0-9]{0,2})$ ]] \
+    && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+    partition_k="${BASH_REMATCH[1]}"
+  else
+    echo "tools/local_check.sh: MOAI_LOCAL_CHECK_PARTITION must be unset or slice:k/N with 1 <= k <= N <= 999, not '$partition'" >&2
+    exit 2
+  fi
+  if [ "$leg" != nextest ] || [ "$mode" != in-place ] || [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "tools/local_check.sh: MOAI_LOCAL_CHECK_PARTITION is a CI value of the nextest leg (LOCAL_CHECK_LEG=nextest, in-place under GITHUB_ACTIONS); a local run checks the full set, unset MOAI_LOCAL_CHECK_PARTITION" >&2
     exit 2
   fi
 fi
@@ -428,9 +454,10 @@ if on_leg "nextest"; then
   # `python3` (atlas_three_arm, search_atlas); a local run, and the macOS runner, leave it
   # empty and run the full set. The filter rides inside the script's own quoting, so the
   # expression reaches nextest as one argument.
-  step heavy test bash -c "RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ${MOAI_LOCAL_CHECK_TEST_FILTER:+-E '$MOAI_LOCAL_CHECK_TEST_FILTER'} 2>&1 | tee ci-test.log; exit \"\${PIPESTATUS[0]}\""
+  step heavy test bash -c "RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast ${MOAI_LOCAL_CHECK_TEST_FILTER:+-E '$MOAI_LOCAL_CHECK_TEST_FILTER'}${partition:+ --partition $partition} 2>&1 | tee ci-test.log; exit \"\${PIPESTATUS[0]}\""
 fi
-if on_leg "nextest"; then
+# nextest does not run doctests: with a partition they run in bucket 1 only, once per target.
+if on_leg "nextest" && { [ -z "$partition" ] || [ "$partition_k" = 1 ]; }; then
   step heavy doctest bash -c 'RUST_MIN_STACK=8388608 cargo test --offline --locked --doc 2>&1 | tee ci-doctest.log; exit "${PIPESTATUS[0]}"'
 fi
 if on_leg "rest"; then
