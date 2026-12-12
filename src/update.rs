@@ -4836,9 +4836,10 @@ pub fn clear_installed_pending(home: &Path) {
 }
 
 /// The one line the next `moai` run prints for a version the background check installed
-/// (REQ-4): it names the version together with the `/moai update` command.
+/// (REQ-4): it names the version together with the terminal command `moai update`, which
+/// applies an installed release (SPEC-20261212-statusline-update-command REQ-7).
 pub fn installed_notice_line(version: &str) -> String {
-    format!("moai: update {version} installed · apply it with /moai update")
+    format!("moai: update {version} installed · apply it with moai update")
 }
 
 #[cfg(test)]
