@@ -1003,3 +1003,106 @@ fn an_os_option_value_outside_win_mac_all_is_a_usage_error() {
         assert_eq!(out.status.code(), Some(2), "{bad}: {}", text(&out));
     }
 }
+
+// --- C-1016: the OS check on a runner (heavy slot and the base side's range) ---------------
+
+/// A CI runner is told by `GITHUB_ACTIONS=true` alone: another value, another variable or none
+/// is no runner, so a lane's own Windows machine is still refused where there is no flock.
+#[test]
+fn only_github_actions_true_names_a_ci_runner() {
+    use moai_cli::heavy_slot::ci_runner_in;
+    let with = |value: Option<&'static str>| {
+        ci_runner_in(|key| {
+            (key == "GITHUB_ACTIONS")
+                .then(|| value.map(str::to_string))
+                .flatten()
+        })
+    };
+    assert!(with(Some("true")));
+    assert!(!with(Some("false")));
+    assert!(!with(Some("")));
+    assert!(!with(None));
+    assert!(!ci_runner_in(
+        |key| (key == "CI").then(|| "true".to_string())
+    ));
+}
+
+/// The base side of `candidate-os.yml`: the base TREE on a commit whose parent is the head. The
+/// range `<head>..<it>` changes the paths `<base>..<head>` changes, and the checkout is that
+/// commit, clean, so `check affected` accepts it (it refuses a checkout that is not the range's
+/// end, which is what ended every base job). The same commands as the workflow's step.
+#[test]
+fn the_base_side_commit_has_the_base_tree_and_the_paths_of_the_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git_in(p, &["init", "-q"]);
+    for name in ["kept.txt", "changed.txt", "removed.txt"] {
+        fs::write(p.join(name), "one\n").unwrap();
+    }
+    git_in(p, &["add", "kept.txt", "changed.txt", "removed.txt"]);
+    git_in(p, &["commit", "-q", "-m", "base"]);
+    let base = git_out(p, &["rev-parse", "HEAD"]).trim().to_string();
+    fs::write(p.join("changed.txt"), "two\n").unwrap();
+    fs::write(p.join("added.txt"), "two\n").unwrap();
+    git_in(p, &["rm", "-q", "removed.txt"]);
+    git_in(p, &["add", "changed.txt", "added.txt"]);
+    git_in(p, &["commit", "-q", "-m", "head"]);
+    let head = git_out(p, &["rev-parse", "HEAD"]).trim().to_string();
+
+    git_in(p, &["checkout", "-q", "--detach", &base]);
+    let tree = format!("{base}^{{tree}}");
+    let end = git_out(
+        p,
+        &[
+            "commit-tree",
+            "-p",
+            &head,
+            "-m",
+            "base tree on the head",
+            &tree,
+        ],
+    )
+    .trim()
+    .to_string();
+    git_in(p, &["reset", "-q", "--soft", &end]);
+
+    assert_eq!(git_out(p, &["rev-parse", "HEAD"]).trim(), end);
+    assert_eq!(
+        git_out(p, &["status", "--porcelain", "--untracked-files=no"]).trim(),
+        "",
+        "the checkout is clean at the new end"
+    );
+    assert_eq!(fs::read_to_string(p.join("changed.txt")).unwrap(), "one\n");
+    assert!(p.join("removed.txt").exists() && !p.join("added.txt").exists());
+    let paths = |from: &str, to: &str| {
+        let mut names: Vec<String> = git_out(p, &["diff", "--name-only", from, to])
+            .lines()
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(paths(&base, &head), paths(&head, &end));
+    assert_eq!(
+        paths(&base, &head),
+        ["added.txt", "changed.txt", "removed.txt"]
+    );
+}
+
+/// `gh run download` runs inside the folder it fills, so the `--dir` it gets must mean the same
+/// folder from there. A relative folder is made absolute (and exists), an absolute one is kept
+/// as it is.
+#[test]
+fn the_artifact_download_folder_is_absolute_so_a_relative_one_is_not_taken_twice() {
+    let relative = std::path::Path::new("target/c1016-download-dir-test/os-artifacts");
+    let got = os_check::download_dir(relative).expect("the folder is made");
+    assert!(got.is_absolute(), "{got:?}");
+    assert!(got.ends_with(relative), "{got:?}");
+    assert!(got.is_dir(), "the folder exists before gh is started in it");
+    fs::remove_dir_all("target/c1016-download-dir-test").unwrap();
+
+    let home = tempfile::tempdir().unwrap();
+    let absolute = home.path().join("os-artifacts");
+    assert_eq!(os_check::download_dir(&absolute).unwrap(), absolute);
+    assert!(absolute.is_dir());
+}
