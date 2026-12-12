@@ -291,7 +291,8 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     // The rest of the card code that decides what may land, file by file
     // (SPEC-20261212-card-gate-floor): each entry is a prefix, so `ci_check` covers
     // `ci_check_os.rs` and `guard` covers `guard/`. The files left off the floor are listed with
-    // a reason in `tests/card_gate_floor.rs`, which fails for a `src/card` file on neither list.
+    // a reason in the `card_floor_walk` tests at the end of this file, which fail for a
+    // `src/card` file on neither list.
     // Gates: the ref-transaction guard on the integration branch, the READY check result, the
     // hand-in, the verdict event, the author, reviewer and lander roles, `card review` and the
     // route that lands a low tier head on its check result, the reservation fence, the closing

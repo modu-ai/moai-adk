@@ -1113,13 +1113,24 @@ fn the_three_judgments_give_one_tier_for_a_test_targets_registration() {
 fn card_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate() {
     let w = World::new();
     let gate_files = [
-        "src/card/submit.rs",
+        "src/card/guard/repoint.rs",
         "src/card/ready_receipt.rs",
+        "src/card/submit.rs",
         "src/card/verdict.rs",
+        "src/card/roles.rs",
+        "src/card/auditor_candidates.rs",
         "src/card/work.rs",
         "src/card/dispatch.rs",
-        "src/card/guard/repoint.rs",
+        "src/card/finish.rs",
+        "src/card/drift.rs",
+        "src/card/spec_link.rs",
         "src/card/ci_check_os.rs",
+        "src/card/early_reclaim.rs",
+        "src/card/adopt.rs",
+        "src/card/repair.rs",
+        "src/card/remote_copy.rs",
+        "src/card/cleanup.rs",
+        "src/card/follow.rs",
         "src/card/rescue.rs",
     ];
     for (n, file) in gate_files.iter().enumerate() {
