@@ -5,7 +5,7 @@
 
 use crate::project_ci::CheckEntry;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod tmp;
@@ -3604,6 +3604,182 @@ fn run_step(dir: &Path, s: &Step, log: &Path, extra: &[(&str, std::ffi::OsString
     run_step_into(dir, s, file, extra)
 }
 
+/// Whether the `fmt` step runs `rustfmt` over batches of files instead of one `cargo fmt`: only
+/// on Windows, where `cargo fmt --all -- --check` hands every module path to one rustfmt and the
+/// command line passes the 32,767-character limit (os error 206, C-1012 run 48915481153).
+fn fmt_in_batches() -> bool {
+    cfg!(windows)
+}
+
+/// The most files one rustfmt batch holds.
+const FMT_BATCH_FILES: usize = 40;
+
+/// The most characters of path text one rustfmt batch holds, well under the Windows limit once
+/// the program, its flags and the separators are added.
+const FMT_BATCH_CHARS: usize = 16_000;
+
+/// The tracked Rust files the batched `fmt` step checks: what `cargo fmt --all` reaches, without
+/// `src/ops/` (the `ops_rustfmt` step owns those, `build.rs` reaches them through `#[path]`) and
+/// `experiments/` (not a crate member). The same set as `tools/local_check.sh`.
+fn fmt_files(tracked: &[String]) -> Vec<String> {
+    tracked
+        .iter()
+        .filter(|p| {
+            p.ends_with(".rs") && !p.starts_with("src/ops/") && !p.starts_with("experiments/")
+        })
+        .cloned()
+        .collect()
+}
+
+/// Splits `files` into rustfmt batches in order: a batch ends when it holds
+/// [`FMT_BATCH_FILES`] files or adding the next path (with its separator and quotes) would pass
+/// [`FMT_BATCH_CHARS`]. A path longer than the budget gets a batch of its own, and every file is
+/// in exactly one batch.
+fn fmt_batches(files: &[String]) -> Vec<Vec<String>> {
+    let mut batches: Vec<Vec<String>> = Vec::new();
+    let mut chars = 0;
+    for file in files {
+        let cost = file.len() + 3;
+        let fits = batches
+            .last()
+            .is_some_and(|b| b.len() < FMT_BATCH_FILES && chars + cost <= FMT_BATCH_CHARS);
+        if fits {
+            chars += cost;
+            if let Some(batch) = batches.last_mut() {
+                batch.push(file.clone());
+            }
+        } else {
+            chars = cost;
+            batches.push(vec![file.clone()]);
+        }
+    }
+    batches
+}
+
+/// Runs the `fmt` step as `rustfmt --check --edition 2021` over the batches of [`fmt_batches`]
+/// (the edition of `Cargo.toml`, as `tools/local_check.sh` runs it). Every batch runs, so the log
+/// holds every difference; the exit is the first non-zero one. The step's output goes to `log`.
+fn run_fmt_batched(dir: &Path, log: &Path) -> i32 {
+    use std::io::Write as _;
+    let Ok(mut file) = std::fs::File::create(log) else {
+        return 127;
+    };
+    let tracked = match git(dir, &["ls-files", "-z", "--", "*.rs"]) {
+        Ok(out) => out
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>(),
+        Err(why) => {
+            let _ = writeln!(file, "not run: the tracked files cannot be listed: {why}");
+            return 127;
+        }
+    };
+    // A tracked file the checkout deleted has nothing to check.
+    let files: Vec<String> = fmt_files(&tracked)
+        .into_iter()
+        .filter(|p| dir.join(p).is_file())
+        .collect();
+    let batches = fmt_batches(&files);
+    let _ = writeln!(
+        file,
+        "rustfmt --check --edition 2021 in {} batches over {} files (the Windows command-line limit)",
+        batches.len(),
+        files.len()
+    );
+    let mut code = 0;
+    for batch in &batches {
+        let (Ok(out), Ok(err)) = (file.try_clone(), file.try_clone()) else {
+            return 127;
+        };
+        let mut cmd = Command::new(crate::program::resolve("rustfmt"));
+        cmd.args(["--check", "--edition", "2021"])
+            .args(batch)
+            .current_dir(dir)
+            .stdin(std::process::Stdio::null())
+            .stdout(out)
+            .stderr(err);
+        unnumbered(&mut cmd);
+        let one = match cmd.status() {
+            Ok(status) => exit_of(status),
+            Err(_) => 127,
+        };
+        if code == 0 {
+            code = one;
+        }
+    }
+    code
+}
+
+/// Which bash the `bash_n` step runs.
+#[derive(Debug, PartialEq, Eq)]
+enum Bash {
+    /// The `bash` of the `PATH`, as it was.
+    AsIs,
+    /// A Git for Windows bash, this path.
+    Found(PathBuf),
+    /// No bash that runs scripts, for this reason: the step is `not_run`.
+    NotRun(String),
+}
+
+/// The bash for `bash -n` on a host. On Windows the `bash` of the `PATH` is often
+/// `C:\Windows\System32\bash.exe`, the WSL launcher, which fails without an installed
+/// distribution; Git for Windows' bash is looked up beside git (`git --exec-path` is
+/// `<root>/mingw64/libexec/git-core`) and in the program folders `roots`, and the WSL launcher is
+/// never taken. `exists` tells whether a file is there.
+fn choose_bash(
+    windows: bool,
+    exec_path: Option<&str>,
+    roots: &[String],
+    exists: impl Fn(&Path) -> bool,
+) -> Bash {
+    if !windows {
+        return Bash::AsIs;
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(git_root) = exec_path.and_then(|p| Path::new(p).ancestors().nth(3)) {
+        for sub in ["bin/bash.exe", "usr/bin/bash.exe"] {
+            candidates.push(git_root.join(sub));
+        }
+    }
+    for root in roots.iter().filter(|r| !r.is_empty()) {
+        for sub in ["Git/bin/bash.exe", "Git/usr/bin/bash.exe"] {
+            candidates.push(Path::new(root).join(sub));
+        }
+    }
+    let launcher = |p: &Path| {
+        p.to_string_lossy()
+            .to_ascii_lowercase()
+            .replace('\\', "/")
+            .contains("/windows/system32/")
+    };
+    match candidates.into_iter().find(|p| !launcher(p) && exists(p)) {
+        Some(found) => Bash::Found(found),
+        None => Bash::NotRun(
+            "not run: Git for Windows' bash is not found (looked beside `git --exec-path` and in the program folders); `bash` of the PATH may be the WSL launcher, which `bash -n` cannot use".to_string(),
+        ),
+    }
+}
+
+/// [`choose_bash`] with this host's answers: `git --exec-path` of `dir`, the program folders of
+/// the environment and the file system.
+fn choose_bash_here(dir: &Path) -> Bash {
+    if !cfg!(windows) {
+        return Bash::AsIs;
+    }
+    let exec_path = git(dir, &["--exec-path"]).ok();
+    let roots: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .collect();
+    choose_bash(
+        true,
+        exec_path.as_deref().map(str::trim),
+        &roots,
+        Path::is_file,
+    )
+}
+
 /// The nextest profiles of the test groups (SPEC-20261206-test-split REQ-1, REQ-3), run in this
 /// order. `.config/nextest.toml` defines each profile's filterset and the time limit of `slow`.
 pub const TEST_GROUPS: [&str; 3] = ["scan", "fast", "slow"];
@@ -4862,6 +5038,8 @@ fn run_measured(
     // What became of the private `TMPDIR` of the test step (SPEC-20261124-home-guard-flake REQ-13).
     let mut test_tmpdir = tmp::not_run();
     let mut windows_not_run = false;
+    // A `bash -n` step that found no bash it can use (Windows without Git for Windows' bash).
+    let mut bash_not_run = false;
     // The summary words of the test groups (scan_s=, fast_s=, slow_s=, stopped_at=test_<group>).
     let mut group_words: Vec<String> = Vec::new();
     for i in 0..planned.len() {
@@ -4994,6 +5172,28 @@ fn run_measured(
                 }
             }
         }
+        // `bash -n` runs Git for Windows' bash on Windows; a host without it reports the step
+        // `not_run` with the reason, never a launcher failure that reads as a script error.
+        let bash_step;
+        let s = if s.program == "bash" {
+            match choose_bash_here(dir) {
+                Bash::AsIs => s,
+                Bash::Found(path) => {
+                    let mut own = s.clone();
+                    own.program = path.to_string_lossy().into_owned();
+                    bash_step = own;
+                    &bash_step
+                }
+                Bash::NotRun(reason) => {
+                    let _ = std::fs::write(&log, format!("{reason}\n"));
+                    records.push(windows::not_run_record(s, &log, &reason));
+                    bash_not_run = true;
+                    continue;
+                }
+            }
+        } else {
+            s
+        };
         let code = match (&s.report, s.heavy, &held, refused) {
             (Some(lines), _, _, _) => run_report(lines, &log),
             (None, true, Some(_), _) if stand_ins_refused => 1,
@@ -5069,6 +5269,7 @@ fn run_measured(
                 );
                 code
             }
+            _ if s.label == "fmt" && fmt_in_batches() => run_fmt_batched(dir, &log),
             _ => run_step(dir, s, &log, &[]),
         };
         let mut words = vec![s.program.clone()];
@@ -5155,6 +5356,10 @@ fn run_measured(
         eprintln!("check affected: FLAKY not fully recorded: {why}");
     }
     let mut extra = rerun.words(kept.as_deref());
+    // A `bash -n` that could not run is named in the line, so a PASS never reads as if it had.
+    if bash_not_run {
+        extra.push("bash_n=not_run".to_string());
+    }
     extra.extend(group_words.iter().cloned());
     // SPEC-20261210-land-delta REQ-9: a narrowed run names what it is on its own line — the
     // count of the targets it ran — so no reader of the line takes it for the full set. The
@@ -7167,6 +7372,121 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
                 .any(|w| matches!(w.as_str(), "--bin" | "--lib" | "--test")),
             "every target runs: {command:?}"
         );
+    }
+
+    fn texts(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn fmt_files_keep_the_crate_rust_files_only() {
+        let kept = fmt_files(&texts(&[
+            "src/lib.rs",
+            "tests/a.rs",
+            "build.rs",
+            "src/ops/mod.rs",
+            "experiments/spike/src/main.rs",
+            "README.md",
+            "tools/run.sh",
+        ]));
+        assert_eq!(kept, ["src/lib.rs", "tests/a.rs", "build.rs"]);
+    }
+
+    #[test]
+    fn fmt_batches_hold_every_file_once_in_order_and_stay_short() {
+        assert!(fmt_batches(&[]).is_empty());
+        let many: Vec<String> = (0..3000)
+            .map(|n| format!("tests/some/deep/folder/of/modules/module_number_{n:05}_test.rs"))
+            .collect();
+        let batches = fmt_batches(&many);
+        assert_eq!(batches.concat(), many, "every file once, in order");
+        for batch in &batches {
+            let line: usize = batch.iter().map(|p| p.len() + 3).sum();
+            assert!(batch.len() <= FMT_BATCH_FILES, "{} files", batch.len());
+            assert!(line <= FMT_BATCH_CHARS, "{line} characters of paths");
+            // The Windows limit is 32,767 characters for the whole command line.
+            assert!(line + "rustfmt --check --edition 2021 ".len() < 32_767);
+        }
+        assert!(batches.len() > 1, "the whole set does not fit one command");
+    }
+
+    #[test]
+    fn fmt_batches_split_on_characters_before_the_file_count() {
+        let long: Vec<String> = (0..10)
+            .map(|n| format!("{n}{}", "x".repeat(4_000)))
+            .collect();
+        let batches = fmt_batches(&long);
+        assert_eq!(batches.concat(), long);
+        assert!(batches.iter().all(|b| b.len() <= 3), "{batches:?}");
+        // One path past the budget still gets a batch of its own.
+        let huge = vec!["y".repeat(FMT_BATCH_CHARS + 10)];
+        assert_eq!(fmt_batches(&huge), vec![huge.clone()]);
+    }
+
+    #[test]
+    fn a_batched_fmt_step_fails_on_an_unformatted_file_and_names_the_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let run = |args: &[&str]| {
+            let mut cmd = Command::new("git");
+            crate::identity::scrub_git_env(&mut cmd);
+            let status = cmd
+                .args(args)
+                .current_dir(root)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?}");
+        };
+        run(&["init", "-q"]);
+        std::fs::write(root.join("a.rs"), "fn a() {}\n").unwrap();
+        std::fs::write(root.join("b.rs"), "fn b( ) {  }\n").unwrap();
+        std::fs::create_dir_all(root.join("src/ops")).unwrap();
+        // Outside the step's set: unformatted, yet never checked here.
+        std::fs::write(root.join("src/ops/x.rs"), "fn x( ) {  }\n").unwrap();
+        run(&["add", "-A"]);
+        let log = root.join("fmt.log");
+        assert_ne!(run_fmt_batched(root, &log), 0, "b.rs is not formatted");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("batches over 2 files"), "{text}");
+        assert!(text.contains("b.rs"), "{text}");
+        std::fs::write(root.join("b.rs"), "fn b() {}\n").unwrap();
+        assert_eq!(run_fmt_batched(root, &log), 0);
+    }
+
+    #[test]
+    fn bash_is_the_path_bash_off_windows() {
+        assert_eq!(choose_bash(false, None, &[], |_| true), Bash::AsIs);
+    }
+
+    #[test]
+    fn windows_takes_git_bash_beside_git_before_the_program_folders() {
+        let exec = "C:/Program Files/Git/mingw64/libexec/git-core";
+        let roots = texts(&["C:/Program Files", "D:/Apps"]);
+        let beside = Path::new("C:/Program Files/Git").join("bin/bash.exe");
+        assert_eq!(
+            choose_bash(true, Some(exec), &roots, |p| p == beside),
+            Bash::Found(beside.clone())
+        );
+        let folder = Path::new("D:/Apps").join("Git/usr/bin/bash.exe");
+        assert_eq!(
+            choose_bash(true, None, &roots, |p| p == folder),
+            Bash::Found(folder)
+        );
+    }
+
+    #[test]
+    fn windows_never_takes_the_wsl_launcher_and_says_why_when_nothing_is_found() {
+        // `git --exec-path` inside System32 would make `<root>/bin/bash.exe` the launcher.
+        let exec = "C:/Windows/System32/mingw64/libexec/git-core";
+        match choose_bash(true, Some(exec), &[], |_| true) {
+            Bash::NotRun(reason) => assert!(reason.contains("WSL"), "{reason}"),
+            other => panic!("the launcher was taken: {other:?}"),
+        }
+        match choose_bash(true, None, &texts(&["C:/Program Files"]), |_| false) {
+            Bash::NotRun(reason) => assert!(reason.starts_with("not run:"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
