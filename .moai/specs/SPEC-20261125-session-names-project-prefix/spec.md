@@ -16,7 +16,7 @@ approval:
 
 ## Interview
 
-- Q1: 세션 이름에 프로젝트를 어떻게 넣나요? → A: "<프로젝트>-agent-<이름>"(사용자 2026-11-25T08:17:03Z, 선택 그대로; 미리보기 moai-adk-leader / moai-adk-agent-ben / finpc-leader / finpc-agent-ben, 카드 본문)
+- Q1: 세션 이름에 프로젝트를 어떻게 넣나요? → A: "<프로젝트>-agent-<이름>"(사용자 2026-11-25T08:17:03Z, 선택 그대로; 미리보기 moai-adk-leader / moai-adk-agent-ben / other-project-leader / other-project-agent-ben, 카드 본문)
 - Q2: 왜 필요한가요? → A: "moai cc -a/-l 의 이름 정의와 어떤 프로젝트에 어떤것인지 정의를 해야 … 프로젝트 마다 혼동이 없도록 처리를 하자"(사용자, 카드 본문이 옮긴 말)
 
 ## Intent
@@ -73,7 +73,7 @@ approval:
 
 각 결정은 되돌릴 수 있고 분류는 none 이에요. 추천이 맨 앞이고, 기본값은 승인 때 사용자가 다르게 고르지 않으면 적용돼요.
 
-- D-1 (이름 모양, 사용자 결정 확정): `<project name>-leader`, `<project name>-agent-<english name>` 예 `moai-adk-leader`, `moai-adk-agent-ben`, `finpc-leader`, `finpc-agent-ben`. 영어이름 목록과 순서는 그대로예요.
+- D-1 (이름 모양, 사용자 결정 확정): `<project name>-leader`, `<project name>-agent-<english name>` 예 `moai-adk-leader`, `moai-adk-agent-ben`, `other-project-leader`, `other-project-agent-ben`. 영어이름 목록과 순서는 그대로예요.
 - D-2 (프로젝트 이름의 출처): (A, 추천) `project_id` 가 사람이 정한 값이면 그것, 무작위 26자 형태면 클론의 기본 체크아웃 폴더 이름. 워크트리 폴더 이름은 쓰지 않아요(카드 워크트리는 일마다 이름이 달라서 같은 프로젝트의 세션이 다른 접두사를 가져요). (B) 항상 폴더 이름: 폴더를 옮기거나 클론 이름이 다르면 이름이 바뀌어요. (C) 항상 `project_id`: 무작위 id 의 프로젝트는 26자 접두사가 붙어 읽기 어려워요. 기본값은 A.
 - D-3 (긴 이름과 특수문자): (A, 추천) 레지스트리 문자(영문·숫자·`.`·`_`·`-`) 밖은 `-` 로 고치고, 첫 글자가 영문·숫자가 되게 앞의 기호를 떼고, 이름 전체가 64자(`MAX_NAME_LEN`)를 넘지 않게 프로젝트 이름을 줄여요(가장 긴 접미사 `-agent-<영어이름>` 의 길이를 빼고). 결과가 비면 `project`. 같은 규칙을 지금의 `project_name` 이 이미 써요. (B) 넘으면 `-l`/`-a` 를 거절하고 `--name` 을 안내해요. 기본값은 A.
 - D-4 (보내기 전 확인 명령과 모양): (A, 추천) `moai session-register` 에 읽기 전용 `--lane-check <listed name>` 을 더해요. 답은 `{"status":"lane"|"not_lane","name":…,"basis":"live_lock"|"registry_lease"|…,"reason":…}` 이고 `lane` 은 `.live` 잠금이 잡혔거나 등록부 항목의 임대가 이어질 때만이에요. 같은 명령 `--names` 는 이 프로젝트의 프로젝트 이름, 리더 이름, 에이전트 접두사를 출력해요(REQ-12). (B) 기존 `--show` 를 늘려서 `live` 필드를 더해요: 명령이 하나지만 `--show` 가 지금 항목만 말하는 계약이 바뀌어요. (C) 새 최상위 명령 `moai lane-check`: 이름이 눈에 띄지만 명령이 하나 더 늘어요. 호스트 `[ref]` 와 등록부 세션 id 가 맞는지는 확인되지 않아서(Intent 의 사실 셋째) 이름으로만 확인해요. 기본값은 A.

@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-public-tree-tidy
 title: "공개 트리 정리: 이전 상태 폴더·experiments 추적 해제, 개인 경로·다른 프로젝트 이름 교체"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(C-1029 SPEC 승인, 2026-12-12 17:59 KST; 리더 USER-DECISION 노트 14774, 결정 로그 267행)", digest: "sha256:8ea61f48abce82ded4ccad1232786fec8a75fa9b4d27f991644660feaebd38c4"}
 ---
 
 # 공개 트리 정리: 이전 상태 폴더·experiments 추적 해제, 개인 경로·다른 프로젝트 이름 교체
@@ -50,7 +51,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `.gitignore`, `.moai-cli` (index only), `experiments` (index only), `.moai/specs/SPEC-20261212-public-tree-tidy/spec.md`, `.moai/specs/SPEC-20261201-worktree-remove-confirm/spec.md`, `.moai/specs/SPEC-20261209-lane-name-resume/spec.md`, `.moai/specs/SPEC-20261125-session-names-project-prefix/spec.md`, `tests/green_test_lock.rs`, `tests/product_cli.rs`, `tests/public_tree_rules.rs`, `tests/fixtures/this-repository-profile.json`, `tests/fixtures/legacy-asset-map.json`, `skills/moai/references/source-manifest.json`
+- write: `.gitignore`, `.moai-cli` (index only), `experiments` (index only), `.moai/specs/SPEC-20261212-public-tree-tidy/spec.md`, `.moai/specs/SPEC-20261201-worktree-remove-confirm/spec.md`, `.moai/specs/SPEC-20261209-lane-name-resume/spec.md`, `.moai/specs/SPEC-20261125-session-names-project-prefix/spec.md`, `tests/green_test_lock.rs`, `tests/product_cli.rs` (no change needed: it reads the path from the source manifest), `tests/repo_scans_table.rs` (canary and exemption lists that named the untracked files), `tests/public_tree_rules.rs`, `tests/fixtures/this-repository-profile.json`, `tests/fixtures/legacy-asset-map.json`, `skills/moai/references/source-manifest.json`
 - write (shared files, each only through a line lease): `tools/repo_scans.json`, `tests/areas.toml` (only if the area table needs the new test file)
 - read-only: `src/state_root.rs`, `src/check_affected.rs`, `tools/local_check.sh`, `CLAUDE.md`, `.moai/project.yaml`
 - forbidden: deleting or overwriting any local file of the two folders; weakening any gate or check (the legacy asset map check keeps its sha256 and row-count assertions); rewriting git history
@@ -86,4 +87,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(not yet)
+- 구현: `.moai-cli/`(5개)와 `experiments/`(9개)를 `git rm -r --cached`로 인덱스에서 뺐고 로컬 파일은 그대로 남아 있어요(`ls`로 확인). `.gitignore`는 파일별 줄을 `/.moai-cli/` 한 줄로 바꾸고 `/experiments/`를 더했어요.
+- 읽는 곳: 프로필 샘플(`tests/green_test_lock.rs`)은 `tests/fixtures/this-repository-profile.json`을, 레거시 자산 맵은 `tests/fixtures/legacy-asset-map.json`(sha256 `93dcdca13b5d…`, 원본과 `cmp` 일치)을 읽어요. `skills/moai/references/source-manifest.json`의 `asset_map.path`를 새 경로로 바꿨고 `tests/product_cli.rs`는 그 경로를 매니페스트에서 읽으니 고칠 곳이 없었어요. 나머지 세 매니페스트를 읽는 코드는 없어서 복사 없이 인덱스에서만 빠졌어요(D-3).
+- 교체: SPEC 세 곳의 개인 홈 경로와 다른 프로젝트 이름을 일반 예시로 바꿨어요. 승인 digest 비교: worktree-remove-confirm과 lane-name-resume은 그대로, session-names-project-prefix는 `c9a1bdc1…`에서 `0a86f316…`로 바뀌었어요(예시 문장만 바뀌었고, 그 SPEC의 승인 줄 digest `b757e1e5…`는 이 변경 전에도 이미 계산값과 달랐어요).
+- 테스트: `tests/public_tree_rules.rs` 6개(규칙 3 + 나쁜 입력 3). 구현 전 3개 규칙이 실패했고(RED) 구현 뒤 모두 통과해요. `tools/repo_scans.json`에 `public-tree-rules` 항목을 더하고 `tests/repo_scans_table.rs`의 카나리와 면제 목록을 맞췄어요.
+- 남은 일: 새 detached 워크트리에서 카드 체크(READY 수신증)를 받아요. Windows·Linux 결과는 이 맥 fixtures로 주장하지 않아요.

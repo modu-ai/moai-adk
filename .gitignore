@@ -273,7 +273,7 @@ node_modules/
 # .claude/worktrees/, ignored above. A nested worktree holds a .git file, so git lists it as untracked unless ignored
 /.moai-cli/worktrees/
 # Apply receipts and their before-bytes stay local (#2590, docs/rust-product-path.md "Per-file receipts
-# and recovery"); the profile baseline .moai-cli/manifests/profile-baseline.json is tracked with project.yaml
+# and recovery").
 /.moai-cli/receipts/
 # Reports are never committed (user order 2026-11-25): they live in the user-level reports folder of the
 # project. `.moai/reports/*` above already covers the current spelling; this is the earlier state folder's.
@@ -309,16 +309,11 @@ node_modules/
 /.git_hooks/
 /.gitlab/
 *.tip-merged
-# One-off research inventories under the manifests folder stay local (D-1); the four keeper
-# manifests (legacy-asset-map.json, generation.json, github-forms.sha256, profile-baseline.json)
-# stay tracked.
-/.moai-cli/manifests/assignments.json
-/.moai-cli/manifests/baseline/
-/.moai-cli/manifests/github-issues.json
-/.moai-cli/manifests/github-duplicate-map.json
-/.moai-cli/manifests/github-settings-inventory.json
-/.moai-cli/manifests/issue-design-research.corrected.json
-/.moai-cli/manifests/issue-design-research.json
+# The earlier project state folder and the spike folder stay out of the public tree
+# (SPEC-20261212-public-tree-tidy): git stops tracking them, a local copy of either stays on disk.
+# The whole-folder lines also cover the one-off research inventories of its manifests folder.
+/.moai-cli/
+/experiments/
 # Python bytecode cache: `moai check affected` still runs Python steps that compile the
 # tools modules and leave their caches here (leader decision 2026-12-02, card C-676).
 __pycache__/

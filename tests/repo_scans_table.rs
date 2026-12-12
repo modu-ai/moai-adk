@@ -652,7 +652,7 @@ fn always_marks_the_two_scans_that_read_the_whole_test_tree() {
 fn every_include_str_reader_of_a_repository_file_has_an_always_scan() {
     let readers = include_str_readers();
     assert!(
-        readers.contains_key("tests/green_test_lock.rs"),
+        readers.contains_key("tests/agent_delegation_text.rs"),
         "the reader scan finds no include_str! reader at all: {readers:?}"
     );
     let uncovered = uncovered_readers(&readers, &load(), &include_str_exempt);
@@ -719,12 +719,12 @@ fn the_green_test_lock_reader_is_covered_by_its_source_table() {
 const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
         "tests/path_root_direct_sites.rs",
-        &[".moai-cli/project.yaml", ".moai/project.yaml", "skills/moai"],
+        &[".moai/project.yaml", "skills/moai"],
         "opens the state files of the temporary project its migration tests build, and writes the skills/moai package into the temporary home of its update world; the checked-in package is never opened",
     ),
     (
         "tests/launcher_auto_init.rs",
-        &[".moai-cli/project.yaml", ".moai/project.yaml", "CLAUDE.md"],
+        &[".moai/project.yaml", "CLAUDE.md"],
         "opens the generated files of the temporary project it builds",
     ),
     (
@@ -774,11 +774,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         "`file(\"skills/moai/SKILL.md\", ..)` is a changed path of the fixture repository it builds; `put(p, ..)` writes Cargo.toml and src/lib.rs into the temporary Rust project its fixture builds, never reads the checkout's own",
     ),
     (
-        "tests/claude_code_cli.rs",
-        &[".moai-cli/project.yaml"],
-        "writes the profile into the temporary project it builds for language-setup",
-    ),
-    (
         "tests/code_atlas_reference.rs",
         &["src/lib.rs"],
         "`fs::write` into the temporary project it builds",
@@ -820,10 +815,6 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     (
         "tests/gitignore_block_cli.rs",
         &[
-            ".moai-cli/manifests",
-            ".moai-cli/manifests/generation.json",
-            ".moai-cli/manifests/profile-baseline.json",
-            ".moai-cli/project.yaml",
             ".moai/project.yaml",
             ".moai/specs",
             "CLAUDE.md",
