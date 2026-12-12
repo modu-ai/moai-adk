@@ -2,17 +2,23 @@
 //! and records it, so a person never picks a `MOAI_LOCAL_BUILD` by hand.
 //!
 //! The record is `<home>/.moai/projects/<project id>/build-number.log`, one line per number
-//! handed out: `<number>\t<UTC stamp>\t<session id or ->`. It is only ever appended to, under an
+//! handed out: `<number>\t<UTC stamp>\t<session id or ->\t<version>`, the version being the
+//! `{head}.{yearweek}.{serial}` the number belongs to. A line of the earlier form without the
+//! version still reads and counts for no version. The record is only ever appended to, under an
 //! exclusive file lock, and a number is printed only after its line is on disk, so two runs never
-//! see the same number and a number is never given twice (HeadVer: the build counter only goes up
-//! and is never reused, also when the build that asked for the number failed).
+//! see the same number and a number is never given twice within a version (the build counter only
+//! goes up inside one version, also when the build that asked for the number failed).
 //!
-//! The next number is one above the larger of two things: the last recorded number and the
-//! highest build number of an installed version folder (`<home>/.moai/versions/<head>.<yearweek>.
-//! <n>[-dev]` or `<head>.<yearweek>.0-dev+<build>`) of the project's head. The second makes the
-//! first run continue from what is
-//! installed. A record that is not whole numbers, strictly increasing and ending in a line break
-//! is refused and left as it is. The folder of the record is created by project registration and
+//! SPEC-20261212-dev-build-version: a development build carries the next release number of its
+//! week, so a version is `{head}.{yearweek}.{serial}` with `serial` one above the highest
+//! `moai-adk-v{head}.{yearweek}.*` tag of the remote `origin` (0 when there is none), and the
+//! build number counts from 1 for each version. The next number of a version is one above the
+//! larger of two things: the last number recorded for that version and the highest build number
+//! of an installed version folder of that version (`<home>/.moai/versions/<head>.<yearweek>.
+//! <serial>-dev+<build>`, or the earlier `<head>.<yearweek>.<build>-dev`, read as serial 0). A
+//! record whose numbers do not strictly increase within a version, or that does not end in a line
+//! break, is refused and left as it is. When the remote tags cannot be read, nothing is recorded
+//! and no number is given. The folder of the record is created by project registration and
 //! never by this module; a link in its path is refused.
 
 use crate::headver;
@@ -37,11 +43,59 @@ pub struct Entry {
     pub build: u32,
     pub at: String,
     pub session: String,
+    /// The `{head}.{yearweek}.{serial}` the number belongs to; `None` for a line of the earlier
+    /// form, which counts for no version.
+    pub version: Option<Version>,
 }
 
-/// The whole record text as entries. Every line must be `<number>\t<UTC stamp>\t<session>`, the
-/// numbers strictly increasing from 1, and the text must end with a line break (a torn last line
-/// is refused). An empty text is an empty record.
+/// The version a development build number belongs to (SPEC-20261212-dev-build-version):
+/// `{head}.{yearweek}.{serial}`, the third number being the next release number of the week.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub head: u32,
+    pub yearweek: u32,
+    pub serial: u32,
+}
+
+impl Version {
+    /// The text `{head}.{yearweek}.{serial}` (four digits for the yearweek).
+    pub fn text(self) -> String {
+        headver::version(self.head, self.yearweek, self.serial)
+    }
+
+    /// The version in `text`: three numbers joined by dots in plain decimal digits (0 or without
+    /// a leading zero), the middle one four digits, each fitting `u32`.
+    pub fn parse(text: &str) -> Option<Version> {
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.bytes().all(|b| b.is_ascii_digit())
+                && (s == "0" || !s.starts_with('0'))
+        };
+        let mut parts = text.split('.');
+        let (Some(head), Some(yearweek), Some(serial), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        if !(plain(head) && plain(serial)) || yearweek.len() != 4 {
+            return None;
+        }
+        if !yearweek.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        Some(Version {
+            head: head.parse().ok()?,
+            yearweek: yearweek.parse().ok()?,
+            serial: serial.parse().ok()?,
+        })
+    }
+}
+
+/// The whole record text as entries. Every line must be `<number>\t<UTC stamp>\t<session>` with
+/// a fourth field `<version>` for a line written since SPEC-20261212-dev-build-version, the
+/// numbers strictly increasing from 1 within one version (the lines of the earlier form are one
+/// group of their own), and the text must end with a line break (a torn last line is refused). An
+/// empty text is an empty record.
 pub fn parse_log(text: &str) -> std::result::Result<Vec<Entry>, String> {
     if !text.is_empty() && !text.ends_with('\n') {
         return Err("its last line is cut off (no line break at the end)".to_string());
@@ -50,10 +104,23 @@ pub fn parse_log(text: &str) -> std::result::Result<Vec<Entry>, String> {
     for (i, line) in text.lines().enumerate() {
         let n = i + 1;
         let mut parts = line.split('\t');
-        let (Some(number), Some(at), Some(session), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            return Err(format!("line {n} is not `<number> <UTC time> <session>`"));
+        let (Some(number), Some(at), Some(session), version, None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            return Err(format!(
+                "line {n} is not `<number> <UTC time> <session>` with an optional `<version>`"
+            ));
+        };
+        let version = match version {
+            None => None,
+            Some(text) => Some(
+                Version::parse(text)
+                    .ok_or_else(|| format!("line {n} has no version like 4.2650.1"))?,
+            ),
         };
         let build = crate::local_build::number_of("build number", Some(number))
             .ok()
@@ -65,23 +132,39 @@ pub fn parse_log(text: &str) -> std::result::Result<Vec<Entry>, String> {
         if session.is_empty() || session.chars().any(char::is_whitespace) {
             return Err(format!("line {n} has no session id (or `-`)"));
         }
-        if entries.last().is_some_and(|last| build <= last.build) {
-            return Err(format!("line {n} does not go above the number before it"));
+        // The numbers go up inside one version: the last line of the same version (or of the
+        // earlier form, for a line with no version) is the one to pass.
+        if last_of(&entries, version).is_some_and(|last| build <= last) {
+            return Err(format!(
+                "line {n} does not go above the number before it for its version"
+            ));
         }
         entries.push(Entry {
             build,
             at: at.to_string(),
             session: session.to_string(),
+            version,
         });
     }
     Ok(entries)
 }
 
-/// The highest build number among folder names of the form `<head>.<yearweek>.<n>` with an
-/// optional `-dev`, and of the development form `<head>.<yearweek>.<n>-dev+<build>` whose build
-/// number is the one after the `+` (SPEC-20261208-headver-build-week REQ-10), for this `head`
-/// only; 0 when none. Anything else in the list is ignored.
-pub fn installed_floor<'a>(head: u32, names: impl IntoIterator<Item = &'a str>) -> u32 {
+/// The highest number the record holds for `version` (`None` for the lines of the earlier
+/// form); the numbers go up inside a version, so it is the last such line's.
+pub fn last_of(entries: &[Entry], version: Option<Version>) -> Option<u32> {
+    entries
+        .iter()
+        .rev()
+        .find(|entry| entry.version == version)
+        .map(|entry| entry.build)
+}
+
+/// The highest build number among the folder names of this `version` (SPEC-20261212-dev-build-
+/// version): the development form `<head>.<yearweek>.<serial>-dev+<build>`, and the earlier form
+/// `<head>.<yearweek>.<build>-dev`, whose own third number is read as 0 like the comparison does
+/// (SPEC-20261208-headver-build-week REQ-9); 0 when none. A release folder, a name of another
+/// version and anything else in the list is ignored.
+pub fn installed_floor<'a>(version: Version, names: impl IntoIterator<Item = &'a str>) -> u32 {
     names
         .into_iter()
         .filter_map(|name| {
@@ -90,36 +173,27 @@ pub fn installed_floor<'a>(head: u32, names: impl IntoIterator<Item = &'a str>) 
                     && s.bytes().all(|b| b.is_ascii_digit())
                     && (s == "0" || !s.starts_with('0'))
             };
-            // `+<build>` belongs to the new dev form only: a name with a `+` part and no `-dev`
-            // before it is no version folder of this counter.
-            let (numbers, plus) = match name.split_once('+') {
-                Some((numbers, plus)) => (numbers, Some(plus)),
-                None => (name, None),
+            // The folder of a development build is `<numbers>-dev+<build>` or `<numbers>-dev`;
+            // every other shape is no development build of this counter.
+            let (numbers, build) = match name.split_once("-dev") {
+                Some((numbers, "")) => (numbers, None),
+                Some((numbers, plus)) => {
+                    let build = plus.strip_prefix('+').filter(|b| plain(b))?;
+                    (numbers, Some(build))
+                }
+                None => return None,
             };
-            let stripped = numbers.strip_suffix(headver::DEV_SUFFIX);
-            let name = stripped.unwrap_or(numbers);
-            let plus_build = match (plus, stripped) {
-                (None, _) => None,
-                (Some(p), Some(_)) if plain(p) => Some(p),
-                _ => return None,
-            };
-            let mut parts = name.split('.');
-            let (Some(h), Some(yearweek), Some(build), None) =
-                (parts.next(), parts.next(), parts.next(), parts.next())
-            else {
-                return None;
-            };
-            if !(plain(h)
-                && yearweek.len() == 4
-                && yearweek.bytes().all(|b| b.is_ascii_digit())
-                && plain(build))
-            {
-                return None;
+            let found = Version::parse(numbers)?;
+            match build {
+                // The new form: the build number follows the `+`, the serial is the third number.
+                Some(build) => (found == version).then(|| build.parse::<u32>().ok())?,
+                // The earlier form: the third number is the build number and the serial is 0.
+                None => {
+                    let as_build = found.serial;
+                    let read = Version { serial: 0, ..found };
+                    (read == version).then_some(as_build)
+                }
             }
-            // The new dev form says its build number after the `+`; every other form says it
-            // in its third number.
-            let number = plus_build.unwrap_or(build);
-            (h.parse::<u32>().ok()? == head).then(|| number.parse::<u32>().ok())?
         })
         .max()
         .unwrap_or(0)
@@ -133,6 +207,144 @@ pub fn after(last: u32, floor: u32) -> Result<u32> {
             crate::local_build::MAX
         )
     })
+}
+
+/// The serial of the development builds of `head` and `yearweek` (SPEC-20261212-dev-build-
+/// version REQ-3): one above the highest serial a tag `moai-adk-v{head}.{yearweek}.{serial}`
+/// uses, 0 when no tag does. `tags` are tag names without `refs/tags/`. A tag of that head and
+/// week with another shape than a serial from 0 without a leading zero is refused, not skipped,
+/// the way the release plan treats it.
+pub fn serial_from_tags<'a>(
+    head: u32,
+    yearweek: u32,
+    tags: impl IntoIterator<Item = &'a str>,
+) -> Result<u32> {
+    let prefix = format!("moai-adk-v{head}.{yearweek:04}.");
+    let mut highest: Option<u32> = None;
+    for tag in tags {
+        let Some(rest) = tag.strip_prefix(&prefix) else {
+            continue;
+        };
+        let plain = !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_digit())
+            && (rest == "0" || !rest.starts_with('0'));
+        let serial = if plain {
+            rest.parse::<u32>().ok()
+        } else {
+            None
+        };
+        let Some(serial) = serial else {
+            return Err(format!(
+                "the tag {tag} does not spell moai-adk-v{{head}}.{{yearweek}}.{{serial}}: the \
+                 serial is 0 or from 1 without a leading zero and fits {}",
+                crate::local_build::MAX
+            ));
+        };
+        highest = Some(highest.map_or(serial, |h| h.max(serial)));
+    }
+    match highest {
+        None => Ok(0),
+        Some(h) => h.checked_add(1).ok_or_else(|| {
+            format!(
+                "the serials of the tags moai-adk-v{head}.{yearweek:04}.* are used up: {h} is the \
+                 largest a version can have"
+            )
+        }),
+    }
+}
+
+/// How long the read of the remote tags may take: 30 seconds, or the whole seconds (1 to 120)
+/// of `MOAI_BUILD_NUMBER_REMOTE_SECS`.
+const REMOTE_WAIT_ENV: &str = "MOAI_BUILD_NUMBER_REMOTE_SECS";
+const REMOTE_WAIT_DEFAULT: Duration = Duration::from_secs(30);
+
+fn remote_wait() -> Result<Duration> {
+    match std::env::var(REMOTE_WAIT_ENV) {
+        Err(_) => Ok(REMOTE_WAIT_DEFAULT),
+        Ok(raw) if raw.is_empty() => Ok(REMOTE_WAIT_DEFAULT),
+        Ok(raw) => match raw.parse::<u64>() {
+            Ok(secs) if (1..=120).contains(&secs) && !raw.starts_with('0') => {
+                Ok(Duration::from_secs(secs))
+            }
+            _ => Err(format!(
+                "{REMOTE_WAIT_ENV}={raw:?} refused: use whole seconds from 1 to 120"
+            )),
+        },
+    }
+}
+
+/// The names of the tags `moai-adk-v{head}.{yearweek}.*` of the remote `origin` of `project`,
+/// read with one `git ls-remote --tags origin` that is stopped after [`remote_wait`]. It only
+/// reads. Why it could not be read is the error (no `origin`, no answer, a read that ran out of
+/// time).
+fn remote_tags(project: &Path, head: u32, yearweek: u32) -> Result<Vec<String>> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    let wait = remote_wait()?;
+    let pattern = format!("refs/tags/moai-adk-v{head}.{yearweek:04}.*");
+    let mut child = Command::new("git")
+        .args(["ls-remote", "--tags", "origin"])
+        .arg(&pattern)
+        .current_dir(project)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("the remote tags could not be read: git did not start ({e})"))?;
+    let mut out = child.stdout.take().expect("piped stdout");
+    let mut err = child.stderr.take().expect("piped stderr");
+    let out_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = out.read_to_string(&mut text);
+        text
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = err.read_to_string(&mut text);
+        text
+    });
+    let deadline = Instant::now() + wait;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "the remote tags could not be read: origin gave no answer within {} seconds",
+                    wait.as_secs()
+                ));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("the remote tags could not be read: {e}"));
+            }
+        }
+    };
+    let text = out_reader.join().unwrap_or_default();
+    let why = err_reader.join().unwrap_or_default();
+    if !status.success() {
+        let first = why
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("git failed");
+        return Err(format!(
+            "the remote tags could not be read: `git ls-remote --tags origin` said: {}",
+            first.trim()
+        ));
+    }
+    let mut names: Vec<String> = text
+        .lines()
+        .filter_map(|line| line.split_once('\t').map(|(_, name)| name))
+        .filter_map(|name| name.strip_prefix("refs/tags/"))
+        .map(|name| name.strip_suffix("^{}").unwrap_or(name).to_string())
+        .collect();
+    names.sort();
+    names.dedup();
+    Ok(names)
 }
 
 /// `YYYYMMDDTHHMMSSZ` for a time in seconds since 1970-01-01 UTC.
@@ -203,7 +415,7 @@ fn read_log(path: &Path) -> Result<Vec<Entry>> {
     })
 }
 
-fn installed(place: &Place) -> Result<u32> {
+fn installed(place: &Place, version: Version) -> Result<u32> {
     let names = match fs::read_dir(&place.versions) {
         Ok(rd) => rd
             .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
@@ -216,10 +428,22 @@ fn installed(place: &Place) -> Result<u32> {
             ))
         }
     };
-    Ok(installed_floor(
-        place.head,
-        names.iter().map(String::as_str),
-    ))
+    Ok(installed_floor(version, names.iter().map(String::as_str)))
+}
+
+/// The version a build made at `epoch_secs` gets, from the remote tags of the project: its head,
+/// the ISO week of that time and the serial [`serial_from_tags`] reads (SPEC-20261212-dev-build-
+/// version REQ-3, REQ-4). It reads the network, so it runs before any lock or write.
+fn version_at(place: &Place, project: &Path, epoch_secs: i64) -> Result<Version> {
+    let (y, m, d) = headver::civil_from_days(epoch_secs.div_euclid(86_400));
+    let yearweek = headver::yearweek(y, m, d);
+    let tags = remote_tags(project, place.head, yearweek)?;
+    let serial = serial_from_tags(place.head, yearweek, tags.iter().map(String::as_str))?;
+    Ok(Version {
+        head: place.head,
+        yearweek,
+        serial,
+    })
 }
 
 /// Takes the exclusive lock of the record, waiting at most [`LOCK_WAIT`]. The lock is released
@@ -265,23 +489,36 @@ pub fn next_at(
 ) -> Result<Value> {
     crate::home_write::check(home)?;
     let place = place(project, home)?;
+    // The remote tags are read first, outside the lock: a read that fails or runs out of time
+    // records nothing and gives no number, never a number of the serial 0 (REQ-4).
+    let version = version_at(&place, project, epoch_secs)?;
     let _lock = lock(&place.dir)?;
     // The record is read under the lock, so the number below is above every line another run
     // wrote before this one got the lock.
     let entries = read_log(&place.log)?;
-    let last = entries.last().map_or(0, |e| e.build);
-    let floor = installed(&place)?;
+    let last = last_of(&entries, Some(version)).unwrap_or(0);
+    let floor = installed(&place, version)?;
     let build = after(last, floor)?;
     let session = session
         .filter(|s| !s.is_empty() && !s.chars().any(char::is_whitespace))
         .unwrap_or("-");
-    let line = format!("{build}\t{}\t{session}\n", stamp(epoch_secs));
+    let line = format!(
+        "{build}\t{}\t{session}\t{}\n",
+        stamp(epoch_secs),
+        version.text()
+    );
     append(&place.log, &line)?;
-    let (y, m, d) = headver::civil_from_days(epoch_secs.div_euclid(86_400));
     Ok(json!({
         "build": build,
-        "env": format!("{}={build}", crate::local_build::ENV),
-        "version": headver::dev_version(place.head, headver::yearweek(y, m, d), build),
+        "serial": version.serial,
+        // Both variables the build needs: the build number and the third number of the version.
+        "env": format!(
+            "{}={build} {}={}",
+            crate::local_build::ENV,
+            crate::local_build::SERIAL_ENV,
+            version.serial
+        ),
+        "version": headver::dev_version_at(version.head, version.yearweek, version.serial, build),
         "recorded": true,
         "previous": last,
         "installed_floor": floor,
@@ -305,17 +542,28 @@ fn append(path: &Path, line: &str) -> Result<()> {
         .map_err(|e| format!("{LOG_FILE} could not be written: {e}; the number was not given out"))
 }
 
-/// `build-number show`: the last recorded number and the one the next run would give. Writes
-/// nothing, and takes no lock.
+/// `build-number show`: the version a build made now would get (from the remote tags), the last
+/// number recorded for it and the one the next run would give. Writes nothing, and takes no lock.
 pub fn show(project: &Path, home: &Path) -> Result<Value> {
+    show_at(project, home, now_secs())
+}
+
+/// [`show`] at a given time (seconds since 1970-01-01 UTC), for tests.
+pub fn show_at(project: &Path, home: &Path, epoch_secs: i64) -> Result<Value> {
     let place = place(project, home)?;
+    let version = version_at(&place, project, epoch_secs)?;
     let entries = read_log(&place.log)?;
-    let last = entries.last();
-    let floor = installed(&place)?;
+    let last = entries
+        .iter()
+        .rev()
+        .find(|entry| entry.version == Some(version));
+    let floor = installed(&place, version)?;
     let next = after(last.map_or(0, |e| e.build), floor)?;
     Ok(json!({
         "last": last.map(|e| json!({"build": e.build, "at": e.at, "session": e.session})),
         "next": next,
+        "serial": version.serial,
+        "version": headver::dev_version_at(version.head, version.yearweek, version.serial, next),
         "installed_floor": floor,
         "recorded": entries.len(),
     }))
@@ -352,44 +600,178 @@ mod tests {
             .contains("line 2"));
     }
 
-    #[test]
-    fn the_floor_is_the_highest_build_of_the_same_head() {
-        let names = [
-            "4.2648.36-dev",
-            "4.2640.7",
-            "5.2648.99-dev",
-            "4.2648.40-rc",
-            "4.2648.040",
-            "4.648.90",
-            "latest",
-            "4.2649.0",
-        ];
-        assert_eq!(installed_floor(4, names), 36);
-        assert_eq!(installed_floor(5, names), 99);
-        assert_eq!(installed_floor(6, names), 0);
-        assert_eq!(installed_floor(4, []), 0);
+    fn version(head: u32, yearweek: u32, serial: u32) -> Version {
+        Version {
+            head,
+            yearweek,
+            serial,
+        }
     }
 
-    /// SPEC-20261208-headver-build-week REQ-10: a folder of the new dev form says its build
-    /// number after the `+`, and the counter keeps going above the folders of both forms.
     #[test]
-    fn the_floor_reads_both_dev_forms() {
+    fn a_version_reads_three_plain_numbers_with_a_four_digit_week() {
+        assert_eq!(Version::parse("4.2650.1"), Some(version(4, 2650, 1)));
+        assert_eq!(Version::parse("4.2650.0"), Some(version(4, 2650, 0)));
+        assert_eq!(version(4, 2650, 1).text(), "4.2650.1");
+        for bad in [
+            "",
+            "4.2650",
+            "4.2650.1.2",
+            "04.2650.1",
+            "4.265.1",
+            "4.02650.1",
+            "4.2650.01",
+            "4.2650.x",
+            "4.2650.-1",
+            "4.2650.4294967296",
+            "4.2650.1-dev",
+            "v4.2650.1",
+        ] {
+            assert_eq!(Version::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    /// SPEC-20261212-dev-build-version REQ-7, REQ-8: a line of four fields names its version, a
+    /// line of three fields (the earlier form) still reads and counts for no version.
+    #[test]
+    fn a_record_line_may_name_its_version_and_the_earlier_form_still_reads() {
+        let text = "1\t20261125T000000Z\t-\n2\t20261125T000100Z\t-\n\
+                    1\t20261212T000000Z\tabc\t4.2650.1\n\
+                    2\t20261212T000100Z\tabc\t4.2650.1\n\
+                    1\t20261212T000200Z\tabc\t4.2650.2\n";
+        let entries = parse_log(text).unwrap();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(entries[0].version, None);
+        assert_eq!(entries[2].version, Some(version(4, 2650, 1)));
+        // The numbers go up inside a version: each group has its own last number.
+        assert_eq!(last_of(&entries, None), Some(2));
+        assert_eq!(last_of(&entries, Some(version(4, 2650, 1))), Some(2));
+        assert_eq!(last_of(&entries, Some(version(4, 2650, 2))), Some(1));
+        assert_eq!(last_of(&entries, Some(version(4, 2650, 3))), None);
+    }
+
+    /// REQ-9: inside one version the numbers must strictly increase; another version may restart
+    /// at 1; a version that is not three numbers is a broken line.
+    #[test]
+    fn the_numbers_must_go_up_inside_a_version_only() {
+        for bad in [
+            "1\t20261212T000000Z\t-\t4.2650.1\n1\t20261212T000100Z\t-\t4.2650.1\n",
+            "2\t20261212T000000Z\t-\t4.2650.1\n1\t20261212T000100Z\t-\t4.2650.1\n",
+            "1\t20261212T000000Z\t-\t4.2650\n",
+            "1\t20261212T000000Z\t-\t4.2650.1\textra\n",
+            "1\t20261212T000000Z\t-\t\n",
+        ] {
+            assert!(parse_log(bad).is_err(), "{bad:?}");
+        }
+        assert!(parse_log(
+            "1\t20261212T000000Z\t-\t4.2650.1\n2\t20261212T000100Z\t-\t4.2650.1\n\
+             1\t20261212T000200Z\t-\t4.2650.2\n"
+        )
+        .is_ok());
+        // A version of an earlier time can come back later, still above its own last number.
+        assert!(parse_log(
+            "1\t20261212T000000Z\t-\t4.2650.1\n1\t20261212T000100Z\t-\t4.2650.2\n\
+             2\t20261212T000200Z\t-\t4.2650.1\n"
+        )
+        .is_ok());
+    }
+
+    /// REQ-5: the floor of a version is the highest build of an installed folder of that version,
+    /// in either dev form; a release folder and the folders of other versions do not count.
+    #[test]
+    fn the_floor_is_the_highest_build_of_the_same_version() {
+        let names = [
+            "4.2650.1-dev+41",
+            "4.2650.1-dev+7",
+            "4.2650.1-dev+041",
+            "4.2650.1-dev+x",
+            "4.2650.1-dev+",
+            "4.2650.1+90",
+            "4.2650.1-dev+4294967296",
+            "4.2650.1",
+            "4.2650.2-dev+77",
+            "5.2650.1-dev+88",
+            "4.2651.1-dev+99",
+            "latest",
+        ];
+        assert_eq!(installed_floor(version(4, 2650, 1), names), 41);
+        assert_eq!(installed_floor(version(4, 2650, 2), names), 77);
+        assert_eq!(installed_floor(version(5, 2650, 1), names), 88);
+        assert_eq!(installed_floor(version(4, 2651, 1), names), 99);
+        assert_eq!(installed_floor(version(4, 2650, 3), names), 0);
+        assert_eq!(installed_floor(version(4, 2650, 1), []), 0);
+    }
+
+    /// The earlier form `<head>.<yearweek>.<build>-dev` is a build of serial 0 of its week.
+    #[test]
+    fn the_floor_reads_the_earlier_dev_form_as_serial_zero() {
         let names = [
             "4.2648.36-dev",
-            "4.2650.0-dev+41",
-            "4.2650.0-dev+7",
-            "4.2650.0-dev+041",
-            "4.2650.0-dev+x",
-            "4.2650.0-dev+",
-            "4.2650.0+90",
-            "4.2650.0-dev+4294967296",
-            "5.2650.0-dev+77",
+            "4.2648.040-dev",
+            "4.2648.40-rc",
+            "4.648.90-dev",
         ];
-        assert_eq!(installed_floor(4, names), 41);
-        assert_eq!(installed_floor(5, names), 77);
-        // The earlier form alone, then the new form alone: neither form hides the other.
-        assert_eq!(installed_floor(4, ["4.2648.36-dev", "4.2650.0-dev+3"]), 36);
-        assert_eq!(installed_floor(4, ["4.2648.36-dev", "4.2650.0-dev+40"]), 40);
+        assert_eq!(installed_floor(version(4, 2648, 0), names), 36);
+        assert_eq!(installed_floor(version(4, 2648, 1), names), 0);
+        assert_eq!(
+            installed_floor(version(4, 2648, 0), ["4.2648.36-dev", "4.2648.0-dev+40"]),
+            40
+        );
+    }
+
+    /// REQ-3: the serial is one above the highest tag serial of the head and week, 0 when none;
+    /// only the tags of that head and week count.
+    #[test]
+    fn the_serial_is_one_above_the_highest_tag_of_the_head_and_week() {
+        let serial = |tags: &[&str]| serial_from_tags(4, 2650, tags.iter().copied());
+        assert_eq!(serial(&[]).unwrap(), 0);
+        assert_eq!(serial(&["moai-adk-v4.2650.0"]).unwrap(), 1);
+        assert_eq!(
+            serial(&["moai-adk-v4.2650.0", "moai-adk-v4.2650.2"]).unwrap(),
+            3
+        );
+        assert_eq!(
+            serial(&["moai-adk-v4.2650.9", "moai-adk-v4.2650.10"]).unwrap(),
+            11
+        );
+        assert_eq!(
+            serial(&[
+                "moai-adk-v4.2649.7",
+                "moai-adk-v4.2651.3",
+                "moai-adk-v5.2650.4",
+                "moai-adk-v44.2650.4",
+                "something-else",
+            ])
+            .unwrap(),
+            0
+        );
+    }
+
+    /// REQ-4: a tag of the head and week with another shape stops the read, and the last serial
+    /// that fits is refused instead of wrapping.
+    #[test]
+    fn a_tag_of_another_shape_or_a_used_up_serial_is_refused() {
+        for bad in [
+            "moai-adk-v4.2650.",
+            "moai-adk-v4.2650.01",
+            "moai-adk-v4.2650.x",
+            "moai-adk-v4.2650.1-rc1",
+            "moai-adk-v4.2650.4294967296",
+        ] {
+            let err = serial_from_tags(4, 2650, ["moai-adk-v4.2650.0", bad]).unwrap_err();
+            assert!(err.contains(bad), "{bad}: {err}");
+        }
+        let used_up = serial_from_tags(4, 2650, ["moai-adk-v4.2650.4294967295"]).unwrap_err();
+        assert!(used_up.contains("used up"), "{used_up}");
+        assert_eq!(
+            serial_from_tags(4, 2650, ["moai-adk-v4.2650.4294967294"]).unwrap(),
+            u32::MAX
+        );
+    }
+
+    #[test]
+    fn the_remote_wait_is_thirty_seconds_or_a_set_number_of_seconds() {
+        assert_eq!(REMOTE_WAIT_DEFAULT, Duration::from_secs(30));
     }
 
     #[test]

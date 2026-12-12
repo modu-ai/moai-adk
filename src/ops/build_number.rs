@@ -5,13 +5,18 @@ use std::path::PathBuf;
 
 /// Hand out the next install build number
 ///
-/// `next` records one new `{build}` number of the project's HeadVer head and prints it: always
-/// above every number it recorded before and above every installed version folder of the head,
-/// and never given twice, also when the build that asked for it fails. Use it for the build you
-/// install (`MOAI_LOCAL_BUILD=<number>`); a build that only checks a change takes no number.
-/// `show` reads the last number and the one `next` would give, and writes nothing. The record is
-/// `build-number.log` in the project's state folder under HOME, which project registration
-/// creates; a record that is not whole numbers is refused and left as it is.
+/// A development build is `{head}.{yearweek}.{serial}-dev+{build}`: `{serial}` is the next release
+/// number of the week, read from the tags `moai-adk-v{head}.{yearweek}.*` of the remote `origin`
+/// (one above the highest, 0 when there is none), and `{build}` counts from 1 for each version.
+/// `next` records one new `{build}` for the version and prints it with the serial: always above
+/// every number recorded for that version and above every installed version folder of it, and
+/// never given twice, also when the build that asked for it fails. Give the build you install
+/// both variables of the printed `env` (`MOAI_LOCAL_BUILD` and `MOAI_DEV_SERIAL`); a build that
+/// only checks a change takes no number. When the remote tags cannot be read, it prints the
+/// reason and records nothing. `show` reads the version, the last number and the one `next`
+/// would give, and writes nothing. The record is `build-number.log` in the project's state folder
+/// under HOME, which project registration creates; a record whose numbers do not go up within a
+/// version is refused and left as it is.
 #[derive(clap::Args)]
 pub struct Args {
     #[command(subcommand)]

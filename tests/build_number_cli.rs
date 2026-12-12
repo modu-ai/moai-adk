@@ -1,8 +1,12 @@
 //! SPEC-20261125-install-build-number: `build-number next` records and prints the next install
-//! build number, `build-number show` reads it. Every run uses a temporary HOME and a temporary
-//! project in a clean environment; the real HOME state folder is never read or written.
+//! build number, `build-number show` reads it. SPEC-20261212-dev-build-version: the number belongs
+//! to a version `{head}.{yearweek}.{serial}` whose serial is read from the tags of the project's
+//! remote `origin`, and it counts from 1 for each version. Every run uses a temporary HOME, a
+//! temporary project with a temporary bare `origin` and a clean environment; the real HOME state
+//! folder and the real remote are never read or written.
 mod common;
 
+use common::git::{git, git_ok};
 use common::home::TempHome;
 use serde_json::{json, Value};
 use std::fs;
@@ -16,8 +20,20 @@ const LOG: &str = "build-number.log";
 struct World {
     home: TempHome,
     project: PathBuf,
+    /// The bare repository the project's `origin` points at; the release tags live there.
+    origin: PathBuf,
     /// The project's state folder under the temporary HOME, where the record lives.
     state: PathBuf,
+}
+
+/// The ISO yearweek of the current UTC date, which is the week a `build-number next` run names.
+fn this_week() -> u32 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let (y, m, d) = moai_cli::headver::civil_from_days(secs.div_euclid(86_400));
+    moai_cli::headver::yearweek(y, m, d)
 }
 
 fn world() -> World {
@@ -26,9 +42,33 @@ fn world() -> World {
     fs::write(project.join("HEADVER"), "4\n").unwrap();
     let state = moai_cli::ledger::location::project_dir(home.path(), "demo").unwrap();
     fs::create_dir_all(&state).unwrap();
+    // The project is a git repository with one commit and an `origin` that is a bare repository.
+    let origin = home.path().join("origin.git");
+    fs::create_dir_all(&origin).unwrap();
+    git_ok(&origin, &["init", "-q", "--bare"]);
+    git_ok(&project, &["init", "-q"]);
+    git_ok(
+        &project,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git_ok(
+        &project,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "start",
+        ],
+    );
     World {
         home,
         project,
+        origin,
         state,
     }
 }
@@ -54,6 +94,17 @@ impl World {
     fn install(&self, name: &str) {
         let versions = moai_cli::home_workdir::root(self.home.path()).join("versions");
         fs::create_dir_all(versions.join(name)).unwrap();
+    }
+
+    /// A release tag on the remote `origin`: made in the project and pushed.
+    fn tag(&self, name: &str) {
+        git_ok(&self.project, &["tag", name]);
+        git_ok(&self.project, &["push", "-q", "origin", name]);
+    }
+
+    /// The release tag `moai-adk-v4.<this week>.<serial>`.
+    fn release(&self, serial: u32) {
+        self.tag(&format!("moai-adk-v4.{}.{serial}", this_week()));
     }
 }
 
@@ -91,11 +142,18 @@ fn three_runs_hand_out_one_two_three_and_record_them() {
     for want in 1..=3u64 {
         let r = result(&w.run("next"));
         assert_eq!(r["build"], json!(want), "{r}");
-        assert_eq!(r["env"], json!(format!("MOAI_LOCAL_BUILD={want}")), "{r}");
+        // SPEC-20261212-dev-build-version REQ-6: the `env` text holds both variables.
+        assert_eq!(
+            r["env"],
+            json!(format!("MOAI_LOCAL_BUILD={want} MOAI_DEV_SERIAL=0")),
+            "{r}"
+        );
+        assert_eq!(r["serial"], json!(0), "{r}");
         let version = r["version"].as_str().unwrap();
-        assert!(
-            version.starts_with("4.") && version.ends_with(&format!(".0-dev+{want}")),
-            "{version}"
+        assert_eq!(
+            version,
+            format!("4.{}.0-dev+{want}", this_week()),
+            "no tag yet: the serial is 0"
         );
         assert_eq!(r["recorded"], json!(true), "{r}");
     }
@@ -103,39 +161,284 @@ fn three_runs_hand_out_one_two_three_and_record_them() {
     let numbers: Vec<&str> = log.lines().map(|l| l.split('\t').next().unwrap()).collect();
     assert_eq!(numbers, ["1", "2", "3"], "{log}");
     for line in log.lines() {
-        let stamp = line.split('\t').nth(1).unwrap();
-        assert!(moai_cli::state_root::utc_stamp(stamp), "{line}");
+        let fields: Vec<&str> = line.split('\t').collect();
+        assert!(moai_cli::state_root::utc_stamp(fields[1]), "{line}");
+        // REQ-7: the line names its version after the three fields.
+        assert_eq!(fields.len(), 4, "{line}");
+        assert_eq!(fields[3], format!("4.{}.0", this_week()), "{line}");
+    }
+}
+/// SPEC-20261212-dev-build-version REQ-5: the floor is the highest installed build of the SAME
+/// version, in either dev form; a folder of another serial, week or head does not count.
+#[test]
+fn the_first_number_starts_above_the_highest_installed_build_of_its_version() {
+    let w = world();
+    let yw = this_week();
+    w.install(&format!("4.{yw}.0-dev+60"));
+    w.install(&format!("4.{yw}.0-dev+x"));
+    w.install(&format!("4.{yw}.1-dev+900"));
+    w.install(&format!("5.{yw}.0-dev+900"));
+    w.install(&format!("4.{}.0-dev+800", yw - 1));
+    w.install(&format!("4.{yw}.0"));
+    w.install("notes");
+    assert_eq!(build(&w.run("next")), 61);
+    assert_eq!(build(&w.run("next")), 62);
+    // An installed folder that appears later raises the floor, and a number never goes back.
+    w.install(&format!("4.{yw}.0-dev+70"));
+    assert_eq!(build(&w.run("next")), 71);
+}
+
+/// The earlier folder form `<head>.<yearweek>.<build>-dev` is a build of serial 0 of its week.
+#[test]
+fn the_first_number_continues_above_a_folder_of_the_earlier_dev_form() {
+    let w = world();
+    let yw = this_week();
+    w.install(&format!("4.{yw}.36-dev"));
+    assert_eq!(build(&w.run("next")), 37);
+    w.install(&format!("4.{yw}.90-dev"));
+    assert_eq!(build(&w.run("next")), 91);
+}
+
+/// REQ-3: the serial is one above the highest tag of the head and week on `origin`.
+#[test]
+fn the_serial_is_one_above_the_highest_release_tag_of_the_week() {
+    let w = world();
+    let yw = this_week();
+    let r = result(&w.run("next"));
+    assert_eq!(r["serial"], json!(0), "{r}");
+    w.release(0);
+    let r = result(&w.run("next"));
+    assert_eq!(r["serial"], json!(1), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+1")), "{r}");
+    assert_eq!(
+        r["env"],
+        json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=1"),
+        "{r}"
+    );
+    w.release(2);
+    let r = result(&w.run("next"));
+    assert_eq!(r["serial"], json!(3), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.3-dev+1")), "{r}");
+}
+
+/// Only the tags of the same head and week count.
+#[test]
+fn tags_of_another_head_or_week_or_family_do_not_count() {
+    let w = world();
+    let yw = this_week();
+    w.tag(&format!("moai-adk-v5.{yw}.4"));
+    w.tag(&format!("moai-adk-v4.{}.7", yw - 1));
+    w.tag(&format!("moai-adk-v44.{yw}.6"));
+    w.tag("v4.0.0");
+    w.tag("candidate-4");
+    let r = result(&w.run("next"));
+    assert_eq!(r["serial"], json!(0), "{r}");
+    assert_eq!(r["build"], json!(1), "{r}");
+}
+
+/// The build number counts from 1 for each version: a new tag changes the serial and the count
+/// restarts; the numbers of the old version stay in the record.
+#[test]
+fn the_build_number_restarts_at_one_when_the_serial_changes() {
+    let w = world();
+    let yw = this_week();
+    w.release(0);
+    assert_eq!(build(&w.run("next")), 1);
+    assert_eq!(build(&w.run("next")), 2);
+    assert_eq!(build(&w.run("next")), 3);
+    w.release(1);
+    let r = result(&w.run("next"));
+    assert_eq!(r["build"], json!(1), "{r}");
+    assert_eq!(r["serial"], json!(2), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.2-dev+1")), "{r}");
+    assert_eq!(build(&w.run("next")), 2);
+    let log = w.log();
+    let rows: Vec<(String, String)> = log
+        .lines()
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f[0].to_string(), f[3].to_string())
+        })
+        .collect();
+    let one = format!("4.{yw}.1");
+    let two = format!("4.{yw}.2");
+    let want: Vec<(String, String)> = [
+        ("1", &one),
+        ("2", &one),
+        ("3", &one),
+        ("1", &two),
+        ("2", &two),
+    ]
+    .iter()
+    .map(|(n, v)| (n.to_string(), v.to_string()))
+    .collect();
+    assert_eq!(rows, want, "{log}");
+}
+
+/// A new ISO week names another version, so its count starts at 1 whatever the week before gave.
+#[test]
+fn the_build_number_restarts_at_one_in_a_new_week() {
+    let w = world();
+    w.release(0);
+    assert_eq!(build(&w.run("next")), 1);
+    assert_eq!(build(&w.run("next")), 2);
+    // 2027-01-04 12:00 UTC is Monday of ISO week 2701, which has no tag.
+    let r =
+        moai_cli::build_number::next_at(&w.project, w.home.path(), None, 1_799_064_000).unwrap();
+    assert_eq!(r["build"], json!(1), "{r}");
+    assert_eq!(r["serial"], json!(0), "{r}");
+    assert_eq!(r["version"], json!("4.2701.0-dev+1"), "{r}");
+    assert_eq!(
+        r["env"],
+        json!("MOAI_LOCAL_BUILD=1 MOAI_DEV_SERIAL=0"),
+        "{r}"
+    );
+    let log = w.log();
+    assert!(log.trim_end().ends_with("\t4.2701.0"), "{log}");
+}
+
+/// REQ-7, REQ-8: a record of the earlier form (three fields) still reads and counts for no
+/// version, so the first number of a version is 1.
+#[test]
+fn an_earlier_record_still_reads_and_counts_for_no_version() {
+    let w = world();
+    let earlier = "1\t20261125T000000Z\t-\n2\t20261125T000100Z\t-\n9\t20261125T000200Z\t-\n";
+    fs::write(w.state.join(LOG), earlier).unwrap();
+    assert_eq!(build(&w.run("next")), 1);
+    assert_eq!(build(&w.run("next")), 2);
+    let log = w.log();
+    assert!(
+        log.starts_with(earlier),
+        "the earlier lines changed:\n{log}"
+    );
+    assert_eq!(log.lines().count(), 5, "{log}");
+}
+
+/// REQ-4: when the remote tags cannot be read, nothing is recorded and no number is given.
+#[test]
+fn a_project_without_an_origin_gets_no_number_and_a_reason() {
+    let w = world();
+    git_ok(&w.project, &["remote", "remove", "origin"]);
+    let before = w.home.snapshot();
+    let message = refused(&w.run("next"));
+    assert!(
+        message.contains("remote tags could not be read"),
+        "{message}"
+    );
+    assert_eq!(w.log(), "", "a refused run recorded a number");
+    assert_eq!(w.home.snapshot(), before, "a refused run changed the HOME");
+    let message = refused(&w.run("show"));
+    assert!(
+        message.contains("remote tags could not be read"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_remote_that_cannot_be_reached_gets_no_number_and_a_reason() {
+    let w = world();
+    let gone = w.home.path().join("gone.git");
+    git_ok(
+        &w.project,
+        &["remote", "set-url", "origin", gone.to_str().unwrap()],
+    );
+    let message = refused(&w.run("next"));
+    assert!(
+        message.contains("remote tags could not be read"),
+        "{message}"
+    );
+    assert_eq!(w.log(), "");
+}
+
+/// A tag of the week with another shape stops the read (the release plan stops on it too).
+#[test]
+fn a_tag_of_the_week_with_another_shape_gets_no_number_and_names_the_tag() {
+    for odd in ["01", "x", "1-rc1"] {
+        let w = world();
+        w.release(0);
+        let tag = format!("moai-adk-v4.{}.{odd}", this_week());
+        w.tag(&tag);
+        let message = refused(&w.run("next"));
+        assert!(message.contains(&tag), "{odd}: {message}");
+        assert_eq!(w.log(), "", "{odd}: a number was recorded");
     }
 }
 
+/// A read that runs past its limit is stopped and refused. The remote's upload-pack command is a
+/// sleep, so `git ls-remote` waits; the limit is one second.
+#[cfg(unix)]
 #[test]
-fn the_first_number_starts_above_the_highest_installed_folder_of_its_head() {
+fn a_read_that_runs_past_the_limit_gets_no_number() {
     let w = world();
-    w.install("4.2648.36-dev");
-    w.install("4.2640.7");
-    w.install("5.2648.99-dev");
-    w.install("4.2648.40-rc");
-    w.install("notes");
-    assert_eq!(build(&w.run("next")), 37);
-    assert_eq!(build(&w.run("next")), 38);
-    // An installed folder that appears later raises the floor, and a number never goes back.
-    w.install("4.2649.50");
-    assert_eq!(build(&w.run("next")), 51);
+    git_ok(
+        &w.project,
+        &["config", "remote.origin.uploadpack", "sleep 8 #"],
+    );
+    let started = std::time::Instant::now();
+    let out = w
+        .home
+        .command(&[
+            "build-number",
+            "next",
+            "--project",
+            w.project.to_str().unwrap(),
+        ])
+        .env("MOAI_BUILD_NUMBER_REMOTE_SECS", "1")
+        .output()
+        .expect("run moai");
+    let message = refused(&out);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(7),
+        "the read was not stopped at its limit: {:?}",
+        started.elapsed()
+    );
+    assert!(message.contains("no answer within 1 seconds"), "{message}");
+    assert_eq!(w.log(), "");
 }
 
-/// SPEC-20261208-headver-build-week REQ-10: the folder of a development build of the new form
-/// says its number after the `+`, and the counter continues above it and above the earlier form.
 #[test]
-fn the_first_number_continues_above_a_folder_of_the_new_dev_form() {
+fn a_remote_wait_that_is_not_a_number_of_seconds_is_refused() {
     let w = world();
-    w.install("4.2648.36-dev");
-    w.install("4.2650.0-dev+60");
-    w.install("4.2650.0-dev+x");
-    w.install("5.2650.0-dev+900");
-    assert_eq!(build(&w.run("next")), 61);
-    // A later folder of the new form raises the floor, and a number never goes back.
-    w.install("4.2651.0-dev+70");
-    assert_eq!(build(&w.run("next")), 71);
+    for bad in ["0", "121", "x", "01", "1.5"] {
+        let out = w
+            .home
+            .command(&[
+                "build-number",
+                "next",
+                "--project",
+                w.project.to_str().unwrap(),
+            ])
+            .env("MOAI_BUILD_NUMBER_REMOTE_SECS", bad)
+            .output()
+            .expect("run moai");
+        let message = refused(&out);
+        assert!(
+            message.contains("MOAI_BUILD_NUMBER_REMOTE_SECS"),
+            "{bad}: {message}"
+        );
+        assert_eq!(w.log(), "", "{bad}");
+    }
+}
+
+/// REQ-10: `show` reads the tags like `next`, answers the version and serial and writes nothing.
+#[test]
+fn show_answers_the_version_and_the_serial_and_writes_nothing() {
+    let w = world();
+    let yw = this_week();
+    w.release(0);
+    let before = w.home.snapshot();
+    let r = result(&w.run("show"));
+    assert_eq!(r["serial"], json!(1), "{r}");
+    assert_eq!(r["next"], json!(1), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+1")), "{r}");
+    assert_eq!(r["last"], Value::Null, "{r}");
+    assert_eq!(w.home.snapshot(), before, "show changed the HOME");
+    assert_eq!(build(&w.run("next")), 1);
+    assert_eq!(build(&w.run("next")), 2);
+    let r = result(&w.run("show"));
+    assert_eq!(r["last"]["build"], json!(2), "{r}");
+    assert_eq!(r["next"], json!(3), "{r}");
+    assert_eq!(r["version"], json!(format!("4.{yw}.1-dev+3")), "{r}");
 }
 
 #[test]
@@ -263,14 +566,20 @@ fn the_record_names_the_session_that_asked() {
         .output()
         .expect("run moai");
     assert_eq!(build(&out), 1);
-    assert!(
-        w.log().trim_end().ends_with(&format!("\t{id}")),
-        "{}",
-        w.log()
-    );
+    // The session is the third field; the version follows it.
+    let session_of = |log: &str, line: usize| {
+        log.lines()
+            .nth(line)
+            .unwrap()
+            .split('\t')
+            .nth(2)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(session_of(&w.log(), 0), id, "{}", w.log());
     // Without a session id the record keeps a dash, and the number is still handed out.
     assert_eq!(build(&w.run("next")), 2);
-    assert!(w.log().trim_end().ends_with("\t-"), "{}", w.log());
+    assert_eq!(session_of(&w.log(), 1), "-", "{}", w.log());
 }
 
 #[test]

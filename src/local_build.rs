@@ -35,6 +35,29 @@ pub const CI_ENV: &str = "MOAI_BUILD_NUMBER";
 /// (`{head}.{yearweek}.0-dev+{build}`).
 pub const RELEASE_ENV: &str = "MOAI_RELEASE_VERSION";
 
+/// The variable a development build sets to the third number of its version
+/// (SPEC-20261212-dev-build-version): the next release number of the week, which
+/// `moai build-number next` reads from the remote tags and prints next to the build number. A
+/// build without it has the third number 0, as before.
+pub const SERIAL_ENV: &str = "MOAI_DEV_SERIAL";
+
+/// The dev serial in the raw `MOAI_DEV_SERIAL` value: `None` when unset or empty, otherwise a
+/// whole number from 0 in plain decimal digits (no sign, no leading zero, at most [`MAX`]).
+pub fn serial(raw: Option<&str>) -> Result<Option<u32>, String> {
+    let Some(raw) = raw.filter(|r| !r.is_empty()) else {
+        return Ok(None);
+    };
+    let digits = raw.bytes().all(|b| b.is_ascii_digit());
+    let plain = digits && (raw == "0" || !raw.starts_with('0'));
+    let number = if plain { raw.parse::<u32>().ok() } else { None };
+    number.map(Some).ok_or_else(|| {
+        format!(
+            "{SERIAL_ENV}={raw:?} refused: use a serial from 0 to {MAX} in decimal digits, \
+             without a sign or leading zero"
+        )
+    })
+}
+
 /// The local build number in the raw `MOAI_LOCAL_BUILD` value: `None` when unset or empty,
 /// otherwise 1 to [`MAX`] in plain decimal digits (card C-67 S1: the HeadVer `{build}`).
 pub fn number(raw: Option<&str>) -> Result<Option<u32>, String> {
@@ -104,6 +127,34 @@ mod tests {
         for raw in ["0", "4294967296", "01", "x"] {
             let err = number_of(CI_ENV, Some(raw)).unwrap_err();
             assert!(err.starts_with("MOAI_BUILD_NUMBER="), "{raw:?}: {err}");
+        }
+    }
+
+    /// SPEC-20261212-dev-build-version REQ-2: the dev serial is a whole number from 0 and its
+    /// refusal names its own variable.
+    #[test]
+    fn the_dev_serial_is_a_number_from_zero_and_names_its_variable() {
+        use super::{serial, MAX, SERIAL_ENV};
+        assert_eq!(SERIAL_ENV, "MOAI_DEV_SERIAL");
+        assert_eq!(serial(None).unwrap(), None);
+        assert_eq!(serial(Some("")).unwrap(), None);
+        assert_eq!(serial(Some("0")).unwrap(), Some(0));
+        assert_eq!(serial(Some("1")).unwrap(), Some(1));
+        assert_eq!(serial(Some("4294967295")).unwrap(), Some(MAX));
+        for raw in [
+            "00",
+            "01",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1.0",
+            "x",
+            "4294967296",
+            "١",
+        ] {
+            let err = serial(Some(raw)).unwrap_err();
+            assert!(err.starts_with("MOAI_DEV_SERIAL="), "{raw:?}: {err}");
         }
     }
 

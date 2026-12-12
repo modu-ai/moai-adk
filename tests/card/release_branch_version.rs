@@ -392,17 +392,28 @@ fn claude_md_states_the_build_week_rule_in_flow_8_and_the_headver_section() {
         assert!(flow.contains(want), "Flow 8 does not say {want:?}: {flow}");
     }
     for want in [
-        "`{head}.{yearweek}.0-dev+{build}`",
+        "`{head}.{yearweek}.{serial}-dev+{build}`",
         "`release/v{head}.{yearweek}.{n}`",
         "ISO week of the push's UTC date",
         "starts at `.0`",
         "SPEC-20261208-headver-build-week",
+        // SPEC-20261212-dev-build-version REQ-13: the serial is the next release number, the
+        // build counts from 1 for each version, and both variables ride together.
+        "SPEC-20261212-dev-build-version",
+        "next release number",
+        "`moai-adk-v{head}.{yearweek}.*`",
+        "restarts at 1 for each version",
+        "`MOAI_LOCAL_BUILD=<build> MOAI_DEV_SERIAL=<serial>`",
+        "`moai build-number next`",
     ] {
         assert!(
             section.contains(want),
             "the HeadVer section does not say {want:?}: {section}"
         );
     }
+    // The old form with a fixed 0 and the counter that never restarts are no longer the rule.
+    assert!(!section.contains("`{head}.{yearweek}.0-dev+{build}`"));
+    assert!(!section.contains("never restarts"));
     assert!(!text.to_lowercase().contains("next monday"));
 }
 

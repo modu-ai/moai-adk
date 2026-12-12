@@ -86,11 +86,11 @@ The flow is NeXT-Flow ("Work in parallel. Land once."); the full description is 
 
 ## Development build versions (HeadVer)
 
-Versions use HeadVer (`https://github.com/line/headver`, `SPEC-20261208-headver-build-week`). A development build is `{head}.{yearweek}.0-dev+{build}`, e.g. `4.2650.0-dev+123`; a release is `{head}.{yearweek}.{n}`, where `{n}` starts at `.0` for each head and week, on the branch `release/v{head}.{yearweek}.{n}`. This rule moves no tag and no package version in `Cargo.toml`.
+Versions use HeadVer (`https://github.com/line/headver`, `SPEC-20261208-headver-build-week`, `SPEC-20261212-dev-build-version`). A development build is `{head}.{yearweek}.{serial}-dev+{build}`, e.g. `4.2650.1-dev+3`, where `{serial}` is the next release number of the week (one above the highest remote tag `moai-adk-v{head}.{yearweek}.*`, `0` when none), so a development build ranks above the release before it and below the one it precedes: `4.2650.0` < `4.2650.1-dev+1` < `4.2650.1-dev+2` < `4.2650.1` < `4.2651.0-dev+1`; a release is `{head}.{yearweek}.{n}`, where `{n}` starts at `.0` for each head and week, on the branch `release/v{head}.{yearweek}.{n}`. This rule moves no tag and no package version in `Cargo.toml`.
 
 - `{head}` is the one manual number, `4` (the released generation is v3); only the user raises it. It comes from the tracked `HEADVER` file.
 - `{yearweek}` is automatic, four digits: two-digit year and ISO-8601 week of the build's UTC date, read from a clock in the same step; a release takes the ISO week of the push's UTC date.
-- `{build}` is one counter that only goes up and never restarts; never reuse a number, also not for a rebuild of the same commit. Pass it as `MOAI_LOCAL_BUILD=<build>`; a CI build takes `MOAI_BUILD_NUMBER` from the workflow's run number. Never set both variables. Never commit a change only to move a development version.
+- `{build}` is a counter that only goes up inside one version and restarts at 1 for each version (a new `{serial}` or a new week); inside a version, never reuse a number, also not for a rebuild of the same commit. `moai build-number next` hands out the number with its serial (it reads the remote tags and refuses with the reason when it cannot; it never falls back to `0`) and prints both variables as its `env`: pass them together, `MOAI_LOCAL_BUILD=<build> MOAI_DEV_SERIAL=<serial>`. A build without them reports `{serial}` `0` and `+0`. A CI build takes `MOAI_BUILD_NUMBER` from the workflow's run number. Never set both build numbers, and never set `MOAI_DEV_SERIAL` on a release build. Never commit a change only to move a development version.
 
 ## Reporting
 

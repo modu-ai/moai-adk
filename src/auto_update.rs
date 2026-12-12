@@ -13,7 +13,7 @@
 //!   key leaves it on; a key that is not a boolean counts as off, never as on; an absent
 //!   file leaves it on).
 //! - Local development builds (D-4, REQ-5): every non-release build's version ends in
-//!   `-dev` (`<head>.<yearweek>.0-dev+<build>`, `headver::build_numbered`, the local build
+//!   `-dev` (`<head>.<yearweek>.<serial>-dev+<build>`, `headver::build_numbered`, the local build
 //!   counter included; the earlier `<head>.<yearweek>.<build>-dev` too), so a `-dev`
 //!   running build never schedules a check, a `-dev` installed build is never updated, and
 //!   a check that sees a non-empty `MOAI_LOCAL_BUILD` in its environment downloads nothing
@@ -132,7 +132,7 @@ pub fn should_check(home: &Path) -> bool {
 
 /// The gate the running `moai` applies before it schedules a child (REQ-5): a development
 /// build of the running binary never schedules anything. Every non-release build ends in
-/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.0-dev+
+/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.<serial>-dev+
 /// <build>`, or the earlier `<head>.<yearweek>.<build>-dev`.
 pub fn running_build_is_dev() -> bool {
     moai_cli::headver::is_dev(moai_cli::BUILD_VERSION)
@@ -1007,6 +1007,9 @@ mod guard_tests {
             "4.2650.0-dev+123",
             "4.2650.0-dev+0",
             "4.2650.0-dev+123456789",
+            // SPEC-20261212-dev-build-version REQ-12: a development build of the next release.
+            "4.2650.1-dev+1",
+            "4.2651.0-dev+1",
             "0.2601.1",
             "9999.2653.999999999",
         ] {
