@@ -1243,9 +1243,9 @@ mod plan_mode {
             fs::create_dir_all(&work).unwrap();
             let mut full = vec![
                 "-c",
-                "user.name=test",
+                "user.name=fixture",
                 "-c",
-                "user.email=test@example.com",
+                "user.email=t@example.invalid",
                 "-c",
                 "commit.gpgsign=false",
                 "-c",
