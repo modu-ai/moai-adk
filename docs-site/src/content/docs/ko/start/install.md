@@ -43,7 +43,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-첫 줄은 `moai <version> (rust)` 형태다. 예: `moai 4.2650.0-dev+110 (rust)`. 버전은 HeadVer를 따른다. `4`는 세대이고, `{yearweek}`는 빌드 UTC 날짜의 ISO 주를 네 자리로 쓴 값이다. 개발 빌드는 `4.<yearweek>.0-dev+<build>`, 릴리스는 `4.<yearweek>.<n>`이고, `n`은 헤드와 주마다 `.0`부터 센다. 끝의 `(rust)`가 이 세대를 Go 판과 구별한다. Go 판은 같은 이름의 명령을 설치한다.
+첫 줄은 `moai <version> (rust)` 형태다. 예: `moai 4.2650.0-dev+110 (rust)`. 버전은 HeadVer를 따른다. `4`는 세대이고, `{yearweek}`는 빌드 UTC 날짜의 ISO 주를 네 자리로 쓴 값이다. 개발 빌드는 `4.<yearweek>.<serial>-dev+<build>`(`<serial>`은 그 주의 다음 릴리스 번호이고 아직 없으면 0), 릴리스는 `4.<yearweek>.<n>`이고, `n`은 헤드와 주마다 `.0`부터 센다. 끝의 `(rust)`가 이 세대를 Go 판과 구별한다. Go 판은 같은 이름의 명령을 설치한다.
 
 `moai install-inspect`는 설치된 MoAI 바이너리를 나열한다. 이 머신의 어느 자리에 어느 버전이 있는지.
 

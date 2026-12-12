@@ -253,6 +253,9 @@ pub fn serial_from_tags<'a>(
     }
 }
 
+/// The variable `build.rs` reads as the clock of a build (whole seconds since 1970-01-01 UTC).
+const SOURCE_DATE_EPOCH: &str = "SOURCE_DATE_EPOCH";
+
 /// How long the read of the remote tags may take: 30 seconds, or the whole seconds (1 to 120)
 /// of `MOAI_BUILD_NUMBER_REMOTE_SECS`.
 const REMOTE_WAIT_ENV: &str = "MOAI_BUILD_NUMBER_REMOTE_SECS";
@@ -299,10 +302,10 @@ fn remote_tags(project: &Path, head: u32, yearweek: u32) -> Result<Vec<String>> 
         .map_err(|e| format!("the remote tags could not be read: git did not start ({e})"))?;
     let mut out = child.stdout.take().expect("piped stdout");
     let mut err = child.stderr.take().expect("piped stderr");
+    // The names are read as bytes: text that is not UTF-8 must not read as "no tags".
     let out_reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        let _ = out.read_to_string(&mut text);
-        text
+        let mut bytes = Vec::new();
+        out.read_to_end(&mut bytes).map(|_| bytes)
     });
     let err_reader = std::thread::spawn(move || {
         let mut text = String::new();
@@ -329,7 +332,7 @@ fn remote_tags(project: &Path, head: u32, yearweek: u32) -> Result<Vec<String>> 
             }
         }
     };
-    let text = out_reader.join().unwrap_or_default();
+    let bytes = out_reader.join();
     let why = err_reader.join().unwrap_or_default();
     if !status.success() {
         let first = why
@@ -341,6 +344,15 @@ fn remote_tags(project: &Path, head: u32, yearweek: u32) -> Result<Vec<String>> 
             first.trim()
         ));
     }
+    let bytes = match bytes {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(e)) => return Err(format!("the remote tags could not be read: {e}")),
+        Err(_) => return Err("the remote tags could not be read: the read stopped".to_string()),
+    };
+    let text = String::from_utf8(bytes).map_err(|_| {
+        "the remote tags could not be read: `git ls-remote --tags origin` gave a name that is not UTF-8 text"
+            .to_string()
+    })?;
     let mut names: Vec<String> = text
         .lines()
         .filter_map(|line| line.split_once('\t').map(|(_, name)| name))
@@ -516,9 +528,12 @@ pub fn next_at(
     Ok(json!({
         "build": build,
         "serial": version.serial,
-        // Both variables the build needs: the build number and the third number of the version.
+        // The variables the build needs: the build number, the third number of the version and
+        // the clock the version was read at, so the build names the week the serial belongs to
+        // even when it starts after midnight of the week's last day (`build.rs` reads
+        // `SOURCE_DATE_EPOCH` as its clock).
         "env": format!(
-            "{}={build} {}={}",
+            "{}={build} {}={} {SOURCE_DATE_EPOCH}={epoch_secs}",
             crate::local_build::ENV,
             crate::local_build::SERIAL_ENV,
             version.serial

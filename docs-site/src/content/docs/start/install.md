@@ -42,7 +42,7 @@ Options: `--version <V>` pins a version, `--install-dir <D>` sets the folder of 
 moai --version
 ```
 
-The first line reads `moai <version> (rust)` — for example `moai 4.2650.0-dev+110 (rust)`. Versions follow HeadVer: `4` is the generation, `{yearweek}` is the ISO week of the build's UTC date as four digits; a development build is `4.<yearweek>.0-dev+<build>`, a release is `4.<yearweek>.<n>`, and `n` starts at `.0` for each head and week. The `(rust)` ending separates this generation from the Go edition, which installs a command with the same name.
+The first line reads `moai <version> (rust)` — for example `moai 4.2650.0-dev+110 (rust)`. Versions follow HeadVer: `4` is the generation, `{yearweek}` is the ISO week of the build's UTC date as four digits; a development build is `4.<yearweek>.<serial>-dev+<build>`, where `<serial>` is the next release number of that week (0 when none was made yet), a release is `4.<yearweek>.<n>`, and `n` starts at `.0` for each head and week. The `(rust)` ending separates this generation from the Go edition, which installs a command with the same name.
 
 `moai install-inspect` lists the installed MoAI binaries: which versions sit where on this machine.
 

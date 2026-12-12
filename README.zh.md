@@ -109,7 +109,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 v4 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两个命令都叫 `moai`，用 `moai --version` 区分：v4 的第一行以 `(rust)` 结尾，并带有 HeadVer 构建版本，例如开发构建会显示 `moai 4.2650.0-dev+110 (rust)`。
 
-版本号遵循 [HeadVer](https://github.com/line/headver)。`4` 是世代，`<yearweek>` 是构建当天的 ISO 周（`2650` 即 2026 年第 50 周）。开发构建为 `4.<yearweek>.0-dev+<构建号>`，同一周的发行版从 `.0` 开始编号，分别从 `release/v4.<yearweek>.<n>` 分支产生。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。
+版本号遵循 [HeadVer](https://github.com/line/headver)。`4` 是世代，`<yearweek>` 是构建当天的 ISO 周（`2650` 即 2026 年第 50 周）。开发构建为 `4.<yearweek>.<serial>-dev+<构建号>`，其中 `<serial>` 是该周的下一个发行版编号（尚无则为 0），同一周的发行版从 `.0` 开始编号，分别从 `release/v4.<yearweek>.<n>` 分支产生。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。
 
 **支持的平台：** Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64，安装脚本会输出 "Unsupported platform" 并停止。CI 只在发布时运行，届时会在这三个平台上测试并构建。目标宿主是 Claude Code；这只是目标，不是支持承诺。
 

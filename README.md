@@ -111,7 +111,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 
 The two generations do not update each other. Both can use a folder named `.moai`, so v4 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart: the first line of v4 ends with `(rust)` and carries the HeadVer build, for example `moai 4.2650.0-dev+110 (rust)` for a development build.
 
-Versions follow [HeadVer](https://github.com/line/headver). `4` is the generation and `<yearweek>` is the ISO week of the build (`2650` is week 50 of 2026). A development build is `4.<yearweek>.0-dev+<build>`, and the releases of one week are numbered from `.0`, each from a branch `release/v4.<yearweek>.<n>`. The Cargo package version is `4.0.0`; the second line of `moai --version` names it.
+Versions follow [HeadVer](https://github.com/line/headver). `4` is the generation and `<yearweek>` is the ISO week of the build (`2650` is week 50 of 2026). A development build is `4.<yearweek>.<serial>-dev+<build>`, where `<serial>` is the next release number of that week (0 when none was made yet), and the releases of one week are numbered from `.0`, each from a branch `release/v4.<yearweek>.<n>`. The Cargo package version is `4.0.0`; the second line of `moai --version` names it.
 
 **Supported platforms:** macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported, and the install scripts stop with an "Unsupported platform" message. CI runs only for a release, and then it tests and builds all three. The target host is Claude Code; that is a target, not a support guarantee.
 
