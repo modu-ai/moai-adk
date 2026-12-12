@@ -1559,6 +1559,19 @@ fn turn_lock_is_stale(path: &Path) -> bool {
 /// cannot be taken the launch refuses with `key_turn_busy` and the host is not started
 /// (REQ-6, D-3). The refusal names the project folder, never a key name or a value.
 fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked> {
+    take_turn_lock_with(home, folder, cfg!(windows), create_private_new)
+}
+
+/// [`take_turn_lock`] with the host and the create call given, so a test reaches the answers
+/// of either host.
+fn take_turn_lock_with(
+    home: &Path,
+    folder: &str,
+    windows: bool,
+    mut create: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::result::Result<(), Blocked> {
+    // Not read yet: every host answers a create error the same way.
+    let _ = windows;
     let path = turn_lock_path(home, folder);
     let busy = |why: &str| {
         Blocked::new(
@@ -1571,7 +1584,7 @@ fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked>
         std::time::Instant::now() + std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS);
     let mut stale_removed = false;
     loop {
-        match create_private_new(&path) {
+        match create(&path) {
             Ok(()) => return Ok(()),
             // Held by another launch, or left behind by one that died.
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
@@ -2928,18 +2941,123 @@ mod tests {
         }
     }
 
-    // Temporary probe (SPEC-20261213-key-turn-delete-pending), removed before the handover.
-    #[cfg(windows)]
+    /// The create error a host gives for permission denied: `ERROR_ACCESS_DENIED` on Windows,
+    /// `EACCES` elsewhere.
+    fn denied() -> std::io::Error {
+        let error = std::io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        error
+    }
+
+    /// The refusal text that carries the OS error number of `error`.
+    fn cannot_be_taken(error: &std::io::Error) -> String {
+        format!(
+            "cannot be taken (os error {})",
+            error.raw_os_error().unwrap()
+        )
+    }
+
+    /// SPEC-20261213-key-turn-delete-pending AC-1: on Windows a create that is denied twice is
+    /// waited out, and the third one takes the lock.
     #[test]
-    fn probe_create_after_delete_with_an_open_handle() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("turn.lock");
-        create_private_new(&path).unwrap();
-        let held = fs::File::open(&path).unwrap();
-        fs::remove_file(&path).unwrap();
-        let got = create_private_new(&path).map_err(|e| (e.kind(), e.raw_os_error()));
-        drop(held);
-        panic!("probe: create after delete with an open handle = {got:?}")
+    fn turn_lock_waits_out_a_denied_create_on_windows() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let mut calls = 0;
+        let taken = take_turn_lock_with(home, &folder, true, |path| {
+            calls += 1;
+            if calls <= 2 {
+                Err(denied())
+            } else {
+                create_private_new(path)
+            }
+        });
+        taken.expect("a denied create is waited out");
+        assert_eq!(calls, 3);
+        assert!(turn_lock_path(home, &folder).exists(), "the lock is taken");
+    }
+
+    /// SPEC-20261213-key-turn-delete-pending AC-2: a create denied for the whole retry window
+    /// refuses with the OS error number, and even a stale file at the lock path stays.
+    #[test]
+    fn turn_lock_denied_to_the_window_end_refuses_and_removes_nothing() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let lock = turn_lock_path(home, &folder);
+        create_private_new(&lock).unwrap();
+        let aged = std::time::Duration::from_millis(TURN_LOCK_STALE_MS * 2);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&lock)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - aged)
+            .unwrap();
+        assert!(turn_lock_is_stale(&lock), "the planted file is stale");
+        let mut calls = 0;
+        let start = std::time::Instant::now();
+        let refused = take_turn_lock_with(home, &folder, true, |_| {
+            calls += 1;
+            Err(denied())
+        })
+        .expect_err("a create that stays denied refuses");
+        let waited = start.elapsed();
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
+        assert!(
+            refused.reason.contains(&cannot_be_taken(&denied())),
+            "{}",
+            refused.reason
+        );
+        assert!(lock.exists(), "the file at the lock path is left in place");
+        assert!(calls > 1, "the create is retried, calls = {calls}");
+        assert!(
+            waited >= std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
+            "refused only when the window ends, waited {waited:?}"
+        );
+    }
+
+    /// SPEC-20261213-key-turn-delete-pending AC-3: off Windows a denied create refuses after
+    /// one call.
+    #[test]
+    fn turn_lock_refuses_a_denied_create_at_once_off_windows() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let mut calls = 0;
+        let refused = take_turn_lock_with(home, &folder, false, |_| {
+            calls += 1;
+            Err(denied())
+        })
+        .expect_err("a denied create refuses off Windows");
+        assert_eq!(calls, 1);
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
+        assert!(
+            refused.reason.contains(&cannot_be_taken(&denied())),
+            "{}",
+            refused.reason
+        );
+    }
+
+    /// SPEC-20261213-key-turn-delete-pending AC-4: an error that is neither "exists" nor
+    /// "permission denied" refuses after one call, on the Windows branch too.
+    #[test]
+    fn turn_lock_refuses_any_other_error_at_once() {
+        // "Path not found": `ERROR_PATH_NOT_FOUND` on Windows, `ENOENT` elsewhere.
+        let other = || std::io::Error::from_raw_os_error(if cfg!(windows) { 3 } else { 2 });
+        assert_eq!(other().kind(), std::io::ErrorKind::NotFound);
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let mut calls = 0;
+        let refused = take_turn_lock_with(home, &folder, true, |_| {
+            calls += 1;
+            Err(other())
+        })
+        .expect_err("any other create error refuses");
+        assert_eq!(calls, 1);
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
+        assert!(
+            refused.reason.contains(&cannot_be_taken(&other())),
+            "{}",
+            refused.reason
+        );
     }
 
     /// REQ-6, REQ-7: a lock older than the stale window is removed once and the pick succeeds;
