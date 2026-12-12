@@ -36,19 +36,19 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-3: IF the `site` step exits non-zero, THEN the check shall fail with `site=<code>` in its summary line and `result=FAIL`.
 - REQ-4: IF `node` is not found or its major version differs from the one `docs-site/package.json` `engines.node` requires, THEN the `site` step shall exit non-zero with that reason in its log, so that it reads as a failure and never as `not_run` or PASS.
 - REQ-5: The `site` step shall read the required Node major from `docs-site/package.json` of the checked tree and use 24 when the file names none.
-- REQ-6: The GitHub card check (`candidate.yml` on Linux, `candidate-os.yml` on macOS and Windows) shall install Node 24 before it runs the card check.
+- REQ-6: The GitHub card check and land gate (`candidate.yml` and `land-gate.yml` on Linux, `candidate-os.yml` on macOS and Windows) shall install Node 24 before they run `check affected`.
 
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2): the plan of a range that changes `docs-site/astro.config.mjs`, `install/install.sh` or `install/install.ps1` holds a heavy `site` step before `test`, and the plan of a range that changes only a `.rs` file holds none · verify: `cargo nextest run --locked --no-fail-fast -E 'test(check_affected::site)'`
 - AC-2 (REQ-3, REQ-4): run with a stand-in `node` of another major, no `node` at all, a failing `npm ci` and a failing `npm run build`, the step script exits non-zero and says why; with a stand-in `node` of the required major and passing `npm`, it exits 0 and calls `npm ci` then `npm run build` in `docs-site/` · verify: `cargo nextest run --locked --no-fail-fast -E 'test(check_affected::site)'`
 - AC-3 (REQ-5): the required major is read from `engines.node` (`^24` reads 24, `>=22 <25` reads 22 as its first number is the lower bound, a missing file or key reads 24) · verify: `cargo nextest run --locked --no-fail-fast -E 'test(check_affected::site)'`
-- AC-4 (REQ-6): both workflow files set up Node 24 with a pinned `actions/setup-node` before the card check step · verify: `cargo nextest run --locked --no-fail-fast --test workflow_ci_steps -E 'test(card_check_workflows_install_node)'`
+- AC-4 (REQ-6): the three workflow files set up Node 24 with a pinned `actions/setup-node` before the card check step · verify: `cargo nextest run --locked --no-fail-fast --test workflow_ci_steps -E 'test(card_check_workflows_install_node)'`
 - AC-5 (REQ-3): a mutant of the step that swallows the build exit code makes the AC-2 test fail · verify: the mutant line of the READY note
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261212-site-build-in-card-check/**`, `src/check_affected.rs`, `src/check_affected/site.rs`, `src/ops/check.rs` (the one doc paragraph that lists the steps), `.github/workflows/candidate.yml`, `.github/workflows/candidate-os.yml`, `tests/workflow_ci_steps.rs`
+- write: `.moai/specs/SPEC-20261212-site-build-in-card-check/**`, `src/check_affected.rs`, `src/check_affected/site.rs`, `src/ops/check.rs` (the one doc paragraph that lists the steps), `.github/workflows/candidate.yml`, `.github/workflows/candidate-os.yml`, `.github/workflows/land-gate.yml`, `tests/workflow_ci_steps.rs`
 - read-only: `docs-site/package.json`, `docs-site/vercel.json`, `.github/workflows/release.yml`, `.github/workflows/land-gate.yml`, `.github/workflows/candidate-target.yml`
 - forbidden: `docs-site/**` content, the heavy slot, the ledger and clippy steps, any gate or permission weakening, GitHub settings
 
@@ -56,7 +56,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 1. SPEC 승인 digest를 리더에게 보내요(승인 전에도 준비는 해요).
 2. `src/check_affected/site.rs`에 `plan`(범위 판단과 단계 삽입), 단계 스크립트(Node 확인, `npm ci`, `npm run build`), `engines.node` 읽기와 단위 테스트를 만들고, `plan_steps`가 `windows::plan` 옆에서 `site::plan`을 불러요.
-3. `candidate.yml`과 `candidate-os.yml`에 고정 SHA의 `actions/setup-node`(`release.yml`과 같은 SHA, Node 24)를 카드 체크 앞에 더하고, `workflow_ci_steps.rs`에 두 파일이 그 단계를 카드 체크 앞에 갖는지 확인하는 테스트를 더해요.
+3. `candidate.yml`, `candidate-os.yml`, `land-gate.yml`에 고정 SHA의 `actions/setup-node`(`release.yml`과 같은 SHA, Node 24)를 카드 체크 앞에 더하고, `workflow_ci_steps.rs`에 두 파일이 그 단계를 카드 체크 앞에 갖는지 확인하는 테스트를 더해요.
 4. `src/ops/check.rs`의 단계 설명에 `site`를 더해요.
 5. `cargo fmt --all` 뒤 `moai check affected --card`를 돌리고, 뮤턴트(빌드 종료 코드를 삼키기)를 한 번 돌려 READY를 내요.
 
