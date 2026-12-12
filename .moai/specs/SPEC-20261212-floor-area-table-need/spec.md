@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-floor-area-table-need
 title: "a wide source path that needs a missing area table runs the full set, whatever its class reason is"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-13, basis: "사용자 결정(이 SPEC의 승인, A 전체 세트, 2026-12-13 02:04 KST; 리더 USER-DECISION 노트 14846, 결정 로그 280행)", digest: "sha256:4cf3247e664fd5aed6449999e87f63a6daa63876ae87a90d75f55c4834742fe8"}
 ---
 
 # a wide source path that needs a missing area table runs the full set, whatever its class reason is
