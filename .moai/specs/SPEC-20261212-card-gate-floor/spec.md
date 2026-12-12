@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-card-gate-floor
 title: "the tier 2 floor names the card submit, receipt, verdict and ownership gate code under src/card"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(이 SPEC의 승인, 2026-12-12 19:01 KST; 리더 USER-DECISION 노트 14783, 결정 로그 268행)", digest: "sha256:e0d77f667a762715cfad139b605209435791b025b92519949607d64af46811c4"}
 ---
 
 # the tier 2 floor names the card submit, receipt, verdict and ownership gate code under src/card
@@ -63,6 +64,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - The installed `moai` reads the floor compiled in. Until the installed binary is rebuilt from a tip that holds this change (the stable channel, decision 245), `bundle check` and `land-queue` still judge these paths as before; heads that land in between are not caught.
 - `check affected --card` names the new paths as `audit floor` in `card_wide` but keeps the card set (SPEC-20261207-lean-checks-auto-landing REQ-2, `tests/check_affected_card_areas.rs` AC-9); the full set runs at the landing check, as for `src/card/land.rs` today. A fixture in the tests that uses `src/card/work.rs` as an ordinary changed path would now be a floor path; the run of the affected targets shows which, and only the example path of such a fixture moves to another ordinary file, never an assertion.
 - A reader of `src/card` files may judge a file differently (for example `take_scope.rs`, `wip_limit.rs`). The off list gives one reason per file, so the user can move a file onto the floor with one line.
+
+## Interview
+
+- none: 결정 244(tier 0·1 자동 랜딩)와 승인된 SPEC-20261207-lean-checks-auto-landing의 바닥 클래스를 그대로 따르고, 이 SPEC은 `src/card`의 파일 목록만 더해요. 사용자는 D-2 목록과 D-4(`src/ledger` 등은 별도 카드)를 읽고 승인했어요(USER-DECISION 노트 14783).
 
 ## Decisions
 
