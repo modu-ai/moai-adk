@@ -24,8 +24,8 @@ fn folders() -> [String; 2] {
 }
 
 /// Strings no tracked text may hold, in any letter case: a personal home path and the names of
-/// another project and of its repository (all in lower case, compared with a lowered line).
-fn forbidden() -> [(&'static str, String); 3] {
+/// other projects and repositories (all in lower case, compared with a lowered, normalised line).
+fn forbidden() -> [(&'static str, String); 5] {
     [
         ("a personal home path", format!("/{}/{}", "users", "goos")),
         ("another project's name", format!("{}{}", "fin", "pc")),
@@ -33,7 +33,23 @@ fn forbidden() -> [(&'static str, String); 3] {
             "another project's name",
             format!("{}{}", "fortune", "-factory"),
         ),
+        ("another project's name", format!("{}{}", "modu", "saju")),
+        ("another project's name", format!("{}{}", "moai", "-cowork")),
     ]
+}
+
+/// A line in lower case with every run of `/` and `\` turned into one `/`, so `C:\Users\name`,
+/// `C:\\Users\\name` (a Rust string) and `C:/Users/name` all read as `c:/users/name`.
+fn normalised(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for c in line.to_lowercase().chars() {
+        let c = if c == '\\' { '/' } else { c };
+        if c == '/' && out.ends_with('/') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Every tracked path under `root`, from the index.
@@ -44,12 +60,15 @@ fn tracked_paths(root: &Path) -> Vec<String> {
         .output()
         .expect("git ls-files runs");
     assert!(out.status.success(), "git ls-files failed");
-    String::from_utf8(out.stdout)
+    let paths: Vec<String> = String::from_utf8(out.stdout)
         .expect("tracked paths are UTF-8")
         .split('\0')
         .filter(|path| !path.is_empty())
         .map(str::to_string)
-        .collect()
+        .collect();
+    // An empty list would pass every rule below without reading anything.
+    assert!(!paths.is_empty(), "git ls-files listed no tracked path");
+    paths
 }
 
 /// The paths that sit under one of the folders.
@@ -81,7 +100,7 @@ fn not_ignored_whole(gitignore: &str) -> Vec<String> {
 fn forbidden_in(path: &str, text: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (number, line) in text.lines().enumerate() {
-        let lower = line.to_lowercase();
+        let lower = normalised(line);
         for (what, needle) in forbidden() {
             if lower.contains(&needle) {
                 found.push(format!("{path}:{}: holds {what}", number + 1));
@@ -171,14 +190,27 @@ fn a_text_with_a_personal_path_or_another_project_name_is_named() {
     // Upper and mixed case are found too.
     let other = format!("{}{}", "FIN", "PC");
     let repo = format!("{}{}", "Fortune", "-Factory");
-    let text =
-        format!("clean line\nrun it in {home}/project\nthe {other}-leader session\nrepo {repo}\n");
+    let site = format!("{}{}", "Modu", "Saju.com");
+    let cowork = format!("{}{}", "Moai", "-Cowork");
+    // The same home path written with backslashes, as a Rust string and with forward slashes.
+    let win = format!("C:\\{}\\{}", "Users", "goos");
+    let win_escaped = format!("C:\\\\{}\\\\{}", "Users", "goos");
+    let win_slash = format!("C:/{}/{}", "Users", "goos");
+    let text = format!(
+        "clean line\nrun it in {home}/project\nthe {other}-leader session\nrepo {repo}\n\
+         site {site}\nin ~/x/{cowork}\n{win}\\bin\n\"{win_escaped}\\\\bin\"\n{win_slash}/bin\n"
+    );
     assert_eq!(
         forbidden_in("a.md", &text),
         vec![
             "a.md:2: holds a personal home path".to_string(),
             "a.md:3: holds another project's name".to_string(),
-            "a.md:4: holds another project's name".to_string()
+            "a.md:4: holds another project's name".to_string(),
+            "a.md:5: holds another project's name".to_string(),
+            "a.md:6: holds another project's name".to_string(),
+            "a.md:7: holds a personal home path".to_string(),
+            "a.md:8: holds a personal home path".to_string(),
+            "a.md:9: holds a personal home path".to_string()
         ]
     );
     assert!(forbidden_in("a.md", "/path/to/project and other-project\n").is_empty());
