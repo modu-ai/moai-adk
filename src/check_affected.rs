@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod site;
 mod tmp;
 mod windows;
 
@@ -2477,6 +2478,9 @@ pub fn plan_steps(
                 !rust_free,
             );
             windows::plan(&mut planned, facts);
+            // A range that changes the docs site or an installer script it serves builds the
+            // site, so a broken site cannot read as a PASS (SPEC-20261212-site-build-in-card-check).
+            site::plan(&mut planned, facts);
             // The ledger tests are the first heavy step, so a hand-kept table that was not
             // updated stops the run before `clippy` and `test` (SPEC-20261125-check-fast-and-fix
             // REQ-5, REQ-7). An end-line violation is a cheap step before it.

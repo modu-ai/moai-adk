@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261212-site-build-in-card-check
 title: "카드 체크가 사이트 빌드를 골라 돌린다"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "리더의 USER-DECISION 노트 14847(결정 로그 281행): 사용자가 리더 채팅의 SPEC 재승인 질문에서 '승인'을 골랐어요(2026-12-13 02:09 KST). 승인 digest는 리더가 head fa300cc7b6에서 `moai spec show`로 직접 읽은 값이에요"
+  digest: "sha256:5bb5b90f437abc5c984b835a5b7d3af43f6c41cfa0aba05d87e5a76b25dc6c51"
 ---
 
 # 카드 체크가 사이트 빌드를 골라 돌린다
