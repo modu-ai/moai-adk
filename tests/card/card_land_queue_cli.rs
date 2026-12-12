@@ -345,6 +345,22 @@ fn a_head_the_tip_holds_is_reported_open_and_never_grouped() {
     assert_eq!(w.state(&held), "review", "the queue never closes it");
 }
 
+/// When every head that qualifies is already in the tip, the answer says nothing is left to land
+/// and points at `landed_open`, not at an empty review column.
+#[test]
+fn when_every_head_is_in_the_tip_the_note_names_the_open_list() {
+    let w = World::new();
+    let held = many(&w, 1);
+    git(&w.project, &["update-ref", "refs/heads/integ", &held[0].1]);
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert_eq!(names(&r["landed_open"]), vec![held[0].0.clone()], "{r}");
+    assert!(r["queued"].as_array().unwrap().is_empty(), "{r}");
+    let note = r["note"].as_str().expect("a note");
+    assert!(note.contains("landed_open"), "{note}");
+    assert!(!note.contains("nothing qualifies"), "{note}");
+}
+
 /// SPEC-20261213-land-queue-tip-only AC-2 (REQ-4, REQ-5): a head that does not join the tip is named
 /// under `needs_rejoin` with the join's reason, is no exception, and no check range names it; the
 /// heads that join land.

@@ -305,10 +305,12 @@ fn probe(
     if let Some((item, why)) = bad.first() {
         return Err(format!("{} cannot be joined: {why}", item.name));
     }
-    let commit = cands
-        .last()
-        .map(|c| c.commit.clone())
-        .ok_or_else(|| "nothing to join".to_string())?;
+    if cands.is_empty() {
+        return Err("nothing to join".to_string());
+    }
+    // The probe runs on the end of the chain that moves the tip, as the batch's own check does: a
+    // head the tip already holds never ends it (SPEC-20261213-land-queue-tip-only REQ-6).
+    let commit = super::chain_end(project, tip, &cands);
     let run = checker.probe(check_cmd, tip, &commit, seq, targets)?;
     let failed_all = check::failed_tests(&run.text);
     let machine = check::machine_failures(&run.text, &failed_all);

@@ -19,8 +19,10 @@
 //!
 //! Before it groups, the queue reads the integration tip once (SPEC-20261213-land-queue-tip-only):
 //! a head the tip already holds is named under `landed_open` (the card needs closing; the queue
-//! never closes it) and joins no group, and a head the batch cannot join onto the tip is named
-//! under `needs_rejoin` with the join's reason, before any check runs for it.
+//! never closes it) and joins no group, and a head the batch cannot join onto the chain from the
+//! tip (the tip, or the tip with the heads of its group before it) is named under `needs_rejoin`
+//! with the join's reason, before any check runs for it. A head that clashes only with a head
+//! before it in its group is listed too: once that head lands it needs a new join on the new tip.
 //!
 //! A head that does not qualify is left out and printed with its card and the reason; it never
 //! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads and a
@@ -348,7 +350,11 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
         "writes": wrote,
     });
     if queue.is_empty() {
-        answer["note"] = json!("nothing qualifies: no card in review has a PASS to land");
+        answer["note"] = if landed_open.is_empty() {
+            json!("nothing qualifies: no card in review has a PASS to land")
+        } else {
+            json!("nothing to land: every head that qualifies is already in the integration tip, see landed_open")
+        };
     }
     Ok(answer)
 }

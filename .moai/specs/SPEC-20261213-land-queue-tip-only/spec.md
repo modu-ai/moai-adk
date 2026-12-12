@@ -47,7 +47,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `src/card/land/queue.rs`, `src/card/land/batch.rs`, `tests/card/card_land_queue_cli.rs`, `tests/card/card_land_batch_cli.rs`, `.moai/specs/SPEC-20261213-land-queue-tip-only/`
+- write: `src/card/land/queue.rs`, `src/card/land/batch.rs`, `src/card/land/batch/triage.rs`, `src/ops/card.rs` (the `land-queue` help text only, through a line lease), `tests/card/card_land_queue_cli.rs`, `tests/card/card_land_batch_cli.rs`, `.moai/specs/SPEC-20261213-land-queue-tip-only/`
 - read-only: `src/card/landed.rs`, `src/card/land.rs`, `src/card/land/receipt.rs`
 - forbidden: changing a refusal text of `card land`, the wide check rules, the card conditions of `picks`, and removing or loosening any assertion
 
@@ -83,3 +83,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 테스트(RED 확인 뒤 GREEN): `card_land_queue_cli`의 `a_head_the_tip_holds_is_reported_open_and_never_grouped`(AC-1)와 `a_head_that_does_not_join_the_tip_is_reported_for_a_new_join_and_never_checked`(AC-2), `card_land_batch_cli`의 `a_head_the_tip_holds_does_not_become_the_parent_of_the_next_head`와 `a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on`(AC-3, 팁에 든 head만 있는 묶음은 검사도 ref 이동도 없음까지). 어떤 단언도 빼거나 느슨하게 하지 않았어요.
 - 가드 뮤턴트(실행함, 모두 exit 101, 컴파일 실패가 아닌 해당 테스트 실패): 체인 끝을 `cands.last()`로 되돌림, parent를 늘 옮김, 팁이 가진 head를 하나도 안 가림, `join_failed`를 `needs_rejoin`으로 보내지 않음.
 - 확인 못 한 것: 03:14 실행 자체의 재현(그날의 60장 review 상태)은 하지 않았고, 같은 모양을 임시 저장소 테스트로 재현했어요. `cover()`의 parent도 팁이 아닌 앞 체인에 든 head에서 같은 모양으로 되돌아갈 수 있지만(이 SPEC의 범위 밖) 건드리지 않았어요. 설치된 moai는 초록 팁에서 다시 빌드하기 전까지 옛 큐예요(결정 245).
+
+### 후속(리뷰 비차단 지적 6건)
+
+- 고침: `src/card/land/batch/triage.rs`의 probe도 `chain_end`로 끝을 정해요(REQ-6). 팁에 든 head가 probe의 끝이 되지 않아요.
+- 고침: `src/card/land/queue.rs`는 고른 head가 전부 팁에 들어 있으면 "nothing qualifies" 대신 `landed_open`을 가리키는 줄을 써요. `needs_rejoin`은 팁과 겹치는 head만이 아니라 같은 묶음의 앞선 head와 겹쳐 새 조인이 필요한 head도 담아요. 이 범위를 모듈 주석에 맞게 적었어요(동작은 그대로예요).
+- 고침: `src/ops/card.rs`의 `land-queue` 도움말이 충돌 head를 `exceptions`에 적는다는 옛 설명을 `landed_open`·`needs_rejoin`으로 바꿔요.
+- 테스트: `a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on`은 팁을 held head보다 앞선 커밋으로 옮겨 held head가 마지막에 오는 경우를 만들고 검사 범위의 시작과 끝을 확인해요. `a_batch_of_heads_the_tip_holds_runs_no_check_and_moves_no_ref`(팁에 든 head 2개, 검사도 ref 이동도 없음)와 `the_triage_probes_never_end_at_a_head_the_tip_holds`, `when_every_head_is_in_the_tip_the_note_names_the_open_list`를 더했어요.
+- 가드 뮤턴트(실행함, 모두 exit 101, 컴파일 실패가 아닌 해당 테스트 실패): triage probe의 끝을 `cands.last()`로 되돌림, 체인 끝을 `cands.last()`로 되돌림, 팁에 든 head만 있는 묶음도 늘 검사함, 빈 큐 줄을 늘 옛 문구로 씀. 첫 시도에서 triage 뮤턴트가 exit 0이어서(검사 스크립트가 실패한 테스트 이름을 남기지 않아 probe가 돌지 않았어요) 테스트를 고쳐 다시 돌렸어요.
