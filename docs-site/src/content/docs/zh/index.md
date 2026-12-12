@@ -1,6 +1,6 @@
 ---
-title: MoAI-ADK 是什么
-description: MoAI-ADK 是什么、它在每个请求上运行的工作流，以及从哪里开始。
+title: 面向 Claude Code 的智能体开发套件 (Agentic Development Kit)
+description: "用 Rust 编写的开源智能体开发套件(Agentic Development Kit)。在 Claude Code 内以一条 SPEC 驱动的工作流从计划走到落地，由另一个会话独立做代码审查，每个变更使用独立的 git worktree。"
 sidebar:
   order: 1
 hero:

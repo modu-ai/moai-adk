@@ -89,11 +89,126 @@ export const siteHead = ({ site, ga4Id, metaPixelId }) => {
   ];
 };
 
+/** The four home pages: the root (English) and one folder for each other language. */
+export const HOME_PATHS = ['/', '/ko/', '/ja/', '/zh/'];
+
+/** The file of a home page in the build output: `/` is `index.html`, `/ko/` is `ko/index.html`. */
+const homeFile = (path) => (path === '/' ? 'index.html' : `${path.slice(1)}index.html`);
+
+/** The words the title and description of each home page carry, for a search. */
+const HOME_TERMS = ['Claude Code', 'Agentic Development Kit', 'Rust'];
+
+/** The `hreflang` values every home page lists: each language and the default. */
+const HOME_ALTERNATES = ['en', 'ko', 'ja', 'zh-CN', 'x-default'];
+
+const RELEASES_URL = 'https://github.com/modu-ai/moai-adk/releases';
+
+/**
+ * The `SoftwareApplication` data of a home page (schema.org), the facts a search result can
+ * show. `version` is the newest published release's version as `repoInfo()` reads it
+ * (`v4.2650.0`) or `null` when it could not be read; the `softwareVersion` line is then left
+ * out, never guessed.
+ *
+ * @param {{ site: string, path: string, lang: string, description: string, version: string | null, releaseHref: string | null }} page
+ */
+export const softwareApplication = ({ site, path, lang, description, version, releaseHref }) => ({
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareApplication',
+  name: 'MoAI-ADK',
+  description,
+  applicationCategory: 'DeveloperApplication',
+  operatingSystem: 'macOS, Linux, Windows',
+  url: new URL(path, site).href,
+  downloadUrl: releaseHref ?? RELEASES_URL,
+  inLanguage: lang,
+  ...(version ? { softwareVersion: version.replace(/^v/, '') } : {}),
+});
+
+/**
+ * The head entry that carries `data` as JSON-LD. A `<` in the text is written as `<`, so no
+ * value can end the script element early.
+ */
+export const jsonLdHead = (data) => ({
+  tag: 'script',
+  attrs: { type: 'application/ld+json' },
+  content: JSON.stringify(data).replaceAll('<', '\\u003c'),
+});
+
 /** Every `.html` file below `folder`, as paths relative to it. */
 const htmlFiles = (folder) =>
   readdirSync(folder, { recursive: true, encoding: 'utf8' }).filter((path) =>
     path.endsWith('.html'),
   );
+
+/**
+ * What each home page of the built site must hold for a search engine: the search terms in its
+ * title and description, one `SoftwareApplication` JSON-LD block that names the page's own
+ * address, and an `hreflang` alternate for every language and the default.
+ *
+ * @param {string} folder The build output folder.
+ * @param {string} site The site's address.
+ */
+const homeProblems = (folder, site) => {
+  const problems = [];
+  for (const path of HOME_PATHS) {
+    const file = homeFile(path);
+    if (!existsSync(`${folder}/${file}`)) {
+      problems.push(`${file} is not in the build output`);
+      continue;
+    }
+    const html = readFileSync(`${folder}/${file}`, 'utf8');
+    const title = /<title>([^<]*)<\/title>/.exec(html)?.[1] ?? '';
+    const description = /<meta name="description" content="([^"]*)"/.exec(html)?.[1] ?? '';
+    const words = `${title} ${description}`.toLowerCase();
+    for (const term of HOME_TERMS) {
+      if (!words.includes(term.toLowerCase())) {
+        problems.push(`${file} has no "${term}" in its title or description`);
+      }
+    }
+    for (const hreflang of HOME_ALTERNATES) {
+      if (!html.includes(`hreflang="${hreflang}"`)) {
+        problems.push(`${file} has no hreflang="${hreflang}" alternate`);
+      }
+    }
+    const blocks = [
+      ...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g),
+    ];
+    if (blocks.length !== 1) {
+      problems.push(`${file} has ${blocks.length} JSON-LD blocks, not one`);
+      continue;
+    }
+    let data;
+    try {
+      data = JSON.parse(blocks[0][1]);
+    } catch {
+      problems.push(`${file} has a JSON-LD block that is not JSON`);
+      continue;
+    }
+    const expected = {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'MoAI-ADK',
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'macOS, Linux, Windows',
+      url: new URL(path, site).href,
+    };
+    for (const [key, want] of Object.entries(expected)) {
+      if (data[key] !== want) {
+        problems.push(`${file} JSON-LD ${key} is ${JSON.stringify(data[key])}, not ${JSON.stringify(want)}`);
+      }
+    }
+    if (typeof data.description !== 'string' || data.description.length === 0) {
+      problems.push(`${file} JSON-LD has no description`);
+    }
+    if (typeof data.downloadUrl !== 'string' || !data.downloadUrl.startsWith('https://github.com/modu-ai/moai-adk')) {
+      problems.push(`${file} JSON-LD downloadUrl is ${JSON.stringify(data.downloadUrl)}`);
+    }
+    if ('softwareVersion' in data && !/^\d+\.\d{4}\.\d+$/.test(String(data.softwareVersion))) {
+      problems.push(`${file} JSON-LD softwareVersion is ${JSON.stringify(data.softwareVersion)}`);
+    }
+  }
+  return problems;
+};
 
 /**
  * Reads the built site back and returns one line for each thing that is missing or should not be
@@ -149,6 +264,7 @@ const problemsIn = (folder, { site, ga4Id, metaPixelId }) => {
       }
     }
   }
+  problems.push(...homeProblems(folder, site));
   // `llms.txt` is written by hand, so a link in it to a page that is gone fails the build.
   if (existsSync(`${folder}/llms.txt`)) {
     const text = readFileSync(`${folder}/llms.txt`, 'utf8');

@@ -1,6 +1,6 @@
 ---
-title: MoAI-ADK とは
-description: MoAI-ADK とは何か、リクエストごとにどんなワークフローを動かすのか、そしてどこから始めるか。
+title: Claude Code 向けエージェンティック開発キット (Agentic Development Kit)
+description: "Rust で書かれたオープンソースのエージェンティック開発キット(Agentic Development Kit)。Claude Code の中で、SPEC 駆動のワークフローひとつで計画からランディングまで進め、別セッションによる独立コードレビューと変更ごとの git worktree を備えます。"
 sidebar:
   order: 1
 hero:
