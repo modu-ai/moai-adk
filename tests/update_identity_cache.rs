@@ -49,7 +49,7 @@ use std::fs;
 use std::fs::FileTimes;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tempfile::TempDir;
 
 const EXE: &str = common::MOAI_BIN;
@@ -77,6 +77,14 @@ struct World {
     count: PathBuf,
 }
 
+/// Moves the modification stamp of the executable at `path` ten seconds into the past. A hard
+/// link shares the file, so doing it for both names is harmless.
+fn age_executable(path: &Path) {
+    let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(10))
+        .unwrap();
+}
+
 /// A self-contained temporary world: a temporary HOME whose state folder holds one version
 /// folder `a` with both binary names, plus a synthetic-minimal `skills/moai` package (any
 /// file tree with a `SKILL.md` at its root stages) and an `agents` folder with one valid FAKE
@@ -100,6 +108,13 @@ fn world(sibling: Sibling) -> World {
             common::copy_executable(Path::new(EXE), &cli);
             common::copy_executable(Path::new(EXE), &moai);
         }
+    }
+    // The identity cache trusts a file stamp only when it lies a window behind the hash (a
+    // coarse file system clock, Windows: 64 ms), so a fixture copied a moment ago would be
+    // hashed afresh on every call. Age both names, well past any window, so the reuse these
+    // tests count does not depend on how fast the runner starts the child.
+    for exe in [&cli, &moai] {
+        age_executable(exe);
     }
     let pkg = folder.join("skills").join("moai");
     fs::create_dir_all(pkg.join("workflows")).unwrap();
