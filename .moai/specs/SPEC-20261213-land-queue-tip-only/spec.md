@@ -78,4 +78,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(채우기 전)
+- 고침: `src/card/land/queue.rs`가 묶기 전에 통합 팁을 한 번 읽고 `landed::contained_many`로 head를 가려요. 팁이 이미 가진 head는 묶음에 들어가지 않고 답의 `landed_open`(카드·head·이유)에 올라요(닫기는 하지 않아요, D-1). 배치가 `join_failed`로 떨군 head는 `exceptions`가 아니라 `needs_rejoin`에 올라요(검사는 그 전에 이미 안 돌아요, D-3).
+- 고침: `src/card/land/batch.rs`의 `chain_end`가 검사가 도는 체인 끝을 "앞 체인이 아직 갖지 않은 마지막 후보 커밋"으로 정해요(팁에 든 head의 옛 커밋이 끝이 되지 않아요). `refused_by_landing`의 parent는 체인이 이미 가진 head에서는 옮겨 가지 않아요(D-4). 03:14 실행의 "첫 부모가 통합 팁이 아니에요" 거절과 `land-gate.yml`이 조인 트리에 없다는 줄이 이 두 군데에서 나왔어요(테스트로 같은 모양을 재현했어요).
+- 테스트(RED 확인 뒤 GREEN): `card_land_queue_cli`의 `a_head_the_tip_holds_is_reported_open_and_never_grouped`(AC-1)와 `a_head_that_does_not_join_the_tip_is_reported_for_a_new_join_and_never_checked`(AC-2), `card_land_batch_cli`의 `a_head_the_tip_holds_does_not_become_the_parent_of_the_next_head`와 `a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on`(AC-3, 팁에 든 head만 있는 묶음은 검사도 ref 이동도 없음까지). 어떤 단언도 빼거나 느슨하게 하지 않았어요.
+- 가드 뮤턴트(실행함, 모두 exit 101, 컴파일 실패가 아닌 해당 테스트 실패): 체인 끝을 `cands.last()`로 되돌림, parent를 늘 옮김, 팁이 가진 head를 하나도 안 가림, `join_failed`를 `needs_rejoin`으로 보내지 않음.
+- 확인 못 한 것: 03:14 실행 자체의 재현(그날의 60장 review 상태)은 하지 않았고, 같은 모양을 임시 저장소 테스트로 재현했어요. `cover()`의 parent도 팁이 아닌 앞 체인에 든 head에서 같은 모양으로 되돌아갈 수 있지만(이 SPEC의 범위 밖) 건드리지 않았어요. 설치된 moai는 초록 팁에서 다시 빌드하기 전까지 옛 큐예요(결정 245).
