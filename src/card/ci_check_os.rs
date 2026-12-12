@@ -587,6 +587,20 @@ pub struct Range<'a> {
     pub base: &'a str,
 }
 
+/// `dir` as a path that means the same folder from any working directory, made on disk first.
+/// `gh run download` is started inside the folder it fills, so a relative `--dir` was taken
+/// twice and the artifacts went to `<dir>/<dir>/…`: no side was ever found and every OS read
+/// `UNKNOWN`, whatever the run did (card C-1016, run 48923134510). The path is joined, not
+/// canonicalised, so a Windows path keeps its plain form.
+pub fn download_dir(dir: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    if dir.is_absolute() {
+        return Ok(dir.to_path_buf());
+    }
+    let here = std::env::current_dir().map_err(|e| format!("cannot read the folder: {e}"))?;
+    Ok(here.join(dir))
+}
+
 /// A completed run of the OS workflow and what the download needs.
 struct Completed {
     run_id: u64,
@@ -686,13 +700,14 @@ pub fn run(project: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> 
                     }
                 })
                 .map_err(|e| format!("cannot clear {}: {e}", dir.display()))
-                .and_then(|()| {
+                .and_then(|()| download_dir(&dir))
+                .and_then(|absolute| {
                     ci_check::download_artifacts(
                         &done.gh_bin,
                         &done.owner,
                         &done.repo,
                         done.run_id,
-                        &dir,
+                        &absolute,
                     )
                 });
             match downloaded {

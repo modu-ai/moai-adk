@@ -26,7 +26,9 @@ const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const WORKFLOW_DIR: &str = ".github/workflows";
 const AUDIT_GATE: &str = ".github/workflows/audit-gate.yml";
 const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
+const CANDIDATE: &str = ".github/workflows/candidate.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
+const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
 const RELEASE: &str = ".github/workflows/release.yml";
 const WINDOWS_CHECK: &str = ".github/workflows/windows-check.yml";
@@ -34,12 +36,13 @@ const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 8] = [
+const WORKFLOWS: [&str; 9] = [
     "audit-gate.yml",
     "candidate-os.yml",
     "candidate-target.yml",
     "candidate.yml",
     "check-guard.yml",
+    "land-gate.yml",
     "moai-label-sync.yml",
     "release.yml",
     "windows-check.yml",
@@ -521,6 +524,7 @@ fn audit_gate_is_read_only(file: &str, text: &str, reference_text: &str) -> Chec
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
     keys_are(file, &flow, "on", &["pull_request"])?;
+    is(file, &flow, "on.pull_request.branches", &list(&["main"]))?;
     is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
     let jobs = map_at(file, &flow, "jobs")?;
     need(jobs.len() == 1, file, "not exactly one job")?;
@@ -607,6 +611,11 @@ fn audit_gate_reads_verdicts_with_a_read_only_token() {
                 "holds `pull_request_target:`",
             ),
             ("on:\n", "on:\n  push:\n", "`on` has the keys"),
+            (
+                "branches: [main]",
+                "branches: [v4]",
+                "`on.pull_request.branches`",
+            ),
             (
                 "permissions:\n  contents: read\n\nconcurrency",
                 "permissions:\n  contents: read\n  issues: read\n\nconcurrency",
@@ -844,9 +853,14 @@ fn candidate_values_reach_scripts_through_env_only() {
     );
 }
 
-/// The reusable job is reported as `<caller job name> / check`.
+/// The name of the reusable job: `check` for the one default leg, so a caller still reports
+/// `<caller job name> / check`, and `check <leg>` for a bucket or the rest leg
+/// (SPEC-20261212-release-ci-time).
+const CHECK_JOB_NAME: &str =
+    "${{ matrix.leg == 'all' && 'check' || format('check {0}', matrix.leg) }}";
+
 fn reusable_job_is_named_check(file: &str, text: &str) -> Checked {
-    is_text(file, &load(file, text)?, "jobs.check.name", "check")
+    is_text(file, &load(file, text)?, "jobs.check.name", CHECK_JOB_NAME)
 }
 
 #[test]
@@ -855,7 +869,18 @@ fn candidate_check_names_are_the_ones_the_tip_gate_ignores() {
         CANDIDATE_TARGET,
         &repo(CANDIDATE_TARGET),
         reusable_job_is_named_check,
-        &[("    name: check\n", "    name: test\n", "`jobs.check.name`")],
+        &[
+            (
+                "    name: ${{ matrix.leg == 'all' && 'check' || format('check {0}', matrix.leg) }}\n",
+                "    name: test\n",
+                "`jobs.check.name`",
+            ),
+            (
+                "&& 'check' ||",
+                "&& 'test' ||",
+                "`jobs.check.name`",
+            ),
+        ],
     );
 }
 
@@ -1017,11 +1042,23 @@ fn candidate_target_checks_out_the_pinned_commit_and_counts_the_tests() {
     refused(
         target_checks_out_the_pinned_commit(
             CANDIDATE_TARGET,
-            &format!("{text}      - name: After\n        run: true\n"),
+            &with_step_after_the_check_steps(&text, "      - name: After\n        run: true\n"),
         ),
         CANDIDATE_TARGET,
         "is not the last step",
     );
+}
+
+/// `text` with `added` put behind the last step of the `check` job and before the `tally` job
+/// that follows it (SPEC-20261212-release-ci-time): where `Tests ran` must stay last.
+fn with_step_after_the_check_steps(text: &str, added: &str) -> String {
+    let marker = "\n  # The counts of every bucket of this target";
+    assert_eq!(
+        text.matches(marker).count(),
+        1,
+        "the tally job's comment is not in the text once"
+    );
+    text.replacen(marker, &format!("{added}{marker}"), 1)
 }
 
 // ---- the smoke step and the nextest version check (SPEC-20261207-release-smoke-nextest-pin) ----
@@ -1246,9 +1283,36 @@ mod step_bodies {
                 ("CALLS", calls.to_str().unwrap()),
                 ("FAILING", failing),
                 ("GITHUB_STEP_SUMMARY", summary.to_str().unwrap()),
+                // The leg step names the one leg of a target that runs the harness
+                // (SPEC-20261212-release-ci-time); this run is that leg.
+                ("SMOKE", "true"),
             ],
         );
         (code, lines(&calls), lines(&summary))
+    }
+
+    /// Any other leg of the target runs nothing of the harness and ends 0.
+    #[test]
+    fn the_smoke_step_does_nothing_in_a_leg_that_does_not_own_it() {
+        let work = TempDir::new().unwrap();
+        let calls = work.path().join("calls.log");
+        write_script(
+            &work.path().join("fakes/cargo"),
+            "#!/bin/sh\necho \"cargo $*\" >> \"$CALLS\"\n",
+        );
+        for value in ["false", ""] {
+            let (code, _) = run(
+                work.path(),
+                &body("Smoke"),
+                &[("CALLS", calls.to_str().unwrap()), ("SMOKE", value)],
+            );
+            assert_eq!(code, 0, "SMOKE={value:?}");
+            assert!(
+                lines(&calls).is_empty(),
+                "SMOKE={value:?}: {:?}",
+                lines(&calls)
+            );
+        }
     }
 
     #[test]
@@ -1410,6 +1474,8 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
     )?;
     let flow = load(file, text)?;
     is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
+    // The artifact steps the reusable check workflow holds: (job, the step).
+    let mut artifact_steps: Vec<(&str, &Yaml)> = Vec::new();
     for (job_id, job) in map_at(file, &flow, "jobs")? {
         need(
             job.get("secrets").is_none(),
@@ -1417,10 +1483,21 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
             format!("job `{job_id}` passes secrets"),
         )?;
         for step in job_steps(file, job)? {
+            // The reusable check workflow keeps the counts of a test bucket as a one-day artifact
+            // and reads them back in its tally job (SPEC-20261212-release-ci-time): those two
+            // pinned uses are the only uploads and downloads it may hold, and what each does is
+            // pinned below (SPEC-20261212-review-followups).
+            let uses = uses_of(step);
+            let uses = if file == CANDIDATE_TARGET && CHECK_ARTIFACT_USES.contains(&uses) {
+                artifact_steps.push((job_id.as_str(), step));
+                ""
+            } else {
+                uses
+            };
             let words = format!(
                 "{}{}",
                 step.get("run").and_then(Yaml::str).unwrap_or(""),
-                uses_of(step)
+                uses
             )
             .to_ascii_lowercase();
             for forbidden in [
@@ -1445,8 +1522,40 @@ fn no_release_secret_or_write(file: &str, text: &str) -> Checked {
             }
         }
     }
+    if file == CANDIDATE_TARGET {
+        let (uploads, downloads): (Vec<_>, Vec<_>) = artifact_steps
+            .iter()
+            .partition(|(_, step)| uses_of(step).starts_with("actions/upload-artifact@"));
+        need(
+            uploads.len() == 1 && downloads.len() == 1,
+            file,
+            format!(
+                "{} uploads and {} downloads, not one of each",
+                uploads.len(),
+                downloads.len()
+            ),
+        )?;
+        let (upload_job, upload) = uploads[0];
+        let (download_job, download) = downloads[0];
+        need(
+            upload_job == "check" && download_job == "tally",
+            file,
+            format!("the upload is in job `{upload_job}` and the download in `{download_job}`, not `check` and `tally`"),
+        )?;
+        is_text(file, upload, "with.path", "bucket-record/")?;
+        is(file, upload, "with.retention-days", &Yaml::Int(1))?;
+        is_text(file, upload, "with.if-no-files-found", "error")?;
+        is_text(file, download, "with.path", "records")?;
+    }
     Ok(())
 }
+
+/// The two artifact actions the reusable check workflow may use, pinned to the commits their tags
+/// name (upload-artifact v7.0.2, download-artifact v8.0.2, read with `gh api` on 2026-12-07).
+const CHECK_ARTIFACT_USES: [&str; 2] = [
+    "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+];
 
 #[test]
 fn candidate_path_has_no_release_publish_secret_or_write_scope() {
@@ -1471,14 +1580,41 @@ fn candidate_path_has_no_release_publish_secret_or_write_scope() {
             "`permissions`".to_string(),
         ),
         (
-            "    name: check\n".to_string(),
-            "    name: check\n    secrets: all\n".to_string(),
+            format!("    name: {CHECK_JOB_NAME}\n"),
+            format!("    name: {CHECK_JOB_NAME}\n    secrets: all\n"),
             "passes secrets".to_string(),
         ),
         (
             "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1".to_string(),
             "actions/upload-artifact@3d3c42e5aac5ba805825da76410c181273ba90b1".to_string(),
             "holds `upload-artifact`".to_string(),
+        ),
+        // What the two allowed artifact steps do is pinned (SPEC-20261212-review-followups).
+        (
+            "path: bucket-record/".to_string(),
+            "path: elsewhere/".to_string(),
+            "`with.path` is Str(\"elsewhere/\")".to_string(),
+        ),
+        (
+            "retention-days: 1".to_string(),
+            "retention-days: 30".to_string(),
+            "`with.retention-days` is Int(30)".to_string(),
+        ),
+        (
+            "if-no-files-found: error".to_string(),
+            "if-no-files-found: ignore".to_string(),
+            "`with.if-no-files-found` is Str(\"ignore\")".to_string(),
+        ),
+        (
+            "path: records".to_string(),
+            "path: /tmp/records".to_string(),
+            "`with.path` is Str(\"/tmp/records\")".to_string(),
+        ),
+        // A second upload in place of the download: two uploads and no download.
+        (
+            "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333".to_string(),
+            "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9".to_string(),
+            "2 uploads and 0 downloads".to_string(),
         ),
     ];
     for word in [
@@ -2006,7 +2142,7 @@ fn check_guard_judges_from_the_base(file: &str, text: &str) -> Checked {
     let text = &file_text(file, text)?;
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
-    is(file, &flow, "on.pull_request.branches", &list(&["v4"]))?;
+    is(file, &flow, "on.pull_request.branches", &list(&["main"]))?;
     let pinned = text.split("uses: actions/checkout@").skip(1).any(|rest| {
         let end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -2054,8 +2190,8 @@ fn check_guard_workflow_judges_from_the_base_checkout() {
                 "holds `pull_request_target:`",
             ),
             (
-                "branches: [v4]",
                 "branches: [main]",
+                "branches: [v4]",
                 "`on.pull_request.branches`",
             ),
             (
@@ -2473,10 +2609,10 @@ fn a_permission_hidden_behind_a_lone_cr_is_refused() {
 #[test]
 fn a_step_hidden_behind_a_lone_cr_is_refused() {
     let text = repo(CANDIDATE_TARGET);
-    // The step goes behind the last step of the file, where `Tests ran` must stay last.
+    // The step goes behind the last step of the check job, where `Tests ran` must stay last.
     assert!(text.ends_with('\n'));
     let step = "      - uses: someone/action@main\n";
-    let seen = format!("{text}#\n{step}");
+    let seen = with_step_after_the_check_steps(&text, &format!("#\n{step}"));
     refused(
         actions_pinned(CANDIDATE_TARGET, &seen),
         CANDIDATE_TARGET,
@@ -2541,6 +2677,10 @@ fn text_rules() -> Vec<TextRule> {
         on(RELEASE, no_dropped_platform),
         on(RELEASE, supported_platforms_named),
         on(CANDIDATE_TARGET, candidate_target_is_only_called),
+        on(LAND_GATE, values_reach_scripts_through_env),
+        on(LAND_GATE, actions_pinned),
+        on(LAND_GATE, land_gate_is_a_read_only_check_of_the_pushed_join),
+        on(CANDIDATE, candidate_leaves_the_land_branches_alone),
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
         on(CANDIDATE_TARGET, target_checks_out_the_pinned_commit),
@@ -2614,4 +2754,155 @@ fn every_workflow_rule_accepts_a_crlf_copy() {
         actions_pinned(&file, &text).unwrap();
         no_dropped_platform(&file, &text).unwrap();
     }
+}
+
+// ---- the landing gate workflow (SPEC-20261212-land-gate-ci) ----
+
+/// REQ-11, REQ-12, REQ-17: `land-gate.yml` starts on a push of `candidate/land-**` only, holds the
+/// read scope at the top and on every job, reads no secret, publishes nothing, has no
+/// `concurrency` and checks on Linux and Windows and no other platform. It uploads the receipt of
+/// its run, so `upload-artifact` is the one word of the candidate rules it may hold.
+fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let after = |key: &str, next: &str| {
+        text.split(key)
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with(next))
+    };
+    need(
+        !after("${{", "secrets.")
+            && !after("secrets:", "inherit")
+            && !text.contains("GITHUB_TOKEN")
+            && !text.contains("id-token"),
+        file,
+        "reads a secret or a token",
+    )?;
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "on", &["push"])?;
+    is(
+        file,
+        &flow,
+        "on.push.branches",
+        &list(&["candidate/land-**"]),
+    )?;
+    is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
+    no_concurrency(file, &flow)?;
+    let jobs = map_at(file, &flow, "jobs")?;
+    let ids: BTreeSet<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
+    need(
+        ids == BTreeSet::from(["linux", "windows"]),
+        file,
+        format!("the jobs are {ids:?}, not linux and windows"),
+    )?;
+    is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
+    is_text(
+        file,
+        &flow,
+        "jobs.windows.uses",
+        "./.github/workflows/candidate-target.yml",
+    )?;
+    is_text(file, &flow, "jobs.windows.with.runner", "windows-2025")?;
+    for (job_id, job) in jobs {
+        is_map(file, job, "permissions", &[("contents", s("read"))])?;
+        need(
+            job.get("secrets").is_none(),
+            file,
+            format!("job `{job_id}` passes secrets"),
+        )?;
+        for step in job_steps(file, job)? {
+            let words = format!(
+                "{}{}",
+                step.get("run").and_then(Yaml::str).unwrap_or(""),
+                uses_of(step)
+            )
+            .to_ascii_lowercase();
+            for forbidden in [
+                "gh release",
+                "git tag",
+                "git push",
+                "download-artifact",
+                "attest",
+                "cargo publish",
+                "npm publish",
+                "docker push",
+                "gh api",
+                "gh pr",
+                "gh issue",
+            ] {
+                need(
+                    !words.contains(forbidden),
+                    file,
+                    format!("job `{job_id}`: a step holds `{forbidden}`"),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_is_a_read_only_check_of_the_pushed_join,
+        &[
+            (
+                "      - \"candidate/land-**\"\n",
+                "      - \"candidate/**\"\n",
+                "`on.push.branches`",
+            ),
+            (
+                "permissions:\n  contents: read\n\njobs",
+                "permissions:\n  contents: write\n\njobs",
+                "`permissions`",
+            ),
+            (
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "`jobs.linux.runs-on`",
+            ),
+            (
+                "      runner: windows-2025\n",
+                "      runner: macos-15\n",
+                "`jobs.windows.with.runner`",
+            ),
+            (
+                "jobs:\n  linux:\n",
+                "concurrency: x\n\njobs:\n  linux:\n",
+                "has concurrency",
+            ),
+            (
+                "    name: linux\n",
+                "    name: linux\n    secrets: inherit\n",
+                "reads a secret or a token",
+            ),
+            (
+                "        run: cargo build --locked --bin moai\n",
+                "        run: cargo build --locked --bin moai && git push x\n",
+                "holds `git push`",
+            ),
+        ],
+    );
+}
+
+/// REQ-13: `candidate.yml` leaves the `candidate/land-` prefix to the gate.
+fn candidate_leaves_the_land_branches_alone(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    is(
+        file,
+        &flow,
+        "on.push.branches",
+        &list(&["candidate/**", "!candidate/land-**"]),
+    )
+}
+
+#[test]
+fn candidate_check_does_not_start_for_a_land_gate_branch() {
+    holds(
+        CANDIDATE,
+        &repo(CANDIDATE),
+        candidate_leaves_the_land_branches_alone,
+        &[("      - \"!candidate/land-**\"\n", "", "`on.push.branches`")],
+    );
 }

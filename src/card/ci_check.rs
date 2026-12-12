@@ -372,7 +372,13 @@ pub(super) fn remote_branch(project: &Path, branch: &str) -> Result<Option<Strin
 /// git's porcelain output like the landing's copy: `('!', why)` is a refused or failed push,
 /// any other flag a created or updated ref.
 pub(super) fn push_head(project: &Path, branch: &str) -> Result<(char, String)> {
-    let spec = format!("HEAD:refs/heads/{branch}");
+    push_rev(project, "HEAD", branch)
+}
+
+/// [`push_head`] for any commit `rev` of the repository: the landing gate pushes the join commit,
+/// which no checkout holds as HEAD (SPEC-20261212-land-gate-ci REQ-1).
+pub(super) fn push_rev(project: &Path, rev: &str, branch: &str) -> Result<(char, String)> {
+    let spec = format!("{rev}:refs/heads/{branch}");
     let out = git(
         project,
         &[
@@ -472,7 +478,7 @@ pub(super) fn download_artifacts(
 
 /// The one `check-affected` summary line among the downloaded artifacts: a regular (never a
 /// linked) `summary.txt` under `out`. `Err` names what was found instead.
-fn find_summary(out: &Path) -> Result<String> {
+pub(super) fn find_summary(out: &Path) -> Result<String> {
     let mut found = None;
     let mut why = format!("{} holds no summary.txt", out.display());
     walk_summaries(out, 0, &mut found, &mut why);

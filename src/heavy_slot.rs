@@ -1782,10 +1782,20 @@ pub fn status(_folder: &Path) -> Result<Value> {
     Err("heavy-slot needs flock, which this platform does not provide".into())
 }
 
-/// A held slot; never made on this platform.
+/// Whether the variables name a CI service's own runner: GitHub Actions sets `GITHUB_ACTIONS` to
+/// `true`. A runner is a machine this one job has to itself, so on a platform with no flock
+/// there is nothing to queue behind and `hold_ordered` runs the caller with no slot (card
+/// C-1016: the Windows legs of `candidate-os.yml` ended at "flock is unavailable"). `get` is the
+/// environment lookup, so a test passes its own.
+pub fn ci_runner_in(get: impl Fn(&str) -> Option<String>) -> bool {
+    get("GITHUB_ACTIONS").is_some_and(|v| v == "true")
+}
+
+/// A slot held on this platform: only the lock-less stand-in a CI runner gets (see
+/// [`ci_runner_in`]); no lock, no record, no queue.
 #[cfg(not(unix))]
 pub struct Held {
-    _never: (),
+    _no_lock: (),
 }
 
 #[cfg(not(unix))]
@@ -1802,8 +1812,8 @@ impl Held {
     pub fn env_value(&self) -> std::ffi::OsString {
         std::ffi::OsString::new()
     }
-    pub fn taken_line(&self, _name: &str) -> String {
-        String::new()
+    pub fn taken_line(&self, name: &str) -> String {
+        format!("heavy-slot: {name} holds no slot (a CI runner on a platform with no flock)")
     }
 }
 
@@ -1820,16 +1830,25 @@ pub fn hold(
     Err(USAGE)
 }
 
+/// The seat of `check affected` on a platform with no flock: a CI runner runs with no slot (a
+/// [`Held`] that locks nothing, and the log says so); any other machine is refused as before.
 #[cfg(not(unix))]
 pub fn hold_ordered(
     _folder: &Path,
     _max: usize,
-    _name: &str,
+    name: &str,
     _command: &[String],
     _limits: Limits,
-    _progress: &mut dyn std::io::Write,
+    progress: &mut dyn std::io::Write,
     _front: bool,
 ) -> std::result::Result<Held, u8> {
+    if ci_runner_in(|key| std::env::var(key).ok()) {
+        let _ = writeln!(
+            progress,
+            "heavy-slot: {name} runs with no slot: this platform has no flock, and a CI runner has no other run to queue behind"
+        );
+        return Ok(Held { _no_lock: () });
+    }
     eprintln!("heavy-slot: flock is unavailable on this platform");
     Err(USAGE)
 }

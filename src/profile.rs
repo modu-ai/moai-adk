@@ -398,6 +398,12 @@ pub struct WorkFlowSettings {
     /// holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub card_check: Option<String>,
+    /// Where a landing's wide check of a join runs (SPEC-20261212-land-gate-ci REQ-1, REQ-2): one
+    /// of [`LAND_GATE_MODES`]; no key means `actions`, the gate on GitHub with the local check as
+    /// its fallback. As with `card_check`, an installed moai older than this field refuses a
+    /// profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land_gate: Option<String>,
 }
 
 impl WorkFlowSettings {
@@ -444,6 +450,10 @@ pub const DOCS_GATE_MODES: &[&str] = &["observe", "enforce"];
 /// The two words of `work_flow.card_check`: `local` runs the lane's card check on this
 /// computer, `actions` runs it on GitHub Actions through `moai card ci-check`.
 pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
+
+/// The two words of `work_flow.land_gate`: `actions` runs the wide check of a landing's join on
+/// GitHub Actions (with the local check as the fallback), `local` always runs it on this computer.
+pub const LAND_GATE_MODES: &[&str] = &["actions", "local"];
 
 /// The two values of a lane-run pick (SPEC-20261122-nonstop-lane).
 pub const LANE_RUNS: &[&str] = &["nonstop", "single"];
@@ -796,6 +806,15 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: card_check must be {}; no values were logged",
                 CARD_CHECK_MODES.join(" or ")
+            ));
+        }
+        if w.land_gate
+            .as_deref()
+            .is_some_and(|m| !LAND_GATE_MODES.contains(&m))
+        {
+            return Err(format!(
+                "invalid work_flow setting: land_gate must be {}; no values were logged",
+                LAND_GATE_MODES.join(" or ")
             ));
         }
         if let Some(why) = sync_sources_problem(w) {
@@ -2036,6 +2055,7 @@ mod tests {
                 docs_gate: None,
                 full_set_every: None,
                 card_check: None,
+                land_gate: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
@@ -2531,6 +2551,49 @@ mod tests {
             let why = why.expect("another word is refused");
             assert!(
                 why.contains("card_check") && why.contains("local or actions"),
+                "{why}"
+            );
+            assert!(!why.contains("sentinel"), "{why}");
+        }
+    }
+
+    /// SPEC-20261212-land-gate-ci REQ-1, REQ-2: `land_gate` is `actions` or `local`, loads from a
+    /// hand-edited file and is kept when the profile is written back; a profile without the key
+    /// reads as no setting (the `actions` default) and another word is refused.
+    #[test]
+    fn land_gate_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(
+            profile.work_flow.unwrap().land_gate,
+            None,
+            "no key is the default"
+        );
+        for word in ["actions", "local"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "land_gate": word}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.land_gate.as_deref(), Some(word));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["land_gate"], json!(word), "kept when written back");
+        }
+        for bad in ["sentinel-word", "Actions", "actions "] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "land_gate": bad}));
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("another word is refused");
+            assert!(
+                why.contains("land_gate") && why.contains("actions or local"),
                 "{why}"
             );
             assert!(!why.contains("sentinel"), "{why}");

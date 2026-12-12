@@ -557,7 +557,8 @@ fn a_dev_running_version_makes_the_check_a_no_op() {
     )]);
     // The installed build is a development build (`-dev`), in the form of
     // SPEC-20261208-headver-build-week and in the earlier one.
-    for dev in ["4.2650.0-dev+78", "4.2649.78-dev"] {
+    // SPEC-20261212-dev-build-version: a build of the next release number is one too.
+    for dev in ["4.2650.0-dev+78", "4.2649.78-dev", "4.2650.1-dev+3"] {
         layout(&home, dev);
         let before = home.snapshot();
         let out = run_check(&home, &server.base);
@@ -672,8 +673,10 @@ fn the_next_run_prints_the_installed_version_with_the_update_command() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("moai: update 4.2650.0 installed") && stderr.contains("/moai update"),
-        "the notice named the version and the command: {stderr:?}"
+        stderr.contains("moai: update 4.2650.0 installed")
+            && stderr.contains("apply it with moai update")
+            && !stderr.contains("/moai update"),
+        "the notice named the version and the terminal command: {stderr:?}"
     );
     assert_eq!(stderr.lines().count(), 1, "one line: {stderr:?}");
 
@@ -737,7 +740,7 @@ fn the_status_line_names_the_update_command_while_a_version_waits() {
     write_pending(&home, "4.2650.0");
     let out = render(&work, &home);
     assert!(
-        out.contains("(🙏 /moai update)"),
+        out.contains("(🙏 moai update)") && !out.contains("/moai update"),
         "the mark names the command: {out}"
     );
     assert!(

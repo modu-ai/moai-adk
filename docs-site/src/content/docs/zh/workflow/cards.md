@@ -28,7 +28,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 交回卡片
 
-`moai card submit <card> --generation <g>` 就是交回。它检查预留的工作树是否干净、在分支顶端、没有开着的标准，跑快速门禁（`diff_check`、`fmt`、`ops_rustfmt`、`tables`、`trailers`），然后引用同一 head 和 base 的通过检查结果，或者跑一次 `moai check affected --card`。它写 READY 笔记，把卡片送进评审，把路径交回；任何一步失败，台账保持原样。`moai card review <card> --generation <g>` 不带那套机制地把持有的卡片送去评审，`--keep` 点名的路径为评审保留。收尾失效预留是 leader 的事 — `moai card release <card> --generation <g> --by leader --reason <r>` — 带着通过判定的评审中卡片会拒绝它：它应当被落地。判定本身由没写过这个变更的会话用 `moai card verdict` 记录；[Review and merge](/workflow/review-and-merge/) 两者都讲。
+`moai card submit <card> --generation <g>` 就是交回。它检查预留的工作树是否干净、在分支顶端、没有开着的标准，跑快速门禁（`diff_check`、`fmt`、`ops_rustfmt`、`tables`、`trailers`），然后引用同一 head 和 base 的通过检查结果，或者跑一次 `moai check affected --card`。它写 READY 笔记，把卡片送进评审，把路径交回；任何一步失败，台账保持原样。`moai card review <card> --generation <g>` 不带那套机制地把持有的卡片送去评审，`--keep` 点名的路径为评审保留。收尾失效预留是 leader 的事 — `moai card release <card> --generation <g> --by leader --reason <r>` — 带着通过判定的评审中卡片会拒绝它：它应当被落地。判定本身由没写过这个变更的会话用 `moai card verdict` 记录；[Review and merge](/zh/workflow/review-and-merge/) 两者都讲。
 
 ## 台账周围
 
@@ -40,4 +40,4 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 接下来
 
-[Leader and lane sessions](/workflow/team/) 把卡片分给各会话；[Review and merge](/workflow/review-and-merge/) 是评判提交的那场评审。
+[Leader and lane sessions](/zh/workflow/team/) 把卡片分给各会话；[Review and merge](/zh/workflow/review-and-merge/) 是评判提交的那场评审。

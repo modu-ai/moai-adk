@@ -355,6 +355,48 @@ fn plan_lane_skips_a_foreign_owned_name_and_picks_the_next() {
     assert!(started(p.path()));
 }
 
+/// SPEC-20261212-lane-resume-new-name AC-6 (REQ-1, REQ-2, REQ-4): the resumed-name plan keeps a
+/// free name, moves only a name that another project owns (or another launcher holds) to the
+/// planner's pick with the old name and its holder named, and refuses when no name is free.
+#[test]
+fn plan_resumed_moves_only_a_refused_name() {
+    let e = env();
+    let p = project();
+    let home = e.home.path();
+    let candidates = || Ok(vec!["agent-one".to_string(), "agent-two".to_string()]);
+    // A free name stays as it is and moves nothing.
+    let (plan, moved) =
+        moai_cli::session::machine_names::plan_resumed(home, p.path(), "agent-ben", candidates)
+            .unwrap();
+    assert_eq!(plan.name, "agent-ben");
+    assert!(moved.is_none(), "{moved:?}");
+    // A name another project owns moves to the first candidate, naming that project.
+    own_machine(&e, "agent-ben", "other-project");
+    let (plan, moved) =
+        moai_cli::session::machine_names::plan_resumed(home, p.path(), "agent-ben", candidates)
+            .unwrap();
+    assert_eq!(plan.name, "agent-one");
+    let moved = moved.expect("the owned name moved");
+    assert_eq!(moved.old, "agent-ben");
+    assert_eq!(moved.by.as_deref(), Some("other-project"));
+    let line = moai_cli::session::machine_names::moved_message(&moved, &plan.name);
+    for word in ["agent-ben", "other-project", "agent-one", "reservation"] {
+        assert!(line.contains(word), "{word} in {line}");
+    }
+    // A candidate that is owned too is skipped by the planner.
+    own_machine(&e, "agent-one", "other-project");
+    let (plan, _) =
+        moai_cli::session::machine_names::plan_resumed(home, p.path(), "agent-ben", candidates)
+            .unwrap();
+    assert_eq!(plan.name, "agent-two");
+    // No free candidate refuses with the used-up message.
+    own_machine(&e, "agent-two", "other-project");
+    let err =
+        moai_cli::session::machine_names::plan_resumed(home, p.path(), "agent-ben", candidates)
+            .unwrap_err();
+    assert!(err.contains("is taken on this machine"), "{err}");
+}
+
 /// SPEC-20261210-launcher-name-ownership AC-3 (REQ-7): when every name of the launcher's list is
 /// owned by another project, with no live lock anywhere, the pick refuses with the used-up
 /// wording and no host starts.

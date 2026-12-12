@@ -28,7 +28,7 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 카드 반납
 
-`moai card submit <card> --generation <g>`가 반납입니다. 예약된 워크트리가 깨끗하고 브랜치 꼭대기에 있으며 열린 기준이 없는지 검사하고, 빠른 게이트(`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`)를 돌린 뒤, 같은 head·base의 통과 체크 결과를 인용하거나 `moai check affected --card`를 한 번 돌립니다. READY 노트를 쓰고 카드를 리뷰로 보내며 경로를 돌려줍니다; 한 단계가 실패하면 장부는 그대로입니다. `moai card review <card> --generation <g>`는 그 장치 없이 쥔 카드를 리뷰로 보내고, `--keep`으로 이름 지은 경로는 리뷰를 위해 남겨 둡니다. 끝난 세션의 예약 정리는 리더의 몫입니다 — `moai card release <card> --generation <g> --by leader --reason <r>` — 통과 판정이 붙은 리뷰 카드는 이를 거부합니다. 랜딩돼야 하기 때문입니다. 판정 자체는 변경을 쓰지 않은 세션이 `moai card verdict`로 기록합니다; [Review and merge](/workflow/review-and-merge/)가 둘 다 다룹니다.
+`moai card submit <card> --generation <g>`가 반납입니다. 예약된 워크트리가 깨끗하고 브랜치 꼭대기에 있으며 열린 기준이 없는지 검사하고, 빠른 게이트(`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`)를 돌린 뒤, 같은 head·base의 통과 체크 결과를 인용하거나 `moai check affected --card`를 한 번 돌립니다. READY 노트를 쓰고 카드를 리뷰로 보내며 경로를 돌려줍니다; 한 단계가 실패하면 장부는 그대로입니다. `moai card review <card> --generation <g>`는 그 장치 없이 쥔 카드를 리뷰로 보내고, `--keep`으로 이름 지은 경로는 리뷰를 위해 남겨 둡니다. 끝난 세션의 예약 정리는 리더의 몫입니다 — `moai card release <card> --generation <g> --by leader --reason <r>` — 통과 판정이 붙은 리뷰 카드는 이를 거부합니다. 랜딩돼야 하기 때문입니다. 판정 자체는 변경을 쓰지 않은 세션이 `moai card verdict`로 기록합니다; [Review and merge](/ko/workflow/review-and-merge/)가 둘 다 다룹니다.
 
 ## 장부 주위
 
@@ -40,4 +40,4 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 ## 다음은
 
-[Leader and lane sessions](/workflow/team/)이 카드를 세션들에 나눠 주고, [Review and merge](/workflow/review-and-merge/)는 제출을 판정하는 리뷰입니다.
+[Leader and lane sessions](/ko/workflow/team/)이 카드를 세션들에 나눠 주고, [Review and merge](/ko/workflow/review-and-merge/)는 제출을 판정하는 리뷰입니다.

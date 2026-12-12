@@ -17,6 +17,13 @@
 //!   head, a scan receipt, a fresh tip). The queue asks the batch for these through its own
 //!   `--preflight` judgment, so the queue and the batch cannot disagree about a head.
 //!
+//! Before it groups, the queue reads the integration tip once (SPEC-20261213-land-queue-tip-only):
+//! a head the tip already holds is named under `landed_open` (the card needs closing; the queue
+//! never closes it) and joins no group, and a head the batch cannot join onto the chain from the
+//! tip (the tip, or the tip with the heads of its group before it) is named under `needs_rejoin`
+//! with the join's reason, before any check runs for it. A head that clashes only with a head
+//! before it in its group is listed too: once that head lands it needs a new join on the new tip.
+//!
 //! A head that does not qualify is left out and printed with its card and the reason; it never
 //! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads and a
 //! single `card land` skips the wide check, so it waits and is named under `waiting`.
@@ -205,6 +212,32 @@ fn pairs_of(group: &[Pick]) -> Vec<String> {
         .collect()
 }
 
+/// The picks the tip does not hold, in their order, and the entries (card and head) of the picks it
+/// already holds: those are landed and their cards still open, so they join no group. A head that
+/// names no commit stays in the queue, where the batch drops it with its own reason.
+fn split_held(project: &Path, tip: &str, picked: Vec<Pick>) -> Result<(Vec<Pick>, Vec<Value>)> {
+    if picked.is_empty() {
+        return Ok((picked, Vec::new()));
+    }
+    let heads: Vec<&str> = picked.iter().map(|p| p.head.as_str()).collect();
+    let held = landed::contained_many(project, &heads, tip)
+        .map_err(|why| refused(format!("the heads cannot be read against the tip ({why})")))?;
+    let (open, queue): (Vec<Pick>, Vec<Pick>) = picked
+        .into_iter()
+        .partition(|p| matches!(held.get(&p.head), Some(landed::Containment::Inside)));
+    let landed_open = open
+        .iter()
+        .map(|p| {
+            json!({
+                "card": p.name,
+                "head": p.head,
+                "reason": "landed: the integration tip already holds the head, so the card needs closing",
+            })
+        })
+        .collect();
+    Ok((queue, landed_open))
+}
+
 /// `card land-queue`: see the module comment.
 pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result<Value> {
     if req.by != LEADER_BY {
@@ -221,7 +254,13 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
             "a landing is made on the integration branch, and the profile gives none ({why})"
         ))
     })?;
-    let (queue, mut exceptions) = picks(project, home)?;
+    let (picked, mut exceptions) = picks(project, home)?;
+    // One tip, read once: the heads it already holds leave the queue and are named for the leader
+    // to close (SPEC-20261213-land-queue-tip-only REQ-1, REQ-2).
+    let tip = landed::tip_of(project, &branch)
+        .map_err(|why| refused(format!("the integration tip cannot be read ({why})")))?;
+    let (queue, landed_open) = split_held(project, &tip, picked)?;
+    let mut needs_rejoin: Vec<Value> = Vec::new();
     let sizes = group_sizes(queue.len());
     let waiting: Vec<Value> = if queue.len() == 1 {
         vec![json!({
@@ -268,7 +307,17 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
                     .flatten()
                     .chain(answer["unjudged"].as_array().into_iter().flatten())
                 {
-                    exceptions.push(dropped.clone());
+                    // A head that does not join the tip is no exception: it needs a new join
+                    // before it can land again (REQ-4, REQ-5); the batch dropped it before any
+                    // check ran.
+                    if dropped["reason"]
+                        .as_str()
+                        .is_some_and(|why| why.starts_with("join_failed"))
+                    {
+                        needs_rejoin.push(dropped.clone());
+                    } else {
+                        exceptions.push(dropped.clone());
+                    }
                 }
                 if let Some(landed_now) = answer["landed"].as_array() {
                     landed_cards.extend(landed_now.iter().cloned());
@@ -293,13 +342,19 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
         "groups": groups,
         "landed": landed_cards,
         "exceptions": exceptions,
+        "landed_open": landed_open,
+        "needs_rejoin": needs_rejoin,
         "waiting": waiting,
         "not_run": not_run,
         "stopped": stopped,
         "writes": wrote,
     });
     if queue.is_empty() {
-        answer["note"] = json!("nothing qualifies: no card in review has a PASS to land");
+        answer["note"] = if landed_open.is_empty() {
+            json!("nothing qualifies: no card in review has a PASS to land")
+        } else {
+            json!("nothing to land: every head that qualifies is already in the integration tip, see landed_open")
+        };
     }
     Ok(answer)
 }

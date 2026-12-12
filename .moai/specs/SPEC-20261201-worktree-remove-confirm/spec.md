@@ -15,7 +15,7 @@ approval:
 
 ## Intent
 
-2026-12-01 기준 이 저장소의 `.claude/worktrees` 아래 워크트리가 937개까지 쌓였어요. 읽기 실행 `moai worktree-gc-plan /Users/goos/MoAI/moai-adk --integration-ref NeXT` (exit 0)가 전부 `skip`으로 답했어요: `remove` 0, `trim` 0, cap 기준 count 936 · over 911. 리더가 `git worktree remove`를 직접 하면 moai-boundary/git-state 훅이 막고(이 세션 소유 체크아웃이 아니라서), `worktree-gc-plan`/`worktree-gc-apply`는 그 자리에서 빌드 출력만 다뤄요.
+2026-12-01 기준 이 저장소의 `.claude/worktrees` 아래 워크트리가 937개까지 쌓였어요. 읽기 실행 `moai worktree-gc-plan /path/to/project --integration-ref NeXT` (exit 0)가 전부 `skip`으로 답했어요: `remove` 0, `trim` 0, cap 기준 count 936 · over 911. 리더가 `git worktree remove`를 직접 하면 moai-boundary/git-state 훅이 막고(이 세션 소유 체크아웃이 아니라서), `worktree-gc-plan`/`worktree-gc-apply`는 그 자리에서 빌드 출력만 다뤄요.
 
 이 SPEC은 moai에 지우기 경로를 더해요: 머지돼서 아무도 안 쓰고 안전하다고 증명된 워크트리만 `worktree-remove-plan`이 확인 코드와 함께 목록으로 보여 주고, 사용자가 확인한 뒤 리더가 `worktree-remove-apply`를 그 코드로 돌려 목록만 지워요(`git worktree remove` 무 `--force`, 그다음 `git worktree prune`). 기존 skip 규칙은 전부 그대로 유지하고, 판정에 필요한 사실을 읽을 수 없으면 그 워크트리는 목록에 절대 안 들어가요(닫힘).
 
@@ -25,8 +25,8 @@ approval:
 
 리더가 쓰는 결과물이에요. 흐름은 두 단계예요.
 
-1. 목록 보기: `moai worktree-remove-plan /Users/goos/MoAI/moai-adk --integration-ref NeXT` — 지울 수 있는 워크트리 경로 목록과 `plan_digest`(확인 코드), 바로 복사할 apply 명령줄을 읽기 전용으로 돌려줘요.
-2. 사용자가 목록을 확인한 뒤: `moai worktree-remove-apply /Users/goos/MoAI/moai-adk --integration-ref NeXT --plan-digest <코드> --permission-reference <사용자 확인 참조>` — 코드가 현재 상태와 일치할 때만 그 목록을 지우고, 끝에 prune을 한 번 돌려요.
+1. 목록 보기: `moai worktree-remove-plan /path/to/project --integration-ref NeXT` — 지울 수 있는 워크트리 경로 목록과 `plan_digest`(확인 코드), 바로 복사할 apply 명령줄을 읽기 전용으로 돌려줘요.
+2. 사용자가 목록을 확인한 뒤: `moai worktree-remove-apply /path/to/project --integration-ref NeXT --plan-digest <코드> --permission-reference <사용자 확인 참조>` — 코드가 현재 상태와 일치할 때만 그 목록을 지우고, 끝에 prune을 한 번 돌려요.
 
 기존 `worktree-gc-plan`/`worktree-gc-apply`, 랜딩 자동 정리의 답은 하나도 안 바뀌어요. 이 계열의 개념(계획 → 확인 코드 → 적용)은 `worktree-gc`, `tidy`, `card guard-repoint`와 같은 가문이에요.
 

@@ -45,7 +45,8 @@ An item with no input drops out whole, with its separator. As the width shrinks,
 | `🤖 <version>` | The Claude Code version (no `v`) | When the version is read. It is the first to go when narrow |
 | `🗿 <version>` | The MoAI version (no `v`). `current -> latest` when a newer one exists | When the project's applied generation is read |
 | `🗂️ C-<number>` | The card this session works on: the card whose reserved worktree is the folder the session runs in, otherwise the lowest-numbered card in progress or in review that the session holds. With more than one card it reads `C-<number> +<others>` | When the session has such a card and the ledger can be read. Without one, the item and its separator are left out. It drops right after the MoAI version when narrow, and the `cards` switch hides it |
-| `(🙏 /moai update)` | A mark that the project is behind. It disappears once `moai update` is applied | When the project's apply record is older than the running build, or the background check has installed a version not applied yet. It appears and disappears together with the version item |
+| `(🙏 moai update)` | A mark that the background check has installed a newer release this build has not applied yet; the version item shows the arrow to it. Run `moai update` in a terminal. It disappears once the release is applied | When the check has installed such a release. It wins over the next mark when both hold. It appears and disappears together with the version item |
+| `(🙏 /moai update)` | A mark that the project is behind: its apply record names an older build. Run `/moai update` in the session. It disappears once the project's files are applied | When the project's apply record is older than the running build and no installed release is waiting. It appears and disappears together with the version item |
 | `📋 <n>` → `🚀 <n>` → `👀 <n>` → `⏳ <n>` → `✅ <n>` | The card flow; see the list below | When the project ledger is read. An item with 0 cards drops out with its arrow |
 | `☑️ <n>(<m>)` | n landed cards that still have open criteria, and their m criteria | When there is at least one. It stays even when the flow narrows |
 | `⛔ <n>` / `🙋 <n>` | Cards waiting for a decision / HOLD cards nobody has taken back yet. A card that was taken back or closed by merging is counted nowhere | When there is at least one of each. It stays at every width |
@@ -63,7 +64,7 @@ When the notes of the ledger cannot be read, the flow shows only as `📋 <n> �
 
 | Item | Meaning | When it appears |
 | --- | --- | --- |
-| `🔋 CW <n>%` | The share used of the context window (what the model can see at once) | Always when the item is on. `CW n/a`, with no battery and no bar, when the share is unknown |
+| `🔋 CW <n>%` | The share used of the auto-compact window, the point where Claude Code compacts the conversation (Claude Code 2.1.336 and later give it this way, and it is the host's number as it is; before that it was the share of the whole context window, what the model can see at once) | Always when the item is on. `CW n/a`, with no battery and no bar, when the share is unknown |
 | `🔋 5H <n>%` | The share used of the 5-hour usage window | Only when the input carries the share. A window whose reset time has passed drops out |
 | `🔋 7D <n>%` | The share used of the 7-day usage window | When the window exists. `n/a` when the share is unknown |
 | `💰 <n>.nn` | The cost up to this session (dollars, two decimals) | Only when the input has neither 5H nor 7D, and only below one million dollars |

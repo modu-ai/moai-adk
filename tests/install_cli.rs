@@ -179,7 +179,7 @@ fn install_receipt_schema_roundtrip_rejects_unknown_and_secrets() {
     for shape in [
         under_home.as_str(),
         "/usr/local/bin/moai-cli",
-        "C:\\Users\\goos\\.moai-cli\\bin\\moai-cli.exe",
+        "C:\\Users\\alex\\.moai-cli\\bin\\moai-cli.exe",
     ] {
         let mut r = receipt_fixture();
         r.binary_path = shape.into();

@@ -15,7 +15,7 @@ approval:
 
 ## Intent
 
-bypass 세션에서는 아무도 확인에 답하지 않으므로 tool-preflight가 bash 경계 판정을 deny로 전환해요(SPEC-20261125-tool-preflight-bypass-guards, 코드: src/hook_engine.rs:640 의 bypass 분기와 bypass_boundary_deny). 그런데 /moai project 루트의 8단계(마무리 커밋 뒤 `git switch -c spec/<slug>`)와 9단계(보호 훅 설치 전 `git branch <integration> <tip>`)는 우회 경로가 없는 초기 셋업의 자기 브랜치 생성이에요. leader-fortune-factory 의 결함 보고(2026-12-03)와 리더 재현: `git switch -c spec/x` 는 bypass에서 git-state 거절, default에서는 허용 — 절차 문서대로 하면 bypass 리더는 반드시 막혀요. 같은 재현에서 세 가지가 더 나왔어요: `git -C <리터럴>` 도 거절되는데 git-state 문구는 그걸 권하고, main 커밋이 protected-ref로 거절되는 것(흐름의 통합 브랜치는 NeXT인데도)은 의도인지 판단이 필요하고, 셸 변수가 든 읽기 명령은 bypass에서 unreadable 거절이에요. 가드 코드(src/hook*)라 tier 2이고 사용자 승인이 먼저예요.
+bypass 세션에서는 아무도 확인에 답하지 않으므로 tool-preflight가 bash 경계 판정을 deny로 전환해요(SPEC-20261125-tool-preflight-bypass-guards, 코드: src/hook_engine.rs:640 의 bypass 분기와 bypass_boundary_deny). 그런데 /moai project 루트의 8단계(마무리 커밋 뒤 `git switch -c spec/<slug>`)와 9단계(보호 훅 설치 전 `git branch <integration> <tip>`)는 우회 경로가 없는 초기 셋업의 자기 브랜치 생성이에요. leader-other-repo 의 결함 보고(2026-12-03)와 리더 재현: `git switch -c spec/x` 는 bypass에서 git-state 거절, default에서는 허용 — 절차 문서대로 하면 bypass 리더는 반드시 막혀요. 같은 재현에서 세 가지가 더 나왔어요: `git -C <리터럴>` 도 거절되는데 git-state 문구는 그걸 권하고, main 커밋이 protected-ref로 거절되는 것(흐름의 통합 브랜치는 NeXT인데도)은 의도인지 판단이 필요하고, 셸 변수가 든 읽기 명령은 bypass에서 unreadable 거절이에요. 가드 코드(src/hook*)라 tier 2이고 사용자 승인이 먼저예요.
 
 ## Docs
 

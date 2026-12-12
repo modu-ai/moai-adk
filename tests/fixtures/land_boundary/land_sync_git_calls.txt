@@ -43,6 +43,7 @@
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<linked>","ls-tree","-r","--name-only","-z","<id1>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<linked>","read-tree","-m","-u","-n","<id1>","<id4>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<linked>","diff-tree","-r","--raw","-z","--no-renames","--no-abbrev","<id1>","<id4>"]
+["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","remote","get-url","origin"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","worktree","add","--detach","<workshop>/<id4:12>-1","<id4>"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","worktree","remove","--force","<workshop>/<id4:12>-1"]
 ["planted=absent","LC_ALL=C","--no-optional-locks","-C","<project>","worktree","prune"]

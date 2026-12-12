@@ -102,6 +102,12 @@ enum Action {
     /// checked.
     /// That step also gets `RUSTC_WRAPPER` and `CARGO_BUILD_RUSTC_WRAPPER` set and empty, so no
     /// rustc wrapper (environment or cargo config) runs in it and it uses no wrapper cache.
+    ///
+    /// A range that changes a path under `docs-site/` or `install/install.sh` or
+    /// `install/install.ps1` also gets a heavy `site` step before `test`: it builds the docs site
+    /// the way its host does (`npm ci`, `npm run build` in `docs-site/`, the Node major that
+    /// `docs-site/package.json` `engines.node` requires, 24 without one). A missing Node or one of
+    /// another major fails the step with the reason in its log; it never reads as `not_run`.
     Affected {
         /// The range, `<base>..<head>`.
         range: String,

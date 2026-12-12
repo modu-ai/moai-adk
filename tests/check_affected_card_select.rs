@@ -16,7 +16,7 @@ const BIN: &str = crate::common::MOAI_BIN;
 
 const SCANS: &str = r#"{"about":"fixture","scans":[
   {"id":"ledger_rows","checks":["cargo test --offline --locked --test scan_ledger_rows"],
-   "scope":[{"prefix":"src/ledger/","suffixes":[".rs"]}],"rules":["src/ledger/sweep.rs"]},
+   "scope":[{"prefix":"src/ledgers/","suffixes":[".rs"]}],"rules":["src/ledgers/sweep.rs"]},
   {"id":"docs_only","checks":["cargo test --offline --locked --test scan_docs_only"],
    "scope":[{"prefix":"docs/"}],"rules":["docs/note.md"]},
   {"id":"reads_src","always":true,"checks":["cargo test --offline --locked --test scan_reads_src"],
@@ -46,11 +46,11 @@ impl Fixture {
         git_ok(p, &["config", "user.email", "t@example.invalid"]);
         git_ok(p, &["config", "user.name", "t"]);
         put(p, "README.md", "x\n");
-        put(p, "src/ledger/sweep.rs", "// a\n");
+        put(p, "src/ledgers/sweep.rs", "// a\n");
         put(p, "src/ledger/schema.rs", "// a\n");
         put(p, "src/ledger/migrate.rs", "// a\n");
         put(p, "src/card/sweep.rs", "// a\n");
-        put(p, "src/card/work.rs", "// a\n");
+        put(p, "src/card/stats.rs", "// a\n");
         put(p, "src/ops/card.rs", "// a\n");
         put(p, "src/hook_guards.rs", "// a\n");
         put(p, "Cargo.toml", "[package]\nname = \"x\"\n");
@@ -62,12 +62,12 @@ impl Fixture {
         put(
             p,
             "tests/ledger_sweep.rs",
-            "use moai_cli::ledger::sweep::run;\nfn main() { run(); }\n",
+            "use moai_cli::ledgers::sweep::run;\nfn main() { run(); }\n",
         );
         put(
             p,
-            "tests/pins_card_work.rs",
-            "use moai_cli::card::work;\nfn main() { work(); }\n",
+            "tests/pins_card_stats.rs",
+            "use moai_cli::card::stats;\nfn main() { stats(); }\n",
         );
         put(p, "tests/scan_ledger_rows.rs", "fn main() {}\n");
         put(p, "tests/scan_docs_only.rs", "fn main() {}\n");
@@ -137,9 +137,9 @@ fn names(v: &Value) -> Vec<String> {
 /// A range of modules that are no hub: ledger and card modules and an added test, shaped like
 /// C-464's change without the shared paths it also touched (`C464_HUBS`).
 const NON_HUB_RANGE: [(&str, &str); 4] = [
-    ("src/ledger/sweep.rs", "// b\n"),
+    ("src/ledgers/sweep.rs", "// b\n"),
     ("src/card/sweep.rs", "// b\n"),
-    ("src/card/work.rs", "// b\n"),
+    ("src/card/stats.rs", "// b\n"),
     ("tests/card_sweep_cli.rs", "fn main() {}\n"),
 ];
 
@@ -164,7 +164,7 @@ fn card_set_of_non_hub_modules_is_small_and_names_no_ignored_word() {
     for want in [
         "card_sweep_cli",
         "ledger_sweep",
-        "pins_card_work",
+        "pins_card_stats",
         "scan_ledger_rows",
     ] {
         assert!(rust.contains(&want.to_string()), "{want} in {rust:?}");
@@ -203,7 +203,7 @@ fn card_set_holds_a_changed_test_a_named_module_and_a_touched_scan_and_nothing_e
     let fx = Fixture::new(&[
         ("tests/card_other_3.rs", "fn main() { /* edited */ }\n"),
         ("docs/note.md", "changed note\n"),
-        ("src/card/work.rs", "// b\n"),
+        ("src/card/stats.rs", "// b\n"),
     ]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
@@ -212,7 +212,7 @@ fn card_set_holds_a_changed_test_a_named_module_and_a_touched_scan_and_nothing_e
     // the doc touches, the scan that reads the changed test.
     let want: std::collections::BTreeSet<String> = [
         "card_other_3",
-        "pins_card_work",
+        "pins_card_stats",
         "names_the_note",
         "scan_docs_only",
         "scan_reads_tests",
@@ -247,11 +247,11 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
         // The landing code is no wide path any more: with no area table it needs an area it
         // cannot give (the area path is in `check_affected_card_areas`).
         ("src/card/land/check.rs", "area table"),
-        ("src/ops/card.rs", "area table"),
-        ("src/ledger/mod.rs", "area table"),
+        ("src/card.rs", "area table"),
+        ("src/card/mod.rs", "area table"),
         ("src/lonely.rs", "area table"),
     ] {
-        let fx = Fixture::new(&[(path, "# changed\n"), ("src/card/work.rs", "// b\n")]);
+        let fx = Fixture::new(&[(path, "# changed\n"), ("src/card/stats.rs", "// b\n")]);
         let (ok, r) = affected(&fx, &["--list", "--card"], None);
         assert!(ok, "{path}: {r}");
         assert_eq!(r["card_wide"]["reason"], reason, "{path}: {r}");
@@ -262,7 +262,11 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
         );
         let (ok, full) = affected(&fx, &["--list"], None);
         assert!(ok, "{full}");
-        if reason == "area table" {
+        // A source file no test names needs an area this fixture cannot give, whatever class
+        // names it first: the class decides the reason that is shown, the missing table decides
+        // the set (SPEC-20261212-floor-area-table-need REQ-1, REQ-2).
+        let needs_table = path.starts_with("src/") && path.ends_with(".rs");
+        if reason == "area table" || needs_table {
             // A missing table is no path class the landing covers: the full set stays, and it is
             // the one the bare command picks for the same range.
             assert_eq!(r["selection"], "full", "{path}: {r}");
@@ -281,7 +285,7 @@ fn wide_classes_fall_back_to_the_full_set_and_say_why() {
 
 #[test]
 fn wide_a_common_word_without_an_area_table_runs_the_full_set_and_still_names_the_word() {
-    let fx = Fixture::new(&[("src/ops/card.rs", "// b\n")]);
+    let fx = Fixture::new(&[("src/card.rs", "// b\n")]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
     assert_eq!(r["selection"], "full", "{r}");
@@ -306,8 +310,8 @@ fn wide_the_hub_paths_of_c464_run_the_full_set_and_name_each_path() {
     assert!(r["card_wide"]["reason"].is_string(), "{r}");
     for module in [
         "src/card/sweep.rs",
-        "src/card/work.rs",
-        "src/ledger/sweep.rs",
+        "src/card/stats.rs",
+        "src/ledgers/sweep.rs",
     ] {
         assert!(!paths.contains(&module.to_string()), "{module}: {r}");
     }
@@ -315,16 +319,33 @@ fn wide_the_hub_paths_of_c464_run_the_full_set_and_name_each_path() {
 
 #[test]
 fn wide_classes_do_not_catch_the_rest_of_the_ledger() {
-    let fx = Fixture::new(&[("src/ledger/sweep.rs", "// b\n")]);
+    let fx = Fixture::new(&[("src/ledgers/sweep.rs", "// b\n")]);
     let (ok, r) = affected(&fx, &["--list", "--card"], None);
     assert!(ok, "{r}");
     assert_eq!(r["selection"], "card", "{r}");
     assert!(r["card_wide"].is_null(), "{r}");
 }
 
+/// SPEC-20261212-floor-area-table-need REQ-4: the folder the test above is named for. A changed
+/// file under `src/ledger/` that a test names (`ledger_sweep` carries the module word) is on the
+/// audit floor, so it keeps the card set and is named; the neighbour `src/ledgers/` above is not.
+#[test]
+fn wide_classes_catch_the_ledger_folder_and_name_the_audit_floor() {
+    let fx = Fixture::new(&[("src/ledger/sweep.rs", "// b\n")]);
+    let (ok, r) = affected(&fx, &["--list", "--card"], None);
+    assert!(ok, "{r}");
+    assert_eq!(r["selection"], "card", "{r}");
+    assert_eq!(r["card_wide"]["reason"], "audit floor", "{r}");
+    assert_eq!(
+        r["card_wide"]["paths"],
+        serde_json::json!(["src/ledger/sweep.rs"]),
+        "{r}"
+    );
+}
+
 #[test]
 fn card_and_lane_cannot_be_asked_together() {
-    let fx = Fixture::new(&[("src/card/work.rs", "// b\n")]);
+    let fx = Fixture::new(&[("src/card/stats.rs", "// b\n")]);
     let (ok, r) = affected(&fx, &["--list", "--card", "--lane"], None);
     assert!(!ok, "{r}");
 }
@@ -366,7 +387,7 @@ fn receipt_a_card_run_writes_selection_card_and_a_wide_fallback_writes_none() {
     let slots = slot_dir();
     let slot = slots.path().to_string_lossy().to_string();
     // A narrowed run says so after `scans=`.
-    let fx = Fixture::new(&[("src/card/work.rs", "// b\n")]);
+    let fx = Fixture::new(&[("src/card/stats.rs", "// b\n")]);
     let (ok, r) = affected(&fx, &["--card", "--slot-dir", slot.as_str()], Some(&path));
     assert!(ok, "{r}");
     let line = r["summary"].as_str().unwrap();

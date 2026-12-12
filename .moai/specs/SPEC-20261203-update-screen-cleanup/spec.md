@@ -15,7 +15,7 @@ approval:
 
 ## Intent
 
-리더 배차(2026-12-03, C-708)의 다섯 가지예요. 사용자 실측(노트 12532): 다른 프로젝트(~/MoAI/modusaju.com)에서 업데이트하니 mo.ai.kr 보고서 83개가 보관 목록에 나왔고, 충돌 두 개는 해결 방법 없이 남았어요. ① 보고서 한도(500MiB·2000개)를 모든 프로젝트를 합쳐 재요(코드: src/tidy/inventory.rs:314-336) — 처음 명세는 프로젝트마다 세라고 했어요(SPEC-20261122-home-tidy D-5 "a project"). ② 링크된 두 번째 설정 폴더 때문에 같은 라우팅 충돌이 두 번 나와요(src/home_routing/rules.rs:571-579, src/update_tux.rs:1307-1308). ③ 보류(held) 흐름 파일이 "reached through a link … no second copy" 로 괜찮아 보여요(rules.rs:572). ④ 라우팅·에이전트 충돌에 해결 방법이 없어요(update_tux.rs:1867-1872 — 백업 후 교체 제안은 호스트 설정에만 있어요, SPEC-20261125-update-conflict-baseline REQ-10). ⑤ "Nothing left to apply" 가 Still open 옆에 있어 끝난 것처럼 읽혀요(코드: src/update_tux.rs:710 근처의 NothingLeft). 권한 바닥(src/update)이라 사용자 승인이 먼저예요.
+리더 배차(2026-12-03, C-708)의 다섯 가지예요. 사용자 실측(노트 12532): 다른 프로젝트(~/MoAI/other-site.example)에서 업데이트하니 mo.ai.kr 보고서 83개가 보관 목록에 나왔고, 충돌 두 개는 해결 방법 없이 남았어요. ① 보고서 한도(500MiB·2000개)를 모든 프로젝트를 합쳐 재요(코드: src/tidy/inventory.rs:314-336) — 처음 명세는 프로젝트마다 세라고 했어요(SPEC-20261122-home-tidy D-5 "a project"). ② 링크된 두 번째 설정 폴더 때문에 같은 라우팅 충돌이 두 번 나와요(src/home_routing/rules.rs:571-579, src/update_tux.rs:1307-1308). ③ 보류(held) 흐름 파일이 "reached through a link … no second copy" 로 괜찮아 보여요(rules.rs:572). ④ 라우팅·에이전트 충돌에 해결 방법이 없어요(update_tux.rs:1867-1872 — 백업 후 교체 제안은 호스트 설정에만 있어요, SPEC-20261125-update-conflict-baseline REQ-10). ⑤ "Nothing left to apply" 가 Still open 옆에 있어 끝난 것처럼 읽혀요(코드: src/update_tux.rs:710 근처의 NothingLeft). 권한 바닥(src/update)이라 사용자 승인이 먼저예요.
 
 ## Docs
 

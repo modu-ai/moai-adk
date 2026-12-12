@@ -43,18 +43,18 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 moai --version
 ```
 
-第一行形如 `moai <version> (rust)` — 例如 `moai 4.2650.0-dev+110 (rust)`。版本遵循 HeadVer：`4` 是代际，`{yearweek}` 是构建日期（UTC）的 ISO 周，四位数字；开发构建是 `4.<yearweek>.0-dev+<build>`，发行版是 `4.<yearweek>.<n>`，`n` 对每个 head 和每一周从 `.0` 开始。末尾的 `(rust)` 用来把这一代与 Go 版区分开 — Go 版安装的是一个同名的命令。
+第一行形如 `moai <version> (rust)` — 例如 `moai 4.2650.0-dev+110 (rust)`。版本遵循 HeadVer：`4` 是代际，`{yearweek}` 是构建日期（UTC）的 ISO 周，四位数字；开发构建是 `4.<yearweek>.<serial>-dev+<build>`（`<serial>` 是该周的下一个发行版编号，尚无则为 0），发行版是 `4.<yearweek>.<n>`，`n` 对每个 head 和每一周从 `.0` 开始。末尾的 `(rust)` 用来把这一代与 Go 版区分开 — Go 版安装的是一个同名的命令。
 
 `moai install-inspect` 列出已安装的 MoAI 二进制文件：这台机器上哪个版本在哪里。
 
 ## `moai update`
 
-`moai update` 把 `moai` 技能和基础代理安装进它找到的 Claude Code。它先展示将要写入的内容，然后询问；只有回答"是"才会写入。在终端里，它还会问一次你是否参与改进 MoAI；一次完成的安装或更新会以文档地址（https://adk.mo.ai.kr）和一个 GitHub star 请求收尾。细节与恢复命令：[更新与恢复](/setup/update/)。
+`moai update` 把 `moai` 技能和基础代理安装进它找到的 Claude Code。它先展示将要写入的内容，然后询问；只有回答"是"才会写入。在终端里，它还会问一次你是否参与改进 MoAI；一次完成的安装或更新会以文档地址（https://adk.mo.ai.kr）和一个 GitHub star 请求收尾。细节与恢复命令：[更新与恢复](/zh/setup/update/)。
 
 ## 状态存放在哪里
 
-项目状态保存在项目的 `.moai/` 文件夹里，用户状态保存在 `~/.moai/`。会写入受管文件（宿主设置、钩子、技能副本）的命令会先展示一份写入计划。普通的 v4 命令拒绝向含有 Go 世代标记文件的 `.moai/` 文件夹写入；[从 v3.x 迁移到 v4.x](/start/migrate-from-go/) 讲如何移走这样的文件夹。
+项目状态保存在项目的 `.moai/` 文件夹里，用户状态保存在 `~/.moai/`。会写入受管文件（宿主设置、钩子、技能副本）的命令会先展示一份写入计划。普通的 v4 命令拒绝向含有 Go 世代标记文件的 `.moai/` 文件夹写入；[从 v3.x 迁移到 v4.x](/zh/start/migrate-from-go/) 讲如何移走这样的文件夹。
 
 ## 启动会话
 
-`moai cc` 启动一个 Claude Code 会话，`moai glm` 在 z.ai GLM 上启动一个。启动选项见[会话](/setup/sessions/)，第一个会话的顺序见[首次运行](/start/first-run/)。
+`moai cc` 启动一个 Claude Code 会话，`moai glm` 在 z.ai GLM 上启动一个。启动选项见[会话](/zh/setup/sessions/)，第一个会话的顺序见[首次运行](/zh/start/first-run/)。

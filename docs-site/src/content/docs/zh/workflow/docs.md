@@ -30,4 +30,4 @@ SPEC 可以带一段面向用户的 `## Docs` 小节：写给项目读者的文�
 
 ## 接下来
 
-[Spec and TDD](/workflow/spec-and-tdd/) 讲 SPEC 怎么写；[Project setup](/workflow/project-setup/) 记录这项工作周围卡片和笔记使用的语言。
+[Spec and TDD](/zh/workflow/spec-and-tdd/) 讲 SPEC 怎么写；[Project setup](/zh/workflow/project-setup/) 记录这项工作周围卡片和笔记使用的语言。

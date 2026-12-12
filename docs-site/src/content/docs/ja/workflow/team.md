@@ -54,4 +54,4 @@ moai cc -a   # レーン 1 つ; もっと上げるなら繰り返す
 
 ## 次は
 
-[Cards](/workflow/cards/) はディスパッチが手渡すものであり、[Review and merge](/workflow/review-and-merge/) は、レーンが提出した後にリーダーが回すレビューの往復です。
+[Cards](/ja/workflow/cards/) はディスパッチが手渡すものであり、[Review and merge](/ja/workflow/review-and-merge/) は、レーンが提出した後にリーダーが回すレビューの往復です。

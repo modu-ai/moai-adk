@@ -18,7 +18,7 @@ MoAI는 Claude Code 안에서 계획 → 구현 → 진짜 검증 → 독립 리
 
 - `tools` — 인터뷰가 확인한 언어와 도구 사실.
 - `work_flow` — 프로젝트가 도는 작업 흐름. **통합 브랜치**(끝난 변경이 모두 합류하는 로컬 브랜치, 기본값 `NeXT`)를 포함합니다.
-- `shared_files` — 카드 둘 이상이 쓰고 싶어 할 수 있는 파일. 카드 write scope에 넣지 않고 **라인 리스**(파일의 특정 줄에 대한 짧은 임차, `moai card line-lease`)로만 씁니다([Cards](/workflow/cards/) 참고).
+- `shared_files` — 카드 둘 이상이 쓰고 싶어 할 수 있는 파일. 카드 write scope에 넣지 않고 **라인 리스**(파일의 특정 줄에 대한 짧은 임차, `moai card line-lease`)로만 씁니다([Cards](/ko/workflow/cards/) 참고).
 - `forbidden_paths` — 세션 도구가 만지면 안 되는 경로 패턴(다음 절).
 
 ## forbidden_paths
@@ -56,4 +56,4 @@ manifest는 프로젝트를 마지막으로 적용한 빌드도 기록합니다.
 
 ## 다음은
 
-일상 사용은 다른 workflow 페이지에 있습니다: 로컬 카드 장부는 [Cards](/workflow/cards/), 변경 검증은 [Checks](/workflow/verify/), SPEC이 프로젝트 문서에 갚아야 하는 것은 [Documentation](/workflow/docs/)입니다.
+일상 사용은 다른 workflow 페이지에 있습니다: 로컬 카드 장부는 [Cards](/ko/workflow/cards/), 변경 검증은 [Checks](/ko/workflow/verify/), SPEC이 프로젝트 문서에 갚아야 하는 것은 [Documentation](/ko/workflow/docs/)입니다.

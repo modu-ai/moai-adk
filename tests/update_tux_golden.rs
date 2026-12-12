@@ -1335,7 +1335,7 @@ fn the_tidy_rows_name_the_home_scope_and_each_candidate_its_project() {
     v["tidy"] = serde_json::json!({
         "items": [
             {"path": "reports/mo.ai.kr/2026-11-20.md", "action": "archive", "bytes": 1200},
-            {"path": "reports/modusaju.com/2026-11-21.md", "action": "archive", "bytes": 800},
+            {"path": "reports/other-site.example/2026-11-21.md", "action": "archive", "bytes": 800},
             {"path": "logs/old.log", "action": "keep", "bytes": 10},
         ],
         "digest": "sha256:0",
@@ -1358,7 +1358,7 @@ fn the_tidy_rows_name_the_home_scope_and_each_candidate_its_project() {
             .unwrap_or_else(|| panic!("{lang:?}: no tidy row: {text}"));
         assert!(tidy_row.contains(scope), "{lang:?}: {tidy_row}");
         // REQ-8: each report candidate's row names the project its file belongs to.
-        for project in ["mo.ai.kr", "modusaju.com"] {
+        for project in ["mo.ai.kr", "other-site.example"] {
             let line = text
                 .lines()
                 .find(|l| l.contains(&format!("reports/{project}/")))

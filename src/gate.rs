@@ -239,7 +239,9 @@ const MANIFEST: &str = "skills/moai/references/source-manifest.json";
 /// `src/forge/audit_status.rs`, `src/forge/transport.rs`), hooks (`src/hook*.rs`,
 /// `src/go_hooks.rs`), the gate's tip judgment (`src/flow.rs`), the landing code that refuses a
 /// head and moves the integration branch (`src/card/land.rs`, `src/card/landed.rs` and
-/// `src/card/land/`; one prefix, `src/card/land`, covers the three) and the worktree secret-copy
+/// `src/card/land/`; one prefix, `src/card/land`, covers the three), the other card code that
+/// decides what may land or deletes, moves and pushes (nineteen more `src/card/` prefixes, named
+/// in [`FLOOR_CLASSES`]; every other `src/card` file is judged by its change) and the worktree secret-copy
 /// rule (`src/worktree_include.rs` and the file that module reads; that file's name is joined
 /// at compile time because `tests/worktree_include_guard.rs` lets only that module spell it).
 /// The files that judge a pull request are here too, one entry per entry of
@@ -286,6 +288,49 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     ("src/ops/gate", FloorClass::Gates),
     ("src/flow.rs", FloorClass::Gates),
     ("src/card/land", FloorClass::Gates),
+    // The rest of the card code that decides what may land, file by file
+    // (SPEC-20261212-card-gate-floor): each entry is a prefix, so `ci_check` covers
+    // `ci_check_os.rs` and `guard` covers `guard/`. The files left off the floor are listed with
+    // a reason in the `card_floor_walk` tests at the end of this file, which fail for a
+    // `src/card` file on neither list.
+    // Gates: the ref-transaction guard on the integration branch, the READY check result, the
+    // hand-in, the verdict event, the author, reviewer and lander roles, `card review` and the
+    // route that lands a low tier head on its check result, the reservation fence, the closing
+    // transaction, the ledger-against-branch comparison, the SPEC link and its approval gate,
+    // the card check on Actions and the proofs that take over or correct a reservation.
+    ("src/card/guard", FloorClass::Gates),
+    ("src/card/ready_receipt", FloorClass::Gates),
+    ("src/card/submit", FloorClass::Gates),
+    ("src/card/verdict", FloorClass::Gates),
+    ("src/card/roles", FloorClass::Gates),
+    ("src/card/auditor_candidates", FloorClass::Gates),
+    ("src/card/work", FloorClass::Gates),
+    ("src/card/dispatch", FloorClass::Gates),
+    ("src/card/finish", FloorClass::Gates),
+    ("src/card/drift", FloorClass::Gates),
+    ("src/card/spec_link", FloorClass::Gates),
+    ("src/card/ci_check", FloorClass::Gates),
+    ("src/card/early_reclaim", FloorClass::Gates),
+    ("src/card/adopt", FloorClass::Gates),
+    ("src/card/repair", FloorClass::Gates),
+    // Release: pushes the integration branch to its remote after a landing.
+    ("src/card/remote_copy", FloorClass::Release),
+    // UserFiles: removes worktrees and branches, moves the files of a checked out worktree and
+    // commits what a gone holder left uncommitted.
+    ("src/card/cleanup", FloorClass::UserFiles),
+    ("src/card/follow", FloorClass::UserFiles),
+    ("src/card/rescue", FloorClass::UserFiles),
+    // The transactions those card files call and the git core of a landing
+    // (SPEC-20261212-ledger-gate-floor), all Gates. The whole `src/ledger/` folder is one entry:
+    // 16 of its 19 files hold the reservation fence, the take-over, the close, the landing
+    // record, the verdict author rules, the card state triggers or the replacement of the ledger
+    // file, and a ledger file added later is on the floor without a new line. `src/ops/card.rs`
+    // and `src/scope.rs` are spelled out so that `src/ops/card_*.rs` and `src/scopes.rs` stay
+    // off the floor.
+    ("src/ledger/", FloorClass::Gates),
+    ("src/ops/card.rs", FloorClass::Gates),
+    ("src/scope.rs", FloorClass::Gates),
+    ("src/landcore", FloorClass::Gates),
     ("src/check_guard", FloorClass::Gates),
     ("src/hook", FloorClass::Secrets),
     ("src/ops/hook", FloorClass::Secrets),
@@ -2221,6 +2266,118 @@ mod tests {
                 parse_local_check_evidence(&dropped.join(" ")),
                 None,
                 "{key}"
+            );
+        }
+    }
+}
+
+/// SPEC-20261212-card-gate-floor REQ-8: every file under `src/card` is on the tier 2 floor or on
+/// the list below of the files that stay off it, each with why. A file added later therefore
+/// cannot stay off the floor by being unnoticed: the walk fails until someone reads what it
+/// writes, deletes, pushes or lets land and puts it on one list.
+#[cfg(test)]
+mod card_floor_walk {
+    use super::on_floor;
+    use std::path::{Path, PathBuf};
+
+    /// The files under `src/card` that stay off the floor. They read, advise, word a message or
+    /// compose commands whose own gates are on the floor, and decide nothing that may land. A
+    /// file moves onto the floor by one `FLOOR_CLASSES` entry and the removal of its line here.
+    const OFF: &[(&str, &str)] = &[
+        (
+            "base_failures.rs",
+            "reads a log and words a message; decides nothing",
+        ),
+        (
+            "command.rs",
+            "the command line shape; every gate it calls is on the floor",
+        ),
+        ("export_db.rs", "read-only export"),
+        ("export_dir.rs", "read-only export"),
+        ("export_format.rs", "read-only export"),
+        ("hold_candidates.rs", "lists candidates; refuses nothing"),
+        ("inbox.rs", "reads notes for a session"),
+        ("input.rs", "parses command input"),
+        ("mod.rs", "module list"),
+        ("note_terms.rs", "a word list for note text"),
+        ("offer.rs", "words an offer"),
+        ("orchestrate.rs", "reads the ledger to say what comes next"),
+        (
+            "overlap.rs",
+            "advice about overlapping scopes; nothing refuses",
+        ),
+        ("precheck.rs", "reads the state before a take"),
+        ("query.rs", "read-only queries"),
+        (
+            "ready_leftovers.rs",
+            "the leftovers line of a hand-back note",
+        ),
+        ("resume_pick.rs", "reads which card a session resumes"),
+        ("similar.rs", "finds similar cards; advice"),
+        (
+            "split.rs",
+            "composes reclaim, withdraw and finish; their gates stay",
+        ),
+        ("stale.rs", "reads staleness"),
+        ("stats.rs", "read-only counts"),
+        ("sweep.rs", "reads input; the rules are in the ledger"),
+        (
+            "take_scope.rs",
+            "where a take gets its scope; the fence is the dispatch code",
+        ),
+        ("timeline.rs", "read-only timeline"),
+        ("wait.rs", "waits for notes; writes nothing"),
+        ("wip_limit.rs", "a work cap; loosening it lands nothing"),
+    ];
+
+    fn rust_files_under(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+            .map(|e| e.expect("a directory entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                rust_files_under(&path, root, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let rel = path.strip_prefix(root).expect("under the manifest dir");
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+
+    #[test]
+    fn every_src_card_file_is_on_the_floor_or_on_the_named_off_list() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        rust_files_under(&root.join("src/card"), root, &mut files);
+        assert!(
+            files.len() > 40,
+            "the folder walk found the card files: {}",
+            files.len()
+        );
+        let off = |f: &str| OFF.iter().any(|(name, _)| format!("src/card/{name}") == f);
+        let unclassified: Vec<&String> = files.iter().filter(|f| !on_floor(f) && !off(f)).collect();
+        assert!(
+            unclassified.is_empty(),
+            "these src/card files are on neither the tier 2 floor nor the off list; read what each \
+             one writes, deletes, pushes or lets land and put it on one list: {unclassified:?}"
+        );
+    }
+
+    #[test]
+    fn the_off_list_names_existing_files_that_are_off_the_floor_with_a_reason() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (name, reason) in OFF {
+            let file = format!("src/card/{name}");
+            assert!(!reason.is_empty(), "`{file}` needs a reason");
+            assert!(
+                root.join(&file).is_file(),
+                "the off list names `{file}`, which does not exist"
+            );
+            assert!(
+                !on_floor(&file),
+                "`{file}` is on the off list but also on the floor"
             );
         }
     }

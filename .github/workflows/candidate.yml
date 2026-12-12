@@ -17,6 +17,9 @@ on:
   push:
     branches:
       - "candidate/**"
+      # A landing gate branch is checked by land-gate.yml (SPEC-20261212-land-gate-ci); this run
+      # would only repeat the Linux check there.
+      - "!candidate/land-**"
 
 permissions:
   contents: read
@@ -81,6 +84,11 @@ jobs:
           python-version: "3.12"
       - name: Install PyYAML (the check set's own Python steps)
         run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+      # The `site` step of the check builds docs-site/ when the range changes it, with the Node
+      # major that docs-site/package.json requires (the same as release.yml).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
       - name: Install and verify ripgrep
         run: |
           if ! command -v rg >/dev/null 2>&1; then

@@ -108,17 +108,18 @@ fn test_paths_match_their_convention_and_not_its_neighbours() {
     assert!(!is_test_path("e2e/smoke.sh.bak", &declared));
 }
 
-/// Audit N1: a project uses the rows of its own languages and `common`. This repository's
-/// profile detects Python and Rust, so its SPEC templates under `templates/spec/` and Ruby or
+/// Audit N1: a project uses the rows of its own languages and `common`. The frozen profile of this repository
+/// detects Python and Rust, so its SPEC templates under `templates/spec/` and Ruby or
 /// JavaScript conventions are not test paths here; `tests/`, `*_test.py` and golden files are.
 #[test]
 fn this_repository_uses_only_its_own_languages() {
-    // A temporary project holding this repository's profile, byte for byte.
+    // A temporary project holding the profile this repository had when the rule was written
+    // (tests/fixtures/this-repository-profile.json, a frozen copy, byte for byte).
     let dir = tempfile::TempDir::new().unwrap();
     fs::create_dir_all(dir.path().join(".moai-cli")).unwrap();
     fs::write(
         dir.path().join(".moai-cli/project.yaml"),
-        include_str!("../.moai-cli/project.yaml"),
+        include_str!("fixtures/this-repository-profile.json"),
     )
     .unwrap();
     let here = TestPaths::for_project(dir.path());

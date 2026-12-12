@@ -1360,7 +1360,7 @@ fn candidate_runs_on_candidate_pushes_only_and_carries_the_contract_name() {
         .iter()
         .filter_map(Yaml::str)
         .collect();
-    assert_eq!(branches, ["candidate/**"]);
+    assert_eq!(branches, ["candidate/**", "!candidate/land-**"]);
     assert!(
         doc.get("concurrency").is_none() && candidate_job().get("concurrency").is_none(),
         "a newer push never cancels an older run"
@@ -1668,4 +1668,92 @@ fn candidate_os_runs_the_same_card_check_on_the_base_tree() {
 #[test]
 fn candidate_os_reads_the_range_from_the_branch_name() {
     check_range_step(&candidate_os_job(), "candidate/os-");
+}
+
+// --- the site build of the card check needs Node ---------------------------------------------
+
+/// The Node major `docs-site/package.json` requires, and the one the three workflows install.
+const SITE_NODE: &str = "24";
+
+/// REQ-6 of SPEC-20261212-site-build-in-card-check: a job that runs `check affected` installs a
+/// pinned Node of the major the site needs before that step, so the `site` step of the check
+/// never fails for a missing Node on the runner. Answers the problem, or `Ok`.
+fn node_before_check(file: &str, text: &str) -> Result<(), String> {
+    let (_, doc) = load(file, text)?;
+    let mut seen = 0;
+    for (name, job) in jobs(&doc) {
+        let all = steps(job);
+        let Some(check) = all
+            .iter()
+            .position(|s| script_of(s).contains("check affected"))
+        else {
+            continue;
+        };
+        seen += 1;
+        // The reader gives `node-version: 24` as an integer and `"24"` as a string: both are Node 24.
+        let major = |s: &Yaml| match at(s, &["with", "node-version"]) {
+            Some(Yaml::Int(n)) => Some(n.to_string()),
+            Some(other) => other.str().map(str::to_string),
+            None => None,
+        };
+        let ok = all[..check].iter().any(|s| {
+            word(s, &["uses"]).is_some_and(|u| u.starts_with("actions/setup-node@"))
+                && major(s).as_deref() == Some(SITE_NODE)
+        });
+        if !ok {
+            return Err(format!(
+                "{file}: job `{name}` runs `check affected` with no pinned setup-node of Node {SITE_NODE} before it"
+            ));
+        }
+    }
+    if seen == 0 {
+        return Err(format!("{file}: no job runs `check affected`"));
+    }
+    Ok(())
+}
+
+/// AC-4: the card check on Linux, the card check on macOS and Windows and the land gate each
+/// install Node before they run `check affected`.
+#[test]
+fn card_check_workflows_install_node() {
+    for file in [
+        ".github/workflows/candidate.yml",
+        ".github/workflows/candidate-os.yml",
+        ".github/workflows/land-gate.yml",
+    ] {
+        node_before_check(file, &repo_text(file)).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// AC-4 (mutants): a workflow without the step, with another major, or with the step after the
+/// check is refused.
+#[test]
+fn card_check_workflows_without_the_node_step_are_refused() {
+    let file = ".github/workflows/candidate.yml";
+    let text = repo_text(file);
+    let step = "      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0\n        with:\n          node-version: 24\n";
+    assert!(
+        text.contains(step),
+        "the real step is as the mutants expect"
+    );
+    assert_eq!(node_before_check(file, &text), Ok(()), "the real file");
+    let refused = |mutant: &str, case: &str| {
+        let why = node_before_check(file, mutant).expect_err(case);
+        assert!(
+            why.contains("no pinned setup-node of Node 24 before it"),
+            "{case}: refused for another reason: {why}"
+        );
+    };
+    refused(&text.replace(step, ""), "no step");
+    refused(
+        &text.replace("node-version: 24", "node-version: 22"),
+        "another major",
+    );
+    // The same step placed after the check step (the last step of the job) is too late.
+    let marker = "      - name: Card check receipt\n";
+    assert!(text.contains(marker), "the receipt step follows the check");
+    let moved = text
+        .replace(step, "")
+        .replace(marker, &format!("{step}{marker}"));
+    refused(&moved, "step after the check");
 }

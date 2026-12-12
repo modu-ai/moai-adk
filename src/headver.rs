@@ -97,11 +97,18 @@ pub fn version(head: u32, yearweek: u32, build: u32) -> String {
 /// The suffix every build that is not a release carries: `4.2650.0-dev+123`. A release has none.
 pub const DEV_SUFFIX: &str = "-dev";
 
-/// The development build version (SPEC-20261208-headver-build-week REQ-1):
-/// `{head}.{yearweek:04}.0-dev+{build}`. The third number is 0, like the first release of a
-/// week, and the counter that only goes up follows the `+`.
+/// The development build version with the third number 0 (SPEC-20261208-headver-build-week
+/// REQ-1): `{head}.{yearweek:04}.0-dev+{build}`, what a build made without `MOAI_DEV_SERIAL`
+/// reports.
 pub fn dev_version(head: u32, yearweek: u32, build: u32) -> String {
-    format!("{}{DEV_SUFFIX}+{build}", version(head, yearweek, 0))
+    dev_version_at(head, yearweek, 0, build)
+}
+
+/// The development build version (SPEC-20261212-dev-build-version REQ-1):
+/// `{head}.{yearweek:04}.{serial}-dev+{build}`, where `serial` is the next release number of the
+/// week, so the build ranks above the release before it and below the release it precedes.
+pub fn dev_version_at(head: u32, yearweek: u32, serial: u32, build: u32) -> String {
+    format!("{}{DEV_SUFFIX}+{build}", version(head, yearweek, serial))
 }
 
 /// Whether `version` is a development build, in the form of this module (`4.2650.0-dev+123`) or
@@ -140,7 +147,7 @@ pub fn build(
     local: Option<u32>,
     package: &str,
 ) -> Result<Build, String> {
-    build_numbered(head_text, epoch_secs, local, None, package)
+    build_numbered(head_text, epoch_secs, local, None, None, package)
 }
 
 /// [`build`] with a CI build number too (`MOAI_BUILD_NUMBER`, SPEC-20261117-headver-ci-number):
@@ -151,6 +158,7 @@ pub fn build_numbered(
     epoch_secs: i64,
     local: Option<u32>,
     ci: Option<u32>,
+    serial: Option<u32>,
     package: &str,
 ) -> Result<Build, String> {
     let head_text = head_text.ok_or_else(|| {
@@ -175,7 +183,7 @@ pub fn build_numbered(
         ),
     };
     Ok(Build {
-        version: dev_version(head, yearweek(y, m, d), number),
+        version: dev_version_at(head, yearweek(y, m, d), serial.unwrap_or(0), number),
         note: format!(
             "{kind}, built {y:04}-{m:02}-{d:02} UTC (ISO week {week_year}-W{week:02}), \
              package {package}"
@@ -227,6 +235,7 @@ pub fn release_build(
     release: &str,
     local: Option<u32>,
     ci: Option<u32>,
+    dev_serial: Option<u32>,
     package: &str,
 ) -> Result<Build, String> {
     let head_text = head_text.ok_or_else(|| {
@@ -236,6 +245,8 @@ pub fn release_build(
     for (set, name) in [
         (local.is_some(), "MOAI_LOCAL_BUILD"),
         (ci.is_some(), "MOAI_BUILD_NUMBER"),
+        // SPEC-20261212-dev-build-version REQ-2: a release takes its serial from its version.
+        (dev_serial.is_some(), "MOAI_DEV_SERIAL"),
     ] {
         if set {
             return Err(format!(
@@ -475,16 +486,16 @@ mod tests {
     #[test]
     fn a_ci_build_names_its_number_and_two_sources_are_refused() {
         let t = 1_794_873_600 + 8 * 3600;
-        let ci = build_numbered(Some("4\n"), t, None, Some(812), "2026.11.0-rc.1").unwrap();
+        let ci = build_numbered(Some("4\n"), t, None, Some(812), None, "2026.11.0-rc.1").unwrap();
         assert_eq!(ci.version, "4.2647.0-dev+812");
         assert_eq!(
             ci.note,
             "CI build 812 (MOAI_BUILD_NUMBER), built 2026-11-17 UTC (ISO week 2026-W47), \
              package 2026.11.0-rc.1"
         );
-        let local = build_numbered(Some("4"), t, Some(5), None, "p").unwrap();
+        let local = build_numbered(Some("4"), t, Some(5), None, None, "p").unwrap();
         assert_eq!(local, build(Some("4"), t, Some(5), "p").unwrap());
-        let both = build_numbered(Some("4"), t, Some(5), Some(812), "p").unwrap_err();
+        let both = build_numbered(Some("4"), t, Some(5), Some(812), None, "p").unwrap_err();
         assert!(
             both.contains("MOAI_LOCAL_BUILD") && both.contains("MOAI_BUILD_NUMBER"),
             "{both}"
@@ -501,7 +512,7 @@ mod tests {
             (None, Some(7), "4.2647.0-dev+7"),
             (None, None, "4.2647.0-dev+0"),
         ] {
-            let b = build_numbered(Some("4"), t, local, ci, "p").unwrap();
+            let b = build_numbered(Some("4"), t, local, ci, None, "p").unwrap();
             assert_eq!(b.version, want);
             assert!(is_dev(&b.version), "{}", b.version);
             assert!(!b.note.starts_with("release build"), "{}", b.note);
@@ -511,6 +522,67 @@ mod tests {
             dev_version(4, 2650, 4_294_967_295),
             "4.2650.0-dev+4294967295"
         );
+    }
+
+    /// SPEC-20261212-dev-build-version REQ-1: a development build carries the third number it is
+    /// given (`MOAI_DEV_SERIAL`), 0 when none is given.
+    #[test]
+    fn a_development_build_carries_the_serial_it_is_given() {
+        // 2026-12-08 is in week 2650.
+        let t = 1_796_713_200;
+        let with = build_numbered(Some("4"), t, Some(1), None, Some(1), "p").unwrap();
+        assert_eq!(with.version, "4.2650.1-dev+1");
+        let without = build_numbered(Some("4"), t, Some(7), None, None, "p").unwrap();
+        assert_eq!(without.version, "4.2650.0-dev+7");
+        let zero = build_numbered(Some("4"), t, Some(7), None, Some(0), "p").unwrap();
+        assert_eq!(zero.version, "4.2650.0-dev+7");
+        let ci = build_numbered(Some("4"), t, None, Some(9), Some(3), "p").unwrap();
+        assert_eq!(ci.version, "4.2650.3-dev+9");
+        assert_eq!(dev_version_at(4, 2650, 2, 5), "4.2650.2-dev+5");
+        assert_eq!(dev_version_at(4, 2650, 0, 5), dev_version(4, 2650, 5));
+    }
+
+    /// A release build takes its serial from its version: `MOAI_DEV_SERIAL` with it stops the build.
+    #[test]
+    fn a_release_build_refuses_a_dev_serial() {
+        let t = 1_796_713_200;
+        let err = release_build(Some("4"), t, "4.2650.1", None, None, Some(1), "p").unwrap_err();
+        assert!(
+            err.contains("MOAI_RELEASE_VERSION") && err.contains("MOAI_DEV_SERIAL"),
+            "{err}"
+        );
+        assert!(release_build(Some("4"), t, "4.2650.1", None, None, None, "p").is_ok());
+    }
+
+    /// SPEC-20261212-dev-build-version REQ-11: the order of a release and the development builds
+    /// that precede it, one week after the other.
+    #[test]
+    fn a_development_build_ranks_between_the_releases_around_its_serial() {
+        let ordered = [
+            "4.2650.0",
+            "4.2650.1-dev+1",
+            "4.2650.1-dev+2",
+            "4.2650.1",
+            "4.2651.0-dev+1",
+        ];
+        for pair in ordered.windows(2) {
+            assert!(
+                is_newer(pair[1], pair[0]),
+                "{} is not above {}",
+                pair[1],
+                pair[0]
+            );
+            assert!(
+                !is_newer(pair[0], pair[1]),
+                "{} is above {}",
+                pair[0],
+                pair[1]
+            );
+        }
+        // The builds before this change (serial 0) stay below the release of the same week.
+        assert!(is_newer("4.2650.0", "4.2650.0-dev+128"));
+        assert!(is_newer("4.2650.1-dev+1", "4.2650.0-dev+128"));
+        assert!(is_dev("4.2650.1-dev+1") && !is_dev("4.2650.1"));
     }
 
     /// `is_dev` reads both dev forms and nothing else; `dev_number` is the build number of either.
@@ -548,19 +620,28 @@ mod tests {
     #[test]
     fn a_release_build_reports_its_version_without_a_suffix() {
         let t = 1_794_873_600 + 8 * 3600; // 2026-11-17, ISO week 2026-W47
-        let r = release_build(Some("4\n"), t, "4.2649.0", None, None, "2026.11.0-rc.1").unwrap();
+        let r = release_build(
+            Some("4\n"),
+            t,
+            "4.2649.0",
+            None,
+            None,
+            None,
+            "2026.11.0-rc.1",
+        )
+        .unwrap();
         assert_eq!(r.version, "4.2649.0");
         assert_eq!(
             r.note,
             "release build 0 (MOAI_RELEASE_VERSION), built 2026-11-17 UTC (ISO week 2026-W47), \
              package 2026.11.0-rc.1"
         );
-        let second = release_build(Some("4"), t, "4.2653.12", None, None, "p").unwrap();
+        let second = release_build(Some("4"), t, "4.2653.12", None, None, None, "p").unwrap();
         assert_eq!(second.version, "4.2653.12");
         assert!(second
             .note
             .starts_with("release build 12 (MOAI_RELEASE_VERSION), built "));
-        let last = release_build(Some("4"), t, "4.2649.4294967295", None, None, "p").unwrap();
+        let last = release_build(Some("4"), t, "4.2649.4294967295", None, None, None, "p").unwrap();
         assert_eq!(last.version, "4.2649.4294967295");
     }
 
@@ -589,17 +670,17 @@ mod tests {
             " 4.2649.0",         // nor a blank
             "",
         ] {
-            let err = release_build(Some("4"), t, bad, None, None, "p").unwrap_err();
+            let err = release_build(Some("4"), t, bad, None, None, None, "p").unwrap_err();
             assert!(err.starts_with("MOAI_RELEASE_VERSION="), "{bad:?}: {err}");
         }
-        let missing = release_build(None, t, "4.2649.0", None, None, "p").unwrap_err();
+        let missing = release_build(None, t, "4.2649.0", None, None, None, "p").unwrap_err();
         assert!(missing.starts_with("HEADVER missing"), "{missing}");
-        let local = release_build(Some("4"), t, "4.2649.0", Some(5), None, "p").unwrap_err();
+        let local = release_build(Some("4"), t, "4.2649.0", Some(5), None, None, "p").unwrap_err();
         assert!(
             local.contains("MOAI_RELEASE_VERSION") && local.contains("MOAI_LOCAL_BUILD"),
             "{local}"
         );
-        let ci = release_build(Some("4"), t, "4.2649.0", None, Some(5), "p").unwrap_err();
+        let ci = release_build(Some("4"), t, "4.2649.0", None, Some(5), None, "p").unwrap_err();
         assert!(
             ci.contains("MOAI_RELEASE_VERSION") && ci.contains("MOAI_BUILD_NUMBER"),
             "{ci}"

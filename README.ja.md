@@ -12,7 +12,9 @@
 
 </div>
 
-> **ステータス:** このリポジトリは Rust 世代（v4、コマンドは `moai`）です。初回の v4 リリースはまだ公開されておらず、今リリースされている世代は [`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x（最新リリース `v3.1.2`）です。v4 のバージョン形式は `4.<yearweek>.<n>`（HeadVer）です。
+> **ステータス:** このリポジトリは Rust 世代（v4、コマンドは `moai`）です。既定ブランチ [`main`](https://github.com/modu-ai/moai-adk/tree/main) が v4 を保持しており、初回の v4 リリースは `4.2650.0` です。Go 世代（3.x）は [`v3.*` リリースタグ](https://github.com/modu-ai/moai-adk/tags)で引き続き入手できます（最新リリース `v3.1.2`）。v4 のバージョン形式は `4.<yearweek>.<n>`（HeadVer）です。
+
+> **v3 から移行しますか？** v3 の `moai update` では v4 になりません。[インストール](#インストール)の 1 行コマンド（`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`、Windows は `irm https://adk.mo.ai.kr/install.ps1 | iex`）で v4 を新規にインストールして移行します。PATH で最初の `moai` が v3 のとき、インストーラーはそのファイルを表示し、実行中の v3 を SIGTERM で止めて `moai.v3-backup-<UTC>` に名前を変えてよいか先に確認します。Go 世代の `~/.moai` をバックアップへ移す前にも、もう一度確認します。何も削除せず、各手順を元に戻すコマンドを表示します。確認できる端末がなく `--yes` もないときは、何も移動しません。そのあと `moai update` が MoAI のスキルとエージェントをインストールします。インストーラーが代わりに実行するかも尋ねます。詳細: [v3.x から v4.x への移行](https://adk.mo.ai.kr/ja/start/migrate-from-go/)。
 
 ## これができること
 
@@ -36,7 +38,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 インストーラーは最新のリリース（`--version` で指定したリリース）を探し、プラットフォーム用のアーカイブ（`moai-<target>.tar.xz`、Windows は `.zip`）とその `.sha256` を取得します。チェックサムがない、または一致しないときは、何かを書き込む前に停止します。PATH やシェルのプロファイルを勝手に書き換えることはなく、追加すべき 1 行を表示して終わります。スクリプトの動作と受け付けるオプションの詳細は、[install/README.md](install/README.md) にあります。
 
-初回の v4 リリースはまだ準備中のため、サイトが配布しているインストーラーは現時点では Go 版のものです。つまり、この 1 行で今日インストールされるのは Go 3.x です。v4 を今試すには、バイナリをソースからビルドしてください（[CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)）。
+サイトが配布しているのは Rust 版のインストーラーなので、この 1 行で v4 がインストールされます。バイナリをソースから自分でビルドする場合は [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source) を参照してください。
 
 ### このマシンにすでに v3 がある場合
 
@@ -79,7 +81,7 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 - **1 カードにつき 1 セッション。** 設計は SPEC が持ち、状態はカードとそのノートが持ちます。
 - **確認していないことは主張しない。** チェックを「通過」と数えるのは、そのコマンドを実行し、出力を読んだときだけです。
 - **独立したレビュー。** 書き手ではないセッションが、対象の head コミットそのものをレビューして判定を記録します。変更がランディングされるのは、チェック結果と合格の判定がそろったときだけです。
-- **GitHub はリリースのためだけ。** プルリクエストと CI があるのはリリースのときだけです。リリースブランチ `release/v{head}.{yearweek}.{n}` が 1 つ、Linux・macOS・Windows でテストとビルドを行う CI が 1 回、そして `v4` へのリリースプルリクエストが 1 つです。
+- **GitHub はリリースのためだけ。** プルリクエストと CI があるのはリリースのときだけです。リリースブランチ `release/v{head}.{yearweek}.{n}` が 1 つ、Linux・macOS・Windows でテストとビルドを行う CI が 1 回、そして `main` へのリリースプルリクエストが 1 つです。
 
 ホストが読み込むワークフローの本文は [skills/moai/](skills/moai/SKILL.md) にあります。
 
@@ -97,7 +99,7 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 
 ## ステータスと互換性
 
-| 項目 | v4（Rust） | Go 3.x（`main` ブランチ） |
+| 項目 | v4（Rust、`main` ブランチ） | Go 3.x（`v3.*` リリースタグ） |
 | --- | --- | --- |
 | 言語 | Rust | Go |
 | コマンド | `moai` | `moai` |
@@ -107,7 +109,7 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 
 2 つの世代は互いを更新しません。どちらも `.moai` という名前のフォルダーを使うことがあるため、v4 はそこを変更する前に中のマーカーファイルを読み、どちらのものかを判別します。コマンド名はどちらも `moai` で、`moai --version` で見分けられます。v4 の 1 行目は `(rust)` で終わり、HeadVer のビルド番号が入ります。開発ビルドなら、たとえば `moai 4.2650.0-dev+110 (rust)` のようになります。
 
-バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.0-dev+<build>` で、同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
+バージョンは [HeadVer](https://github.com/line/headver) に従います。`4` は世代、`<yearweek>` はビルド日の ISO 週です（`2650` は 2026 年の第 50 週）。開発ビルドは `4.<yearweek>.<serial>-dev+<build>` で、`<serial>` はその週の次のリリース番号（まだなければ 0）です。同じ週のリリースは `.0` から番号を付け、それぞれ `release/v4.<yearweek>.<n>` ブランチから作られます。Cargo パッケージのバージョンは `4.0.0` で、`moai --version` の 2 行目に表示されます。
 
 **対応プラットフォーム:** Apple silicon の macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）、Windows x86_64（`x86_64-pc-windows-msvc`）です。Intel macOS と Linux arm64 は対応しておらず、インストールスクリプトは "Unsupported platform" というメッセージを出して停止します。CI が動くのはリリースのときだけで、そのときは 3 つのプラットフォームすべてでテストとビルドを行います。対象とするホストは Claude Code です。これは目標であって、サポートの保証ではありません。
 
@@ -123,13 +125,13 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 - ホスト: Claude Code、および同じランチャーで使う z.ai GLM
 - プラットフォーム: macOS arm64、Linux x86_64、Windows x86_64
 - 作業台帳: ローカルカード（`moai card`）
-- リリース: ブランチ `release/v{head}.{yearweek}.{n}` が 1 つと、`v4` へのプルリクエストが 1 つ。マージゲートは `moai/audit` のコミットステータスです
-- 前の世代: `main` ブランチの Go 版 `moai` 3.x
+- リリース: ブランチ `release/v{head}.{yearweek}.{n}` が 1 つと、`main` へのプルリクエストが 1 つ。マージゲートは `moai/audit` のコミットステータスです
+- 前の世代: Go 版 `moai` 3.x（`v3.*` リリースタグで提供）
 - Web サイト: https://adk.mo.ai.kr
 
 ## よくある質問
 
-**今日使えますか？** v4 を今動かすには、バイナリをソースからビルドします。または、[`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x を使います。初回の v4 リリースはまだ公開されていません（冒頭の *ステータス* を参照）。粗い部分はまだあると考えて、見つけたらぜひ報告してください。
+**今日使えますか？** はい。*インストール* の 1 行で v4 をインストールするか、バイナリをソースからビルドします。Go 3.x は `v3.*` リリースタグで引き続き入手できます（冒頭の *ステータス* を参照）。粗い部分はまだあると考えて、見つけたらぜひ報告してください。
 
 **どのホストが必要ですか？** 自分でインストールする Claude Code です。z.ai GLM は、同じランチャーで `moai glm` を使って動かします（*インストール* を参照）。
 

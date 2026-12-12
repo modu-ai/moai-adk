@@ -13,7 +13,7 @@
 //!   key leaves it on; a key that is not a boolean counts as off, never as on; an absent
 //!   file leaves it on).
 //! - Local development builds (D-4, REQ-5): every non-release build's version ends in
-//!   `-dev` (`<head>.<yearweek>.0-dev+<build>`, `headver::build_numbered`, the local build
+//!   `-dev` (`<head>.<yearweek>.<serial>-dev+<build>`, `headver::build_numbered`, the local build
 //!   counter included; the earlier `<head>.<yearweek>.<build>-dev` too), so a `-dev`
 //!   running build never schedules a check, a `-dev` installed build is never updated, and
 //!   a check that sees a non-empty `MOAI_LOCAL_BUILD` in its environment downloads nothing
@@ -132,7 +132,7 @@ pub fn should_check(home: &Path) -> bool {
 
 /// The gate the running `moai` applies before it schedules a child (REQ-5): a development
 /// build of the running binary never schedules anything. Every non-release build ends in
-/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.0-dev+
+/// `-dev` (`headver::build_numbered`), the local build counter included: `<head>.<yearweek>.<serial>-dev+
 /// <build>`, or the earlier `<head>.<yearweek>.<build>-dev`.
 pub fn running_build_is_dev() -> bool {
     moai_cli::headver::is_dev(moai_cli::BUILD_VERSION)
@@ -423,8 +423,10 @@ fn newest_of_channel(
 
 /// Whether a release tag's version may name an install folder and a link target
 /// (SPEC-20261207-auto-update-version-guard REQ-1): `<head>.<yearweek>.<build>` with an
-/// optional `-dev` (and, only when the third number is `0`, the build number of the development
-/// form after `-dev`, `+<build>`, 1-9 digits; SPEC-20261208-headver-build-week REQ-12), digits only: head 1-4 digits, yearweek
+/// optional `-dev` (and, for the development form, its build number after `-dev`, `+<build>`,
+/// 1-9 digits, on a third number that is `0` or has no leading zero: that number is the next
+/// release number of the week, SPEC-20261208-headver-build-week REQ-12 and
+/// SPEC-20261212-dev-build-version REQ-12), digits only: head 1-4 digits, yearweek
 /// 4 digits whose week is 1-53, build 1-9 digits. Anything else — a path character, a space,
 /// another suffix, a `+` part on anything but `-dev`, the earlier `YYYY.M.P[-rc.N]` scheme — is
 /// refused, so a tag never reaches a path or a link target.
@@ -432,9 +434,15 @@ fn version_allowed(version: &str) -> bool {
     let digits = |s: &str, min: usize, max: usize| {
         (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
     };
+    // The third number of a development build is `0` or has no leading zero.
+    let plain_third = |core: &str| {
+        core.rsplit('.')
+            .next()
+            .is_some_and(|third| third == "0" || !third.starts_with('0'))
+    };
     let core = match version.split_once('+') {
         Some((numbers, plus)) => match numbers.strip_suffix("-dev") {
-            Some(core) if digits(plus, 1, 9) && core.ends_with(".0") => core,
+            Some(core) if digits(plus, 1, 9) && plain_third(core) => core,
             _ => return false,
         },
         None => version.strip_suffix("-dev").unwrap_or(version),
@@ -1007,6 +1015,11 @@ mod guard_tests {
             "4.2650.0-dev+123",
             "4.2650.0-dev+0",
             "4.2650.0-dev+123456789",
+            // SPEC-20261212-dev-build-version REQ-12: a development build of the next release.
+            "4.2650.1-dev+1",
+            "4.2651.0-dev+1",
+            "4.2650.5-dev+3",
+            "4.2650.12-dev+0",
             "0.2601.1",
             "9999.2653.999999999",
         ] {
@@ -1033,11 +1046,9 @@ mod guard_tests {
             "4.2650.0+123",
             "4.2650.0-dev+",
             "4.2650.0-dev+x",
-            // The development form's third number is 0: any other would rank above releases of
-            // the week, and a `+` part was refused for it before (REQ-12).
-            "4.2650.5-dev+3",
-            "4.2650.12-dev+0",
+            // The development form's third number is `0` or has no leading zero.
             "4.2650.00-dev+1",
+            "4.2650.01-dev+1",
             "4.2650.0-dev+1+2",
             "4.2650.0-dev+1234567890",
             "4.2650.0-dev+1/..",

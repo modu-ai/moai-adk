@@ -14,7 +14,9 @@ MoAI ADK is an open-source development kit that runs one workflow (read → plan
 
 </div>
 
-> **Status:** This repository holds the Rust generation (v4, command `moai`). The first v4 release is not yet published; the released generation today is Go 3.x on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
+> **Status:** This repository holds the Rust generation (v4, command `moai`) on its default branch, [`main`](https://github.com/modu-ai/moai-adk/tree/main). The first v4 release is `4.2650.0`; the Go generation (3.x) stays available as the [`v3.*` release tags](https://github.com/modu-ai/moai-adk/tags) (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
+
+> **Coming from v3?** A v3 `moai update` does not bring v4: you move by installing v4 fresh, with the one-liner under [Install](#install) (`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`, on Windows `irm https://adk.mo.ai.kr/install.ps1 | iex`). If the first `moai` on your PATH is v3, the installer shows it and asks before it stops a running v3 (SIGTERM) and renames it to `moai.v3-backup-<UTC>`, then asks again before it moves the Go-generation `~/.moai` into a backup. It deletes nothing and prints the command that undoes each step; with no terminal to ask at and no `--yes`, it moves nothing. After that, `moai update` installs the MoAI skill and agents, and the installer offers to run it for you. Details: [Migrate from v3.x to v4.x](https://adk.mo.ai.kr/start/migrate-from-go/).
 
 ## What it does for you
 
@@ -38,7 +40,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 The installer picks the newest release, or the one you name with `--version`, downloads the archive for your platform (`moai-<target>.tar.xz`, `.zip` on Windows) with its `.sha256`, and stops before writing anything if the checksum is missing or different. It never edits your PATH or shell profiles; it prints the line to add. What the scripts do and which options they take is in [install/README.md](install/README.md).
 
-Until the first v4 release ships, the site serves the Go edition's installer, so this one-liner installs Go 3.x today; to run v4 now, build the binary from source ([CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)).
+The site serves the Rust edition's installer, so this one-liner installs v4; to build the binary from source instead, see [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source).
 
 ### If this machine already has v3
 
@@ -81,7 +83,7 @@ The installers are tested against a temporary home folder and a local test relea
 - **One card, one session.** The SPEC is the design; the card and its notes are the state.
 - **No unobserved claims.** A check counts as passed only when its command ran and its output was read.
 - **Independent review.** A session other than the author reviews the exact head commit and records a verdict. A change lands only with its check results and a passing verdict.
-- **GitHub only for a release.** Pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `v4`.
+- **GitHub only for a release.** Pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`.
 
 The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
 
@@ -99,7 +101,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 
 ## Status and compatibility
 
-| Item | v4 (Rust) | Go 3.x (`main` branch) |
+| Item | v4 (Rust, `main` branch) | Go 3.x (`v3.*` release tags) |
 | --- | --- | --- |
 | Language | Rust | Go |
 | Command | `moai` | `moai` |
@@ -109,7 +111,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 
 The two generations do not update each other. Both can use a folder named `.moai`, so v4 reads the marker files in it to tell whose it is before it changes anything there. Both commands are called `moai`; `moai --version` tells them apart: the first line of v4 ends with `(rust)` and carries the HeadVer build, for example `moai 4.2650.0-dev+110 (rust)` for a development build.
 
-Versions follow [HeadVer](https://github.com/line/headver). `4` is the generation and `<yearweek>` is the ISO week of the build (`2650` is week 50 of 2026). A development build is `4.<yearweek>.0-dev+<build>`, and the releases of one week are numbered from `.0`, each from a branch `release/v4.<yearweek>.<n>`. The Cargo package version is `4.0.0`; the second line of `moai --version` names it.
+Versions follow [HeadVer](https://github.com/line/headver). `4` is the generation and `<yearweek>` is the ISO week of the build (`2650` is week 50 of 2026). A development build is `4.<yearweek>.<serial>-dev+<build>`, where `<serial>` is the next release number of that week (0 when none was made yet), and the releases of one week are numbered from `.0`, each from a branch `release/v4.<yearweek>.<n>`. The Cargo package version is `4.0.0`; the second line of `moai --version` names it.
 
 **Supported platforms:** macOS on Apple silicon (`aarch64-apple-darwin`), Linux x86_64 (`x86_64-unknown-linux-gnu`) and Windows x86_64 (`x86_64-pc-windows-msvc`). Intel macOS and Linux arm64 are not supported, and the install scripts stop with an "Unsupported platform" message. CI runs only for a release, and then it tests and builds all three. The target host is Claude Code; that is a target, not a support guarantee.
 
@@ -125,13 +127,13 @@ The project's documentation is the site https://adk.mo.ai.kr and its source, the
 - Host: Claude Code, and z.ai GLM through the same launcher
 - Platforms: macOS arm64, Linux x86_64, Windows x86_64
 - Work ledger: local cards (`moai card`)
-- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`, merge gate: the `moai/audit` commit status.
-- Previous generation: Go `moai` 3.x on the `main` branch
+- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `main`, merge gate: the `moai/audit` commit status.
+- Previous generation: Go `moai` 3.x, kept as the `v3.*` release tags
 - Website: https://adk.mo.ai.kr
 
 ## FAQ
 
-**Can I use it today?** Build the binary from source to run v4 now, or use Go 3.x from the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch — the first v4 release is not yet published (see *Status* at the top). Expect rough edges and report them.
+**Can I use it today?** Yes: install v4 with the one-liner under *Install*, or build the binary from source. Go 3.x stays available as the `v3.*` release tags (see *Status* at the top). Expect rough edges and report them.
 
 **Which host do I need?** Claude Code, which you install yourself; z.ai GLM runs through the same launcher with `moai glm` (see *Install*).
 

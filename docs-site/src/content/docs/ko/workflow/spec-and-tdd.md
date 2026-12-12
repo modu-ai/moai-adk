@@ -29,7 +29,7 @@ SPEC을 승인하는 것은 사용자의 세션 안 선택뿐입니다. 승인�
 
 ## take부터 close까지
 
-`moai spec take <SPEC-ID> [--card <card>]`가 SPEC 브랜치를 만들거나 옮겨 가며 다음 명령들 — 커밋 트레일러, 푸시, draft pull request — 을 출력하고, `--push`나 `--draft-pr`를 주기 전에는 아무것도 실행하지 않습니다. 카드 흐름에서 레인은 커밋만 합니다: 푸시하지 않고 pull request를 열지도 않습니다(v4의 pull request는 릴리스의 것 하나뿐, [Review and merge](/workflow/review-and-merge/) 참고). `moai spec list`와 `moai spec show <id>`는 읽기 전용입니다. 랜딩 뒤 `moai spec close <SPEC-ID>`가 SPEC을 완성합니다: approved 상태, 작업이 base에서 도달 가능, Result가 `moai spec check --closure` 통과 — 모든 AC가 `met`이거나 `withdrawn`; `--card <card> --generation <n>`을 함께 주면 `card done`으로 카드까지 닫습니다. Result는 기준마다 한 줄 — `- AC-<n>: met — <증거>` — 을 싣고, verify 명령이 돌지 않은 기준은 `not_run`이지 met이 아닙니다.
+`moai spec take <SPEC-ID> [--card <card>]`가 SPEC 브랜치를 만들거나 옮겨 가며 다음 명령들 — 커밋 트레일러, 푸시, draft pull request — 을 출력하고, `--push`나 `--draft-pr`를 주기 전에는 아무것도 실행하지 않습니다. 카드 흐름에서 레인은 커밋만 합니다: 푸시하지 않고 pull request를 열지도 않습니다(v4의 pull request는 릴리스의 것 하나뿐, [Review and merge](/ko/workflow/review-and-merge/) 참고). `moai spec list`와 `moai spec show <id>`는 읽기 전용입니다. 랜딩 뒤 `moai spec close <SPEC-ID>`가 SPEC을 완성합니다: approved 상태, 작업이 base에서 도달 가능, Result가 `moai spec check --closure` 통과 — 모든 AC가 `met`이거나 `withdrawn`; `--card <card> --generation <n>`을 함께 주면 `card done`으로 카드까지 닫습니다. Result는 기준마다 한 줄 — `- AC-<n>: met — <증거>` — 을 싣고, verify 명령이 돌지 않은 기준은 `not_run`이지 met이 아닙니다.
 
 ## TDD 잠금
 
@@ -41,4 +41,4 @@ SPEC을 승인하는 것은 사용자의 세션 안 선택뿐입니다. 승인�
 
 ## 다음은
 
-[Cards](/workflow/cards/)가 SPEC의 인수 기준을 장부로 옮기고, [Review and merge](/workflow/review-and-merge/)는 승인되고 구현된 SPEC을 그 기준으로 판정합니다.
+[Cards](/ko/workflow/cards/)가 SPEC의 인수 기준을 장부로 옮기고, [Review and merge](/ko/workflow/review-and-merge/)는 승인되고 구현된 SPEC을 그 기준으로 판정합니다.

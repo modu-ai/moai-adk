@@ -1208,6 +1208,67 @@
       "rejects": "a test file outside tests/fixtures that spells the earlier or the new state folder name and is not in the counted baseline, or spells one more often than its baseline count; a fresh project or HOME uses the resolvers (SPEC-20261122-state-folder-literal-scan)"
     },
     {
+      "id": "public-tree-rules",
+      "always": true,
+      "tests": [
+        "tests/public_tree_rules.rs::the_two_folders_are_not_tracked",
+        "tests/public_tree_rules.rs::the_two_folders_are_ignored_whole",
+        "tests/public_tree_rules.rs::no_tracked_text_holds_a_personal_path_or_another_project_name"
+      ],
+      "test_targets": [
+        "public_tree_rules"
+      ],
+      "rules": [
+        "tests/public_tree_rules.rs",
+        ".gitignore"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": ".moai/"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "Cargo"
+        },
+        {
+          "prefix": "README"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "docs-site/"
+        },
+        {
+          "prefix": "install/"
+        },
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "src/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "tests/"
+        },
+        {
+          "prefix": "tools/"
+        }
+      ],
+      "rejects": "a tracked file under the earlier project state folder or experiments/, a .gitignore that no longer lists either folder whole, or a tracked text that holds a personal home path or another project's name (SPEC-20261212-public-tree-tidy)"
+    },
+    {
       "id": "earlier-home-folder-mentions",
       "always": true,
       "tests": [
@@ -1531,7 +1592,7 @@
       ],
       "scope": [
         {
-          "prefix": ".moai-cli/project.yaml"
+          "prefix": "tests/fixtures/this-repository-profile.json"
         },
         {
           "prefix": "src/project_detect.rs"
@@ -1881,10 +1942,7 @@
       ],
       "scope": [
         {
-          "prefix": ".moai-cli/manifests"
-        },
-        {
-          "prefix": ".moai-cli/project.yaml"
+          "prefix": "tests/fixtures/legacy-asset-map.json"
         },
         {
           "prefix": ".moai/evals"
@@ -3658,6 +3716,51 @@
       "rejects": "a .gitignore edit that moves the root docs rule without the fixture test re-running on the merge tree"
     },
     {
+      "id": "reads-docs-site-repo-info",
+      "always": true,
+      "tests": [
+        "tests/docs_site_repo_info.rs::the_selector_skips_drafts_prereleases_and_foreign_tags",
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "docs_site_repo_info",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "docs-site/src/lib/repo-info.ts",
+        "tests/docs_site_repo_info.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "docs-site/src/lib/"
+        }
+      ],
+      "rejects": "a docs site header that reads the release marked latest, which stays v3, instead of the newest published moai-adk-v release from the release list (C-1021)"
+    },
+    {
+      "id": "reads-docs-site-links",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "docs_site_rules",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "tests/docs_site_rules.rs",
+        "docs-site/astro.config.mjs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "docs-site/src/content/docs"
+        }
+      ],
+      "rejects": "a translated documentation page (ko, ja, zh) that links to an English path or to a page its language does not have, which opens the English page for a reader who chose another language"
+    },
+    {
       "id": "reads-build-script-watch",
       "always": true,
       "tests": [
@@ -3820,6 +3923,28 @@
         }
       ],
       "rejects": "tools/local_check.sh changed without its Rust port, or the port's reads of the checked-in tree (tools/local_check.sh, Cargo.toml, src/ops) moved without this entry (SPEC-20261208-python-test-port)"
+    },
+    {
+      "id": "card-files-are-classified-for-the-floor",
+      "tests": [
+        "src/gate.rs::card_floor_walk::every_src_card_file_is_on_the_floor_or_on_the_named_off_list",
+        "src/gate.rs::card_floor_walk::the_off_list_names_existing_files_that_are_off_the_floor_with_a_reason"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib card_floor_walk::"
+      ],
+      "rules": [
+        "src/gate.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/card/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a src/card file that is on neither the tier 2 floor of src/gate.rs nor the named off list that says why it stays off (SPEC-20261212-card-gate-floor)"
     }
   ]
 }

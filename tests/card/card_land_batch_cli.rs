@@ -197,7 +197,7 @@ pub(crate) struct World {
     pub(crate) home: TempHome,
     pub(crate) project: PathBuf,
     p: String,
-    git_bin: PathBuf,
+    pub(crate) git_bin: PathBuf,
     pub(crate) scripts: tempfile::TempDir,
     c0: String,
     profile: std::cell::RefCell<Vec<u8>>,
@@ -214,7 +214,7 @@ impl World {
     }
 
     /// [`World::new`] with another profile: the cadence tests drive `full_set_every` through it.
-    fn with_profile(profile: &[u8]) -> Self {
+    pub(crate) fn with_profile(profile: &[u8]) -> Self {
         let w = World::bare(None, profile);
         w.register_leader(S_LEAD, true);
         w
@@ -345,7 +345,7 @@ impl World {
     /// only the cargo steps (`fmt`, `clippy`, `nextest`) are replaced by a script that logs its
     /// arguments and exits 0. The machine numbers are the debug-only roomy seam, so the real disk
     /// and memory never decide the outcome. Returns the file that logs the cargo calls.
-    fn fake_cargo(&self) -> PathBuf {
+    pub(crate) fn fake_cargo(&self) -> PathBuf {
         let bin = self.scripts.path().join("fakes");
         fs::create_dir_all(&bin).unwrap();
         let calls = self.scripts.path().join("cargo-calls.log");
@@ -404,7 +404,7 @@ impl World {
     }
 
     /// `card land-batch` of `cards` as the leader session with this program's own wide check.
-    fn batch_wide(&self, cards: &[(String, String)]) -> Value {
+    pub(crate) fn batch_wide(&self, cards: &[(String, String)]) -> Value {
         let args = wide_args(cards);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         result(&self.card(Some(S_LEAD), &args))
@@ -658,6 +658,20 @@ impl World {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
     }
 
+    /// Moves the integration tip one commit past the base: the new commit adds `path`. The lane
+    /// heads stay cut from the base, so each joins onto a tip that holds the file.
+    pub(crate) fn tip_adds(&self, path: &str, content: &str) -> String {
+        let commit = put_on(
+            &self.project,
+            &self.c0,
+            path,
+            content,
+            "add a file to the tip",
+        );
+        git(&self.project, &["update-ref", "refs/heads/integ", &commit]);
+        commit
+    }
+
     pub(crate) fn state(&self, card: &str) -> String {
         let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
         l.conn()
@@ -675,12 +689,12 @@ impl World {
 
     /// Three cards with their lane heads, each added and passed; `poison` marks the head (by
     /// index) that carries the file the check script fails on.
-    fn three(&self, poison: Option<usize>) -> Vec<(String, String)> {
+    pub(crate) fn three(&self, poison: Option<usize>) -> Vec<(String, String)> {
         self.many(3, poison)
     }
 
     /// `n` cards with their lane heads, each added and passed (see [`Self::three`]).
-    fn many(&self, n: usize, poison: Option<usize>) -> Vec<(String, String)> {
+    pub(crate) fn many(&self, n: usize, poison: Option<usize>) -> Vec<(String, String)> {
         (0..n)
             .map(|n| {
                 let card = self.review_card(&format!("apps/{n}/"));
@@ -1560,6 +1574,143 @@ fn specless_head_the_tip_already_holds_is_dropped() {
     assert_ne!(w.state(&plain), "done");
     assert_ne!(w.state(&floor), "done");
     assert_eq!(w.state(&named), "done");
+}
+
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-6): a head the tip already holds comes first and the
+/// head after it still lands; the held head's older commit is not the parent the next head is
+/// judged against (the refusal said "first parent … not the integration tip" for a head that joins
+/// the tip itself).
+#[test]
+fn a_head_the_tip_holds_does_not_become_the_parent_of_the_next_head() {
+    let w = World::new();
+    let held = w.review_card("apps/held/");
+    let moving = w.review_card("apps/moving/");
+    let h_held = w.lane("notes/held.md", "ok\n");
+    let h_moving = w.lane("notes/moving.md", "ok\n");
+    // The tip is a commit past the held head, so the held head's own commit is not the tip.
+    let past = put_on(
+        &w.project,
+        &h_held,
+        "notes/after.md",
+        "ok\n",
+        &signed("past the held head", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &past]);
+    w.pass(&held, &h_held);
+    w.pass(&moving, &h_moving);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&held, &h_held), (&moving, &h_moving)], &check));
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert!(names(&r["landed"]).contains(&moving), "{r}");
+    assert!(w.is_ancestor(&h_moving, &w.integ()), "{r}");
+    assert_eq!(w.state(&moving), "done");
+}
+
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-6): the tip is a commit past the held head and the
+/// held head comes last in the order; the check runs on the join of the head that moves the tip,
+/// the range starts at the tip and ends at a merge of the tip and the moving head, never at the
+/// older commit of the held head.
+#[test]
+fn a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on() {
+    let w = World::new();
+    let held = w.review_card("apps/held/");
+    let moving = w.review_card("apps/moving/");
+    let h_held = w.lane("notes/held.md", "ok\n");
+    let h_moving = w.lane("notes/moving.md", "ok\n");
+    let past = put_on(
+        &w.project,
+        &h_held,
+        "notes/after.md",
+        "ok\n",
+        &signed("past the held head", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &past]);
+    w.pass(&held, &h_held);
+    w.pass(&moving, &h_moving);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&moving, &h_moving), (&held, &h_held)], &check));
+    assert!(names(&r["landed"]).contains(&moving), "{r}");
+    let ranges = w.ranges();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    let (from, end) = ranges[0].split_once("..").expect("a two-dot range");
+    assert_eq!(from, past, "the range starts at the tip: {ranges:?}");
+    assert_ne!(
+        end, h_held,
+        "the range does not end at the held head: {ranges:?}"
+    );
+    assert_ne!(end, past, "the range does not end at the tip: {ranges:?}");
+    // The end is the join of the moving head: its second parent is that head.
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{end}^2")]),
+        h_moving,
+        "{ranges:?}"
+    );
+}
+
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-7): a batch whose heads the tip already holds runs
+/// no check and moves no ref; the call still answers 0.
+#[test]
+fn a_batch_of_heads_the_tip_holds_runs_no_check_and_moves_no_ref() {
+    let w = World::new();
+    let first = w.review_card("apps/first/");
+    let second = w.review_card("apps/second/");
+    let h_first = w.lane("notes/first.md", "ok\n");
+    let h_second = put_on(
+        &w.project,
+        &h_first,
+        "notes/second.md",
+        "ok\n",
+        &signed("the lane change", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_second]);
+    w.pass(&first, &h_first);
+    w.pass(&second, &h_second);
+    let check = w.script("check.sh", CHECK);
+    let before = w.integ();
+    let r = result(&w.batch(&[(&first, &h_first), (&second, &h_second)], &check));
+    assert!(w.ranges().is_empty(), "{:?}", w.ranges());
+    assert_eq!(w.integ(), before, "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+}
+
+/// SPEC-20261213-land-queue-tip-only REQ-6: the triage probes of a failing check run on the end of
+/// the chain that moves the tip too, so no probe range ends at a head the tip already holds.
+#[test]
+fn the_triage_probes_never_end_at_a_head_the_tip_holds() {
+    let w = World::new();
+    let cards = w.heads_adding(&["good", "bad", "held"]);
+    let (good, _) = &cards[0];
+    let (bad, _) = &cards[1];
+    let (_, h_held) = &cards[2];
+    let past = put_on(
+        &w.project,
+        h_held,
+        "notes/after.md",
+        "ok\n",
+        &signed("past the held head", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &past]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(names(&r["landed"]).contains(good), "{r}");
+    assert_ne!(w.state(bad), "done", "{r}");
+    let ranges = w.ranges();
+    assert!(
+        ranges.len() >= 2,
+        "the check failed and the triage probed: {ranges:?}"
+    );
+    for range in &ranges {
+        assert!(
+            !range.ends_with(h_held.as_str()),
+            "no run ends at the held head: {ranges:?}"
+        );
+    }
 }
 
 /// A commit with the tree of `tree_of` on `parents`; no ref moves.
@@ -3249,7 +3400,7 @@ impl World {
 
     /// `count` cards with a PASS whose heads each add `tests/card/t<n>.rs`; the heads listed in
     /// `bad` add a file that holds the word `bad`.
-    fn test_heads(&self, count: usize, bad: &[usize]) -> Vec<(String, String)> {
+    pub(crate) fn test_heads(&self, count: usize, bad: &[usize]) -> Vec<(String, String)> {
         (0..count)
             .map(|n| {
                 let card = self.review_card(&format!("apps/{n}/"));

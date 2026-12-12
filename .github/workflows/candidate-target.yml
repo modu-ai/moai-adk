@@ -3,8 +3,16 @@
 # the one commit the release run planned (SPEC-20261207-release-ci-v4).
 # It runs the repository check set (tools/local_check.sh, so CI and a local run
 # cannot drift apart) on that exact commit, then reports the commit it checked out and how many
-# tests ran. It never builds a release, publishes, tags, uploads or reads a secret: the token is
-# read-only. Nothing here is a required status.
+# tests ran. It never builds a release, publishes, tags or reads a secret, and it uploads nothing
+# but the one-day text record of a test bucket (below): the token is read-only. Nothing here is a
+# required status.
+# SPEC-20261212-release-ci-time: a caller may split the target into legs with `legs` (default
+# `["all"]`, the one job of the whole set, which the land gate still gets). A bucket leg `p<k>of<N>`
+# runs nextest bucket `slice:k/N` of the tests on its own runner (bucket 1 also runs the doctests,
+# the last bucket also the smoke harness), the `rest` leg runs clippy, rustfmt and the diff check,
+# and the `tally` job reads the records of the buckets and returns the sums as this workflow's
+# outputs. A run whose `ci` is not green is no release: the builds that start beside the checks
+# leave artifacts a person must not publish.
 # Rules this file keeps (tests/github_assets_test.py pins them):
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer run never cancels an older one (the older run is a measurement);
@@ -38,30 +46,45 @@ on:
         description: sha256 of that asset's .tar.gz, checked before it is unpacked
         required: true
         type: string
+      legs:
+        description: >-
+          JSON array of the legs this target runs, one job each (SPEC-20261212-release-ci-time).
+          The default `["all"]` is the one job that runs the whole check set. Otherwise the names are
+          `p<k>of<N>` (nextest bucket k of N, k from 1 to N, each once; bucket 1 runs the doctests
+          and the last bucket runs the smoke harness) and optionally `rest` (clippy, rustfmt and
+          `git diff --check`)
+        required: false
+        type: string
+        default: '["all"]'
     outputs:
       sha:
         description: The commit this target actually checked out
-        value: ${{ jobs.check.outputs.sha }}
+        value: ${{ jobs.tally.outputs.sha }}
       tests_run:
-        description: Tests nextest ran on this target
-        value: ${{ jobs.check.outputs.tests_run }}
+        description: Tests nextest ran on this target (the sum over its buckets)
+        value: ${{ jobs.tally.outputs.tests_run }}
       tests_passed:
-        description: Tests that passed
-        value: ${{ jobs.check.outputs.tests_passed }}
+        description: Tests that passed (the sum over its buckets)
+        value: ${{ jobs.tally.outputs.tests_passed }}
       tests_skipped:
-        description: Tests nextest skipped (ignored or filtered); reported, never silent
-        value: ${{ jobs.check.outputs.tests_skipped }}
+        description: Tests no bucket runs (ignored or filtered); reported, never silent
+        value: ${{ jobs.tally.outputs.tests_skipped }}
 
 permissions:
   contents: read
 
 jobs:
   check:
-    name: check
+    # The one default leg keeps the job name `check`; a bucket or the rest leg shows its name.
+    name: ${{ matrix.leg == 'all' && 'check' || format('check {0}', matrix.leg) }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout }}
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: ${{ fromJSON(inputs.legs) }}
     # Git Bash on Windows, bash elsewhere: one script dialect for every target.
     defaults:
       run:
@@ -106,6 +129,32 @@ jobs:
             *) cores="unavailable" ;;
           esac
           echo "logical cores: ${cores}"
+      # What this leg is (SPEC-20261212-release-ci-time): `all` is today's one job, `p<k>of<N>` is
+      # nextest bucket k of N, `rest` is clippy, rustfmt and the diff check. An unknown name stops
+      # the job before anything runs, so a typo in a caller is loud and never a silent skip.
+      - name: Leg
+        id: leg
+        env:
+          LEG: ${{ matrix.leg }}
+        run: |
+          fail() { echo "$1" >&2; exit 1; }
+
+          if [ "$LEG" = all ]; then
+            { echo "kind=all"; echo "smoke=true"; } >> "$GITHUB_OUTPUT"
+          elif [ "$LEG" = rest ]; then
+            { echo "kind=rest"; echo "smoke=false"; } >> "$GITHUB_OUTPUT"
+          elif [[ "$LEG" =~ ^p([1-9][0-9]{0,2})of([1-9][0-9]{0,2})$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+            k="${BASH_REMATCH[1]}"
+            n="${BASH_REMATCH[2]}"
+            {
+              echo "kind=p"
+              echo "partition=slice:${k}/${n}"
+              if [ "$k" = "$n" ]; then echo "smoke=true"; else echo "smoke=false"; fi
+            } >> "$GITHUB_OUTPUT"
+          else
+            fail "the leg '${LEG}' is not all, rest or p<k>of<N> (k from 1 to N)"
+          fi
+          echo "leg: ${LEG}"
       - name: Install and verify ripgrep
         run: |
           if ! command -v rg >/dev/null 2>&1; then
@@ -211,11 +260,14 @@ jobs:
           TARGET: ${{ inputs.target }}
           RUNNER_LABEL: ${{ inputs.runner }}
           CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          LEG: ${{ matrix.leg }}
+          KIND: ${{ steps.leg.outputs.kind }}
+          PARTITION: ${{ steps.leg.outputs.partition }}
         run: |
           set -u
           summary="$GITHUB_STEP_SUMMARY"
           {
-            echo "## candidate / ${TARGET}"
+            echo "## candidate / ${TARGET} / ${LEG}"
             echo
             echo "- runner: \`${RUNNER_LABEL}\` · \`$(uname -sm)\` · rust host \`$(rustc -vV | sed -n 's/^host: //p')\`"
             echo "- commit: \`$(git rev-parse HEAD)\`"
@@ -235,6 +287,15 @@ jobs:
           if [ "${RUNNER_LABEL#macos*}" = "$RUNNER_LABEL" ]; then
             export MOAI_LOCAL_CHECK_TEST_FILTER='not (binary(atlas_three_arm) or binary(search_atlas))'
           fi
+          # A bucket runs the nextest leg of the script on its slice of the tests, the rest leg runs
+          # clippy and the format and diff checks, and `all` runs the whole set (SPEC-20261212-release-ci-time).
+          case "$KIND" in
+            p)
+              export LOCAL_CHECK_LEG=nextest
+              export MOAI_LOCAL_CHECK_PARTITION="$PARTITION"
+              ;;
+            rest) export LOCAL_CHECK_LEG=rest ;;
+          esac
           LOCAL_CHECK_MODE=in-place LOCAL_CHECK_KEEP_GOING=1 LOCAL_CHECK_BASE=HEAD~1 LOCAL_CHECK_DIFF_HEAD=HEAD bash tools/local_check.sh || failed=1
           exit "$failed"
       # The smoke harness boots the built binary through its install and update paths in a
@@ -243,8 +304,15 @@ jobs:
       # areas always run, so one run shows both results.
       - name: Smoke
         shell: bash
+        env:
+          SMOKE: ${{ steps.leg.outputs.smoke }}
         run: |
           set -u
+          # One leg of a target runs the harness: `all`, or the last bucket (SPEC-20261212-release-ci-time).
+          if [ "$SMOKE" != true ]; then
+            echo "smoke: another leg of this target runs the harness"
+            exit 0
+          fi
           cargo build --locked --bin moai
           failed=0
           for area in install update; do
@@ -279,6 +347,35 @@ jobs:
             echo "- nextest: \`${line:-no Summary line}\`"
             echo "- tests run ${run_n:-?} · passed ${passed_n:-?} · skipped ${skipped_n}"
           } >> "$GITHUB_STEP_SUMMARY"
+      # The counts of one bucket, kept for the tally job below (SPEC-20261212-release-ci-time):
+      # the one thing this workflow uploads, a text file of five lines, for one day. Matrix legs
+      # share one output name, so the counts cannot travel as job outputs.
+      - name: Bucket record
+        if: ${{ always() && steps.leg.outputs.kind == 'p' }}
+        env:
+          LEG: ${{ matrix.leg }}
+          RECORD_SHA: ${{ steps.record.outputs.sha }}
+          RUN_N: ${{ steps.record.outputs.tests_run }}
+          PASSED_N: ${{ steps.record.outputs.tests_passed }}
+          SKIPPED_N: ${{ steps.record.outputs.tests_skipped }}
+        run: |
+          mkdir -p bucket-record
+          {
+            echo "leg=${LEG}"
+            echo "sha=${RECORD_SHA}"
+            echo "run=${RUN_N}"
+            echo "passed=${PASSED_N}"
+            echo "skipped=${SKIPPED_N}"
+          } > bucket-record/record.txt
+          cat bucket-record/record.txt
+      - name: Keep the bucket record
+        if: ${{ always() && steps.leg.outputs.kind == 'p' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-record-${{ inputs.target }}-${{ matrix.leg }}
+          path: bucket-record/
+          if-no-files-found: error
+          retention-days: 1
       # Compiling is not a pass: no tests, or fewer passed than ran, fails this target even if
       # the check set exited 0.
       - name: Tests ran
@@ -286,7 +383,13 @@ jobs:
         env:
           RUN_N: ${{ steps.record.outputs.tests_run }}
           PASSED_N: ${{ steps.record.outputs.tests_passed }}
+          KIND: ${{ steps.leg.outputs.kind }}
         run: |
+          # The rest leg runs no tests; every other leg must have run some.
+          if [ "$KIND" = rest ]; then
+            echo "tests: the rest leg runs none"
+            exit 0
+          fi
           case "$RUN_N" in
             '' | 0 | *[!0-9]*)
               echo "no tests ran (tests_run='${RUN_N}') - compiling is not a pass" >&2
@@ -297,3 +400,128 @@ jobs:
             echo "${PASSED_N:-?} of ${RUN_N} tests passed" >&2
             exit 1
           fi
+
+  # The counts of every bucket of this target, read together (SPEC-20261212-release-ci-time):
+  # exactly the buckets the caller named (k from 1 to N, each once), each with run equal to
+  # passed and run above 0, every bucket seeing the same total (run plus skipped), and the sum of
+  # run not above that total. The outputs are the sums, under the names the caller always read.
+  # With the one default leg it passes that leg's own outputs on, which its own steps checked.
+  tally:
+    name: tally
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha: ${{ steps.tally.outputs.sha }}
+      tests_run: ${{ steps.tally.outputs.tests_run }}
+      tests_passed: ${{ steps.tally.outputs.tests_passed }}
+      tests_skipped: ${{ steps.tally.outputs.tests_skipped }}
+    steps:
+      - name: Download the bucket records
+        if: ${{ contains(inputs.legs, 'of') }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: check-record-${{ inputs.target }}-*
+          path: records
+      - name: Tally
+        id: tally
+        env:
+          LEGS: ${{ inputs.legs }}
+          TARGET: ${{ inputs.target }}
+          PINNED: ${{ inputs.sha }}
+          ALL_SHA: ${{ needs.check.outputs.sha }}
+          ALL_RUN: ${{ needs.check.outputs.tests_run }}
+          ALL_PASSED: ${{ needs.check.outputs.tests_passed }}
+          ALL_SKIPPED: ${{ needs.check.outputs.tests_skipped }}
+        run: |
+          fail() { echo "tally: $1" >&2; exit 1; }
+
+          legs="$(printf '%s' "$LEGS" | tr -d '[]" ' | tr ',' ' ')"
+          [ -n "$legs" ] || fail "the caller named no leg"
+          out="${GITHUB_OUTPUT:-/dev/null}"
+          if [ "$legs" = all ]; then
+            {
+              echo "sha=${ALL_SHA}"
+              echo "tests_run=${ALL_RUN}"
+              echo "tests_passed=${ALL_PASSED}"
+              echo "tests_skipped=${ALL_SKIPPED}"
+            } >> "$out"
+            exit 0
+          fi
+
+          # The buckets the caller named: p<k>of<N>, one N, each k from 1 to N once; `rest` has no tests.
+          n=""
+          named=" "
+          count=0
+          for leg in $legs; do
+            [ "$leg" = rest ] && continue
+            [[ "$leg" =~ ^p([1-9][0-9]{0,2})of([1-9][0-9]{0,2})$ ]] || fail "the leg '${leg}' is not rest or p<k>of<N>"
+            k="${BASH_REMATCH[1]}"
+            of="${BASH_REMATCH[2]}"
+            [ -n "$n" ] || n="$of"
+            [ "$of" = "$n" ] || fail "the leg '${leg}' names ${of} buckets, another leg names ${n}"
+            [ "$k" -le "$n" ] || fail "the leg '${leg}' is above its own bucket count"
+            case "$named" in *" ${leg} "*) fail "the leg '${leg}' is named twice" ;; esac
+            named="${named}${leg} "
+            count=$((count + 1))
+          done
+          [ -n "$n" ] || fail "the caller named no bucket"
+          [ "$count" = "$n" ] || fail "${count} buckets named, ${n} expected"
+
+          # A record directory nobody named is a bucket this run did not plan.
+          if [ -d records ]; then
+            for dir in records/*/; do
+              [ -d "$dir" ] || continue
+              name="${dir%/}"
+              name="${name##*/}"
+              leg="${name#check-record-${TARGET}-}"
+              case "$named" in *" ${leg} "*) ;; *) fail "the record '${name}' is not one of the ${n} buckets" ;; esac
+            done
+          fi
+
+          sum_run=0
+          sum_passed=0
+          total=""
+          for leg in $legs; do
+            [ "$leg" = rest ] && continue
+            file="records/check-record-${TARGET}-${leg}/record.txt"
+            [ -f "$file" ] || fail "bucket ${leg}: its record is missing"
+            value() { awk -F= -v key="$1" '$1 == key { print substr($0, length(key) + 2); exit }' "$file"; }
+            r_sha="$(value sha)"
+            r_run="$(value run)"
+            r_passed="$(value passed)"
+            r_skipped="$(value skipped)"
+            [ "$r_sha" = "$PINNED" ] || fail "bucket ${leg}: it checked '${r_sha:-no commit}', the run is pinned to ${PINNED}"
+            for field in run passed skipped; do
+              case "$(value "$field")" in
+                '' | *[!0-9]*) fail "bucket ${leg}: ${field} is '$(value "$field")', not a whole number" ;;
+              esac
+            done
+            [ "$r_run" -gt 0 ] || fail "bucket ${leg}: no tests ran (run=${r_run})"
+            [ "$r_passed" = "$r_run" ] || fail "bucket ${leg}: ${r_passed} of ${r_run} tests passed"
+            this_total=$((r_run + r_skipped))
+            if [ -z "$total" ]; then
+              total="$this_total"
+            elif [ "$this_total" != "$total" ]; then
+              fail "bucket ${leg}: run plus skipped is ${this_total}, another bucket sees ${total}"
+            fi
+            sum_run=$((sum_run + r_run))
+            sum_passed=$((sum_passed + r_passed))
+          done
+          [ "$sum_run" -le "$total" ] || fail "the buckets ran ${sum_run} tests, above the total ${total} they see"
+          not_run=$((total - sum_run))
+          {
+            echo "sha=${PINNED}"
+            echo "tests_run=${sum_run}"
+            echo "tests_passed=${sum_passed}"
+            echo "tests_skipped=${not_run}"
+          } >> "$out"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            echo "- ${TARGET}: ${n} buckets · tests run ${sum_run} · passed ${sum_passed} · not run by any bucket ${not_run} (total ${total})" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "tally: ${n} buckets, ${sum_run} run, ${sum_passed} passed, ${not_run} not run, total ${total}"

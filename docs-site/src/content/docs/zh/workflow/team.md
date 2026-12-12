@@ -54,4 +54,4 @@ moai cc -a   # 一条通道；要更多就多敲几次
 
 ## 接下来
 
-[Cards](/workflow/cards/) 是派单交过来的东西；[Review and merge](/workflow/review-and-merge/) 是通道提交之后 leader 跑的那轮评审。
+[Cards](/zh/workflow/cards/) 是派单交过来的东西；[Review and merge](/zh/workflow/review-and-merge/) 是通道提交之后 leader 跑的那轮评审。

@@ -10,8 +10,8 @@ source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
 
 阅读本页之前需要两样东西：
 
-- 二进制文件已安装 — 见[安装](/start/install/)。
-- 项目已设置 — 运行 `/moai project`；步骤见[首次运行](/start/first-run/)。
+- 二进制文件已安装 — 见[安装](/zh/start/install/)。
+- 项目已设置 — 运行 `/moai project`；步骤见[首次运行](/zh/start/first-run/)。
 
 <!-- @cc:later: 启动器选项表对应已安装的构建 4.2650.0-dev+116；更新的构建改动某个选项或加入会话名的短选项时，从那个构建的 `moai cc --help` 更新本表 -->
 
@@ -50,7 +50,7 @@ moai card submit C-1 --generation 1
 # 独立评审判定，leader 负责落地
 ```
 
-[卡片](/workflow/cards/)解释这些命令之间的卡片状态。
+[卡片](/zh/workflow/cards/)解释这些命令之间的卡片状态。
 
 ## 更新与项目
 
@@ -66,6 +66,6 @@ moai card submit C-1 --generation 1
 
 ## 接下来去哪里
 
-- [安装](/start/install/) — 二进制文件与 Claude Code 如何在机器上就位
-- [工作原理](/concepts/how-it-works/) — 其余文档使用的词汇
-- [卡片](/workflow/cards/) — 卡片状态与完整流程
+- [安装](/zh/start/install/) — 二进制文件与 Claude Code 如何在机器上就位
+- [工作原理](/zh/concepts/how-it-works/) — 其余文档使用的词汇
+- [卡片](/zh/workflow/cards/) — 卡片状态与完整流程

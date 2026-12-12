@@ -11,7 +11,7 @@ parent: null
 
 ## Intent
 
-카드 C-62(사용자 지시 2026-11-17, `~/MoAI/moai-cowork`에서 `moai omp -l`이 `unrecognized subcommand omp`로 끝남): OMP를 전체 host로
+카드 C-62(사용자 지시 2026-11-17, `~/MoAI/other-project`에서 `moai omp -l`이 `unrecognized subcommand omp`로 끝남): OMP를 전체 host로
 지원해요. 카드의 범위는 셋이에요: (1) `moai omp`, `moai omp -l|-a` 론처, (2) 코드에서 host로 갈라지는 모든 자리를 claude/codex/omp
 열로 조사한 표와 각 빈 곳을 고치거나 카드로 남기기, (3) 도움말에 omp 이름.
 

@@ -99,6 +99,8 @@ export default defineConfig({
       title: '🗿 MoAI-ADK',
       favicon: '/favicon.png',
       head: siteHead({ site: SITE, ...ANALYTICS }),
+      // The home page of each language also gets its SoftwareApplication JSON-LD block.
+      routeMiddleware: './src/routeData.ts',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/modu-ai/moai-adk' }],
       customCss: ['./src/styles/moai.css'],
       components: {

@@ -1,6 +1,6 @@
 ---
-title: What is MoAI-ADK
-description: What MoAI-ADK is, the workflow it runs on every request, and where to start.
+title: Agentic Development Kit for Claude Code
+description: "Open-source agentic development kit for Claude Code, written in Rust: one spec-driven workflow from plan to landing, with independent code review and a git worktree per change."
 sidebar:
   order: 1
 hero:

@@ -136,6 +136,11 @@ fn kind(name: &str, line: &str, start: usize) -> Kind {
     if name.starts_with(&format!(".{}-{}/", "moai", "cli")) {
         return Kind::LedgerSnapshot;
     }
+    // The legacy asset map moved out of that folder to a fixture (SPEC-20261212-public-tree-tidy);
+    // it is the same ledger snapshot of skill paths.
+    if name == "tests/fixtures/legacy-asset-map.json" {
+        return Kind::LedgerSnapshot;
+    }
     let spec_record = name
         .strip_prefix(SPECS_DIR)
         .is_some_and(|rest| rest.starts_with('/'));

@@ -54,4 +54,4 @@ moai cc -a   # 레인 하나; 더 띄우려면 반복
 
 ## 다음은
 
-[Cards](/workflow/cards/)는 디스패치가 넘겨주는 것이고, [Review and merge](/workflow/review-and-merge/)는 레인이 제출한 뒤 리더가 도는 리뷰 왕복입니다.
+[Cards](/ko/workflow/cards/)는 디스패치가 넘겨주는 것이고, [Review and merge](/ko/workflow/review-and-merge/)는 레인이 제출한 뒤 리더가 도는 리뷰 왕복입니다.

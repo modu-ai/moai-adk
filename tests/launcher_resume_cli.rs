@@ -1205,4 +1205,248 @@ mod resume_pick {
             "a name is planned in the primary checkout: {stderr}"
         );
     }
+
+    /// SPEC-20261212-lane-resume-new-name: an ended lane whose old name another project owns,
+    /// or another launcher holds, resumes under a new name with the same session id.
+    mod new_name_resume {
+        use super::*;
+
+        /// The old name every test of this module resumes.
+        const OLD: &str = "agent-priscilla";
+        /// The project the ownership record names in the fixtures.
+        const OTHER: &str = "elsewhere-project";
+
+        /// Writes the permanent ownership record of `name` as another project's, the way a
+        /// first claim there left it (`project=` line and a time, no path).
+        fn owned_by_another_project(f: &Fixture, name: &str) {
+            let dir = moai_cli::session::machine_names::folder(&f.home());
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(format!("{name}.owner")),
+                format!("project={OTHER}\ntime=1\n"),
+            )
+            .unwrap();
+        }
+
+        /// One ended lane under `OLD` that holds card `C-1` as session `sid(1)`.
+        fn ended_lane(name: &str) -> Fixture {
+            let f = Fixture::new(name);
+            assert_eq!(taken_card(&f, 1), "C-1");
+            ended_holder(&f, OLD, &sid(1));
+            f
+        }
+
+        /// The value after `flag` in an argv.
+        fn after(argv: &[String], flag: &str) -> String {
+            let at = argv
+                .iter()
+                .position(|a| a == flag)
+                .unwrap_or_else(|| panic!("no {flag} in {argv:?}"));
+            argv[at + 1].clone()
+        }
+
+        /// The stand-in host's recorded argv of one real launch.
+        fn host_argv(f: &Fixture) -> Vec<String> {
+            fs::read_to_string(&f.args_log)
+                .unwrap()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        }
+
+        /// The one stderr line that names the move to a new name.
+        fn moved_line(stderr: &str, new: &str) -> String {
+            let lines: Vec<&str> = stderr
+                .lines()
+                .filter(|l| l.contains(OLD) && l.contains(new))
+                .collect();
+            assert_eq!(lines.len(), 1, "one line names the new name: {stderr:?}");
+            lines[0].to_string()
+        }
+
+        /// The registry name of the resumed conversation, read from the clone's registry.
+        fn registry_name(f: &Fixture) -> Option<String> {
+            moai_cli::lane_registry::name_of_session(&f.project, &sid(1)).unwrap()
+        }
+
+        /// The files of the machine-wide names folder, sorted.
+        fn names_folder(f: &Fixture) -> Vec<String> {
+            let dir = moai_cli::session::machine_names::folder(&f.home());
+            let mut names: Vec<String> = fs::read_dir(&dir)
+                .map(|it| {
+                    it.map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            names.sort();
+            names
+        }
+
+        /// The new name a real launch picked, with the launch's own checks: exit 0, the
+        /// resume id is the holder session, the name is not the old one.
+        fn assert_resumed_under_new_name(f: &Fixture, out: &std::process::Output) -> String {
+            assert_eq!(out.status.code(), Some(0), "{}", text(out));
+            let argv = host_argv(f);
+            assert_eq!(
+                after(&argv, "--resume"),
+                sid(1),
+                "the same session id is resumed: {argv:?}"
+            );
+            let new = after(&argv, "--name");
+            assert!(new.starts_with("agent-"), "a lane name: {new}");
+            assert_ne!(new, OLD, "a new name, not the old one");
+            assert!(
+                argv.contains(&"--dangerously-skip-permissions".to_string()),
+                "the `-a` role shape is kept: {argv:?}"
+            );
+            assert!(
+                !argv.iter().any(|a| a == "/moai agent"),
+                "a resumed conversation takes no first input: {argv:?}"
+            );
+            new
+        }
+
+        /// The reservation of `C-1` is still held by `sid(1)` and a write check by that
+        /// session still passes (the card check does not look at the lane name).
+        fn assert_reservation_stays(f: &Fixture) {
+            let shown = card_result(f, &f.base, None, &["show", "C-1"]);
+            assert_eq!(
+                shown["reservation"]["holder"],
+                json!(sid(1)),
+                "the reservation holder is unchanged: {shown}"
+            );
+            let checked = card_result(
+                f,
+                &f.base,
+                Some(&sid(1)),
+                &["check", "C-1", "--generation", "1", "--path", "tests/x.rs"],
+            );
+            assert_eq!(checked["allowed"], json!(true), "{checked}");
+        }
+
+        /// AC-1, AC-4 (REQ-1, REQ-3, REQ-4): the automatic pick finds an ended lane whose old
+        /// name another project owns; the launch resumes the same session under a new name,
+        /// renames only the registry entry, keeps the reservation and prints one line.
+        #[test]
+        fn a_name_owned_by_another_project_is_resumed_under_a_new_name() {
+            let f = ended_lane("ownedproj");
+            owned_by_another_project(&f, OLD);
+            let out = f.launch(&["cc", "-a"]).output().unwrap();
+            let new = assert_resumed_under_new_name(&f, &out);
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            let line = moved_line(&stderr, &new);
+            assert!(line.contains(OTHER), "the owning project is named: {line}");
+            assert!(
+                line.contains("reservation"),
+                "the line says the card reservation stays: {line}"
+            );
+            assert_eq!(
+                registry_name(&f).as_deref(),
+                Some(new.as_str()),
+                "the registry entry carries the new name"
+            );
+            assert_reservation_stays(&f);
+        }
+
+        /// AC-2 (REQ-1): an old name another launcher holds right now resumes the same way.
+        #[test]
+        fn a_name_held_by_another_launcher_is_resumed_under_a_new_name() {
+            let f = ended_lane("heldproj");
+            let here = moai_cli::session::project_name(&f.project);
+            let held = moai_cli::session::machine_names::claim(&f.home(), OLD, &here).unwrap();
+            let out = f.launch(&["cc", "-a"]).output().unwrap();
+            drop(held);
+            let new = assert_resumed_under_new_name(&f, &out);
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            let line = moved_line(&stderr, &new);
+            assert!(line.contains("reservation"), "{line}");
+            assert_eq!(registry_name(&f).as_deref(), Some(new.as_str()));
+            assert_reservation_stays(&f);
+        }
+
+        /// AC-1 (REQ-1): `-r <session id>` without a name takes the registered name, so it
+        /// moves to a new name the same way.
+        #[test]
+        fn a_resume_by_id_moves_to_a_new_name_too() {
+            let f = ended_lane("byidproj");
+            owned_by_another_project(&f, OLD);
+            let id = sid(1);
+            let out = f.launch(&["cc", "-a", "-r", &id]).output().unwrap();
+            let new = assert_resumed_under_new_name(&f, &out);
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            let line = moved_line(&stderr, &new);
+            assert!(line.contains(OTHER), "{line}");
+            assert_eq!(registry_name(&f).as_deref(), Some(new.as_str()));
+            assert_reservation_stays(&f);
+        }
+
+        /// AC-5 (REQ-6): a dry run prints the same plan and line and renames nothing, makes no
+        /// lock and no file.
+        #[test]
+        fn a_dry_run_plans_the_new_name_and_changes_nothing() {
+            let f = ended_lane("dryproj");
+            owned_by_another_project(&f, OLD);
+            let before = names_folder(&f);
+            let (code, v, stderr) = f.dry(&["cc", "-a", "--dry-run"]);
+            assert_eq!(code, 0, "{stderr}");
+            let argv = argv_of(&v);
+            assert_eq!(after(&argv, "--resume"), sid(1), "{stderr}");
+            let new = v["name"].as_str().unwrap().to_string();
+            assert!(new.starts_with("agent-") && new != OLD, "{new}");
+            let line = moved_line(&stderr, &new);
+            assert!(line.contains(OTHER), "{line}");
+            assert_eq!(
+                registry_name(&f).as_deref(),
+                Some(OLD),
+                "a dry run renames nothing"
+            );
+            assert_eq!(
+                names_folder(&f),
+                before,
+                "a dry run makes no lock and no file"
+            );
+        }
+
+        /// AC-5 (REQ-2): with no free name the launch is refused with the used-up message and
+        /// starts nothing; the registry keeps the old name.
+        #[test]
+        fn no_free_name_refuses_and_starts_nothing() {
+            let f = ended_lane("fullproj");
+            owned_by_another_project(&f, OLD);
+            for n in moai_cli::session::AGENT_NAMES {
+                owned_by_another_project(&f, &format!("agent-{n}"));
+            }
+            let out = f.launch(&["cc", "-a"]).output().unwrap();
+            assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+            assert!(
+                text(&out).contains("names) is taken"),
+                "the used-up message: {}",
+                text(&out)
+            );
+            assert!(!f.args_log.exists(), "nothing was started");
+            assert_eq!(registry_name(&f).as_deref(), Some(OLD));
+        }
+
+        /// AC-3 (REQ-5): a name the caller gave keeps today's refusal, and nothing is renamed.
+        #[test]
+        fn an_explicit_name_keeps_todays_refusal() {
+            let f = ended_lane("explicitproj");
+            owned_by_another_project(&f, OLD);
+            let id = sid(1);
+            let out = f
+                .launch(&["cc", "-a", "-r", &id, "--name", OLD])
+                .output()
+                .unwrap();
+            assert_ne!(out.status.code(), Some(0), "{}", text(&out));
+            let said = text(&out);
+            assert!(
+                said.contains(&format!(
+                    "{OLD} is already held by a session of project {OTHER}"
+                )),
+                "today's refusal text: {said}"
+            );
+            assert!(!f.args_log.exists(), "nothing was started");
+            assert_eq!(registry_name(&f).as_deref(), Some(OLD));
+        }
+    }
 }

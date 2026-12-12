@@ -12,7 +12,7 @@ approval: {by: user, at: 2026-12-03, basis: "리더 결정 노트 12579: 사용�
 
 ## Intent
 
-새 NeXT-Flow 프로젝트는 `/moai project`가 `checks`를 선언하지 않아(CI 단계는 인터뷰 밖의 별도 제안이라 "not now"면 아무것도 남지 않아요) `check affected`가 `result=not_run`을 내고, `card submit` 3단계가 result=PASS를 요구하므로 첫 카드부터 제출이 막혀요(modusaju 리더 보고, 카드 본문 재현). 방향은 두 가지였어요: (a) NeXT-Flow를 고르면 인터뷰가 최소 checks를 사람의 확인으로 선언하게 하기(게이트 유지, 리더 추천)와 (b) tier 1·targets=0에서 not_run 허용. (a)를 골랐어요 — (b)는 승인된 SPEC-20261125-check-affected-non-rust가 고정한 "not_run은 절대 PASS가 아니다"와 그 게이트를 뒤집고, 노트 문장을 읽는 새 판독기까지 필요해요. (a)는 제품 코드가 명령을 추측하지 않게 유지해요: 제안 값은 인터뷰가 보여 주고 사용자가 확인해야만 프로필에 적혀요. 이 SPEC은 스킬 문안 변경이 본체예요(프로필 plan/apply는 이미 typed checks를 운반해요). 읽는 사람은 승인하는 사용자, 라우트를 돌리는 세션, 구현하는 레인이에요.
+새 NeXT-Flow 프로젝트는 `/moai project`가 `checks`를 선언하지 않아(CI 단계는 인터뷰 밖의 별도 제안이라 "not now"면 아무것도 남지 않아요) `check affected`가 `result=not_run`을 내고, `card submit` 3단계가 result=PASS를 요구하므로 첫 카드부터 제출이 막혀요(other-project 리더 보고, 카드 본문 재현). 방향은 두 가지였어요: (a) NeXT-Flow를 고르면 인터뷰가 최소 checks를 사람의 확인으로 선언하게 하기(게이트 유지, 리더 추천)와 (b) tier 1·targets=0에서 not_run 허용. (a)를 골랐어요 — (b)는 승인된 SPEC-20261125-check-affected-non-rust가 고정한 "not_run은 절대 PASS가 아니다"와 그 게이트를 뒤집고, 노트 문장을 읽는 새 판독기까지 필요해요. (a)는 제품 코드가 명령을 추측하지 않게 유지해요: 제안 값은 인터뷰가 보여 주고 사용자가 확인해야만 프로필에 적혀요. 이 SPEC은 스킬 문안 변경이 본체예요(프로필 plan/apply는 이미 typed checks를 운반해요). 읽는 사람은 승인하는 사용자, 라우트를 돌리는 세션, 구현하는 레인이에요.
 
 ## Docs
 

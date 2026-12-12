@@ -29,7 +29,7 @@ source_blob: "a70fe83569246dbf3f33e20736707115bc40ef96"
 
 ## 从 take 到 close
 
-`moai spec take <SPEC-ID> [--card <card>]` 创建或切换到 SPEC 分支，打印接下来的命令 — 提交 trailer、推送、draft pull request — 但在给出 `--push` 或 `--draft-pr` 之前一条也不执行。卡片流程里，通道只提交：不推送，也不开 pull request（v4 唯一的 pull request 是发布的那条，见 [Review and merge](/workflow/review-and-merge/)）。`moai spec list` 和 `moai spec show <id>` 只读。落地之后，`moai spec close <SPEC-ID>` 完成 SPEC：状态 approved、工作可从 base 到达、Result 通过 `moai spec check --closure` — 每条 AC 都是 `met` 或 `withdrawn`；连同 `--card <card> --generation <n>` 一起给，还会经 `card done` 把卡片也关掉。Result 每条标准一行 — `- AC-<n>: met — <证据>` — verify 命令没跑过的标准是 `not_run`，绝不是 met。
+`moai spec take <SPEC-ID> [--card <card>]` 创建或切换到 SPEC 分支，打印接下来的命令 — 提交 trailer、推送、draft pull request — 但在给出 `--push` 或 `--draft-pr` 之前一条也不执行。卡片流程里，通道只提交：不推送，也不开 pull request（v4 唯一的 pull request 是发布的那条，见 [Review and merge](/zh/workflow/review-and-merge/)）。`moai spec list` 和 `moai spec show <id>` 只读。落地之后，`moai spec close <SPEC-ID>` 完成 SPEC：状态 approved、工作可从 base 到达、Result 通过 `moai spec check --closure` — 每条 AC 都是 `met` 或 `withdrawn`；连同 `--card <card> --generation <n>` 一起给，还会经 `card done` 把卡片也关掉。Result 每条标准一行 — `- AC-<n>: met — <证据>` — verify 命令没跑过的标准是 `not_run`，绝不是 met。
 
 ## TDD 锁
 
@@ -41,4 +41,4 @@ source_blob: "a70fe83569246dbf3f33e20736707115bc40ef96"
 
 ## 接下来
 
-[Cards](/workflow/cards/) 把 SPEC 的验收标准带进台账，[Review and merge](/workflow/review-and-merge/) 用这些标准评判一份批准且实现过的 SPEC。
+[Cards](/zh/workflow/cards/) 把 SPEC 的验收标准带进台账，[Review and merge](/zh/workflow/review-and-merge/) 用这些标准评判一份批准且实现过的 SPEC。

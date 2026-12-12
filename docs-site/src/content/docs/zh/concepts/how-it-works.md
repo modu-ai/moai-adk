@@ -53,6 +53,6 @@ source_blob: "e8fb1dbfbe735e8e6a41f1fc6b9851eb889dd4cc"
 
 ## 延伸阅读
 
-[卡片](/workflow/cards/)讲台账，[SPEC 与 TDD](/workflow/spec-and-tdd/)讲设计与测试锁定，[检查](/workflow/verify/)讲如何挑选并运行检查，[Leader 与通道会话](/workflow/team/)讲会话如何分工，[评审与合并](/workflow/review-and-merge/)讲审查与门禁，[文档](/workflow/docs/)讲如何让译文保持同步。[Agentic Git Flow](/concepts/agentic-git-flow/) 解释分支、工作树、落地与发行版如何配合。
+[卡片](/zh/workflow/cards/)讲台账，[SPEC 与 TDD](/zh/workflow/spec-and-tdd/)讲设计与测试锁定，[检查](/zh/workflow/verify/)讲如何挑选并运行检查，[Leader 与通道会话](/zh/workflow/team/)讲会话如何分工，[评审与合并](/zh/workflow/review-and-merge/)讲审查与门禁，[文档](/zh/workflow/docs/)讲如何让译文保持同步。[Agentic Git Flow](/zh/concepts/agentic-git-flow/) 解释分支、工作树、落地与发行版如何配合。
 
 **下一步：** 启动一个 leader 和两条通道（`moai cc -l`，然后 `moai cc -a` 两次），看一张卡片从头走到尾。

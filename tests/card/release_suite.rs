@@ -426,14 +426,17 @@ fn the_release_workflow_publishes_nothing() {
         .filter(|l| l.trim_start().starts_with("- uses:"))
     {
         let action = line.trim_start().trim_start_matches("- uses:").trim();
+        // `actions/setup-node` is the one more action: the docs-site job of a docs-only release
+        // (SPEC-20261212-release-ci-time) builds the documentation site under Node 24.
         let allowed = [
             "actions/checkout@",
             "actions/upload-artifact@",
             "actions/download-artifact@",
+            "actions/setup-node@",
         ];
         assert!(
             allowed.iter().any(|a| action.starts_with(a)),
-            "an action outside the checkout and the artifact pair: {action}"
+            "an action outside the checkout, the artifact pair and the Node setup: {action}"
         );
     }
 }

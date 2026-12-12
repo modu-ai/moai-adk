@@ -12,7 +12,9 @@
 
 </div>
 
-> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。首个 v4 发行版尚未发布，当前已发行的世代是 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
+> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。默认分支 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 即为 v4，首个 v4 发行版是 `4.2650.0`。Go 世代（3.x）仍可通过 [`v3.*` 发行标签](https://github.com/modu-ai/moai-adk/tags)获取（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
+
+> **从 v3 升级？** v3 的 `moai update` 不会带来 v4：请用[安装](#安装)下的一行命令（`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`，Windows 用 `irm https://adk.mo.ai.kr/install.ps1 | iex`）全新安装 v4 来迁移。如果 PATH 上第一个 `moai` 是 v3，安装脚本会先显示它，并在用 SIGTERM 停止正在运行的 v3、把它重命名为 `moai.v3-backup-<UTC>` 之前征求你的同意；把 Go 世代的 `~/.moai` 移入备份之前也会再问一次。它不删除任何东西，并打印撤销每一步的命令；没有可询问的终端且没有 `--yes` 时，它什么都不会移动。之后 `moai update` 会安装 MoAI 的技能和代理，安装脚本也会问你是否代为运行。详情：[从 v3.x 迁移到 v4.x](https://adk.mo.ai.kr/zh/start/migrate-from-go/)。
 
 ## 它能为你做什么
 
@@ -36,7 +38,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 安装脚本会挑选最新的发行版（或用 `--version` 指定的版本），下载适合你平台的归档（`moai-<target>.tar.xz`，Windows 为 `.zip`）及其 `.sha256`；校验和缺失或不一致时，它会在写入任何内容之前停止。它从不改动你的 PATH 或 shell 配置文件，只打印需要添加的那一行。脚本做什么、接受哪些选项，见 [install/README.md](install/README.md)。
 
-首个 v4 发行版仍在准备中，站点目前提供的是 Go 版安装脚本，所以这条命令今天装上的是 Go 3.x；想现在就运行 v4，请从源码构建二进制（[CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)）。
+站点提供的是 Rust 版安装脚本，所以这条命令安装的是 v4；想从源码自行构建二进制，请见 [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)。
 
 ### 当这台机器上已有 v3 时
 
@@ -79,7 +81,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 - **一张卡片，一个会话。** SPEC 是设计，卡片及其备注记录状态。
 - **没有亲眼看到，就不下结论。** 只有命令实际运行过、输出也读过，检查才算通过。
 - **独立评审。** 由作者以外的会话评审确切的 head 提交并记录结论。改动只有带着检查结果和通过的结论，才会落地。
-- **GitHub 只用于发布。** 拉取请求和 CI 只为发布而存在：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的 CI 运行，以及一个指向 `v4` 的发布拉取请求。
+- **GitHub 只用于发布。** 拉取请求和 CI 只为发布而存在：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的 CI 运行，以及一个指向 `main` 的发布拉取请求。
 
 宿主加载的工作流正文位于 [skills/moai/](skills/moai/SKILL.md)。
 
@@ -97,7 +99,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 ## 状态与兼容性
 
-| 项目 | v4（Rust） | Go 3.x（`main` 分支） |
+| 项目 | v4（Rust，`main` 分支） | Go 3.x（`v3.*` 发行标签） |
 | --- | --- | --- |
 | 语言 | Rust | Go |
 | 命令 | `moai` | `moai` |
@@ -107,7 +109,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 两个世代不会互相更新。它们都可能使用名为 `.moai` 的目录，因此 v4 在改动其中任何内容之前，会先读取里面的标记文件来判断该目录属于哪一方。两个命令都叫 `moai`，用 `moai --version` 区分：v4 的第一行以 `(rust)` 结尾，并带有 HeadVer 构建版本，例如开发构建会显示 `moai 4.2650.0-dev+110 (rust)`。
 
-版本号遵循 [HeadVer](https://github.com/line/headver)。`4` 是世代，`<yearweek>` 是构建当天的 ISO 周（`2650` 即 2026 年第 50 周）。开发构建为 `4.<yearweek>.0-dev+<构建号>`，同一周的发行版从 `.0` 开始编号，分别从 `release/v4.<yearweek>.<n>` 分支产生。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。
+版本号遵循 [HeadVer](https://github.com/line/headver)。`4` 是世代，`<yearweek>` 是构建当天的 ISO 周（`2650` 即 2026 年第 50 周）。开发构建为 `4.<yearweek>.<serial>-dev+<构建号>`，其中 `<serial>` 是该周的下一个发行版编号（尚无则为 0），同一周的发行版从 `.0` 开始编号，分别从 `release/v4.<yearweek>.<n>` 分支产生。Cargo 包版本为 `4.0.0`，显示在 `moai --version` 的第二行。
 
 **支持的平台：** Apple silicon 上的 macOS（`aarch64-apple-darwin`）、Linux x86_64（`x86_64-unknown-linux-gnu`）和 Windows x86_64（`x86_64-pc-windows-msvc`）。不支持 Intel macOS 和 Linux arm64，安装脚本会输出 "Unsupported platform" 并停止。CI 只在发布时运行，届时会在这三个平台上测试并构建。目标宿主是 Claude Code；这只是目标，不是支持承诺。
 
@@ -123,13 +125,13 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 - 宿主：Claude Code，以及通过同一个启动器使用的 z.ai GLM
 - 平台：macOS arm64、Linux x86_64、Windows x86_64
 - 工作账本：本地卡片（`moai card`）
-- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `v4` 的拉取请求，合并门禁是 `moai/audit` 提交状态
-- 上一世代：`main` 分支上的 Go 版 `moai` 3.x
+- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `main` 的拉取请求，合并门禁是 `moai/audit` 提交状态
+- 上一世代：Go 版 `moai` 3.x，以 `v3.*` 发行标签提供
 - 网站：https://adk.mo.ai.kr
 
 ## 常见问题
 
-**现在就能用吗？** 想现在就运行 v4，可以从源码构建二进制；或者使用 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x——首个 v4 发行版仍在准备中（见顶部“状态”），难免有粗糙之处，发现请反馈。
+**现在就能用吗？** 可以：用“安装”一节的一行命令安装 v4，或从源码构建二进制。Go 3.x 仍可通过 `v3.*` 发行标签获取（见顶部“状态”）。难免有粗糙之处，发现请反馈。
 
 **需要什么宿主？** 需要你自己安装的 Claude Code；z.ai GLM 通过同一个启动器用 `moai glm` 运行（见“安装”）。
 
