@@ -99,6 +99,8 @@ export default defineConfig({
       title: '🗿 MoAI-ADK',
       favicon: '/favicon.png',
       head: siteHead({ site: SITE, ...ANALYTICS }),
+      // The home page of each language also gets its SoftwareApplication JSON-LD block.
+      routeMiddleware: './src/routeData.ts',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/modu-ai/moai-adk' }],
       customCss: ['./src/styles/moai.css'],
       components: {
@@ -115,7 +117,7 @@ export default defineConfig({
         root: { label: 'English', lang: 'en' },
         ko: { label: '한국어', lang: 'ko' },
         ja: { label: '日本語', lang: 'ja' },
-        zh: { label: '简体中文', lang: 'zh-CN' },
+        zh: { label: '简体中文', lang: 'zh' },
       },
       sidebar: [
         group('start', 'Start', { ko: '시작하기', ja: 'はじめに', 'zh-CN': '入门' }),

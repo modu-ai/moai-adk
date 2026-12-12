@@ -1,6 +1,6 @@
 ---
-title: MoAI-ADK란
-description: MoAI-ADK가 무엇인지, 요청마다 어떤 워크플로를 돌리는지, 어디서 시작하면 되는지.
+title: Claude Code용 에이전틱 개발 키트 (Agentic Development Kit)
+description: "Rust로 만든 오픈소스 에이전틱 개발 키트(Agentic Development Kit). Claude Code 안에서 SPEC 기반 워크플로 하나로 계획부터 랜딩까지, 다른 세션의 독립 코드 리뷰, 변경마다 git worktree 하나."
 sidebar:
   order: 1
 hero:
