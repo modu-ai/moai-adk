@@ -722,8 +722,21 @@ fn card_check_setting(bytes: Option<&[u8]>) -> (bool, Option<String>) {
 }
 
 /// The project profile's raw bytes, when there is one to read.
+///
+/// @cc:careful the tracked `.moai/project.yaml` is read first. The generation marker
+/// (`.moai/moai.json`) is ignored by git, so a lane worktree has none and the state folder
+/// resolves to the earlier `.moai-cli`, whose tracked profile carries no `work_flow` setting;
+/// reading only that path would never see `card_check`. Only when `.moai/project.yaml` is absent
+/// does the state folder's own resolution decide, as before. The resolution itself is not changed
+/// here: other commands depend on it.
 fn profile_bytes(project: &Path) -> Option<Vec<u8>> {
-    fs::read(crate::state_root::path(project, "project.yaml")).ok()
+    fs::read(
+        project
+            .join(crate::state_root::MOAI_DIR)
+            .join("project.yaml"),
+    )
+    .or_else(|_| fs::read(crate::state_root::path(project, "project.yaml")))
+    .ok()
 }
 
 /// The tail of every Actions stop that is a fallback: the branch goes (REQ-4) when it is on the
@@ -1467,6 +1480,45 @@ mod tests {
         assert_eq!(
             card_check_setting(Some(b"not json".as_slice())),
             (false, None)
+        );
+    }
+
+    /// A lane worktree has no generation marker (git ignores it) but holds the tracked
+    /// `.moai-cli/project.yaml` of an earlier generation: the tracked `.moai/project.yaml` is
+    /// the profile that is read, whatever the state folder resolves to.
+    #[test]
+    fn a_worktree_without_the_marker_reads_the_tracked_moai_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        fs::create_dir_all(project.join(".moai-cli")).unwrap();
+        fs::create_dir_all(project.join(".moai")).unwrap();
+        fs::write(
+            project.join(".moai-cli/project.yaml"),
+            b"{\"earlier\": true}",
+        )
+        .unwrap();
+        fs::write(project.join(".moai/project.yaml"), b"{\"tracked\": true}").unwrap();
+        assert_eq!(
+            profile_bytes(project).as_deref(),
+            Some(b"{\"tracked\": true}".as_slice())
+        );
+    }
+
+    /// Without a `.moai/project.yaml` the state folder's own resolution decides, as before.
+    #[test]
+    fn without_a_moai_profile_the_state_folder_resolution_decides() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        assert_eq!(profile_bytes(project), None);
+        fs::create_dir_all(project.join(".moai-cli")).unwrap();
+        fs::write(
+            project.join(".moai-cli/project.yaml"),
+            b"{\"earlier\": true}",
+        )
+        .unwrap();
+        assert_eq!(
+            profile_bytes(project).as_deref(),
+            Some(b"{\"earlier\": true}".as_slice())
         );
     }
 }
