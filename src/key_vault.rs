@@ -2887,10 +2887,10 @@ mod tests {
     /// round, all get a pick — none is refused while another launch's lock is being removed.
     #[test]
     fn repeated_contention_never_refuses_a_launch() {
-        const LAUNCHES: usize = 8;
+        const LAUNCHES: usize = 16;
         let (dir, folder) = bundle_home();
         let home = dir.path();
-        for round in 0..25 {
+        for round in 0..100 {
             let start = std::sync::Barrier::new(LAUNCHES);
             let results: Vec<_> = std::thread::scope(|scope| {
                 let handles: Vec<_> = (0..LAUNCHES)
@@ -2926,6 +2926,20 @@ mod tests {
                 "round {round}: a lock is left"
             );
         }
+    }
+
+    // Temporary probe (SPEC-20261213-key-turn-delete-pending), removed before the handover.
+    #[cfg(windows)]
+    #[test]
+    fn probe_create_after_delete_with_an_open_handle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("turn.lock");
+        create_private_new(&path).unwrap();
+        let held = fs::File::open(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let got = create_private_new(&path).map_err(|e| (e.kind(), e.raw_os_error()));
+        drop(held);
+        panic!("probe: create after delete with an open handle = {got:?}")
     }
 
     /// REQ-6, REQ-7: a lock older than the stale window is removed once and the pick succeeds;
