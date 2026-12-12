@@ -196,13 +196,37 @@ pub struct PrInfo {
     pub merge_request: bool,
 }
 
+/// Which update the mark after the version names, and with it the command that applies it
+/// (SPEC-20261212-statusline-update-command).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UpdateMark {
+    /// No mark.
+    #[default]
+    None,
+    /// The project's apply record names an older build than the running one
+    /// (SPEC-20261201-statusline-update-mark): the session's `/moai update` applies it.
+    Project,
+    /// The background check installed a release this build has not applied: the terminal
+    /// command `moai update` applies it. It wins when both hold (REQ-3).
+    Release,
+}
+
+impl UpdateMark {
+    /// The command the mark names; `None` without a mark.
+    pub fn command(self) -> Option<&'static str> {
+        match self {
+            UpdateMark::None => None,
+            UpdateMark::Project => Some("/moai update"),
+            UpdateMark::Release => Some("moai update"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     pub current: String,
     pub latest: Option<String>,
-    /// The project's apply record names an older build than the running one
-    /// (SPEC-20261201-statusline-update-mark).
-    pub behind: bool,
+    pub update: UpdateMark,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -862,15 +886,23 @@ fn collect_version(ctx: &Context, binary: &str) -> Version {
         .home_dir()
         .and_then(|home| crate::update::read_installed_pending(&home));
     if let Some(state) = applied_state(ctx) {
+        // A release the check installed comes first: its command is the one to run first.
+        let update = if pending.is_some() {
+            UpdateMark::Release
+        } else if crate::agents::project_apply_is_older(&state) {
+            UpdateMark::Project
+        } else {
+            UpdateMark::None
+        };
         return Version {
-            behind: crate::agents::project_apply_is_older(&state) || pending.is_some(),
+            update,
             latest: pending,
             current: bv,
         };
     }
     if let Some(installed) = pending {
         return Version {
-            behind: true,
+            update: UpdateMark::Release,
             latest: Some(installed),
             current: bv,
         };
@@ -879,7 +911,7 @@ fn collect_version(ctx: &Context, binary: &str) -> Version {
         return Version {
             current: bv,
             latest: None,
-            behind: false,
+            update: UpdateMark::None,
         };
     };
     let tv = trim(&template);
@@ -890,7 +922,7 @@ fn collect_version(ctx: &Context, binary: &str) -> Version {
     Version {
         current: tv,
         latest,
-        behind: false,
+        update: UpdateMark::None,
     }
 }
 
@@ -2641,7 +2673,7 @@ mod tests {
                 let start = std::time::Instant::now();
                 let version = collect_version(&ctx, BINARY_VERSION);
                 let took = start.elapsed();
-                assert!(version.behind);
+                assert_eq!(version.update, UpdateMark::Project);
                 took
             })
             .collect();
@@ -2662,7 +2694,7 @@ mod tests {
             Version {
                 current: "3.2.1".into(),
                 latest: None,
-                behind: false
+                update: UpdateMark::None
             }
         );
         let sections = tmp.path().join(".moai/config/sections");
@@ -2677,7 +2709,7 @@ mod tests {
             Version {
                 current: "2.0.0".into(),
                 latest: Some("3.2.1".into()),
-                behind: false
+                update: UpdateMark::None
             }
         );
         std::fs::write(sections.join("system.yaml"), "moai:\n  version: 3.2.1\n").unwrap();
@@ -2698,7 +2730,7 @@ mod tests {
             Version {
                 current: "4.2649.0".into(),
                 latest: None,
-                behind: false
+                update: UpdateMark::None
             }
         );
         let pending = crate::update::installed_pending_file(&home);
@@ -2716,9 +2748,55 @@ mod tests {
             Version {
                 current: "4.2649.0".into(),
                 latest: Some("4.2650.0".into()),
-                behind: true
+                update: UpdateMark::Release
             }
         );
+    }
+
+    /// SPEC-20261212-statusline-update-command REQ-1 to REQ-3: an older apply record alone
+    /// names the session command, an installed release names the terminal command, and
+    /// the release wins when both hold.
+    #[test]
+    fn the_mark_names_the_command_that_applies_the_update() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("project");
+        let state = project.join(crate::state_root::MOAI_DIR);
+        for dir in [&home, &state.join("manifests"), &project.join(".git")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(
+            state.join(crate::state_root::RUST_MARKER),
+            crate::state_root::marker_bytes("test", &[]),
+        )
+        .unwrap();
+        std::fs::write(
+            state.join("manifests/generation.json"),
+            serde_json::json!({"generator_version": "1.2601.0"}).to_string(),
+        )
+        .unwrap();
+        let ctx = Context::for_test(&[("HOME", home.to_str().unwrap())], Some(&project));
+        let older = collect_version(&ctx, "4.2649.0");
+        assert_eq!(older.update, UpdateMark::Project);
+        assert_eq!(older.update.command(), Some("/moai update"));
+        assert_eq!(older.latest, None);
+
+        let pending = crate::update::installed_pending_file(&home);
+        std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+        std::fs::write(
+            &pending,
+            format!(
+                "{{\"schema_version\":{},\"version\":\"4.2650.0\"}}",
+                crate::update::AUTO_UPDATE_PENDING_SCHEMA
+            ),
+        )
+        .unwrap();
+        let both = collect_version(&ctx, "4.2649.0");
+        assert_eq!(both.update, UpdateMark::Release, "the release comes first");
+        assert_eq!(both.update.command(), Some("moai update"));
+        assert_eq!(both.latest.as_deref(), Some("4.2650.0"));
+
+        assert_eq!(UpdateMark::None.command(), None);
     }
 
     /// Card C-67 S1 (SPEC-20261117-headver-version AC-5): when both versions are ones the

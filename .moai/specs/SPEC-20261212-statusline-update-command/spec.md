@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-statusline-update-command
 title: "상태 줄 업데이트 안내를 둘로 나눠요: 새 릴리스는 터미널 moai update, 옛 프로젝트 적용은 /moai update"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(C-1036 SPEC revision 2 승인, 2026-12-12 20:50 KST; 리더 USER-DECISION 노트, 결정 로그 277행)", digest: "sha256:8da8807b2b314cf5b3f54ebb50bbbe79fd51d8c2a7722f0078aa3dfb9bfef76a"}
 ---
 
 # 상태 줄 업데이트 안내를 둘로 나눠요: 새 릴리스는 터미널 moai update, 옛 프로젝트 적용은 /moai update

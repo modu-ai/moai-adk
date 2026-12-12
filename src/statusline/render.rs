@@ -611,11 +611,13 @@ impl Renderer {
                     Some(build) => format!("{} -> {build}", v.current),
                     None => v.current.clone(),
                 };
-                if v.behind {
+                if let Some(command) = v.update.command() {
                     // The mark is part of the version item, so the two show and drop together
                     // (SPEC-20261202-flow-icons REQ-11); it names the command that applies the
-                    // update (SPEC-20261204-auto-install-update REQ-4).
-                    let mark = width::icon_text("🙏", "/moai update");
+                    // update: `moai update` in a terminal for an installed release, `/moai
+                    // update` in the session for an older project apply
+                    // (SPEC-20261212-statusline-update-command REQ-1 to REQ-4).
+                    let mark = width::icon_text("🙏", command);
                     text = format!("{text} ({mark})");
                 }
                 vec![Piece {
@@ -987,7 +989,7 @@ mod tests {
             version: Some(Version {
                 current: "2.0".into(),
                 latest: Some("3.0".into()),
-                behind: false,
+                update: crate::statusline::state::UpdateMark::None,
             }),
             context: Some(50.0),
             five_hour: Some(RateWindow {
@@ -1077,7 +1079,7 @@ mod tests {
             version: Some(Version {
                 current: "4.2647.10".into(),
                 latest: None,
-                behind: false,
+                update: crate::statusline::state::UpdateMark::None,
             }),
             context: Some(97.0),
             seven_day: Some(RateWindow {
@@ -2036,7 +2038,7 @@ mod flow_line_tests {
             version: Some(Version {
                 current: "4.2648.20".into(),
                 latest: None,
-                behind: false,
+                update: crate::statusline::state::UpdateMark::None,
             }),
             flow,
             ..Default::default()
@@ -2547,7 +2549,7 @@ mod flow_line_tests {
             version: Some(Version {
                 current: "4.2600.15".into(),
                 latest: Some("4.2648.20".into()),
-                behind: false,
+                update: crate::statusline::state::UpdateMark::None,
             }),
             flow: Some(spec_flow()),
             ..Default::default()
@@ -3066,7 +3068,7 @@ mod line_one_form_tests {
         status.version = Some(crate::statusline::state::Version {
             current: "4.2647.16".into(),
             latest: Some("4.2648.1".into()),
-            behind: false,
+            update: crate::statusline::state::UpdateMark::None,
         });
         let line = plain(&status, None);
         assert_eq!(line, L[0].0);

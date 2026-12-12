@@ -672,8 +672,10 @@ fn the_next_run_prints_the_installed_version_with_the_update_command() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("moai: update 4.2650.0 installed") && stderr.contains("/moai update"),
-        "the notice named the version and the command: {stderr:?}"
+        stderr.contains("moai: update 4.2650.0 installed")
+            && stderr.contains("apply it with moai update")
+            && !stderr.contains("/moai update"),
+        "the notice named the version and the terminal command: {stderr:?}"
     );
     assert_eq!(stderr.lines().count(), 1, "one line: {stderr:?}");
 
@@ -737,7 +739,7 @@ fn the_status_line_names_the_update_command_while_a_version_waits() {
     write_pending(&home, "4.2650.0");
     let out = render(&work, &home);
     assert!(
-        out.contains("(🙏 /moai update)"),
+        out.contains("(🙏 moai update)") && !out.contains("/moai update"),
         "the mark names the command: {out}"
     );
     assert!(
