@@ -103,6 +103,7 @@ impl Fixture {
             "src/card/work.rs",
             "src/card/zeta.rs",
             "src/ops/card.rs",
+            "src/card.rs",
             "src/ledger/sweep.rs",
             "src/zzz/foo.rs",
             "src/card/land/check.rs",
@@ -268,12 +269,12 @@ fn card_areas_replace_the_full_set() {
         .chain(["ledger_sweep".to_string()])
         .collect();
     // A name word that twelve targets carry: the carrying targets inside the area.
-    let fx = Fixture::with(&["src/ops/card.rs"]);
+    let fx = Fixture::with(&["src/card.rs"]);
     let r = affected(&fx, &["--list", "--card"]);
     assert_eq!(r["selection"], "card", "{r}");
     assert!(r["card_wide"].is_null(), "{r}");
     assert_eq!(names(&r["rust_targets"]), set(&CARD_TARGETS), "{r}");
-    let by = by_of(&r, "src/ops/card.rs");
+    let by = by_of(&r, "src/card.rs");
     assert!(
         by.contains(&"area:card".to_string()) && by.contains(&"module:card".to_string()),
         "{by:?}"
