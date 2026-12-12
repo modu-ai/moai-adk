@@ -269,6 +269,11 @@ node_modules/
 /.moai/specs/**/secrets.*
 # Rust build output of the root package (each worktree builds in its own target/)
 /target/
+# The earlier project state folder stays out of the public tree (SPEC-20261212-public-tree-tidy):
+# git stops tracking it and a local copy stays on disk. This whole-folder line covers every path
+# under it, so the narrower lines below it name nothing new; they stay for the history they carry.
+# It also covers the one-off research inventories of its manifests folder.
+/.moai-cli/
 # Earlier lane worktrees (user decision 2026-11-08) inside the primary checkout; new ones are made under
 # .claude/worktrees/, ignored above. A nested worktree holds a .git file, so git lists it as untracked unless ignored
 /.moai-cli/worktrees/
@@ -309,10 +314,8 @@ node_modules/
 /.git_hooks/
 /.gitlab/
 *.tip-merged
-# The earlier project state folder and the spike folder stay out of the public tree
-# (SPEC-20261212-public-tree-tidy): git stops tracking them, a local copy of either stays on disk.
-# The whole-folder lines also cover the one-off research inventories of its manifests folder.
-/.moai-cli/
+# The spike folder stays out of the public tree (SPEC-20261212-public-tree-tidy): git stops
+# tracking it and a local copy stays on disk.
 /experiments/
 # Python bytecode cache: `moai check affected` still runs Python steps that compile the
 # tools modules and leave their caches here (leader decision 2026-12-02, card C-676).

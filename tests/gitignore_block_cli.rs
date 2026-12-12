@@ -1416,7 +1416,9 @@ fn the_repository_gitignore_ignores_the_statusline_counts_cache() {
     // ignored by the older `.moai/state/` and `/.moai/*` rules, so only the deciding rule shows
     // that the added line is still there.
     for (rel, rule) in [
-        (".moai-cli/state/github/counts.json", "/.moai-cli/state/"),
+        // Git names the excluded parent folder, so the whole-folder line decides this path since
+        // SPEC-20261212-public-tree-tidy.
+        (".moai-cli/state/github/counts.json", "/.moai-cli/"),
         (".moai/state/github/counts.json", "/.moai/state/"),
     ] {
         let out = git_raw(
@@ -1438,9 +1440,14 @@ fn the_repository_gitignore_ignores_the_statusline_counts_cache() {
             .unwrap_or("");
         assert_eq!(pattern, rule, "{rel} is decided by another rule: {verdict}");
     }
+    // The earlier state folder is ignored whole since SPEC-20261212-public-tree-tidy.
     for rel in [
         ".moai-cli/project.yaml",
         ".moai-cli/manifests/profile-baseline.json",
+    ] {
+        assert!(ignored(rel), "{rel} is not ignored");
+    }
+    for rel in [
         ".moai/project.yaml",
         ".moai/specs/SPEC-x/spec.md",
         ".moai/evals/audit/cases-tuning.json",

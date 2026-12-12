@@ -186,11 +186,11 @@ fn a_hand_edit_after_apply_shows_as_drift() {
     assert_eq!(after["purpose"], json!("edited by hand"));
 }
 
-/// #2590 AC-2: in this repository the apply receipts stay out of git and the profile
-/// baseline is tracked next to `project.yaml` (docs/rust-product-path.md, "Per-file
-/// receipts and recovery").
+/// #2590 AC-2, changed by SPEC-20261212-public-tree-tidy: in this repository the apply receipts
+/// stay out of git, and the earlier state folder is ignored whole, so neither its profile
+/// baseline nor its other files are tracked here.
 #[test]
-fn receipts_are_ignored_and_the_baseline_is_tracked_here() {
+fn receipts_are_ignored_and_the_earlier_state_folder_is_untracked_here() {
     let ignore = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/.gitignore")).unwrap();
     let rules: Vec<&str> = ignore
         .lines()
@@ -201,14 +201,8 @@ fn receipts_are_ignored_and_the_baseline_is_tracked_here() {
         rules.contains(&"/.moai-cli/receipts/"),
         "receipts rule missing"
     );
-    for rule in &rules {
-        let r = rule.trim_start_matches('/').trim_end_matches('/');
-        assert!(
-            !(r == ".moai-cli"
-                || r == ".moai-cli/manifests"
-                || r.ends_with("profile-baseline.json")
-                || r == "*.json"),
-            "rule {rule} would hide the profile baseline"
-        );
-    }
+    assert!(
+        rules.contains(&"/.moai-cli/"),
+        "the earlier state folder is not ignored whole"
+    );
 }
