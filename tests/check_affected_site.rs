@@ -99,6 +99,27 @@ impl Fixture {
     }
 }
 
+/// `dirs`, with each folder that holds a `node` replaced by a folder under `mirrors` that links to
+/// every entry of it but `node`, so a child finds no `node` of the host there.
+fn without_node(dirs: impl Iterator<Item = PathBuf>, mirrors: &Path) -> Vec<PathBuf> {
+    dirs.enumerate()
+        .map(|(i, dir)| {
+            if !dir.join("node").exists() {
+                return dir;
+            }
+            let mirror = mirrors.join(i.to_string());
+            fs::create_dir(&mirror).unwrap();
+            for entry in fs::read_dir(&dir).unwrap() {
+                let name = entry.unwrap().file_name();
+                if name != "node" {
+                    std::os::unix::fs::symlink(dir.join(&name), mirror.join(&name)).unwrap();
+                }
+            }
+            mirror
+        })
+        .collect()
+}
+
 /// One run's surroundings: the fake tools first on PATH, and `node` only when the case gives one.
 struct Run {
     tools: tempfile::TempDir,
@@ -145,7 +166,14 @@ impl Run {
             .parent()
             .expect("the resolved git executable has a parent directory")
             .to_path_buf();
-        let path = common::git::path_env_with(&[self.tools.path(), &git_dir]);
+        // Only the fake-tools folder may give a `node`: the host folders behind it lose theirs.
+        let host = common::git::path_env_with(&[&git_dir]);
+        let mirrors = tempfile::tempdir().unwrap();
+        let tools = std::iter::once(self.tools.path().to_path_buf());
+        let path = std::env::join_paths(
+            tools.chain(without_node(std::env::split_paths(&host), mirrors.path())),
+        )
+        .unwrap();
         let mut cmd = Command::new(BIN);
         cmd.args(["check", "affected", &fx.range(), "--dir"])
             .arg(&fx.root)
@@ -222,6 +250,22 @@ fn step_log(v: &Value, label: &str) -> String {
         .unwrap_or_else(|| panic!("no {label} step: {v}"));
     let path = step["log"].as_str().unwrap();
     fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// SPEC-20261213-site-check-no-node-test AC-1 (REQ-1): a PATH folder that holds both `git` and
+/// `node` is passed on with `git` and without `node`; a folder with no `node` stays as it is.
+#[test]
+fn a_path_folder_with_a_node_keeps_git_and_loses_node() {
+    let dir = tempfile::tempdir().unwrap();
+    let mirrors = tempfile::tempdir().unwrap();
+    for rel in ["both/git", "both/node", "plain/git"] {
+        put(dir.path(), rel, "");
+    }
+    let (both, plain) = (dir.path().join("both"), dir.path().join("plain"));
+    let got = without_node([both.clone(), plain.clone()].into_iter(), mirrors.path());
+    assert_eq!(fs::read_link(got[0].join("git")).unwrap(), both.join("git"));
+    assert!(!got[0].join("node").exists(), "{got:?}");
+    assert_eq!(got[1], plain);
 }
 
 /// AC-1 (REQ-1, REQ-2): each site path plans a heavy `site` step before `test`; a range that
