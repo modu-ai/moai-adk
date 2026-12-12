@@ -139,7 +139,7 @@ fn proposal(fact: &Fact) -> Value {
         ),
         Situation::PassWaiting { head } => (
             "land",
-            // A single landing skips the wide check of this project: the batch command lands it.
+            // A head that qualifies lands through the batch command; a single `card land` wide checks it too.
             Some(format!("moai card land-batch {name}={head} --by leader")),
             None,
         ),

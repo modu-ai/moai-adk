@@ -1193,8 +1193,9 @@ fn land_inner(
     // read-only refusal above and before the first write, through the check of the join and the
     // batch. A red or unstartable check refuses with no ledger row and no ref moved. The batch
     // and the re-entry of an internal join ran their check already; a head the branch holds moves
-    // nothing and is not checked.
-    let mut single_run: Option<Value> = None;
+    // nothing and is not checked. The check can run long, so a green one re-enters the landing
+    // from its first read, as a join does: the hold, the verdicts (a FAIL recorded meanwhile, a
+    // PASS that holds the card open) and the tip are read again before the first write.
     if standing == Standing::OnTip && wide == Wide::Own {
         let ran =
             batch::run_single_check(project, req.check_cmd, &tip, req.head).map_err(unchanged)?;
@@ -1221,7 +1222,19 @@ fn land_inner(
             if let Some(gate) = &run.gate {
                 record["gate"] = gate.clone();
             }
-            single_run = Some(record);
+            let mut answer = land_inner(
+                project,
+                home,
+                reference,
+                req,
+                None,
+                Wide::Ran {
+                    scans_covered: run.scans_covered,
+                },
+                resolve_tree,
+            )?;
+            answer["runs"] = json!([record]);
+            return Ok(answer);
         }
     }
 
@@ -1378,9 +1391,6 @@ fn land_inner(
         if let Some(stale) = installed_stale(project, home, &tip, req.head) {
             answer["installed_stale"] = stale;
         }
-    }
-    if let Some(record) = single_run {
-        answer["runs"] = json!([record]);
     }
     if let Some(verdict) = &relied {
         answer["verdict"] = verdict.clone();

@@ -11,6 +11,10 @@
 use crate::card_land_join_cli::{refusal, result, World, S_LEAD};
 use serde_json::json;
 use std::ffi::OsString;
+use std::time::{Duration, Instant};
+
+/// Another reviewer's session: the one that records a FAIL while the check runs.
+const S_LATE: &str = "eeeeeeee-0000-4000-8000-00000000000e";
 
 /// A card in review whose submitted head stands on the tip, with an independent PASS of that head.
 /// Returns the card, the tip and the head.
@@ -166,4 +170,53 @@ fn a_stale_head_runs_one_wide_check_for_its_join_and_none_more() {
         1,
         "the join was checked once, not twice: {runs}"
     );
+}
+
+/// SPEC-20261123-landing-reads-verdict REQ-8, D-7: the wide check can run long, so a FAIL that another reviewer records while it runs is
+/// read before the first write. The check program signals that it started and waits; the test
+/// records the FAIL, then lets it end green. The call refuses as `verdict_fail`, the branch stays
+/// on the tip, and no start row and no landing are written.
+#[test]
+fn a_fail_recorded_while_the_check_runs_refuses_the_landing_and_the_tip_stays() {
+    let w = World::new();
+    let (card, tip, head) = on_tip(&w);
+    let started = w.scripts.path().join("check-started");
+    let go = w.scripts.path().join("check-go");
+    // The program gives up after about 30 seconds, so a test thread that fails cannot hang it.
+    let script = w.script(
+        "waiting-check.sh",
+        &format!(
+            "#!/bin/sh\ntouch '{}'\ni=0\nwhile [ ! -e '{}' ]; do\n  i=$((i+1))\n  [ \"$i\" -gt 600 ] && exit 9\n  sleep 0.05\ndone\nexit 0\n",
+            started.display(),
+            go.display()
+        ),
+    );
+    let env = vec![("MOAI_TEST_LAND_CHECK", script.into_os_string())];
+
+    let out = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !started.exists() {
+                assert!(Instant::now() < deadline, "the check never started");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let fail = json!({
+                "head": head, "base": w.c0, "verdict": "fail", "tier": 0,
+                "evidence": "the fixture's evidence", "receipt": serde_json::Value::Null,
+                "reviewer": S_LATE,
+            });
+            w.insert_event(&card, S_LATE, "card.verdict", fail);
+            std::fs::write(&go, "").unwrap();
+        });
+        w.land(Some(S_LEAD), &card, &head, &env)
+    });
+
+    let (_, message) = refusal(&out);
+    assert!(
+        message.contains("verdict_fail"),
+        "the FAIL recorded during the check is named: {message}"
+    );
+    assert_eq!(w.integ(), tip, "the refused call moved integ");
+    assert_eq!(w.events(&card, "card.land_started"), 0, "a start row");
+    assert_eq!(w.events(&card, "card.landed"), 0, "a landing");
 }
