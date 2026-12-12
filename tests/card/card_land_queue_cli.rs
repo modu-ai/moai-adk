@@ -303,6 +303,84 @@ fn nine_heads_land_as_a_group_of_five_and_a_group_of_four() {
     assert_eq!(w.ranges().len(), 2, "one check per group");
 }
 
+/// SPEC-20261213-land-queue-tip-only AC-1 (REQ-1 to REQ-3): a head the tip already holds is named
+/// under `landed_open`, is in no group and no exception, and `--preflight` writes nothing for it;
+/// the real run lands the others and leaves the held card in review.
+#[test]
+fn a_head_the_tip_holds_is_reported_open_and_never_grouped() {
+    let w = World::new();
+    let good = many(&w, 2);
+    let held = w.review_card("apps/held/");
+    let h_held = w.lane("notes/held.md", "ok\n");
+    w.pass(&held, &h_held);
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_held]);
+    let check = w.script("check.sh", CHECK);
+    let before_events = events_in_ledger(&w);
+    let before_tip = w.integ();
+
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert_eq!(names(&r["landed_open"]), vec![held.clone()], "{r}");
+    assert_eq!(r["landed_open"][0]["head"], json!(h_held), "{r}");
+    assert!(!names(&r["exceptions"]).contains(&held), "{r}");
+    for g in r["groups"].as_array().unwrap() {
+        let in_group = g["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c.as_str().unwrap().starts_with(&format!("{held}=")));
+        assert!(!in_group, "the held card is in no group: {r}");
+    }
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(events_in_ledger(&w), before_events);
+    assert_eq!(w.integ(), before_tip);
+    assert!(w.ranges().is_empty(), "no check ran");
+
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        good.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert_eq!(names(&r["landed_open"]), vec![held.clone()], "{r}");
+    assert_eq!(w.state(&held), "review", "the queue never closes it");
+}
+
+/// SPEC-20261213-land-queue-tip-only AC-2 (REQ-4, REQ-5): a head that does not join the tip is named
+/// under `needs_rejoin` with the join's reason, is no exception, and no check range names it; the
+/// heads that join land.
+#[test]
+fn a_head_that_does_not_join_the_tip_is_reported_for_a_new_join_and_never_checked() {
+    let w = World::new();
+    let good = many(&w, 2);
+    let clash = w.review_card("apps/clash/");
+    let h_clash = w.lane("notes/clash.md", "lane\n");
+    w.pass(&clash, &h_clash);
+    // The tip added the same new file with other text: an add/add conflict on the join.
+    w.tip_adds("notes/clash.md", "tip\n");
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(names(&r["needs_rejoin"]), vec![clash.clone()], "{r}");
+    assert!(
+        r["needs_rejoin"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("join_failed"),
+        "{r}"
+    );
+    assert!(!names(&r["exceptions"]).contains(&clash), "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        good.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert!(
+        w.ranges().iter().all(|range| !range.contains(&h_clash)),
+        "no check range names the head that does not join: {:?}",
+        w.ranges()
+    );
+    assert_eq!(w.state(&clash), "review");
+}
+
 /// The call needs no HOME of its own beyond the fixture's: a second world is untouched by the
 /// first (the queue reads only the ledger of the project it is given).
 #[test]

@@ -1534,7 +1534,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 }
                 continue 'outer;
             }
-            let last = cands.last().map(|c| c.commit.clone()).unwrap_or_default();
+            let last = chain_end(project, &tip, &cands);
             // Heads the tip already holds need no check; a set of them lands as it is.
             let moves = cands.iter().any(|c| landed_moves(project, &c.commit, &tip));
             // Every head is judged before the first check, with what the landing refuses without
@@ -2294,11 +2294,41 @@ fn refused_by_landing(
             internal_join: false,
         };
         match super::land_preflight(project, home, &cand.item.name, &one, &parent, scans_covered) {
-            Ok(_) => parent = cand.commit.clone(),
+            Ok(_) => {
+                // A head the chain already holds moves nothing: the head after it is still judged
+                // against the chain, never against the older commit of the held head
+                // (SPEC-20261213-land-queue-tip-only REQ-6).
+                if !holds(project, &cand.commit, &parent) {
+                    parent = cand.commit.clone();
+                }
+            }
             Err(why) => return Some((cand.item.clone(), why)),
         }
     }
     None
+}
+
+/// Whether `chain` already holds `commit`: a commit that cannot be read is not held, so it keeps
+/// its place in the chain and the landing judges it.
+fn holds(project: &Path, commit: &str, chain: &str) -> bool {
+    matches!(
+        landed::contained(project, commit, chain),
+        Ok(Containment::Inside)
+    )
+}
+
+/// The end of the join chain from `tip`: the last candidate commit that the chain before it does
+/// not hold. The check runs on its tree, so a head the tip already holds (its own older commit)
+/// never ends the chain, whatever its place in the order (SPEC-20261213-land-queue-tip-only
+/// REQ-6). `tip` itself when no candidate moves it.
+fn chain_end(project: &Path, tip: &str, cands: &[Candidate]) -> String {
+    let mut end = tip.to_string();
+    for cand in cands {
+        if !holds(project, &cand.commit, &end) {
+            end = cand.commit.clone();
+        }
+    }
+    end
 }
 
 /// Whether landing `commit` on `tip` changes the branch (it is not inside the tip).

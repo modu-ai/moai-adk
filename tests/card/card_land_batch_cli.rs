@@ -1576,6 +1576,72 @@ fn specless_head_the_tip_already_holds_is_dropped() {
     assert_eq!(w.state(&named), "done");
 }
 
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-6): a head the tip already holds comes first and the
+/// head after it still lands; the held head's older commit is not the parent the next head is
+/// judged against (the refusal said "first parent … not the integration tip" for a head that joins
+/// the tip itself).
+#[test]
+fn a_head_the_tip_holds_does_not_become_the_parent_of_the_next_head() {
+    let w = World::new();
+    let held = w.review_card("apps/held/");
+    let moving = w.review_card("apps/moving/");
+    let h_held = w.lane("notes/held.md", "ok\n");
+    let h_moving = w.lane("notes/moving.md", "ok\n");
+    // The tip is a commit past the held head, so the held head's own commit is not the tip.
+    let past = put_on(
+        &w.project,
+        &h_held,
+        "notes/after.md",
+        "ok\n",
+        &signed("past the held head", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &past]);
+    w.pass(&held, &h_held);
+    w.pass(&moving, &h_moving);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&held, &h_held), (&moving, &h_moving)], &check));
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert!(names(&r["landed"]).contains(&moving), "{r}");
+    assert!(w.is_ancestor(&h_moving, &w.integ()), "{r}");
+    assert_eq!(w.state(&moving), "done");
+}
+
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-6, REQ-7): the head the tip holds comes last; the
+/// check runs on the join of the head that moves the tip, not on the old tree of the held head, and
+/// a batch of held heads alone runs no check.
+#[test]
+fn a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on() {
+    let w = World::new();
+    let held = w.review_card("apps/held/");
+    let moving = w.review_card("apps/moving/");
+    let h_held = w.lane("notes/held.md", "ok\n");
+    let h_moving = w.lane("notes/moving.md", "ok\n");
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_held]);
+    w.pass(&held, &h_held);
+    w.pass(&moving, &h_moving);
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(&[(&moving, &h_moving), (&held, &h_held)], &check));
+    assert!(names(&r["landed"]).contains(&moving), "{r}");
+    let ranges = w.ranges();
+    assert_eq!(ranges.len(), 1, "{ranges:?}");
+    assert!(
+        !ranges[0].ends_with(&h_held),
+        "the check range ends at the join of the moving head, not at the held head: {ranges:?}"
+    );
+
+    // Only held heads: no check and no moved ref.
+    let w = World::new();
+    let only = w.review_card("apps/only/");
+    let h_only = w.lane("notes/only.md", "ok\n");
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_only]);
+    w.pass(&only, &h_only);
+    let check = w.script("check.sh", CHECK);
+    let before = w.integ();
+    let _ = w.batch(&[(&only, &h_only)], &check);
+    assert!(w.ranges().is_empty(), "{:?}", w.ranges());
+    assert_eq!(w.integ(), before);
+}
+
 /// A commit with the tree of `tree_of` on `parents`; no ref moves.
 fn commit_tree_of(w: &World, tree_of: &str, parents: &[&str], subject: &str) -> String {
     let tree = git(&w.project, &["rev-parse", &format!("{tree_of}^{{tree}}")]);
