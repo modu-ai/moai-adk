@@ -1553,11 +1553,13 @@ fn turn_lock_is_stale(path: &Path) -> bool {
 }
 
 /// Takes the project's turn lock: the file is created only when absent (`create_new`, `0600`,
-/// `O_NOFOLLOW`), never flock (decision 137B: flock is unix-only; D-2). Attempts wait
-/// [`TURN_LOCK_RETRY_MS`] apart for up to [`TURN_LOCK_WINDOW_MS`]; a lock older than
-/// [`TURN_LOCK_STALE_MS`] is removed once and the take retried once (REQ-7). When it still
-/// cannot be taken the launch refuses with `key_turn_busy` and the host is not started
-/// (REQ-6, D-3). The refusal names the project folder, never a key name or a value.
+/// `O_NOFOLLOW`), never flock (decision 137B: flock is unix-only; D-2). While the lock file
+/// exists, and on Windows while the create is denied, attempts wait [`TURN_LOCK_RETRY_MS`]
+/// apart within one [`TURN_LOCK_WINDOW_MS`] window; a lock file older than
+/// [`TURN_LOCK_STALE_MS`] is removed once and the take retried once (REQ-7). Any other create
+/// error, or a lock not taken when the window ends, refuses with `key_turn_busy` and the host
+/// is not started (REQ-6, D-3). The refusal names the project folder, never a key name or a
+/// value.
 fn take_turn_lock(home: &Path, folder: &str) -> std::result::Result<(), Blocked> {
     take_turn_lock_with(home, folder, cfg!(windows), create_private_new)
 }
@@ -1570,8 +1572,6 @@ fn take_turn_lock_with(
     windows: bool,
     mut create: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), Blocked> {
-    // Not read yet: every host answers a create error the same way.
-    let _ = windows;
     let path = turn_lock_path(home, folder);
     let busy = |why: &str| {
         Blocked::new(
@@ -1580,30 +1580,39 @@ fn take_turn_lock_with(
             "wait a moment and launch again",
         )
     };
+    let cannot_be_taken = |e: &std::io::Error| match e.raw_os_error() {
+        Some(number) => format!("cannot be taken (os error {number})"),
+        None => "cannot be taken".to_string(),
+    };
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS);
     let mut stale_removed = false;
     loop {
-        match create(&path) {
+        // The reason of the last create, said if the window has ended.
+        let why = match create(&path) {
             Ok(()) => return Ok(()),
             // Held by another launch, or left behind by one that died.
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if !stale_removed && turn_lock_is_stale(&path) {
+                    let _ = fs::remove_file(&path);
+                    stale_removed = true;
+                    continue;
+                }
+                "is held by another launch".to_string()
+            }
+            // @cc:careful a denied create is waited for on Windows only: a lock that is being
+            // removed can answer it there (the Windows runner gave `create_new` os error 5
+            // under 16 contending launches), while elsewhere it is a real permission fault. It
+            // never runs the stale removal: a denial does not show a lock left behind.
+            Err(e) if windows && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                cannot_be_taken(&e)
+            }
             // Any other create error, such as a folder that cannot be written: refused at once.
             // On unix a link or a folder in the lock's place answers `AlreadyExists` instead.
-            Err(e) => {
-                return Err(busy(&match e.raw_os_error() {
-                    Some(number) => format!("cannot be taken (os error {number})"),
-                    None => "cannot be taken".to_string(),
-                }));
-            }
-        }
-        if !stale_removed && turn_lock_is_stale(&path) {
-            let _ = fs::remove_file(&path);
-            stale_removed = true;
-            continue;
-        }
+            Err(e) => return Err(busy(&cannot_be_taken(&e))),
+        };
         if std::time::Instant::now() >= deadline {
-            return Err(busy("is held by another launch"));
+            return Err(busy(&why));
         }
         std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
     }
