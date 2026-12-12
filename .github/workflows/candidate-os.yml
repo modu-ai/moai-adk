@@ -206,14 +206,34 @@ jobs:
           mkdir -p "${tmp}/moai-bin"
           cp "target/debug/moai${ext}" "${tmp}/moai-bin/moai${ext}"
           echo "bin=${tmp}/moai-bin/moai${ext}" >> "$GITHUB_OUTPUT"
+      # `check affected` refuses a checkout that is not the end of its range, so the base tree
+      # cannot be checked out bare and given the range of the head. The base side gets a commit
+      # of its own instead: the base TREE on top of the head commit. The range `<head>..<it>`
+      # then changes the same paths as `<base>..<head>` (the same diff, reversed), so the same
+      # program picks the same tests, and the checkout is that commit, clean. Nothing is pushed;
+      # the commit lives in this runner's checkout only.
       - name: Move to the base tree
         if: ${{ matrix.side == 'base' }}
         env:
           BASE: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+          GIT_AUTHOR_NAME: candidate-os
+          GIT_AUTHOR_EMAIL: candidate-os@users.noreply.github.com
+          GIT_COMMITTER_NAME: candidate-os
+          GIT_COMMITTER_EMAIL: candidate-os@users.noreply.github.com
+        id: base_tree
         run: |
           set -eu
           git checkout --detach "$BASE"
           git log -1 --format='base tree: %H'
+          # The commit-tree call only builds the object; the soft reset moves HEAD onto it and
+          # leaves the index and the files, which already are the base tree.
+          end="$(git commit-tree -p "$HEAD_SHA" -m "base tree on the head (candidate os base side)" "${BASE}^{tree}")"
+          git reset --soft "$end"
+          test "$(git rev-parse HEAD)" = "$end"
+          test -z "$(git status --porcelain --untracked-files=no)"
+          echo "base side range: ${HEAD_SHA}..${end}"
+          echo "end=${end}" >> "$GITHUB_OUTPUT"
       # The card set of the range, run as the lane runs it locally. Its exit decides this job;
       # the artifact below is uploaded whatever it answered.
       - name: Card check
@@ -223,14 +243,34 @@ jobs:
           HEAD_SHA: ${{ steps.range.outputs.head }}
           SIDE: ${{ matrix.side }}
           OS_NAME: ${{ matrix.os }}
+          BASE_END: ${{ steps.base_tree.outputs.end }}
         run: |
           set -u
           code=0
-          "$BIN" check affected --card "${BASE}..${HEAD_SHA}" || code=$?
+          # A CI runner is not a shared machine, but the heavy slot's rules still apply to it:
+          # the macOS runner has less free disk than the 50 GB floor of a lane's machine, so a
+          # slot folder of this run lowers the floor to what a debug build needs. Windows has no
+          # flock; `heavy_slot::hold_ordered` runs without a slot there on a CI runner.
+          slot_args=()
+          if [ "$RUNNER_OS" != Windows ]; then
+            slots="${RUNNER_TEMP}/moai-slots"
+            mkdir -p "$slots"
+            printf '{"min_free_gb": 10}\n' > "${slots}/limits.json"
+            slot_args=(--slot-dir "$slots")
+          fi
+          if [ "$SIDE" = base ]; then
+            # The base tree sits on a commit on top of the head (the step above), so its range
+            # starts at the head and picks the same tests as the head side's.
+            range="${HEAD_SHA}..${BASE_END}"
+            "$BIN" check affected --card "$range" ${slot_args[@]+"${slot_args[@]}"} || code=$?
+          else
+            range="${BASE}..${HEAD_SHA}"
+            "$BIN" check affected --card "${BASE}..${HEAD_SHA}" ${slot_args[@]+"${slot_args[@]}"} || code=$?
+          fi
           {
             echo "## candidate os card check: ${OS_NAME} ${SIDE}"
             echo
-            echo "- range: \`${BASE}..${HEAD_SHA}\`"
+            echo "- range: \`${range}\`"
             echo "- tree: \`$(git rev-parse HEAD)\`"
             echo "- exit: \`${code}\`"
             echo
