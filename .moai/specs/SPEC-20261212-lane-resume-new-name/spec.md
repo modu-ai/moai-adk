@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-lane-resume-new-name
 title: "A resumed lane whose old name another project owns resumes under a new name"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자가 리더 채팅의 승인 질문에서 '승인 (Recommended)'을 골랐어요(USER-DECISION 노트 14745, 결정 로그 253행), D-1~D-3 기본값", digest: "sha256:aecee2a591a57067e94115c93604f48b0404ee81c936356b2e691da607794499"}
 ---
 
 # A resumed lane whose old name another project owns resumes under a new name
@@ -72,7 +73,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: SPEC-20261212-lane-resume-new-name rev 1을 승인하나요? → A: 승인 대기(리더가 사용자의 선택을 USER-DECISION 노트로 남기면 레인이 승인 블록을 옮겨 적어요).
+- Q1: SPEC-20261212-lane-resume-new-name rev 1을 승인하나요? → A: 승인(사용자가 리더 채팅에서 '승인 (Recommended)'을 골랐고, 리더 USER-DECISION 노트 14745가 digest를 직접 읽어 확인했으며, 레인이 이 블록을 옮겨 적음).
 
 ## Decisions
 
