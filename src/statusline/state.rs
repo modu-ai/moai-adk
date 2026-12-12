@@ -2672,7 +2672,7 @@ mod tests {
         );
         assert_eq!(context_window_override(&slot), 400_000);
         // The launcher's own pair names the same 1M window as the table: no change for GLM.
-        let launcher = Context::for_test(&crate::session::GLM_ENV.to_vec(), None);
+        let launcher = Context::for_test(crate::session::GLM_ENV.as_ref(), None);
         assert_eq!(context_window_override(&launcher), 1_000_000);
     }
 
