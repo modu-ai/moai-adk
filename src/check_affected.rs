@@ -7428,7 +7428,9 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let run = |args: &[&str]| {
-            let status = Command::new("git")
+            let mut cmd = Command::new("git");
+            crate::identity::scrub_git_env(&mut cmd);
+            let status = cmd
                 .args(args)
                 .current_dir(root)
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
