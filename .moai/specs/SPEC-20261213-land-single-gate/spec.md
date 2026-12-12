@@ -50,7 +50,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `src/card/land.rs`, `src/card/land/batch.rs`, `tests/common/mod.rs`, `tests/cargo_env_developer_dir.rs`, `tests/card/main.rs`, `tests/card/card_land_join_cli.rs` (visibility of its fixture only), `tests/card/card_land_single_gate_cli.rs`, `.moai/specs/SPEC-20261213-land-single-gate/`
+- write: `src/card/land.rs`, `src/card/land/batch.rs`, `tests/common/mod.rs`, `tests/cargo_env_developer_dir.rs`, `tests/home_isolation_scan.rs`, `tests/base_agents_discovery_record.rs`, `tests/card/main.rs`, `tests/card/card_land_join_cli.rs` (visibility of its fixture only), `tests/card/card_land_single_gate_cli.rs`, `.moai/specs/SPEC-20261213-land-single-gate/`
 - read-only: `src/card/land/ci_gate.rs`, `src/card/landed.rs`, `src/ops/card.rs`
 - forbidden: changing a refusal text unrelated to the check, the batch's check rules, and removing or loosening any assertion
 
@@ -85,7 +85,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Result
 
 - 고침: `src/card/land.rs`의 `land_inner`가 `scans_by_run: bool` 대신 두 값 상태 `Wide`(`Own`: 호출자가 아직 검사하지 않음, `Ran`: 배치나 조인 재진입이 이미 검사함)를 받아요(D-3). 팁 바로 위 head(`Standing::OnTip`)이고 `Wide::Own`이면, 모든 읽기 전용 거절과 `--preflight` 반환 뒤, 첫 쓰기 앞에서 `batch::run_single_check`가 `tip..head` 넓은 검사를 한 번 돌려요(조인·배치와 같은 `run_check`, 곧 GitHub 랜딩 게이트와 로컬 대체, D-2). 붉거나 못 시작하면 `check_failed`/`check_not_started`로 거절하고 장부 행도 ref 이동도 없어요. 통과하면 이전처럼 옮기고 닫으며 답에 `runs`(범위·종료 코드·로그·게이트 기록)를 넣어요.
-- 고침: `src/card/land/batch.rs`에 디버그 빌드 전용 스위치 `MOAI_TEST_LAND_GATE=skip`(`own_check_skipped`)이 있어요. `#[cfg(debug_assertions)]` 안에서만 읽고 검사 프로그램이 이름 붙으면 무시해요. 릴리스 빌드는 변수를 읽지 않아요(REQ-8): 기존 스캔 `test_switch_release_scan`이 모든 `MOAI_TEST*` 철자가 debug 전용 `cfg` 아래에 있는지 읽고, 이 스위치가 들어간 상태로 통과했어요. `tests/common/mod.rs`의 `clean_env`가 스위치를 실어서 이전 랜딩 테스트가 검사 프로그램 없이 지금처럼 돌아요; 자식 환경 변수 개수를 세는 `cargo_env_developer_dir`의 단언을 3에서 4로 고쳤어요.
+- 고침: `src/card/land/batch.rs`에 디버그 빌드 전용 스위치 `MOAI_TEST_LAND_GATE=skip`(`own_check_skipped`)이 있어요. `#[cfg(debug_assertions)]` 안에서만 읽고 검사 프로그램이 이름 붙으면 무시해요. 릴리스 빌드는 변수를 읽지 않아요(REQ-8): 기존 스캔 `test_switch_release_scan`이 모든 `MOAI_TEST*` 철자가 debug 전용 `cfg` 아래에 있는지 읽고, 이 스위치가 들어간 상태로 통과했어요. `tests/common/mod.rs`의 `clean_env`가 스위치를 실어서 이전 랜딩 테스트가 검사 프로그램 없이 지금처럼 돌아요; 자식 환경 변수를 이름으로 세는 테스트 셋(`cargo_env_developer_dir`는 3에서 4개로, `home_isolation_scan`과 `base_agents_discovery_record`는 허용 목록에 `common::LAND_GATE_SWITCH` 추가)을 고쳤어요; 마지막 둘은 전체 카드 체크가 처음 붉게 잡았어요.
 - 테스트(RED 확인 뒤 GREEN): `card_land_single_gate_cli` 6개. 붉은 검사 거절·초록 검사 랜딩과 `runs`·시작 못 하는 검사 거절(AC-1~3), 미리보기와 이미 든 head 재호출이 검사하지 않음·낡은 head의 조인이 한 번만 검사됨(AC-4), 스위치가 이름 붙은 프로그램을 건너뛰지 않음(AC-5). 어떤 단언도 빼거나 느슨하게 하지 않았어요. `card_land_join_cli.rs`는 픽스처 가시성만 공개했어요.
 - 가드 뮤턴트(실행함, 모두 exit 101, 해당 테스트 실패): 단일 검사를 아예 끔, 붉은 종료 코드를 무시, 스위치가 이름 붙은 프로그램도 건너뜀, 이미 검사한 조인을 다시 검사.
 - 확인한 것: 새 테스트 6개 통과; `card` 테스트 중 `card_land`·`card_overlap` 356개에서 355개 통과, 실패 1개는 `card_land_boundary_git_calls_of_land_batch`(land-batch의 git 호출 골든, 다른 카드가 고치는 중이며 이 변경이 닿지 않는 경로예요); `test_switch_release_scan`, `cargo_env_developer_dir`, `branch_gc_cli`, `card_cleanup_outbox_cli`, `e2e_temp_home_cli`, `integration_guard_install`, `flow_measure_cli`, `leader_route`, `worktree_cleanup_triggers` 통과.

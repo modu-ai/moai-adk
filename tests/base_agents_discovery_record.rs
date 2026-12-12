@@ -483,6 +483,7 @@ fn the_child_claude_gets_the_traffic_switch_and_only_allowed_variables() {
         "CLAUDE_CONFIG_DIR",
         key,
         common::PROCESS_TABLE_SWITCH,
+        common::LAND_GATE_SWITCH,
     ]);
     // `clean_env` passes DEVELOPER_DIR on only when it names a folder that exists.
     if std::env::var_os("DEVELOPER_DIR").is_some_and(|d| Path::new(&d).is_dir()) {

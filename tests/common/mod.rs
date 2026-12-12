@@ -122,7 +122,11 @@ pub const REAL_PROCESS_TABLE: (&str, &str) = (PROCESS_TABLE_SWITCH, "real");
 /// so a test that only needs a landing keeps running the code it tests. A test that names a check
 /// program (`MOAI_TEST_LAND_CHECK`) always gets that program run. A release build never reads it.
 #[allow(dead_code)] // not every test crate spawns a command that lands a card
-pub const NO_LAND_GATE: (&str, &str) = ("MOAI_TEST_LAND_GATE", "skip");
+pub const NO_LAND_GATE: (&str, &str) = (LAND_GATE_SWITCH, "skip");
+
+/// The name of that switch, for the tests that list the variables a child may see.
+#[allow(dead_code)] // only the tests that list a child's variables name it
+pub const LAND_GATE_SWITCH: &str = "MOAI_TEST_LAND_GATE";
 
 thread_local! {
     // libtest runs each test on a thread of its own, so the choice stays with one test.
