@@ -1,5 +1,7 @@
 //! `moai-cli statusline`: the fixed three-line Claude Code `statusLine` command
-//! and the separate `subagentStatusLine` JSONL protocol.
+//! and the separate `subagentStatusLine` JSONL protocol. Claude Code removed that setting in
+//! 2.1.323 (subagent rows always use the default look), so the protocol only serves a host
+//! from 2.1.293 up to 2.1.322 that a user wired by hand; moai itself never writes the setting.
 //!
 //! Split so another host adapter can reuse the parts: `input` (stdin contract),
 //! `segments` (pure computations), `state` (environment, files and git, read-only),
@@ -28,8 +30,9 @@ pub const RENDER_BUDGET: Duration = Duration::from_millis(800);
 /// The complete stdout for one render of `stdin`, final newline included.
 pub fn render(stdin: &[u8], ctx: &state::Context) -> String {
     let input = read_input(stdin);
-    // Subagent rows (Claude Code v2.1.293+): a present `tasks` array switches the output
-    // to one JSON line per row and skips every collector.
+    // Subagent rows (Claude Code v2.1.293 to v2.1.322, the `subagentStatusLine` setting that
+    // 2.1.323 removed): a present `tasks` array switches the output to one JSON line per row
+    // and skips every collector. Kept for those hosts; the current statusline docs list no `tasks` input.
     if let Some(tasks) = input.tasks.as_ref() {
         return segments::subagent_rows(tasks) + "\n";
     }

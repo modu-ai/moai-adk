@@ -63,7 +63,7 @@ When the notes of the ledger cannot be read, the flow shows only as `📋 <n> �
 
 | Item | Meaning | When it appears |
 | --- | --- | --- |
-| `🔋 CW <n>%` | The share used of the context window (what the model can see at once) | Always when the item is on. `CW n/a`, with no battery and no bar, when the share is unknown |
+| `🔋 CW <n>%` | The share used of the auto-compact window, the point where Claude Code compacts the conversation (Claude Code 2.1.336 and later give it this way, and it is the host's number as it is; before that it was the share of the whole context window, what the model can see at once) | Always when the item is on. `CW n/a`, with no battery and no bar, when the share is unknown |
 | `🔋 5H <n>%` | The share used of the 5-hour usage window | Only when the input carries the share. A window whose reset time has passed drops out |
 | `🔋 7D <n>%` | The share used of the 7-day usage window | When the window exists. `n/a` when the share is unknown |
 | `💰 <n>.nn` | The cost up to this session (dollars, two decimals) | Only when the input has neither 5H nor 7D, and only below one million dollars |

@@ -753,8 +753,29 @@ const GLM_ENV_SLOTS: [&str; 4] = [
     "ANTHROPIC_DEFAULT_FABLE_MODEL",
 ];
 
-/// `resolveContextWindowOverride`: `MOAI_STATUSLINE_CONTEXT_SIZE`, then `llm.yaml`
-/// `llm.glm.context_windows`, then the built-in table, for non-Claude slot models.
+/// The auto-compact window `CLAUDE_CODE_AUTO_COMPACT_WINDOW` names, in tokens: a plain count,
+/// or a `k` / `M` suffix (Claude Code 2.1.304 and later; model-config docs, read 2026-12-12).
+/// A value below the 100k minimum reads as 100k, and a value that is no size gives `None`
+/// (Claude Code ignores it too). The model's own context window caps the host's window; this
+/// line does not know that window, so it never caps.
+fn auto_compact_window_env(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let (digits, factor) = match raw.chars().last()? {
+        'k' | 'K' => (&raw[..raw.len() - 1], 1_000),
+        'm' | 'M' => (&raw[..raw.len() - 1], 1_000_000),
+        _ => (raw, 1),
+    };
+    let tokens = digits.parse::<i64>().ok()?.checked_mul(factor)?;
+    (tokens > 0).then_some(tokens.max(100_000))
+}
+
+/// The window the `CW` fallback counts against. Claude Code's own `used_percentage` counts
+/// against the auto-compact window since 2.1.336 (statusline docs, read 2026-12-12), so the
+/// fallback follows the same window where this line can see it: `MOAI_STATUSLINE_CONTEXT_SIZE`
+/// first, then `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `llm.yaml` `llm.glm.context_windows`
+/// and the built-in table for non-Claude slot models (`resolveContextWindowOverride`). The
+/// window `/autocompact`, `--autocompact` or a settings file sets is not in this process's
+/// environment, so without these the fallback counts against `context_window_size`.
 fn context_window_override(ctx: &Context) -> i64 {
     if let Some(n) = ctx
         .var("MOAI_STATUSLINE_CONTEXT_SIZE")
@@ -763,6 +784,12 @@ fn context_window_override(ctx: &Context) -> i64 {
         if n > 0 {
             return n;
         }
+    }
+    if let Some(n) = ctx
+        .var("CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+        .and_then(auto_compact_window_env)
+    {
+        return n;
     }
     let slots: Vec<String> = GLM_ENV_SLOTS
         .iter()
@@ -2605,6 +2632,48 @@ mod tests {
             assert_eq!(context_window_override(&glm), 1_000_000, "{value}");
         }
         assert_eq!(context_window_override(&Context::for_test(&[], None)), 0);
+    }
+
+    /// C-1033 F1 (Claude Code 2.1.336: `used_percentage` counts against the auto-compact
+    /// window): the fallback counts against the window `CLAUDE_CODE_AUTO_COMPACT_WINDOW` names,
+    /// with the `k` / `M` suffixes, the 100k minimum, and no change for a value that is no size.
+    #[test]
+    fn the_fallback_window_follows_the_auto_compact_window_variable() {
+        let window = |value: &str| {
+            context_window_override(&Context::for_test(
+                &[("CLAUDE_CODE_AUTO_COMPACT_WINDOW", value)],
+                None,
+            ))
+        };
+        assert_eq!(window("400000"), 400_000);
+        assert_eq!(window("400k"), 400_000);
+        assert_eq!(window(" 1M "), 1_000_000);
+        assert_eq!(window("200K"), 200_000);
+        assert_eq!(window("50000"), 100_000, "below the minimum reads as 100k");
+        for not_a_size in ["", "0", "-5", "abc", "1.5M", "k", "9999999999999999999M"] {
+            assert_eq!(window(not_a_size), 0, "{not_a_size:?} names no window");
+        }
+        // The explicit statusline size still wins over the host window variable, and the
+        // variable wins over a GLM slot table.
+        let both = Context::for_test(
+            &[
+                ("MOAI_STATUSLINE_CONTEXT_SIZE", "128000"),
+                ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400k"),
+            ],
+            None,
+        );
+        assert_eq!(context_window_override(&both), 128_000);
+        let slot = Context::for_test(
+            &[
+                ("ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
+                ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "400k"),
+            ],
+            None,
+        );
+        assert_eq!(context_window_override(&slot), 400_000);
+        // The launcher's own pair names the same 1M window as the table: no change for GLM.
+        let launcher = Context::for_test(&crate::session::GLM_ENV.to_vec(), None);
+        assert_eq!(context_window_override(&launcher), 1_000_000);
     }
 
     /// SPEC-20261201-statusline-update-mark REQ-8, run once by hand: the time to find the

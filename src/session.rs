@@ -331,8 +331,8 @@ pub fn access_default(host: &str) -> Access {
 }
 /// The environment that points Claude Code at z.ai GLM. The set follows the Go tool's
 /// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout, the model each Claude alias maps
-/// to and the 1M context window of those models (Claude Code assumes 200K for an id it does not
-/// know). The opus, sonnet
+/// to and the 1M context window of those models (since Claude Code 2.1.323 it assumes 1M for an
+/// id it does not know; before that, 200K, so the pair stays). The opus, sonnet
 /// and fable aliases map to `glm-5.4[1m]` by the user decision of 2026-11-23
 /// (SPEC-20261123-glm-54-model); haiku stays `glm-5.3-flash`, as no 5.4 flash model was named.
 pub const GLM_ENV: [(&str, &str); 8] = [
