@@ -667,7 +667,8 @@ fn local_check_partition_refuses_a_bad_value_with_exit_2_before_any_step() {
 /// CI, or in candidate mode it refuses, so a local run can never read as a full-set pass.
 #[test]
 fn local_check_partition_refuses_outside_the_nextest_leg_in_ci() {
-    let cases: [(&str, Vec<(&str, Option<&str>)>); 4] = [
+    type Env<'a> = Vec<(&'a str, Option<&'a str>)>;
+    let cases: [(&str, Env); 4] = [
         ("no leg", vec![("GITHUB_ACTIONS", Some("true"))]),
         (
             "rest leg",

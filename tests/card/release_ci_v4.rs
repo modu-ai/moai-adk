@@ -793,7 +793,9 @@ const LEGS: [(&str, usize, bool); 3] = [
 ];
 const MACOS_CONCURRENT_BUDGET: usize = 4;
 
-/// The `run:` script of the step with this `id` in this job.
+/// The `run:` script of the step with this `id` in this job. Only the tests that run a script
+/// with bash use it, and those exist on unix only.
+#[cfg(unix)]
 fn step_script(rel: &str, job: &str, id: &str) -> String {
     let flow = workflow(rel);
     let steps = at(&flow, &format!("jobs.{job}.steps"))
@@ -839,7 +841,7 @@ fn release_ci_time_legs() {
         }
     }
     assert!(
-        macos_buckets + 1 <= MACOS_CONCURRENT_BUDGET,
+        macos_buckets < MACOS_CONCURRENT_BUDGET,
         "the macOS buckets and the build job use more than {MACOS_CONCURRENT_BUDGET} macOS runners at once"
     );
     // The build starts after the plan and the checks and the builds run in parallel (REQ-14).
