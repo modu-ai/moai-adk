@@ -12,7 +12,7 @@
 
 </div>
 
-> **ステータス:** このリポジトリは Rust 世代（v4、コマンドは `moai`）です。初回の v4 リリースはまだ公開されておらず、今リリースされている世代は [`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x（最新リリース `v3.1.2`）です。v4 のバージョン形式は `4.<yearweek>.<n>`（HeadVer）です。
+> **ステータス:** このリポジトリは Rust 世代（v4、コマンドは `moai`）です。既定ブランチ [`main`](https://github.com/modu-ai/moai-adk/tree/main) が v4 を保持しており、初回の v4 リリースは `4.2650.0` です。Go 世代（3.x）は [`v3.*` リリースタグ](https://github.com/modu-ai/moai-adk/tags)で引き続き入手できます（最新リリース `v3.1.2`）。v4 のバージョン形式は `4.<yearweek>.<n>`（HeadVer）です。
 
 ## これができること
 
@@ -36,7 +36,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 インストーラーは最新のリリース（`--version` で指定したリリース）を探し、プラットフォーム用のアーカイブ（`moai-<target>.tar.xz`、Windows は `.zip`）とその `.sha256` を取得します。チェックサムがない、または一致しないときは、何かを書き込む前に停止します。PATH やシェルのプロファイルを勝手に書き換えることはなく、追加すべき 1 行を表示して終わります。スクリプトの動作と受け付けるオプションの詳細は、[install/README.md](install/README.md) にあります。
 
-初回の v4 リリースはまだ準備中のため、サイトが配布しているインストーラーは現時点では Go 版のものです。つまり、この 1 行で今日インストールされるのは Go 3.x です。v4 を今試すには、バイナリをソースからビルドしてください（[CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)）。
+サイトが配布しているのは Rust 版のインストーラーなので、この 1 行で v4 がインストールされます。バイナリをソースから自分でビルドする場合は [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source) を参照してください。
 
 ### このマシンにすでに v3 がある場合
 
@@ -97,7 +97,7 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 
 ## ステータスと互換性
 
-| 項目 | v4（Rust） | Go 3.x（`main` ブランチ） |
+| 項目 | v4（Rust、`main` ブランチ） | Go 3.x（`v3.*` リリースタグ） |
 | --- | --- | --- |
 | 言語 | Rust | Go |
 | コマンド | `moai` | `moai` |
@@ -129,7 +129,7 @@ MoAI ADK はユーザー自身がインストールした Claude Code を実行�
 
 ## よくある質問
 
-**今日使えますか？** v4 を今動かすには、バイナリをソースからビルドします。または、[`main`](https://github.com/modu-ai/moai-adk/tree/main) ブランチの Go 3.x を使います。初回の v4 リリースはまだ公開されていません（冒頭の *ステータス* を参照）。粗い部分はまだあると考えて、見つけたらぜひ報告してください。
+**今日使えますか？** はい。*インストール* の 1 行で v4 をインストールするか、バイナリをソースからビルドします。Go 3.x は `v3.*` リリースタグで引き続き入手できます（冒頭の *ステータス* を参照）。粗い部分はまだあると考えて、見つけたらぜひ報告してください。
 
 **どのホストが必要ですか？** 自分でインストールする Claude Code です。z.ai GLM は、同じランチャーで `moai glm` を使って動かします（*インストール* を参照）。
 

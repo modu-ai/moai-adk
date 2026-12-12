@@ -524,6 +524,7 @@ fn audit_gate_is_read_only(file: &str, text: &str, reference_text: &str) -> Chec
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
     keys_are(file, &flow, "on", &["pull_request"])?;
+    is(file, &flow, "on.pull_request.branches", &list(&["main"]))?;
     is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
     let jobs = map_at(file, &flow, "jobs")?;
     need(jobs.len() == 1, file, "not exactly one job")?;
@@ -610,6 +611,11 @@ fn audit_gate_reads_verdicts_with_a_read_only_token() {
                 "holds `pull_request_target:`",
             ),
             ("on:\n", "on:\n  push:\n", "`on` has the keys"),
+            (
+                "branches: [main]",
+                "branches: [v4]",
+                "`on.pull_request.branches`",
+            ),
             (
                 "permissions:\n  contents: read\n\nconcurrency",
                 "permissions:\n  contents: read\n  issues: read\n\nconcurrency",
@@ -2009,7 +2015,7 @@ fn check_guard_judges_from_the_base(file: &str, text: &str) -> Checked {
     let text = &file_text(file, text)?;
     lacks(file, text, "pull_request_target:")?;
     let flow = load(file, text)?;
-    is(file, &flow, "on.pull_request.branches", &list(&["v4"]))?;
+    is(file, &flow, "on.pull_request.branches", &list(&["main"]))?;
     let pinned = text.split("uses: actions/checkout@").skip(1).any(|rest| {
         let end = rest
             .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -2057,8 +2063,8 @@ fn check_guard_workflow_judges_from_the_base_checkout() {
                 "holds `pull_request_target:`",
             ),
             (
-                "branches: [v4]",
                 "branches: [main]",
+                "branches: [v4]",
                 "`on.pull_request.branches`",
             ),
             (

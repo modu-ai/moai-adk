@@ -12,7 +12,7 @@
 
 </div>
 
-> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。首个 v4 发行版尚未发布，当前已发行的世代是 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
+> **状态：** 本仓库包含的是 Rust 世代（v4，命令为 `moai`）。默认分支 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 即为 v4，首个 v4 发行版是 `4.2650.0`。Go 世代（3.x）仍可通过 [`v3.*` 发行标签](https://github.com/modu-ai/moai-adk/tags)获取（最新发行版 `v3.1.2`）。v4 的版本号形式为 `4.<yearweek>.<n>`（HeadVer）。
 
 ## 它能为你做什么
 
@@ -36,7 +36,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 安装脚本会挑选最新的发行版（或用 `--version` 指定的版本），下载适合你平台的归档（`moai-<target>.tar.xz`，Windows 为 `.zip`）及其 `.sha256`；校验和缺失或不一致时，它会在写入任何内容之前停止。它从不改动你的 PATH 或 shell 配置文件，只打印需要添加的那一行。脚本做什么、接受哪些选项，见 [install/README.md](install/README.md)。
 
-首个 v4 发行版仍在准备中，站点目前提供的是 Go 版安装脚本，所以这条命令今天装上的是 Go 3.x；想现在就运行 v4，请从源码构建二进制（[CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)）。
+站点提供的是 Rust 版安装脚本，所以这条命令安装的是 v4；想从源码自行构建二进制，请见 [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)。
 
 ### 当这台机器上已有 v3 时
 
@@ -97,7 +97,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 ## 状态与兼容性
 
-| 项目 | v4（Rust） | Go 3.x（`main` 分支） |
+| 项目 | v4（Rust，`main` 分支） | Go 3.x（`v3.*` 发行标签） |
 | --- | --- | --- |
 | 语言 | Rust | Go |
 | 命令 | `moai` | `moai` |
@@ -129,7 +129,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 
 ## 常见问题
 
-**现在就能用吗？** 想现在就运行 v4，可以从源码构建二进制；或者使用 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 分支上的 Go 3.x——首个 v4 发行版仍在准备中（见顶部“状态”），难免有粗糙之处，发现请反馈。
+**现在就能用吗？** 可以：用“安装”一节的一行命令安装 v4，或从源码构建二进制。Go 3.x 仍可通过 `v3.*` 发行标签获取（见顶部“状态”）。难免有粗糙之处，发现请反馈。
 
 **需要什么宿主？** 需要你自己安装的 Claude Code；z.ai GLM 通过同一个启动器用 `moai glm` 运行（见“安装”）。
 

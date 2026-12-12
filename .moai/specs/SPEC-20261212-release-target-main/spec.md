@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261212-release-target-main
 title: "릴리스 PR의 대상을 v4에서 main으로: 두 심사 워크플로의 트리거와 릴리스 문서의 대상 문구"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval:
+  by: user
+  at: 2026-12-12
+  basis: "리더의 USER-DECISION 노트 14755(결정 로그 260행): 사용자가 리더 채팅에서 직접 '승인'을 골랐어요(2026-12-12 15:51 KST). 승인 digest는 리더가 head 70a0233792에서 `moai spec show`로 직접 읽은 값이에요"
+  digest: "sha256:575e9f5e62ca2fef11ee2d6e8ab0e236507783c8a39b19ee4da2fab679c18d94"
 ---
 
 # 릴리스 PR의 대상을 v4에서 main으로: 두 심사 워크플로의 트리거와 릴리스 문서의 대상 문구
@@ -43,12 +48,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - AC-1 (REQ-1, REQ-2, REQ-3): both triggers read `main` and the mutants of the rules tests (`branches: [main]` back to `[v4]`) fail them · verify: `cargo nextest run --locked --no-fail-fast --test card -E 'test(audit_gate_reads_verdicts) | test(check_guard_workflow_judges) | test(triggers_a_pull_request_to_main)'`
 - AC-2 (REQ-4): `landing-release.md` and `CLAUDE.md` name `main` as the release pull request base and no longer name `v4` as that base · verify: `cargo nextest run --locked --no-fail-fast --test repo_claude_md`
-- AC-3 (REQ-5, REQ-6, REQ-7): the four READMEs say `main` holds v4, point Go 3.x to the release tags and carry no "not yet published" sentence · verify: `! git grep -n -E "not yet published|아직 게시 전|まだ公開されて|尚未发布|\`main\` (branch|브랜치|ブランチ|分支)" -- README.md README.ko.md README.ja.md README.zh.md`
+- AC-3 (REQ-5, REQ-6, REQ-7): the four READMEs say `main` holds v4, point Go 3.x to the release tags and carry no "not yet published" sentence · verify: `! git grep -n -E "not yet published|아직 게시 전|まだ公開されて|尚未发布|仍在准备|Go 3\.x[(（].main.|Go 3\.x on the \[.main|\) 브랜치의 Go|ブランチの Go 3|分支上的 Go 3" -- README.md README.ko.md README.ja.md README.zh.md`
 - AC-4 (REQ-1, REQ-2): the gate conditions are unchanged: the diff of both workflows has only the `branches:` line and comment words · verify: `git diff f1cca9b147a4266e0b28bc937eec93e6cad39e97..HEAD --stat -- .github/workflows/audit-gate.yml .github/workflows/check-guard.yml`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261212-release-target-main/**`, `.github/workflows/audit-gate.yml`, `.github/workflows/check-guard.yml`, `tests/card/github_workflow_rules.rs`, `tests/workflow_ci_steps.rs`, `tests/card/release_ci_v4.rs`, `tests/repo_claude_md.rs`, `skills/moai/references/flows/landing-release.md`, `CLAUDE.md`, `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md`
+- also in `CLAUDE.md`: the one Verify sentence about the batch check ("runs the delta on their join") is aligned with the land gate path (a review note found it out of date); no other Verify rule changes
 - read-only: `.github/workflows/release.yml`, `.github/pull_request_template.md`, `.github/moai/README.md`, `tests/docs_scans.rs`
 - forbidden: ruleset 26791615 and every GitHub setting, required check names, `src/**`, gate or permission weakening
 
@@ -65,6 +71,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 기본 브랜치가 `main`이 되면 `issue_comment` 워크플로가 기본 브랜치에서 돈다는 audit-gate의 주석 문장이 바뀌어요(대상과 기본이 같아져요). 동작은 같고 설명만 바뀌어요.
 - 릴리스 PR 본문 규칙의 "비기본 base에서는 Closes가 무시돼요"는 `main`에서는 사실이 아니에요. `Refs`만 쓰는 규칙은 유지하되 이유 문장을 "이 저장소의 원장은 카드이고 Issue를 닫는 일은 통합 보고의 몫"으로 바꿔요.
 - 실제 ruleset 이동 전에 이 변경이 랜딩되면 두 심사 워크플로는 `main` PR에서 돌지만 ruleset은 아직 `v4`를 가리켜요: 이동 시점은 리더가 정해요(이 SPEC 밖).
+
+## Interview
+
+- Q1: 릴리스 PR의 대상을 `v4`에서 `main`으로 옮기고, 두 심사 워크플로의 트리거와 릴리스 문서·README·CLAUDE.md의 대상 문구를 맞추는 설계를 승인하나요? → A: 승인(사용자가 리더 채팅에서 직접 골랐어요, 2026-12-12 15:51 KST, 결정 로그 260행).
+- Q2: GitHub ruleset 이동과 필수 검사 이름은 이 SPEC 밖에 두나요? → A: 그대로 둬요. 리더가 사용자 확인 뒤에 해요.
 
 ## Decisions
 

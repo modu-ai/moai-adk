@@ -14,7 +14,7 @@ MoAI ADK is an open-source development kit that runs one workflow (read → plan
 
 </div>
 
-> **Status:** This repository holds the Rust generation (v4, command `moai`). The first v4 release is not yet published; the released generation today is Go 3.x on the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
+> **Status:** This repository holds the Rust generation (v4, command `moai`) on its default branch, [`main`](https://github.com/modu-ai/moai-adk/tree/main). The first v4 release is `4.2650.0`; the Go generation (3.x) stays available as the [`v3.*` release tags](https://github.com/modu-ai/moai-adk/tags) (latest release `v3.1.2`). v4's version form is `4.<yearweek>.<n>` (HeadVer).
 
 ## What it does for you
 
@@ -38,7 +38,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 The installer picks the newest release, or the one you name with `--version`, downloads the archive for your platform (`moai-<target>.tar.xz`, `.zip` on Windows) with its `.sha256`, and stops before writing anything if the checksum is missing or different. It never edits your PATH or shell profiles; it prints the line to add. What the scripts do and which options they take is in [install/README.md](install/README.md).
 
-Until the first v4 release ships, the site serves the Go edition's installer, so this one-liner installs Go 3.x today; to run v4 now, build the binary from source ([CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)).
+The site serves the Rust edition's installer, so this one-liner installs v4; to build the binary from source instead, see [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source).
 
 ### If this machine already has v3
 
@@ -99,7 +99,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 
 ## Status and compatibility
 
-| Item | v4 (Rust) | Go 3.x (`main` branch) |
+| Item | v4 (Rust, `main` branch) | Go 3.x (`v3.*` release tags) |
 | --- | --- | --- |
 | Language | Rust | Go |
 | Command | `moai` | `moai` |
@@ -131,7 +131,7 @@ The project's documentation is the site https://adk.mo.ai.kr and its source, the
 
 ## FAQ
 
-**Can I use it today?** Build the binary from source to run v4 now, or use Go 3.x from the [`main`](https://github.com/modu-ai/moai-adk/tree/main) branch — the first v4 release is not yet published (see *Status* at the top). Expect rough edges and report them.
+**Can I use it today?** Yes: install v4 with the one-liner under *Install*, or build the binary from source. Go 3.x stays available as the `v3.*` release tags (see *Status* at the top). Expect rough edges and report them.
 
 **Which host do I need?** Claude Code, which you install yourself; z.ai GLM runs through the same launcher with `moai glm` (see *Install*).
 
