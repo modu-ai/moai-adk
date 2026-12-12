@@ -393,6 +393,56 @@ fn without_the_workflow_file_the_command_falls_back_to_the_local_check() {
     assert!(line.ends_with("result=FAIL\n"), "{line}");
 }
 
+/// A lane worktree has no generation marker (git ignores it) but holds the tracked profile of an
+/// earlier generation, so the state folder resolves to the earlier folder. The setting is still
+/// read from the tracked profile of the current folder: the command is not refused for the
+/// earlier profile that carries none. The fixture builds the earlier layout on purpose.
+#[test]
+fn a_worktree_without_the_marker_reads_card_check_from_the_tracked_moai_profile() {
+    let w = world();
+    w.lane("agent-a", &sid(1), "agent");
+    let out = w.card(
+        Some(&sid(1)),
+        &["add", "--title", "checked on Actions", "--ac", "fixture"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    w.take(&sid(1));
+    // The earlier folder holds a profile without the setting; the tracked one has it.
+    let earlier = w.project.join(moai_cli::state_root::EARLIER_PROJECT_DIR);
+    fs::create_dir_all(&earlier).unwrap();
+    fs::write(earlier.join("project.yaml"), profile(None)).unwrap();
+    let tracked = w.project.join(moai_cli::state_root::MOAI_DIR);
+    fs::create_dir_all(&tracked).unwrap();
+    fs::write(tracked.join("project.yaml"), profile(Some("actions"))).unwrap();
+    let seam = seam_script(w.home.path());
+    let log = w.home.path().join("seam-log.txt");
+    let head = w.head();
+
+    let out = w.ci_check(
+        Some(&sid(1)),
+        "1",
+        &[
+            ("MOAI_TEST_CI_CHECK", seam.to_str().unwrap()),
+            ("MOAI_CI_SEAM_LOG", log.to_str().unwrap()),
+            ("MOAI_CI_SEAM_VERDICT", "PASS"),
+        ],
+        &["--base", &head],
+    );
+    let r = result(&out);
+    assert_eq!(r["action"], json!("ci-check"), "{r}");
+    assert_eq!(r["outcome"], json!("fallback"), "{r}");
+
+    // The other way round, the tracked profile says `local`: the earlier folder's silence does
+    // not turn the setting on, and the refusal names the local evidence.
+    fs::write(tracked.join("project.yaml"), profile(Some("local"))).unwrap();
+    let out = w.ci_check(Some(&sid(1)), "1", &[], &[]);
+    let message = refusal(&out);
+    assert!(
+        message.contains("runs locally per the project setting"),
+        "{message}"
+    );
+}
+
 /// The branch-name rule (D-1, D-3) the command pushes under: the range is read from the name,
 /// and a name the remote already holds is waited for, never pushed again.
 #[test]
