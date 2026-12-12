@@ -445,3 +445,37 @@ fn a_weakened_test_or_an_unreadable_scan_holds_a_low_tier_head() {
         assert_eq!(w.state(card), "done", "{card}");
     }
 }
+
+/// SPEC-20261212-low-tier-auto-landing REQ-3, REQ-4: the check-result route is for a head that
+/// states tier 0 or 1, reaches no tier 2 floor path and has a passing card-set check. A head that
+/// states tier 2, one whose paths reach the floor and one with no check result are exceptions, so
+/// they never land without an independent PASS; the run still lands the heads that qualify.
+#[test]
+fn only_a_low_tier_head_with_a_check_result_lands_without_a_verdict() {
+    let w = World::new();
+    let clean: Vec<(String, String)> = (0..2)
+        .map(|n| on_receipt(&w, n, &format!("notes/ok{n}.md"), "ok\n", n as u8))
+        .collect();
+    let (stated, stated_head) = on_receipt(&w, 2, "notes/stated.md", "ok\n", 2);
+    let (floor, floor_head) = on_receipt(&w, 3, "src/gate.rs", "// moved\n", 0);
+    // States tier 0 and reads clean, but no worktree holds a check result of the head.
+    let bare = w.review_card("apps/r4/");
+    let bare_head = w.lane("notes/bare.md", "ok\n");
+    ready_note(&w, &bare, &bare_head, 0);
+
+    let check = w.script("check.sh", CHECK);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        clean.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    let excepted = names(&r["exceptions"]);
+    for card in [&stated, &floor, &bare] {
+        assert!(excepted.contains(card), "{card} in {r}");
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+    for head in [&stated_head, &floor_head, &bare_head] {
+        assert!(!w.is_ancestor(head, &w.integ()), "{head}");
+    }
+}

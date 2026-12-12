@@ -1007,8 +1007,8 @@ fn ready_text(p: &NoteParts<'_>) -> String {
         p.card, p.head
     ));
     out.push_str(&format!(
-        "base: {}\nbranch: {}\ntier: {}\n",
-        p.base, p.branch, p.tier
+        "base: {}\nbranch: {}\ntier: {}\naudit-tier: {}\n",
+        p.base, p.branch, p.tier, p.tier
     ));
     out.push_str(&format!(
         "receipt ({}): {}\nlog folder: {}\n",

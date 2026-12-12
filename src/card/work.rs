@@ -19,6 +19,7 @@ use super::auditor_candidates;
 use super::command::{actor, open_for_write, ABSENT_HINT};
 use super::dispatch::{checked_scope, reservation_json, DEFAULT_LEASE_SECS};
 use super::input::{self, CardRef};
+use super::land;
 use super::landed;
 use super::note_terms;
 use super::spec_link;
@@ -748,8 +749,15 @@ pub fn review_keeping_with_hold(
     }
     // The third step: one auditor for the card, by the candidate rule
     // (SPEC-20261209-auditor-auto-assign REQ-7). It never fails the review: a refusal to assign is
-    // an answer (`auditor.reason`) and an error is one more warning.
-    match auditor_candidates::auto_assign(project, home, card_id) {
+    // an answer (`auditor.reason`) and an error is one more warning. A head that lands on its
+    // card-set check result (it states tier 0 or 1 and changes no floor path) gets no reviewer
+    // (SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6).
+    let assigned = if lands_on_check_result(project, home, card_id) {
+        Ok(json!({"assigned": null, "reason": "below_tier_2"}))
+    } else {
+        auditor_candidates::auto_assign(project, home, card_id)
+    };
+    match assigned {
         Ok(assigned) => answer["auditor"] = assigned,
         Err(e) => {
             warnings.push(format!(
@@ -763,6 +771,30 @@ pub fn review_keeping_with_hold(
         answer["warnings"] = json!(warnings);
     }
     Ok(answer)
+}
+
+/// Whether the newest READY head of the card is one the landing takes on its card-set check
+/// result: its note states tier 0 or 1 and the floor of the paths it changes against the
+/// integration tip stays below 2, the route [`land::receipt`] judges. Whatever cannot be read
+/// answers `false`, so the head keeps the reviewer `card review` assigned before.
+fn lands_on_check_result(project: &Path, home: &Path, card_id: i64) -> bool {
+    let judge = || -> Result<bool> {
+        let id = ledger::command::project_id_of(project)?;
+        let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+        let conn = ledger.conn();
+        let Some(head) = land::receipt::newest_ready_head(conn, card_id)? else {
+            return Ok(false);
+        };
+        let Some(note) = land::receipt::ready_note_of(conn, card_id, &head)? else {
+            return Ok(false);
+        };
+        let Some(stated) = crate::gate::parse_body_tier(&note).filter(|t| *t <= 1) else {
+            return Ok(false);
+        };
+        let tip = landed::tip_of(project, &landed::integration_branch(project)?)?;
+        Ok(land::check::floor_tier(project, &tip, &head, stated)? < 2)
+    };
+    judge().unwrap_or(false)
 }
 
 /// The SPEC link gate for `card review`, or `None` when the review is not the caller's to make
