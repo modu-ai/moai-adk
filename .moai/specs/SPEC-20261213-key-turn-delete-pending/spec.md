@@ -86,3 +86,19 @@ Windows에서 같은 프로젝트를 동시에 여러 번 실행해도 차례 �
 | D-3 | 대기 시간이 끝났을 때 문구는 마지막 오류를 따라요 | 계속된 접근 거부는 다른 실행이 잡은 것이 아니에요 | 한 문구로 합치기 |
 | D-4 | "cannot be taken" 사유에 OS 오류 번호를 붙여요 | 지금은 오류가 버려져서 원인을 확인할 수 없어요. 번호에는 키 이름이나 값이 없어요 | 번호 제거 |
 | D-5 | 다른 잠금 세 곳은 이번에 고치지 않아요 | 카드 범위 밖이에요. 리더가 후속 카드나 `docs/later.md` 줄로 정해요 | 후속 카드 |
+
+## Result
+
+측정 대상은 source head `3df3d7a185b6d4480ab6fa431add5bf6c0c6630c`(base `9f1bf06d26030b19d5c06f67747651ffbf5be602`)예요. 로컬 verify 명령은 2026-12-13 07:24 KST에 한 번씩 실행했고 모두 exit 0이에요. 아래 guard mutant는 모두 exit 100이에요.
+
+- AC-1: met — 로컬 verify 1개 통과. Windows 접근 거부 분기를 지운 mutant에서 이 테스트가 빨개졌어요.
+- AC-2: met — 로컬 verify 1개 통과. Windows 접근 거부 분기를 지운 mutant와 접근 거부 뒤에 낡은 잠금 확인을 돌린 mutant에서 이 테스트가 빨개졌어요.
+- AC-3: met — 로컬 verify 1개 통과. `windows` 조건을 뺀 mutant와 다른 오류를 기다리게 한 mutant에서 이 테스트가 빨개졌어요.
+- AC-4: met — 로컬 verify 1개 통과. 다른 오류를 기다리게 한 mutant에서 이 테스트가 빨개졌어요.
+- AC-5: met — `test(key_vault::tests::)` 35개 통과, CLI 타깃 다섯 개 68개 통과.
+- AC-6: met — 로컬 verify 1개 통과.
+- AC-7: met — 승인된 조건과 다른 점이 있어요. 승인된 8개 스레드 × 25회의 재현 커밋 `8f30f7f223`은 Windows에서 통과해 재현하지 못했어요(run 49026213616). 같은 테스트를 임시로 16 × 100으로 넓힌 커밋 `4a796cf59e`는 3번 시도 모두 `cannot be taken (os error 5)`로 실패했어요(run 49028450907). 수정 커밋 `974cd5e091`은 같은 16 × 100 부하에서 첫 시도에 통과했고(40.3초, 151개 중 151개, run 49031989789), source 최종 head `3df3d7a185`는 8 × 25로 Windows에서 151개 중 151개 통과했어요(run 49033908011). run 49028450907의 임시 probe는 핸들을 쥔 채 잠금 파일을 지우고 다시 만들었을 때 `Ok(())`를 받아서, 그 러너는 POSIX 방식으로 지워요. 접근 거부가 삭제가 실행되는 짧은 창에서 나온다는 것은 추정이고 관측하지 않았어요.
+- AC-8: met — GitHub Actions 카드 체크 run 49033908010, head `3df3d7a185`, `result=PASS`(runner actions-linux). 이 실행에서 `windows_clippy`는 not_run이고, Windows run 49033908011은 Windows 러너에서 `clippy=0`이었어요.
+- AC-9: met — 42개 통과.
+
+D-5의 다른 잠금 세 곳은 후속 작업으로 남겨요.
