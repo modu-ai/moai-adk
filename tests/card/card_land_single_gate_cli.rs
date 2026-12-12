@@ -145,3 +145,25 @@ fn the_test_switch_skips_the_check_only_when_no_program_is_named() {
     assert!(message.contains("check_failed"), "{message}");
     assert_eq!(w.integ(), tip);
 }
+
+/// AC-4 (REQ-6): a stale head lands through its join, whose wide check the call runs once; the
+/// landing of the join itself does not run it again.
+#[test]
+fn a_stale_head_runs_one_wide_check_for_its_join_and_none_more() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", None);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let head = w.lane(&w.c0, &[("notes/h.md", "h\n")]);
+    w.pass(&card, &head);
+    let log = w.scripts.path().join("join-runs.log");
+
+    let r = result(&w.land(Some(S_LEAD), &card, &head, &w.counting_check(&log)));
+    assert_eq!(&r["moved"], &json!(true), "{r}");
+    let runs = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(
+        runs.lines().count(),
+        1,
+        "the join was checked once, not twice: {runs}"
+    );
+}
