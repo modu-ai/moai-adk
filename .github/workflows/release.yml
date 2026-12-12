@@ -201,7 +201,7 @@ jobs:
 
           # Returns 0 only for a docs-only change; any other outcome sets `reason` and returns 1.
           docs_only() {
-            local tags tag commit paths path
+            local tags tag commit paths path status
             tags="$(git for-each-ref --format='%(refname:strip=2)' --sort=-version:refname 'refs/tags/moai-adk-v*')" \
               || { reason="the release tags cannot be listed"; return 1; }
             [ -n "$tags" ] || { reason="no release tag exists"; return 1; }
@@ -212,9 +212,16 @@ jobs:
               if [ -z "$prev" ]; then
                 commit="$(git rev-parse --verify --quiet "${tag}^{commit}")" \
                   || { reason="the tag ${tag} names no commit"; return 1; }
-                if [ "$commit" != "$PUSHED" ] && git merge-base --is-ancestor "$commit" "$PUSHED"; then
-                  prev="$tag"
-                  prev_commit="$commit"
+                if [ "$commit" != "$PUSHED" ]; then
+                  # Exit 0 is yes and 1 is no; any other exit is git failing to answer, and an
+                  # older tag must not be read in its place.
+                  status=0
+                  git merge-base --is-ancestor "$commit" "$PUSHED" || status=$?
+                  case "$status" in
+                    0) prev="$tag"; prev_commit="$commit" ;;
+                    1) ;;
+                    *) reason="git merge-base --is-ancestor failed with exit ${status} for the tag ${tag}"; return 1 ;;
+                  esac
                 fi
               fi
             done <<< "$tags"
@@ -253,8 +260,9 @@ jobs:
   # The check set on each supported platform for the planned commit (SPEC-20261207-release-ci-v4):
   # the same reusable target workflow the candidate verification used, called once per target
   # with that target's runner, timeout and pinned nextest asset. It checks out exactly the
-  # planned commit and fails when no test ran, so a build below never starts on a commit a
-  # target did not check.
+  # planned commit and fails when no test ran. The builds below start beside the checks, not after
+  # them, so a build can finish for a commit a check later rejects: only a run whose aggregate `ci`
+  # succeeded is a release.
   #
   # SPEC-20261212-release-ci-time: each check is split into legs that run at the same time. Linux
   # runs two nextest buckets and the `rest` leg (clippy, rustfmt, the diff check; the one place

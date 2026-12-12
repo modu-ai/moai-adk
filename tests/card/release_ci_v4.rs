@@ -1100,6 +1100,22 @@ mod tally {
         );
     }
 
+    /// SPEC-20261212-review-followups REQ-9: every bucket sees the same total (run plus skipped),
+    /// so buckets that together ran more than that total ran a test twice.
+    #[test]
+    fn release_ci_time_tally_names_buckets_that_ran_more_than_the_total_they_see() {
+        let records = vec![
+            good("p1of3", "150", "100"),
+            good("p2of3", "150", "100"),
+            good("p3of3", "150", "100"),
+        ];
+        refused(
+            THREE,
+            &records,
+            "the buckets ran 450 tests, above the total 250 they see",
+        );
+    }
+
     #[test]
     fn release_ci_time_tally_names_a_bucket_whose_passed_is_not_its_run() {
         let mut records = complete();
@@ -1278,6 +1294,11 @@ mod plan_mode {
     }
 
     fn run_in(work: &Path, pushed: &str) -> (String, String, String) {
+        run_with(work, pushed, &[])
+    }
+
+    /// [`run_in`] with more variables on the step's environment.
+    fn run_with(work: &Path, pushed: &str, extra: &[(&str, &str)]) -> (String, String, String) {
         let out_dir = TempDir::new().unwrap();
         let output = out_dir.path().join("output.txt");
         fs::write(&output, "").unwrap();
@@ -1293,6 +1314,7 @@ mod plan_mode {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("PUSHED", pushed)
             .env("GITHUB_OUTPUT", &output)
+            .envs(extra.iter().copied())
             .stdin(Stdio::null())
             .output()
             .unwrap();
@@ -1451,6 +1473,58 @@ mod plan_mode {
         let (mode, previous, log) = world.mode(&pushed);
         assert_eq!(mode, "docs", "{log}");
         assert_eq!(previous, "moai-adk-v4.2650.10");
+    }
+
+    /// SPEC-20261212-review-followups REQ-1: when git cannot answer whether the newest release
+    /// tag is an ancestor (an exit other than 0 and 1), the step does not go on to an older tag:
+    /// the answer is `full` and the log names the failure. A `git` ahead on PATH fails the
+    /// ancestor question for one commit and hands every other call to the real git.
+    #[test]
+    fn release_ci_time_plan_mode_full_when_git_cannot_answer_the_ancestor_question() {
+        let (world, _) = released();
+        // The older tag sits on a commit whose change since it is docs only, so an older tag
+        // that is read after the newest one failed would give `docs`.
+        let second = world.commit(&[("docs/guide.md", "second\n")]);
+        world.tag("moai-adk-v4.2650.1", &second);
+        let pushed = world.commit(&[("docs/guide.md", "third\n")]);
+        // Same history, no failure: the newest tag is the previous one.
+        let (mode, previous, log) = world.mode(&pushed);
+        assert_eq!(mode, "docs", "{log}");
+        assert_eq!(previous, "moai-adk-v4.2650.1");
+        // The failure: git answers 128 for the newest tag's commit.
+        let shim = TempDir::new().unwrap();
+        let script = shim.path().join("git");
+        fs::write(
+            &script,
+            "#!/bin/sh\n\
+             if [ \"$1\" = merge-base ] && [ \"$3\" = \"$FAIL_COMMIT\" ]; then\n\
+             echo 'fatal: shim cannot answer' >&2\n\
+             exit 128\n\
+             fi\n\
+             exec \"$REAL_GIT\" \"$@\"\n",
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let real_git = crate::common::git::git_executable();
+        let path = crate::common::git::path_env_with(&[shim.path(), real_git.parent().unwrap()]);
+        let (mode, previous, log) = run_with(
+            &world.path(),
+            &pushed,
+            &[
+                ("PATH", path.as_str()),
+                ("REAL_GIT", real_git.to_str().unwrap()),
+                ("FAIL_COMMIT", second.as_str()),
+            ],
+        );
+        assert_eq!(mode, "full", "{log}");
+        assert_eq!(previous, "", "{log}");
+        assert!(
+            log.contains("merge-base") && log.contains("128") && log.contains("moai-adk-v4.2650.1"),
+            "the log names the failed question, its exit and the tag: {log}"
+        );
     }
 
     #[test]

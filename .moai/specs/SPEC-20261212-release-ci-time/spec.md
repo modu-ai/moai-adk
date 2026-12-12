@@ -30,7 +30,7 @@ approval: {by: user, at: 2026-12-12, basis: "사용자가 리더 채팅의 승�
 - 게이트를 약하게 하지 않아요: 실패를 PASS로 읽는 길, 테스트 0개 통과, 판정이 실패했을 때 검사를 생략하는 길은 만들지 않아요. 판정이 실패하면 전체 세트예요.
 - 패치 릴리스에서 바뀐 범위만 검사하는 일(결정 263의 C)은 이 SPEC에 넣지 않아요. 이유와 되돌리는 길은 D-8과 Interview Q1에 있어요.
 - 컴파일 결과 캐시(결정 263의 F 가운데 캐시)는 넣지 않아요: 이유는 D-7이에요.
-- 랜딩 게이트(`land-gate.yml`)와 lane의 카드 체크(`candidate.yml`), `candidate-os.yml`의 동작은 바뀌지 않아요. `candidate-target.yml`을 호출하는 `land-gate.yml`은 새 입력을 주지 않으므로 지금과 같은 한 잡 전체 세트를 받아요.
+- 랜딩 게이트(`land-gate.yml`)와 lane의 카드 체크(`candidate.yml`), `candidate-os.yml`의 동작은 바뀌지 않아요. `candidate-target.yml`을 호출하는 `land-gate.yml`은 새 입력을 주지 않으므로 지금과 같은 전체 세트를 받아요(`check` 잡이 레그 하나(`all`)로 돌고, 그 뒤 `tally` 잡이 그 레그의 출력을 같은 이름으로 넘겨요).
 - 브랜치 보호, ruleset, 필수 상태 이름 `ci`, 릴리스 브랜치 형식, 태그·릴리스 만들기·게시(사람의 일)는 바뀌지 않아요.
 - Windows·macOS runner 종류, nextest 버전 고정(0.9.151)과 checksum은 바뀌지 않아요.
 
@@ -77,7 +77,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `.github/workflows/release.yml`, `.github/workflows/candidate-target.yml`, `tools/local_check.sh`, `tests/repo_local_check.rs`, `tests/card/release_ci_v4.rs` (the new `release_ci_time_*` tests join this file, which the scan table already lists), `tests/card/release_branch_version.rs`, `tests/card/github_workflow_rules.rs`, `tests/workflow_ci_steps.rs`, `.moai/specs/SPEC-20261212-release-ci-time/`
+- write: `.github/workflows/release.yml`, `.github/workflows/candidate-target.yml`, `tools/local_check.sh`, `tests/repo_local_check.rs`, `tests/card/release_ci_v4.rs` (the new `release_ci_time_*` tests join this file, which the scan table already lists), `tests/card/release_branch_version.rs`, `tests/card/github_workflow_rules.rs`, `tests/workflow_ci_steps.rs`, `tests/card/release_suite.rs` and `tests/install_archive_cli.rs` (their two older release workflow pins follow the new job graph), `.moai/specs/SPEC-20261212-release-ci-time/`
 - read-only: `.github/workflows/land-gate.yml`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-os.yml`, `docs-site/package.json`, `Cargo.toml`, `rust-toolchain.toml`
 - forbidden: branch protection and rulesets, the `ci` job name, the release branch and tag rules, any step that publishes, tags or reads a secret, `CLAUDE.md`, `src/`
 
@@ -127,7 +127,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 구현 완료(커밋 `ebd902e2c1`, 이어서 테스트 수정 4개; 카드 체크 head `4dbcb07337`). 릴리스 run이 target마다 nextest를 버킷으로 나눠 동시에 돌리고, 빌드가 plan만 기다리고, 문서만 바뀐 릴리스가 Rust check를 건너뛰어요.
 
 - REQ-1~REQ-10, REQ-12, REQ-13: `candidate-target.yml`이 `legs` 입력(기본 `["all"]`)을 받아 `check` 잡을 레그 matrix로 돌려요. 버킷 `p<k>of<N>`은 `tools/local_check.sh`의 nextest 레그에 `MOAI_LOCAL_CHECK_PARTITION=slice:k/N`을 줘요. 버킷 1이 doctest를, 마지막 버킷이 smoke를 돌려요. `rest` 레그(Linux만)가 clippy·rustfmt·diff 검사를 한 번 돌려요. 버킷은 run·passed·skipped를 하루짜리 산출물로 남기고 `tally` 잡이 읽어요. `release.yml`은 macOS 3, Linux 2+`rest`, Windows 2예요.
-- REQ-11: `land-gate.yml`은 새 입력을 주지 않아 한 잡(`all`)을 그대로 받아요. 잡 이름은 기본 레그에서 `check`로 같아요.
+- REQ-11: `land-gate.yml`은 새 입력을 주지 않아 레그 하나(`all`)를 그대로 받아요: `check` 잡이 같은 단계로 돌고, 그 뒤 `tally` 잡이 그 출력을 같은 이름으로 넘겨요. 잡 이름은 기본 레그에서 `check`로 같아요.
 - REQ-14, REQ-15, REQ-18~REQ-20: `build`는 `needs: plan`만이고, `ci`는 모드별 기대 결과(`full`: 체크·빌드·checksums 성공에 `docs-site` skipped, `docs`: 반대)와 다르면 실패해요. `docs-site` 잡은 `actions/setup-node` v7.2.0(커밋 `8fccf151e3ba`)으로 Node 24에서 `npm ci`·`npm run build`를 돌려요.
 - REQ-16, REQ-17: `plan`의 모드 단계가 이전 릴리스 태그(조상, 버전 정렬로 가장 높은 것)부터 바뀐 경로가 모두 `docs-site/`·`docs/`·루트 `README*`일 때만 `docs`이고, 태그 없음·모양이 다른 태그·조상 아님·빈 변경·목록 밖 경로·읽기 실패는 모두 `full`이에요. 이름이 바뀐 파일은 두 이름 다 보도록 이름 변경 감지를 꺼요.
 - REQ-21: `MOAI_LOCAL_CHECK_PARTITION`은 CI의 nextest 레그에서만 받고 `--partition`으로 넘기며, 잘못된 값·k>N·그 밖의 사용은 단계 전에 exit 2예요.
