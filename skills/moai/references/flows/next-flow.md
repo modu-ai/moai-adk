@@ -50,7 +50,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 ## Landing
 
 - A card lands exactly once, by the lander: the leader session, the command's only caller. The command is `moai card land <card> --head <40 hex> --by leader` (`flows/landing-release`).
-- READY check: `check affected --card`; `card land-batch` has GitHub check the join of a landing on Linux and Windows (`land-gate.yml`, `work_flow.land_gate`) and runs the delta card receipts leave locally only where Actions cannot answer; the full set per N landings (`work_flow.full_set_every`).
+- READY check: `check affected --card`; `card land-batch` has GitHub check the join, else the local delta; the full set per N landings (`work_flow.full_set_every`).
 - OS check: for a diff on paths, files, processes, shells, install code or CRLF, `moai card ci-check <card> --generation <g> --os win|mac|all` (needs `card_check: actions`) writes `os-<windows|macos>.txt`; listed ids fail at the head only. Evidence, never the gate receipt; `UNKNOWN` is no pass.
 - When the tip is not on the first-parent line of the head the command refuses with `stale_base` and changes nothing. The lander then merges the lane's head onto the tip in its own worktree, with the tip as the first parent, and lands that merge. It is there only to commit the merge and start its check, leaves by `ExitWorktree(keep)` and runs `card land`, notes, messages and the rest from the primary checkout.
 - Audit brief: name the scan tests `moai repo-scans --refs <tip> <head>` picks; run only their `cargo` checks on the merge tree, leaving out a Python line, and record each as a check-result step `scan:<id>` of the PASS for `moai card land`.
@@ -58,6 +58,5 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - `guard_record_stale` in a landing answer, or a `moai update` notice, says the guard record names another branch than the profile; it only reports it. Preview with `moai card guard-repoint`; only the leader runs `--apply --plan-digest <digest> --permission-reference <ref>`, after the user's yes; `--revert <stamp>` undoes it. The old branch is unguarded afterwards.
 - After a landing the command pushes the integration branch to the remote, fast-forward only, and only when the user has turned the remote copy on: the `remote_copy` setting, off by default, and the remote is not read. An unfinished copy waits for the next landing.
 - Remote checks never block a landing; a failed remote run becomes one line of `docs/later.md`.
-- The one wait is the land gate: it waits for its run (one hour at most) and falls back to the local wide check when GitHub does not answer.
 - The leader removes landed worktrees in `.claude/worktrees/`: `moai worktree-remove-plan` previews read-only, the user confirms, `moai worktree-remove-apply` removes.
 - Nobody moves the integration branch by hand, by a reset or by a push to it, and only an audited head lands (below tier 2: one on its receipt).
