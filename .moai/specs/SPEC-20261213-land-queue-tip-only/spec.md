@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-land-queue-tip-only
 title: "land-queue groups only heads that move the current tip, and names the heads that landed or need a new join"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 결정(이 SPEC의 승인, 2026-12-13 04:12 KST; 리더 USER-DECISION 노트 14860, 결정 로그 283행)", digest: "sha256:9900d1749cc1855db9607f127588d2ab4278f5b59017b67db1eb00519a08632a"}
 ---
 
 # land-queue groups only heads that move the current tip, and names the heads that landed or need a new join
