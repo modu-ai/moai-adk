@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261212-land-gate-ci
 title: "landing joins are gated by the full check on GitHub Linux and Windows"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-12
+approval: {by: user, at: 2026-12-12, basis: "사용자 결정(C-1011 SPEC 승인, 2026-12-12 10:26 KST; 리더 USER-DECISION 노트 14706, 결정 로그 247행)", digest: "sha256:7d5c9b9f16c1f551cb46a35175fdc18ec1ab50f86123f62c2daf0923c8b74e64"}
 ---
 
 # landing joins are gated by the full check on GitHub Linux and Windows
