@@ -3658,6 +3658,29 @@
       "rejects": "a .gitignore edit that moves the root docs rule without the fixture test re-running on the merge tree"
     },
     {
+      "id": "reads-docs-site-repo-info",
+      "always": true,
+      "tests": [
+        "tests/docs_site_repo_info.rs::the_selector_skips_drafts_prereleases_and_foreign_tags",
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "docs_site_repo_info",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "docs-site/src/lib/repo-info.ts",
+        "tests/docs_site_repo_info.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "docs-site/src/lib/"
+        }
+      ],
+      "rejects": "a docs site header that reads the release marked latest, which stays v3, instead of the newest published moai-adk-v release from the release list (C-1021)"
+    },
+    {
       "id": "reads-build-script-watch",
       "always": true,
       "tests": [
