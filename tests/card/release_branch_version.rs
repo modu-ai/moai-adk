@@ -45,6 +45,13 @@ const ARTIFACT_PINS: [(&str, &str); 2] = [
         "9000827ccba6bdab643e8b6fd33ac0654aef8333",
     ),
 ];
+/// The Node action of the docs-only release's `docs-site` job (SPEC-20261212-release-ci-time) and
+/// the commit its tag `v7.2.0` names (read with `gh api repos/actions/setup-node/git/ref/tags/v7.2.0`
+/// on 2026-12-12). The other workflows do not use it, so this file pins it on its own.
+const NODE_PIN: (&str, &str) = (
+    "actions/setup-node",
+    "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+);
 const NUMBER_STEP: &str = "Number the release";
 const VERIFY_STEP: &str = "Binaries, tag and release note agree";
 
@@ -980,8 +987,8 @@ fn the_workflow_publishes_nothing() {
         }
     }
     assert_eq!(
-        blocks, 7,
-        "the workflow, the plan, the three checks, the build and the v3 checksums"
+        blocks, 8,
+        "the workflow, the plan, the three checks, the build, the v3 checksums and the docs-site job"
     );
     assert_eq!(
         lines
@@ -1046,7 +1053,7 @@ fn the_workflow_publishes_nothing() {
         // The two artifact actions that keep the v3 archives (SPEC-20261207-upgrade-path-v3,
         // user decision 2026-12-07) are the only actions this file pins on its own; each SHA is
         // the commit its tag names, read with `gh api` on 2026-12-07.
-        let artifact_pin = ARTIFACT_PINS.contains(&(action, sha));
+        let artifact_pin = ARTIFACT_PINS.contains(&(action, sha)) || NODE_PIN == (action, sha);
         assert!(
             artifact_pin || CANDIDATE_TARGET.contains(&format!("{action}@{sha}")),
             "candidate-target.yml does not pin {spec}"
@@ -1116,8 +1123,9 @@ fn the_jobs_keep_their_settings() {
     let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
     assert!(plan_job.contains("\n  plan:\n"), "a plan job");
     // Every checkout keeps no credential; the plan reads every tag of the clone it checks out.
-    assert_eq!(code.matches("uses: actions/checkout@").count(), 2);
-    assert_eq!(code.matches("persist-credentials: false").count(), 2);
+    // Three checkouts: the plan, the build and the docs-site job.
+    assert_eq!(code.matches("uses: actions/checkout@").count(), 3);
+    assert_eq!(code.matches("persist-credentials: false").count(), 3);
     assert!(
         plan_job.contains("fetch-tags: true"),
         "the plan reads the tags"
@@ -1126,10 +1134,10 @@ fn the_jobs_keep_their_settings() {
         plan_job.contains("fetch-depth: 0"),
         "the plan reads the history"
     );
-    // The build waits for the plan and the three target checks, runs on each matrix leg's runner,
-    // builds the commit the plan checked and takes its clock reading.
-    assert!(build_job
-        .contains("needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64]"));
+    // The build waits for the plan only (SPEC-20261212-release-ci-time: the aggregate `ci` is what
+    // fails when a check failed), runs on each matrix leg's runner, builds the commit the plan
+    // named and takes its clock reading.
+    assert!(build_job.contains("    needs: plan\n    runs-on: ${{ matrix.runner }}"));
     assert!(build_job.contains("runs-on: ${{ matrix.runner }}"));
     for (target, exe) in TARGETS {
         let leg = build_job
@@ -1145,8 +1153,9 @@ fn the_jobs_keep_their_settings() {
     }
     assert!(build_job.contains("ref: ${{ needs.plan.outputs.sha }}"));
     assert!(build_job.contains("SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}"));
-    // Every job that runs a script runs it under bash.
-    assert_eq!(code.matches("shell: bash").count(), 4);
+    // Every job that runs a script runs it under bash: the plan, the build, the checksums, the
+    // docs-site job and the aggregate step.
+    assert_eq!(code.matches("shell: bash").count(), 5);
     assert!(
         plan_job.contains("shell: bash")
             && build_job.contains("shell: bash")

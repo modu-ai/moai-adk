@@ -987,26 +987,29 @@ exit 0
             );
             return;
         }
-        // Revision 2 of the SPEC raises the Windows check limit from 60 to 90 minutes: the one
-        // line of the base text that is meant to differ.
-        let windows_limit = "      runner: windows-2025\n      timeout: 60\n";
+        // The comparison covers the steps of the build job, the one place the installer step was
+        // inserted. The rest of the workflow has been edited by later changes (the check limits,
+        // the check legs and the plan's mode of SPEC-20261212-release-ci-time), so a whole-file
+        // comparison with the base text would fail for every later edit: it starts at the
+        // `    steps:` line of the build job and ends before the next job.
         let base_text = String::from_utf8(out.stdout).unwrap();
-        assert_eq!(base_text.matches(windows_limit).count(), 1);
-        let base_text = base_text.replacen(windows_limit, &windows_limit.replace("60", "90"), 1);
-        // The Linux check limit rises to 90 minutes as well, with the Windows and macOS checks:
-        // the second line of the base text that is meant to differ.
-        let linux_limit =
-            "      target: linux-x86_64\n      runner: ubuntu-24.04\n      timeout: 30\n";
-        assert_eq!(base_text.matches(linux_limit).count(), 1);
-        let base_text = base_text.replacen(linux_limit, &linux_limit.replace("30", "90"), 1);
-        // The header comment is the one part that is rewritten: both texts start at `name:`.
-        let from_name = |text: &str| -> Vec<String> {
+        let build_steps = |text: &str| -> Vec<String> {
             let lines: Vec<&str> = text.lines().collect();
-            let at = lines.iter().position(|l| *l == "name: release").unwrap();
-            lines[at..].iter().map(|l| l.to_string()).collect()
+            let job = lines.iter().position(|l| *l == "  build:").unwrap();
+            let steps = job
+                + lines[job..]
+                    .iter()
+                    .position(|l| *l == "    steps:")
+                    .expect("the build job has steps");
+            // The job ends at the next line indented by exactly two spaces (a job or its comment).
+            let end = lines[steps + 1..]
+                .iter()
+                .position(|l| l.starts_with("  ") && !l.starts_with("   ") && !l.trim().is_empty())
+                .map_or(lines.len(), |n| steps + 1 + n);
+            lines[steps..end].iter().map(|l| l.to_string()).collect()
         };
-        let base = from_name(&base_text);
-        let now = from_name(&workflow_text());
+        let base = build_steps(&base_text);
+        let now = build_steps(&workflow_text());
         let prefix = base.iter().zip(&now).take_while(|(a, b)| a == b).count();
         let suffix = base[prefix..]
             .iter()

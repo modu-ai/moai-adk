@@ -18,10 +18,15 @@
 # `workflow_dispatch` is not used: it needs the file on the default branch, which has no
 # workflows. A push runs this file from the pushed commit. The branch is deleted after use.
 #
-# What it does: (1) `plan` numbers the release and names the tag `moai-adk-v{version}` (no
-# suffix); (2) `check-<target>` runs the check set
+# What it does: (1) `plan` numbers the release, names the tag `moai-adk-v{version}` (no
+# suffix) and chooses the mode (SPEC-20261212-release-ci-time): `full` runs the whole check set,
+# `docs` (only docs-site/, docs/ and root README files changed since the previous release tag, a
+# tag that is an ancestor of the pushed commit) skips the Rust checks and builds `docs-site/`
+# instead, and any doubt is `full`; (2) `check-<target>` runs the check set
 # on linux-x86_64, macos-arm64 and windows-x86_64 for the planned commit through
-# `candidate-target.yml`; (3) `build` builds the commit on the same three targets with
+# `candidate-target.yml`, each target split into legs that run at the same time (nextest buckets,
+# and on Linux the `rest` leg with clippy, rustfmt and the diff check); (3) `build`, which does
+# not wait for the checks, builds the commit on the same three targets with
 # `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
 # `release build`), fails unless the binary and the tag agree on the version, and writes the
 # release note to the job summary, and packs two archives of its target: the v3 archive
@@ -31,7 +36,8 @@
 # `skills/` and `agents/`, the form `install/install.sh` and `install/install.ps1` download)
 # with its `.sha256` file (SPEC-20261209-release-install-archives); (4) `v3-checksums` joins the three
 # lines into one `checksums.txt` and keeps it with the three archives; (5) `ci` is the one
-# aggregate check of the run, and it succeeds only when every job above succeeded. The release
+# aggregate check of the run, and it succeeds only when every job ended as the plan's mode expects
+# (a build of a run whose `ci` failed is no release: publish only from a run whose `ci` succeeded). The release
 # pull request (to `v4`) reads that `ci` on its head commit, with `moai/audit`; no other workflow
 # tests or builds. SPEC-20261207-upgrade-path-v3 adds the v3 archives (user decision 2026-12-07).
 #
@@ -77,6 +83,8 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       epoch: ${{ steps.plan.outputs.epoch }}
+      mode: ${{ steps.mode.outputs.mode }}
+      previous_tag: ${{ steps.mode.outputs.previous_tag }}
     steps:
       # The tags and every branch come with the checkout, so the plan reads the tags and the
       # remote NeXT branch from the clone.
@@ -177,15 +185,86 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "planned ${tag} for ${PUSHED}"
 
+      # SPEC-20261212-release-ci-time: `docs` only when a previous release tag is a proper ancestor of
+      # the pushed commit and every path changed since that tag's commit is under docs-site/ or docs/
+      # or is a root README*. Anything else, and any doubt (a tag that cannot be listed, a tag of
+      # another shape, no ancestor, a path list that cannot be read or is empty), is `full`: the
+      # whole check set. The reason is printed either way.
+      - name: Choose the check mode
+        id: mode
+        env:
+          PUSHED: ${{ github.sha }}
+        run: |
+          reason=""
+          prev=""
+          prev_commit=""
+
+          # Returns 0 only for a docs-only change; any other outcome sets `reason` and returns 1.
+          docs_only() {
+            local tags tag commit paths path
+            tags="$(git for-each-ref --format='%(refname:strip=2)' --sort=-version:refname 'refs/tags/moai-adk-v*')" \
+              || { reason="the release tags cannot be listed"; return 1; }
+            [ -n "$tags" ] || { reason="no release tag exists"; return 1; }
+            while IFS= read -r tag; do
+              [ -n "$tag" ] || continue
+              [[ "$tag" =~ ^moai-adk-v(0|[1-9][0-9]{0,3})\.[0-9]{4}\.(0|[1-9][0-9]{0,9})$ ]] \
+                || { reason="the tag ${tag} has another shape than moai-adk-v{head}.{yearweek}.{serial}"; return 1; }
+              if [ -z "$prev" ]; then
+                commit="$(git rev-parse --verify --quiet "${tag}^{commit}")" \
+                  || { reason="the tag ${tag} names no commit"; return 1; }
+                if [ "$commit" != "$PUSHED" ] && git merge-base --is-ancestor "$commit" "$PUSHED"; then
+                  prev="$tag"
+                  prev_commit="$commit"
+                fi
+              fi
+            done <<< "$tags"
+            [ -n "$prev" ] || { reason="no release tag is an ancestor of the pushed commit"; return 1; }
+            paths="$(git diff --name-only --no-renames -z "$prev_commit" "$PUSHED" | tr '\0' '\n')" \
+              || { reason="the paths changed since ${prev} cannot be read"; return 1; }
+            [ -n "$paths" ] || { reason="no path changed since ${prev}"; return 1; }
+            while IFS= read -r path; do
+              case "$path" in
+                docs-site/* | docs/*) ;;
+                README*)
+                  case "$path" in
+                    */*) reason="the path ${path} is outside the docs list"; return 1 ;;
+                  esac
+                  ;;
+                *) reason="the path ${path} is outside the docs list"; return 1 ;;
+              esac
+            done <<< "$paths"
+            return 0
+          }
+
+          if docs_only; then
+            mode=docs
+            echo "mode docs: only docs-site/, docs/ and root README files changed since ${prev}"
+          else
+            mode=full
+            prev=""
+            echo "mode full: ${reason}"
+          fi
+          {
+            echo "mode=${mode}"
+            echo "previous_tag=${prev}"
+          } >> "$GITHUB_OUTPUT"
+
 
   # The check set on each supported platform for the planned commit (SPEC-20261207-release-ci-v4):
   # the same reusable target workflow the candidate verification used, called once per target
   # with that target's runner, timeout and pinned nextest asset. It checks out exactly the
   # planned commit and fails when no test ran, so a build below never starts on a commit a
   # target did not check.
+  #
+  # SPEC-20261212-release-ci-time: each check is split into legs that run at the same time. Linux
+  # runs two nextest buckets and the `rest` leg (clippy, rustfmt, the diff check; the one place
+  # they run), macOS three buckets and Windows two (the bucket count is the number after `of`,
+  # chosen from the measured per-step times and the five concurrent macOS jobs a plan allows).
+  # In mode `docs` (the plan found only docs paths changed) the checks do not run.
   check-linux-x86_64:
     name: release / check / linux-x86_64
     needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
     permissions:
       contents: read
     uses: ./.github/workflows/candidate-target.yml
@@ -196,10 +275,12 @@ jobs:
       timeout: 90
       nextest_asset: x86_64-unknown-linux-gnu
       nextest_sha256: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
+      legs: '["p1of2","p2of2","rest"]'
 
   check-macos-arm64:
     name: release / check / macos-arm64
     needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
     permissions:
       contents: read
     uses: ./.github/workflows/candidate-target.yml
@@ -210,11 +291,13 @@ jobs:
       timeout: 90
       nextest_asset: universal-apple-darwin
       nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
+      legs: '["p1of3","p2of3","p3of3"]'
 
-  # Windows runs the tests, not only the build: the same check set as every other target.
+  # Windows runs the tests, not only the build: the same tests as every other target.
   check-windows-x86_64:
     name: release / check / windows-x86_64
     needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
     permissions:
       contents: read
     uses: ./.github/workflows/candidate-target.yml
@@ -225,13 +308,16 @@ jobs:
       timeout: 90
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
+      legs: '["p1of2","p2of2"]'
 
-  # The release build on each supported platform, after all three checks succeeded. `exe` is the
-  # binary's file name on that platform. The Windows leg has not run on a real runner yet: its
-  # first run is its evidence.
+  # The release build on each supported platform, as soon as the plan is done: it does not wait for
+  # the checks (SPEC-20261212-release-ci-time). A build leaves workflow artifacts only; nothing is
+  # published, and the aggregate `ci` below fails when any check failed, so a person publishes
+  # only from a run whose `ci` succeeded. `exe` is the binary's file name on that platform. The
+  # Windows leg has not run on a real runner yet: its first run is its evidence.
   build:
     name: release / build / ${{ matrix.target }}
-    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64]
+    needs: plan
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -506,38 +592,95 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The documentation site of a docs-only release (SPEC-20261212-release-ci-time): the plan found
+  # only docs paths changed since the previous release, so the Rust checks do not run and this job
+  # builds `docs-site/` the way the site's host does (`npm ci`, `npm run build`, Node 24, the major
+  # `docs-site/package.json` requires). It runs in mode `docs` only.
+  docs-site:
+    name: release / docs-site
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'docs' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install
+        working-directory: docs-site
+        run: npm ci
+      - name: Build
+        working-directory: docs-site
+        run: npm run build
+
   # The one aggregate check of a release run. `!cancelled()` (as the old `ci` aggregate, #2312):
   # a failed, cancelled or skipped job must fail this check, not skip it. The ruleset's required
   # check `ci` and the merge-gate code read this name on the release pull request's head commit,
   # which is the commit this run was pushed on. Every result reaches the script through `env:`.
+  # Each job's expected result follows the plan's mode: in mode `full` the three checks run and
+  # `docs-site` is skipped, in mode `docs` the checks are skipped and `docs-site` runs. A result
+  # other than the expected one fails this check, so a skipped job never stands for a success.
   ci:
     name: ci
     if: ${{ !cancelled() }}
-    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build, v3-checksums]
+    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build, v3-checksums, docs-site]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Every job succeeded
+      - name: Every job ended as its mode expects
         id: aggregate
         env:
+          MODE: ${{ needs.plan.outputs.mode }}
           PLAN: ${{ needs.plan.result }}
           CHECK_LINUX: ${{ needs.check-linux-x86_64.result }}
           CHECK_MACOS: ${{ needs.check-macos-arm64.result }}
           CHECK_WINDOWS: ${{ needs.check-windows-x86_64.result }}
           BUILD: ${{ needs.build.result }}
           V3_CHECKSUMS: ${{ needs.v3-checksums.result }}
+          DOCS_SITE: ${{ needs.docs-site.result }}
         shell: bash
         run: |
           failed=0
-          for pair in "plan=$PLAN" "check-linux-x86_64=$CHECK_LINUX" "check-macos-arm64=$CHECK_MACOS" "check-windows-x86_64=$CHECK_WINDOWS" "build=$BUILD" "v3-checksums=$V3_CHECKSUMS"; do
-            name="${pair%%=*}"
-            result="${pair#*=}"
-            echo "${name}: ${result}"
-            if [ "$result" != success ]; then
-              echo "ci: ${name} did not succeed (${result})" >&2
+          case "$MODE" in
+            full)
+              want_check=success
+              want_docs=skipped
+              ;;
+            docs)
+              want_check=skipped
+              want_docs=success
+              ;;
+            *)
+              echo "ci: the plan's mode is '${MODE}', neither full nor docs" >&2
+              want_check=none
+              want_docs=none
+              failed=1
+              ;;
+          esac
+          for triple in "plan:${PLAN}:success" "check-linux-x86_64:${CHECK_LINUX}:${want_check}" "check-macos-arm64:${CHECK_MACOS}:${want_check}" "check-windows-x86_64:${CHECK_WINDOWS}:${want_check}" "build:${BUILD}:success" "v3-checksums:${V3_CHECKSUMS}:success" "docs-site:${DOCS_SITE}:${want_docs}"; do
+            name="${triple%%:*}"
+            rest="${triple#*:}"
+            result="${rest%%:*}"
+            want="${rest#*:}"
+            echo "${name}: ${result} (expected ${want})"
+            if [ "$result" != "$want" ]; then
+              if [ "$want" = success ]; then
+                echo "ci: ${name} did not succeed (${result})" >&2
+              else
+                echo "ci: ${name} was ${result}, expected ${want} in mode ${MODE:-none}" >&2
+              fi
               failed=1
             fi
           done
-          echo "## ci: plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, builds ${BUILD}, v3 archives ${V3_CHECKSUMS}" >> "$GITHUB_STEP_SUMMARY"
+          echo "## ci: mode ${MODE:-none}, plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, builds ${BUILD}, v3 archives ${V3_CHECKSUMS}, docs site ${DOCS_SITE}" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
