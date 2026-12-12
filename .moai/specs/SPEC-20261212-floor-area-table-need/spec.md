@@ -76,4 +76,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(to be filled in at SYNC)
+- 고침: `src/check_affected.rs`의 `select_card_with_registry`가 영역 표가 필요하다는 사실(`area table`)을 경로별 첫 이유 중복 제거 전에 읽어 `deferrable`을 정해요. 보여 주는 이유는 그대로 첫 이유(클래스)이고, 영역 표가 없는 저장소에서 클래스 이름이 붙은 소스 경로(`src/gate.rs`, `src/git_hooks/mod.rs`, `src/ledger/schema.rs`, `src/ledger/migrate.rs`, `src/hook_guards.rs`)를 어떤 테스트도 이름으로 부르지 않으면 카드 선택이 전체 세트가 돼요(AC-1).
+- 테스트: 통합 `wide_classes_fall_back_to_the_full_set_and_say_why`의 5줄은 기대값이 카드 세트에서 전체 세트로 바뀌고(이유와 경로 단언은 그대로), 단위 `a_wide_path_defers_to_the_landing_and_keeps_the_card_set`은 영역 표 없음·있음 두 호출로 나뉘어 소스 경로의 지연이 표가 있을 때 계속 고정돼요(AC-2). 새 단위 `a_wide_source_path_that_needs_a_missing_table_runs_the_full_set_and_keeps_its_reason`(AC-1)과 통합 `wide_classes_catch_the_ledger_folder_and_name_the_audit_floor`(AC-3, `src/ledger/sweep.rs`가 `audit floor`로 이름 붙고 카드 세트 유지)를 더했어요. 어떤 단언도 빼거나 느슨하게 하지 않았어요.
+- 가드 뮤턴트(실행함): `deferrable`을 중복 제거 뒤로 되돌리면 새 단위 테스트와 통합 `wide_classes_fall_back_to_the_full_set_and_say_why`가 실패하고(exit 101), `wide_class`의 바닥 판정을 뒤집으면 `wide_classes_catch_the_ledger_folder_and_name_the_audit_floor`가 실패해요(exit 101).
+- 확인 못 한 것: 설치된 moai는 컴파일된 코드를 읽으므로 초록 팁에서 다시 빌드해 설치하기 전까지 새 동작은 설치본에 닿지 않아요(결정 245). 같은 파일을 예약한 다른 카드와의 겹침은 랜딩 때 한 번 조인해요.
