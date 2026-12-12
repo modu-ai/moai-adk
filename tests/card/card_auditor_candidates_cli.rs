@@ -945,6 +945,89 @@ fn ac7_a_card_that_already_has_an_assignment_is_not_reassigned() {
     assert_eq!(events[0].1["auditor"], json!(S_THREE), "{events:?}");
 }
 
+/// A READY note of `card` for `head` that states `audit-tier: <tier>`.
+fn ready_stating(w: &World, card: i64, head: &str, tier: u8) {
+    w.sql(
+        "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
+         VALUES (?1, 'report', 'agent-1', 'local', ?2, 1000)",
+        rusqlite::params![
+            card,
+            format!(
+                "LANE-READY-INTEGRATION C-{card} head={head}\nbase={}\naudit-tier: {tier}\nleftovers: none\n",
+                w.base
+            )
+        ],
+    );
+}
+
+/// SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6: `card review` of a head that states tier 0
+/// or 1 and changes no floor path assigns no reviewer and says `below_tier_2`; a head that states
+/// tier 2 still gets the first candidate.
+#[test]
+fn a_head_that_lands_on_its_check_result_gets_no_reviewer_and_a_tier_2_head_still_does() {
+    for (stated, assigned) in [(0u8, false), (1, false), (2, true)] {
+        let w = World::new();
+        let id = w.cli_card();
+        let name = format!("C-{id}");
+        result(&w.card_cmd(Some(S_ONE), &["take", &name]));
+        w.lane("agent-1", S_ONE);
+        w.lane("agent-2", S_TWO);
+        let head = w.commit(Some(S_ONE));
+        ready_stating(&w, id, &head, stated);
+        let answer = result(&w.card_cmd(Some(S_ONE), &["review", &name, "--generation", "1"]));
+        assert_eq!(answer["state"], json!("review"), "{answer}");
+        if assigned {
+            assert_eq!(
+                answer["auditor"]["assigned"],
+                json!(S_TWO),
+                "tier {stated}: {answer}"
+            );
+            assert_eq!(w.assignments(id).len(), 1);
+        } else {
+            assert_eq!(
+                answer["auditor"]["assigned"],
+                Value::Null,
+                "tier {stated}: {answer}"
+            );
+            assert_eq!(
+                answer["auditor"]["reason"],
+                json!("below_tier_2"),
+                "{answer}"
+            );
+            assert!(w.assignments(id).is_empty());
+        }
+    }
+}
+
+/// SPEC-20261212-low-tier-auto-landing REQ-5: a head that states tier 0 but changes a tier 2
+/// floor path (`CLAUDE.md`) is a tier 2 head by code and keeps its reviewer.
+#[test]
+fn a_head_stating_tier_0_that_changes_a_floor_path_keeps_its_reviewer() {
+    let w = World::new();
+    let id = w.cli_card();
+    let name = format!("C-{id}");
+    result(&w.card_cmd(Some(S_ONE), &["take", &name]));
+    w.lane("agent-1", S_ONE);
+    w.lane("agent-2", S_TWO);
+    fs::write(w.project.join("CLAUDE.md"), "rules\n").unwrap();
+    git(&w.project, &["add", "CLAUDE.md"]);
+    git(
+        &w.project,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "floor",
+            "-m",
+            &format!("Moai-Session: {S_ONE}"),
+        ],
+    );
+    let head = git(&w.project, &["rev-parse", "HEAD"]);
+    ready_stating(&w, id, &head, 0);
+    let answer = result(&w.card_cmd(Some(S_ONE), &["review", &name, "--generation", "1"]));
+    assert_eq!(answer["auditor"]["assigned"], json!(S_TWO), "{answer}");
+}
+
 /// AC-7 (REQ-7, REQ-8): an empty registry and a registry that cannot be read both assign nothing
 /// and leave the review standing.
 #[test]
