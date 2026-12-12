@@ -348,8 +348,9 @@ fn stale_integration_branch_is_next() {
 
 /// N2 of the audit: the local branch `v2026.11.0` and the remote `v4` are two different things.
 /// The local one is a recovery ref; the remote one (the earlier remote `v2026.11.0`, renamed by
-/// SPEC-20261207-release-ci-v4) is ruleset-protected and is the base of the release pull request
-/// (`.github/workflows/audit-gate.yml` runs on pull requests to it).
+/// SPEC-20261207-release-ci-v4) was the temporary base of the release pull request and is
+/// ruleset-protected. Since SPEC-20261212-release-target-main the next release pull request goes
+/// to `main` (`.github/workflows/audit-gate.yml` runs on pull requests to it).
 #[test]
 fn the_local_recovery_ref_and_the_remote_v4_branch_are_told_apart() {
     let text = claude_md();
@@ -362,11 +363,12 @@ fn the_local_recovery_ref_and_the_remote_v4_branch_are_told_apart() {
             "the tag `archive/v2026.11.0`",
             "ruleset 26791615",
             "base of the release pull request",
+            "the base of the next release pull request",
         ],
     );
     let gate = read(".github/workflows/audit-gate.yml");
     assert!(
-        gate.contains("branches: [v4]"),
+        gate.contains("branches: [main]"),
         "the release pull request base named in CLAUDE.md is no longer the gate's branch"
     );
 }

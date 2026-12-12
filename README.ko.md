@@ -12,7 +12,7 @@
 
 </div>
 
-> **상태:** 이 저장소는 Rust 세대(v4, 명령 `moai`)를 담고 있습니다. 첫 v4 릴리스는 아직 게시 전이며, 지금 릴리스된 세대는 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 브랜치의 Go 3.x(최신 릴리스 `v3.1.2`)입니다. v4의 버전 형식은 `4.<yearweek>.<n>`(HeadVer)입니다.
+> **상태:** 이 저장소는 Rust 세대(v4, 명령 `moai`)를 담고 있습니다. 기본 브랜치 [`main`](https://github.com/modu-ai/moai-adk/tree/main)이 v4를 담고 있고, 첫 v4 릴리스는 `4.2650.0`입니다. Go 세대(3.x)는 [`v3.*` 릴리스 태그](https://github.com/modu-ai/moai-adk/tags)로 계속 받을 수 있습니다(최신 릴리스 `v3.1.2`). v4의 버전 형식은 `4.<yearweek>.<n>`(HeadVer)입니다.
 
 ## 이게 해 주는 일
 
@@ -36,7 +36,7 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 
 설치 스크립트는 가장 새 릴리스(`--version`으로 특정 릴리스를 지정할 수도 있습니다)를 골라 플랫폼용 아카이브(`moai-<target>.tar.xz`, Windows는 `.zip`)와 그 `.sha256`을 내려받고, 체크섬이 없거나 다르면 아무것도 쓰기 전에 멈춥니다. PATH나 셸 프로필은 절대 고치지 않고, 추가할 줄만 출력합니다. 스크립트가 하는 일과 받는 옵션은 [install/README.md](install/README.md)에 있습니다.
 
-첫 v4 릴리스는 아직 준비 중이므로 사이트가 지금 내려 주는 설치기는 Go 세대 것이고, 이 한 줄 명령은 당장은 Go 3.x를 설치합니다. v4를 지금 돌려 보려면 바이너리를 소스에서 직접 빌드합니다([CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)).
+사이트는 Rust 세대의 설치기를 내려 주므로 이 한 줄 명령은 v4를 설치합니다. 바이너리를 소스에서 직접 빌드하려면 [CONTRIBUTING](CONTRIBUTING.md#build-and-install-the-binary-from-source)을 보세요.
 
 ### 이 머신에 이미 v3가 있을 때
 
@@ -79,7 +79,7 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 - **카드 하나에 세션 하나.** SPEC이 설계이고, 카드와 그 노트가 상태입니다.
 - **관측하지 않은 주장은 없습니다.** 명령을 실제로 실행하고 출력을 읽은 체크만 통과로 셉니다.
 - **독립 리뷰.** 작성자가 아닌 세션이 정확한 head 커밋을 리뷰하고 판정을 기록합니다. 변경은 체크 결과와 통과 판정이 있어야 랜딩됩니다.
-- **GitHub는 릴리스에만 씁니다.** 풀 리퀘스트와 CI는 릴리스 때만 있습니다. 릴리스 브랜치 `release/v{head}.{yearweek}.{n}` 하나, Linux·macOS·Windows에서 테스트하고 빌드하는 CI 실행 한 번, `v4`로 가는 릴리스 풀 리퀘스트 하나입니다.
+- **GitHub는 릴리스에만 씁니다.** 풀 리퀘스트와 CI는 릴리스 때만 있습니다. 릴리스 브랜치 `release/v{head}.{yearweek}.{n}` 하나, Linux·macOS·Windows에서 테스트하고 빌드하는 CI 실행 한 번, `main`으로 가는 릴리스 풀 리퀘스트 하나입니다.
 
 호스트가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 있습니다.
 
@@ -97,7 +97,7 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 
 ## 상태와 호환
 
-| 항목 | v4 (Rust) | Go 3.x (`main` 브랜치) |
+| 항목 | v4 (Rust, `main` 브랜치) | Go 3.x (`v3.*` 릴리스 태그) |
 | --- | --- | --- |
 | 언어 | Rust | Go |
 | 명령 | `moai` | `moai` |
@@ -123,14 +123,14 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 - 호스트: Claude Code, 같은 런처로 쓰는 z.ai GLM
 - 플랫폼: macOS arm64, Linux x86_64, Windows x86_64
 - 카드 장부: 로컬 카드(`moai card`)
-- 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `v4`로 가는 풀 리퀘스트 하나, 머지 게이트는 `moai/audit` 커밋 상태
-- 이전 세대: `main` 브랜치의 Go `moai` 3.x
+- 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `main`으로 가는 풀 리퀘스트 하나, 머지 게이트는 `moai/audit` 커밋 상태
+- 이전 세대: Go `moai` 3.x, `v3.*` 릴리스 태그로 제공
 - 웹사이트: https://adk.mo.ai.kr
 
 ## 자주 묻는 질문
 
 **지금 바로 쓸 수 있나요?**
-v4를 지금 돌리려면 소스에서 빌드하고, 아니면 [`main`](https://github.com/modu-ai/moai-adk/tree/main) 브랜치의 Go 3.x를 쓰면 됩니다. 첫 v4 릴리스는 아직 게시 전입니다(위의 **상태** 인용문). 거친 부분이 있을 수 있으니 발견하면 알려 주세요.
+네. **설치**의 한 줄 명령으로 v4를 설치하거나 소스에서 직접 빌드하면 됩니다. Go 3.x는 `v3.*` 릴리스 태그로 계속 받을 수 있습니다(위의 **상태** 인용문). 거친 부분이 있을 수 있으니 발견하면 알려 주세요.
 
 **어떤 호스트가 필요한가요?**
 직접 설치하는 Claude Code입니다. z.ai GLM은 같은 런처에서 `moai glm`으로 씁니다(설치 참고).

@@ -1,8 +1,8 @@
 //! SPEC-20261207-release-ci-v4: the only workflow that tests or builds is `release.yml`, on a push
 //! of `release/**`: the plan, the check set on three targets, the release build on the same three,
-//! and one aggregate check `ci`. A pull request to `v4` runs `audit-gate` and `check-guard` only;
-//! no other event starts a workflow. The integration branch is `v4`, and the old name stays only in
-//! the places the scan lists. Everything is read offline from the checked-in files.
+//! and one aggregate check `ci`. A pull request to `main` runs `audit-gate` and `check-guard` only
+//! (SPEC-20261212-release-target-main moved the target from `v4`); no other event starts a
+//! workflow. The old branch name stays only in the places the scan lists. Everything is read offline from the checked-in files.
 
 use crate::github_yaml_read::{file_text, read, Yaml};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -511,15 +511,15 @@ fn triggers_a_candidate_os_push_runs_the_os_card_check_and_nothing_else() {
 }
 
 #[test]
-fn triggers_a_pull_request_to_v4_runs_the_audit_gate_and_the_check_guard_only() {
+fn triggers_a_pull_request_to_main_runs_the_audit_gate_and_the_check_guard_only() {
     for file in ["audit-gate.yml", "check-guard.yml"] {
         let rel = format!("{WORKFLOW_DIR}/{file}");
         let (events, on) = events(&rel);
         assert_eq!(events, names(&["pull_request"]), "{rel} starts on");
         assert_eq!(
             at(&on, "pull_request.branches"),
-            &Yaml::Seq(vec![Yaml::Str("v4".to_string())]),
-            "{rel} reacts to pull requests to v4 only"
+            &Yaml::Seq(vec![Yaml::Str("main".to_string())]),
+            "{rel} reacts to pull requests to main only"
         );
     }
 }

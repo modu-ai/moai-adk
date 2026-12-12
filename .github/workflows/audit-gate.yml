@@ -14,14 +14,14 @@
 # The gate is built from the base commit, not the PR head, so a PR cannot change the rule that
 # judges it. `pull_request` only (no `pull_request_target`): a fork PR gets no secrets, and the
 # token's one write is the `moai/audit` status itself (statuses: write, card C-95). A verdict
-# posted after the run does not start a new one (an
-# `issue_comment` workflow runs from the default branch, which is not v4): re-run this
+# posted after the run does not start a new one (this workflow has no `issue_comment` trigger,
+# and one would run from the default branch, `main`, with its own rules): re-run this
 # job after posting a verdict (`gh run rerun <run-id>`); the job reads the comments when it runs.
 name: audit-gate
 
 on:
   pull_request:
-    branches: [v4]
+    branches: [main]
     types: [opened, synchronize, reopened, edited]
 
 permissions:
