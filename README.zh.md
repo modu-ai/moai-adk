@@ -79,7 +79,7 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 - **一张卡片，一个会话。** SPEC 是设计，卡片及其备注记录状态。
 - **没有亲眼看到，就不下结论。** 只有命令实际运行过、输出也读过，检查才算通过。
 - **独立评审。** 由作者以外的会话评审确切的 head 提交并记录结论。改动只有带着检查结果和通过的结论，才会落地。
-- **GitHub 只用于发布。** 拉取请求和 CI 只为发布而存在：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的 CI 运行，以及一个指向 `v4` 的发布拉取请求。
+- **GitHub 只用于发布。** 拉取请求和 CI 只为发布而存在：一个发布分支 `release/v{head}.{yearweek}.{n}`，一次在 Linux、macOS 和 Windows 上测试并构建的 CI 运行，以及一个指向 `main` 的发布拉取请求。
 
 宿主加载的工作流正文位于 [skills/moai/](skills/moai/SKILL.md)。
 
@@ -123,8 +123,8 @@ MoAI ADK 运行的是你自己安装的 Claude Code，Claude Code 连接你的 C
 - 宿主：Claude Code，以及通过同一个启动器使用的 z.ai GLM
 - 平台：macOS arm64、Linux x86_64、Windows x86_64
 - 工作账本：本地卡片（`moai card`）
-- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `v4` 的拉取请求，合并门禁是 `moai/audit` 提交状态
-- 上一世代：`main` 分支上的 Go 版 `moai` 3.x
+- 发布：一个分支 `release/v{head}.{yearweek}.{n}` 和一个指向 `main` 的拉取请求，合并门禁是 `moai/audit` 提交状态
+- 上一世代：Go 版 `moai` 3.x，以 `v3.*` 发行标签提供
 - 网站：https://adk.mo.ai.kr
 
 ## 常见问题

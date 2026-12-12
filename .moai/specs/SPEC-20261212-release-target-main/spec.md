@@ -48,13 +48,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - AC-1 (REQ-1, REQ-2, REQ-3): both triggers read `main` and the mutants of the rules tests (`branches: [main]` back to `[v4]`) fail them · verify: `cargo nextest run --locked --no-fail-fast --test card -E 'test(audit_gate_reads_verdicts) | test(check_guard_workflow_judges) | test(triggers_a_pull_request_to_main)'`
 - AC-2 (REQ-4): `landing-release.md` and `CLAUDE.md` name `main` as the release pull request base and no longer name `v4` as that base · verify: `cargo nextest run --locked --no-fail-fast --test repo_claude_md`
-- AC-3 (REQ-5, REQ-6, REQ-7): the four READMEs say `main` holds v4, point Go 3.x to the release tags and carry no "not yet published" sentence · verify: `! git grep -n -E "not yet published|아직 게시 전|まだ公開されて|尚未发布|仍在准备|Go 3\.x[(（].main.|Go 3\.x on the \[.main|\) 브랜치의 Go|ブランチの Go 3|分支上的 Go 3" -- README.md README.ko.md README.ja.md README.zh.md`
+- AC-3 (REQ-5, REQ-6, REQ-7): the four READMEs say `main` holds v4, point Go 3.x to the release tags and carry no "not yet published" sentence · verify: `! git grep -n -P "not yet published|아직 게시 전|まだ公開されて|尚未发布|仍在准备|\x60v4\x60|(Go|3\.x)[^\n]{0,24}\x60main\x60 ?(branch|브랜치|ブランチ|分支)" -- README.md README.ko.md README.ja.md README.zh.md`
 - AC-4 (REQ-1, REQ-2): the gate conditions are unchanged: the diff of both workflows has only the `branches:` line and comment words · verify: `git diff f1cca9b147a4266e0b28bc937eec93e6cad39e97..HEAD --stat -- .github/workflows/audit-gate.yml .github/workflows/check-guard.yml`
 
 ## Scope
 
 - write: `.moai/specs/SPEC-20261212-release-target-main/**`, `.github/workflows/audit-gate.yml`, `.github/workflows/check-guard.yml`, `tests/card/github_workflow_rules.rs`, `tests/workflow_ci_steps.rs`, `tests/card/release_ci_v4.rs`, `tests/repo_claude_md.rs`, `skills/moai/references/flows/landing-release.md`, `CLAUDE.md`, `README.md`, `README.ko.md`, `README.ja.md`, `README.zh.md`
 - also in `CLAUDE.md`: the one Verify sentence about the batch check ("runs the delta on their join") is aligned with the land gate path (a review note found it out of date); no other Verify rule changes
+- also: `skills/moai/references/source-manifest.json` (a shared file, written only inside `card line-lease` by `moai skill-manifest write`: it records the sha256 of the changed `landing-release.md`)
 - read-only: `.github/workflows/release.yml`, `.github/pull_request_template.md`, `.github/moai/README.md`, `tests/docs_scans.rs`
 - forbidden: ruleset 26791615 and every GitHub setting, required check names, `src/**`, gate or permission weakening
 
@@ -84,3 +85,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-1 | 릴리스 PR의 대상은 `main`이에요 | 사용자 결정 257·258(2026-12-12)과 리더의 배정 메시지 | 두 `branches:` 줄과 문구를 되돌려요 |
 | D-2 | Go 3.x는 `main` 브랜치가 아니라 `v3.*` 릴리스 태그로 안내해요 | 리더의 카드 지시, 태그 `v3.1.0`~`v3.2.0` 존재(`git tag -l 'v3*'`) | README 문구를 되돌려요 |
 | D-3 | 워크플로 트리거와 본문 문구만 바꾸고 게이트 조건은 그대로 둬요 | 카드 기준 3 | 해당 없음 |
+
+## Result
+
+- 두 워크플로(`audit-gate.yml`, `check-guard.yml`)의 `on.pull_request.branches`가 `[main]`이에요. 게이트 조건, 권한, 심사 로직은 그대로예요(워크플로 diff는 `branches:` 줄과 주석 한 문장뿐).
+- 규칙 테스트(`github_workflow_rules.rs`)와 `release_ci_v4.rs`, `repo_claude_md.rs`가 `main`을 고정하고, 트리거를 `v4`로 되돌리면 실패해요(exit 100).
+- `landing-release.md`(대상과 `gh pr create --base main`), `CLAUDE.md`(흐름 8, 보존 경계, Verify 한 줄), README 4개(상태, 설치, 비교표, 흐름 요약, FAQ)가 `main`을 릴리스 대상으로 말하고 Go 3.x는 `v3.*` 릴리스 태그로 안내해요.
+- 첫 리뷰가 README 아래쪽 4곳과 `--base <integration>`을 짚어서 고쳤고, AC-3의 verify는 그 문구를 잡도록 넓혔어요.
+- 이 카드 밖: ruleset 26791615를 `main`으로 옮기는 일(리더, 사용자 확인 뒤)과 `CONTRIBUTING.md`·`SECURITY.md`·`SUPPORT.md`·docs-site의 "v4" 대상 문구, `release.yml` 주석은 후속 카드 후보예요.

@@ -79,7 +79,7 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 - **카드 하나에 세션 하나.** SPEC이 설계이고, 카드와 그 노트가 상태입니다.
 - **관측하지 않은 주장은 없습니다.** 명령을 실제로 실행하고 출력을 읽은 체크만 통과로 셉니다.
 - **독립 리뷰.** 작성자가 아닌 세션이 정확한 head 커밋을 리뷰하고 판정을 기록합니다. 변경은 체크 결과와 통과 판정이 있어야 랜딩됩니다.
-- **GitHub는 릴리스에만 씁니다.** 풀 리퀘스트와 CI는 릴리스 때만 있습니다. 릴리스 브랜치 `release/v{head}.{yearweek}.{n}` 하나, Linux·macOS·Windows에서 테스트하고 빌드하는 CI 실행 한 번, `v4`로 가는 릴리스 풀 리퀘스트 하나입니다.
+- **GitHub는 릴리스에만 씁니다.** 풀 리퀘스트와 CI는 릴리스 때만 있습니다. 릴리스 브랜치 `release/v{head}.{yearweek}.{n}` 하나, Linux·macOS·Windows에서 테스트하고 빌드하는 CI 실행 한 번, `main`으로 가는 릴리스 풀 리퀘스트 하나입니다.
 
 호스트가 읽는 작업 흐름 원문은 [skills/moai/](skills/moai/SKILL.md)에 있습니다.
 
@@ -123,8 +123,8 @@ MoAI ADK는 사용자가 직접 설치한 Claude Code를 실행하며, Claude Co
 - 호스트: Claude Code, 같은 런처로 쓰는 z.ai GLM
 - 플랫폼: macOS arm64, Linux x86_64, Windows x86_64
 - 카드 장부: 로컬 카드(`moai card`)
-- 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `v4`로 가는 풀 리퀘스트 하나, 머지 게이트는 `moai/audit` 커밋 상태
-- 이전 세대: `main` 브랜치의 Go `moai` 3.x
+- 릴리스: 브랜치 `release/v{head}.{yearweek}.{n}` 하나와 `main`으로 가는 풀 리퀘스트 하나, 머지 게이트는 `moai/audit` 커밋 상태
+- 이전 세대: Go `moai` 3.x, `v3.*` 릴리스 태그로 제공
 - 웹사이트: https://adk.mo.ai.kr
 
 ## 자주 묻는 질문

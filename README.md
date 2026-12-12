@@ -81,7 +81,7 @@ The installers are tested against a temporary home folder and a local test relea
 - **One card, one session.** The SPEC is the design; the card and its notes are the state.
 - **No unobserved claims.** A check counts as passed only when its command ran and its output was read.
 - **Independent review.** A session other than the author reviews the exact head commit and records a verdict. A change lands only with its check results and a passing verdict.
-- **GitHub only for a release.** Pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `v4`.
+- **GitHub only for a release.** Pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`.
 
 The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
 
@@ -125,8 +125,8 @@ The project's documentation is the site https://adk.mo.ai.kr and its source, the
 - Host: Claude Code, and z.ai GLM through the same launcher
 - Platforms: macOS arm64, Linux x86_64, Windows x86_64
 - Work ledger: local cards (`moai card`)
-- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `v4`, merge gate: the `moai/audit` commit status.
-- Previous generation: Go `moai` 3.x on the `main` branch
+- Release: one branch `release/v{head}.{yearweek}.{n}` and one pull request to `main`, merge gate: the `moai/audit` commit status.
+- Previous generation: Go `moai` 3.x, kept as the `v3.*` release tags
 - Website: https://adk.mo.ai.kr
 
 ## FAQ
