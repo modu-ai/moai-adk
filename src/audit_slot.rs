@@ -29,7 +29,6 @@ use crate::worktree_slot::{self, Caps, SLOT_DIR, TEMP_PREFIXES};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -246,41 +245,63 @@ fn lane_target(lane: &Path, primary: &Path, sha: &str) -> Result<PathBuf> {
     }
 }
 
-/// Clones `from` to a temporary name in `slot`, re-reads the lane's head, then swaps it in for
-/// the slot's `target/`. A failure leaves the slot's old `target/` as it was.
-fn inherit(from: &Path, lane: &Path, sha: &str, slot: &Path) -> Result<&'static str> {
+/// Copies the lane's `target/` to `temp` keeping modification times, and names the method:
+/// macOS clones (`cp -c -R -p`), other Unix systems copy (`cp -R -p`).
+#[cfg(unix)]
+fn copy_build(from: &Path, temp: &Path) -> Result<&'static str> {
     let (method, flags): (&str, &[&str]) = if cfg!(target_os = "macos") {
         ("clone", &["-c", "-R", "-p"])
     } else {
         ("copy", &["-R", "-p"])
     };
-    let pid = std::process::id();
-    let temp = slot.join(format!(".target-inherit-{pid}"));
-    let status = Command::new("cp")
+    let status = std::process::Command::new("cp")
         .args(flags)
         .arg(from)
-        .arg(&temp)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .arg(temp)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
         .map_err(|e| format!("cp did not start: {e}"))?;
-    let checked = if !status.success() {
-        Err(format!("cp of the lane's target/ ended with {status}"))
+    if status.success() {
+        Ok(method)
     } else {
+        Err(format!("cp of the lane's target/ ended with {status}"))
+    }
+}
+
+/// Windows has no `cp`: the same contract runs as the plain recursive copy of
+/// [`worktree_slot::copy_dir_std`] (`fs::copy` keeps each file's modification time there). A
+/// link or special entry inside the tree refuses the copy, like `cp -R` refusing the same.
+#[cfg(windows)]
+fn copy_build(from: &Path, temp: &Path) -> Result<&'static str> {
+    worktree_slot::copy_dir_std(from, temp)
+        .map_err(|e| format!("the lane's target/ could not be copied: {e}"))?;
+    Ok("copy")
+}
+
+/// Copies the lane's `target/` to a temporary name in `slot`, re-reads the lane's head, then
+/// swaps it in for the slot's `target/`. A failure leaves the slot's old `target/` as it was.
+fn inherit(from: &Path, lane: &Path, sha: &str, slot: &Path) -> Result<&'static str> {
+    let pid = std::process::id();
+    let temp = slot.join(format!(".target-inherit-{pid}"));
+    let checked = copy_build(from, &temp).and_then(|method| {
         match git_step(lane, "lane head", &["rev-parse", "HEAD"]) {
-            Ok(at) if at == sha => Ok(()),
+            Ok(at) if at == sha => Ok(method),
             Ok(at) => Err(format!(
                 "audit-slot refused: the lane moved to {at} while its build was copied"
             )),
             Err(e) => Err(e),
         }
+    });
+    let method = match checked {
+        Ok(method) => method,
+        Err(e) => {
+            // Only this run's own temporary copy inside the slot.
+            let _ = fs::remove_dir_all(&temp);
+            return Err(e);
+        }
     };
-    if let Err(e) = checked {
-        // Only this run's own temporary copy inside the slot.
-        let _ = fs::remove_dir_all(&temp);
-        return Err(e);
-    }
     let target = slot.join("target");
     let old = slot.join(format!(".target-old-{pid}"));
     let had = fs::symlink_metadata(&target).is_ok();
@@ -361,10 +382,52 @@ fn read_holder(common: &Path, name: &str) -> Option<Value> {
 fn alive(rec: &Value, at: i64) -> bool {
     let leased = rec["lease_until"].as_i64().is_some_and(|t| t > at);
     let pid_ok = match rec["pid"].as_i64() {
-        Some(pid) => crate::home_state::pid_alive(pid) != Some(false),
+        Some(pid) => crate::home_state::pid_alive(pid) != Some(false) && !pid_gone(pid),
         None => true,
     };
     leased && pid_ok
+}
+
+/// Whether the process `pid` is known to be gone on Windows, where `home_state::pid_alive`
+/// cannot judge (no `kill(pid, 0)`): the process does not exist, or it has exited and only a
+/// handle someone still holds keeps its record. Anything else, an access refusal included,
+/// is "not known gone", so a holder is never taken over on a guess. Unix has its own answer.
+#[cfg(windows)]
+fn pid_gone(pid: i64) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+        fn GetLastError() -> u32;
+    }
+    /// `PROCESS_QUERY_LIMITED_INFORMATION`.
+    const QUERY_LIMITED: u32 = 0x1000;
+    /// `ERROR_INVALID_PARAMETER`: no process has this id.
+    const NO_SUCH_PROCESS: u32 = 87;
+    /// `STILL_ACTIVE`.
+    const STILL_ACTIVE: u32 = 259;
+    let Ok(pid) = u32::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: plain Win32 calls on a handle this function opens and closes; the exit-code
+    // pointer is a live local.
+    unsafe {
+        let handle = OpenProcess(QUERY_LIMITED, 0, pid);
+        if handle.is_null() {
+            return GetLastError() == NO_SUCH_PROCESS;
+        }
+        let mut code = 0u32;
+        let known = GetExitCodeProcess(handle, &mut code) != 0;
+        CloseHandle(handle);
+        known && code != STILL_ACTIVE
+    }
+}
+
+#[cfg(not(windows))]
+fn pid_gone(_pid: i64) -> bool {
+    false
 }
 
 /// The same holder: the same name, and the same session when both name one.
@@ -429,6 +492,22 @@ fn restore_holder(common: &Path, name: &str, before: Option<&Value>) {
     }
 }
 
+/// A handle on `p` that may set its modification time. Unix takes the plain read handle; on
+/// Windows `SetFileTime` needs the write-attributes right, which a plain read handle lacks
+/// ("Access is denied"), and asking for that right alone leaves a read-only file's data alone.
+#[cfg(unix)]
+fn open_for_touch(p: &Path) -> std::io::Result<fs::File> {
+    fs::File::open(p)
+}
+
+#[cfg(windows)]
+fn open_for_touch(p: &Path) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    /// `FILE_WRITE_ATTRIBUTES`.
+    const WRITE_ATTRIBUTES: u32 = 0x0100;
+    fs::OpenOptions::new().access_mode(WRITE_ATTRIBUTES).open(p)
+}
+
 /// Gives every tracked file of the slot the current modification time, so Cargo compiles the
 /// workspace crate from these sources instead of trusting a build made from others (a lane's
 /// mutant, an earlier audit's). Dependencies outside the slot keep their times and stay `Fresh`.
@@ -440,7 +519,7 @@ fn touch_sources(slot: &Path) -> Result<usize> {
         let p = inside(slot, rel)?;
         match fs::symlink_metadata(&p) {
             Ok(m) if m.file_type().is_file() => {
-                fs::File::open(&p)
+                open_for_touch(&p)
                     .and_then(|f| f.set_modified(at))
                     .map_err(|e| format!("{rel} could not be touched: {e}"))?;
                 count += 1;

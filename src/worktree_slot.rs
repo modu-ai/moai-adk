@@ -412,11 +412,12 @@ fn warm(seed_target: &Path, slot: &Path) -> Result<&'static str> {
     renamed.map(|()| "copy")
 }
 
-/// The std-library recursive copy behind the Windows warm branch: directories first
-/// (created), then files copied byte by byte. Symlinks and other special entries error,
-/// which the caller treats like a failed `cp`.
+/// The std-library recursive copy behind the Windows warm branch and the audit slot's lane
+/// inherit: directories first (created), then files copied byte by byte (`fs::copy` keeps the
+/// modification time on Windows). Symlinks and other special entries error, which the caller
+/// treats like a failed `cp`.
 #[cfg(windows)]
-fn copy_dir_std(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_dir_std(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;

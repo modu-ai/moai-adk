@@ -48,6 +48,11 @@ fn repo(files: &[(&str, &str)]) -> Repo {
     let root = base.join("repo");
     fs::create_dir_all(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
+    // The test's own git runs with `core.autocrlf=false`, but the binary's git reads the
+    // machine's config, where Git for Windows ships `autocrlf=true`: a file it checks out in a
+    // slot would then differ from the index for the test's `git status`. A repository-local
+    // value (shared by every worktree) makes both read the same.
+    git(&root, &["config", "core.autocrlf", "false"]);
     for (rel, text) in files {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
