@@ -14,6 +14,8 @@
 
 > **상태:** 이 저장소는 Rust 세대(v4, 명령 `moai`)를 담고 있습니다. 기본 브랜치 [`main`](https://github.com/modu-ai/moai-adk/tree/main)이 v4를 담고 있고, 첫 v4 릴리스는 `4.2650.0`입니다. Go 세대(3.x)는 [`v3.*` 릴리스 태그](https://github.com/modu-ai/moai-adk/tags)로 계속 받을 수 있습니다(최신 릴리스 `v3.1.2`). v4의 버전 형식은 `4.<yearweek>.<n>`(HeadVer)입니다.
 
+> **v3에서 오시나요?** v3의 `moai update`로는 v4가 오지 않습니다. [설치](#설치) 아래의 한 줄 명령(`curl -fsSL https://adk.mo.ai.kr/install.sh | sh`, Windows는 `irm https://adk.mo.ai.kr/install.ps1 | iex`)으로 v4를 새로 설치해 옮겨 갑니다. PATH의 첫 `moai`가 v3이면 설치기가 그 파일을 보여 주고, 실행 중인 v3를 SIGTERM으로 멈춘 뒤 `moai.v3-backup-<UTC>`로 이름을 바꿔도 되는지 먼저 묻습니다. Go 세대 `~/.moai`를 백업으로 옮기기 전에도 한 번 더 묻습니다. 아무것도 지우지 않고 각 단계를 되돌리는 명령을 보여 줍니다. 물어볼 터미널이 없고 `--yes`도 없으면 아무것도 옮기지 않습니다. 그다음 `moai update`가 MoAI 스킬과 에이전트를 설치하며, 설치기가 대신 실행할지 물어봅니다. 자세한 내용: [v3.x에서 v4.x로 옮기기](https://adk.mo.ai.kr/ko/start/migrate-from-go/).
+
 ## 이게 해 주는 일
 
 MoAI는 Claude Code 안에서 계획 → 구현 → 실제 검증 → 다른 세션의 독립 리뷰 → 랜딩을 하나의 흐름으로 이어 주고, 병렬로 돌리는 여러 세션의 작업을 안전하게 한 번만 머지합니다. NeXT-Flow: 병렬로 작업하고, 한 번에 랜딩합니다. 문제는 낯설지 않습니다. 확인할 수 없는 검증, 자기가 쓴 변경을 자기가 리뷰하는 일, 병렬로 도는 세션끼리의 충돌이 그것입니다.
