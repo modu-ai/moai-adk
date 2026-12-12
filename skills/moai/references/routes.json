@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "chains": "chains/index.md",
+  "core_rules": "internal/core-rules.md",
+  "routes": {
+    "READ": {
+      "reference": "../workflows/read.md",
+      "requires_binary": false
+    },
+    "PLAN": {
+      "reference": "../workflows/plan.md",
+      "requires_binary": false
+    },
+    "RUN": {
+      "reference": "../workflows/run.md",
+      "requires_binary": false
+    },
+    "AUDIT": {
+      "reference": "../workflows/audit.md",
+      "requires_binary": false
+    },
+    "IMPROVE": {
+      "reference": "../workflows/improve.md",
+      "requires_binary": true
+    },
+    "SYNC": {
+      "reference": "../workflows/sync.md",
+      "requires_binary": false
+    },
+    "PROJECT": {
+      "reference": "../workflows/project.md",
+      "requires_binary": true
+    },
+    "UPDATE": {
+      "reference": "../workflows/update.md",
+      "requires_binary": true
+    },
+    "AGENT": {
+      "reference": "../workflows/agent.md",
+      "requires_binary": true,
+      "entry_word": "agent"
+    },
+    "LEADER": {
+      "reference": "../workflows/leader.md",
+      "requires_binary": true,
+      "entry_word": "leader"
+    }
+  },
+  "classification_is_authorization": false
+}

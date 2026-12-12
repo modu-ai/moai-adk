@@ -1,0 +1,84 @@
+{
+  "case": "project-apply-created",
+  "args": [
+    "project-apply",
+    "<root>",
+    "--plan-digest",
+    "<masked>",
+    "--permission-reference",
+    "fixture-approved"
+  ],
+  "stdin": {
+    "protocol_version": 1,
+    "profile": {
+      "schema_version": 2,
+      "project_id": "demo",
+      "purpose": "Build a small editor",
+      "tools": [
+        "Rust"
+      ],
+      "development_methods": [
+        "TDD"
+      ],
+      "hosts": [
+        "claude",
+        "codex"
+      ],
+      "interview_revision": "rc1-fixture-1",
+      "detected": {
+        "project_kind": "new",
+        "manifests": [],
+        "languages": [],
+        "lsp": [],
+        "mcp_servers": [],
+        "databases": []
+      }
+    },
+    "expected_sha256": null,
+    "target_binding": "<masked>",
+    "action": "create",
+    "delta": {
+      "added": [
+        "detected",
+        "development_methods",
+        "hosts",
+        "interview_revision",
+        "project_id",
+        "purpose",
+        "schema_version",
+        "tools"
+      ],
+      "changed": [],
+      "removed": [],
+      "unchanged": [
+        "decisions",
+        "package_pin"
+      ],
+      "conflict": []
+    },
+    "plan_digest": "<masked>"
+  },
+  "exit": 0,
+  "stdout": {
+    "protocol_version": 1,
+    "operation": "project.apply",
+    "ok": true,
+    "result": {
+      "state": "created",
+      "profile_digest": "sha256:9f25dede1c794dd3e0f0419148186578e8c2a8bbc35b09f4166fe16596176f62",
+      "interview_revision": "rc1-fixture-1",
+      "host_verified": false,
+      "receipt": "<masked>",
+      "next_actions": [
+        "update profile_sha256 and interview_revision in .moai/manifests/generation.json through the 03-C generation apply; project.apply does not write the manifest"
+      ]
+    }
+  },
+  "stderr": "",
+  "masked_keys": [
+    "target_binding",
+    "plan_digest",
+    "collected_at",
+    "receipt"
+  ]
+}

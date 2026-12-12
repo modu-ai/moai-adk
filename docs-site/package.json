@@ -1,0 +1,21 @@
+{
+  "name": "moai-docs-site",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24"
+  },
+  "scripts": {
+    "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev",
+    "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
+    "preview": "ASTRO_TELEMETRY_DISABLED=1 astro preview"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.13",
+    "pele": "1.13.0"
+  },
+  "overrides": {
+    "pagefind": "1.6.0"
+  }
+}

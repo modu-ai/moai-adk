@@ -1,0 +1,47 @@
+---
+title: MoAI-ADK 是什么
+description: MoAI-ADK 是什么、它在每个请求上运行的工作流，以及从哪里开始。
+sidebar:
+  order: 1
+hero:
+  tagline: 从计划到落地的一条工作流，每一步都带有记录在案的证据。
+  actions:
+    - text: 安装
+      link: /start/install/
+    - text: 工作原理
+      link: /concepts/how-it-works/
+      variant: secondary
+source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
+---
+
+![MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画](../../../assets/moai-adk-og.jpg)
+
+MoAI-ADK 通过一个共享的 `moai` 技能，在 Claude Code 内部把 **计划 → 实现 → 真实验证 → 独立审查 → 落地** 作为一条工作流来运行 — 名字来自 모두의AI，"所有人的 AI"。多个会话并行工作，每个变更仍然只落地一次（NeXT-Flow：**Work in parallel. Land once.**）。每一步都留下记录在案的证据：运行过的命令、它的输出、它的退出码。
+
+## 你能得到什么
+
+- **每个请求一条工作流。** 用自己的话输入 `/moai <request>`；MoAI 挑出匹配的路由并运行它。
+- **一份本地工作台账。** 每个变更都是一张带验收标准的卡片，卡片的状态在会话之间不会丢失。
+- **每个变更一个工作树。** 变更之间绝不互相覆盖，而且一个没有写过该变更的会话会在它落地之前审查它。
+
+## 试一试
+
+1. 拿到二进制文件：[安装](/start/install/)。今天这意味着从源码构建 — 因为 v4 发行版尚未发布；安装脚本将随首个 v4 发行版一起上线。
+2. 运行 `moai update` — 它把 `moai` 技能和基础代理安装进你的 Claude Code。
+3. 在项目文件夹里运行 `moai cc` 来启动一个会话。
+4. 输入 `/moai project` 来设置项目。
+5. 输入 `/moai <request>` — 你的第一个请求，用自己的话写。
+
+## 它靠什么守住底线
+
+每个变更都会得到一张由验收标准评判它的卡片，每个阶段都以记录在案的证据收尾，一个没有写过该变更的会话在落地之前审查确切的那个修订版，一次落地把它并入集成分支 — 仅凭一句话，什么都不会合并。
+
+## 适合谁
+
+用 Claude Code — 或通过同一个启动器用 z.ai GLM — 构建软件、并希望每个变更都带有记录在案的验证和一次独立审查的开发者和团队。如果你使用 z.ai GLM，设置在[密钥与模型](/setup/keys-and-models/)。
+
+## 接下来去哪
+
+- [安装](/start/install/) — 把 `moai` 二进制文件装到这台机器上并确认安装。
+- [工作原理](/concepts/how-it-works/) — `/moai` 的路由、基础代理，以及卡片、SPEC 和证据如何衔接。
+- [Agentic Git Flow](/concepts/agentic-git-flow/) — "Work in parallel. Land once." 背后的分支、工作树、落地与发行版。

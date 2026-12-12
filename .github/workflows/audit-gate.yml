@@ -1,0 +1,106 @@
+# Audit gate (SPEC-20261117-audit-gate; CI redesign D2, user decision 2026-11-17): the check that
+# says whether a pull request head has the audit its tier needs, read from the PR's verdict
+# comments by `moai audit-gate` (src/audit_gate.rs). Rules: a posted FAIL stops every tier until
+# the same auditor posts a later PASS; tier 0 needs nothing else; tier 1 and 2 need a PASS on
+# exactly this head by an auditor lane that is no `Moai-Session:` author. Whether the PASS cites
+# the CI run is not checked yet (a later slice).
+#
+# The check is named `audit-gate`. This job posts the `moai/audit` commit status itself from the
+# gate's decision — success on pass, failure otherwise (card C-95) — so a PR does not wait for a
+# hand-posted status; a status posted by hand is overwritten by the next run of this job, and the
+# ruleset change that pins the status creator to the GitHub Actions app stays the user's click
+# (SPEC-20261119-leader-auditor-verdict, Risks).
+#
+# The gate is built from the base commit, not the PR head, so a PR cannot change the rule that
+# judges it. `pull_request` only (no `pull_request_target`): a fork PR gets no secrets, and the
+# token's one write is the `moai/audit` status itself (statuses: write, card C-95). A verdict
+# posted after the run does not start a new one (an
+# `issue_comment` workflow runs from the default branch, which is not v4): re-run this
+# job after posting a verdict (`gh run rerun <run-id>`); the job reads the comments when it runs.
+name: audit-gate
+
+on:
+  pull_request:
+    branches: [v4]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  audit-gate:
+    name: audit-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Read-only over the PR (pull-requests, issues); `statuses: write` posts the `moai/audit`
+    # commit status itself (card C-95), so no PR waits for a hand-posted status.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show
+          rustc -V
+      - name: Dependency cache (restore only)
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the gate (base commit)
+        shell: bash
+        run: cargo build --locked --bin moai
+      - name: Audit gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          # The gate's exit code must not kill this script (the runner's shell runs -e): a
+          # crashed or failing gate lands in the error path below and posts the failure
+          # (tier-2 audit B1). The envelope rides a mktemp file in the runner's temp folder, not
+          # a fixed /tmp path (B2), and is removed when the step ends (re-audit B1).
+          result_file="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/audit-gate.XXXXXX")"
+          trap 'rm -f "$result_file"' EXIT
+          ./target/debug/moai audit-gate --pr "$PR_NUMBER" --head "$PR_HEAD" --repo "$REPO" \
+            | tee "$result_file" > /dev/null || true
+          # The parses are guarded too: a crashed gate leaves garbage in the file, and under
+          # -e a failing parse would stop the step before the failure is posted (B1). `-s`
+          # reads the whole file and only exactly one document is an answer: without it jq
+          # prints the first document's value even when more or garbage follows.
+          # jq alone also reads a pass out of an answer that holds a NUL byte, starts with a
+          # byte order mark or is not UTF-8, so such an answer is not handed to it.
+          readable() {
+            [ "$(LC_ALL=C tr -d '\000' < "$result_file" | wc -c)" -eq "$(wc -c < "$result_file")" ] &&
+              [ "$(head -c 3 "$result_file")" != $'\xef\xbb\xbf' ] &&
+              iconv -f UTF-8 -t UTF-8 "$result_file" > /dev/null 2>&1
+          }
+          state="" comment=""
+          if readable; then
+            state=$(jq -rs 'if length == 1 and .[0].ok == true then .[0].result.state // empty else empty end' "$result_file") || true
+            comment=$(jq -rs 'if length == 1 then (.[0].result.comment // empty) | select(. != 0 and . != "") | "#issuecomment-\(.)" else empty end' "$result_file") || true
+          fi
+          if [ -z "$state" ]; then
+            gh api -X POST "repos/$REPO/statuses/$PR_HEAD" -f state=failure -f context=moai/audit -f "target_url=https://github.com/$REPO/pull/$PR_NUMBER" -f description="audit gate error"
+            echo "audit-gate run failed; moai/audit failure posted" >&2
+            exit 1
+          fi
+          if [ "$state" = pass ]; then
+            gh api -X POST "repos/$REPO/statuses/$PR_HEAD" -f state=success -f context=moai/audit -f "target_url=https://github.com/$REPO/pull/$PR_NUMBER$comment" -f description="audit gate pass"
+            echo "audit gate pass; moai/audit status posted"
+          else
+            gh api -X POST "repos/$REPO/statuses/$PR_HEAD" -f state=failure -f context=moai/audit -f "target_url=https://github.com/$REPO/pull/$PR_NUMBER$comment" -f description="audit gate $state"
+            exit 1
+          fi

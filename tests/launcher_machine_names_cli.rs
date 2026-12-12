@@ -1,0 +1,781 @@
+//! SPEC-20261127-launcher-session-names: the launcher names a lane `agent-<name>` and the
+//! coordination window `leader-<project name>`, and no other session on the machine holds the
+//! same name. A name is claimed first in `<name>.live` of the `session-names` folder of the home state folder (an exclusive
+//! lock the OS drops when the launcher or its host ends), then in the clone's own `.live` lock.
+//! The first claim of a name also writes a permanent ownership record `<name>.owner` beside the
+//! lock (the owning project and the recorded time), and a record naming another project gates
+//! the name for this launcher, live lock or not (SPEC-20261210-launcher-name-ownership).
+//! Real launches run a stub `claude` executable from a temporary PATH in temporary git projects
+//! that share one temporary HOME; no real host starts and the real HOME is never touched.
+#![cfg(unix)]
+mod common;
+use serde_json::Value;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    time::{Duration, Instant},
+};
+
+/// A host stub that leaves a mark, and waits for a release file when the test names one, so a
+/// test can look at the locks while the host runs.
+const STUB: &str = "#!/bin/sh
+printf started > \"$MOAI_TEST_HOST_MARKER\"
+if [ -n \"$MOAI_TEST_HOST_RELEASE\" ]; then
+  n=0
+  while [ ! -e \"$MOAI_TEST_HOST_RELEASE\" ] && [ \"$n\" -lt 1200 ]; do
+    sleep 0.1
+    n=$((n + 1))
+  done
+fi
+exit 0
+";
+
+/// One temporary HOME and one host stub shared by every project of a test.
+struct Env {
+    home: tempfile::TempDir,
+    bin: tempfile::TempDir,
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = common::git::command()
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(args)
+        .current_dir(dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+fn env() -> Env {
+    let bin = tempfile::tempdir().unwrap();
+    let path = bin.path().join("claude");
+    fs::write(&path, STUB).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    Env {
+        home: tempfile::tempdir().unwrap(),
+        bin,
+    }
+}
+
+/// An initialized git project (settings present, so no first-launch initialization runs).
+fn project() -> tempfile::TempDir {
+    let project = tempfile::tempdir().unwrap();
+    git(project.path(), &["init", "-q"]);
+    let settings = moai_cli::state_root::path(project.path(), "project.yaml");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(settings, "{}\n").unwrap();
+    project
+}
+
+fn command(e: &Env, p: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(crate::common::MOAI_BIN);
+    c.args(args)
+        .current_dir(p)
+        .env("PATH", common::git::path_env_with(&[e.bin.path()]))
+        .env("HOME", e.home.path())
+        .env("USERPROFILE", e.home.path())
+        .env("MOAI_TEST_HOST_MARKER", p.join("host-started"))
+        .env_remove("MOAI_TEST_HOST_RELEASE")
+        .env("ANTHROPIC_AUTH_TOKEN", "moai-test-dummy-not-real")
+        .env_remove("CLAUDE_CODE_DISABLE_ADVISOR_TOOL");
+    c
+}
+
+fn run(e: &Env, p: &Path, args: &[&str]) -> Output {
+    command(e, p, args).output().unwrap()
+}
+
+/// The session name the launcher reported, after asserting it succeeded.
+fn name(out: &Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["name"].as_str().unwrap_or("").to_string()
+}
+
+/// A refused launch: exit 1, nothing on stdout, a message on stderr (returned).
+fn refused(out: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(!stderr.is_empty());
+    stderr
+}
+
+fn started(p: &Path) -> bool {
+    p.join("host-started").exists()
+}
+
+fn machine_dir(e: &Env) -> PathBuf {
+    moai_cli::home_workdir::root(e.home.path()).join("session-names")
+}
+
+fn machine_live(e: &Env, name: &str) -> PathBuf {
+    machine_dir(e).join(format!("{name}.live"))
+}
+
+fn clone_sessions(p: &Path) -> PathBuf {
+    moai_cli::clone_root::path(&p.join(".git")).join("sessions")
+}
+
+fn leader_name(p: &Path) -> String {
+    format!("leader-{}", moai_cli::session::project_name(p))
+}
+
+/// What another launcher does: an exclusive lock on the machine-wide file of `name`, with a body
+/// that says which project holds it and the process id and epoch it started with.
+fn hold_machine(e: &Env, name: &str, project: &str) -> fs::File {
+    fs::create_dir_all(machine_dir(e)).unwrap();
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(machine_live(e, name))
+        .unwrap();
+    f.lock().unwrap();
+    (&f).write_all(
+        format!("name={name}\nproject={project}\npid=424242\ntime=1700000000\n").as_bytes(),
+    )
+    .unwrap();
+    f
+}
+
+/// Holds every name of the launcher's list except `except`, as another project's launchers.
+fn hold_all_but(e: &Env, except: Option<&str>) -> Vec<fs::File> {
+    moai_cli::session::AGENT_NAMES
+        .iter()
+        .filter(|n| Some(**n) != except)
+        .map(|n| hold_machine(e, &format!("agent-{n}"), "other-project"))
+        .collect()
+}
+
+fn machine_owner(e: &Env, name: &str) -> PathBuf {
+    machine_dir(e).join(format!("{name}.owner"))
+}
+
+/// An ownership record of `name` as if `project` had claimed it at a known epoch, with no lock.
+fn own_machine(e: &Env, name: &str, project: &str) {
+    fs::create_dir_all(machine_dir(e)).unwrap();
+    fs::write(
+        machine_owner(e, name),
+        format!("project={project}\ntime=1700000000\n"),
+    )
+    .unwrap();
+}
+
+/// Writes an ownership record naming `project` for every name of the launcher's list except
+/// `except`, with no lock anywhere: ownership gates a name whether its lock is live or not
+/// (AC-3 of SPEC-20261210-launcher-name-ownership).
+fn own_all_but(e: &Env, except: Option<&str>, project: &str) {
+    moai_cli::session::AGENT_NAMES
+        .iter()
+        .filter(|n| Some(**n) != except)
+        .for_each(|n| own_machine(e, &format!("agent-{n}"), project));
+}
+
+/// Whether the lock of the file at `path` is held by someone else right now.
+fn lock_held(path: &Path) -> bool {
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
+/// A bounded wait for a path to appear.
+fn wait_for(path: &Path) {
+    let start = Instant::now();
+    while !path.exists() {
+        // A hang guard, so the bound is generous.
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "{} never appeared",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn wait_exit(mut child: Child) -> Output {
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(120) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("launcher did not exit");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// AC-1 (REQ-1, REQ-3, REQ-5): another project's launchers hold 47 of the 48 names, so a lane of
+/// this project can only be the free one, and a held `leader-<project>` refuses the second `-l`.
+/// The name the first project claimed stays its property once the launch ends
+/// (SPEC-20261210-launcher-name-ownership REQ-6, D-2: ownership is permanent, the earlier leg
+/// that let project B reuse it is replaced by this): with the other names still held B's pick
+/// is used up, and with them released B starts on a name A does not own.
+#[test]
+fn collision_two_projects_never_share_a_name() {
+    let e = env();
+    let a = project();
+    let b = project();
+    let free = moai_cli::session::AGENT_NAMES[20];
+    let held = hold_all_but(&e, Some(free));
+    // Project A's launcher, `-a`: the only name left is the free one, whatever the seed.
+    assert_eq!(
+        name(&run(&e, a.path(), &["cc", "-a"])),
+        format!("agent-{free}")
+    );
+    assert!(started(a.path()));
+    assert!(machine_live(&e, &format!("agent-{free}")).is_file());
+    assert!(machine_owner(&e, &format!("agent-{free}")).is_file());
+    // Project B cannot take the name A claimed though its lock is free again: the ownership
+    // record gates it (REQ-6), so with the other 47 still held B's pick is used up (REQ-7).
+    let err = refused(&run(&e, b.path(), &["glm", "-a"]));
+    assert!(err.contains("is taken on this machine"), "{err}");
+    assert!(!started(b.path()));
+    // With the locks released B starts, on a name A does not own.
+    drop(held);
+    let taken = name(&run(&e, b.path(), &["glm", "-a"]));
+    assert_ne!(taken, format!("agent-{free}"), "{taken}");
+    // The leader of a project name another launcher holds is refused, with a hint to `--name`.
+    let leader = leader_name(b.path());
+    let other = hold_machine(&e, &leader, "some-other-project");
+    let _ = fs::remove_file(b.path().join("host-started"));
+    let err = refused(&run(&e, b.path(), &["cc", "-l"]));
+    assert!(err.contains("some-other-project"), "{err}");
+    assert!(err.contains("--name"), "{err}");
+    assert!(!started(b.path()));
+    drop(other);
+    assert_eq!(name(&run(&e, b.path(), &["cc", "-l"])), leader);
+}
+
+/// AC-2 (REQ-2): with all 48 names held machine-wide, `-a` starts no host and names `--name`.
+#[test]
+fn used_up_every_name_held_machine_wide_refuses_a_lane() {
+    let e = env();
+    let p = project();
+    let _held = hold_all_but(&e, None);
+    let err = refused(&run(&e, p.path(), &["cc", "-a"]));
+    assert!(err.contains("--name"), "{err}");
+    assert!(!started(p.path()));
+}
+
+// ---- ownership records (SPEC-20261210-launcher-name-ownership REQ-4..REQ-9) ----
+
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-4, REQ-5): a launch's claim writes the
+/// ownership record beside the lock — the owning project and the recorded time, and no path
+/// (D-7 of SPEC-20261127); a direct claim records its project too, a record naming another
+/// project is never overwritten and the claim refuses with the owning project named, and a
+/// record naming the same project is refreshed with the new time.
+#[test]
+fn claim_writes_the_owner_record_and_never_overwrites_another_projects() {
+    let e = env();
+    let p = project();
+    let holder = moai_cli::session::project_name(p.path());
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-l"])),
+        leader_name(p.path())
+    );
+    let body = fs::read_to_string(machine_owner(&e, &leader_name(p.path()))).unwrap();
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(lines.len(), 2, "{body}");
+    assert_eq!(lines[0], format!("project={holder}"), "{body}");
+    let secs: u64 = lines[1].strip_prefix("time=").unwrap().parse().unwrap();
+    assert!(secs > 0, "{body}");
+    assert!(!body.contains('/'), "the record names no path: {body}");
+    // A direct claim of another name records this project too.
+    let held =
+        moai_cli::session::machine_names::claim(e.home.path(), "agent-ben", &holder).unwrap();
+    let body = fs::read_to_string(machine_owner(&e, "agent-ben")).unwrap();
+    assert!(body.contains(&format!("project={holder}")), "{body}");
+    drop(held);
+    // A record naming another project is never overwritten; the claim refuses with the owning
+    // project named (REQ-5).
+    let refused_claim =
+        moai_cli::session::machine_names::claim(e.home.path(), "agent-ben", "another-project");
+    match refused_claim {
+        Err(moai_cli::session::machine_names::Refusal::Held { project, .. }) => {
+            assert_eq!(project.as_deref(), Some(holder.as_str()));
+        }
+        other => panic!("the foreign-owned name is refused, got {other:?}"),
+    }
+    let body = fs::read_to_string(machine_owner(&e, "agent-ben")).unwrap();
+    assert!(body.contains(&format!("project={holder}")), "{body}");
+    // A record naming the same project is refreshed: the new claim rewrites the time.
+    fs::write(
+        machine_owner(&e, "agent-ben"),
+        format!("project={holder}\ntime=0\n"),
+    )
+    .unwrap();
+    let held =
+        moai_cli::session::machine_names::claim(e.home.path(), "agent-ben", &holder).unwrap();
+    drop(held);
+    let body = fs::read_to_string(machine_owner(&e, "agent-ben")).unwrap();
+    assert!(!body.contains("time=0\n"), "{body}");
+    assert!(body.contains(&format!("project={holder}")), "{body}");
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-6): a candidate whose ownership record names
+/// another project is skipped with no live lock anywhere, and the pick is the next free name —
+/// in the preview and in the real launch.
+#[test]
+fn plan_lane_skips_a_foreign_owned_name_and_picks_the_next() {
+    let e = env();
+    let p = project();
+    let free = moai_cli::session::AGENT_NAMES[33];
+    own_all_but(&e, Some(free), "other-project");
+    // The preview names the free name: the skip needs no lock.
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a", "--dry-run"])),
+        format!("agent-{free}")
+    );
+    // And the real launch starts it.
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a"])),
+        format!("agent-{free}")
+    );
+    assert!(started(p.path()));
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-3 (REQ-7): when every name of the launcher's list is
+/// owned by another project, with no live lock anywhere, the pick refuses with the used-up
+/// wording and no host starts.
+#[test]
+fn used_up_when_every_name_is_owned_by_another_project() {
+    let e = env();
+    let p = project();
+    own_all_but(&e, None, "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-a"]));
+    assert!(err.contains("is taken on this machine"), "{err}");
+    assert!(err.contains("--name"), "{err}");
+    assert!(!started(p.path()));
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-4 (REQ-8, REQ-9): a fixed name whose ownership
+/// record names another project is refused with no live lock, and the message names the owning
+/// project, the lock body's process id and start time, and both ways past it. The leader name
+/// of `-l` is refused the same way.
+#[test]
+fn plan_fixed_refuses_a_foreign_owned_name_with_the_holder_facts() {
+    let e = env();
+    let p = project();
+    own_machine(&e, "agent-ben", "other-project");
+    fs::write(
+        machine_live(&e, "agent-ben"),
+        "name=agent-ben\nproject=other-project\npid=4242\ntime=1700000000\n",
+    )
+    .unwrap();
+    let err = refused(&run(&e, p.path(), &["cc", "-l", "--name", "agent-ben"]));
+    assert!(err.contains("other-project"), "{err}");
+    assert!(err.contains("pid 4242"), "{err}");
+    assert!(err.contains("started 2023-11-14T22:13:20Z"), "{err}");
+    assert!(err.contains("stop that session"), "{err}");
+    assert!(err.contains("--name agent-<other>"), "{err}");
+    assert!(err.contains("card reservation"), "{err}");
+    assert!(!started(p.path()));
+    // The same refusal for the leader name of `-l`, with no explicit `--name`.
+    own_machine(&e, &leader_name(p.path()), "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-l"]));
+    assert!(err.contains("other-project"), "{err}");
+    assert!(!started(p.path()));
+}
+
+/// SPEC-20261210-launcher-name-ownership AC-4 (REQ-9): a live lock refuses with the holder
+/// project, process id and start time of its body, and keeps both ways past it in the text.
+#[test]
+fn a_live_held_name_refuses_with_the_holder_facts_and_both_ways() {
+    let e = env();
+    let p = project();
+    let _held = hold_machine(&e, "agent-ben", "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-a", "--name", "agent-ben"]));
+    assert!(err.contains("a session of project other-project"), "{err}");
+    assert!(err.contains("pid 424242"), "{err}");
+    assert!(err.contains("started 2023-11-14T22:13:20Z"), "{err}");
+    assert!(err.contains("stop that session"), "{err}");
+    assert!(err.contains("--name agent-<other>"), "{err}");
+    assert!(!started(p.path()));
+}
+
+/// AC-3 (REQ-4, REQ-6): while the host runs both locks are held and the machine-wide file says
+/// who holds it; when the host exits both are free.
+#[test]
+fn claim_holds_both_locks_while_the_host_runs_and_frees_them_after() {
+    let e = env();
+    let p = project();
+    let leader = leader_name(p.path());
+    let release = p.path().join("release");
+    let child = command(&e, p.path(), &["cc", "-l"])
+        .env("MOAI_TEST_HOST_RELEASE", &release)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    wait_for(&p.path().join("host-started"));
+    let machine = machine_live(&e, &leader);
+    let clone = clone_sessions(p.path()).join(format!("{leader}.live"));
+    assert!(lock_held(&machine), "the machine-wide lock is held");
+    assert!(lock_held(&clone), "the clone's lock is held");
+    let body = fs::read_to_string(&machine).unwrap();
+    assert!(
+        body.contains(&moai_cli::session::project_name(p.path())),
+        "{body}"
+    );
+    assert!(body.contains(&leader), "{body}");
+    assert!(body.contains(&pid), "{body}");
+    fs::write(&release, "go").unwrap();
+    assert_eq!(name(&wait_exit(child)), leader);
+    assert!(!lock_held(&machine), "the machine-wide lock is free again");
+    assert!(!lock_held(&clone), "the clone's lock is free again");
+}
+
+/// AC-3 (REQ-4): when the clone's own lock cannot be taken, the machine-wide lock is let go.
+#[test]
+fn claim_clone_lock_refusal_frees_the_machine_lock() {
+    let e = env();
+    let p = project();
+    let leader = leader_name(p.path());
+    fs::create_dir_all(clone_sessions(p.path())).unwrap();
+    let clone = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(clone_sessions(p.path()).join(format!("{leader}.live")))
+        .unwrap();
+    clone.lock().unwrap();
+    let err = refused(&run(&e, p.path(), &["cc", "-l"]));
+    assert!(err.contains("already running"), "{err}");
+    assert!(!started(p.path()));
+    let machine = machine_live(&e, &leader);
+    assert!(!machine.exists() || !lock_held(&machine));
+}
+
+/// AC-4 (REQ-7): a link or a missing HOME is refused with no host, and nothing is written
+/// through the link.
+#[test]
+fn refuse_a_link_or_an_unresolved_home_starts_no_host() {
+    // The `session-names` folder of the home state folder is a link.
+    let e = env();
+    let p = project();
+    let elsewhere = e.home.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::create_dir_all(machine_dir(&e).parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, machine_dir(&e)).unwrap();
+    let err = refused(&run(&e, p.path(), &["cc", "-l"]));
+    assert!(err.contains("link") || err.contains("symlink"), "{err}");
+    assert!(!started(p.path()));
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    // The lock file of the name is a link.
+    let e = env();
+    let p = project();
+    let real = e.home.path().join("real-file");
+    fs::write(&real, "3\n").unwrap();
+    fs::create_dir_all(machine_dir(&e)).unwrap();
+    std::os::unix::fs::symlink(&real, machine_live(&e, &leader_name(p.path()))).unwrap();
+    refused(&run(&e, p.path(), &["cc", "-l"]));
+    assert_eq!(fs::read_to_string(&real).unwrap(), "3\n");
+    assert!(!started(p.path()));
+    // The lock file of the name is a directory.
+    let e = env();
+    let p = project();
+    fs::create_dir_all(machine_live(&e, &leader_name(p.path()))).unwrap();
+    refused(&run(&e, p.path(), &["cc", "-l"]));
+    assert!(!started(p.path()));
+    // No home folder can be resolved.
+    let e = env();
+    let p = project();
+    let out = command(&e, p.path(), &["cc", "-l"])
+        .env_remove("HOME")
+        .env_remove("USERPROFILE")
+        .output()
+        .unwrap();
+    refused(&out);
+    assert!(!started(p.path()));
+}
+
+/// AC-4 (REQ-8): a dry run only looks. It names the session it would start, creates no folder
+/// or file, and refuses what the real launch would refuse.
+#[test]
+fn dry_run_only_probes_and_creates_nothing() {
+    let e = env();
+    let p = project();
+    let lane = name(&run(&e, p.path(), &["cc", "-a", "--dry-run"]));
+    assert!(lane.starts_with("agent-"), "{lane}");
+    assert!(moai_cli::session::AGENT_NAMES.contains(&&lane["agent-".len()..]));
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-l", "--dry-run"])),
+        leader_name(p.path())
+    );
+    assert_eq!(fs::read_dir(e.home.path()).unwrap().count(), 0);
+    assert!(!clone_sessions(p.path()).exists());
+    // With names held, the dry run names the free one and leaves the folder as it was.
+    let free = moai_cli::session::AGENT_NAMES[7];
+    let _held = hold_all_but(&e, Some(free));
+    let before = fs::read_dir(machine_dir(&e)).unwrap().count();
+    assert_eq!(
+        name(&run(&e, p.path(), &["cc", "-a", "--dry-run"])),
+        format!("agent-{free}")
+    );
+    assert_eq!(fs::read_dir(machine_dir(&e)).unwrap().count(), before);
+    // A held leader name is refused in the preview, as in the real launch.
+    let _leader = hold_machine(&e, &leader_name(p.path()), "some-other-project");
+    refused(&run(&e, p.path(), &["cc", "-l", "--dry-run"]));
+    assert!(!started(p.path()));
+}
+
+/// AC-5 (REQ-5): a `--name` beside a role flag is claimed machine-wide and refused when another
+/// project holds it; a `--name` alone takes no machine-wide lock and runs as before.
+#[test]
+fn named_beside_a_role_flag_is_claimed_and_alone_is_not() {
+    let e = env();
+    let p = project();
+    let _held = hold_machine(&e, "agent-ben", "other-project");
+    let err = refused(&run(&e, p.path(), &["cc", "-a", "--name", "agent-ben"]));
+    assert!(err.contains("other-project"), "{err}");
+    assert!(err.contains("--name"), "{err}");
+    assert!(!started(p.path()));
+    // `-l --name` is claimed the same way.
+    let err = refused(&run(&e, p.path(), &["cc", "-l", "--name", "agent-ben"]));
+    assert!(err.contains("other-project"), "{err}");
+    // A plain `--name` runs as before and leaves no machine-wide file for it.
+    let e2 = env();
+    let q = project();
+    assert_eq!(
+        name(&run(&e2, q.path(), &["cc", "--name", "agent-ben"])),
+        "agent-ben"
+    );
+    assert!(!machine_dir(&e2).exists());
+}
+
+// ---- names of lanes that hold a card (SPEC-20261206-lane-restart-takeover REQ-11, REQ-12) ----
+
+const LEDGER_ID: &str = "demo";
+
+/// The registry entry of the lane `lane`: its host session `session` and the ids it had before.
+/// The lease has ended, so the entry holds the name only through what it lists.
+fn lane_entry(p: &Path, lane: &str, session: &str, previous: &[String]) {
+    let dir = clone_sessions(p);
+    fs::create_dir_all(&dir).unwrap();
+    let entry = serde_json::json!({
+        "schema_version": 1,
+        "name": lane,
+        "instance": "0123456789abcdef0123456789abcdef",
+        "lease_until": 0,
+        "mode": "agent",
+        "session": session,
+        "previous_sessions": previous,
+    });
+    fs::write(
+        dir.join(format!("{lane}.json")),
+        serde_json::to_vec(&entry).unwrap(),
+    )
+    .unwrap();
+}
+
+/// The project profile that names the ledger, and an empty ledger in the temporary HOME.
+fn with_ledger(e: &Env, p: &Path) {
+    assert!(
+        p.join(".git").exists(),
+        "the project must be a git repository"
+    );
+    let profile = moai_cli::state_root::path(p, "project.yaml");
+    fs::write(
+        profile,
+        format!("{{\"schema_version\":2,\"project_id\":\"{LEDGER_ID}\"}}\n"),
+    )
+    .unwrap();
+    moai_cli::ledger::register(e.home.path(), LEDGER_ID).unwrap();
+}
+
+/// A new card that `holder` holds, in a scope of its own.
+fn hold_card(e: &Env, holder: &str, scope: &str) {
+    let mut w = moai_cli::ledger::open_write(e.home.path(), LEDGER_ID).unwrap();
+    let card = w
+        .with_write_tx(|tx, now| {
+            tx.execute(
+                "INSERT INTO card (title, state, created_by, created_at, updated_at) \
+                 VALUES ('card', 'ready', 'test', ?1, ?1)",
+                [now],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+        .unwrap();
+    moai_cli::ledger::reservation::reserve(
+        &mut w,
+        card,
+        holder,
+        &[scope.to_string()],
+        3600,
+        None,
+        Some("lane"),
+    )
+    .unwrap();
+}
+
+/// Every name of the launcher's list except `except` has a registry entry, and the host session
+/// of each, or one it had before (alternating), holds a card: the registry lists the holders of
+/// the names, the ledger says they hold.
+fn all_but_one_are_holder_names(e: &Env, p: &Path, except: &str) {
+    for (i, n) in moai_cli::session::AGENT_NAMES.iter().enumerate() {
+        if *n == except {
+            continue;
+        }
+        let holder = format!("holder-{i}");
+        let lane = format!("agent-{n}");
+        if i % 2 == 0 {
+            lane_entry(p, &lane, &holder, &[]);
+        } else {
+            let before = ["older".to_string(), holder.clone()];
+            lane_entry(p, &lane, &format!("later-{i}"), &before);
+        }
+        hold_card(e, &holder, &format!("scope-{i}/"));
+    }
+}
+
+/// SPEC-20261209-lane-name-resume REQ-9: a `-a` launch prints exactly one line that starts
+/// with `moai: config folder `, whatever else its stderr carries (REQ-11 makes that line the
+/// only one of a clean pick's stderr).
+fn assert_config_folder_line(stderr: &str) {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|l| l.starts_with("moai: config folder "))
+        .collect();
+    assert_eq!(lines.len(), 1, "exactly one config folder line: {stderr}");
+}
+
+/// AC-5 (REQ-11): every name but one belongs to a holder of a `held` reservation, as its session
+/// or as a previous one, so the dry run names the remaining one, however often it is asked.
+#[test]
+fn holder_name_all_but_one_picks_the_remaining_name() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    let free = moai_cli::session::AGENT_NAMES[11];
+    all_but_one_are_holder_names(&e, p.path(), free);
+    for _ in 0..3 {
+        let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+        assert_eq!(name(&out), format!("agent-{free}"));
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        // The clean pick's stderr is exactly the config-folder line (REQ-11 of
+        // SPEC-20261209-lane-name-resume) and nothing else.
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert_config_folder_line(&stderr);
+    }
+}
+
+/// Ends the reservations of `holder`, as a lane that finished its card does.
+fn release_cards_of(e: &Env, holder: &str) {
+    let mut w = moai_cli::ledger::open_write(e.home.path(), LEDGER_ID).unwrap();
+    w.with_write_tx(|tx, _| {
+        tx.execute(
+            "UPDATE reservation SET status = 'released' WHERE holder = ?1",
+            [holder],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// AC-5 (REQ-11): a name is skipped only for a `held` reservation. Other launchers hold every
+/// name but `keep` machine-wide, so the pick is `keep` or nothing: a released reservation of the
+/// session its entry lists, a card of a session no entry lists, and an entry with no card skip
+/// nothing, and the name goes only when that session holds a card again.
+#[test]
+fn holder_name_without_a_held_reservation_is_picked_as_before() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    let keep = moai_cli::session::AGENT_NAMES[7];
+    lane_entry(p.path(), &format!("agent-{keep}"), "holder-keep", &[]);
+    let _held = hold_all_but(&e, Some(keep));
+    let picked = |p: &Path| run(&e, p, &["cc", "-a", "--dry-run"]);
+    // An entry that lists a session which holds no card.
+    let out = picked(p.path());
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_config_folder_line(&stderr);
+    // A released reservation of that session, and a held one of a session no entry lists.
+    hold_card(&e, "holder-keep", "scope-a/");
+    release_cards_of(&e, "holder-keep");
+    hold_card(&e, "nobody-lists-this-session", "scope-b/");
+    let out = picked(p.path());
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert_config_folder_line(&stderr);
+    // The session holds a card again: the only name left is skipped, so no name is left.
+    hold_card(&e, "holder-keep", "scope-c/");
+    let err = refused(&picked(p.path()));
+    assert!(err.contains("--name"), "{err}");
+}
+
+/// AC-5 (REQ-12): a ledger that is no database cannot be read: the launcher picks as it does
+/// today (the holder names are not skipped, so only the machine-wide locks narrow the pick) and
+/// says in one line that the ledger could not be read.
+#[test]
+fn holder_name_unreadable_ledger_picks_as_today_and_says_so_once() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    let remaining = moai_cli::session::AGENT_NAMES[5];
+    all_but_one_are_holder_names(&e, p.path(), remaining);
+    let path = moai_cli::ledger::ledger_path(e.home.path(), LEDGER_ID).unwrap();
+    fs::write(path, "not a database").unwrap();
+    let keep = moai_cli::session::AGENT_NAMES[20];
+    let _held = hold_all_but(&e, Some(keep));
+    let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    // The two skip lines of the unreadable ledger (the resume pick's and the holder names')
+    // stand, and the config-folder line is the one line that follows them (REQ-9 of
+    // SPEC-20261209-lane-name-resume).
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert_config_folder_line(&stderr);
+    assert!(stderr.contains("ledger"), "{stderr}");
+    assert!(stderr.contains("cannot be read"), "{stderr}");
+}
+
+/// AC-5 (REQ-12): a registry that cannot be read is named in the one line, and the pick is as
+/// today.
+#[test]
+fn holder_name_unreadable_registry_picks_as_today_and_says_so_once() {
+    let e = env();
+    let p = project();
+    with_ledger(&e, p.path());
+    // An entry that is a link makes the registry unreadable for the strict reader.
+    let dir = clone_sessions(p.path());
+    fs::create_dir_all(&dir).unwrap();
+    let target = p.path().join("elsewhere.json");
+    fs::write(&target, "{}").unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("agent-ann.json")).unwrap();
+    let keep = moai_cli::session::AGENT_NAMES[20];
+    let _held = hold_all_but(&e, Some(keep));
+    let out = run(&e, p.path(), &["cc", "-a", "--dry-run"]);
+    assert_eq!(name(&out), format!("agent-{keep}"));
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    // The skip lines of the unreadable registry stand, and the config-folder line is the one
+    // line that follows them (REQ-9 of SPEC-20261209-lane-name-resume).
+    assert_eq!(stderr.lines().count(), 3, "{stderr}");
+    assert_config_folder_line(&stderr);
+    assert!(stderr.contains("session registry"), "{stderr}");
+}

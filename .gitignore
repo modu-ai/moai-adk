@@ -1,24 +1,6 @@
-# ============================================
-# MoAI-ADK Package Distribution .gitignore
-# ============================================
-# Version: 0.33.0
-# Updated: 2026-01-10
-# Purpose: Essential patterns for user projects
-# ============================================
-
 # ===========================================
-# Go Build Artifacts
+# This repository's own ignore rules
 # ===========================================
-bin/
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-cover.out
-cover.html
-cpu.prof
-mem.prof
 
 # ===========================================
 # Build Artifacts & Distribution
@@ -27,39 +9,6 @@ build/
 dist/
 *.egg-info/
 *.egg
-
-# ===========================================
-# Python Cache & Bytecode
-# ===========================================
-__pycache__/
-.pytest_cache/
-*.pyc
-*.pyo
-*.pyd
-.mypy_cache/
-.ruff_cache/
-*.db
-*.sqlite
-*.sqlite3
-*.rdb
-*.dbm
-
-# ===========================================
-# Virtual Environments
-# ===========================================
-venv/
-.venv/
-env/
-.env/
-.uv_cache/
-.uv-cache/
-
-# ===========================================
-# Test Coverage
-# ===========================================
-.coverage
-coverage.json
-htmlcov/
 
 # ===========================================
 # IDE & Editors
@@ -104,17 +53,6 @@ ehthumbs.db
 # Logs & Temporary Files
 # ===========================================
 *.log
-# A negation for .moai/reports/**/*.log used to sit here (card t196, 2026-09-01).
-# It was removed because it could never fire: git does not re-include a file
-# inside a directory that a later rule excludes, and .moai/reports/* excludes
-# the parent. The rule was dead from the day it was written; only its comment
-# read as though something had been repaired.
-#
-# Logs under .moai/reports/ are ignored deliberately, and that is the intended
-# state — not a gap left behind by the removal. The tracked citation target is
-# the verdict file, re-included further down; a log is not exported and is
-# therefore not cited. Do not re-add a negation for it: making logs tracked is
-# exactly what the reports blanket exists to prevent.
 logs/*
 !logs/.gitkeep
 *.tmp
@@ -130,54 +68,6 @@ logs/*
 *.backup/
 *-backup/
 *_backup_*/
-
-# ===========================================
-# Cross-tool artifacts (Codex CLI — local-only, not distributed)
-# ===========================================
-.codex/
-# Template-distributed Codex agent artifacts ARE committed (SPEC-CODEX-DUAL-AGENTS-001);
-# re-include the template subtree excluded by the bare .codex/ rule above.
-!internal/template/templates/.codex/
-# The skill catalog is deployed to .claude/skills/ and exposed a second time
-# under .agents/skills/ so agent runtimes that scan that path can see it. The
-# mirror is regenerated on every deploy, and on a checkout without symlink
-# support each entry materializes as a plain text file — neither belongs in
-# version control.
-#
-# Only the generated entries are ignored. The .agents/ root itself is NOT:
-# entries you create there, and source files placed there later, stay tracked.
-# One pattern covers the whole generated set because both writers into this
-# root (mirrorSkills and RepairSkillMirror) take their names from the template
-# FS and never from a .claude/skills listing (REQ-UMH-007), and every template
-# skill name is moai-prefixed. A name outside that set is hand-authored, and
-# hand-authored entries are what the preceding paragraph deliberately tracks.
-.agents/skills/moai*
-#
-# The published /moai command skills (committed template-managed content,
-# not deploy-time build products) share this root under moai-<command>
-# names. The publisher's collision guard keeps those names disjoint from
-# the canonical mirror names above, so each published entry is re-included
-# explicitly; a new command must extend this list alongside its source.
-# The set is publishedSkillNames in internal/template/published_skills.go.
-!.agents/skills/moai-clean/
-!.agents/skills/moai-codemaps/
-!.agents/skills/moai-e2e/
-!.agents/skills/moai-feedback/
-!.agents/skills/moai-fix/
-!.agents/skills/moai-gate/
-!.agents/skills/moai-goal/
-!.agents/skills/moai-gtd/
-!.agents/skills/moai-harness/
-!.agents/skills/moai-loop/
-!.agents/skills/moai-mx/
-!.agents/skills/moai-plan/
-!.agents/skills/moai-project/
-!.agents/skills/moai-review/
-!.agents/skills/moai-run/
-!.agents/skills/moai-sync/
-!.agents/skills/moai-todo/
-# AGENTS.md is NOT ignored: the root file is this repository's tracked contract
-# document, and the template mirror ships it to users.
 
 # ===========================================
 # Secrets and Credentials (CRITICAL)
@@ -224,67 +114,15 @@ secret-*.*
 .moai/**/credentials.yaml
 .moai/**/*.credentials
 
-# MINK agent credentials (plaintext API keys). Ignored anywhere in the tree so
-# per-project auth dirs are never committed. The template already carries this
-# rule; this line brings the repository's own tree level with it.
-**/.mink/auth/
-
-# Card/audit reports are local-only artifacts (operator directive 2026-09-14):
-# evidence for lead verdicts stays on disk, never on the remote. Only the
-# plan-audit scaffold ships, mirroring the template's reports philosophy.
-.moai/reports/*
-
-# The verdict-file exception that used to sit here is WITHDRAWN (card t1059).
-# It re-included .moai/reports/<card-id>/verdict.md, which put verdict files on
-# a path to the remote — the end-state the directive above forbids in as many
-# words. It was written before that conflict was noticed, not against it.
-#
-# Do not re-add it. A verdict is exported so a later reader can re-check it on
-# this disk; reaching the remote was never what "exported" meant here.
-#
-# Withdrawing a negation only stops files created afterwards. Git does not
-# untrack a file that is already tracked, so the entries already in the index
-# stayed there and had to be removed deliberately. Adding the rule back would
-# not re-track them either — the two acts are independent, and a withdrawal on
-# its own leaves whatever is already tracked exactly where it was.
-
-!.moai/reports/plan-audit/
-.moai/reports/plan-audit/*
-!.moai/reports/plan-audit/.gitkeep
-
-# Narrow exceptions: test guard fixtures under reports stay tracked — CI reads
-# them (operator-approved 2026-09-14). Reports themselves remain local-only.
-!.moai/reports/t338/
-.moai/reports/t338/*
-!.moai/reports/t338/ac-count-baseline.txt
-!.moai/reports/t528/
-.moai/reports/t528/*
-!.moai/reports/t528/probe/
-.moai/reports/t528/probe/*
-!.moai/reports/t528/probe/nondecl-bullets.txt
-!.moai/reports/t530/
-.moai/reports/t530/*
-!.moai/reports/t530/count-literals.txt
-!.moai/reports/t229/
-.moai/reports/t229/*
-!.moai/reports/t229/live-probe-body.txt
-
 # ===========================================
 # Claude Code Configuration
 # ===========================================
-/AGENTS.local.md
 /CLAUDE.local.md
 .claude/settings.local.json
 .claude/settings.local.json.lock
 .claude/settings.local.*.json
 .claude/.env.local*
 .claude/local/
-.moai/config/local/
-# Per-machine runtime LLM backend config (provider/model profile matrix).
-# Expanded + modified at runtime by moai glm/cg; the tracked template default
-# lives at internal/template/templates/.moai/config/sections/llm.yaml (deployed
-# to this path by moai init/update, so a fresh checkout still gets the default).
-.moai/config/sections/llm.yaml
 .claude/plans/
 .claude/agent-memory/
 .claude/worktrees/
@@ -306,17 +144,49 @@ secret-*.*
 .moai/memory/
 .moai/worktrees/
 .moai/branches/
-# Runtime state — never tracked (CLAUDE.local.md §2 / Constitution Lessons Protocol).
-# Nested SPEC-local .moai/state/ (e.g. .moai/specs/SPEC-*/​.moai/state/) is caught by the ** glob.
-.moai/lessons-inbox.jsonl
-**/.moai/state/
 
 # ===========================================
-# Plan Audit Reports (local artifacts)
-# See SPEC-WF-AUDIT-GATE-001
+# Update Noise-Suppression Ledgers (per-machine, never tracked)
+# Per-machine state + cache ledgers used to suppress redundant update noise.
 # ===========================================
+.moai/state/
+.moai/cache/
+
+# ===========================================
+# Runtime Logs (per-machine, never tracked)
+# The root-anchored `logs/*` rule above cannot reach this directory — a pattern
+# with a mid-slash is relative to the .gitignore's own directory, so it matches
+# `<root>/logs/` only. `*.log` covers the log files but not the ledgers written
+# beside them (*.jsonl and friends), so the directory needs its own rule.
+# Only the .gitkeep scaffold is tracked.
+# ===========================================
+.moai/logs/*
+!.moai/logs/.gitkeep
+
+# ===========================================
+# Reports (local artifacts)
+# Everything under .moai/reports/ — plan-audit verdicts, per-card evidence
+# directories, generated analyses — is a local artifact produced by a run on
+# this machine, not source. Only the plan-audit/ scaffold is tracked, so the
+# directory ships with the project while its contents stay local.
+#
+# Rule order is load-bearing: `.moai/reports/*` excludes the plan-audit
+# DIRECTORY, and git cannot re-include a file whose parent directory is
+# excluded — so the directory must be re-included before the rule that narrows
+# what inside it is ignored.
+# ===========================================
+.moai/reports/*
+!.moai/reports/plan-audit/
 .moai/reports/plan-audit/*.md
 !.moai/reports/plan-audit/.gitkeep
+
+# ===========================================
+# Architecture Report (regenerating derived artifact)
+# `moai graph report` rewrites this file on every run — it is the latest view
+# of the edge layers, never an analysis to keep. Rebuild it with
+# `moai graph report` instead of tracking it.
+# ===========================================
+.moai/reports/graph-report.md
 
 # ===========================================
 # Evolution Telemetry (local-only usage data)
@@ -331,119 +201,124 @@ secret-*.*
 .moai/observability/*.jsonl
 
 # ===========================================
+# Harness State + Learning History (per-machine, never tracked)
+# The usage log and the lessons inbox are unbounded per-machine runtime
+# state; the monthly learning-history archives are append-only retention
+# output whose authoritative copies live where they were produced. The
+# corrupt-file rule reaches any depth under .moai/ so a damaged archive
+# never re-enters an index.
+# ===========================================
+.moai/harness/usage-log.jsonl
+.moai/lessons-inbox.jsonl
+.moai/**/*.corrupt*
+.moai/harness/learning-history/archive/*.jsonl.gz
+
+# Harness runtime data (rewritten by live session hooks; a tracked copy keeps
+# the checkout permanently dirty). Mirrors the repository root .gitignore.
+.moai/harness/observations.yaml
+.moai/harness/usage-log.jsonl.prune-state
+.moai/harness/usage-log.jsonl.prune-heal
+.moai/harness/learning-history/
+
+# ===========================================
 # Generated Code-Graph Layer (rebuilt on demand, never committed)
 # `moai graph build` writes edges.jsonl + edges.meta.json here. edges.jsonl is
-# a machine-generated index that runs to six figures of lines on this
-# repository, so a single `git add -A` turns it into an unreviewable diff —
-# which already happened once, on an unmerged branch (59a622c5a, +180,178).
+# a machine-generated index that runs to six figures of lines on a mid-sized
+# repository, so a single `git add -A` turns it into an unreviewable diff.
 # Rebuild it with `moai graph build` instead of tracking it.
 #
 # Deliberately NOT a blanket `.moai/project/` rule: product.md, structure.md,
-# tech.md, and the codemaps/ set under the same parent ARE tracked.
-# Mirrored from internal/template/templates/.gitignore (Template-First).
+# tech.md, and the codemaps/ set under the same parent ARE meant to be tracked.
 # ===========================================
 .moai/project/graph/
 
 # ===========================================
-# Harness Auto-Generated Data (local-only)
-# observations / usage-log / learning-history are runtime artifacts
-# ===========================================
-.moai/harness/observations.yaml
-.moai/harness/usage-log.jsonl
-.moai/harness/usage-log.jsonl.prune-state
-.moai/harness/usage-log.jsonl.prune-heal
-.moai/harness/learning-history/
-.moai/harness/proposals/
-
-# ===========================================
-# Build Test Artifacts (local-only)
-# i18n-validator: 3.4MB build output, test scope only
-# ===========================================
-/i18n-validator
-
-# ===========================================
-# Node.js (for docs/Nextra)
+# Node.js (for docs-site)
 # ===========================================
 node_modules/
-*.tsbuildinfo
-.tscache/
-.next/
-out/
 
 # ===========================================
-# Build Tools & Frameworks
+# RC1 development repository policy (user decision, 2026-11-08)
+# .claude/ and .moai/ are local installed copies, not product source, except
+# .moai/specs/: the SPECs are shared project files (user decision 2026-11-17, below).
+# CLAUDE.md is tracked: Claude Code loads it from the session's own working tree,
+# so a lane worktree needs the tracked copy; CLAUDE.local.md is personal and
+# ignored (user decision 2026-11-22, which replaced AGENTS.md and AGENTS.local.md;
+# the earlier rule was the user decision 2026-11-13, Issue #2667).
 # ===========================================
-.turbo/
-.nuxt/
-dist-ssr/
-
-# ===========================================
-# Deployment & CI/CD
-# ===========================================
-.vercel/
-.netlify/
-.firebase/
-
-# User Custom Patterns (preserved by moai update)
-/docs-site/public/
-/docs-site/resources/_gen/
-/docs-site/.hugo_build.lock
-/moai
-/moai_test
-/quality.test
-coverage.out
-*.test
-internal/cli/.claude/
-internal/cli/.moai/
-pencil/
-.moai/cache/
-.moai/logs/
-.moai/state/
-.moai/reports/*.md
-.moai/research/cc-update-*.md
-.moai/temp/
-temp/
-/public/
-/.hugo_build.lock
-/20[0-9][0-9]-[01][0-9]-[0-3][0-9]-[0-9]*-this-session-*.txt
-/*-claude-session*.txt
-
-# Hugo docs-site Hextra 백업 (마이그레이션 안전망)
-docs-site.hextra.backup/
-
-# E2E journey run artifacts. The journey script writes per-run logs, results.tsv
-# and hash dumps under e2e/.runs/<suite>-<date>/; these are regenerated on every
-# run and must not be tracked. The journey scripts themselves (e2e/cli/*.sh) are.
-e2e/.runs/
-
-# Browser-driven output: screenshots the e2e suite captures, the page bundles it
-# writes under e2e/web/, and the Playwright MCP server's scratch directory.
-# 21 MB of it accumulated by 2026-08-15, all of it re-derivable by re-running the
-# suite, and all of it one `git add -A` away from a commit nobody intended.
-# Deliberately narrow: e2e/cli/*.sh and any curated fixture stay tracked.
-e2e/screenshots/
-e2e/web/
+/.claude/*
+!/.claude/settings.json
+# SPECs are shared project files and stay in git (user decision 2026-11-17, SDD always;
+# SPEC-20261117-sdd-foundation). git cannot re-include a child of an excluded folder, so the
+# folder's contents are excluded instead of the folder itself, and `specs/` is re-included.
+/.moai/*
+!/.moai/specs/
+# The audit eval set is shared project files too (card C-102, leader decision note 2415):
+# replayed incidents and controls (the grading tool was removed with the Python tools).
+!/.moai/evals/
+# The same secret shapes as the specs folder above, for the eval records (card C-107:
+# replayed incidents may embed private fixtures by accident).
+/.moai/evals/**/*.key
+/.moai/evals/**/id_rsa*
+/.moai/evals/**/secrets.*
+# Secret-shaped files never ride along with a SPEC (credentials.yaml and *.credentials are
+# ignored at any depth of .moai/ above; .env and .env.* everywhere).
+/.moai/specs/**/.env*
+/.moai/specs/**/*.key
+/.moai/specs/**/id_rsa*
+/.moai/specs/**/secrets.*
+# Rust build output of the root package (each worktree builds in its own target/)
+/target/
+# Earlier lane worktrees (user decision 2026-11-08) inside the primary checkout; new ones are made under
+# .claude/worktrees/, ignored above. A nested worktree holds a .git file, so git lists it as untracked unless ignored
+/.moai-cli/worktrees/
+# Apply receipts and their before-bytes stay local (#2590, docs/rust-product-path.md "Per-file receipts
+# and recovery"); the profile baseline .moai-cli/manifests/profile-baseline.json is tracked with project.yaml
+/.moai-cli/receipts/
+# Reports are never committed (user order 2026-11-25): they live in the user-level reports folder of the
+# project. `.moai/reports/*` above already covers the current spelling; this is the earlier state folder's.
+/.moai-cli/reports/
+# Browser-automation trace folder that the Playwright MCP server leaves in the project root (user decision 2026-11-25).
 .playwright-mcp/
+# The status line of every session writes its forge counts cache and refresh lock under the state
+# folder of the checkout it renders in (src/statusline/counts.rs), so each worktree would list them
+# as untracked (SPEC-20261124-statusline-cache-untracked). `/.moai/state/` is the same folder after
+# the state move (#2725 S2); the `/.moai/*` rule below already covers it today.
+/.moai-cli/state/
+/.moai/state/
+# The ledger of FLAKY test names that `moai check affected` keeps. This build writes it to
+# `.moai/local/check-flaky.jsonl`, which `/.moai/*` already covers; an earlier build wrote it to
+# the earlier state folder, so a worktree that ran one still holds it as an untracked file and
+# `card submit` refuses that worktree (card C-590). The report still reads it; nobody has to move
+# or delete a file of the earlier folder.
+/.moai-cli/check-flaky.jsonl
+# Go-generation MoAI state at any depth (user instruction 2026-11-08; the root entries above cover the primary).
+# The `.moai/` line matches below the root only (`*/**/`), so it does not undo `!/.moai/specs/` above.
+*/**/.moai/
+!.moai/project.yaml
 
-# Ad-hoc screenshots dropped at the repository root by a capture tool. A curated
-# image belongs under assets/images/ or docs-site/static/, both of which stay
-# tracked; a stray PNG at the root is a leftover.
-/*.png
-
-# Local-only sibling checkout + prompt-theme dir (never committed)
-main-fork/
-.omp/
-.vercel
-
-# `go test -json` event stream written by the CI test steps (and by the same
-# command run locally). The uploaded artifact is the durable copy; the file at
-# the repo root is scratch, and keeping it ignored means a test that shells out
-# to `git status` still sees a clean tree while the suite is running.
-/test-stream.json
-/test-stream.json.gz
-
-# Claude Code mods under mods/. The engine lays its API typings beside a mod it loads
-# from a folder the person owns (<mod>/.claude-plugin/types/, written at every load),
-# so that generated tree is never committed. The mod's own contract, types/index.d.ts,
-# is a different path and stays tracked.
-mods/*/.claude-plugin/types/
+# Internal development documentation is private (SPEC-20261202-internal-docs-private): the
+# working tree keeps every file, git stops tracking them and a fresh clone does not fetch them.
+# The leading slash anchors the rule to the repository root: a bare `docs/` would also match
+# every directory named docs at any depth (C-736: it swallowed docs-site/src/content/docs/).
+/docs/
+# Local-only development files that were never tracked.
+.mcp.json
+/references/
+/.claudeignore
+/.git_hooks/
+/.gitlab/
+*.tip-merged
+# One-off research inventories under the manifests folder stay local (D-1); the four keeper
+# manifests (legacy-asset-map.json, generation.json, github-forms.sha256, profile-baseline.json)
+# stay tracked.
+/.moai-cli/manifests/assignments.json
+/.moai-cli/manifests/baseline/
+/.moai-cli/manifests/github-issues.json
+/.moai-cli/manifests/github-duplicate-map.json
+/.moai-cli/manifests/github-settings-inventory.json
+/.moai-cli/manifests/issue-design-research.corrected.json
+/.moai-cli/manifests/issue-design-research.json
+# Python bytecode cache: `moai check affected` still runs Python steps that compile the
+# tools modules and leave their caches here (leader decision 2026-12-02, card C-676).
+__pycache__/

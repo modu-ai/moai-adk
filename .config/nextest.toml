@@ -1,0 +1,222 @@
+# cargo-nextest configuration (CI runs `cargo nextest run`, .github/workflows/ci.yml).
+#
+# tests/ac_command_lint.rs once took every test thread (#2661), because its lint ran
+# `cargo test --test <name> -- --list` and that call re-copied target/debug/moai under
+# the tests running beside it. The lint now reads test names from the sources and starts no
+# cargo (SPEC-20261122-ac-lint-no-cargo), so it runs beside the others.
+#
+# One override, for the tests that spawn the moai binary in temporary HOMEs
+# (SPEC-20261120-test-parallelism-cap REQ-3). The permit helper in tests/common/spawn_cap.rs is
+# in-process, and nextest runs every test as a process of its own, so under nextest the bound
+# is this group: at most four of these tests run at once, across all of them. Add a test file
+# that takes spawn permits to the filter (tests/spawn_cap_test.rs checks the list).
+#
+# Home guard (SPEC-20261123-test-home-isolation): on a unix host every test process runs through
+# tools/test_home_guard.sh, which gives it an empty temporary HOME with decoy files and reports a
+# test that reads or changes that HOME (a line that starts with `HOME-GUARD:`). The script's own
+# header says the modes. Wrapper scripts are an experimental nextest feature (0.9.98; the command
+# form with `relative-to` needs 0.9.99), so an older nextest stops with an error here instead of
+# running the tests unguarded. A test that needs the real HOME goes into the `all() - (...)` filter
+# below, with one `# allow: <predicate> | reason: <why>` line above it; tests/test_home_guard.rs
+# fails on an entry that has no reason or names no test.
+nextest-version = { required = "0.9.99", recommended = "0.9.152" }
+experimental = ["wrapper-scripts", "setup-scripts"]
+
+[test-groups]
+spawning-moai = { max-threads = 4 }
+time-budget = { max-threads = 1 }
+
+# A test that hangs ends as a failure in the default profile too (card C-841, C-803 criterion 4): a
+# plain `cargo nextest run` of a lane has no other time limit, and one hung test once held a
+# landing check for over an hour. 600 s (period 60 s, terminate-after 10) leaves room for the
+# longest known test on a machine at several times its quiet load (the slowest takes about 70 s
+# when loaded); the fast and slow profiles below set their own, shorter limits.
+# tests/heavy_slot_cli.rs pins the numbers.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 10 }
+
+[[profile.default.overrides]]
+filter = 'binary(home_retire_cli) | binary(update_home_layer_cli) | binary(update_keys_cli)'
+test-group = 'spawning-moai'
+
+# The wall-time budget tests (C-737) run one at a time: their judgment pairs a reference
+# measurement with a judged run, and a parallel test could skew the pairing.
+[[profile.default.overrides]]
+filter = 'binary(hooks_reports_guard_cli) & (test(/^many_hash_words/) | test(/^a_line_cut_off_by_the_cap/))'
+test-group = 'time-budget'
+
+# The home guard rule comes after the override above: tests/spawn_cap_test.rs reads the first
+# `filter =` line of this file as the test group's filter.
+[scripts.wrapper.home-guard]
+command = { command-line = 'tools/test_home_guard.sh', relative-to = 'workspace-root' }
+
+[[profile.default.scripts]]
+platform = { host = 'cfg(unix)' }
+filter = 'all()' # home-guard-filter
+run-wrapper = 'home-guard'
+
+# Git path: once per run, before any test starts, the setup script resolves the real git with
+# `xcrun -f git` and exports a folder holding only it first on PATH through $NEXTEST_ENV, so the
+# run's git calls execute real git directly instead of the xcrun shim /usr/bin/git
+# (tools/test_git_path.sh). Setup scripts are an experimental nextest feature like the wrapper
+# above (the `experimental` line at the top); the PATH-front line is a derivation of the documented
+# `MY_ENV_VAR` example, not a quote: nexte.st shows no PATH example. When the real git cannot be
+# resolved the script exports nothing and the run keeps today's PATH; a non-unix host never matches
+# this block at all.
+[scripts.setup.git-path]
+command = { command-line = 'tools/test_git_path.sh', relative-to = 'workspace-root' }
+
+[[profile.default.scripts]]
+platform = { host = 'cfg(unix)' }
+filter = 'all()' # git-path-filter
+setup = 'git-path'
+
+# Test groups of `moai check affected` (SPEC-20261206-test-split REQ-1 to REQ-4). The test step runs
+# three nextest runs in this order and stops at the first group that fails:
+#   scan  the repository-wide scan and table tests (about 20 s in all, the most repeated failures);
+#         the group runs whole whatever the selection (D-5);
+#   fast  everything that is neither scan nor slow, narrowed by the run's selection;
+#   slow  the tests that took 20 s or more in the recorded full run (2026-12-06, 55 tests), narrowed
+#         by the selection and ended as a failure past 180 s (period 60 s, terminate-after 3).
+# A profile's default-filter intersects the `-E` filterset the run passes. The three filtersets
+# below must stay one partition: tests/check_affected_test_phases.rs pins that the fast filter is
+# "not scan and not slow" and that the slow list matches the override of the slow profile.
+# `SCAN_BINARIES` of src/check_affected.rs names the scan binaries for the run itself.
+[profile.scan]
+default-filter = '''
+    binary(=ac_command_lint) | binary(=cargo_env_developer_dir) | binary(=orca_optional_3005)
+  | binary(=repo_scans_table) | binary(=source_manifest_facts) | binary(=state_folder_literal_scan)
+  | binary(=test_area_layout) | binary(=test_identity_list_2878) | binary(=windows_unix_gate_scan)
+  | (binary(=spec_cli) & test(=the_repository_specs_pass_check))
+'''
+
+[profile.fast]
+default-filter = '''
+    not (
+    binary(=ac_command_lint) | binary(=cargo_env_developer_dir) | binary(=orca_optional_3005)
+  | binary(=repo_scans_table) | binary(=source_manifest_facts) | binary(=state_folder_literal_scan)
+  | binary(=test_area_layout) | binary(=test_identity_list_2878) | binary(=windows_unix_gate_scan)
+  | (binary(=spec_cli) & test(=the_repository_specs_pass_check))
+    )
+  & not (
+    (binary_id(=moai::atlas_three_arm) & (test(=frozen_corpus_three_arm_results_are_scored_and_each_stage_runs)))
+  | (binary_id(=moai::card) & (test(=card_land_batch_cli::specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped) | test(=card_land_docs_cli::observe_and_no_key_land_with_the_would_be_refusal) | test(=card_land_open_criteria::a_rerun_after_a_later_verdict_keeps_the_hold) | test(=card_land_open_criteria::card_verdict_stores_only_a_hold_it_can_keep)))
+  | (binary_id(=moai::check_affected_binary_tests) & (test(=a_declared_path_change_selects_the_test_that_names_it) | test(=a_land_boundary_golden_selects_its_boundary_test) | test(=a_source_change_selects_the_state_folder_spelling_guards) | test(=a_tools_change_selects_the_tests_that_name_the_path) | test(=the_missed_binary_tests_of_this_repository_are_selected)))
+  | (binary_id(=moai::check_affected_card_areas) & (test(=floor_files_next_to_the_narrowed_ones_stay_wide)))
+  | (binary_id(=moai::check_affected_card_select) & (test(=wide_classes_fall_back_to_the_full_set_and_say_why)))
+  | (binary_id(=moai::check_affected_selection_replay) & (test(=past_failures_every_replayable_range_selects_the_failing_test)))
+  | (binary_id(=moai::claude_code_cli) & (test(=a_declined_question_inside_claude_code_gets_one_hint_line) | test(=a_hint_is_absent_outside_claude_code)))
+  | (binary_id(=moai::claude_md_picks_cli) & (test(=remove_refuses_a_changed_a_link_an_odd_or_a_large_original_and_deletes_nothing)))
+  | (binary_id(=moai::doc_reference_boundaries) & (test(=legacy_container_transition_inputs_are_now_whole_block_gaps) | test(=legacy_relative_fence_inputs_are_now_whole_block_gaps)))
+  | (binary_id(=moai::go_state_cli) & (test(=a_receipt_above_256_kib_reverts_completely)))
+  | (binary_id(=moai::help_english_terminal_cli) & (test(=no_command_help_carries_korean_under_a_korean_setting)))
+  | (binary_id(=moai::home_retire_cli) & (test(=retire_keeps_the_go_markers_until_the_entries_in_use_are_free)))
+  | (binary_id(=moai::home_state_plan) & (test(=a_registered_live_pid_blocks_and_a_dead_one_does_not)))
+  | (binary_id(=moai::home_write_cli) & (test(=a_first_launch_is_refused_only_where_it_would_write_under_home) | test(=a_first_launch_on_a_refused_home_writes_nothing) | test(=a_ready_home_is_written_as_before_by_every_listed_command) | test(=a_refused_home_stops_every_listed_write_command_before_its_first_write) | test(=a_switched_project_on_a_refused_home_changes_nothing) | test(=a_worktree_command_that_would_write_home_stops_on_a_refused_home) | test(=plan_and_preview_commands_still_answer_on_a_refused_home)))
+  | (binary_id(=moai::home_write_scan) & (test(=every_home_root_use_in_product_code_is_classified) | test(=the_install_probe_process_start_is_held_by_its_entry)))
+  | (binary_id(=moai::hooks_reports_guard_cli) & (test(=text_the_shell_may_run_is_judged) | test(=the_queries_run_no_program_the_repository_names)))
+  | (binary_id(=moai::install_candidates) & (test(=the_line_and_candidate_bounds)))
+  | (binary_id(=moai::install_cli) & (test(=ac1_an_archive_with_both_files_installs_bin_moai_alone) | test(=ac4_the_link_folder_gets_moai_only_and_keeps_an_earlier_moai_cli_link) | test(=archive_is_named_moai) | test(=ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exists)))
+  | (binary_id(=moai::launcher_role_flags) & (test(=bible_ac2_the_seeded_pick_reaches_exactly_the_free_names)))
+  | (binary_id(=moai::manifest_merge_driver_cli) & (test(=order_of_the_entries_never_changes_the_merged_bytes)))
+  | (binary_id(=moai::optimize_plan_cli) & (test(=more_than_200_worktrees_in_a_repository_add_a_warning_line)))
+  | (binary_id(=moai::project_update_plan_cli) & (test(=a_credential_outside_env_blocks_its_key_and_is_never_shown_or_written)))
+  | (binary_id(=moai::review_checklist_cli) & (test(=every_item_has_cases) | test(=invalid)))
+  | (binary_id(=moai::search_atlas) & (test(=c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge)))
+  | (binary_id(=moai::update_cleanup_cli) & (test(=a_retired_list_that_cannot_be_trusted_proves_nothing)))
+  | (binary_id(=moai::update_conflict_baseline_cli) & (test(=ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses) | test(=ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone) | test(=ac9_the_flag_backs_the_conflict_up_and_replaces_it_and_nothing_without_it)))
+  | (binary_id(=moai::update_hooks_cli) & (test(=the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask)))
+  | (binary_id(=moai::update_keys_cli) & (test(=keys_layer_refuses_unsafe_sources)))
+  | (binary_id(=moai::update_model_step_reachable_tty) & (test(=an_unreadable_shared_key_is_replaced_only_after_a_yes)))
+  | (binary_id(=moai::update_user_layer_cli) & (test(=update_previews_and_installs_the_whole_user_layer_then_has_nothing_to_apply)))
+  | (binary_id(=moai::worktree_gc) & (test(=every_known_lockfile_counts_only_when_tracked)))
+  | (binary_id(=moai::worktree_gc_install_dir) & (test(=an_installed_worktree_is_a_preview_fact_and_is_never_removed)))
+    )
+'''
+# A test that hangs ends as a failure instead of holding the whole check: none of these takes
+# 20 s in a quiet run (that is what puts a test in the slow list), so 300 s (period 60 s,
+# terminate-after 5) leaves room for a loaded machine and still stops a hang in minutes, not
+# hours (SPEC-less card C-854, criterion 6; a `heavy_slot_cli` hang held a landing check for over
+# an hour on 2026-12-07). tests/check_affected_test_phases.rs pins the numbers.
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.slow]
+default-filter = '''
+    (binary_id(=moai::atlas_three_arm) & (test(=frozen_corpus_three_arm_results_are_scored_and_each_stage_runs)))
+  | (binary_id(=moai::card) & (test(=card_land_batch_cli::specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped) | test(=card_land_docs_cli::observe_and_no_key_land_with_the_would_be_refusal) | test(=card_land_open_criteria::a_rerun_after_a_later_verdict_keeps_the_hold) | test(=card_land_open_criteria::card_verdict_stores_only_a_hold_it_can_keep)))
+  | (binary_id(=moai::check_affected_binary_tests) & (test(=a_declared_path_change_selects_the_test_that_names_it) | test(=a_land_boundary_golden_selects_its_boundary_test) | test(=a_source_change_selects_the_state_folder_spelling_guards) | test(=a_tools_change_selects_the_tests_that_name_the_path) | test(=the_missed_binary_tests_of_this_repository_are_selected)))
+  | (binary_id(=moai::check_affected_card_areas) & (test(=floor_files_next_to_the_narrowed_ones_stay_wide)))
+  | (binary_id(=moai::check_affected_card_select) & (test(=wide_classes_fall_back_to_the_full_set_and_say_why)))
+  | (binary_id(=moai::check_affected_selection_replay) & (test(=past_failures_every_replayable_range_selects_the_failing_test)))
+  | (binary_id(=moai::claude_code_cli) & (test(=a_declined_question_inside_claude_code_gets_one_hint_line) | test(=a_hint_is_absent_outside_claude_code)))
+  | (binary_id(=moai::claude_md_picks_cli) & (test(=remove_refuses_a_changed_a_link_an_odd_or_a_large_original_and_deletes_nothing)))
+  | (binary_id(=moai::doc_reference_boundaries) & (test(=legacy_container_transition_inputs_are_now_whole_block_gaps) | test(=legacy_relative_fence_inputs_are_now_whole_block_gaps)))
+  | (binary_id(=moai::go_state_cli) & (test(=a_receipt_above_256_kib_reverts_completely)))
+  | (binary_id(=moai::help_english_terminal_cli) & (test(=no_command_help_carries_korean_under_a_korean_setting)))
+  | (binary_id(=moai::home_retire_cli) & (test(=retire_keeps_the_go_markers_until_the_entries_in_use_are_free)))
+  | (binary_id(=moai::home_state_plan) & (test(=a_registered_live_pid_blocks_and_a_dead_one_does_not)))
+  | (binary_id(=moai::home_write_cli) & (test(=a_first_launch_is_refused_only_where_it_would_write_under_home) | test(=a_first_launch_on_a_refused_home_writes_nothing) | test(=a_ready_home_is_written_as_before_by_every_listed_command) | test(=a_refused_home_stops_every_listed_write_command_before_its_first_write) | test(=a_switched_project_on_a_refused_home_changes_nothing) | test(=a_worktree_command_that_would_write_home_stops_on_a_refused_home) | test(=plan_and_preview_commands_still_answer_on_a_refused_home)))
+  | (binary_id(=moai::home_write_scan) & (test(=every_home_root_use_in_product_code_is_classified) | test(=the_install_probe_process_start_is_held_by_its_entry)))
+  | (binary_id(=moai::hooks_reports_guard_cli) & (test(=text_the_shell_may_run_is_judged) | test(=the_queries_run_no_program_the_repository_names)))
+  | (binary_id(=moai::install_candidates) & (test(=the_line_and_candidate_bounds)))
+  | (binary_id(=moai::install_cli) & (test(=ac1_an_archive_with_both_files_installs_bin_moai_alone) | test(=ac4_the_link_folder_gets_moai_only_and_keeps_an_earlier_moai_cli_link) | test(=archive_is_named_moai) | test(=ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exists)))
+  | (binary_id(=moai::launcher_role_flags) & (test(=bible_ac2_the_seeded_pick_reaches_exactly_the_free_names)))
+  | (binary_id(=moai::manifest_merge_driver_cli) & (test(=order_of_the_entries_never_changes_the_merged_bytes)))
+  | (binary_id(=moai::optimize_plan_cli) & (test(=more_than_200_worktrees_in_a_repository_add_a_warning_line)))
+  | (binary_id(=moai::project_update_plan_cli) & (test(=a_credential_outside_env_blocks_its_key_and_is_never_shown_or_written)))
+  | (binary_id(=moai::review_checklist_cli) & (test(=every_item_has_cases) | test(=invalid)))
+  | (binary_id(=moai::search_atlas) & (test(=c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge)))
+  | (binary_id(=moai::update_cleanup_cli) & (test(=a_retired_list_that_cannot_be_trusted_proves_nothing)))
+  | (binary_id(=moai::update_conflict_baseline_cli) & (test(=ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses) | test(=ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone) | test(=ac9_the_flag_backs_the_conflict_up_and_replaces_it_and_nothing_without_it)))
+  | (binary_id(=moai::update_hooks_cli) & (test(=the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask)))
+  | (binary_id(=moai::update_keys_cli) & (test(=keys_layer_refuses_unsafe_sources)))
+  | (binary_id(=moai::update_model_step_reachable_tty) & (test(=an_unreadable_shared_key_is_replaced_only_after_a_yes)))
+  | (binary_id(=moai::update_user_layer_cli) & (test(=update_previews_and_installs_the_whole_user_layer_then_has_nothing_to_apply)))
+  | (binary_id(=moai::worktree_gc) & (test(=every_known_lockfile_counts_only_when_tracked)))
+  | (binary_id(=moai::worktree_gc_install_dir) & (test(=an_installed_worktree_is_a_preview_fact_and_is_never_removed)))
+'''
+
+[[profile.slow.overrides]]
+filter = '''
+    (binary_id(=moai::atlas_three_arm) & (test(=frozen_corpus_three_arm_results_are_scored_and_each_stage_runs)))
+  | (binary_id(=moai::card) & (test(=card_land_batch_cli::specless_head_that_undoes_a_floor_change_of_the_batch_is_dropped) | test(=card_land_docs_cli::observe_and_no_key_land_with_the_would_be_refusal) | test(=card_land_open_criteria::a_rerun_after_a_later_verdict_keeps_the_hold) | test(=card_land_open_criteria::card_verdict_stores_only_a_hold_it_can_keep)))
+  | (binary_id(=moai::check_affected_binary_tests) & (test(=a_declared_path_change_selects_the_test_that_names_it) | test(=a_land_boundary_golden_selects_its_boundary_test) | test(=a_source_change_selects_the_state_folder_spelling_guards) | test(=a_tools_change_selects_the_tests_that_name_the_path) | test(=the_missed_binary_tests_of_this_repository_are_selected)))
+  | (binary_id(=moai::check_affected_card_areas) & (test(=floor_files_next_to_the_narrowed_ones_stay_wide)))
+  | (binary_id(=moai::check_affected_card_select) & (test(=wide_classes_fall_back_to_the_full_set_and_say_why)))
+  | (binary_id(=moai::check_affected_selection_replay) & (test(=past_failures_every_replayable_range_selects_the_failing_test)))
+  | (binary_id(=moai::claude_code_cli) & (test(=a_declined_question_inside_claude_code_gets_one_hint_line) | test(=a_hint_is_absent_outside_claude_code)))
+  | (binary_id(=moai::claude_md_picks_cli) & (test(=remove_refuses_a_changed_a_link_an_odd_or_a_large_original_and_deletes_nothing)))
+  | (binary_id(=moai::doc_reference_boundaries) & (test(=legacy_container_transition_inputs_are_now_whole_block_gaps) | test(=legacy_relative_fence_inputs_are_now_whole_block_gaps)))
+  | (binary_id(=moai::go_state_cli) & (test(=a_receipt_above_256_kib_reverts_completely)))
+  | (binary_id(=moai::help_english_terminal_cli) & (test(=no_command_help_carries_korean_under_a_korean_setting)))
+  | (binary_id(=moai::home_retire_cli) & (test(=retire_keeps_the_go_markers_until_the_entries_in_use_are_free)))
+  | (binary_id(=moai::home_state_plan) & (test(=a_registered_live_pid_blocks_and_a_dead_one_does_not)))
+  | (binary_id(=moai::home_write_cli) & (test(=a_first_launch_is_refused_only_where_it_would_write_under_home) | test(=a_first_launch_on_a_refused_home_writes_nothing) | test(=a_ready_home_is_written_as_before_by_every_listed_command) | test(=a_refused_home_stops_every_listed_write_command_before_its_first_write) | test(=a_switched_project_on_a_refused_home_changes_nothing) | test(=a_worktree_command_that_would_write_home_stops_on_a_refused_home) | test(=plan_and_preview_commands_still_answer_on_a_refused_home)))
+  | (binary_id(=moai::home_write_scan) & (test(=every_home_root_use_in_product_code_is_classified) | test(=the_install_probe_process_start_is_held_by_its_entry)))
+  | (binary_id(=moai::hooks_reports_guard_cli) & (test(=text_the_shell_may_run_is_judged) | test(=the_queries_run_no_program_the_repository_names)))
+  | (binary_id(=moai::install_candidates) & (test(=the_line_and_candidate_bounds)))
+  | (binary_id(=moai::install_cli) & (test(=ac1_an_archive_with_both_files_installs_bin_moai_alone) | test(=ac4_the_link_folder_gets_moai_only_and_keeps_an_earlier_moai_cli_link) | test(=archive_is_named_moai) | test(=ps1_installs_bin_moai_alone_and_stops_on_an_archive_without_it_when_pwsh_exists)))
+  | (binary_id(=moai::launcher_role_flags) & (test(=bible_ac2_the_seeded_pick_reaches_exactly_the_free_names)))
+  | (binary_id(=moai::manifest_merge_driver_cli) & (test(=order_of_the_entries_never_changes_the_merged_bytes)))
+  | (binary_id(=moai::optimize_plan_cli) & (test(=more_than_200_worktrees_in_a_repository_add_a_warning_line)))
+  | (binary_id(=moai::project_update_plan_cli) & (test(=a_credential_outside_env_blocks_its_key_and_is_never_shown_or_written)))
+  | (binary_id(=moai::review_checklist_cli) & (test(=every_item_has_cases) | test(=invalid)))
+  | (binary_id(=moai::search_atlas) & (test(=c10a_corpus_through_search_matches_the_rg_baseline_and_passes_the_judge)))
+  | (binary_id(=moai::update_cleanup_cli) & (test(=a_retired_list_that_cannot_be_trusted_proves_nothing)))
+  | (binary_id(=moai::update_conflict_baseline_cli) & (test(=ac11_backups_go_under_the_moai_backups_folder_whichever_state_folder_the_home_uses) | test(=ac12_a_root_that_cannot_take_a_backup_leaves_the_steps_that_need_one_undone) | test(=ac9_the_flag_backs_the_conflict_up_and_replaces_it_and_nothing_without_it)))
+  | (binary_id(=moai::update_hooks_cli) & (test(=the_hook_receipt_keeps_a_protected_settings_file_privately_under_any_umask)))
+  | (binary_id(=moai::update_keys_cli) & (test(=keys_layer_refuses_unsafe_sources)))
+  | (binary_id(=moai::update_model_step_reachable_tty) & (test(=an_unreadable_shared_key_is_replaced_only_after_a_yes)))
+  | (binary_id(=moai::update_user_layer_cli) & (test(=update_previews_and_installs_the_whole_user_layer_then_has_nothing_to_apply)))
+  | (binary_id(=moai::worktree_gc) & (test(=every_known_lockfile_counts_only_when_tracked)))
+  | (binary_id(=moai::worktree_gc_install_dir) & (test(=an_installed_worktree_is_a_preview_fact_and_is_never_removed)))
+'''
+slow-timeout = { period = "60s", terminate-after = 3 }
+
+# The HOME reader list reports its differences from a passing run by default
+# (SPEC-20261124-home-env-readers REQ-18); nextest hides that output without this.
+# Keep this block last: tests/test_home_guard.rs drops an override block up to its `test-group`
+# line, so a block without one must end the file.
+[[profile.default.overrides]]
+filter = 'binary(home_env_readers)'
+success-output = "immediate"

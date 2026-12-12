@@ -1,50 +1,42 @@
 # Security Policy
 
-## Supported Versions
+## Reporting a vulnerability
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 2.x     | :white_check_mark: |
-| 1.x     | :x:                |
+**Please do not report security vulnerabilities in public Issues, pull requests or Discussions.**
 
-## Reporting a Vulnerability
+Report them privately through GitHub's private vulnerability reporting:
 
-We take security seriously at MoAI-ADK. If you discover a security vulnerability, please report it responsibly.
+1. Go to the repository's [Security advisories](https://github.com/modu-ai/moai-adk/security/advisories) page.
+2. Click **Report a vulnerability** (direct link: [new report](https://github.com/modu-ai/moai-adk/security/advisories/new)).
+3. Describe the problem, the affected version or commit, the steps to reproduce it, and the impact you expect.
 
-### How to Report
+Only the maintainers and you can see the report. We will work with you on a fix and on the timing of any public disclosure.
 
-1. **Do NOT** open a public GitHub issue for security vulnerabilities.
-2. Email the security report to the maintainers via [GitHub Security Advisories](https://github.com/modu-ai/moai-adk/security/advisories/new).
-3. Include a detailed description of the vulnerability, steps to reproduce, and any potential impact.
+**Response time:** [PENDING MAINTAINER DECISION: the target for the first response and for an assessment has not been set yet. This section will state it once decided.]
 
-### What to Expect
+## Versions
 
-- **Acknowledgment**: We will acknowledge receipt of your report within 48 hours.
-- **Assessment**: We will assess the vulnerability and determine its severity within 7 days.
-- **Resolution**: Critical vulnerabilities will be patched within 14 days. Non-critical issues will be addressed in the next scheduled release.
-- **Disclosure**: We follow responsible disclosure practices. We will coordinate with you on the timeline for public disclosure.
+| Generation | Branch | State |
+| --- | --- | --- |
+| Rust v4 (`moai`, version form `4.<yearweek>.<n>`) | `v4` | in development, no release yet |
+| Go 3.x (`moai`) | `main` | latest release `v3.1.2` |
 
-### Scope
+Which versions receive security fixes is [PENDING MAINTAINER DECISION].
 
-The following are in scope for security reports:
+## Scope
 
-- MoAI-ADK Go binary (`moai`)
-- Template deployment system
-- Hook execution system
-- Configuration file handling
-- CLI command injection vectors
+In scope:
 
-### Out of Scope
+- the `moai` binary and its commands (also a `moai-cli` file an earlier build left);
+- files MoAI generates or applies into a project or a host configuration;
+- hooks that MoAI generates;
+- the installer and release artifacts, once they are published.
 
-- Claude Code itself (report to Anthropic)
-- Third-party MCP servers
-- Issues in dependencies (report upstream)
+Out of scope (please report these to their owners):
 
-## Security Best Practices
+- Claude Code itself (report to Anthropic);
+- third-party MCP servers.
 
-When using MoAI-ADK:
+## Handling secrets
 
-- Never commit secrets (API keys, tokens) to version control
-- Use environment variables for sensitive configuration
-- Review hook scripts before execution
-- Keep MoAI-ADK updated to the latest version
+MoAI ADK never asks you to paste keys or tokens into Issues, pull requests or chat. If you accidentally published a secret in this repository, revoke it with its provider first, then tell us through the private report above.

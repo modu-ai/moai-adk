@@ -1,1 +1,0 @@
- · § The held-message shape · § Why the idle notice replaces polling

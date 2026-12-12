@@ -1,254 +1,130 @@
-# Contributing Guide
+# Contributing to MoAI ADK
 
-Thank you for your interest in contributing to MoAI-ADK Go Edition! This guide will help you contribute effectively to the project.
+Thank you for your interest in MoAI ADK. Anyone can contribute: bug reports, questions, documentation fixes and code are all welcome.
 
-## Table of Contents
+This guide is for MoAI ADK v4, the Rust generation. No v4 release has been published yet. The Go 3.x generation lives on `main` and has its own guide there; please base v4 work on the `v4` branch.
 
-- [Getting Started](#getting-started)
-- [Development Setup](#development-setup)
-- [Code Style](#code-style)
-- [Writing Tests](#writing-tests)
-- [Commit Rules](#commit-rules)
-- [Pull Requests](#pull-requests)
+By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
----
+## Before you start
 
-## Getting Started
+1. **Search first.** Look through [open Issues](https://github.com/modu-ai/moai-adk/issues) and [Discussions](https://github.com/modu-ai/moai-adk/discussions) for the same topic.
+2. **Open an Issue for anything non-trivial.** Use one of the Issue forms (bug fix, feature, investigation). For a larger change, agree on the scope in the Issue before writing code; a pull request that changes a lot without a prior discussion is hard to review.
+3. **Questions go to Discussions**, not Issues. See [SUPPORT.md](SUPPORT.md).
+4. **Security problems go to the private channel** in [SECURITY.md](SECURITY.md), never to a public Issue.
 
-### 1. Fork and Clone Repository
+### Good first issues
 
-```bash
-# Fork the repository on GitHub
-# Clone your fork locally
-git clone https://github.com/YOUR_USERNAME/moai-adk.git
+Issues labelled [`good first issue`](https://github.com/modu-ai/moai-adk/labels/good%20first%20issue) are chosen to need little context about the internals. [`help wanted`](https://github.com/modu-ai/moai-adk/labels/help%20wanted) marks work where outside help is especially welcome. Leave a comment on the Issue before you start so two people do not do the same work.
+
+## Development setup
+
+You need Git, [rustup](https://rustup.rs/), [cargo-nextest](https://nexte.st/) and Python 3. The Rust toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml), so rustup selects the right version for you.
+
+```sh
+git clone https://github.com/<your-account>/moai-adk.git
 cd moai-adk
-
-# Add upstream remote
 git remote add upstream https://github.com/modu-ai/moai-adk.git
+git fetch upstream
+git checkout -b <your-branch> upstream/v4
+cargo fetch --locked
 ```
 
-### 2. Create Development Branch
+`cargo fetch --locked` downloads the pinned dependencies once; the checks below then run offline.
 
-```bash
-git checkout -b feature/your-feature-name
+### Build and install the binary from source
+
+You need Git and [rustup](https://rustup.rs/) — the toolchain version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml), so rustup selects the right one. The build produces one binary, named `moai`.
+
+```sh
+git clone https://github.com/modu-ai/moai-adk.git
+cd moai-adk
+git checkout v4
+cargo build --release --locked
+./target/release/moai --version
 ```
 
-Branch naming conventions:
-- `feature/` - New features
-- `fix/` - Bug fixes
-- `docs/` - Documentation updates
-- `refactor/` - Code refactoring
-- `test/` - Test additions or modifications
+The last line should print `moai 4.<yearweek>.0-dev (rust)`: `4` is the HeadVer head, the next number is the ISO week of the build, and `-dev` marks a development build, which no release is. Put the built binary somewhere on your PATH, or run it by path until you do.
+## The check set
 
----
+Run the check set before you push. One script runs it: [`tools/local_check.sh`](tools/local_check.sh) — a release run (below) runs the same file on each platform, so a local run and CI cannot drift apart. It checks your HEAD merged with the latest tip of the integration branch on `origin` in a temporary worktree (name it with `LOCAL_CHECK_BASE_BRANCH=v4`), so commit your changes first; a tree with uncommitted changes fails the run without running anything. `LOCAL_CHECK_DRY_RUN=1 tools/local_check.sh` prints the steps without running them.
 
-## Development Setup
+The script runs exactly these steps, in this order:
 
-### Required Tools
-
-- **Go 1.25+**: Install from [golang.org](https://go.dev/dl/)
-- **golangci-lint**: `go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest`
-- **gofumpt**: `go install mvdan.cc/gofumpt@latest`
-
-### Development Workflow
-
-```bash
-# 1. Install dependencies
-go mod download
-
-# 2. Run tests
-make test
-
-# 3. Check linting
-make lint
-
-# 4. Format code
-make fmt
-
-# 5. Build
-make build
+```sh
+cargo fetch --locked
+RUST_MIN_STACK=8388608 cargo nextest run --offline --locked --no-fail-fast
+RUST_MIN_STACK=8388608 cargo test --offline --locked --doc
+cargo clippy --offline --locked --all-targets -- -D warnings
+cargo fmt --check
+rustfmt --check --edition 2021 src/ops/*.rs
+python3 -m unittest discover -v -s tests -p '*_test.py'
+git diff --check <base>...<head>
 ```
 
----
+The Python tests need PyYAML; CI runs them with Python 3.12 and `PyYAML==6.0.2` (`python -m pip install "PyYAML==6.0.2"`). CI does not run on an ordinary push or pull request: it runs once for a release, when a maintainer pushes a `release/v{head}.{yearweek}.{n}` branch, and then runs this check set and a build on Linux, macOS and Windows. A pull request to `v4` runs only the audit gate and the protected-check guard, so run the check set yourself before you open it.
 
-## Code Style
+Rules that apply to every change:
 
-### Go Conventions
+- **Do not report a check you did not run as passed.** If you could not run something, say so in the pull request and give the reason.
+- **Add or update tests** with code changes. When you add or change a limit, test both sides of the edge.
+- **Keep secrets out** of code, Issues, pull requests and logs: write the variable name, never its value.
+- **Comments and instruction files are in English.** User-facing text can follow the language of the document it belongs to.
 
-All code must follow [Effective Go](https://go.dev/doc/effective-go) and [Go Code Review Comments](https://github.com/golang/go/wiki/CodeReviewComments).
+## Working on the documentation
 
-### Project-Specific Rules
+The documentation site lives in [`docs-site/`](docs-site): Astro + Starlight, built with Node 24 ([`.nvmrc`](docs-site/.nvmrc)).
 
-1. **Package names**: lowercase, single word (e.g., `template`, `cli`)
-2. **Exported**: PascalCase (e.g., `TemplateDeployer`, `NewManager`)
-3. **Unexported**: camelCase (e.g., `deployTemplates`, `localConfig`)
-4. **Constants**: PascalCase or UPPER_SNAKE_CASE
-5. **Interfaces**: Names ending in `-er` (e.g., `Reader`, `Writer`)
-
-### Comments
-
-```go
-// Package template provides template deployment and rendering...
-package template
-
-// Deployer extracts and deploys templates from an embedded filesystem...
-type Deployer interface { ... }
-
-// NewDeployer creates a new Deployer with the given options...
-func NewDeployer(opts ...Option) (Deployer, error) { ... }
+```sh
+npm ci --prefix docs-site --cache target/npm-cache
+npm run --prefix docs-site build
 ```
 
-### Error Handling
+The English pages under `docs-site/src/content/docs/` are the source; the `ko/`, `ja/` and `zh/` folders mirror them page for page. After you change an English page, check the translations with:
 
-```go
-// Error wrapping - always include context
-if err != nil {
-    return fmt.Errorf("deploy templates: %w", err)
-}
-
-// Error wrapping - include path information
-return fmt.Errorf("read %q: %w", path, err)  // GOOD
-return fmt.Errorf("read " + path + ": " + err.Error())  // BAD
+```sh
+cargo run --locked --offline --bin moai -- docs-sync --project .
 ```
 
----
+After you bring a translated page back in line with its source, record the page as checked with `moai docs-stamp docs-site/src/content/docs/ko/<path>.md` (the same for `ja/` and `zh/`).
 
-## Writing Tests
+## Commits and pull requests
 
-### Test Coverage Requirements
+- **Target branch:** `v4`.
+- **Link the Issue with `Refs #<number>`** in the pull request description. Please do not use closing keywords such as `Closes` or `Fixes`; maintainers close Issues after integration.
+- **Commit messages:** a short imperative summary line, Conventional Commits style is welcome (`fix: …`, `docs: …`, `feat(scope): …`), followed by a body that explains why.
+- **Keep the pull request focused** on one Issue. Unrelated cleanups belong in their own pull request.
+- **Describe what you verified:** the commands you ran and their results.
+- **Allow edits from maintainers** on your pull request. If your branch conflicts with the integration branch, or changes a file that the integration branch has also changed since you branched, it takes the latest integration branch once before the merge, and this lets a maintainer do that for you.
 
-- All packages must maintain a **minimum of 85%** coverage
-- New code follows **TDD approach** (RED-GREEN-REFACTOR)
-- Existing code changes follow **DDD approach** (ANALYZE-PRESERVE-IMPROVE)
+You do **not** need to use the internal pull request template, claim comments, commit trailers or the `## Self-Audit` section. Those belong to the maintainers' agent workflow, and maintainers fill them in for external contributions (see below).
 
-### Table-Driven Tests (Recommended)
+## How an external pull request is reviewed and merged
 
-```go
-func TestBuildRequiredPATH(t *testing.T) {
-    tests := []struct {
-        name    string
-        goBin   string
-        goPath  string
-        want    string
-    }{
-        {"default", "", "", wantDefault},
-        {"custom bin", "/custom/bin", "", wantCustom},
-        {"custom path", "", "/custom/path", wantPath},
-    }
-    for _, tt := range tests {
-        t.Run(tt.name, func(t *testing.T) {
-            // Test implementation
-        })
-    }
-}
-```
+MoAI ADK is developed with coding-agent sessions that follow the same workflow the kit provides. Your pull request joins that flow like this:
 
-### Race Detection
+1. **Claim on your behalf.** A maintainer records a claim for your work on the linked Issue, so that no agent session starts the same work.
+2. **No test run on the pull request.** A pull request to `v4` starts only `audit-gate` and `check-guard`; the check set runs once for a release, not for a pull request (see above). The evidence for your change is the check set you ran yourself, with its real output in the pull request description.
+3. **Independent audit.** A reviewer session that did not write the change audits the exact head commit against the Issue, the diff and the evidence. It posts a verdict on the pull request, either PASS or FAIL. A FAIL lists what to fix.
+4. **Merge gate.** The branch ruleset requires status checks before merge, among them `check-guard` and the `moai/audit` commit status on the audited head. The `audit-gate` check (`.github/workflows/audit-gate.yml`) reads the audit verdict comments on the pull request and posts the `moai/audit` status itself — success on PASS, failure otherwise — so no status is posted by hand; a verdict posted after the gate ran is picked up when the gate job is re-run. The `check-guard` check (`.github/workflows/check-guard.yml`) refuses a pull request that changes the repository's protected check files unless the pull request body declares `audit-tier: 2`. The ruleset does not require the branch to be up to date: a branch without conflicts and without a file that both sides changed merges as it is, without an update that would invalidate its audit. Otherwise the branch takes the latest integration branch once, and the new head needs its CI and a new audit.
+5. **New pushes need a new audit.** Any new commit after the verdict invalidates it, and the audit runs again on the new head.
 
-```bash
-# Always run tests with race detection
-go test -race ./...
+Expect review comments in English or Korean. A response-time target for first replies has not been set yet (**pending maintainer decision**).
 
-# Using Makefile
-make test
-```
+## License of contributions
 
----
+MoAI ADK is licensed under the [Apache License 2.0](LICENSE). There is no CLA and no DCO sign-off requirement. Under section 5 of the license, any contribution you intentionally submit for inclusion is provided under the same Apache-2.0 terms, unless you explicitly state otherwise.
 
-## Commit Rules
+## Contributing with a coding agent
 
-### Commit Message Format
+You are welcome to use Claude Code or another agent. Please make sure that:
 
-```
-<type>(<scope>): <description>
+- the agent reads the repository's instruction files and the Issue before it changes anything;
+- every check reported in the pull request was actually run, with its real output;
+- you have read and understood the change you submit; you are responsible for it.
 
-[optional body]
+## Where to talk
 
-[optional footer]
-```
-
-### Type Categories
-
-- `feat`: New feature
-- `fix`: Bug fix
-- `docs`: Documentation only changes
-- `style`: Code formatting, semicolons, etc (no code behavior change)
-- `refactor`: Code refactoring (neither new feature nor bug fix)
-- `perf`: Performance improvement
-- `test`: Adding or updating tests
-- `chore`: Build process, tool updates, etc.
-
-### Examples
-
-```
-feat(cli): add interactive wizard for project initialization
-
-The new wizard guides users through:
-- Development mode selection (DDD/TDD/Hybrid)
-- Language preference configuration
-- Quality gates customization
-
-Closes #123
-```
-
-```
-fix(update): correct version comparison for go-v prefix
-
-The update checker was failing to compare versions starting with
-"go-v" prefix. This fix normalizes version strings before comparison.
-
-Fixes #456
-```
-
----
-
-## Pull Requests
-
-### Pre-Submission Checklist
-
-- [ ] All tests pass (`make test`)
-- [ ] Zero lint errors (`make lint`)
-- [ ] Code formatted (`make fmt`)
-- [ ] 85%+ test coverage
-- [ ] Race detection passes
-- [ ] Commit messages follow conventional commit format
-- [ ] PR description includes summary of changes
-
-### PR Template
-
-```markdown
-## Description
-This PR implements [feature/bug fix].
-
-## Changes
-- Change 1
-- Change 2
-
-## Testing
-- Test method 1
-- Test method 2
-
-## Checklist
-- [x] All tests pass
-- [x] Linting passes
-- [x] Documentation updated
-```
-
----
-
-## Code of Conduct
-
-- Maintain respect and inclusivity
-- Provide constructive feedback
-- Help and support other contributors
-- Report violations to [report@modu-ai](mailto:report@modu-ai)
-
----
-
-## License
-
-Your contributions will be licensed under the project's [Apache License 2.0](LICENSE).
-
----
-
-For questions, please create a [GitHub Issue](https://github.com/modu-ai/moai-adk/issues).
+- Questions and ideas: [GitHub Discussions](https://github.com/modu-ai/moai-adk/discussions)
+- Bugs and tasks: [GitHub Issues](https://github.com/modu-ai/moai-adk/issues)
+- Live chat: [Discord](https://discord.gg/Z7E7Mdc5aN). Decisions and anything that must be findable later go to an Issue or a Discussion.

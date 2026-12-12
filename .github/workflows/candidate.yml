@@ -1,0 +1,174 @@
+# The card check of one lane's head (SPEC-20261210-card-check-actions, user decisions 199 and 206).
+# A lane session pushes its head to `candidate/<card>-<head12>-from-<base12>` through
+# `moai card ci-check`; this run reads the range from that name, runs
+# `moai check affected --card <base>..<head>` on Linux and leaves the receipt (`summary.txt` and the
+# step logs) as the `card-check` artifact, which the command downloads into the lane's worktree.
+# It never builds a release, publishes, tags, deletes, pushes or reads a secret: the token is
+# read-only. Nothing here is a required status; a lane that cannot get this run falls back to the
+# local check.
+# Rules this file keeps (tests/workflow_ci_steps.rs pins them):
+#   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
+#   - no `concurrency`: a newer push never cancels an older run (the older run is a measurement);
+#   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use;
+#   - the run name below is the contract with `src/card/ci_check.rs` (WORKFLOW_NAME).
+name: candidate card check
+
+on:
+  push:
+    branches:
+      - "candidate/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: card check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the range's base is an ancestor of the head
+      - name: Range from the branch name
+        id: range
+        env:
+          BRANCH: ${{ github.ref_name }}
+          PUSHED: ${{ github.sha }}
+        run: |
+          set -eu
+          head="$(git rev-parse HEAD)"
+          if [ "$head" != "$PUSHED" ]; then
+            echo "checked out $head, but the push is $PUSHED" >&2
+            exit 1
+          fi
+          # candidate/<card>-<head12>-from-<base12>
+          name="${BRANCH#candidate/}"
+          base12="${name##*-from-}"
+          head12="${name%-from-*}"
+          head12="${head12##*-}"
+          case "$base12" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+            *)
+              echo "the branch name $BRANCH carries no 12-hex range start" >&2
+              exit 1
+              ;;
+          esac
+          if [ "${head:0:12}" != "$head12" ]; then
+            echo "the branch name names head $head12, but the push is ${head:0:12}" >&2
+            exit 1
+          fi
+          base="$(git rev-parse --verify --quiet "${base12}^{commit}")"
+          test -n "$base"
+          git merge-base --is-ancestor "$base" "$head"
+          echo "range: ${base}..${head}"
+          {
+            echo "base=${base}"
+            echo "head=${head}"
+            echo "head12=${head12}"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML (the check set's own Python steps)
+        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+      - name: Install and verify ripgrep
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            exec bash tools/ci-install-ripgrep.sh
+          fi
+          rg --version
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+      # Restore only: a candidate branch is used once, so a cache saved under its name would
+      # never be read again.
+      - name: Dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: cargo-nextest (pinned, sha256-checked)
+        env:
+          ASSET: x86_64-unknown-linux-gnu
+          SUM: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
+        run: |
+          version=0.9.151
+          file="${RUNNER_TEMP}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$file" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-${version}/cargo-nextest-${version}-${ASSET}.tar.gz"
+          actual="$(sha256sum "$file" | cut -d' ' -f1)"
+          if [ "$actual" != "$SUM" ]; then
+            echo "cargo-nextest checksum mismatch: expected $SUM, got $actual" >&2
+            exit 1
+          fi
+          mkdir -p "$HOME/.cargo/bin"
+          tar xzf "$file" -C "$HOME/.cargo/bin" cargo-nextest
+          first="$(cargo nextest --version | sed -n 1p)"
+          echo "$first"
+          case "$first" in
+            "cargo-nextest ${version}" | "cargo-nextest ${version} "*) ;;
+            *)
+              echo "cargo-nextest ${version} is expected, but the installed version is: ${first:-none}" >&2
+              exit 1
+              ;;
+          esac
+      - name: Build moai
+        run: cargo build --locked --bin moai
+      # The card set of the lane's range, run as the lane runs it locally: the receipt line
+      # carries `selection=card` and `result=PASS|FAIL`. Its exit decides this job.
+      - name: Card check
+        id: check
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD_SHA: ${{ steps.range.outputs.head }}
+        run: |
+          set -u
+          code=0
+          ./target/debug/moai check affected --card "${BASE}..${HEAD_SHA}" || code=$?
+          {
+            echo "## candidate card check"
+            echo
+            echo "- range: \`${BASE}..${HEAD_SHA}\`"
+            echo "- exit: \`${code}\`"
+            echo
+            for f in target/check-affected-*/summary.txt; do
+              if [ -f "$f" ]; then
+                echo '```'
+                cat "$f"
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+      # The receipt and the step logs of the run, whatever the check answered; the lane's
+      # `card ci-check` downloads this one artifact.
+      - name: Card check receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: card-check
+          path: target/check-affected-*/
+          if-no-files-found: error
+          retention-days: 7

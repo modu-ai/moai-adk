@@ -1,39 +1,24 @@
-# Enforce LF line endings across all platforms.
-# Without this, Windows clients with autocrlf=true convert LF to CRLF on checkout,
-# which causes TestOutputStylesEncoding to fail because the Go embed directive
-# captures the working tree contents (with CR bytes) at build time.
-#
-# Refs:
-# - internal/template/output_styles_audit_test.go (TestOutputStylesEncoding)
-# - https://git-scm.com/docs/gitattributes#_eol
+# The manifest's sha256 lines are rebuilt on merge by `moai manifest-merge-driver` once a clone
+# registers it with the line in docs/agents-md-maintenance.md; unregistered, git merges the file
+# as text.
+skills/moai/references/source-manifest.json merge=moai-manifest-rs
 
-# Default: detect text files, normalize to LF in repository.
+# The optional-pack assets are a byte snapshot of the Go build's template tree
+# (SPEC-20261120-user-asset-bundles): the installed bytes and their recorded sha256 must
+# stay exactly what Go shipped, so the whitespace checker must not ask these files to be
+# tidied — changing a line there would flip an existing Go install to a Rust-side collision
+# instead of a refresh. The attribute tunes `git diff --check` for this folder only; the
+# same rules apply wherever the tree is checked (local and CI read the same attributes).
+templates/bundle-packs/** whitespace=-blank-at-eol,-blank-at-eof
+
+# SPEC-20261209-windows-stack-crlf REQ-2: text files must check out LF on every host, so the
+# byte comparisons, byte budgets and the embedded package match the stored bytes — the index
+# is LF-only, and a Windows `core.autocrlf` checkout would otherwise hand CRLF bytes to those
+# checks. `eol=lf` wins over a user's `core.autocrlf` for the files git treats as text.
 * text=auto eol=lf
 
-# Force LF for content the tooling embeds as bytes:
-*.md text eol=lf
-*.go text eol=lf
-*.yaml text eol=lf
-*.yml text eol=lf
-*.json text eol=lf
-*.tmpl text eol=lf
-*.sh text eol=lf
-
-# Windows batch files are the exception: cmd.exe needs CRLF to parse
-# multi-line parenthesized blocks reliably, and install.bat is distributed
-# as raw bytes (clone checkout and raw.githubusercontent.com), so CRLF is
-# committed verbatim and normalization is disabled entirely. An LF-only
-# copy made cmd.exe desync on every block in the script — caught by the
-# end-to-end install.bat CI run added with the rate-limit fix.
-*.bat -text
-
-# Mark binary files explicitly.
-*.png binary
-*.jpg binary
-*.jpeg binary
-*.gif binary
-*.ico binary
-*.pdf binary
-*.zip binary
-*.gz binary
-*.tar binary
+# The Go-snapshot bytes of `templates/bundle-packs/` must stay exactly as committed, or the
+# recorded sha256 entries stop matching, so this line sits after the `*` rule and overrides
+# it for the folder (last match wins). The `whitespace=` entry above still tunes
+# `git diff --check` for this folder.
+templates/bundle-packs/** -text

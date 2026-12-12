@@ -1,0 +1,82 @@
+{
+  "case": "project-apply-protocol-version-2",
+  "args": [
+    "project-apply",
+    "<root>",
+    "--plan-digest",
+    "<masked>",
+    "--permission-reference",
+    "fixture-approved"
+  ],
+  "stdin": {
+    "protocol_version": 2,
+    "profile": {
+      "schema_version": 2,
+      "project_id": "demo",
+      "purpose": "Build a small editor",
+      "tools": [
+        "Rust"
+      ],
+      "development_methods": [
+        "TDD"
+      ],
+      "hosts": [
+        "claude",
+        "codex"
+      ],
+      "interview_revision": "rc1-fixture-1",
+      "detected": {
+        "project_kind": "new",
+        "manifests": [],
+        "languages": [],
+        "lsp": [],
+        "mcp_servers": [],
+        "databases": []
+      }
+    },
+    "expected_sha256": null,
+    "target_binding": "<masked>",
+    "action": "create",
+    "delta": {
+      "added": [
+        "detected",
+        "development_methods",
+        "hosts",
+        "interview_revision",
+        "project_id",
+        "purpose",
+        "schema_version",
+        "tools"
+      ],
+      "changed": [],
+      "removed": [],
+      "unchanged": [
+        "decisions",
+        "package_pin"
+      ],
+      "conflict": []
+    },
+    "plan_digest": "<masked>"
+  },
+  "exit": 1,
+  "stdout": {
+    "protocol_version": 1,
+    "operation": "project.apply",
+    "ok": false,
+    "error": {
+      "kind": "stale_plan",
+      "message": "stale or altered plan; re-preview required",
+      "retryable": false,
+      "next_actions": [
+        "project.plan"
+      ]
+    }
+  },
+  "stderr": "stale or altered plan; re-preview required\n",
+  "masked_keys": [
+    "target_binding",
+    "plan_digest",
+    "collected_at",
+    "receipt"
+  ]
+}

@@ -1,0 +1,23 @@
+◆ MoAI update
+  installed 2026.11.0-rc.1 = package
+  2026.11.0-rc.1
+  HOME ~
+
+Checking
+  ✗ skills claude
+    blocked: SKILL.md was changed by
+    hand since the last update
+  ✓ agents
+    claude 5 · 5 up to date
+  ✓ routing
+    CLAUDE.md up to date
+  ✓ output style
+    2 up to date
+  ✓ command names
+    up to date
+  – hooks
+    skipped: no MoAI hook set in this
+    project
+
+✗ Nothing was applied in this run. 1 row
+  needs you:

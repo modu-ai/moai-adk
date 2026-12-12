@@ -1,8 +1,0 @@
-name: ci
-on: [push]
-jobs:
-  Lint:
-    name: 'Lint'
-    runs-on: ubuntu-latest
-    steps:
-      - run: "true"

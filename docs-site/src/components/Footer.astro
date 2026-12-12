@@ -1,0 +1,62 @@
+---
+// Starlight's own footer (edit link, last update, previous and next links), followed by the
+// MoAI block that every page carries (SPEC-20261201-docs-harness-v4 REQ-11). The 모두의AI logo
+// is back in this block, linked to mo.ai.kr, beside "Copyleft 2024 모두의AI(Modu-AI)" (user
+// instructions 2026-12-08, C-881). It is the page's only logo: the table of contents has none.
+import Default from '@astrojs/starlight/components/Footer.astro';
+// The design system's wide wordmark, unchanged: dark ink for the light theme, paper ink for
+// the dark theme; Starlight's classes hide the other by the theme set on <html>.
+import logoInk from '../assets/moai-wide-ink.svg';
+import logoPaper from '../assets/moai-wide-paper.svg';
+---
+
+<Default><slot /></Default>
+
+{/* `class` stays the first attribute (AC-30 reads the built markup); the block is not indexed. */}
+<div class="moai-footer" data-pagefind-ignore>
+	<a class="moai-footer-logo" href="https://mo.ai.kr" aria-label="모두의AI (mo.ai.kr)">
+		<img
+			class="dark:sl-hidden"
+			src={logoInk.src}
+			width={logoInk.width}
+			height={logoInk.height}
+			alt="모두의AI"
+		/>
+		<img
+			class="light:sl-hidden"
+			src={logoPaper.src}
+			width={logoPaper.width}
+			height={logoPaper.height}
+			alt="모두의AI"
+		/>
+	</a>
+	<p>
+		Copyleft 2024 모두의AI(Modu-AI) · Apache-2.0 · <a href="https://mo.ai.kr">mo.ai.kr</a>
+	</p>
+</div>
+
+<style>
+	/* One row on wide screens: the logo on the left, the line on the right (C-881). */
+	.moai-footer {
+		flex-direction: row;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		text-align: start;
+		gap: 1rem 1.5rem;
+	}
+
+	.moai-footer-logo {
+		display: flex;
+		align-items: center;
+	}
+
+	/* Set the height, keep the ratio (176.89 × 30.41). */
+	.moai-footer-logo img {
+		height: 1.5rem;
+		width: auto;
+	}
+
+	.moai-footer p a {
+		color: inherit;
+	}
+</style>

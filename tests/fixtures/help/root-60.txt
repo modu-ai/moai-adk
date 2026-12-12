@@ -1,0 +1,37 @@
+MoAI-ADK <version> — agentic development kit
+
+Usage: moai <command> [options]
+
+Getting started
+  1. moai update         Install or update the MoAI skill
+                         and agents
+  2. moai cc             Start a Claude Code session here
+                         (or: glm)
+  3. /moai project       In the session: set up this project
+
+Commands
+  Start
+    cc, glm              Start a session (-r resume, -c
+                         continue)
+  Update
+    update               Install or update the MoAI skill
+                         and agents
+  Keys
+    key-set              Store a provider key
+    key-status           Check a key without showing it
+    key-remove           Remove a stored key
+    key-use              Bind this project's GLM key, or a
+                         rotation of names
+  Diagnose
+    doctor               Check the MoAI part of your Claude
+                         Code setup
+    install-inspect      Show the installed MoAI
+
+Examples
+  moai cc                start a session in this folder
+  moai cc -r             resume the last session
+  moai update            preview and apply an update
+
+More
+  moai help --all        every command
+  moai <command> --help  options of one command

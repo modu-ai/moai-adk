@@ -1,0 +1,3825 @@
+{
+  "about": "Tests whose input is the checked-in tree itself (#2681). Each entry splits into rule files (the test, the code or tool that does the walk, and any expected-set file) and the scope the walk reads. Two branches that touch disjoint files still break when one changes a rule file and the other changes a path in that entry's scope (#2642 + #2632). `moai repo-scans` judges a pull request against the tip with this table (#2708; formerly tools/repo_scans.py); tests/repo_scans_table.rs keeps the table complete.",
+  "scans": [
+    {
+      "id": "base-roles-are-the-agent-sources",
+      "tests": [
+        "src/update_cleanup.rs::tests::the_base_roles_are_the_agent_sources_of_this_build"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib the_base_roles_are_the_agent_sources_of_this_build"
+      ],
+      "rules": [
+        "src/update_cleanup.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "an agent source added or removed without the keep list of the clean-up (SPEC-20261127-home-write-check REQ-17)"
+    },
+    {
+      "id": "clone-state-dir-resolved-per-clone",
+      "tests": [
+        "src/clone_root.rs::tests::clone_state_paths_are_resolved_per_clone"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib clone_state_paths_are_resolved_per_clone"
+      ],
+      "rules": [
+        "src/clone_root.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "CLONE_STATE_DIR used outside src/lib.rs and src/clone_root.rs instead of clone_root::{dir, path} (#2696 C4c)"
+    },
+    {
+      "id": "home-written-names-in-the-table",
+      "tests": [
+        "src/home_layout.rs::tests::every_rust_written_home_name_is_in_the_table"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib every_rust_written_home_name_is_in_the_table"
+      ],
+      "rules": [
+        "src/home_layout.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a top-level HOME state name written in src/ (home_root::path or state_root::path with a literal first name) that is not in home_layout::HOME_TABLE (#2871 D-M1)"
+    },
+    {
+      "id": "home-state-dir-resolved-per-home",
+      "tests": [
+        "src/home_root.rs::tests::home_state_paths_are_resolved_per_home"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib home_state_paths_are_resolved_per_home"
+      ],
+      "rules": [
+        "src/home_root.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "HOME_STATE_DIR used outside src/lib.rs, src/home_root.rs and the pinned files instead of home_root::{dir, path} (#2696 C4b)"
+    },
+    {
+      "id": "project-state-dir-spelled-once",
+      "tests": [
+        "src/lib.rs::state_dir_tests::project_state_dir_is_spelled_once",
+        "src/lib.rs::state_dir_tests::project_state_paths_are_resolved_per_project"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib project_state_dir_is_spelled_once"
+      ],
+      "rules": [
+        "src/lib.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a \".moai-cli\" path spelled as a string literal outside src/lib.rs instead of project_state!/fixed_state! (#2725 S1)"
+    },
+    {
+      "id": "project-state-dir-direct-sites",
+      "tests": [
+        "tests/path_root_direct_sites.rs::the_repository_spells_the_earlier_folder_only_where_the_baseline_lists",
+        "tests/path_root_direct_sites.rs::a_new_spelling_outside_the_baseline_fails_the_scan_and_a_lower_count_passes"
+      ],
+      "test_targets": [
+        "path_root_direct_sites"
+      ],
+      "rules": [
+        "tests/path_root_direct_sites.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a product source file outside the baseline list in tests/path_root_direct_sites.rs that spells the earlier state folder name or PROJECT_STATE_DIR, or a listed file that spells it more often (SPEC-20261121-project-state-move REQ-10)"
+    },
+    {
+      "id": "cli-text-citations",
+      "tests": [
+        "tests/cli_text_citations.rs::scan_source_files_outside_the_pending_list_are_clean"
+      ],
+      "test_targets": [
+        "cli_text_citations"
+      ],
+      "rules": [
+        "tests/cli_text_citations.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a source file outside the pending list whose code (comments and the test module left out) carries a card number, an Issue or pull-request number, a decision citation or a moai-adk development script name (SPEC-20261120-cli-text-citations)"
+    },
+    {
+      "id": "permission-reference-one-copy",
+      "tests": [
+        "src/contract.rs::permission_reference_rule_has_one_copy"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib permission_reference_rule_has_one_copy"
+      ],
+      "rules": [
+        "src/contract.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a copy of the permission-reference rule outside src/contract.rs (#2642 + #2632)"
+    },
+    {
+      "id": "ledger-file-name-spelled-once",
+      "tests": [
+        "src/ledger/location.rs::tests::the_ledger_file_name_is_spelled_once"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib the_ledger_file_name_is_spelled_once"
+      ],
+      "rules": [
+        "src/ledger/location.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "the ledger file name spelled in src/ outside src/ledger/location.rs instead of ledger::location::ledger_path (#3068 P1)"
+    },
+    {
+      "id": "home-isolation-scans",
+      "tests": [
+        "tests/home_isolation_scan.rs::ledger_tests_run_the_binary_only_through_temp_home",
+        "tests/home_isolation_scan.rs::no_new_test_runs_the_binary_without_a_home",
+        "tests/home_isolation_scan.rs::the_ledger_library_has_no_external_call_names"
+      ],
+      "test_targets": [
+        "home_isolation_scan"
+      ],
+      "rules": [
+        "tests/home_isolation_scan.rs",
+        "tests/fixtures/home_isolation/binary_without_home.txt",
+        "tests/common/home.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "src/ledger/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a ledger test that runs the binary without TempHome, a test that runs the binary without naming HOME and is not in the baseline list, or a process, socket, program name or URL in src/ledger/ (#3068 P2)"
+    },
+    {
+      "id": "user-asset-bundle-cli",
+      "tests": [
+        "tests/bundle_user_assets_cli.rs::list_prints_every_pack_in_the_go_format_in_name_order",
+        "tests/bundle_user_assets_cli.rs::an_unknown_pack_name_refuses_like_go_and_touches_nothing",
+        "tests/bundle_user_assets_cli.rs::add_installs_the_pack_records_the_go_manifest_and_prints_the_summary",
+        "tests/bundle_user_assets_cli.rs::remove_of_a_lone_pack_deletes_its_files_and_clears_the_journal",
+        "tests/bundle_user_assets_cli.rs::a_journal_of_an_interrupted_run_is_reconciled_as_a_collision"
+      ],
+      "test_targets": [
+        "bundle_user_assets_cli"
+      ],
+      "rules": [
+        "tests/bundle_user_assets_cli.rs",
+        "templates/bundle-packs/packs.json"
+      ],
+      "scope": [
+        {
+          "prefix": "templates/bundle-packs/"
+        }
+      ],
+      "rejects": "a change to the pack assets or their catalog data that the CLI tests did not re-run: the tests read the repository's packs.json and entry files to compute the expected list lines, install counts and shipped bytes"
+    },
+    {
+      "id": "git-spawns-scrubbed",
+      "tests": [
+        "tests/git_env_scrub.rs::every_git_subprocess_in_src_is_scrubbed"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test git_env_scrub every_git_subprocess_in_src_is_scrubbed"
+      ],
+      "rules": [
+        "tests/git_env_scrub.rs",
+        "src/identity.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a git subprocess in src/ without scrub_git_env"
+    },
+    {
+      "id": "landcore-boundary",
+      "always": true,
+      "tests": [
+        "tests/landcore_boundary_scan.rs::landing_files_start_no_process_and_hand_git_no_argument_list",
+        "tests/landcore_boundary_scan.rs::landcore_imports_no_card_or_ledger_code_and_scrubs_every_spawn"
+      ],
+      "test_targets": [
+        "landcore_boundary_scan"
+      ],
+      "rules": [
+        "tests/landcore_boundary_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/card/"
+        },
+        {
+          "prefix": "src/landcore/"
+        }
+      ],
+      "rejects": "a landing file that starts a process other than the batch check program or reaches a git runner itself, or a src/landcore file that names card or ledger code, spawns without scrub_git_env or re-exports more of run than git and git_text (SPEC-20261129-landing-engine-boundary REQ-4, REQ-5)"
+    },
+    {
+      "id": "git-fixture-helper",
+      "tests": [
+        "tests/ac_command_lint.rs::git_fixture_calls_live_in_the_shared_helper"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test ac_command_lint git_fixture_calls_live_in_the_shared_helper"
+      ],
+      "rules": [
+        "tests/ac_command_lint.rs",
+        "tests/common/git.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a git fixture call outside the guarded shared helper"
+    },
+    {
+      "id": "scratch-cargo-helper",
+      "tests": [
+        "tests/test_scratch_cargo.rs::scratch_cargo_starts_go_through_the_shared_helper"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test test_scratch_cargo scratch_cargo_starts_go_through_the_shared_helper"
+      ],
+      "rules": [
+        "tests/test_scratch_cargo.rs",
+        "tests/common/cargo.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a test that starts cargo without the shared helper"
+    },
+    {
+      "id": "test-area-layout",
+      "always": true,
+      "tests": [
+        "tests/test_area_layout.rs::area_table_maps_every_real_test_file",
+        "tests/test_area_layout.rs::scan_list_names_only_existing_targets_and_paths"
+      ],
+      "test_targets": [
+        "test_area_layout"
+      ],
+      "rules": [
+        "tests/test_area_layout.rs",
+        "tests/areas.toml"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs",
+            ".toml"
+          ]
+        },
+        {
+          "prefix": "tools/",
+          "suffixes": [
+            ".json",
+            ".sh",
+            ".py"
+          ]
+        }
+      ],
+      "rejects": "a test file whose first word is not in tests/areas.toml, or a scan list naming a missing test target"
+    },
+    {
+      "id": "no-fixed-temp-paths",
+      "tests": [
+        "tests/test_isolation_rules.rs::no_test_shares_a_fixed_temporary_path"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test test_isolation_rules no_test_shares_a_fixed_temporary_path"
+      ],
+      "rules": [
+        "tests/test_isolation_rules.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a fixed temp_dir() or CARGO_TARGET_TMPDIR join name shared across test processes (#2666)"
+    },
+    {
+      "id": "no-pid-named-temp-folders",
+      "tests": [
+        "tests/test_temp_names_scan.rs::temp_names_tree_has_no_pid_names_under_the_temp_folder"
+      ],
+      "test_targets": [
+        "test_temp_names_scan"
+      ],
+      "rules": [
+        "tests/test_temp_names_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a test statement that joins a name made from std::process::id() onto temp_dir(): the folder is predictable, is left behind, and meets a leftover when a later process has the same pid; use tempfile::TempDir (SPEC-20261124-test-temp-names)"
+    },
+    {
+      "id": "recorded-ac-commands",
+      "tests": [
+        "tests/ac_command_lint.rs::recorded_ac_commands_name_existing_targets_and_select_tests"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test ac_command_lint recorded_ac_commands_name_existing_targets_and_select_tests"
+      ],
+      "rules": [
+        "tests/ac_command_lint.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".moai-cli/reports/",
+          "suffixes": [
+            ".md"
+          ]
+        },
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a recorded cargo test command naming a missing target or selecting no test"
+    },
+    {
+      "id": "operation-files",
+      "tests": [
+        "tests/hot_file_ops_merge.rs::the_registry_holds_every_operation_file"
+      ],
+      "test_targets": [
+        "hot_file_ops_merge"
+      ],
+      "checks": [],
+      "rules": [
+        "build.rs",
+        "tests/hot_file_ops_merge.rs",
+        "src/main.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/ops/"
+        }
+      ],
+      "rejects": "an op file without its docs fragment or registry entry, or a non-.md fragment"
+    },
+    {
+      "id": "skill-package-files",
+      "tests": [
+        "tests/product_cli.rs::skill_package::source_manifest_covers_every_package_file",
+        "tests/product_cli.rs::skill_package::skill_package_frontmatter_is_host_neutral",
+        "tests/product_cli.rs::skill_package::adapters_point_to_version_matched_guides_and_keep_the_safety_lines",
+        "tests/product_cli.rs::skill_package::mode_routing_flags_map_to_routes",
+        "tests/product_cli.rs::skill_package::package_inspect_rejects_missing_skill_md"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test product_cli skill_package::"
+      ],
+      "rules": [
+        "tests/product_cli.rs",
+        "skills/moai/references/source-manifest.json"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/"
+        }
+      ],
+      "rejects": "a package file without a manifest entry, a stale sha256, an extra adapter, a retired mode spelling"
+    },
+    {
+      "id": "skill-package-agents",
+      "tests": [
+        "tests/agent_defs_package.rs (all 5)",
+        "tests/agents_home_cli.rs (package copy)",
+        "tests/go_mcp_cli.rs (package copy)",
+        "tests/update_user_layer_cli.rs (package copy)",
+        "tests/update_hooks_cli.rs (package copy)",
+        "tests/update_keys_cli.rs (package copy)",
+        "tests/update_home_layer_cli.rs (package copy)",
+        "tests/project_update_plan_cli.rs (package copy)",
+        "tests/update_headver.rs (package copy)",
+        "tests/update_switch_cli.rs (package copy)",
+        "tests/update_git_hooks_cli.rs (package copy)",
+        "tests/home_write_cli.rs (package copy)",
+        "tests/host_home_cli.rs (plans hash skills/moai and agents/)",
+        "tests/update_run_receipt_cli.rs (package copy)",
+        "tests/update_closing_commit.rs (all 4)",
+        "tests/participation_cli.rs (package copy)"
+      ],
+      "test_targets": [
+        "agent_defs_package",
+        "agents_home_cli",
+        "go_mcp_cli",
+        "home_write_cli",
+        "host_home_cli",
+        "participation_cli",
+        "project_update_plan_cli",
+        "update_closing_commit",
+        "update_git_hooks_cli",
+        "update_headver",
+        "update_home_layer_cli",
+        "update_hooks_cli",
+        "update_keys_cli",
+        "update_run_receipt_cli",
+        "update_switch_cli",
+        "update_user_layer_cli"
+      ],
+      "rules": [
+        "tests/agent_defs_package.rs",
+        "src/agent_defs.rs",
+        "src/agent_install.rs",
+        "tests/agents_home_cli.rs",
+        "tests/go_mcp_cli.rs",
+        "tests/update_user_layer_cli.rs",
+        "tests/update_hooks_cli.rs",
+        "tests/update_keys_cli.rs",
+        "tests/update_home_layer_cli.rs",
+        "tests/project_update_plan_cli.rs",
+        "tests/update_headver.rs",
+        "tests/update_switch_cli.rs",
+        "tests/update_git_hooks_cli.rs",
+        "tests/update_run_receipt_cli.rs",
+        "tests/home_write_cli.rs",
+        "tests/host_home_cli.rs",
+        "tests/update_closing_commit.rs",
+        "tests/participation_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a role or internal-reference set other than the decided one, a reads path without a file"
+    },
+    {
+      "id": "skill-package-whole-tree",
+      "tests": [
+        "tests/home_routing_cli.rs (7)",
+        "tests/exe_link_cli.rs::update_plan_through_a_link_matches_the_real_path",
+        "src/claude.rs (2 unit)",
+        "src/update.rs::a_skill_copy_that_did_not_apply_gets_no_agents_and_no_section"
+      ],
+      "test_targets": [
+        "exe_link_cli",
+        "home_routing_cli"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib -- projection_keeps_the_canonical_body_and_records_additions projection_refuses_overrides_grants_and_bad_values a_skill_copy_that_did_not_apply_gets_no_agents_and_no_section"
+      ],
+      "rules": [
+        "src/lib.rs",
+        "src/update.rs",
+        "src/claude.rs",
+        "src/home_routing.rs",
+        "tests/home_routing_cli.rs",
+        "tests/exe_link_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/"
+        }
+      ],
+      "rejects": "a symlink or special file, depth or size limits of package_digest and stage_package, a manifest mismatch"
+    },
+    {
+      "id": "protocol-fixtures",
+      "tests": [
+        "tests/product_cli.rs::protocol_fixtures_record_current_contract",
+        "tests/product_cli.rs::exit_code_table_matches_current_fixtures",
+        "tests/product_cli.rs::envelope_fields_and_error_codes",
+        "tests/product_cli.rs::protocol_schemas_declare_2020_12_and_cover_current_fixtures"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test product_cli -- protocol_fixtures_record_current_contract exit_code_table_matches_current_fixtures envelope_fields_and_error_codes protocol_schemas_declare_2020_12_and_cover_current_fixtures"
+      ],
+      "rules": [
+        "tests/product_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/fixtures/protocol/"
+        },
+        {
+          "prefix": "schemas/protocol/"
+        }
+      ],
+      "rejects": "a fixture set or exit table other than the run case list, a schema not on 2020-12"
+    },
+    {
+      "id": "tracked-skill-references",
+      "tests": [
+        "tests/skill_references_scan.rs::every_current_skill_file_reference_resolves"
+      ],
+      "test_targets": [
+        "skill_references_scan"
+      ],
+      "rules": [
+        "tests/skill_references_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ""
+        }
+      ],
+      "rejects": "a skills/... reference in any tracked file to a file that does not exist"
+    },
+    {
+      "id": "spec-links-tracked",
+      "tests": [
+        "tests/spec_links_fixture.rs::review_fixture_literal_payloads_do_not_verify_this_repository"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test spec_links_fixture review_fixture_literal_payloads_do_not_verify_this_repository"
+      ],
+      "rules": [
+        "tests/spec_links_fixture.rs",
+        "src/spec_links.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ""
+        }
+      ],
+      "rejects": "a verifies edge from the review fixture in the tracked tree"
+    },
+    {
+      "id": "github-repo-settings",
+      "tests": [
+        "tests/card/github_repo_settings.rs (19)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_repo_settings:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_repo_settings.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": "agents/audit.md"
+        },
+        {
+          "prefix": "tests/fixtures/github/"
+        }
+      ],
+      "rejects": "an Issue form, chooser config, label manifest, pull request template, removed-path list, audit instruction or GitHub fixture that breaks its rule"
+    },
+    {
+      "id": "github-product-templates",
+      "tests": [
+        "tests/card/github_product_templates.rs (11)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_product_templates:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_product_templates.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "templates/github/"
+        },
+        {
+          "prefix": ".github/ISSUE_TEMPLATE/"
+        },
+        {
+          "prefix": ".github/moai/labels.yml"
+        }
+      ],
+      "rejects": "a product template, manifest entry or product label list that breaks its rule"
+    },
+    {
+      "id": "github-workflow-rules",
+      "tests": [
+        "tests/card/github_workflow_rules.rs (37)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_workflow_rules:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/card/github_workflow_rules.rs",
+        "tests/card/github_yaml_read.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": "src/flow.rs"
+        },
+        {
+          "prefix": "src/gate_candidate_summary.rs"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/protected_checks.json"
+        }
+      ],
+      "rejects": "a workflow, check set script, candidate target list or protected path list that breaks its workflow rule, or a jq that cannot be started"
+    },
+    {
+      "id": "no-shipped-worktreeinclude",
+      "tests": [
+        "tests/worktree_include_guard.rs::no_shipped_or_embedded_file_is_a_worktreeinclude"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test worktree_include_guard no_shipped_or_embedded_file_is_a_worktreeinclude"
+      ],
+      "rules": [
+        "tests/worktree_include_guard.rs",
+        "src/worktree_include.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "skills/moai/"
+        },
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a shipped or embedded .worktreeinclude, or a source other than src/worktree_include.rs naming it (#2670)"
+    },
+    {
+      "id": "clean-env-only",
+      "always": true,
+      "tests": [
+        "tests/cargo_env_developer_dir.rs::tests_clear_child_environments_only_through_clean_env"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test cargo_env_developer_dir tests_clear_child_environments_only_through_clean_env"
+      ],
+      "rules": [
+        "tests/cargo_env_developer_dir.rs",
+        "tests/common/mod.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a test that clears a child environment itself instead of tests/common CleanEnv (#2699)"
+    },
+    {
+      "id": "claude-python-adapter-removed",
+      "tests": [
+        "tests/claude_python_adapter_removed.rs::nothing_tells_anyone_to_run_the_removed_files"
+      ],
+      "test_targets": [
+        "claude_python_adapter_removed"
+      ],
+      "rules": [
+        "tests/claude_python_adapter_removed.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/",
+          "suffixes": [
+            ".md",
+            ".rs",
+            ".py",
+            ".yml",
+            ".yaml",
+            ".toml",
+            ".sh"
+          ]
+        },
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".md",
+            ".rs",
+            ".py",
+            ".yml",
+            ".yaml",
+            ".toml",
+            ".sh"
+          ]
+        },
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".md",
+            ".rs",
+            ".py",
+            ".yml",
+            ".yaml",
+            ".toml",
+            ".sh"
+          ]
+        },
+        {
+          "prefix": "tools/",
+          "suffixes": [
+            ".md",
+            ".rs",
+            ".py",
+            ".yml",
+            ".yaml",
+            ".toml",
+            ".sh"
+          ]
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": ".github/",
+          "suffixes": [
+            ".md",
+            ".rs",
+            ".py",
+            ".yml",
+            ".yaml",
+            ".toml",
+            ".sh"
+          ]
+        },
+        {
+          "prefix": "adapters/"
+        },
+        {
+          "prefix": "experiments/claude_settings_plan.py"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        }
+      ],
+      "rejects": "a file that still says to run the removed Python Claude adapter, the adapter coming back, or the kept output styles leaving templates/claude/output-styles/ (#2709)"
+    },
+    {
+      "id": "repo-scans-table",
+      "tests": [
+        "tests/repo_scans_table.rs::every_walking_test_file_is_listed_or_exempt"
+      ],
+      "test_targets": [
+        "repo_scans_table"
+      ],
+      "rules": [
+        "tests/repo_scans_table.rs",
+        "tools/repo_scans.json",
+        "src/repo_scans.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs",
+            ".py"
+          ]
+        },
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a test file that walks the tree without an entry in this table or an exemption"
+    },
+    {
+      "id": "skill-never-runs-python-checker",
+      "tests": [
+        "tests/self_audit_cli.rs::the_shipped_skill_never_runs_the_python_checker"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test self_audit_cli the_shipped_skill_never_runs_the_python_checker"
+      ],
+      "rules": [
+        "tests/self_audit_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/",
+          "suffixes": [
+            ".md"
+          ]
+        }
+      ],
+      "rejects": "a shipped skill file that tells a user project to run tools/check_pr_self_audit.py (#2708)"
+    },
+    {
+      "id": "skill-ci-scope-names-this-repository",
+      "tests": [
+        "tests/self_audit_cli.rs::every_ci_scope_mention_in_the_skill_names_this_repository"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test self_audit_cli every_ci_scope_mention_in_the_skill_names_this_repository"
+      ],
+      "rules": [
+        "tests/self_audit_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/",
+          "suffixes": [
+            ".md"
+          ]
+        }
+      ],
+      "rejects": "a shipped skill mention of tools/ci_scope.py or its test that does not say it belongs to the moai-adk repository (#2708 3/4)"
+    },
+    {
+      "id": "skill-runs-no-repository-python-tool",
+      "tests": [
+        "tests/self_audit_cli.rs::the_shipped_skill_runs_no_repository_python_tool"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test self_audit_cli the_shipped_skill_runs_no_repository_python_tool"
+      ],
+      "rules": [
+        "tests/self_audit_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/",
+          "suffixes": [
+            ".md"
+          ]
+        }
+      ],
+      "rejects": "a shipped skill line that runs python3 on a tools/ path, or a tools/<name>.py mention that does not say it belongs to the moai-adk repository (#2708 AC-1)"
+    },
+    {
+      "id": "source-manifest-tool-output",
+      "tests": [
+        "tests/source_manifest_facts.rs::this_repository_manifest_is_what_the_tool_writes"
+      ],
+      "test_targets": [
+        "source_manifest_facts"
+      ],
+      "rules": [
+        "tests/source_manifest_facts.rs",
+        "src/skill_manifest.rs",
+        "src/manifest_merge.rs",
+        "skills/moai/references/source-manifest.json"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/"
+        }
+      ],
+      "rejects": "a skill package manifest other than what moai skill-manifest write produces from the package files (#2837)"
+    },
+    {
+      "id": "skill-core-rules",
+      "tests": [
+        "tests/core_rules_2876.rs (all 3)"
+      ],
+      "test_targets": [
+        "core_rules_2876"
+      ],
+      "rules": [
+        "tests/core_rules_2876.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "core-rules.md over 4096 bytes, unnumbered or naming a host-only tool; a base agent whose reads do not start with internal/core-rules; a route table without core_rules (#2876)"
+    },
+    {
+      "id": "orca-stays-optional",
+      "tests": [
+        "tests/orca_optional_3005.rs (all 5)"
+      ],
+      "test_targets": [
+        "orca_optional_3005"
+      ],
+      "rules": [
+        "tests/orca_optional_3005.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "skills/moai/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a command in src/ that starts orca; the word orca in a src file, skill file or agent file outside the known set; an Orca command in a mode workflow without its rule for no Orca; an Orca adapter table without a row and a status word for every route (#3005 AC-7, AC-8)"
+    },
+    {
+      "id": "test-identity-emails-listed",
+      "tests": [
+        "tests/test_identity_list_2878.rs (all 3)"
+      ],
+      "test_targets": [
+        "test_identity_list_2878"
+      ],
+      "rules": [
+        "tests/test_identity_list_2878.rs",
+        "src/hook_guards.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs",
+            ".py"
+          ]
+        },
+        {
+          "prefix": "tools/",
+          "suffixes": [
+            ".py"
+          ]
+        }
+      ],
+      "rejects": "a user.email / GIT_AUTHOR_EMAIL / GIT_COMMITTER_EMAIL value in src/, tests/ or tools/ (Rust, Python) that is not on TEST_IDENTITY_EMAILS (#2878 audit N3)"
+    },
+    {
+      "id": "comment-reads-filter-by-author",
+      "tests": [
+        "src/comment_authority.rs::tests::every_source_file_that_reads_comments_filters_them_by_author"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib every_source_file_that_reads_comments_filters_them_by_author"
+      ],
+      "rules": [
+        "src/comment_authority.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a source file that reads Issue or pull request comments (the REST comment URLs or the GraphQL comment connection) without going through comment_authority, so a control line written by a non-member could be honoured (#3052 AC4)"
+    },
+    {
+      "id": "repository-specs-pass-check",
+      "tests": [
+        "tests/spec_cli.rs::the_repository_specs_pass_check"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test spec_cli the_repository_specs_pass_check"
+      ],
+      "rules": [
+        "tests/spec_cli.rs",
+        "src/spec_doc.rs",
+        "src/ops/spec.rs",
+        "templates/spec/full.md",
+        "templates/spec/minimal.md"
+      ],
+      "scope": [
+        {
+          "prefix": ".moai/specs/"
+        }
+      ],
+      "rejects": "a SPEC under .moai/specs/ that `moai spec check --all` refuses (SDD audit B2, SPEC-20261117-spec-tooling)"
+    },
+    {
+      "id": "windows-unix-gate",
+      "tests": [
+        "tests/windows_unix_gate_scan.rs::no_file_under_tests_names_std_os_unix_outside_cfg_unix"
+      ],
+      "test_targets": [
+        "windows_unix_gate_scan"
+      ],
+      "rules": [
+        "tests/windows_unix_gate_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a file under tests/ that names std::os::unix outside a cfg(unix) item, so the windows-build job stops compiling the tests (C-110, SPEC-20261119-windows-unix-gate)"
+    },
+    {
+      "id": "style-banner-moai-mark",
+      "tests": [
+        "tests/style_banner_scan.rs (all 2)"
+      ],
+      "test_targets": [
+        "style_banner_scan"
+      ],
+      "rules": [
+        "tests/style_banner_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "skills/moai/"
+        }
+      ],
+      "rejects": "the old banner wordings 'MoAI-Easy ★' or 'MoAI ★' left in shipped text; banners read '<emoji> MoAI 🗿 <name> ─…' (user instruction 2026-11-21)"
+    },
+    {
+      "id": "next-flow-shipped-texts",
+      "tests": [
+        "tests/next_flow_skill_scan.rs::refs_meaning_is_in_exactly_one_shipped_text",
+        "tests/next_flow_skill_scan.rs::refs_no_shipped_text_spells_the_rules_as_letters"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test next_flow_skill_scan refs_"
+      ],
+      "rules": [
+        "tests/next_flow_skill_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a second shipped text that explains the meaning of the NeXT name, or a shipped text that spells the four technical rules of the flow as the letters of the name (SPEC-20261122-next-flow-skills-agents AC-3)"
+    },
+    {
+      "id": "worktree-place-shipped-texts",
+      "tests": [
+        "tests/worktree_place_cli.rs::worktree_place_texts_every_skill_and_agent_file"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test worktree_place_cli worktree_place_texts_"
+      ],
+      "rules": [
+        "tests/worktree_place_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a skill or agent text that orders the home worktree folder for new worktrees (SPEC-20261122-worktree-place REQ-9)"
+    },
+    {
+      "id": "state-folder-literals-in-tests",
+      "tests": [
+        "tests/state_folder_literal_scan.rs::the_repository_tests_stay_within_the_state_folder_baseline"
+      ],
+      "test_targets": [
+        "state_folder_literal_scan"
+      ],
+      "rules": [
+        "tests/state_folder_literal_scan.rs",
+        "tests/fixtures/state_folder_literals/allow.tsv"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs",
+            ".py"
+          ]
+        }
+      ],
+      "rejects": "a test file outside tests/fixtures that spells the earlier or the new state folder name and is not in the counted baseline, or spells one more often than its baseline count; a fresh project or HOME uses the resolvers (SPEC-20261122-state-folder-literal-scan)"
+    },
+    {
+      "id": "earlier-home-folder-mentions",
+      "always": true,
+      "tests": [
+        "tests/state_folder_mentions.rs::the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it",
+        "tests/state_folder_mentions.rs::a_new_mention_outside_the_kept_list_fails"
+      ],
+      "test_targets": [
+        "state_folder_mentions"
+      ],
+      "rules": [
+        "tests/state_folder_mentions.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "README"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "docs-site/"
+        },
+        {
+          "prefix": "install/"
+        },
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "src/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "tests/"
+        },
+        {
+          "prefix": "tools/"
+        }
+      ],
+      "rejects": "a tracked file outside the record folders that spells the earlier HOME state folder as a HOME path more often than the list in tests/state_folder_mentions.rs keeps it (SPEC-20261201-state-folder-mentions REQ-5)"
+    },
+    {
+      "id": "earlier-home-folder-mentions-every-change",
+      "tests": [
+        "tests/state_folder_mentions.rs::the_repository_names_the_earlier_home_folder_only_where_the_list_keeps_it"
+      ],
+      "test_targets": [
+        "state_folder_mentions"
+      ],
+      "rules": [
+        "tests/state_folder_mentions.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ""
+        }
+      ],
+      "rejects": "the same mention in a new file anywhere: not an always scan, so the card set runs it only when tests/state_folder_mentions.rs itself changes and the batch's wide check runs it, while a head that only adds other files asks for no landing check of its own"
+    },
+    {
+      "id": "earlier-test-seam-prefix-in-src-and-tests",
+      "tests": [
+        "tests/state_folder_literal_scan.rs::no_source_or_test_spells_the_earlier_test_seam_prefix"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test state_folder_literal_scan no_source_or_test_spells_the_earlier_test_seam_prefix"
+      ],
+      "rules": [
+        "tests/state_folder_literal_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs",
+            ".py"
+          ]
+        },
+        {
+          "prefix": "tools/",
+          "suffixes": [
+            ".py"
+          ]
+        }
+      ],
+      "rejects": "a line in src/, in a test file outside tests/fixtures or in a tools/*.py file that spells the earlier test seam prefix instead of MOAI_TEST_<NAME> (SPEC-20261121-moai-name slice 3, SPEC-20261124-test-seams-release)"
+    },
+    {
+      "id": "test-seams-read-only-in-debug-builds",
+      "always": true,
+      "tests": [
+        "tests/state_folder_literal_scan.rs::the_test_seams_are_read_only_in_debug_builds"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test state_folder_literal_scan the_test_seams_are_read_only_in_debug_builds"
+      ],
+      "rules": [
+        "tests/state_folder_literal_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/lane_registry.rs"
+        },
+        {
+          "prefix": "src/session.rs"
+        },
+        {
+          "prefix": "src/launcher_init.rs"
+        }
+      ],
+      "rejects": "a read of MOAI_TEST_SESSION_REGISTRY_HOLD_MS, MOAI_TEST_AGENT_SEQ_HOLD_MS, MOAI_TEST_INIT_HOLD_MS or MOAI_TEST_INIT_FAIL_AFTER_PROFILE that is not directly under #[cfg(debug_assertions)], so a release build would read a test-only seam (SPEC-20261124-test-seams-release)"
+    },
+    {
+      "id": "include-str-card-generated-scope",
+      "always": true,
+      "tests": [
+        "tests/card/card_generated_scope.rs (all)"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_generated_scope::"
+      ],
+      "rules": [
+        "tests/card/card_generated_scope.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/ledger/reservation.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/card/card_generated_scope.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-check-affected-rerun",
+      "always": true,
+      "tests": [
+        "tests/check_affected_rerun.rs (all)"
+      ],
+      "test_targets": [
+        "check_affected_rerun"
+      ],
+      "rules": [
+        "tests/check_affected_rerun.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        }
+      ],
+      "rejects": "a change to .gitignore that tests/check_affected_rerun.rs reads with include_str! that the test did not re-run on the merge tree (card C-590)"
+    },
+    {
+      "id": "include-str-flaky-followups",
+      "always": true,
+      "tests": [
+        "tests/flaky_followups.rs (all)"
+      ],
+      "test_targets": [
+        "flaky_followups"
+      ],
+      "rules": [
+        "tests/flaky_followups.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/run.md"
+        },
+        {
+          "prefix": "skills/moai/references/internal/check-rules.md"
+        }
+      ],
+      "rejects": "a change to a file that tests/flaky_followups.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-secret-deny-routes",
+      "always": true,
+      "tests": [
+        "tests/secret_deny_cli.rs (all)"
+      ],
+      "test_targets": [
+        "secret_deny_cli"
+      ],
+      "rules": [
+        "tests/secret_deny_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/project.md"
+        },
+        {
+          "prefix": "skills/moai/workflows/update.md"
+        }
+      ],
+      "rejects": "a change to a file that tests/secret_deny_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261122-secret-file-deny-rules)"
+    },
+    {
+      "id": "no-tracked-reports",
+      "always": true,
+      "tests": [
+        "tests/reports_untracked.rs (all)"
+      ],
+      "test_targets": [
+        "reports_untracked"
+      ],
+      "rules": [
+        "tests/reports_untracked.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": ".moai-cli/reports/"
+        },
+        {
+          "prefix": ".moai/reports/"
+        }
+      ],
+      "rejects": "a tracked file under a reports folder of .moai-cli/ or .moai/, or a .gitignore that no longer hides them (SPEC-20261121-project-state-move REQ-11, REQ-12)"
+    },
+    {
+      "id": "include-str-gitignore-block-cli",
+      "always": true,
+      "tests": [
+        "tests/gitignore_block_cli.rs (all)"
+      ],
+      "test_targets": [
+        "gitignore_block_cli"
+      ],
+      "rules": [
+        "tests/gitignore_block_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        }
+      ],
+      "rejects": "a change to a file that tests/gitignore_block_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-test-git-path",
+      "always": true,
+      "tests": [
+        "tests/test_git_path.rs (all)"
+      ],
+      "test_targets": [
+        "test_git_path"
+      ],
+      "rules": [
+        "tests/test_git_path.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/test_git_path.sh"
+        }
+      ],
+      "rejects": "a change to tools/test_git_path.sh that tests/test_git_path.rs reads with include_str! that the test did not re-run on the merge tree (card C-870)"
+    },
+    {
+      "id": "text-pin-gitignore-launcher-auto-init",
+      "always": true,
+      "tests": [
+        "tests/launcher_auto_init.rs (all)"
+      ],
+      "test_targets": [
+        "launcher_auto_init"
+      ],
+      "rules": [
+        "tests/launcher_auto_init.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        }
+      ],
+      "rejects": "a change to .gitignore that tests/launcher_auto_init.rs reads as the repository's own text pin for the generated rule and did not re-run on the merge tree (SPEC-20261203-project-hooks-default)"
+    },
+    {
+      "id": "include-str-go-state-classes-cli",
+      "always": true,
+      "tests": [
+        "tests/go_state_classes_cli.rs (all)"
+      ],
+      "test_targets": [
+        "go_state_classes_cli"
+      ],
+      "rules": [
+        "tests/go_state_classes_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/update.md"
+        }
+      ],
+      "rejects": "a change to a file that tests/go_state_classes_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-green-test-lock",
+      "always": true,
+      "tests": [
+        "tests/green_test_lock.rs (all)"
+      ],
+      "test_targets": [
+        "green_test_lock"
+      ],
+      "rules": [
+        "tests/green_test_lock.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".moai-cli/project.yaml"
+        },
+        {
+          "prefix": "src/project_detect.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/green_test_lock.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-heavy-slot-cli",
+      "always": true,
+      "tests": [
+        "tests/heavy_slot_cli.rs (all)"
+      ],
+      "test_targets": [
+        "heavy_slot_cli"
+      ],
+      "rules": [
+        "tests/heavy_slot_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/heavy_slot.rs"
+        },
+        {
+          "prefix": "skills/moai/references/internal/build-slots.md"
+        }
+      ],
+      "rejects": "a change to src/heavy_slot.rs (its module documentation) or to build-slots.md, which tests/heavy_slot_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261125-heavy-slot-release-on-exit)"
+    },
+    {
+      "id": "include-str-hook-entry-cli",
+      "always": true,
+      "tests": [
+        "tests/hook_entry_cli.rs (all)"
+      ],
+      "test_targets": [
+        "hook_entry_cli"
+      ],
+      "rules": [
+        "tests/hook_entry_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/hook_entry.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/hook_entry_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-hook-session-start-cli",
+      "always": true,
+      "tests": [
+        "tests/hook_session_start_cli.rs (all)"
+      ],
+      "test_targets": [
+        "hook_session_start_cli"
+      ],
+      "rules": [
+        "tests/hook_session_start_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/hook_entry.rs"
+        },
+        {
+          "prefix": "src/hook_session_start.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/hook_session_start_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-host-connector",
+      "always": true,
+      "tests": [
+        "tests/host_connector.rs (all)"
+      ],
+      "test_targets": [
+        "host_connector"
+      ],
+      "rules": [
+        "tests/host_connector.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/forge/connector.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/host_connector.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-project-applied-table",
+      "always": true,
+      "tests": [
+        "tests/project_applied_table.rs (all)"
+      ],
+      "test_targets": [
+        "project_applied_table"
+      ],
+      "rules": [
+        "tests/project_applied_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/project.md"
+        }
+      ],
+      "rejects": "a change to a file that tests/project_applied_table.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-project-detect-cli",
+      "always": true,
+      "tests": [
+        "tests/project_detect_cli.rs (all)"
+      ],
+      "test_targets": [
+        "project_detect_cli"
+      ],
+      "rules": [
+        "tests/project_detect_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/project.md"
+        }
+      ],
+      "rejects": "a change to a file that tests/project_detect_cli.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-statusline-numbers-only",
+      "always": true,
+      "tests": [
+        "tests/statusline_numbers_only.rs (all)"
+      ],
+      "test_targets": [
+        "statusline_numbers_only"
+      ],
+      "rules": [
+        "tests/statusline_numbers_only.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/statusline/render.rs"
+        },
+        {
+          "prefix": "src/statusline/segments.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/statusline_numbers_only.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "include-str-statusline-tag-order",
+      "always": true,
+      "tests": [
+        "tests/statusline_tag_order.rs (all)"
+      ],
+      "test_targets": [
+        "statusline_tag_order"
+      ],
+      "rules": [
+        "tests/statusline_tag_order.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/statusline/render.rs"
+        },
+        {
+          "prefix": "src/statusline/state.rs"
+        }
+      ],
+      "rejects": "a change to a file that tests/statusline_tag_order.rs reads with include_str! that the test did not re-run on the merge tree (SPEC-20261123-land-repo-scans)"
+    },
+    {
+      "id": "reads-docs",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "bundle_body_cli",
+        "bundle_build_cli",
+        "bundle_verify_cli",
+        "check_affected_modes_cli",
+        "check_pipeline_config",
+        "cli_text_citations",
+        "hot_file_ops_merge",
+        "improve_note_cli",
+        "improve_plan_cli",
+        "integration_guard_install",
+        "integration_guard_repoint",
+        "key_names_cli",
+        "lane_next_rules",
+        "lane_run_cli",
+        "launcher_retire_role_flags",
+        "launcher_role_flags",
+        "launcher_settings_receipt",
+        "manifest_merge_driver_cli",
+        "next_flow_skill_scan",
+        "ops_table_gen_cli",
+        "product_cli",
+        "project_layer_follow_ups",
+        "repo_claude_md",
+        "repo_scans_cli",
+        "repo_scans_table",
+        "repo_small_mismatches",
+        "report_rules_core",
+        "retired_host_words",
+        "sdd_guidance",
+        "skill_references_scan",
+        "skill_text_fixtures",
+        "spec_approval_digest",
+        "worktree_place_cli"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_criterion_add_cli:: -- card_finish_cli:: card_guard_cli:: card_line_lease_cli:: card_ready_leftovers_cli:: card_scope_widen_cli:: card_timeline_cli:: decision_append_cli:: followup_per_spec_rules:: recurring_problems_rule::"
+      ],
+      "rules": [
+        "tests/bundle_body_cli.rs",
+        "tests/bundle_build_cli.rs",
+        "tests/bundle_verify_cli.rs",
+        "tests/card/card_criterion_add_cli.rs",
+        "tests/card/card_finish_cli.rs",
+        "tests/card/card_guard_cli.rs",
+        "tests/card/card_line_lease_cli.rs",
+        "tests/card/card_ready_leftovers_cli.rs",
+        "tests/card/card_scope_widen_cli.rs",
+        "tests/card/card_timeline_cli.rs",
+        "tests/check_affected_modes_cli.rs",
+        "tests/check_pipeline_config.rs",
+        "tests/cli_text_citations.rs",
+        "tests/card/decision_append_cli.rs",
+        "tests/card/followup_per_spec_rules.rs",
+        "tests/hot_file_ops_merge.rs",
+        "tests/improve_note_cli.rs",
+        "tests/improve_plan_cli.rs",
+        "tests/key_names_cli.rs",
+        "tests/integration_guard_install.rs",
+        "tests/integration_guard_repoint.rs",
+        "tests/lane_next_rules.rs",
+        "tests/lane_run_cli.rs",
+        "tests/launcher_retire_role_flags.rs",
+        "tests/launcher_role_flags.rs",
+        "tests/launcher_settings_receipt.rs",
+        "tests/manifest_merge_driver_cli.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/ops_table_gen_cli.rs",
+        "tests/product_cli.rs",
+        "tests/project_layer_follow_ups.rs",
+        "tests/card/recurring_problems_rule.rs",
+        "tests/repo_claude_md.rs",
+        "tests/repo_scans_cli.rs",
+        "tests/repo_small_mismatches.rs",
+        "tests/report_rules_core.rs",
+        "tests/retired_host_words.rs",
+        "tests/sdd_guidance.rs",
+        "tests/skill_references_scan.rs",
+        "tests/skill_text_fixtures.rs",
+        "tests/spec_approval_digest.rs",
+        "tests/worktree_place_cli.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "docs-site/src/content/docs/setup/keys-and-models.md"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-gitignore-block-cli",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "gitignore_block_cli",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "src/agents.rs",
+        "src/state_root.rs",
+        "tests/gitignore_block_cli.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".moai/evals/audit/cases-tuning.json"
+        },
+        {
+          "prefix": "src/"
+        }
+      ],
+      "rejects": "a change under src/ that tests/gitignore_block_cli.rs reads at run time to find the state paths the sources spell, that the test did not re-run on the merge tree (SPEC-20261127-state-kept-narrowing REQ-7)"
+    },
+    {
+      "id": "reads-moai-state",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "codex_question_tool",
+        "eval_cli",
+        "git_hooks_cli",
+        "home_style_ownership_cli",
+        "ops_table_gen_cli",
+        "product_cli",
+        "profile_apply_engine",
+        "project_flow_closing",
+        "project_harness_namespace",
+        "project_layer_follow_ups",
+        "repo_claude_md",
+        "repo_scans_table",
+        "retired_hosts_layer",
+        "skill_entry_order",
+        "spec_cli",
+        "switch_script_v2",
+        "update_switch_cli",
+        "update_switch_layer",
+        "worktree_cli"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_finish_cli:: -- card_guard_cli:: recurring_problems_rule::"
+      ],
+      "rules": [
+        "tests/card/card_finish_cli.rs",
+        "tests/card/card_guard_cli.rs",
+        "tests/codex_question_tool.rs",
+        "tests/eval_cli.rs",
+        "tests/git_hooks_cli.rs",
+        "tests/home_style_ownership_cli.rs",
+        "tests/ops_table_gen_cli.rs",
+        "tests/product_cli.rs",
+        "tests/profile_apply_engine.rs",
+        "tests/project_flow_closing.rs",
+        "tests/project_layer_follow_ups.rs",
+        "tests/card/recurring_problems_rule.rs",
+        "tests/repo_claude_md.rs",
+        "tests/retired_hosts_layer.rs",
+        "tests/skill_entry_order.rs",
+        "tests/spec_cli.rs",
+        "tests/switch_script_v2.rs",
+        "tests/update_switch_cli.rs",
+        "tests/update_switch_layer.rs",
+        "tests/worktree_cli.rs",
+        "tests/project_harness_namespace.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".moai-cli/manifests"
+        },
+        {
+          "prefix": ".moai-cli/project.yaml"
+        },
+        {
+          "prefix": ".moai/evals"
+        },
+        {
+          "prefix": ".moai/project.yaml"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261118-codex-question-tool/research.md"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261119-sorted-registration/research.md"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261119-switch-script-v2/preview"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261119-switch-script-v2/spec.md"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261121-go-path-removal/spec.md"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261121-remove-codex-project-layer/spec.md"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261123-claude-md-rewrite"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261125-skill-entry-order/spec.md"
+        },
+        {
+          "prefix": ".moai/specs/SPEC-20261126-project-harness-namespace/research.md"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-root-files",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/windows_build_config.rs::gitattributes_lf_default_before_bundle_pack_bytes"
+      ],
+      "test_targets": [
+        "ac_command_lint",
+        "agents_choices_step_cli",
+        "atlas_query_cli",
+        "bin_test_once",
+        "boundary_repro",
+        "bundle_body_cli",
+        "bundle_build_cli",
+        "bundle_verify_cli",
+        "cargo_env_developer_dir",
+        "check_affected_test_phases",
+        "check_pipeline_config",
+        "claude_md_home_cli",
+        "claude_python_adapter_removed",
+        "docs_installer_paths",
+        "e2e_temp_home_cli",
+        "eval_cli",
+        "heavy_slot_cli",
+        "home_style_ownership_cli",
+        "host_small_fixes_cli",
+        "improve_plan_cli",
+        "key_names_cli",
+        "lane_completion_handshake",
+        "lane_next_rules",
+        "launcher_retire_role_flags",
+        "manifest_merge_driver_cli",
+        "product_cli",
+        "profile_apply_engine",
+        "profile_debug_info",
+        "project_flow_closing",
+        "project_lsp_plugins_cli",
+        "protected_paths_one_list",
+        "repo_claude_md",
+        "repo_scans_table",
+        "repo_small_mismatches",
+        "review_checklist_cli",
+        "review_md_repo",
+        "run_verify",
+        "source_manifest_facts",
+        "spawn_cap_test",
+        "spec_branch_name_first",
+        "test_home_guard",
+        "update_hooks_cli",
+        "windows_build_config",
+        "worktree_cli",
+        "worktree_include_copy",
+        "worktree_report"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_generated_scope:: -- followup_per_spec_rules:: recurring_problems_rule:: release_branch_version::",
+        "cargo test --offline --locked --test key_names_cli the_keys_docs_describe_the_key_commands",
+        "cargo test --offline --locked --test windows_build_config gitattributes_lf_default_before_bundle_pack_bytes"
+      ],
+      "rules": [
+        "tests/ac_command_lint.rs",
+        "tests/agents_choices_step_cli.rs",
+        "tests/atlas_query_cli.rs",
+        "tests/bin_test_once.rs",
+        "tests/boundary_repro.rs",
+        "tests/bundle_body_cli.rs",
+        "tests/bundle_build_cli.rs",
+        "tests/bundle_verify_cli.rs",
+        "tests/card/card_generated_scope.rs",
+        "tests/cargo_env_developer_dir.rs",
+        "tests/check_affected_test_phases.rs",
+        "tests/check_pipeline_config.rs",
+        "tests/claude_md_home_cli.rs",
+        "tests/claude_python_adapter_removed.rs",
+        "tests/docs_installer_paths.rs",
+        "tests/e2e_temp_home_cli.rs",
+        "tests/eval_cli.rs",
+        "tests/heavy_slot_cli.rs",
+        "tests/home_style_ownership_cli.rs",
+        "tests/card/followup_per_spec_rules.rs",
+        "tests/host_small_fixes_cli.rs",
+        "tests/improve_plan_cli.rs",
+        "tests/key_names_cli.rs",
+        "tests/lane_completion_handshake.rs",
+        "tests/lane_next_rules.rs",
+        "tests/launcher_retire_role_flags.rs",
+        "tests/manifest_merge_driver_cli.rs",
+        "tests/product_cli.rs",
+        "tests/profile_apply_engine.rs",
+        "tests/profile_debug_info.rs",
+        "tests/project_flow_closing.rs",
+        "tests/project_lsp_plugins_cli.rs",
+        "tests/protected_paths_one_list.rs",
+        "tests/card/recurring_problems_rule.rs",
+        "tests/card/release_branch_version.rs",
+        "tests/repo_claude_md.rs",
+        "tests/repo_small_mismatches.rs",
+        "tests/review_checklist_cli.rs",
+        "tests/review_md_repo.rs",
+        "tests/run_verify.rs",
+        "tests/source_manifest_facts.rs",
+        "tests/spawn_cap_test.rs",
+        "tests/spec_branch_name_first.rs",
+        "tests/test_home_guard.rs",
+        "tests/update_hooks_cli.rs",
+        "tests/worktree_cli.rs",
+        "tests/worktree_include_copy.rs",
+        "tests/worktree_report.rs",
+        "tests/repo_scans_table.rs",
+        "tests/windows_build_config.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".cargo/config.toml"
+        },
+        {
+          "prefix": ".config/nextest.toml"
+        },
+        {
+          "prefix": ".gitattributes"
+        },
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": ".worktreeinclude"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "Cargo.lock"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "LICENSE"
+        },
+        {
+          "prefix": "README.ja.md"
+        },
+        {
+          "prefix": "README.ko.md"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "README.zh.md"
+        },
+        {
+          "prefix": "REVIEW.md"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-shipped-files",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "agent_delegation_text",
+        "agents_choices_step_cli",
+        "audit_gate_cli",
+        "base_agent_contract",
+        "bin_names_signature_cli",
+        "bundle_user_assets_cli",
+        "claude_python_adapter_removed",
+        "docs_installer_paths",
+        "git_hooks_cli",
+        "html_report_skill",
+        "install_archive_cli",
+        "integration_guard_install",
+        "launcher_reads_models",
+        "launcher_retire_role_flags",
+        "next_flow_skill_scan",
+        "omp_launcher_removed",
+        "optional_browser_refs_cli",
+        "orca_optional_3005",
+        "product_cli",
+        "protected_paths_one_list",
+        "repo_claude_md",
+        "repo_scans_table",
+        "retired_host_words",
+        "sdd_guidance",
+        "self_install_cli",
+        "self_package_cli",
+        "skill_references_scan",
+        "style_banner_scan",
+        "worktree_report"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_cli:: -- github_product_templates:: github_repo_settings:: github_workflow_rules:: labels_check:: labels_sync:: release_branch_version:: release_ci_v4:: release_pr_three_os:: release_suite:: trailer_check_cli:: trailer_paragraph_guard_cli:: verified_trailer_in_use_cli::"
+      ],
+      "rules": [
+        "tests/agent_delegation_text.rs",
+        "tests/agents_choices_step_cli.rs",
+        "tests/audit_gate_cli.rs",
+        "tests/base_agent_contract.rs",
+        "tests/bin_names_signature_cli.rs",
+        "tests/bundle_user_assets_cli.rs",
+        "tests/claude_python_adapter_removed.rs",
+        "tests/docs_installer_paths.rs",
+        "tests/git_hooks_cli.rs",
+        "tests/html_report_skill.rs",
+        "tests/install_archive_cli.rs",
+        "tests/integration_guard_install.rs",
+        "tests/card/github_cli.rs",
+        "tests/card/github_product_templates.rs",
+        "tests/card/github_repo_settings.rs",
+        "tests/card/github_workflow_rules.rs",
+        "tests/card/labels_check.rs",
+        "tests/card/labels_sync.rs",
+        "tests/launcher_reads_models.rs",
+        "tests/launcher_retire_role_flags.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/omp_launcher_removed.rs",
+        "tests/optional_browser_refs_cli.rs",
+        "tests/orca_optional_3005.rs",
+        "tests/product_cli.rs",
+        "tests/protected_paths_one_list.rs",
+        "tests/card/release_branch_version.rs",
+        "tests/card/release_ci_v4.rs",
+        "tests/card/release_pr_three_os.rs",
+        "tests/card/release_suite.rs",
+        "tests/repo_claude_md.rs",
+        "tests/retired_host_words.rs",
+        "tests/sdd_guidance.rs",
+        "tests/self_install_cli.rs",
+        "tests/self_package_cli.rs",
+        "tests/skill_references_scan.rs",
+        "tests/style_banner_scan.rs",
+        "tests/card/trailer_check_cli.rs",
+        "tests/card/trailer_paragraph_guard_cli.rs",
+        "tests/card/verified_trailer_in_use_cli.rs",
+        "tests/worktree_report.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/ISSUE_TEMPLATE"
+        },
+        {
+          "prefix": ".github/moai"
+        },
+        {
+          "prefix": ".github/pull_request_template.md"
+        },
+        {
+          "prefix": ".github/workflows"
+        },
+        {
+          "prefix": "agents/audit.md"
+        },
+        {
+          "prefix": "agents/docs.md"
+        },
+        {
+          "prefix": "agents/impl.md"
+        },
+        {
+          "prefix": "agents/research.md"
+        },
+        {
+          "prefix": "install/README.md"
+        },
+        {
+          "prefix": "install/commit-msg"
+        },
+        {
+          "prefix": "install/git-hooks/reference-transaction"
+        },
+        {
+          "prefix": "install/install.ps1"
+        },
+        {
+          "prefix": "install/install.sh"
+        },
+        {
+          "prefix": "schemas/protocol/v1"
+        },
+        {
+          "prefix": "schemas/worktree-report.schema.json"
+        },
+        {
+          "prefix": "templates/bundle-packs"
+        },
+        {
+          "prefix": "templates/claude/output-styles"
+        },
+        {
+          "prefix": "templates/github"
+        },
+        {
+          "prefix": "templates/spec/full.md"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-skills",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/home_routing_rules.rs::a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan",
+        "tests/spec_cli.rs::the_interview_hint_names_the_accepted_arrow_form"
+      ],
+      "test_targets": [
+        "agent_defs_package",
+        "agent_delegation_text",
+        "agents_flat_ownership",
+        "agents_home_cli",
+        "audit_scratch_rule",
+        "audit_text_facts",
+        "base_agent_contract",
+        "base_agents_discovery_record",
+        "base_agents_nested",
+        "bin_names_signature_cli",
+        "build_number_texts",
+        "bundle_body_cli",
+        "bundle_build_cli",
+        "bundle_verify_cli",
+        "claude_code_cli",
+        "claude_md_home_cli",
+        "code_atlas_reference",
+        "codex_home_update_removed",
+        "codex_question_tool",
+        "core_rules_2876",
+        "desktop_folder_rules_cli",
+        "destructive_ops_guidance",
+        "e2e_host_fixture",
+        "e2e_temp_home_cli",
+        "exe_link_cli",
+        "flow_name_scan",
+        "gate_collect",
+        "generation_request_record",
+        "generic_flow_questions",
+        "go_local_reference_cli",
+        "go_mcp_cli",
+        "home_retire_cli",
+        "home_routing_cli",
+        "home_routing_rules",
+        "home_style_cli",
+        "home_style_ownership_cli",
+        "home_write_cli",
+        "host_home_cli",
+        "html_report_skill",
+        "interview_nextflow_checks",
+        "lane_completion_handshake",
+        "lane_limit_resume_cli",
+        "lane_next_rules",
+        "lane_rules_2401",
+        "lane_rules_2836",
+        "lane_rules_2879",
+        "lane_run_cli",
+        "lane_team_names",
+        "leader_route",
+        "manifest_merge_driver_cli",
+        "mode_cards_53",
+        "mode_workflow_steps",
+        "models_revert_cli",
+        "next_flow_skill_scan",
+        "orca_alignment",
+        "orca_claude_config_dir",
+        "orca_optional_3005",
+        "participation_cli",
+        "plan_output_sections",
+        "product_cli",
+        "project_ci_interview_skill",
+        "project_decide_model",
+        "project_flow_closing",
+        "project_harness_label",
+        "project_harness_namespace",
+        "project_harness_step",
+        "project_interview_minimal",
+        "project_lsp_plugins_cli",
+        "project_next_flow_setup",
+        "project_preview_order",
+        "project_worktree_move_choice",
+        "protected_paths_one_list",
+        "question_bank_hosts",
+        "question_route_window",
+        "repo_claude_md",
+        "repo_scans_cli",
+        "repo_scans_table",
+        "repo_small_mismatches",
+        "report_rules_core",
+        "retired_hosts_layer",
+        "revert_twice_cli",
+        "review_check_cli",
+        "review_checklist_cli",
+        "run_sync_text",
+        "sdd_guidance",
+        "self_audit_cli",
+        "self_install_cli",
+        "self_package_cli",
+        "skill_entry_order",
+        "skill_generalization_scan",
+        "skill_references_scan",
+        "skill_structure",
+        "skill_text_fixtures",
+        "source_manifest_facts",
+        "spec_approval_digest",
+        "spec_branch_name_first",
+        "spec_cli",
+        "style_banner_scan",
+        "test_isolation_rules",
+        "test_weakening",
+        "ui_korean_terminal_cli",
+        "ui_summary_terminal_cli",
+        "update_adopt_cli",
+        "update_always_asks",
+        "update_cleanup_cli",
+        "update_closing_commit",
+        "update_conflict_baseline_cli",
+        "update_conflict_replace_cli",
+        "update_flat_agents_tty",
+        "update_git_hooks_cli",
+        "update_headver",
+        "update_home_layer_cli",
+        "update_hooks_cli",
+        "update_keys_cli",
+        "update_route",
+        "update_run_receipt_cli",
+        "update_screen_words_cli",
+        "update_switch_cli",
+        "update_user_layer_cli",
+        "versioning_release_texts",
+        "workflow_size_budget",
+        "worktree_include_guard",
+        "worktree_new_cli",
+        "worktree_place_cli"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_generated_scope:: -- card_ready_leftovers_cli:: card_hold_gate_cli:: card_leader_release_cli:: card_rescue_skill_text:: claim_verify_flags_2838:: followup_per_spec_rules:: trailer_paragraph_guard_cli::",
+        "cargo test --offline --locked --test home_routing_rules a_held_flow_behind_a_linked_config_folder_stays_held_in_the_plan",
+        "cargo test --offline --locked --test spec_cli the_interview_hint_names_the_accepted_arrow_form",
+        "cargo test --offline --locked --test self_package_cli embedded_package_digest_equals_source_tree"
+      ],
+      "rules": [
+        "tests/agent_defs_package.rs",
+        "tests/agent_delegation_text.rs",
+        "tests/run_sync_text.rs",
+        "tests/agents_flat_ownership.rs",
+        "tests/agents_home_cli.rs",
+        "tests/audit_scratch_rule.rs",
+        "tests/audit_text_facts.rs",
+        "tests/base_agent_contract.rs",
+        "tests/base_agents_discovery_record.rs",
+        "tests/card/card_hold_gate_cli.rs",
+        "tests/card/card_leader_release_cli.rs",
+        "tests/card/card_rescue_skill_text.rs",
+        "tests/base_agents_nested.rs",
+        "tests/bin_names_signature_cli.rs",
+        "tests/bundle_body_cli.rs",
+        "tests/bundle_build_cli.rs",
+        "tests/bundle_verify_cli.rs",
+        "tests/card/card_generated_scope.rs",
+        "tests/card/card_ready_leftovers_cli.rs",
+        "tests/card/claim_verify_flags_2838.rs",
+        "tests/claude_md_home_cli.rs",
+        "tests/code_atlas_reference.rs",
+        "tests/codex_home_update_removed.rs",
+        "tests/codex_question_tool.rs",
+        "tests/core_rules_2876.rs",
+        "tests/desktop_folder_rules_cli.rs",
+        "tests/destructive_ops_guidance.rs",
+        "tests/e2e_host_fixture.rs",
+        "tests/e2e_temp_home_cli.rs",
+        "tests/exe_link_cli.rs",
+        "tests/card/followup_per_spec_rules.rs",
+        "tests/gate_collect.rs",
+        "tests/flow_name_scan.rs",
+        "tests/generation_request_record.rs",
+        "tests/generic_flow_questions.rs",
+        "tests/interview_nextflow_checks.rs",
+        "tests/go_local_reference_cli.rs",
+        "tests/go_mcp_cli.rs",
+        "tests/home_retire_cli.rs",
+        "tests/home_routing_cli.rs",
+        "tests/home_style_cli.rs",
+        "tests/home_style_ownership_cli.rs",
+        "tests/home_write_cli.rs",
+        "tests/host_home_cli.rs",
+        "tests/html_report_skill.rs",
+        "tests/lane_completion_handshake.rs",
+        "tests/lane_limit_resume_cli.rs",
+        "tests/lane_next_rules.rs",
+        "tests/lane_rules_2401.rs",
+        "tests/lane_rules_2836.rs",
+        "tests/lane_rules_2879.rs",
+        "tests/lane_run_cli.rs",
+        "tests/lane_team_names.rs",
+        "tests/leader_route.rs",
+        "tests/manifest_merge_driver_cli.rs",
+        "tests/mode_cards_53.rs",
+        "tests/mode_workflow_steps.rs",
+        "tests/models_revert_cli.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/orca_alignment.rs",
+        "tests/orca_claude_config_dir.rs",
+        "tests/orca_optional_3005.rs",
+        "tests/plan_output_sections.rs",
+        "tests/product_cli.rs",
+        "tests/project_ci_interview_skill.rs",
+        "tests/project_decide_model.rs",
+        "tests/project_flow_closing.rs",
+        "tests/project_harness_label.rs",
+        "tests/project_harness_step.rs",
+        "tests/project_interview_minimal.rs",
+        "tests/project_lsp_plugins_cli.rs",
+        "tests/project_next_flow_setup.rs",
+        "tests/project_preview_order.rs",
+        "tests/project_worktree_move_choice.rs",
+        "tests/protected_paths_one_list.rs",
+        "tests/question_bank_hosts.rs",
+        "tests/question_route_window.rs",
+        "tests/repo_claude_md.rs",
+        "tests/repo_scans_cli.rs",
+        "tests/repo_small_mismatches.rs",
+        "tests/report_rules_core.rs",
+        "tests/retired_hosts_layer.rs",
+        "tests/revert_twice_cli.rs",
+        "tests/review_check_cli.rs",
+        "tests/review_checklist_cli.rs",
+        "tests/sdd_guidance.rs",
+        "tests/self_audit_cli.rs",
+        "tests/self_install_cli.rs",
+        "tests/self_package_cli.rs",
+        "tests/skill_entry_order.rs",
+        "tests/skill_references_scan.rs",
+        "tests/skill_text_fixtures.rs",
+        "tests/skill_structure.rs",
+        "tests/source_manifest_facts.rs",
+        "tests/spec_approval_digest.rs",
+        "tests/spec_branch_name_first.rs",
+        "tests/style_banner_scan.rs",
+        "tests/test_isolation_rules.rs",
+        "tests/card/trailer_paragraph_guard_cli.rs",
+        "tests/test_weakening.rs",
+        "tests/ui_korean_terminal_cli.rs",
+        "tests/ui_summary_terminal_cli.rs",
+        "tests/update_adopt_cli.rs",
+        "tests/update_always_asks.rs",
+        "tests/update_cleanup_cli.rs",
+        "tests/update_closing_commit.rs",
+        "tests/update_conflict_baseline_cli.rs",
+        "tests/update_conflict_replace_cli.rs",
+        "tests/update_flat_agents_tty.rs",
+        "tests/update_git_hooks_cli.rs",
+        "tests/update_headver.rs",
+        "tests/update_home_layer_cli.rs",
+        "tests/update_hooks_cli.rs",
+        "tests/update_keys_cli.rs",
+        "tests/update_route.rs",
+        "tests/update_switch_cli.rs",
+        "tests/update_user_layer_cli.rs",
+        "tests/update_run_receipt_cli.rs",
+        "tests/update_screen_words_cli.rs",
+        "tests/workflow_size_budget.rs",
+        "tests/worktree_include_guard.rs",
+        "tests/worktree_new_cli.rs",
+        "tests/build_number_texts.rs",
+        "tests/skill_generalization_scan.rs",
+        "tests/versioning_release_texts.rs",
+        "tests/project_harness_namespace.rs",
+        "tests/worktree_place_cli.rs",
+        "tests/repo_scans_table.rs",
+        "tests/claude_code_cli.rs",
+        "tests/home_routing_rules.rs",
+        "tests/spec_cli.rs",
+        "tests/participation_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "agents/plan.md"
+        },
+        {
+          "prefix": "agents/audit.md"
+        },
+        {
+          "prefix": "skills/moai"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-improve-workflow",
+      "always": true,
+      "tests": [
+        "tests/improve_apply_cli.rs::the_workflow_names_commands_that_exist"
+      ],
+      "test_targets": [
+        "improve_apply_cli",
+        "next_flow_skill_scan",
+        "repo_scans_table",
+        "source_manifest_facts"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test improve_apply_cli the_workflow_names_commands_that_exist"
+      ],
+      "rules": [
+        "tests/improve_apply_cli.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/source_manifest_facts.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "skills/moai/workflows/improve.md"
+        },
+        {
+          "prefix": "skills/moai/references/routes.json"
+        }
+      ],
+      "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
+    },
+    {
+      "id": "product-version-labels",
+      "always": true,
+      "tests": [
+        "tests/docs_scans.rs::current_product_text_carries_no_rc_label"
+      ],
+      "test_targets": [
+        "docs_scans"
+      ],
+      "rules": [
+        "tests/docs_scans.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/moai/README.md"
+        },
+        {
+          "prefix": ".moai/project.yaml"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "skills/moai/references/internal/versioning.md"
+        },
+        {
+          "prefix": "templates/github/manifest.json"
+        }
+      ],
+      "rejects": "a change to a text that names the current product that the version label check did not re-run on the changed tree (SPEC-20261208-package-version-v4)"
+    },
+    {
+      "id": "reads-src",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "agent_defs_package",
+        "atlas_query_cli",
+        "check_affected_modes_cli",
+        "check_affected_selection",
+        "cli_text_citations",
+        "codex_home_update_removed",
+        "e2e_temp_home_cli",
+        "gate_collect",
+        "generic_flow_questions",
+        "git_hooks_cli",
+        "help_text_names_moai",
+        "home_isolation_scan",
+        "hook_bash_boundary_cli",
+        "hook_write_boundary_cli",
+        "hot_file_ops_merge",
+        "next_flow_skill_scan",
+        "orca_optional_3005",
+        "product_cli",
+        "profile_apply_engine",
+        "project_harness_label",
+        "project_layer_follow_ups",
+        "project_next_flow_setup",
+        "project_preview_order",
+        "project_worktree_move_choice",
+        "repo_scans_cli",
+        "repo_scans_table",
+        "retired_host_words",
+        "retired_hosts_layer",
+        "review_names_floor",
+        "style_banner_scan",
+        "test_weakening",
+        "worktree_cli",
+        "worktree_place_cli"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card board_bundle_link_cli:: -- ledger_recover::"
+      ],
+      "rules": [
+        "tests/agent_defs_package.rs",
+        "tests/atlas_query_cli.rs",
+        "tests/card/board_bundle_link_cli.rs",
+        "tests/check_affected_modes_cli.rs",
+        "tests/check_affected_selection.rs",
+        "tests/cli_text_citations.rs",
+        "tests/codex_home_update_removed.rs",
+        "tests/e2e_temp_home_cli.rs",
+        "tests/gate_collect.rs",
+        "tests/generic_flow_questions.rs",
+        "tests/git_hooks_cli.rs",
+        "tests/help_text_names_moai.rs",
+        "tests/home_isolation_scan.rs",
+        "tests/hook_bash_boundary_cli.rs",
+        "tests/hook_write_boundary_cli.rs",
+        "tests/hot_file_ops_merge.rs",
+        "tests/card/ledger_recover.rs",
+        "tests/next_flow_skill_scan.rs",
+        "tests/orca_optional_3005.rs",
+        "tests/product_cli.rs",
+        "tests/profile_apply_engine.rs",
+        "tests/project_harness_label.rs",
+        "tests/project_layer_follow_ups.rs",
+        "tests/project_next_flow_setup.rs",
+        "tests/project_preview_order.rs",
+        "tests/project_worktree_move_choice.rs",
+        "tests/repo_scans_cli.rs",
+        "tests/retired_host_words.rs",
+        "tests/retired_hosts_layer.rs",
+        "tests/review_names_floor.rs",
+        "tests/test_weakening.rs",
+        "tests/worktree_cli.rs",
+        "tests/style_banner_scan.rs",
+        "tests/worktree_place_cli.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/agent_install.rs"
+        },
+        {
+          "prefix": "src/agents.rs"
+        },
+        {
+          "prefix": "src/apply.rs"
+        },
+        {
+          "prefix": "src/archive.rs"
+        },
+        {
+          "prefix": "src/audit_clone.rs"
+        },
+        {
+          "prefix": "src/board/link.rs"
+        },
+        {
+          "prefix": "src/bundle.rs"
+        },
+        {
+          "prefix": "src/check_affected.rs"
+        },
+        {
+          "prefix": "src/claim.rs"
+        },
+        {
+          "prefix": "src/claim_timeout.rs"
+        },
+        {
+          "prefix": "src/claim_verify.rs"
+        },
+        {
+          "prefix": "src/claude.rs"
+        },
+        {
+          "prefix": "src/claude_settings_merge.rs"
+        },
+        {
+          "prefix": "src/code_refs.rs"
+        },
+        {
+          "prefix": "src/contract.rs"
+        },
+        {
+          "prefix": "src/decision.rs"
+        },
+        {
+          "prefix": "src/decision_log.rs"
+        },
+        {
+          "prefix": "src/flake_record.rs"
+        },
+        {
+          "prefix": "src/forge/audit_status.rs"
+        },
+        {
+          "prefix": "src/forge/report.rs"
+        },
+        {
+          "prefix": "src/gate.rs"
+        },
+        {
+          "prefix": "src/gate_merge.rs"
+        },
+        {
+          "prefix": "src/gate_schedule.rs"
+        },
+        {
+          "prefix": "src/generation.rs"
+        },
+        {
+          "prefix": "src/git_hooks/mod.rs"
+        },
+        {
+          "prefix": "src/github_templates.rs"
+        },
+        {
+          "prefix": "src/go_hooks.rs"
+        },
+        {
+          "prefix": "src/go_state.rs"
+        },
+        {
+          "prefix": "src/handoff.rs"
+        },
+        {
+          "prefix": "src/home_style.rs"
+        },
+        {
+          "prefix": "src/heavy_slot.rs"
+        },
+        {
+          "prefix": "src/help.rs"
+        },
+        {
+          "prefix": "src/home_layout.rs"
+        },
+        {
+          "prefix": "src/home_state.rs"
+        },
+        {
+          "prefix": "src/hook_bash_boundary.rs"
+        },
+        {
+          "prefix": "src/hook_engine.rs"
+        },
+        {
+          "prefix": "src/hook_write_boundary.rs"
+        },
+        {
+          "prefix": "src/hooks.rs"
+        },
+        {
+          "prefix": "src/hosts/config_backup.rs"
+        },
+        {
+          "prefix": "src/key_vault.rs"
+        },
+        {
+          "prefix": "src/lane_env.rs"
+        },
+        {
+          "prefix": "src/lane_reset.rs"
+        },
+        {
+          "prefix": "src/lane_screen.rs"
+        },
+        {
+          "prefix": "src/lane_send.rs"
+        },
+        {
+          "prefix": "src/lane_status.rs"
+        },
+        {
+          "prefix": "src/launcher_init.rs"
+        },
+        {
+          "prefix": "src/launcher_terminal.rs"
+        },
+        {
+          "prefix": "src/layout.rs"
+        },
+        {
+          "prefix": "src/leader_pulse.rs"
+        },
+        {
+          "prefix": "src/leader_round.rs"
+        },
+        {
+          "prefix": "src/ledger"
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": "src/message.rs"
+        },
+        {
+          "prefix": "src/migrate.rs"
+        },
+        {
+          "prefix": "src/ops"
+        },
+        {
+          "prefix": "src/optimize.rs"
+        },
+        {
+          "prefix": "src/pr_link.rs"
+        },
+        {
+          "prefix": "src/profile.rs"
+        },
+        {
+          "prefix": "src/project_detect.rs"
+        },
+        {
+          "prefix": "src/project_hosts.rs"
+        },
+        {
+          "prefix": "src/project_update.rs"
+        },
+        {
+          "prefix": "src/recovery.rs"
+        },
+        {
+          "prefix": "src/review_names.rs"
+        },
+        {
+          "prefix": "src/session.rs"
+        },
+        {
+          "prefix": "src/shim_check.rs"
+        },
+        {
+          "prefix": "src/state_root.rs"
+        },
+        {
+          "prefix": "src/statusline/mod.rs"
+        },
+        {
+          "prefix": "src/statusline/orca.rs"
+        },
+        {
+          "prefix": "src/statusline/state.rs"
+        },
+        {
+          "prefix": "src/test_weakening.rs"
+        },
+        {
+          "prefix": "src/update.rs"
+        },
+        {
+          "prefix": "src/update/switch.rs"
+        },
+        {
+          "prefix": "src/update_cleanup.rs"
+        },
+        {
+          "prefix": "src/update_tux.rs"
+        },
+        {
+          "prefix": "src/work_flow.rs"
+        },
+        {
+          "prefix": "src/worktree.rs"
+        },
+        {
+          "prefix": "src/worktree_gc.rs"
+        },
+        {
+          "prefix": "src/worktree_include.rs"
+        },
+        {
+          "prefix": "src/worktree_move.rs"
+        },
+        {
+          "prefix": "src/worktree_report.rs"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-tools",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "ac_command_lint",
+        "atlas_three_arm",
+        "audit_gate_cli",
+        "check_affected_modes_cli",
+        "check_pipeline_config",
+        "claude_python_adapter_removed",
+        "cli_text_citations",
+        "gate_collect",
+        "heavy_slot_cli",
+        "protected_paths_one_list",
+        "repo_scans_cli",
+        "repo_scans_table",
+        "review_checklist_cli",
+        "review_names_floor",
+        "search_atlas",
+        "skill_text_citations",
+        "style_banner_scan",
+        "test_home_guard",
+        "test_weakening"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card github_workflow_rules:: -- github_yaml_read::"
+      ],
+      "rules": [
+        "tests/ac_command_lint.rs",
+        "tests/atlas_three_arm.rs",
+        "tests/audit_gate_cli.rs",
+        "tests/card/github_workflow_rules.rs",
+        "tests/check_affected_modes_cli.rs",
+        "tests/check_pipeline_config.rs",
+        "tests/claude_python_adapter_removed.rs",
+        "tests/cli_text_citations.rs",
+        "tests/gate_collect.rs",
+        "tests/heavy_slot_cli.rs",
+        "tests/protected_paths_one_list.rs",
+        "tests/repo_scans_cli.rs",
+        "tests/review_checklist_cli.rs",
+        "tests/review_names_floor.rs",
+        "tests/search_atlas.rs",
+        "tests/skill_text_citations.rs",
+        "tests/style_banner_scan.rs",
+        "tests/test_home_guard.rs",
+        "tests/test_weakening.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools"
+        },
+        {
+          "prefix": "tools/atlas_baseline.py"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/protected_checks.json"
+        },
+        {
+          "prefix": "tools/repo_scans.json"
+        },
+        {
+          "prefix": "tools/review_checklist.json"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        },
+        {
+          "prefix": "tools/smoke"
+        },
+        {
+          "prefix": "tools/test_home_guard.sh"
+        }
+      ],
+      "rejects": "a change to a checked-in file that a test of this group opens at run time that the test did not re-run on the merge tree (SPEC-20261123-land-file-read-scans)"
+    },
+    {
+      "id": "reads-self-check-script",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "repo_scans_table",
+        "self_check_script"
+      ],
+      "rules": [
+        "tests/repo_scans_table.rs",
+        "tests/self_check_script.rs",
+        "tools/self_check.sh"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "Cargo.lock"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "build.rs"
+        },
+        {
+          "prefix": "skills/moai/SKILL.md"
+        },
+        {
+          "prefix": "skills/moai/references/source-manifest.json"
+        },
+        {
+          "prefix": "skills/moai/workflows"
+        },
+        {
+          "prefix": "src/ops"
+        },
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        }
+      ],
+      "rejects": "a change to tools/self_check.sh or to a checked-in file tests/self_check_script.rs reads that the test did not re-run on the merge tree (SPEC-20261129-manifest-python-removal REQ-5)"
+    },
+    {
+      "id": "reads-workflow-ci-steps",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/build_commit_cli.rs::the_ci_workflows_export_the_build_commit"
+      ],
+      "test_targets": [
+        "build_commit_cli",
+        "install_archive_cli",
+        "repo_scans_table",
+        "workflow_ci_steps"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test build_commit_cli the_ci_workflows_export_the_build_commit"
+      ],
+      "rules": [
+        "tests/card/github_yaml_read.rs",
+        "tests/repo_scans_table.rs",
+        "tests/workflow_ci_steps.rs",
+        "tests/build_commit_cli.rs",
+        "tests/install_archive_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/workflows"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "REVIEW.md"
+        },
+        {
+          "prefix": "agents/audit.md"
+        },
+        {
+          "prefix": "skills/moai/workflows/audit.md"
+        },
+        {
+          "prefix": "src/audit_gate.rs"
+        },
+        {
+          "prefix": "src/gate.rs"
+        },
+        {
+          "prefix": "src/gate_candidate_summary.rs"
+        },
+        {
+          "prefix": "src/gate_ci_superseded.rs"
+        },
+        {
+          "prefix": "src/gate_collect.rs"
+        },
+        {
+          "prefix": "src/ops/flake_classify.rs"
+        },
+        {
+          "prefix": "src/ops/gate_candidate_summary.rs"
+        },
+        {
+          "prefix": "src/ops/gate_ci_superseded.rs"
+        },
+        {
+          "prefix": "src/review_names.rs"
+        },
+        {
+          "prefix": "src/self_audit.rs"
+        },
+        {
+          "prefix": "src/test_weakening.rs"
+        },
+        {
+          "prefix": "tests/fixtures/ci_superseded/"
+        },
+        {
+          "prefix": "tools/check_guard.py"
+        },
+        {
+          "prefix": "tools/protected_checks.json"
+        },
+        {
+          "prefix": "tools/repo_scans.json"
+        },
+        {
+          "prefix": "tools/review_checklist.json"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        },
+        {
+          "prefix": "tools/smoke"
+        }
+      ],
+      "rejects": "a change to a workflow, checker list or checked-in file tests/workflow_ci_steps.rs reads that the test did not re-run on the merge tree (SPEC-20261130-ci-python-removal REQ-10)"
+    },
+    {
+      "id": "test-home-guard-scratch-crate-lib",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "repo_scans_table",
+        "test_home_guard"
+      ],
+      "rules": [
+        "tests/test_home_guard.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/lib.rs"
+        }
+      ],
+      "rejects": "a change to src/lib.rs that tests/test_home_guard.rs, which only writes a file of that name into the scratch crate it builds, did not re-run on the merge tree; a FILE_READ_EXEMPT line in tests/repo_scans_table.rs would replace this entry (SPEC-20261123-test-home-isolation)"
+    },
+    {
+      "id": "card-number-observe-specs-and-sdd",
+      "always": true,
+      "tests": [
+        "tests/spec_card_number_observe.rs::the_real_specs_before_the_date_get_no_notice",
+        "tests/spec_card_number_observe.rs::rule_10_sentence_is_pinned"
+      ],
+      "test_targets": [
+        "spec_card_number_observe"
+      ],
+      "rules": [
+        "tests/spec_card_number_observe.rs",
+        "src/spec_doc.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".moai/specs"
+        },
+        {
+          "prefix": "skills/moai/references/internal/sdd.md"
+        }
+      ],
+      "rejects": "a change to a SPEC under .moai/specs or to rule 10 of internal/sdd.md that the card-number observe tests, which read every spec.md and the rule sentence at run time, did not re-run on the merge tree (SPEC-20261123-card-number-observe)"
+    },
+    {
+      "id": "table-step-matches-the-two-repository-tests",
+      "tests": [
+        "src/check_affected.rs::tests::the_repository_tests_pass_the_table_step_as_added_files",
+        "src/check_affected.rs::tests::the_repository_tests_pass_the_scan_step_as_added_files"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib the_repository_tests_pass_the_table_step_as_added_files",
+        "cargo test --offline --locked --lib the_repository_tests_pass_the_scan_step_as_added_files"
+      ],
+      "rules": [
+        "src/check_affected.rs",
+        "tests/areas.toml",
+        "tests/fixtures/state_folder_literals/allow.tsv",
+        "tests/repo_scans_table.rs",
+        "tools/repo_scans.json"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs",
+            ".toml",
+            ".tsv"
+          ]
+        },
+        {
+          "prefix": "tools/repo_scans.json"
+        }
+      ],
+      "rejects": "a change to a tests/*.rs file, to tests/areas.toml, to the state-folder allow list or to the two guidance pages, or to the scan list, that the check-affected table step, which reads them at run time, did not re-run on the merge tree (SPEC-20261124-new-test-file-precheck, SPEC-20261124-repo-scans-precheck)"
+    },
+    {
+      "id": "managed-block-text-pinned",
+      "tests": [
+        "tests/language_setting.rs",
+        "tests/language_three_questions.rs"
+      ],
+      "test_targets": [
+        "language_setting",
+        "language_three_questions"
+      ],
+      "rules": [
+        "src/agents.rs",
+        "tests/language_setting.rs",
+        "tests/language_three_questions.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/agents.rs"
+        }
+      ],
+      "rejects": "a change to the managed CLAUDE.md block text in src/agents.rs that the two tests pinning the block text (the area rule does not pick them: their names do not start with `agents`) did not re-run on the merge tree (SPEC-20261120-moai-layout, C-456)"
+    },
+    {
+      "id": "publish-sync-switch-read-only-in-debug-builds",
+      "always": true,
+      "tests": [
+        "src/apply.rs::tests::the_publish_sync_switch_is_read_only_by_a_debug_build_function",
+        "src/apply.rs::tests::a_release_build_keeps_both_publish_syncs",
+        "src/apply.rs::tests::only_the_receipt_size_test_gives_the_commands_the_switch"
+      ],
+      "checks": [
+        "cargo test --offline --locked --lib -- the_publish_sync_switch_is_read_only_by_a_debug_build_function a_release_build_keeps_both_publish_syncs only_the_receipt_size_test_gives_the_commands_the_switch"
+      ],
+      "rules": [
+        "src/apply.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        }
+      ],
+      "rejects": "a read of MOAI_TEST_PUBLISH_SYNC in any src file that is not directly under #[cfg(debug_assertions)], a release build whose publish_sync_skipped is not false or that loses a sync_all, or a tests file other than the receipt-size test that carries the switch or UNSYNCED (SPEC-20261125-slow-test-top2)"
+    },
+    {
+      "id": "test-switch-prefix-read-only-in-debug-builds",
+      "always": true,
+      "tests": [
+        "tests/test_switch_release_scan.rs::every_test_switch_read_in_src_is_debug_or_test_only",
+        "tests/test_switch_release_scan.rs::the_gate_reader_tells_a_gated_read_from_an_ungated_one",
+        "tests/test_switch_release_scan.rs::the_release_and_dist_profiles_keep_debug_assertions_off",
+        "tests/test_switch_release_scan.rs::the_profile_reader_tells_an_on_switch_from_an_off_one"
+      ],
+      "test_targets": [
+        "test_switch_release_scan"
+      ],
+      "rules": [
+        "tests/test_switch_release_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": ".cargo/config.toml"
+        },
+        {
+          "prefix": "tests/test_switch_release_scan.rs"
+        }
+      ],
+      "rejects": "a line of src that spells MOAI_TEST (or uses a constant that holds such a spelling) outside code under #[cfg(debug_assertions)] or #[cfg(test)], so a release build would read a test-only switch, or a release or dist profile in Cargo.toml or .cargo/config.toml that turns debug assertions on or a dist profile that does not inherit release (SPEC-20261125-test-switch-release-scan)"
+    },
+    {
+      "id": "shipped-flow-name-one-old-name-line",
+      "tests": [
+        "tests/flow_name_scan.rs::flow_name_one_old_name_line_only",
+        "tests/flow_name_scan.rs::flow_name_a_planted_text_is_refused"
+      ],
+      "test_targets": [
+        "flow_name_scan"
+      ],
+      "rules": [
+        "tests/flow_name_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/",
+          "suffixes": [
+            ".md"
+          ]
+        }
+      ],
+      "rejects": "The display name M-Flow in a shipped text outside the one old-name line of the interview (the flow rename, SPEC-20261122-next-flow)"
+    },
+    {
+      "id": "shipped-text-citations",
+      "always": true,
+      "tests": [
+        "tests/skill_text_citations.rs::scan_shipped_files_outside_the_pending_list_are_clean"
+      ],
+      "test_targets": [
+        "skill_text_citations"
+      ],
+      "rules": [
+        "tests/skill_text_citations.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "install/"
+        }
+      ],
+      "rejects": "a shipped file under skills/, agents/, templates/ or install/ that carries a card number, an Issue or pull-request number, a decision citation or a moai-adk development script or repository name, outside the exempt pack folder and the pending list (SPEC-20261126-shipped-text-citations)"
+    },
+    {
+      "id": "plain-user-questions",
+      "always": true,
+      "tests": [
+        "tests/plain_question_scan.rs (all)"
+      ],
+      "test_targets": [
+        "plain_question_scan"
+      ],
+      "rules": [
+        "tests/plain_question_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a question rule, approval binding or pointer to the rule that is missing, changed or written twice, or a sentence under skills/ or agents/ about a digest or hash and an approval or a SPEC that the list of tests/plain_question_scan.rs does not hold (SPEC-20261202-plain-user-questions)"
+    },
+    {
+      "id": "shipped-files-name-no-tools-script",
+      "always": true,
+      "tests": [
+        "tests/skill_generalization_scan.rs::no_shipped_file_names_a_tools_script"
+      ],
+      "test_targets": [
+        "skill_generalization_scan"
+      ],
+      "rules": [
+        "tests/skill_generalization_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "A file under skills/ or agents/ that names a tools/ script of this repository (.sh, .py or .json); a user project has none"
+    },
+    {
+      "id": "agents-md-name-in-shipped-text",
+      "always": true,
+      "tests": [
+        "tests/claude_md_layout_scan.rs (all)"
+      ],
+      "test_targets": [
+        "claude_md_layout_scan"
+      ],
+      "rules": [
+        "tests/claude_md_layout_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "schemas/"
+        },
+        {
+          "prefix": "install/"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "README.ko.md"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "REVIEW.md"
+        },
+        {
+          "prefix": "src/"
+        }
+      ],
+      "rejects": "a shipped line that names an older instruction file (AGENTS.md, AGENTS.local.md, AGENTS.override.md, AGENTS files, or its format insert in the merge sources) outside a listed line fragment, a listed fragment whose count differs, a row without a reason or with a bare file name, a surface that cannot be read, a sentence the SPEC rewrote that is gone, or an older name in what a temporary setup writes (SPEC-20261122-claude-md-text-and-ignore AC-1 to AC-4)"
+    },
+    {
+      "id": "home-env-readers",
+      "always": true,
+      "tests": [
+        "tests/home_env_readers.rs::the_checked_in_sources_match_the_list"
+      ],
+      "test_targets": [
+        "home_env_readers"
+      ],
+      "rules": [
+        "tests/home_env_readers.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/"
+        }
+      ],
+      "rejects": "Reports, and fails only with MOAI_HOME_READERS=enforce: a product source under src/ whose direct HOME reads or HOME adapter calls differ from the list in tests/home_env_readers.rs (SPEC-20261124-home-env-readers REQ-13, REQ-14)"
+    },
+    {
+      "id": "home-write-check",
+      "always": true,
+      "tests": [
+        "tests/home_write_scan.rs::every_home_root_use_in_product_code_is_classified"
+      ],
+      "test_targets": [
+        "home_write_scan"
+      ],
+      "rules": [
+        "tests/home_write_scan.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "src/"
+        }
+      ],
+      "rejects": "A product source under src/ with a module-qualified call that resolves a HOME state folder, or a join of the state folder name as a constant or a string onto a value whose name holds home, that the rows of tests/home_write_scan.rs do not list, a write entry or best-effort row whose function does not call the write check, an under row that names no entry row, a read, clean-up or resolver row without a reason, a row nobody has read yet, or a bare import of a resolving function (SPEC-20261127-home-write-check D-13); also a function whose uses of the functions on the resolver call list differ from its resolver call table lines, a table line that breaks its class rule, a standard-library write inside a function classed read, and a join of the state folder name onto a call result whose callee or argument names a HOME (SPEC-20261130-home-scan-shapes REQ-2, REQ-4, REQ-7, REQ-9, REQ-12). For SPEC-20261201-home-scan-misses, and without failing the run until a recorded decision switches it on, the scan also prints a function classed Resolver that no resolver call list holds, uses of the forwarding functions on the later list and of their listed re-exports that differ from the lines of the later tables, listed names used as values (after return, before as, as a closure body, outside the block that binds them) and joins of a state folder alias onto a HOME value that those tables do not hold, writes that a function classed Read reaches through helpers outside the exception list, an exception with no reason or no matching pair, a later table line that breaks its class rule, and a direct write inside a function that only a later table classes Read. For SPEC-20261201-home-scan-remaining-misses, and likewise without failing the run until a recorded decision switches it on, the scan also prints uses brought in by a glob import and uses of its own resolver list that its call table does not hold, renamed imports of listed names, state folder joins in a function that names home and state folder names passed beside a home value that its tables and non-HOME entries do not hold, a Resolver line on no resolver call list, method writes inside or below a function classed Read outside its exception list, a process start reached from such functions with no entry of that count and a reason, an entry with no reason or matching nothing, a table line that breaks its class rule, and a direct write inside a function that only its tables class Read."
+    },
+    {
+      "id": "check-affected-binary-picks",
+      "always": true,
+      "tests": [
+        "tests/check_affected_binary_tests.rs::the_missed_binary_tests_of_this_repository_are_selected",
+        "tests/check_affected_binary_tests.rs::every_command_file_is_named_like_a_listed_command",
+        "tests/check_affected_binary_tests.rs::every_declared_path_names_a_file"
+      ],
+      "test_targets": [
+        "check_affected_binary_tests"
+      ],
+      "rules": [
+        "tests/check_affected_binary_tests.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/card/work.rs"
+        },
+        {
+          "prefix": "src/gate.rs"
+        },
+        {
+          "prefix": "src/launcher_init.rs"
+        },
+        {
+          "prefix": "src/lib.rs"
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": "src/ops"
+        },
+        {
+          "prefix": "src/state_root.rs"
+        },
+        {
+          "prefix": "src/trailers.rs"
+        },
+        {
+          "prefix": "src/update.rs"
+        },
+        {
+          "prefix": "tests/",
+          "suffixes": [
+            ".rs"
+          ]
+        },
+        {
+          "prefix": "tools/repo_scans.json"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        }
+      ],
+      "rejects": "A change after which check affected misses one of the binary tests this repository is known to need, a src/ops file named after no listed command, or a when-changed line of a test that names no file (SPEC-20261126-affected-binary-tests)"
+    },
+    {
+      "id": "audit-texts-enter-no-other-worktree",
+      "always": true,
+      "tests": [
+        "tests/audit_reads_by_object_id.rs::ac2_the_checked_in_audit_texts_hold_only_the_baseline_cd_and_git_c"
+      ],
+      "test_targets": [
+        "audit_reads_by_object_id"
+      ],
+      "rules": [
+        "tests/audit_reads_by_object_id.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a cd or git -C in an audit text under skills/, agents/ or docs/ that the baseline of tests/audit_reads_by_object_id.rs does not cover"
+    },
+    {
+      "id": "shipped-text-never-runs-moai-cli",
+      "always": true,
+      "tests": [
+        "tests/shipped_text_never_runs_moai_cli.rs::shipped_text_never_runs_moai_cli",
+        "tests/shipped_text_never_runs_moai_cli.rs::cargo_names_are_moai",
+        "tests/shipped_text_never_runs_moai_cli.rs::build_tools_name_moai"
+      ],
+      "test_targets": [
+        "shipped_text_never_runs_moai_cli"
+      ],
+      "rules": [
+        "tests/shipped_text_never_runs_moai_cli.rs",
+        "tests/fixtures/shipped_text_moai_cli/allow.tsv"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/"
+        },
+        {
+          "prefix": "agents/"
+        },
+        {
+          "prefix": "templates/"
+        },
+        {
+          "prefix": "install/README.md"
+        },
+        {
+          "prefix": "README"
+        },
+        {
+          "prefix": "src/help.rs"
+        },
+        {
+          "prefix": "tests/fixtures/help/"
+        },
+        {
+          "prefix": "SECURITY.md"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/bin/"
+        },
+        {
+          "prefix": "src/main.rs"
+        },
+        {
+          "prefix": ".github/workflows/release.yml"
+        },
+        {
+          "prefix": ".github/workflows/ci.yml"
+        },
+        {
+          "prefix": "tools/self_check.sh"
+        },
+        {
+          "prefix": "tools/smoke/run.sh"
+        },
+        {
+          "prefix": "scripts/benchmark.sh"
+        },
+        {
+          "prefix": "tools/local-rc1-isolation.sh"
+        },
+        {
+          "prefix": "tools/repo_scans.json"
+        }
+      ],
+      "rejects": "a shipped text, README, help text or help golden that names `moai-cli` as a command to run, or a living guide that writes a `moai-cli` command form, outside the reasoned allow list (SPEC-20261127-installed-binary-name-moai AC-10, SPEC-20261129-retire-moai-cli-name AC-3), a Cargo manifest that declares more than the one package and binary `moai`, or a build tool that builds or runs the earlier name (AC-4, AC-8)"
+    },
+    {
+      "id": "reads-gitignore-docs-anchor",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "gitignore_docs_anchor",
+        "repo_scans_table"
+      ],
+      "rules": [
+        ".gitignore",
+        "tests/gitignore_docs_anchor.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".gitignore"
+        },
+        {
+          "prefix": "docs-site/"
+        }
+      ],
+      "rejects": "a .gitignore edit that moves the root docs rule without the fixture test re-running on the merge tree"
+    },
+    {
+      "id": "reads-build-script-watch",
+      "always": true,
+      "tests": [
+        "tests/build_commit_cli.rs::the_build_script_watches_existing_paths_and_this_work_trees_head",
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption",
+        "tests/windows_build_config.rs::build_script_pins_windows_stack_link_arg"
+      ],
+      "test_targets": [
+        "build_commit_cli",
+        "repo_scans_table",
+        "windows_build_config"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test build_commit_cli the_build_script_watches_existing_paths_and_this_work_trees_head",
+        "cargo test --offline --locked --test windows_build_config build_script_pins_windows_stack_link_arg"
+      ],
+      "rules": [
+        "build.rs",
+        "tests/build_commit_cli.rs",
+        "tests/repo_scans_table.rs",
+        "tests/windows_build_config.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "build.rs"
+        }
+      ],
+      "rejects": "a build.rs change that watches a path the work tree does not hold, or stops watching its HEAD files, without the test re-running on the merge tree"
+    },
+    {
+      "id": "cargo-manifest-facts",
+      "always": true,
+      "tests": [
+        "tests/cargo_manifest_facts.rs::description_is_the_readme_opening_sentence_without_markdown",
+        "tests/cargo_manifest_facts.rs::the_installers_pick_every_dist_target_and_nothing_else",
+        "tests/cargo_manifest_facts.rs::the_agents_folder_holds_agent_sources_only"
+      ],
+      "test_targets": [
+        "cargo_manifest_facts"
+      ],
+      "rules": [
+        "tests/cargo_manifest_facts.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "LICENSE"
+        },
+        {
+          "prefix": "README.md"
+        },
+        {
+          "prefix": "dist-workspace.toml"
+        },
+        {
+          "prefix": "install/install.sh"
+        },
+        {
+          "prefix": "install/install.ps1"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a package metadata value, release platform or archive include that no longer matches what the repository states (#2500, SPEC-20261117-dist-include-skill, SPEC-20261118-platform-targets)"
+    },
+    {
+      "id": "e2e-host-claude-verdict",
+      "always": true,
+      "tests": [
+        "tests/e2e_host_claude_verdict.rs::the_skill_route_and_a_recorded_denial_pass",
+        "tests/e2e_host_claude_verdict.rs::without_a_credential_the_measured_checks_are_not_run"
+      ],
+      "test_targets": [
+        "e2e_host_claude_verdict"
+      ],
+      "rules": [
+        "tests/e2e_host_claude_verdict.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/e2e/host-claude.sh"
+        },
+        {
+          "prefix": "skills/moai"
+        }
+      ],
+      "rejects": "a host script verdict that no longer fails what it failed (#2014, #2291)"
+    },
+    {
+      "id": "card-scope-glob-expansion",
+      "tests": [
+        "tests/card/card_take_scope_cli.rs::a_wide_glob_scope_is_refused_at_the_take"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test card card_take_scope_cli::"
+      ],
+      "rules": [
+        "tests/card/card_take_scope_cli.rs",
+        "src/card/take_scope.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tests/"
+        },
+        {
+          "prefix": "src/"
+        },
+        {
+          "prefix": "agents/"
+        }
+      ],
+      "rejects": "a tree shape the card scope's glob expansion misses or miscounts (the entry limit and the concrete-paths ask)"
+    },
+    {
+      "id": "ci-install-ripgrep",
+      "always": true,
+      "tests": [
+        "tests/repo_ci_install_ripgrep.rs::a_digest_mismatch_never_extracts_runs_or_publishes",
+        "tests/repo_ci_install_ripgrep.rs::an_unbounded_retry_loop_is_killed_by_the_budget"
+      ],
+      "test_targets": [
+        "repo_ci_install_ripgrep"
+      ],
+      "rules": [
+        "tests/repo_ci_install_ripgrep.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/ci-install-ripgrep.sh"
+        }
+      ],
+      "rejects": "a release installer that downloads, runs or publishes what its digest or version gate must stop, or that retries without bound (#2469)"
+    },
+    {
+      "id": "local-check-ported-to-rust",
+      "always": true,
+      "tests": [
+        "tests/repo_local_check.rs::local_check_matches_the_ci_linux_steps",
+        "tests/repo_local_check.rs::the_step_uses_the_crate_edition"
+      ],
+      "test_targets": [
+        "repo_local_check"
+      ],
+      "rules": [
+        "tests/repo_local_check.rs",
+        "tools/local_check.sh"
+      ],
+      "scope": [
+        {
+          "prefix": "tools/local_check.sh"
+        },
+        {
+          "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "src/ops"
+        }
+      ],
+      "rejects": "tools/local_check.sh changed without its Rust port, or the port's reads of the checked-in tree (tools/local_check.sh, Cargo.toml, src/ops) moved without this entry (SPEC-20261208-python-test-port)"
+    }
+  ]
+}

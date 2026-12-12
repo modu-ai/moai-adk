@@ -1,0 +1,54 @@
+---
+title: 评审与合并
+description: READY 笔记之后发生的事 — 对确切头部的独立评审、判定、落地，以及唯一的发布 pull request。
+sidebar:
+  order: 6
+source_blob: "985955bab788f036ca440976615755f2f358499d"
+---
+
+没有任何东西因为一句话就落地。通道提交之后，会发生三件事，每一件都出自和上一件不同的会话：
+
+1. **对确切头部的独立评审** — 由没写过这份变更的会话做；作者绝不评审自己，作者、评审者和落地者永远是三个不同的会话。没有按卡片开的 pull request：唯一的 pull request 是发布的那个（见下）。
+2. **判定** — 由评审者自己用 `moai card verdict` 记录。
+3. **落地** — `moai card land <card> --head <40hex> --by leader`，把集成分支移动一次并关闭卡片。
+
+## 评审契约与判定
+
+评审者把提交的那个确切头部，对照检查运行时的 base、验收标准、diff 和通道的检查结果来读 — 只读。`moai review-package` 打包这些材料：diff、改动的文件、评审须知（`REVIEW.md` 及其 include），全部只从 base 读，让变更无法削弱评判自己的规则。`moai review-check` 在发现被贴出之前检查它们：每一条都要有严重度、头部内的 `file:line`、标题、引用的证据和已确认的验证。
+
+判定由评审者从自己的会话记录：`moai card verdict <card> --head <40hex> --base <40hex> --verdict pass|fail --tier <0-2> --evidence "<一行>"`，tier 0 以上的 pass 还要附 `--receipt-head` 和每步一条的 `--receipt-step NAME=EXIT`。评审者的会话 id 由宿主决定，没有任何选项能指定别的值，leader 也不能替评审者记录判定。评审者随后补一条笔记，首行是 `AUDIT <card> (<scope>) head <40hex> base <40hex> — verdict: PASS|FAIL`。
+
+FAIL 只有四种：行为不符合标准、数据丢失、安全问题、被削弱的门禁。其余发现（过时的文档、缺的术语解释、风格瑕疵）都是不阻塞的一行，判定是 PASS。同一张卡片的第二次 FAIL 去找 leader，不是再评审一遍。PASS 要算独立，其会话必须没写过该头部的任何提交、也从未持有过这张卡片的预留；tier 0 以上还必须出自落地者以外的会话，并引用该头部那份每一步都退出 0 的检查结果。`moai card assign` 让 leader 为评审中的卡片指定评审者。
+
+## 评审层级
+
+- **Tier 0**：仅文档 — 只改测试的变更也是 tier 0 — 两者都不构建任何东西；评审者不引用检查结果，直接记录 PASS。
+- **Tier 1，代码**：没写过它的会话做轻量评审，引用通道的检查结果，而不是把头部再跑一遍。
+- **Tier 2，高风险**：动了下限清单路径的变更 — 门禁、钩子、install 和 update 代码、HOME 与状态处理、机密与密钥、`.github/`、`.claude/`、`REVIEW.md`、`CLAUDE.md` — 接受完整评审，最多运行两个点名的测试模块。
+
+READY 笔记声明的层级，不会低于其变更路径的下限。`moai bundle check` 在落地前评判 READY 头，报告没有以那个确切头部命名的 PASS 判定的头（`audit_missing`）。`moai audit-prep` 为停在某个头上的卡片占用一个评审工作树并构建一次；`moai audit-done` 释放干净的 slot。
+
+## 落地
+
+`moai card land <card> --head <40hex> --by leader` 以一次 compare-and-swap 移动项目的本地集成分支（在 `.moai/project.yaml` 里设定，默认 `NeXT`）— 只有分支仍指向命令上次读取的位置时它才会移动 — 并在同一次调用里关闭卡片。没有该确切头部的独立 PASS 就拒绝这个头（`no_pass`）。`--preflight` 把所有拒绝跑到第一次写入为止，什么都不移动。
+
+被移走的顶端只在落地时回答一次：命令答 `stale_base` 且什么都不改，落地者在自己的工作树里把这个头合并到顶端之上（tip 作第一父），再落地那个合并。`moai card land-batch C-n=<head> … --by leader` 在一次对它们联合的宽检查里落地两到四个审计完的头；无法并入或单独失败的头被丢弃，其余照常落地。保护钩子 — git 的 `reference-transaction` 钩子，以 `moai card guard` 运行 — 拒绝对集成分支的一切其他改动，所以没人能用手、重置或推送去移动它。远程检查从不阻塞落地。
+
+## identity trailer
+
+每个提交都带 identity trailer：有 SPEC 时是 `Moai-Spec: <SPEC-ID>`，还有 `Moai-Session: <会话>:<工作树键>`。它们从不手打：`moai trailers` 打印它们（没有 SPEC 的卡片用 `--no-spec` 只打印 `Moai-Session` 行），`moai trailer-check <base>..HEAD` 在请评审之前报告缺失或格式不对的 trailer 提交。
+
+## 发布 pull request
+
+只有真正的发布才触到 GitHub。由人从验证过的本地顶端推出一个分支，`release/v{head}.{yearweek}.{n}` — 这是发布分支的唯一形式，标签是 `moai-adk-v{head}.{yearweek}.{n}`。`{head}` 是手动递增的世代号（现在是 `4`），`{yearweek}` 是构建日期的两位年加 ISO 周，所以例子是 `release/v4.2650.0`，标签 `moai-adk-v4.2650.0`。那一次推送是唯一的 CI 运行：在 Linux、macOS、Windows 上的 plan、检查集合和发布构建，外加一个聚合检查 `ci`。它不发布任何东西，也不上传发布资产；归档和 checksums 以 workflow artifact 的形式保存。
+
+一条发布 pull request 开向 `v4`，只跑两个检查：
+
+- `audit-gate` 读取 pull request 的判定评论并运行 `moai audit-gate`：tier 1 和 2 要求对确切头部的 PASS，且 PASS 出自不是其提交的 `Moai-Session:` 作者的评审者。`moai/audit` 提交状态只在 `audit-gate` 在同一头部成功、且判定指向的会话没写过该 pull request 的任何提交时才发布；运行开始之后才贴出的判定，需要重跑作业。
+- `check-guard` 防止 pull request 削弱评判它的检查：受保护检查路径的改动，只有当正文精确声明 `audit-tier: 2` 时才通过。
+
+pull request 头上没有 `ci` 检查时，CI 是 `not_run`，不是通过。发布 pull request 的独立评审也由没写过其任何提交的会话进行 — `moai audit-claim`、`moai audit-verdict-line`、`moai release-audit-summary --post` 会帮上忙。由集成所有者合并，且仅当其当前头部有成功的 `ci` 和一条引用该运行的非作者 PASS、没有冲突时；更新的推送需要它自己的 CI 和一次增量评审。发布需要用户的选择。
+
+## 接下来
+
+[Cards](/workflow/cards/) 握着提交和落地的台账一侧；[Checks](/workflow/verify/) 是评审者读的检查结果；GitHub 命令列在 [GitHub](/reference/github/)。
