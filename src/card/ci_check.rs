@@ -1490,14 +1490,12 @@ mod tests {
     fn a_worktree_without_the_marker_reads_the_tracked_moai_profile() {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path();
-        fs::create_dir_all(project.join(".moai-cli")).unwrap();
-        fs::create_dir_all(project.join(".moai")).unwrap();
-        fs::write(
-            project.join(".moai-cli/project.yaml"),
-            b"{\"earlier\": true}",
-        )
-        .unwrap();
-        fs::write(project.join(".moai/project.yaml"), b"{\"tracked\": true}").unwrap();
+        let earlier = project.join(crate::state_root::EARLIER_PROJECT_DIR);
+        let tracked = project.join(crate::state_root::MOAI_DIR);
+        fs::create_dir_all(&earlier).unwrap();
+        fs::create_dir_all(&tracked).unwrap();
+        fs::write(earlier.join("project.yaml"), b"{\"earlier\": true}").unwrap();
+        fs::write(tracked.join("project.yaml"), b"{\"tracked\": true}").unwrap();
         assert_eq!(
             profile_bytes(project).as_deref(),
             Some(b"{\"tracked\": true}".as_slice())
@@ -1510,12 +1508,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let project = dir.path();
         assert_eq!(profile_bytes(project), None);
-        fs::create_dir_all(project.join(".moai-cli")).unwrap();
-        fs::write(
-            project.join(".moai-cli/project.yaml"),
-            b"{\"earlier\": true}",
-        )
-        .unwrap();
+        let earlier = project.join(crate::state_root::EARLIER_PROJECT_DIR);
+        fs::create_dir_all(&earlier).unwrap();
+        fs::write(earlier.join("project.yaml"), b"{\"earlier\": true}").unwrap();
         assert_eq!(
             profile_bytes(project).as_deref(),
             Some(b"{\"earlier\": true}".as_slice())
