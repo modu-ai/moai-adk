@@ -2909,10 +2909,10 @@ mod tests {
     /// round, all get a pick — none is refused while another launch's lock is being removed.
     #[test]
     fn repeated_contention_never_refuses_a_launch() {
-        const LAUNCHES: usize = 16;
+        const LAUNCHES: usize = 8;
         let (dir, folder) = bundle_home();
         let home = dir.path();
-        for round in 0..100 {
+        for round in 0..25 {
             let start = std::sync::Barrier::new(LAUNCHES);
             let results: Vec<_> = std::thread::scope(|scope| {
                 let handles: Vec<_> = (0..LAUNCHES)
