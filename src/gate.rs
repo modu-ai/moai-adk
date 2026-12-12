@@ -239,7 +239,9 @@ const MANIFEST: &str = "skills/moai/references/source-manifest.json";
 /// `src/forge/audit_status.rs`, `src/forge/transport.rs`), hooks (`src/hook*.rs`,
 /// `src/go_hooks.rs`), the gate's tip judgment (`src/flow.rs`), the landing code that refuses a
 /// head and moves the integration branch (`src/card/land.rs`, `src/card/landed.rs` and
-/// `src/card/land/`; one prefix, `src/card/land`, covers the three) and the worktree secret-copy
+/// `src/card/land/`; one prefix, `src/card/land`, covers the three), the other card code that
+/// decides what may land or deletes, moves and pushes (nineteen more `src/card/` prefixes, named
+/// in [`FLOOR_CLASSES`]; every other `src/card` file is judged by its change) and the worktree secret-copy
 /// rule (`src/worktree_include.rs` and the file that module reads; that file's name is joined
 /// at compile time because `tests/worktree_include_guard.rs` lets only that module spell it).
 /// The files that judge a pull request are here too, one entry per entry of
@@ -286,6 +288,37 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     ("src/ops/gate", FloorClass::Gates),
     ("src/flow.rs", FloorClass::Gates),
     ("src/card/land", FloorClass::Gates),
+    // The rest of the card code that decides what may land, file by file
+    // (SPEC-20261212-card-gate-floor): each entry is a prefix, so `ci_check` covers
+    // `ci_check_os.rs` and `guard` covers `guard/`. The files left off the floor are listed with
+    // a reason in `tests/card_gate_floor.rs`, which fails for a `src/card` file on neither list.
+    // Gates: the ref-transaction guard on the integration branch, the READY check result, the
+    // hand-in, the verdict event, the author, reviewer and lander roles, `card review` and the
+    // route that lands a low tier head on its check result, the reservation fence, the closing
+    // transaction, the ledger-against-branch comparison, the SPEC link and its approval gate,
+    // the card check on Actions and the proofs that take over or correct a reservation.
+    ("src/card/guard", FloorClass::Gates),
+    ("src/card/ready_receipt", FloorClass::Gates),
+    ("src/card/submit", FloorClass::Gates),
+    ("src/card/verdict", FloorClass::Gates),
+    ("src/card/roles", FloorClass::Gates),
+    ("src/card/auditor_candidates", FloorClass::Gates),
+    ("src/card/work", FloorClass::Gates),
+    ("src/card/dispatch", FloorClass::Gates),
+    ("src/card/finish", FloorClass::Gates),
+    ("src/card/drift", FloorClass::Gates),
+    ("src/card/spec_link", FloorClass::Gates),
+    ("src/card/ci_check", FloorClass::Gates),
+    ("src/card/early_reclaim", FloorClass::Gates),
+    ("src/card/adopt", FloorClass::Gates),
+    ("src/card/repair", FloorClass::Gates),
+    // Release: pushes the integration branch to its remote after a landing.
+    ("src/card/remote_copy", FloorClass::Release),
+    // UserFiles: removes worktrees and branches, moves the files of a checked out worktree and
+    // commits what a gone holder left uncommitted.
+    ("src/card/cleanup", FloorClass::UserFiles),
+    ("src/card/follow", FloorClass::UserFiles),
+    ("src/card/rescue", FloorClass::UserFiles),
     ("src/check_guard", FloorClass::Gates),
     ("src/hook", FloorClass::Secrets),
     ("src/ops/hook", FloorClass::Secrets),

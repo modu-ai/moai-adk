@@ -1,13 +1,13 @@
 # Audit contract
 
-When to read: before you audit a change, as `moai-audit` or the auditing session. The review steps are in `workflows/audit.md`, section "Review steps"; this file fixes what goes in, what comes out and who writes what.
+When to read: before you audit a change. The review steps are in `workflows/audit.md`, section "Review steps"; this file fixes what goes in, what comes out and who writes what.
 
 ## What the auditor receives
 
 - The exact head (40 hex) and the exact base the lane's checks ran on, as the lane's ready note names them (`references/flows/next-flow.md`).
 - The card, the SPEC it names with its acceptance criteria, and the change's write scope.
-- The lane's check result, when the lane posted one.
-- The review instructions from the base commit only: `REVIEW.md`, its `@` includes and the subdirectory `REVIEW.md` files, with the project's instruction files as context. A change cannot weaken the rules it is judged by. `moai review-package` builds that package.
+- The lane's check result, if it posted one.
+- The review instructions from the base commit only: `REVIEW.md`, its `@` includes and the subdirectory `REVIEW.md` files, with the project's instruction files as context. `moai review-package` builds that package.
 - An instruction to stay read-only.
 
 ## What the auditor returns
@@ -23,11 +23,11 @@ The auditor never writes the verdict, never fixes what it finds and never commit
 
 The auditing session records the verdict itself with `moai card verdict <card> --head <40 hex> --base <40 hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`, and for a PASS above tier 0 the lane's check result (`--receipt-head <head>`, one `--receipt-step NAME=EXIT` per step). `moai card land` refuses a head that has no independent PASS of it (`no_pass`) in every mode, tier 0 included, save a head below tier 2 on its receipt. A PASS is independent when its session wrote no commit of the head and held no reservation of the card (`self_verdict`); above tier 0 it also comes from a session other than the lander (`lander_review`) and cites a check result of the head whose every step exited 0 (`receipt_missing`).
 
-Record every criterion left open with `--open <n>` on the PASS: `card land` ignores the evidence text, and a held head lands as a slice that keeps the card open until that reviewer's newer PASS of that head omits it.
+Record every criterion left open with `--open <n>` on the PASS: `card land` ignores the evidence text, and a held head lands as a slice that keeps the card open until a newer PASS omits it.
 
 The leader never records a verdict for an auditor, and the `moai-audit` agent only returns evidence.
 
-The base is the base the lane's ready note names when the head is the lane's own head, and the tip the head will land on for a merge that joins the tip: `card verdict` accepts only a base that is an ancestor of the head, and an older base puts other cards' commits, maybe the auditor's own, into the range read for authors; a verdict never names a head nobody audited.
+The base is the one the lane's ready note names when the head is the lane's own, and the tip the head will land on for a merge that joins the tip: `card verdict` accepts only an ancestor of the head, and an older base puts other cards' commits into the range read for authors; a verdict never names a head nobody audited.
 
 The auditing session then adds one `moai card note`. Its first line is the verdict line, `AUDIT <card> (<one-line scope>) head <40-hex> base <40-hex> — verdict: PASS|FAIL`: lowercase hex, the em dash `—` with one space on each side, nothing after the verdict word; any other first line that starts with `AUDIT ` is an unreadable verdict, not a pass. A `tier <N>` in its scope is read too: `moai bundle check` reports a PASS below the floor of the head's changed paths as `audit_tier_low`. The next line names the auditing session as `Moai-Session: <value>`, the value `moai trailers --spec <SPEC id>` prints in its own worktree (`internal/commit-trailers`). For example:
 
@@ -36,7 +36,7 @@ AUDIT C-12 (repo-scans 4/4, tier 1) head 997af563452bfb36f2ce722a66e9068dae19156
 Moai-Session: <session id>:<worktree key>
 ```
 
-The author of a change never audits it. Whoever wrote or repaired it hands it to a separate context (`chains/index.md`); a session that committed between the base and the head is an author of that head.
+The author of a change never audits it. A session that committed between the base and the head is an author of that head (`chains/index.md`).
 
 ## What blocks
 
@@ -51,7 +51,7 @@ Four lines say who audits what. The audit agent, the RUN workflow and the audito
 - code (tier 1): product code or skill text changes; a session that wrote none of it gives a light audit: it cites the lane's check result instead of running the head again and runs no mutant.
 - high-risk (tier 2): a changed path starts with a prefix of the floor list below; a session that wrote none of it gives the full audit: the code steps plus the boundary, security and data-loss checks of this contract, with the lane's guard-mutant lines read and at most two named test modules run.
 
-The tier a ready note states never goes below the floor of its changed paths (`src/gate.rs` `tier_of`). Mixed classes take the highest one. A changed path that starts with one of these prefixes sets the floor to tier 2: `src/gate`, `src/test_weakening`, `src/ops/gate`, `src/flow.rs`, `src/card/land`, `src/check_guard`, `src/hook`, `src/ops/hook`, `src/go_hooks`, `src/ops/go_hooks`, `.github/`, `install`, `scripts/install`, `src/install`, `src/agent_install`, `src/update`, `src/self_update`, `src/home`, `src/ops/home`, `src/ops/agents_home`, `src/migrat`, `src/go_state`, `src/go_settings`, `src/ops/go_settings`, `src/state_root`, `src/secret`, `src/vault`, `src/keys`, `src/key_vault`, `src/redact`, `src/forge/audit_status`, `src/forge/transport`, `src/worktree_include`, `src/audit_gate.rs`, `src/review_names`, `.worktreeinclude`, `.claude/`, the retired second host's dot folder, `REVIEW.md`, `agents/audit.md`, `skills/moai/workflows/audit.md`, `CLAUDE.md` and the older `AGENTS.md`; and the repository's own check tools. This is the list the tier code reads. A change of the repository's scan registry sets the floor only when it does more than grow the registry: a rule file, a test name, a `--test` option or a scan added is growth (`gate::registry_only_grew`); any other change of it, or a text that cannot be read, is tier 2. `moai check affected --card` reads the same rule: growth keeps the card set, anything else runs the full set.
+The tier a ready note states never goes below the floor of its changed paths (`src/gate.rs` `tier_of`); the highest class wins. A changed path that starts with one of these prefixes sets the floor to tier 2: `src/gate`, `src/test_weakening`, `src/ops/gate`, `src/flow.rs`, `src/card/land`, `src/card/guard`, `src/card/ready_receipt`, `src/card/submit`, `src/card/verdict`, `src/card/roles`, `src/card/auditor_candidates`, `src/card/work`, `src/card/dispatch`, `src/card/finish`, `src/card/drift`, `src/card/spec_link`, `src/card/ci_check`, `src/card/early_reclaim`, `src/card/adopt`, `src/card/repair`, `src/card/remote_copy`, `src/card/cleanup`, `src/card/follow`, `src/card/rescue`, `src/check_guard`, `src/hook`, `src/ops/hook`, `src/go_hooks`, `src/ops/go_hooks`, `.github/`, `install`, `scripts/install`, `src/install`, `src/agent_install`, `src/update`, `src/self_update`, `src/home`, `src/ops/home`, `src/ops/agents_home`, `src/migrat`, `src/go_state`, `src/go_settings`, `src/ops/go_settings`, `src/state_root`, `src/secret`, `src/vault`, `src/keys`, `src/key_vault`, `src/redact`, `src/forge/audit_status`, `src/forge/transport`, `src/worktree_include`, `src/audit_gate.rs`, `src/review_names`, `.worktreeinclude`, `.claude/`, the retired second host's dot folder, `REVIEW.md`, `agents/audit.md`, `skills/moai/workflows/audit.md`, `CLAUDE.md` and the older `AGENTS.md`; and the repository's own check tools. This is the list the tier code reads. Growing the scan registry (a rule file, test name, `--test` option or scan added; `gate::registry_only_grew`) does not set the floor; any other change of it, or an unreadable text, is tier 2. `moai check affected --card` reads the same rule.
 
 ## Rules for every audit
 
