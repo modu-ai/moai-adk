@@ -1606,9 +1606,10 @@ fn a_head_the_tip_holds_does_not_become_the_parent_of_the_next_head() {
     assert_eq!(w.state(&moving), "done");
 }
 
-/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-6, REQ-7): the head the tip holds comes last; the
-/// check runs on the join of the head that moves the tip, not on the old tree of the held head, and
-/// a batch of held heads alone runs no check.
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-6): the tip is a commit past the held head and the
+/// held head comes last in the order; the check runs on the join of the head that moves the tip,
+/// the range starts at the tip and ends at a merge of the tip and the moving head, never at the
+/// older commit of the held head.
 #[test]
 fn a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on() {
     let w = World::new();
@@ -1616,7 +1617,14 @@ fn a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on() {
     let moving = w.review_card("apps/moving/");
     let h_held = w.lane("notes/held.md", "ok\n");
     let h_moving = w.lane("notes/moving.md", "ok\n");
-    git(&w.project, &["update-ref", "refs/heads/integ", &h_held]);
+    let past = put_on(
+        &w.project,
+        &h_held,
+        "notes/after.md",
+        "ok\n",
+        &signed("past the held head", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &past]);
     w.pass(&held, &h_held);
     w.pass(&moving, &h_moving);
     let check = w.script("check.sh", CHECK);
@@ -1624,22 +1632,87 @@ fn a_head_the_tip_holds_never_ends_the_chain_the_check_runs_on() {
     assert!(names(&r["landed"]).contains(&moving), "{r}");
     let ranges = w.ranges();
     assert_eq!(ranges.len(), 1, "{ranges:?}");
-    assert!(
-        !ranges[0].ends_with(&h_held),
-        "the check range ends at the join of the moving head, not at the held head: {ranges:?}"
+    let (from, end) = ranges[0].split_once("..").expect("a two-dot range");
+    assert_eq!(from, past, "the range starts at the tip: {ranges:?}");
+    assert_ne!(
+        end, h_held,
+        "the range does not end at the held head: {ranges:?}"
     );
+    assert_ne!(end, past, "the range does not end at the tip: {ranges:?}");
+    // The end is the join of the moving head: its second parent is that head.
+    assert_eq!(
+        git(&w.project, &["rev-parse", &format!("{end}^2")]),
+        h_moving,
+        "{ranges:?}"
+    );
+}
 
-    // Only held heads: no check and no moved ref.
+/// SPEC-20261213-land-queue-tip-only AC-3 (REQ-7): a batch whose heads the tip already holds runs
+/// no check and moves no ref; the call still answers 0.
+#[test]
+fn a_batch_of_heads_the_tip_holds_runs_no_check_and_moves_no_ref() {
     let w = World::new();
-    let only = w.review_card("apps/only/");
-    let h_only = w.lane("notes/only.md", "ok\n");
-    git(&w.project, &["update-ref", "refs/heads/integ", &h_only]);
-    w.pass(&only, &h_only);
+    let first = w.review_card("apps/first/");
+    let second = w.review_card("apps/second/");
+    let h_first = w.lane("notes/first.md", "ok\n");
+    let h_second = put_on(
+        &w.project,
+        &h_first,
+        "notes/second.md",
+        "ok\n",
+        &signed("the lane change", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &h_second]);
+    w.pass(&first, &h_first);
+    w.pass(&second, &h_second);
     let check = w.script("check.sh", CHECK);
     let before = w.integ();
-    let _ = w.batch(&[(&only, &h_only)], &check);
+    let r = result(&w.batch(&[(&first, &h_first), (&second, &h_second)], &check));
     assert!(w.ranges().is_empty(), "{:?}", w.ranges());
-    assert_eq!(w.integ(), before);
+    assert_eq!(w.integ(), before, "{r}");
+    assert!(r["stopped"].is_null(), "{r}");
+}
+
+/// SPEC-20261213-land-queue-tip-only REQ-6: the triage probes of a failing check run on the end of
+/// the chain that moves the tip too, so no probe range ends at a head the tip already holds.
+#[test]
+fn the_triage_probes_never_end_at_a_head_the_tip_holds() {
+    let w = World::new();
+    let bad = w.review_card("apps/bad/");
+    let good = w.review_card("apps/good/");
+    let held = w.review_card("apps/held/");
+    let h_bad = w.lane("notes/poison.md", "bad\n");
+    let h_good = w.lane("notes/good.md", "ok\n");
+    let h_held = w.lane("notes/held.md", "ok\n");
+    let past = put_on(
+        &w.project,
+        &h_held,
+        "notes/after.md",
+        "ok\n",
+        &signed("past the held head", S_A),
+    );
+    git(&w.project, &["update-ref", "refs/heads/integ", &past]);
+    for (c, h) in [(&bad, &h_bad), (&good, &h_good), (&held, &h_held)] {
+        w.pass(c, h);
+    }
+    let check = w.script("check.sh", CHECK);
+    let r = result(&w.batch(
+        &[(&bad, &h_bad), (&good, &h_good), (&held, &h_held)],
+        &check,
+    ));
+    assert!(names(&r["landed"]).contains(&good), "{r}");
+    assert_ne!(w.state(&bad), "done", "{r}");
+    let ranges = w.ranges();
+    assert!(
+        ranges.len() >= 2,
+        "the check failed and the triage probed: {ranges:?}"
+    );
+    for range in &ranges {
+        assert!(
+            !range.ends_with(&h_held),
+            "no run ends at the held head: {ranges:?}"
+        );
+    }
 }
 
 /// A commit with the tree of `tree_of` on `parents`; no ref moves.

@@ -1704,13 +1704,17 @@ enum Action {
     /// time of that PASS, groups them 2 to 8 at a time (as few groups as the cap allows, as even
     /// as possible) and lands each group through `card land-batch`, so the wide check runs once
     /// per group and each head lands by its own compare-and-swap. A head the batch refuses (a
-    /// tier 2 head without an independent PASS of that exact head, no check receipt, a conflict
-    /// with the tip) is left out and listed in `exceptions` with its card, its head and the
-    /// reason; it never stops the rest. A single qualifying head has no partner and waits
+    /// tier 2 head without an independent PASS of that exact head, no check receipt) is left out
+    /// and listed in `exceptions` with its card, its head and the reason; it never stops the rest.
+    /// A head the integration tip already holds is listed in `landed_open` (its card needs
+    /// closing; the queue never closes it) and joins no group; a head that does not join the tip is
+    /// listed in `needs_rejoin` with the join's reason, and no check runs for it. A single
+    /// qualifying head has no partner and waits
     /// (`waiting`). `--preflight` asks the batch for its own preflight of every group and writes
     /// nothing: no ledger row, no worktree, no process that stays. Only the session of the live
     /// `leader` entry of the lane registry may call it. The answer has `queued`, `groups` (the
-    /// answer of each batch), `landed`, `exceptions`, `waiting`, `not_run` and `stopped`.
+    /// answer of each batch), `landed`, `exceptions`, `landed_open`, `needs_rejoin`, `waiting`,
+    /// `not_run` and `stopped`.
     LandQueue {
         /// Who lands: only `leader` is accepted, from the registered leader session.
         #[arg(long)]
