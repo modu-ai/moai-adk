@@ -23,7 +23,7 @@ The auditor never writes the verdict, never fixes what it finds and never commit
 
 The auditing session records the verdict itself with `moai card verdict <card> --head <40 hex> --base <40 hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`, and for a PASS above tier 0 the lane's check result (`--receipt-head <head>`, one `--receipt-step NAME=EXIT` per step). `moai card land` refuses a head that has no independent PASS of it (`no_pass`) in every mode, tier 0 included, save a head below tier 2 on its receipt. A PASS is independent when its session wrote no commit of the head and held no reservation of the card (`self_verdict`); above tier 0 it also comes from a session other than the lander (`lander_review`) and cites a check result of the head whose every step exited 0 (`receipt_missing`).
 
-Record every criterion left open with `--open <n>` on the PASS: `card land` ignores the evidence text, and a held head lands as a slice that keeps the card open until that reviewer's newer PASS of that head omits it.
+Record every criterion left open with `--open <n>` on the PASS: `card land` ignores the evidence text, and a held head lands as a slice, open until that reviewer's newer PASS of that head omits it (`card finish`, `done`: or of a head containing it).
 
 The leader never records a verdict for an auditor.
 
