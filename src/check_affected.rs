@@ -1351,7 +1351,7 @@ pub fn select_card_with_registry(
                 .map(|t| t.name.as_str())
                 .collect();
             let over = named.len() > COMMON_WORD_CAP;
-            if !named.is_empty() && !(over && COMMON_FOLDERS.contains(&folder.as_str())) {
+            if !(named.is_empty() || (over && COMMON_FOLDERS.contains(&folder.as_str()))) {
                 if over {
                     over_cap.extend(named.iter().map(|s| s.to_string()));
                 }
