@@ -100,6 +100,7 @@ fn loop_rules_state_pace_clear_and_review_context() {
 #[test]
 fn each_entry_points_to_the_loop_reference() {
     assert!(read(LEADER).contains("`internal/loop`"));
+    assert!(read("skills/moai/workflows/agent.md").contains("`internal/loop`"));
     assert!(read(NEXT_FLOW).contains("`internal/loop`"));
     assert!(read(CLAUDE_MD).contains("skills/moai/references/internal/loop.md"));
 }
