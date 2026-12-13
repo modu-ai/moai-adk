@@ -3022,7 +3022,7 @@ pub fn apply_remove_place(
     plan_digest: &str,
     permission_reference: &str,
 ) -> Result<Value> {
-    let mut answer = apply_settled(
+    let answer = apply_settled(
         project,
         integration_ref,
         recent,
