@@ -3874,7 +3874,7 @@ fn a_fresh_install_can_register_the_ledger() {
 
 /// The `home_not_ready` text of a preview; the backticks must reach the screen as text.
 #[cfg(unix)]
-const NOT_READY: &str = "~/.moai holds 1 entries this version does not write: `cache`.";
+const NOT_READY: &str = "~/state holds 1 entries this version does not write: `cache`.";
 
 /// AC-9: a preview that says the HOME is not ready ends the install with that one warning line,
 /// whether or not anything is to apply; without the field there is no such line.
