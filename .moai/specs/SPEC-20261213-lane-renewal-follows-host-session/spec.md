@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-lane-renewal-follows-host-session
 title: "같은 instance 갱신이 레인의 현재 호스트 세션 id를 따라가요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "리더 결정 노트 15034와 결정 로그 312(2026-12-13 21:05 KST): 사용자가 리더 창의 선택 질문에서 \"증명 있을 때만 바꿈 (Recommended)\"을 골랐어요. D-1은 추천안이고 D-2~D-4는 기본값이에요. 승인 대상 digest는 리더가 head d89ebb5c94abab88ee72cae43d0d08386b0c9874에서 moai spec show로 직접 읽은 approval_digest예요."
+  digest: "sha256:3e28844306d7c1b0fd637fb4a1a7b90a4279615d8732c6e61cb3d0de480ec692"
 ---
 
 # 같은 instance 갱신이 레인의 현재 호스트 세션 id를 따라가요
@@ -60,6 +65,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - write: `src/lane_registry.rs`
 - write: `tests/session_id_source.rs`
+- write: `tests/launcher_liveness_cli.rs`, `tests/session_registry_owner_id.rs` (the no-proof renewal of each pin runs from a folder outside git)
 - write: `.moai/specs/SPEC-20261213-lane-renewal-follows-host-session/spec.md`
 - read-only: `src/session_current.rs`, `src/card/dispatch.rs`, `src/card/adopt.rs`, `tests/session_registry_cli.rs`, `tests/session_registry_owner_id.rs`, `tests/launcher_liveness_cli.rs`
 - forbidden: `CLAUDE.md`, `skills/**` (tests use temporary projects and a temporary HOME only)
