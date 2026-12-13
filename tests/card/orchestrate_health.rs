@@ -318,6 +318,28 @@ fn prerequisite_landed_stays_quiet_after_the_holder_acts_or_while_a_prerequisite
     assert!(w.items("prerequisite_landed").is_empty());
 }
 
+#[test]
+fn prerequisite_landed_names_a_card_that_is_not_done_in_any_working_state() {
+    // REQ-3 says "not done": a card nobody holds (draft, ready) or that waits in review counts
+    // as much as an active one.
+    let w = world();
+    w.card(1, "done", false);
+    w.landed(1, now() - 3000);
+    for (id, state) in [(2, "draft"), (3, "ready"), (4, "review"), (5, "active")] {
+        w.card(id, state, true);
+        w.link(1, id);
+    }
+    // A closed card is not named.
+    w.card(6, "done", false);
+    w.link(1, 6);
+    let cards: Vec<String> = w
+        .items("prerequisite_landed")
+        .iter()
+        .map(|i| i["card"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(cards, vec!["C-2", "C-3", "C-4", "C-5"]);
+}
+
 // ---- lane_silent (REQ-4) -----------------------------------------------------------------------
 
 #[test]
@@ -358,6 +380,20 @@ fn landed_open_names_a_landed_card_that_stays_open() {
     assert_eq!(items[0]["card"], json!("C-1"));
     assert_eq!(items[0]["evidence"]["state"], json!("review"));
     assert_eq!(items[0]["evidence"]["open_criteria"], json!(1));
+}
+
+#[test]
+fn landed_open_keeps_naming_a_card_that_was_reserved_again_after_its_landing() {
+    // REQ-5 leaves out a reopened card only: a card that was taken again and then given back
+    // is still landed and still open, so it stays on the list.
+    let w = world();
+    w.card(1, "review", true);
+    w.landed(1, now() - 3000);
+    w.event(1, "reserve", now() - 2000, json!({"holder": S_ONE}));
+    w.event(1, "release", now() - 1000, json!({"holder": S_ONE}));
+    let items = w.items("landed_open");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["card"], json!("C-1"));
 }
 
 // ---- needs_rejoin (REQ-6) ----------------------------------------------------------------------

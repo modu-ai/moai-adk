@@ -215,7 +215,7 @@ fn needs_rejoin(input: &Input) -> Vec<Value> {
 }
 
 /// REQ-5: a card that is not done, landed more than [`LANDED_OPEN_SECS`] ago, and was not
-/// reopened or taken again since.
+/// reopened since.
 fn landed_open(input: &Input) -> Result<Vec<Value>, String> {
     let conn = input.conn;
     let mut stmt = conn
@@ -251,7 +251,7 @@ fn landed_open(input: &Input) -> Result<Vec<Value>, String> {
         let later: bool = conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM event WHERE card_id = ?1 AND event_id > ?2 \
-                 AND kind IN ('card.reopen', 'reserve'))",
+                 AND kind = 'card.reopen')",
                 [card, landed_event],
                 |r| r.get(0),
             )
@@ -309,7 +309,7 @@ fn lane_silent(input: &Input) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-/// REQ-3: an active card whose `blocks` prerequisites are all done, whose newest prerequisite
+/// REQ-3: a card that is not done and whose `blocks` prerequisites are all done, whose newest prerequisite
 /// landing is newer than anything its holders did on it (a note by a session that holds or held
 /// the card, or the start of a reservation). A note by the leader is no activity of a holder, and
 /// a lease renewal is none either.
@@ -318,7 +318,7 @@ fn prerequisite_landed(input: &Input) -> Result<Vec<Value>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT DISTINCT l.to_card FROM card_link l JOIN card c ON c.card_id = l.to_card \
-             WHERE l.kind = 'blocks' AND l.state = 'active' AND c.state = 'active' \
+             WHERE l.kind = 'blocks' AND l.state = 'active' AND c.state <> 'done' \
              ORDER BY l.to_card",
         )
         .map_err(sql_err)?;
