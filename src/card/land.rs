@@ -14,6 +14,10 @@
 //!    branch checked out;
 //! 4. the SPEC the card names passes at the candidate, and every check `card finish` would make
 //!    passes ([`workflow::finish_preflight`], the same code the finish transaction runs first);
+//!    A head that stands on the tip is wide checked first, as a join is
+//!    (SPEC-20261213-land-single-gate): the range tip..head runs through the landing gate and its
+//!    local fallback, and a red or unstartable check refuses before any row or ref is written;
+//!    the batch and a join already checked are not checked again;
 //! 5. a move starts with one ledger row ([`workflow::record_land_started`], run through the same
 //!    checks as the close, once per card, head and tip) and the intent record the guard of the
 //!    integration branch reads (SPEC-20261121-ref-guard); the record is removed when the update
@@ -79,6 +83,29 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
+
+/// Whether the caller of `land_inner` already ran the wide check of the landing
+/// (SPEC-20261213-land-single-gate D-3): the single call has not and runs it before it moves the
+/// branch; the batch and the re-entry of an internal join have, so a head of theirs is never
+/// checked twice. `scans_covered` says that the run passed on a join that holds this head and left
+/// a full-selection receipt, so the scans the merge tree needs are covered
+/// (SPEC-20261124-card-select-batch-land D-11).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wide {
+    Own,
+    Ran { scans_covered: bool },
+}
+
+impl Wide {
+    fn scans_covered(self) -> bool {
+        matches!(
+            self,
+            Wide::Ran {
+                scans_covered: true
+            }
+        )
+    }
+}
 
 /// What `card land` was given.
 pub struct LandRequest<'a> {
@@ -372,7 +399,7 @@ pub fn land_with_resolve_tree(
     req: &LandRequest<'_>,
     resolve_tree: Option<&str>,
 ) -> Result<Value> {
-    match land_inner(project, home, reference, req, None, false, resolve_tree) {
+    match land_inner(project, home, reference, req, None, Wide::Own, resolve_tree) {
         Ok(mut answer) => {
             warn_in_linked_worktree(&mut answer);
             Ok(answer)
@@ -484,7 +511,17 @@ pub fn land_in_batch(
     req: &LandRequest<'_>,
     scans_by_run: bool,
 ) -> Result<Value> {
-    land_inner(project, home, reference, req, None, scans_by_run, None)
+    land_inner(
+        project,
+        home,
+        reference,
+        req,
+        None,
+        Wide::Ran {
+            scans_covered: scans_by_run,
+        },
+        None,
+    )
 }
 
 /// Every refusal of [`land`] that comes before the first write, and nothing written: the batch asks
@@ -505,7 +542,9 @@ pub fn land_preflight(
         reference,
         req,
         Some(parent),
-        scans_by_run,
+        Wide::Ran {
+            scans_covered: scans_by_run,
+        },
         None,
     )
 }
@@ -548,7 +587,7 @@ pub fn land_preview_with_resolve_tree(
         reference,
         req,
         Some(&tip),
-        false,
+        Wide::Own,
         resolve_tree,
     ) {
         Ok(mut answer) => {
@@ -574,7 +613,7 @@ fn land_inner(
     reference: &str,
     req: &LandRequest<'_>,
     preflight: Option<&str>,
-    scans_by_run: bool,
+    wide: Wide,
     resolve_tree: Option<&str>,
 ) -> Result<Value> {
     let card_id = card_id(reference)?;
@@ -953,7 +992,7 @@ fn land_inner(
                     internal_join: req.internal_join,
                 },
                 Some(&tip),
-                false,
+                Wide::Own,
                 None,
             )?;
             if preflight.is_some() {
@@ -981,7 +1020,7 @@ fn land_inner(
                     internal_join: req.internal_join,
                 },
                 Some(&tip),
-                false,
+                Wide::Own,
                 None,
             )?;
             // The wide check of the join, in a private worktree of its own (REQ-2, D-3): a check
@@ -1023,7 +1062,9 @@ fn land_inner(
                     internal_join: req.internal_join,
                 },
                 None,
-                run.scans_covered,
+                Wide::Ran {
+                    scans_covered: run.scans_covered,
+                },
                 None,
             )?;
             // The answer names the join, the original head and the run record (REQ-10). A failed
@@ -1123,7 +1164,7 @@ fn land_inner(
     // The scans the merge tree needs (SPEC-20261123-land-repo-scans): only a landing that moves the
     // branch asks for them; a head the branch already holds was judged when it moved (REQ-9).
     let scans = if standing == Standing::OnTip {
-        scans::read(&input, mode, scans_by_run).map_err(unchanged)?
+        scans::read(&input, mode, wide.scans_covered()).map_err(unchanged)?
     } else {
         Value::Null
     };
@@ -1145,6 +1186,56 @@ fn land_inner(
             "action": "land", "preflight": true, "project_id": id, "name": name,
             "card_id": card_id, "head": req.head, "writes": false,
         }));
+    }
+
+    // SPEC-20261213-land-single-gate REQ-1, REQ-3, REQ-6: a head that stands on the tip moves the
+    // branch with no join, so the wide check of the range tip..head runs here, after every
+    // read-only refusal above and before the first write, through the check of the join and the
+    // batch. A red or unstartable check refuses with no ledger row and no ref moved. The batch
+    // and the re-entry of an internal join ran their check already; a head the branch holds moves
+    // nothing and is not checked. The check can run long, so a green one re-enters the landing
+    // from its first read, as a join does: the hold, the verdicts (a FAIL recorded meanwhile, a
+    // PASS that holds the card open) and the tip are read again before the first write.
+    if standing == Standing::OnTip && wide == Wide::Own {
+        let ran =
+            batch::run_single_check(project, req.check_cmd, &tip, req.head).map_err(unchanged)?;
+        if let Some(run) = ran {
+            if run.exit != 0 {
+                let kept = run
+                    .logs
+                    .as_ref()
+                    .map(|folder| format!("; its kept folder is {}", folder.display()))
+                    .unwrap_or_default();
+                return Err(unchanged(format!(
+                    "check_failed: the wide check exited {} on the head {}; its log is {}{kept}",
+                    run.exit,
+                    req.head,
+                    run.log.display()
+                )));
+            }
+            let mut record = json!({
+                "range": format!("{tip}..{}", req.head),
+                "exit": run.exit,
+                "log": run.log.to_string_lossy(),
+                "scans_covered": run.scans_covered,
+            });
+            if let Some(gate) = &run.gate {
+                record["gate"] = gate.clone();
+            }
+            let mut answer = land_inner(
+                project,
+                home,
+                reference,
+                req,
+                None,
+                Wide::Ran {
+                    scans_covered: run.scans_covered,
+                },
+                resolve_tree,
+            )?;
+            answer["runs"] = json!([record]);
+            return Ok(answer);
+        }
     }
 
     // The one value for the whole repository: the record seeds from the profile once, and a

@@ -25,8 +25,8 @@
 //! before it in its group is listed too: once that head lands it needs a new join on the new tip.
 //!
 //! A head that does not qualify is left out and printed with its card and the reason; it never
-//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads and a
-//! single `card land` skips the wide check, so it waits and is named under `waiting`.
+//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads, so it
+//! waits for a partner and is named under `waiting`.
 //!
 //! The queue moves the integration branch only through the landing of the batch (one
 //! compare-and-swap per head). With `--preflight` it reads the ledger and git and writes nothing:

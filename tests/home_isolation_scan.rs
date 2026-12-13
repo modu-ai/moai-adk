@@ -548,7 +548,7 @@ fn a_temp_home_child_sees_only_the_temp_home() {
     assert_eq!(vars.get("HOME"), Some(&path), "{text}");
     assert_eq!(vars.get("USERPROFILE"), Some(&path), "{text}");
     // nothing else of the caller's environment is passed on (the developer folder and the test
-    // process table switch excepted)
+    // process table switch and the land gate switch excepted)
     let extra: Vec<&&str> = vars
         .keys()
         .filter(|k| {
@@ -557,6 +557,7 @@ fn a_temp_home_child_sees_only_the_temp_home() {
                 "USERPROFILE",
                 "DEVELOPER_DIR",
                 common::PROCESS_TABLE_SWITCH,
+                common::LAND_GATE_SWITCH,
             ]
             .contains(*k)
         })
