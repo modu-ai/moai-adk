@@ -351,6 +351,26 @@ function Set-NoticeHold($Result) {
     if ($text -match '"action":"conflict"' -or $text -match '"status":"conflict"' -or $text -match '"preflight":"blocked"') { $script:NoticeHold = $true }
 }
 
+# A blocked host is not "up to date" (SPEC-20261213-install-blocked-second-branch REQ-3, REQ-4):
+# when the preview names one, this names what is blocked, why, and the exact command that
+# finishes it, never a success line, and returns $true; otherwise it prints nothing and
+# returns $false.
+function Write-BlockedHost([string]$Cli, $Result) {
+    $text = ($Result | ConvertTo-Json -Depth 30 -Compress)
+    if ($text -notmatch '"preflight":"blocked"') { return $false }
+    Print-Error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
+    if ($text -match '"blocked_reason":"([^"]*)"') { Write-Host "  reason: $($Matches[1])" }
+    $token = ""
+    if ($text -match '"apply_flag":"--confirm-backup-replace ([^"]*)"') { $token = $Matches[1] }
+    $digest = [string]$Result.plan_digest
+    if ($token -and $digest -match '^sha256:[0-9a-f]{64}$') {
+        Print-Info "To finish this host yourself, run:"
+        Write-Host "  & `"$Cli`" update --confirm $digest --confirm-backup-replace $token"
+        Write-Host "  (the old folder moves to a dated backup under ~/.moai/backups first; nothing is deleted)"
+    }
+    return $true
+}
+
 # Installs the skill and the agents into the hosts found, through the product's preview and
 # confirmed apply. Returns $true when they are installed and up to date.
 function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
@@ -376,6 +396,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         $homeBackup = [string]$result.home.backup_root
     }
     if ($result.nothing_to_apply -eq $true -and -not $homeToken) {
+        if (Write-BlockedHost $Cli $result) { return $false }
         Print-Success "The MoAI skill and agents are already installed and up to date"
         return $true
     }
@@ -429,6 +450,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         Set-NoticeHold $preview.Json.result
         $script:HomeNotReady = [string]$preview.Json.result.home_not_ready
         if ($preview.Json.result.nothing_to_apply -eq $true) {
+            if (Write-BlockedHost $Cli $preview.Json.result) { return $false }
             Print-Success "The MoAI skill and agents are already installed and up to date"
             return $true
         }

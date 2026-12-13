@@ -196,7 +196,7 @@ case "$1" in
             ;;
           *)
             if [ -e "$mark" ]; then
-              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST2@","confirm_with":"moai update --confirm @DIGEST2@"%s}}\n' "$HOME" "$HOME" "${FAKE_CLEANED_EXTRA:-}"
+              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":%s,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST2@","confirm_with":"moai update --confirm @DIGEST2@"%s}}\n' "${FAKE_CLEANED_NOTHING:-false}" "$HOME" "$HOME" "${FAKE_CLEANED_EXTRA:-}"
             else
               printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"home":{"action":"retire","generation":"go","backup_root":"%s/home-retired","total":3,"confirm_token":"home:0123456789abcdef","apply_flag":"--confirm-home home:0123456789abcdef","original_kept":true,"writes":false},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$HOME" "$HOME" "$HOME"
             fi
@@ -3943,4 +3943,96 @@ fn a_home_that_is_not_ready_prints_the_line_under_pwsh() {
         return;
     }
     a_home_that_is_not_ready_prints_the_line_with(Some(&pwsh));
+}
+
+/// A preview whose Claude host is blocked by a folder the plan may not take, with the reason and
+/// the guided command's token, as `moai update --json` prints them.
+#[cfg(unix)]
+const BLOCKED_FIELD: &str = concat!(
+    ",\"routing\":{\"hosts\":[{\"preflight\":\"blocked\",",
+    "\"blocked_reason\":\"the folder is not managed here; use backup-then-replace\",",
+    "\"apply_flag\":\"--confirm-backup-replace backup-replace:claude:0123456789abcdef\"}]}"
+);
+#[cfg(unix)]
+const UP_TO_DATE: &str = "already installed and up to date";
+
+/// AC-1 to AC-5: a preview with nothing to apply and a blocked host ends with the reason and the
+/// finishing command and never with the up-to-date line, on the first read and on the read after
+/// the home clean-up; the same previews without a blocked host still end with that line.
+#[cfg(unix)]
+fn a_blocked_host_is_not_reported_up_to_date_with(pwsh: Option<&Path>) {
+    let args: &[&str] = &["--language", "en", "--yes"];
+    for (case, digest, extra, blocked) in [
+        (
+            "first read",
+            DIGEST,
+            vec![
+                ("FAKE_UPDATE", "current"),
+                ("FAKE_PREVIEW_EXTRA", BLOCKED_FIELD),
+            ],
+            true,
+        ),
+        (
+            "read after the home clean-up",
+            DIGEST2,
+            vec![
+                ("FAKE_UPDATE", "home"),
+                ("FAKE_CLEANED_NOTHING", "true"),
+                ("FAKE_CLEANED_EXTRA", BLOCKED_FIELD),
+            ],
+            true,
+        ),
+        (
+            "first read, nothing blocked",
+            DIGEST,
+            vec![("FAKE_UPDATE", "current")],
+            false,
+        ),
+        (
+            "read after the home clean-up, nothing blocked",
+            DIGEST2,
+            vec![("FAKE_UPDATE", "home"), ("FAKE_CLEANED_NOTHING", "true")],
+            false,
+        ),
+    ] {
+        let f = fixture();
+        fs::create_dir(f.home.join(".claude")).expect("claude folder");
+        let out = piped_install(&f, pwsh, args, &extra);
+        if blocked {
+            assert!(!out.contains(UP_TO_DATE), "{case}: {out}");
+            assert!(
+                out.contains("backup-then-replace"),
+                "{case}: the reason: {out}"
+            );
+            let command = format!(
+                "--confirm {digest} --confirm-backup-replace backup-replace:claude:0123456789abcdef"
+            );
+            assert!(out.contains(&command), "{case}: the command: {out}");
+        } else {
+            assert!(out.contains(UP_TO_DATE), "{case}: {out}");
+            assert!(!out.contains("--confirm-backup-replace"), "{case}: {out}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_blocked_host_is_not_reported_up_to_date() {
+    if !skip_unless_xz() {
+        return;
+    }
+    a_blocked_host_is_not_reported_up_to_date_with(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_blocked_host_is_not_reported_up_to_date_under_pwsh() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    a_blocked_host_is_not_reported_up_to_date_with(Some(&pwsh));
 }
