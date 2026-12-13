@@ -35,7 +35,7 @@ When the commands are linked, the installer runs `moai language-set --home <code
 
 ## The MoAI skill and agents
 
-After the commands are linked and the language is recorded, both installers offer the MoAI skill and agents to the Claude Code they find. When they find none, they say so, ask nothing and name `moai update` for later. Otherwise they run `moai update --json` from the version folder, which writes nothing. When everything is already installed and up to date they say that. When there is something to install, they print the skill and agents folders, say that MoAI's sections in the host's settings files are written too, and ask:
+After the commands are linked and the language is recorded, both installers offer the MoAI skill and agents to the Claude Code they find. When they find none, they say so, ask nothing and name `moai update` for later. Otherwise they run `moai update --json` from the version folder, which writes nothing. When everything is already installed and up to date they say that; when a host is blocked (an earlier edition's skill folder, say) they say what blocks it and print the `moai update --confirm <digest> --confirm-backup-replace <token>` command that finishes it, never the up-to-date line. When there is something to install, they print the skill and agents folders, say that MoAI's sections in the host's settings files are written too, and ask:
 
 ```text
 Install them now? [y/N]
