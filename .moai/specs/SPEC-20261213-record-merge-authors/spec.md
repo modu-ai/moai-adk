@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-record-merge-authors
 title: "a record-only merge of main into the integration branch reads its own session as its author, so card land accepts it"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 결정(이 SPEC의 승인, 2026-12-13 12:24 KST; 리더 USER-DECISION 노트 14907, 결정 로그 290행)", digest: "sha256:d1cda05c14c38062cab6f4f1735c876255c2d35585198e439abbc3ea16f24a14"}
 ---
 
 # a record-only merge of main into the integration branch reads its own session as its author, so card land accepts it
