@@ -1162,3 +1162,662 @@ fn help_shows_the_observations_shape_and_an_example() {
     assert!(text.contains("\"background_jobs\":0"), "{text}");
     assert!(text.contains("screen.background_jobs: a number"), "{text}");
 }
+
+// --- SPEC-20261213-lane-reset-ledger: NeXT-Flow reads the ledger and the session registry ----
+// Every `check` below also asserts that the fake `gh` was never started.
+
+#[cfg(unix)]
+const LANE_SESSION: &str = "0000000a-0000-4000-8000-00000000000a";
+#[cfg(unix)]
+const OLD_SESSION: &str = "0000000b-0000-4000-8000-00000000000b";
+#[cfg(unix)]
+const OTHER_SESSION: &str = "0000000c-0000-4000-8000-00000000000c";
+#[cfg(unix)]
+const RESUME: &str = "moai-resume: feat/one, next step: run the card check";
+#[cfg(unix)]
+const PROFILE: &str = r#"{"schema_version":1,"project_id":"demo","purpose":"fixture","tools":["rust"],"development_methods":["sdd"],"hosts":["claude"],"work_flow":{"flow":"next-flow","integration_branch":"NeXT"}}"#;
+
+/// A NeXT-Flow project with a committed profile, on its integration branch `NeXT`, with no
+/// remote, a ledger under a temporary HOME and one linked worktree whose folder and branch name
+/// no lane.
+#[cfg(unix)]
+struct Next {
+    _tmp: TempDir,
+    root: PathBuf,
+    home: PathBuf,
+    primary: PathBuf,
+    wt: PathBuf,
+}
+
+#[cfg(unix)]
+fn next_flow() -> Next {
+    let f = next_flow_without_ledger();
+    moai_cli::ledger::register(&f.home, "demo").unwrap();
+    f
+}
+
+#[cfg(unix)]
+fn next_flow_without_ledger() -> Next {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    git_ok(&root, &["init", "-q", "-b", "NeXT", "primary"]);
+    let primary = root.join("primary");
+    let profile = moai_cli::state_root::path(&primary, "project.yaml");
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    fs::write(&profile, PROFILE).unwrap();
+    g(&primary, &["add", "-A"]);
+    g(&primary, &["commit", "-q", "-m", "profile"]);
+    let mut f = Next {
+        _tmp: tmp,
+        root,
+        home,
+        primary,
+        wt: PathBuf::new(),
+    };
+    f.wt = f.worktree("card-one", "feat/one");
+    f
+}
+
+#[cfg(unix)]
+impl Next {
+    fn worktree(&self, folder: &str, branch: &str) -> PathBuf {
+        let path = self.root.join("wt").join(folder);
+        g(
+            &self.primary,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                branch,
+                path.to_str().unwrap(),
+                "NeXT",
+            ],
+        );
+        path
+    }
+
+    fn command(&self, cwd: &Path, session: Option<&str>) -> Command {
+        let mut cmd = Command::new(crate::common::MOAI_BIN);
+        cmd.clean_env()
+            .current_dir(cwd)
+            .env("PATH", common::git::path_env())
+            .env("HOME", &self.home)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null");
+        if let Some(id) = session {
+            cmd.env("CLAUDE_CODE_SESSION_ID", id);
+        }
+        cmd
+    }
+
+    fn answer(out: std::process::Output) -> Value {
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "{e}: {} {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        assert_eq!(v["ok"], true, "{v}");
+        v["result"].clone()
+    }
+
+    /// `moai session-register` of the lane `name` from `cwd` as `session`.
+    fn register_as(&self, name: &str, session: &str, cwd: &Path, extra: &[&str]) {
+        let out = self
+            .command(cwd, Some(session))
+            .args(["session-register", self.primary.to_str().unwrap()])
+            .args(["--name", name])
+            .args(extra)
+            .output()
+            .unwrap();
+        Self::answer(out);
+    }
+
+    fn register(&self, session: &str, cwd: &Path) {
+        self.register_as("agent-9", session, cwd, &[]);
+    }
+
+    fn card(&self, session: Option<&str>, args: &[&str]) -> Value {
+        let out = self
+            .command(&self.primary, session)
+            .arg("card")
+            .args(args)
+            .args(["--project", self.primary.to_str().unwrap()])
+            .output()
+            .unwrap();
+        Self::answer(out)
+    }
+
+    /// A new card taken by `session` with the worktree `wt` on `branch`; its `C-n` name.
+    fn take(&self, session: &str, wt: &Path, branch: &str) -> String {
+        let scope = format!("{branch}.txt");
+        let added = self.card(
+            None,
+            &["add", "--title", branch, "--scope", &scope, "--ac", "one"],
+        );
+        let name = added["name"].as_str().unwrap().to_string();
+        self.card(None, &["ready", &name]);
+        self.take_again(session, &name, wt, branch);
+        name
+    }
+
+    fn take_again(&self, session: &str, name: &str, wt: &Path, branch: &str) {
+        let wt = wt.to_str().unwrap();
+        self.card(
+            Some(session),
+            &["take", name, "--worktree", wt, "--branch", branch],
+        );
+    }
+
+    fn note(&self, card: &str, session: &str, body: &str) {
+        let mut child = self
+            .command(&self.primary, Some(session))
+            .args(["card", "note", card, "--kind", "report", "--by", "fixture"])
+            .args(["--project", self.primary.to_str().unwrap()])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        common::feed_stdin(&mut child, body.as_bytes());
+        Self::answer(child.wait_with_output().unwrap());
+    }
+
+    fn sql(&self, statement: &str) {
+        let mut l = moai_cli::ledger::open_write(&self.home, "demo").unwrap();
+        l.with_write_tx(|tx, _| {
+            tx.execute_batch(statement)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// `lane-safe-to-reset` for `agent-9` with a quiet screen, over a recording `gh`; the
+    /// recording must stay empty.
+    fn check_at(&self, project: &Path, flags: &[&str]) -> Value {
+        let gh = self.root.join("gh-stub");
+        let log = self.root.join("gh.log");
+        if !gh.exists() {
+            common::write_executable(&gh, "#!/bin/sh\necho \"$@\" >> \"$GH_LOG\"\nexit 1\n");
+        }
+        let out = self
+            .command(&self.root, None)
+            .env("MOAI_FORGE_GH_BIN", &gh)
+            .env("GH_LOG", &log)
+            .args(["lane-safe-to-reset", project.to_str().unwrap()])
+            .args(["--lane", "agent-9", "--repo", "acme/widgets"])
+            .args(["--screen-jobs", "0"])
+            .args(flags)
+            .output()
+            .unwrap();
+        let r = Self::answer(out);
+        assert!(!log.exists(), "gh was started: {r}");
+        r
+    }
+
+    fn check(&self) -> Value {
+        self.check_at(&self.primary, &[])
+    }
+}
+
+#[cfg(unix)]
+fn row<'a>(r: &'a Value, path: &Path) -> &'a Value {
+    r["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["path"] == listed(path).as_str())
+        .unwrap_or_else(|| panic!("no {}: {r}", path.display()))
+}
+
+#[cfg(unix)]
+fn assert_unknown(r: &Value, what: &str) {
+    assert_eq!(r["verdict"], "unknown", "{what}: {r}");
+    let unknowns = texts(r, "unknowns");
+    assert!(unknowns.iter().any(|u| u.contains(what)), "{what}: {r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_clean_lane_is_safe_from_the_ledger_without_github() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+    assert_eq!(r["flow"], "next-flow", "{r}");
+    assert!(texts(&r, "findings").is_empty(), "{r}");
+    assert!(texts(&r, "unknowns").is_empty(), "{r}");
+    assert_eq!(r["claims"]["source"], "ledger", "{r}");
+    let item = &r["claims"]["items"][0];
+    assert_eq!(item["card"], card.as_str(), "{r}");
+    assert_eq!(item["generation"], 1, "{r}");
+    assert_eq!(item["state"], "active", "{r}");
+    assert!(item["resume_note"].is_i64(), "{r}");
+    assert_eq!(r["lane_state"]["state"], "resumable", "{r}");
+    assert_eq!(row(&r, &f.wt)["matched_by"], json!(["card C-1"]), "{r}");
+    // The registry entry was made in the primary checkout: that alone attributes nothing.
+    assert_eq!(row(&r, &f.primary)["attributed"], false, "{r}");
+    // A claims observation is not this flow's source: it is ignored, and the answer says so.
+    let obs = f.root.join("obs.json");
+    fs::write(
+        &obs,
+        json!({"schema_version": 1, "claims": {"source": "fixture", "items": [{"issue": 7, "claim_comment": 70}]}})
+            .to_string(),
+    )
+    .unwrap();
+    let r = f.check_at(&f.primary, &["--observations", obs.to_str().unwrap()]);
+    assert_eq!(r["verdict"], "safe", "{r}");
+    assert_eq!(r["claims_observation_ignored"], true, "{r}");
+    assert_eq!(r["claims"]["source"], "ledger", "{r}");
+    // A worktree with no profile of its own reads the primary checkout's.
+    let bare_wt = f.worktree("plain", "plain");
+    let profile = moai_cli::state_root::path(&bare_wt, "project.yaml");
+    fs::remove_file(&profile).unwrap();
+    g(&bare_wt, &["commit", "-q", "-a", "-m", "no profile"]);
+    let r = f.check_at(&bare_wt, &[]);
+    assert_eq!(r["flow"], "next-flow", "{r}");
+    assert_eq!(r["verdict"], "safe", "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_missing_note_or_left_work_is_not_safe() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    let missing = |r: &Value| {
+        assert_eq!(r["verdict"], "not_safe", "{r}");
+        let findings = texts(r, "findings");
+        assert_eq!(findings.len(), 1, "{r}");
+        assert!(
+            findings[0].contains("card C-1") && findings[0].contains("moai-resume:"),
+            "{r}"
+        );
+        assert_eq!(r["lane_state"]["state"], "stopped", "{r}");
+    };
+    missing(&f.check());
+    // The note of a `take` is no resume note, nor is one that only names the word later.
+    f.note(&card, LANE_SESSION, "take: picked up\nmoai-resume: later");
+    missing(&f.check());
+    // A resume line written by another session is not the lane's.
+    f.note(&card, OTHER_SESSION, RESUME);
+    missing(&f.check());
+    // `LANE-BLOCKED` as the first line says where to go on as well.
+    f.note(
+        &card,
+        LANE_SESSION,
+        "LANE-BLOCKED kind=decision C-1 which default",
+    );
+    assert_eq!(f.check()["verdict"], "safe");
+    // Uncommitted, then stashed.
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    let r = f.check();
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![format!("{}: 1 uncommitted change(s)", listed(&f.wt))]
+    );
+    g(&f.wt, &["stash", "push", "-q", "-u", "-m", "wip"]);
+    let r = f.check();
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![format!("{}: 1 stash entry(s)", listed(&f.wt))]
+    );
+    g(&f.wt, &["stash", "drop", "-q"]);
+    // A note written before the lane's present hold of the card does not count: released, held
+    // by another session, then taken again.
+    f.card(Some(LANE_SESSION), &["release", &card, "--generation", "1"]);
+    f.take_again(OTHER_SESSION, &card, &f.wt, "feat/one");
+    f.card(
+        Some(OTHER_SESSION),
+        &["release", &card, "--generation", "2"],
+    );
+    f.take_again(LANE_SESSION, &card, &f.wt, "feat/one");
+    // Times are whole seconds and notes are append-only: the present hold is moved past the
+    // notes already written.
+    f.sql("UPDATE reservation SET acquired_at = acquired_at + 100 WHERE generation = 3");
+    missing(&f.check());
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_the_ledger_and_registry_find_the_lanes_worktrees() {
+    // A reservation names a worktree whose folder and branch carry no lane; no --session-cwd.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    let left = vec![format!("{}: 1 uncommitted change(s)", listed(&f.wt))];
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), left, "{r}");
+    // Released, the worktree is still the lane's, and the card asks for no note.
+    f.card(Some(LANE_SESSION), &["release", &card, "--generation", "1"]);
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), left, "{r}");
+    assert_eq!(r["claims"]["items"], json!([]), "{r}");
+    assert_eq!(
+        row(&r, &f.wt)["matched_by"],
+        json!(["past card C-1"]),
+        "{r}"
+    );
+
+    // The registry entry's worktree, with no card at all.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.wt);
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    let r = f.check();
+    assert_eq!(r["verdict"], "not_safe", "{r}");
+    assert_eq!(
+        row(&r, &f.wt)["matched_by"],
+        json!(["registry worktree"]),
+        "{r}"
+    );
+
+    // A card of the lane's previous session is still the lane's card.
+    let f = next_flow();
+    f.register(OLD_SESSION, &f.primary);
+    let card = f.take(OLD_SESSION, &f.wt, "feat/one");
+    f.register_as("agent-9", LANE_SESSION, &f.primary, &["--continue"]);
+    f.note(&card, OLD_SESSION, RESUME);
+    let r = f.check();
+    assert_eq!(r["claims"]["items"][0]["card"], card.as_str(), "{r}");
+    assert_eq!(r["verdict"], "safe", "{r}");
+
+    // The session folder's card is the lane's, unless the registry names another lane for it.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(OTHER_SESSION, &f.wt, "feat/one");
+    let cwd = ["--session-cwd", f.wt.to_str().unwrap()];
+    let r = f.check_at(&f.primary, &cwd);
+    assert_eq!(r["claims"]["items"][0]["card"], card.as_str(), "{r}");
+    f.register_as("agent-8", OTHER_SESSION, &f.primary, &[]);
+    let r = f.check_at(&f.primary, &cwd);
+    assert_eq!(r["claims"]["items"], json!([]), "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_landed_commits_are_saved_and_unlanded_ones_are_not() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    fs::write(f.wt.join("b.txt"), "b\n").unwrap();
+    g(&f.wt, &["add", "b.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "b"]);
+    let one = vec![format!("{}: 1 unlanded commit(s)", listed(&f.wt))];
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), one, "{r}");
+    assert_eq!(row(&r, &f.wt)["unlanded"], 1, "{r}");
+    let tip = common::git::git(&f.primary, &["rev-parse", "NeXT"]);
+    let basis = r["unlanded_basis"].as_str().unwrap();
+    assert!(
+        basis.contains("refs/heads/NeXT") && basis.contains(tip.trim()),
+        "{r}"
+    );
+    // A remote-tracking ref holding the commit is no landing.
+    git_ok(&f.root, &["init", "-q", "--bare", "remote.git"]);
+    let remote = f.root.join("remote.git");
+    g(
+        &f.primary,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    g(&f.wt, &["push", "-q", "origin", "feat/one"]);
+    assert_eq!(texts(&f.check(), "findings"), one);
+    // Landed (the head is a parent of the tip) and never pushed: saved.
+    g(
+        &f.primary,
+        &["merge", "-q", "--no-ff", "-m", "land", "feat/one"],
+    );
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+    assert_eq!(row(&r, &f.wt)["unlanded"], 0, "{r}");
+    // A branch checked out nowhere is counted by its ref.
+    fs::write(f.wt.join("c.txt"), "c\n").unwrap();
+    g(&f.wt, &["add", "c.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "c"]);
+    g(&f.primary, &["worktree", "remove", f.wt.to_str().unwrap()]);
+    let r = f.check();
+    assert_eq!(
+        texts(&r, "findings"),
+        vec!["branch feat/one: 1 unlanded commit(s)"],
+        "{r}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_fact_that_cannot_be_read_is_unknown() {
+    // No ledger.
+    let f = next_flow_without_ledger();
+    f.register(LANE_SESSION, &f.primary);
+    let r = f.check();
+    assert_unknown(&r, "card ledger");
+    assert_eq!(r["claims"], Value::Null, "{r}");
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+
+    // No registry entry of the lane.
+    let f = next_flow();
+    let r = f.check();
+    assert_unknown(&r, "no session of lane agent-9");
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+
+    // A registry entry that cannot be read.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let dir = moai_cli::lane_registry::registry_dir(&f.primary).unwrap();
+    fs::write(dir.join("agent-7.json"), "{").unwrap();
+    let r = f.check();
+    assert_unknown(&r, "agent-7.json");
+
+    // A profile that cannot be read.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let profile = moai_cli::state_root::path(&f.primary, "project.yaml");
+    fs::write(&profile, "work_flow:\n  flow: next-flow\n").unwrap();
+    let r = f.check();
+    assert_unknown(&r, "profile");
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+
+    // An open reservation whose branch, or worktree, is not there.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    f.sql("UPDATE reservation SET worktree = NULL, branch = 'gone/branch'");
+    let r = f.check();
+    assert_unknown(&r, "gone/branch");
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+    let gone = f.root.join("gone-worktree");
+    f.sql(&format!(
+        "UPDATE reservation SET worktree = '{}', branch = NULL",
+        gone.display()
+    ));
+    let r = f.check();
+    assert_unknown(&r, "gone-worktree");
+
+    // No integration tip: no count falls back to remote-tracking refs.
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    g(&f.primary, &["switch", "-q", "-c", "elsewhere"]);
+    git_ok(&f.primary, &["update-ref", "-d", "refs/heads/NeXT"]);
+    let r = f.check();
+    assert_unknown(&r, "integration");
+    assert_eq!(row(&r, &f.wt)["unlanded"], Value::Null, "{r}");
+    assert!(texts(&r, "findings").is_empty(), "{r}");
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_card_held_by_an_unregistered_session_is_unknown() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(OTHER_SESSION, &f.wt, "feat/one");
+    // The lease runs.
+    let r = f.check();
+    assert_unknown(&r, &card);
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+    // The lease ended and nothing is left in its worktree: listed, and it decides nothing.
+    f.sql("UPDATE reservation SET lease_until = unixepoch() - 5");
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+    let unattributed = texts(&r, "unattributed");
+    assert!(unattributed.iter().any(|u| u.contains(&card)), "{r}");
+    // The lease ended and the worktree is dirty.
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    assert_unknown(&f.check(), &card);
+    // A reservation marked as an expiry candidate still holds its card.
+    f.sql("UPDATE reservation SET status = 'expired_candidate'");
+    assert_unknown(&f.check(), &card);
+    // The same card held by a registered lane is that lane's business.
+    f.register_as("agent-8", OTHER_SESSION, &f.primary, &[]);
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_submitted_card_waits_and_needs_no_note() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    fs::write(f.wt.join("b.txt"), "b\n").unwrap();
+    g(&f.wt, &["add", "b.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "b"]);
+    f.card(Some(LANE_SESSION), &["review", &card, "--generation", "1"]);
+    // Submitted and not landed: the commit is still unsaved.
+    let r = f.check();
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![format!("{}: 1 unlanded commit(s)", listed(&f.wt))],
+        "{r}"
+    );
+    g(
+        &f.primary,
+        &["merge", "-q", "--no-ff", "-m", "land", "feat/one"],
+    );
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+    assert_eq!(r["claims"]["items"][0]["state"], "review", "{r}");
+    assert_eq!(r["claims"]["items"][0]["resume_note"], Value::Null, "{r}");
+    assert_eq!(r["lane_state"]["state"], "waiting", "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_submitted_card_of_an_unregistered_session_with_unlanded_work_is_unknown() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(OTHER_SESSION, &f.wt, "feat/one");
+    fs::write(f.wt.join("b.txt"), "b\n").unwrap();
+    g(&f.wt, &["add", "b.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "b"]);
+    f.card(Some(OTHER_SESSION), &["review", &card, "--generation", "1"]);
+    let r = f.check();
+    assert_unknown(&r, &card);
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+    // The reserved branch counts when the worktree shows something else.
+    g(&f.wt, &["switch", "-q", "--detach", "NeXT"]);
+    assert_unknown(&f.check(), &card);
+    // Landed, the same card holds nothing back: listed, and it decides nothing.
+    g(
+        &f.primary,
+        &["merge", "-q", "--no-ff", "-m", "land", "feat/one"],
+    );
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+    let unattributed = texts(&r, "unattributed");
+    assert!(unattributed.iter().any(|u| u.contains(&card)), "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_the_reserved_branch_is_counted_when_the_worktree_shows_another() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    fs::write(f.wt.join("b.txt"), "b\n").unwrap();
+    g(&f.wt, &["add", "b.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "b"]);
+    let left = vec!["branch feat/one: 1 unlanded commit(s)".to_string()];
+    // Another branch is checked out in the reserved worktree, then none.
+    g(&f.wt, &["switch", "-q", "-c", "other", "NeXT"]);
+    let r = f.check();
+    assert_eq!(r["verdict"], "not_safe", "{r}");
+    assert_eq!(texts(&r, "findings"), left, "{r}");
+    g(&f.wt, &["switch", "-q", "--detach", "NeXT"]);
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), left, "{r}");
+    // A stash entry of the reserved branch counts too.
+    g(&f.wt, &["switch", "-q", "feat/one"]);
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    g(&f.wt, &["stash", "push", "-q", "-u", "-m", "wip"]);
+    g(&f.wt, &["switch", "-q", "--detach", "NeXT"]);
+    let both = vec![
+        left[0].clone(),
+        "branch feat/one: 1 stash entry(s)".to_string(),
+    ];
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), both, "{r}");
+    // A reserved branch of an open card that does not exist cannot be checked.
+    f.sql("UPDATE reservation SET branch = 'gone/branch'");
+    assert_unknown(&f.check(), "gone/branch");
+    // Released, the reserved branch is still the lane's.
+    f.sql("UPDATE reservation SET branch = 'feat/one'");
+    f.card(Some(LANE_SESSION), &["release", &card, "--generation", "1"]);
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), both, "{r}");
+    // Checked out in another worktree, what is uncommitted there is the lane's too.
+    let elsewhere = f.wt.parent().unwrap().join("elsewhere");
+    let path = elsewhere.to_str().unwrap();
+    g(&f.primary, &["worktree", "add", "-q", path, "feat/one"]);
+    fs::write(elsewhere.join("open.txt"), "x\n").unwrap();
+    let r = f.check();
+    let at = listed(&elsewhere);
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![
+            format!("{at}: 1 uncommitted change(s)"),
+            format!("{at}: 1 unlanded commit(s)"),
+            format!("{at}: 1 stash entry(s)"),
+        ],
+        "{r}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_every_past_reservation_of_the_lane_is_checked() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    f.card(Some(LANE_SESSION), &["release", &card, "--generation", "1"]);
+    // Another lane takes the card in a worktree of its own: the latest reservation is not this
+    // lane's.
+    f.register_as("agent-8", OTHER_SESSION, &f.primary, &[]);
+    let two = f.worktree("card-two", "feat/two");
+    f.take_again(OTHER_SESSION, &card, &two, "feat/two");
+    let r = f.check();
+    assert_eq!(r["verdict"], "not_safe", "{r}");
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![format!("{}: 1 uncommitted change(s)", listed(&f.wt))],
+        "{r}"
+    );
+    assert_eq!(
+        row(&r, &f.wt)["matched_by"],
+        json!(["past card C-1"]),
+        "{r}"
+    );
+}
