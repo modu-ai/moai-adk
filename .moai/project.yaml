@@ -18,8 +18,7 @@
     "manifests": [
       "Cargo.toml",
       "docs-site/package.json",
-      "docs-site/tsconfig.json",
-      "experiments/rc-cli/Cargo.toml"
+      "docs-site/tsconfig.json"
     ],
     "languages": [
       "javascript",
