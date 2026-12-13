@@ -54,7 +54,7 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1413
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261210-python-free-repo/**`, `.github/workflows/moai-label-sync.yml`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-os.yml`, `.github/workflows/land-gate.yml`, `.github/workflows/check-guard.yml`(Python 설치·호출 줄만), `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.moai/project.yaml`, `tests/*.rs`(고정 테스트가 REQ-5로 갱신될 때만)
+- write: `.moai/specs/SPEC-20261210-python-free-repo/**`, `.github/workflows/moai-label-sync.yml`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-os.yml`, `.github/workflows/land-gate.yml`, `.github/workflows/check-guard.yml`(Python 설치·호출 줄만), `.moai/project.yaml`(`detected.languages`의 python 한 줄만), `tests/card/github_workflow_rules.rs`(걷어낸 분기를 고정하던 규칙을 새 상태에 맞게), `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.moai/project.yaml`, `tests/*.rs`(고정 테스트가 REQ-5로 갱신될 때만)
 - read-only: `skills/moai/**`(사용자용 Python 지원의 확인), `tests/card/github_workflow_rules.rs`·`tests/card/release_ci_v4.rs`의 규칙(변경 금지 — REQ-5의 보존 대상), 이관 카드들의 SPEC
 - forbidden: 테스트 skip·게이트 완화, 워크플로의 트리거·권한·이벤트 변경, 사용자 프로젝트용 Python 지원의 제거·수정, 브랜치 팁 머지
 
@@ -90,8 +90,11 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1413
 - REQ-1(라벨 동기화, 커밋 `3562c8b2e4`): plan job의 diff 단계를 jq·sed·awk·grep으로 재작성했어요 — `actions/setup-python`·PyYAML 설치·`python - <<'PY'` 히어독 제거, 요약 표와 `create=` 출력 형식 유지, apply job과 트리거·권한·이벤트는 그대로(고정 테스트 파일 미변경). 로컬 검증(가상 원격 JSON 시딩): reused 25행(원본과 같은 순회 대상), added 12행(시딩 상태에서 present 2·differs 1·missing 10), `create=`가 10개 항목의 JSON 배열, 빈 경우 `create=[]` 형태 확인.
 - REQ-2(benchmark, 커밋 `22d11bf0b6`): 세 `python3 - <<'PYEOF'` 블록을 bash·jq·awk로 재작성했어요. 타이밍은 bash `time` 키워드 + `TIMEFORMAT='%6R'`(마이크로초 정밀 — 이 머신의 bash에 EPOCHREALTIME이 없는 것을 첫 실측에서 발견), 백분위는 jq(nearest-rank — 첫 실측에서 slurp 플래그 누락을 발견), bytes/LOC는 `cat | wc`에 awk로 천 단위 콤마 유지. `bash scripts/benchmark.sh 4 1` 실측: 세 표 모두 원본 형식과 같은 출력.
 - REQ-3(isolation, 커밋 `94e5d658dc`): `python3 -I -c` 여덟 곳을 jq로 교체 — `.result` 복사 네 곳(`jq '.result'`), `plan_digest` 네 곳(`jq -r '.plan_digest // empty'`, 키 없을 때 빈 값 유지). 스크립트의 `grep -c python3` = 0, `bash -n` 통과.
-- REQ-4·REQ-6: 둘째 슬라이스에서 수행 예정 — 이관 카드 랜딩 뒤 새 base에서 project.yaml 표기 제거와 저장소 전체 python 호출 0개 증거를 남겨요.
+- REQ-4(프로필): 이관 카드 랜딩 뒤 팁 `1c6db3461d`의 `.moai/project.yaml`을 읽어 확인했어요. `tools`는 이미 Rust·TypeScript이고(docs-site용이라 그대로), 남은 python은 `detected.languages` 한 줄이라 그 줄만 뺐어요. 프로필의 다른 값은 바뀌지 않아요. `detected.lsp`의 `pyright`는 그대로 뒀고, 정리는 이 흐름이 끝난 뒤 따로 봐요(리더 결정). `tools` 줄은 팁과 같은 줄을 건드리면 합칠 때 충돌해서 이 브랜치에서는 만지지 않았어요.
+- REQ-6(증거): 이 브랜치 head에서 `git ls-files '*.py'`는 0개이고, 추적되는 `*.sh`·`*.yml`·`*.yaml`·`*.ps1`·`Makefile`에서 python 인터프리터 호출과 `setup-python`·`pip install`을 찾는 `git grep`은 빈 출력이에요(`.moai/specs`·`docs-site`·`skills`·`templates`는 제외했어요).
 - REQ-5: 첫 슬라이스 대상 테스트는 변경 불필요가 확인됐어요(고정 테스트 파일 미변경, label-sync의 트리거·권한·이벤트 규칙 보존). 나머지는 둘째 슬라이스에서.
 - 워크플로 Python 흔적(팁 `9c1a50c72b`에서 읽음): `candidate.yml`·`candidate-os.yml`·`land-gate.yml`의 `actions/setup-python`과 `pip install PyYAML` 다섯 줄을 지웠고, `check-guard.yml`의 `tools/check_guard.py`를 부르던 대체 분기를 걷어 `moai check-guard` 명령만 심판으로 남겼어요(명령이 없는 base는 이전처럼 거절해요 — 릴리스 `moai-adk-v4.2650.0`과 팁 모두 `src/check_guard.rs`를 이미 가져서 그 분기는 죽은 길이에요). 검사 세트가 Python 단계를 더는 돌리지 않는 것은 `src/check_affected.rs`의 단위 테스트(`!s.program.contains("python")`)가 고정해요. 트리거·권한·이벤트는 그대로예요. `.github/workflows/*.yml`의 `PYTHONDONTWRITEBYTECODE` 환경 변수 줄은 호출이 아니라 남겼어요.
 
-not_run: `moai check affected --card` 전체 실행과 나머지 단계는 이 Result 커밋 뒤 READY 흐름에서 돌려요. 실제 GitHub 러너에서의 label-sync 실행(CI)은 이 카드의 검증 밖이에요.
+체크: `moai check affected --card 9c1a50c72b76..<head>`가 `result=PASS`예요(99개 타깃, 모든 단계 exit 0).
+
+not_run: 실제 GitHub 러너에서의 label-sync 실행(CI)은 이 카드의 검증 밖이에요.
