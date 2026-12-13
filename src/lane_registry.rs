@@ -1775,9 +1775,10 @@ pub fn register_with(
     // session id changed (a restart, a resume) renews with its instance from its own worktree.
     // With the proof `--continue` accepts (the caller has an id, differs from the entry's, and
     // runs in the entry's worktree or one of the lane's held cards) the entry follows to the
-    // caller's id; any other renewal, and every leader entry, keeps the id it names.
+    // caller's id; any other renewal keeps the id it names. A leader entry never passes: the
+    // leader rules above refuse a renewal by another session, and the proof refuses an entry that
+    // names no session or names the caller's own (`tests/session_id_source.rs` pins both).
     let follows = renewed
-        && !(leader || live_leader)
         && current.as_ref().is_some_and(|cur| {
             continue_proof(
                 cur,

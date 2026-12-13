@@ -306,6 +306,38 @@ fn leader_renewal_keeps_the_leader_session() {
     assert_eq!(w.files(), files, "the leader entry stays in its file");
 }
 
+/// AC-4 (REQ-6): a leader entry written before the session id was recorded names none; the
+/// renewing session fills it in and the entry stays in its name-keyed file and gets no list of
+/// earlier sessions: it does not move as a lane entry does.
+#[test]
+fn leader_entry_without_a_session_stays_in_its_file() {
+    let w = world();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let instance = "3".repeat(32);
+    fs::create_dir_all(w.sessions_dir()).unwrap();
+    let file = w.sessions_dir().join("leader-demo.json");
+    let entry = json!({
+        "schema_version": 1, "name": "leader-demo", "instance": instance,
+        "lease_until": now + 3600, "registered_at": now, "mode": "leader",
+        "worktree": w.wt_a.to_str().unwrap(),
+    });
+    fs::write(&file, serde_json::to_vec(&entry).unwrap()).unwrap();
+
+    let renewed = result(&w.register(
+        "leader-demo",
+        &sid(1),
+        &w.wt_a,
+        &["--mode", "leader", "--instance", &instance],
+    ));
+    assert_eq!(renewed["status"], json!("renewed"), "{renewed}");
+    assert_eq!(w.files(), vec!["leader-demo.json".to_string()]);
+    assert_eq!(w.entry("leader-demo")["session"], json!(sid(1)));
+    assert!(w.previous("leader-demo").is_empty());
+}
+
 /// AC-5 (REQ-7, REQ-8): after the renewal of AC-2 a card held under the old id is adoptable by
 /// the new one, and the registry write that removed the old id from `session` was not refused.
 #[test]
