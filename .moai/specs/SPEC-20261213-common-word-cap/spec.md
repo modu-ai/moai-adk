@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-common-word-cap
 title: "카드 선택이 상한을 넘어도 대상을 잃지 않게 하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 15035와 결정 기록 313행(리더 기록): 2026-12-13 21:09 KST에 사용자가 리더 채팅 질문에서 '승인 (Recommended)' 를 골랐어요. 레인은 옮기기 전에 head 2e0643db53에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:d3e5d73715570ba949dd97d80a6dbb6197e33b11f4f0cd7b7d6b2e74e0f457ba"
 ---
 
 # 카드 선택이 상한을 넘어도 대상을 잃지 않게 하기
@@ -22,6 +27,10 @@ created: 2026-12-13
 - 상한과 무관하게 area 대상이 줄어드는 두 경우(닿는 대상이 0에서 1이 되거나, area 안 교집합이 비었다가 하나가 될 때). 후속으로 남겨요.
 - `state_root`, `home_root`, `clone_root` 같은 흔한 단어를 목록으로 얼리는 것.
 - 전체 실행, 레인 실행, 랜딩 게이트의 넓은 검사.
+
+## Interview
+
+- Q1: `SPEC-20261213-common-word-cap` revision 1을 승인할까요? 리더 채팅의 질문이에요. Decisions 표의 D-1부터 D-7까지(card_rule 표시와 batch 검사 포함)는 승인 대상에 든 추천안 그대로예요. -> A: '승인 (Recommended)' (2026-12-13 21:09 KST, 결정 기록 313행, 노트 15035)
 
 ## Requirements
 
