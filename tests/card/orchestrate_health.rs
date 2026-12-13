@@ -285,6 +285,11 @@ fn prerequisite_landed_names_a_card_nobody_took_up_after_its_prerequisite_landed
     w.card(2, "active", true);
     w.reserve(2, S_ONE, now() - 9000);
     w.note(2, S_ONE, "waits for C-1", now() - 8000);
+    // A lease renewal after the landing is no activity on the card.
+    w.sql(
+        "UPDATE reservation SET updated_at = ?1 WHERE card_id = 2",
+        [now() - 100],
+    );
     w.link(1, 2);
     // The leader's note is no activity of the card's holder.
     w.note(2, "leader", "a round note", now() - 600);

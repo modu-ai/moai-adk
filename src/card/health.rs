@@ -311,7 +311,8 @@ fn lane_silent(input: &Input) -> Result<Vec<Value>, String> {
 
 /// REQ-3: an active card whose `blocks` prerequisites are all done, whose newest prerequisite
 /// landing is newer than anything its holders did on it (a note by a session that holds or held
-/// the card, or a reservation row they changed). A note by the leader is no activity of a holder.
+/// the card, or the start of a reservation). A note by the leader is no activity of a holder, and
+/// a lease renewal is none either.
 fn prerequisite_landed(input: &Input) -> Result<Vec<Value>, String> {
     let conn = input.conn;
     let mut stmt = conn
@@ -358,7 +359,7 @@ fn prerequisite_landed(input: &Input) -> Result<Vec<Value>, String> {
                    COALESCE((SELECT max(n.created_at) FROM card_note n \
                       WHERE n.card_id = ?1 AND n.author IN \
                         (SELECT holder FROM reservation WHERE card_id = ?1)), 0), \
-                   COALESCE((SELECT max(max(r.acquired_at, r.updated_at)) FROM reservation r \
+                   COALESCE((SELECT max(r.acquired_at) FROM reservation r \
                       WHERE r.card_id = ?1), 0)), 0)",
                 [card],
                 |r| r.get(0),
