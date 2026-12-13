@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-hook-leader-worktree-add
 title: "A registered leader makes a new detached or new-branch landing worktree"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-10
 branch: spec/hook-leader-worktree-add-20261211
+approval: {by: user, at: 2026-12-13, basis: "사용자 결정(이 SPEC의 승인, 2026-12-13 16:03 KST; 리더 USER-DECISION 노트 14944, 결정 로그 300행)", digest: "sha256:dcfc302ae0bfa0b99705bbc018a2fe4d1b58e0db6da7ab1aa90f26e99110d9be"}
 ---
 
 # A registered leader makes a new detached or new-branch landing worktree
@@ -42,6 +43,10 @@ The landing section of the flow reference names the exact command a leader uses 
 2. Pin the allowed and the refused forms in the boundary test.
 3. Change the hook only if step 1 shows a refusal the leader needs lifted; a gate is never weakened.
 4. Add the one landing command line to the flow reference.
+
+## Interview
+
+- Q1: 이 SPEC(문서·테스트만 바꾸고 훅 코드는 바꾸지 않는 범위)을 승인할까요? → A: 승인(리더 채팅 질문 "이 SPEC 승인" → "승인 (Recommended)", 2026-12-13 16:03 KST, 결정 로그 300행).
 
 ## Result
 
