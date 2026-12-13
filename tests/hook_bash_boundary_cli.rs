@@ -4258,3 +4258,66 @@ fn ac1_a_cdpath_behind_an_assignment_leaves_the_folder_unreadable() {
         }
     }
 }
+
+// ------------------------------------------------- the leader's landing worktree
+// SPEC-20261210-hook-leader-worktree-add
+
+// SPEC-20261210-hook-leader-worktree-add AC-1: a session in the primary checkout makes the
+// worktree the landing flow names, a new detached one or one on a new branch, under the
+// primary's `.claude/worktrees/` place or a temporary folder; none of it moves a branch.
+#[test]
+fn ac1_the_primary_makes_a_detached_or_new_branch_landing_worktree() {
+    use S::Pri;
+    assert_cases(
+        &World::new(),
+        &[
+            a(
+                Pri,
+                "git worktree add --detach {PRI}/.claude/worktrees/chk NeXT",
+            ),
+            a(Pri, "git worktree add --detach {SCR}/chk-next NeXT"),
+            a(Pri, "git worktree add -d {PRI}/.claude/worktrees/chk NeXT"),
+            a(
+                Pri,
+                "git worktree add -b land-x {PRI}/.claude/worktrees/land-x NeXT",
+            ),
+            a(Pri, "git worktree add -B land-y {SCR}/land-y NeXT"),
+        ],
+    );
+}
+
+// SPEC-20261210-hook-leader-worktree-add AC-2: the checks that stay are a branch checked out by
+// name, a protected name, a path the shell decides, another checkout's folder and the removal of a
+// checkout that is not the session's own.
+#[test]
+fn ac2_the_landing_worktree_does_not_loosen_the_other_checks() {
+    use S::Pri;
+    assert_cases(
+        &World::new(),
+        &[
+            d(
+                Pri,
+                "git worktree add {PRI}/.claude/worktrees/x NeXT",
+                "protected-ref",
+            ),
+            d(
+                Pri,
+                "git worktree add {PRI}/.claude/worktrees/x main",
+                "protected-ref",
+            ),
+            d(
+                Pri,
+                "git worktree add -b main {PRI}/.claude/worktrees/x NeXT",
+                "protected-ref",
+            ),
+            d(Pri, "git worktree add --detach \"$W\" NeXT", "unreadable"),
+            d(
+                Pri,
+                "git worktree add --detach {OTH}/sub NeXT",
+                "worktree-nested",
+            ),
+            d(Pri, "git worktree remove {OTH}", "git-state"),
+            d(Pri, "git worktree remove --force {OWN}", "git-state"),
+        ],
+    );
+}
