@@ -15,7 +15,7 @@ use std::{fs, path::Path};
 /// renews its own lease before a wait, and the route names `reclaim` as what a holder does not use
 /// on its own card (SPEC-20261127-waiting-card-lease). It also waits for its audit assignment with
 /// `card wait --as reviewer` and names `card assign` as the event that wakes that wait.
-const ACTIONS: [&str; 15] = [
+const ACTIONS: [&str; 16] = [
     "next",
     "take",
     "check",
@@ -31,6 +31,7 @@ const ACTIONS: [&str; 15] = [
     "adopt",
     "wait",
     "assign",
+    "review-brief",
 ];
 
 fn workflow(name: &str) -> String {

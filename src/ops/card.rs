@@ -711,6 +711,33 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Answer the instruction and the spawn values of one reviewer teammate
+    ///
+    /// Reads the ledger, the lane registry and git only; nothing is written and no process is
+    /// started. For a session with no leader: the card must be in `review`, its READY range must
+    /// have a tier of 0 or 1 (computed from the changed paths here, never read from a note) and no
+    /// leader may be registered. The answer carries `instruction`, a fixed-form text for the
+    /// teammate (the card's criteria, the SPEC path, the head, the base, the diff command, the
+    /// check receipt and the verdict command; no note and no author text), `spawn` (the agent type
+    /// `moai-audit`, a name and a model) and `teams.enabled`, read from the
+    /// `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` variable, with `teams.how` when it is off. The session
+    /// uses the instruction unchanged as the spawn prompt of an agent team teammate; the teammate
+    /// is a session of its own and records its verdict with `card verdict` under its own session id
+    /// (the author's own verdict is refused as today). A teammate starts with the permission mode
+    /// of the session that makes it; the `moai-audit` agent type has no write tools. A refusal
+    /// names its reason: `not_in_review`, `no_ready_range`, `leader_registered` or `tier_2`;
+    /// `tier_2` points to the leader and agent modes (`moai cc -l`, `moai cc -a`).
+    #[command(name = "review-brief")]
+    ReviewBrief {
+        /// The card, `C-12`.
+        card: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Link a card to the SPEC it works on, or unlink it
     ///
     /// Writes the ledger. Names the SPEC (`SPEC-<yyyymmdd>-<slug>`) the card works on, with one
@@ -2432,6 +2459,16 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => moai_cli::card::auditor_candidates::candidates(&project, &resolve_home(home)?, &card),
+        Action::ReviewBrief {
+            card,
+            project,
+            home,
+        } => moai_cli::card::review_brief::brief(
+            &project,
+            &resolve_home(home)?,
+            &card,
+            env(moai_cli::card::review_brief::TEAMS_VAR).as_deref(),
+        ),
         Action::Spec {
             card,
             spec,
