@@ -31,9 +31,21 @@ none: 테스트와 검증 증거만 추가하고 사용자가 읽는 동작과 �
 
 - write: `tests/e2e_v3_to_v4_cli.rs`
 - write: `tests/common/v3_world.rs`
+- write: `tests/fixtures/state_folder_literals/allow.tsv` (the two new test files hold state-folder literals on purpose)
+- write: `.moai/specs/SPEC-20261210-v3-e2e/spec.md`
 
 ## Plan
 
 1. Build the v3-shaped world from the Go edition's templates (read-only reference) in a temporary HOME and project.
 2. Run the sequence once on the current tip with a shell script under `target/`, and record where it stops.
 3. Turn the sequence into the Rust test after the cards that fix each stop have landed, then run it again from the start.
+
+## Result
+
+2026-12-14 00:1x KST, 이 브랜치의 head 55490fefdd 기준이에요(팁은 머지하지 않았어요).
+
+- 만든 것: `tests/e2e_v3_to_v4_cli.rs`(테스트 4건: manifest 있음·없음·깨짐 세 모양의 이전과 되돌리기)와 `tests/common/v3_world.rs`(임시 HOME에 가짜 v3 `moai`, v3 스킬과 `user-assets.json`, `moai mcp-server` 항목, 프로젝트 manifest·훅·상태줄·`.mcp.json`·`AGENTS.md`·git pre-push 훅을 만드는 도구). 실제 설치 스크립트와 이 워크트리에서 만든 v4 바이너리로 임시 HOME에서만 돌려요. 사용자 HOME·`~/.claude`·네트워크는 건드리지 않아요. 두 새 테스트 파일은 상태 폴더 글자를 일부러 담아서 `allow.tsv`에 올렸어요.
+- 이전 단계를 따라가다 걷기 쪽 빈틈 하나를 고쳤어요: `moai update` 미리보기가 알려 주는 `go-mcp-apply --target user …` 명령을 걷기가 따르지 않았는데 이제 따라요(C-949 단언 초록).
+- 실행 결과(2026-12-14, `cargo test --locked --offline --test e2e_v3_to_v4_cli`, 로그 `target/c952/run1.log`): 4건 중 2건 통과(manifest 없음·깨짐 두 모양: `all_unchanged`와 사용자 데이터 보존, C-950 확인). 2건 실패(유효 manifest 모양과 되돌리기)이고 실패 사유는 둘 다 단언 하나뿐이에요: `[C-948] the installer says the skill is already installed and up to date while ~/.claude/skills/moai/SKILL.md is still the v3 file`. 그 단언은 이미 랜딩된 설치 막힘 수정이 고치는 거라 이 브랜치(수정 이전 팁)에서는 빨개요.
+- 조인 위에서 다시 확인 필요: 수정이 랜딩된 팁과 조인한 뒤 e2e 4건이 모두 통과하는지(기준 4)는 랜딩 때 다시 돌려 확인해요. 실제 호스트 세션 단계는 `not_run`(이 테스트는 호스트 세션을 띄우지 않아요).
+- not_run: Windows·Linux(테스트는 `cfg(unix)`).
