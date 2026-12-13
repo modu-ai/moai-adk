@@ -1235,3 +1235,71 @@ fn confirmed_lines_throwaway_applies_the_ready_made_line_while_the_repository_mo
     assert!(w2.join("late.txt").is_file() && skipped.join("more.txt").is_file());
     git(&fx.project, &["worktree", "unlock", w3.to_str().unwrap()]);
 }
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-4: a confirmed line whose worktree is still
+// removable but whose basis moved since the preview is skipped, not removed on the old
+// confirmation.
+#[test]
+fn confirmed_lines_skip_a_line_whose_basis_changed_though_still_removable() {
+    let fx = fixture();
+    exclude_extra(&fx);
+    let a = fx.aged("a");
+    let b = fx.aged("b");
+    let plan = fx.plan();
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let lines = line_args(&remove_lines(&plan));
+    assert_eq!(lines.len(), 2, "{plan}");
+    let before = entry(&plan, &b)["line_digest"].clone();
+
+    // A listed disposable file appears in `b`: it stays a removal candidate, with another basis.
+    put_files(&b, &["docs-site/.astro/content.d.ts"], 30);
+    age(&b, 30);
+    let moved = fx.plan();
+    assert_eq!(entry(&moved, &b)["action"], json!("remove"), "{moved}");
+    assert_ne!(entry(&moved, &b)["line_digest"], before, "{moved}");
+
+    let applied = fx.apply_lines(&lines, &digest);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/a"],
+        "{applied}"
+    );
+    assert_eq!(
+        status_of(&applied, ".claude/worktrees/b")["status"],
+        json!("skipped"),
+        "{applied}"
+    );
+    assert!(!fx.registered(&a) && fx.registered(&b), "{applied}");
+}
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-2: a list that names one worktree twice is
+// refused even when its line digests hash to the confirm code.
+#[test]
+fn confirmed_lines_refuse_one_worktree_named_twice_with_a_matching_code() {
+    let fx = fixture();
+    let one = fx.aged("one");
+    let plan = fx.plan();
+    let (path, real) = remove_lines(&plan).remove(0);
+    let other = "0000000000000000".to_string();
+    let mut codes = [real.clone(), other.clone()];
+    codes.sort();
+    let digest = moai_cli::digest(serde_json::to_string(&codes).unwrap().as_bytes());
+
+    let refused = fx.apply_lines(
+        &[format!("{path}:{real}"), format!("{path}:{other}")],
+        &digest,
+    );
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("stale or altered plan"),
+        "{refused}"
+    );
+    assert!(
+        fx.registered(&one) && one.join("target").is_dir(),
+        "{refused}"
+    );
+}
