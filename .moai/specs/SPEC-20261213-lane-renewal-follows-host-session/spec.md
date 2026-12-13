@@ -94,4 +94,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(not filled until the work is done)
+원인과 수정 결과예요.
+
+- 원인: 등록, `session-current`, `card take`는 모두 환경 변수 `CLAUDE_CODE_SESSION_ID`를 같은 함수로 읽어서 첫 등록에서는 id가 서로 같아요. 어긋남은 `register_with`의 같은 instance 갱신에서 생겼어요. 갱신이 항목의 `session`을 처음 등록한 id로 그대로 두어서, 호스트가 세션 id를 바꾼 레인(재시작이나 resume)의 항목에는 옛 id가 남았어요. 호스트의 어떤 이벤트가 id를 바꾸는지는 공식 문서에 없어서, 이 SPEC은 "값이 다르다"만 다뤄요.
+- 수정(`src/lane_registry.rs`): 같은 instance 갱신에서 호출자가 id를 가졌고, 그 id가 항목의 id와 다르며, 항목의 워크트리나 레인이 잡은 카드의 워크트리에서 돌고 있을 때(`--continue`의 증명, `continue_proof`)만 항목이 호출자의 id로 바뀌어요. 바뀐 id는 `previous_sessions` 맨 앞에 남고(상한과 중복 제거는 이어받기와 같아요), 항목은 새 id 이름의 파일로 옮겨 가요. 증명이 없는 갱신(다른 워크트리, git 밖 폴더, 호스트 id 없음)과 같은 세션의 갱신은 `session`과 `previous_sessions`를 그대로 두고 lease만 늘려요.
+- 증거: `tests/session_id_source.rs` 8개(같은 id, 따라가는 갱신, 증명 없는 갱신, 리더 갱신 두 경우, 어댑트, 위험 경로 throwaway, 호스트 id 없음)와 기존 레지스트리 테스트 5묶음이 함께 통과했어요(101개). 카드 체크는 `result=PASS`(36개 타깃)예요. 가드 뮤턴트 5개(증명 조건을 항상 참으로, 따라가기를 항상 거짓으로, 옛 id 보관 삭제, 파일 이동 삭제, 호스트 id 없는 호출에 id 부여)가 모두 실패로 죽었어요.
+
+SPEC과 달라진 곳이에요.
+
+- AC-2: 항목이 "파일 그대로"가 아니라 새 id 이름의 파일로 옮겨 가요. 옛 id 이름의 파일에 두면 `liveness_of_session`이 새 id를 `unknown`으로 읽어서, 이어받기와 같은 방식으로 옮겼어요. `liveness_of_session` 자체는 바꾸지 않았어요.
+- AC-7: 기존 고정 테스트 두 곳(`tests/launcher_liveness_cli.rs`, `tests/session_registry_owner_id.rs`)은 "다른 세션" 갱신을 같은 저장소 폴더에서 돌려서 새 규칙의 증명이 성립해 깨졌어요. 단언은 그대로 두고 그 호출만 git 밖 폴더에서 돌려서 증명 없는 경우를 계속 고정해요. Scope에 두 파일을 더했어요.
+- REQ-6: 리더 항목을 따로 걸러 내는 조건을 두지 않아요. 세션이 적힌 리더 항목은 `check_leader_rules`가 다른 세션의 갱신을 먼저 거절하고 같은 세션은 `continue_proof`가 거절하며, 세션이 비어 있는 옛 리더 항목도 `continue_proof`가 거절해서 그 조건은 어떤 입력으로도 닿지 않았어요(뮤턴트가 어떤 테스트로도 죽지 않는 동등 코드). 두 끝을 테스트 두 개가 실제 바이너리로 고정해요.
