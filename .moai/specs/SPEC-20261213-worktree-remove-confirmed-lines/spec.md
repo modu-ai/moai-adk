@@ -69,6 +69,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/ops/worktree_remove_plan.rs`
 - write: `src/ops/worktree_remove_apply.rs`
 - write: `tests/worktree_remove_confirm.rs`
+- write: `docs-site/src/content/docs/{,ko/,ja/,zh/}setup/worktrees.md` (the paragraph that says the apply refuses on a different digest)
 - write: `.moai/specs/SPEC-20261213-worktree-remove-confirmed-lines/spec.md`
 - read-only: `src/worktree_cleanup.rs`, `src/home_write.rs`, `tests/worktree_gc.rs`
 - forbidden: `CLAUDE.md`, `skills/**` (the plan and its tests run in temporary repositories only)
@@ -99,4 +100,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(pending)
+- 구현: `src/worktree_gc.rs`가 remove 후보마다 `line_digest`(경로·head·근거의 digest 앞 16자리)를 주고 `plan_digest`를 그 줄 코드들의 digest로 바꿨어요. `apply_settled`의 digest 뒤쪽을 `apply_planned`로 빼서 두 적용기가 같은 본문을 쓰고, `apply_remove_lines`가 `--line`으로 받은 줄만 `Pace.only`로 다시 계산해 지우기 직전 재검사로 지워요. 바뀌었거나 사라진 줄은 `skipped`와 이유로 보고하고 `partial`을 줘요. `--line`이 없으면 이전 방식(계획 전체 digest 비교)이 그대로예요.
+- 계획 쪽: `worktree-remove-plan`의 `apply` 줄이 remove 줄마다 `--line <경로>:<코드>`를 담고, 기본값과 다른 `--recent-minutes`·`--budget-ms`·`--max-checked`도 함께 담아요.
+- 테스트: `tests/worktree_remove_confirm.rs`의 `confirmed_lines_*` 7개(plan, refuse 2개, apply, skip 2개, throwaway)와 기존 11개가 통과해요(`cargo nextest run --locked --offline --test worktree_remove_confirm`: 18 passed). throwaway 테스트(AC-6)는 계획이 출력한 `apply` 줄을 그대로 실행하면서 그 사이 다른 워크트리가 커밋되고, 잠기고, 새 후보가 생기고, skip 항목이 바뀌는 경우예요.
+- 가드 뮤턴트 8개를 돌려 모두 죽였어요: 줄 digest 검증 제거, 반복 경로 검사 제거, 확인된 줄 필터 제거, 줄 digest 일치 비교 제거, remove 외 후보에 digest 부여, 예산 옵션 누락, 상태 `partial` 고정, skipped 행 누락. 처음에 살아남은 2개(확인된 줄 필터 제거, 반복 경로 검사 제거)는 테스트 2개를 추가해 잡았어요.
+- 문서: `docs-site/src/content/docs/{,ko/,ja/,zh/}setup/worktrees.md`의 제거 단락을 새 동작으로 고쳤어요.
+- 이 SPEC은 `worktree-remove-apply`만 바꿔요. `worktree-gc-plan`/`apply`의 digest와 `--cursor` 쪽은 그대로예요.

@@ -28,7 +28,7 @@ flowchart TD
 
 ## 清理
 
-`moai worktree-remove-plan --integration-ref <ref>` 是针对 `.claude/worktrees/` 直接下一层工作树的只读删除预览：它列出已合并进集成 ref、且没有预留、没有改动、没有锁、没有进程、没有打开文件的工作树。它无法确认的事实会让该工作树被排除在外。`moai worktree-remove-apply` 用 `git worktree remove` 删除列出的工作树（从不加 force；分支保留），并在删除前一刻重新检查每一个。它需要 plan 的 digest 和一个 permission reference，而且只有用户确认清单之后，leader 才会运行它。通道绝不用手删除工作树：删除要走这一对命令，它重新计算 plan，digest 与预览不同就拒绝执行。
+`moai worktree-remove-plan --integration-ref <ref>` 是针对 `.claude/worktrees/` 直接下一层工作树的只读删除预览：它列出已合并进集成 ref、且没有预留、没有改动、没有锁、没有进程、没有打开文件的工作树。它无法确认的事实会让该工作树被排除在外。`moai worktree-remove-apply` 用 `git worktree remove` 删除列出的工作树（从不加 force；分支保留），并在删除前一刻重新检查每一个。它需要 plan 的 digest 和一个 permission reference，而且只有用户确认清单之后，leader 才会运行它。通道绝不用手删除工作树：删除要走这一对命令。预览为列出的每个工作树输出一条 `--line <路径>:<代码>`，应用只处理这些行：只重新计算这些工作树，并在删除前一刻逐个重新检查，所以仓库其他地方的变化不会让它停下。预览之后发生变化或已消失的行会连同原因一起被跳过，其余继续；这些行与 plan 的 digest 不符时，它拒绝执行且不写入任何内容，也绝不删除这些行没有指向的工作树。
 
 `moai worktree-gc-plan --integration-ref <ref>` 是针对整份克隆的只读 plan：对每个关联工作树，它回答 `remove`、`trim`（只针对 cargo 构建文件夹）或 `skip`。head 被集成 ref 包含的工作树视为已合并；直接位于 `.claude/worktrees/` 下的工作树只会被 trim 或 skip，绝不被 remove。请检查 plan 看不到的两件事：没有打开的卡片预留点名该工作树，以及其中没有任何文件被另一个会话打开着。`moai worktree-gc-apply` 删除或 trim 预览过的集合。
 
