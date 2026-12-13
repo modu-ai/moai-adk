@@ -81,3 +81,32 @@ Windows에서 번들을 설치하거나 지우는 `moai` 명령 두 개가 겹�
 | D-2 | 접근 거부는 연속 2초까지만 기다려요(기존 120초 대기 안) | 삭제 창은 짧고, 120초를 다 기다리면 진짜 권한 문제에서 명령이 2분 동안 말없이 멈춰요. 차례 잠금의 대기도 2초예요 | 상한을 없애고 120초까지 대기 |
 | D-3 | 접근 거부를 기다리는 것은 Windows에서만 하고, 거부 뒤에는 낡은 잠금 삭제를 하지 않아요 | `SPEC-20261213-key-turn-delete-pending` D-1, D-2와 같아요 | 조건 제거 |
 | D-4 | 재현은 최선(16 × 100, 최대 세 번)이고, 안 되면 uncertain으로 보고해요 | flock 가드가 동시 생성을 하나로 줄여요 | 가드를 우회하는 별도 재현 도구 |
+
+## Result
+
+측정 대상은 source head `7d71e2d82a0a121099358e832959c1ec11889651`이에요. 커밋은 승인 `ae73b15acf`, 재현 테스트 `2c6abf3514`(임시 16 × 100), `create_user_lock` 이음새와 테스트 `fe4902dc04`, 수정 `590c5981f7`, 경합 테스트를 8 × 25로 되돌린 `7d71e2d82a`예요. 고친 파일은 `src/user_assets.rs` 하나예요. `acquire_user_lock`이 `cfg!(windows)`, 120초 대기 끝, `LOCK_DENIAL_CAP`(2초)을 `create_user_lock`에 넘겨요. Windows의 `PermissionDenied`는 낡은 잠금 삭제 없이 5ms마다 다시 시도하고, 연속 거부가 2초에 이르거나 대기가 끝나면 거절해요. 다른 답이 오면 연속 거부를 처음부터 세요. 다른 오류와 Windows가 아닌 곳은 바로 거절해요.
+
+수정 전 실패 기록(macOS, 주입한 접근 거부): AC-1은 `Permission denied (os error 13)`, AC-2는 `the create is retried, calls = 1`로 실패했고 AC-3~AC-6은 통과했어요. 아래 AC-1~AC-9의 verify 명령은 `7d71e2d82a` 트리(macOS)에서 적힌 그대로 실행했어요.
+
+- AC-1: met — 1/1 통과.
+- AC-2: met — 1/1 통과.
+- AC-3: met — 1/1 통과.
+- AC-4: met — 1/1 통과.
+- AC-5: met — 1/1 통과.
+- AC-6: met — 1/1 통과.
+- AC-7: met — 1/1 통과.
+- AC-8: met — 12/12, 15/15 통과.
+- AC-9: met — 42/42 통과.
+- AC-10: met — 수정 전에 재현했고, 수정 뒤와 최종 head에서 Windows 러너가 통과했어요.
+  - 수정 전: head `2c6abf3514`, GitHub run 49058472095의 Windows에서 `repeated_contention_never_refuses_the_user_lock`이 TRY 1에 `the user lock was refused: user-assets: lock ...\.moai\bundle-assets.lock: Access is denied. (os error 5)`로 실패하고 TRY 2에 통과해, 체크는 `result=PASS flaky=1`이었어요. 최대 세 번 중 첫 번째에 재현됐어요. 테스트 줄은 run에 업로드된 `05-test.log`에 있고, `gh run view 49058472095 --log`에는 `head=2c6abf3514f0`, `flaky=1 result=PASS` 요약이 보여요.
+  - 수정 뒤(같은 16 × 100 부하): head `590c5981f7`, run 49061082896의 Windows에서 같은 테스트가 첫 시도에 통과했고, 135개 중 135개 통과, flaky는 없었어요.
+  - 최종 head(8 × 25): `7d71e2d82a`, run 49063017007의 Windows에서 같은 테스트가 첫 시도에 통과했고, 135개 중 135개 통과, flaky는 없었어요. `gh run view 49063017007 --log`에 `head=7d71e2d82a0a ... result=PASS`가 보여요.
+- AC-11: met — source head `7d71e2d82a`의 `moai card ci-check`가 `result=PASS`(run 49063017025, actions-linux, targets=9, selection=card)였어요. Result 커밋이 올라간 제출 head의 영수증은 READY 노트에 적어요.
+
+AC 목록 밖의 테스트 두 개를 더했고 둘 다 통과해요. `user_lock_denied_to_the_deadline_refuses_with_the_error`(REQ-5, 상한 전에 대기가 끝나는 경우)와 `user_lock_denial_cap_starts_again_after_another_answer`예요.
+
+Guard mutant 6개는 각각 테스트가 하나 이상 빨개졌고(exit 100) 원래대로 되돌렸어요. Windows 접근 거부 분기 제거, `windows &&` 제거, 접근 거부 뒤 낡은 잠금 삭제, 다른 오류 대기, 거부 상한 제거, 연속 거부를 다시 세지 않기예요.
+
+Intent의 "이 잠금에서 접근 거부가 실제로 난 것은 관측하지 않았어요(추정)"는 위 재현(run 49058472095)으로 대체돼요. 카드 기준 1("세 곳 모두")은 D-1에 따라 철회하고 기준 3(`user_assets`만)으로 바꿨어요. `counts.rs` `take_lock`과 `repoint.rs` `swap_record`는 고치지 않았어요.
+
+후속(이번 변경 밖): 낡은 잠금 삭제 분기는 대기 끝을 확인하지 않고 다시 시도해요. 리더가 `docs/later.md`에 적었어요.
