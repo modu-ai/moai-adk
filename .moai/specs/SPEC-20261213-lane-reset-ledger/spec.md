@@ -149,3 +149,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - GitHub 이슈 #3247의 HTTP 422 원인. `is:issue`를 뺀 같은 검색어는 지금 토큰으로 200(total_count 0)이었고, 읽은 공식 문서에서 `is:issue`가 필수라는 설명은 찾지 못했어요. `is:issue`는 SPEC이 요구한 예방 조치예요.
 - `next_flow_*` 테스트는 `#[cfg(unix)]`라서 Windows 동작은 확인하지 않았어요.
+
+### revision 2 수정
+
+revision 1의 head는 독립 리뷰에서 FAIL이었어요. 랜딩 안 된 작업이 있는데 `safe`가 나오는 길이 셋이었고, `00cd384716`에서 고쳤어요.
+
+- B1: 레지스트리에 없는 보유자의 카드를 `done`만 빼고 모두 봐요(REQ-7). 임대만으로 `unknown`이 되는 것은 active 카드예요.
+- B2: 예약 워크트리가 다른 브랜치나 detached 상태면 예약 브랜치의 커밋과 stash를 세요(REQ-5). 예약 브랜치가 다른 워크트리에 체크아웃돼 있으면 그 워크트리를 검사해서 커밋 안 된 파일도 세요. 이 마지막 경우는 수정 중에 찾았어요.
+- B3: 레인 세션이 가졌던 모든 예약 행의 워크트리와 브랜치를 봐요(REQ-3).
+
+AC-12~14의 테스트는 수정 전 코드에서 실패하는 것을 확인한 뒤 고쳤어요. 다른 워크트리 단언(AC-13 테스트 끝)도 수정 전에 실패했어요. revision 2의 verify 명령, 카드 체크, guard mutant 결과는 카드의 READY 노트에 기록해요. 위 AC-9·10의 `not_run`은 revision 1을 쓴 시점 기준이에요.
+
+더 보수적으로 바뀐 점이 있어요. 레인의 옛 워크트리를 다른 레인이 다시 쓰면 그 작업이 이 레인에도 세져요(`not_safe` 쪽).
