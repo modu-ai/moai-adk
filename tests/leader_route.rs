@@ -398,6 +398,93 @@ fn land_sync_sentence_names_its_gates_and_refusal_codes() {
     }
 }
 
+/// The reference the round points to for the cards of ended holders.
+const ENDED: &str = "references/flows/ended-holders.md";
+
+fn ended() -> String {
+    package(ENDED)
+}
+
+fn ended_has(needle: &str) {
+    assert!(
+        ended().contains(needle),
+        "{ENDED} lacks the sentence:\n  {needle}"
+    );
+}
+
+/// SPEC-20261213-ended-holder-cards AC-10 (REQ-17, REQ-18): the round step points to the
+/// reference and asks before a card is let go, and the reference says when it is read.
+#[test]
+fn round_points_to_the_ended_holders_reference() {
+    let t = leader();
+    let pointer = "Triage ended holders' cards as `flows/ended-holders` says; ask the user before any card release or discard.";
+    assert_has(&t, pointer);
+    assert_before(&t, RENEW, pointer);
+    assert_before(&t, pointer, DISPATCH);
+    ended_has("When to read: in a `/moai leader` round (`workflows/leader.md`, step 2)");
+}
+
+/// SPEC-20261213-ended-holder-cards AC-10 (REQ-17): once per round, one row per kind, and the
+/// answer goes before the `release` proposal of the plain `card stats`.
+#[test]
+fn ended_holders_reference_runs_once_a_round_and_handles_each_kind() {
+    ended_has("Run `moai card stats --ended-holders` once per round and handle each card of its list by its kind.");
+    ended_has("`card stats` without the flag still proposes `release` for it; the answer with the flag takes precedence over that proposal.");
+    let text = raw(ENDED);
+    let rows = table_rows(&text);
+    for kind in [
+        "needs_decision",
+        "fail",
+        "landed_open",
+        "needs_rejoin",
+        "pass_unlanded",
+        "awaiting_audit",
+        "active_abandoned",
+    ] {
+        let key = format!("`{kind}`");
+        let row = rows
+            .iter()
+            .find(|r| r[0] == key)
+            .unwrap_or_else(|| panic!("{ENDED} has no row for {key}"));
+        assert_eq!(row.len(), 3, "{key}");
+        assert!(row.iter().all(|c| !c.is_empty()), "an empty cell: {row:?}");
+    }
+    for state in ["reclaimable", "rescue_first", "worktree_gone", "blocked"] {
+        let key = format!("`{state}`");
+        assert!(
+            rows.iter().any(|r| r[0] == key),
+            "{ENDED} has no row for the takeover state {key}"
+        );
+    }
+}
+
+/// SPEC-20261213-ended-holder-cards AC-10 (REQ-18): the user is asked only before a card is
+/// discarded or released.
+#[test]
+fn ended_holders_reference_asks_the_user_only_before_discard_or_release() {
+    ended_has("Ask the user only before a card is discarded (`moai card withdraw`) or released (`moai card release`), the releases of the failure table of `workflows/leader.md` included");
+    ended_has(
+        "Everything else here needs no question, apart from what a `needs_decision` card asks.",
+    );
+}
+
+/// SPEC-20261213-ended-holder-cards AC-10 (REQ-19): the finish names the landed head and one
+/// `--met` per open criterion, and says what a running lease allows.
+#[test]
+fn ended_holders_reference_finishes_with_the_head_and_one_met_per_open_criterion() {
+    ended_has("When every open criterion has evidence, run `moai card finish <card> --head <landed head> --met <N>=<evidence> --by leader` with the landed head and one `--met` per open criterion.");
+    ended_has("`card finish` with `--met` also runs the landing's verdict check");
+    ended_has("While the holder's lease runs, the leader's `card finish` of a `review` card whose `--head` git shows inside the integration branch still passes, and another session is refused.");
+    ended_has("While it runs, `card reclaim` works only when the holder is proven gone, and withdrawing a criterion needs a reservation of your own.");
+}
+
+/// SPEC-20261213-ended-holder-cards AC-10 (REQ-20): a criterion that waits for a release closes
+/// only with a green release run whose head contains the card's landed head.
+#[test]
+fn ended_holders_reference_closes_a_release_criterion_only_with_a_green_release_run() {
+    ended_has("A criterion that waits for a release is closed only with the id of a green release run whose head contains the card's landed head (`git merge-base --is-ancestor <landed head> <run head>` exits 0).");
+}
+
 #[test]
 fn end_workflow_stays_within_its_byte_budget() {
     // C-712 raised the budget from 10240: the message-route paragraph it added to leader.md
