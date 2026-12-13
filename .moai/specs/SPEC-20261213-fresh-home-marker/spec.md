@@ -109,3 +109,39 @@ GitHub 이슈 #3245예요. `install.sh`로 v4를 새로 설치하면 `moai ledge
 | D-3 | `ledger-register-apply`는 표지를 쓰지 않아요 | 레인 추천. 미리보기의 `would_create`·`plan_digest`에 없는 쓰기가 생겨요 | `adopt_new` 호출 추가 |
 | D-4 | 3.1.x처럼 막히는 HOME은 설치기가 경고 한 줄을 보여 줘요 | 레인 추천. 지금은 아무 말 없이 `--confirm-home`을 건너뛰어요 | 필드와 출력 두 곳을 지워요 |
 | D-5 | 앞선 결정을 좁혀요: `SPEC-20261118-home-install-go-retire` REQ-6·D-2(`unknown` 거절)는 표지 없는 v4 설치에 적용하지 않고, `SPEC-20261130-bundle-home-check` REQ-5(`none`만 표지)는 그 HOME까지 넓혀요 | 이슈 #3245. 다른 `unknown`은 그대로 거절해요 | D-1과 같아요 |
+
+## Result
+
+확인한 head는 `7595e48f2a464c048e78c3340583aa976a7db1a7`, 기준은 통합 팁 `bb44270db254283b91b105ed7816126f79f3f040`이에요.
+
+바뀐 것:
+
+- 판정이 `unknown`이고, 버전 바이너리가 있고, `~/.moai`의 1단계 이름이 모두 이 버전이 쓰는 이름인 HOME은 표지 없는 v4 설치로 알아봐 장부 등록을 통과시켜요(`src/home_install.rs`). `classify_home`은 바꾸지 않았어요.
+- `home_root::adopt_new`가 그 HOME의 기존 폴더에 표지를 게시해요(`src/home_root.rs`). `adopt_new`를 부르는 곳은 `update` 적용, `bundle add`·`remove`, 스타 안내와 보고 동의 상태 저장이에요. 이 가운데 테스트가 표지를 확인하는 것은 `update --confirm`과 `bundle add`예요.
+- 낯선 항목이 있는 HOME의 거절 글은 그 이름을 최대 8개 대요. 이름 안의 따옴표, 역슬래시, 백틱, 제어 문자는 `?`로 보여요.
+- `update --json`이 낯선 항목이 있을 때 `home_not_ready`를 싣고(`src/update.rs`), `install.sh`와 `install.ps1`이 경고 한 줄로 보여 줘요. `install/README.md`에 안내를 더했어요.
+
+수용 기준의 근거는 카드 체크의 테스트 로그(`09-test.log`)예요.
+
+- AC-1: met — `a_fresh_install_can_register_the_ledger` 통과(기본 위치와 `--install-dir`).
+- AC-2: met — `update_confirm_marks_an_unmarked_v4_home` 통과.
+- AC-3: met — `bundle_add_marks_an_unmarked_v4_home` 통과.
+- AC-4: met — `other_homes_keep_their_verdict` 통과(Linux 전용 모양은 아래 참고).
+- AC-5: met — `path_root_default` 35개, `home_install_go_retire` 7개, `home_write_cli` 35개, `bundle_user_assets_cli` 15개 통과. 네 파일은 고치지 않았어요.
+- AC-6: met — `a_3_1_home_names_only_its_foreign_entries` 통과.
+- AC-7: met — `home_install_go_retire` 7개 통과.
+- AC-8: met — `update_user_layer_cli` 14개, `home_fresh_install_cli` 7개 통과.
+- AC-9: met — `a_home_that_is_not_ready_prints_the_line`과 `pwsh` 판이 통과(적용할 것이 없는 경우 포함).
+- AC-10: met — `home_write_scan` 37개(새 읽기 함수 2개의 행을 더했어요), `docs_installer_paths` 7개 통과.
+
+카드 체크(`moai check affected --card`): `result=PASS`. `diff_check`, `fmt`, `bash_n`, `test_tables`, `ledger`, `clippy`, `windows_clippy`, `site`, `test`가 모두 exit 0이고, 로그는 `target/check-affected-7595e48f2a46`에 있어요. 앞선 두 실행은 붉었어요: `test_tables`는 `tests/install_script_cli.rs`의 다섯 번째 상태 폴더 리터럴 때문이라 `7595e48f2a`에서 고쳤고, `site`는 PATH의 Node가 22였는데 `docs-site`는 24가 필요해서 Node 24를 PATH 앞에 두고 다시 돌렸어요.
+
+계획에 없던 변경: 기존 픽스처 두 곳(`tests/update_command_cli.rs`, `tests/update_run_receipt_cli.rs`)이 스냅숏 전에 HOME에 표지를 만들어요. 그 결과, 표지 없는 v4 HOME에서는 모든 호스트가 막히거나 실행 기록이 `wrote: false`여도 `update --confirm`이 표지를 게시하고(REQ-4가 허용해요), 이 두 테스트는 그 경우를 더는 덮지 않아요.
+
+확인 못 한 것:
+
+- Linux. 이름을 읽을 수 없는 경우를 다루는 Linux 전용 코드는 컴파일도 실행도 하지 않았어요.
+- 실제 Windows. `install.ps1`은 macOS의 `pwsh`에서만 돌렸어요.
+- `shellcheck`. 설치돼 있지 않아서 `shellcheck_passes`는 검사 없이 통과로 끝나요.
+
+실제 사용자 HOME은 읽지도 쓰지도 않았어요.
