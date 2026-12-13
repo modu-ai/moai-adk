@@ -954,6 +954,37 @@ fn ac5_a_card_with_every_open_criterion_held_prints_no_finish() {
     );
 }
 
+/// AC-5 (REQ-9, REQ-19): a chosen head that is a merge also reads the holds on its second parent,
+/// as `card land` does: a newer PASS of the merge with nothing open does not lift them.
+#[test]
+fn ac5_a_hold_on_the_second_parent_of_a_merge_head_is_left_out_of_the_finish() {
+    let (w, r) = lane_world(true);
+    // The hold of session 7 on criterion 1 sits on `landed`, which the merge takes second.
+    let card = held_and_landed(&w, &r, &["1"]);
+    git_in(&w.project, &["checkout", "-q", "-b", "h/join", &r.clean]);
+    git_in(
+        &w.project,
+        &["merge", "-q", "--no-ff", "--no-edit", &r.landed],
+    );
+    let join = head_of(&w);
+    git_in(&w.project, &["checkout", "-q", "main"]);
+    git_in(&w.project, &["branch", "-f", "integ", &join]);
+    verdict(&w, &commits_of(&r), 8, &card, &join, "pass");
+    launcher_left_behind(&w, "agent-1");
+
+    let got = report(&w);
+    let e = entry(&got, &card);
+    assert_eq!(e["kind"], json!("landed_open"), "{e}");
+    assert_eq!(e["head"], json!(join), "{e}");
+    let next = text(&e["next"], "next");
+    assert!(!next.contains("--met 1="), "{next}");
+    assert!(next.contains("--met 2=<ref>"), "{next}");
+    assert!(
+        next.contains(&format!("criterion 1 held by {}", sid(7))),
+        "{next}"
+    );
+}
+
 /// The holder, session 1, marks criterion `seq` of `card` met, which a verdict does not stop.
 fn mark_met(w: &World, card: &str, seq: &str) {
     result(&w.card(

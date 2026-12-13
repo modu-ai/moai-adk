@@ -115,6 +115,7 @@ approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질�
 - Scope: 승인 뒤에 `write:`에 `src/gate.rs`(바닥 순회의 밖 목록 한 줄)와 `tests/next_flow_skill_scan.rs`(`references/flows/`의 정확한 파일 목록 한 줄)를 더했고, 승인 digest는 그대로예요.
 - 카드의 여섯 종류 기준은 일곱 종류 기준으로 바꾸며 철회했어요(결정 로그 295행).
 - 고침(리뷰 FAIL 뒤): 리뷰어가 보류한 열린 기준은 출력하는 `card finish`의 `--met`에 넣지 않고, 그 리뷰어를 적어 새 PASS를 기다린다고 답해요. 열린 기준이 모두 보류이거나 보류된 기준이 이미 met이면(열린 기준이 없을 때도) 명령을 출력하지 않고, 보류를 모두 이름으로 적어요. 자리표시자는 `<ref>`예요. 리더 글에도 같은 규칙을 적었어요. `card finish` 자체는 보류를 보지 않아서(이 변경 전부터) 따로 작업이 만들어졌어요. `card_wip_limit::ended_holders::` 18/18, `leader_route`·`skill_generalization_scan`·`next_flow_skill_scan` 117/117, clippy exit 0.
+- 고침(리뷰 노트 뒤): 보류는 `card land`처럼 head와 그 머지의 둘째 부모에서 모아요. 그래서 열린 기준이 없는 새 PASS가 머지 head에 있어도 둘째 부모의 보류 기준은 `--met`에 들어가지 않아요. `card_wip_limit::ended_holders::` 19/19.
 
 - AC-1: met — `fdffe7b453` 트리의 macOS에서 `card_wip_limit::ended_holders::` 14개 모두 통과.
 - AC-2: met — AC-1과 같은 실행(14/14).

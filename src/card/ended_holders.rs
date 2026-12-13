@@ -429,11 +429,20 @@ impl Judge<'_> {
         self.abandoned(card)
     }
 
+    /// The criteria held on `head` and, when it is a merge, on its second parent: the heads
+    /// `card land` reads for a landed one. A head git cannot read has no known second parent.
+    fn holds_of(&self, card_id: i64, head: &str) -> Result<Vec<check::Hold>> {
+        let second = check::second_parent(self.project, head).ok().flatten();
+        let mut heads = vec![head];
+        heads.extend(second.as_deref());
+        check::held(self.conn, card_id, &heads)
+    }
+
     fn landed_open(&self, card: &Card, landing: Landed) -> Result<Judged> {
         let head = landing.head.as_deref();
         let open: &[Criterion] = self.open.get(&card.id).map_or(&[], Vec::as_slice);
         let holds = match head {
-            Some(head) => check::held(self.conn, card.id, &[head])?,
+            Some(head) => self.holds_of(card.id, head)?,
             None => Vec::new(),
         };
         let seqs: Vec<i64> = open.iter().map(|c| c.seq).collect();
@@ -583,7 +592,8 @@ impl Judge<'_> {
             });
             return Ok(("needs_rejoin", evidence, next));
         }
-        let held: Vec<Value> = check::held(self.conn, card.id, &[head])?
+        let held: Vec<Value> = self
+            .holds_of(card.id, head)?
             .iter()
             .map(check::Hold::json)
             .collect();
