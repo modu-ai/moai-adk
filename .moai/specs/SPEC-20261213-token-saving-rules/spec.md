@@ -128,3 +128,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - D-5(결정 로그 326행): 사용자가 "같은 랜딩에 넣고 즉시 설치"를 골랐어요. 이 저장소의 프로필 줄 `leader_autocompact: 400k`는 코드와 같은 제출 head에 들어가고, 리더가 랜딩 직후 설치한 뒤 조인 검사를 한 번 돌려요(결정 245의 명시 예외). 위 Decisions 표의 D-5 줄과 Plan 7, Risks 첫 줄은 이 선택으로 읽어요(승인된 본문은 그대로 두었어요).
 - 일반(역할 없는) 세션 안내 한 줄은 붙이지 않아요(Non-goals 그대로). 요구사항 17개는 한 카드로 둬요.
+
+### 구현 결과
+
+- 코드: `src/session.rs`에 창 상수, `parse_window`, `glm_env`, `profile_leader_window`와 `--autocompact` 인자, GLM의 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 쓰기, 환경 변수 안내 한 줄을 넣었어요. `src/main.rs`는 `--autocompact <SIZE>` 옵션과 역할별 창 계산(리더는 옵션, 프로필, 1M 순서, 레인은 옵션, 1M 순서, 역할 없는 실행은 없음)을 맡아요. `src/profile.rs`는 선택 키 `work_flow.leader_autocompact`를 읽고 검증해요. 도움말은 `src/help.rs`와 골든 4개로 갱신했어요.
+- 문서: 루프 참조에 리더 라운드 규칙 한 절을 넣고, 리더 워크플로·NeXT-Flow 참조·`CLAUDE.md`가 각각 한 줄로 가리켜요. 질문 은행에 `Leader window` 행을 추가하고 프로젝트 워크플로의 두 번째 후속 호출에 붙였어요. 크기 한도는 올리지 않고 짧은 문장으로 자리를 만들었어요.
+- 테스트: `tests/launcher_autocompact.rs` 8개, `tests/token_rules_text.rs` 4개, 프로필 단위 테스트 1개를 새로 두었어요. 기존 핀은 두 곳만 바뀌었어요: 리더 실행의 정확한 인자 목록에 `--autocompact 1000000`이 들어갔고(`launcher_role_flags`), 후속 질문 행 이름 목록에 `Leader window`가 붙었어요(`project_next_flow_setup`). 둘 다 이 SPEC이 정한 동작 변경이고 한도나 검사를 낮춘 것이 아니에요.
+- 호스트 조건: `--autocompact`는 Claude Code v2.1.221 이상이 필요해요(공식 CLI 참조, 2026-12-13 읽음). 이 컴퓨터는 2.1.346이에요.
+- 확인하지 못한 것: 실제 호스트 세션이 창을 받아 쓰는 모습은 보지 못했고, 호스트를 스텁으로 바꾼 실행으로만 확인했어요. Windows와 Linux는 돌리지 않았어요.
+- 설치 순서: 키를 모르는 구버전 moai는 이 프로필을 통째로 거절해요. 그래서 랜딩 직후 리더가 설치해요(D-5).
