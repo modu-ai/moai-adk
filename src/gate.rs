@@ -2292,6 +2292,10 @@ mod card_floor_walk {
             "command.rs",
             "the command line shape; every gate it calls is on the floor",
         ),
+        (
+            "ended_holders.rs",
+            "read-only sorting of ended holders' cards; decides nothing that may land",
+        ),
         ("export_db.rs", "read-only export"),
         ("export_dir.rs", "read-only export"),
         ("export_format.rs", "read-only export"),

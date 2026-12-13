@@ -70,6 +70,42 @@ struct Pick {
     card_id: i64,
 }
 
+/// Which head a card in review stands on. The queue picks with it, and `card stats
+/// --ended-holders` judges with the same answer, so the two never disagree about a head
+/// (SPEC-20261213-ended-holder-cards D-7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HeadChoice {
+    /// The newest verdict of the card is a PASS: its head and that verdict's event.
+    Passed { head: String, event: i64 },
+    /// No verdict, or a newest FAIL on a head older than the newest READY note: the head that
+    /// note names, which the batch judges on its card-set check, tier and the weakened-test scan
+    /// (SPEC-20261207-lean-checks-auto-landing REQ-11, REQ-12).
+    Ready { head: String },
+    /// The newest verdict is a FAIL and no READY note names a different head: the failed head.
+    Failed { head: String },
+}
+
+/// [`HeadChoice`] from the card's newest verdict and the head its newest READY note names; `None`
+/// when it has neither.
+pub(crate) fn choose_head(
+    newest: Option<&workflow::VerdictEvent>,
+    ready: Option<String>,
+) -> Option<HeadChoice> {
+    match newest {
+        Some(newest) if newest.pass => Some(HeadChoice::Passed {
+            head: newest.head.clone(),
+            event: newest.event_id,
+        }),
+        Some(newest) => Some(match ready {
+            Some(ready) if ready != newest.head => HeadChoice::Ready { head: ready },
+            _ => HeadChoice::Failed {
+                head: newest.head.clone(),
+            },
+        }),
+        None => ready.map(|head| HeadChoice::Ready { head }),
+    }
+}
+
 fn exception(card: &str, head: Option<&str>, reason: &str) -> Value {
     match head {
         Some(head) => json!({"card": card, "head": head, "reason": reason}),
@@ -123,10 +159,7 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                 continue;
             }
         };
-        // The head to ask of the batch: the head of a newest PASS, or, when the card has no
-        // verdict (or its newest FAIL is on an older head than its newest READY note), the head
-        // that note names; the batch judges that one on its card-set check, tier and the
-        // weakened-test scan (SPEC-20261207-lean-checks-auto-landing REQ-11, REQ-12).
+        // The head to ask of the batch: see [`HeadChoice`].
         let ready = match receipt::newest_ready_head(conn, card_id) {
             Ok(head) => head,
             Err(e) => {
@@ -138,30 +171,25 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                 continue;
             }
         };
-        let (head, event, by_receipt) = match events.last() {
-            Some(newest) if newest.pass => (newest.head.clone(), newest.event_id, false),
-            Some(newest) => match ready {
-                Some(ready) if ready != newest.head => (ready, 0, true),
-                _ => {
-                    exceptions.push(exception(
-                        &name,
-                        Some(&newest.head),
-                        "verdict_fail: the newest verdict of the card is a FAIL",
-                    ));
-                    continue;
-                }
-            },
-            None => match ready {
-                Some(ready) => (ready, 0, true),
-                None => {
-                    exceptions.push(exception(
-                        &name,
-                        None,
-                        "no_verdict: no PASS is recorded yet and no READY note names a head",
-                    ));
-                    continue;
-                }
-            },
+        let (head, event, by_receipt) = match choose_head(events.last(), ready) {
+            Some(HeadChoice::Passed { head, event }) => (head, event, false),
+            Some(HeadChoice::Ready { head }) => (head, 0, true),
+            Some(HeadChoice::Failed { head }) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    "verdict_fail: the newest verdict of the card is a FAIL",
+                ));
+                continue;
+            }
+            None => {
+                exceptions.push(exception(
+                    &name,
+                    None,
+                    "no_verdict: no PASS is recorded yet and no READY note names a head",
+                ));
+                continue;
+            }
         };
         match workflow::current_hold(conn, card_id) {
             Ok(None) => {}

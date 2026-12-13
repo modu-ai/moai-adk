@@ -15,7 +15,7 @@
 //! proposal that names the action and the exact command or the question for the user. A card in
 //! several situations gets the one with the smallest [`Situation::rank`] (D-3).
 
-use super::{inbox, input, wip_limit};
+use super::{ended_holders, inbox, input, wip_limit};
 use crate::ledger::{self, close, workflow, LedgerError};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -409,7 +409,7 @@ fn ended_reservations(
 }
 
 /// The auditor assigned to the card by its newest `card.audit_assigned` event, as assigned.
-fn assigned_auditor(conn: &Connection, card_id: i64) -> Result<Option<String>> {
+pub(super) fn assigned_auditor(conn: &Connection, card_id: i64) -> Result<Option<String>> {
     let payload: Option<String> = conn
         .query_row(
             "SELECT payload FROM event WHERE card_id = ?1 AND kind = ?2 \
@@ -478,7 +478,7 @@ fn auditors(
 /// The decision requests nobody answered: a `DECISION-QUESTION` note, or a `LANE-BLOCKED` note of
 /// kind `decision`, that `card inbox` lists as waiting. Each with the card, the note, its age and
 /// its first line.
-fn decisions(
+pub(super) fn decisions(
     conn: &Connection,
     open: &BTreeSet<i64>,
     now: i64,
@@ -750,6 +750,40 @@ pub fn stats(project: &Path, home: &Path) -> Result<Value> {
         "needs_a_hand": hand,
         "unread": unread,
     }))
+}
+
+/// `card stats --ended-holders` (SPEC-20261213-ended-holder-cards): [`stats`] with the
+/// `ended_holders` object of [`ended_holders::read`]. A source it cannot read leaves that object
+/// `null` and is named in `unread` (REQ-3); a ledger that cannot be opened leaves no other part.
+pub fn stats_with_ended_holders(project: &Path, home: &Path) -> Result<Value> {
+    let id = ledger::command::project_id_of(project)?;
+    let mut answer = match stats(project, home) {
+        Ok(answer) => answer,
+        Err(why) => match ledger::open_read_only(home, &id) {
+            Err(e) if !matches!(e, LedgerError::Absent) => {
+                return Ok(json!({
+                    "action": "stats", "project_id": id, "ledger": "unreadable", "writes": false,
+                    "ended_holders": null, "unread": ["ledger"],
+                }))
+            }
+            _ => return Err(why),
+        },
+    };
+    match ended_holders::read(project, home) {
+        Ok(found) => answer["ended_holders"] = found,
+        Err(part) => {
+            answer["ended_holders"] = Value::Null;
+            let mut unread: BTreeSet<String> = answer["unread"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str().map(str::to_string))
+                .collect();
+            unread.insert(part.to_string());
+            answer["unread"] = json!(unread);
+        }
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]

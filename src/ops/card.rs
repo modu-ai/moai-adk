@@ -1058,6 +1058,16 @@ enum Action {
     /// A part that cannot be read is `null` and named in `unread`; the others are still printed.
     /// A project without a ledger prints zero counts (`ledger: "absent"`, exit 0) and nothing is
     /// created.
+    ///
+    /// `--ended-holders` adds `ended_holders`: each `active` or `review` card whose holder session
+    /// has ended (its launcher or host process exited, or its lease ended while nothing shows it
+    /// alive), and each landed card in review with open criteria that nobody holds, under one kind:
+    /// `needs_decision`, `fail`, `landed_open`, `needs_rejoin`, `pass_unlanded`, `awaiting_audit`
+    /// or `active_abandoned`, with the evidence of the kind and the next step. A live holder is only
+    /// counted; a holder that is neither alive nor proven ended is under `unjudged`. It reads the
+    /// ledger, the session registry, the host's session records and git, and writes nothing. A
+    /// registry or ledger that cannot be read leaves `ended_holders` `null` and is named in
+    /// `unread`.
     Stats {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -1065,6 +1075,9 @@ enum Action {
         /// The project folder as a flag, as most card commands take it; not with the word.
         #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
         project_flag: Option<PathBuf>,
+        /// Add the cards of ended holders, each under one kind with its evidence and next step.
+        #[arg(long)]
+        ended_holders: bool,
         /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -2598,8 +2611,16 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Action::Stats {
             project,
             project_flag,
+            ended_holders,
             home,
-        } => moai_cli::card::stats::stats(&project_flag.unwrap_or(project), &resolve_home(home)?),
+        } => {
+            let read = if ended_holders {
+                moai_cli::card::stats::stats_with_ended_holders
+            } else {
+                moai_cli::card::stats::stats
+            };
+            read(&project_flag.unwrap_or(project), &resolve_home(home)?)
+        }
         Action::Query {
             card,
             reservations,

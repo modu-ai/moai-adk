@@ -1976,5 +1976,7 @@ fn ended_holder_an_unregistered_holder_still_counts() {
 }
 
 // The `card stats` tests (SPEC-20261206-dead-session-blockers REQ-12 to REQ-16) reuse this file's
-// world, so their module is a child of this one (`card_wip_limit/stats.rs`).
+// world, so their module is a child of this one (`card_wip_limit/stats.rs`). The
+// `--ended-holders` tests (SPEC-20261213-ended-holder-cards) do the same.
+mod ended_holders;
 mod stats;
