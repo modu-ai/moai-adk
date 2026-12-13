@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-landing-pipeline-waste
 title: "랜딩 게이트의 반복 실패를 줄이기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 15072와 결정 기록 321번(리더 기록): 2026-12-13 22:35 KST에 사용자가 리더 채팅에서 '추천안대로 승인'을 골랐어요. 레인은 옮기기 전에 head ca857bc554에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:008faa9bf6f301f84e724baf491946e3dac4a5a95e0064152b4030c19a45f09c"
 ---
 
 # 랜딩 게이트의 반복 실패를 줄이기
@@ -29,6 +34,10 @@ created: 2026-12-13
 - 테스트 이름이 남지 않는 red(Windows만 실패, `clippy`)를 기억하는 것.
 - `card land`(head 하나 단독 랜딩)의 기록.
 - triage 규칙 자체, `src/check_affected.rs`, `tools/repo_scans.json`의 변경.
+
+## Interview
+
+- Q1: `SPEC-20261213-landing-pipeline-waste` revision 1을 승인할까요? 리더 채팅의 질문이에요. Decisions 표의 D-1부터 D-7까지는 승인 대상에 든 추천안 그대로예요. -> A: '추천안대로 승인' (2026-12-13 22:35 KST, 결정 기록 321번, 노트 15072)
 
 ## Requirements
 
