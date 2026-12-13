@@ -109,3 +109,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: `SPEC-20261213-leader-round-health` revision 1을 승인할까요(D-1 새 파일 분리, D-2 기준 시간 상수, D-3 기존 게이트 실패 목록 읽기)? 리더 채팅의 질문이에요. Decisions 표의 세 항목은 승인 대상에 든 추천안 그대로예요. -> A: '추천안대로 승인' (결정 기록 319행)
+
+## Result
+
+- 구현: `src/card/health.rs`(새 파일)가 일곱 신호를 읽기 전용으로 계산하고, `orchestrate.rs`가 한 곳에서 불러 `attention`에 붙여요. `src/gate.rs`의 `card_floor_walk` 읽기 전용 목록에 `health.rs`를 올렸어요. 큐가 비면 팁을 묻지 않아서 통합 브랜치가 없는 프로젝트의 `integration` 항목은 그대로예요.
+- 기존 픽스처: 새 나이 신호가 1970년 시각 픽스처에서 울리지 않게 `tests/card/orchestrate_cli.rs`의 세 헬퍼가 현재 시각을 써요(기존 단언은 그대로 통과).
+- 리더 워크플로: `skills/moai/workflows/leader.md` 2단계에 "attention 항목을 `answered_at`대로 처리하고 라운드 끝에 종류별 신호 한 줄"을 넣었고, 상한 10880 안(10867바이트)으로 다른 문장을 줄였어요. 매니페스트 해시는 줄 임대로 갱신했어요.
+- 검증(직접 실행, 모두 통과): `cargo test --locked --offline --test card orchestrate_` 57개 통과(새 11개 포함), `cargo test --lib gate::card_floor_walk` 2개 통과, `cargo test --test leader_route` 21개 통과(`the_round_step_handles_the_health_signals`와 바이트 상한 포함), `cargo test --test product_cli skill_package` 13개 통과, `cargo test --test lane_limit_resume_cli` 12개 통과.
+- 진짜 장부 사본(AC-11): `sqlite3 .backup`으로 만든 임시 HOME에서 `moai card orchestrate plan . --home <임시>`를 돌렸어요(사용자 장부는 읽기만). 결과 `prerequisite_landed` 1건은 C-926(선행 C-1050이 1797163752에 랜딩, 마지막 활동 1797147787)이고, `pass_unlanded` 16건에 C-965(head 246662470bb0…)가 들어 있어요. 이 사본에는 `lane_silent` 1건, `needs_rejoin` 10건, `queue_long` 1건, `landed_open` 23건도 나왔어요.
+- 알려 둘 점: `landed_open`은 승인된 REQ-5대로 `hold` 상태 카드도 세서 오래된 HOLD 카드가 매 라운드 나와요(23건 중 다수). 상태를 거르는 일은 사용자 HOLD의 의미를 바꾸니 별도 결정으로 남겨요. `gate_repeat_red`는 이 사본의 `target/land-batch` 폴더가 없어 0건이고, 실제 로그 모양은 픽스처로 확인했어요.
+- not_run: Windows·Linux 실행, 카드 검사 전체(제출 단계에서 실행).
