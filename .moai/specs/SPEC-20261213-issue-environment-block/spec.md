@@ -136,4 +136,45 @@ Language: ko
 
 ## Result
 
-- not_run: 승인 전이라 구현과 검사를 하지 않았어요.
+- AC-1: met — `1ff5fea64d`와 같은 소스에서 verify 명령 그대로 7/7(로컬)
+- AC-2: met — 같은 소스, `issue_block_leaks` 2/2
+- AC-3: met — 같은 소스, `issue_block_unknown` 2/2
+- AC-4: met — 같은 소스, `issue_block_quiet` 2/2
+- AC-5: met — 같은 소스, `issue_info` 4/4와 `moai_doctor_cli` 40/40
+- AC-6: met — 같은 소스, `github_repo_settings` 22/22
+- AC-7: not_run — 카드 체크는 제출할 때 돌려요. 여기서는 아직 돌리지 않았어요.
+
+커밋(브랜치 `spec/issue-environment-block-20261213`):
+
+- `3c554d610e`: 환경 블록, 패닉 초안, 공개 버그 양식 `.github/ISSUE_TEMPLATE/bug-report.yml`, `.github/moai/README.md`, `SUPPORT.md`, docs-site `help/diagnose.md`(en·ko·ja·zh)
+- `2423473c8c`: `src/help.rs`의 help 예시와 한국어 인자 설명
+- `1ff5fea64d`: `moai doctor --issue-info`
+
+로컬 검사:
+
+- `3c554d610e`: lib participation + participation_cli 37/37, 카드 테스트 github_repo_settings 22/22, 스캔 타깃 15개 188/188, cargo fmt 확인과 clippy `-D warnings` 통과, ko·ja·zh docs-stamp 완료
+- `3c554d610e` 가드 뮤턴트 9개: 모두 exit 100
+- `1ff5fea64d`: participation_cli + moai_doctor_cli 67/67, lib participation 14/14, 스캔 타깃 11개 165/165, help·명령줄 타깃 12개 96/96, lib·bin help 필터 48/48, bin 테스트 76/76, fmt 확인과 clippy 통과
+- `1ff5fea64d` 가드 뮤턴트 8개: 5개는 exit 100, 3개(옵션 충돌, `--project` 전달, HOME 없음)는 함께 적용해 exit 101이고 테스트마다 자기 단언에서 실패
+- 바꾼 기존 테스트: `form_set_is_exactly_the_decided_four` → `form_set_is_the_decided_four_and_the_public_form`
+
+SPEC에 규칙이 없어 정한 것:
+
+- 프로젝트 폴더는 현재 폴더부터 위로 HOME에 닿기 전까지에서 `.git`, `.moai`, `.moai-cli` 중 하나가 있는 가장 가까운 폴더예요.
+- WSL은 `linux wsl <distro> <version> <arch>`로 나와요.
+- 언어 태그는 두 글자 코드만 받아요.
+- git과 claude는 기존 코드처럼 PATH로 찾고, moai 확인은 상대 경로 PATH 항목을 거부해요.
+- 도구 셋이 멈추면 차례로 기다려 최악의 경우 약 15초예요.
+- `--issue-info`를 `--auth-status`나 `--table`과 함께 쓰면 사용법 오류이고, `--managed-dir`는 무시해요. `--project`는 따라요.
+- HOME이 없거나 비어 있으면 블록은 `unknown` 값을 담아 나와요.
+- 거부할 때는 stderr 한 줄을 내고 exit 1이에요.
+- 자동 업데이트 단계 전에 답하므로 업데이트 확인을 예약하지 않아요.
+
+하지 않은 검사:
+
+- Windows와 Linux 실행(Windows `ver` 경로는 픽스처로만 확인), docs site 빌드, GitHub의 양식 화면 확인
+
+이 작업 밖에 남은 것:
+
+- 초안의 예비 링크는 아직 이전 위치를 가리켜요(D-9).
+- 공개 양식은 `main`에 닿아야 사용자에게 동작해요.
