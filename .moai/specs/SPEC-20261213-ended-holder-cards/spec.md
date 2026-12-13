@@ -68,7 +68,7 @@ approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질�
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261213-ended-holder-cards/`, `src/card/ended_holders.rs`, `src/card/mod.rs`, `src/card/stats.rs`, `src/card/resume_pick.rs`, `src/card/land/queue.rs`, `src/ops/card.rs`, `skills/moai/workflows/leader.md`, `skills/moai/references/flows/ended-holders.md`, `skills/moai/references/source-manifest.json`, `tests/card/card_wip_limit/ended_holders.rs`, `tests/card/card_wip_limit.rs`, `tests/card/card_resume_pick.rs`, `tests/leader_route.rs`, `tools/repo_scans.json`(스캔 표가 요구할 때만)
+- write: `.moai/specs/SPEC-20261213-ended-holder-cards/`, `src/card/ended_holders.rs`, `src/card/mod.rs`, `src/card/stats.rs`, `src/card/resume_pick.rs`, `src/card/land/queue.rs`, `src/ops/card.rs`, `skills/moai/workflows/leader.md`, `skills/moai/references/flows/ended-holders.md`, `skills/moai/references/source-manifest.json`, `tests/card/card_wip_limit/ended_holders.rs`, `tests/card/card_wip_limit.rs`, `tests/card/card_resume_pick.rs`, `tests/leader_route.rs`, `tools/repo_scans.json`(스캔 표가 요구할 때만), `src/gate.rs`(새 `src/card` 파일을 바닥 밖 목록에 한 줄 올리기만)
 - read-only: `src/card/early_reclaim.rs`, `src/card/wip_limit.rs`, `src/card/dispatch.rs`, `src/card/inbox.rs`, `src/card/landed.rs`, `src/card/overlap.rs`, `src/card/land/check.rs`, `src/card/land/receipt.rs`, `src/ledger/workflow.rs`, `src/ledger/partial.rs`, `src/ledger/reservation.rs`, `src/lane_registry.rs`, `src/main.rs`
 - forbidden: 이 명령에서의 장부·git 쓰기, `leader.md` 상한 올리기, 기존 단언 삭제나 완화
 
