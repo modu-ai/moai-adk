@@ -326,6 +326,9 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     ("tools/review_checklist.json", FloorClass::Gates),
     ("src/audit_gate.rs", FloorClass::Gates),
     ("src/review_names", FloorClass::Gates),
+    // The one template of the neutral instruction an independent reviewer receives: it decides
+    // what the reviewer sees (criteria, diff, receipt) and what never reaches it (author text).
+    ("src/card/review_brief", FloorClass::Gates),
     ("REVIEW.md", FloorClass::Gates),
     ("agents/audit.md", FloorClass::Gates),
     ("skills/moai/workflows/audit.md", FloorClass::Gates),
@@ -1813,6 +1816,7 @@ mod tests {
             "src/home_routing.rs",
             "src/gate.rs",
             "src/card/land/receipt.rs",
+            "src/card/review_brief.rs",
             "CLAUDE.md",
             "tools/protected_checks.json",
         ] {
