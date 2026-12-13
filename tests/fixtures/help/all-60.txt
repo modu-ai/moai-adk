@@ -647,6 +647,13 @@ Options:
           with both spellings, both must spell the same one
       --model <MODEL>
           Main model (default `opus`)
+      --autocompact <SIZE>
+          Auto-compact window of a `-l` or `-a` launch (a
+          token count from 100000 to 1000000, or like `400k`
+          or `1M`); a leader without it takes
+          `work_flow.leader_autocompact` of the project
+          profile, then `1M`, and a lane `1M`. A launch
+          without a role ignores it
       --effort <EFFORT>
           Effort (default `medium` on `cc` and `glm`)
       --key <NAME>

@@ -404,6 +404,12 @@ pub struct WorkFlowSettings {
     /// profile that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land_gate: Option<String>,
+    /// The auto-compact window of the leader session `moai cc|glm -l` starts
+    /// (SPEC-20261213-token-saving-rules REQ-1, REQ-10): a token count from 100000 to 1000000,
+    /// written as `400000`, `400k` or `1M`; no key means 1M. As with `land_gate`, an installed
+    /// moai older than this field refuses a profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leader_autocompact: Option<String>,
 }
 
 impl WorkFlowSettings {
@@ -816,6 +822,13 @@ fn validate(p: &Profile) -> Result<()> {
                 "invalid work_flow setting: land_gate must be {}; no values were logged",
                 LAND_GATE_MODES.join(" or ")
             ));
+        }
+        if let Some(text) = w.leader_autocompact.as_deref() {
+            if let Err(why) = crate::session::parse_window(text) {
+                return Err(format!(
+                    "invalid work_flow setting: leader_autocompact {why}; no values were logged"
+                ));
+            }
         }
         if let Some(why) = sync_sources_problem(w) {
             return Err(format!(
@@ -2056,6 +2069,7 @@ mod tests {
                 full_set_every: None,
                 card_check: None,
                 land_gate: None,
+                leader_autocompact: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
@@ -2594,6 +2608,54 @@ mod tests {
             let why = why.expect("another word is refused");
             assert!(
                 why.contains("land_gate") && why.contains("actions or local"),
+                "{why}"
+            );
+            assert!(!why.contains("sentinel"), "{why}");
+        }
+    }
+
+    /// SPEC-20261213-token-saving-rules REQ-6, REQ-7, REQ-10: `leader_autocompact` takes a token
+    /// count of 100000 to 1000000 written as a count, `<n>k` or `<n>M`, is kept when the profile
+    /// is written back, reads as no setting without the key, and another value is refused by the
+    /// key's name without being printed.
+    #[test]
+    fn leader_autocompact_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(profile.work_flow.unwrap().leader_autocompact, None);
+        for word in ["400k", "1M", "250000", "100K"] {
+            write(
+                json!({"flow": "next-flow", "integration_branch": "NeXT", "leader_autocompact": word}),
+            );
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.leader_autocompact.as_deref(), Some(word));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(
+                kept["leader_autocompact"],
+                json!(word),
+                "kept when written back"
+            );
+        }
+        for bad in ["sentinel-word", "99k", "2M", "1.5M", ""] {
+            write(
+                json!({"flow": "next-flow", "integration_branch": "NeXT", "leader_autocompact": bad}),
+            );
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("another value is refused");
+            assert!(
+                why.contains("leader_autocompact") && why.contains("100000 to 1000000"),
                 "{why}"
             );
             assert!(!why.contains("sentinel"), "{why}");

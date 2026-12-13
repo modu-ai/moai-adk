@@ -2002,6 +2002,11 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     (
         "cc|glm",
+        "autocompact",
+        "-l·-a 실행의 자동 압축 창: 토큰 수(100000~1000000) 또는 `400k`·`1M` 꼴. 리더는 값이 없으면 프로젝트 프로필의 `work_flow.leader_autocompact`, 그것도 없으면 1M이고 레인은 1M이에요. 역할 없는 실행은 무시해요",
+    ),
+    (
+        "cc|glm",
         "advisor",
         "Claude 호스트의 advisor 모델(fable|opus|sonnet 또는 claude-* 전체 id, 값을 빼면 opus). 기본 없음, -a 도 같음 — \
          사용자 설정 `launcher.advisor` 로 켤 수 있음. 사용량 크레딧이 청구될 수 있음",

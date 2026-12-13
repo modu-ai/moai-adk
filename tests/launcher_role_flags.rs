@@ -147,6 +147,8 @@ fn ac1_leader_names_the_session_bypasses_and_hands_the_first_input() {
                 "opus",
                 "--effort",
                 "medium",
+                "--autocompact",
+                "1000000",
                 "--dangerously-skip-permissions",
                 "/moai leader"
             ],

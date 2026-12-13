@@ -32,7 +32,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - The message is a notice, not proof: the ledger decides.
 - A lane never sends `/clear` to itself, and never takes its next card on its own while a leader is registered.
 - No `moai` command sends this message yet: `moai host-wake` addresses a session by name, which the address rule forbids, so a lane uses the host's own message tool (SPEC-20261122-session-messages).
-- Every other message of the flow and the channel order: `flows/team-messages`.
+- Every other message and the channel order: `flows/team-messages`; round pace and clearing a lane: `internal/loop`.
 
 ### Transition (the leader and a lane-terminal manager today)
 
@@ -40,7 +40,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - A message the ledger does not back starts nothing: the leader sends no `/clear` and no dispatch, and waits for the ledger.
 - The lane's message and the leader's dispatch, answer and line after `/clear` are written in the user's conversation language; only a prompt to a subagent is English, and commands, paths, card ids and protocol lines stay verbatim.
 - The leader sends `/clear` to the exact existing window only after the ledger shows the lane's card done or released, and only when nothing is open: no review, reservation, own run, unsaved change or prompt.
-- A fixed delay after `/clear` proves nothing; the leader confirms the session is ready, sends the next line once and confirms the new reservation (the ACK); without it, it sends nothing more.
+- After `/clear` the leader confirms the session is ready, sends the next line once and confirms the new reservation (the ACK); without it, it sends nothing more.
 
 ### Final flow
 
