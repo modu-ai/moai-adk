@@ -1034,4 +1034,30 @@ mod tests {
             "a successful run clears the journal"
         );
     }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-7
+    #[test]
+    fn repeated_contention_never_refuses_the_user_lock() {
+        // TEMPORARY: 16 x 100 widens the contention for a Windows reproduction (AC-10);
+        // the approved shape is 8 x 25 (AC-7).
+        const LAUNCHES: usize = 16;
+        const ROUNDS: usize = 100;
+        let home = tempdir();
+        let start = std::sync::Barrier::new(LAUNCHES);
+        std::thread::scope(|scope| {
+            for _ in 0..LAUNCHES {
+                scope.spawn(|| {
+                    start.wait();
+                    for _ in 0..ROUNDS {
+                        let lock = acquire_user_lock(&home)
+                            .unwrap_or_else(|e| panic!("the user lock was refused: {e}"));
+                        // Held long enough that the next acquirer is spinning at the drop.
+                        std::thread::sleep(Duration::from_millis(2));
+                        drop(lock);
+                    }
+                });
+            }
+        });
+        assert!(!lock_path(&home).exists(), "no lock file is left behind");
+    }
 }
