@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-token-saving-rules
 title: "토큰 절약 규칙: 리더 자동 압축 창을 프로필로 정하고, 카드가 끝나면 레인을 비워요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "리더 결정 노트와 결정 로그 326행(2026-12-13 23:53 KST): 사용자가 리더 채팅에서 승인을 골랐어요. 승인 대상 digest는 리더가 head 5f3232264d에서 moai spec show로 직접 읽은 approval_digest예요. D-5는 사용자가 같은 랜딩에 넣고 즉시 설치를 골랐고, 일반 세션 안내 한 줄은 붙이지 않아요."
+  digest: "sha256:65bf8d657ce914c7026068e0dc0d196f2c30e636810eb2f00d02f7607231364c"
 ---
 
 # 토큰 절약 규칙: 리더 자동 압축 창을 프로필로 정하고, 카드가 끝나면 레인을 비워요
@@ -84,7 +89,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `tests/launcher_autocompact.rs`, `tests/token_rules_text.rs`
 - write: `skills/moai/references/internal/loop.md`, `skills/moai/references/internal/interview.md`, `skills/moai/workflows/project.md`, `skills/moai/workflows/leader.md`, `skills/moai/workflows/agent.md`, `skills/moai/references/flows/next-flow.md`, `skills/moai/references/source-manifest.json`
 - write: `CLAUDE.md`, `.moai/specs/SPEC-20261213-token-saving-rules/spec.md`
-- write: `.moai/project.yaml` (only after the install of D-5)
+- write: `.moai/project.yaml` (in the same submission as the code, by the user pick recorded in Result)
 - read-only: `src/launcher_init.rs`, `src/glm_settings.rs`, `tests/launcher_role_flags.rs`, `tests/launcher_roleless.rs`
 - forbidden: a raised size cap, a deleted rule of the loop reference, `Cargo.toml`
 
@@ -119,4 +124,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-작성 중이에요.
+승인 뒤 정해진 점이에요. 구현 결과는 구현이 끝나면 이 자리에 채워요.
+
+- D-5(결정 로그 326행): 사용자가 "같은 랜딩에 넣고 즉시 설치"를 골랐어요. 이 저장소의 프로필 줄 `leader_autocompact: 400k`는 코드와 같은 제출 head에 들어가고, 리더가 랜딩 직후 설치한 뒤 조인 검사를 한 번 돌려요(결정 245의 명시 예외). 위 Decisions 표의 D-5 줄과 Plan 7, Risks 첫 줄은 이 선택으로 읽어요(승인된 본문은 그대로 두었어요).
+- 일반(역할 없는) 세션 안내 한 줄은 붙이지 않아요(Non-goals 그대로). 요구사항 17개는 한 카드로 둬요.
