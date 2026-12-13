@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261213-leader-round-health
 title: "리더 라운드가 막힌 흐름을 스스로 짚어요"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-13
-approval:
-  by: user
-  at: 2026-12-13
-  basis: "카드 결정 노트 15049와 결정 기록 319행(리더 기록): 사용자가 리더 채팅에서 '추천안대로 승인'을 골랐어요. 레인은 옮기기 전에 head 5186601762에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
-  digest: "sha256:8d82fa1da5c1940adcc6e6a753aa1f917f06acbc3b8cdbbd082f0c6efd38484d"
 ---
 
 # 리더 라운드가 막힌 흐름을 스스로 짚어요
@@ -38,7 +33,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 -->
 - REQ-1: When a card's current head holds a `PASS` that no landing contains and the `PASS` is older than 20 minutes, `card orchestrate plan` shall list a `pass_unlanded` attention item with the card, the head, the reviewer and the age in seconds. · failure: none — 읽기 전용 항목이라 장부는 그대로예요.
 - REQ-2: When the same failing test appears in the kept land-gate failure lists of two or more different gate runs, `card orchestrate plan` shall list one `gate_repeat_red` attention item that names the test, the number of runs and the cards whose queued head changes the test file. · failure: none — 읽기 전용 항목이고 목록 폴더가 없으면 항목이 없어요.
-- REQ-3: When a card that is not done has every `blocks` prerequisite done and the newest prerequisite landing is newer than the card's newest note and reservation event, `card orchestrate plan` shall list a `prerequisite_landed` attention item with the card and that prerequisite. · failure: none — 읽기 전용 항목이에요.
+- REQ-3: When a card that is not done has every `blocks` prerequisite done and the newest prerequisite landing is newer than the newest note by a session that holds or held the card and than the newest reservation start of the card, `card orchestrate plan` shall list a `prerequisite_landed` attention item with the card and that prerequisite. · failure: none — 읽기 전용 항목이에요.
 - REQ-4: When a card held by a lane has no note on it for 60 minutes after the reservation began, `card orchestrate plan` shall list a `lane_silent` attention item with the card, the holder and the silent seconds. · failure: none — 읽기 전용 항목이에요.
 - REQ-5: When a card that is not done has a landing older than 20 minutes and no reopen after it, `card orchestrate plan` shall list a `landed_open` attention item with the card, the landing time and its open criteria count. · failure: none — 읽기 전용 항목이에요.
 - REQ-6: When a queued head does not merge cleanly into the integration tip, `card orchestrate plan` shall list a `needs_rejoin` attention item with the card, the head and the conflicting paths. · failure: none — 읽기 전용 항목이고 git이 판정하지 못하면 항목이 없어요.
@@ -53,7 +48,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - AC-1 (REQ-1): 장부 사본에 20분 넘게 랜딩되지 않은 PASS head가 있으면 항목이 나오고, 19분이면 안 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::pass_unlanded`
 - AC-2 (REQ-2): 서로 다른 두 게이트 폴더에 같은 실패 테스트가 있으면 항목 하나가 나오고, 한 폴더뿐이면 안 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::gate_repeat_red`
-- AC-3 (REQ-3): 선행 카드가 랜딩된 뒤 아무 일도 없는 카드에 항목이 나오고, 그 뒤 노트가 있으면 안 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::prerequisite_landed`
+- AC-3 (REQ-3): 선행 카드가 랜딩된 뒤 보유자나 옛 보유자의 노트도 새 예약도 없는 카드(draft·ready·active·review)에 항목이 나오고, 그 뒤 보유자의 노트나 새 예약이 있으면 안 나와요. 리더나 리뷰어의 노트와 임대 갱신은 활동이 아니라서 항목이 그대로 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::prerequisite_landed`
 - AC-4 (REQ-4): 잡은 카드에 60분 넘게 노트가 없으면 항목이 나오고, 최근 노트가 있으면 안 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::lane_silent`
 - AC-5 (REQ-5): 랜딩됐는데 열린 카드에 항목이 나오고, 닫혔거나 랜딩 뒤 다시 열렸다면 안 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::landed_open`
 - AC-6 (REQ-6): 팁과 충돌하는 큐 head에 충돌 경로가 든 항목이 나오고, 깨끗이 합쳐지면 안 나와요 · verify: `cargo test --locked --offline --test card orchestrate_health::needs_rejoin`
@@ -105,6 +100,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-1 | 신호 계산은 새 파일 `src/card/health.rs`에 두고 `orchestrate.rs`는 한 줄 호출만 더해요 | 레인 추천. `orchestrate.rs`가 이미 800줄이고, 새 파일이면 다른 카드와 겹치지 않아요 | 호출 한 줄과 새 파일을 지워요 |
 | D-2 | 기준 시간은 코드 상수: 랜딩 안 된 PASS 20분, 랜딩 뒤 열림 20분, 침묵 60분, 큐 30분 | 레인 추천. 오늘 리뷰 중간값이 8분이고 게이트 한 번이 30분 안쪽이에요 | 상수 값만 바꿔요 |
 | D-3 | `gate_repeat_red`는 이미 남아 있는 `gate-failed-tests.log` 폴더를 읽어요(새 기록을 만들지 않아요) | 레인 추천. 장부와 랜딩 명령을 건드리지 않아요 | 읽기 함수만 지워요 |
+
+| D-4 | revision 2: REQ-3·AC-3의 "활동"은 보유자나 옛 보유자의 노트와 새 예약이에요. 리더·리뷰어 노트와 임대 갱신은 활동이 아니에요 | 레인 추천, 리더 결정(리뷰 B3 답). 노트를 달았다는 이유로 막힌 카드가 사라지면 사람이 짚기 전에 잡는다는 목적이 깨져요. 코드는 이미 이 뜻이에요 | 활동 조건에 모든 노트를 넣어요 |
+| D-5 | revision 2: `hold` 상태 카드도 "not done"에 들어가요. 오늘 장부 사본에서 선행이 모두 done인 `hold` 카드는 1장이고 draft·ready·active·review는 3장이라 잡음이 작아요 | 레인 측정(장부 사본 읽기 전용 질의, 2026-12-14). 상태를 거르는 일은 사용자 HOLD의 의미를 바꿔서 하지 않아요 | `hold`를 질의에서 빼요 |
+
+revision 2의 사유: 리뷰 FAIL의 세 번째 항목에서 REQ-3의 "newest note"가 보유자 노트만 세는 구현과 어긋났고, 리더가 문구를 구현에 맞추는 쪽으로 정했어요. 아래 Interview의 승인은 revision 1에 대한 것이라 revision 2는 새 승인이 필요해요.
 
 ## Interview
 
