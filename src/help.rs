@@ -539,7 +539,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("keys-revert", &["keys-revert --receipt <keys-id> --permission-reference <ref> ~"]),
     ("models-revert", &["models-revert --receipt <models-id> --permission-reference <ref> ~"]),
     ("claude-doctor", &["claude-doctor ."]),
-    ("doctor", &["doctor", "doctor --auth-status"]),
+    ("doctor", &["doctor", "doctor --auth-status", "doctor --issue-info"]),
     ("install-inspect", &["install-inspect"]),
     ("identity", &["identity ."]),
     ("worktree-report", &["worktree-report ."]),
@@ -1969,6 +1969,11 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "doctor",
         "managed_dir",
         "관리 설정 파일을 플랫폼 기본 폴더 대신 이 폴더에서 읽어요",
+    ),
+    (
+        "doctor",
+        "issue_info",
+        "버그 신고에 붙일 환경 정보 13줄만 출력해요(파일은 쓰지 않아요)",
     ),
     (
         "cc|glm",
