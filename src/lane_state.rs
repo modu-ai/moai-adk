@@ -118,6 +118,162 @@ pub fn read_open_prs<T: Transport, C: crate::forge::policy::Clock>(
     })
 }
 
+/// One open card of a lane, as the ledger holds it (NeXT-Flow).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct OpenCard {
+    /// `C-<n>`.
+    pub card: String,
+    pub generation: i64,
+    /// The card's state in the ledger (`active`, `review`, ...).
+    pub state: String,
+    /// The note that says where the lane goes on, if there is one.
+    pub resume_note: Option<i64>,
+}
+
+impl OpenCard {
+    /// A card in review (or closed) waits for others, as a claim with an open pull request does:
+    /// it owes no resume note.
+    pub fn waits(&self) -> bool {
+        matches!(self.state.as_str(), "review" | "done")
+    }
+}
+
+/// [`Facts`] of a lane whose work is cards of the ledger; `None` is "not read".
+pub struct CardFacts<'a> {
+    pub cards: Option<&'a [OpenCard]>,
+    /// An active card of a session nobody registered may be the lane's too.
+    pub partial: bool,
+    pub unsaved: Option<bool>,
+    pub background_jobs: Option<u64>,
+    pub session_live: Option<bool>,
+}
+
+/// One thing the lane owes, as the table reads it: what to call it, whether it waits for others
+/// (an open pull request of its claim, a card in review) and whether a resume note is on record.
+struct Owed {
+    name: String,
+    waits: bool,
+    noted: bool,
+}
+
+/// The rows of the table above that a reading with every fact can end in.
+enum Row {
+    Idle,
+    /// Unsaved work, and nothing owed that says where it belongs.
+    Loose,
+    Waiting,
+    Resumable,
+    /// What needs a hand and has no note.
+    Stopped(Vec<String>),
+}
+
+fn decide(owed: &[Owed], unsaved: bool) -> Row {
+    if owed.is_empty() {
+        return if unsaved { Row::Loose } else { Row::Idle };
+    }
+    // What still needs a hand: nothing else carries it, or work is unsaved.
+    let open: Vec<&Owed> = owed.iter().filter(|o| unsaved || !o.waits).collect();
+    if open.is_empty() {
+        return Row::Waiting;
+    }
+    let lacking: Vec<String> = open
+        .iter()
+        .filter(|o| !o.noted)
+        .map(|o| o.name.clone())
+        .collect();
+    if lacking.is_empty() {
+        Row::Resumable
+    } else {
+        Row::Stopped(lacking)
+    }
+}
+
+/// The reason of a `working` lane: a running writer decides at once, whatever else is unread.
+fn running(jobs: Option<u64>) -> Option<String> {
+    jobs.filter(|n| *n > 0)
+        .map(|n| format!("{n} background job(s) are running on the lane's screen"))
+}
+
+/// The unread facts every reading shares.
+fn unread_work(unsaved: Option<bool>, jobs: Option<u64>, missing: &mut Vec<String>) {
+    if unsaved.is_none() {
+        missing.push("the lane's worktrees could not be checked for unsaved work".to_string());
+    }
+    if jobs.is_none() {
+        missing
+            .push("no fresh screen observation: a running writer cannot be ruled out".to_string());
+    }
+}
+
+fn session_word(live: Option<bool>) -> &'static str {
+    match live {
+        Some(true) => "live",
+        Some(false) => "ended",
+        None => "unknown",
+    }
+}
+
+/// [`classify`] for a lane whose work is cards: the same table, in card words.
+pub fn classify_cards(f: &CardFacts) -> Value {
+    let cards = f.cards.unwrap_or(&[]);
+    let evidence = json!({
+        "open_cards": cards,
+        "unsaved_work": f.unsaved,
+        "background_jobs": f.background_jobs,
+        "session": session_word(f.session_live),
+    });
+    let answer = |state: &str, reasons: Vec<String>| json!({"state": state, "reasons": reasons, "evidence": evidence});
+
+    if let Some(why) = running(f.background_jobs) {
+        return answer("working", vec![why]);
+    }
+    let mut missing = Vec::new();
+    if f.cards.is_none() {
+        missing.push("the lane's open cards were not read".to_string());
+    } else if f.partial {
+        missing.push("a card held by a session no registry entry names may be the lane's".into());
+    }
+    unread_work(f.unsaved, f.background_jobs, &mut missing);
+    if !missing.is_empty() {
+        return answer("unknown", missing);
+    }
+
+    let owed: Vec<Owed> = cards
+        .iter()
+        .map(|c| Owed {
+            name: c.card.clone(),
+            waits: c.waits(),
+            noted: c.resume_note.is_some(),
+        })
+        .collect();
+    let (state, reason) = match decide(&owed, f.unsaved == Some(true)) {
+        Row::Loose => (
+            "stopped",
+            "unsaved work in the lane's worktrees and no open card to say where it belongs".into(),
+        ),
+        Row::Idle => (
+            "idle",
+            "no open card, nothing unsaved, no running writer".into(),
+        ),
+        Row::Waiting => (
+            "waiting",
+            "every open card is in review and nothing is unsaved".into(),
+        ),
+        Row::Resumable => (
+            "resumable",
+            "every card that still needs a hand has a resume note".into(),
+        ),
+        Row::Stopped(lacking) => (
+            "stopped",
+            format!(
+                "card(s) {} need a hand, have no resume note and are not in review",
+                lacking.join(", ")
+            ),
+        ),
+    };
+    answer(state, vec![reason])
+}
+
 /// The state, with the facts it rests on.
 pub fn classify(f: &Facts) -> Value {
     let claims = f.claims.unwrap_or(&[]);
@@ -126,11 +282,6 @@ pub fn classify(f: &Facts) -> Value {
         prs.iter()
             .find(|p| p.claim_issue == issue)
             .map(|p| p.number)
-    };
-    let session = match f.session_live {
-        Some(true) => "live",
-        Some(false) => "ended",
-        None => "unknown",
     };
     let evidence = json!({
         "open_claims": claims.iter().map(|c| json!({
@@ -141,19 +292,12 @@ pub fn classify(f: &Facts) -> Value {
         })).collect::<Vec<_>>(),
         "unsaved_work": f.unsaved,
         "background_jobs": f.background_jobs,
-        "session": session,
+        "session": session_word(f.session_live),
     });
     let answer = |state: &str, reasons: Vec<String>| json!({"state": state, "reasons": reasons, "evidence": evidence});
 
-    // A running writer decides at once, whatever else is unread.
-    if f.background_jobs.is_some_and(|n| n > 0) {
-        return answer(
-            "working",
-            vec![format!(
-                "{} background job(s) are running on the lane's screen",
-                f.background_jobs.unwrap_or(0)
-            )],
-        );
+    if let Some(why) = running(f.background_jobs) {
+        return answer("working", vec![why]);
     }
 
     let mut missing = Vec::new();
@@ -166,13 +310,7 @@ pub fn classify(f: &Facts) -> Value {
                 .to_string(),
         );
     }
-    if f.unsaved.is_none() {
-        missing.push("the lane's worktrees could not be checked for unsaved work".to_string());
-    }
-    if f.background_jobs.is_none() {
-        missing
-            .push("no fresh screen observation: a running writer cannot be ruled out".to_string());
-    }
+    unread_work(f.unsaved, f.background_jobs, &mut missing);
     let needs_prs = claims.iter().any(|c| pr_of(c.issue).is_none());
     if f.claims.is_some() && !claims.is_empty() && f.open_prs.is_none() {
         missing.push("the open pull requests were not read".to_string());
@@ -186,46 +324,35 @@ pub fn classify(f: &Facts) -> Value {
         return answer("unknown", missing);
     }
 
-    let unsaved = f.unsaved == Some(true);
-    if claims.is_empty() {
-        return if unsaved {
-            answer(
-                "stopped",
-                vec!["unsaved work in the lane's worktrees and no open claim to say where it belongs".into()],
-            )
-        } else {
-            answer("idle", vec!["no open claim, no open pull request of a claim, nothing unsaved, no running writer".into()])
-        };
-    }
-    // The claims that still need a hand: no pull request carries them, or work is unsaved.
-    let open: Vec<&OpenClaim> = claims
+    let owed: Vec<Owed> = claims
         .iter()
-        .filter(|c| unsaved || pr_of(c.issue).is_none())
+        .map(|c| Owed {
+            name: format!("#{}", c.issue),
+            waits: pr_of(c.issue).is_some(),
+            noted: c.resume_note.is_some(),
+        })
         .collect();
-    if open.is_empty() {
-        return answer(
+    match decide(&owed, f.unsaved == Some(true)) {
+        Row::Loose => answer(
+            "stopped",
+            vec!["unsaved work in the lane's worktrees and no open claim to say where it belongs".into()],
+        ),
+        Row::Idle => answer("idle", vec!["no open claim, no open pull request of a claim, nothing unsaved, no running writer".into()]),
+        Row::Waiting => answer(
             "waiting",
             vec!["every open claim has an open pull request and nothing is unsaved".into()],
-        );
-    }
-    let lacking: Vec<String> = open
-        .iter()
-        .filter(|c| c.resume_note.is_none())
-        .map(|c| format!("#{}", c.issue))
-        .collect();
-    if lacking.is_empty() {
-        answer(
+        ),
+        Row::Resumable => answer(
             "resumable",
             vec!["every claim that still needs a hand has a resume note".into()],
-        )
-    } else {
-        answer(
+        ),
+        Row::Stopped(lacking) => answer(
             "stopped",
             vec![format!(
                 "claim(s) {} need a hand and have no resume note or pull request",
                 lacking.join(", ")
             )],
-        )
+        ),
     }
 }
 
@@ -262,6 +389,41 @@ mod tests {
             number,
             claim_issue: issue,
         }
+    }
+
+    #[test]
+    fn cards_are_read_by_the_same_table_in_card_words() {
+        let card = |state: &str, note: Option<i64>| OpenCard {
+            card: "C-7".into(),
+            generation: 1,
+            state: state.into(),
+            resume_note: note,
+        };
+        let read = |cards: &[OpenCard], partial: bool, unsaved: bool| {
+            classify_cards(&CardFacts {
+                cards: Some(cards),
+                partial,
+                unsaved: Some(unsaved),
+                background_jobs: Some(0),
+                session_live: Some(true),
+            })
+        };
+        assert_eq!(read(&[], false, false)["state"], "idle");
+        assert_eq!(read(&[], false, true)["state"], "stopped");
+        // A card in review waits as a claim with an open pull request does.
+        let review = [card("review", None)];
+        assert_eq!(read(&review, false, false)["state"], "waiting");
+        assert_eq!(read(&review, false, true)["state"], "stopped");
+        let noted = [card("active", Some(3))];
+        assert_eq!(read(&noted, false, false)["state"], "resumable");
+        let v = read(&[card("active", None)], false, false);
+        assert_eq!(v["state"], "stopped", "{v}");
+        let reason = v["reasons"][0].as_str().unwrap();
+        assert!(
+            reason.contains("card(s) C-7") && !reason.contains("pull request"),
+            "{v}"
+        );
+        assert_eq!(read(&noted, true, false)["state"], "unknown");
     }
 
     #[test]
