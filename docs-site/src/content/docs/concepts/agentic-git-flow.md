@@ -10,10 +10,10 @@ Work in parallel. Land once. MoAI's flow is **Agentic Git Flow**, called *NeXT-F
 ## Principles
 
 - **Work in parallel.** Every change is one **card** (one unit of work in the project's local ledger) worked by one agent session — a **lane** — in its own **worktree** (a separate checkout git keeps beside the main one) under the project's `.claude/worktrees/`, on its own branch cut from the integration tip. Nothing is implemented in the primary checkout.
-- **Land once.** The integration branch moves only through the landing command's compare-and-swap — **CAS**: the branch moves only if it still points where the command last saw it — and a rerun finds the head already inside the tip and never moves it twice. One landing closes its card in the same call.
+- **Land once.** MoAI moves the integration branch only through the landing command's compare-and-swap — **CAS**: the branch moves only if it still points where the command last saw it — and a rerun finds the head already inside the tip and never moves it twice. One landing closes its card in the same call.
 - **No tip chase.** The **tip** (the commit a branch currently points at) moves as other cards land. A lane does not follow it: no merging the new tip, no rebase, no re-running of checks. The lander deals with a moved tip exactly once, at landing.
 - **Evidence before landing.** A revision lands only with its check results — the commands run on that exact revision, with their exit codes — and a passing **verdict** (the auditor's recorded judgement) from a session that did not write the change. The landing command itself refuses a head whose SPEC check or card criteria do not pass at that head.
-- **Protected tip.** A git `reference-transaction` hook runs `moai card guard` and refuses every other change of the integration branch — a create, move, delete, rename or copy onto its name included. The branch is moved by the landing command or not at all.
+- **Protected tip.** A git `reference-transaction` hook runs `moai card guard` and, in `enforce`, the default, refuses every other change of the integration branch — a create, move, delete or rename onto its name included (`git branch -C` runs no hook; the next landing reports it as drift). The branch is then moved by the landing command or not at all. A project where other tools or people commit on the branch too can switch on `warn` or `allow` with `moai card guard-mode` ([Guard modes](/setup/host-settings/)).
 - **GitHub is not the ledger.** Cards, their notes and their reservations live in the project's local ledger. GitHub carries releases, CI and the release gate, and nothing else of this flow.
 
 ## Roles
@@ -26,7 +26,7 @@ Sessions are started with `moai cc` or `moai glm`. `-l` starts the leader window
 
 | Ref or folder | Role | Who moves it |
 | --- | --- | --- |
-| `NeXT` (local, the default name) | The integration branch | Only `moai card land` — guarded |
+| `NeXT` (local, the default name) | The integration branch | `moai card land` — guarded in `enforce` |
 | `spec/<slug>-<yyyymmdd>` | A work branch cut from the integration tip, for a card whose change has a SPEC (a card without one uses a branch the lane names) | The lane holding the card's reservation |
 | `.claude/worktrees/<name>` | The lane's worktree for that card | Created for the reservation, never deleted by hand |
 | `release/v{head}.{yearweek}.{n}` | The one release branch form, pushed from a verified local tip | A person, for a real release |
@@ -74,7 +74,7 @@ One release pull request goes to `v4`. It runs only two checks, `audit-gate` and
 Nothing, while you work. Keep going from your base; do not merge or rebase. At landing, the landing command refuses with `stale_base` and changes nothing; the lander then merges your head onto the tip in a worktree of its own — tip as the first parent — and lands that merge. The merge is the only join a moved tip ever needs.
 
 **Who may move the integration branch?**
-Nobody by hand. Only `moai card land` (or `moai card land-batch`), called by the leader session, moves `NeXT`; the guard hook refuses every other change, including a push or a reset aimed at it.
+Nobody by hand. Only `moai card land` (or `moai card land-batch`), called by the leader session, moves `NeXT`; in `enforce`, the default, the guard hook refuses every other change, including a push or a reset aimed at it.
 
 **Can the author audit the change?**
 No. Author, auditor and lander are three different sessions, and the author never records a verdict on their own work.

@@ -2009,6 +2009,161 @@ fn ac10_install_update_and_land_leave_the_record_as_it_is() {
     assert_eq!(fs::read(fx.mode_path()).unwrap(), stored);
 }
 
+// ---- AC-12: the site and the skill describe the modes -------------------------------------------
+
+/// The language folder of each copy of the site and the heading of its section on the modes.
+const SITE_SECTIONS: [(&str, &str); 4] = [
+    ("", "### Guard modes"),
+    ("ko/", "### 가드 모드"),
+    ("ja/", "### ガードのモード"),
+    ("zh/", "### 守卫模式"),
+];
+
+const MODE_COMMAND: &str = "moai card guard-mode";
+
+const APPLY_FLAGS: [&str; 3] = ["--apply", "--plan-digest", "--permission-reference"];
+
+fn every_mode() -> [guard::mode::Mode; 3] {
+    use guard::mode::Mode;
+    [Mode::Enforce, Mode::Warn, Mode::Allow]
+}
+
+fn checked_in(path: &str) -> String {
+    fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
+}
+
+fn site_page(lang: &str, page: &str) -> String {
+    checked_in(&format!("docs-site/src/content/docs/{lang}{page}.md"))
+}
+
+/// What `text` holds under the heading `head`, up to the next heading of that level or higher.
+fn section<'a>(text: &'a str, head: &str) -> &'a str {
+    let start = format!("\n{head}\n");
+    let at = text
+        .find(&start)
+        .unwrap_or_else(|| panic!("no section {head:?}"));
+    let body = &text[at + start.len()..];
+    let end = ["\n## ", "\n### "]
+        .iter()
+        .filter_map(|next| body.find(next))
+        .min()
+        .unwrap_or(body.len());
+    &body[..end]
+}
+
+/// The body of the one fenced block of `text` that opens with the line `open`.
+fn fence<'a>(text: &'a str, open: &str) -> &'a str {
+    let blocks: Vec<&str> = text.split(open).skip(1).collect();
+    assert_eq!(blocks.len(), 1, "one block opening with {open:?}: {text}");
+    blocks[0].split("```").next().unwrap()
+}
+
+/// The `work_flow.guard` the profile reader reads when the keys of `example`, a JSON object as
+/// the site shows it, are in a profile.
+fn guard_declared_by(example: &str) -> moai_cli::profile::GuardSettings {
+    let shown: Value = serde_json::from_str(example)
+        .unwrap_or_else(|why| panic!("the example is no JSON ({why}): {example}"));
+    let project = tempfile::tempdir().unwrap();
+    write_work_flow(project.path(), shown["work_flow"].clone());
+    let (profile, _) = moai_cli::profile::read_profile(project.path())
+        .unwrap_or_else(|why| panic!("the example is no profile ({why}): {example}"));
+    profile
+        .work_flow
+        .and_then(|work_flow| work_flow.guard)
+        .unwrap_or_else(|| panic!("the example declares no guard: {example}"))
+}
+
+/// The help of `card guard-mode` as this build prints it.
+fn mode_help() -> String {
+    let home = TempHome::new();
+    let out = Command::new(common::MOAI_BIN)
+        .clean_env()
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .args(["card", "guard-mode", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// AC-12: each of the four copies of the site has a section with the three modes, the command and
+/// its flags, a profile example the profile reader takes and only flags the command has.
+#[test]
+fn ac12_the_site_section_names_the_modes_the_command_and_a_profile_that_reads() {
+    let help = mode_help();
+    for (lang, head) in SITE_SECTIONS {
+        let page = site_page(lang, "setup/host-settings");
+        let part = section(&page, head);
+        for mode in every_mode() {
+            let word = format!("`{}`", mode.word());
+            assert!(part.contains(&word), "{lang}: {word}: {part}");
+        }
+        for text in ["`work_flow.guard`", "`CLAUDECODE`"] {
+            assert!(part.contains(text), "{lang}: {text}: {part}");
+        }
+        let declared = guard_declared_by(fence(part, "```json\n"));
+        assert_eq!(declared.mode, guard::mode::Mode::Allow.word(), "{lang}");
+        assert!(!declared.committers.is_empty(), "{lang}");
+        let commands: Vec<&str> = fence(part, "```sh\n").lines().collect();
+        assert_eq!(commands.len(), 2, "{lang}: a preview and an apply: {part}");
+        assert_eq!(commands[0], MODE_COMMAND, "{lang}: the preview");
+        assert!(commands[1].starts_with(MODE_COMMAND), "{lang}: {part}");
+        for flag in APPLY_FLAGS {
+            assert!(commands[1].contains(flag), "{lang}: {flag}: {part}");
+            assert!(help.contains(flag), "{flag} is no flag of the command");
+        }
+    }
+}
+
+/// AC-12: the pages of each language that say the hook refuses every change name `warn` and
+/// `allow` there and link to that language's host settings page.
+#[test]
+fn ac12_the_pages_that_name_the_hook_name_the_modes_in_four_languages() {
+    for (lang, _) in SITE_SECTIONS {
+        let link = format!("](/{lang}setup/host-settings/)");
+        for (page, mark) in [
+            ("concepts/agentic-git-flow", "`reference-transaction`"),
+            ("workflow/review-and-merge", "`reference-transaction`"),
+            ("help/glossary", "- **guard**"),
+        ] {
+            let text = site_page(lang, page);
+            let line = text
+                .lines()
+                .find(|line| line.contains(mark))
+                .unwrap_or_else(|| panic!("{lang}{page}: no line with {mark:?}"));
+            for mode in every_mode() {
+                let word = format!("`{}`", mode.word());
+                assert!(line.contains(&word), "{lang}{page}: {word}: {line}");
+            }
+            assert!(line.contains(&link), "{lang}{page}: {link}: {line}");
+        }
+    }
+}
+
+/// AC-12: the protection hook part of the project workflow names the three modes, the profile key
+/// and the command with its apply flags.
+#[test]
+fn ac12_the_project_workflow_names_the_modes_and_the_command() {
+    let text = checked_in("skills/moai/workflows/project.md");
+    let part = text
+        .lines()
+        .find(|line| line.starts_with("   - Protection hook."))
+        .expect("the protection hook bullet");
+    for mode in every_mode() {
+        let word = format!("`{}`", mode.word());
+        assert!(part.contains(&word), "{word}: {part}");
+    }
+    let preview = format!("`{MODE_COMMAND}`");
+    let apply = format!("`{MODE_COMMAND} {}", APPLY_FLAGS[0]);
+    for text in [preview.as_str(), apply.as_str(), "`work_flow.guard`"] {
+        assert!(part.contains(text), "{text}: {part}");
+    }
+    for flag in APPLY_FLAGS {
+        assert!(part.contains(flag), "{flag}: {part}");
+    }
+}
+
 // ---- AC-11: the hook text ------------------------------------------------------------------------
 
 /// AC-11: the shipped hook text (`install/git-hooks/reference-transaction`, compiled into the
