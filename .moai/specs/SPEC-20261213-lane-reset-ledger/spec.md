@@ -1,14 +1,9 @@
 ---
 id: SPEC-20261213-lane-reset-ledger
 title: "NeXT-Flow에서 lane-safe-to-reset이 장부로 판정하게 하기"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-13
-approval:
-  by: user
-  at: 2026-12-13
-  basis: "카드 결정 노트 14961과 결정 기록 305행(리더 기록): 2026-12-13 17:22 KST에 사용자가 리더 채팅 질문에서 '승인 (Recommended)' 를 골랐어요. 레인은 옮기기 전에 head 1ed0545e08에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
-  digest: "sha256:418010539b5b28018bb6ccce47f1cbe0ab95dc872627a3bfd0cfbde7d936b4f6"
 ---
 
 # NeXT-Flow에서 lane-safe-to-reset이 장부로 판정하게 하기
@@ -48,11 +43,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 -->
 - REQ-1: Where the work flow is NeXT-Flow, the lane reset check shall judge the lane's cards from the card ledger and the session registry without a GitHub request.
 - REQ-2 (REQ-1): IF the profile, the ledger, the registry or a reservation's worktree cannot be read, THEN the lane reset check shall answer `unknown` naming it.
-- REQ-3: Where the work flow is NeXT-Flow, the lane reset check shall find the lane's worktrees from its reservations and registry entries without a session folder.
+- REQ-3: Where the work flow is NeXT-Flow, the lane reset check shall find the worktrees of every reservation its sessions ever held and of its registry entries without a session folder.
 - REQ-4: Where the work flow is NeXT-Flow, the lane reset check shall report each open card outside review that has no resume note of the lane.
-- REQ-5: Where the work flow is NeXT-Flow, the lane reset check shall count as unsaved each worktree commit that the integration tip does not hold.
+- REQ-5: Where the work flow is NeXT-Flow, the lane reset check shall count as unsaved each commit of the lane's worktrees and reserved branches that the integration tip does not hold.
 - REQ-6 (REQ-5): IF the integration tip or a commit count cannot be read, THEN the lane reset check shall answer `unknown` without falling back to remote-tracking refs.
-- REQ-7: IF an active card is held by a session that no registry entry names, with a running lease or unsaved work, THEN the lane reset check shall answer `unknown`.
+- REQ-7: IF a card that is not done, held by a session that no registry entry names, has unsaved work at its worktree or branch, or is active with a running lease, THEN the lane reset check shall answer `unknown`.
 - REQ-8: Where the work flow is not NeXT-Flow, the lane reset check shall keep its GitHub reading and its remote-tracking basis.
 - REQ-9: The claim search of the GitHub path shall qualify its query with `is:issue`.
 
@@ -69,6 +64,9 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-9 (REQ-9): 검색 URL에 `is%3Aissue`가 있어요 · verify: `cargo test --locked --offline --lib claims_are_read_by_one_search_and_one_comment_read_per_thread_with_gets_only`
 - AC-10 (REQ-1): 상태 문장이 카드를 말하고 기존 상태 단위 테스트는 그대로예요 · verify: `cargo test --locked --offline --lib lane_state::`
 - AC-11 (REQ-8): HOME 호출 스캔과 orca 선택 테스트가 통과해요 · verify: `cargo test --locked --offline --test home_write_scan --test orca_optional_3005`
+- AC-12 (REQ-7): 레지스트리에 없는 세션의 리뷰 카드에 랜딩 안 된 커밋이 있으면 `unknown`, 랜딩됐으면 `unknown`이 아니에요 · verify: `cargo test --locked --offline --test lane_safe_to_reset next_flow_a_submitted_card_of_an_unregistered_session_with_unlanded_work_is_unknown`
+- AC-13 (REQ-5): 예약 워크트리가 다른 브랜치를 체크아웃해도 예약 브랜치의 랜딩 안 된 커밋과 stash가 `not_safe`예요 · verify: `cargo test --locked --offline --test lane_safe_to_reset next_flow_the_reserved_branch_is_counted_when_the_worktree_shows_another`
+- AC-14 (REQ-3): 레인이 dirty 워크트리를 두고 놓은 카드를 다른 레인이 다른 워크트리로 잡아도 그 옛 워크트리가 `not_safe`예요 · verify: `cargo test --locked --offline --test lane_safe_to_reset next_flow_every_past_reservation_of_the_lane_is_checked`
 
 ## Scope
 
@@ -98,6 +96,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - `leader-round`도 이 확인을 부르므로 `NeXT-Flow`에서는 장부를 읽어요.
 - 레인 이름이 든 분리된 리뷰 워크트리가 다른 레인의 랜딩 안 된 head에 있으면 `not_safe`예요. 안전한 쪽이에요.
 - 설치된 `moai`는 랜딩 뒤 녹색 팁에서 다시 설치해야 바뀌어요.
+- revision 2부터는 레지스트리에 없는 세션이 잡은 리뷰 카드에 랜딩 안 된 커밋이 있으면, 그 head가 랜딩되거나 레지스트리 항목이 고쳐질 때까지 모든 레인이 `unknown`이에요. 2026-12-13 리뷰에서 그런 카드가 실제로 있다고 확인됐어요.
 
 ## Decisions
 
@@ -107,7 +106,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | 재개 노트는 첫 줄이 `moai-resume:` 또는 `LANE-BLOCKED`인 카드 노트예요 | 레인 추천. 아무 report 노트나 인정하면 `take:` 노트가 통과시켜요 | 조건 완화 |
 | D-2 | 제출했지만 랜딩 전인 head의 커밋도 `unlanded`로 세요 | 카드 기준 3("랜딩 안 된 커밋은 세요") | READY head까지 건너뛰게 고침 |
-| D-3 | 레지스트리에 없는 보유자의 active 카드는 임대가 남았거나 미저장이 있으면 `unknown`, 아니면 `unattributed`에 적어요 | 레인 추천. 모두 막으면 지난 예약 때문에 모든 레인이 `unknown`이고, 무시하면 거짓 `safe`가 생겨요 | 규칙 제거 |
+| D-3 | 레지스트리에 없는 보유자의 done이 아닌 카드는 미저장이 있으면 `unknown`(active는 임대가 남아도 `unknown`), 아니면 `unattributed`에 적어요 | revision 1의 리뷰 지적. active만 보면 그 세션의 리뷰 카드에 남은 랜딩 안 된 커밋이 `safe`로 읽혀요 | active만 보도록 되돌림 |
 | D-4 | 카드 말의 상태 문장을 위해 `src/lane_state.rs`를 범위에 더해요 | 그대로 쓰면 카드에 "#번호"와 "pull request"를 말해요 | 함수 제거 |
 | D-5 | 흐름이 읽히지 않으면 `unknown`, profile이 어디에도 없으면 GitHub 경로예요 | 레인 추천. 기존 픽스처와 GitHub 프로젝트의 동작을 지켜요 | 판정 함수 수정 |
 
