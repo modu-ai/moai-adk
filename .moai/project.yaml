@@ -4,7 +4,7 @@
   "purpose": "MoAI ADK v4: Rust online-first development kit with one common MoAI skill for Claude Code",
   "tools": [
     "Rust",
-    "Python"
+    "TypeScript"
   ],
   "development_methods": [
     "TDD",
