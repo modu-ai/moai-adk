@@ -887,6 +887,23 @@ fn kept_an_untracked_user_file() {
     w.assert_kept(&got, &k, "untracked_files");
 }
 
+/// REQ-3 beside SPEC-20261211-worktree-remove-disposable-ignored, whose Non-goals leave the
+/// landing cleanup unchanged: an ignored file the removal preview would dispose of with a merged
+/// worktree (`CLAUDE.local.md`, a rule of its table) is still a user's ignored file to a landing.
+#[test]
+fn kept_an_ignored_file_the_removal_preview_would_dispose() {
+    let w = World::new();
+    let k = w.kit_card("disposable-one");
+    fs::write(w.project.join(".git/info/exclude"), "CLAUDE.local.md\n").unwrap();
+    put(&k.wt.join("CLAUDE.local.md"), "my notes\n");
+    let got = w.land(&k.card);
+    assert!(
+        k.wt.join("CLAUDE.local.md").is_file(),
+        "the ignored file is gone: {got}"
+    );
+    w.assert_kept(&got, &k, "ignored_files_outside_build_output");
+}
+
 #[test]
 fn kept_an_unmerged_head() {
     let w = World::new();
@@ -1553,6 +1570,78 @@ fn the_sweep_skips_a_worktree_an_open_card_names_by_branch() {
         "the sweep freed it: {got}"
     );
     assert!(sweep.to_string().contains("open_card"), "{sweep}");
+}
+
+/// Sets every time the change age of `wt` is read from to two days ago, so a sweep that reads
+/// the real clock does not keep the worktree as recently changed. The plan's git runs take no
+/// optional lock, so they do not rewrite the index afterwards.
+fn age(wt: &Path) {
+    let at = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400);
+    let gitdir = PathBuf::from(git(wt, &["rev-parse", "--absolute-git-dir"]));
+    for p in [
+        gitdir.join("index"),
+        gitdir.join("HEAD"),
+        gitdir.join("logs/HEAD"),
+        wt.to_path_buf(),
+        wt.join("target"),
+        wt.join("target/debug"),
+        wt.join("target/tmp"),
+    ] {
+        fs::File::open(&p).unwrap().set_modified(at).unwrap();
+    }
+}
+
+/// REQ-11 with a fact that cannot be read: the names of the open cards come from a join with the
+/// `card` table. With that table gone only this read fails (the reservation rows, which hold the
+/// claims, still answer), so no worktree is known to be free of an open card and the sweep trims
+/// nothing. The worktree here is one an open card names with an ended reservation: the claims do
+/// not hold it, only the open-card names do.
+#[test]
+fn the_sweep_trims_nothing_when_the_open_card_names_cannot_be_read() {
+    let w = World::new();
+    let (sw, _branch) = w.sweep_worktree("sweep-unread");
+    let open = w.card_in("apps/sweep-unread/", &sw, None, &["one"]);
+    w.release(&open);
+    let k = w.kit_card("sweep-unread-main");
+    age(&sw);
+    // Without the guard this worktree is one the sweep would trim.
+    let pace = Pace {
+        trim_place: true,
+        claude_place_only: true,
+        ..Pace::default()
+    };
+    let budget = Duration::from_millis(worktree_gc::DEFAULT_BUDGET_MS);
+    let plan = plan_of(&w, &pace, &[], budget);
+    let c = candidate(&plan, "sweep-unread");
+    assert_eq!(c["action"], json!("trim"), "the precondition failed: {c}");
+
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=off; DROP TABLE card;")
+        .unwrap();
+    drop(conn);
+    let answer = worktree_cleanup::run(
+        &w.project,
+        w.home.path(),
+        &worktree_cleanup::Request {
+            card_id: number(&k.card),
+            integration_ref: "refs/heads/integ",
+            trigger: worktree_cleanup::Trigger::Verdict,
+        },
+    );
+    println!("the cleanup answer: {answer}");
+    assert!(
+        sw.join("target/debug/artifact.o").is_file(),
+        "the sweep freed it: {answer}"
+    );
+    assert_eq!(answer["sweep"]["worktrees"], json!([]), "{answer}");
+    assert_eq!(answer["sweep"]["trim_files"], json!(0), "{answer}");
+    assert!(
+        answer["sweep"]["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("card")),
+        "{answer}"
+    );
+    assert_eq!(answer["error"], json!(null), "{answer}");
 }
 
 /// The verdict cleanup removes no worktree of the place, even a clean merged one a card
