@@ -88,3 +88,26 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: `SPEC-20261213-install-blocked-second-branch` revision 1을 승인할까요, `install.ps1`도 같이 고칠까요? 리더 채팅의 질문이에요. Decisions 표의 D-1(ps1까지 범위 확대)과 D-2(막힘 글 그대로)는 승인 대상에 든 추천안 그대로예요. -> A: '승인, ps1도 같이 (Recommended)' (결정 기록 314행)
+
+## Result
+
+코드 head `1d30abf9e4`(브랜치 `spec/install-blocked-second-branch-20261213`, base `1c6db3461d`)에서 확인했어요. 아래 증거는 모두 이 head로 돌린 결과예요.
+
+### 만든 것
+
+- `install/install.sh`: 첫 읽기의 막힘 보고를 함수 `report_blocked_host`로 뽑아, 첫 읽기와 홈 정리 뒤 다시 읽는 두 번째 읽기가 같이 써요. 막힘이면 이유와 `bin/moai update --confirm <digest> --confirm-backup-replace <token>` 명령을 보여 주고 최신 줄을 찍지 않아요.
+- `install/install.ps1`: 같은 보고 `Write-BlockedHost`를 두 읽기에 더했어요. 이 설치기에는 어느 읽기에도 막힘 검사가 없었어요.
+- `install/README.md`: 막힘일 때 설치기가 하는 말 한 문장.
+- `tests/install_script_cli.rs`: 가짜 `moai`가 홈 정리 뒤 읽기에서도 "적용할 것 없음"으로 답할 수 있게 `FAKE_CLEANED_NOTHING`을 더하고, 테스트 `a_blocked_host_is_not_reported_up_to_date`와 `…_under_pwsh`를 더했어요.
+
+### Acceptance
+
+- AC-1~AC-3, AC-5: met — `cargo test --locked --offline --test install_script_cli a_blocked_host_is_not_reported_up_to_date` 통과. 수정 전에는 2개 모두 실패(sh는 홈 정리 뒤 읽기, pwsh는 첫 읽기에서 최신 줄이 나왔어요).
+- AC-4: met on a Mac — `…_under_pwsh` 통과(이 기계의 `pwsh`로). Windows 실제 실행은 `not_run`.
+- AC-6: met — 카드 체크 `moai check affected --card 1c6db3461d..HEAD` `result=PASS targets=31`(로그 `target/check-affected-1d30abf9e455`), 그 안에 `install_script_cli`와 `install_no_dead_ends`가 들어 있어요.
+- 가드 변이: sh의 두 번째 읽기 검사를 지우면 `a_blocked_host_is_not_reported_up_to_date`가, ps1의 첫 읽기 검사를 지우면 `…_under_pwsh`가 exit 101로 실패해요(둘 다 되돌렸어요).
+
+### 그 밖에
+
+- 카드 체크의 `site` 단계는 이 기계의 기본 Node가 22라서 한 번 실패했어요(`docs-site needs Node 24`, 코드와 무관). Node 24를 PATH 앞에 두고 같은 범위를 다시 돌려 PASS를 받았어요.
+- Windows 실제 설치기 실행은 `not_run`이에요.
