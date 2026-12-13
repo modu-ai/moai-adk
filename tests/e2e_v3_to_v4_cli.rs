@@ -14,12 +14,13 @@
 //! 6. one revert of the printed undo order: every file the v3 manifest recorded is byte for byte
 //!    as v3 deployed it.
 //!
-//! Three assertions hold the value they must have once a sibling card lands and fail on the tip
-//! until then: C-948 (the v3 skill folder is replaced, and the advice `moai update` prints is
-//! accepted), C-949 (the v3 `moai mcp-server` entry in `~/.claude.json`) and C-950 (a project
-//! without a usable manifest reaches `all_unchanged`). They are collected, so the rest of the
-//! sequence still runs and the failure lists every one of them. Every other step fails at once,
-//! with its command, exit code and both streams.
+//! Three groups of assertions follow the fixes of the migration cards: C-948 (the v3 skill folder
+//! is replaced, the advice `moai update` prints is accepted and the installer does not call a
+//! blocked host up to date), C-949 (the v3 `moai mcp-server` entry in `~/.claude.json` and in a
+//! project `.mcp.json` is retired through the printed command) and C-950 (a project without a
+//! usable manifest reaches `all_unchanged`). They are collected, so the rest of the sequence
+//! still runs and the failure lists every one of them. Every other step fails at once, with its
+//! command, exit code and both streams.
 //!
 //! Nothing of the real HOME, `~/.claude`, `~/.moai`, the network or the host `moai` is read or
 //! written (see `tests/common/v3_world.rs`).
@@ -37,8 +38,9 @@ use v3_world::{ManifestMode, Ran, V3World, PLACEHOLDER, REF, V3_SKILL_TEXT, V3_V
 /// More rounds than any shape needs; a loop that reaches it has a cycle.
 const MAX_ROUNDS: usize = 20;
 
-/// Assertions that are red until a sibling card lands. Each is written with the value it must
-/// have after the fix and collected here; [`Pending::finish`] fails the test with all of them.
+/// Assertions on what each migration card fixed. A failed one is collected here with the card it
+/// belongs to, so one run shows every broken step; [`Pending::finish`] fails the test with all
+/// of them.
 #[derive(Default)]
 struct Pending(Vec<String>);
 
@@ -52,7 +54,7 @@ impl Pending {
     fn finish(self) {
         assert!(
             self.0.is_empty(),
-            "{} assertion(s) are red until a sibling card lands:\n{}",
+            "{} migration assertion(s) failed:\n{}",
             self.0.len(),
             self.0.join("\n")
         );
@@ -89,7 +91,7 @@ fn user_side(w: &V3World, pending: &mut Pending) -> Value {
         .home_file(".claude/skills/moai/SKILL.md")
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    // C-948: red until that card lands. A host that is still blocked is not "up to date".
+    // C-948: A host that is still blocked is not "up to date".
     pending.expect(
         "C-948",
         !(skill.contains(V3_SKILL_TEXT)
@@ -105,7 +107,7 @@ fn user_side(w: &V3World, pending: &mut Pending) -> Value {
         },
     );
 
-    // C-948 (criterion 4): red until that card lands. The conversation language is recorded
+    // C-948 (criterion 4): The conversation language is recorded
     // without a warning although the home still holds the v3 files at that point.
     pending.expect(
         "C-948",
@@ -126,7 +128,7 @@ fn user_side(w: &V3World, pending: &mut Pending) -> Value {
         .home_file(".claude/skills/moai/SKILL.md")
         .unwrap_or_default();
     let v4_skill = fs::read(v3_world::repo("skills/moai/SKILL.md")).unwrap();
-    // C-948: red until that card lands. After the printed confirms the skill is the v4 one.
+    // C-948: After the printed confirms the skill is the v4 one.
     pending.expect("C-948", skill == v4_skill, || {
         format!(
             "~/.claude/skills/moai/SKILL.md is not the v4 skill after the confirms the preview \
@@ -227,6 +229,7 @@ fn update_confirms(w: &V3World, pending: &mut Pending) -> Value {
             .into_iter()
             .find(|a| !taken.contains(&a.join(" ")))
         else {
+            follow_go_mcp(w, &preview);
             return preview;
         };
         taken.insert(next.join(" "));
@@ -234,7 +237,7 @@ fn update_confirms(w: &V3World, pending: &mut Pending) -> Value {
         argv.extend(next.iter().map(String::as_str));
         let ran = w.run(&format!("update-confirm-{round}"), &argv);
         if next.iter().any(|word| word == "--confirm-backup-replace") {
-            // C-948: red until that card lands. The flag the preview advises is accepted.
+            // C-948: The flag the preview advises is accepted.
             pending.expect("C-948", ran.succeeded(), || {
                 format!(
                     "`moai update` does not take the advised flag:\n{}",
@@ -247,6 +250,32 @@ fn update_confirms(w: &V3World, pending: &mut Pending) -> Value {
         }
     }
     panic!("the user step advised new confirms for {MAX_ROUNDS} rounds: {taken:?}");
+}
+
+/// The `go_mcp` part of the last `moai update` preview: when it prints a `go-mcp-apply` command
+/// for the user-scope `~/.claude.json`, run it as printed (only the permission reference the
+/// command asks for is filled in), the way the person follows the advice.
+fn follow_go_mcp(w: &V3World, preview: &Value) {
+    let Some(printed) = preview["go_mcp"]["command"].as_str() else {
+        return;
+    };
+    let words: Vec<String> = printed
+        .split_whitespace()
+        .map(|word| {
+            if word == "<permission-reference>" {
+                REF.to_string()
+            } else {
+                word.to_string()
+            }
+        })
+        .collect();
+    let argv: Vec<&str> = words.iter().map(String::as_str).collect();
+    assert_eq!(
+        argv.first(),
+        Some(&"moai"),
+        "the printed command: {printed}"
+    );
+    w.run("go-mcp-apply-user", &argv).ok();
 }
 
 fn steps_of(plan: &Value) -> Vec<&Value> {
@@ -498,7 +527,7 @@ fn assert_end_state(w: &V3World, pending: &mut Pending) {
         );
     }
 
-    // C-949: red until that card lands. The user-scope entry of `~/.claude.json` is removed or
+    // C-949: The user-scope entry of `~/.claude.json` is removed or
     // rewritten to a command v4 accepts.
     let user_entry = read_json(&w.home.join(".claude.json"))
         .as_ref()
@@ -651,12 +680,12 @@ fn unusable_manifest_ends_unchanged(mode: ManifestMode) {
         "user data is nowhere under the project: {lost:?}"
     );
     let mut pending = Pending::default();
-    // C-950: red until that card lands. The project reaches `all_unchanged` through a backup of
+    // C-950: The project reaches `all_unchanged` through a backup of
     // the whole `.moai/` folder instead of stopping at a blocked `go-state`.
     pending.expect("C-950", walked.stuck.is_none(), || {
         walked.stuck.clone().unwrap_or_default()
     });
-    // C-949: red until that card lands. A project `.mcp.json` of exactly the v3 shape is retired
+    // C-949: A project `.mcp.json` of exactly the v3 shape is retired
     // even without a manifest, so no `moai mcp-server` entry is left.
     let project_entry = read_json(&w.project.join(".mcp.json"))
         .as_ref()
