@@ -9,12 +9,15 @@ mod common;
 
 use common::pty::{Screen, Terminal};
 use common::CleanEnv as _;
+use moai_cli::participation::checked_block;
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     os::unix::fs::{symlink, PermissionsExt},
-    path::PathBuf,
-    process::{Command, Stdio},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::SystemTime,
 };
 use tempfile::TempDir;
 
@@ -846,6 +849,183 @@ fn issue_block_quiet_for_a_failure_already_shown_in_another_environment() {
     assert!(!again.text.contains("Title: "), "{}", again.text);
     assert_eq!(probes(&w), Vec::<String>::new());
     assert_eq!(w.creates(), 0, "{:?}", w.gh_calls());
+}
+
+// --- `moai doctor --issue-info` (SPEC-20261213-issue-environment-block AC-5) ----------------
+
+const ISSUE_INFO: [&str; 2] = ["doctor", "--issue-info"];
+
+/// Variables the block reads, set alike for the draft, the pipe and the terminal.
+const BLOCK_ENV: [(&str, &str); 3] = [
+    ("SHELL", "/bin/zsh"),
+    ("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic"),
+    ("LANG", "ja_JP.UTF-8"),
+];
+
+fn issue_info_piped(w: &World, env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(EXE);
+    command
+        .args(ISSUE_INFO)
+        .clean_env()
+        .env("HOME", &w.home)
+        .env("PATH", w.path_with_gh())
+        .current_dir(&w.project)
+        .stdin(Stdio::null());
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().unwrap()
+}
+
+fn issue_info_terminal(w: &World, env: &[(&str, &str)]) -> Screen {
+    let mut terminal = Terminal::new(EXE)
+        .args(ISSUE_INFO)
+        .cwd(&w.project)
+        .env("HOME", &w.home)
+        .env("PATH", w.path_with_gh());
+    for (name, value) in env {
+        terminal = terminal.env(name, value);
+    }
+    terminal.run()
+}
+
+/// Every entry below `root` with its modification time and, for a file, its bytes, so a file
+/// that was made, changed or removed again shows.
+fn tree(root: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
+    let mut seen = BTreeMap::new();
+    let mut left = vec![root.to_path_buf()];
+    while let Some(path) = left.pop() {
+        let meta = fs::symlink_metadata(&path).unwrap();
+        let mut bytes = Vec::new();
+        if meta.is_dir() {
+            left.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if meta.is_file() {
+            bytes = fs::read(&path).unwrap();
+        }
+        seen.insert(path, (meta.modified().unwrap(), bytes));
+    }
+    seen
+}
+
+/// AC-5 (REQ-10, REQ-13): the command prints the draft's block byte for byte and nothing else,
+/// on a pipe and at a terminal, and offers nothing to `gh`.
+#[test]
+fn issue_info_is_the_block_of_the_draft_on_a_pipe_and_at_a_terminal() {
+    let w = World::new();
+    w.join();
+    fs::create_dir(w.project.join(".git")).unwrap();
+    tool(&w, "git", "echo 'git version 2.50.1'");
+    tool(&w, "claude", "echo '2.1.346 (Claude Code)'");
+    tool(&w, "moai", "echo 'moai 1.0 (rust)'");
+    let mut drafted = w.terminal("a plain failure", &["card", "note"]);
+    for (name, value) in BLOCK_ENV {
+        drafted = drafted.env(name, value);
+    }
+    drafted.answer("y\n").run();
+    let body = fs::read_to_string(w.gh.join("body")).unwrap();
+    let (block, _) = body.split_once("\nCommand: ").expect("the failure's lines");
+    assert_eq!(value(block, "git"), "2.50.1", "{block}");
+    assert_eq!(value(block, "API endpoint"), "z.ai", "{block}");
+    assert_eq!(value(block, "Language"), "ja-JP", "{block}");
+    let calls = w.gh_calls();
+
+    let piped = issue_info_piped(&w, &BLOCK_ENV);
+    let stderr = String::from_utf8_lossy(&piped.stderr);
+    assert_eq!(piped.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), block, "{stderr}");
+    assert_eq!(piped.stdout, block.as_bytes());
+    assert_eq!(stderr, "");
+
+    let screen = issue_info_terminal(&w, &BLOCK_ENV);
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert_eq!(screen.text, block);
+    assert_eq!(w.gh_calls(), calls);
+}
+
+/// AC-5 (REQ-12): nothing below HOME or the project changes, with a state folder and without
+/// one. The planted notice of an installed update is one an ordinary command prints: the
+/// block is answered before that step, where the once-a-day update check is scheduled too.
+#[test]
+fn issue_info_writes_no_file() {
+    for state in ["with a state folder", "without one"] {
+        let w = World::new();
+        fs::create_dir(w.project.join(".git")).unwrap();
+        if state == "with a state folder" {
+            w.join();
+            let pending = moai_cli::update::installed_pending_file(&w.home);
+            fs::create_dir_all(pending.parent().unwrap()).unwrap();
+            let schema = moai_cli::update::AUTO_UPDATE_PENDING_SCHEMA;
+            let marker = format!(r#"{{"schema_version":{schema},"version":"4.2650.0"}}"#);
+            fs::write(pending, marker).unwrap();
+            let (_, _, err) = w.call(&["participation"]);
+            assert!(err.contains("4.2650.0"), "the notice is planted: {err}");
+        } else {
+            fs::remove_dir(moai_cli::home_root::path(&w.home)).unwrap();
+        }
+        let before = (tree(&w.home), tree(&w.project));
+
+        let piped = issue_info_piped(&w, &[]);
+        let stderr = String::from_utf8_lossy(&piped.stderr);
+        assert_eq!(piped.status.code(), Some(0), "{state}: {stderr}");
+        assert!(piped.stdout.starts_with(b"moai version: "), "{state}");
+        assert_eq!(stderr, "", "{state}");
+        let screen = issue_info_terminal(&w, &[]);
+        assert_eq!(screen.code, Some(0), "{state}: {}", screen.text);
+
+        assert_eq!((tree(&w.home), tree(&w.project)), before, "{state}");
+    }
+}
+
+/// AC-5 (REQ-11): a HOME path in the block refuses the whole block. No absolute path can be in
+/// a block, whose values come from lists, so the planted HOME is a text the block does hold.
+#[test]
+fn issue_info_refuses_the_command_when_the_block_holds_the_home_path() {
+    for home in ["moai version", "Earlier state folder"] {
+        let w = World::new();
+        let env = [("HOME", home)];
+        let piped = issue_info_piped(&w, &env);
+        let stderr = String::from_utf8_lossy(&piped.stderr);
+        assert_eq!(piped.status.code(), Some(1), "{home}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&piped.stdout), "", "{home}");
+        assert!(stderr.contains("not printed"), "{home}: {stderr}");
+        let screen = issue_info_terminal(&w, &env);
+        assert_eq!(screen.code, Some(1), "{home}: {}", screen.text);
+        for key in facts::KEYS {
+            let line = format!("{key}: ");
+            assert!(!stderr.contains(&line), "{home}: {stderr}");
+            assert!(!screen.text.contains(&line), "{home}: {}", screen.text);
+        }
+    }
+}
+
+/// AC-5 (REQ-11): a secret shape or the HOME path refuses, and the reason quotes neither. The
+/// renderer writes no secret shape, so the check is given planted lines.
+#[test]
+fn issue_info_refuses_a_block_with_a_secret_shape_or_the_home_path() {
+    let token = token();
+    let home = Path::new("/home/someone");
+    let clean = "moai version: 4.2650.1\nv3 traces: home none, project n/a, project hooks n/a\n";
+    assert_eq!(
+        checked_block(clean.to_string(), Some(home)),
+        Ok(clean.to_string())
+    );
+    // A HOME of one character names no one and would match `n/a`.
+    assert_eq!(
+        checked_block(clean.to_string(), Some(Path::new("/"))),
+        Ok(clean.to_string())
+    );
+    for (planted, with_home) in [
+        (token.as_str(), Some(home)),
+        ("password=abc", Some(home)),
+        ("/home/someone/bin", Some(home)),
+        (token.as_str(), None),
+    ] {
+        let block = format!("{clean}Shell: {planted}\n");
+        let reason = checked_block(block, with_home).expect_err(planted);
+        for part in [planted, "moai version", "v3 traces"] {
+            assert!(!reason.contains(part), "{part} is in: {reason}");
+        }
+    }
 }
 
 /// AC-3 (REQ-2, REQ-3, REQ-8, REQ-26, REQ-27): the end of `moai update` at a terminal asks the

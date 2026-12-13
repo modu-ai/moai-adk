@@ -573,11 +573,32 @@ fn add_block(draft: &mut Draft, block: &str) {
     draft.body = format!("{block}\n{}", draft.body);
 }
 
+/// Whether `text` holds a secret shape or the HOME path.
+fn holds_sensitive(text: &str, home: Option<&Path>) -> bool {
+    let home = home.map(Path::to_string_lossy).unwrap_or_default();
+    crate::redact::redact_outgoing(text).1 > 0 || (home.len() > 1 && text.contains(home.as_ref()))
+}
+
 /// Whether the finished draft still holds a secret shape or the HOME path.
 fn still_sensitive(draft: &Draft, home: &Path) -> bool {
-    let text = format!("{}\n{}", draft.title, draft.body);
-    let home = home.to_string_lossy();
-    crate::redact::redact_outgoing(&text).1 > 0 || (home.len() > 1 && text.contains(home.as_ref()))
+    holds_sensitive(&format!("{}\n{}", draft.title, draft.body), Some(home))
+}
+
+/// `block` when it holds nothing a draft may not hold either; the reason quotes none of it.
+pub fn checked_block(block: String, home: Option<&Path>) -> Result<String, String> {
+    if holds_sensitive(&block, home) {
+        return Err(
+            "doctor: the environment block holds a secret shape or the HOME path, so it is not printed"
+                .into(),
+        );
+    }
+    Ok(block)
+}
+
+/// What `moai doctor --issue-info` prints: the block a draft made here would hold, from the same
+/// renderer (SPEC-20261213-issue-environment-block REQ-10, REQ-13). Writes no file.
+pub fn issue_info(home: Option<&Path>, cwd: &Path) -> Result<String, String> {
+    checked_block(facts::render(&facts::gather(home, Some(cwd))), home)
 }
 
 // --- gh --------------------------------------------------------------------------------
