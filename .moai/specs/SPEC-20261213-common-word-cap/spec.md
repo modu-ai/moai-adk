@@ -73,6 +73,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `tests/card/card_land_batch_cli.rs`
 - write: `tests/card/card_land_queue_cli.rs`
 - write: `tests/card/card_land_cli.rs`
+- write: `tests/check_affected_selection.rs`
+- write: `tests/check_affected_tmpdir.rs`
 - write: `.moai/specs/SPEC-20261213-common-word-cap/spec.md`
 - read-only: `src/card/receipt.rs`, `tests/fixtures/selection-samples/samples.tsv`
 - forbidden: `tests/areas.toml`, `tools/repo_scans.json`
@@ -108,3 +110,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | 값 10은 그대로예요 | 이제 area 대상 추가와 `card_ignored_words`만 정해요. 값의 근거는 잰 적이 없어요 | 값 변경 |
 | D-6 | 카드 요약 줄에 `card_rule=2`를 넣고 배치가 없는 receipt를 세지 않아요 | 배치는 receipt의 커버를 설치된 규칙으로 다시 계산해서, 넓힌 규칙이 옛 receipt의 커버를 부풀려요 | 단어 검사 제거 |
 | D-7 | 조인 리플레이(기준 3)는 분리 워크트리에서 레인이 돌리고 브랜치에 남기지 않아요 | 레인은 통합 브랜치를 옮기지 않아요. 만든 워크트리는 리더가 정리해요 | 리더가 랜딩 게이트에서 확인 |
+
+## Result
+
+구현 커밋은 `0fd85fb032`(브랜치 `spec/common-word-cap-20261213`, 베이스 `b794f838ba644a68a7fc1ad2038cf9be40c245ac`)예요.
+
+- 코드를 쓰기 전에 새로 쓰거나 고친 테스트가 실패하는 것을 확인했어요. 바뀌지 않은 `ordinary_code` 리플레이 샘플도 팁에서 이미 실패했어요(카드 선택이 옛 규칙이라서).
+- 구현 트리에서 `check_affected` 계열, `check_affected::`·`card::land::` lib 테스트, 랜딩·제출 관련 `card` 테스트를 돌렸고, 범위 밖 2건을 고친 뒤 해당 대상이 23/23 통과했어요.
+- 커밋한 head의 verify 명령, 조인 리플레이, 카드 체크, guard mutant 결과는 카드의 READY 노트에 기록해요.
+
+계획과 다르거나 더해진 점이에요.
+
+- `tests/check_affected_selection.rs`(look-alike 2건은 폴더 이름을 실제로 불러 `--card`에서 뽑혀요)와 `tests/check_affected_tmpdir.rs`(요약 줄 단어 목록)를 요구에 맞춰 `Scope`에 더하고 고쳤어요.
+- 요약 줄의 `card_rule`은 `NOT_STEP_WORDS`에 더했어요. 이 변경이 없는 설치된 `moai`는 `card_rule=2`를 실패한 단계로 읽어서, tier 0/1 receipt 랜딩이 막히고 배치가 대상을 다시 돌려요(안전 쪽). 설치되면 없어져요.
+- `work_flow.card_check`가 `actions`라서 GitHub에서 빌드한 `moai`가 쓰는 receipt에는 이 단어가 있어요.
+- 폴더 예외는 폴더 모듈 경로 전체가 `card`, `forge`, `ledger`일 때만이에요. `card::land` 같은 하위 폴더는 10을 넘어도 모두 뽑아요.
