@@ -1347,6 +1347,16 @@ fn launch(
     // one name; the refusal happens before anything else reads the name, so a disagreeing run
     // starts nothing.
     o.name = collapsed_session_name(&o.name_occurrences)?;
+    // SPEC-20261213-token-saving-rules REQ-1 to REQ-3, REQ-7: a role launch carries an auto-compact
+    // window; a launch without a role passes none, and an option it was given is ignored with a
+    // note. The option is read (and refused when malformed) first, before a resume renames a
+    // registry entry, so a refused value changes nothing.
+    let named_window = o
+        .autocompact
+        .as_deref()
+        .map(moai_cli::session::parse_window)
+        .transpose()
+        .map_err(|why| format!("--autocompact {why}"))?;
     // SPEC-20261210-launcher-name-ownership REQ-10: the name the caller gave themselves, read
     // before any resume handling derives or picks one — only a `--name`/`-n` spelling renames
     // a resumed conversation's registry entry; a lane-shaped resume id and the automatic pick
@@ -1602,15 +1612,6 @@ fn launch(
         (true, true) => moai_cli::session::Access::Prompt,
         (false, _) => settings.access,
     };
-    // SPEC-20261213-token-saving-rules REQ-1 to REQ-3: a role launch carries an auto-compact
-    // window; a launch without a role passes none, and an option it was given is ignored with a
-    // note. The option is read (and refused when malformed) either way.
-    let named_window = o
-        .autocompact
-        .as_deref()
-        .map(moai_cli::session::parse_window)
-        .transpose()
-        .map_err(|why| format!("--autocompact {why}"))?;
     let window = match first_input {
         None => None,
         Some(_) if named_window.is_some() => named_window,

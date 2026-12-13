@@ -1932,6 +1932,19 @@ pub fn read_profile_in(active: &[&str], root: &Path) -> Result<(Profile, Vec<u8>
     if let Some(value) = map.get("forbidden_paths") {
         Option::<ForbiddenPaths>::deserialize(value).map_err(|_| refused("forbidden_paths"))?;
     }
+    // SPEC-20261213-token-saving-rules REQ-7: a number or another non-text value of the leader
+    // window is refused by the key's name, so a hand-written `400000` never reads as no setting.
+    if let Some(value) = map
+        .get("work_flow")
+        .and_then(|w| w.get("leader_autocompact"))
+    {
+        if !value.is_null() && !value.is_string() {
+            return Err(format!(
+                "invalid work_flow setting: leader_autocompact {}; no values were logged",
+                crate::session::WINDOW_FORMS
+            ));
+        }
+    }
     let filtered: serde_json::Map<String, Value> = map
         .iter()
         .filter(|(k, _)| managed_keys().any(|m| m == k.as_str()))
@@ -2646,6 +2659,17 @@ mod tests {
                 kept["leader_autocompact"],
                 json!(word),
                 "kept when written back"
+            );
+        }
+        for bad in [json!(400000), json!(true), json!(["400k"])] {
+            write(
+                json!({"flow": "next-flow", "integration_branch": "NeXT", "leader_autocompact": bad}),
+            );
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("a value that is not text is refused");
+            assert!(
+                why.contains("leader_autocompact") && why.contains("100000 to 1000000"),
+                "{why}"
             );
         }
         for bad in ["sentinel-word", "99k", "2M", "1.5M", ""] {

@@ -253,6 +253,26 @@ fn value_forms_accepted_and_refused_by_option_and_profile() {
     );
 }
 
+/// AC-4 (REQ-7): a hand-written number or other non-text value of the key is refused by the key's
+/// name for a leader and never starts it silently on the default window.
+#[test]
+fn profile_value_that_is_not_text_is_refused_by_the_key_name() {
+    for bad in [json!(400000), json!(true), json!(["400k"])] {
+        let f = Fixture::new(true, None);
+        let path = f
+            .project
+            .join(moai_cli::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        file["work_flow"]["leader_autocompact"] = bad.clone();
+        fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
+        let (code, _, said) = f.dry(&["cc", "-l"]);
+        assert_ne!(code, 0, "profile {bad} is refused");
+        assert!(said.contains("leader_autocompact"), "{bad}: {said}");
+        assert!(said.contains("100000 to 1000000"), "{bad}: {said}");
+    }
+}
+
 /// AC-5 (REQ-8): a GLM leader carries the window in the settings object and the flag; a GLM lane
 /// 1M; a GLM launch without a role keeps the constant.
 #[test]

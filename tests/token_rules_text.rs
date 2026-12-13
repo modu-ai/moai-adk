@@ -103,6 +103,7 @@ fn each_entry_points_to_the_loop_reference() {
     assert!(read("skills/moai/workflows/agent.md").contains("`internal/loop`"));
     assert!(read(NEXT_FLOW).contains("`internal/loop`"));
     assert!(read(CLAUDE_MD).contains("skills/moai/references/internal/loop.md"));
+    assert!(read(CLAUDE_MD).contains("work_flow.leader_autocompact"));
 }
 
 /// AC-9 (REQ-16): the size caps stayed where they were; the room came from shorter text.
