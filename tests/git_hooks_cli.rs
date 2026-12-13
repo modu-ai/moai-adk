@@ -281,6 +281,179 @@ fn the_managed_set_is_the_two_git_hooks_and_the_guard_without_commit_msg() {
     );
 }
 
+// --- the formats the v3 releases shipped ---------------------------------------
+//
+// The texts below are the template hooks of the v3 release tags, read with `git show <tag>:
+// internal/template/templates/.git_hooks/<hook>` and kept byte for byte under
+// tests/fixtures/go_hooks (SPEC-20261213-go-hook-v3-formats).
+
+const V3_1_2_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.1.2-pre-commit.sh");
+const V3_1_2_PRE_PUSH: &str = include_str!("fixtures/go_hooks/v3.1.2-pre-push.sh");
+const V3_2_0_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.2.0-pre-commit.sh");
+const V3_0_0_RC7_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.0.0-rc7-pre-commit.sh");
+const V3_0_0_RC8_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.0.0-rc8-pre-commit.sh");
+const V3_0_0_RC1_PRE_PUSH: &str = include_str!("fixtures/go_hooks/v3.0.0-rc1-pre-push.sh");
+const V3_1_HEADER: &str =
+    "# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + heavy gate (moai gate)";
+const V3_1_COMMAND: &str = "if ! moai gate; then";
+
+#[test]
+fn recognition_the_v3_1_2_pre_commit_is_a_go_generation_hook() {
+    let (_dir, root) = make_repo();
+    write_hook(&root, "pre-commit", V3_1_2_PRE_COMMIT);
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert_eq!(names(&plan, "go_hooks"), vec!["pre-commit".to_string()]);
+    assert_eq!(plan["go_hooks"][0]["evidence"], "header");
+    assert!(
+        names(&plan, "kept").is_empty(),
+        "nothing is kept: {}",
+        plan["kept"]
+    );
+    assert_eq!(plan["writes"], true);
+}
+
+#[test]
+fn recognition_a_v3_1_header_or_command_alone_keeps_a_user_hook() {
+    // Header line only: the command line is replaced by something that is not the gate.
+    let header_only = V3_1_2_PRE_COMMIT.replace(V3_1_COMMAND, "if ! true; then");
+    assert!(header_only.contains(V3_1_HEADER) && !header_only.contains(V3_1_COMMAND));
+    // Command line only: the header line is replaced by a user's own comment.
+    let command_only = V3_1_2_PRE_COMMIT.replace(V3_1_HEADER, "# my own pre-commit hook");
+    assert!(command_only.contains(V3_1_COMMAND) && !command_only.contains(V3_1_HEADER));
+    for (label, text) in [("header only", header_only), ("command only", command_only)] {
+        let (_dir, root) = make_repo();
+        write_hook(&root, "pre-commit", &text);
+        let plan = git_hooks::plan(&root).expect("plan");
+        assert!(
+            names(&plan, "go_hooks").is_empty(),
+            "{label} marks nothing: {}",
+            plan["go_hooks"]
+        );
+        assert_eq!(
+            names(&plan, "kept"),
+            vec!["pre-commit".to_string()],
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn recognition_a_v3_1_header_beyond_line_10_marks_nothing() {
+    let (_dir, root) = make_repo();
+    // The real header moves to line 11: ten comment lines come first, then the real text.
+    let filler = "# filler\n".repeat(10);
+    let text = format!("#!/bin/sh\n{filler}{V3_1_HEADER}\n{V3_1_COMMAND}\n    exit 1\nfi\n");
+    write_hook(&root, "pre-commit", &text);
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert!(names(&plan, "go_hooks").is_empty(), "{}", plan["go_hooks"]);
+    assert_eq!(names(&plan, "kept"), vec!["pre-commit".to_string()]);
+}
+
+#[test]
+fn recognition_a_kept_hook_that_calls_moai_gate_says_commits_fail() {
+    let (_dir, root) = make_repo();
+    write_hook(
+        &root,
+        "pre-commit",
+        "#!/bin/sh\n# my gate\nif ! moai gate; then\n    exit 1\nfi\n",
+    );
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert_eq!(names(&plan, "kept"), vec!["pre-commit".to_string()]);
+    let reason = plan["kept"][0]["reason"].as_str().expect("reason");
+    assert!(
+        reason.contains("moai gate") && reason.contains("replaced by hand"),
+        "the reason names the missing command: {reason}"
+    );
+
+    // A comment that only mentions the command, and a hook that never calls it, keep the
+    // plain reason.
+    for text in [
+        "#!/bin/sh\n# moai gate was here once\necho kept\n",
+        "#!/bin/sh\necho kept\n",
+    ] {
+        let (_dir2, root2) = make_repo();
+        write_hook(&root2, "pre-commit", text);
+        let plan2 = git_hooks::plan(&root2).expect("plan");
+        let reason2 = plan2["kept"][0]["reason"].as_str().expect("reason");
+        assert!(
+            !reason2.contains("moai gate"),
+            "no gate call, no gate note: {reason2}"
+        );
+    }
+}
+
+#[test]
+fn recognition_every_v3_release_format() {
+    // Each fixture is the tag's file byte for byte: the sha256 prefix is the one the SPEC's
+    // table lists, so a changed fixture cannot pass for the release text.
+    let pinned = [
+        (V3_0_0_RC7_PRE_COMMIT, "e9a4e899204c", "pre-commit", false),
+        (V3_0_0_RC8_PRE_COMMIT, "1743f6a59603", "pre-commit", false),
+        (V3_1_2_PRE_COMMIT, "10060b4dab65", "pre-commit", true),
+        (V3_2_0_PRE_COMMIT, "b3e0c82ce73d", "pre-commit", true),
+        (V3_0_0_RC1_PRE_PUSH, "97699f8d42c9", "pre-push", false),
+        (V3_1_2_PRE_PUSH, "594eacfed979", "pre-push", true),
+    ];
+    for (text, prefix, hook, recognised) in pinned {
+        let digest = sha_hex(text.as_bytes());
+        assert!(
+            digest.starts_with(prefix),
+            "{hook} fixture {prefix} has the digest {digest}"
+        );
+        let (_dir, root) = make_repo();
+        write_hook(&root, hook, text);
+        let plan = git_hooks::plan(&root).expect("plan");
+        if recognised {
+            assert_eq!(names(&plan, "go_hooks"), vec![hook.to_string()], "{prefix}");
+            assert!(names(&plan, "kept").is_empty(), "{prefix}");
+        } else {
+            assert!(names(&plan, "go_hooks").is_empty(), "{prefix}");
+            assert_eq!(names(&plan, "kept"), vec![hook.to_string()], "{prefix}");
+        }
+    }
+}
+
+#[test]
+fn lifecycle_a_v3_1_2_hook_is_replaced_and_the_commit_passes() {
+    let (_dir, root) = make_repo();
+    write_hook(&root, "pre-commit", V3_1_2_PRE_COMMIT);
+    write_hook(&root, "pre-push", V3_1_2_PRE_PUSH);
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert_eq!(
+        names(&plan, "go_hooks"),
+        vec!["pre-commit".to_string(), "pre-push".to_string()]
+    );
+    let token = plan["confirm_token"].as_str().expect("token").to_string();
+    let receipt = git_hooks::apply(&root, &token, "2026-12-13T23:30:00Z").expect("apply");
+    assert_eq!(receipt["state"], "applied");
+    let installed = fs::read_to_string(hooks_dir(&root).join("pre-commit")).expect("installed");
+    assert_eq!(installed, git_hooks::PRE_COMMIT_TEXT);
+    let stamp = receipt["stamp"].as_str().expect("stamp").to_string();
+    let saved = hooks_dir(&root)
+        .join(format!("moai-retired-{stamp}"))
+        .join("pre-commit");
+    assert_eq!(
+        fs::read_to_string(saved).expect("saved hook"),
+        V3_1_2_PRE_COMMIT,
+        "the retire folder keeps the v3.1.2 bytes"
+    );
+    // The dangerous path itself: a commit in the repository now runs the v4 hook and passes.
+    fs::write(root.join("a.txt"), "hello\n").expect("file");
+    common::git::git_ok(&root, &["add", "a.txt"]);
+    common::git::git_ok(
+        &root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-m",
+            "first",
+        ],
+    );
+}
+
 // --- lifecycle ---------------------------------------------------------------
 
 #[test]
