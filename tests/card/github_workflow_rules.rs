@@ -2273,9 +2273,9 @@ fn check_guard_workflow_judges_from_the_base_checkout_pinned_text() {
 
 /// The first release that carries `moai check-guard` is judged by a base that does not have it
 /// yet (SPEC-20261210-rust-check-guard, user decision 251): the base's own binary judges when it
-/// has the command, else the checker file the base still holds, else the job fails. Both judges
-/// are in the base checkout, so a PR head's code is never the judge, and a command that exists
-/// and refuses is a verdict, never a reason to try the file.
+/// has the command, else the job fails. The judge is built from the base checkout, so a PR head's
+/// code is never the judge, a command that exists and refuses is a verdict, and no script file
+/// (Python or other) is a fallback judge (SPEC-20261210-python-free-repo).
 fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.check-guard.steps")?;
@@ -2285,14 +2285,10 @@ fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
         .find(|run| run.contains("./target/debug/moai check-guard"))
         .ok_or_else(|| format!("{file}: no step runs the guard"))?;
     let command = "if ./target/debug/moai check-guard --help >/dev/null 2>&1; then";
-    let file_branch = "elif [ -f tools/check_guard.py ]; then";
-    let python = "python3 tools/check_guard.py \"${args[@]}\"";
     let neither = "refusing to judge\" >&2\n            exit 1\n          fi";
     let positions = [
         index_of(file, text, command)?,
         index_of(file, text, "./target/debug/moai check-guard \"${args[@]}\"")?,
-        index_of(file, text, file_branch)?,
-        index_of(file, text, python)?,
         index_of(file, text, neither)?,
     ];
     need(
@@ -2300,11 +2296,8 @@ fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
         file,
         "the branches are out of order",
     )?;
-    need(
-        run.matches("python3 ").count() == 1,
-        file,
-        "not exactly one python3 call",
-    )?;
+    lacks(file, text, "python")?;
+    lacks(file, text, "check_guard.py")?;
     lacks(file, run, " || ")?;
     lacks(file, text, "pull_request.head")?;
     lacks(file, text, "github.head_ref")
@@ -2323,14 +2316,9 @@ fn check_guard_workflow_bootstraps_from_the_base_files_only() {
                 "no `if ./target/debug/moai check-guard --help",
             ),
             (
-                "elif [ -f tools/check_guard.py ]; then",
-                "elif true; then",
-                "no `elif [ -f tools/check_guard.py ]; then`",
-            ),
-            (
-                "python3 tools/check_guard.py \"${args[@]}\"",
-                "python3 \"$RUNNER_TEMP/check_guard.py\" \"${args[@]}\"",
-                "no `python3 tools/check_guard.py",
+                "          else\n            echo \"check-guard: the base has no moai check-guard command",
+                "          elif [ -f tools/check_guard.py ]; then\n            python3 tools/check_guard.py \"${args[@]}\"\n          else\n            echo \"check-guard: the base has no moai check-guard command",
+                "holds `python`",
             ),
             (
                 "refusing to judge\" >&2\n            exit 1",
@@ -2341,11 +2329,6 @@ fn check_guard_workflow_bootstraps_from_the_base_files_only() {
                 "./target/debug/moai check-guard \"${args[@]}\"\n",
                 "./target/debug/moai check-guard \"${args[@]}\" || true\n",
                 "holds ` || `",
-            ),
-            (
-                "            python3 tools/check_guard.py \"${args[@]}\"\n",
-                "            python3 tools/check_guard.py \"${args[@]}\"\n            python3 tools/check_guard.py \"${args[@]}\"\n",
-                "not exactly one python3 call",
             ),
             (
                 "ref: ${{ github.event.pull_request.base.sha }}",
