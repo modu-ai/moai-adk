@@ -68,7 +68,7 @@ approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질�
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261213-ended-holder-cards/`, `src/card/ended_holders.rs`, `src/card/mod.rs`, `src/card/stats.rs`, `src/card/resume_pick.rs`, `src/card/land/queue.rs`, `src/ops/card.rs`, `skills/moai/workflows/leader.md`, `skills/moai/references/flows/ended-holders.md`, `skills/moai/references/source-manifest.json`, `tests/card/card_wip_limit/ended_holders.rs`, `tests/card/card_wip_limit.rs`, `tests/card/card_resume_pick.rs`, `tests/leader_route.rs`, `tools/repo_scans.json`(스캔 표가 요구할 때만), `src/gate.rs`(새 `src/card` 파일을 바닥 밖 목록에 한 줄 올리기만), `tests/next_flow_skill_scan.rs`(`references/flows/`의 정확한 파일 목록에 새 문서 하나 더하기만)
+- write: `.moai/specs/SPEC-20261213-ended-holder-cards/`, `src/card/ended_holders.rs`, `src/card/mod.rs`, `src/card/stats.rs`, `src/card/resume_pick.rs`, `src/card/land/queue.rs`, `src/ops/card.rs`, `skills/moai/workflows/leader.md`, `skills/moai/references/flows/ended-holders.md`, `skills/moai/references/source-manifest.json`, `tests/card/card_wip_limit/ended_holders.rs`, `tests/card/card_wip_limit.rs`, `tests/card/card_resume_pick.rs`, `tests/leader_route.rs`, `tools/repo_scans.json`(스캔 표가 요구할 때만), `src/gate.rs`(새 card 모듈 파일을 바닥 밖 목록에 한 줄 올리기만), `tests/next_flow_skill_scan.rs`(flows 참고 폴더의 정확한 파일 목록에 새 문서 하나 더하기만)
 - read-only: `src/card/early_reclaim.rs`, `src/card/wip_limit.rs`, `src/card/dispatch.rs`, `src/card/inbox.rs`, `src/card/landed.rs`, `src/card/overlap.rs`, `src/card/land/check.rs`, `src/card/land/receipt.rs`, `src/ledger/workflow.rs`, `src/ledger/partial.rs`, `src/ledger/reservation.rs`, `src/lane_registry.rs`, `src/main.rs`
 - forbidden: 이 명령에서의 장부·git 쓰기, `leader.md` 상한 올리기, 기존 단언 삭제나 완화
 
@@ -107,3 +107,33 @@ approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질�
 | D-6 | 자세한 리더 절차는 새 참고 문서에 두고 `leader.md`는 상한 안에서 가리켜요 | 상한까지 9바이트 남았고, 상한을 올리면 검사가 약해져요 | 상한 올리기 |
 | D-7 | head를 고르는 규칙은 `land-queue`와 같이 써요 | 따로 두면 두 답이 어긋나요 | 복사해서 두기 |
 | D-8 | 요구사항이 12개를 넘지만 SPEC 하나로 둬요 | 명령, 리더 절차, 레인 경고가 같은 분류를 써서 나누면 같은 정의가 두 곳에 생겨요 | 명령과 글·경고로 나눠 `parent`로 잇기 |
+
+## Result
+
+- 고침(`359e5325b9`): 분류 명령 `card stats --ended-holders`를 넣었어요. head를 고르는 규칙은 `card land-queue`와 같이 쓰고, 새 `src/card/ended_holders.rs`는 게이트 바닥 밖 목록에 올렸어요.
+- 고침(`fdffe7b453`): 리더 라운드 글인 새 `references/flows/ended-holders.md`를 넣었어요. `leader.md`는 문장을 줄여 10880바이트 안에서 이 글을 가리키고, manifest와 `references/flows/` 파일 목록 핀을 맞췄어요.
+- Scope: 승인 뒤에 `write:`에 `src/gate.rs`(바닥 순회의 밖 목록 한 줄)와 `tests/next_flow_skill_scan.rs`(`references/flows/`의 정확한 파일 목록 한 줄)를 더했고, 승인 digest는 그대로예요.
+- 카드의 여섯 종류 기준은 일곱 종류 기준으로 바꾸며 철회했어요(결정 로그 295행).
+
+- AC-1: met — `fdffe7b453` 트리의 macOS에서 `card_wip_limit::ended_holders::` 14개 모두 통과.
+- AC-2: met — AC-1과 같은 실행(14/14).
+- AC-3: met — AC-1과 같은 실행(14/14).
+- AC-4: met — AC-1과 같은 실행(14/14).
+- AC-5: met — AC-1과 같은 실행(14/14).
+- AC-6: met — AC-1과 같은 실행(14/14).
+- AC-7: met — AC-1과 같은 실행(14/14).
+- AC-8: met — AC-1과 같은 실행(14/14).
+- AC-9: withdrawn — 레인 시작 경고(REQ-15, REQ-16)는 이 변경에 없어요. 바탕이 되는 앞선 작업이 랜딩되지 않았고 레인은 움직인 팁을 머지하지 않아서, 계획 6번대로 후속 작업으로 넘겨요(리더가 2026-12-13에 동의했고 그 작업을 만들어요). D-4는 그 후속 작업에 적용해요.
+- AC-10: met — `leader_route`, `lane_limit_resume_cli`, `source_manifest_facts`, `skill_generalization_scan`, `skill_references_scan` 63/63 통과.
+- AC-11: met — `cli_success_terminal` 16/16, `card_wip_limit::stats::` 10/10 통과.
+- AC-12: 여기에는 결과를 적지 않아요 — 제출하는 head의 카드 체크 결과는 카드 READY 노트에 적어요.
+
+- 그 밖의 확인(`fdffe7b453` 코드): `clippy --all-targets -D warnings` exit 0. `moai card ci-check --os win`의 run 49078447775는 Windows `result=PASS`(card 테스트 바이너리와 card 라이브러리 테스트, 2641개 통과)이고 `flaky=1`이에요. 관계없는 테스트 `check_affected_selection_replay`가 한 번 시간 초과한 뒤 통과했어요. macOS head 결과는 `result=PASS`이고 거기서 `windows_clippy`는 not_run이에요.
+- 가드 뮤턴트: 분류 뮤턴트 15개는 각각 지목한 테스트가 빨개졌고(exit 100) 되돌렸어요. 리더 글 테스트 5개는 글을 쓰기 전에 빨갰어요.
+
+리뷰에서 볼 동작:
+
+- lease가 살아 있는 동안에도 git이 랜딩을 증명하는 head의 `review` 카드는 리더가 `card finish`할 수 있어요(테스트로 확인). `card finish --help`에는 이 말이 없고, 이 변경 전부터 그래요.
+- `fail`은 `review` 카드에만 해당해요. FAIL이 있는 `active` 카드는 `active_abandoned`이고, 후속 레인 경고에서 이 점이 중요해요.
+- lease가 끝났어도 프로세스가 돌고 있으면 이어받기 상태는 `blocked`예요(안전한 쪽으로 틀려요).
+- `--worktree` 없이 잡은 카드는 브랜치가 없어서 `blocked`예요.
