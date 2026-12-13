@@ -1070,10 +1070,8 @@ mod tests {
     // SPEC-20261213-lock-delete-pending-siblings AC-7
     #[test]
     fn repeated_contention_never_refuses_the_user_lock() {
-        // TEMPORARY: 16 x 100 widens the contention for a Windows reproduction (AC-10);
-        // the approved shape is 8 x 25 (AC-7).
-        const LAUNCHES: usize = 16;
-        const ROUNDS: usize = 100;
+        const LAUNCHES: usize = 8;
+        const ROUNDS: usize = 25;
         let home = tempdir();
         let start = std::sync::Barrier::new(LAUNCHES);
         std::thread::scope(|scope| {
