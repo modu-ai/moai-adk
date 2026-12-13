@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-leader-round-health
 title: "리더 라운드가 막힌 흐름을 스스로 짚어요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 15049와 결정 기록 319행(리더 기록): 사용자가 리더 채팅에서 '추천안대로 승인'을 골랐어요. 레인은 옮기기 전에 head 5186601762에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:8d82fa1da5c1940adcc6e6a753aa1f917f06acbc3b8cdbbd082f0c6efd38484d"
 ---
 
 # 리더 라운드가 막힌 흐름을 스스로 짚어요
@@ -63,6 +68,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/card/health.rs` (새 파일)
 - write: `src/card/orchestrate.rs`
 - write: `src/card/mod.rs`
+- write: `src/gate.rs` (새 파일을 `card_floor_walk`의 읽기 전용 목록에 올려요)
 - write: `tests/card/orchestrate_health.rs` (새 파일)
 - write: `tests/card/main.rs`
 - write: `skills/moai/workflows/leader.md`
@@ -98,3 +104,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-1 | 신호 계산은 새 파일 `src/card/health.rs`에 두고 `orchestrate.rs`는 한 줄 호출만 더해요 | 레인 추천. `orchestrate.rs`가 이미 800줄이고, 새 파일이면 다른 카드와 겹치지 않아요 | 호출 한 줄과 새 파일을 지워요 |
 | D-2 | 기준 시간은 코드 상수: 랜딩 안 된 PASS 20분, 랜딩 뒤 열림 20분, 침묵 60분, 큐 30분 | 레인 추천. 오늘 리뷰 중간값이 8분이고 게이트 한 번이 30분 안쪽이에요 | 상수 값만 바꿔요 |
 | D-3 | `gate_repeat_red`는 이미 남아 있는 `gate-failed-tests.log` 폴더를 읽어요(새 기록을 만들지 않아요) | 레인 추천. 장부와 랜딩 명령을 건드리지 않아요 | 읽기 함수만 지워요 |
+
+## Interview
+
+- Q1: `SPEC-20261213-leader-round-health` revision 1을 승인할까요(D-1 새 파일 분리, D-2 기준 시간 상수, D-3 기존 게이트 실패 목록 읽기)? 리더 채팅의 질문이에요. Decisions 표의 세 항목은 승인 대상에 든 추천안 그대로예요. -> A: '추천안대로 승인' (결정 기록 319행)
