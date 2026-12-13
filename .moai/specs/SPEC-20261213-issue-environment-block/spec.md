@@ -157,6 +157,7 @@ Language: ko
 - `1ff5fea64d`: participation_cli + moai_doctor_cli 67/67, lib participation 14/14, 스캔 타깃 11개 165/165, help·명령줄 타깃 12개 96/96, lib·bin help 필터 48/48, bin 테스트 76/76, fmt 확인과 clippy 통과
 - `1ff5fea64d` 가드 뮤턴트 8개: 5개는 exit 100, 3개(옵션 충돌, `--project` 전달, HOME 없음)는 함께 적용해 exit 101이고 테스트마다 자기 단언에서 실패
 - 바꾼 기존 테스트: `form_set_is_exactly_the_decided_four` → `form_set_is_the_decided_four_and_the_public_form`
+- 첫 카드 체크에서 `home_root` 가드가 `participation/facts.rs`의 옛 폴더 상수 직접 사용을 잡았어요. `home_root::both_state_dirs`를 쓰도록 고쳤고(동작은 같아요) 가드의 허용 목록은 그대로예요. 고친 뒤 lib home_root·participation 22/22, participation_cli·moai_doctor_cli·스캔 4개 111/111, fmt·clippy 통과
 
 SPEC에 규칙이 없어 정한 것:
 

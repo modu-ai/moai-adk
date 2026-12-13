@@ -672,7 +672,9 @@ pub fn gather(home: Option<&Path>, cwd: Option<&Path>) -> Observed {
             hooks: go_hook_count(p),
         }),
         earlier: home.and_then(|h| {
-            match fs::symlink_metadata(h.join(crate::home_state_retire::EARLIER_HOME_STATE)) {
+            // Only presence is reported (D-6); the folder's name stays with `home_root`.
+            let [_, folder] = crate::home_root::both_state_dirs(h);
+            match fs::symlink_metadata(folder) {
                 Ok(_) => Some(true),
                 Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
                 Err(_) => None,
