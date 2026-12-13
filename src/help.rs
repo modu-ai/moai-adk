@@ -1998,7 +1998,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "cc|glm",
         "effort",
-        "effort(기본: cc `medium`, glm `high`)",
+        "effort(기본: cc·glm 모두 `medium`)",
     ),
     (
         "cc|glm",
