@@ -40,10 +40,24 @@ impl Fixture {
 
     /// `moai session-register <repo> --name <name>` as the host session `session`.
     fn register(&self, name: &str, session: Option<&str>, instance: Option<&str>) -> Value {
+        self.register_from(name, session, instance, None)
+    }
+
+    /// [`Fixture::register`] run in `cwd` (none: the test process's own folder).
+    fn register_from(
+        &self,
+        name: &str,
+        session: Option<&str>,
+        instance: Option<&str>,
+        cwd: Option<&Path>,
+    ) -> Value {
         let mut cmd = Command::new(BIN);
         cmd.arg("session-register")
             .arg(&self.repo)
             .args(["--name", name]);
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
         if let Some(i) = instance {
             cmd.args(["--instance", i]);
         }
@@ -128,9 +142,11 @@ fn session_field_is_recorded_under_schema_one() {
     assert_eq!(entry["session"], json!(S_A), "{entry}");
 
     let instance = first["instance"].as_str().unwrap().to_string();
-    // The renewal runs under another id (the renewing process is not the session's process);
-    // the first registration's id must survive it.
-    f.register("lane-a", Some(S_B), Some(&instance));
+    // The renewal runs under another id from a folder that is no git worktree, so it has no proof
+    // of being the lane's own restarted session (the renewing process is not the session's
+    // process); the first registration's id must survive it. A renewal that has the proof follows
+    // its lane (SPEC-20261213-lane-renewal-follows-host-session; `tests/session_id_source.rs`).
+    f.register_from("lane-a", Some(S_B), Some(&instance), Some(&f.home));
     assert_eq!(
         f.entry("lane-a")["session"],
         json!(S_A),
