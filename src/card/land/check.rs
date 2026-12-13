@@ -489,7 +489,38 @@ pub(crate) fn authors_of(project: &Path, base: &str, head: &str) -> Result<Autho
         authors.any_trailer |= !sessions.is_empty();
         authors.sessions.extend(sessions);
     }
+    if !authors.any_trailer {
+        let sessions = record_merge_sessions(project, base, head)?;
+        authors.any_trailer = !sessions.is_empty();
+        authors.sessions.extend(sessions);
+    }
     Ok(authors)
+}
+
+/// The `Moai-Session` values of `head` when it is a record-only merge of `base..head`
+/// (SPEC-20261213-record-merge-authors REQ-1): a merge commit whose tree is the tree of `base`
+/// and whose range holds no commit that is not a merge commit, as the merge of `origin/main` into
+/// the integration branch after a release is. Every commit of such a range is a clean join, so
+/// none counts as authored; the lane that made the record merge signed its own commit, and that
+/// session is the author. Any other range answers no session (REQ-3).
+fn record_merge_sessions(project: &Path, base: &str, head: &str) -> Result<Vec<String>> {
+    let parents = landcore::parents_line(project, head)?;
+    // The commit and its two parents on one line.
+    if parents.split_whitespace().count() != 3 {
+        return Ok(Vec::new());
+    }
+    if landcore::tree_of(project, head)?.trim() != landcore::tree_of(project, base)?.trim() {
+        return Ok(Vec::new());
+    }
+    let ordinary = git_text(
+        project,
+        &["rev-list", "--no-merges", &format!("{base}..{head}")],
+    )?;
+    if !ordinary.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let message = git_text(project, &["log", "-1", "--format=%B", head])?;
+    Ok(sessions_of(&message))
 }
 
 /// Whether the merge commit `commit` is a clean join: its tree is the tree `git merge-tree
