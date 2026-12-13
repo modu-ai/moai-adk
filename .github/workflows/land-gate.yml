@@ -79,11 +79,6 @@ jobs:
             echo "tip=${tip}"
             echo "join=${join}"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install PyYAML (the check set's own Python steps)
-        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
       # The `site` step of the check builds docs-site/ when the range changes it, with the Node
       # major that docs-site/package.json requires (the same as release.yml).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

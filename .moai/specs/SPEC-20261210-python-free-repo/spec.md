@@ -54,7 +54,7 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1413
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261210-python-free-repo/**`, `.github/workflows/moai-label-sync.yml`, `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.moai/project.yaml`, `tests/*.rs`(고정 테스트가 REQ-5로 갱신될 때만)
+- write: `.moai/specs/SPEC-20261210-python-free-repo/**`, `.github/workflows/moai-label-sync.yml`, `.github/workflows/candidate.yml`, `.github/workflows/candidate-os.yml`, `.github/workflows/land-gate.yml`, `.github/workflows/check-guard.yml`(Python 설치·호출 줄만), `scripts/benchmark.sh`, `tools/local-rc1-isolation.sh`, `.moai/project.yaml`, `tests/*.rs`(고정 테스트가 REQ-5로 갱신될 때만)
 - read-only: `skills/moai/**`(사용자용 Python 지원의 확인), `tests/card/github_workflow_rules.rs`·`tests/card/release_ci_v4.rs`의 규칙(변경 금지 — REQ-5의 보존 대상), 이관 카드들의 SPEC
 - forbidden: 테스트 skip·게이트 완화, 워크플로의 트리거·권한·이벤트 변경, 사용자 프로젝트용 Python 지원의 제거·수정, 브랜치 팁 머지
 
@@ -92,5 +92,6 @@ approval: {by: user, at: 2026-12-10, basis: "리더의 USER-DECISION 노트 1413
 - REQ-3(isolation, 커밋 `94e5d658dc`): `python3 -I -c` 여덟 곳을 jq로 교체 — `.result` 복사 네 곳(`jq '.result'`), `plan_digest` 네 곳(`jq -r '.plan_digest // empty'`, 키 없을 때 빈 값 유지). 스크립트의 `grep -c python3` = 0, `bash -n` 통과.
 - REQ-4·REQ-6: 둘째 슬라이스에서 수행 예정 — 이관 카드 랜딩 뒤 새 base에서 project.yaml 표기 제거와 저장소 전체 python 호출 0개 증거를 남겨요.
 - REQ-5: 첫 슬라이스 대상 테스트는 변경 불필요가 확인됐어요(고정 테스트 파일 미변경, label-sync의 트리거·권한·이벤트 규칙 보존). 나머지는 둘째 슬라이스에서.
+- 워크플로 Python 흔적(팁 `9c1a50c72b`에서 읽음): `candidate.yml`·`candidate-os.yml`·`land-gate.yml`의 `actions/setup-python`과 `pip install PyYAML` 다섯 줄을 지웠고, `check-guard.yml`의 `tools/check_guard.py`를 부르던 대체 분기를 걷어 `moai check-guard` 명령만 심판으로 남겼어요(명령이 없는 base는 이전처럼 거절해요 — 릴리스 `moai-adk-v4.2650.0`과 팁 모두 `src/check_guard.rs`를 이미 가져서 그 분기는 죽은 길이에요). 검사 세트가 Python 단계를 더는 돌리지 않는 것은 `src/check_affected.rs`의 단위 테스트(`!s.program.contains("python")`)가 고정해요. 트리거·권한·이벤트는 그대로예요. `.github/workflows/*.yml`의 `PYTHONDONTWRITEBYTECODE` 환경 변수 줄은 호출이 아니라 남겼어요.
 
 not_run: `moai check affected --card` 전체 실행과 나머지 단계는 이 Result 커밋 뒤 READY 흐름에서 돌려요. 실제 GitHub 러너에서의 label-sync 실행(CI)은 이 카드의 검증 밖이에요.
