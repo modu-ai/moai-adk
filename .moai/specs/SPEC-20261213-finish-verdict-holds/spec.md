@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-finish-verdict-holds
 title: "card finish와 card done이 리뷰어의 보류 기준을 지키게 하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 14983과 결정 기록 308행(리더 기록): 2026-12-13 19:09 KST에 사용자가 리더 채팅 질문에서 '승인 (Recommended)' 를 골랐어요. 레인은 옮기기 전에 head 09ee741a20에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:4dd57e7ee152ddc300831336928628c5433daa0639f3e7058ba018719b138477"
 ---
 
 # card finish와 card done이 리뷰어의 보류 기준을 지키게 하기
@@ -30,6 +35,10 @@ created: 2026-12-13
 - 이미 `done`인 카드를 다시 여는 것.
 - 리뷰어 세션이 끝났을 때의 우회 경로.
 - 리뷰어 식별을 인증하는 것.
+
+## Interview
+
+- Q1: `SPEC-20261213-finish-verdict-holds` revision 1을 승인할까요? 리더 채팅의 질문이에요. Decisions 표의 D-1부터 D-7까지는 승인 대상에 든 추천안 그대로예요. -> A: '승인 (Recommended)' (2026-12-13 19:09 KST, 결정 기록 308행, 노트 14983)
 
 ## Requirements
 
