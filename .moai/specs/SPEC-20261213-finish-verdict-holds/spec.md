@@ -115,3 +115,19 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | 보류 기준이 아직 `open`이면 `card split`은 허용해요 | 레인 추천. 충족으로 표시하지 않아요. 보류는 새 카드로 따라가지 않아요 | 거절 조건 확대 |
 | D-6 | 카드 보유자의 기준 철회가 보류를 푸는 것은 그대로 둬요 | 앞선 SPEC의 요구예요. 기록이 남는 우회 경로예요 | 철회 조건 추가 |
 | D-7 | 거절 코드는 카드 문구대로 `finish_held`를 같이 써요 | 이 코드는 이미 "다른 세션의 살아 있는 임대"에도 써요. 메시지로 구분해요 | 새 코드 `finish_verdict_held` |
+
+## Result
+
+구현 커밋은 `6ba90eff6d`(브랜치 `spec/finish-held-20261213`, 베이스 `b794f838ba644a68a7fc1ad2038cf9be40c245ac`)예요. `src/ledger/workflow.rs`, `src/card/finish.rs`, `src/card/work.rs`, `src/card/split.rs`, `tests/card/card_land_open_criteria.rs`, `skills/moai/references/audit.md`와 매니페스트 해시 한 줄을 바꿨어요.
+
+- 코드를 쓰기 전에 새 테스트 5개가 실패하는 것을 확인했어요(명령이 거절하지 않고 카드를 닫거나 나눴어요).
+- 구현 트리에서 Acceptance의 verify 명령 8개를 적힌 그대로 돌렸고 모두 exit 0이에요.
+- 커밋한 head의 verify 명령, 카드 체크, guard mutant 결과는 카드의 READY 노트에 기록해요.
+
+계획과 다르거나 더해진 점이에요.
+
+- `moai spec close <id> --card`는 `card done`을 거치므로 보류가 있으면 같이 거절돼요.
+- report, note, merged PR 근거의 마감도 REQ-1대로 거절돼요.
+- 이미 `met`인 보류 기준을 `--met`으로 다시 주면 `finish_held`가 아니라 "not an open criterion"으로 거절돼요. 아무것도 쓰지 않는 것은 같아요.
+- `card finish`는 verdict 검사(PASS 없음, FAIL)를 보류 검사보다 먼저 해서, 둘 다 걸리면 앞의 메시지가 나와요.
+- `references/audit.md`는 크기 상한 때문에 "또는 그 head를 품은 head" 한 구절만 더했어요. `card split`과 `finish_held`는 적지 않았어요.
