@@ -383,6 +383,8 @@ fn the_summary_line_has_no_new_word() {
         "scans",
         "selection",
         "card_by",
+        // The selection rule a card line was written by (SPEC-20261213-common-word-cap REQ-9).
+        "card_rule",
         "test-threads",
         "diff_check",
         "fmt",

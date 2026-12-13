@@ -304,7 +304,8 @@ fn card_areas_replace_the_full_set() {
 }
 
 /// AC-2 (REQ-3): a module filter that picks nothing inside the area runs the whole area, and no
-/// card selection is empty.
+/// card selection is empty. SPEC-20261213-common-word-cap AC-3 (REQ-1, REQ-2, REQ-3): the targets
+/// that reach the module past the cap are all selected too, and the reasons name `module:<word>`.
 #[test]
 #[cfg(unix)]
 fn an_empty_module_filter_runs_the_whole_area() {
@@ -312,11 +313,11 @@ fn an_empty_module_filter_runs_the_whole_area() {
     let fx = Fixture::with(&["src/check_pipeline.rs"]);
     let r = affected(&fx, &["--list", "--card"]);
     assert_eq!(r["selection"], "card", "{r}");
-    assert_eq!(
-        names(&r["rust_targets"]),
-        set(&["check_one", "spec_check_cli"]),
-        "{r}"
-    );
+    let want: BTreeSet<String> = (0..11)
+        .map(|n| format!("zz_check_pipeline_{n}"))
+        .chain(["check_one".to_string(), "spec_check_cli".to_string()])
+        .collect();
+    assert_eq!(names(&r["rust_targets"]), want, "{r}");
     assert_eq!(
         names(&r["card_ignored_words"]),
         set(&["check_pipeline"]),
@@ -324,7 +325,11 @@ fn an_empty_module_filter_runs_the_whole_area() {
     );
     assert_eq!(
         by_of(&r, "src/check_pipeline.rs"),
-        ["units:check_pipeline".to_string(), "area:spec".to_string()],
+        [
+            "units:check_pipeline".to_string(),
+            "module:check_pipeline".to_string(),
+            "area:spec".to_string()
+        ],
         "{r}"
     );
     // The binary tests stay in every selection, so the planned run is never empty.
@@ -503,6 +508,20 @@ fn the_bare_and_lane_selections_are_unchanged() {
             "{filter:?}"
         );
     }
+    // SPEC-20261213-common-word-cap AC-6 (REQ-7): the rule past the cap is the card set's alone.
+    let fx = Fixture::build(
+        Some(AREAS),
+        &readers_of("reader", "check_reader", 11),
+        &[("src/check_reader.rs", "// b\n")],
+    );
+    for flags in [&["--list"][..], &["--list", "--lane"]] {
+        let r = affected(&fx, flags);
+        assert_eq!(
+            names(&r["rust_targets"]),
+            set(&["check_one"]),
+            "{flags:?}: {r}"
+        );
+    }
 }
 
 /// AC-9 (REQ-13, REQ-14): the floor's ordinary source paths and the files under `src/card/land/`
@@ -629,9 +648,138 @@ fn floor_files_next_to_the_narrowed_ones_stay_wide() {
     );
 }
 
+/// `count` test files `tests/named_<word>_<n>.rs` that each name the module `moai_cli::<module>`.
+fn readers_of(word: &str, module: &str, count: usize) -> Vec<(String, String)> {
+    (0..count)
+        .map(|n| {
+            (
+                format!("tests/named_{word}_{n}.rs"),
+                format!("use moai_cli::{module};\nfn main() {{}}\n"),
+            )
+        })
+        .collect()
+}
+
+/// The target names of [`readers_of`].
+fn reader_names(word: &str, count: usize) -> BTreeSet<String> {
+    (0..count).map(|n| format!("named_{word}_{n}")).collect()
+}
+
+/// SPEC-20261213-common-word-cap AC-1 (REQ-1, REQ-2): going from ten readers of a module to eleven
+/// drops no target: the eleventh joins, and the area of the path joins beside them.
+#[test]
+fn an_eleventh_reader_of_a_module_drops_no_target() {
+    let selected = |count: usize| {
+        let fx = Fixture::build(
+            Some(AREAS),
+            &readers_of("reader", "check_reader", count),
+            &[("src/check_reader.rs", "// b\n")],
+        );
+        let r = affected(&fx, &["--list", "--card"]);
+        assert_eq!(r["selection"], "card", "{count}: {r}");
+        names(&r["rust_targets"])
+    };
+    // At the cap the name alone picks: the ten readers.
+    let ten = selected(10);
+    assert_eq!(ten, reader_names("reader", 10));
+    let eleven = selected(11);
+    let lost: Vec<&String> = ten.difference(&eleven).collect();
+    assert!(lost.is_empty(), "the eleventh reader dropped {lost:?}");
+    let want: BTreeSet<String> = reader_names("reader", 11)
+        .into_iter()
+        .chain(["check_one".to_string(), "spec_check_cli".to_string()])
+        .collect();
+    assert_eq!(eleven, want);
+}
+
+/// SPEC-20261213-common-word-cap AC-5 (REQ-6): a range that falls to the full set for a missing
+/// area table still holds every target that reaches a module past the cap: by the file's own
+/// module, by its folder module, and a module of an area crate under its crate.
+#[test]
+fn a_common_module_without_an_area_table_keeps_its_readers() {
+    let mut extra = readers_of("reader", "check_reader", 11);
+    extra.extend(readers_of("folder", "zzz::bar", 11));
+    extra.push(("tests/apps/main.rs".into(), "mod named_crate_one;\n".into()));
+    extra.push((
+        "tests/apps/named_crate_one.rs".into(),
+        "use moai_cli::check_reader;\n".into(),
+    ));
+    let fx = Fixture::build(
+        None,
+        &extra,
+        &[
+            ("src/check_reader.rs", "// b\n"),
+            ("src/zzz/foo.rs", "// b\n"),
+        ],
+    );
+    let r = affected(&fx, &["--list", "--card"]);
+    assert_eq!(r["selection"], "full", "{r}");
+    assert_eq!(r["card_wide"]["reason"], "area table", "{r}");
+    let got = names(&r["rust_targets"]);
+    let want: BTreeSet<String> = reader_names("reader", 11)
+        .into_iter()
+        .chain(reader_names("folder", 11))
+        .chain(["named_crate_one".to_string()])
+        .collect();
+    let lost: Vec<&String> = want.difference(&got).collect();
+    assert!(lost.is_empty(), "the fallback dropped {lost:?}: {r}");
+    // The area module runs through its crate: cargo has no target of the module's name.
+    let step = r["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["label"] == "test")
+        .expect("a test step");
+    let words: Vec<&str> = step["command"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w.as_str().unwrap())
+        .collect();
+    let targets: Vec<&str> = words
+        .windows(2)
+        .filter(|w| w[0] == "--test")
+        .map(|w| w[1])
+        .collect();
+    assert!(
+        targets.contains(&"apps") && !targets.contains(&"named_crate_one"),
+        "{targets:?}"
+    );
+}
+
+/// SPEC-20261213-common-word-cap AC-7 (REQ-8): the help of `--card` states the rule past the cap.
+#[test]
+fn the_card_help_states_the_over_cap_rule() {
+    let home = common::home::TempHome::new();
+    let out = Command::new(BIN)
+        .args(["check", "affected", "--help"])
+        .env("HOME", home.path())
+        .env_remove("MOAI_HOME")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for needle in [
+        "When more than 10 targets reach a module",
+        "every one of them is selected",
+        "`card`, `forge` and `ledger`",
+    ] {
+        assert!(
+            help.contains(needle),
+            "the help does not say `{needle}`: {help}"
+        );
+    }
+}
+
 /// SPEC-20261125-flow-receipt-revert-slot AC-4 (REQ-5, REQ-6): a changed submodule also reaches
 /// the tests that name its folder module (`moai_cli::home_routing`, called through a re-export)
-/// on top of today's selection, and a folder module that more than ten targets name adds none.
+/// on top of today's selection. SPEC-20261213-common-word-cap AC-4 (REQ-4, REQ-5): a folder module
+/// that more than ten targets name adds every one of them, except `card`, `forge` and `ledger`,
+/// which then add none.
 #[test]
 fn a_submodule_change_selects_the_tests_that_name_its_folder_module() {
     // `slots_cli` belongs to no area and names the folder module only, never `home_routing::rules`.
@@ -663,17 +811,34 @@ fn a_submodule_change_selects_the_tests_that_name_its_folder_module() {
     let r = affected(&fx, &["--list", "--card"]);
     assert_eq!(names(&r["rust_targets"]), set(&["home_cli"]), "{r}");
 
-    // Eleven targets name `moai_cli::zzz`: more than the cap, so none of them joins.
-    let many: Vec<(String, String)> = (0..11)
-        .map(|n| {
-            (
-                format!("tests/named_zzz_{n}.rs"),
-                "use moai_cli::zzz::bar;\nfn main() {}\n".to_string(),
-            )
-        })
-        .collect();
+    // Eleven targets name `moai_cli::zzz`: more than the cap, and every one of them joins.
+    let many = readers_of("zzz", "zzz::bar", 11);
     let fx = Fixture::build(Some(AREAS), &many, &[("src/zzz/foo.rs", "// b\n")]);
     let r = affected(&fx, &["--list", "--card"]);
     assert_eq!(r["selection"], "card", "{r}");
-    assert!(names(&r["rust_targets"]).is_empty(), "{r}");
+    assert_eq!(names(&r["rust_targets"]), reader_names("zzz", 11), "{r}");
+    assert!(
+        by_of(&r, "src/zzz/foo.rs").contains(&"module:zzz".to_string()),
+        "{r}"
+    );
+
+    // The three folder names that most targets name: at the cap their readers join, past it none.
+    // The base fixture's `ledger_sweep` already names `moai_cli::ledger`, so it counts as one.
+    for (folder, held) in [("card", 0), ("forge", 0), ("ledger", 1)] {
+        for count in [10, 11] {
+            let path = format!("src/{folder}/zeta.rs");
+            let added = count - held;
+            let fx = Fixture::build(
+                Some(AREAS),
+                &readers_of(folder, &format!("{folder}::bar"), added),
+                &[(path.as_str(), "// b\n")],
+            );
+            let r = affected(&fx, &["--list", "--card"]);
+            assert_eq!(r["selection"], "card", "{folder} {count}: {r}");
+            let got = names(&r["rust_targets"]);
+            let joined = got.intersection(&reader_names(folder, added)).count();
+            let want = if count > 10 { 0 } else { added };
+            assert_eq!(joined, want, "{folder} {count}: {r}");
+        }
+    }
 }

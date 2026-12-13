@@ -21,7 +21,8 @@
 //!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
 //!    exists, else only the part of the join selection that the moving heads' qualified receipts
 //!    do not cover — a qualified receipt is the head's bare full-run PASS or its card-set PASS
-//!    (`selection=card`) with its base an ancestor and the ledger's runner row confirming the
+//!    (`selection=card`, written with today's selection rule, `card_rule=2`) with its base an
+//!    ancestor and the ledger's runner row confirming the
 //!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
 //!    When the receipts cover every join target, no check runs. On PASS the heads land in order,
 //!    each by its own compare-and-swap; the tip has moved, so what is still pending is joined and
@@ -2231,7 +2232,8 @@ fn head_files(project: &Path, base: &str, head: &str) -> BTreeSet<String> {
 /// first the bare full-run PASS receipt of the lane, whose base must be `parent` (the commit
 /// before it in the chain, the tip for the first) — today's qualification of
 /// SPEC-20261206-batch-landing-reuse REQ-15; then the card-set PASS receipt of the head, a
-/// `selection=card` line whose base is any ancestor of the head. Either way the line names no
+/// `selection=card` line of today's selection rule ([`crate::check_affected::CARD_RULE_WORD`])
+/// whose base is any ancestor of the head. Either way the line names no
 /// `delta=` word and the ledger's runner row confirms it (SPEC-20261206-batch-runner-row REQ-1).
 /// The second answer names a file that reads as a receipt but that the ledger does not confirm;
 /// the head is unqualified either way.
@@ -2272,11 +2274,14 @@ fn receipt_of(
         return (None, None);
     };
     // A card receipt is a `selection=card` line: a bare line that is no chain receipt either way
-    // is no card receipt.
+    // is no card receipt. The line also names the selection rule it ran with: the cover is
+    // re-derived with today's rule, so a line of an older rule, which ran fewer targets, would
+    // credit targets nobody ran (SPEC-20261213-common-word-cap REQ-10).
     let Some(line) = line_of(&file) else {
         return (None, None);
     };
-    if !line.split(' ').any(|w| w == "selection=card") {
+    let has = |word: &str| line.split(' ').any(|w| w == word);
+    if !has("selection=card") || !has(crate::check_affected::CARD_RULE_WORD) {
         return (None, None);
     }
     match confirmed(&line) {
@@ -2481,6 +2486,59 @@ mod tests {
         assert!(!full.contains("selection="), "{full}");
         assert!(receipt_covers(&full, LAST), "{full}");
         assert!(receipt_covers(&format!("{full}\n"), LAST));
+    }
+
+    /// SPEC-20261213-common-word-cap AC-10 (REQ-10): the batch re-derives a card receipt's cover
+    /// with today's selection rule, so a receipt whose line lacks `card_rule=2` (an older rule ran
+    /// fewer targets) is no qualified receipt, though the ledger confirms it; with the word it is.
+    #[test]
+    fn a_card_receipt_without_the_rule_word_is_not_counted() {
+        let (dir, range) = crate::check_affected::name_fixture::repo(
+            crate::check_affected::name_fixture::NEW,
+            &[(
+                crate::project_state!("project.yaml"),
+                "{\"schema_version\": 1, \"project_id\": \"demo\"}",
+            )],
+        );
+        let (project, home) = (dir.path().join("p"), dir.path().join("home"));
+        crate::ledger::register(&home, "demo").unwrap();
+        let (base, head) = range.split_once("..").expect("a range");
+        let results = vec![("test".to_string(), 0)];
+        let written = crate::check_affected::summary_line(&crate::check_affected::SummaryParts {
+            base,
+            head,
+            targets: 1,
+            scans: "none",
+            pick: crate::check_affected::Pick::Card,
+            threads: "4",
+            results: &results,
+            stopped_at: None,
+            pass: true,
+        });
+        let older = written.replace(" card_rule=2", "");
+        let out = project
+            .join("target")
+            .join(format!("check-affected-{}", short(head)));
+        std::fs::create_dir_all(&out).unwrap();
+        let cand = Candidate {
+            item: Item {
+                name: "C-1".to_string(),
+                head: head.to_string(),
+                spec: None,
+            },
+            commit: head.to_string(),
+            joined: false,
+        };
+        let counted = |line: &str| {
+            std::fs::write(out.join("summary.txt"), format!("{line}\n")).unwrap();
+            let row = super::super::runner_row::record(&project, &home, &out, line);
+            assert_eq!(row["written"], json!(true), "{row}");
+            let (qualified, refused) = receipt_of(&project, &home, &cand, base);
+            assert!(refused.is_none(), "{line}: {refused:?}");
+            qualified.map(|q| matches!(q.kind, ReceiptKind::Card))
+        };
+        assert_eq!(counted(&written), Some(true), "{written}");
+        assert_eq!(counted(&older), None, "{older}");
     }
 
     /// SPEC-20261210-land-delta REQ-9: the summary of the batch's delta run names `delta=` and
