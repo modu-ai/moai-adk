@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-leader-round-health
 title: "리더 라운드가 막힌 흐름을 스스로 짚어요"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-14
+  basis: "카드 결정 노트 15116과 결정 기록 327행(리더 기록): 사용자가 revision 2를 승인했어요. 레인은 옮기기 전에 head 53c5cb7154에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:489d550bc4e72cba1440aa0672a96cffc6708063e8df45df54c16be9fc57ad28"
 ---
 
 # 리더 라운드가 막힌 흐름을 스스로 짚어요
@@ -118,4 +123,6 @@ revision 2의 사유: 리뷰 FAIL의 세 번째 항목에서 REQ-3의 "newest no
 - 검증(직접 실행, 모두 통과): `cargo test --locked --offline --test card orchestrate_` 57개 통과(새 11개 포함), `cargo test --lib gate::card_floor_walk` 2개 통과, `cargo test --test leader_route` 21개 통과(`the_round_step_handles_the_health_signals`와 바이트 상한 포함), `cargo test --test product_cli skill_package` 13개 통과, `cargo test --test lane_limit_resume_cli` 12개 통과.
 - 진짜 장부 사본(AC-11): `sqlite3 .backup`으로 만든 임시 HOME에서 `moai card orchestrate plan . --home <임시>`를 돌렸어요(사용자 장부는 읽기만). 결과 `prerequisite_landed` 1건은 C-926(선행 C-1050이 1797163752에 랜딩, 마지막 활동 1797147787)이고, `pass_unlanded` 16건에 C-965(head 246662470bb0…)가 들어 있어요. 이 사본에는 `lane_silent` 1건, `needs_rejoin` 10건, `queue_long` 1건, `landed_open` 23건도 나왔어요.
 - 알려 둘 점: `landed_open`은 승인된 REQ-5대로 `hold` 상태 카드도 세서 오래된 HOLD 카드가 매 라운드 나와요(23건 중 다수). 상태를 거르는 일은 사용자 HOLD의 의미를 바꾸니 별도 결정으로 남겨요. `gate_repeat_red`는 이 사본의 `target/land-batch` 폴더가 없어 0건이고, 실제 로그 모양은 픽스처로 확인했어요.
-- not_run: Windows·Linux 실행, 카드 검사 전체(제출 단계에서 실행).
+- 리뷰 FAIL 반영(revision 2): `prerequisite_landed`는 이제 `done`이 아닌 모든 카드(draft·ready·review·active)를 보고(`health.rs` 질의의 상태 조건), `landed_open`은 `card.reopen`만 "다시 열림"으로 세요(새 예약은 숨기지 않아요). REQ-3·AC-3의 "활동"은 보유자나 옛 보유자의 노트와 새 예약으로 문구를 맞췄어요(D-4). 새 테스트 둘(`prerequisite_landed_names_a_card_that_is_not_done_in_any_working_state`, `landed_open_keeps_naming_a_card_that_was_reserved_again_after_its_landing`)을 더했고 각각 질의 조건을 되돌린 뮤턴트에서 exit 101로 실패해요. `cargo test --locked --offline --test card orchestrate_` 59개 통과.
+- 장부 사본 재측정(읽기 전용 `sqlite3`, 2026-12-14): 선행이 모두 done인 카드 중 hold 1장, draft·ready·review·active 3장이에요(D-5). hold를 질의에서 빼는 건 질의 조건 한 줄이고 사용자 HOLD 의미를 바꾸므로 따로 정해요.
+- not_run: Windows·Linux 실행.
