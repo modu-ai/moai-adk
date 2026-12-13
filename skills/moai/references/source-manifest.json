@@ -275,7 +275,7 @@
       }
     },
     "references/internal/loop.md": {
-      "sha256": "84c43b37e58d9ac632f7450c63948fb55bb7af24b88a15a627d4a4490e034f89",
+      "sha256": "dc8407aa8c0b975e8048a41eafd1dc3610643bdf9eb70de3e03a676926b864bd",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-loop",

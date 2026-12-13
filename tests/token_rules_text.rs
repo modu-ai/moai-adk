@@ -85,8 +85,8 @@ fn loop_rules_state_pace_clear_and_review_context() {
         "one shell call and one line",
         // REQ-13
         "clears the lane with `/clear`",
-        "`orca terminal send`",
-        "only when the `orca` command exists and the lane's terminal handle is confirmed from its screen",
+        "only when the terminal app has a command that sends text to a terminal",
+        "the lane's terminal handle is confirmed from its screen",
         "tells the user in one line to type `/clear`",
         // REQ-15
         "Each review starts in a fresh context",
