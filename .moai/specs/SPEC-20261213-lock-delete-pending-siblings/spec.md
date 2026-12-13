@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-lock-delete-pending-siblings
 title: "Windows에서 사용자 잠금이 접근 거부를 잠깐 기다리게 하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질문, 승인·연속 2초까지 대기, 2026-12-13 11:48 KST; 리더 USER-DECISION 노트 14901, 결정 로그 289행)", digest: "sha256:6213a3b15cc34e75b5a50d7d4a11052c2eca591f6b1875d84d8aac4fdfc8c543"}
 ---
 
 # Windows에서 사용자 잠금이 접근 거부를 잠깐 기다리게 하기
