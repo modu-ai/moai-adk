@@ -4267,3 +4267,224 @@ fn a_tier_below_two_lands_on_its_receipt_and_tier_two_needs_a_pass() {
     let out = w.land_as(Some(S_LEAD), &card, &cand);
     w.refuse(&out, "invalid_input", &["verdict_fail"], &before, &w.tip);
 }
+
+// ---- SPEC-20261213-integration-guard-modes AC-7: the drift rule follows the guard mode ---------
+
+/// A committer the allow record of these tests does not list; every other fixture commit is made
+/// by `fixture@example.invalid`.
+const OTHER_TOOL: &str = "codex@example.invalid";
+
+impl World {
+    /// Writes the mode record as `card guard-mode --apply` writes it, for `refs/heads/integ`.
+    fn mode_record(&self, mode: &str, accepted_tip: Option<&str>) {
+        let mut record = json!({
+            "schema": 1, "ref": "refs/heads/integ", "mode": mode,
+            "committers": ["fixture@example.invalid"],
+            "applied_at": "2026-12-13T00:00:00Z", "permission_reference": "user-pick-1",
+        });
+        if let Some(tip) = accepted_tip {
+            record["accepted_tip"] = json!(tip);
+        }
+        let path = self.common().join(moai_cli::card::guard::mode::MODE_RECORD);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, record.to_string()).unwrap();
+    }
+
+    /// A commit on `parent` made outside every landing by the committer `email`; no ref moves.
+    fn outside(&self, parent: &str, email: &str) -> String {
+        let identity = format!("user.email={email}");
+        let tree = git(&self.project, &["rev-parse", &format!("{parent}^{{tree}}")]);
+        git(
+            &self.project,
+            &[
+                "-c",
+                &identity,
+                "commit-tree",
+                &tree,
+                "-p",
+                parent,
+                "-m",
+                "outside every landing",
+            ],
+        )
+    }
+
+    fn point_integ(&self, commit: &str) {
+        git(&self.project, &["update-ref", "refs/heads/integ", commit]);
+    }
+
+    /// A review card and the candidate that joins its lane onto the commit `integ` points at.
+    fn card_on_integ(&self, note: &str) -> (String, String) {
+        let card = self.review_card(&["one"]);
+        let lane = self.lane_adding(note, S_A);
+        let tip = self.integ();
+        let tree = git(&self.project, &["merge-tree", "--write-tree", &tip, &lane]);
+        let candidate = git(
+            &self.project,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &tip,
+                "-p",
+                &lane,
+                "-m",
+                &signed("merge the lane on the tip", S_LEAD),
+            ],
+        );
+        (card, candidate)
+    }
+
+    fn land_candidate(&self, card: &str, candidate: &str) -> Output {
+        self.land_pass(
+            card,
+            &["--head", candidate, "--met", "1=the test", "--by", "leader"],
+        )
+    }
+
+    /// Lands one card from the tip `integ` holds, which must work.
+    fn lands_from_integ(&self, note: &str) -> String {
+        let (card, candidate) = self.card_on_integ(note);
+        let got = result(&self.land_candidate(&card, &candidate));
+        assert_eq!(got["moved"], json!(true), "{got}");
+        assert_eq!(self.integ(), candidate);
+        candidate
+    }
+
+    /// The landing of a fresh card is refused as drift with nothing written; answers the reason.
+    fn drifts(&self, note: &str) -> String {
+        let (card, candidate) = self.card_on_integ(note);
+        self.pass_of(&card, &candidate);
+        let before = self.dump();
+        let tip = self.integ();
+        let out = self.land_lead(
+            &card,
+            &[
+                "--head",
+                &candidate,
+                "--met",
+                "1=the test",
+                "--by",
+                "leader",
+            ],
+        );
+        self.refuse(&out, "conflict", &["drift"], &before, &tip)
+    }
+
+    fn drift_state(&self) -> String {
+        result(&self.card(None, &["drift"]))["state"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+}
+
+/// AC-7: after a commit nobody landed, enforce refuses the next landing and warn lands it; the
+/// `card drift` view and the restore preview follow the same rule.
+#[test]
+fn guard_mode_warn_lands_after_an_outside_commit() {
+    let w = World::new();
+    let first = w.lands_from_integ("notes/one.md");
+    let outside = w.outside(&first, OTHER_TOOL);
+    w.point_integ(&outside);
+    let why = w.drifts("notes/two.md");
+    assert!(!why.contains("guard mode"), "{why}");
+    assert_eq!(w.drift_state(), "drift");
+
+    w.mode_record("warn", None);
+    assert_eq!(w.drift_state(), "ok");
+    let restore = w.card(None, &["drift", "--restore"]);
+    let v = envelope(&restore);
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("no drift"),
+        "{v}"
+    );
+    w.lands_from_integ("notes/three.md");
+}
+
+/// AC-7: allow lands after outside commits of listed committers, and refuses when any commit
+/// after the last landing is by another one, a replace ref or not.
+#[test]
+fn guard_mode_allow_lands_after_listed_outside_commits_only() {
+    let w = World::new();
+    let first = w.lands_from_integ("notes/one.md");
+    w.mode_record("allow", None);
+    let listed = w.outside(&first, "fixture@example.invalid");
+    w.point_integ(&listed);
+    assert_eq!(w.drift_state(), "ok");
+    let second = w.lands_from_integ("notes/two.md");
+
+    let other = w.outside(&second, OTHER_TOOL);
+    let on_top = w.outside(&other, "fixture@example.invalid");
+    w.point_integ(&on_top);
+    assert_eq!(w.drift_state(), "drift");
+    let why = w.drifts("notes/three.md");
+    assert!(
+        why.contains(&format!(
+            "the guard mode is allow, and the tip does not meet its drift rule: commit {} is by a \
+             committer that is not listed;",
+            &other[..7]
+        )),
+        "{why}"
+    );
+
+    // A replace ref that shows a listed commit in the unlisted one's place changes nothing.
+    let stand_in = w.outside(&second, "fixture@example.invalid");
+    git(&w.project, &["replace", &other, &stand_in]);
+    assert_eq!(w.drift_state(), "drift");
+}
+
+/// AC-7: a rewind past the last landing is drift in warn and in allow, and so is a commit that
+/// only a replace ref makes a descendant of it.
+#[test]
+fn guard_mode_a_rewind_past_the_last_landing_is_drift() {
+    for mode in ["warn", "allow"] {
+        let w = World::new();
+        let first = w.lands_from_integ("notes/one.md");
+        w.mode_record(mode, None);
+        let outside = w.outside(&first, "fixture@example.invalid");
+        w.point_integ(&outside);
+        let second = w.lands_from_integ("notes/two.md");
+        w.point_integ(&outside);
+        assert_eq!(w.drift_state(), "drift", "{mode}");
+        let why = w.drifts("notes/three.md");
+        assert!(why.contains(&second), "{mode}: {why}");
+        assert!(
+            why.contains("the tip does not hold the last landed commit"),
+            "{mode}: {why}"
+        );
+
+        let child = w.outside(&second, "fixture@example.invalid");
+        git(&w.project, &["replace", &outside, &child]);
+        assert_eq!(w.drift_state(), "drift", "{mode}: a replace ref");
+    }
+}
+
+/// AC-7: an enforce record accepts the one tip it names, and only while that tip holds the last
+/// landing; a record that cannot be used accepts nothing.
+#[test]
+fn guard_mode_enforce_accepts_only_its_accepted_tip() {
+    let w = World::new();
+    let first = w.lands_from_integ("notes/one.md");
+    let accepted = w.outside(&first, OTHER_TOOL);
+    w.point_integ(&accepted);
+
+    w.mode_record("enforce", None);
+    assert_eq!(w.drift_state(), "drift");
+    w.mode_record("observe", Some(&accepted));
+    assert_eq!(w.drift_state(), "drift");
+
+    w.mode_record("enforce", Some(&accepted));
+    assert_eq!(w.drift_state(), "ok");
+    let further = w.outside(&accepted, OTHER_TOOL);
+    w.point_integ(&further);
+    w.drifts("notes/two.md");
+    w.point_integ(&accepted);
+    w.lands_from_integ("notes/three.md");
+
+    // The accepted tip is now behind the last landing: going back to it is drift.
+    w.point_integ(&accepted);
+    assert_eq!(w.drift_state(), "drift");
+    w.drifts("notes/four.md");
+}

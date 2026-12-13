@@ -1094,7 +1094,8 @@ fn land_inner(
     if let (Covering::NotClean(why), false) = (&covering, req.keep_open) {
         return Err(unchanged(why));
     }
-    if let Some(why) = drift::refusal(ledger.conn(), &branch, &tip).map_err(unchanged)? {
+    let drifted = drift::landing_refusal(project, ledger.conn(), &branch, &tip);
+    if let Some(why) = drifted.map_err(unchanged)? {
         return Err(conflict(why));
     }
     let to_tip = if standing == Standing::OnTip {

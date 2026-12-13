@@ -1876,6 +1876,39 @@ enum Action {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
+    /// Writes the git folder only with `--apply`. Show the guard mode of the integration branch and change it
+    ///
+    /// The mode is `enforce` (the default), `warn` or `allow`. The profile declares it in
+    /// `work_flow.guard` (`mode`, and for `allow` the `committers` emails); editing the profile
+    /// changes nothing until this command applies it. The plain view writes nothing: it answers
+    /// the active mode, the declared one, `state` (`change` or `current`) and, for `change`, a
+    /// plan digest and the exact `--apply` command. `--apply` needs `--plan-digest` and
+    /// `--permission-reference` naming the user's yes, runs in the primary worktree only and
+    /// writes `moai/guard-mode` in the common git folder. `warn` lets every move of the branch
+    /// through and says on stderr why `enforce` would refuse it. `allow` lets through a
+    /// fast-forward whose new commits were all made by a listed committer, outside an agent
+    /// session; a committer email is a label anybody can set, not a sign-in. Case variants and
+    /// symbolic aliases of the branch are refused in every mode. In `warn` and `allow` the
+    /// landing commands go on from a tip that holds the last landed commit (in `allow`, with
+    /// listed committers only). Going back to `enforce` lists the commits no landing brought and
+    /// accepts that one tip for the landings.
+    GuardMode {
+        /// Write the mode record; needs `--plan-digest` and `--permission-reference`.
+        #[arg(long)]
+        apply: bool,
+        /// The `plan_digest` of a preview of the same state.
+        #[arg(long)]
+        plan_digest: Option<String>,
+        /// The reference of the user's yes (1 to 80 letters, digits or . _ : / -).
+        #[arg(long)]
+        permission_reference: Option<String>,
+        /// The project folder (its profile declares the mode).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the git folder only. Guard the integration branch (run by git, never typed)
     ///
     /// Run by the `reference-transaction` hook, never by hand: git runs it with the state of a
@@ -1885,7 +1918,7 @@ enum Action {
     /// git folder) does not name exactly, every case variant of the branch's name and every
     /// symbolic alias of it; `pack-refs` and `gc` pass. The branch is the one the record
     /// `moai/integration-branch` names. At `committed` it removes the intent record of a move that
-    /// went through. Any other state does nothing.
+    /// went through. Any other state does nothing. `card guard-mode` can relax the refusals.
     Guard {
         /// The state git gives the hook: `prepared` or `committed`.
         state: String,
@@ -3118,6 +3151,21 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             &moai_cli::card::guard::repoint::RepointRequest {
                 apply,
                 revert: revert.as_deref(),
+                plan_digest: plan_digest.as_deref(),
+                permission_reference: permission_reference.as_deref(),
+            },
+        ),
+        Action::GuardMode {
+            apply,
+            plan_digest,
+            permission_reference,
+            project,
+            home,
+        } => moai_cli::card::guard::mode::guard_mode(
+            &project,
+            &resolve_home(home)?,
+            &moai_cli::card::guard::mode::ModeRequest {
+                apply,
                 plan_digest: plan_digest.as_deref(),
                 permission_reference: permission_reference.as_deref(),
             },

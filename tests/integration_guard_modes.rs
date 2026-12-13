@@ -25,7 +25,7 @@ use std::process::{Command, Output, Stdio};
 const INTEG: &str = "Integ";
 const ZERO: &str = "0000000000000000000000000000000000000000";
 /// The mode record of SPEC D-1, in the common git folder.
-const MODE_RECORD: &str = "moai/guard-mode";
+const MODE_RECORD: &str = guard::mode::MODE_RECORD;
 /// The sha256 of the hook text at the base revision (AC-11).
 const HOOK_SHA256: &str = "b45b7a938b0f9790c6f8558da16a513a2b3f485f9bbf07965bd189a1b97feac7";
 
@@ -62,13 +62,30 @@ fn path_var() -> String {
 
 /// The profile of a project that names `branch` as its integration branch.
 fn write_profile(project: &Path, branch: &str) {
+    write_work_flow(
+        project,
+        serde_json::json!({"flow": "next-flow", "integration_branch": branch}),
+    );
+}
+
+/// [`write_profile`] with a `work_flow.guard` declaration.
+fn write_profile_with_guard(project: &Path, branch: &str, guard: Value) {
+    write_work_flow(
+        project,
+        serde_json::json!({"flow": "next-flow", "integration_branch": branch, "guard": guard}),
+    );
+}
+
+fn write_work_flow(project: &Path, work_flow: Value) {
     let cfg = moai_cli::state_root::path(project, "project.yaml");
     fs::create_dir_all(cfg.parent().unwrap()).unwrap();
     fs::write(
         &cfg,
-        format!(
-            "{{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {{\"flow\": \"next-flow\", \"integration_branch\": \"{branch}\"}}}}"
-        ),
+        serde_json::json!({
+            "schema_version": 1, "project_id": "demo", "purpose": "fixture", "tools": ["rust"],
+            "development_methods": ["sdd"], "hosts": ["claude"], "work_flow": work_flow,
+        })
+        .to_string(),
     )
     .unwrap();
 }
@@ -171,7 +188,13 @@ impl Fx {
     }
 
     fn try_git(&self, dir: &Path, args: &[&str]) -> Output {
+        self.try_git_with(dir, args, &[])
+    }
+
+    /// [`Fx::try_git`] with `env` added.
+    fn try_git_with(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         self.run_in(&git_executable(), dir)
+            .envs(env.iter().copied())
             .args([
                 "-c",
                 "user.name=fixture",
@@ -239,6 +262,12 @@ impl Fx {
 
     /// The guard refuses `lines` with exit 1, and `line` is all it writes to stderr.
     fn assert_guard_says(&self, dir: &Path, lines: &str, line: &str) {
+        self.assert_guard_answers(dir, lines, line);
+        self.assert_no_mode_record();
+    }
+
+    /// [`Fx::assert_guard_says`] with or without a mode record.
+    fn assert_guard_answers(&self, dir: &Path, lines: &str, line: &str) {
         let out = self.ask(dir, lines);
         assert_eq!(out.status.code(), Some(1), "{lines}");
         assert_eq!(
@@ -246,12 +275,17 @@ impl Fx {
             format!("{line}\n"),
             "{lines}"
         );
-        self.assert_no_mode_record();
     }
 
     /// A real git call the hook refuses: no branch changes and the one guard line in git's
     /// stderr is `line`.
     fn assert_git_refused(&self, dir: &Path, args: &[&str], line: &str) {
+        self.assert_git_answers_no(dir, args, line);
+        self.assert_no_mode_record();
+    }
+
+    /// [`Fx::assert_git_refused`] with or without a mode record.
+    fn assert_git_answers_no(&self, dir: &Path, args: &[&str], line: &str) {
         let before = self.refs();
         let out = self.try_git(dir, args);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -265,7 +299,6 @@ impl Fx {
             .collect();
         assert_eq!(said, [line], "git {args:?}: {stderr}");
         assert_eq!(self.refs(), before, "git {args:?} changed a branch");
-        self.assert_no_mode_record();
     }
 
     /// A real git call that goes through without a word.
@@ -559,6 +592,1202 @@ fn ac1_what_passes_today_passes_without_a_word() {
     fx.assert_no_mode_record();
 }
 
+// ---- AC-2: a record that cannot be used means enforce ------------------------------------------
+
+/// The fields of a mode record as `card guard-mode --apply` writes them.
+fn record(mode: &str, committers: &[&str]) -> Value {
+    serde_json::json!({
+        "schema": 1,
+        "ref": "refs/heads/Integ",
+        "mode": mode,
+        "committers": committers,
+        "applied_at": "2026-12-13T00:00:00Z",
+        "permission_reference": "user-pick-1",
+    })
+}
+
+/// [`record`] with one field replaced.
+fn record_with(mode: &str, field: &str, value: Value) -> String {
+    let mut text = record(mode, &[]);
+    text[field] = value;
+    text.to_string()
+}
+
+/// The sentence a refusal gets when the mode record cannot be used.
+fn unusable(why: &str) -> String {
+    format!("The guard mode record `moai/guard-mode` cannot be used ({why}), so enforce applies.")
+}
+
+/// A valid JSON record followed by spaces up to `len` bytes.
+fn padded(record: &Value, len: usize) -> String {
+    let mut text = record.to_string();
+    text.push_str(&" ".repeat(len - text.len()));
+    text
+}
+
+impl Fx {
+    fn mode_path(&self) -> PathBuf {
+        self.common().join(MODE_RECORD)
+    }
+
+    fn write_mode(&self, text: &str) {
+        let path = self.mode_path();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// Takes away whatever stands where the mode record goes.
+    fn clear_mode(&self) {
+        let path = self.mode_path();
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => fs::remove_dir(&path).unwrap(),
+            Ok(_) => fs::remove_file(&path).unwrap(),
+            Err(_) => {}
+        }
+    }
+
+    /// A move no intent record names is refused, by git and asked directly, in exactly `line`,
+    /// and so is a delete (in the delete's own words plus the same ending).
+    fn assert_move_refused_as(&self, line: &str) {
+        let (a, b) = (self.a.clone(), self.b.clone());
+        self.assert_git_answers_no(
+            &self.repo,
+            &["update-ref", "refs/heads/Integ", &b, &a],
+            line,
+        );
+        self.assert_guard_answers(&self.repo, &format!("{a} {b} refs/heads/Integ\n"), line);
+    }
+}
+
+/// AC-2: every record that is not a readable regular file of bounded size with known fields, a
+/// known mode and the protected ref is enforce, and the refusal says what is wrong with it. Each
+/// case would let the move through if it were read.
+#[test]
+fn ac2_a_record_that_cannot_be_used_is_enforce_and_named() {
+    let fx = Fx::guarded();
+    let today = refusal("no intent record names this move");
+    let named = |why: &str| format!("{today} {}", unusable(why));
+    let fields = "it is not a mode record with known fields";
+
+    let mut missing = record("warn", &[]);
+    missing
+        .as_object_mut()
+        .unwrap()
+        .remove("permission_reference");
+    let cases = [
+        ("warn".to_string(), fields),
+        (String::new(), fields),
+        (format!("{}x", record("warn", &[])), fields),
+        (record_with("warn", "extra", Value::Bool(true)), fields),
+        (record_with("warn", "committers", Value::Null), fields),
+        (missing.to_string(), fields),
+        (
+            record_with("warn", "schema", 2.into()),
+            "its schema is not 1",
+        ),
+        (
+            record("observe", &[]).to_string(),
+            "its mode is not enforce, warn or allow",
+        ),
+        (
+            record("Warn", &[]).to_string(),
+            "its mode is not enforce, warn or allow",
+        ),
+        (
+            record_with("warn", "ref", "refs/heads/lane".into()),
+            "it names another ref than `refs/heads/Integ`",
+        ),
+        (
+            record_with("warn", "ref", "Integ".into()),
+            "it names another ref than `refs/heads/Integ`",
+        ),
+        (
+            record("allow", &[]).to_string(),
+            "its committers are not usable: allow needs at least one committer",
+        ),
+        (
+            record("warn", &["nobody"]).to_string(),
+            "its committers are not usable: committers must be email addresses",
+        ),
+        (
+            record_with("enforce", "accepted_tip", "abc".into()),
+            "its accepted_tip is not a commit id",
+        ),
+        (
+            record_with("enforce", "accepted_tip", "A".repeat(40).into()),
+            "its accepted_tip is not a commit id",
+        ),
+        (
+            padded(&record("warn", &[]), 65537),
+            "it is larger than 65536 bytes",
+        ),
+    ];
+    for (text, why) in cases {
+        fx.write_mode(&text);
+        fx.assert_move_refused_as(&named(why));
+    }
+}
+
+/// AC-2: something else than a regular file where the record goes: a folder, a link to a record
+/// that would pass, a pipe (which is never opened) and a file nobody may read.
+#[test]
+fn ac2_a_folder_a_link_a_pipe_and_an_unreadable_file_are_enforce() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fx::guarded();
+    let today = refusal("no intent record names this move");
+    let not_regular = format!("{today} {}", unusable("it is not a regular file"));
+
+    fs::create_dir_all(fx.mode_path()).unwrap();
+    fx.assert_move_refused_as(&not_regular);
+
+    fx.clear_mode();
+    let elsewhere = fx.dir.path().join("a-warn-record");
+    fs::write(&elsewhere, record("warn", &[]).to_string()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, fx.mode_path()).unwrap();
+    fx.assert_move_refused_as(&not_regular);
+
+    fx.clear_mode();
+    let made = Command::new("mkfifo").arg(fx.mode_path()).status().unwrap();
+    assert!(made.success(), "mkfifo");
+    fx.assert_move_refused_as(&not_regular);
+
+    fx.clear_mode();
+    fx.write_mode(&record("warn", &[]).to_string());
+    fs::set_permissions(fx.mode_path(), fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read(fx.mode_path()).is_err() {
+        // Root reads any file, and then there is nothing to see here.
+        fx.assert_move_refused_as(&format!("{today} {}", unusable("it cannot be read")));
+    }
+    fs::set_permissions(fx.mode_path(), fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// AC-2, the other direction: a record of exactly the largest size is read, and an enforce record
+/// refuses in today's words with nothing added.
+#[test]
+fn ac2_a_record_of_the_largest_size_is_read() {
+    let fx = Fx::guarded();
+    let text = padded(&record("enforce", &[]), 65536);
+    assert_eq!(text.len(), 65536);
+    fx.write_mode(&text);
+    fx.assert_move_refused_as(&refusal("no intent record names this move"));
+}
+
+/// AC-2: a place for the record that cannot even be looked at is no absent record.
+#[test]
+fn ac2_a_record_path_that_cannot_be_looked_at_is_named() {
+    let common = tempfile::tempdir().unwrap();
+    assert_eq!(
+        guard::mode::read(common.path(), "refs/heads/Integ"),
+        Ok(None)
+    );
+    // A file where the record's folder goes.
+    fs::write(common.path().join("moai"), "x").unwrap();
+    assert_eq!(
+        guard::mode::read(common.path(), "refs/heads/Integ"),
+        Err("it cannot be read".to_string())
+    );
+}
+
+/// AC-2 (REQ-3): a profile that declares warn switches nothing on: with no record the refusal is
+/// today's.
+#[test]
+fn ac2_a_profile_that_declares_warn_alone_is_still_enforced() {
+    let fx = Fx::guarded();
+    write_profile_with_guard(&fx.repo, INTEG, serde_json::json!({"mode": "warn"}));
+    moai_cli::profile::read_profile(&fx.repo).expect("the declaration is a valid profile");
+    let line = refusal("no intent record names this move");
+    fx.assert_move_refused_as(&line);
+    fx.assert_git_refused(&fx.repo, &["branch", "-D", INTEG], &refusal(DELETE));
+    fx.assert_no_mode_record();
+}
+
+/// The reason of a refused delete.
+const DELETE: &str =
+    "the integration branch cannot be deleted, and no intent record allows a deletion";
+
+// ---- AC-3 to AC-6: warn and allow --------------------------------------------------------------
+
+/// The one committer the allow records of these tests list: the identity of every fixture commit.
+const LISTED: &str = "fixture@example.invalid";
+/// A committer no list holds.
+const UNLISTED: &str = "codex@example.invalid";
+
+/// The line `warn` writes for a move it lets through.
+fn warning(why: &str, old: &str, new: &str, tail: &str) -> String {
+    format!(
+        "moai ref guard warning (guard mode warn): allowed, but enforce would refuse: {why}. \
+         {}..{} on Integ{tail}. See moai card guard-mode.",
+        &old[..7],
+        &new[..7]
+    )
+}
+
+/// The line `allow` writes for a move its list lets through.
+fn allowed(n: usize) -> String {
+    format!("moai ref guard: allowed by the allow list: {n} commit(s) on Integ.")
+}
+
+/// An `allow` refusal: today's words and the condition that failed.
+fn not_listed(why: &str, condition: &str) -> String {
+    format!("{} Not on the allow list: {condition}.", refusal(why))
+}
+
+const NO_INTENT: &str = "no intent record names this move";
+
+impl Fx {
+    fn warn(&self) {
+        self.write_mode(&record("warn", &[]).to_string());
+    }
+
+    fn allow(&self) {
+        self.write_mode(&record("allow", &[LISTED]).to_string());
+    }
+
+    /// A commit on `parents` by the committer `email`; no ref moves.
+    fn commit_by(&self, email: &str, parents: &[&str], message: &str) -> String {
+        let tree = self.git(&self.repo, &["rev-parse", &format!("{}^{{tree}}", self.a)]);
+        let identity = format!("user.email={email}");
+        let mut args = vec!["-c", identity.as_str(), "commit-tree", tree.as_str()];
+        for parent in parents {
+            args.push("-p");
+            args.push(parent);
+        }
+        args.push("-m");
+        args.push(message);
+        self.git(&self.repo, &args)
+    }
+
+    fn integ(&self) -> String {
+        self.git(&self.repo, &["rev-parse", "refs/heads/Integ"])
+    }
+
+    /// A real git call with `env` added that goes through, and every line the guard writes is
+    /// `line`, at least once.
+    fn assert_git_passes_saying_with(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        line: &str,
+    ) {
+        let out = self.try_git_with(dir, args, env);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "git {args:?}: {stderr}");
+        let said: Vec<&str> = stderr
+            .lines()
+            .filter(|l| l.starts_with("moai ref guard"))
+            .collect();
+        assert!(!said.is_empty(), "git {args:?}: the guard said nothing");
+        assert!(said.iter().all(|l| *l == line), "git {args:?}: {stderr}");
+    }
+
+    fn assert_git_passes_saying(&self, dir: &Path, args: &[&str], line: &str) {
+        self.assert_git_passes_saying_with(dir, args, &[], line);
+    }
+
+    /// The guard asked directly lets `lines` through with exactly `said` on stderr.
+    fn assert_guard_passes(&self, dir: &Path, lines: &str, said: &str) {
+        let out = self.ask(dir, lines);
+        assert_eq!(String::from_utf8_lossy(&out.stderr), said, "{lines}");
+        assert_eq!(out.status.code(), Some(0), "{lines}");
+    }
+}
+
+/// AC-3: warn lets a commit, a reset, a delete, a create and an update-ref pass and says each
+/// time why enforce would refuse it.
+#[test]
+fn ac3_warn_lets_every_move_pass_and_says_why_enforce_would_refuse() {
+    let fx = Fx::guarded();
+    fx.warn();
+    let (a, b) = (fx.a.clone(), fx.b.clone());
+
+    fx.assert_guard_passes(
+        &fx.repo,
+        &format!("{a} {b} refs/heads/Integ\n"),
+        &format!("{}\n", warning(NO_INTENT, &a, &b, "")),
+    );
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &warning(NO_INTENT, &a, &b, ""),
+    );
+    assert_eq!(fx.integ(), b);
+
+    let wt = fx.worktree("integ-wt", INTEG);
+    let out = fx.try_git(&wt, &["commit", "-q", "--allow-empty", "-m", "by hand"]);
+    let c = fx.integ();
+    assert_ne!(c, b);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("{}\n", warning(NO_INTENT, &b, &c, ""))
+    );
+
+    fx.assert_git_passes_saying(
+        &wt,
+        &["reset", "-q", "--hard", &a],
+        &warning(NO_INTENT, &c, &a, " (2 commit(s) dropped)"),
+    );
+    assert_eq!(fx.integ(), a);
+
+    fx.git(&wt, &["checkout", "-q", "--detach"]);
+    let zeros = ZERO.to_string();
+    let deleted = warning(DELETE, &a, &zeros, "");
+    fx.assert_git_passes_saying(&fx.repo, &["branch", "-D", INTEG], &deleted);
+    assert!(fx
+        .try_git(&fx.repo, &["rev-parse", "--verify", "refs/heads/Integ"])
+        .stdout
+        .is_empty());
+
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["branch", INTEG, "lane"],
+        &warning(NO_INTENT, &zeros, &b, ""),
+    );
+    assert_eq!(fx.integ(), b);
+
+    fx.git(&fx.repo, &["pack-refs", "--all"]);
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["update-ref", "-d", "refs/heads/Integ"],
+        &warning(DELETE, &b, &zeros, ""),
+    );
+}
+
+/// AC-3: a move whose intent record does not fit passes in warn and is reported.
+#[test]
+fn ac3_warn_lets_a_move_that_fails_the_intent_pass() {
+    let fx = Fx::guarded();
+    fx.warn();
+    let (a, b, d) = (fx.a.clone(), fx.b.clone(), fx.d.clone());
+    guard::write_intent(&fx.common(), "refs/heads/Integ", &a, &d).unwrap();
+    let why =
+        format!("the intent record names refs/heads/Integ {a} -> {d}, not this move ({a} -> {b})");
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &warning(&why, &a, &b, ""),
+    );
+}
+
+/// AC-3: what enforce lets through passes warn without a word, and the intent is consumed.
+#[test]
+fn ac3_warn_says_nothing_for_what_enforce_lets_through() {
+    let fx = Fx::guarded();
+    fx.warn();
+    let (a, b) = (fx.a.clone(), fx.b.clone());
+    guard::write_intent(&fx.common(), "refs/heads/Integ", &a, &b).unwrap();
+    fx.assert_git_passes_quietly(&fx.repo, &["update-ref", "refs/heads/Integ", &b, &a]);
+    assert!(!fx.common().join(guard::INTENT_FILE).exists());
+    fx.assert_git_passes_quietly(&fx.repo, &["pack-refs", "--all"]);
+    fx.assert_git_passes_quietly(&fx.repo, &["gc", "-q"]);
+    fx.assert_git_passes_quietly(&fx.repo, &["branch", "other", &a]);
+}
+
+/// AC-4: a fast-forward whose new commits a listed committer made passes, with the count.
+#[test]
+fn ac4_a_listed_committers_fast_forward_passes() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let (a, b) = (fx.a.clone(), fx.b.clone());
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &allowed(1),
+    );
+    let wt = fx.worktree("integ-wt", INTEG);
+    fx.assert_git_passes_saying(
+        &wt,
+        &["commit", "-q", "--allow-empty", "-m", "by hand"],
+        &allowed(1),
+    );
+    let c = fx.integ();
+    let one = fx.commit_by(LISTED, &[&c], "one");
+    let two = fx.commit_by(LISTED, &[&one], "two");
+    fx.assert_guard_passes(
+        &fx.repo,
+        &format!("{c} {two} refs/heads/Integ\n"),
+        &format!("{}\n", allowed(2)),
+    );
+}
+
+/// AC-4: one committer that is not listed refuses the whole range, wherever its commit sits, and
+/// neither the author nor a `.mailmap` counts; the address must be exactly the listed one.
+#[test]
+fn ac4_a_committer_that_is_not_listed_is_refused() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let a = fx.a.clone();
+    // A mailmap that would rewrite the unlisted address into the listed one.
+    fs::write(
+        fx.repo.join(".mailmap"),
+        format!("fixture <{LISTED}> <{UNLISTED}>\n"),
+    )
+    .unwrap();
+    let other = fx.commit_by(UNLISTED, &[&a], "another tool");
+    let after_other = fx.commit_by(LISTED, &[&other], "listed on top");
+    let listed = fx.commit_by(LISTED, &[&a], "listed");
+    let other_on_top = fx.commit_by(UNLISTED, &[&listed], "another tool on top");
+    let side = fx.commit_by(UNLISTED, &[&a], "on a side line");
+    let merge = fx.commit_by(LISTED, &[&listed, &side], "a listed merge");
+    let case = fx.commit_by("Fixture@example.invalid", &[&a], "another case");
+    let longer = fx.commit_by("a-fixture@example.invalid", &[&a], "a longer address");
+    for (new, culprit) in [
+        (&other, &other),
+        (&after_other, &other),
+        (&other_on_top, &other_on_top),
+        (&merge, &side),
+        (&case, &case),
+        (&longer, &longer),
+    ] {
+        let line = not_listed(
+            NO_INTENT,
+            &format!(
+                "commit {} is by a committer that is not listed",
+                &culprit[..7]
+            ),
+        );
+        fx.assert_git_answers_no(
+            &fx.repo,
+            &["update-ref", "refs/heads/Integ", new, &a],
+            &line,
+        );
+    }
+}
+
+/// AC-4: a replace ref neither lends a commit a listed committer nor makes it a descendant.
+#[test]
+fn ac4_a_replace_ref_does_not_count() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let (a, b, x) = (fx.a.clone(), fx.b.clone(), fx.x.clone());
+    let other = fx.commit_by(UNLISTED, &[&a], "another tool");
+    let listed = fx.commit_by(LISTED, &[&a], "listed");
+    fx.git(&fx.repo, &["replace", &other, &listed]);
+    let line = not_listed(
+        NO_INTENT,
+        &format!(
+            "commit {} is by a committer that is not listed",
+            &other[..7]
+        ),
+    );
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &other, &a],
+        &line,
+    );
+
+    // `x` has no history in common with `a`; replaced, it looks like the child `b`.
+    fx.git(&fx.repo, &["replace", &x, &b]);
+    let line = not_listed(NO_INTENT, "the move is not a fast-forward");
+    fx.assert_git_answers_no(&fx.repo, &["update-ref", "refs/heads/Integ", &x, &a], &line);
+}
+
+/// AC-4: with `CLAUDECODE` set, even empty, the list is not consulted.
+#[test]
+fn ac4_an_agent_session_is_not_on_the_list() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let (a, b) = (fx.a.clone(), fx.b.clone());
+    let line = not_listed(
+        NO_INTENT,
+        "`CLAUDECODE` is set, and an agent session moves the branch with `moai card land`",
+    );
+    for value in ["1", ""] {
+        let out = fx.try_git_with(
+            &fx.repo,
+            &["update-ref", "refs/heads/Integ", &b, &a],
+            &[("CLAUDECODE", value)],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{value}: {stderr}");
+        assert!(stderr.lines().any(|l| l == line), "{value}: {stderr}");
+        assert_eq!(fx.integ(), a);
+    }
+}
+
+/// AC-4: a rewind, a move to an unrelated commit, a delete and a rename away are refused whoever
+/// committed.
+#[test]
+fn ac4_a_rewind_and_a_delete_are_refused() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let (a, b, x) = (fx.a.clone(), fx.b.clone(), fx.x.clone());
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &allowed(1),
+    );
+    let not_forward = not_listed(NO_INTENT, "the move is not a fast-forward");
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &a, &b],
+        &not_forward,
+    );
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &x, &b],
+        &not_forward,
+    );
+    let wt = fx.worktree("integ-wt", INTEG);
+    fx.assert_git_answers_no(&wt, &["reset", "-q", "--hard", &a], &not_forward);
+    fx.git(&wt, &["checkout", "-q", "--detach"]);
+
+    let deletion = not_listed(DELETE, "a deletion is never on the list");
+    fx.assert_git_answers_no(&fx.repo, &["branch", "-D", INTEG], &deletion);
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "-d", "refs/heads/Integ"],
+        &deletion,
+    );
+    fx.assert_git_answers_no(&fx.repo, &["branch", "-m", INTEG, "Gone"], &deletion);
+}
+
+/// AC-4: a create of the branch is refused: only a fast-forward of the branch there is passes.
+#[test]
+fn ac4_a_create_is_refused() {
+    let fx = Fx::new();
+    fx.git(&fx.repo, &["branch", "-D", INTEG]);
+    fx.protect();
+    fx.allow();
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["branch", INTEG, "lane"],
+        &not_listed(
+            NO_INTENT,
+            "the branch does not exist yet, and only a fast-forward passes",
+        ),
+    );
+}
+
+/// AC-4: committers that cannot be read are no listed committers: git fails, or answers nothing.
+#[test]
+fn ac4_committers_that_cannot_be_read_are_refused() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let (a, b) = (fx.a.clone(), fx.b.clone());
+    let real = git_executable();
+    // A git that fails after it named a listed committer is a failure all the same.
+    let listed = format!("echo '{b} {LISTED}'; exit 1");
+    for (name, on_log) in [("failing", listed.as_str()), ("silent", "exit 0")] {
+        let wrapper = fx.dir.path().join(name);
+        common::write_executable(
+            &wrapper,
+            &format!(
+                "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = log ]; then {on_log}; fi\ndone\nexec '{}' \"$@\"\n",
+                real.display()
+            ),
+        );
+        let mut child = fx
+            .run_in(Path::new(common::MOAI_BIN), &fx.repo)
+            .args(["card", "guard", "prepared"])
+            .env("MOAI_GIT_BIN", &wrapper)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        common::feed_stdin(&mut child, format!("{a} {b} refs/heads/Integ\n").as_bytes());
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "{}\n",
+                not_listed(
+                    NO_INTENT,
+                    "the committers of the new commits cannot be read"
+                )
+            ),
+            "{name}"
+        );
+    }
+}
+
+/// AC-5: a move the intent record names is judged by the intent alone: a failed check refuses
+/// though the committer is listed, in today's words.
+#[test]
+fn ac5_an_intent_that_fails_is_refused_without_the_list() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let (a, b, d) = (fx.a.clone(), fx.b.clone(), fx.d.clone());
+    let common = fx.common();
+
+    guard::write_intent(&common, "refs/heads/Integ", &d, &b).unwrap();
+    let why =
+        format!("the intent record names refs/heads/Integ {d} -> {b}, not this move ({a} -> {b})");
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &refusal(&why),
+    );
+    guard::write_restore_intent(&common, "refs/heads/Integ", &a, &b, &d, 3).unwrap();
+    let why = format!("the restore intent names landing {d} of row 3, not this move to {b}");
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &refusal(&why),
+    );
+
+    // An intent for another ref or another new value does not name this move: the list is asked.
+    guard::write_intent(&common, "refs/heads/lane", &a, &b).unwrap();
+    fx.assert_guard_passes(
+        &fx.repo,
+        &format!("{a} {b} refs/heads/Integ\n"),
+        &format!("{}\n", allowed(1)),
+    );
+    guard::write_intent(&common, "refs/heads/Integ", &a, &d).unwrap();
+    fx.assert_guard_passes(
+        &fx.repo,
+        &format!("{a} {b} refs/heads/Integ\n"),
+        &format!("{}\n", allowed(1)),
+    );
+}
+
+/// AC-5: a move the intent names passes by the intent, for any committer and in an agent session,
+/// and the intent is consumed.
+#[test]
+fn ac5_the_intents_own_move_passes_and_is_consumed() {
+    let fx = Fx::guarded();
+    fx.allow();
+    let a = fx.a.clone();
+    let landed = fx.commit_by(UNLISTED, &[&a], "a landing");
+    guard::write_intent(&fx.common(), "refs/heads/Integ", &a, &landed).unwrap();
+    let out = fx.try_git_with(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &landed, &a],
+        &[("CLAUDECODE", "1")],
+    );
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert!(!fx.common().join(guard::INTENT_FILE).exists());
+}
+
+/// AC-6: in warn and allow a case variant, a symbolic alias and the branch made symbolic are
+/// refused in the words of enforce.
+#[test]
+fn ac6_variants_and_aliases_are_refused_in_warn_and_allow() {
+    let variant = |branch: &str| {
+        refusal(&format!(
+            "a branch named `{branch}` differs from the integration branch `Integ` only in letter \
+             case, and on a case-insensitive file system it would overwrite the branch's own file; \
+             the right spelling is `Integ`, which is never created, moved or deleted by hand"
+        ))
+    };
+    let alias = refusal(
+        "`alias` would be an alias of the integration branch `Integ`; an alias is never made, \
+         because the name it hides is the branch's own",
+    );
+    let symbolic = refusal("the integration branch `Integ` cannot be made a symbolic ref");
+    for mode in ["warn", "allow"] {
+        let fx = Fx::guarded();
+        fx.write_mode(&record(mode, &[LISTED]).to_string());
+        let (a, b) = (fx.a.clone(), fx.b.clone());
+        fx.git(&fx.repo, &["pack-refs", "--all"]);
+        fx.assert_git_answers_no(&fx.repo, &["branch", "integ"], &variant("integ"));
+        fx.assert_git_answers_no(
+            &fx.repo,
+            &["update-ref", "refs/heads/INTEG", &b],
+            &variant("INTEG"),
+        );
+        fx.assert_git_answers_no(
+            &fx.repo,
+            &["symbolic-ref", "refs/heads/alias", "refs/heads/Integ"],
+            &alias,
+        );
+        fx.assert_git_answers_no(
+            &fx.repo,
+            &["symbolic-ref", "refs/heads/Integ", "refs/heads/lane"],
+            &symbolic,
+        );
+        fx.assert_guard_answers(
+            &fx.repo,
+            &format!("{a} ref:refs/heads/lane refs/heads/Integ\n"),
+            &symbolic,
+        );
+        // A variant line beside a move warn and allow would let through: nothing passes and
+        // nothing is announced.
+        fx.assert_guard_answers(
+            &fx.repo,
+            &format!("{a} {b} refs/heads/Integ\n{ZERO} {b} refs/heads/INTEG\n"),
+            &variant("INTEG"),
+        );
+    }
+}
+
+// ---- AC-8: `card guard-mode` --------------------------------------------------------------------
+
+const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
+const S_LANE: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
+const S_REVIEW: &str = "cccccccc-0000-4000-8000-00000000000c";
+const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
+const PICK: &str = "user-pick-1";
+
+impl Fx {
+    /// A guarded repository with a ledger and a profile that declares `guard`.
+    fn declaring(guard: Value) -> Self {
+        let fx = Self::guarded();
+        moai_cli::ledger::register(fx.home.path(), "demo").unwrap();
+        fx.declare(guard);
+        fx
+    }
+
+    fn declare(&self, guard: Value) {
+        write_profile_with_guard(&self.repo, INTEG, guard);
+    }
+
+    /// `moai card <args>` in `dir` as `session`.
+    fn card_in(&self, dir: &Path, session: Option<&str>, args: &[&str]) -> Output {
+        let mut cmd = self.run_in(Path::new(common::MOAI_BIN), dir);
+        cmd.arg("card").args(args).stdin(Stdio::null());
+        if let Some(id) = session {
+            cmd.env(SESSION_VAR, id);
+        }
+        cmd.output().unwrap()
+    }
+
+    /// The result of `moai card <args>` as `session`, which must succeed.
+    fn card_as(&self, session: Option<&str>, args: &[&str]) -> Value {
+        let out = self.card_in(&self.repo, session, args);
+        let envelope = envelope(&out);
+        assert_eq!(envelope["ok"], true, "{args:?}: {envelope}");
+        envelope["result"].clone()
+    }
+
+    /// The message of a `moai card <args>` in `dir` that must be refused.
+    fn card_refused(&self, dir: &Path, args: &[&str]) -> String {
+        let out = self.card_in(dir, None, args);
+        let envelope = envelope(&out);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {envelope}");
+        assert_eq!(envelope["ok"], false, "{args:?}: {envelope}");
+        envelope["error"]["message"].as_str().unwrap().to_string()
+    }
+
+    fn preview(&self) -> Value {
+        self.card_as(None, &["guard-mode"])
+    }
+
+    fn apply(&self, preview: &Value) -> Value {
+        let digest = text(&preview["plan_digest"], "plan digest");
+        self.card_as(
+            None,
+            &[
+                "guard-mode",
+                "--apply",
+                "--plan-digest",
+                digest,
+                "--permission-reference",
+                PICK,
+            ],
+        )
+    }
+
+    fn stored_mode(&self) -> Value {
+        serde_json::from_slice(&fs::read(self.mode_path()).unwrap()).unwrap()
+    }
+
+    /// Every file under the guard's folder with its bytes.
+    fn guard_folder(&self) -> Vec<(String, Vec<u8>)> {
+        let folder = self.common().join("moai");
+        let mut found: Vec<(String, Vec<u8>)> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                let bytes = fs::read(&path).unwrap_or_default();
+                (name, bytes)
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// Lands the card `n` onto the tip of the branch with the real commands, under the hook, and
+    /// answers the landed head.
+    fn lands(&self, n: usize) -> String {
+        let scope = format!("apps/{n}/");
+        let added = self.card_as(
+            None,
+            &[
+                "add",
+                "--title",
+                "fixture card",
+                "--kind",
+                "task",
+                "--scope",
+                &scope,
+                "--ac",
+                "one",
+            ],
+        );
+        let name = added["name"].as_str().unwrap().to_string();
+        self.card_as(None, &["ready", &name]);
+        self.card_as(Some(S_LANE), &["take", &name]);
+        self.card_as(Some(S_LANE), &["review", &name, "--generation", "1"]);
+        let tip = self.integ();
+        let head = self.commit_tree(
+            &tip,
+            &[&tip],
+            &format!("card {n}\n\nMoai-Session: {S_LANE}:0123456789ab"),
+        );
+        let ledger = moai_cli::ledger::ledger_path(self.home.path(), "demo").unwrap();
+        let conn = rusqlite::Connection::open(ledger).unwrap();
+        conn.execute(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
+            rusqlite::params![
+                format!("test-verdict-{n}"),
+                S_REVIEW,
+                name.trim_start_matches("C-").parse::<i64>().unwrap(),
+                serde_json::json!({
+                    "head": head, "base": tip, "verdict": "pass", "tier": 0,
+                    "evidence": "the fixture's evidence", "receipt": null, "reviewer": S_REVIEW,
+                })
+                .to_string(),
+            ],
+        )
+        .unwrap();
+        let got = self.card_as(
+            Some(S_LEAD),
+            &[
+                "land",
+                &name,
+                "--head",
+                &head,
+                "--met",
+                "1=the test",
+                "--by",
+                "leader",
+            ],
+        );
+        assert_eq!(got["moved"], true, "{got}");
+        assert_eq!(self.integ(), head);
+        head
+    }
+
+    /// A commit by hand on the tip through the hook, which the mode in force lets through.
+    fn commit_by_hand(&self, subject: &str) -> String {
+        let tip = self.integ();
+        let new = self.commit_tree(&tip, &[&tip], subject);
+        self.git(&self.repo, &["update-ref", "refs/heads/Integ", &new, &tip]);
+        new
+    }
+}
+
+fn envelope(out: &Output) -> Value {
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+        panic!(
+            "no envelope: {} / {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    })
+}
+
+/// AC-8: the preview shows the active and the declared mode and the command that applies them,
+/// and writes nothing.
+#[test]
+fn ac8_the_preview_writes_nothing() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "allow", "committers": [LISTED]}));
+    let before = fx.guard_folder();
+    let got = fx.preview();
+    assert_eq!(got["writes"], false, "{got}");
+    assert_eq!(got["state"], "change", "{got}");
+    assert_eq!(got["ref"], "refs/heads/Integ", "{got}");
+    assert_eq!(got["worktree"], "primary", "{got}");
+    assert_eq!(got["active"]["mode"], "enforce", "{got}");
+    assert_eq!(got["active"]["problem"], Value::Null, "{got}");
+    assert_eq!(got["declared"]["mode"], "allow", "{got}");
+    assert_eq!(got["declared"]["committers"][0], LISTED, "{got}");
+    assert_eq!(got["accepted_tip"], Value::Null, "{got}");
+    let digest = text(&got["plan_digest"], "plan digest");
+    assert_eq!(digest.len(), 64, "{got}");
+    assert_eq!(
+        got["apply"],
+        format!(
+            "moai card guard-mode --apply --plan-digest {digest} --permission-reference \
+             <the user's pick reference>"
+        )
+    );
+    assert_eq!(fx.guard_folder(), before);
+    fx.assert_no_mode_record();
+    for flags in [["--plan-digest", digest], ["--permission-reference", PICK]] {
+        let why = fx.card_refused(&fx.repo, &["guard-mode", flags[0], flags[1]]);
+        assert!(why.contains("belong to --apply"), "{why}");
+    }
+}
+
+/// AC-8: the apply writes the record from the declaration, the hook follows it, and a second
+/// apply has nothing to change. A reference of 80 characters is taken.
+#[test]
+fn ac8_apply_writes_the_record_and_the_hook_follows_it() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "warn"}));
+    let preview = fx.preview();
+    let long = "r".repeat(80);
+    let got = fx.card_as(
+        None,
+        &[
+            "guard-mode",
+            "--apply",
+            "--plan-digest",
+            text(&preview["plan_digest"], "plan digest"),
+            "--permission-reference",
+            &long,
+        ],
+    );
+    assert_eq!(got["applied"], true, "{got}");
+    assert_eq!(got["writes"], true, "{got}");
+    assert_eq!(got["mode"], "warn", "{got}");
+    let stored = fx.stored_mode();
+    assert_eq!(stored["schema"], 1);
+    assert_eq!(stored["ref"], "refs/heads/Integ");
+    assert_eq!(stored["mode"], "warn");
+    assert_eq!(stored["committers"], serde_json::json!([]));
+    assert_eq!(stored["permission_reference"], long.as_str());
+    assert!(stored["applied_at"]
+        .as_str()
+        .is_some_and(|at| at.ends_with('Z')));
+    assert!(stored.get("accepted_tip").is_none(), "{stored}");
+
+    let (a, b) = (fx.a.clone(), fx.b.clone());
+    fx.assert_git_passes_saying(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &b, &a],
+        &warning(NO_INTENT, &a, &b, ""),
+    );
+
+    let again = fx.preview();
+    assert_eq!(again["state"], "current", "{again}");
+    assert_eq!(again["active"]["mode"], "warn", "{again}");
+    assert!(again.get("plan_digest").is_none(), "{again}");
+    let why = fx.card_refused(
+        &fx.repo,
+        &[
+            "guard-mode",
+            "--apply",
+            "--plan-digest",
+            text(&preview["plan_digest"], "plan digest"),
+            "--permission-reference",
+            PICK,
+        ],
+    );
+    assert!(why.contains("already active"), "{why}");
+
+    // Declaring another list is no change in warn, and one in allow.
+    fx.declare(serde_json::json!({"mode": "warn", "committers": [LISTED]}));
+    assert_eq!(fx.preview()["state"], "current");
+    fx.declare(serde_json::json!({"mode": "allow", "committers": [LISTED]}));
+    fx.apply(&fx.preview());
+    assert_eq!(fx.stored_mode()["committers"], serde_json::json!([LISTED]));
+    fx.declare(serde_json::json!({"mode": "allow", "committers": [UNLISTED]}));
+    assert_eq!(fx.preview()["state"], "change");
+}
+
+/// AC-8: each refusal of the apply, and after each of them the guard's folder is as it was.
+#[test]
+fn ac8_apply_is_refused_and_writes_nothing() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "warn"}));
+    let digest = text(&fx.preview()["plan_digest"], "plan digest").to_string();
+    let before = fx.guard_folder();
+    let refused = |dir: &Path, tail: &[&str], needle: &str| {
+        let mut args = vec!["guard-mode", "--apply"];
+        args.extend_from_slice(tail);
+        let why = fx.card_refused(dir, &args);
+        assert!(why.starts_with("card guard-mode refused: "), "{why}");
+        assert!(why.contains(needle), "{needle}: {why}");
+        fx.assert_no_mode_record();
+    };
+    let with = |reference: &'static str| {
+        [
+            "--plan-digest",
+            digest.as_str(),
+            "--permission-reference",
+            reference,
+        ]
+    };
+
+    refused(&fx.repo, &["--permission-reference", PICK], "--plan-digest");
+    refused(
+        &fx.repo,
+        &["--plan-digest", &digest],
+        "--permission-reference",
+    );
+    refused(&fx.repo, &with(""), "--permission-reference");
+    refused(&fx.repo, &with("two words"), "--permission-reference");
+    let long = "r".repeat(81);
+    refused(
+        &fx.repo,
+        &["--plan-digest", &digest, "--permission-reference", &long],
+        "--permission-reference",
+    );
+    let wrong = "0".repeat(64);
+    refused(
+        &fx.repo,
+        &["--plan-digest", &wrong, "--permission-reference", PICK],
+        "plan digest",
+    );
+    assert_eq!(fx.guard_folder(), before);
+
+    // The declaration changed since the preview.
+    fx.declare(serde_json::json!({"mode": "allow", "committers": [LISTED]}));
+    refused(&fx.repo, &with(PICK), "plan digest");
+    fx.declare(serde_json::json!({"mode": "warn"}));
+
+    // A linked worktree, whose profile declares the same.
+    let wt = fx.worktree("lane-wt", "lane");
+    write_profile_with_guard(&wt, INTEG, serde_json::json!({"mode": "warn"}));
+    refused(&wt, &with(PICK), "linked worktree");
+    assert_eq!(fx.guard_folder(), before);
+
+    // A landing is in flight.
+    guard::write_intent(&fx.common(), "refs/heads/Integ", &fx.a, &fx.b).unwrap();
+    refused(&fx.repo, &with(PICK), "land-intent");
+    fs::remove_file(fx.common().join(guard::INTENT_FILE)).unwrap();
+
+    // A profile that cannot be read declares nothing.
+    fx.declare(serde_json::json!({"mode": "observe"}));
+    refused(&fx.repo, &with(PICK), "profile");
+    fx.declare(serde_json::json!({"mode": "warn"}));
+
+    // No record of a protected branch.
+    let record = fx.common().join(guard::RECORD_FILE);
+    fs::remove_file(&record).unwrap();
+    refused(&fx.repo, &with(PICK), "no guard record");
+    fs::write(&record, "refs/heads/Integ\n").unwrap();
+    assert_eq!(fx.guard_folder(), before);
+}
+
+/// AC-8 (REQ-13): while an intent record exists, an apply with the digest of the state and a good
+/// reference is refused and writes nothing; the very same command applies once the intent is gone.
+#[test]
+fn ac8_an_intent_refuses_an_apply_that_is_otherwise_right() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "warn"}));
+    let preview = fx.preview();
+    guard::write_intent(&fx.common(), "refs/heads/Integ", &fx.a, &fx.b).unwrap();
+    // A preview made while the intent is there gives the same digest.
+    assert_eq!(fx.preview()["plan_digest"], preview["plan_digest"]);
+    let before = fx.guard_folder();
+    let why = fx.card_refused(
+        &fx.repo,
+        &[
+            "guard-mode",
+            "--apply",
+            "--plan-digest",
+            text(&preview["plan_digest"], "plan digest"),
+            "--permission-reference",
+            PICK,
+        ],
+    );
+    assert!(why.contains("land-intent"), "{why}");
+    assert_eq!(fx.guard_folder(), before);
+    fx.assert_no_mode_record();
+
+    fs::remove_file(fx.common().join(guard::INTENT_FILE)).unwrap();
+    assert_eq!(fx.apply(&preview)["applied"], true);
+    assert_eq!(fx.stored_mode()["mode"], "warn");
+}
+
+/// AC-8: after a landing, an apply of warn lets a commit by hand through and the next landing
+/// works; going back to enforce lists that commit, records the tip as accepted and lands again,
+/// with the hook refusing by hand as before.
+#[test]
+fn ac8_tightening_to_enforce_lists_the_outside_commits_and_landings_go_on() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "warn"}));
+    fx.lands(1);
+    fx.apply(&fx.preview());
+    fx.commit_by_hand("first by hand");
+    fx.lands(2);
+    let outside = fx.commit_by_hand("second by hand");
+
+    fx.declare(serde_json::json!({"mode": "enforce"}));
+    let stale = fx.preview();
+    assert_eq!(stale["state"], "change", "{stale}");
+    assert_eq!(stale["active"]["mode"], "warn", "{stale}");
+    assert_eq!(stale["accepted_tip"], outside.as_str(), "{stale}");
+    assert_eq!(stale["outside_total"], 1, "{stale}");
+    assert_eq!(
+        stale["outside_commits"],
+        serde_json::json!([format!("{} second by hand", &outside[..12])]),
+        "{stale}"
+    );
+    // The tip moves after the preview: its digest no longer holds.
+    let further = fx.commit_by_hand("third by hand");
+    let why = fx.card_refused(
+        &fx.repo,
+        &[
+            "guard-mode",
+            "--apply",
+            "--plan-digest",
+            text(&stale["plan_digest"], "plan digest"),
+            "--permission-reference",
+            PICK,
+        ],
+    );
+    assert!(why.contains("plan digest"), "{why}");
+    assert_eq!(fx.stored_mode()["mode"], "warn");
+
+    let preview = fx.preview();
+    assert_eq!(preview["accepted_tip"], further.as_str(), "{preview}");
+    assert_eq!(preview["outside_total"], 2, "{preview}");
+    let got = fx.apply(&preview);
+    assert_eq!(got["accepted_tip"], further.as_str(), "{got}");
+    assert_eq!(fx.stored_mode()["mode"], "enforce");
+    assert_eq!(fx.stored_mode()["accepted_tip"], further.as_str());
+
+    // Enforce again: the same words by hand, and the landing commands take the accepted tip.
+    let next = fx.commit_tree(&further, &[&further], "by hand, refused");
+    fx.assert_git_answers_no(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &next, &further],
+        &refusal(NO_INTENT),
+    );
+    assert_eq!(fx.card_as(None, &["drift"])["state"], "ok");
+    fx.lands(3);
+    // Declared and active agree, and the accepted tip stays in the record.
+    assert_eq!(fx.preview()["state"], "current");
+}
+
+/// AC-8: an apply of enforce accepts no tip unless it comes from warn or allow and the tip holds
+/// the last landing: not from a record that cannot be used, and not a rewind.
+#[test]
+fn ac8_enforce_accepts_no_tip_from_a_broken_record_or_a_rewind() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "warn"}));
+    let first = fx.a.clone();
+    let landed = fx.lands(1);
+    fx.apply(&fx.preview());
+    let outside = fx.commit_by_hand("by hand");
+    fx.declare(serde_json::json!({"mode": "enforce"}));
+
+    fx.write_mode("broken");
+    let preview = fx.preview();
+    assert_eq!(preview["state"], "change", "{preview}");
+    assert_eq!(preview["accepted_tip"], Value::Null, "{preview}");
+    assert_eq!(
+        preview["active"]["problem"], "it is not a mode record with known fields",
+        "{preview}"
+    );
+    fx.apply(&preview);
+    assert!(fx.stored_mode().get("accepted_tip").is_none());
+    assert_eq!(fx.card_as(None, &["drift"])["state"], "drift");
+    // Enforce over enforce has nothing to apply.
+    assert_eq!(fx.preview()["state"], "current");
+
+    // Warn again, then a rewind past the landing.
+    fx.declare(serde_json::json!({"mode": "warn"}));
+    fx.apply(&fx.preview());
+    fx.git(
+        &fx.repo,
+        &["update-ref", "refs/heads/Integ", &first, &outside],
+    );
+    fx.declare(serde_json::json!({"mode": "enforce"}));
+    let preview = fx.preview();
+    assert_eq!(preview["accepted_tip"], Value::Null, "{preview}");
+    assert_eq!(preview["outside_total"], 0, "{preview}");
+    fx.apply(&preview);
+    assert!(fx.stored_mode().get("accepted_tip").is_none());
+    assert_ne!(landed, first);
+    assert_eq!(fx.card_as(None, &["drift"])["state"], "drift");
+}
+
 // ---- AC-10: nothing but `card guard-mode` writes the mode record --------------------------------
 
 /// A version folder under the temporary HOME with a minimal package, so `moai update` plans.
@@ -666,6 +1895,118 @@ fn ac10_moai_update_installs_the_hook_and_writes_no_mode_record() {
     assert_eq!(applied["git_hooks_result"]["state"], "applied", "{applied}");
     assert_guard_installed(&fx);
     fx.assert_no_mode_record();
+}
+
+/// The reasons of the guard mode notices of an update preview made in `dir`.
+fn mode_notices(fx: &Fx, moai: &Path, dir: &Path) -> (Vec<String>, Value) {
+    let out = fx
+        .run_in(moai, dir)
+        .args(["update", "--json"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let envelope = envelope(&out);
+    assert_eq!(envelope["ok"], true, "{envelope}");
+    let preview = envelope["result"].clone();
+    let reasons = preview["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "guard_mode_pending")
+        .map(|n| n["reason"].as_str().unwrap().to_string())
+        .collect();
+    (reasons, preview["plan_digest"].clone())
+}
+
+/// AC-10 (REQ-17): the update preview names `card guard-mode` exactly while the declared mode is
+/// not the active one; it writes no record and the notice is no part of the digest.
+#[test]
+fn ac10_the_update_preview_names_a_declared_mode_that_is_not_active() {
+    let fx = Fx::new();
+    write_profile(&fx.repo, INTEG);
+    fs::create_dir_all(fx.common().join("moai")).unwrap();
+    fs::write(fx.common().join(guard::RECORD_FILE), "refs/heads/Integ\n").unwrap();
+    let moai = stage_installed(&fx);
+    let notice = |what: &str| format!("{what}. Preview the change with: moai card guard-mode");
+
+    // No key and no record agree.
+    assert_eq!(mode_notices(&fx, &moai, &fx.repo).0, Vec::<String>::new());
+
+    write_profile_with_guard(&fx.repo, INTEG, serde_json::json!({"mode": "warn"}));
+    let (said, digest) = mode_notices(&fx, &moai, &fx.repo);
+    assert_eq!(
+        said,
+        [notice(
+            "the profile declares guard mode warn but the active mode is enforce"
+        )]
+    );
+    fx.assert_no_mode_record();
+
+    fx.write_mode("broken");
+    assert_eq!(mode_notices(&fx, &moai, &fx.repo).0, said);
+
+    fx.write_mode(&record("warn", &[]).to_string());
+    let (none, same) = mode_notices(&fx, &moai, &fx.repo);
+    assert_eq!(none, Vec::<String>::new());
+    assert_eq!(same, digest, "the notice is in no digest");
+
+    write_profile(&fx.repo, INTEG);
+    assert_eq!(
+        mode_notices(&fx, &moai, &fx.repo).0,
+        [notice(
+            "the profile declares guard mode enforce but the active mode is warn"
+        )]
+    );
+
+    let allow = serde_json::json!({"mode": "allow", "committers": [LISTED]});
+    write_profile_with_guard(&fx.repo, INTEG, allow.clone());
+    let stored = record("allow", &[UNLISTED]).to_string();
+    fx.write_mode(&stored);
+    assert_eq!(
+        mode_notices(&fx, &moai, &fx.repo).0,
+        [notice(
+            "the profile lists other committers for guard mode allow than the active record"
+        )]
+    );
+    assert_eq!(fs::read_to_string(fx.mode_path()).unwrap(), stored);
+    fx.write_mode(&record("allow", &[LISTED]).to_string());
+    assert_eq!(mode_notices(&fx, &moai, &fx.repo).0, Vec::<String>::new());
+
+    // A linked worktree cannot apply, and says nothing.
+    fx.write_mode(&record("warn", &[]).to_string());
+    let wt = fx.worktree("lane-wt", "lane");
+    write_profile_with_guard(&wt, INTEG, allow);
+    assert_eq!(mode_notices(&fx, &moai, &wt).0, Vec::<String>::new());
+}
+
+/// AC-10 (REQ-16): the hook install, a confirmed update and a landing leave an applied record
+/// byte for byte, though the profile declares something else.
+#[test]
+fn ac10_install_update_and_land_leave_the_record_as_it_is() {
+    let fx = Fx::declaring(serde_json::json!({"mode": "warn"}));
+    fx.apply(&fx.preview());
+    let stored = fs::read(fx.mode_path()).unwrap();
+    fx.declare(serde_json::json!({"mode": "allow", "committers": [LISTED]}));
+    let moai = stage_installed(&fx);
+    let repo = fx.repo.to_str().unwrap();
+
+    // The install writes the hook again.
+    fs::remove_file(fx.common().join("hooks/reference-transaction")).unwrap();
+    let plan = result_of(&fx, &moai, &["git-hooks-plan", repo]);
+    let token = text(&plan["confirm_token"], "git-hook token");
+    result_of(
+        &fx,
+        &moai,
+        &["git-hooks-apply", repo, "--confirm-git-hooks", token],
+    );
+    assert_guard_installed(&fx);
+    let preview = result_of(&fx, &moai, &["update", "--json"]);
+    let digest = text(&preview["plan_digest"], "plan digest");
+    result_of(&fx, &moai, &["update", "--json", "--confirm", digest]);
+    assert_eq!(fs::read(fx.mode_path()).unwrap(), stored);
+
+    fx.lands(1);
+    assert_eq!(fs::read(fx.mode_path()).unwrap(), stored);
 }
 
 // ---- AC-11: the hook text ------------------------------------------------------------------------
