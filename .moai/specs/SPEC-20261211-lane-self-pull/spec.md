@@ -41,7 +41,7 @@ parent: null
 
 ## Scope
 
-- write: `src/card/work.rs`(card next의 오퍼 우선 노출), `src/card/self_pull.rs`(신설), `src/card/mod.rs`, `src/ops/lane_run.rs`, `tests/card/card_next_self_pull_cli.rs`(신설), `tests/card/main.rs`, `tests/lane_run_cli.rs`, `tests/lane_completion_handshake.rs`, `CLAUDE.md`(Flow 9·Lane rules·Leader rules), `skills/moai/workflows/agent.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/flows/next-flow.md`(배정 대기 문구 — 흐름 문서와 모순 방지), `skills/moai/references/source-manifest.json`(재생성), `.moai/specs/SPEC-20261211-lane-self-pull/`
+- write: `src/card/work.rs`(card next의 오퍼 우선 노출), `src/card/self_pull.rs`(신설), `src/card/mod.rs`, `src/ops/lane_run.rs`, `tests/card/card_next_self_pull_cli.rs`(신설), `tests/card/main.rs`, `tests/cli_success_terminal.rs`(card next 골든의 offered 목록), `src/gate.rs`(card 층 제외 목록에 self_pull.rs), `tests/lane_run_cli.rs`, `tests/mode_cards_53.rs`, `tests/lane_completion_handshake.rs`, `CLAUDE.md`(Flow 9·Lane rules·Leader rules), `skills/moai/workflows/agent.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/flows/next-flow.md`(배정 대기 문구 — 흐름 문서와 모순 방지), `skills/moai/references/source-manifest.json`(재생성), `.moai/specs/SPEC-20261211-lane-self-pull/`
 - read-only: `src/card/dispatch.rs`(읽기만, 변경 없음), `src/card/offer.rs`(오퍼 기계부), `src/ledger/workflow.rs`(offer 이벤트)
 - forbidden: HOLD 해제, 작업 한도 무시, 한 레인 두 카드, 오퍼 기계부 변경, 테스트 skip·게이트 완화
 
