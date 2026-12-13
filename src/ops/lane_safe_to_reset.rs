@@ -125,7 +125,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let mut claims_note = None;
     let mut ignored = moai_cli::comment_authority::Dropped::default();
     // NeXT-Flow reads the cards from the ledger: nothing is asked of GitHub.
-    let claims_read_here = obs.claims.is_none() && moai_cli::lane_reset::reads_github(&args.project);
+    let claims_read_here =
+        obs.claims.is_none() && moai_cli::lane_reset::reads_github(&args.project);
     if claims_read_here {
         let read = repo_of(&args).and_then(|(owner, repo)| {
             let transport = GhTransport::from_env()?;
