@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-worktree-remove-confirmed-lines
 title: "worktree-remove-apply가 확인된 줄만 다시 검사해 적용해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "리더 결정 노트 15009와 결정 로그 310(2026-12-13 19:39 KST): 사용자가 리더 창의 선택 질문에서 \"승인 (Recommended)\"을 골랐어요. D-1~D-4 기본값 그대로예요. 승인 대상 digest는 리더가 head 225ef3d29c8bd4be3c274c63171fb0d71a120a02에서 moai spec show로 직접 읽은 approval_digest예요."
+  digest: "sha256:d29f15987f0b8bb592ca2726ece257183a351692e0befe5a941308c9828e4f8b"
 ---
 
 # worktree-remove-apply가 확인된 줄만 다시 검사해 적용해요

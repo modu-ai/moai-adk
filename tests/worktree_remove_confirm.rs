@@ -927,3 +927,311 @@ fn disposable_digest_binds_only_the_remove_candidates() {
     );
     assert!(fx.registered(&skipped) && skipped.join("stray.dat").is_file());
 }
+
+// ---- SPEC-20261213-worktree-remove-confirmed-lines: the apply acts on the confirmed lines
+
+/// `(path, line_digest)` of every `remove` candidate of `plan`, in the plan's order.
+fn remove_lines(plan: &Value) -> Vec<(String, String)> {
+    plan["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["action"] == "remove")
+        .map(|c| {
+            (
+                c["path"].as_str().unwrap().to_string(),
+                c["line_digest"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("a remove candidate has no line_digest: {c}"))
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The `--line` arguments of `lines`.
+fn line_args(lines: &[(String, String)]) -> Vec<String> {
+    lines.iter().map(|(p, d)| format!("{p}:{d}")).collect()
+}
+
+impl Fx {
+    /// The apply of the given `--line` arguments with `digest` as the confirm code.
+    fn apply_lines(&self, lines: &[String], digest: &str) -> Value {
+        let at = now().to_string();
+        let mut args: Vec<&str> = vec![
+            "worktree-remove-apply",
+            self.project.to_str().unwrap(),
+            "--integration-ref",
+            "integ",
+            "--now-unix",
+            &at,
+        ];
+        for line in lines {
+            args.push("--line");
+            args.push(line);
+        }
+        args.extend([
+            "--plan-digest",
+            digest,
+            "--permission-reference",
+            "fixture-approved",
+        ]);
+        self.moai(&args, "empty")
+    }
+
+    /// A landed worktree with a build folder, aged so that nothing in it is recent.
+    fn aged(&self, name: &str) -> PathBuf {
+        let wt = self.landed_with_build(name);
+        age(&wt, 30);
+        wt
+    }
+}
+
+fn status_of<'a>(applied: &'a Value, path: &str) -> &'a Value {
+    applied["result"]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["path"] == json!(path))
+        .unwrap_or_else(|| panic!("no result row for {path}: {applied}"))
+}
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-1
+#[test]
+fn confirmed_lines_plan_gives_each_remove_a_line_digest_and_the_apply_line_carries_them() {
+    let fx = fixture();
+    let one = fx.aged("one");
+    let two = fx.aged("two");
+    let kept = fx.landed_with_build("kept");
+    write(&kept.join("note.txt"), "untracked\n");
+    age(&kept, 30);
+
+    let plan = fx.plan();
+    assert_eq!(entry(&plan, &kept)["action"], json!("skip"), "{plan}");
+    assert!(entry(&plan, &kept)["line_digest"].is_null(), "{plan}");
+    let lines = remove_lines(&plan);
+    assert_eq!(
+        lines.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
+        [".claude/worktrees/one", ".claude/worktrees/two"],
+        "{plan}"
+    );
+    for (_, digest) in &lines {
+        assert_eq!(digest.len(), 16, "{plan}");
+        assert!(digest.chars().all(|c| c.is_ascii_hexdigit()), "{plan}");
+    }
+    assert_ne!(lines[0].1, lines[1].1, "{plan}");
+    let apply = plan["apply"].as_str().unwrap();
+    for (path, digest) in &lines {
+        assert!(
+            apply.contains(&format!("--line {path}:{digest}")),
+            "{apply}"
+        );
+    }
+    for option in ["--recent-minutes", "--budget-ms", "--max-checked"] {
+        assert!(!apply.contains(option), "{option} at its default: {apply}");
+    }
+
+    // The options the preview ran with ride along in the apply line.
+    let tuned = fx.plan_with(
+        "empty",
+        &[
+            "--recent-minutes",
+            "90",
+            "--budget-ms",
+            "60000",
+            "--max-checked",
+            "5",
+        ],
+    );
+    let tuned_apply = tuned["apply"].as_str().unwrap();
+    for option in [
+        "--recent-minutes 90",
+        "--budget-ms 60000",
+        "--max-checked 5",
+    ] {
+        assert!(tuned_apply.contains(option), "{tuned_apply}");
+    }
+
+    // A skip entry that changes or appears leaves the code as it was; a new remove entry moves it.
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let extra = fx.landed_with_build("extra");
+    write(&extra.join("note.txt"), "untracked\n");
+    age(&extra, 30);
+    let skip_changed = fx.plan();
+    assert_eq!(skip_changed["plan_digest"].as_str().unwrap(), digest);
+    let _three = fx.aged("three");
+    let more = fx.plan();
+    assert_ne!(more["plan_digest"].as_str().unwrap(), digest, "{more}");
+    assert!(fx.registered(&one) && fx.registered(&two));
+}
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-2
+#[test]
+fn confirmed_lines_refuse_a_list_that_does_not_hash_to_the_code() {
+    let fx = fixture();
+    let one = fx.aged("one");
+    let two = fx.aged("two");
+    let plan = fx.plan();
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let lines = line_args(&remove_lines(&plan));
+    assert_eq!(lines.len(), 2, "{plan}");
+
+    let tries: [(&str, Vec<String>); 4] = [
+        ("one line left out", vec![lines[0].clone()]),
+        (
+            "a malformed line",
+            vec![lines[0].clone(), "no-colon-here".to_string()],
+        ),
+        (
+            "a repeated line",
+            vec![lines[0].clone(), lines[0].clone(), lines[1].clone()],
+        ),
+        (
+            "a line with another code",
+            vec![
+                lines[0].clone(),
+                format!("{}:0000000000000000", ".claude/worktrees/two"),
+            ],
+        ),
+    ];
+    for (what, given) in tries {
+        let refused = fx.apply_lines(&given, &digest);
+        assert_eq!(refused["ok"], json!(false), "{what}: {refused}");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("stale or altered plan"),
+            "{what}: {refused}"
+        );
+        assert!(fx.registered(&one) && fx.registered(&two), "{what}");
+    }
+    assert!(one.join("target").is_dir() && two.join("target").is_dir());
+}
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-3
+#[test]
+fn confirmed_lines_apply_ignores_changes_outside_the_list() {
+    let fx = fixture();
+    let one = fx.aged("one");
+    let two = fx.aged("two");
+    let skipped = fx.landed_with_build("skipped");
+    write(&skipped.join("note.txt"), "untracked\n");
+    age(&skipped, 30);
+    let plan = fx.plan();
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let lines = line_args(&remove_lines(&plan));
+
+    // After the preview: a skip entry changes, a new worktree becomes removable and another
+    // new one is a skip. None of them is on the confirmed list.
+    put_files(&skipped, &["more.txt"], 30);
+    let late = fx.aged("late");
+    let fresh = fx.landed_with_build("fresh");
+    let applied = fx.apply_lines(&lines, &digest);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/one", ".claude/worktrees/two"],
+        "{applied}"
+    );
+    assert_eq!(applied["result"]["status"], json!("applied"), "{applied}");
+    assert!(!fx.registered(&one) && !fx.registered(&two), "{applied}");
+    assert!(
+        fx.registered(&late) && fx.registered(&skipped) && fx.registered(&fresh),
+        "{applied}"
+    );
+}
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-4
+#[test]
+fn confirmed_lines_skip_a_changed_or_missing_line_and_remove_the_rest() {
+    let fx = fixture();
+    let a = fx.aged("a");
+    let b = fx.aged("b");
+    let c = fx.aged("c");
+    let plan = fx.plan();
+    let digest = plan["plan_digest"].as_str().unwrap().to_string();
+    let lines = line_args(&remove_lines(&plan));
+    assert_eq!(lines.len(), 3, "{plan}");
+
+    // After the preview `b` gains a commit of its own and `c` is gone.
+    write(&b.join("late.txt"), "late\n");
+    git(&b, &["add", "late.txt"]);
+    git(&b, &["commit", "-q", "-m", "late"]);
+    git(
+        &fx.project,
+        &["worktree", "remove", "--force", c.to_str().unwrap()],
+    );
+
+    let applied = fx.apply_lines(&lines, &digest);
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [".claude/worktrees/a"],
+        "{applied}"
+    );
+    for path in [".claude/worktrees/b", ".claude/worktrees/c"] {
+        let row = status_of(&applied, path);
+        assert_eq!(row["status"], json!("skipped"), "{applied}");
+        assert!(
+            row["detail"].as_str().is_some_and(|d| !d.is_empty()),
+            "{applied}"
+        );
+    }
+    assert_eq!(applied["result"]["status"], json!("partial"), "{applied}");
+    assert!(!fx.registered(&a) && fx.registered(&b), "{applied}");
+    assert!(b.join("late.txt").is_file(), "{applied}");
+}
+
+// SPEC-20261213-worktree-remove-confirmed-lines AC-6: the dangerous path in a throwaway — the
+// ready-made apply line of the plan runs as printed while the repository moves under it.
+#[test]
+fn confirmed_lines_throwaway_applies_the_ready_made_line_while_the_repository_moves() {
+    let fx = fixture();
+    let w1 = fx.aged("w1");
+    let w2 = fx.aged("w2");
+    let w3 = fx.aged("w3");
+    let w4 = fx.aged("w4");
+    let w5 = fx.aged("w5");
+    let skipped = fx.landed_with_build("skipped");
+    write(&skipped.join("note.txt"), "untracked\n");
+    age(&skipped, 30);
+    let plan = fx.plan();
+    assert_eq!(remove_lines(&plan).len(), 5, "{plan}");
+
+    // While the confirmation waits: `w2` commits, `w3` is locked, a merged worktree appears and
+    // the skip entry changes.
+    write(&w2.join("late.txt"), "late\n");
+    git(&w2, &["add", "late.txt"]);
+    git(&w2, &["commit", "-q", "-m", "late"]);
+    git(&fx.project, &["worktree", "lock", w3.to_str().unwrap()]);
+    let w6 = fx.aged("w6");
+    put_files(&skipped, &["more.txt"], 30);
+
+    let line = plan["apply"]
+        .as_str()
+        .unwrap()
+        .replace("<the user's confirmation reference>", "fixture-approved");
+    let mut tokens: Vec<&str> = line.split_whitespace().collect();
+    assert_eq!(tokens.remove(0), "moai", "{line}");
+    let applied = fx.moai(&tokens, "empty");
+    assert_eq!(applied["ok"], json!(true), "{applied}");
+    assert_eq!(
+        removed_paths(&applied),
+        [
+            ".claude/worktrees/w1",
+            ".claude/worktrees/w4",
+            ".claude/worktrees/w5"
+        ],
+        "{applied}"
+    );
+    assert_eq!(applied["result"]["status"], json!("partial"), "{applied}");
+    for wt in [&w1, &w4, &w5] {
+        assert!(!fx.registered(wt), "{applied}");
+    }
+    for wt in [&w2, &w3, &w6, &skipped] {
+        assert!(fx.registered(wt), "{applied}");
+    }
+    assert!(w2.join("late.txt").is_file() && skipped.join("more.txt").is_file());
+    git(&fx.project, &["worktree", "unlock", w3.to_str().unwrap()]);
+}

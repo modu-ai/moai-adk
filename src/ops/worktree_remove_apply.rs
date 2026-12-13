@@ -17,6 +17,12 @@ use std::path::PathBuf;
 /// C-856 (SPEC-20261210-cleanup-pages REQ-2): `--cursor` takes the plan's `next_cursor` and
 /// bounds the recomputation to that page, so the apply examines the page the user confirmed
 /// instead of starting over and landing on a different page.
+/// SPEC-20261213-worktree-remove-confirmed-lines: `--line <path>:<line_digest>` (repeat) is the
+/// list the user confirmed, as the plan's own apply line prints it. With it the command acts on
+/// those worktrees only: it recomputes just them, skips a line that changed since the preview or
+/// whose worktree is gone, and removes the rest after the re-check right before each removal;
+/// `--plan-digest` must be the plan's code of exactly that list. `--cursor` and `--max-checked`
+/// are not read then. Without `--line` the whole plan is recomputed and compared as before.
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,
@@ -34,6 +40,9 @@ pub struct Args {
     /// carry it, so the digest compares the same page.
     #[arg(long)]
     max_checked: Option<usize>,
+    /// One confirmed line `<path>:<line_digest>` of the plan's apply line (repeat for each).
+    #[arg(long = "line", value_name = "PATH:DIGEST")]
+    lines: Vec<String>,
     /// Test seam: the current time in Unix seconds instead of the clock.
     #[arg(long, hide = true)]
     now_unix: Option<u64>,
@@ -48,6 +57,18 @@ pub struct Args {
 pub const OPERATION: &str = "worktree.remove.apply";
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
+    if !args.lines.is_empty() {
+        return moai_cli::worktree_gc::apply_remove_lines(
+            &args.project,
+            &args.integration_ref,
+            std::time::Duration::from_secs(args.recent_minutes.saturating_mul(60)),
+            std::time::Duration::from_millis(args.budget_ms),
+            args.now_unix,
+            &args.lines,
+            &args.plan_digest,
+            args.permission_reference.as_deref().unwrap_or(""),
+        );
+    }
     moai_cli::worktree_gc::apply_remove_place(
         &args.project,
         &args.integration_ref,
