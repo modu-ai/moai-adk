@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-go-hook-v3-formats
 title: "v3 릴리스가 깐 pre-commit 훅을 v4가 알아보고 바꿔요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 15082와 결정 기록 324행(리더 기록): 사용자가 리더 채팅에서 '추천안대로 승인'을 골랐어요. 레인은 옮기기 전에 head ff6e132f1a에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:9d4a03d90521a1baef49764d97396a3895fbb0b062b986bc3c4b2c000240e57b"
 ---
 
 # v3 릴리스가 깐 pre-commit 훅을 v4가 알아보고 바꿔요
@@ -90,3 +95,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | rc7·rc8 pre-commit과 rc1·rc2 pre-push(명령 줄이 없는 형식)는 알아보지 않고 kept로 둬요 | 레인 추천. 명령 줄이 없으면 머리줄 하나뿐이라 사용자 훅과 구별하지 못하고, 그 훅들은 `moai` 명령을 부르지 않아 커밋을 막지도 않아요 | 쌍 목록에 형식 하나를 더해요 |
 | D-2 | v3.1.x 증명 명령 줄은 `if ! moai gate; then` 한 줄이고, 못 알아본 훅의 `moai gate` 호출 줄은 안내 글에만 써요(지우는 근거로 쓰지 않아요) | 레인 추천. 지우는 경로는 증명 규칙 하나로 두고, 안내 글은 읽기 전용이에요 | 안내 글 가지만 지워요 |
+
+## Interview
+
+- Q1: `SPEC-20261213-go-hook-v3-formats` revision 1을 승인할까요(D-1 명령 줄 없는 rc 훅은 kept, D-2 v3.1.x 증명 명령 줄과 안내 글 범위)? 리더 채팅의 질문이에요. Decisions 표의 두 항목은 승인 대상에 든 추천안 그대로예요. -> A: '추천안대로 승인' (결정 기록 324행)
