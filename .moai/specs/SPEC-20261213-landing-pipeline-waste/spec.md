@@ -121,3 +121,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | 새 head나 손으로 하는 `land-batch`만 풀어요 | 팁 기준으로 풀면 랜딩이 있을 때마다 다시 들어와요 | 키에 팁 추가 |
 | D-6 | 취소된 run에서 Linux 실패나 읽을 수 없는 job은 red예요 | 로컬 폴백(Mac)은 Linux 전용 실패를 통과시켜 랜딩할 수 있어요 | 폴백으로 되돌림 |
 | D-7 | (3)은 테스트 고정만 해요. `C-939`의 `review_brief.rs` 분류는 그 카드에서 해요 | 선택은 이미 동작하고, 실패 원인은 그 head의 낡은 베이스예요 | 선택 규칙 추가 |
+
+## Result
+
+첫 슬라이스(리더 지시, 2026-12-14): 커밋 `2f69ff0c8d`(AC-10 고정 테스트)와 `919783fa1e`(빨간 head 기억과 취소 판정)예요. 베이스는 `1c6db3461d`예요.
+
+- 구현: REQ-1~8(`card.gate_red` 기록과 `land-queue`의 `gate_red:` 예외), REQ-12~14(Linux 실패 뒤 취소된 run은 red), REQ-15(고정 테스트). 재시도(`TRY n PASS`)로 통과한 테스트는 실패로 세지 않아요.
+- 남음: REQ-9~11(`stop-on-red` job). 결정 337~339로 게이트 설계가 바뀌어 개정 2에서 다시 정해요. AC-7·AC-9는 이 슬라이스에 없어요.
+- 게이트 경로의 `failed-tests.txt`는 `FAIL` 줄만 모아서, 재시도 통과 거름은 지금은 로컬 검사에서만 동작해요. 워크플로를 고칠 때 `TRY n PASS` 줄도 모아야 해요.
+- 알려진 동작: 손으로 랜딩했지만 `review`에 남은 카드의 기록된 head는 `landed_open` 대신 `gate_red:`로 보여요. 탈락 판정(probe) 목록이 잘리면 적게 기록해요.
+- docs-inbox 파일은 `/docs/`가 비공개라 커밋하지 않았어요(리더 결정).
+- verify 명령, guard mutant, 카드 체크 결과는 카드의 READY 노트에 기록해요.
