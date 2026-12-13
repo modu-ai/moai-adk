@@ -5870,7 +5870,7 @@ const CALL_ROWS: &[Row] = &[
     // Its only write under HOME goes through `Journal::open`, which checks a journal switched
     // into a HOME before it makes anything.
     ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
-    ("src/worktree_gc.rs", "apply_settled", 1, Class::Entry, "cli: worktree-remove-apply, worktree-gc-apply and the landing cleanup"),
+    ("src/worktree_gc.rs", "apply_planned", 1, Class::Entry, "cli: worktree-remove-apply (the whole plan and the confirmed lines), worktree-gc-apply and the landing cleanup"),
     ("src/worktree_gc.rs", "check_homes_touched", 1, Class::Entry, "cli: worktree-gc-apply"),
     ("src/worktree_gc.rs", "plan_settled", 2, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
 ];
