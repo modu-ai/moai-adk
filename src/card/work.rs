@@ -22,6 +22,7 @@ use super::input::{self, CardRef};
 use super::land;
 use super::landed;
 use super::note_terms;
+use super::self_pull;
 use super::spec_link;
 use super::stale;
 use super::take_scope;
@@ -58,8 +59,10 @@ fn refusal(action: &str, error: WorkflowError) -> String {
     }
 }
 
-/// `card next`: the cards this session holds, then the `ready` cards by priority and number,
-/// then every card that cannot be taken with the reason. Each held and ready card carries the
+/// `card next`: the cards this session holds (`mine`), then the `ready` cards by priority and
+/// number, then every card that cannot be taken with the reason. `next` points at the first held
+/// card that is not in `review` (a card handed in for its audit stays in `mine` but is no longer
+/// this session's next work), else at the first card it could take. Each held and ready card carries the
 /// SPEC it names and that SPEC's status (`spec`), and `warnings` names each card that changes
 /// the repository without an approved SPEC (SDD-4). Reads only; a project without a ledger
 /// has no cards (exit 0) and nothing is created.
@@ -77,7 +80,8 @@ fn offer(project: &Path, home: &Path, holder: Option<&str>) -> Result<Value> {
             return Ok(json!({
                 "action": "next", "project_id": id, "ledger": "absent", "holder": holder,
                 "next": null, "next_is": null,
-                "mine": [], "ready": [], "skipped": [], "warnings": [], "writes": false,
+                "mine": [], "offered": [], "ready": [], "skipped": [], "warnings": [],
+                "writes": false,
                 "landing": landed::absent_json(), "stale": [], "partial_landing": [],
             }));
         }
@@ -200,20 +204,46 @@ fn offer(project: &Path, home: &Path, holder: Option<&str>) -> Result<Value> {
     } else {
         wip_limit::audit_needed(ledger.conn(), holder)?
     };
-    // The card to work on now: one this session already holds, else the first it could take, at
-    // the limit the first card that waits for an audit.
-    let (next, next_is) = match (found.mine.first(), found.ready.first()) {
-        (Some(m), _) => (
+    // The cards another session offered to this one with `card offer` and that an accept would
+    // still take (SPEC-20261211-lane-self-pull REQ-2); read only, so `card next` writes nothing.
+    let offers = self_pull::open_offers(ledger.conn(), holder, found.now)?;
+    // The card to work on now: one this session already holds and has not handed in (a card in
+    // `review` waits for its audit and is no longer this lane's next work; it stays in `mine`),
+    // else a card offered to it that is in work (an offered card in review is only listed), at
+    // the limit the first card that waits for an audit, else the first card it could take. An
+    // accepted offer adds no work, so the limit does not hide it.
+    let (next, next_is) = match (
+        found.mine.iter().find(|m| m.state != "review"),
+        offers.iter().find(|o| o.state == "active"),
+        found.ready.first(),
+    ) {
+        (Some(m), _, _) => (
             json!(input::card_name(m.reservation.card_id)),
             json!("mine"),
         ),
-        (None, _) if wip.at_limit() => match audit.first() {
+        (None, Some(o), _) => (
+            json!(input::card_name(o.reservation.card_id)),
+            json!("offered"),
+        ),
+        (None, None, _) if wip.at_limit() => match audit.first() {
             Some(c) => (json!(input::card_name(c.card_id)), json!("audit")),
             None => (Value::Null, json!("limit")),
         },
-        (None, Some(c)) => (json!(input::card_name(c.card_id)), json!("ready")),
-        (None, None) => (Value::Null, Value::Null),
+        (None, None, Some(c)) => (json!(input::card_name(c.card_id)), json!("ready")),
+        (None, None, None) => (Value::Null, Value::Null),
     };
+    let offered: Vec<Value> = offers
+        .iter()
+        .map(|o| {
+            let mut v = reservation_json(&o.reservation);
+            v["title"] = json!(o.title);
+            v["state"] = json!(o.state);
+            v["priority"] = json!(o.priority);
+            v["valid_until"] = json!(o.valid_until);
+            v["handover"] = json!(o.handover);
+            v
+        })
+        .collect();
     let audit_needed: Vec<Value> = audit
         .iter()
         .map(|c| json!({"name": input::card_name(c.card_id), "card_id": c.card_id, "title": c.title}))
@@ -233,8 +263,8 @@ fn offer(project: &Path, home: &Path, holder: Option<&str>) -> Result<Value> {
     Ok(json!({
         "action": "next", "project_id": id, "ledger": "ready", "holder": holder,
         "now": found.now, "next": next, "next_is": next_is,
-        "mine": mine, "ready": ready, "skipped": skipped, "warnings": warnings,
-        "landing": landing.json(), "stale": stale, "writes": false,
+        "mine": mine, "offered": offered, "ready": ready, "skipped": skipped,
+        "warnings": warnings, "landing": landing.json(), "stale": stale, "writes": false,
         "wip": wip.json(), "audit_needed": audit_needed, "partial_landing": partial_landing,
     }))
 }
