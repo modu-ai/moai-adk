@@ -473,6 +473,14 @@ detect_hosts() {
     done
 }
 
+# What a preview says keeps the card ledger from being registered in this HOME, if anything
+# (SPEC-20261213-fresh-home-marker REQ-8). Each preview read replaces the answer of the one
+# before; `finish` prints it once. The message holds no quote and no backslash, so the plain
+# match is enough.
+note_home_not_ready() {
+    HOME_NOT_READY=$(printf '%s' "$1" | sed -n 's/.*"home_not_ready":"\([^"]*\)".*/\1/p')
+}
+
 # A failed `moai update`: the binary stays installed, and the product's own message is shown.
 update_failed() {
     msg=$(printf '%s' "$1" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p' | head -n 1)
@@ -516,6 +524,7 @@ install_skill() {
         *) update_failed "$preview"; return 0 ;;
     esac
     note_left_over "$preview"
+    note_home_not_ready "$preview"
     # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
     # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
     # `moai update` writes nothing else until that is done.
@@ -599,6 +608,7 @@ install_skill() {
             *) update_failed "$preview"; return 0 ;;
         esac
         note_left_over "$preview"
+        note_home_not_ready "$preview"
         case "$preview" in
             *'"nothing_to_apply":true'*)
                 print_success "The MoAI skill and agents are already installed and up to date"
@@ -1172,6 +1182,10 @@ finish() {
         esac
     done
     echo ""
+    if [ -n "$HOME_NOT_READY" ]; then
+        print_warning "$HOME_NOT_READY"
+        echo ""
+    fi
     ask_participation
     if star_notice_wanted; then
         print_star_notice
@@ -1188,6 +1202,7 @@ main() {
     YES=""
     HOSTS=""
     SKILL_READY=""
+    HOME_NOT_READY=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --version)

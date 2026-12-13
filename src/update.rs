@@ -2885,6 +2885,13 @@ fn update_command_core(
         if let Some(v) = execution_link_version(home) {
             out["installed_version"] = json!(v);
         }
+        // SPEC-20261213-fresh-home-marker REQ-7: only a HOME whose ledger registration is
+        // refused over entries this version does not write shows `home_not_ready`, for the
+        // installers to print; it sits outside the plan and its digest.
+        let foreign = !crate::home_install::foreign_names(home).0.is_empty();
+        if let Some(why) = crate::home_install::registration_blocked(home).filter(|_| foreign) {
+            out["home_not_ready"] = json!(why);
+        }
         // #2871 I2 S3: only a HOME with legacy key files has a `keys` part.
         if !layer.keys.rows.is_empty() {
             out["keys"] = layer.keys.to_json();

@@ -196,7 +196,7 @@ case "$1" in
             ;;
           *)
             if [ -e "$mark" ]; then
-              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST2@","confirm_with":"moai update --confirm @DIGEST2@"}}\n' "$HOME" "$HOME"
+              printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"plan_digest":"@DIGEST2@","confirm_with":"moai update --confirm @DIGEST2@"%s}}\n' "$HOME" "$HOME" "${FAKE_CLEANED_EXTRA:-}"
             else
               printf '{"protocol_version":1,"operation":"update.run","ok":true,"result":{"mode":"preview","applied":false,"nothing_to_apply":false,"plan":{"hosts":[{"host":"claude","projection_root":"%s/.claude/skills/moai","preflight":"ok"}]},"agents":{"hosts":[{"host":"claude","dir":"%s/.claude/agents","preflight":"ok"}]},"home":{"action":"retire","generation":"go","backup_root":"%s/home-retired","total":3,"confirm_token":"home:0123456789abcdef","apply_flag":"--confirm-home home:0123456789abcdef","original_kept":true,"writes":false},"plan_digest":"@DIGEST@","confirm_with":"moai update --confirm @DIGEST@"}}\n' "$HOME" "$HOME" "$HOME"
             fi
@@ -3792,4 +3792,155 @@ fn participation_is_named_in_the_help_beside_yes() {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(flat(&usage).contains(sentence), "{usage}");
+}
+
+// ---- a fresh install and the card ledger (SPEC-20261213-fresh-home-marker) ------------------
+
+/// The installed command run the way a person runs it, in the fixture HOME.
+#[cfg(unix)]
+fn run_installed(f: &Fixture, cli: &Path, args: &[&str]) -> serde_json::Value {
+    let out = Command::new(cli)
+        .args(args)
+        .clean_env()
+        .env("HOME", &f.home)
+        .env("PATH", common::git::path_env())
+        .env("LC_ALL", "C")
+        .current_dir(&f.home)
+        .output()
+        .expect("the installed moai runs");
+    serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)))
+}
+
+/// AC-1: after `install.sh` on an empty HOME the ledger can be registered at once. The release's
+/// `moai` runs this build, so `install-inspect` and the registration are the product's own
+/// against the layout the installer really makes.
+#[cfg(unix)]
+#[test]
+fn a_fresh_install_can_register_the_ledger() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let real = format!("#!/bin/sh\nexec '{}' \"$@\"\n", common::MOAI_BIN);
+    for own_folder in [false, true] {
+        let f = fixture();
+        f.release
+            .add(f._tmp.path(), "4.2650.0", Some(&real), None, true, &[]);
+        let elsewhere = f._tmp.path().join("commands");
+        let folder = elsewhere.to_string_lossy().into_owned();
+        let mut args = vec!["--version", "4.2650.0", "--language", "en", "--yes"];
+        if own_folder {
+            args.extend(["--install-dir", folder.as_str()]);
+        }
+        let r = f.run_sh(&args);
+        assert_eq!(r.code, 0, "{}", r.text());
+        let cli = if own_folder {
+            elsewhere.join("moai")
+        } else {
+            f.st(&["path", "moai"])
+        };
+
+        let project = f._tmp.path().join("project");
+        let state = project.join(moai_cli::PROJECT_STATE_DIR);
+        fs::create_dir_all(&state).expect("project state");
+        fs::write(
+            state.join("project.yaml"),
+            "{\"schema_version\":2,\"project_id\":\"demo\"}\n",
+        )
+        .expect("profile");
+        let project = project.to_string_lossy().into_owned();
+        let plan = run_installed(&f, &cli, &["ledger-register-plan", &project]);
+        assert_eq!(plan["result"]["action"], json!("register"), "{plan}");
+        let digest = plan["result"]["plan_digest"].as_str().expect("digest");
+        let applied = run_installed(
+            &f,
+            &cli,
+            &[
+                "ledger-register-apply",
+                &project,
+                "--plan-digest",
+                digest,
+                "--permission-reference",
+                "user approved in the fixture",
+            ],
+        );
+        assert_eq!(applied["ok"], json!(true), "{applied}");
+        assert!(
+            f.st(&["projects", "demo"]).is_dir(),
+            "no ledger folder: {applied}"
+        );
+    }
+}
+
+/// The `home_not_ready` text of a preview; the backticks must reach the screen as text.
+#[cfg(unix)]
+const NOT_READY: &str = "~/.moai holds 1 entries this version does not write: `cache`.";
+
+/// AC-9: a preview that says the HOME is not ready ends the install with that one warning line,
+/// whether or not anything is to apply; without the field there is no such line.
+#[cfg(unix)]
+fn a_home_that_is_not_ready_prints_the_line_with(pwsh: Option<&Path>) {
+    let field = format!(",\"home_not_ready\":\"{NOT_READY}\"");
+    let field = field.as_str();
+    let yes: &[&str] = &["--language", "en", "--yes"];
+    let unasked: &[&str] = &["--language", "en"];
+    for (case, args, extra, lines) in [
+        (
+            "installed now",
+            yes,
+            vec![("FAKE_UPDATE", "ok"), ("FAKE_PREVIEW_EXTRA", field)],
+            1,
+        ),
+        (
+            "nothing to apply",
+            yes,
+            vec![("FAKE_UPDATE", "current"), ("FAKE_PREVIEW_EXTRA", field)],
+            1,
+        ),
+        (
+            "nobody to ask",
+            unasked,
+            vec![("FAKE_UPDATE", "ok"), ("FAKE_PREVIEW_EXTRA", field)],
+            1,
+        ),
+        (
+            "read again after the home clean-up",
+            yes,
+            vec![("FAKE_UPDATE", "home"), ("FAKE_CLEANED_EXTRA", field)],
+            1,
+        ),
+        ("a ready HOME", yes, vec![("FAKE_UPDATE", "ok")], 0),
+    ] {
+        let f = fixture();
+        fs::create_dir(f.home.join(".claude")).expect("claude folder");
+        let out = piped_install(&f, pwsh, args, &extra);
+        let shown: Vec<&str> = out.lines().filter(|l| l.contains(NOT_READY)).collect();
+        assert_eq!(shown.len(), lines, "{case}: {out}");
+        assert!(
+            shown.iter().all(|l| l.contains("[WARNING]")),
+            "{case}: {out}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_that_is_not_ready_prints_the_line() {
+    if !skip_unless_xz() {
+        return;
+    }
+    a_home_that_is_not_ready_prints_the_line_with(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_home_that_is_not_ready_prints_the_line_under_pwsh() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    a_home_that_is_not_ready_prints_the_line_with(Some(&pwsh));
 }

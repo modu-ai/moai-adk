@@ -73,6 +73,8 @@ GitHub 이슈 #3245예요. `install.sh`로 v4를 새로 설치하면 `moai ledge
 - write: `tests/home_write_scan.rs`
 - write: `tests/install_script_cli.rs`
 - write: `tests/home_fresh_install_cli.rs`
+- write: `tests/update_command_cli.rs`
+- write: `tests/update_run_receipt_cli.rs`
 - write: `.moai/specs/SPEC-20261213-fresh-home-marker/spec.md`
 - read-only: `src/state_root.rs`, `src/home_layout.rs`, `src/home_state.rs`
 - forbidden: `tests/areas.toml`

@@ -341,6 +341,10 @@ function Write-UpdateFailed($Answer) {
 # is for an install with nothing left to do (SPEC-20261208-star-notice REQ-4).
 $script:NoticeHold = $false
 
+# What the last preview says keeps the card ledger from being registered in this HOME, if
+# anything (SPEC-20261213-fresh-home-marker REQ-8); Main prints it once, near the end.
+$script:HomeNotReady = ""
+
 # A preview or an applied answer that still names a conflict or a folder it could not take.
 function Set-NoticeHold($Result) {
     $text = ($Result | ConvertTo-Json -Depth 30 -Compress)
@@ -361,6 +365,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
     if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
     $result = $preview.Json.result
     Set-NoticeHold $result
+    $script:HomeNotReady = [string]$result.home_not_ready
     # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
     # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
     # `moai update` writes nothing else until that is done.
@@ -422,6 +427,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         $preview = Invoke-Update $Cli $Folder @("--json")
         if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
         Set-NoticeHold $preview.Json.result
+        $script:HomeNotReady = [string]$preview.Json.result.home_not_ready
         if ($preview.Json.result.nothing_to_apply -eq $true) {
             Print-Success "The MoAI skill and agents are already installed and up to date"
             return $true
@@ -844,6 +850,10 @@ function Main {
         }
     }
     Write-Host ""
+    if ($script:HomeNotReady) {
+        Print-Warning $script:HomeNotReady
+        Write-Host ""
+    }
     Ask-Participation $cli $Language $Yes
     # The notice only for a finished install with nothing left to do at a terminal: the skill and
     # agents are installed or up to date and the output is not redirected (REQ-2, REQ-4, REQ-5).
