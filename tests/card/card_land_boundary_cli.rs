@@ -156,7 +156,9 @@ const LAND_KEYS: &str = "action audited_head branch by card_id cleanup cleanup.a
     cleanup_outbox.requests[0].worktrees[0].reasons \
     cleanup_outbox.requests[0].worktrees[0].status closed closed_at events from from_tip head met \
     met[0].evidence met[0].seq moved name open_criteria previous previous.generation \
-    previous.holder previous.lease_until previous.status profile_disagrees project_id released rev \
+    previous.holder previous.lease_until previous.status profile_disagrees project_id released \
+    reservation_release reservation_release.error reservation_release.reason \
+    reservation_release.released rev \
     scans scans.missing scans.required scans.required[0].checks scans.required[0].covered \
     scans.required[0].id scans.required[0].step scans.would_refuse scans.would_refuse.code \
     scans.would_refuse.why session state to_tip variants verdict verdict.event verdict.lander \

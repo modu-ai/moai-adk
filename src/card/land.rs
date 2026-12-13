@@ -1338,6 +1338,29 @@ fn land_inner(
         }
     })?;
     let applied: &[(i64, String)] = if done.closed { &met } else { &[] };
+    // SPEC-20261210-landed-reservations REQ-4: a landing that keeps the card open (open
+    // criteria remain) releases its held reservation — the landed head is the release's own
+    // authority (decision 202-1) — so no other card's take, scope or check collides with the
+    // released paths. A closed card's reservation the close released already. A release
+    // error does not undo the landing: the answer names it and the leader reads it. A
+    // landing whose verdict holds criteria open keeps the reservation (note 14407: the
+    // lane's work remains) — only a verification-only remainder releases.
+    let reservation_release = if !done.closed {
+        match crate::ledger::reservation::release_at_landing(
+            &mut ledger,
+            card_id,
+            req.by,
+            req.head,
+            &held,
+        ) {
+            Ok(released) => {
+                json!({ "released": released.is_some(), "error": Value::Null })
+            }
+            Err(e) => json!({ "released": false, "error": e.to_string() }),
+        }
+    } else {
+        json!({ "released": false, "error": Value::Null, "reason": "closed: the close released the reservation" })
+    };
     // A closed card's worktrees and branches are cleaned by the cleanup executor
     // (SPEC-20261123-cleanup-outbox): the close wrote this card's request, and the executor takes
     // it with every older pending one. It runs after the close and never undoes it: a problem is
@@ -1368,11 +1391,13 @@ fn land_inner(
         "met": applied.iter().map(|(seq, text)| json!({"seq": seq, "evidence": text})).collect::<Vec<_>>(),
         "by": req.by, "session": req.session,
         "previous": previous_json(&done.previous), "released": done.released,
+        "reservation_release": reservation_release,
         // A worktree the cleanup removed or trimmed is a write too.
         "events": done.events,
         "writes": done.events > 0
             || moved
             || worktree_follow["status"] == "finished"
+            || reservation_release["released"] == json!(true)
             || super::cleanup::wrote(&outbox),
         "cleanup": cleanup,
         "scans": scans,
