@@ -9,6 +9,8 @@
 //! The masking is a conservative shape filter, not a secret detector. The question that shows
 //! the whole draft is the last guard.
 
+pub mod facts;
+
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
@@ -557,18 +559,18 @@ pub fn draft(command: &str, location: &str, error: &str) -> Draft {
         format!(" {command}")
     };
     let title = format!("moai{spaced}: panic at {location}");
-    let body = format!(
-        "moai version: {}\nOS: {} {}\nCommand: {command}\nLocation: {location}\nError: {error}\n",
-        crate::BUILD_VERSION,
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-    );
+    let body = format!("Command: {command}\nLocation: {location}\nError: {error}\n");
     let fingerprint = crate::digest(format!("{command}\n{location}\n{error}").as_bytes());
     Draft {
         title,
         body,
         fingerprint,
     }
+}
+
+/// Puts the environment block above the failure's lines, with one blank line between.
+fn add_block(draft: &mut Draft, block: &str) {
+    draft.body = format!("{block}\n{}", draft.body);
 }
 
 /// Whether the finished draft still holds a secret shape or the HOME path.
@@ -760,9 +762,14 @@ pub fn offer(seen: &Seen, run: &Run, home: Option<&Path>, command: &str) {
         &env_values,
         &local_names(home, cwd.as_deref()),
     );
-    let draft = draft(command, &location(&seen.file, seen.line), &error);
+    let mut draft = draft(command, &location(&seen.file, seen.line), &error);
     if record.shown.contains(&draft.fingerprint) {
         return;
+    }
+    // The machine is read only for a draft about to be shown.
+    if !still_sensitive(&draft, home) {
+        let observed = facts::gather(Some(home), cwd.as_deref());
+        add_block(&mut draft, &facts::render(&observed));
     }
     let words = words(this_language(home));
     let mut out = std::io::stderr();

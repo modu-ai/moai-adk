@@ -39,6 +39,10 @@ const FORMS: [(&str, Option<&str>); 4] = [
     ("moai-investigation.yml", Some("type:design")),
 ];
 
+/// The public bug form (SPEC-20261213-issue-environment-block): read by people outside the team,
+/// in English with Korean, so the rules of the team's own forms above do not apply to it.
+const PUBLIC_FORM: &str = "bug-report.yml";
+
 /// The record fields the inventory collector kept for an Issue and a pull request.
 const ISSUE_FIELDS: [&str; 9] = [
     "number",
@@ -280,7 +284,9 @@ fn form_set(dir: &str, names: &[String]) -> Checked {
         .filter(|n| n.ends_with(".yml") && *n != config)
         .collect();
     found.sort_unstable();
-    let decided: Vec<&str> = FORMS.iter().map(|(name, _)| *name).collect();
+    let mut decided: Vec<&str> = FORMS.iter().map(|(name, _)| *name).collect();
+    decided.push(PUBLIC_FORM);
+    decided.sort_unstable();
     need(
         found == decided,
         dir,
@@ -409,6 +415,27 @@ fn links_original_work(file: &str, text: &str) -> Checked {
     let blocks = body(file, text)?;
     required(file, &blocks, "origin")?;
     required(file, &blocks, "remaining")
+}
+
+/// SPEC-20261213-issue-environment-block REQ-14 and REQ-15: what a reporter must give, and an
+/// optional environment field that names the command which fills it.
+fn public_fields(file: &str, text: &str) -> Checked {
+    let blocks = body(file, text)?;
+    for id in ["version", "os", "install", "reproduction"] {
+        required(file, &blocks, id)?;
+    }
+    let environment = block(file, &blocks, "environment")?;
+    need(
+        at(environment, "validations.required") != Some(&Yaml::Bool(true)),
+        file,
+        "`environment` is required, but a 3.x user has no command for it",
+    )?;
+    need(
+        text_at(file, environment, "attributes.description")?
+            .contains("`moai doctor --issue-info`"),
+        file,
+        "`environment` does not name `moai doctor --issue-info`",
+    )
 }
 
 fn chooser_config(file: &str, text: &str) -> Checked {
@@ -1052,7 +1079,7 @@ fn checklist_starts_unchecked_and_decisions_start_on_hold() {
 }
 
 #[test]
-fn form_set_is_exactly_the_decided_four() {
+fn form_set_is_the_decided_four_and_the_public_form() {
     let names: Vec<String> = fs::read_dir(Path::new(ROOT).join(FORM_DIR))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1061,11 +1088,76 @@ fn form_set_is_exactly_the_decided_four() {
     let mut extra = names.clone();
     extra.push("blank.yml".to_string());
     refused(form_set(FORM_DIR, &extra), FORM_DIR, "the form set is");
-    let fewer: Vec<String> = names
-        .into_iter()
-        .filter(|n| n != "moai-followup.yml")
-        .collect();
-    refused(form_set(FORM_DIR, &fewer), FORM_DIR, "the form set is");
+    for missing in ["moai-followup.yml", PUBLIC_FORM] {
+        let fewer: Vec<String> = names.iter().filter(|n| *n != missing).cloned().collect();
+        refused(form_set(FORM_DIR, &fewer), FORM_DIR, "the form set is");
+    }
+}
+
+/// SPEC-20261213-issue-environment-block AC-6 (REQ-14, REQ-15, REQ-16).
+#[test]
+fn public_bug_form_requires_its_fields_and_sets_type_fix() {
+    let path = form_path(PUBLIC_FORM);
+    let text = repo(&path);
+    let manifest = load(LABELS, &repo(LABELS)).unwrap();
+    let known: BTreeSet<String> = in_use(LABELS, &manifest).unwrap().into_iter().collect();
+    let fix = Some("type:fix");
+    form_schema(&path, &text).unwrap();
+    redaction_required(&path, &text).unwrap();
+    public_fields(&path, &text).unwrap();
+    type_label(&path, &text, fix, &known).unwrap();
+
+    for id in ["version", "os", "install", "reproduction"] {
+        let start = text.find(&format!("  id: {id}\n")).unwrap();
+        let (head, tail) = text.split_at(start);
+        let optional = format!(
+            "{head}{}",
+            with(tail, "    required: true\n", "    required: false\n")
+        );
+        refused(
+            public_fields(&path, &optional),
+            &path,
+            &format!("`{id}` is not required"),
+        );
+    }
+    refused(
+        redaction_required(
+            &path,
+            &with(&text, "      required: true\n", "      required: false\n"),
+        ),
+        &path,
+        "option is not required",
+    );
+    for (broken, rule) in [
+        (
+            with(&text, "  id: reproduction\n", "  id: steps\n"),
+            "no block `reproduction`",
+        ),
+        (
+            with_all(&text, "moai doctor --issue-info", "moai doctor"),
+            "does not name `moai doctor --issue-info`",
+        ),
+        (
+            with(
+                &text,
+                "    render: text\n",
+                "    render: text\n  validations:\n    required: true\n",
+            ),
+            "`environment` is required",
+        ),
+    ] {
+        refused(public_fields(&path, &broken), &path, rule);
+    }
+    let two = with(
+        &text,
+        "- type:fix\nbody:",
+        "- type:fix\n- type:feature\nbody:",
+    );
+    refused(
+        type_label(&path, &two, fix, &known),
+        &path,
+        "exactly the one type label",
+    );
 }
 
 #[test]
@@ -1623,6 +1715,11 @@ fn text_rules() -> Vec<TextRule> {
         ),
         on(AUDIT_AGENT, ("\n", "#", "x"), audit_reads_base),
         on(REMOTE_LABELS, ("[\n", "", ""), fixture_shapes),
+        on(
+            &form_path(PUBLIC_FORM),
+            ("  id: environment\n", "#", "  extra: x\n"),
+            public_fields,
+        ),
     ];
 
     let label_place = ("    - bug\n", "#", "    - no-such\n");
