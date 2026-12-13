@@ -272,3 +272,28 @@ fn sync_delegates_the_documents_after_impl() {
     );
     assert!(missing.is_empty(), "workflows/sync.md lacks {missing:?}");
 }
+
+/// SPEC-20261211-single-session-review REQ-8: with no registered leader the wait step lets a
+/// card in `review` get one reviewer teammate whose spawn prompt is the instruction of
+/// `card review-brief` unchanged; the session writes no verdict itself and relays a refusal.
+#[test]
+fn leaderless_session_makes_one_review_teammate_from_the_brief() {
+    let work = repo_text("skills/moai/workflows/agent.md");
+    let step = work
+        .lines()
+        .find(|l| l.contains(". **wait** — "))
+        .expect("agent.md has the wait step");
+    let missing = lacking(
+        step,
+        &[
+            "`moai card review-brief <card>`",
+            "the `instruction` unchanged as its spawn prompt",
+            "add no word to it",
+            "write no verdict yourself",
+            "`teams.how`",
+            "`tier_2` included",
+            "`no_verdict`",
+        ],
+    );
+    assert!(missing.is_empty(), "the wait step lacks {missing:?}");
+}

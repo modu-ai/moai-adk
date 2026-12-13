@@ -60,6 +60,7 @@ pub mod remote_copy;
 pub mod repair;
 pub mod rescue;
 pub mod resume_pick;
+pub mod review_brief;
 pub mod roles;
 pub mod similar;
 pub mod spec_link;
