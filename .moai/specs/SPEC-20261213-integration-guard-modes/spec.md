@@ -115,4 +115,21 @@ approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질�
 
 ## Result
 
-- not_run: 승인 전이라 구현과 검사를 하지 않았어요.
+- 바탕 핀(`281350e6d8`): 바꾸기 전 소스에서 거절 글, 훅 sha256, install·update 뒤 모드 기록 없음을 12개 테스트로 고정했고 통과했어요.
+- 구현(`4388619f73`): 프로필 `work_flow.guard`, `src/card/guard/mode.rs`의 기록 읽기와 `card guard-mode`, 훅의 warn·allow, 랜딩의 drift 판정, `moai update` 알림을 넣었어요. 바탕 핀은 지우거나 약하게 하지 않았고, 공통 도우미로 옮겼어요. 훅 스크립트는 그대로예요.
+- 문서(`0d99e9947c`): 사이트 네 언어의 "Guard modes" 절과 다른 세 문서, `project.md`, manifest, 스캔 표를 맞췄어요. `skills/moai/references/flows/next-flow.md`는 다른 작업이 쥐고 있어서 아직 안 고쳤어요.
+- SPEC에 없던 선택: `--apply`는 선언 모드가 이미 활성이거나 guard 기록이 없거나 프로필을 못 읽으면 거절해요. `accepted_tip`은 쓸 수 있는 warn·allow 기록에서 enforce로 좁힐 때만 적고, 마지막 랜딩을 담은 동안만 써요. update 알림은 primary 워크트리에서만 나와요.
+- 남은 빈틈: git grafts나 `GIT_SHALLOW_FILE`을 쓰면 allow가 보는 커밋 범위를 줄일 수 있어요(고의 우회는 Non-goals). `O_NOFOLLOW|O_NONBLOCK`은 바꿔치기 경합용이라 뮤턴트가 없어요.
+- AC-1: met — `integration_guard_modes`의 `ac1_` 전부와 `card_guard_cli` 통과.
+- AC-2: met — `ac2_` 통과, 가드 뮤턴트 11개 exit 100.
+- AC-3: met — `ac3_` 통과.
+- AC-4: met — `ac4_` 통과.
+- AC-5: met — `ac5_` 통과.
+- AC-6: met — `ac6_` 통과.
+- AC-7: met — `--test card`의 `guard_mode_` 랜딩·land-sync 테스트 통과(`card_guard_cli`·`card_land`와 함께 374/374).
+- AC-8: met — `ac8_` 통과.
+- AC-9: met — `--lib guard` 48/48(`guard_key_is_validated` 포함).
+- AC-10: met — `ac10_` 통과.
+- AC-11: met — `ac11_` 통과, sha256 그대로.
+- AC-12: not met — 사이트 네 언어와 `project.md`는 `ac12_` 3개 통과, `next-flow.md`는 아직 안 고쳤어요.
+- AC-13: 카드 체크 결과는 READY note에 적어요.
