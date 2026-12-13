@@ -292,7 +292,9 @@ fn leader_renewal_keeps_the_leader_session() {
     let w = world();
     let first = result(&w.register("leader-demo", &sid(1), &w.wt_a, &["--mode", "leader"]));
     let instance = first["instance"].as_str().unwrap().to_string();
-    // Whether the leader rules accept or refuse the renewal, the entry keeps its session.
+    let files = w.files();
+    // Whether the leader rules accept or refuse the renewal, the entry keeps its session, its
+    // file and an empty list of earlier sessions: only a lane entry follows its host id.
     let _ = w.register(
         "leader-demo",
         &sid(2),
@@ -300,6 +302,8 @@ fn leader_renewal_keeps_the_leader_session() {
         &["--mode", "leader", "--instance", &instance],
     );
     assert_eq!(w.entry("leader-demo")["session"], json!(sid(1)));
+    assert!(w.previous("leader-demo").is_empty());
+    assert_eq!(w.files(), files, "the leader entry stays in its file");
 }
 
 /// AC-5 (REQ-7, REQ-8): after the renewal of AC-2 a card held under the old id is adoptable by
