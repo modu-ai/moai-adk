@@ -1,0 +1,50 @@
+---
+id: SPEC-20261210-hook-leader-worktree-add
+title: "A registered leader makes a new detached or new-branch landing worktree"
+status: draft
+revision: 1
+created: 2026-12-10
+branch: spec/hook-leader-worktree-add-20261211
+---
+
+# A registered leader makes a new detached or new-branch landing worktree
+
+## Intent
+
+The landing flow tells the leader to merge a stale head onto the tip "in its own worktree", but a report from another project said the boundary hook refused the command that makes that worktree. This SPEC first measures which command the current hook refuses, then lets the leader make a new detached or new-branch worktree without moving a branch, and keeps every other refusal as it is.
+
+## Docs
+
+The landing section of the flow reference names the exact command a leader uses to make its landing worktree, and says that the worktree is removed with `moai worktree-gc-plan`, not by hand.
+
+## Requirements
+
+- REQ-1: When a session in the primary checkout runs `git worktree add` with `--detach` or with a new branch name under the primary's `.claude/worktrees/` place or a temporary folder, the hook shall allow it.
+- REQ-2 (REQ-1): IF the command checks out a branch by name, names a protected branch, gives a path the shell decides or puts the worktree inside another worktree, THEN the hook shall refuse it as before.
+- REQ-3: When a session runs `git worktree remove` on a checkout that is not its own, the hook shall refuse it as before. · failure: none — the hook only refuses, so no step can fail into an unsafe state
+- REQ-4: When the leader reads the landing section, the flow reference shall name the command that makes the landing worktree. · failure: none — a document line; a missing line fails the reference scan
+
+## Acceptance
+
+- AC-1 (REQ-1): the primary session makes a detached or new-branch worktree in the two places · verify: `cargo test --locked --test hook_bash_boundary_cli ac1_the_primary_makes`
+- AC-2 (REQ-2, REQ-3): the other checks stay · verify: `cargo test --locked --test hook_bash_boundary_cli ac2_the_landing_worktree`
+- AC-3 (REQ-4): the flow reference holds the command and stays within its byte cap · verify: `cargo test --locked --test next_flow_skill_scan`
+
+## Scope
+
+- write: `tests/hook_bash_boundary_cli.rs`
+- write: `skills/moai/references/flows/next-flow.md`
+- write: `tests/next_flow_skill_scan.rs`
+
+## Plan
+
+1. Measure: run the reported commands through the hook in the fixture and record which rule refuses which.
+2. Pin the allowed and the refused forms in the boundary test.
+3. Change the hook only if step 1 shows a refusal the leader needs lifted; a gate is never weakened.
+4. Add the one landing command line to the flow reference.
+
+## Result
+
+- Measured on the tip `1dda8d2ea8` and read again on `bb44270db2`: the boundary hook already allows `git worktree add --detach <path> <tip>` and `git worktree add -b <new> <path> <tip>` for a session in the primary checkout, under the primary's `.claude/worktrees/` place and under a temporary folder. The earlier report's refusal came from the `git worktree remove --force` on the same line, which the hook refuses by design (a checkout that is not the session's own). So no hook code changed and no gate was weakened.
+- The boundary test now pins the allowed forms (`ac1_the_primary_makes_a_detached_or_new_branch_landing_worktree`) and the refusals that stay: a branch checked out by name, a protected name, a path the shell decides, a worktree inside another worktree, and `git worktree remove` of a checkout that is not the session's own (`ac2_the_landing_worktree_does_not_loosen_the_other_checks`).
+- The landing section of `skills/moai/references/flows/next-flow.md` names the command, in 8181 bytes against the cap of 8192.
