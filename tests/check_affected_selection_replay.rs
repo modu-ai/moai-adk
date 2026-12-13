@@ -148,6 +148,49 @@ fn samples_the_fixed_ranges_select_every_target_of_their_expectation() {
     replayed_some("samples", replayed, unreplayed).unwrap();
 }
 
+/// SPEC-20261213-common-word-cap AC-2 (REQ-1): a test added to the tree that calls `heavy_slot`
+/// takes its readers past the cap; the `ordinary_code` sample still selects every target of its
+/// expectation. The added tests exist in memory only.
+#[test]
+fn samples_an_eleventh_reader_keeps_the_ordinary_code_sample_whole() {
+    use moai_cli::check_affected::{choose, read_facts, Pick, TestFile};
+    let row = rows("samples.tsv")
+        .into_iter()
+        .find(|r| r[0] == "ordinary_code")
+        .unwrap();
+    let (name, base, head) = (&row[0], &row[1], &row[2]);
+    let expected: Vec<String> = row[3].split(',').map(str::to_string).collect();
+    let facts = read_facts(root(), &format!("{base}..{head}"))
+        .expect("the sample's commits are in this clone");
+    let mut tests = facts.tests.clone();
+    // One reader takes today's tree over the cap; more are added only when the tree holds fewer
+    // readers, so the sample never passes for want of them.
+    for n in 0..=10 {
+        tests.push(TestFile {
+            name: format!("added_reader_{n}"),
+            text: "use moai_cli::heavy_slot;\n".to_string(),
+            ..TestFile::default()
+        });
+        let chosen = choose(
+            Pick::Card,
+            &facts.changed,
+            &tests,
+            facts.scan_list.as_deref(),
+            facts.areas_text.as_deref(),
+            std::env::consts::OS,
+        );
+        let (wide, over_cap) = chosen.card.as_ref().expect("a card request");
+        if !over_cap.iter().any(|w| w == "heavy_slot") {
+            continue;
+        }
+        assert!(wide.is_none(), "{wide:?}");
+        let lacking = missing(name, &chosen.selection.rust, &expected);
+        assert!(lacking.is_empty(), "{lacking:#?}");
+        return;
+    }
+    panic!("`heavy_slot` never passed the cap: the sample proves nothing");
+}
+
 #[test]
 fn samples_a_replay_of_no_range_fails_and_names_how_many_it_could_not_replay() {
     let err = replayed_some("past failures", 0, 24).unwrap_err();

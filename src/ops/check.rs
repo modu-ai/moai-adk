@@ -51,7 +51,8 @@ enum Action {
     /// `module:<word>` and `units:<module path>` reasons why the set is narrow, or `none`) and,
     /// when the range holds a path the card set cannot narrow, `card_deferred=<reason>` (dependencies,
     /// build-settings, common-settings, ledger-storage, permission or audit-floor: the landing's
-    /// wide check covers it),
+    /// wide check covers it), then `card_rule=2` (the card selection rule of the run: the landing
+    /// batch counts the cover of a card result only when it carries this word),
     /// `test-threads=<n>` (the cap the
     /// `test` step ran with), the exit status of each step in the order they ran, then
     /// `result=PASS` when every status is 0 and `result=FAIL` otherwise. A run whose slot waited
@@ -137,9 +138,12 @@ enum Action {
         lane: bool,
         /// Select what this card's change reaches: the tests the range changes or adds, the
         /// tests that name a changed module, the scans it touches. A source path that no name
-        /// narrows (a `mod.rs`, a word that more than 10 targets carry, a path no test names)
-        /// takes the tests of its area in `tests/areas.toml`, and the library's unit tests narrow
-        /// to the changed modules; a wide path (dependencies, build or common settings,
+        /// narrows (a `mod.rs`, a path no test names) takes the tests of its area in
+        /// `tests/areas.toml`, and the library's unit tests narrow to the changed modules. When
+        /// more than 10 targets reach a module, every one of them is selected and the tests of
+        /// the path's area beside them; the same holds for the targets that name a changed file's
+        /// folder module, except `card`, `forge` and `ledger`, which add none past 10. A wide
+        /// path (dependencies, build or common settings,
         /// permission guards, ledger storage, the audit floor) gives the full set. The card set
         /// also takes the targets that `verify:` lines of the range's SPECs name and the
         /// `skill_references_scan` target of a changed `skills/` path or `tests/` Rust file.
