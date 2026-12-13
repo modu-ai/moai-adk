@@ -25,7 +25,7 @@ created: 2026-12-14
 - `main`에 푸시하거나 릴리스 브랜치·태그를 만들고 지우는 것.
 - 트리가 다를 때 내용을 가져오는 것. 그 경우는 거절만 해요.
 - `land-sync`의 규칙 변경과 `work_flow.sync_sources` 설정.
-- 릴리스 감사 요약과 audit-gate의 기준점 계산 변경(Risks).
+- release-audit-summary와 audit-gate의 기준점 계산 변경(Risks).
 - `origin`과 `main` 이름을 설정으로 고르는 것.
 
 ## Requirements
@@ -105,7 +105,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Risks
 
-- 기록 머지는 랜딩 행이 없어서 다음 릴리스의 감사 요약에서 `NONE` 줄이 돼요. 요약의 기준점도 `main`이 두 번째 부모가 되면 계산되지 않아요. 기준점은 릴리스 head(`main`의 두 번째 부모)여야 해요. "main이 합쳐진 커밋"을 기준으로 하면 그 앞의 랜딩이 빠져요(작성 시점에 18개). 이 SPEC 밖의 후속 작업이고, `main`의 audit-gate가 새 코드가 되기 전까지는 요약 없이 판정해요. 지금의 손 머지에도 같은 일이 생겨요.
+- 기록 머지는 랜딩 행이 없어서 다음 릴리스의 release-audit-summary에서 `NONE` 줄이 돼요. 요약의 기준점도 `main`이 두 번째 부모가 되면 계산되지 않아요. 기준점은 릴리스 head(`main`의 두 번째 부모)여야 해요. "main이 합쳐진 커밋"을 기준으로 하면 그 앞의 랜딩이 빠져요(작성 시점에 18개). 이 SPEC 밖의 후속 작업이고, `main`의 audit-gate가 새 코드가 되기 전까지는 요약 없이 판정해요. 지금의 손 머지에도 같은 일이 생겨요.
 - fetch에는 시간 제한이 없어요. 멈춘 원격은 쓰기 전에 명령을 붙잡아요.
 - 랜딩 조인에서 파일을 다시 만드는 변경이 들어오면 이 기록 머지는 제외해야 해요.
 - 중단 뒤 남은 intent 기록은 다음 이동이 바꿔 쓸 때까지 같은 이동 하나를 허용해요. 지금 랜딩과 같은 동작이에요.
@@ -115,7 +115,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Decisions
 
 - D-1: 새 하위 명령 `card release-finish`를 만들고 `land-sync`는 그대로 둬요. `land-sync`는 원격 추적 이름을 거절하고 SPEC과 넓은 검사를 요구해요.
-- D-2: 릴리스 head는 `--head`로 반드시 받아요. 감사받은 head와 대조하기 위해서예요.
+- D-2: 릴리스 head는 `--head`로 반드시 받아요. 리뷰를 통과한 릴리스 head와 대조하기 위해서예요.
 - D-3: 기록 머지에는 넓은 검사와 두 번째 세션의 리뷰를 하지 않아요. 지금 문서의 리뷰 규칙을 이 경우에 한해 없애는 선택이에요. 바뀌는 경로가 없고 팁은 랜딩 때 검사됐어요.
 - D-4: 로컬 `main`은 명령이 만들거나 fast-forward만 해요. 워크트리에 체크아웃돼 있으면 호출 전체를 거절해요. 손으로 치는 git 명령을 막는 Claude Code 훅은 명령 안의 git 호출을 검사하지 않으므로, 이 명령이 `main`을 바꾸는 정해진 통로가 돼요.
 - D-5: 명령이 `origin`의 `main`을 직접 fetch해요. 낡은 추적 ref를 믿지 않아요.
@@ -123,7 +123,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - D-7: 원격에 올리는 것은 통합 브랜치의 원격 복사뿐이에요. `main`에는 푸시하지 않아요.
 - D-8: 릴리스 head가 통합 브랜치 밖이면 거절해요. 릴리스 브랜치에서 고친 커밋은 먼저 랜딩해요.
 - D-9: 원장 행은 기존 sync 행을 SPEC 없이 다시 써요. drift 판정이 그대로 받아요.
-- D-10: 감사 요약 기준점 수정은 별도 작업이에요.
+- D-10: release-audit-summary의 기준점 수정은 별도 작업이에요.
 - D-11: 리더 워크플로의 "`main` 같은 브랜치는 land-sync로만 들어온다"는 문장을 로컬 브랜치에 대한 말로 고쳐요.
 
 ## Interview
