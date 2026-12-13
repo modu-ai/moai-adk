@@ -440,8 +440,10 @@ pub fn acquire_user_lock(home: &Path) -> Result<UserLock> {
 }
 
 /// Creates the lock file at `path` with `create`, retrying while the file exists until
-/// `deadline` and removing a stale one. The host, the denial cap and the create call are
-/// given, so a test reaches the answers of either host.
+/// `deadline` and removing a stale one. On Windows a denied create is retried too, without
+/// the stale removal, and refused once the creates have been denied for `denial_cap` in a
+/// row or `deadline` has passed. Every other error refuses at once. The host, the denial cap
+/// and the create call are given, so a test reaches the answers of either host.
 fn create_user_lock(
     path: &Path,
     windows: bool,
@@ -449,12 +451,13 @@ fn create_user_lock(
     denial_cap: Duration,
     mut create: impl FnMut(&Path) -> std::io::Result<std::fs::File>,
 ) -> Result<std::fs::File> {
-    // A denied create is not waited for yet: neither of these is read.
-    let _ = (windows, denial_cap);
+    // When the current run of denied creates began.
+    let mut denied_since: Option<std::time::Instant> = None;
     loop {
         match create(path) {
             Ok(file) => return Ok(file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                denied_since = None;
                 let stale = std::fs::metadata(path)
                     .and_then(|m| m.modified())
                     .ok()
@@ -469,6 +472,17 @@ fn create_user_lock(
                         "user-assets: the lock at {} stayed held (2m)",
                         path.display()
                     ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // @cc:careful a denied create is waited for on Windows only, because a lock being
+            // removed answers it there (the Windows runner gave os error 5 under 16 contending
+            // launches of this lock). It never triggers the stale removal, and the cap keeps a
+            // real permission fault from waiting the whole 120 s.
+            Err(e) if windows && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let since = *denied_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= denial_cap || SystemTime::now() >= deadline {
+                    return Err(format!("user-assets: lock {}: {e}", path.display()));
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -1163,6 +1177,57 @@ mod tests {
             waited < TEST_WAIT / 2,
             "refused well before the deadline, waited {waited:?}"
         );
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings REQ-5: the lock wait ends before the cap
+    #[test]
+    fn user_lock_denied_to_the_deadline_refuses_with_the_error() {
+        let path = tempdir().join("bundle-assets.lock");
+        let start = std::time::Instant::now();
+        let deadline = SystemTime::now() + TEST_CAP;
+        let mut calls = 0;
+        // The cap is far longer than the wait, so only the deadline ends this one.
+        let refused = create_user_lock(&path, true, deadline, TEST_WAIT, |_| {
+            calls += 1;
+            Err(denied())
+        })
+        .expect_err("a denied create refuses when the wait ends");
+        assert!(
+            SystemTime::now() >= deadline,
+            "refused only when the wait ends"
+        );
+        assert!(start.elapsed() < TEST_WAIT / 2, "refused before the cap");
+        assert!(refused.contains(&os_error(&denied())), "{refused}");
+        assert!(
+            refused.contains(&path.display().to_string()),
+            "the refusal names the lock path: {refused}"
+        );
+        assert!(calls > 1, "the create is retried, calls = {calls}");
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings REQ-5: the cap counts denials in a row
+    #[test]
+    fn user_lock_denial_cap_starts_again_after_another_answer() {
+        let path = tempdir().join("bundle-assets.lock");
+        let start = std::time::Instant::now();
+        let deadline = SystemTime::now() + TEST_WAIT;
+        let mut calls = 0;
+        let mut denied_past_the_cap = false;
+        // Denied and "already exists" take turns, so no run of denials reaches the cap.
+        let taken = create_user_lock(&path, true, deadline, TEST_CAP, |path| {
+            calls += 1;
+            if calls % 2 == 0 {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            if denied_past_the_cap {
+                return create_lock_file(path);
+            }
+            denied_past_the_cap = start.elapsed() >= TEST_CAP * 2;
+            Err(denied())
+        });
+        taken.expect("another answer starts the denial run again");
+        assert!(denied_past_the_cap, "denied past the cap, calls = {calls}");
+        assert!(path.exists(), "the lock is taken");
     }
 
     // SPEC-20261213-lock-delete-pending-siblings AC-3
