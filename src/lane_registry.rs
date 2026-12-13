@@ -1768,11 +1768,29 @@ pub fn register_with(
     // BOARD 03 (가), SPEC-20261120-launcher-liveness REQ-1: the host session id rides along
     // as one more field under schema version 1 — an older binary that ignores unknown keys
     // still reads the entry — and a renewal by the same instance keeps the session id of the
-    // first registration (the host id does not change with the renewing process).
+    // entry, unless the lane's own restarted session proves it continues the lane (`follows`
+    // below).
     let renewed = previous == "same_instance";
+    // SPEC-20261213-lane-renewal-follows-host-session REQ-2, REQ-4 to REQ-6: a lane whose host
+    // session id changed (a restart, a resume) renews with its instance from its own worktree.
+    // With the proof `--continue` accepts (the caller has an id, differs from the entry's, and
+    // runs in the entry's worktree or one of the lane's held cards) the entry follows to the
+    // caller's id; any other renewal, and every leader entry, keeps the id it names.
+    let follows = renewed
+        && !(leader || live_leader)
+        && current.as_ref().is_some_and(|cur| {
+            continue_proof(
+                cur,
+                own.as_deref(),
+                running_worktree.as_deref(),
+                in_a_card_worktree(cur),
+            )
+            .is_ok()
+        });
     // A leader entry written before the id was recorded gets the renewing session's id.
     let session = match (&current, renewed) {
         (Some(cur), true) if leader || live_leader => cur.session.clone().or_else(|| own.clone()),
+        (Some(_), true) if follows => own.clone(),
         (Some(cur), true) => cur.session.clone(),
         _ => own.clone(),
     };
@@ -1799,7 +1817,7 @@ pub fn register_with(
     // registration starts a new one.
     let mut previous_sessions: Vec<String> = Vec::new();
     if let Some(cur) = &current {
-        if previous == "other_session" {
+        if previous == "other_session" || follows {
             previous_sessions.extend(cur.session.clone());
             previous_sessions.extend(cur.previous_sessions.iter().cloned());
         } else if renewed || (own.is_some() && cur.session == own) {
@@ -1834,7 +1852,10 @@ pub fn register_with(
     // the name when the session has no usable id (`own` is well formed, so a `-` id is the one
     // shape `valid_name` still refuses).
     let key = own.as_deref().filter(|id| valid_name(id)).unwrap_or(name);
-    let file = match (renewed, held) {
+    // An entry that follows its lane to a new host id moves to the file of that id and the old
+    // file is removed, as a continuation does: the readers accept a file named by the entry's
+    // name or by its `session`, and `previous` stays the answer `renewed`.
+    let file = match (renewed && !follows, held) {
         (true, Some(h)) => h.file.clone(),
         _ => dir.join(format!("{key}.json")),
     };
