@@ -1,27 +1,34 @@
 //! `moai card next` and `moai card list` on a ledger of the size a real project reaches
 //! (SPEC-20261126-card-next-speed): about 500 cards, 15,000 events and 9,000 notes.
 //!
-//! - The two commands answer within a generous time cap (the best of three runs, so a loaded
-//!   runner does not fail the test), and `card next` starts a number of git processes that does
-//!   not grow with the number of cards.
+//! - The two commands do a bounded amount of SQLite work, and neither starts a number of git
+//!   processes that grows with the number of cards. The work is counted in SQLite VM instructions
+//!   (the library entry points run in this process), which the load of the machine does not move:
+//!   nothing here that a gate runs reads a wall clock.
+//! - An ignored test, which no gate runs, prints the wall-clock times for a person to read.
 //! - The answer is the same with and without the `event_card_kind` index (an earlier ledger file).
 //! - The batched head check gives the verdict of the per-head check.
 //!
-//! Every command runs against a temporary HOME and a temporary git repository; the real home
-//! state is not read or written.
+//! The ledger and the repository are temporary and every call is given a temporary HOME; the real
+//! moai home state is not read or written.
 #![cfg(unix)]
 
 use crate::common;
 
 use common::home::TempHome;
 use moai_cli::card::landed::{contained, contained_many, Containment};
+use moai_cli::card::{command, work};
 use moai_cli::ledger;
-use rusqlite::{params, Connection};
+use rusqlite::auto_extension::register_auto_extension;
+use rusqlite::{ffi, params, Connection};
 use serde_json::{json, Value};
+use std::cell::Cell;
+use std::ffi::{c_char, c_int, c_void};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
@@ -29,15 +36,52 @@ const SESSION: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const CARDS: i64 = 500;
 const EVENTS: i64 = 15_000;
 const NOTES: i64 = 9_000;
-/// The time cap of one command, in seconds, on a ledger of this size: the best of three runs of
-/// the unoptimized test build (its SQLite is built without optimization) on a loaded runner,
-/// where a git process alone takes 20 to 60 ms. A release build on the same ledger needs a
-/// fraction of it; the old shape (a table scan per card, a git process per card) needed several
-/// times more. The number of git processes below is the load-independent guard.
-const CAP_SECONDS: f64 = 1.0;
-/// The most git processes `card next` may start on this ledger. The count is the fixed cost of
-/// the identity, the tip and the batched head check; one process per card would be about 400.
+/// The most SQLite VM instructions `card next` may run on this ledger; 285,494 measured. A read
+/// of the 15,000 events once per card is at least one instruction a row, 7.5 million for 500
+/// cards, so a cap of about twice the measured value still fails on a scan per card.
+const NEXT_VM_STEP_CAP: u64 = 600_000;
+/// The same for `card list`; 193,426 measured.
+const LIST_VM_STEP_CAP: u64 = 400_000;
+/// The most git processes `card next` or `card list` may start on this ledger, the identity
+/// resolver's included. The count is the fixed cost of the identity, the tip and the batched head
+/// check; one process per card would be hundreds.
 const GIT_PROCESS_CAP: usize = 24;
+
+thread_local! {
+    /// The SQLite VM instructions this thread has run on connections opened after
+    /// [`counting_vm_steps`] installed the counter. Tests side by side each have their own.
+    static VM_STEPS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// The progress handler: SQLite calls it once per VM instruction; 0 lets the statement go on.
+unsafe extern "C" fn count_one_step(_: *mut c_void) -> c_int {
+    VM_STEPS.set(VM_STEPS.get() + 1);
+    0
+}
+
+/// The auto extension SQLite runs for every new connection of this process.
+unsafe extern "C" fn install_step_counter(
+    db: *mut ffi::sqlite3,
+    _: *mut *mut c_char,
+    _: *const ffi::sqlite3_api_routines,
+) -> c_int {
+    // SAFETY: `db` is the connection SQLite is opening, and the handler takes no argument.
+    unsafe { ffi::sqlite3_progress_handler(db, 1, Some(count_one_step), std::ptr::null_mut()) };
+    ffi::SQLITE_OK
+}
+
+/// What `f` answers, and the SQLite VM instructions it ran on this thread. Work SQLite does
+/// without instructions (an unfiltered `count(*)`, the pages of a sort) is not counted.
+fn counting_vm_steps<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    static REGISTER: Once = Once::new();
+    REGISTER.call_once(|| {
+        // SAFETY: the extension opens no database and leaves the list of extensions alone.
+        unsafe { register_auto_extension(install_step_counter) }.expect("register the counter");
+    });
+    let before = VM_STEPS.get();
+    let out = f();
+    (out, VM_STEPS.get() - before)
+}
 
 const MFLOW_PROFILE: &[u8] = b"{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \"hosts\": [\"claude\"], \"work_flow\": {\"flow\": \"m-flow\", \"integration_branch\": \"integ\"}}";
 
@@ -212,9 +256,9 @@ impl World {
             .unwrap()
     }
 
-    /// One `card next` with the counting program also first on `PATH`, where the identity
+    /// One `card <verb>` with the counting program also first on `PATH`, where the identity
     /// resolver finds git; the arguments of every git process, one per line.
-    fn next_counting_every_git(&self) -> String {
+    fn counting_every_git(&self, verb: &str) -> String {
         let shim = self.home.path().join("shim");
         fs::create_dir_all(&shim).unwrap();
         fs::copy(&self.counter, shim.join("git")).unwrap();
@@ -224,7 +268,7 @@ impl World {
         let _ = fs::remove_file(&self.log);
         let out = self
             .home
-            .command(&["card", "next", &self.p])
+            .command(&["card", verb, &self.p])
             .env("PATH", path)
             .env("MOAI_GIT_BIN", &self.counter)
             .env("GIT_COUNT_REAL", &self.git_bin)
@@ -238,30 +282,24 @@ impl World {
             "{}",
             String::from_utf8_lossy(&out.stdout)
         );
-        fs::read_to_string(&self.log).unwrap()
+        // A command that starts no git leaves no log.
+        match fs::read_to_string(&self.log) {
+            Ok(log) => log,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => panic!("the git count log: {e}"),
+        }
     }
 
-    /// One `moai card <args> <project>` run: the answer and how long it took.
+    /// One `moai card <args> <project>` run: the answer and how long it took. Git runs directly,
+    /// without the counting wrapper (one more process per git command).
     fn run(&self, args: &[&str]) -> (Value, Duration) {
-        self.run_with(args, true)
-    }
-
-    /// [`World::run`]; with `counted` false git runs directly, without the counting wrapper
-    /// (one more process per git command), so a timing is not slowed by the count.
-    fn run_with(&self, args: &[&str], counted: bool) -> (Value, Duration) {
         let mut all = vec!["card"];
         all.extend_from_slice(args);
         all.push(&self.p);
         let mut cmd = self.home.command(&all);
-        if counted {
-            cmd.env("MOAI_GIT_BIN", &self.counter)
-                .env("GIT_COUNT_REAL", &self.git_bin)
-                .env("GIT_COUNT_LOG", &self.log);
-        } else {
-            cmd.env("MOAI_GIT_BIN", &self.git_bin);
-        }
-        cmd.env(SESSION_VAR, SESSION).stdin(Stdio::null());
-        let _ = fs::remove_file(&self.log);
+        cmd.env("MOAI_GIT_BIN", &self.git_bin)
+            .env(SESSION_VAR, SESSION)
+            .stdin(Stdio::null());
         let start = Instant::now();
         let out = cmd.output().expect("run moai");
         let took = start.elapsed();
@@ -276,21 +314,11 @@ impl World {
         (v["result"].clone(), took)
     }
 
-    /// The git processes the last [`World::run`] started.
-    fn git_processes(&self) -> usize {
-        fs::read_to_string(&self.log)
-            .map(|s| s.lines().count())
-            .unwrap_or(0)
-    }
-
-    /// The best time of three runs, and the answer of the last.
-    fn best_of_three(&self, args: &[&str]) -> (Value, f64, usize) {
-        let (answer, _) = self.run(args);
-        let processes = self.git_processes();
-        let best = (0..3)
-            .map(|_| self.run_with(args, false).1.as_secs_f64())
-            .fold(f64::MAX, f64::min);
-        (answer, best, processes)
+    /// The best time of three runs, in seconds.
+    fn best_of_three(&self, args: &[&str]) -> f64 {
+        (0..3)
+            .map(|_| self.run(args).1.as_secs_f64())
+            .fold(f64::MAX, f64::min)
     }
 }
 
@@ -313,19 +341,41 @@ fn card_next_and_card_list_answer_a_real_sized_ledger_within_the_cap() {
     let w = World::new();
     w.seed();
     assert!(w.has_event_index(), "a new ledger has the index");
-    let (next, next_s, git_processes) = w.best_of_three(&["next"]);
-    let (list, list_s, _) = w.best_of_three(&["list"]);
+    for verb in ["next", "list"] {
+        let started = w.counting_every_git(verb).lines().count();
+        // `card next` does ask git: none there would mean the counter saw nothing.
+        assert!(started > 0 || verb == "list", "card {verb}: no git counted");
+        assert!(
+            started <= GIT_PROCESS_CAP,
+            "card {verb} started {started} git processes for {CARDS} cards, cap {GIT_PROCESS_CAP}"
+        );
+    }
+    let (next_cli, _) = w.run(&["next"]);
+    let (list_cli, _) = w.run(&["list"]);
+
+    // The work of the same two commands, run here through the entry points the CLI calls.
+    let next_here = || work::next(&w.project, w.home.path(), Some(SESSION)).unwrap();
+    let list_here = || command::list(&w.project, w.home.path(), None).unwrap();
+    let (next, next_steps) = counting_vm_steps(next_here);
+    let (list, list_steps) = counting_vm_steps(list_here);
+    eprintln!("VM instructions: card next {next_steps}, card list {list_steps}");
+    assert_eq!(stable(&next), stable(&next_cli), "card next measured");
+    assert_eq!(stable(&list), stable(&list_cli), "card list measured");
+    // A counter nothing feeds cannot pass: each command reads every card.
     assert!(
-        next_s <= CAP_SECONDS,
-        "card next took {next_s:.3} s, cap {CAP_SECONDS} s"
+        next_steps >= CARDS as u64 && list_steps >= CARDS as u64,
+        "the counter missed the queries: card next {next_steps}, card list {list_steps}"
+    );
+    // A count of work, not of time: a second run gives the same numbers.
+    assert_eq!(counting_vm_steps(next_here).1, next_steps, "card next");
+    assert_eq!(counting_vm_steps(list_here).1, list_steps, "card list");
+    assert!(
+        next_steps <= NEXT_VM_STEP_CAP,
+        "card next ran {next_steps} VM instructions, cap {NEXT_VM_STEP_CAP}"
     );
     assert!(
-        list_s <= CAP_SECONDS,
-        "card list took {list_s:.3} s, cap {CAP_SECONDS} s"
-    );
-    assert!(
-        git_processes <= GIT_PROCESS_CAP,
-        "card next started {git_processes} git processes for {CARDS} cards, cap {GIT_PROCESS_CAP}"
+        list_steps <= LIST_VM_STEP_CAP,
+        "card list ran {list_steps} VM instructions, cap {LIST_VM_STEP_CAP}"
     );
     // The answers carry the cards: the proofs of landing took the inside heads out of `ready`.
     assert!(
@@ -337,13 +387,25 @@ fn card_next_and_card_list_answer_a_real_sized_ledger_within_the_cap() {
     assert!(listed > 0, "card list answered no card: {list}");
 }
 
+/// The wall-clock times on the same ledger, for a person to read: they move with the load of the
+/// machine, so no gate runs this and nothing here asserts on them.
+#[test]
+#[ignore = "timing, no gate runs it: cargo nextest run --offline --locked --test card --run-ignored ignored-only -E 'test(card_next_and_card_list_wall_clock_on_a_real_sized_ledger)' --no-capture"]
+fn card_next_and_card_list_wall_clock_on_a_real_sized_ledger() {
+    let w = World::new();
+    w.seed();
+    let next = w.best_of_three(&["next"]);
+    let list = w.best_of_three(&["list"]);
+    println!("best of three: card next {next:.3} s, card list {list:.3} s");
+}
+
 #[test]
 fn card_next_asks_for_the_repository_identity_once() {
     let w = World::new();
     w.seed();
     // A session registry makes `card next` read the lanes, which names the project too.
     fs::create_dir_all(moai_cli::session::agent_seq_dir(&w.project).unwrap()).unwrap();
-    let log = w.next_counting_every_git();
+    let log = w.counting_every_git("next");
     let asked = log
         .lines()
         .filter(|l| l.contains("--is-bare-repository"))
