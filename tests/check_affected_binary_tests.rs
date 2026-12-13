@@ -754,6 +754,42 @@ fn a_source_change_in_a_scan_scope_selects_its_library_tests() {
     assert!(misses.is_empty(), "{misses:#?}");
 }
 
+// SPEC-20261213-landing-pipeline-waste AC-10
+#[test]
+#[cfg(unix)]
+fn a_new_or_deleted_src_card_file_selects_the_floor_walk() {
+    // The scan list is this repository's own, so that its entry is what plans the walk; the tree
+    // around it is a small one.
+    let table = "tools/repo_scans.json";
+    let repo = Repo::init();
+    let scans = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(table)).unwrap();
+    repo.put(table, &scans);
+    repo.put("src/card/fixture_old_part.rs", "// a\n");
+    repo.put("src/fixture_outside.rs", "// a\n");
+    repo.commit();
+
+    // The library filter of the card set. It must be a narrowed one: a whole library runs the walk
+    // without naming it, and would leave the range outside `src/card` nothing to leave out.
+    let narrowed = |range: &str| {
+        let card = repo.planned(range, &["--card"]);
+        assert_eq!(card["result"]["selection"], "card", "{card}");
+        let filter = test_filter(&card).expect("the card set narrows the library tests");
+        assert!(!whole_library(Some(&filter)), "{filter}");
+        filter
+    };
+
+    let added = narrowed(&repo.change(&["src/card/fixture_new_part.rs"]));
+    assert!(added.contains("card_floor_walk"), "added: {added}");
+
+    let base = git(repo.dir.path(), &["rev-parse", "HEAD"]);
+    fs::remove_file(repo.dir.path().join("src/card/fixture_old_part.rs")).unwrap();
+    let deleted = narrowed(&format!("{base}..{}", repo.commit()));
+    assert!(deleted.contains("card_floor_walk"), "deleted: {deleted}");
+
+    let outside = narrowed(&repo.change(&["src/fixture_outside.rs"]));
+    assert!(!outside.contains("card_floor_walk"), "outside: {outside}");
+}
+
 /// The command file stems that `src/help.rs` lists no command for.
 fn unlisted(stems: &BTreeSet<String>) -> Vec<&str> {
     let listed: BTreeSet<&str> = moai_cli::help::GROUPS

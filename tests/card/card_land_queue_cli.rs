@@ -409,6 +409,138 @@ fn the_queue_reads_only_the_project_it_is_given() {
     assert!(r["queued"].as_array().unwrap().is_empty(), "{r}");
 }
 
+// ---- SPEC-20261213-landing-pipeline-waste: a head a failed check dropped stays out -----------
+
+/// A check that logs its range and, where the checkout holds `notes/bad.md`, fails and names one
+/// failing test the way nextest does.
+const NAMED_RED_CHECK: &str = "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\nif [ -e notes/bad.md ]; then echo '  TRY 3 FAIL [   0.1s] moai::card shared::the_bad_one'; exit 3; fi\nexit 0\n";
+
+/// One card in review with a PASS of a head that adds `notes/<name>.md`.
+fn passed(w: &World, scope: &str, name: &str) -> (String, String) {
+    let card = w.review_card(scope);
+    let head = w.lane(&format!("notes/{name}.md"), "ok\n");
+    w.pass(&card, &head);
+    (card, head)
+}
+
+/// Two good heads and one the check drops for a named test: one real queue run lands the good
+/// ones and drops the bad one, which stays in review. Answers the dropped card and its head.
+fn drop_one_head(w: &World, check: &std::path::Path) -> (String, String) {
+    let good = [passed(w, "apps/g0/", "g0"), passed(w, "apps/g1/", "g1")];
+    let bad = passed(w, "apps/bad/", "bad");
+    let r = answer(&queue(w, Some(S_LEAD), &[], check));
+    assert_eq!(
+        names(&r["landed"]),
+        good.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert_eq!(names(&r["exceptions"]), vec![bad.0.clone()], "{r}");
+    assert_eq!(w.state(&bad.0), "review");
+    bad
+}
+
+/// The reason of the exception of `card`, or a panic that shows the answer.
+fn exception_of(r: &Value, card: &str) -> String {
+    r["exceptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["card"] == json!(card))
+        .map(|e| e["reason"].as_str().unwrap().to_string())
+        .unwrap_or_else(|| panic!("{card} is no exception in {r}"))
+}
+
+fn grouped(r: &Value, card: &str) -> bool {
+    r["groups"].as_array().unwrap().iter().any(|g| {
+        g["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c.as_str().unwrap().starts_with(&format!("{card}=")))
+    })
+}
+
+/// SPEC-20261213-landing-pipeline-waste AC-1 (REQ-1, REQ-5, REQ-6): a head that a failed check
+/// dropped for a named test is in no group of the next queue and is listed with `gate_red:` and
+/// the test; the other heads land as before and `--preflight` writes nothing.
+#[test]
+fn a_head_dropped_by_a_failed_check_is_not_queued_again() {
+    let w = World::new();
+    let check = w.script("check.sh", NAMED_RED_CHECK);
+    let (bad, bad_head) = drop_one_head(&w, &check);
+    let more = [passed(&w, "apps/m0/", "m0"), passed(&w, "apps/m1/", "m1")];
+
+    let before_events = events_in_ledger(&w);
+    let before_checks = w.ranges().len();
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    let reason = exception_of(&r, &bad);
+    assert!(reason.starts_with("gate_red:"), "{reason}");
+    assert!(reason.contains("shared::the_bad_one"), "{reason}");
+    assert!(!names(&r["queued"]).contains(&bad), "{r}");
+    assert!(!grouped(&r, &bad), "{r}");
+    assert_eq!(events_in_ledger(&w), before_events);
+    assert_eq!(w.ranges().len(), before_checks, "no check ran");
+
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(
+        names(&r["landed"]),
+        more.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    assert!(exception_of(&r, &bad).starts_with("gate_red:"), "{r}");
+    assert!(!grouped(&r, &bad), "{r}");
+    assert_eq!(
+        w.ranges().len(),
+        before_checks + 1,
+        "one check, for the two new heads: {:?}",
+        w.ranges()
+    );
+    assert_eq!(w.state(&bad), "review");
+    assert!(!w.is_ancestor(&bad_head, &w.integ()));
+}
+
+/// SPEC-20261213-landing-pipeline-waste AC-2 (REQ-7): a new head of a card whose earlier head was
+/// dropped is judged like any other head.
+#[test]
+fn a_new_head_of_a_gate_red_card_is_queued() {
+    let w = World::new();
+    let check = w.script("check.sh", NAMED_RED_CHECK);
+    let (bad, _) = drop_one_head(&w, &check);
+    let partner = passed(&w, "apps/p/", "p");
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert!(exception_of(&r, &bad).starts_with("gate_red:"), "{r}");
+
+    let fixed = w.lane("notes/fixed.md", "ok\n");
+    w.pass(&bad, &fixed);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert!(r["exceptions"].as_array().unwrap().is_empty(), "{r}");
+    let landed = names(&r["landed"]);
+    assert!(landed.contains(&bad) && landed.contains(&partner.0), "{r}");
+    assert!(w.is_ancestor(&fixed, &w.integ()));
+    assert_eq!(w.state(&bad), "done");
+}
+
+/// SPEC-20261213-landing-pipeline-waste AC-3 (REQ-2): a failed check that names no test records
+/// nothing, so the next queue asks the batch about the same head again.
+#[test]
+fn a_failure_that_names_no_test_is_not_remembered() {
+    let w = World::new();
+    // This check fails where the checkout holds `notes/poison.md` and prints no test.
+    let check = w.script("check.sh", CHECK);
+    let good = passed(&w, "apps/g0/", "g0");
+    let bad = passed(&w, "apps/bad/", "poison");
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(names(&r["landed"]), vec![good.0.clone()], "{r}");
+    assert!(exception_of(&r, &bad.0).starts_with("check_failed"), "{r}");
+    assert_eq!(w.gate_red_rows(), Vec::new());
+
+    passed(&w, "apps/m0/", "m0");
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert!(names(&r["queued"]).contains(&bad.0), "{r}");
+    assert!(grouped(&r, &bad.0), "{r}");
+    assert!(r["exceptions"].as_array().unwrap().is_empty(), "{r}");
+}
+
 // ---- REQ-11, REQ-12: a head of tier 0 or 1 on its READY note and its card-set check -----------
 
 /// A READY-class note of `card` for `head` that states `tier`.

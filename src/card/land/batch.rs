@@ -32,7 +32,9 @@
 //!    `target/land-batch/`; when its failing tests belong to the file one head changed
 //!    ([`check::suspect_of`]), the set without that head runs once, and a passing set lands and
 //!    drops the suspect. Otherwise a larger set is cut to its first half and that half runs on its
-//!    own. A passing half lands; the rest is checked again on the new tip.
+//!    own. A passing half lands; the rest is checked again on the new tip. A head dropped for
+//!    named failing tests is recorded ([`gate_red`], SPEC-20261213-landing-pipeline-waste), which
+//!    `card land-queue` reads and this command never does.
 //!
 //! Each head is judged by the landing itself (verdict, scans, stale tip): a refusal stops the
 //! batch at that head and the heads after it are reported as not run. A join candidate is landed
@@ -66,6 +68,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub(in crate::card::land) mod gate_red;
 mod triage;
 
 type Result<T> = std::result::Result<T, String>;
@@ -1553,6 +1556,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     // (SPEC-20261212-land-gate-ci REQ-8).
     let mut gate_left: Vec<String> = Vec::new();
     let mut checker = Checker::new(project, Some(home));
+    // The heads a failed check drops for named tests are remembered, so the next queue leaves
+    // them out (SPEC-20261213-landing-pipeline-waste REQ-1 to REQ-4).
+    let mut red_heads = gate_red::Recorder::new(project, home, req.session);
 
     'outer: while !pending.is_empty() {
         // The heads this round checks, in landing order, and the head left out of the set for the
@@ -1774,13 +1780,11 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         Some(folder) => format!("; its kept folder is {}", folder.display()),
                         None => String::new(),
                     };
-                    dropped.push(entry(
-                        &item,
-                        Some(&format!(
-                            "check_failed: the check exited {exit} on the join of this head \
-                             alone{kept}"
-                        )),
-                    ));
+                    let why = format!(
+                        "check_failed: the check exited {exit} on the join of this head alone{kept}"
+                    );
+                    red_heads.record(&item, &gate_red::head_failures(failure.as_deref()), &why);
+                    dropped.push(entry(&item, Some(&why)));
                     continue 'outer;
                 }
                 if let Some(cut) = aside.take() {
@@ -1814,6 +1818,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                             test: found.test,
                             file: found.file,
                             before,
+                            failures: gate_red::head_failures(failure.as_deref()),
                         });
                         continue;
                     }
@@ -1855,13 +1860,17 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 break 'outer;
                             }
                             triage::Outcome::Named { drops, record } => {
-                                if let Some(last_run) = runs.last_mut() {
-                                    last_run["triage"] = record;
-                                }
+                                let join_failures = gate_red::head_failures(Some(text));
                                 for (item, why) in drops {
+                                    let tests =
+                                        gate_red::probed(&record, &join_failures, &item.name);
+                                    red_heads.record(&item, &tests, &why);
                                     pending.retain(|p| p.name != item.name);
                                     set.retain(|s| s.name != item.name);
                                     dropped.push(entry(&item, Some(&why)));
+                                }
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
                                 }
                                 if set.is_empty() {
                                     continue 'outer;
@@ -1964,14 +1973,13 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             // submits it again gets that check.
             if let Some(cut) = aside.take() {
                 pending.retain(|p| p.name != cut.item.name);
-                dropped.push(entry(
-                    &cut.item,
-                    Some(&format!(
-                        "suspect_check_failed: the set failed on {} and passed without this \
-                         head, which changed {}",
-                        cut.test, cut.file
-                    )),
-                ));
+                let why = format!(
+                    "suspect_check_failed: the set failed on {} and passed without this head, \
+                     which changed {}",
+                    cut.test, cut.file
+                );
+                red_heads.record(&cut.item, &cut.failures, &why);
+                dropped.push(entry(&cut.item, Some(&why)));
             }
             continue 'outer;
         }
@@ -1999,6 +2007,8 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "landings_until_full": until_full,
         "writes": !landed_cards.is_empty(),
     });
+    // A gate_red record that could not be written is named (REQ-4).
+    red_heads.report(&mut answer);
     // A gate branch that could not be deleted is named (SPEC-20261212-land-gate-ci REQ-8).
     if !gate_left.is_empty() {
         answer["left"] = json!(gate_left);
@@ -2305,6 +2315,8 @@ struct Cut {
     test: String,
     file: String,
     before: Vec<Item>,
+    /// The head failures of the failed run the suspect was named from.
+    failures: Vec<String>,
 }
 
 /// The first head of `cands` that the landing would refuse, with its reason, judged with the
