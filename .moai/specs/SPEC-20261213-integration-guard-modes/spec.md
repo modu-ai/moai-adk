@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-integration-guard-modes
 title: "통합 브랜치 보호 훅에 enforce·warn·allow 모드 더하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질문, 추천값으로 승인, 2026-12-13 19:58 KST; 리더 USER-DECISION 노트 15019, 결정 로그 311행)", digest: "sha256:1f12834581d48e1e5615cebcc0ba0bd5b9454ed6879d27e03073aa73bb5f68d6"}
 ---
 
 # 통합 브랜치 보호 훅에 enforce·warn·allow 모드 더하기
