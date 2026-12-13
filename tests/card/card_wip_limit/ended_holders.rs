@@ -424,10 +424,12 @@ fn ac1_the_printed_finish_and_reclaim_rules_hold_while_the_lease_runs() {
     let next = text(&entry(&got, &landed)["next"], "next");
     let printed = next.split(';').next().unwrap();
     assert!(printed.starts_with("moai card finish "), "{next}");
+    // The placeholder is one a shell refuses, so a pasted command records no evidence by itself.
+    assert!(printed.contains("--met 1=<ref>"), "{next}");
     let finish: Vec<String> = printed
         .split_whitespace()
         .skip(2)
-        .map(|a| a.replace("1=REF", "1=checked"))
+        .map(|a| a.replace("1=<ref>", "1=checked"))
         .collect();
     let as_lane: Vec<&str> = finish
         .iter()
@@ -833,6 +835,186 @@ fn ac5_a_landed_card_without_a_reservation_is_listed_as_released() {
     assert_eq!(seen[&4].2, "unstated", "{e}");
 }
 
+/// A landed card in review with the criteria `one` and `two` not yet met, whose PASS by the
+/// reviewer session 7 holds `held` open.
+fn held_and_landed(w: &World, r: &Repo, held: &[&str]) -> String {
+    let added = result(&w.card(
+        None,
+        &[
+            "add",
+            "--title",
+            "t",
+            "--scope",
+            &format!("src/held-{}/", held.len()),
+            "--ac",
+            "one",
+            "--ac",
+            "two",
+        ],
+    ));
+    let card = added["name"].as_str().unwrap().to_string();
+    result(&w.card(None, &["ready", &card]));
+    result(&w.take(&sid(1), &card));
+    hand_back(w, &card, &r.landed);
+    lane_step(w, "review", &card, "1");
+    let mut args = vec![
+        "verdict",
+        &card,
+        "--head",
+        &r.landed,
+        "--base",
+        &r.base,
+        "--verdict",
+        "pass",
+        "--tier",
+        "1",
+        "--evidence",
+        "read the diff",
+        "--receipt-head",
+        &r.landed,
+        "--receipt-step",
+        "test=0",
+    ];
+    for seq in held {
+        args.extend_from_slice(&["--open", seq]);
+    }
+    result(&w.card(Some(&sid(7)), &args));
+    card
+}
+
+/// AC-5 (REQ-9, REQ-19): the printed finish names no criterion a reviewer holds, and the text
+/// names that reviewer. Running it records the landing and closes nothing.
+#[test]
+fn ac5_a_held_criterion_is_left_out_of_the_printed_finish() {
+    let (w, r) = lane_world(true);
+    let card = held_and_landed(&w, &r, &["1"]);
+    launcher_left_behind(&w, "agent-1");
+
+    let got = report(&w);
+    let e = entry(&got, &card);
+    assert_eq!(e["kind"], json!("landed_open"), "{e}");
+    let next = text(&e["next"], "next");
+    let printed = next.split(';').next().unwrap();
+    assert!(printed.starts_with("moai card finish "), "{next}");
+    assert!(printed.contains("--met 2=<ref>"), "{next}");
+    assert!(!next.contains("--met 1="), "{next}");
+    assert!(
+        next.contains("waiting for that reviewer's newer PASS of the head which omits it"),
+        "{next}"
+    );
+    assert!(
+        next.contains(&format!("criterion 1 held by {}", sid(7))),
+        "{next}"
+    );
+    assert!(
+        next.contains("closes nothing and marks no criterion met"),
+        "{next}"
+    );
+
+    // The command as printed, with the evidence filled in: the hold is not closed over.
+    let finish: Vec<String> = printed
+        .split_whitespace()
+        .skip(2)
+        .map(|a| a.replace("<ref>", "checked"))
+        .collect();
+    let finish: Vec<&str> = finish.iter().map(String::as_str).collect();
+    let done = result(&w.card(Some(&sid(9)), &finish));
+    assert_eq!(done["closed"], json!(false), "{done}");
+    let after = report(&w);
+    let open = entry(&after, &card)["evidence"]["open_criteria"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no open criteria: {after}"));
+    let seqs: Vec<i64> = open.iter().map(|c| c["seq"].as_i64().unwrap()).collect();
+    assert_eq!(seqs, [1, 2], "{after}");
+}
+
+/// AC-5 (REQ-9, REQ-19): with every open criterion held there is no finish to run.
+#[test]
+fn ac5_a_card_with_every_open_criterion_held_prints_no_finish() {
+    let (w, r) = lane_world(true);
+    let card = held_and_landed(&w, &r, &["1", "2"]);
+    launcher_left_behind(&w, "agent-1");
+    long_lease(&w, &card);
+
+    let got = report(&w);
+    let e = entry(&got, &card);
+    assert_eq!(e["kind"], json!("landed_open"), "{e}");
+    let next = text(&e["next"], "next");
+    assert!(!next.contains("card finish"), "{next}");
+    assert!(!next.contains("--met"), "{next}");
+    for seq in [1, 2] {
+        assert!(
+            next.contains(&format!("criterion {seq} held by {}", sid(7))),
+            "{next}"
+        );
+    }
+    assert!(
+        next.contains("waiting for that reviewer's newer PASS of the head which omits it"),
+        "{next}"
+    );
+}
+
+/// The holder, session 1, marks criterion `seq` of `card` met, which a verdict does not stop.
+fn mark_met(w: &World, card: &str, seq: &str) {
+    result(&w.card(
+        Some(&sid(1)),
+        &[
+            "criterion",
+            card,
+            seq,
+            "--generation",
+            "1",
+            "--met",
+            "--evidence",
+            "checked",
+        ],
+    ));
+}
+
+/// The next step of a landed card that a finish would close over the hold of session 7 on
+/// criterion 1: no command, and the reviewer named.
+#[track_caller]
+fn assert_waits_without_a_command(got: &Value, card: &str) {
+    let e = entry(got, card);
+    assert_eq!(e["kind"], json!("landed_open"), "{e}");
+    let next = text(&e["next"], "next");
+    assert!(!next.contains("card finish"), "{next}");
+    assert!(!next.contains("--met"), "{next}");
+    assert!(
+        next.contains(&format!("criterion 1 held by {}, marked met", sid(7))),
+        "{next}"
+    );
+    assert!(
+        next.contains("waiting for that reviewer's newer PASS of the head which omits it"),
+        "{next}"
+    );
+}
+
+/// AC-5 (REQ-9, REQ-19): a held criterion already marked met is not an open one, so a finish of
+/// the other criteria would close the card over the reviewer: no command is printed.
+#[test]
+fn ac5_a_held_criterion_marked_met_prints_no_finish() {
+    let (w, r) = lane_world(true);
+    let card = held_and_landed(&w, &r, &["1"]);
+    mark_met(&w, &card, "1");
+    launcher_left_behind(&w, "agent-1");
+
+    assert_waits_without_a_command(&report(&w), &card);
+}
+
+/// AC-5 (REQ-9, REQ-19): the same with no criterion left open, where the finish would need no
+/// evidence at all.
+#[test]
+fn ac5_a_held_card_with_no_open_criterion_prints_no_finish() {
+    let (w, r) = lane_world(true);
+    let card = held_and_landed(&w, &r, &["1"]);
+    mark_met(&w, &card, "1");
+    mark_met(&w, &card, "2");
+    launcher_left_behind(&w, "agent-1");
+
+    assert_waits_without_a_command(&report(&w), &card);
+}
+
 /// AC-6 (REQ-11, REQ-12): a passed head outside the tip is split by the read-only merge judgment:
 /// a clean merge stays `pass_unlanded`, a conflict is `needs_rejoin`, and a merge git cannot judge
 /// stays `pass_unlanded` with git's reason. A branch that moved past the head is said.
@@ -948,6 +1130,11 @@ fn ac7_an_abandoned_card_reports_its_takeover_state() {
     assert_eq!(takeover(&branch)["state"], json!("blocked"), "{got}");
     assert!(
         text(&takeover(&branch)["reason"], "reason").contains("card/branch"),
+        "{got}"
+    );
+    assert!(
+        text(&entry(&got, &branch)["next"], "next")
+            .contains("never means deleting drafts or stashes or killing a process"),
         "{got}"
     );
     assert_eq!(takeover(&spent)["state"], json!("blocked"), "{got}");

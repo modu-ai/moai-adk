@@ -86,7 +86,7 @@
       }
     },
     "references/flows/ended-holders.md": {
-      "sha256": "3efed717329c214959f216517fd6a0d371d83f59594396f9bcc198a91d343427",
+      "sha256": "fb174d10ec4ad7053ebcf60cf4758a3cb50e1863a3e929140f62dd60319fc255",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-ended-holders",

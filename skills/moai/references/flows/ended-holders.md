@@ -22,9 +22,11 @@ Ask the user only before a card is discarded (`moai card withdraw`) or released 
 
 ## Finishing a `landed_open` card
 
-The answer lists each open criterion with its number, text, verify line and what it waits for: `verdict_hold(<reviewer>)` a verdict holds it open, `audit_note(<ref>)` a note may already show it, `verify_command` its command has to run, `unstated` nothing is recorded. Get the evidence of each one; a criterion without evidence stays open, and so does the card.
+The answer lists each open criterion with its number, text, verify line and what it waits for: `verdict_hold(<reviewer>)` a verdict holds it open, `audit_note(<ref>)` a note may already show it, `verify_command` its command has to run, `unstated` nothing is recorded. Get the evidence of each one that is not held; a criterion without evidence stays open, and so does the card.
 
-When every open criterion has evidence, run `moai card finish <card> --head <landed head> --met <N>=<evidence> --by leader` with the landed head and one `--met` per open criterion. `card finish` with `--met` also runs the landing's verdict check, so a card that fails it at that head stays open.
+A `verdict_hold(<reviewer>)` criterion is never put in `--met`, whatever evidence there is: only that reviewer's newer PASS of the head which omits it frees it. While one is held, the card waits for that reviewer. A `card finish` that names only the other criteria records the landing, closes nothing and marks none of them met; when every open criterion is held, run no `card finish`. A held criterion already marked met means no `card finish` until that reviewer's newer PASS: it no longer counts as open, so the card could close over the hold. The answer's next step names it.
+
+When every open criterion has evidence and none is held, run `moai card finish <card> --head <landed head> --met <N>=<evidence> --by leader` with the landed head and one `--met` per open criterion. `card finish` with `--met` also runs the landing's verdict check, so the card stays open when that check refuses its head. `card finish` does not check holds: given every open number, held ones included, it closes the card over the reviewer.
 
 While the holder's lease runs, the leader's `card finish` of a `review` card whose `--head` git shows inside the integration branch still passes, and another session is refused. While it runs, `card reclaim` works only when the holder is proven gone, and withdrawing a criterion needs a reservation of your own.
 
@@ -39,4 +41,4 @@ A lane continues the work, never the leader. The answer names one state:
 | `reclaimable` | the takeover checks pass now | Dispatch the card to a lane, which runs `moai card reclaim <card> --generation <g> --by <lane> --reason <what was found>`; the reclaim checks again. |
 | `rescue_first` | the worktree holds uncommitted work | Run `moai card rescue <card> --generation <g> --by leader --reason <why>`, which commits that work, then dispatch as above. |
 | `worktree_gone` | the recorded worktree folder is gone | Dispatch it; the lane reclaims it and makes a new worktree of the branch. |
-| `blocked` | a check stops a takeover | Clear the cause the answer names, then read the state again in the next round. |
+| `blocked` | a check stops a takeover | Clear the cause the answer names, then read the state again in the next round. Clearing it never means deleting drafts or stashes or killing a process. |

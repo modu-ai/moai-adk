@@ -472,30 +472,78 @@ impl Judge<'_> {
                 .as_ref()
                 .map(|_| " --head <landed commit>".to_string()),
         };
-        let mut next = format!("moai card finish {}", card.name());
-        next.push_str(head_option.as_deref().unwrap_or(""));
-        for seq in &seqs {
-            next.push_str(&format!(" --met {seq}=REF"));
-        }
-        next.push_str(" --by leader");
-        if let Some(until) = wait_until {
-            // What `ledger::workflow::finish` and `ledger::reservation::reclaim` allow while a
-            // lease runs: the leader's finish of a head git proves, not one by a merged pull
-            // request link; a reclaim only with the early proof that the holder is gone.
-            let finish = match head_option {
-                Some(_) => {
-                    "The leader's `card finish` of a head that git shows inside the integration \
-                     branch passes that lease, so finishing needs no reclaim"
+        // @cc:careful `card finish` checks no hold, so a held number is never printed for it:
+        // only that reviewer's newer PASS of the head without it frees the criterion. A held
+        // one already marked met is not open to finish, which can then close over the hold.
+        let unheld: Vec<i64> = seqs
+            .iter()
+            .copied()
+            .filter(|seq| !holds.iter().any(|h| h.seq == *seq))
+            .collect();
+        let held_met = holds.iter().any(|h| !seqs.contains(&h.seq));
+        let held_by: Vec<String> = holds
+            .iter()
+            .map(|h| {
+                let met = if seqs.contains(&h.seq) {
+                    ""
+                } else {
+                    ", marked met"
+                };
+                format!("criterion {} held by {}{met}", h.seq, h.reviewer)
+            })
+            .collect();
+        let waiting = (!held_by.is_empty()).then(|| {
+            format!(
+                "waiting for that reviewer's newer PASS of the head which omits it: {}",
+                held_by.join(", ")
+            )
+        });
+        let next = match &waiting {
+            // No command is safe to run: a held criterion is marked met, or each open one is
+            // held.
+            Some(waiting) if held_met || unheld.is_empty() => {
+                format!("nothing closes this card yet, {waiting}")
+            }
+            _ => {
+                let mut next = format!("moai card finish {}", card.name());
+                next.push_str(head_option.as_deref().unwrap_or(""));
+                for seq in &unheld {
+                    next.push_str(&format!(" --met {seq}=<ref>"));
                 }
-                None => "Until then `card finish` by a merged pull request link alone is refused",
-            };
-            next.push_str(&format!(
-                "; the holder's lease ends at {}. {finish}. Withdrawing a criterion needs a \
-                 reservation of your own: `moai card reclaim` can give another session one from \
-                 then, and before then only when the holder is proven gone",
-                crate::forge::policy::format_utc(until)
-            ));
-        }
+                next.push_str(" --by leader");
+                if let Some(waiting) = &waiting {
+                    // A finish that leaves a criterion out records the landing and nothing else.
+                    next.push_str(&format!(
+                        "; {waiting}. Until then this call records the landing, closes nothing \
+                         and marks no criterion met"
+                    ));
+                }
+                if let Some(until) = wait_until {
+                    // What `ledger::workflow::finish` and `ledger::reservation::reclaim` allow
+                    // while a lease runs: the leader's finish of a head git proves, not one by a
+                    // merged pull request link; a reclaim only with the early proof that the
+                    // holder is gone.
+                    let finish = match head_option {
+                        Some(_) => {
+                            "The leader's `card finish` of a head that git shows inside the \
+                             integration branch passes that lease, so finishing needs no reclaim"
+                        }
+                        None => {
+                            "Until then `card finish` by a merged pull request link alone is \
+                             refused"
+                        }
+                    };
+                    next.push_str(&format!(
+                        "; the holder's lease ends at {}. {finish}. Withdrawing a criterion \
+                         needs a reservation of your own: `moai card reclaim` can give another \
+                         session one from then, and before then only when the holder is proven \
+                         gone",
+                        crate::forge::policy::format_utc(until)
+                    ));
+                }
+                next
+            }
+        };
         let evidence = json!({
             "head": head, "how": landing.how, "keep_open": landing.keep_open,
             "open_criteria": criteria, "wait_until": wait_until,
@@ -634,7 +682,10 @@ impl Judge<'_> {
                 "dispatch it to a lane, which runs `{reclaim}` and makes a new worktree of the \
                  branch"
             ),
-            _ => format!("clear the block first: {reason}"),
+            _ => format!(
+                "clear the block first: {reason}; clearing it never means deleting drafts or \
+                 stashes or killing a process"
+            ),
         };
         let evidence = json!({
             "worktree": worktree, "branch": branch, "branch_head": branch_head,

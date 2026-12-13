@@ -472,10 +472,21 @@ fn ended_holders_reference_asks_the_user_only_before_discard_or_release() {
 /// `--met` per open criterion, and says what a running lease allows.
 #[test]
 fn ended_holders_reference_finishes_with_the_head_and_one_met_per_open_criterion() {
-    ended_has("When every open criterion has evidence, run `moai card finish <card> --head <landed head> --met <N>=<evidence> --by leader` with the landed head and one `--met` per open criterion.");
+    ended_has("When every open criterion has evidence and none is held, run `moai card finish <card> --head <landed head> --met <N>=<evidence> --by leader` with the landed head and one `--met` per open criterion.");
     ended_has("`card finish` with `--met` also runs the landing's verdict check");
     ended_has("While the holder's lease runs, the leader's `card finish` of a `review` card whose `--head` git shows inside the integration branch still passes, and another session is refused.");
     ended_has("While it runs, `card reclaim` works only when the holder is proven gone, and withdrawing a criterion needs a reservation of your own.");
+}
+
+/// SPEC-20261213-ended-holder-cards AC-10 (REQ-19): a criterion a reviewer holds is never given
+/// to `card finish`, which checks no hold, and clearing a blocked takeover destroys nothing.
+#[test]
+fn ended_holders_reference_never_finishes_a_held_criterion() {
+    ended_has("A `verdict_hold(<reviewer>)` criterion is never put in `--met`, whatever evidence there is: only that reviewer's newer PASS of the head which omits it frees it.");
+    ended_has("when every open criterion is held, run no `card finish`.");
+    ended_has("A held criterion already marked met means no `card finish` until that reviewer's newer PASS");
+    ended_has("`card finish` does not check holds: given every open number, held ones included, it closes the card over the reviewer.");
+    ended_has("Clearing it never means deleting drafts or stashes or killing a process.");
 }
 
 /// SPEC-20261213-ended-holder-cards AC-10 (REQ-20): a criterion that waits for a release closes
