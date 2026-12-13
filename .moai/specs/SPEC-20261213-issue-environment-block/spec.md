@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-issue-environment-block
 title: "이슈 초안과 버그 양식에 원인 찾기용 환경 블록 넣기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질문, 추천값으로 승인·환경 붙여넣기 칸 선택, 2026-12-13 23:29 KST; 리더 USER-DECISION 노트 15090, 결정 로그 325행)", digest: "sha256:c32de8979919a4b33bdd16d1cba9782dcd9abf551a6901fa618b0ebcb23a0613"}
 ---
 
 # 이슈 초안과 버그 양식에 원인 찾기용 환경 블록 넣기
