@@ -380,6 +380,8 @@ impl Drop for UserLock {
 
 const LOCK_WAIT: Duration = Duration::from_secs(120);
 const LOCK_STALE: Duration = Duration::from_secs(30 * 60);
+/// How long a create of the lock may stay denied in a row on Windows (D-2).
+const LOCK_DENIAL_CAP: Duration = Duration::from_secs(2);
 
 fn flock_exclusive(path: &Path, deadline: SystemTime) -> Result<std::fs::File> {
     let file = std::fs::OpenOptions::new()
@@ -418,47 +420,77 @@ pub fn acquire_user_lock(home: &Path) -> Result<UserLock> {
     let deadline = SystemTime::now() + LOCK_WAIT;
     let guard = flock_exclusive(&guard_path(home), deadline)?;
     let token = format!("pid={}-{}", std::process::id(), now_rfc3339_nanos());
-    let outcome = loop {
-        match std::fs::OpenOptions::new()
+    let outcome = create_user_lock(&path, cfg!(windows), deadline, LOCK_DENIAL_CAP, |path| {
+        std::fs::OpenOptions::new()
             .create_new(true)
             .write(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                writeln!(
-                    file,
-                    "pid={} token={token} acquired={}",
-                    std::process::id(),
-                    now_rfc3339()
-                )
-                .ok();
-                break Ok(());
-            }
+            .open(path)
+    })
+    .map(|mut file| {
+        writeln!(
+            file,
+            "pid={} token={token} acquired={}",
+            std::process::id(),
+            now_rfc3339()
+        )
+        .ok();
+    });
+    drop(guard);
+    outcome.map(|_| UserLock { path, token })
+}
+
+/// Creates the lock file at `path` with `create`, retrying while the file exists until
+/// `deadline` and removing a stale one. On Windows a denied create is retried too, without
+/// the stale removal, and refused once the creates have been denied for `denial_cap` in a
+/// row or `deadline` has passed. Every other error refuses at once. The host, the denial cap
+/// and the create call are given, so a test reaches the answers of either host.
+fn create_user_lock(
+    path: &Path,
+    windows: bool,
+    deadline: SystemTime,
+    denial_cap: Duration,
+    mut create: impl FnMut(&Path) -> std::io::Result<std::fs::File>,
+) -> Result<std::fs::File> {
+    // When the current run of denied creates began.
+    let mut denied_since: Option<std::time::Instant> = None;
+    loop {
+        match create(path) {
+            Ok(file) => return Ok(file),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = std::fs::metadata(&path)
+                denied_since = None;
+                let stale = std::fs::metadata(path)
                     .and_then(|m| m.modified())
                     .ok()
                     .and_then(|modified| SystemTime::now().duration_since(modified).ok())
                     .is_some_and(|age| age > LOCK_STALE);
                 if stale {
-                    let _ = std::fs::remove_file(&path);
+                    let _ = std::fs::remove_file(path);
                     continue;
                 }
                 if SystemTime::now() >= deadline {
-                    break Err(format!(
+                    return Err(format!(
                         "user-assets: the lock at {} stayed held (2m)",
                         path.display()
                     ));
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
+            // @cc:careful a denied create is waited for on Windows only, because a lock being
+            // removed answers it there (the Windows runner gave os error 5 under 16 contending
+            // launches of this lock). It never triggers the stale removal, and the cap keeps a
+            // real permission fault from waiting the whole 120 s.
+            Err(e) if windows && e.kind() == std::io::ErrorKind::PermissionDenied => {
+                let since = *denied_since.get_or_insert_with(std::time::Instant::now);
+                if since.elapsed() >= denial_cap || SystemTime::now() >= deadline {
+                    return Err(format!("user-assets: lock {}: {e}", path.display()));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Err(e) => {
-                break Err(format!("user-assets: lock {}: {e}", path.display()));
+                return Err(format!("user-assets: lock {}: {e}", path.display()));
             }
         }
-    };
-    drop(guard);
-    outcome.map(|_| UserLock { path, token })
+    }
 }
 
 /// The UTC RFC3339 second form (`2026-11-20T01:56:07Z`), the Go stamp.
@@ -1032,6 +1064,245 @@ mod tests {
         assert!(
             !journal_path(&home).exists(),
             "a successful run clears the journal"
+        );
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-7
+    #[test]
+    fn repeated_contention_never_refuses_the_user_lock() {
+        const LAUNCHES: usize = 8;
+        const ROUNDS: usize = 25;
+        let home = tempdir();
+        let start = std::sync::Barrier::new(LAUNCHES);
+        std::thread::scope(|scope| {
+            for _ in 0..LAUNCHES {
+                scope.spawn(|| {
+                    start.wait();
+                    for _ in 0..ROUNDS {
+                        let lock = acquire_user_lock(&home)
+                            .unwrap_or_else(|e| panic!("the user lock was refused: {e}"));
+                        // Held long enough that the next acquirer is spinning at the drop.
+                        std::thread::sleep(Duration::from_millis(2));
+                        drop(lock);
+                    }
+                });
+            }
+        });
+        assert!(!lock_path(&home).exists(), "no lock file is left behind");
+    }
+
+    /// The create error a host gives for permission denied: `ERROR_ACCESS_DENIED` on Windows,
+    /// `EACCES` elsewhere.
+    fn denied() -> std::io::Error {
+        let error = std::io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        error
+    }
+
+    /// The part of a refusal that carries the OS error number of `error`.
+    fn os_error(error: &std::io::Error) -> String {
+        format!("(os error {})", error.raw_os_error().unwrap())
+    }
+
+    /// The create call `acquire_user_lock` passes.
+    fn create_lock_file(path: &Path) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(path)
+    }
+
+    /// A lock file at `path` last written twice the stale age ago.
+    fn plant_stale_lock(path: &Path) {
+        std::fs::write(path, "an earlier holder\n").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - LOCK_STALE * 2)
+            .unwrap();
+    }
+
+    // The injected lock wait and denial cap: a test never waits `LOCK_WAIT`.
+    const TEST_WAIT: Duration = Duration::from_secs(10);
+    const TEST_CAP: Duration = Duration::from_millis(100);
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-1
+    #[test]
+    fn user_lock_waits_out_a_denied_create_on_windows() {
+        let path = tempdir().join("bundle-assets.lock");
+        let deadline = SystemTime::now() + TEST_WAIT;
+        let mut calls = 0;
+        let taken = create_user_lock(&path, true, deadline, LOCK_DENIAL_CAP, |path| {
+            calls += 1;
+            if calls <= 2 {
+                Err(denied())
+            } else {
+                create_lock_file(path)
+            }
+        });
+        taken.expect("a denied create is waited out");
+        assert_eq!(calls, 3);
+        assert!(path.exists(), "the lock is taken");
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-2
+    #[test]
+    fn user_lock_denied_past_the_cap_refuses_and_removes_nothing() {
+        let path = tempdir().join("bundle-assets.lock");
+        plant_stale_lock(&path);
+        let start = std::time::Instant::now();
+        let deadline = SystemTime::now() + TEST_WAIT;
+        let mut calls = 0;
+        let refused = create_user_lock(&path, true, deadline, TEST_CAP, |_| {
+            calls += 1;
+            Err(denied())
+        })
+        .expect_err("a create that stays denied refuses");
+        let waited = start.elapsed();
+        assert!(refused.contains(&os_error(&denied())), "{refused}");
+        assert!(
+            refused.contains(&path.display().to_string()),
+            "the refusal names the lock path: {refused}"
+        );
+        assert!(path.exists(), "the file at the lock path is left in place");
+        assert!(calls > 1, "the create is retried, calls = {calls}");
+        assert!(
+            waited >= TEST_CAP,
+            "refused only past the cap, waited {waited:?}"
+        );
+        assert!(
+            waited < TEST_WAIT / 2,
+            "refused well before the deadline, waited {waited:?}"
+        );
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings REQ-5: the lock wait ends before the cap
+    #[test]
+    fn user_lock_denied_to_the_deadline_refuses_with_the_error() {
+        let path = tempdir().join("bundle-assets.lock");
+        let start = std::time::Instant::now();
+        let deadline = SystemTime::now() + TEST_CAP;
+        let mut calls = 0;
+        // The cap is far longer than the wait, so only the deadline ends this one.
+        let refused = create_user_lock(&path, true, deadline, TEST_WAIT, |_| {
+            calls += 1;
+            Err(denied())
+        })
+        .expect_err("a denied create refuses when the wait ends");
+        assert!(
+            SystemTime::now() >= deadline,
+            "refused only when the wait ends"
+        );
+        assert!(start.elapsed() < TEST_WAIT / 2, "refused before the cap");
+        assert!(refused.contains(&os_error(&denied())), "{refused}");
+        assert!(
+            refused.contains(&path.display().to_string()),
+            "the refusal names the lock path: {refused}"
+        );
+        assert!(calls > 1, "the create is retried, calls = {calls}");
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings REQ-5: the cap counts denials in a row
+    #[test]
+    fn user_lock_denial_cap_starts_again_after_another_answer() {
+        let path = tempdir().join("bundle-assets.lock");
+        let start = std::time::Instant::now();
+        let deadline = SystemTime::now() + TEST_WAIT;
+        let mut calls = 0;
+        let mut denied_past_the_cap = false;
+        // Denied and "already exists" take turns, so no run of denials reaches the cap.
+        let taken = create_user_lock(&path, true, deadline, TEST_CAP, |path| {
+            calls += 1;
+            if calls % 2 == 0 {
+                return Err(std::io::ErrorKind::AlreadyExists.into());
+            }
+            if denied_past_the_cap {
+                return create_lock_file(path);
+            }
+            denied_past_the_cap = start.elapsed() >= TEST_CAP * 2;
+            Err(denied())
+        });
+        taken.expect("another answer starts the denial run again");
+        assert!(denied_past_the_cap, "denied past the cap, calls = {calls}");
+        assert!(path.exists(), "the lock is taken");
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-3
+    #[test]
+    fn user_lock_refuses_a_denied_create_at_once_off_windows() {
+        let path = tempdir().join("bundle-assets.lock");
+        let deadline = SystemTime::now() + TEST_WAIT;
+        let mut calls = 0;
+        let refused = create_user_lock(&path, false, deadline, TEST_CAP, |_| {
+            calls += 1;
+            Err(denied())
+        })
+        .expect_err("a denied create refuses off Windows");
+        assert_eq!(calls, 1);
+        assert!(refused.contains(&os_error(&denied())), "{refused}");
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-4
+    #[test]
+    fn user_lock_refuses_any_other_error_at_once() {
+        // "Path not found": `ERROR_PATH_NOT_FOUND` on Windows, `ENOENT` elsewhere.
+        let other = || std::io::Error::from_raw_os_error(if cfg!(windows) { 3 } else { 2 });
+        assert_eq!(other().kind(), std::io::ErrorKind::NotFound);
+        let path = tempdir().join("bundle-assets.lock");
+        let deadline = SystemTime::now() + TEST_WAIT;
+        let mut calls = 0;
+        let refused = create_user_lock(&path, true, deadline, TEST_CAP, |_| {
+            calls += 1;
+            Err(other())
+        })
+        .expect_err("any other create error refuses");
+        assert_eq!(calls, 1);
+        assert!(refused.contains(&os_error(&other())), "{refused}");
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-5
+    #[test]
+    fn user_lock_held_to_the_deadline_refuses_as_held() {
+        let path = tempdir().join("bundle-assets.lock");
+        std::fs::write(&path, "another holder\n").unwrap();
+        let deadline = SystemTime::now() + TEST_CAP;
+        let mut calls = 0;
+        let refused = create_user_lock(&path, true, deadline, LOCK_DENIAL_CAP, |path| {
+            calls += 1;
+            create_lock_file(path)
+        })
+        .expect_err("a held lock refuses when the wait ends");
+        assert!(
+            SystemTime::now() >= deadline,
+            "refused only when the wait ends"
+        );
+        assert!(refused.contains("stayed held"), "{refused}");
+        assert!(calls > 1, "the create is retried, calls = {calls}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "another holder\n",
+            "the holder's file is left as it was"
+        );
+    }
+
+    // SPEC-20261213-lock-delete-pending-siblings AC-6
+    #[test]
+    fn user_lock_reclaims_a_stale_lock() {
+        let path = tempdir().join("bundle-assets.lock");
+        plant_stale_lock(&path);
+        let deadline = SystemTime::now() + TEST_CAP;
+        let mut calls = 0;
+        let taken = create_user_lock(&path, true, deadline, LOCK_DENIAL_CAP, |path| {
+            calls += 1;
+            create_lock_file(path)
+        });
+        taken.expect("a stale lock is removed and taken");
+        assert_eq!(calls, 2);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "",
+            "the file at the lock path is the new one"
         );
     }
 }
