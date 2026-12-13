@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-install-blocked-second-branch
 title: "설치기가 막힌 스킬 폴더를 최신으로 보고하지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 15038과 결정 기록 314행(리더 기록): 사용자가 리더 채팅에서 '승인, ps1도 같이 (Recommended)'를 골랐어요. 레인은 옮기기 전에 head ab5accc88f에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:97191c9bd91afa6dba9343cff149d5c02e5e00c1361d4848c0a93bd89a5d88ab"
 ---
 
 # 설치기가 막힌 스킬 폴더를 최신으로 보고하지 않아요
@@ -79,3 +84,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | 카드가 이름 댄 `install.sh`의 두 번째 읽기 말고 `install.ps1`의 두 읽기도 함께 고쳐요 | 레인 추천. `install.ps1`에는 막힘 검사가 어디에도 없어서 같은 거짓 성공 줄이 첫 읽기에도 나와요. 두 설치기는 같은 줄을 약속해요 | `install.ps1` 변경만 되돌려요 |
 | D-2 | 막힘 글은 지금 첫 읽기의 글을 그대로 써요 | 레인 추천. 글을 바꾸면 이 SPEC의 범위가 넓어져요 | 해당 없음 |
+
+## Interview
+
+- Q1: `SPEC-20261213-install-blocked-second-branch` revision 1을 승인할까요, `install.ps1`도 같이 고칠까요? 리더 채팅의 질문이에요. Decisions 표의 D-1(ps1까지 범위 확대)과 D-2(막힘 글 그대로)는 승인 대상에 든 추천안 그대로예요. -> A: '승인, ps1도 같이 (Recommended)' (결정 기록 314행)
