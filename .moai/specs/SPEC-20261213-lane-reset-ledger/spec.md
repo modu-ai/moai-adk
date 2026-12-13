@@ -110,3 +110,37 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | 레지스트리에 없는 보유자의 active 카드는 임대가 남았거나 미저장이 있으면 `unknown`, 아니면 `unattributed`에 적어요 | 레인 추천. 모두 막으면 지난 예약 때문에 모든 레인이 `unknown`이고, 무시하면 거짓 `safe`가 생겨요 | 규칙 제거 |
 | D-4 | 카드 말의 상태 문장을 위해 `src/lane_state.rs`를 범위에 더해요 | 그대로 쓰면 카드에 "#번호"와 "pull request"를 말해요 | 함수 제거 |
 | D-5 | 흐름이 읽히지 않으면 `unknown`, profile이 어디에도 없으면 GitHub 경로예요 | 레인 추천. 기존 픽스처와 GitHub 프로젝트의 동작을 지켜요 | 판정 함수 수정 |
+
+## Result
+
+구현 커밋은 `150d93df6e`(브랜치 `spec/lane-reset-ledger-20261213`, 베이스 `b794f838ba644a68a7fc1ad2038cf9be40c245ac`)예요. 이 커밋은 `src/lane_reset.rs`, `src/lane_state.rs`, `src/ops/lane_safe_to_reset.rs`, `tests/lane_safe_to_reset.rs`를 바꿨어요.
+
+그 커밋의 트리에서 heavy 슬롯을 잡고 아래 명령을 돌렸어요. 종료 코드 0, 107개 실행에 107개 통과였고 `next_flow_*` 테스트 일곱 개가 모두 들어 있어요. Acceptance의 verify 명령은 `cargo test` 형태이고, 실제 실행은 `cargo nextest run`이었어요. `cargo fmt --all`과 `git diff --check`는 깨끗했어요.
+
+`cargo nextest run --locked --offline --no-fail-fast --test lane_safe_to_reset --test leader_round_cli --test home_write_scan --test orca_optional_3005 --test state_folder_literal_scan`
+
+- AC-1: met — 위 실행에서 `next_flow_a_clean_lane_is_safe_from_the_ledger_without_github` 통과.
+- AC-2: met — 위 실행에서 `next_flow_a_missing_note_or_left_work_is_not_safe` 통과.
+- AC-3: met — 위 실행에서 `next_flow_the_ledger_and_registry_find_the_lanes_worktrees` 통과.
+- AC-4: met — 위 실행에서 `next_flow_landed_commits_are_saved_and_unlanded_ones_are_not` 통과.
+- AC-5: met — 위 실행에서 `next_flow_a_fact_that_cannot_be_read_is_unknown` 통과.
+- AC-6: met — 위 실행에서 `next_flow_a_card_held_by_an_unregistered_session_is_unknown` 통과.
+- AC-7: met — 위 실행에서 `next_flow_a_submitted_card_waits_and_needs_no_note` 통과.
+- AC-8: met — 위 실행에서 `lane_safe_to_reset`와 `leader_round_cli` 통과. 구현 커밋은 `tests/lane_safe_to_reset.rs`에 줄을 더하기만 했고 `leader_round_cli`는 바꾸지 않았어요.
+- AC-9: not_run — `src/lane_reset.rs`의 검색 URL 핀에 `is%3Aissue`를 넣었지만 lib 테스트를 아직 안 돌렸어요.
+- AC-10: not_run — lib 테스트를 아직 안 돌렸어요. `src/lane_state.rs`에는 `cards_are_read_by_the_same_table_in_card_words`를 더했고 기존 테스트 줄은 바꾸지 않았어요.
+- AC-11: met — 위 실행에서 `home_write_scan`와 `orca_optional_3005` 통과.
+
+이 절을 쓰는 시점에 lib 테스트, clippy, guard mutant, 카드 체크는 `not_run`이에요. 카드 체크와 guard mutant 결과는 카드의 READY 노트에 기록해요.
+
+계획과 다르거나 더해진 점이에요.
+
+- 코드를 쓰기 전에 실패(red) 실행을 관찰하지 않았어요. 부하 때문에 heavy 슬롯이 가득 차 있었어요.
+- 카드 노트는 추가만 할 수 있어서, `next_flow_a_missing_note_or_left_work_is_not_safe`는 노트를 고치지 않고 예약의 `acquired_at`을 옮겨요. 단언은 그대로예요.
+- 검토에서 찾은 빈틈을 고쳤어요. 레지스트리에 없는 보유자의 `expired_candidate` 예약도 active 카드를 아직 잡은 것으로 봐요(단언 하나 추가). `unknown`이 되는 조건은 REQ-7 그대로예요.
+- 재개 노트는 레인이 카드를 지금까지 끊김 없이 잡기 시작한 뒤에 쓴 것만 인정해요(`src/lane_reset.rs`의 `resume_note`). Docs와 Requirements에는 이 조건이 적혀 있지 않아요.
+
+확인하지 못한 것이에요.
+
+- GitHub 이슈 #3247의 HTTP 422 원인. `is:issue`를 뺀 같은 검색어는 지금 토큰으로 200(total_count 0)이었고, 읽은 공식 문서에서 `is:issue`가 필수라는 설명은 찾지 못했어요. `is:issue`는 SPEC이 요구한 예방 조치예요.
+- `next_flow_*` 테스트는 `#[cfg(unix)]`라서 Windows 동작은 확인하지 않았어요.
