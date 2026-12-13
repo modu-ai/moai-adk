@@ -695,6 +695,8 @@ fn foreign_skill_in_the_host(home: &Path) {
 fn a_confirmed_plan_with_every_host_blocked_is_not_reported_as_applied() {
     let f = fx();
     let a = install_version(&f.home, "a", &v1());
+    // Marked up front: a confirm would publish the marker on an unmarked v4 install, host or not.
+    assert!(moai_cli::home_root::adopt_new(&f.home, "test").unwrap());
     foreign_skill_in_the_host(&f.home);
     let p = preview(&a, &f.home);
     for h in HOSTS {

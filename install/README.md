@@ -45,6 +45,8 @@ When the preview carries a clean-up step for a Go-generation home state folder (
 
 Only a yes installs, by confirming that preview's plan with `moai update --confirm`: `install.sh` takes `y`, `Y`, `yes`, `Yes` or `YES`, and `install.ps1` takes `y` or `yes` in any case. With `--yes` (`-yes` in PowerShell) the preview is still shown and the plan is confirmed without a question. Without it the question is asked only where a person can answer: `install.sh` asks when stdout is a terminal and takes the answer from standard input when that is a terminal, otherwise from `/dev/tty` when it can be opened; `install.ps1` asks only when neither standard input nor standard output is redirected. In every other case nothing of the skill or the agents is written, and the message names `moai update` (or `--yes`). A failed preview or install prints a warning and leaves the installed command in place.
 
+A preview can also carry `home_not_ready`: the state folder holds entries this version does not write (for example `cache`, `todo` and `db` left by a 3.1.x install), so the card ledger cannot be registered. Both installers print that message once, as a warning near the end, also when nothing is to apply. No such line appears when no Claude Code is found, because no preview is read.
+
 ## Options, compared with the Go scripts
 
 | Option or variable | Go `install.sh` / `install.ps1` | Rust installers |
