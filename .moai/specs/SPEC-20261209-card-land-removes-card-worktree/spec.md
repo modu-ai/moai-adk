@@ -130,11 +130,11 @@ All checks are Rust tests in temporary repositories and a temporary HOME; none t
 
 앞선 head `79148c9870`의 커밋 6개를 tip `9c1a50c72b`로 옮겼어요. 텍스트 충돌은 보존 자리 판정 한 곳이었고, tip의 경로 구성 요소 단위 읽기를 유지했어요.
 
-옮기면서 찾은 동작을 고쳤어요(`77f36cf03e`). tip의 disposable ignored 표(SPEC-20261211-worktree-remove-disposable-ignored)가 제거 가능한 모든 항목에 켜져서, 랜딩 제거가 표에 있는 ignored 파일을 가진 워크트리도 지우게 돼 있었어요(고치기 전에 `CLAUDE.local.md`로 관측). 이제 이 표는 제거 미리보기의 계획과 apply 재확인에만 적용돼요. `worktree-gc-apply`도 같은 재확인을 쓰므로 표를 더는 적용하지 않고, 더 엄격해지기만 해요.
+옮기면서 찾은 동작을 고쳤어요. tip의 disposable ignored 표(SPEC-20261211-worktree-remove-disposable-ignored)가 제거 가능한 모든 항목에 켜져서, 랜딩 제거가 표에 있는 ignored 파일을 가진 워크트리도 지우게 돼 있었어요(고치기 전에 `CLAUDE.local.md`로 관측). 이제 이 표는 제거 미리보기의 계획과 apply 재확인에만 적용돼요. `worktree-gc-apply`도 같은 재확인을 쓰므로 표를 더는 적용하지 않고, 더 엄격해지기만 해요.
 
 새 테스트는 `kept_an_ignored_file_the_removal_preview_would_dispose`, `a_landing_recheck_never_applies_the_disposable_table`, `the_sweep_trims_nothing_when_the_open_card_names_cannot_be_read`예요. 마지막 것은 앞선 리뷰가 FAIL을 낸 가드 뮤턴트를 죽여요.
 
-아래 결과는 `77f36cf03e`에서 돌린 것이에요. clippy와 fmt도 깨끗해요. 카드 검사 결과는 READY 노트에 있어요.
+아래 결과는 그 수정까지 담은 트리에서 돌린 것이에요. clippy와 fmt도 깨끗해요. 카드 검사 결과는 READY 노트에 있어요.
 
 - AC-1: met — `worktree_landing_remove` 52개 통과
 - AC-2: met — `land_batch_removes_the_worktree_of_each_landed_head` 통과. D-6과 달리 테스트가 `tests/card/`가 아니라 `tests/worktree_landing_remove.rs`에 있어서, 적어 둔 `--test card` 대신 이 대상에서 돌아요
