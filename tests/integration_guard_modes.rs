@@ -2164,6 +2164,23 @@ fn ac12_the_project_workflow_names_the_modes_and_the_command() {
     }
 }
 
+/// AC-12: the flow reference's protection hook bullet names the three modes and the command, so it
+/// does not claim that every mode refuses.
+#[test]
+fn ac12_the_flow_reference_names_the_modes_and_the_command() {
+    let text = checked_in("skills/moai/references/flows/next-flow.md");
+    let part = text
+        .lines()
+        .find(|line| line.starts_with("- The protection hook is"))
+        .expect("the protection hook bullet");
+    for mode in every_mode() {
+        let word = format!("`{}`", mode.word());
+        assert!(part.contains(&word), "{word}: {part}");
+    }
+    let command = format!("`{MODE_COMMAND}`");
+    assert!(part.contains(&command), "{command}: {part}");
+}
+
 // ---- AC-11: the hook text ------------------------------------------------------------------------
 
 /// AC-11: the shipped hook text (`install/git-hooks/reference-transaction`, compiled into the
