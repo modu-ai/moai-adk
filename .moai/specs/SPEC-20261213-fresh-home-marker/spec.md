@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-fresh-home-marker
 title: "새로 설치한 HOME에서 카드 장부를 쓸 수 있게, 표지 없는 v4 설치를 알아봐요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 14913과 결정 기록 291행(리더 기록): 2026-12-13 12:47 KST에 사용자가 리더 채팅 질문 'C-1049 승인' 에 '승인 (Recommended)' 를 골랐어요. 레인은 옮기기 전에 head 8d3f46b9ed에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:aab11fb818e3d4b3302d018b1b782eacbd4eced030f9d43c402c604afc016de3"
 ---
 
 # 새로 설치한 HOME에서 카드 장부를 쓸 수 있게, 표지 없는 v4 설치를 알아봐요
@@ -26,6 +31,10 @@ GitHub 이슈 #3245예요. `install.sh`로 v4를 새로 설치하면 `moai ledge
 - Go 은퇴(`home-retire`)의 대상과 동작을 바꾸는 것.
 - `ledger-register-apply`가 HOME 표지를 쓰게 하는 것.
 - `versions/`가 없는 설치(`cargo install`, 손으로 복사한 바이너리)를 알아보는 것.
+
+## Interview
+
+- Q1: `SPEC-20261213-fresh-home-marker` revision 1을 승인할까요? 리더 채팅의 질문 'C-1049 승인' 이에요. Decisions 표의 D-1부터 D-5까지는 따로 묻지 않았고 승인 대상에 든 추천안 그대로예요. -> A: '승인 (Recommended)' (2026-12-13 12:47 KST, 결정 기록 291행, 노트 14913)
 
 ## Requirements
 
