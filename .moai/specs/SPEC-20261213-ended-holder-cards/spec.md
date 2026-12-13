@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261213-ended-holder-cards
 title: "끝난 보유자가 잡은 카드를 종류별로 분류해 리더가 처리하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-13
+approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질문, 승인·추천값 그대로, 2026-12-13 14:22 KST; 리더 USER-DECISION 노트 14925, 결정 로그 295행)", digest: "sha256:27f11dd137a16653a7776bdccda22aca263d558fbb732abead8229d856c72807"}
 ---
 
 # 끝난 보유자가 잡은 카드를 종류별로 분류해 리더가 처리하기
