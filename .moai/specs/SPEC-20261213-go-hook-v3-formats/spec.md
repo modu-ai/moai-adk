@@ -99,3 +99,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: `SPEC-20261213-go-hook-v3-formats` revision 1을 승인할까요(D-1 명령 줄 없는 rc 훅은 kept, D-2 v3.1.x 증명 명령 줄과 안내 글 범위)? 리더 채팅의 질문이에요. Decisions 표의 두 항목은 승인 대상에 든 추천안 그대로예요. -> A: '추천안대로 승인' (결정 기록 324행)
+
+## Result
+
+2026-12-13 23:2x KST, 구현 head 946ac1fe9d 기준이에요.
+
+- 바뀐 것: `src/git_hooks/mod.rs`의 pre-commit 증명이 (머리줄, 명령 줄) 쌍 둘이에요. v3.1.0-rc.0~v3.1.2 형식(`… + heavy gate (moai gate)` + `if ! moai gate; then`)이 새로 들어갔고, v3.2.0 형식은 그대로예요. 쌍마다 머리줄은 앞 10줄 안, 명령 줄은 본문에 있어야 해요. 못 알아본 훅에 `#`로 시작하지 않는 `moai gate` 호출 줄이 있으면 kept 이유가 "이 버전엔 없는 명령이라 손으로 바꿀 때까지 커밋이 실패해요"를 말해요.
+- 표(Docs)는 v3 저장소 읽기 전용 `git show <태그>:internal/template/templates/.git_hooks/<훅>`으로 만들었고, 여섯 형식을 `tests/fixtures/go_hooks/`에 바이트 그대로 두었어요. 테스트가 sha256 앞 12자리를 표와 맞춰 봐요.
+- AC-1~AC-5 모두 `cargo test --locked --offline --test git_hooks_cli`로 통과했어요(42건, 새 테스트 6건). 이웃 테스트(`update_git_hooks_cli`, `go_hooks_migrate`, `go_hooks_preview`, `update_tux_git_hooks`, `home_tidy_cli`, `integration_guard_install`)도 통과했어요.
+- 위험 경로 실행: 레인 워크트리 아래 임시 저장소에 실제 v3.1.2 훅을 넣고 `moai git-hooks-plan`이 `go_hooks: pre-commit`, `kept: []`를 냈어요. 교체 전 커밋은 `unrecognized subcommand 'gate'`로 막혔고(종료 1), `moai git-hooks-apply --confirm-git-hooks <토큰>`으로 교체한 뒤 같은 커밋이 통과했어요. 옛 훅은 `moai-retired-<스탬프>/`에 남았어요.
+- 가드 뮤턴트: 새 쌍의 명령 줄 변경, 쌍의 `&&`를 `||`로, `moai gate` 안내 가지 끄기 — 세 가지 모두 해당 테스트가 종료 101로 빨개졌어요.
+- not_run: Windows·Linux(이 테스트는 `cfg(unix)`예요).
