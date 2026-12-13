@@ -125,3 +125,34 @@ All checks are Rust tests in temporary repositories and a temporary HOME; none t
 | D-9 | `Trigger::Verdict` removes no place worktree and keeps `Pace` unchanged | the 2026-12-09 case came from a verdict-side sweep | none needed |
 | D-10 | The three existing preserved-place pins are not edited | their fixtures fail the proof, so they stay green; no edit is the evidence | none |
 | D-11 | This SPEC replaces, inside REQ-1 to REQ-4 only, the sentences "a worktree under `.claude/worktrees/` is kept with `preserved_location`" of SPEC-20261123-cleanup-outbox (Non-goals, D-5) and SPEC-20261123-worktree-slots (D-8, D-17). Those SPECs are not edited | the user's pick of 2026-12-05 (decisions log line 261); a rule change names the record it replaces | withdraw this SPEC |
+
+## Result
+
+앞선 head `79148c9870`의 커밋 6개를 tip `9c1a50c72b`로 옮겼어요. 텍스트 충돌은 보존 자리 판정 한 곳이었고, tip의 경로 구성 요소 단위 읽기를 유지했어요.
+
+옮기면서 찾은 동작을 고쳤어요(`77f36cf03e`). tip의 disposable ignored 표(SPEC-20261211-worktree-remove-disposable-ignored)가 제거 가능한 모든 항목에 켜져서, 랜딩 제거가 표에 있는 ignored 파일을 가진 워크트리도 지우게 돼 있었어요(고치기 전에 `CLAUDE.local.md`로 관측). 이제 이 표는 제거 미리보기의 계획과 apply 재확인에만 적용돼요. `worktree-gc-apply`도 같은 재확인을 쓰므로 표를 더는 적용하지 않고, 더 엄격해지기만 해요.
+
+새 테스트는 `kept_an_ignored_file_the_removal_preview_would_dispose`, `a_landing_recheck_never_applies_the_disposable_table`, `the_sweep_trims_nothing_when_the_open_card_names_cannot_be_read`예요. 마지막 것은 앞선 리뷰가 FAIL을 낸 가드 뮤턴트를 죽여요.
+
+아래 결과는 `77f36cf03e`에서 돌린 것이에요. clippy와 fmt도 깨끗해요. 카드 검사 결과는 READY 노트에 있어요.
+
+- AC-1: met — `worktree_landing_remove` 52개 통과
+- AC-2: met — `land_batch_removes_the_worktree_of_each_landed_head` 통과. D-6과 달리 테스트가 `tests/card/`가 아니라 `tests/worktree_landing_remove.rs`에 있어서, 적어 둔 `--test card` 대신 이 대상에서 돌아요
+- AC-3: met — `worktree_landing_remove` 52개 통과
+- AC-4: met — `worktree_landing_remove` 52개 통과
+- AC-5: met — `worktree_landing_remove` 52개 통과
+- AC-6: met — `worktree_landing_remove` 52개 통과
+- AC-7: met — `worktree_landing_remove` 52개 통과
+- AC-8: met — `worktree_landing_remove` 52개 통과
+- AC-9: met — `worktree_gc`, `worktree_gc_apply`, `worktree_gc_claude_place`, `worktree_gc_moai_evidence`, `worktree_gc_hygiene`, `worktree_gc_slots`, `worktree_gc_install_dir`, `worktree_remove_confirm`, `worktree_cleanup_triggers`, `card_cleanup_outbox_cli`, `card` 대상이 고치지 않은 채 통과해요(AC-13 대상과 합쳐 2446개, 실패 0)
+- AC-10: met — lib `worktree_gc`/`worktree_cleanup` 39개 통과
+- AC-11: met — `worktree_landing_remove` 52개 통과
+- AC-12: met — `danger_*` 6개 통과. read-back 값 인용은 READY 노트 몫이에요
+- AC-13: met — `home_write_scan`, `home_env_readers`, `cli_text_citations`, `repo_scans_cli`, `state_folder_literal_scan` 통과(위 2446개에 포함)
+
+돌리지 않았거나 남은 것:
+
+- Windows와 Linux에서는 돌리지 않았어요.
+- 실제 `lsof` 60초 한도는 재지 않았어요.
+- 앞서 살아남은 가드 뮤턴트 3개는 앞선 제출에서 설명한 대로 남아 있어요.
+- Plan 9의 문서(보존 자리를 인용하는 문서) 후속은 아직 열려 있어요.
