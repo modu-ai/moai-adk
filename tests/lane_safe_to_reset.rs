@@ -1711,3 +1711,113 @@ fn next_flow_a_submitted_card_waits_and_needs_no_note() {
     assert_eq!(r["claims"]["items"][0]["resume_note"], Value::Null, "{r}");
     assert_eq!(r["lane_state"]["state"], "waiting", "{r}");
 }
+
+#[cfg(unix)]
+#[test]
+fn next_flow_a_submitted_card_of_an_unregistered_session_with_unlanded_work_is_unknown() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(OTHER_SESSION, &f.wt, "feat/one");
+    fs::write(f.wt.join("b.txt"), "b\n").unwrap();
+    g(&f.wt, &["add", "b.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "b"]);
+    f.card(Some(OTHER_SESSION), &["review", &card, "--generation", "1"]);
+    let r = f.check();
+    assert_unknown(&r, &card);
+    assert_eq!(r["lane_state"]["state"], "unknown", "{r}");
+    // The reserved branch counts when the worktree shows something else.
+    g(&f.wt, &["switch", "-q", "--detach", "NeXT"]);
+    assert_unknown(&f.check(), &card);
+    // Landed, the same card holds nothing back: listed, and it decides nothing.
+    g(
+        &f.primary,
+        &["merge", "-q", "--no-ff", "-m", "land", "feat/one"],
+    );
+    let r = f.check();
+    assert_eq!(r["verdict"], "safe", "{r}");
+    let unattributed = texts(&r, "unattributed");
+    assert!(unattributed.iter().any(|u| u.contains(&card)), "{r}");
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_the_reserved_branch_is_counted_when_the_worktree_shows_another() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    f.note(&card, LANE_SESSION, RESUME);
+    fs::write(f.wt.join("b.txt"), "b\n").unwrap();
+    g(&f.wt, &["add", "b.txt"]);
+    g(&f.wt, &["commit", "-q", "-m", "b"]);
+    let left = vec!["branch feat/one: 1 unlanded commit(s)".to_string()];
+    // Another branch is checked out in the reserved worktree, then none.
+    g(&f.wt, &["switch", "-q", "-c", "other", "NeXT"]);
+    let r = f.check();
+    assert_eq!(r["verdict"], "not_safe", "{r}");
+    assert_eq!(texts(&r, "findings"), left, "{r}");
+    g(&f.wt, &["switch", "-q", "--detach", "NeXT"]);
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), left, "{r}");
+    // A stash entry of the reserved branch counts too.
+    g(&f.wt, &["switch", "-q", "feat/one"]);
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    g(&f.wt, &["stash", "push", "-q", "-u", "-m", "wip"]);
+    g(&f.wt, &["switch", "-q", "--detach", "NeXT"]);
+    let both = vec![
+        left[0].clone(),
+        "branch feat/one: 1 stash entry(s)".to_string(),
+    ];
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), both, "{r}");
+    // A reserved branch of an open card that does not exist cannot be checked.
+    f.sql("UPDATE reservation SET branch = 'gone/branch'");
+    assert_unknown(&f.check(), "gone/branch");
+    // Released, the reserved branch is still the lane's.
+    f.sql("UPDATE reservation SET branch = 'feat/one'");
+    f.card(Some(LANE_SESSION), &["release", &card, "--generation", "1"]);
+    let r = f.check();
+    assert_eq!(texts(&r, "findings"), both, "{r}");
+    // Checked out in another worktree, what is uncommitted there is the lane's too.
+    let elsewhere = f.wt.parent().unwrap().join("elsewhere");
+    let path = elsewhere.to_str().unwrap();
+    g(&f.primary, &["worktree", "add", "-q", path, "feat/one"]);
+    fs::write(elsewhere.join("open.txt"), "x\n").unwrap();
+    let r = f.check();
+    let at = listed(&elsewhere);
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![
+            format!("{at}: 1 uncommitted change(s)"),
+            format!("{at}: 1 unlanded commit(s)"),
+            format!("{at}: 1 stash entry(s)"),
+        ],
+        "{r}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn next_flow_every_past_reservation_of_the_lane_is_checked() {
+    let f = next_flow();
+    f.register(LANE_SESSION, &f.primary);
+    let card = f.take(LANE_SESSION, &f.wt, "feat/one");
+    fs::write(f.wt.join("draft.txt"), "x\n").unwrap();
+    f.card(Some(LANE_SESSION), &["release", &card, "--generation", "1"]);
+    // Another lane takes the card in a worktree of its own: the latest reservation is not this
+    // lane's.
+    f.register_as("agent-8", OTHER_SESSION, &f.primary, &[]);
+    let two = f.worktree("card-two", "feat/two");
+    f.take_again(OTHER_SESSION, &card, &two, "feat/two");
+    let r = f.check();
+    assert_eq!(r["verdict"], "not_safe", "{r}");
+    assert_eq!(
+        texts(&r, "findings"),
+        vec![format!("{}: 1 uncommitted change(s)", listed(&f.wt))],
+        "{r}"
+    );
+    assert_eq!(
+        row(&r, &f.wt)["matched_by"],
+        json!(["past card C-1"]),
+        "{r}"
+    );
+}

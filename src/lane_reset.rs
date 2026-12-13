@@ -730,10 +730,12 @@ fn session_ids(entry: &SessionEntry) -> impl Iterator<Item = &str> {
 struct LaneCards {
     /// The cards it holds now, each with its reservation.
     open: Vec<(OpenCard, Reservation)>,
-    /// The latest reservation of a card a session of the lane held last and holds no longer.
+    /// Every reservation a session of the lane ever held that is not its open one, one per
+    /// recorded worktree and branch.
     past: Vec<Reservation>,
-    /// Active cards held by a session no registry entry names.
-    orphans: Vec<Reservation>,
+    /// Cards not done, held by a session no registry entry names; `true` when the card is
+    /// active.
+    orphans: Vec<(Reservation, bool)>,
 }
 
 fn lane_cards(
@@ -779,8 +781,8 @@ fn lane_cards(
                 state,
             };
             out.open.push((card, held));
-        } else if state == "active" && !named(&held.holder) {
-            out.orphans.push(held);
+        } else if state != "done" && !named(&held.holder) {
+            out.orphans.push((held, state == "active"));
         }
     }
     let mut of_holder = conn.prepare("SELECT card_id FROM reservation WHERE holder = ?1")?;
@@ -790,13 +792,26 @@ fn lane_cards(
             once_held.insert(card_id?);
         }
     }
+    // A worktree and branch already looked at is not asked about again.
+    let mut seen: BTreeSet<_> = out
+        .open
+        .iter()
+        .map(|(_, held)| (held.worktree.clone(), held.branch.clone()))
+        .collect();
     for card_id in once_held {
-        if out.open.iter().any(|(_, held)| held.card_id == card_id) {
-            continue;
+        let open = out
+            .open
+            .iter()
+            .find(|(_, held)| held.card_id == card_id)
+            .map(|(_, held)| held.generation);
+        for row in reservation::history(conn, card_id)? {
+            if sessions.contains(row.holder.as_str())
+                && Some(row.generation) != open
+                && seen.insert((row.worktree.clone(), row.branch.clone()))
+            {
+                out.past.push(row);
+            }
         }
-        let latest = reservation::history(conn, card_id)?.pop();
-        out.past
-            .extend(latest.filter(|r| sessions.contains(r.holder.as_str())));
     }
     Ok(out)
 }
@@ -882,16 +897,39 @@ fn place_of(project: &Path, entries: &[WorktreeEntry], held: &Reservation) -> Pl
         return Place::Gone;
     };
     let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
-    if let Some(i) = entries
-        .iter()
-        .position(|e| !e.bare && e.branch.as_deref() == Some(branch))
-    {
+    if let Some(i) = checked_out(entries, branch) {
         return Place::At(i);
     }
+    if branch_exists(project, branch) {
+        Place::Branch(branch.to_string())
+    } else {
+        Place::Gone
+    }
+}
+
+fn branch_exists(project: &Path, branch: &str) -> bool {
     let commit = format!("refs/heads/{branch}^{{commit}}");
-    match git(project, &["rev-parse", "--verify", "--quiet", &commit]) {
-        Some(_) => Place::Branch(branch.to_string()),
-        None => Place::Gone,
+    git(project, &["rev-parse", "--verify", "--quiet", &commit]).is_some()
+}
+
+/// The listed worktree that has `branch` checked out.
+fn checked_out(entries: &[WorktreeEntry], branch: &str) -> Option<usize> {
+    entries
+        .iter()
+        .position(|e| !e.bare && e.branch.as_deref() == Some(branch))
+}
+
+/// The reserved branch when the reservation's worktree has something else checked out. Its work
+/// is in the worktree that has it checked out, else in the branch's commits and stash entries.
+fn other_branch<'a>(entry: &WorktreeEntry, held: &'a Reservation) -> Option<&'a str> {
+    let branch = held.branch.as_deref()?;
+    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    (entry.branch.as_deref() != Some(branch)).then_some(branch)
+}
+
+fn add_once(why: &mut Vec<String>, label: &str) {
+    if !why.iter().any(|w| w == label) {
+        why.push(label.to_string());
     }
 }
 
@@ -919,8 +957,8 @@ fn check_branch(
     (commits, stash)
 }
 
-/// What keeps an ended reservation of an unregistered holder from being set aside: the first
-/// unsaved work at its worktree or branch, or why that cannot be checked.
+/// What keeps a reservation of an unregistered holder from being set aside: the first unsaved
+/// work at its worktree or branch, or why that cannot be checked.
 fn left_at(
     project: &Path,
     entries: &[WorktreeEntry],
@@ -941,6 +979,20 @@ fn left_at(
                 &mut f,
                 &mut u,
             );
+            if let Some(b) = other_branch(&entries[i], held) {
+                match checked_out(entries, b) {
+                    // Uncommitted files of the reserved branch are in that worktree.
+                    Some(j) => {
+                        let basis = Basis::Tip(tip);
+                        let at = &entries[j];
+                        check_worktree(at, Vec::new(), stashes, false, basis, &mut f, &mut u);
+                    }
+                    None if branch_exists(project, b) => {
+                        check_branch(project, b, stashes, tip, &mut f, &mut u);
+                    }
+                    None => u.push(format!("its reserved branch {b} does not exist")),
+                }
+            }
         }
         Place::Branch(b) => {
             check_branch(project, &b, stashes, tip, &mut f, &mut u);
@@ -1032,7 +1084,26 @@ fn check_local(
         for (held, was) in open.chain(past) {
             let label = format!("{was}card C-{}", held.card_id);
             match place_of(project, entries, held) {
-                Place::At(i) => why[i].push(label),
+                Place::At(i) => {
+                    if let Some(b) = other_branch(&entries[i], held) {
+                        match checked_out(entries, b) {
+                            // The reserved branch's work is in that worktree.
+                            Some(j) => add_once(&mut why[j], &label),
+                            None if branch_exists(project, b) => {
+                                let of_branch = branches.entry(b.to_string()).or_default();
+                                of_branch.push(label.clone());
+                            }
+                            None if was.is_empty() => {
+                                unsaved_unread = true;
+                                unknowns.push(format!(
+                                    "{label}: its reserved branch {b} does not exist"
+                                ));
+                            }
+                            None => {}
+                        }
+                    }
+                    add_once(&mut why[i], &label);
+                }
                 Place::Branch(b) => branches.entry(b).or_default().push(label),
                 // A card let go may name a place long gone; an open one must be found.
                 Place::Gone if was.is_empty() => {
@@ -1109,25 +1180,25 @@ fn check_local(
     }
     outside_every_worktree(cwd.as_deref(), cwd_at, &mut unknowns);
 
-    // An active card of a session nobody registered may be the lane's after all.
+    // A card of a session nobody registered may be the lane's after all.
     let mut partial = false;
     if let (Ok(cards), true) = (&cards, registry.is_ok()) {
-        for held in &cards.orphans {
+        for (held, active) in &cards.orphans {
             let who = format!(
                 "card C-{} is held by a session no registry entry names",
                 held.card_id
             );
-            let left = if reservation::lease_ended(held.lease_until, now) {
-                left_at(project, entries, held, stashes.as_deref(), tip_sha)
-            } else {
+            let left = if *active && !reservation::lease_ended(held.lease_until, now) {
                 Some("its lease runs".into())
+            } else {
+                left_at(project, entries, held, stashes.as_deref(), tip_sha)
             };
             match left {
                 Some(what) => {
                     partial = true;
                     unknowns.push(format!("{who}: {what}"));
                 }
-                None => unattributed.push(format!("{who}: its lease ended, nothing is unsaved")),
+                None => unattributed.push(format!("{who}: nothing of it is unsaved")),
             }
         }
     }
