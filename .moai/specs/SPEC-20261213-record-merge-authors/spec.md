@@ -80,7 +80,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-- 고침: `src/card/land/check.rs`의 `authors_of`가 범위에서 작성 트레일러를 하나도 못 찾으면 새 함수 `record_merge_sessions`를 불러요. head가 두 부모를 가진 병합 커밋이고(`parents_line`이 3토큰), head 트리가 범위 base 트리와 같고, `git rev-list --no-merges base..head`가 비어 있으면 head 커밋 메시지의 `Moai-Session`을 작성자로 돌려줘요. 그 밖의 범위는 빈 목록이라 지금과 같아요. `judge_pass`(`self_verdict`, 티어, 영수증)와 릴리스 리뷰 요약은 기존 `Authors` 값으로 그 세션을 읽어서 따로 바꾼 곳이 없어요.
+- 고침: `src/card/land/check.rs`의 `authors_of`가 이미 읽는 `git log` 기록으로 범위 모양을 같이 읽어요(착륙 경계 스캔이 git을 `src/landcore` 밖에서 쓰지 못하게 해서 새 git 호출은 없어요). 범위에서 작성 트레일러를 하나도 못 찾았고, 범위의 모든 커밋이 병합 커밋(부모 2개 이상)이고, head가 부모 둘의 병합이고, head 트리가 범위 base 트리와 같으면 head 커밋 메시지의 `Moai-Session`을 작성자로 돌려줘요. 그 밖의 범위는 지금과 같아요. `judge_pass`(`self_verdict`, 티어, 영수증)와 릴리스 리뷰 요약은 기존 `Authors` 값으로 그 세션을 읽어서 따로 바꾼 곳이 없어요.
 - 테스트(RED 확인 뒤 GREEN): `card_land_record_merge_cli` 4개. 기록 병합이 독립 PASS로 랜딩됨(AC-1), 트레일러가 없으면 `authors_unknown`(AC-2), 트레일러 없는 일반 커밋이 범위에 있으면, 그리고 병합 커밋뿐이지만 head 트리가 팁과 다르면 이전처럼 거절(AC-3), 작성 세션의 PASS는 `self_verdict`(AC-4). 릴리스 요약 쪽 테스트 1개는 `release_audit_summary_cli`에 있어요(AC-5): 기록 병합 줄의 제외 세션에 그 세션이 들어가고 리뷰어는 들어가지 않아요. 이 테스트들은 RED 단계에서 실제 거절 문구 `authors_unknown`을 그대로 재현했어요. 어떤 단언도 빼거나 느슨하게 하지 않았어요.
-- 가드 뮤턴트(실행함, 모두 exit 101, 해당 테스트 실패): 작성자 대체 경로를 끔, 트리 비교를 끔, 일반 커밋 검사를 끔.
+- 가드 뮤턴트(실행함, 모두 exit 101, 해당 테스트 실패): 작성자 대체 경로를 끔, 트리 비교를 끔, 범위의 모든 커밋이 병합 커밋이라는 검사를 끔(결과는 `only_merges 일반 커밋 검사를 끔.= true`).
 - 확인 못 한 것: Windows와 Linux, 실제 릴리스 뒤 기록 병합의 랜딩(수정이 랜딩된 새 팁에서 새 카드로 다시 만들어요). 설치된 moai는 초록 팁에서 다시 빌드하기 전까지 옛 랜딩이에요.
