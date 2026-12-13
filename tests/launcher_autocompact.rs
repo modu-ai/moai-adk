@@ -16,7 +16,12 @@ use std::process::{Command, Output};
 const TOKEN: &str = "dummy-token-for-tests";
 
 /// The profile of this repository, the shape every real project profile has.
-const REPO_PROFILE: &str = include_str!("../.moai/project.yaml");
+fn repo_profile() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(moai_cli::PROJECT_STATE_DIR)
+        .join("project.yaml");
+    fs::read_to_string(path).unwrap()
+}
 
 struct Fixture {
     _root: tempfile::TempDir,
@@ -38,13 +43,15 @@ impl Fixture {
             .unwrap()
             .success());
         if profile {
-            let mut file: Value = serde_json::from_str(REPO_PROFILE).unwrap();
+            let mut file: Value = serde_json::from_str(&repo_profile()).unwrap();
             let work_flow = file["work_flow"].as_object_mut().unwrap();
             work_flow.remove("leader_autocompact");
             if let Some(w) = window {
                 work_flow.insert("leader_autocompact".into(), json!(w));
             }
-            let path = project.join(".moai/project.yaml");
+            let path = project
+                .join(moai_cli::PROJECT_STATE_DIR)
+                .join("project.yaml");
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
         }
