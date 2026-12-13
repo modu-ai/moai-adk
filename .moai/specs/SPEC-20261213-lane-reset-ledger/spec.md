@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-lane-reset-ledger
 title: "NeXT-Flow에서 lane-safe-to-reset이 장부로 판정하게 하기"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-13
+  basis: "카드 결정 노트 14985와 결정 기록 309행(리더 기록): 2026-12-13 19:11 KST에 사용자가 리더 채팅 질문에서 '승인 (Recommended)' 를 골랐어요. 레인은 옮기기 전에 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:a5a9b02da46da90bf53c8b57e2c52d2e9b55105191cbc8a461f734d78363a41b"
 ---
 
 # NeXT-Flow에서 lane-safe-to-reset이 장부로 판정하게 하기
@@ -34,6 +39,7 @@ GitHub 방식 프로젝트의 답은 그대로이고 검색어에 `is:issue`가 
 ## Interview
 
 - Q1: `SPEC-20261213-lane-reset-ledger` revision 1을 승인할까요? 리더 채팅의 질문이에요. Decisions 표의 D-1부터 D-5까지는 따로 묻지 않았고 승인 대상에 든 추천안 그대로예요. -> A: '승인 (Recommended)' (2026-12-13 17:22 KST, 결정 기록 305행, 노트 14961)
+- Q2: 리뷰 지적 B1~B3을 고치는 revision 2를 승인할까요? 리더 채팅의 질문이에요. REQ-3, REQ-5, REQ-7과 D-3이 바뀌어요. -> A: '승인 (Recommended)' (2026-12-13 19:11 KST, 결정 기록 309행, 노트 14985)
 
 ## Requirements
 
