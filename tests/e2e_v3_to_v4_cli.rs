@@ -11,16 +11,18 @@
 //!    printed;
 //! 5. the end state: no hook, status line or MCP entry reaches the v3 binary, the v4 `moai` is
 //!    first on PATH, the user's data is still there;
-//! 6. one revert of the printed undo order: every file the v3 manifest recorded is byte for byte
-//!    as v3 deployed it.
+//! 6. one revert of the printed undo order, then the `git-hooks-revert` the user step printed:
+//!    every file the v3 manifest recorded is byte for byte as v3 deployed it, and so are the v3
+//!    `pre-push` hook and its hash file.
 //!
-//! Three groups of assertions follow the fixes of the migration cards: C-948 (the v3 skill folder
+//! Four groups of assertions follow the fixes of the migration cards: C-948 (the v3 skill folder
 //! is replaced, the advice `moai update` prints is accepted and the installer does not call a
 //! blocked host up to date), C-949 (the v3 `moai mcp-server` entry in `~/.claude.json` and in a
-//! project `.mcp.json` is retired through the printed command) and C-950 (a project without a
-//! usable manifest reaches `all_unchanged`). They are collected, so the rest of the sequence
-//! still runs and the failure lists every one of them. Every other step fails at once, with its
-//! command, exit code and both streams.
+//! project `.mcp.json` is retired through the printed command), C-950 (a project without a
+//! usable manifest reaches `all_unchanged`) and C-1079 (the user step replaces the v3 `pre-push`
+//! hook and prints the command that brings it back). They are collected, so the rest of the
+//! sequence still runs and the failure lists every one of them. Every other step fails at once,
+//! with its command, exit code and both streams.
 //!
 //! Nothing of the real HOME, `~/.claude`, `~/.moai`, the network or the host `moai` is read or
 //! written (see `tests/common/v3_world.rs`).
@@ -76,9 +78,24 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
 }
 
-/// Steps 1 to 3: the v3 start, the installer and the user step. Returns the last preview of
-/// `moai update`.
-fn user_side(w: &V3World, pending: &mut Pending) -> Value {
+/// The bytes of the v3 `pre-push` hook and of the hash file v3 keeps beside it.
+fn hook_files(w: &V3World) -> [Option<Vec<u8>>; 2] {
+    [".git/hooks/pre-push", ".git/hooks/.moai-pre-push.sha256"].map(|rel| w.project_file(rel))
+}
+
+/// What the user step left to take back.
+struct UserStep {
+    /// The hook files as v3 wrote them.
+    v3_hooks: [Option<Vec<u8>>; 2],
+    /// The `git-hooks-revert` commands the confirms printed.
+    hooks_revert: Vec<String>,
+}
+
+/// Steps 1 to 3: the v3 start, the installer and the user step.
+fn user_side(w: &V3World, pending: &mut Pending) -> UserStep {
+    let v3_hooks = hook_files(w);
+    assert!(v3_hooks.iter().all(Option::is_some), "the v3 hook files");
+
     // 1. The v3 start: the fake v3 `moai` answers first.
     let v3 = w.run("v3-version", &["moai", "--version"]).ok();
     assert_eq!(first_line(&v3.stdout), V3_VERSION_LINE, "{}", v3.report());
@@ -123,7 +140,8 @@ fn user_side(w: &V3World, pending: &mut Pending) -> Value {
     );
 
     // 3. The user step.
-    let last = update_confirms(w, pending);
+    let mut hooks_revert = Vec::new();
+    update_confirms(w, pending, &mut hooks_revert);
     let skill = w
         .home_file(".claude/skills/moai/SKILL.md")
         .unwrap_or_default();
@@ -136,7 +154,10 @@ fn user_side(w: &V3World, pending: &mut Pending) -> Value {
             String::from_utf8_lossy(&skill).contains(V3_SKILL_TEXT)
         )
     });
-    last
+    UserStep {
+        v3_hooks,
+        hooks_revert,
+    }
 }
 
 /// The `moai` a user runs now is the installed v4 one, and says so.
@@ -214,8 +235,9 @@ fn printed_advice(result: &Value) -> Vec<Vec<String>> {
 }
 
 /// The user step: preview, take the first printed confirm not taken yet, preview again, until
-/// the preview advises nothing new. Returns the last preview's `result`.
-fn update_confirms(w: &V3World, pending: &mut Pending) -> Value {
+/// the preview advises nothing new. The `git-hooks-revert` commands the confirms print are added
+/// to `hooks_revert`.
+fn update_confirms(w: &V3World, pending: &mut Pending, hooks_revert: &mut Vec<String>) {
     let mut taken: BTreeSet<String> = BTreeSet::new();
     for round in 0..MAX_ROUNDS {
         let preview = w
@@ -230,7 +252,7 @@ fn update_confirms(w: &V3World, pending: &mut Pending) -> Value {
             .find(|a| !taken.contains(&a.join(" ")))
         else {
             follow_go_mcp(w, &preview);
-            return preview;
+            return;
         };
         taken.insert(next.join(" "));
         let mut argv = vec!["moai", "update", "--json"];
@@ -247,6 +269,9 @@ fn update_confirms(w: &V3World, pending: &mut Pending) -> Value {
         } else {
             let ran = ran.ok();
             assert_eq!(ran.json()["ok"], json!(true), "{}", ran.report());
+            if let Some(revert) = ran.result()["revert"]["git_hooks"].as_str() {
+                hooks_revert.push(revert.to_string());
+            }
         }
     }
     panic!("the user step advised new confirms for {MAX_ROUNDS} rounds: {taken:?}");
@@ -549,9 +574,10 @@ fn assert_end_state(w: &V3World, pending: &mut Pending) {
     assert!(moved.is_empty(), "user data is not in place: {moved:?}");
 }
 
-/// Step 6 (REQ-3): the printed undo order, once, with the ids the apply results printed. Every
-/// file the v3 manifest recorded is byte for byte as v3 deployed it afterwards.
-fn revert_once(w: &V3World, walked: &Walked) {
+/// Step 6 (REQ-3): the printed undo order, once, with the ids the apply results printed, then
+/// the hook revert of the user step, which came before it. Every file the v3 manifest recorded
+/// and the v3 hook files are byte for byte as v3 wrote them afterwards.
+fn revert_once(w: &V3World, walked: &Walked, user: &UserStep, pending: &mut Pending) {
     let order = &walked.last["undo_order"]["steps"];
     let mut digest = String::new();
     let mut ran = Vec::new();
@@ -608,6 +634,27 @@ fn revert_once(w: &V3World, walked: &Walked) {
         "the go-state revert did not run: {ran:?}"
     );
 
+    // C-1079: The user step replaced the v3 hook and printed how to bring it back.
+    pending.expect(
+        "C-1079",
+        hook_files(w) != user.v3_hooks && !user.hooks_revert.is_empty(),
+        || {
+            format!(
+                "the user step left nothing to revert in .git/hooks (printed: {:?})",
+                user.hooks_revert
+            )
+        },
+    );
+    for command in &user.hooks_revert {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        assert_eq!(words.get(..2), Some(&["moai", "git-hooks-revert"][..]));
+        w.run(&format!("undo-git-hooks-{}", ran.len()), &words).ok();
+        ran.push(command.clone());
+    }
+    pending.expect("C-1079", hook_files(w) == user.v3_hooks, || {
+        "the v3 pre-push hook or its hash file is not byte for byte as v3 wrote it".to_string()
+    });
+
     let off = w.recorded_files_not_as_deployed();
     assert!(
         off.is_empty(),
@@ -652,7 +699,7 @@ fn v3_to_v4_revert_restores_the_v3_project_shape() {
         return;
     };
     let mut pending = Pending::default();
-    user_side(&w, &mut pending);
+    let user = user_side(&w, &mut pending);
     let walked = walk_project(&w);
     assert!(
         walked.stuck.is_none(),
@@ -660,7 +707,7 @@ fn v3_to_v4_revert_restores_the_v3_project_shape() {
         walked.stuck.unwrap_or_default()
     );
     assert_end_state(&w, &mut pending);
-    revert_once(&w, &walked);
+    revert_once(&w, &walked, &user, &mut pending);
     pending.finish();
 }
 
