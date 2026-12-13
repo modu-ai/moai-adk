@@ -27,6 +27,9 @@ use tempfile::TempDir;
 const EXE: &str = common::MOAI_BIN;
 const TOOL_QUESTION: &str = "Which coding tools do you want to set up?";
 const SAVE_QUESTION: &str = "Save these model settings? [y/N]";
+/// The permission question the step asks once while `launcher.role_access` is unset and Claude
+/// Code is installed (SPEC-20261211-first-run-choices REQ-5, REQ-8); Enter keeps auto mode.
+const ACCESS_QUESTION: &str = "In which permission mode should `moai cc` start?";
 /// The longest one terminal run may take; a debug binary hashes itself, so this is generous.
 const RUN_LIMIT: Duration = Duration::from_secs(90);
 
@@ -215,7 +218,7 @@ fn nothing_to_apply_and_nothing_saved_opens_the_model_step() {
     let fx = installed_like_the_installer();
     assert_eq!(saved_settings(&fx), None, "the installer saves no models");
     // Claude only (the update installed Claude and Codex), Enter at its four model questions, a no.
-    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\nn\n");
+    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\n\nn\n");
     assert!(text.contains(SAVE_QUESTION), "{text}");
     assert!(
         !text.contains("\"protocol_version\""),
@@ -228,7 +231,7 @@ fn nothing_to_apply_and_nothing_saved_opens_the_model_step() {
 #[test]
 fn a_saved_model_setting_keeps_the_model_step_closed() {
     let fx = installed_like_the_installer();
-    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\ny\n");
+    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\n\ny\n");
     assert!(text.contains(SAVE_QUESTION), "{text}");
     let saved: Value = serde_json::from_str(&saved_settings(&fx).expect("saved")).unwrap();
     assert!(
@@ -310,6 +313,7 @@ fn a_glm_pick_on_a_terminal_reads_the_key_hidden_and_goes_on_by_itself() {
         &[
             (TOOL_QUESTION, "2\n\n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
+            (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -380,6 +384,7 @@ fn a_glm_pick_outside_a_project_asks_and_stores_a_shared_key() {
         &[
             (TOOL_QUESTION, "2\n\n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
+            (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -412,6 +417,7 @@ fn a_glm_pick_outside_a_project_keeps_the_shared_key_on_enter() {
         &[
             (TOOL_QUESTION, "2\n\n\n"),
             (KEEP_QUESTION, "\n"),
+            (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -437,6 +443,7 @@ fn a_glm_pick_outside_a_project_replaces_the_shared_key_on_n() {
             (TOOL_QUESTION, "2\n\n\n"),
             (KEEP_QUESTION, "n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
+            (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -520,7 +527,11 @@ fn a_named_key_in_use_is_told_and_not_asked() {
         let text = on_a_terminal_watching(
             &fx,
             &project,
-            &[(TOOL_QUESTION, "2\n\n\n"), (SAVE_QUESTION, "n\n")],
+            &[
+                (TOOL_QUESTION, "2\n\n\n"),
+                (ACCESS_QUESTION, "\n"),
+                (SAVE_QUESTION, "n\n"),
+            ],
             &[KEY_QUESTION, KEEP_QUESTION],
         );
         assert_eq!(vault_listing(&fx), before, "no entry is written: {text}");
@@ -615,6 +626,7 @@ fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
         let listing = vault_listing(&fx);
         let mut steps = vec![(TOOL_QUESTION, "2\n\n\n"), (KEEP_QUESTION, answer)];
         if !answer.starts_with('\u{4}') {
+            steps.push((ACCESS_QUESTION, "\n"));
             steps.push((SAVE_QUESTION, "n\n"));
         }
         let text = on_a_terminal_watching(&fx, &folder, &steps, &[KEY_QUESTION]);
@@ -634,6 +646,7 @@ fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
                 (TOOL_QUESTION, "2\n\n\n"),
                 (KEEP_QUESTION, answer),
                 (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
+                (ACCESS_QUESTION, "\n"),
                 (SAVE_QUESTION, "n\n"),
             ],
         );

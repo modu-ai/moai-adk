@@ -390,7 +390,7 @@ fn in_a_terminal_update_asks_and_applies_only_on_yes() {
     assert_eq!(state(&f.home), before);
     // Card C-47: an update that wrote files goes on to the model stage; the tool pick, the four
     // model questions of the one installed tool and the save question are answered by Enter and a no.
-    let text = run_in_terminal(&a, &f.home, "y\n\n\n\nn\n");
+    let text = run_in_terminal(&a, &f.home, "y\n\n\n\n\nn\n");
     assert!(text.contains("Applied") && text.contains("Done"), "{text}");
     assert!(text.contains("Save these model settings? [y/N]"), "{text}");
     assert!(
@@ -406,7 +406,7 @@ fn in_a_terminal_update_asks_and_applies_only_on_yes() {
 fn in_a_terminal_an_applied_update_asks_the_model_stage_and_saves_after_a_yes() {
     let f = fx();
     let a = install_version(&f.home, "a", &v1());
-    let text = run_in_terminal(&a, &f.home, "y\n\n\n\ny\n");
+    let text = run_in_terminal(&a, &f.home, "y\n\n\n\n\ny\n");
     assert!(text.contains("Save these model settings? [y/N]"), "{text}");
     // Exactly one settings file was written, and it is the one the command reads.
     let files = launcher_files(&f.home);
@@ -812,7 +812,7 @@ fn with_a_saved_model_setting(home: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(
         path,
-        r#"{"launcher":{"models":{"claude":{"leader":{"model":"claude-opus-5-5","effort":"high"}}}}}"#,
+        r#"{"launcher":{"role_access":"prompt","models":{"claude":{"leader":{"model":"claude-opus-5-5","effort":"high"}}}}}"#,
     )
     .unwrap();
 }

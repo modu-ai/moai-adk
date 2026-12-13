@@ -325,7 +325,8 @@ Options:
                            starts in the mode of its host: `cc` in auto mode (`--permission-mode
                            auto`), `glm` in the bypass (`--dangerously-skip-permissions`); the user
                            setting `launcher.role_access` sets `auto`, `full` or `prompt` for every
-                           launch
+                           launch without a role flag (`glm` never uses auto mode, and `-l`/`-a`
+                           start in the bypass whatever it holds)
   -r, --resume [<ID>]      Continue an existing conversation instead of opening a new one: `-r <id>`
                            (or `--resume <id>`) resumes that session by its id or name, bare
                            `-r`/`--resume` opens the host's session picker. The mode, effort, key
