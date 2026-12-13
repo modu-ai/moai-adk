@@ -70,6 +70,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `src/card/mod.rs`
 - write: `src/gate.rs` (새 파일을 `card_floor_walk`의 읽기 전용 목록에 올려요)
 - write: `tests/card/orchestrate_health.rs` (새 파일)
+- write: `tests/card/orchestrate_cli.rs` (기존 픽스처의 시각을 현재로, 새 나이 신호가 옛 픽스처에서 울리지 않게)
 - write: `tests/card/main.rs`
 - write: `skills/moai/workflows/leader.md`
 - write: `tests/leader_route.rs`
