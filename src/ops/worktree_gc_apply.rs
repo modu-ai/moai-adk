@@ -57,6 +57,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             max_worktrees: None,
             trim_place: true,
             remove_place: false,
+            place_removal: None,
             claude_place_only: args.claude_place_only,
         },
         &args.plan_digest,

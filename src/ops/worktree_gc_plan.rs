@@ -61,6 +61,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             max_worktrees: Some(args.max_worktrees),
             trim_place: true,
             remove_place: false,
+            place_removal: None,
             claude_place_only: args.claude_place_only,
         },
     )
