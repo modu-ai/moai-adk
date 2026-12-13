@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261210-hook-leader-worktree-add
 title: "A registered leader makes a new detached or new-branch landing worktree"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-10
 branch: spec/hook-leader-worktree-add-20261211
+approval: {by: user, at: 2026-12-13, basis: "사용자 결정(이 SPEC revision 2의 재승인, 2026-12-13 16:28 KST; 리더 USER-DECISION 노트 14949, 결정 로그 302행)", digest: "sha256:f477c98f0c43bf575973fbda36fd774f41aa77ad5dd6c42282c0e1613481642c"}
 ---
 
 # A registered leader makes a new detached or new-branch landing worktree
@@ -46,6 +47,7 @@ The landing section of the flow reference names the exact command a leader uses 
 ## Interview
 
 - Q1: revision 1의 이 SPEC(문서·테스트만 바꾸고 훅 코드는 바꾸지 않는 범위)을 승인할까요? → A: 승인(리더 채팅 질문 "이 SPEC 승인" → "승인 (Recommended)", 2026-12-13 16:03 KST, 결정 로그 300행). 이 승인은 revision 2에서 REQ-2 문구가 바뀌어 다시 받아야 해요(리뷰가 REQ-2의 "이름으로 체크아웃한 브랜치 거절"이 실제 동작과 다르다고 짚었어요).
+- Q2: revision 2에서 REQ-2를 "보호 브랜치를 이름으로 체크아웃하는 add는 거절"로 바로잡은 SPEC을 다시 승인할까요? → A: 승인(리더 채팅 질문 "재승인" → "승인 (Recommended)", 2026-12-13 16:28 KST, 결정 로그 302행).
 
 ## Result
 
