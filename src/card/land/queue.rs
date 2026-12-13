@@ -11,6 +11,9 @@
 //!   no weakened test ([`super::receipt`], REQ-11, REQ-12); any other card without a PASS is an
 //!   exception;
 //! - no HOLD is in force on the card;
+//! - no failed join check has dropped that head for a named test
+//!   ([`super::batch::gate_red`], SPEC-20261213-landing-pipeline-waste): such a head is an
+//!   exception (`gate_red:`) until the card has another head;
 //! - the head is not the head of another card of the queue;
 //! - the batch can join it onto the tip and the landing's read-only refusals pass (a tier 2 head
 //!   needs a PASS of that exact head from a session other than its author, a check receipt of the
@@ -33,7 +36,7 @@
 //! no ledger row, no worktree and no process that stays. Only the session of the live leader entry
 //! of the lane registry may call it, as for `card land-batch`.
 
-use super::batch::{self, BatchRequest, MAX_HEADS};
+use super::batch::{self, gate_red, BatchRequest, MAX_HEADS};
 use super::receipt;
 use crate::card::input;
 use crate::card::landed;
@@ -178,6 +181,25 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                     &name,
                     Some(&head),
                     &format!("the hold cannot be read ({e})"),
+                ));
+                continue;
+            }
+        }
+        match gate_red::recorded(conn, card_id, &head) {
+            Ok(None) => {}
+            Ok(Some(tests)) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &gate_red::held_reason(&tests),
+                ));
+                continue;
+            }
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &format!("the record of failed checks cannot be read ({e})"),
                 ));
                 continue;
             }
