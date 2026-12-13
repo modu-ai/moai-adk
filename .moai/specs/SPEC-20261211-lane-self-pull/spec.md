@@ -81,23 +81,21 @@ parent: null
 - `card take`는 그대로예요(작업 한도·HOLD·선행 조건·보류 거절 포함).
 - CLAUDE.md(Flow 9·Lane rules·Leader rules), agent.md, leader.md, next-flow.md의 배정 대기 문구가 레인 셀프-풀 규칙으로 바뀌었어요. `src/ops/lane_run.rs`와 그 테스트(`lane_run_cli`, `lane_completion_handshake`)도 같이 바뀌었어요.
 
-커밋(`git log --oneline eb9e24f25a..HEAD`의 출력):
-- 0bacf409d1 docs: 사용자 승인 기록
-- 820f723968 wip: 실패하는 테스트(S1)
-- b802fdd7bb feat: card next가 카드를 넘긴 레인에게 다음 카드를 가리켜요
-- 16074a7905 wip: 레인 논스톱 루프 프롬프트와 문서 핀
-- 4ecf7785ad docs: 레인이 작업 한도 안에서 다음 카드를 스스로 잡아요
-- bc32c5a035 chore: 스킬 소스 매니페스트 재생성
+커밋(팁 `b794f838ba`에서 새 브랜치로 옛 변경을 다시 올렸고, `git log --oneline b794f838ba..HEAD`의 출력):
+- b8be4063a1 feat(card): let a lane pull its next card while a leader is registered
+- 3ef5f2f5ff fix(card): name the read-only offer reader on the card off list and extend the card next golden
+- 이 Result를 다듬은 문서 커밋 하나
 
 검증:
 - AC-1: met — `cargo test --locked --offline --test card card_next_self_pull_cli` 13 passed
 - AC-2: met — 같은 실행(13 passed)
-- AC-3: met — 같은 실행(13 passed). 가드 뮤턴트 11개를 돌려 8개는 죽었고(exit 101) 3개는 exit 0으로 살았어요. 살아남은 3개는 동등 변형이에요: M3(`dispatch.rs` take의 보류 게이트 호출은 `src/ledger/reservation.rs:885`의 take 트랜잭션 안에서도 돌아요), M5(취소 이벤트 payload에 `valid_until`이 없어 뒤의 `now >= valid_until` 검사가 이미 걸러요), M11 단순 이동(오퍼가 있으면 at_limit 갈래 패턴이 맞지 않아요; 넓힌 변형은 exit 101로 죽어요)
+- AC-3: met — 같은 실행(13 passed). 가드 뮤턴트 11개를 이 head에서 다시 돌려 9개는 죽었고(exit 101) 2개는 exit 0으로 살았어요. 살아남은 2개는 동등 변형이에요: M3(`dispatch.rs` take의 보류 게이트 호출은 `src/ledger/reservation.rs`의 take 트랜잭션 안에서도 돌아요), M5(취소 이벤트 payload에 `valid_until`이 없어 뒤의 `now >= valid_until` 검사가 이미 걸러요)
 - AC-4: met — CLAUDE.md·agent.md·leader.md·next-flow.md의 diff가 레인 셀프-풀 규칙을 보여요; `--test next_flow_skill_scan` 80 passed, `--test repo_claude_md` 24 passed
-- 회귀: `--test card` 271 passed; `lane_run_cli` 31 passed; `lane_completion_handshake` 7 passed; `lane_team_names` 17, `leader_route` 20, `lane_limit_resume_cli` 12 passed
-- `moai skill-manifest check`: 재생성 뒤 PASS
-- clippy와 `check affected --card`의 결과는 READY 노트에 인용해요(여기에는 적지 않아요).
+- 회귀: 이 head의 `check affected --card`(targets=397)가 `result=PASS`예요. 이 체크가 새 head에서 낸 두 실패를 고쳤어요: `src/gate.rs`의 card 층 목록에 읽기만 하는 `self_pull.rs`를 제외 목록으로 올렸고, `tests/cli_success_terminal.rs`의 `card next` 골든에 빈 `offered` 목록을 더했어요(이 두 파일은 범위에 더했어요).
+- 별도 실행: `lane_run_cli` 31, `lane_completion_handshake` 7, `mode_cards_53` 2, `lane_team_names` 17, `leader_route` 20(바이트 상한 10880을 지키려고 leader.md 문구를 줄였어요), `next_flow_skill_scan` 80, `repo_claude_md` 24, `product_cli skill_package` 13 passed.
+- 스킬 소스 매니페스트: agent.md·leader.md·next-flow.md의 sha256을 `card line-lease`로 다시 썼어요.
 
 남은 것과 빈틈:
 - `src/ops/card.rs`의 `card next` 도움말 주석과 `team-messages.md` 19행은 옛 문구를 그대로 가져요(공유 파일이거나 범위 밖이라 바꾸지 않았어요).
+- 흐름 문서의 두 문장은 일부러 그대로 뒀어요: agent.md의 모드를 켠 직후 첫 카드(리더가 있으면 첫 배차를 기다려요)와, 결정이 필요해 막힌 카드를 두고 가는 문장(CLAUDE.md 12행, next-flow.md, agent.md). 앞의 문장은 `lane_team_names`가, 뒤의 문장은 `lane_completion_handshake`가 못박고 있고, 결정 202-5는 "카드를 넘긴 뒤" 다음 카드만 다뤄요.
 - Windows와 Linux 결과는 없어요.
