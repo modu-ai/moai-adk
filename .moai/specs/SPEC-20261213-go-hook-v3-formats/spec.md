@@ -66,7 +66,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - write: `src/git_hooks/mod.rs`
 - write: `tests/git_hooks_cli.rs`
-- write: `tests/fixtures/go_hooks/v3.1.2-pre-commit.sh`, `tests/fixtures/go_hooks/v3.1.2-pre-push.sh`, `tests/fixtures/go_hooks/v3.2.0-pre-commit.sh`, `tests/fixtures/go_hooks/v3.0.0-rc7-pre-commit.sh`, `tests/fixtures/go_hooks/v3.0.0-rc8-pre-commit.sh`, `tests/fixtures/go_hooks/v3.0.0-rc1-pre-push.sh`
+- write: `tests/fixtures/go_hooks/v3.1.2-pre-commit.sh`, `tests/fixtures/go_hooks/v3.1.2-pre-push.sh`, `tests/fixtures/go_hooks/v3.2.0-pre-commit.sh`, `tests/fixtures/go_hooks/v3.0.0-rc7-pre-commit.sh`, `tests/fixtures/go_hooks/v3.0.0-rc8-pre-commit.sh`, `tests/fixtures/go_hooks/v3.0.0-rc1-pre-push.sh`, `tests/fixtures/go_hooks/v3.0.0-rc5-pre-push.sh`, `tests/fixtures/go_hooks/v3.2.0-pre-push.sh`
 - write: `.moai/specs/SPEC-20261213-go-hook-v3-formats/spec.md`
 - read-only: v3 저장소(작업 폴더 밖의 형제 저장소, `git show <태그>:<경로>`로만 읽어요)
 - forbidden: `src/hooks.rs`, `src/ledger/**`, `tests/areas.toml`
@@ -109,4 +109,5 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-1~AC-5 모두 `cargo test --locked --offline --test git_hooks_cli`로 통과했어요(42건, 새 테스트 6건). 이웃 테스트(`update_git_hooks_cli`, `go_hooks_migrate`, `go_hooks_preview`, `update_tux_git_hooks`, `home_tidy_cli`, `integration_guard_install`)도 통과했어요.
 - 위험 경로 실행: 레인 워크트리 아래 임시 저장소에 실제 v3.1.2 훅을 넣고 `moai git-hooks-plan`이 `go_hooks: pre-commit`, `kept: []`를 냈어요. 교체 전 커밋은 `unrecognized subcommand 'gate'`로 막혔고(종료 1), `moai git-hooks-apply --confirm-git-hooks <토큰>`으로 교체한 뒤 같은 커밋이 통과했어요. 옛 훅은 `moai-retired-<스탬프>/`에 남았어요.
 - 가드 뮤턴트: 새 쌍의 명령 줄 변경, 쌍의 `&&`를 `||`로, `moai gate` 안내 가지 끄기 — 세 가지 모두 해당 테스트가 종료 101로 빨개졌어요.
+- 리뷰 보완: pre-push rc4~rc7 형식(`7fa11013afed`)과 v3.2.0 형식(`cb30c601eebd`)의 실제 텍스트를 `tests/fixtures/go_hooks/`에 더하고 테스트 둘로 못 박았어요(`git_hooks_cli` 44건 통과).
 - not_run: Windows·Linux(이 테스트는 `cfg(unix)`예요).
