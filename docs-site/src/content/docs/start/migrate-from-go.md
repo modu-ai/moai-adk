@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-Two generations of MoAI install a command named `moai`: the **Go generation** (v3.x; its latest published release is `v3.1.2`) and the **Rust generation** (v4.x, built from source until the first v4 release; see [Install](/start/install/)). `moai --version` tells them apart — the v4 line ends with `(rust)` — and the generations do not update each other, so a machine that moves from one to the other moves its state with the mover commands on this page.
+Two generations of MoAI install a command named `moai`: the **Go generation** (v3.x; its latest published release is `v3.1.2`) and the **Rust generation** (v4.x, first released as v4.2650.0; see [Install](/start/install/)). `moai --version` tells them apart — the v4 line ends with `(rust)` — and the generations do not update each other, so a machine that moves from one to the other moves its state with the mover commands on this page.
 
 ## Installing v4 on a machine that has v3
 

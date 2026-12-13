@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: 并行工作。落地一次。原则、角色、分支、一张卡片的流程，以及一次发行版如何离开这台机器。
 sidebar:
   order: 2
-source_blob: "c764956af00b40fb5f90aec210ef413c8002744c"
+source_blob: "271ce57a0ff84eeb442ef2e8c0aebf13e27e7c3f"
 ---
 
 并行工作。落地一次。MoAI 的流程是 **Agentic Git Flow**，在产品自己的文件里叫 *NeXT-Flow*（`skills/moai/references/flows/next-flow.md`）；**NeXT**（New · engineering · eXperience · Together）同时也是**集成分支**的默认名字 — 每个完成的变更都汇入的唯一本地分支，名字由项目在 `.moai/project.yaml` 中设定。
@@ -67,7 +67,7 @@ flowchart TD
 
 这一次推送是唯一的 CI 运行：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发行版构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传发行版资产；它把 v3 格式的归档和它们的 `checksums.txt` 保留为工作流产物。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布发行版是人的步骤。
 
-一个发布 pull request 指向 `v4`。它只运行两个检查 — `audit-gate` 和 `check-guard` — 外加一个由没有写过其任何提交的会话所做的独立审查。推送到集成分支、普通 pull request、推送到 `candidate/**` 分支，在 GitHub 上都不运行任何东西。首个 v4 发行版尚未发布。
+一个发布 pull request 指向 `v4`。它只运行两个检查 — `audit-gate` 和 `check-guard` — 外加一个由没有写过其任何提交的会话所做的独立审查。推送到集成分支、普通 pull request、推送到 `candidate/**` 分支，在 GitHub 上都不运行任何东西。首个 v4 发行版 v4.2650.0 已发布。
 
 ## 常见问题
 

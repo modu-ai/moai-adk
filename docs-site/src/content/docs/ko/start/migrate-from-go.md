@@ -3,10 +3,10 @@ title: v3.x에서 v4.x로 마이그레이션
 description: 프로젝트와 홈 상태를 MoAI v3.x(Go 세대)에서 v4.x(Rust 세대)로 옮긴다.
 sidebar:
   order: 3
-source_blob: "309e798625a66d1cb5cb8302dc9dfabca898bc71"
+source_blob: "4734ed328c44415cdf4ca746e76451fffd9ce7fa"
 ---
 
-MoAI의 두 세대가 같은 이름의 명령 `moai`를 설치한다. **Go 세대**(v3.x. 공개된 최신 릴리스는 `v3.1.2`)와 **Rust 세대**(v4.x. 첫 v4 릴리스 전까지는 소스에서 빌드한다. [설치](/ko/start/install/) 참고). `moai --version`이 둘을 구별한다 — v4 줄은 `(rust)`로 끝난다 — 그리고 두 세대는 서로를 갱신하지 않는다. 그러므로 세대를 옮기는 머신은 이 페이지의 무버(mover) 명령으로 상태를 함께 옮긴다.
+MoAI의 두 세대가 같은 이름의 명령 `moai`를 설치한다. **Go 세대**(v3.x. 공개된 최신 릴리스는 `v3.1.2`)와 **Rust 세대**(v4.x. 첫 릴리스는 v4.2650.0이다. [설치](/ko/start/install/) 참고). `moai --version`이 둘을 구별한다 — v4 줄은 `(rust)`로 끝난다 — 그리고 두 세대는 서로를 갱신하지 않는다. 그러므로 세대를 옮기는 머신은 이 페이지의 무버(mover) 명령으로 상태를 함께 옮긴다.
 
 ## v3가 있는 머신에 v4 설치하기
 

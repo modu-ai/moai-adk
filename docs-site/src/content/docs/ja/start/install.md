@@ -1,22 +1,16 @@
 ---
 title: インストール
-description: "`moai` バイナリを手に入れます — 今日はソースからのビルド、最初の v4 リリースの後はインストーラースクリプト — 続いて、インストールの確認と状態の置き場所。"
+description: "`moai` バイナリを手に入れます — インストーラースクリプトのコマンドひとつ、またはソースからのビルド — 続いて、インストールの確認と状態の置き場所。"
 sidebar:
   order: 1
-source_blob: "1920713609b65cfcf4349effd6ad446bc3d3c569"
+source_blob: "38b5e9a6ae0052c97a178b0069fd145697343c8d"
 ---
 
 MoAI がインストールするコマンドはひとつ、名前は `moai` です。Claude Code のインストールも必要です。MoAI はセッションを Claude Code の中で始めます。Claude Code は自分でインストールし、サインインします。z.ai GLM は同じランチャー(`moai glm`)で動きます。
 
-## 今日のインストール:ソースからビルド
+## リリースからインストール
 
-公開された v4 リリースはまだありません。公開済みの最新リリースは依然として Go 版の `v3.1.2` です(`gh release list` で 2026-12-09 に読み取り。`v3.1.3` は Draft リリースとしてだけ存在します)。最初の v4 リリースまでの間は、Git と [rustup](https://rustup.rs/) でソースからビルドします。手順は、v4 ブランチの `CONTRIBUTING.md` の "Build and install the binary from source" の節にあります — リポジトリ([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk))をクローンし、`v4` をチェックアウトし、`cargo build --release --locked` を実行します。
-
-ビルドが生み出すのは `moai` という名前のバイナリひとつです。PATH に置くか、パスを指定して実行します。
-
-ターゲット:Apple シリコンの macOS、Linux x86_64、Windows x86_64。Intel macOS と Linux arm64 は対応していません — インストーラースクリプトはこの 2 つのプラットフォームでは、何かをダウンロードしたり書き込んだりする前に "Unsupported platform" のメッセージで止まります。リリース上で Claude Code がスキルを読み込むエンドツーエンドのテストは、まだ一度も実行されていません(`not_run`)。ですからこの一覧は保証ではなく、ターゲットの一覧として読んでください。
-
-## リリースからインストール(最初の v4 リリース以降)
+MoAI-ADK v4.2650.0 は Rust 世代の最初のリリースです。コマンドひとつでインストールします。
 
 ```sh
 curl -fsSL https://adk.mo.ai.kr/install.sh | sh
@@ -28,7 +22,7 @@ Windows(PowerShell)では:
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-今日の時点で、この 2 つのアドレスは依然として Go 版のインストーラーを配信しています(最初のアドレスの背後のファイルは "MoAI-ADK Go Edition Installer" として開きます。2026-12-09 に読み取り)。ですから v4 を手に入れる目的でこれらを実行しないでください。アドレスの背後のファイルが差し替えられた後は、スクリプトは次のように動きます:
+スクリプトは次のように動きます:
 
 - リリースアーカイブとそのチェックサムをダウンロードし、ダイジェストを検査します。ダイジェストが無いか違っているときは、一時フォルダーの外に何かを書き込む前にインストールが止まります。
 - バイナリを `~/.moai/versions/<version>/bin/moai` に置き、`moai` コマンドを `~/.moai/path` からリンクします。バージョンは並んで置かれ、アップグレードが差し替えるのはリンクひとつだけです。
@@ -36,6 +30,14 @@ irm https://adk.mo.ai.kr/install.ps1 | iex
 - 見つけた Claude Code に `moai` スキルとベースエージェントをインストールするか提案します。何を書き込むかを見せて、先に尋ねます。
 
 オプション:`--version <V>` はバージョンを固定し、`--install-dir <D>` はリンクのフォルダーを設定し、`--language <code>` は会話の言語を設定し、`--yes` は質問に答えます。全一覧は `install/README.md` にあります。
+
+ターゲット:Apple シリコンの macOS、Linux x86_64、Windows x86_64。Intel macOS と Linux arm64 は対応していません — インストーラースクリプトはこの 2 つのプラットフォームでは、何かをダウンロードしたり書き込んだりする前に "Unsupported platform" のメッセージで止まります。リリース上で Claude Code がスキルを読み込むエンドツーエンドのテストは、まだ一度も実行されていません(`not_run`)。ですからこの一覧は保証ではなく、ターゲットの一覧として読んでください。
+
+### ソースからビルド
+
+バイナリを自分でビルドするには、Git と [rustup](https://rustup.rs/) を使います。手順は `CONTRIBUTING.md` の "Build and install the binary from source" の節にあります — リポジトリ([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk))をクローンし、使いたいブランチをチェックアウトし、`cargo build --release --locked` を実行します。
+
+ビルドが生み出すのは `moai` という名前のバイナリひとつです。PATH に置くか、パスを指定して実行します。
 
 ## インストールを確認する
 

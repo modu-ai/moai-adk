@@ -11,7 +11,7 @@ hero:
     - text: 工作原理
       link: /zh/concepts/how-it-works/
       variant: secondary
-source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
+source_blob: "4126b5eaf8f198e527a7f2808d49df1597ac64d2"
 ---
 
 ![MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画](../../../assets/moai-adk-og.jpg)
@@ -26,7 +26,7 @@ MoAI-ADK 通过一个共享的 `moai` 技能，在 Claude Code 内部把 **计�
 
 ## 试一试
 
-1. 拿到二进制文件：[安装](/zh/start/install/)。今天这意味着从源码构建 — 因为 v4 发行版尚未发布；安装脚本将随首个 v4 发行版一起上线。
+1. 拿到二进制文件：运行安装脚本 — 在 macOS/Linux 上用 `curl -fsSL https://adk.mo.ai.kr/install.sh | sh`，在 Windows PowerShell 中用 `irm https://adk.mo.ai.kr/install.ps1 | iex`。详情和选项见[安装](/zh/start/install/)页面。
 2. 运行 `moai update` — 它把 `moai` 技能和基础代理安装进你的 Claude Code。
 3. 在项目文件夹里运行 `moai cc` 来启动一个会话。
 4. 输入 `/moai project` 来设置项目。

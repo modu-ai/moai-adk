@@ -66,7 +66,7 @@ Only a real release reaches GitHub. A person pushes one branch, `release/v{head}
 
 That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
 
-One release pull request goes to `v4`. It runs only two checks, `audit-gate` and `check-guard`, plus an independent review by a session that wrote none of its commits. A push to the integration branch, an ordinary pull request and a push to a `candidate/**` branch run nothing on GitHub. The first v4 release has not been published yet.
+One release pull request goes to `v4`. It runs only two checks, `audit-gate` and `check-guard`, plus an independent review by a session that wrote none of its commits. A push to the integration branch, an ordinary pull request and a push to a `candidate/**` branch run nothing on GitHub. The first v4 release, v4.2650.0, is published.
 
 ## Frequently asked questions
 

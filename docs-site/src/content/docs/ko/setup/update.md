@@ -3,7 +3,7 @@ title: 업데이트와 복구
 description: 설치된 패키지에서 MoAI를 업데이트하고, 충돌한 파일을 교체하고, pending으로 남은 호스트를 복구하고, 뒤처진 프로젝트를 따라잡습니다.
 sidebar:
   order: 4
-source_blob: "11b77c10bb1ca8bb71e20660687387f787b16712"
+source_blob: "f9b31be32a9ba32109f57e8a74513da0dbf3a6cc"
 ---
 
 `moai update`는 이 바이너리와 함께 설치된 패키지에서 MoAI를 업데이트합니다. 쓸 내용을 미리 보여 주고, 한 번 묻고, 예라고 답했을 때만 씁니다. 중간에서 멈춘 것들, 곧 pending으로 남은 **호스트**(이 머신의 Claude Code 설치), 충돌한 파일, 적용한 파일이 설치된 빌드보다 뒤처진 프로젝트가 있다면 이 페이지가 각각의 해결 명령어를 안내합니다.
@@ -51,7 +51,7 @@ MoAI는 프로젝트의 generation manifest에 프로젝트 파일을 마지막�
 
 ## MoAI가 설치되는 곳
 
-설치 스크립트([설치](/ko/start/install/) 참고)는 각 버전을 `~/.moai/versions/<version>/bin/moai`에 두고 `moai` 명령어를 `~/.moai/path`에서 링크합니다. 버전들이 나란히 놓이고 업그레이드는 링크 하나만 교체합니다. 첫 v4 릴리스 전까지 스크립트는 여전히 Go 판을 내어 주며, v4는 소스에서 빌드합니다.
+설치 스크립트([설치](/ko/start/install/) 참고)는 각 버전을 `~/.moai/versions/<version>/bin/moai`에 두고 `moai` 명령어를 `~/.moai/path`에서 링크합니다. 버전들이 나란히 놓이고 업그레이드는 링크 하나만 교체합니다. 스크립트는 v4 릴리스를 설치하며, 소스에서 빌드하는 것이 다른 방법입니다.
 
 ## 다음으로 갈 곳
 

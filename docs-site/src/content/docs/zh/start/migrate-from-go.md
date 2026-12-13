@@ -3,10 +3,10 @@ title: 从 v3.x 迁移到 v4.x
 description: 把你的项目状态和 home 状态从 MoAI v3.x（Go 世代）迁到 v4.x（Rust 世代）。
 sidebar:
   order: 3
-source_blob: "309e798625a66d1cb5cb8302dc9dfabca898bc71"
+source_blob: "4734ed328c44415cdf4ca746e76451fffd9ce7fa"
 ---
 
-MoAI 有两个世代安装同名的命令 `moai`：**Go 世代**（v3.x；它最新发布的发行版是 `v3.1.2`）和 **Rust 世代**（v4.x，在首个 v4 发行版之前从源码构建；见[安装](/zh/start/install/)）。`moai --version` 可以区分两者 — v4 的版本行以 `(rust)` 结尾 — 两个世代不会互相更新，所以一台从一个世代迁到另一个的机器，要用本页的迁移器命令把状态一起搬走。
+MoAI 有两个世代安装同名的命令 `moai`：**Go 世代**（v3.x；它最新发布的发行版是 `v3.1.2`）和 **Rust 世代**（v4.x，首个发行版是 v4.2650.0；见[安装](/zh/start/install/)）。`moai --version` 可以区分两者 — v4 的版本行以 `(rust)` 结尾 — 两个世代不会互相更新，所以一台从一个世代迁到另一个的机器，要用本页的迁移器命令把状态一起搬走。
 
 ## 在已有 v3 的机器上安装 v4
 
