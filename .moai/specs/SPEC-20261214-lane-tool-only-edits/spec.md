@@ -74,7 +74,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-- AC-1: met — `core_rules_2876` 7/7. 규칙 26은 `## File edits` 아래에 있고 `core-rules.md`는 6387/6400바이트예요.
+- AC-1: met — `core_rules_2876` 7/7. 규칙 26은 `## File edits` 아래에 있고 `core-rules.md`는 6398/6400바이트예요.
+- 리뷰 뒤 수정(리더 결정): 규칙 26의 허용 명령이 `git`·`cargo fmt`·`moai` 셋으로만 읽혀서, REQ-4대로 프로젝트의 자체 명령(빌드·테스트·포맷·코드 생성·`git`·`moai`)으로 넓혔어요.
 - AC-2: met — 같은 7/7의 `tracked_files_are_changed_with_the_file_tools_only`
 - AC-3: met — 다섯 파일을 읽는 테스트 타깃 19개 226/226(`next_flow_skill_scan` 포함)
 - AC-4: not_run — 카드 체크는 제출할 때 돌려요.

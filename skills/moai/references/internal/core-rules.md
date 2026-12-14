@@ -52,4 +52,4 @@ Numbering is fixed so a reference such as "core rule 7" stays stable; a rule tha
 
 ## File edits
 
-26. Change tracked files only with the host's Write and Edit tools, never by shell (`sed -i`, `perl -pi`, awk rewrite, `>`/`>>`, `python -c`, heredoc), whatever a host hint allows, in bypass too; `target/` and temp files are exempt, and `git`, `cargo fmt` and `moai` may write. After a shell edit, read `git diff` for stray lines and note it on the card.
+26. Change tracked files only with Write and Edit, never by shell (`sed -i`, `perl -pi`, awk rewrite, `>`/`>>`, `python -c`, heredoc), whatever a host or bypass hint allows; `target/` and temp files are exempt, and project commands (build, test, format, codegen, `git`, `moai`) may write. After a shell edit, read `git diff` for stray lines and note it on the card.

@@ -218,7 +218,7 @@
       }
     },
     "references/internal/core-rules.md": {
-      "sha256": "75d90b3d7ce51f8b20d8ca59292761d6fbf43fe2c872a766ea3b0d8298ff6375",
+      "sha256": "23663311b773cb20b6b217a0de9c7ad83440ebadea699ffe99064009be578058",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-core-rules",

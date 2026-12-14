@@ -95,16 +95,16 @@ fn tracked_files_are_changed_with_the_file_tools_only() {
         .find(|l| l.starts_with("26. "))
         .expect("core-rules.md has no rule 26");
     for phrase in [
-        "Change tracked files only with the host's Write and Edit tools, never by shell",
+        "Change tracked files only with Write and Edit, never by shell",
         "`sed -i`",
         "`perl -pi`",
         "awk rewrite",
         "`>`/`>>`",
         "`python -c`",
         "heredoc",
-        "whatever a host hint allows",
+        "whatever a host or bypass hint allows",
         "`target/` and temp files are exempt",
-        "`git`, `cargo fmt` and `moai` may write",
+        "project commands (build, test, format, codegen, `git`, `moai`) may write",
         "read `git diff` for stray lines and note it on the card",
     ] {
         assert!(rule.contains(phrase), "rule 26 must say `{phrase}`: {rule}");
