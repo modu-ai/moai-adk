@@ -3284,6 +3284,25 @@ fn lane_env(lane: &str, base: Option<&std::path::Path>) -> ExitCode {
     }
 }
 
+/// `doctor --issue-info`: the block and nothing else on stdout, or one line on stderr, nothing
+/// on stdout and exit 1.
+fn print_issue_info(answer: Result<String, String>) -> ExitCode {
+    use std::io::Write as _;
+    let written = answer.and_then(|block| {
+        let mut out = std::io::stdout().lock();
+        out.write_all(block.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|_| "doctor: the block could not be written to stdout".to_string())
+    });
+    match written {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(line) => {
+            eprintln!("{line}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 /// The missing-required-option usage: one line on stdout, exit 2 (#3223 B1, the Python
 /// checker's mirrored usage contract).
 fn check_guard_usage() -> ExitCode {
@@ -3673,6 +3692,13 @@ fn run_program() -> ExitCode {
         // notice would otherwise corrupt the trace.
         let code = moai_cli::smoke::run(area, bin.as_deref(), repo.as_deref(), *keep);
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
+    // `doctor --issue-info` (SPEC-20261213-issue-environment-block): raw text, no envelope.
+    // @cc:careful answered before the auto-update block, which writes (REQ-12).
+    if let Some(Command::Op(ops::Ops::Doctor(args))) = &cli.command {
+        if let Some(answer) = args.issue_info(env_home().as_deref()) {
+            return print_issue_info(answer);
+        }
     }
     // SPEC-20261204-auto-install-update (REQ-1, REQ-4): a user-facing run schedules the
     // once-a-day background check without waiting on it, and a version the check installed
