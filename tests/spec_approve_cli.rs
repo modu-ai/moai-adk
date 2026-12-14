@@ -276,6 +276,21 @@ impl World {
         self.project.to_str().unwrap().to_string()
     }
 
+    /// Writes the files and commits exactly those paths; answers the new HEAD.
+    fn commit(&self, files: &[(&str, &str)]) -> String {
+        for (rel, content) in files {
+            let path = self.project.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+            git(&self.project, &["add", "--", rel]);
+        }
+        git(
+            &self.project,
+            &["commit", "-q", "-m", "fixture: after head"],
+        );
+        git(&self.project, &["rev-parse", "HEAD"])
+    }
+
     /// `moai spec approve … --project P` as `session`, with the given digest.
     fn approve(&self, session: &str, digest: &str, extra: &[&str]) -> Output {
         let p = self.p();
@@ -681,4 +696,248 @@ fn ac3_an_earlier_leader_session_is_refused_like_any_peer() {
     assert_eq!(w.notes(), notes, "no note was written");
     assert_eq!(w.log_bytes(), log, "no log row was written");
     assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// A log row a commit after `--head` adds to the fixture's table.
+const LATER_ROW: &str = "| 10:0x(12-09) | 나중 결정 | `--head` 뒤의 행 | #2 | 테스트 |\n";
+
+/// The committed SPEC with one prose word changed; its file differs, the digest of the head's
+/// file does not.
+fn changed_spec() -> String {
+    let changed = SPEC.replacen("# Approve demo", "# Approve demo, edited", 1);
+    assert_ne!(changed, SPEC);
+    changed
+}
+
+fn spec_rel() -> String {
+    format!("{}/{ID}/spec.md", moai_cli::spec_doc::SPECS_DIR)
+}
+
+/// The approval succeeds with the old `--head` and appends one row after the log's content.
+fn assert_head_still_valid(w: &World, committed_log: &str) {
+    let notes = w.notes();
+    let r = result(&w.approve(S_LEADER, &w.digest, &[]));
+    assert_eq!(r["log"]["mode"], json!("applied"), "{r}");
+    assert_eq!(r["head"], json!(w.head), "{r}");
+    assert_eq!(w.notes(), notes + 1, "one note was written");
+    let log = String::from_utf8(w.log_bytes()).unwrap();
+    let added = log
+        .strip_prefix(committed_log)
+        .expect("the committed log is kept");
+    assert_eq!(added.matches('\n').count(), 1, "one row: {added}");
+    assert!(added.contains(&w.digest), "{added}");
+}
+
+/// The approval keeps refusing a moved `HEAD`: no row, no note.
+fn assert_head_moved_refusal(w: &World, log_rel: &str, extra: &[&str]) {
+    let (notes, log) = (w.notes(), fs::read(w.project.join(log_rel)).unwrap());
+    let message = refusal(&w.approve(S_LEADER, &w.digest, extra));
+    assert!(message.contains("HEAD is not the given base"), "{message}");
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(
+        fs::read(w.project.join(log_rel)).unwrap(),
+        log,
+        "no log row was written"
+    );
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: the commit that first adds the log moves `HEAD`,
+/// and the `--head` read before it stays valid.
+#[test]
+fn a_commit_that_only_adds_the_log_keeps_head_valid() {
+    let mut w = World::new();
+    git(&w.project, &["rm", "-q", "--", LOG_REL]);
+    git(
+        &w.project,
+        &["commit", "-q", "-m", "fixture: no log at head"],
+    );
+    w.head = git(&w.project, &["rev-parse", "HEAD"]);
+    w.commit(&[(LOG_REL, LOG)]);
+    assert_head_still_valid(&w, LOG);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: commits that only append to the log keep `--head`
+/// valid.
+#[test]
+fn commits_that_only_append_to_the_log_keep_head_valid() {
+    let w = World::new();
+    let once = format!("{LOG}{LATER_ROW}");
+    let twice = format!("{once}{LATER_ROW}");
+    w.commit(&[(LOG_REL, &once)]);
+    w.commit(&[(LOG_REL, &twice)]);
+    assert_head_still_valid(&w, &twice);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: one commit that changes the log and the SPEC.
+#[test]
+fn a_commit_that_changes_the_spec_with_the_log_is_refused() {
+    let w = World::new();
+    w.commit(&[
+        (LOG_REL, &format!("{LOG}{LATER_ROW}")),
+        (&spec_rel(), &changed_spec()),
+    ]);
+    assert_head_moved_refusal(&w, LOG_REL, &[]);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: each commit is judged, not the two ends; a SPEC
+/// change that a later commit takes back still refuses.
+#[test]
+fn a_spec_change_that_was_reverted_is_refused() {
+    let w = World::new();
+    w.commit(&[(&spec_rel(), &changed_spec())]);
+    w.commit(&[(&spec_rel(), SPEC)]);
+    w.commit(&[(LOG_REL, &format!("{LOG}{LATER_ROW}"))]);
+    assert_head_moved_refusal(&w, LOG_REL, &[]);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: a commit of another file.
+#[test]
+fn a_commit_of_another_file_is_refused() {
+    let w = World::new();
+    w.commit(&[("docs/other.md", "other\n")]);
+    w.commit(&[(LOG_REL, &format!("{LOG}{LATER_ROW}"))]);
+    assert_head_moved_refusal(&w, LOG_REL, &[]);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: a merge commit, here one that changes the SPEC
+/// itself; the only other commit in the range changes the log alone.
+#[test]
+fn a_merge_commit_in_the_range_is_refused() {
+    let w = World::new();
+    git(&w.project, &["checkout", "-q", "-b", "side"]);
+    w.commit(&[(LOG_REL, &format!("{LOG}{LATER_ROW}"))]);
+    git(&w.project, &["checkout", "-q", "main"]);
+    git(
+        &w.project,
+        &["merge", "-q", "--no-ff", "--no-commit", "side"],
+    );
+    w.commit(&[(&spec_rel(), &changed_spec())]);
+    let parents = git(&w.project, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+    assert_eq!(parents.split(' ').count(), 3, "HEAD is a merge: {parents}");
+    assert_head_moved_refusal(&w, LOG_REL, &[]);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: a `--head` on another line of history, whose
+/// range to `HEAD` holds a log-only commit and nothing else.
+#[test]
+fn a_head_that_is_not_an_ancestor_is_refused() {
+    let mut w = World::new();
+    git(&w.project, &["checkout", "-q", "-b", "side"]);
+    let side = w.commit(&[("docs/side.md", "side\n")]);
+    git(&w.project, &["checkout", "-q", "main"]);
+    w.commit(&[(LOG_REL, &format!("{LOG}{LATER_ROW}"))]);
+    w.head = side;
+    assert_head_moved_refusal(&w, LOG_REL, &[]);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-3: `--log` inside the project state folder never
+/// moves the base.
+#[test]
+fn a_log_in_the_project_state_folder_is_refused() {
+    let mut w = World::new();
+    let rel = format!("{}/decisions.md", moai_cli::PROJECT_STATE_DIR);
+    w.head = w.commit(&[(&rel, LOG)]);
+    w.commit(&[(&rel, &format!("{LOG}{LATER_ROW}"))]);
+    assert_head_moved_refusal(&w, &rel, &["--log", &rel]);
+}
+
+/// The table header of a log the command creates (SPEC-20261214-leaderless-spec-approval D-7).
+const NEW_LOG_HEADER: &str = "| Time (KST) | Subject | Decision | Card | Note |";
+
+/// SPEC-20261214-leaderless-spec-approval AC-2: a log that is neither tracked nor on disk is
+/// created with its folders and its table, and the next approval appends to that table.
+#[test]
+fn a_missing_log_is_created_and_the_next_approval_appends() {
+    let w = World::new();
+    let rel = "notes/approvals/decisions.md";
+    let r = result(&w.approve(S_LEADER, &w.digest, &["--log", rel]));
+    assert_eq!(r["log"]["mode"], json!("created-untracked"), "{r}");
+    let created = fs::read_to_string(w.project.join(rel)).unwrap();
+    let lines: Vec<&str> = created.lines().collect();
+    assert_eq!(lines.len(), 3, "header, separator, one row: {created}");
+    assert_eq!(lines[0], NEW_LOG_HEADER);
+    assert_eq!(lines[1], "| --- | --- | --- | --- | --- |");
+    assert!(lines[2].contains(&w.digest), "{created}");
+    assert_eq!(
+        lines[2].matches('|').count(),
+        lines[0].matches('|').count(),
+        "the row has the header's columns: {created}"
+    );
+    assert!(created.ends_with('\n'), "{created}");
+
+    let again = result(&w.approve(S_LEADER, &w.digest, &["--log", rel]));
+    assert_eq!(again["log"]["mode"], json!("applied-untracked"), "{again}");
+    let after = fs::read_to_string(w.project.join(rel)).unwrap();
+    let added = after.strip_prefix(&created).expect("the first table stays");
+    assert_eq!(added.matches('\n').count(), 1, "one row: {added}");
+    assert!(added.contains(&w.digest), "{added}");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-2: a log tracked at `HEAD` and missing from disk is
+/// refused, never created anew.
+#[test]
+fn a_tracked_log_deleted_from_disk_is_refused() {
+    let w = World::new();
+    fs::remove_file(w.project.join(LOG_REL)).unwrap();
+    let notes = w.notes();
+    let message = refusal(&w.approve(S_LEADER, &w.digest, &[]));
+    assert!(
+        message.contains("decision append log unreadable"),
+        "{message}"
+    );
+    assert!(!w.project.join(LOG_REL).exists(), "nothing was created");
+    assert_eq!(w.notes(), notes, "no note was written");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-2: creating a log keeps the path refusals: outside
+/// the repository, through a symlink, a path that cannot be read, a folder that cannot be
+/// written.
+#[test]
+fn a_log_that_cannot_be_created_safely_is_refused() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let w = World::new();
+    let outside = w.project.parent().unwrap().join("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, w.project.join("link")).unwrap();
+    symlink(outside.join("target.md"), w.project.join("dangling.md")).unwrap();
+    fs::create_dir(w.project.join("folder.md")).unwrap();
+    let sealed = w.project.join("sealed");
+    fs::create_dir(&sealed).unwrap();
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).unwrap();
+    let absolute = outside.join("absolute.md");
+    let notes = w.notes();
+    for (rel, why) in [
+        ("../outside/parent.md", "relative path"),
+        (absolute.to_str().unwrap(), "relative path"),
+        ("link/log.md", "symlink"),
+        ("dangling.md", "symlink"),
+        ("folder.md", "nor readable in the working copy"),
+        ("sealed/new/log.md", "could not be created"),
+    ] {
+        let message = refusal(&w.approve(S_LEADER, &w.digest, &["--log", rel]));
+        assert!(message.contains(why), "{rel}: {message}");
+    }
+    fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "nothing outside"
+    );
+    assert_eq!(fs::read_dir(&sealed).unwrap().count(), 0, "nothing sealed");
+    assert_eq!(w.notes(), notes, "no note was written");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-2: `--help` shows the header of a new log on its own
+/// line.
+#[test]
+fn help_shows_the_table_header_of_a_new_log() {
+    let home = TempHome::new();
+    let out = World::moai(&home, None, &["spec", "approve", "--help"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let help = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        help.lines().any(|line| line.trim() == NEW_LOG_HEADER),
+        "{help}"
+    );
 }

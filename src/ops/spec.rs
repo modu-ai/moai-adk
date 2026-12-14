@@ -209,6 +209,14 @@ enum Action {
         #[arg(long)]
         apply: bool,
         /// The user-decisions log the approval row is appended to, relative to the project root.
+        ///
+        /// A log that is neither tracked at HEAD nor on disk is created, with its folders and
+        /// this table header:
+        ///
+        /// | Time (KST) | Subject | Decision | Card | Note |
+        ///
+        /// Plain commits that change only this file keep `--head` valid; a merge commit, or a
+        /// log in the project state folder, does not.
         #[arg(long, default_value = "docs/decisions-2026-11-08.md")]
         log: PathBuf,
         /// The project folder.

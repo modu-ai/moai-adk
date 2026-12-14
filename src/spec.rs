@@ -624,7 +624,7 @@ pub mod approve {
     //! its answer; `--apply` inserts that block into the working-tree SPEC from the recorded
     //! note, refusing when the tree's digest no longer matches.
 
-    use crate::apply::publish_replace;
+    use crate::apply::{publish_exclusive, publish_replace};
     use crate::card::input::{parse_ref, CardRef};
     use crate::contract;
     use crate::decision_log::{self, AppendRequest};
@@ -637,7 +637,7 @@ pub mod approve {
     use serde_json::{json, Value};
     use sha2::{Digest, Sha256};
     use std::fs;
-    use std::io::Write;
+    use std::io::{ErrorKind, Write};
     use std::path::{Component, Path, PathBuf};
     use std::process::Command as Process;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -861,10 +861,11 @@ pub mod approve {
     // ---- the decisions log row ----------------------------------------------------------------
 
     /// Writes the approval's row to the decisions log. A log tracked at HEAD takes the checked
-    /// `decision append` path (HEAD equals `head`, clean file, atomic replace). A log no commit
-    /// carries — this repository keeps `docs/` out of git — takes a plain append to the
-    /// working-copy file instead; that path writes no git state, and its answer says so with
-    /// `mode: applied-untracked`.
+    /// `decision append` path (HEAD equals the base [`append_base`] names, clean file, atomic
+    /// replace). A log no commit carries — this repository keeps `docs/` out of git — takes a
+    /// plain append to the working-copy file instead, or is created when there is none; that
+    /// path writes no git state, and its answer says so with `mode: applied-untracked` or
+    /// `created-untracked`.
     fn append_log_row(
         project: &Path,
         log: &Path,
@@ -878,7 +879,7 @@ pub mod approve {
                 log,
                 &AppendRequest {
                     protocol_version: contract::PROTOCOL_VERSION,
-                    base: head.to_string(),
+                    base: append_base(project, log, head)?,
                     rows: vec![row.to_vec()],
                 },
                 true,
@@ -886,6 +887,70 @@ pub mod approve {
             );
         }
         append_untracked_row(project, log, head, row)
+    }
+
+    /// The `base` of the checked append: the current `HEAD` when everything after `head` is a
+    /// plain commit that changes the log alone, else `head`, so the append keeps refusing a
+    /// moved `HEAD`. Each commit is judged, not the two ends of the range, and a log inside the
+    /// project state folder never moves the base.
+    fn append_base(project: &Path, log: &Path, head: &str) -> Result<String> {
+        let as_given = Ok(head.to_string());
+        if log.starts_with(crate::PROJECT_STATE_DIR) {
+            return as_given;
+        }
+        let (ok, tip) = git_read(project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let tip = String::from_utf8_lossy(&tip).trim().to_string();
+        let (ancestor, _) = git_read(project, &["merge-base", "--is-ancestor", head, &tip])?;
+        if !ok || !ancestor {
+            return as_given;
+        }
+        let range = format!("{head}..{tip}");
+        let (listed, commits) = git_read(project, &["rev-list", "--parents", &range])?;
+        if !listed {
+            return as_given;
+        }
+        for line in String::from_utf8_lossy(&commits).lines() {
+            // `<commit> <parent>`: a merge lists more, and its own changes are not listed below.
+            let ids: Vec<&str> = line.split(' ').collect();
+            if ids.len() != 2 {
+                return as_given;
+            }
+            let (read, changed) = git_read(
+                project,
+                &[
+                    "diff-tree",
+                    "-r",
+                    "-z",
+                    "--no-renames",
+                    "--no-commit-id",
+                    "--name-only",
+                    ids[0],
+                ],
+            )?;
+            let only_log = changed
+                .split(|b| *b == 0)
+                .filter(|path| !path.is_empty())
+                .all(|path| log.to_str().is_some_and(|l| l.as_bytes() == path));
+            if !read || !only_log {
+                return as_given;
+            }
+        }
+        Ok(tip)
+    }
+
+    /// One read-only git call in the project: whether it succeeded, and its standard output.
+    fn git_read(project: &Path, args: &[&str]) -> Result<(bool, Vec<u8>)> {
+        let mut cmd = Process::new(resolve("git"));
+        identity::scrub_git_env(&mut cmd);
+        let out = cmd
+            .arg("--no-optional-locks")
+            .arg("-C")
+            .arg(project)
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()
+            .map_err(|_| "git could not run".to_string())?;
+        Ok((out.status.success(), out.stdout))
     }
 
     /// Whether `HEAD` carries the log path as a blob.
@@ -945,8 +1010,13 @@ pub mod approve {
         Ok(lines[..=last].iter().map(|l| l.len()).sum())
     }
 
+    /// The head of a log this command creates; the row follows it.
+    const NEW_LOG_TABLE: &str =
+        "| Time (KST) | Subject | Decision | Card | Note |\n| --- | --- | --- | --- | --- |\n";
+
     /// The plain working-copy append: one row after the table's last row, written through a
-    /// temporary file beside the log and renamed over it, then read back byte for byte.
+    /// temporary file beside the log and renamed over it, then read back byte for byte. A log
+    /// that does not exist is created with [`NEW_LOG_TABLE`] and the row.
     fn append_untracked_row(
         project: &Path,
         log: &Path,
@@ -974,43 +1044,57 @@ pub mod approve {
             return Err("a row cell holds a pipe or a control character".into());
         }
         let target = root.join(log);
-        let old = fs::read(&target).map_err(|_| {
-            format!(
-                "the log {} is neither tracked at HEAD nor readable in the working copy",
-                log.display()
-            )
-        })?;
-        let text =
-            String::from_utf8(old.clone()).map_err(|_| "the log is not UTF-8".to_string())?;
-        let at = table_end(&text)?;
+        // Only a file that is not there is created; any other read error refuses.
+        let old = match fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(_) => {
+                return Err(format!(
+                    "the log {} is neither tracked at HEAD nor readable in the working copy",
+                    log.display()
+                ))
+            }
+        };
         let line = format!(
             "| {} |\n",
             row.iter().map(|c| c.trim()).collect::<Vec<_>>().join(" | ")
         );
-        let mut new = Vec::with_capacity(old.len() + line.len());
-        new.extend_from_slice(&old[..at]);
-        new.extend_from_slice(line.as_bytes());
-        new.extend_from_slice(&old[at..]);
+        let new = match &old {
+            Some(old) => {
+                let text = std::str::from_utf8(old).map_err(|_| "the log is not UTF-8")?;
+                let at = table_end(text)?;
+                [&old[..at], line.as_bytes(), &old[at..]].concat()
+            }
+            None => format!("{NEW_LOG_TABLE}{line}").into_bytes(),
+        };
         let dir = target
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| root.clone());
-        let tmp = dir.join(format!(".spec-approve-{}.tmp", std::process::id()));
-        let write = (|| -> std::io::Result<()> {
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)?;
-            f.write_all(&new)?;
-            f.sync_all()?;
-            if let Ok(m) = fs::metadata(&target) {
-                fs::set_permissions(&tmp, m.permissions())?;
+        if old.is_none() {
+            // Exclusive: a file that appeared since the read is never overwritten.
+            fs::create_dir_all(&dir)
+                .ok()
+                .and_then(|()| publish_exclusive(&target, &new).ok())
+                .ok_or_else(|| format!("the log {} could not be created", log.display()))?;
+        } else {
+            let tmp = dir.join(format!(".spec-approve-{}.tmp", std::process::id()));
+            let write = (|| -> std::io::Result<()> {
+                let mut f = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp)?;
+                f.write_all(&new)?;
+                f.sync_all()?;
+                if let Ok(m) = fs::metadata(&target) {
+                    fs::set_permissions(&tmp, m.permissions())?;
+                }
+                fs::rename(&tmp, &target)
+            })();
+            if write.is_err() {
+                let _ = fs::remove_file(&tmp);
+                return Err("the log replace failed; the log is unchanged".into());
             }
-            fs::rename(&tmp, &target)
-        })();
-        if write.is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err("the log replace failed; the log is unchanged".into());
         }
         if fs::read(&target).ok().as_deref() != Some(new.as_slice()) {
             return Err("the log replace failed: the read-back differs".into());
@@ -1018,11 +1102,11 @@ pub mod approve {
         let log_str = log.to_string_lossy();
         Ok(json!({
             "log": log_str,
-            "mode": "applied-untracked",
+            "mode": if old.is_some() { "applied-untracked" } else { "created-untracked" },
             "head": head,
             "rows_added": 1,
             "lines_removed": 0,
-            "sha256_before": format!("{:x}", Sha256::digest(&old)),
+            "sha256_before": old.map(|old| format!("{:x}", Sha256::digest(&old))),
             "sha256_after": format!("{:x}", Sha256::digest(&new)),
             "writes": [log_str],
             "note": "the log is not tracked at HEAD; the row went to the working-copy file and no git state was written",
