@@ -83,6 +83,7 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 선택 '그대로 승인 
 - AC-1: met — 커밋 `afcab905e5`, 그 트리에서 `cargo nextest run --locked --offline --test spec_approve_cli` 35/35 exit 0, 게이트 가드 뮤턴트 12개 레드. 설계에 없던 거절 하나 추가: 예약 워크트리가 상대 경로면 거절해요.
 - AC-2: met — 커밋 `98391bd46d`, 같은 테스트 실행 35/35 exit 0, 로그 규칙 가드 뮤턴트 10개(AC-3 포함) 레드.
 - AC-3: met — 커밋 `98391bd46d`, 같은 테스트 실행 35/35 exit 0. `cargo clippy --offline --locked --all-targets -- -D warnings`와 `cargo fmt --check`도 exit 0.
+- AC-3 수정: 폴더 스캔 테스트 두 건이 실패해, 로그를 거절하는 상태 폴더를 프로젝트별 `state_root::dir`로 바꿨어요(`.moai-cli`를 쓰는 프로젝트도 거절). 그 뒤 `spec_approve_cli` 36/36과 두 스캔 통과, 가드 뮤턴트 2개 레드.
 - 미실행: Linux·Windows 검증(테스트 파일은 unix 전용).
 - 후속: `--apply`는 표시가 있는 결정 노트를 세션 검사 없이 받고, 리더가 손으로 쓴 노트는 받지 않아요.
 - 후속: 추적되지 않는 로그의 열 수는 검사하지 않아요.

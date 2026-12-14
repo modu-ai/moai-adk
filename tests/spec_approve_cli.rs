@@ -945,6 +945,18 @@ fn a_log_in_the_project_state_folder_is_refused() {
     assert_head_moved_refusal(&w, &rel, &["--log", &rel]);
 }
 
+/// A project still on the earlier state folder: a log inside it never moves the base either.
+#[test]
+fn a_log_in_an_earlier_state_folder_is_refused() {
+    let mut w = World::new();
+    let earlier = moai_cli::state_root::EARLIER_PROJECT_DIR;
+    let rel = format!("{earlier}/decisions.md");
+    w.head = w.commit(&[(&rel, LOG)]);
+    assert_eq!(moai_cli::state_root::dir(&w.project), earlier, "fixture");
+    w.commit(&[(&rel, &format!("{LOG}{LATER_ROW}"))]);
+    assert_head_moved_refusal(&w, &rel, &["--log", &rel]);
+}
+
 /// The table header of a log the command creates (SPEC-20261214-leaderless-spec-approval D-7).
 const NEW_LOG_HEADER: &str = "| Time (KST) | Subject | Decision | Card | Note |";
 

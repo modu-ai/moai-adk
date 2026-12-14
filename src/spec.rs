@@ -996,7 +996,7 @@ pub mod approve {
     /// project state folder never moves the base.
     fn append_base(project: &Path, log: &Path, head: &str) -> Result<String> {
         let as_given = Ok(head.to_string());
-        if log.starts_with(crate::PROJECT_STATE_DIR) {
+        if log.starts_with(crate::state_root::dir(project)) {
             return as_given;
         }
         let (ok, tip) = git_read(project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
