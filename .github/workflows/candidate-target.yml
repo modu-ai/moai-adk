@@ -56,6 +56,14 @@ on:
         required: false
         type: string
         default: '["all"]'
+      fail_fast:
+        description: >-
+          Whether one failing leg cancels the legs that still run (SPEC-20261213-landing-pipeline-waste).
+          The default `false` lets every leg finish, so a release shows every failing leg; the land
+          gate turns it on, because one red leg already decides its verdict
+        required: false
+        type: boolean
+        default: false
     outputs:
       sha:
         description: The commit this target actually checked out
@@ -82,7 +90,7 @@ jobs:
     permissions:
       contents: read
     strategy:
-      fail-fast: false
+      fail-fast: ${{ inputs.fail_fast }}
       matrix:
         leg: ${{ fromJSON(inputs.legs) }}
     # Git Bash on Windows, bash elsewhere: one script dialect for every target.

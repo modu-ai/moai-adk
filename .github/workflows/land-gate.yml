@@ -5,8 +5,9 @@
 # machine runs, and leaves its receipt (`summary.txt` and the step logs) as `land-gate-linux`,
 # plus the failing tests of a red run as `land-gate-failed-tests` (nextest `FAIL [..]` lines).
 # Windows runs the repository check set of the commit through `candidate-target.yml`, the same
-# call the release makes. The landing reads the run: green on both lands the heads, red names
-# the failing tests, and no answer falls back to the local wide check. macOS is no target of this
+# call the release makes, split into four test buckets and a rest leg that run at the same time
+# (SPEC-20261213-landing-pipeline-waste). The landing reads the run: green on both lands the
+# heads, red names the failing tests, and no answer falls back to the local wide check. macOS is no target of this
 # gate (its run takes over an hour); the lanes' local checks and the release measurement cover it.
 # It never builds a release, publishes, tags, deletes, pushes or reads a secret: the token is
 # read-only. Nothing here is a required status.
@@ -180,7 +181,7 @@ jobs:
           : > failed-tests.txt
           for f in target/check-affected-*/*test*.log; do
             if [ -f "$f" ]; then
-              grep -h -E '^ *(TRY [0-9]+ +)?FAIL \[' "$f" >> failed-tests.txt || true
+              grep -h -E '^ *(TRY [0-9]+ +(FAIL|PASS)|FAIL) \[' "$f" >> failed-tests.txt || true
             fi
           done
           wc -l failed-tests.txt
@@ -213,5 +214,9 @@ jobs:
       target: windows-x86_64
       runner: windows-2025
       timeout: 90
+      # SPEC-20261213-landing-pipeline-waste: the tests run as four nextest buckets and the rest leg
+      # (clippy, rustfmt, the diff check) on runners of their own, and one red leg cancels the others.
+      legs: '["p1of4","p2of4","p3of4","p4of4","rest"]'
+      fail_fast: true
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b

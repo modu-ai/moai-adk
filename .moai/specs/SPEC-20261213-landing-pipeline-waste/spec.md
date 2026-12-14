@@ -148,6 +148,7 @@ Linux 검사 나누기.
 - write: `src/card/ready_receipt.rs`
 - write: `src/card/land/ci_gate.rs`
 - write: `tests/card/github_workflow_rules.rs`
+- write: `tests/card/release_ci_v4.rs`
 - write: `tests/card/card_land_gate_cli.rs`
 - write: `tests/workflow_ci_steps.rs`
 - write: `tests/check_affected_cli.rs`
@@ -210,3 +211,5 @@ Linux 검사 나누기.
 - 재시도(`TRY n PASS`)로 통과한 테스트는 실패로 세지 않아요. 손으로 랜딩했지만 `review`에 남은 카드의 기록된 head는 `landed_open` 대신 `gate_red:`로 보여요. 탈락 판정(probe) 목록이 잘리면 적게 기록해요.
 - 2단계(개정 2)의 `land_gate: local`은 랜딩된 뒤 사용자 결정(12:29)으로 `e64a77d7ea`에서 되돌렸어요.
 - docs-inbox 파일은 `/docs/`가 비공개라 커밋하지 않았어요(리더 결정).
+
+1단계(Windows leg, 2026-12-14): `candidate-target.yml`에 `fail_fast` 입력(기본 false)을 달고 `strategy.fail-fast`가 그 입력을 읽어요. `land-gate.yml`의 Windows는 버킷 4개와 `rest` leg를 `fail_fast: true`로 불러요. 실패 목록 단계는 `TRY n PASS` 줄도 남겨요(파서는 그 줄을 실패로 세지 않아요). 이 단계는 REQ-34, 57~60, 62이고 AC-35·37·38과 `release_ci_time_default_leg`가 고정해요. `fail-fast` 표현식과 `rest` leg의 실제 동작은 첫 게이트 run에서만 확인돼요.

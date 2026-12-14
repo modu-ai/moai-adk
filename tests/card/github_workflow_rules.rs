@@ -2680,6 +2680,11 @@ fn text_rules() -> Vec<TextRule> {
         on(LAND_GATE, values_reach_scripts_through_env),
         on(LAND_GATE, actions_pinned),
         on(LAND_GATE, land_gate_is_a_read_only_check_of_the_pushed_join),
+        on(
+            LAND_GATE,
+            land_gate_windows_runs_buckets_and_a_rest_leg_rule,
+        ),
+        on(LAND_GATE, land_gate_job_names_mark_checks_only_rule),
         on(CANDIDATE, candidate_leaves_the_land_branches_alone),
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
@@ -2883,6 +2888,198 @@ fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
                 "holds `git push`",
             ),
         ],
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-57, REQ-58, REQ-59: the Windows check of the gate runs
+/// at least four nextest buckets `p<k>of<N>` (k from 1 to N, each once) and the `rest` leg, and
+/// one red leg cancels the others.
+fn land_gate_windows_runs_buckets_and_a_rest_leg_rule(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let legs = text_at(file, &flow, "jobs.windows.with.legs")?;
+    let names: Vec<String> = serde_json::from_str(legs)
+        .map_err(|e| format!("{file}: `jobs.windows.with.legs` is no JSON array of names: {e}"))?;
+    let mut buckets = Vec::new();
+    let mut rests = 0;
+    for name in &names {
+        if name == "rest" {
+            rests += 1;
+            continue;
+        }
+        let parsed = name
+            .strip_prefix('p')
+            .and_then(|rest| rest.split_once("of"))
+            .and_then(|(k, n)| Some((k.parse::<u32>().ok()?, n.parse::<u32>().ok()?)));
+        match parsed {
+            Some(pair) => buckets.push(pair),
+            None => {
+                return Err(format!(
+                    "{file}: the leg `{name}` is no `p<k>of<N>` or `rest`"
+                ))
+            }
+        }
+    }
+    let total = buckets.first().map_or(0, |(_, n)| *n);
+    need(
+        total >= 4 && buckets.iter().all(|(_, n)| *n == total),
+        file,
+        format!("the Windows legs are {names:?}, not at least four buckets of one total"),
+    )?;
+    let ks: BTreeSet<u32> = buckets.iter().map(|(k, _)| *k).collect();
+    need(
+        buckets.len() == total as usize && ks == (1..=total).collect::<BTreeSet<u32>>(),
+        file,
+        format!("the Windows buckets {names:?} are not k from 1 to {total}, each once"),
+    )?;
+    need(
+        rests == 1,
+        file,
+        format!("the Windows legs {names:?} hold {rests} `rest` legs, not one"),
+    )?;
+    is(
+        file,
+        &flow,
+        "jobs.windows.with.fail_fast",
+        &Yaml::Bool(true),
+    )
+}
+
+#[test]
+fn land_gate_windows_runs_buckets_and_a_rest_leg() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_windows_runs_buckets_and_a_rest_leg_rule,
+        &[
+            (
+                "\"p1of4\",\"p2of4\",\"p3of4\",\"p4of4\",\"rest\"",
+                "\"p1of3\",\"p2of3\",\"p3of3\",\"rest\"",
+                "not at least four buckets",
+            ),
+            ("\"p3of4\",", "\"p1of4\",", "not k from 1 to 4, each once"),
+            (",\"rest\"]", "]", "hold 0 `rest` legs"),
+            (
+                "      fail_fast: true\n",
+                "      fail_fast: false\n",
+                "`jobs.windows.with.fail_fast`",
+            ),
+            (
+                "      fail_fast: true\n",
+                "",
+                "nothing at `jobs.windows.with.fail_fast`",
+            ),
+            (
+                "      legs: '",
+                "      legs_off: '",
+                "nothing at `jobs.windows.with.legs`",
+            ),
+        ],
+    );
+}
+
+/// REQ-60: a job of the land gate that runs a check carries `linux` or `windows` in its name, and
+/// no other job does, so the landing reads the targets from the job names of a run.
+fn land_gate_job_names_mark_checks_only_rule(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    for (job_id, job) in map_at(file, &flow, "jobs")? {
+        let name = job
+            .get("name")
+            .and_then(Yaml::str)
+            .unwrap_or(job_id)
+            .to_lowercase();
+        let marked = name.contains("linux") || name.contains("windows");
+        let calls_check = job
+            .get("uses")
+            .and_then(Yaml::str)
+            .is_some_and(|u| u.ends_with("candidate-target.yml"));
+        let runs_check = calls_check
+            || job_steps_or_none(job).iter().any(|step| {
+                step.get("run")
+                    .and_then(Yaml::str)
+                    .is_some_and(|run| run.contains("check affected"))
+            });
+        need(
+            marked == runs_check,
+            file,
+            format!(
+                "job `{job_id}` is named `{name}`, and it {}",
+                if runs_check {
+                    "runs a check"
+                } else {
+                    "runs no check"
+                }
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+fn job_steps_or_none(job: &Yaml) -> &[Yaml] {
+    job.get("steps").and_then(Yaml::seq).unwrap_or(&[])
+}
+
+#[test]
+fn land_gate_job_names_mark_checks_only() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_job_names_mark_checks_only_rule,
+        &[
+            (
+                "  linux:\n    name: linux\n",
+                "  linux:\n    name: wide\n",
+                "runs a check",
+            ),
+            (
+                "  windows:\n    name: windows\n",
+                "  windows:\n    name: check\n",
+                "runs a check",
+            ),
+        ],
+    );
+}
+
+/// REQ-62: the failing-tests step keeps the `TRY <n> PASS` lines next to the `FAIL` lines, and no
+/// plain `PASS` line.
+#[cfg(unix)]
+#[test]
+fn land_gate_keeps_flaky_pass_lines() {
+    let flow = load(LAND_GATE, &repo(LAND_GATE)).unwrap();
+    let step = seq_at(LAND_GATE, &flow, "jobs.linux.steps")
+        .unwrap()
+        .iter()
+        .find(|step| step.get("name").and_then(Yaml::str) == Some("Failing tests"))
+        .expect("the Failing tests step");
+    let script = run_of(LAND_GATE, step).unwrap().to_string();
+    let dir = TempDir::new().unwrap();
+    let folder = dir.path().join("target/check-affected-abc");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("ci-test.log"),
+        "        FAIL [   0.100s] moai::a one\n  TRY 2 PASS [   0.200s] moai::b flaky\n        PASS [   0.100s] moai::c fine\n  TRY 1 FAIL [   0.100s] moai::b flaky\n",
+    )
+    .unwrap();
+    let out = Command::new("bash")
+        .args(["-eo", "pipefail", "-c", &script])
+        .current_dir(dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let kept = fs::read_to_string(dir.path().join("failed-tests.txt")).unwrap();
+    let lines: Vec<&str> = kept.lines().map(str::trim).collect();
+    assert_eq!(
+        lines,
+        [
+            "FAIL [   0.100s] moai::a one",
+            "TRY 2 PASS [   0.200s] moai::b flaky",
+            "TRY 1 FAIL [   0.100s] moai::b flaky"
+        ],
+        "{kept}"
     );
 }
 
