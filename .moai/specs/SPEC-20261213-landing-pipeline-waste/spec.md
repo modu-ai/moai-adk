@@ -248,3 +248,4 @@ REQ-1~8, REQ-12~15는 개정 1의 것이고 구현돼 있어요. REQ-9~11(`stop-
 - 알려진 동작: 손으로 랜딩했지만 `review`에 남은 카드의 기록된 head는 `landed_open` 대신 `gate_red:`로 보여요. 탈락 판정(probe) 목록이 잘리면 적게 기록해요.
 - docs-inbox 파일은 `/docs/`가 비공개라 커밋하지 않았어요(리더 결정).
 - 랜딩: `3a6f8d1470`(head `a16b19ae78`). 리뷰 노트 15144가 PASS이고 기준 2를 열어 뒀어요.
+- 2단계(AC-12, 2026-12-14): `.moai/project.yaml`에 `work_flow.land_gate: local`을 넣고 `card_land_gate_cli::this_repository_lands_on_the_local_check`로 고정했어요. 줄을 빼면 그 테스트가 실패해요. 설계의 나머지(워크플로, 카드 체크 병렬화)는 선행 카드가 랜딩된 뒤 이어요.
