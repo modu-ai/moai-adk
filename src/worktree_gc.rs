@@ -2494,26 +2494,19 @@ pub fn plan_settled(
             record["install"] = json!([found.entries, found.newest_ns]);
         }
     };
-    let bound: Vec<Value> = if pace.remove_place {
-        candidates
-            .iter()
-            .filter(|c| c["action"] == "remove")
-            .map(|c| {
-                let mut record = json!({
-                    "path": c["path"],
-                    "head": c["head"],
-                    "basis": {
-                        "reasons": c["reasons"],
-                        "evidence_moves": c["evidence_moves"],
-                        "disposable_rules": c["disposable_rules"],
-                    },
-                });
-                bind_install(&mut record, c);
-                record
-            })
-            .collect()
+    let plan_digest = if pace.remove_place {
+        // SPEC-20261213-worktree-remove-confirmed-lines REQ-1, REQ-2: each `remove` candidate
+        // carries a `line_digest` of its own record, and the plan digest is the digest of those
+        // line digests in path order — the code the apply checks the confirmed lines against.
+        let mut lines: Vec<String> = Vec::new();
+        for c in candidates.iter_mut().filter(|c| c["action"] == "remove") {
+            let line = remove_line_digest(c);
+            c["line_digest"] = json!(line);
+            lines.push(line);
+        }
+        digest_of_lines(&lines)
     } else {
-        candidates
+        let bound: Vec<Value> = candidates
             .iter()
             .map(|c| {
                 let mut record = json!({"path": c["path"], "head": c["head"], "action": c["action"], "reasons": c["reasons"], "trim_paths": c["trim_paths"]});
@@ -2523,9 +2516,9 @@ pub fn plan_settled(
                 bind_install(&mut record, c);
                 record
             })
-            .collect()
+            .collect();
+        crate::digest(serde_json::to_string(&bound).unwrap_or_default().as_bytes())
     };
-    let plan_digest = crate::digest(serde_json::to_string(&bound).unwrap_or_default().as_bytes());
     let count = |a: &str| candidates.iter().filter(|c| c["action"] == a).count();
     let linked = entries.iter().skip(1).filter(|e| !e.bare).count();
     let cap = cap_block(
@@ -3249,6 +3242,21 @@ pub fn apply_settled(
     if fresh["plan_digest"].as_str() != Some(plan_digest) {
         return Err("stale or altered plan: the recomputed digest differs; re-preview required, nothing was written".into());
     }
+    apply_planned(project, &fresh, home, plan_digest, pace)
+}
+
+/// Acts on the `trim` and `remove` entries of `fresh`, a plan just recomputed and already
+/// accepted by the caller (the digest gate of [`apply_settled`], or the confirmed lines of
+/// [`apply_remove_lines`]): the HOME checks, the re-check right before each entry, the evidence
+/// moves and the trim or the removal. Its own function so both appliers share one body
+/// (SPEC-20261213-worktree-remove-confirmed-lines).
+fn apply_planned(
+    project: &Path,
+    fresh: &Value,
+    home: Option<&Path>,
+    plan_digest: &str,
+    pace: &Pace,
+) -> Result<Value> {
     let top = git_out(
         project,
         &["rev-parse", "--path-format=absolute", "--show-toplevel"],
@@ -3264,7 +3272,7 @@ pub fn apply_settled(
         .map(|e| fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone()))
         .collect();
     let primary = worktrees.first().cloned().ok_or("no primary worktree")?;
-    check_homes_touched(&fresh, &primary, home)?;
+    check_homes_touched(fresh, &primary, home)?;
     // SPEC-20261204-worktree-gc-moai-evidence REQ-3: the removal re-check recognizes a fresh
     // census of moai evidence with the plan's own rules, so the classifier needs its context —
     // the recomputed plan's integration tip and the resolved reports folder (the resolution
@@ -3406,7 +3414,7 @@ pub fn apply_remove_place(
     plan_digest: &str,
     permission_reference: &str,
 ) -> Result<Value> {
-    let mut answer = apply_settled(
+    let answer = apply_settled(
         project,
         integration_ref,
         recent,
@@ -3426,6 +3434,12 @@ pub fn apply_remove_place(
         plan_digest,
         permission_reference,
     )?;
+    finish_remove(project, answer)
+}
+
+/// The tail both removal appliers share: when at least one entry came back `removed`, one
+/// `git worktree prune` runs and its outcome rides in the answer's `prune` key.
+fn finish_remove(project: &Path, mut answer: Value) -> Result<Value> {
     let removed = answer["results"]
         .as_array()
         .is_some_and(|rows| rows.iter().any(|r| r["status"] == "removed"));
@@ -3468,6 +3482,197 @@ pub fn apply_remove_place(
     };
     answer["prune"] = json!({"ran": true, "ok": prune_ok, "detail": detail});
     Ok(answer)
+}
+
+const STALE_LINES: &str = "stale or altered plan: the confirmed lines do not match the confirm code; re-preview required, nothing was written";
+
+/// The `line_digest` of one `remove` candidate of the removal preview
+/// (SPEC-20261213-worktree-remove-confirmed-lines REQ-1): the first 16 hex of the digest of its
+/// path, its head and the basis of its verdict. It is a confirm code, not a security boundary:
+/// the re-check right before each removal decides.
+fn remove_line_digest(c: &Value) -> String {
+    let mut record = json!({
+        "path": c["path"],
+        "head": c["head"],
+        "basis": {
+            "reasons": c["reasons"],
+            "evidence_moves": c["evidence_moves"],
+            "disposable_rules": c["disposable_rules"],
+        },
+    });
+    // SPEC-20261214-worktree-node-cleanup REQ-10: a rebuildable install binds its entry count
+    // and newest time, so a change inside it after the preview changes the line digest.
+    if let Some(found) = planned_install(c) {
+        record["install"] = json!([found.entries, found.newest_ns]);
+    }
+    crate::digest(
+        serde_json::to_string(&record)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .trim_start_matches("sha256:")
+    .chars()
+    .take(16)
+    .collect()
+}
+
+/// The plan digest of the removal preview: the digest of its line digests in path order
+/// (REQ-2).
+fn digest_of_lines(lines: &[String]) -> String {
+    crate::digest(serde_json::to_string(lines).unwrap_or_default().as_bytes())
+}
+
+/// One confirmed line `<path>:<line_digest>` as the apply line of the removal preview prints it
+/// (REQ-3); `None` for a line that is not of that shape.
+fn parse_remove_line(text: &str) -> Option<(String, String)> {
+    let (path, digest) = text.rsplit_once(':')?;
+    (!path.is_empty() && digest.len() == 16 && digest.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| (path.to_string(), digest.to_string()))
+}
+
+/// `worktree-remove-apply` with `--line` (SPEC-20261213-worktree-remove-confirmed-lines
+/// REQ-5 to REQ-9): acts on the confirmed lines only. The line digests of the given lines must
+/// hash to `plan_digest` (REQ-6); then only the worktrees the lines name are planned again
+/// ([`Pace::only`]), a line whose recomputed entry is still `remove` with the same
+/// `line_digest` goes to the shared apply with its re-check right before the removal (REQ-7),
+/// and any other line is skipped with its reason while the rest go on (REQ-8). A worktree no
+/// line names is never touched (REQ-9). The prune after a removal is the same as
+/// [`apply_remove_place`]'s (REQ-12).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_remove_lines(
+    project: &Path,
+    integration_ref: &str,
+    recent: Duration,
+    budget: Duration,
+    now_unix: Option<u64>,
+    lines: &[String],
+    plan_digest: &str,
+    permission_reference: &str,
+) -> Result<Value> {
+    validate_permission(permission_reference)?;
+    let mut given: Vec<(String, String)> = lines
+        .iter()
+        .map(|l| parse_remove_line(l).ok_or(STALE_LINES))
+        .collect::<std::result::Result<_, _>>()?;
+    given.sort();
+    if given.is_empty() || given.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Err(STALE_LINES.into());
+    }
+    let line_digests: Vec<String> = given.iter().map(|(_, d)| d.clone()).collect();
+    if digest_of_lines(&line_digests) != plan_digest {
+        return Err(STALE_LINES.into());
+    }
+
+    let top = git_out(
+        project,
+        &["rev-parse", "--path-format=absolute", "--show-toplevel"],
+    )
+    .map(|s| PathBuf::from(s.trim()))
+    .ok_or("not inside a git work tree")?;
+    let listing =
+        git_out(&top, &["worktree", "list", "--porcelain"]).ok_or("git worktree list failed")?;
+    let listed: Vec<PathBuf> = parse_worktree_list(&listing)
+        .iter()
+        .filter(|e| !e.bare)
+        .map(|e| fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone()))
+        .collect();
+    let primary = listed.first().cloned().ok_or("no primary worktree")?;
+    let place_of = |path: &str| {
+        let at = primary.join(path);
+        fs::canonicalize(&at).unwrap_or(at)
+    };
+    let only: Vec<PathBuf> = given
+        .iter()
+        .map(|(p, _)| place_of(p))
+        .filter(|wt| *wt != primary && listed.contains(wt))
+        .collect();
+    let pace = Pace {
+        remove_place: true,
+        only: only.clone(),
+        ..Pace::default()
+    };
+    let fresh = if only.is_empty() {
+        json!({"candidates": [], "integration_tip": Value::Null})
+    } else {
+        plan_settled(
+            project,
+            integration_ref,
+            recent,
+            budget,
+            now_unix,
+            false,
+            &pace,
+            &[],
+            None,
+        )?
+    };
+
+    let mut confirmed: Vec<Value> = Vec::new();
+    let mut skipped: Vec<(String, String)> = Vec::new();
+    for (path, digest) in &given {
+        let wt = place_of(path);
+        if !only.contains(&wt) {
+            skipped.push((
+                path.clone(),
+                "no longer a worktree of this clone".to_string(),
+            ));
+            continue;
+        }
+        let now_entry = fresh["candidates"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["path"].as_str() == Some(path.as_str()));
+        match now_entry {
+            Some(c) if c["action"] == "remove" && c["line_digest"].as_str() == Some(digest) => {
+                confirmed.push(c.clone());
+            }
+            Some(c) => {
+                let reasons: Vec<&str> = c["reasons"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                skipped.push((
+                    path.clone(),
+                    format!(
+                        "changed since the plan: now {} ({})",
+                        c["action"].as_str().unwrap_or("skip"),
+                        reasons.join(", ")
+                    ),
+                ));
+            }
+            None => skipped.push((
+                path.clone(),
+                "no longer a removal candidate of the place".to_string(),
+            )),
+        }
+    }
+
+    let mut acting = fresh.clone();
+    acting["candidates"] = json!(confirmed);
+    let mut answer = apply_planned(project, &acting, None, plan_digest, &pace)?;
+    let mut results: Vec<Value> = answer["results"].as_array().cloned().unwrap_or_default();
+    for (path, why) in skipped {
+        results.push(
+            json!({"path": path, "action": "remove", "status": "skipped", "detail": format!("skipped: {why}")}),
+        );
+    }
+    results.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+    let all_done = results
+        .iter()
+        .all(|r| r["status"] == "removed" || r["status"] == "trimmed");
+    answer["status"] = json!(if results.is_empty() {
+        "unchanged"
+    } else if all_done {
+        "applied"
+    } else {
+        "partial"
+    });
+    answer["results"] = json!(results);
+    answer["mode"] = json!("confirmed_lines");
+    finish_remove(project, answer)
 }
 
 #[cfg(test)]
