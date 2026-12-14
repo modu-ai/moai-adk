@@ -657,11 +657,15 @@ fn load_measurement_is_recorded_in_the_spec() {
     );
 }
 
-/// SPEC-20261213-landing-pipeline-waste AC-12 (REQ-16): this repository lands on the Mac check,
-/// so no landing waits for a run on GitHub.
+/// SPEC-20261213-landing-pipeline-waste AC-12: this repository lands through the GitHub gate, the
+/// product default (user decision 2026-12-14 12:29, which replaced the local gate of REQ-16: the
+/// local wide check failed tests that only its own environment breaks, so nothing landed).
 #[test]
-fn this_repository_lands_on_the_local_check() {
+fn this_repository_lands_on_the_github_gate() {
     let (profile, _) = moai_cli::profile::read_profile(root()).unwrap();
     let land_gate = profile.work_flow.and_then(|w| w.land_gate);
-    assert_eq!(land_gate.as_deref(), Some("local"));
+    assert!(
+        matches!(land_gate.as_deref(), None | Some("actions")),
+        "work_flow.land_gate is {land_gate:?}"
+    );
 }

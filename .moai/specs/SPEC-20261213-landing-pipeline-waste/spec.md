@@ -115,7 +115,7 @@ REQ-1~8, REQ-12~15는 개정 1의 것이고 구현돼 있어요. REQ-9~11(`stop-
 - AC-8 (REQ-12, REQ-13, REQ-14): 취소된 run에서 Linux 실패나 읽을 수 없는 job은 red예요 · verify: `cargo test --locked --offline --lib card::land::ci_gate::tests::a_cancelled_run_after_a_red_linux_job_is_red -- --exact`
 - AC-10 (REQ-15): `src/card`의 새 파일과 삭제 파일이 `card_floor_walk`를 골라요 · verify: `cargo test --locked --offline --test check_affected_binary_tests a_new_or_deleted_src_card_file_selects_the_floor_walk -- --exact`
 - AC-11 (REQ-8, REQ-14): 기존 랜딩 batch와 게이트 테스트가 통과해요 · verify: `cargo test --locked --offline --test card card_land_`
-- AC-12 (REQ-16): 이 저장소 프로필이 `local`이에요 · verify: `cargo test --locked --offline --test repo_claude_md this_repository_lands_on_the_local_check -- --exact`
+- AC-12 (REQ-16): 이 저장소 프로필이 `local`이에요 · verify: `cargo test --locked --offline --test repo_claude_md this_repository_lands_on_the_github_gate -- --exact`
 - AC-13 (REQ-17, REQ-19, REQ-20): 사후 검사 워크플로의 모양과 규칙을 고정하고, 어긋난 사본은 거부해요 · verify: `cargo test --locked --offline --test card github_workflow_rules::tip_check_is_a_read_only_check_of_the_pushed_tip -- --exact`
 - AC-14 (REQ-18): `NeXT` push에서만 시작해요 · verify: `cargo test --locked --offline --test card release_ci_v4::triggers_`
 - AC-15 (REQ-21, REQ-22, REQ-25): 빌드 job, 버킷의 의존, 업로드와 다운로드를 고정해요 · verify: `cargo test --locked --offline --test card github_workflow_rules::a_bucketed_target_builds_once -- --exact`
@@ -249,3 +249,5 @@ REQ-1~8, REQ-12~15는 개정 1의 것이고 구현돼 있어요. REQ-9~11(`stop-
 - docs-inbox 파일은 `/docs/`가 비공개라 커밋하지 않았어요(리더 결정).
 - 랜딩: `3a6f8d1470`(head `a16b19ae78`). 리뷰 노트 15144가 PASS이고 기준 2를 열어 뒀어요.
 - 2단계(AC-12, 2026-12-14): `.moai/project.yaml`에 `work_flow.land_gate: local`을 넣고 `repo_claude_md`의 `this_repository_lands_on_the_local_check`로 고정했어요(저장소 파일 읽기가 이미 선택 표에 있는 파일이에요). 줄을 빼면 그 테스트가 실패해요. 설계의 나머지(워크플로, 카드 체크 병렬화)는 선행 카드가 랜딩된 뒤 이어요.
+- **REQ-16·AC-12 대체(사용자 결정 2026-12-14 12:29 KST, 결정 기록 "되돌려라"):** `work_flow.land_gate: local` 줄을 지워 GitHub 랜딩 게이트(기본값)로 되돌렸어요. 로컬 게이트가 임시 폴더 워크숍과 리더 세션 환경에서 `hook_path_boundary_cli`·`hooks_cli`를 늘 실패시켜 2시간 동안 한 장도 랜딩하지 못했어요. AC-12의 verify는 새 테스트를 가리켜요. 요구 문장은 승인 digest에 묶여 있어 고치지 않았어요. 문장을 바꾸려면 새 승인이 필요해요.
+- 이 결정 때문에 D-9(`land-gate.yml` 삭제)와 4단계(게이트를 사후 검사로 바꿈)는 그대로 실행하면 랜딩 게이트가 없어져요. 개정 3에서 다시 정할 때까지 시작하지 않아요.
