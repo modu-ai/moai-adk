@@ -803,6 +803,19 @@ fn skill_text(name: &str) -> String {
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
+/// SPEC-20261214-gone-holder-handover AC-7 (REQ-11): the lane restart paragraph says to adopt in
+/// every card worktree also when `--continue` is refused.
+#[test]
+fn resumed_lane_text_the_agent_workflow_adopts_when_continue_is_refused() {
+    let text = skill_text("agent.md")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let sentence = "A refused `--continue` does not stop this: run \
+                    `moai card adopt <card> --generation <g>` in each card's worktree anyway";
+    assert!(text.contains(sentence), "{sentence}");
+}
+
 /// AC-12 (REQ-15): the leader workflow names the leader release (a line with `card release` and
 /// `--by leader`, because `--by leader` alone is in the `card land` step), its three refusal
 /// codes, the reclaim limit and the `card take` that follows; the agent workflow names

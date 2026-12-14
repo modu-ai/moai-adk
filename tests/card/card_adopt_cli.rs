@@ -1461,17 +1461,6 @@ fn card_help(command: &str) -> String {
     flat(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// SPEC-20261214-gone-holder-handover AC-7 (REQ-11): the lane restart paragraph says to adopt in
-/// every card worktree also when `--continue` is refused.
-#[test]
-fn resumed_lane_text_the_agent_workflow_adopts_when_continue_is_refused() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/agent.md");
-    let text = flat(&fs::read_to_string(path).unwrap());
-    let sentence = "A refused `--continue` does not stop this: run \
-                    `moai card adopt <card> --generation <g>` in each card's worktree anyway";
-    assert!(text.contains(sentence), "{sentence}");
-}
-
 /// SPEC-20261214-gone-holder-handover AC-7 (REQ-12): the help of `card release` names the absent
 /// holder proof.
 #[test]
