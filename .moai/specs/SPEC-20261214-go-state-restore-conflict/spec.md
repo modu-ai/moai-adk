@@ -72,6 +72,22 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. 옮길 자
 - 이 변경은 `SPEC-20261214-go-state-tracked-restores` 위에서 만들어요. 그 변경을 먼저 랜딩해요.
 - Linux·Windows 실행은 로컬에서 확인하지 않아요.
 
+## Result
+
+구현 커밋 `5ed806201e`(승인 SPEC 위). 구현 에이전트가 측정한 값이에요.
+
+- RED: `restore_conflict_` 통합 테스트 7개와 `ui_summary` 단위 테스트 1개가 제품 수정 전에 모두 실패했어요(종료 코드 100).
+- AC-1: `cargo nextest run --offline --locked --test update_end_to_end_cli -E 'test(restore_conflict_)'` 7 통과, 종료 코드 0(AC-1~AC-5가 같은 명령이에요).
+- AC-2: 같은 명령에서 링크 경로 테스트가 통과했어요.
+- AC-3: 같은 명령에서 로컬 설정 선택 경로 테스트가 통과했어요.
+- AC-4: 같은 명령에서 뒤 단계 명령 보류 테스트가 통과했어요.
+- AC-5: 같은 명령에서 `counts.json` 건너뛰기와 추적 파일 충돌 유지 테스트가 통과했어요.
+- AC-6: `cargo nextest run --offline --locked --lib -E 'test(restore_conflict_)'` 1 통과, 종료 코드 0.
+- AC-7: SPEC에 적힌 묶음 명령 243 통과, 종료 코드 0(최종 트리에서 다시 확인했어요).
+- `cargo fmt --all`, `cargo clippy --offline --locked --all-targets -- -D warnings`, `git diff --check` 모두 종료 코드 0이에요.
+- guard mutant 9개를 하나씩 넣어 모두 새 테스트가 잡았어요(종료 코드 100). 대상은 단계 보류, 경고 추가, 링크 문구, 20개 상한, `others_pending`, 요약 줄 억제, `skipped_existing`의 세 조건(추적 여부·일반 파일·파일 이름)이에요.
+- 적용·되돌리기·영수증 코드는 바꾸지 않았어요. Linux·Windows는 확인하지 않았어요.
+
 ## Decisions
 
 | Id | Decision | Basis | Undo |
