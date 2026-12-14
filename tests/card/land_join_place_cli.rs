@@ -777,6 +777,299 @@ fn workshop_the_wide_run_works_outside_the_checkout_and_keeps_the_logs_in_the_pr
     assert_eq!(listed.lines().count(), 1, "{listed}");
 }
 
+// ---- SPEC-20261214-land-check-environment -------------------------------------------------------
+
+/// The session id `CODEX_THREAD_ID` carries in the tests of the check environment.
+const S_CODEX: &str = "eeeeeeee-0000-4000-8000-00000000000e";
+
+/// A check program that records where it ran and which session variables it was given.
+const ENV_PROBE: &str = r#"#!/bin/sh
+echo "check pwd=$(pwd) session=${CLAUDE_CODE_SESSION_ID-unset} codex=${CODEX_THREAD_ID-unset}" >> "$PROBE_LOG"
+exit 0
+"#;
+
+/// [`INSTALL_OK`] that records the session variables too.
+const ENV_INSTALL: &str = r#"#!/bin/sh
+echo "install pwd=$(pwd) session=${CLAUDE_CODE_SESSION_ID-unset} codex=${CODEX_THREAD_ID-unset}" >> "$INSTALL_LOG"
+mkdir -p node_modules
+echo fresh > node_modules/fresh-marker.txt
+exit 0
+"#;
+
+impl World {
+    /// The world of a project whose root holds no `node_modules`, the way a Rust project does.
+    fn without_root_modules() -> Self {
+        let w = World::new();
+        fs::remove_dir_all(w.project.join("node_modules")).unwrap();
+        w
+    }
+
+    /// The folder the per-run workshops stand in when the root holds no `node_modules`.
+    fn workshops_in_target(&self) -> PathBuf {
+        physical(&self.project).join("target").join("land-workshop")
+    }
+
+    /// The sessions the ledger's landing rows of `card` name.
+    fn landers(&self, card: &str) -> Vec<String> {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        let mut stmt = l
+            .conn()
+            .prepare("SELECT actor FROM event WHERE card_id = ?1 AND kind = 'card.landed'")
+            .unwrap();
+        stmt.query_map(
+            [card.trim_start_matches("C-").parse::<i64>().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    }
+}
+
+/// `pwd` is a tree inside a per-run `moai-land-workshop-` folder of the project's
+/// `target/land-workshop/`; the per-run folder is answered.
+fn assert_in_the_projects_workshops(w: &World, pwd: &str) -> PathBuf {
+    let run = Path::new(pwd).parent().unwrap().to_path_buf();
+    assert_eq!(
+        run.parent().unwrap(),
+        w.workshops_in_target(),
+        "the workshop is under <project>/target/land-workshop/: {pwd}"
+    );
+    assert!(
+        run.file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("moai-land-workshop-"),
+        "{pwd}"
+    );
+    run
+}
+
+/// SPEC-20261214-land-check-environment AC-1 (REQ-1, REQ-6): with no `node_modules` at the root,
+/// the check of a single landing runs under `<project>/target/land-workshop/`, and the run removes
+/// its own folder and nothing else: a neighbour folder stays, and a link the check left in its
+/// tree is not followed out of it.
+#[test]
+fn land_check_env_a_single_land_checks_under_target_and_removes_only_its_run_folder() {
+    let w = World::without_root_modules();
+    let (card, head) = w.stale_join_pair(&[("apps/www/index.html", "w\n")]);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let neighbour = w.workshops_in_target().join("someone-elses");
+    fs::create_dir_all(&neighbour).unwrap();
+    fs::write(neighbour.join("keep.txt"), "kept\n").unwrap();
+    let outside = w.scripts.path().join("outside.txt");
+    fs::write(&outside, "untouched\n").unwrap();
+    let probe_log = w.scripts.path().join("probe.log");
+    let junk = w.script("junk.sh", WORKSHOP_JUNK);
+    let extra = vec![
+        ("MOAI_TEST_LAND_CHECK", junk.into_os_string()),
+        ("PROBE_LOG", probe_log.clone().into_os_string()),
+        ("OUTSIDE_FILE", outside.clone().into_os_string()),
+    ];
+    let before = snapshot(&w.workshops_in_target());
+
+    let out = w.land(&card, &head, &extra);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(envelope(&out)["result"]["moved"], json!(true));
+
+    let rows = World::rows(&probe_log);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let run = assert_in_the_projects_workshops(&w, &rows[0].1);
+    assert!(!run.exists(), "the run folder stays: {}", run.display());
+    assert_eq!(
+        snapshot(&w.workshops_in_target()),
+        before,
+        "only the run's own folder is removed"
+    );
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched\n");
+    let listed = git(&w.project, &["worktree", "list"]);
+    assert_eq!(listed.lines().count(), 1, "{listed}");
+}
+
+/// SPEC-20261214-land-check-environment AC-1 (REQ-1, REQ-6): the batch's local check and its
+/// dependency install run in the same per-run folder under the project's `target/`.
+#[test]
+fn land_check_env_the_batch_checks_under_target() {
+    let w = World::without_root_modules();
+    let cards = w.app_heads(true);
+    let probe_log = w.scripts.path().join("probe.log");
+    let install_log = w.scripts.path().join("install.log");
+    let install = w.script("install.sh", INSTALL_OK);
+    let mut extra = w.probe_env(&probe_log);
+    extra.extend(w.install_env(&install, &install_log));
+
+    let r = result(&w.batch(
+        &[(&cards[0].0, &cards[0].1), (&cards[1].0, &cards[1].1)],
+        &extra,
+    ));
+
+    assert_eq!(r["landed"].as_array().unwrap().len(), 2, "{r}");
+    let rows = World::rows(&probe_log);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].3, "fresh", "{rows:?}");
+    assert_eq!(World::rows(&install_log)[0].1, rows[0].1);
+    let run = assert_in_the_projects_workshops(&w, &rows[0].1);
+    assert!(!run.exists(), "the run folder stays: {}", run.display());
+}
+
+/// SPEC-20261214-land-check-environment AC-1 (REQ-2): a per-run folder that cannot be made under
+/// `target/land-workshop/` refuses the run as `check_not_started`, with the system temp never
+/// taken in its place and nothing landed, for the batch and the single landing.
+#[test]
+fn land_check_env_a_workshop_folder_that_cannot_be_made_under_target_refuses_the_run() {
+    let w = World::without_root_modules();
+    let cards = w.app_heads(false);
+    fs::create_dir_all(w.project.join("target")).unwrap();
+    fs::write(w.project.join("target").join("land-workshop"), "a file\n").unwrap();
+    let probe_log = w.scripts.path().join("probe.log");
+    let extra = w.probe_env(&probe_log);
+    let before = w.integ();
+
+    let r = result(&w.batch(
+        &[(&cards[0].0, &cards[0].1), (&cards[1].0, &cards[1].1)],
+        &extra,
+    ));
+    assert_eq!(r["stopped"]["code"], json!("check_not_started"), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+
+    let (_, message) = refusal(&w.land(&cards[0].0, &cards[0].1, &extra));
+    assert!(message.contains("check_not_started"), "{message}");
+    assert!(
+        message.contains("the workshop folder cannot be made"),
+        "{message}"
+    );
+    assert_eq!(w.integ(), before, "a refused run moved integ");
+    assert!(!probe_log.exists(), "no check ran: {}", probe_log.display());
+}
+
+/// SPEC-20261214-land-check-environment AC-2 (REQ-3): with a `node_modules` at the root, the
+/// workshop stays under the system temp, outside the primary checkout.
+#[test]
+fn land_check_env_a_root_node_modules_keeps_the_system_temp() {
+    let w = World::new();
+    let (card, head) = w.stale_join_pair(&[("apps/www/index.html", "w\n")]);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let tmp_root = tempfile::Builder::new()
+        .prefix("moai-test-land-tmp-")
+        .tempdir()
+        .unwrap();
+    let tmp = physical(tmp_root.path());
+    let probe_log = w.scripts.path().join("probe.log");
+    let mut extra = w.probe_env(&probe_log);
+    extra.push(("TMPDIR", tmp.clone().into_os_string()));
+
+    let out = w.land(&card, &head, &extra);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+
+    let rows = World::rows(&probe_log);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(Path::new(&rows[0].1).starts_with(&tmp), "{rows:?}");
+    assert!(
+        !Path::new(&rows[0].1).starts_with(physical(&w.project)),
+        "{rows:?}"
+    );
+    assert!(!w.workshops_in_target().exists());
+}
+
+/// SPEC-20261214-land-check-environment AC-2 (REQ-3): the entry at the root is what counts, a
+/// link included, whether or not it leads anywhere.
+#[test]
+fn land_check_env_a_node_modules_link_keeps_the_system_temp() {
+    let w = World::without_root_modules();
+    std::os::unix::fs::symlink("/nonexistent/modules", w.project.join("node_modules")).unwrap();
+    let (card, head) = w.stale_join_pair(&[("apps/www/index.html", "w\n")]);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let tmp_root = tempfile::Builder::new()
+        .prefix("moai-test-land-tmp-")
+        .tempdir()
+        .unwrap();
+    let tmp = physical(tmp_root.path());
+    let probe_log = w.scripts.path().join("probe.log");
+    let mut extra = w.probe_env(&probe_log);
+    extra.push(("TMPDIR", tmp.clone().into_os_string()));
+
+    let out = w.land(&card, &head, &extra);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+
+    let rows = World::rows(&probe_log);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(Path::new(&rows[0].1).starts_with(&tmp), "{rows:?}");
+    assert!(!w.workshops_in_target().exists());
+}
+
+/// SPEC-20261214-land-check-environment AC-3 (REQ-4, REQ-5): the dependency install and the check
+/// program of a landing see neither session variable, and the landing is still recorded under the
+/// caller's session.
+#[test]
+fn land_check_env_the_install_and_the_check_program_see_no_session() {
+    let w = World::new();
+    let (card, head) = w.stale_join_pair(&[("apps/www/index.html", "w\n"), ("bun.lock", "{}\n")]);
+    let tip = w.lane(&w.c0, &[("notes/tip.md", "t\n")]);
+    w.point("integ", &tip);
+    let probe_log = w.scripts.path().join("probe.log");
+    let install_log = w.scripts.path().join("install.log");
+    let check = w.script("env-probe.sh", ENV_PROBE);
+    let install = w.script("env-install.sh", ENV_INSTALL);
+    let mut extra = w.install_env(&install, &install_log);
+    extra.push(("MOAI_TEST_LAND_CHECK", check.into_os_string()));
+    extra.push(("PROBE_LOG", probe_log.clone().into_os_string()));
+    extra.push(("CODEX_THREAD_ID", S_CODEX.into()));
+
+    let out = w.land(&card, &head, &extra);
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+
+    for (step, log) in [("install", &install_log), ("check", &probe_log)] {
+        let text = fs::read_to_string(log).unwrap();
+        assert_eq!(text.lines().count(), 1, "{step}: {text}");
+        assert!(
+            text.trim_end().ends_with("session=unset codex=unset"),
+            "the {step} saw a session: {text}"
+        );
+    }
+    assert_eq!(w.landers(&card), [S_LEAD], "the landing lost its session");
+    let message = git(&w.project, &["log", "-1", "--format=%B", "integ"]);
+    assert!(
+        message.contains(&format!("Moai-Session: {S_LEAD}:")),
+        "{message}"
+    );
+}
+
+/// SPEC-20261214-land-check-environment AC-3 (REQ-4, REQ-5): the steps of this program's own wide
+/// run see neither session variable, and the heads still land under the caller's session.
+#[test]
+fn land_check_env_the_steps_of_the_wide_run_see_no_session() {
+    let w = World::new();
+    w.fake_cargo();
+    w.fake_cargo_doing(
+        "echo \"step session=${CLAUDE_CODE_SESSION_ID-unset} codex=${CODEX_THREAD_ID-unset}\" >> \"$WORK_LOG\"",
+    );
+    w.slots(2);
+    let cards = w.app_heads(false);
+    let work_log = w.scripts.path().join("work.log");
+    let extra = vec![
+        ("WORK_LOG", work_log.clone().into_os_string()),
+        ("CODEX_THREAD_ID", S_CODEX.into()),
+    ];
+
+    let r = result(&w.batch(
+        &[(&cards[0].0, &cards[0].1), (&cards[1].0, &cards[1].1)],
+        &extra,
+    ));
+
+    assert_eq!(r["landed"].as_array().unwrap().len(), 2, "{r}");
+    let text = fs::read_to_string(&work_log).unwrap();
+    assert!(!text.is_empty(), "the fake cargo never ran: {r}");
+    for line in text.lines() {
+        assert_eq!(line, "step session=unset codex=unset", "{text}");
+    }
+    for (card, _) in &cards {
+        assert_eq!(w.landers(card), [S_LEAD], "{card} lost its session");
+    }
+}
+
 /// SPEC-20261210-land-join-private-worktree AC-1 (REQ-2): a workshop folder that cannot be made
 /// under the system temp refuses the run as `check_not_started`, with nothing landed and the
 /// branch where it was.

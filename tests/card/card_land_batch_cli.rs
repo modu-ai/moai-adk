@@ -2344,7 +2344,7 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
 
 /// SPEC-20261129-landing-check-times AC-5: a record that cannot be written changes nothing. A
 /// folder sits where the record goes, under `target/land-batch/`, made by the first cargo step.
-/// The private worktree the step runs in stands in the run's temp workshop now
+/// The private worktree the step runs in stands in the run's workshop folder
 /// (SPEC-20261210-land-join-private-worktree REQ-1), so a folder built from the step's own
 /// working folder no longer sits beside the record.
 #[test]
@@ -2353,7 +2353,7 @@ fn times_a_record_that_cannot_be_written_changes_nothing() {
     let cards = w.two();
     w.fake_cargo();
     // @cc:careful the folder is made at the record's own path, never from the step's working
-    // folder: the private worktree moved to the temp workshop, so a `pwd`-built sibling lands
+    // folder: the private worktree moved to the workshop, so a `pwd`-built sibling lands
     // in the workshop and blocks nothing.
     w.fake_cargo_doing(&format!(
         "if [ \"$1\" = fmt ]; then\n  H=$(\"$MOAI_GIT_BIN\" rev-parse HEAD | cut -c1-12)\n  \
@@ -3851,8 +3851,9 @@ fn logs_a_check_that_leaves_no_log_folder_says_so() {
 
 /// REQ-10 and REQ-8: a log folder that cannot be moved is told, the set is halved as before, and a
 /// worktree that cannot be removed is named in the answer. The private worktree stands in the
-/// run's workshop folder under the system temp
-/// (SPEC-20261210-land-join-private-worktree REQ-1), so that is where the stuck one is named.
+/// run's workshop folder, under the project's `target/land-workshop/` when the root holds no
+/// `node_modules` (SPEC-20261214-land-check-environment REQ-1), so that is where the stuck one is
+/// named.
 #[test]
 fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     let w = World::new();
@@ -3889,8 +3890,8 @@ fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     // No estimate without the log: the set was halved, as before.
     assert!(r["runs"].as_array().unwrap().len() >= 2, "{r}");
     // @cc:proves the worktree that could not be removed is this run's own private worktree, the
-    // workshop folder `<join12>-1` of the run, outside the primary checkout and its
-    // `target/land-batch/`.
+    // workshop folder `<join12>-1` of the run, under the project's `target/land-workshop/` and
+    // outside its `target/land-batch/`.
     let range = run["range"].as_str().unwrap_or_else(|| panic!("{run}"));
     let join12 = range.split("..").nth(1).unwrap().get(..12).unwrap();
     let path = Path::new(left);
@@ -3901,7 +3902,10 @@ fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     );
     let workshop = path.parent().unwrap().to_string_lossy();
     assert!(workshop.contains("moai-land-workshop-"), "{left}");
-    assert!(!path.starts_with(&w.project), "{left}");
+    assert!(
+        path.starts_with(w.project.join("target").join("land-workshop")),
+        "{left}"
+    );
     assert!(!path.starts_with(&base), "{left}");
 }
 
