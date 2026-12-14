@@ -81,3 +81,35 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. git에 커
 | D-3 | 추적하지 않는 SPEC `.md`는 `=`·`\` 모양 때문에 빼지 않고, 자격 증명 단어와 JSON·TOML 해석 검사는 남겨요. | 문서는 설정 파일이 아니에요. 복사해도 같은 프로젝트의 같은 경로예요. 단어 목록이 놓치는 `AWS_KEY=…` 같은 줄은 함께 복사돼요. | 대안: frontmatter로 시작하는 파일만 |
 | D-4 | 막을 때는 `.moai` 항목만 `leave`로 둬요. 증명된 `.claude/` 항목은 이어서 옮길 수 있어요. | 작업 트리·중첩 저장소 때와 같은 방식이라 변경이 가장 작아요. | 대안: go-state 단계 전체의 명령을 보류해요 |
 | D-5 | 되돌아온 Go 템플릿을 `go-residue` 후보에서 빼는 일은 이번 범위에 넣지 않아요. | 선택 단계이고 추적 경고를 함께 보여요. 오늘 배포 범위를 작게 유지해요. | 후속 작업 |
+
+## Result
+
+구현 커밋 `f5a359bfdb` (macOS에서 확인, Linux·Windows는 확인하지 않음).
+
+바뀐 것
+
+- `src/go_state.rs`: `git ls-files -z -- .moai`로 추적 목록을 읽어요. 추적 파일은 Go 매니페스트 기록과 내용에 상관없이 `copy` 행을 받아요. 옮기면 지워질 추적 파일이 남거나 목록을 못 읽으면 `.moai`를 `leave`로 두고 사유와 경고를 내요. 복사하지 않는 행 수를 분류별로 경고에 넣어요.
+- `src/migrate.rs`: SPEC 문서용 `sensitive_document`를 더했어요. `sensitive_content`는 그대로예요.
+- `tests/go_state_cli.rs`: `tracked_restore_` 테스트를 더했어요.
+- `tests/update_end_to_end_cli.rs`: `tracked_restore_` 테스트 하나를 더하고, `shape_e` 픽스처는 `.moai/status_line.sh`를 커밋에서 뺐어요. 기존 단언은 바꾸지 않았어요.
+
+확인
+
+| 실행 | exit | 결과 |
+| --- | --- | --- |
+| RED (`tracked_restore_`, 소스 변경 전) | 100 | 8 실패, 1 통과 |
+| AC-1~AC-4 verify | 0 | 8/8 |
+| AC-5 verify | 0 | 9/9 |
+| AC-6 verify | 0 | 373/373 |
+| 관련 테스트 타깃 37개 | 0 | 680 통과, 1 skip |
+| `--lib` (`go_state::`, `migrate::`) | 0 | 30/30 |
+| clippy `-D warnings` (lib, 바꾼 테스트 타깃 2개), `cargo fmt --all --check` | 0 | 경고 없음 |
+| guard mutant 12개 | 100 | 모두 테스트가 잡음 |
+| 일회용 저장소에 빌드한 바이너리로 실제 적용 | 0 | 아래 |
+
+실제 적용: `token`과 `a=b`가 든 SPEC, 기록된 README, 표식을 커밋한 저장소는 적용 뒤 `git status`에 표식 2개의 삭제만 보였고 미리보기가 그 이름을 말했어요. 추적 링크를 커밋한 저장소는 `.moai`가 `leave`였고 적용 전후 `.moai`의 해시가 같았어요.
+
+남은 것
+
+- `status_line.sh` 같은 Go 템플릿을 커밋한 프로젝트는 `go-state` 적용 뒤 파일이 남아요. 하지만 선택 단계 `go-residue`의 `--bundle proven` 명령까지 실행하면 그 추적 파일이 `.moai/backups/`로 옮겨져 git에 삭제로 보여요. 적용 전 미리보기에는 항목의 `tracked: true`만 있고, 경고 문장은 적용 결과에 나와요(D-5, 후속 작업).
+- 대소문자가 다른 인덱스 경로(`.MoAI/`)는 확인하지 않았어요.
