@@ -32,10 +32,12 @@ enum Action {
     /// `ledger` step stops `clippy` and `test`. The cargo steps (clippy,
     /// one `test` call by `cargo nextest run`, or `cargo test` when nextest is missing) run under
     /// one heavy slot held from the first to the last; a slot that is not obtained gives its exit
-    /// code to each of them and no cargo starts. The `test` step runs with a cap of 4 threads
-    /// (`-j 4` for nextest, `RUST_TEST_THREADS=4` for `cargo test`); a `NEXTEST_TEST_THREADS` or
-    /// `RUST_TEST_THREADS` the caller set stays as it is, and the slot folder's `limits.json` does
-    /// not carry the cap yet. The `test` step also gets a private `TMPDIR`: a new
+    /// code to each of them and no cargo starts. The `test` step runs with a test-thread cap: the
+    /// value saved as `test_threads` in the slot folder's `resources.json`
+    /// (SPEC-20261128-resource-defaults) when the file holds one, else the built-in 4 (also when
+    /// the file cannot be read or used), given to nextest as `-j <n>` and to `cargo test` as
+    /// `RUST_TEST_THREADS=<n>`; a `NEXTEST_TEST_THREADS` or `RUST_TEST_THREADS` the caller set
+    /// stays as it is and wins over both. The `test` step also gets a private `TMPDIR`: a new
     /// `moai-affected-<id>` folder under the first root of the caller's `TMPDIR`, the macOS user
     /// temporary folder and `/tmp` that lies outside the worktree, inside no git repository and
     /// has no session id shape in its path (the other steps keep the caller's `TMPDIR`; with no

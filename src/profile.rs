@@ -69,6 +69,7 @@ const PROFILE_KEYS: &[(&str, bool)] = &[
     ("checks", true),
     ("shared_files", true),
     ("forbidden_paths", true),
+    ("resources", true),
 ];
 
 fn managed_keys() -> impl Iterator<Item = &'static str> {
@@ -224,6 +225,13 @@ pub struct Profile {
     /// reads unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forbidden_paths: Option<ForbiddenPaths>,
+    /// The project's own limits on the heavy slots of the machine it runs on
+    /// (SPEC-20261128-resource-defaults REQ-14), see [`ResourceSettings`]. Absent means the
+    /// project sets none; a profile written before this key reads unchanged. The shape (an
+    /// object, one whole-number field, no other field) is checked by the type, and `read_profile`
+    /// names the key when the type refuses a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<ResourceSettings>,
 }
 
 /// The `forbidden_paths` key (SPEC-20261130-forbidden-path-hook REQ-1): the path patterns and
@@ -268,6 +276,72 @@ pub(crate) fn validate_forbidden_paths(list: &ForbiddenPaths) -> Result<()> {
         Ok(())
     } else {
         Err(refused("forbidden_paths"))
+    }
+}
+
+/// The `resources` key (SPEC-20261128-resource-defaults REQ-14, D-6): the project's own limits on
+/// the heavy slots of the machine it runs on. `max_slots` is the most slots the project may hold
+/// at once, a whole number that fits in 32 bits; no value means no cap. A project can only narrow
+/// what the machine allows with it: the slot hold takes the smaller of its own range and this
+/// value and never raises either end. 0 is accepted here and left to the slot code, which leaves
+/// the range alone and says why. The object refuses unknown fields, so a mistyped name is caught
+/// instead of read as no cap, and only a JSON object is read: a derived `Deserialize` would also
+/// take a list (`[2]`) as the fields in order, so [`ResourceSettings`] reads through
+/// [`ResourceSettingsShape`] after it has checked for an object.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct ResourceSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_slots: Option<u32>,
+}
+
+/// The shape [`ResourceSettings`] is read from once the value is known to be an object: the same
+/// field and no other.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResourceSettingsShape {
+    #[serde(default)]
+    max_slots: Option<u32>,
+}
+
+impl<'de> Deserialize<'de> for ResourceSettings {
+    /// Reads an object and nothing else. A failure names no value: the reason is one of two fixed
+    /// sentences.
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = Value::deserialize(deserializer)?;
+        if !value.is_object() {
+            return Err(<D::Error as serde::de::Error>::custom(
+                "resources must be an object",
+            ));
+        }
+        let shape: ResourceSettingsShape = serde_json::from_value(value)
+            .map_err(|_| <D::Error as serde::de::Error>::custom("invalid resources object"))?;
+        Ok(ResourceSettings {
+            max_slots: shape.max_slots,
+        })
+    }
+}
+
+impl Profile {
+    /// The project's cap on its heavy slots (`resources.max_slots`), or `None` when the profile
+    /// sets none. A project may only narrow the machine's slots with it, never widen them: the
+    /// caller takes the smaller of its own range and this value. 0 comes back as `Some(0)`; what
+    /// 0 means is the slot code's to say.
+    pub fn resources_max_slots(&self) -> Option<u32> {
+        self.resources.as_ref().and_then(|r| r.max_slots)
+    }
+}
+
+/// [`Profile::resources_max_slots`] for the profile of the project at `root`: `Ok(None)` when the
+/// project has no profile file or its profile sets no cap, `Ok(Some(n))` for the value (0
+/// included), and the reason when a profile that is there cannot be read.
+pub fn project_resources_max_slots(root: &Path) -> Result<Option<u32>> {
+    match read_profile(root) {
+        Ok((profile, _)) => Ok(profile.resources_max_slots()),
+        Err(why) if why == PROFILE_MISSING => Ok(None),
+        Err(why) => Err(why),
     }
 }
 
@@ -1919,6 +1993,12 @@ pub fn read_profile_in(active: &[&str], root: &Path) -> Result<(Profile, Vec<u8>
     if let Some(value) = map.get("forbidden_paths") {
         Option::<ForbiddenPaths>::deserialize(value).map_err(|_| refused("forbidden_paths"))?;
     }
+    // REQ-14 of SPEC-20261128-resource-defaults: a `resources` object the type refuses (a
+    // `max_slots` that is not a whole number, another field) names the key on a read, never a
+    // value.
+    if let Some(value) = map.get("resources") {
+        Option::<ResourceSettings>::deserialize(value).map_err(|_| refused("resources"))?;
+    }
     let filtered: serde_json::Map<String, Value> = map
         .iter()
         .filter(|(k, _)| managed_keys().any(|m| m == k.as_str()))
@@ -1975,6 +2055,7 @@ mod tests {
             checks: None,
             shared_files: None,
             forbidden_paths: None,
+            resources: None,
         }
     }
 
@@ -2085,6 +2166,7 @@ mod tests {
                 patterns: vec!["target/migration-reports".into()],
                 mode: Some("observe".into()),
             }),
+            resources: Some(ResourceSettings { max_slots: Some(2) }),
             ..v2()
         };
         let fields: Vec<String> = serde_json::to_value(&full)
@@ -2125,7 +2207,8 @@ mod tests {
                 "ci",
                 "checks",
                 "shared_files",
-                "forbidden_paths"
+                "forbidden_paths",
+                "resources"
             ]
         );
     }
@@ -2859,6 +2942,317 @@ mod tests {
             fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
             assert!(read_profile(tmp.path()).is_err());
         }
+    }
+
+    /// A temporary project whose profile file holds exactly `bytes`.
+    fn project_holding(bytes: &[u8]) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        tmp
+    }
+
+    /// [`read_profile`] of a temporary project whose profile file holds exactly `bytes`.
+    fn read_file_holding(bytes: &[u8]) -> Result<(Profile, Vec<u8>)> {
+        let tmp = project_holding(bytes);
+        read_profile(tmp.path())
+    }
+
+    /// [`read_file_holding`] for the plain profile plus a `resources` key.
+    fn read_with_resources(resources: Value) -> Result<(Profile, Vec<u8>)> {
+        let mut file = serde_json::to_value(v2()).unwrap();
+        file["resources"] = resources;
+        read_file_holding(&serde_json::to_vec(&file).unwrap())
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14): the `resources.max_slots` key is a managed
+    /// key and is read; 0 and the last whole number that fits are accepted by the profile.
+    #[test]
+    fn res_ac9_key_is_read() {
+        assert!(PROFILE_KEYS.contains(&("resources", true)));
+        for (resources, expected) in [
+            (json!({"max_slots": 2}), Some(2)),
+            (json!({"max_slots": 1}), Some(1)),
+            (json!({"max_slots": 0}), Some(0)),
+            (json!({"max_slots": u32::MAX}), Some(u32::MAX)),
+            (json!({}), None),
+        ] {
+            let (profile, _) = read_with_resources(resources.clone()).unwrap();
+            assert!(profile.resources.is_some(), "{resources}");
+            assert_eq!(profile.resources_max_slots(), expected, "{resources}");
+            assert!(validate(&profile).is_ok(), "{resources}");
+        }
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14): no key, or an object with no limit, is no
+    /// cap; a project with no profile file is no cap either.
+    #[test]
+    fn res_ac9_missing_key_is_none() {
+        let plain = serde_json::to_vec(&v2()).unwrap();
+        let (profile, _) = read_file_holding(&plain).unwrap();
+        assert_eq!(profile.resources, None);
+        assert_eq!(profile.resources_max_slots(), None);
+        let (empty, _) = read_with_resources(json!({})).unwrap();
+        assert_eq!(empty.resources_max_slots(), None);
+        let bare = tempfile::tempdir().unwrap();
+        assert_eq!(project_resources_max_slots(bare.path()), Ok(None));
+        let older = project_holding(&plain);
+        assert_eq!(project_resources_max_slots(older.path()), Ok(None));
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14, REQ-15): a `max_slots` that is not a whole
+    /// number that fits in 32 bits, and a `resources` that is not an object, are refused on a read
+    /// and on a plan input, with a reason that names the key and no value.
+    #[test]
+    fn res_ac9_a_value_that_is_not_a_whole_number_is_refused() {
+        let past_the_limit = u64::from(u32::MAX) + 1;
+        let plan_input = |resources: Value| {
+            json!({
+                "schema_version": 2, "purpose": "p", "tools": ["Rust"],
+                "development_methods": ["TDD"], "hosts": ["claude"], "resources": resources
+            })
+        };
+        for (bad, why) in [
+            (json!({"max_slots": "sentinel-not-echoed"}), "text"),
+            (json!({"max_slots": "2"}), "a number written as text"),
+            (json!({"max_slots": 2.5}), "a fraction"),
+            (json!({"max_slots": -1}), "a negative number"),
+            (json!({"max_slots": true}), "a boolean"),
+            (json!({"max_slots": [2]}), "a list"),
+            (json!({"max_slots": {"n": 2}}), "an object"),
+            (
+                json!({"max_slots": past_the_limit}),
+                "one past the last that fits",
+            ),
+            (json!("2"), "the key as text"),
+            (json!(2), "the key as a number"),
+            (json!([2]), "the key as a list"),
+        ] {
+            let refusal = read_with_resources(bad.clone())
+                .err()
+                .unwrap_or_else(|| panic!("{why} must be refused"));
+            assert_eq!(refusal, refused("resources"), "{why}");
+            assert!(!refusal.contains("sentinel"), "{why}");
+            let input = plan_input(bad);
+            assert!(Profile::deserialize(&input).is_err(), "{why}");
+            assert_eq!(input_refusal(&input), refused("resources"), "{why}");
+        }
+        // The same input with a whole number reads as a profile.
+        let good = Profile::deserialize(&plan_input(json!({"max_slots": 2}))).unwrap();
+        assert_eq!(good.resources_max_slots(), Some(2));
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14): the object denies unknown fields, so a typo
+    /// is an error and never a silent "no cap".
+    #[test]
+    fn res_ac9_an_unknown_field_inside_resources_is_refused() {
+        for (bad, why) in [
+            (
+                json!({"max_slots": 2, "max_slot": 3}),
+                "a mistyped name beside a good one",
+            ),
+            (json!({"max_slot": 2}), "a mistyped name alone"),
+            (json!({"slots": 2}), "another name"),
+            (
+                json!({"max_slots": 2, "min_slots": 1}),
+                "a field that does not exist",
+            ),
+        ] {
+            let refusal = read_with_resources(bad.clone())
+                .err()
+                .unwrap_or_else(|| panic!("{why} must be refused"));
+            assert_eq!(refusal, refused("resources"), "{why}");
+            assert!(
+                serde_json::from_value::<ResourceSettings>(bad).is_err(),
+                "{why}"
+            );
+        }
+        assert!(serde_json::from_value::<ResourceSettings>(json!({"max_slots": 2})).is_ok());
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14): only a JSON object is read as `resources`.
+    /// A list is refused even when it holds the field's value in order, as are a text, a number
+    /// and a boolean; null is the key left out, as for every other optional key.
+    #[test]
+    fn res_ac9_only_an_object_is_read_as_resources() {
+        for (bad, why) in [
+            (json!([2]), "a list holding the value"),
+            (json!([]), "an empty list"),
+            (json!([{"max_slots": 2}]), "a list holding the object"),
+            (json!([null]), "a list holding null"),
+            (json!("sentinel-not-echoed"), "text"),
+            (json!(2), "a number"),
+            (json!(true), "a boolean"),
+        ] {
+            assert!(
+                serde_json::from_value::<ResourceSettings>(bad.clone()).is_err(),
+                "{why}"
+            );
+            assert!(
+                serde_json::from_value::<Option<ResourceSettings>>(bad.clone()).is_err(),
+                "{why}"
+            );
+            let refusal = read_with_resources(bad)
+                .err()
+                .unwrap_or_else(|| panic!("{why} must be refused"));
+            assert_eq!(refusal, refused("resources"), "{why}");
+            assert!(!refusal.contains("sentinel"), "{why}");
+        }
+        let left_out = serde_json::from_value::<Option<ResourceSettings>>(Value::Null);
+        assert_eq!(left_out.unwrap(), None);
+        let (profile, _) = read_with_resources(Value::Null).unwrap();
+        assert_eq!(profile.resources, None);
+        // An object still reads and writes back as it was.
+        let read: ResourceSettings = serde_json::from_value(json!({"max_slots": 2})).unwrap();
+        assert_eq!(read, ResourceSettings { max_slots: Some(2) });
+        assert_eq!(
+            serde_json::to_value(&read).unwrap(),
+            json!({"max_slots": 2})
+        );
+        // The reason of a refused value names no value.
+        let wrong = json!({"max_slots": "sentinel-not-echoed"});
+        let error = serde_json::from_value::<ResourceSettings>(wrong).unwrap_err();
+        assert!(!error.to_string().contains("sentinel"), "{error}");
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14): the key survives a read followed by a write.
+    /// A profile that holds it plans back as unchanged and the update keeps it where it was; a
+    /// profile written before the key gains it at the end of the object and nothing else moves.
+    #[test]
+    fn res_ac9_key_survives_a_read_followed_by_a_write() {
+        let mut file = serde_json::to_value(v2()).unwrap();
+        file["resources"] = json!({"max_slots": 3});
+        let mut bytes = serde_json::to_vec_pretty(&file).unwrap();
+        bytes.push(b'\n');
+        let (profile, raw) = read_file_holding(&bytes).unwrap();
+        assert_eq!(raw, bytes);
+        assert_eq!(profile.resources_max_slots(), Some(3));
+        let current: Value = serde_json::from_slice(&bytes).unwrap();
+        let desired = serde_json::to_value(&profile).unwrap();
+        assert_eq!(desired["resources"], json!({"max_slots": 3}));
+        let delta = compute_delta(&KNOWN_HOSTS, Some(&current), Some(&current), &desired);
+        assert!(
+            delta.unchanged.contains(&"resources".to_string()),
+            "{delta:?}"
+        );
+        assert!(
+            delta.added.is_empty()
+                && delta.changed.is_empty()
+                && delta.removed.is_empty()
+                && delta.conflict.is_empty(),
+            "{delta:?}"
+        );
+        assert_eq!(splice_update(&bytes, &desired, &delta).unwrap(), bytes);
+
+        let mut older = serde_json::to_vec_pretty(&v2()).unwrap();
+        older.push(b'\n');
+        let before: Value = serde_json::from_slice(&older).unwrap();
+        let wanted = Profile {
+            resources: Some(ResourceSettings { max_slots: Some(3) }),
+            ..v2()
+        };
+        let desired = serde_json::to_value(&wanted).unwrap();
+        let delta = compute_delta(&KNOWN_HOSTS, Some(&before), Some(&before), &desired);
+        assert_eq!(delta.added, vec!["resources"]);
+        assert!(
+            delta.changed.is_empty() && delta.removed.is_empty() && delta.conflict.is_empty(),
+            "{delta:?}"
+        );
+        let spliced = splice_update(&older, &desired, &delta).unwrap();
+        let after: Value = serde_json::from_slice(&spliced).unwrap();
+        let old_keys: Vec<&String> = before.as_object().unwrap().keys().collect();
+        let new_keys: Vec<&String> = after.as_object().unwrap().keys().collect();
+        assert_eq!(new_keys.len(), old_keys.len() + 1);
+        assert_eq!(&new_keys[..old_keys.len()], old_keys.as_slice());
+        assert_eq!(new_keys.last().map(|k| k.as_str()), Some("resources"));
+        for key in &old_keys {
+            assert_eq!(after[key.as_str()], before[key.as_str()], "{key}");
+        }
+        assert_eq!(after["resources"], json!({"max_slots": 3}));
+        let (reread, _) = read_file_holding(&spliced).unwrap();
+        assert_eq!(reread.resources_max_slots(), Some(3));
+        // A first write of the whole profile carries the key too.
+        let created = serde_json::to_vec_pretty(&wanted).unwrap();
+        assert!(String::from_utf8(created)
+            .unwrap()
+            .contains("\"max_slots\": 3"));
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14): a profile written before the key reads and
+    /// writes as before, byte for byte, through the same read, delta and update path, and the key
+    /// is in no list of the delta.
+    #[test]
+    fn res_ac9_an_older_profile_is_unchanged_byte_for_byte() {
+        let mut bytes = serde_json::to_vec_pretty(&v2()).unwrap();
+        bytes.push(b'\n');
+        let (profile, raw) = read_file_holding(&bytes).unwrap();
+        assert_eq!(raw, bytes);
+        assert_eq!(profile.resources, None);
+        let current: Value = serde_json::from_slice(&bytes).unwrap();
+        let desired = serde_json::to_value(&profile).unwrap();
+        assert!(desired.get("resources").is_none());
+        let delta = compute_delta(&KNOWN_HOSTS, Some(&current), Some(&current), &desired);
+        for list in [
+            &delta.added,
+            &delta.changed,
+            &delta.removed,
+            &delta.unchanged,
+            &delta.conflict,
+        ] {
+            assert!(!list.contains(&"resources".to_string()), "{delta:?}");
+        }
+        assert!(
+            delta.added.is_empty()
+                && delta.changed.is_empty()
+                && delta.removed.is_empty()
+                && delta.conflict.is_empty(),
+            "{delta:?}"
+        );
+        // The update path hands back the very bytes it was given, and a first write of the same
+        // profile makes them too.
+        assert_eq!(splice_update(&bytes, &desired, &delta).unwrap(), bytes);
+        let mut created = serde_json::to_vec_pretty(&profile).unwrap();
+        created.push(b'\n');
+        assert_eq!(created, bytes);
+    }
+
+    /// SPEC-20261128-resource-defaults AC-9 (REQ-14, REQ-15): the accessor and the project function
+    /// give the cap, 0 included; a profile that exists and cannot be read gives the reason.
+    #[test]
+    fn res_ac9_the_accessor_and_the_project_function_give_the_cap() {
+        let with = |resources: Option<ResourceSettings>| Profile { resources, ..v2() };
+        assert_eq!(with(None).resources_max_slots(), None);
+        assert_eq!(
+            with(Some(ResourceSettings::default())).resources_max_slots(),
+            None
+        );
+        let two = ResourceSettings { max_slots: Some(2) };
+        assert_eq!(with(Some(two)).resources_max_slots(), Some(2));
+        let zero = ResourceSettings { max_slots: Some(0) };
+        assert_eq!(with(Some(zero.clone())).resources_max_slots(), Some(0));
+        assert!(validate(&with(Some(zero))).is_ok());
+
+        let mut file = serde_json::to_value(v2()).unwrap();
+        file["resources"] = json!({"max_slots": 2});
+        let capped = project_holding(&serde_json::to_vec(&file).unwrap());
+        assert_eq!(project_resources_max_slots(capped.path()), Ok(Some(2)));
+        file["resources"] = json!({"max_slots": 0});
+        let none_allowed = project_holding(&serde_json::to_vec(&file).unwrap());
+        assert_eq!(
+            project_resources_max_slots(none_allowed.path()),
+            Ok(Some(0))
+        );
+        file["resources"] = json!({"max_slots": "sentinel-not-echoed"});
+        let wrong = project_holding(&serde_json::to_vec(&file).unwrap());
+        let why = project_resources_max_slots(wrong.path()).unwrap_err();
+        assert_eq!(why, refused("resources"));
+        assert!(!why.contains("sentinel"), "{why}");
+        let torn = project_holding(b"not a profile");
+        assert!(project_resources_max_slots(torn.path()).is_err());
     }
 
     /// `read_profile` keeps the `PROFILE_KEYS` and leaves a user's own key out, so the

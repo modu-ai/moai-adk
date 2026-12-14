@@ -412,6 +412,10 @@ Lane and leader
                                    machine-wide slot
   heavy-slot-status                List the heavy-run slots
                                    held now
+  resource-plan                    Preview the resource
+                                   defaults of this machine
+  resource-apply                   Save the chosen resource
+                                   defaults
   smoke                            Run the smoke harness in
                                    a temporary world
   goal-show                        Show the standing goal of

@@ -240,6 +240,8 @@ pub const GROUPS: &[Group] = &[
             ("usage-limit", false),
             ("heavy-slot-acquire", false),
             ("heavy-slot-status", false),
+            ("resource-plan", false),
+            ("resource-apply", false),
             ("smoke", false),
             ("goal-show", false),
             ("goal-plan", false),
@@ -674,6 +676,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("usage-limit", &["usage-limit ~"]),
     ("heavy-slot-acquire", &["heavy-slot-acquire --name agent-1 -- cargo test"]),
     ("heavy-slot-status", &["heavy-slot-status"]),
+    ("resource-plan", &["resource-plan .", "resource-plan --recommended .", "resource-plan --slots auto --test-threads 2 --replace max ."]),
+    ("resource-apply", &["resource-apply --recommended --plan-digest <digest> --permission-reference <ref> .", "resource-apply --slots auto --test-threads 2 --replace max --plan-digest <digest> --permission-reference <ref> ."]),
     (
         "smoke",
         &["smoke install --bin target/debug/moai", "smoke all --keep"],
