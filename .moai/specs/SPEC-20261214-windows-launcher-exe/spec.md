@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-windows-launcher-exe
 title: "Windows에서 Go 설정 정리가 moai.exe 런처를 찾아 상태줄을 교체하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "승인 (권장)", digest: "sha256:7ff5ddeb5e92ffafde6f7fd45ddefa3bf54e87421ac644fb2450f1790f4beee2"}
 ---
 
 # Windows에서 Go 설정 정리가 moai.exe 런처를 찾아 상태줄을 교체하기
@@ -61,6 +62,10 @@ Windows 사용자는 설치한 상태 그대로 `project-update-plan`을 다시 
 - 버전 바이너리를 읽어 비교하므로 설치 버전이 많으면 읽는 양이 늘어요.
 - Windows 실행은 이 Mac에서 확인할 수 없어요. 타입 검사와 판정 함수 테스트까지만 여기서 확인해요.
 - `$HOME/.moai/path/moai` 표기가 Git Bash에서 `moai.exe`로 실행된다는 것은 보고 내용이고 제가 확인하지 않았어요.
+
+## Interview
+
+- Q1: 설치한 버전의 실행 파일과 내용이 같은 복사본도 실행해 확인하는 이 SPEC 1판을 승인할까요? → A: 승인 (권장)(2026-12-14 12:02 KST, 사용자).
 
 ## Decisions
 
