@@ -161,6 +161,18 @@ fn a_plain_session_gets_the_rename_line_and_the_short_id_fallback() {
     }
 }
 
+/// GitHub #3255: `/rename` is a local command that gives the model no turn, so the agent workflow
+/// tells the user with the rename line, in the user's conversation language, to type any line after
+/// the rename and that a session started with `moai cc -a` needs no rename.
+#[test]
+fn a_plain_session_is_told_to_type_a_line_after_the_rename() {
+    assert_has(
+        WORK,
+        &package(WORK),
+        "With that line it tells the user, in the user's conversation language, to type any line after the rename, because `/rename` gives the model no turn, and that a session started with `moai cc -a` needs no rename.",
+    );
+}
+
 /// REQ-18: the leader is addressed by the session id of `moai session-register --show` matched to
 /// a row of `ListAgents`; any other session by its listed name, or by the short id when two rows
 /// share a name.
