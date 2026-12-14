@@ -1130,9 +1130,22 @@ fn card_land_boundary_batch_success_keys_and_events() {
     let mut closed_met_free = LANDING_EVENTS;
     closed_met_free[2] = "card.finish: by closed_at from head met note previous \
      previous.generation previous.holder previous.lease_until released report session tip via";
+    // One `card.land_check` event per check run (SPEC-20261214-land-gate-precompile REQ-6): the
+    // join of three heads, the join of two after one head dropped, and the last single head.
+    let check3 = "card.land_check: cards cards[0].card cards[0].head cards[1].card cards[1].head \
+     cards[2].card cards[2].head result signatures via";
+    let check2 = "card.land_check: cards cards[0].card cards[0].head cards[1].card cards[1].head \
+     result signatures via";
+    let check1 = "card.land_check: cards cards[0].card cards[0].head result signatures via";
     assert_eq!(
         b.w.events_after(since),
-        [closed_met_free, closed_met_free].concat()
+        [
+            vec![check3, check2],
+            closed_met_free.to_vec(),
+            closed_met_free.to_vec(),
+            vec![check1]
+        ]
+        .concat()
     );
 }
 

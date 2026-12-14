@@ -72,6 +72,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub(in crate::card::land) mod gate_red;
+pub(in crate::card::land) mod land_check;
+mod precompile;
 mod triage;
 
 type Result<T> = std::result::Result<T, String>;
@@ -989,6 +991,32 @@ impl<'a> Checker<'a> {
         left
     }
 
+    /// What every check of the batch needs before it starts: the heavy slot of the in-process
+    /// checks (none for a check program of the test seam), the world folder of the boundary suite,
+    /// and the private worktree at `last`. The compile check before the gate shares it with the
+    /// wide check, so both start from one setup.
+    fn prepare(
+        &mut self,
+        base: &Path,
+        last: &str,
+        number: usize,
+        check: Option<&Path>,
+    ) -> Result<PathBuf> {
+        if check.is_none() && self.slot.is_none() {
+            self.take_slot(base, last)?;
+        }
+        // The world folder of the boundary suite, named for every check this checker starts, the
+        // program of the test seam and the steps of the wide run alike; the placement of the
+        // private worktree and its removal are not touched by it (REQ-1, REQ-4).
+        if self.world.is_none() {
+            self.world = Some(EnvDefault::unless_named(
+                BOUNDARY_WORLD_VAR,
+                self.project.join("target").join(BOUNDARY_WORLD_DIR),
+            ));
+        }
+        self.place(last, number)
+    }
+
     /// Run the check on `last` in the private worktree of the batch. `Err` means the check could
     /// not start; an exit code other than 0 is a FAIL, and the log folder of a failed run is moved
     /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9). A `delta`
@@ -1006,19 +1034,7 @@ impl<'a> Checker<'a> {
         let base = project.join("target").join("land-batch");
         std::fs::create_dir_all(&base)
             .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
-        if check.is_none() && self.slot.is_none() {
-            self.take_slot(&base, last)?;
-        }
-        // The world folder of the boundary suite, named for every check this checker starts, the
-        // program of the test seam and the steps of the wide run alike; the placement of the
-        // private worktree and its removal are not touched by it (REQ-1, REQ-4).
-        if self.world.is_none() {
-            self.world = Some(EnvDefault::unless_named(
-                BOUNDARY_WORLD_VAR,
-                project.join("target").join(BOUNDARY_WORLD_DIR),
-            ));
-        }
-        let work = self.place(last, number)?;
+        let work = self.prepare(&base, last, number, check)?;
         let log = base.join(format!("{}-{number}.log", short(last)));
         let range = format!("{tip}..{last}");
         let slot_wait = self.slot_wait.take();
@@ -1128,6 +1144,11 @@ impl Checker<'_> {
         let stem = format!("{}-{number}", short(last));
         let gate_log = base.join(format!("{stem}-gate.log"));
         let out = base.join(format!("{stem}-gate"));
+        // A join that does not compile is found here, in this worktree, and never pushed
+        // (SPEC-20261214-land-gate-precompile REQ-1, REQ-2).
+        if let Some(broken) = self.precompile(last, number, &base)? {
+            return Ok(broken);
+        }
         let attempt = ci_gate::attempt(self.project, tip, last, &out, &gate_log);
         let log = base.join(format!("{stem}.log"));
         match &attempt.outcome {
@@ -1611,6 +1632,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     // The heads a failed check drops for named tests are remembered, so the next queue leaves
     // them out (SPEC-20261213-landing-pipeline-waste REQ-1 to REQ-4).
     let mut red_heads = gate_red::Recorder::new(project, home, req.session);
+    let mut land_checks = land_check::Recorder::new(project, home, req.session);
 
     'outer: while !pending.is_empty() {
         // The heads this round checks, in landing order, and the head left out of the set for the
@@ -1777,6 +1799,42 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                     record["logs_note"] = json!(note);
                                 }
                             }
+                            // SPEC-20261214-land-gate-precompile REQ-4, REQ-6: a join that did not
+                            // compile keeps its first error in the record; every executed check
+                            // run is one `card.land_check` event.
+                            let compile = run
+                                .gate
+                                .as_ref()
+                                .filter(|g| g["outcome"] == "precompile_red")
+                                .map(|g| (g["error"].as_str().unwrap_or(""), g["file"].as_str()));
+                            if let Some((first, file)) = compile {
+                                record["precompile"] = json!({"error": first, "file": file});
+                            }
+                            let via = if compile.is_some() {
+                                land_check::Via::Precompile
+                            } else if run
+                                .gate
+                                .as_ref()
+                                .is_some_and(|g| g["outcome"] != "unanswered")
+                            {
+                                land_check::Via::Gate
+                            } else {
+                                land_check::Via::Local
+                            };
+                            let signatures = if run.exit != 0 {
+                                let text = check::failure_text(run.logs.as_deref(), &run.log);
+                                land_check::signatures(text.as_deref(), compile)
+                            } else {
+                                Vec::new()
+                            };
+                            land_checks.record(
+                                &set.iter()
+                                    .map(|i| (i.name.clone(), i.head.clone()))
+                                    .collect::<Vec<_>>(),
+                                via,
+                                run.exit != 0,
+                                &signatures,
+                            );
                             runs.push(record);
                             scans_covered = run.scans_covered;
                             failed_logs = run.logs;
@@ -1832,10 +1890,25 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         Some(folder) => format!("; its kept folder is {}", folder.display()),
                         None => String::new(),
                     };
-                    let why = format!(
-                        "check_failed: the check exited {exit} on the join of this head alone{kept}"
-                    );
-                    red_heads.record(&item, &gate_red::head_failures(failure.as_deref()), &why);
+                    let compile_error = runs
+                        .last()
+                        .and_then(|r| r["precompile"]["error"].as_str())
+                        .map(String::from);
+                    let (why, tests) = match compile_error {
+                        Some(first) => (
+                            format!(
+                                "check_failed: the join of this head alone does not compile: {first}"
+                            ),
+                            vec![format!("compile: {first}")],
+                        ),
+                        None => (
+                            format!(
+                                "check_failed: the check exited {exit} on the join of this head alone{kept}"
+                            ),
+                            gate_red::head_failures(failure.as_deref()),
+                        ),
+                    };
+                    red_heads.record(&item, &tests, &why);
                     dropped.push(entry(&item, Some(&why)));
                     continue 'outer;
                 }
@@ -1843,6 +1916,13 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                     // The set without the suspect failed too: the suspect is not the cause alone.
                     // It goes back and the set it was cut from is halved (REQ-12).
                     set = cut.before;
+                    set.truncate(set.len().div_ceil(2));
+                    continue;
+                }
+                // A join that does not compile names no failing test, so there is no suspect and
+                // no probe to ask: the set is halved, and each half is compiled before its own
+                // push (SPEC-20261214-land-gate-precompile REQ-4).
+                if runs.last().is_some_and(|r| r["precompile"].is_object()) {
                     set.truncate(set.len().div_ceil(2));
                     continue;
                 }
@@ -1928,6 +2008,20 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                     continue 'outer;
                                 }
                                 continue;
+                            }
+                            triage::Outcome::Everywhere { tests, record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                                stopped = json!({
+                                    "code": "check_failed_everywhere",
+                                    "why": "every head of the set fails the same tests on its own \
+                                            join: the cause is the tip or the join, not a head, so \
+                                            no head is dropped and nothing landed; fix the failing \
+                                            tests, then run the batch again",
+                                    "tests": triage::show(&tests),
+                                });
+                                break 'outer;
                             }
                             triage::Outcome::Fallback { record } => {
                                 if let Some(last_run) = runs.last_mut() {
@@ -2061,6 +2155,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     });
     // A gate_red record that could not be written is named (REQ-4).
     red_heads.report(&mut answer);
+    land_checks.report(&mut answer);
     // A gate branch that could not be deleted is named (SPEC-20261212-land-gate-ci REQ-8).
     if !gate_left.is_empty() {
         answer["left"] = json!(gate_left);
