@@ -1156,9 +1156,10 @@ fn ac4_a_replaced_check_program_gives_not_full_pass_even_with_a_pass_line() {
 }
 
 /// AC-4: the full-selection PASS of the command's own in-process wide run lets the move happen:
-/// the cargo steps ran once each, in the join's private worktree in the run's temp workshop,
-/// never in the checkout (SPEC-20261210-land-join-private-worktree REQ-1), and the branch is
-/// the merge.
+/// the cargo steps ran once each, in the join's private worktree in the run's workshop, never in
+/// the checkout itself (SPEC-20261210-land-join-private-worktree REQ-1,
+/// SPEC-20261214-land-check-environment REQ-1: the root holds no `node_modules`), and the branch
+/// is the merge.
 #[test]
 fn ac4_the_wide_run_of_the_command_itself_lets_the_move_happen() {
     let w = World::new();
@@ -1175,13 +1176,15 @@ fn ac4_the_wide_run_of_the_command_itself_lets_the_move_happen() {
         w.cargo_calls()
     );
     // @cc:proves the wide run happens in the join's private worktree, in the per-run
-    // `moai-land-workshop-` folder under the system temp, and in no step in the checkout.
+    // `moai-land-workshop-` folder under the project's `target/land-workshop/`, and in no step
+    // in the checkout itself. A call line ends in the folder the step ran in.
+    let workshop = format!(
+        " @ {}/target/land-workshop/moai-land-workshop-",
+        fs::canonicalize(&w.p).unwrap().display()
+    );
     assert!(
-        w.cargo_calls()
-            .iter()
-            .all(|l| l.contains("moai-land-workshop-") && !l.contains(&w.p)),
-        "the wide run ran in the join's private worktree in the run's temp workshop, outside \
-         the checkout: {:?}",
+        w.cargo_calls().iter().all(|l| l.contains(&workshop)),
+        "the wide run ran in the join's private worktree in the run's workshop: {:?}",
         w.cargo_calls()
     );
     assert!(!w.worktrees().contains("land-sync"), "{}", w.worktrees());
