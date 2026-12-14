@@ -21,7 +21,8 @@
 //!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
 //!    exists, else only the part of the join selection that the moving heads' qualified receipts
 //!    do not cover — a qualified receipt is the head's bare full-run PASS or its card-set PASS
-//!    (`selection=card`) with its base an ancestor and the ledger's runner row confirming the
+//!    (`selection=card`, written with today's selection rule, `card_rule=2`) with its base an
+//!    ancestor and the ledger's runner row confirming the
 //!    line ([`cover`]), and a file two or more moving heads changed forces its targets back in.
 //!    When the receipts cover every join target, no check runs. On PASS the heads land in order,
 //!    each by its own compare-and-swap; the tip has moved, so what is still pending is joined and
@@ -31,7 +32,9 @@
 //!    `target/land-batch/`; when its failing tests belong to the file one head changed
 //!    ([`check::suspect_of`]), the set without that head runs once, and a passing set lands and
 //!    drops the suspect. Otherwise a larger set is cut to its first half and that half runs on its
-//!    own. A passing half lands; the rest is checked again on the new tip.
+//!    own. A passing half lands; the rest is checked again on the new tip. A head dropped for
+//!    named failing tests is recorded ([`gate_red`], SPEC-20261213-landing-pipeline-waste), which
+//!    `card land-queue` reads and this command never does.
 //!
 //! Each head is judged by the landing itself (verdict, scans, stale tip): a refusal stops the
 //! batch at that head and the heads after it are reported as not run. A join candidate is landed
@@ -65,6 +68,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub(in crate::card::land) mod gate_red;
 mod triage;
 
 type Result<T> = std::result::Result<T, String>;
@@ -1239,6 +1243,40 @@ fn install_command(root: &Path) -> Option<(&'static str, &'static str, &'static 
         .map(|(lock, tool, args)| (*lock, *tool, *args))
 }
 
+/// The wide check of a single `card land` whose head stands on the tip
+/// (SPEC-20261213-land-single-gate REQ-1): the range `tip..head` through the same
+/// [`run_check`] the join and the batch use, so the landing gate on GitHub, its local fallback,
+/// the private worktree and the log are one code path. `Ok(None)` is the debug build's test
+/// switch (REQ-7): no run.
+pub(super) fn run_single_check(
+    project: &Path,
+    check: Option<&Path>,
+    tip: &str,
+    head: &str,
+) -> Result<Option<Run>> {
+    if own_check_skipped(check) {
+        return Ok(None);
+    }
+    run_check(project, check, tip, head, 1).map(Some)
+}
+
+/// The test switch that skips the wide check of a single landing (SPEC-20261213-land-single-gate
+/// REQ-7, REQ-8): the one place that reads it, only in a debug build, and only when no check
+/// program is named, so a test that names one always gets it run. A release build does not read
+/// the variable at all, like the other `MOAI_TEST_*` switches. The command line has no flag for it.
+fn own_check_skipped(check: Option<&Path>) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        check.is_none()
+            && std::env::var_os("MOAI_TEST_LAND_GATE").is_some_and(|value| value == "skip")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = check;
+        false
+    }
+}
+
 /// The tests' seam for the install command (REQ-5): the one place that reads it, and a release
 /// build does not read the variable at all, like the check seams of `ops/card.rs`. The command
 /// line has no flag for it. When it names a program, that program replaces the install tool and
@@ -1518,6 +1556,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     // (SPEC-20261212-land-gate-ci REQ-8).
     let mut gate_left: Vec<String> = Vec::new();
     let mut checker = Checker::new(project, Some(home));
+    // The heads a failed check drops for named tests are remembered, so the next queue leaves
+    // them out (SPEC-20261213-landing-pipeline-waste REQ-1 to REQ-4).
+    let mut red_heads = gate_red::Recorder::new(project, home, req.session);
 
     'outer: while !pending.is_empty() {
         // The heads this round checks, in landing order, and the head left out of the set for the
@@ -1739,13 +1780,11 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         Some(folder) => format!("; its kept folder is {}", folder.display()),
                         None => String::new(),
                     };
-                    dropped.push(entry(
-                        &item,
-                        Some(&format!(
-                            "check_failed: the check exited {exit} on the join of this head \
-                             alone{kept}"
-                        )),
-                    ));
+                    let why = format!(
+                        "check_failed: the check exited {exit} on the join of this head alone{kept}"
+                    );
+                    red_heads.record(&item, &gate_red::head_failures(failure.as_deref()), &why);
+                    dropped.push(entry(&item, Some(&why)));
                     continue 'outer;
                 }
                 if let Some(cut) = aside.take() {
@@ -1779,6 +1818,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                             test: found.test,
                             file: found.file,
                             before,
+                            failures: gate_red::head_failures(failure.as_deref()),
                         });
                         continue;
                     }
@@ -1820,13 +1860,17 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 break 'outer;
                             }
                             triage::Outcome::Named { drops, record } => {
-                                if let Some(last_run) = runs.last_mut() {
-                                    last_run["triage"] = record;
-                                }
+                                let join_failures = gate_red::head_failures(Some(text));
                                 for (item, why) in drops {
+                                    let tests =
+                                        gate_red::probed(&record, &join_failures, &item.name);
+                                    red_heads.record(&item, &tests, &why);
                                     pending.retain(|p| p.name != item.name);
                                     set.retain(|s| s.name != item.name);
                                     dropped.push(entry(&item, Some(&why)));
+                                }
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
                                 }
                                 if set.is_empty() {
                                     continue 'outer;
@@ -1929,14 +1973,13 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             // submits it again gets that check.
             if let Some(cut) = aside.take() {
                 pending.retain(|p| p.name != cut.item.name);
-                dropped.push(entry(
-                    &cut.item,
-                    Some(&format!(
-                        "suspect_check_failed: the set failed on {} and passed without this \
-                         head, which changed {}",
-                        cut.test, cut.file
-                    )),
-                ));
+                let why = format!(
+                    "suspect_check_failed: the set failed on {} and passed without this head, \
+                     which changed {}",
+                    cut.test, cut.file
+                );
+                red_heads.record(&cut.item, &cut.failures, &why);
+                dropped.push(entry(&cut.item, Some(&why)));
             }
             continue 'outer;
         }
@@ -1964,6 +2007,8 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "landings_until_full": until_full,
         "writes": !landed_cards.is_empty(),
     });
+    // A gate_red record that could not be written is named (REQ-4).
+    red_heads.report(&mut answer);
     // A gate branch that could not be deleted is named (SPEC-20261212-land-gate-ci REQ-8).
     if !gate_left.is_empty() {
         answer["left"] = json!(gate_left);
@@ -2197,7 +2242,8 @@ fn head_files(project: &Path, base: &str, head: &str) -> BTreeSet<String> {
 /// first the bare full-run PASS receipt of the lane, whose base must be `parent` (the commit
 /// before it in the chain, the tip for the first) — today's qualification of
 /// SPEC-20261206-batch-landing-reuse REQ-15; then the card-set PASS receipt of the head, a
-/// `selection=card` line whose base is any ancestor of the head. Either way the line names no
+/// `selection=card` line of today's selection rule ([`crate::check_affected::CARD_RULE_WORD`])
+/// whose base is any ancestor of the head. Either way the line names no
 /// `delta=` word and the ledger's runner row confirms it (SPEC-20261206-batch-runner-row REQ-1).
 /// The second answer names a file that reads as a receipt but that the ledger does not confirm;
 /// the head is unqualified either way.
@@ -2238,11 +2284,14 @@ fn receipt_of(
         return (None, None);
     };
     // A card receipt is a `selection=card` line: a bare line that is no chain receipt either way
-    // is no card receipt.
+    // is no card receipt. The line also names the selection rule it ran with: the cover is
+    // re-derived with today's rule, so a line of an older rule, which ran fewer targets, would
+    // credit targets nobody ran (SPEC-20261213-common-word-cap REQ-10).
     let Some(line) = line_of(&file) else {
         return (None, None);
     };
-    if !line.split(' ').any(|w| w == "selection=card") {
+    let has = |word: &str| line.split(' ').any(|w| w == word);
+    if !has("selection=card") || !has(crate::check_affected::CARD_RULE_WORD) {
         return (None, None);
     }
     match confirmed(&line) {
@@ -2266,6 +2315,8 @@ struct Cut {
     test: String,
     file: String,
     before: Vec<Item>,
+    /// The head failures of the failed run the suspect was named from.
+    failures: Vec<String>,
 }
 
 /// The first head of `cands` that the landing would refuse, with its reason, judged with the
@@ -2447,6 +2498,59 @@ mod tests {
         assert!(!full.contains("selection="), "{full}");
         assert!(receipt_covers(&full, LAST), "{full}");
         assert!(receipt_covers(&format!("{full}\n"), LAST));
+    }
+
+    /// SPEC-20261213-common-word-cap AC-10 (REQ-10): the batch re-derives a card receipt's cover
+    /// with today's selection rule, so a receipt whose line lacks `card_rule=2` (an older rule ran
+    /// fewer targets) is no qualified receipt, though the ledger confirms it; with the word it is.
+    #[test]
+    fn a_card_receipt_without_the_rule_word_is_not_counted() {
+        let (dir, range) = crate::check_affected::name_fixture::repo(
+            crate::check_affected::name_fixture::NEW,
+            &[(
+                crate::project_state!("project.yaml"),
+                "{\"schema_version\": 1, \"project_id\": \"demo\"}",
+            )],
+        );
+        let (project, home) = (dir.path().join("p"), dir.path().join("home"));
+        crate::ledger::register(&home, "demo").unwrap();
+        let (base, head) = range.split_once("..").expect("a range");
+        let results = vec![("test".to_string(), 0)];
+        let written = crate::check_affected::summary_line(&crate::check_affected::SummaryParts {
+            base,
+            head,
+            targets: 1,
+            scans: "none",
+            pick: crate::check_affected::Pick::Card,
+            threads: "4",
+            results: &results,
+            stopped_at: None,
+            pass: true,
+        });
+        let older = written.replace(" card_rule=2", "");
+        let out = project
+            .join("target")
+            .join(format!("check-affected-{}", short(head)));
+        std::fs::create_dir_all(&out).unwrap();
+        let cand = Candidate {
+            item: Item {
+                name: "C-1".to_string(),
+                head: head.to_string(),
+                spec: None,
+            },
+            commit: head.to_string(),
+            joined: false,
+        };
+        let counted = |line: &str| {
+            std::fs::write(out.join("summary.txt"), format!("{line}\n")).unwrap();
+            let row = super::super::runner_row::record(&project, &home, &out, line);
+            assert_eq!(row["written"], json!(true), "{row}");
+            let (qualified, refused) = receipt_of(&project, &home, &cand, base);
+            assert!(refused.is_none(), "{line}: {refused:?}");
+            qualified.map(|q| matches!(q.kind, ReceiptKind::Card))
+        };
+        assert_eq!(counted(&written), Some(true), "{written}");
+        assert_eq!(counted(&older), None, "{older}");
     }
 
     /// SPEC-20261210-land-delta REQ-9: the summary of the batch's delta run names `delta=` and

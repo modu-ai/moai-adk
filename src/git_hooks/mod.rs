@@ -214,25 +214,52 @@ fn absent(p: &Path) -> bool {
     matches!(fs::symlink_metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The exact Go-generation proofs: the header line each Go hook carried, and the command line
-/// its body must run — both together, never the product's name alone.
-const GO_PRE_COMMIT_HEADER: &str =
-    "# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + opt-in heavy gate (moai gate)";
-const GO_PRE_COMMIT_COMMAND: &str = "MOAI_PRECOMMIT=1 moai gate";
-const GO_PRE_PUSH_HEADER: &str =
-    "# MoAI-ADK pre-push hook — runs make ci-local; logs invocation outcome";
-const GO_PRE_PUSH_COMMAND: &str = "moai hook pre-push";
+/// The exact Go-generation proofs: each pair is a header line a Go hook carried and the command
+/// line its body must run — both together, never the product's name alone. A pre-commit hook
+/// has two pairs because the v3 releases shipped two texts that call the gate:
+/// v3.1.0-rc.0 to v3.1.2 (`… + heavy gate (moai gate)` with `if ! moai gate; then`) and v3.2.0
+/// (`… + opt-in heavy gate (moai gate)` with `MOAI_PRECOMMIT=1 moai gate`). The earlier
+/// pre-commit texts (v3.0.0-rc7, rc8) and the pre-push texts of rc1 and rc2 carry no command
+/// line, so they prove nothing (SPEC-20261213-go-hook-v3-formats).
+const GO_PRE_COMMIT_PROOFS: [(&str, &str); 2] = [
+    (
+        "# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + heavy gate (moai gate)",
+        "if ! moai gate; then",
+    ),
+    (
+        "# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + opt-in heavy gate (moai gate)",
+        "MOAI_PRECOMMIT=1 moai gate",
+    ),
+];
+const GO_PRE_PUSH_PROOFS: [(&str, &str); 1] = [(
+    "# MoAI-ADK pre-push hook — runs make ci-local; logs invocation outcome",
+    "moai hook pre-push",
+)];
+
+/// Why a hook that calls the gate stays the user's: this version has no `moai gate`, so every
+/// commit through the hook fails until the hook is replaced.
+const KEPT_CALLS_MOAI_GATE: &str = "the hook calls `moai gate`, which this version does not have, so commits fail until the hook is replaced by hand";
+
+/// Whether a non-comment line of the hook runs `moai gate`.
+fn calls_moai_gate(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_start();
+        !l.starts_with('#') && l.contains("moai gate")
+    })
+}
 
 /// Positive proof that `name` is a Go-generation hook: the exact header line inside the first
 /// lines and the Go command line in the body. The proof reads the first lines only, so the
 /// same text deep in the body of a user hook proves nothing.
 fn go_proof(name: &str, text: &str) -> bool {
-    let (header, command) = match name {
-        "pre-commit" => (GO_PRE_COMMIT_HEADER, GO_PRE_COMMIT_COMMAND),
-        "pre-push" => (GO_PRE_PUSH_HEADER, GO_PRE_PUSH_COMMAND),
+    let proofs: &[(&str, &str)] = match name {
+        "pre-commit" => &GO_PRE_COMMIT_PROOFS,
+        "pre-push" => &GO_PRE_PUSH_PROOFS,
         _ => return false,
     };
-    text.lines().take(HEADER_LINES).any(|l| l == header) && text.contains(command)
+    proofs.iter().any(|(header, command)| {
+        text.lines().take(HEADER_LINES).any(|l| l == *header) && text.contains(command)
+    })
 }
 
 /// Whether the hash file beside the hook records the sha256 of the bytes read back.
@@ -286,6 +313,8 @@ fn recognize(folder: &Path, name: &str) -> Found {
             "",
             "the hook cannot be read, so the feature never touches it",
         )
+    } else if calls_moai_gate(&text) {
+        (Kind::User, "", KEPT_CALLS_MOAI_GATE)
     } else {
         (
             Kind::User,

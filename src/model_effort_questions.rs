@@ -148,6 +148,46 @@ pub fn effort_question_with(tool: &str, model: &str, saved: Option<&Choice>) -> 
     })
 }
 
+/// The official warning of Claude Code's documentation about the permission bypass, quoted in
+/// the bypass choice (SPEC-20261211-first-run-choices REQ-3).
+pub const BYPASS_WARNING: &str = "Isolated containers and VMs only";
+
+/// The values of `launcher.role_access` the question saves (`prompt` is never asked).
+pub const ACCESS_CHOICES: [&str; 2] = ["auto", "full"];
+
+/// The permission mode of a plain `moai cc`: auto mode by default, the bypass as the other
+/// choice, each with one line on what it lets pass without asking, the official warning for the
+/// bypass, and a note on the account or key each host uses, that `moai glm` always starts in the
+/// bypass and that the role runs keep the bypass (SPEC-20261211-first-run-choices REQ-1 to
+/// REQ-4, REQ-12).
+pub fn access_question() -> Question {
+    Question {
+        id: "role_access".into(),
+        prompt: "Permission mode of a plain `moai cc`.\n\
+                 `moai cc` uses the account of your Claude Code login; `moai glm` uses the GLM key \
+                 saved by moai and always starts in the permission bypass, whatever you pick here. \
+                 The role runs (-l, -a) also keep starting in the permission bypass.\n\
+                 In which permission mode should `moai cc` start?"
+            .into(),
+        kind: Kind::One,
+        options: vec![
+            option(
+                "auto",
+                "Auto mode (recommended): most actions run without asking; a classifier model \
+                 blocks risky ones such as curl|bash, production deploys, force pushes and secret writes",
+            ),
+            option(
+                "full",
+                &format!(
+                    "Permission bypass: every tool call runs without asking and nothing blocks a \
+                     risky one; Claude Code's documentation says \"{BYPASS_WARNING}\""
+                ),
+            ),
+        ],
+        defaults: vec![0],
+    }
+}
+
 /// What one answer line means.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -334,10 +374,32 @@ pub struct Change {
     pub to: Choice,
 }
 
+/// Asks the permission question ([`access_question`]); `None` is cancelled (end of input or too
+/// many bad answers), otherwise `auto` or `full`.
+pub fn ask_access<R: BufRead, W: Write>(input: &mut R, out: &mut W) -> io::Result<Option<String>> {
+    Ok(ask(input, out, &access_question())?.and_then(|values| values.into_iter().next()))
+}
+
+/// Whether the permission question is still open: `launcher.role_access` is absent (a saved
+/// value, also one the question does not offer, counts as answered).
+pub fn access_unanswered(launcher: &Map<String, Value>) -> bool {
+    !launcher.contains_key("role_access")
+}
+
+/// The saved `launcher.role_access` before and after a plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessChange {
+    /// The saved value; `None` when nothing was saved.
+    pub from: Option<String>,
+    pub to: String,
+}
+
 /// What a set of picks would do to the launcher object.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub changes: Vec<Change>,
+    /// The permission mode the plan saves, when the plan carries one.
+    pub access: Option<AccessChange>,
     /// Key paths of the saved `leader` and `agent` entries the write replaces (the launcher no
     /// longer reads them; SPEC-20261124-launcher-retire-role-flags REQ-6).
     pub replaced: Vec<String>,
@@ -377,8 +439,37 @@ fn targets(tool: &str) -> Vec<&str> {
 /// Plans the picks on a launcher object. Refuses a structurally broken `launcher.models` and a
 /// pick the support table does not accept; the input is not changed.
 pub fn plan(launcher: &Map<String, Value>, picks: &[Pick]) -> Result<Plan, String> {
+    plan_with_access(launcher, picks, None)
+}
+
+/// [`plan`] that also saves `access` as `launcher.role_access` (`auto` or `full`). Any other
+/// value is refused, and so is a saved `role_access` that is not text: the plan never replaces
+/// a value it does not understand.
+pub fn plan_with_access(
+    launcher: &Map<String, Value>,
+    picks: &[Pick],
+    access: Option<&str>,
+) -> Result<Plan, String> {
     let unsupported = unsupported_entries(launcher)?;
     let mut after = launcher.clone();
+    let access_change = match access {
+        None => None,
+        Some(to) if ACCESS_CHOICES.contains(&to) => {
+            let from = match launcher.get("role_access") {
+                None => None,
+                Some(Value::String(saved)) => Some(saved.clone()),
+                Some(_) => {
+                    return Err("launcher.role_access must be auto, full or prompt".into());
+                }
+            };
+            after.insert("role_access".into(), Value::String(to.to_string()));
+            Some(AccessChange {
+                from,
+                to: to.to_string(),
+            })
+        }
+        Some(_) => return Err("the permission mode must be auto or full".into()),
+    };
     let mut changes = Vec::new();
     let mut replaced = Vec::new();
     let mut role_entries = Vec::new();
@@ -414,14 +505,19 @@ pub fn plan(launcher: &Map<String, Value>, picks: &[Pick]) -> Result<Plan, Strin
         .map(|p| [&*p.tool, &*p.model, &*p.effort])
         .collect();
     sorted.sort_unstable();
-    let text = format!(
+    let mut text = format!(
         "{}\n{:?}\n{}",
         canon(&Value::Object(launcher.clone())),
         sorted,
         canon(&Value::Object(after.clone()))
     );
+    // A plan without a permission mode keeps the digest it always had.
+    if let Some(change) = &access_change {
+        text.push_str(&format!("\naccess:{}", change.to));
+    }
     Ok(Plan {
         changes,
+        access: access_change,
         replaced: role_entries,
         kept_unsupported,
         after,
@@ -489,7 +585,16 @@ fn launcher_of(root: &Map<String, Value>) -> Result<Map<String, Value>, String> 
 
 /// The preview: plans the picks on the file at `path` and writes nothing.
 pub fn plan_file(path: &Path, picks: &[Pick]) -> Result<Plan, String> {
-    plan(&launcher_of(&read_root(path)?)?, picks)
+    plan_file_with_access(path, picks, None)
+}
+
+/// [`plan_file`] that also saves the permission mode ([`plan_with_access`]).
+pub fn plan_file_with_access(
+    path: &Path,
+    picks: &[Pick],
+    access: Option<&str>,
+) -> Result<Plan, String> {
+    plan_with_access(&launcher_of(&read_root(path)?)?, picks, access)
 }
 
 /// Distinguishes the temporary files of one process.
@@ -597,9 +702,19 @@ pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
 /// The apply: plans again from the file and the picks, writes only when the digest equals the
 /// preview's, keeps every other root key, and reads the result back.
 pub fn apply(path: &Path, picks: &[Pick], digest: &str) -> Result<Plan, String> {
+    apply_with_access(path, picks, None, digest)
+}
+
+/// [`apply`] for a plan that also saves the permission mode ([`plan_with_access`]).
+pub fn apply_with_access(
+    path: &Path,
+    picks: &[Pick],
+    access: Option<&str>,
+    digest: &str,
+) -> Result<Plan, String> {
     let root = read_root(path)?;
     let current = launcher_of(&root)?;
-    let planned = plan(&current, picks)?;
+    let planned = plan_with_access(&current, picks, access)?;
     if planned.digest != digest {
         return Err(
             "the launcher settings or the picks changed since the preview; preview again, nothing was written"
@@ -799,7 +914,81 @@ fn glm_key_step_in<R: BufRead, W: Write>(
 mod tests {
     use super::*;
     use crate::key_vault::project_scope_in;
+    use serde_json::json;
     use std::io::Cursor;
+
+    /// SPEC-20261211-first-run-choices AC-1: two choices, an empty answer is auto mode, each
+    /// choice has one line, the bypass quotes the official warning, and the host note names the
+    /// account or key and that glm always starts in the bypass.
+    #[test]
+    fn the_permission_question() {
+        let q = access_question();
+        let values: Vec<&str> = q.options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["auto", "full"]);
+        assert_eq!(q.defaults, vec![0], "auto mode is the default");
+        assert_eq!(
+            read_answer(&q, Some("\n")),
+            Answer::Values(vec!["auto".into()])
+        );
+        assert_eq!(
+            read_answer(&q, Some("2\n")),
+            Answer::Values(vec!["full".into()])
+        );
+        assert_eq!(read_answer(&q, Some("3\n")), Answer::Invalid);
+        for option in &q.options {
+            assert_eq!(
+                option.label.lines().count(),
+                1,
+                "one line: {}",
+                option.label
+            );
+        }
+        assert!(q.options[1].label.contains(BYPASS_WARNING));
+        assert!(!q.options[0].label.contains(BYPASS_WARNING));
+        assert!(q.prompt.contains("Claude Code login"), "{}", q.prompt);
+        assert!(q.prompt.contains("GLM key"), "{}", q.prompt);
+        assert!(q.prompt.contains("always starts in the permission bypass"));
+    }
+
+    /// REQ-6, REQ-7: the plan saves `auto` or `full` into `launcher.role_access`, keeps every other
+    /// key, refuses another value and a saved value that is not text, and changes the digest.
+    #[test]
+    fn the_plan_saves_the_permission_mode_only_when_asked() {
+        let launcher = Map::new();
+        let plain = plan_with_access(&launcher, &[], None).unwrap();
+        assert!(plain.access.is_none());
+        assert_eq!(plain.digest, plan(&launcher, &[]).unwrap().digest);
+
+        let saved = plan_with_access(&launcher, &[], Some("full")).unwrap();
+        assert_eq!(
+            saved.access,
+            Some(AccessChange {
+                from: None,
+                to: "full".into()
+            })
+        );
+        assert_eq!(saved.after.get("role_access"), Some(&json!("full")));
+        assert_ne!(saved.digest, plain.digest);
+
+        let mut kept = Map::new();
+        kept.insert("advisor".into(), json!("fable"));
+        let with_other = plan_with_access(&kept, &[], Some("auto")).unwrap();
+        assert_eq!(with_other.after.get("advisor"), Some(&json!("fable")));
+
+        assert!(plan_with_access(&launcher, &[], Some("prompt")).is_err());
+        let mut odd = Map::new();
+        odd.insert("role_access".into(), json!(3));
+        assert!(plan_with_access(&odd, &[], Some("auto")).is_err());
+    }
+
+    /// REQ-8: the question is open only while `launcher.role_access` is absent.
+    #[test]
+    fn the_question_is_open_only_while_the_key_is_absent() {
+        let mut launcher = Map::new();
+        assert!(access_unanswered(&launcher));
+        launcher.insert("role_access".into(), json!("prompt"));
+        assert!(!access_unanswered(&launcher));
+    }
 
     /// Runs the step for `folder` with a glm pick and one typed line, and checks what a skip
     /// promises: one line naming the key command, the answer line left unread, and nothing

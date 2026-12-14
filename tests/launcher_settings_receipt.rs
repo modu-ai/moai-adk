@@ -48,10 +48,13 @@ fn sha(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-/// Saves the claude defaults (tool pick `1`, four Enters, a yes).
+/// Saves the claude defaults (tool pick `1`, the model and effort Enters, the permission-mode Enter
+/// while `launcher.role_access` is absent, a yes).
 fn save(home: &Path) -> (Value, String) {
     let mut out = Vec::new();
-    let result = stage(home, &mut Cursor::new("1\n\n\ny\n".to_string()), &mut out);
+    let asked = !fs::read_to_string(settings_path(home)).is_ok_and(|t| t.contains("role_access"));
+    let input = if asked { "1\n\n\n\ny\n" } else { "1\n\n\ny\n" };
+    let result = stage(home, &mut Cursor::new(input.to_string()), &mut out);
     (result, String::from_utf8(out).unwrap())
 }
 
@@ -277,7 +280,7 @@ fn a_no_and_an_unchanged_run_leave_no_receipt() {
     let mut out = Vec::new();
     let no = stage(
         &h.path,
-        &mut Cursor::new("1\n\n\nn\n".to_string()),
+        &mut Cursor::new("1\n\n\n\nn\n".to_string()),
         &mut out,
     );
     assert_eq!(no["state"], json!("declined"), "{no}");

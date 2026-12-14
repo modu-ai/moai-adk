@@ -17,6 +17,7 @@ Discord is for conversation. Anything that should be remembered (a decision, a b
 - Say which generation you use: the Rust generation, v4 (branch `v4`), or the Go 3.x release (branch `main`). Both commands are called `moai`, so include the output of `moai --version`: only the v4 line ends with `(rust)`.
 - Include your OS and CPU architecture, and the host and its version (Claude Code, or GLM run through the Claude Code launcher).
 - For an error, paste the exact command and its output, with secrets and personal paths removed.
+- For a bug in v4, run `moai doctor --issue-info` and paste its thirteen lines into the bug form's environment field: versions, OS, how moai was installed and what is left of 3.x, with no path, name or secret. 3.x has no such command.
 
 ## What to expect
 

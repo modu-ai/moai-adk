@@ -120,9 +120,14 @@ fn enter_selects_the_defaults_and_the_preview_shows_them() {
     fs::create_dir_all(h.path.join(".claude")).unwrap();
     // A `.codex` folder is no installed tool any more: the pick offers `claude` only.
     fs::create_dir_all(h.path.join(".codex")).unwrap();
-    // Tool pick, then the model and the effort question of the one tool, then no save answer.
-    let (result, out) = run_stage(&h.path, &enters(3));
+    // Tool pick, then the model and the effort question of the one tool, then the permission
+    // question (nothing is saved for it yet), then no save answer.
+    let (result, out) = run_stage(&h.path, &enters(4));
     assert_eq!(result["state"], json!("declined"), "{result}");
+    assert!(
+        out.contains("permission mode of `moai cc`: nothing saved -> auto"),
+        "the preview shows the default permission mode: {out}"
+    );
     assert!(
         out.contains("claude: nothing saved -> claude-opus-5-5 medium"),
         "the preview shows the one pick of the host: {out}"
@@ -142,7 +147,10 @@ fn enter_selects_the_defaults_and_the_preview_shows_them() {
 fn the_choice_is_written_through_the_digest_bound_apply_and_read_back() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    let path = write_settings(&h.path, r#"{"keep":1,"launcher":{"advisor":"x"}}"#);
+    let path = write_settings(
+        &h.path,
+        r#"{"keep":1,"launcher":{"advisor":"x","role_access":"prompt"}}"#,
+    );
     let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -308,7 +316,7 @@ fn a_saved_glm_53_entry_stays_through_enter_everywhere() {
 fn a_saved_role_entry_is_listed_as_replaced_and_dropped_by_the_write() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    let body = r#"{"launcher":{"models":{"claude":{"leader":{"model":"claude-opus-5-5","effort":"high"},"agent":{"model":"SECRET-MODEL","effort":"ultra"}}}}}"#;
+    let body = r#"{"launcher":{"role_access":"prompt","models":{"claude":{"leader":{"model":"claude-opus-5-5","effort":"high"},"agent":{"model":"SECRET-MODEL","effort":"ultra"}}}}}"#;
     let path = write_settings(&h.path, body);
     let (result, out) = run_stage(&h.path, &enters(3));
     assert_eq!(result["state"], json!("declined"), "{result}");
@@ -353,8 +361,9 @@ fn a_saved_role_entry_is_listed_as_replaced_and_dropped_by_the_write() {
 fn a_flat_entry_equal_to_the_pick_still_replaces_the_role_entries_beside_it() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    // The first run saves the default pair as the flat entry.
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    // The first run saves the default pair as the flat entry (and answers the permission
+    // question once, which later runs no longer ask).
+    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let path = settings_path(&h.path);
     let mut saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -416,7 +425,8 @@ fn a_saved_codex_value_is_ignored_and_dropped_on_the_next_save() {
         let h = home();
         fs::create_dir_all(h.path.join(".claude")).unwrap();
         fs::create_dir_all(h.path.join(".codex")).unwrap();
-        let body = format!(r#"{{"launcher":{{"models":{{"codex":{codex}}}}}}}"#);
+        let body =
+            format!(r#"{{"launcher":{{"role_access":"prompt","models":{{"codex":{codex}}}}}}}"#);
         let path = write_settings(&h.path, &body);
         let (result, out) = run_stage(&h.path, &enters(3));
         assert_eq!(result["state"], json!("declined"), "{codex}: {result}");
@@ -448,7 +458,7 @@ fn a_saved_omp_value_is_not_reported_and_leaves_the_file_on_the_next_save() {
         let h = home();
         fs::create_dir_all(h.path.join(".claude")).unwrap();
         fs::create_dir_all(h.path.join(".omp")).unwrap();
-        let body = format!(r#"{{"launcher":{{"models":{{"omp":{omp}}}}}}}"#);
+        let body = format!(r#"{{"launcher":{{"role_access":"prompt","models":{{"omp":{omp}}}}}}}"#);
         let path = write_settings(&h.path, &body);
         let (result, out) = run_stage(&h.path, &enters(3));
         assert_eq!(result["state"], json!("declined"), "{omp}: {result}");
@@ -476,11 +486,11 @@ fn a_saved_omp_value_is_not_reported_and_leaves_the_file_on_the_next_save() {
 fn a_no_and_an_unchanged_pick_write_nothing() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    let (result, _) = run_stage(&h.path, &format!("{}n\n", enters(3)));
+    let (result, _) = run_stage(&h.path, &format!("{}n\n", enters(4)));
     assert_eq!(result["state"], json!("declined"), "{result}");
     assert!(!settings_path(&h.path).exists());
 
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let path = settings_path(&h.path);
     let before = fs::read(&path).unwrap();
@@ -536,12 +546,13 @@ fn a_broken_or_changed_settings_file_is_an_error_and_stays_as_it_was() {
     let path = write_settings(&h.path, r#"{"launcher":{}}"#);
     let changed = r#"{"launcher":{"role_access":"prompt"}}"#;
     let target = path.clone();
-    let mut lines: Vec<String> = (0..3).map(|_| "\n".to_string()).collect();
+    // Tool, model, effort and the permission question, then the save answer.
+    let mut lines: Vec<String> = (0..4).map(|_| "\n".to_string()).collect();
     lines.push("y\n".to_string());
     let hooked = Hooked {
         lines,
         next: 0,
-        hook_at: 3,
+        hook_at: 4,
         hook: Some(Box::new(move || fs::write(&target, changed).unwrap())),
     };
     let mut out = Vec::new();
@@ -752,7 +763,7 @@ fn a_non_terminal_run_asks_nothing_and_reports_the_values() {
 fn enter_keeps_a_saved_value_instead_of_the_table_default() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    let body = r#"{"launcher":{"models":{"claude":{"model":"claude-sonnet-5-5","effort":"max"}}}}"#;
+    let body = r#"{"launcher":{"role_access":"prompt","models":{"claude":{"model":"claude-sonnet-5-5","effort":"max"}}}}"#;
     let path = write_settings(&h.path, body);
     // Enter at every question: the saved entry stays, so there is nothing to save and the bytes
     // stay.

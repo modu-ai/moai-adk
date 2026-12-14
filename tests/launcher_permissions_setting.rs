@@ -52,6 +52,8 @@ fn mode_of(host: &str, setting: Option<&str>, cli_permissions: bool) -> Mode {
     match setting {
         Some("full") => Mode::Full,
         Some("prompt") => Mode::Prompt,
+        // User decision 175 (SPEC-20261211-first-run-choices REQ-9): glm never uses auto mode.
+        Some("auto") if host == "glm" => Mode::Full,
         Some("auto") => Mode::Auto,
         _ if host == "glm" => Mode::Full,
         _ => Mode::Auto,
@@ -380,15 +382,20 @@ fn notes_name_the_mode_and_only_glm_points_at_the_classifier_notice() {
             }
             assert!(!notes.contains("docs/"), "{args:?}: {notes}");
         }
-        // The user's `auto` on glm is the one launch that points at the classifier notice.
+        // The user's `auto` is auto mode on `cc`; glm never uses auto mode (user decision 175),
+        // so there it is the bypass and no classifier notice is pointed at.
         config(home.path(), r#"{"launcher":{"role_access":"auto"}}"#);
         let notes = dry(p.path(), home.path(), &[host, "--name", "lane-1"])["notes"].to_string();
-        assert!(notes.contains("--permission-mode auto"), "{host}: {notes}");
-        assert_eq!(
-            notes.contains("billing notice"),
-            host == "glm",
-            "{host}: {notes}"
-        );
+        if host == "glm" {
+            assert!(
+                notes.contains("--dangerously-skip-permissions"),
+                "{host}: {notes}"
+            );
+            assert!(!notes.contains("--permission-mode"), "{host}: {notes}");
+        } else {
+            assert!(notes.contains("--permission-mode auto"), "{host}: {notes}");
+        }
+        assert!(!notes.contains("billing notice"), "{host}: {notes}");
         // The bypass chosen by the user is named as the user's own choice; `--permissions` and
         // `prompt` add no pointer either.
         config(home.path(), r#"{"launcher":{"role_access":"full"}}"#);

@@ -3,7 +3,7 @@ title: Agentic Git Flow
 description: Work in parallel. Land once. 원칙과 역할, 브랜치, 카드 하나의 흐름, 릴리스가 머신을 떠나는 방법.
 sidebar:
   order: 2
-source_blob: "c764956af00b40fb5f90aec210ef413c8002744c"
+source_blob: "271ce57a0ff84eeb442ef2e8c0aebf13e27e7c3f"
 ---
 
 Work in parallel. Land once. MoAI의 흐름은 **Agentic Git Flow**이고, 제품 파일 안에서는 *NeXT-Flow*라고 부른다(`skills/moai/references/flows/next-flow.md`). **NeXT**(New · engineering · eXperience · Together)는 **통합 브랜치**의 기본 이름이기도 하다 — 끝난 모든 변경이 합류하는 유일한 로컬 브랜치이고, 이름은 프로젝트가 `.moai/project.yaml`에 정한다.
@@ -67,7 +67,7 @@ flowchart TD
 
 그 한 번의 푸시가 유일한 CI 실행이다. 계획, Linux·macOS·Windows의 체크 집합, 같은 세 개의 릴리스 빌드, 그리고 `ci`라는 이름의 하나로 묶인 체크. 릴리스 워크플로는 아무것도 게시하지 않고, 릴리스 자산을 올리지도 않는다. v3 형식 아카이브와 그 `checksums.txt`를 워크플로 아티팩트로 둔다. 태그 `moai-adk-v{head}.{yearweek}.{n}`를 푸시하고 릴리스를 게시하는 것은 사람의 단계다.
 
-릴리스 pull request 하나가 `v4`로 간다. 두 체크만 돈다 — `audit-gate`와 `check-guard` — 그리고 그 커밋을 하나도 쓰지 않은 세션의 독립 리뷰. 통합 브랜치로의 푸시, 평범한 pull request, `candidate/**` 브랜치로의 푸시는 GitHub에서 아무것도 돌리지 않는다. 첫 v4 릴리스는 아직 게시되지 않았다.
+릴리스 pull request 하나가 `v4`로 간다. 두 체크만 돈다 — `audit-gate`와 `check-guard` — 그리고 그 커밋을 하나도 쓰지 않은 세션의 독립 리뷰. 통합 브랜치로의 푸시, 평범한 pull request, `candidate/**` 브랜치로의 푸시는 GitHub에서 아무것도 돌리지 않는다. 첫 v4 릴리스 v4.2650.0은 게시되어 있다.
 
 ## 자주 묻는 질문
 

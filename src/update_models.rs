@@ -129,7 +129,12 @@ fn changes_json(changes: &[Change]) -> Vec<Value> {
 
 /// A pick that saves what is saved and replaces no old role entry writes nothing.
 fn unchanged(plan: &Plan) -> bool {
-    plan.replaced.is_empty() && plan.changes.iter().all(|c| c.from.as_ref() == Some(&c.to))
+    plan.replaced.is_empty()
+        && plan.changes.iter().all(|c| c.from.as_ref() == Some(&c.to))
+        && plan
+            .access
+            .as_ref()
+            .is_none_or(|a| a.from.as_deref() == Some(a.to.as_str()))
 }
 
 fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
@@ -142,6 +147,14 @@ fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
             out,
             "  {}: {from} -> {} {}",
             c.tool, c.to.model, c.to.effort
+        )?;
+    }
+    if let Some(access) = &plan.access {
+        writeln!(
+            out,
+            "  permission mode of `moai cc`: {} -> {}",
+            access.from.as_deref().unwrap_or("nothing saved"),
+            access.to
         )?;
     }
     for path in &plan.replaced {
@@ -210,18 +223,33 @@ pub fn stage_with_from<R: BufRead, W: Write>(
         Ok(launcher) => launcher,
         Err(message) => return error(&message),
     };
-    let picks = match questions::run_with(input, out, &installed_tools(home), &launcher) {
-        Ok(Outcome::Picks(picks)) if picks.is_empty() => return json!({"state": "nothing_picked"}),
+    let installed = installed_tools(home);
+    let picks = match questions::run_with(input, out, &installed, &launcher) {
         Ok(Outcome::Picks(picks)) => picks,
         Ok(Outcome::Cancelled) => return json!({"state": "cancelled"}),
         Err(_) => return error("the answers could not be read"),
     };
+    // The permission question is asked once: while `launcher.role_access` is absent, and only
+    // when the Claude Code host is installed (SPEC-20261211-first-run-choices REQ-5, REQ-8).
+    let ask_access = questions::access_unanswered(&launcher) && installed.contains(&"claude");
+    if picks.is_empty() && !ask_access {
+        return json!({"state": "nothing_picked"});
+    }
     if let Err(message) =
         questions::glm_key_step_from(input, out, home, &picks, hidden, process_home)
     {
         return error(&message.to_string());
     }
-    let plan = match questions::plan_file(&path, &picks) {
+    let access = if ask_access {
+        match questions::ask_access(input, out) {
+            Ok(Some(access)) => Some(access),
+            Ok(None) => return json!({"state": "cancelled"}),
+            Err(_) => return error("the answers could not be read"),
+        }
+    } else {
+        None
+    };
+    let plan = match questions::plan_file_with_access(&path, &picks, access.as_deref()) {
         Ok(plan) => plan,
         Err(message) => return error(&message),
     };
@@ -238,7 +266,7 @@ pub fn stage_with_from<R: BufRead, W: Write>(
     };
     let _ = writeln!(out);
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-        return json!({"state": "declined", "changes": changes_json(&plan.changes), "replaced": plan.replaced, "unsupported": plan.kept_unsupported});
+        return json!({"state": "declined", "changes": changes_json(&plan.changes), "access": plan.access.as_ref().map(|a| &a.to), "replaced": plan.replaced, "unsupported": plan.kept_unsupported});
     }
     save(home, &path, &picks, &plan)
 }
@@ -280,7 +308,8 @@ fn save(home: &Path, path: &Path, picks: &[questions::Pick], plan: &Plan) -> Val
     if key_vault::write_home_receipt(home, &id, &receipt).is_err() {
         return error("the receipt could not be written; nothing was changed");
     }
-    let done = match questions::apply(path, picks, &plan.digest) {
+    let access = plan.access.as_ref().map(|a| a.to.as_str());
+    let done = match questions::apply_with_access(path, picks, access, &plan.digest) {
         Ok(done) => done,
         // The receipt is already kept: name it, because the file may or may not have changed.
         Err(message) => return json!({"state": "error", "receipt": id, "message": message}),
@@ -290,6 +319,7 @@ fn save(home: &Path, path: &Path, picks: &[questions::Pick], plan: &Plan) -> Val
             "state": "applied",
             "receipt": id,
             "changes": changes_json(&done.changes),
+            "access": done.access.as_ref().map(|a| &a.to),
             "replaced": done.replaced,
             "unsupported": done.kept_unsupported,
         })

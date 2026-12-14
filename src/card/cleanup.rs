@@ -10,7 +10,10 @@
 //!    is not inside the tip keeps everything and says so;
 //! 3. the worktrees: [`worktree_cleanup::run`] (the cleanup plan and its apply on the plan's own
 //!    digest, `git worktree remove` without `--force`). It adds no way to remove a path: the
-//!    safe criteria, the preserved `.claude/worktrees/` folder and the fixed slots are the plan's;
+//!    safe criteria and the fixed slots are the plan's, and so is the `.claude/worktrees/` folder,
+//!    where a worktree is removed only when a reservation row of the card proves it kit-made and
+//!    it passes every guard of the plan, and kept (with its reasons, `not_kit_made` among them)
+//!    otherwise;
 //! 4. the branches, only when no worktree of the card was kept: [`branch_gc::plan`] is read again
 //!    for the exact integration ref and acts on the row of the one branch (`git branch -d` only);
 //! 5. one `cleanup.step` row per target and one `cleanup.result` row, or, when something passes by

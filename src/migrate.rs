@@ -199,6 +199,22 @@ fn toml_table_sensitive(table: &toml_edit::Table) -> bool {
     })
 }
 
+/// The filter for a document (a Markdown file): refused only for what it says, never for its
+/// shape. A credential word anywhere in the text is found, and so is one that a JSON or TOML
+/// document only shows once decoded; frontmatter, `=` and `\` are ordinary prose.
+pub(crate) fn sensitive_document(bytes: &[u8]) -> Result<bool> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "text source required")?;
+    if sensitive_text(text) {
+        return Ok(true);
+    }
+    if let Some(sensitive) = json_sensitive(text)? {
+        return Ok(sensitive);
+    }
+    Ok(text
+        .parse::<toml_edit::DocumentMut>()
+        .is_ok_and(|doc| toml_table_sensitive(doc.as_table())))
+}
+
 // The existing dependencies provide complete JSON/TOML decoding. YAML admission
 // is intentionally limited to a flat scalar map: tags, aliases, nested/multiline
 // values and non-JSON escapes are refused rather than guessed. Plain SPEC text

@@ -2981,12 +2981,7 @@ mod skill_package {
             "every package file except the manifest has an entry"
         );
         for (path, entry) in entries {
-            let bytes = fs::read(root().join(path)).unwrap();
-            assert_eq!(
-                format!("sha256:{}", entry["sha256"].as_str().unwrap()),
-                moai_cli::digest(&bytes),
-                "{path}: manifest sha256 is stale"
-            );
+            assert_eq!(entry.get("sha256"), None, "{path}: a sha256 is left");
             for key in ["kind", "template_id", "adoption", "reason"] {
                 assert!(entry["origin"][key].is_string(), "{path}: origin.{key}");
             }

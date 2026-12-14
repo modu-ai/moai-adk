@@ -226,10 +226,26 @@ fn a_look_alike_name_or_literal_adds_nothing() {
         tests.push(file(name, text));
     }
     let fx = Fixture::new(&tests, &["src/ledgers/reservation.rs"]);
+    // More than ten targets name the folder `moai_cli::ledgers`, so `--card` adds every one of
+    // them (SPEC-20261213-common-word-cap REQ-4); these two look-alikes name that folder.
+    let by_folder = ["prop_other", "prop_reservation_other_item"];
     for extra in [&["--card"][..], &[], &["--lane"]] {
         let answer = fx.list(extra);
         let got = targets(&answer);
-        assert!(!got.iter().any(|t| t.starts_with("prop_")), "{answer}");
+        let card = extra == ["--card"];
+        assert!(
+            !got.iter()
+                .any(|t| t.starts_with("prop_") && !(card && by_folder.contains(&t.as_str()))),
+            "{answer}"
+        );
+        if card {
+            assert!(
+                by_folder
+                    .iter()
+                    .all(|t| got.iter().any(|g| g.as_str() == *t)),
+                "{answer}"
+            );
+        }
     }
     // A literal counts only as the whole word of a file name with an underscore.
     let fx = Fixture::new(

@@ -654,6 +654,25 @@ impl World {
         self.card_with(session, &args, Some(check))
     }
 
+    /// The `card.gate_red` rows of the ledger, oldest first: the card and the payload.
+    pub(crate) fn gate_red_rows(&self) -> Vec<(String, Value)> {
+        let conn =
+            Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT card_id, payload FROM event WHERE kind = 'card.gate_red' ORDER BY event_id",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .unwrap();
+        rows.map(|row| {
+            let (id, payload) = row.unwrap();
+            (format!("C-{id}"), serde_json::from_str(&payload).unwrap())
+        })
+        .collect()
+    }
+
     pub(crate) fn integ(&self) -> String {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
     }
@@ -3154,7 +3173,7 @@ fn receipt_a_receipt_that_does_not_qualify_leaves_the_check_to_run() {
             w.receipt(&c[0].1, &World::summary(&c[0].1, &w.c0, ""));
             w.receipt(
                 &c[1].1,
-                &World::summary(&c[1].1, &c[0].1, " selection=card"),
+                &World::summary(&c[1].1, &c[0].1, " selection=card card_rule=2"),
             );
         }),
         ("another base", |w, c| {
@@ -3956,6 +3975,180 @@ fn suspect_a_set_without_the_suspect_that_fails_again_puts_it_back() {
     }
 }
 
+// ---- SPEC-20261213-landing-pipeline-waste: a dropped head is recorded gate_red -------------------
+
+/// SPEC-20261213-landing-pipeline-waste AC-4 (REQ-1, REQ-8): a head the triage drops is recorded
+/// with the card, the full head, the failing test and the reason, no other card is; and a
+/// `land-batch` named by hand judges that head again and can land it.
+#[test]
+fn a_head_the_triage_drops_is_recorded_gate_red() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    // A machine failure shows on the whole join too: it is no test of any head.
+    let body = format!(
+        "{} if [ -e notes/a.md ] && [ -e notes/c.md ]; then {} fi;",
+        failing_test("moai::card", "shared::the_bad_one", "boom"),
+        failing_test(
+            "moai::audit_prep_cli",
+            "a_build",
+            "free disk under the floor"
+        ),
+    );
+    let check = w.script("check.sh", &triage_check("[ -e notes/bad.md ]", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert!(r.get("gate_red_unrecorded").is_none(), "{r}");
+
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (card, row) = &rows[0];
+    assert_eq!(card, &cards[1].0);
+    assert_eq!(row["card"], json!(cards[1].0), "{row}");
+    assert_eq!(row["head"], json!(cards[1].1), "{row}");
+    assert_eq!(
+        row["tests"],
+        json!(["moai::card shared::the_bad_one"]),
+        "{row}"
+    );
+    assert_eq!(row["reason"], r["dropped"][0]["reason"], "{row}");
+
+    // By hand the same head is judged again: with a check that passes it lands.
+    let partner = w.review_card("apps/p/");
+    let partner_head = w.lane("notes/p.md", "ok\n");
+    w.pass(&partner, &partner_head);
+    let passing = w.script("passing.sh", CHECK);
+    let again = result(&w.batch(
+        &[(&cards[1].0, &cards[1].1), (&partner, &partner_head)],
+        &passing,
+    ));
+    assert_eq!(
+        names(&again["landed"]),
+        vec![cards[1].0.clone(), partner.clone()],
+        "{again}"
+    );
+    assert_eq!(w.state(&cards[1].0), "done");
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-1: the other two drops of a failed join check are
+/// recorded too, the one-head suspect's and the later head of a failing pair's.
+#[test]
+fn a_suspect_and_a_pair_drop_are_recorded_gate_red() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(4, &[1]);
+    let check = w.script("check.sh", &failing_test_check("$M::case"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(
+        reasons(&r, "dropped")[0]
+            .1
+            .starts_with("suspect_check_failed"),
+        "{r}"
+    );
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, cards[1].0);
+    assert_eq!(rows[0].1["head"], json!(cards[1].1), "{rows:?}");
+    assert_eq!(
+        rows[0].1["tests"],
+        json!(["moai::card t1::case"]),
+        "{rows:?}"
+    );
+
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c", "d"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/a.md ] && [ -e notes/c.md ]",
+            &failing_test("moai::card", "shared::together", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(
+        reasons(&r, "dropped")[0]
+            .1
+            .starts_with("check_failed_together"),
+        "{r}"
+    );
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, cards[2].0);
+    assert_eq!(
+        rows[0].1["tests"],
+        json!(["moai::card shared::together"]),
+        "{rows:?}"
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste AC-5 (REQ-3): a test that every probed head fails alone
+/// is no head's own: it stays out of the records, and a head with nothing else is not recorded.
+#[test]
+fn a_test_every_head_fails_alone_records_no_gate_red() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let body = format!(
+        "{} if [ -e notes/bad.md ]; then {} fi;",
+        failing_test("moai::card", "shared::everywhere", "boom"),
+        failing_test("moai::card", "shared::only_bad", "boom"),
+    );
+    let check = w.script("check.sh", &triage_check("true", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    let dropped = reasons(&r, "dropped");
+    assert_eq!(dropped.len(), 3, "{r}");
+    assert!(
+        dropped
+            .iter()
+            .all(|(_, why)| why.starts_with("check_failed_alone")),
+        "{r}"
+    );
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, cards[1].0);
+    assert_eq!(
+        rows[0].1["tests"],
+        json!(["moai::card shared::only_bad"]),
+        "{rows:?}"
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-4: a ledger that refuses the row changes nothing the
+/// batch did; the answer names the head whose record is missing and why.
+#[test]
+fn a_gate_red_row_the_ledger_refuses_is_named_in_the_batch_answer() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fixture_refuses_gate_red BEFORE INSERT ON event \
+         WHEN NEW.kind = 'card.gate_red' \
+         BEGIN SELECT RAISE(ABORT, 'refused by the fixture'); END;",
+    )
+    .unwrap();
+    drop(conn);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(
+        names(&r["gate_red_unrecorded"]),
+        vec![cards[1].0.clone()],
+        "{r}"
+    );
+    let why = r["gate_red_unrecorded"][0]["why"].as_str().unwrap();
+    assert!(why.contains("refused by the fixture"), "{why}");
+    assert_eq!(w.gate_red_rows(), Vec::new());
+}
+
 // ---- SPEC-20261210-land-delta --------------------------------------------------------------------
 
 /// AC-1 (REQ-1, REQ-3): two heads with qualified card-set receipts whose card ranges cover the
@@ -3970,11 +4163,11 @@ fn ac1_receipts_covering_the_join_run_nothing_and_the_answer_counts_it() {
     // A card receipt at each head: the summary names the range the card set ran.
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=2"),
     );
     w.receipt(
         &cards[1].1,
-        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=2"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4009,11 +4202,11 @@ fn ac2_two_heads_on_one_file_run_its_target_again() {
     let cards = w.test_stack(true);
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=2"),
     );
     w.receipt(
         &cards[1].1,
-        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=2"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4044,11 +4237,11 @@ fn ac7_a_delta_run_claims_no_scan_coverage() {
     let cards = w.test_stack(true);
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=2"),
     );
     w.receipt(
         &cards[1].1,
-        &World::summary(&cards[1].1, &cards[0].1, " selection=card"),
+        &World::summary(&cards[1].1, &cards[0].1, " selection=card card_rule=2"),
     );
     w.fake_cargo();
     w.slots(2);
@@ -4071,7 +4264,7 @@ fn ac4_a_head_without_a_receipt_runs_its_targets() {
     // Only the first head has a receipt; the second's targets are uncovered.
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=2"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4154,8 +4347,14 @@ fn ac6_a_non_rust_project_follows_the_same_rule_and_the_period_drives_it() {
     );
     w.pass(&cards[0], &h1);
     w.pass(&cards[1], &h2);
-    w.receipt(&h1, &World::summary(&h1, &w.c0, " selection=card"));
-    w.receipt(&h2, &World::summary(&h2, &h1, " selection=card"));
+    w.receipt(
+        &h1,
+        &World::summary(&h1, &w.c0, " selection=card card_rule=2"),
+    );
+    w.receipt(
+        &h2,
+        &World::summary(&h2, &h1, " selection=card card_rule=2"),
+    );
     let pairs: Vec<(String, String)> = vec![(cards[0].clone(), h1), (cards[1].clone(), h2)];
     let r = w.batch_wide(&pairs);
     assert_eq!(names(&r["landed"]).len(), 2, "{r}");
@@ -4235,7 +4434,7 @@ fn ac8_an_unqualified_head_forces_its_own_targets() {
     // second head's own change selects too.
     w.receipt(
         &cards[0].1,
-        &World::summary(&cards[0].1, &w.c0, " selection=card"),
+        &World::summary(&cards[0].1, &w.c0, " selection=card card_rule=2"),
     );
     let cargo = w.fake_cargo();
     w.slots(2);
@@ -4278,7 +4477,10 @@ fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
         &signed("the lane change", S_A),
     );
     w.pass(&c2, &h2);
-    w.receipt(&h2, &World::summary(&h2, &w.c0, " selection=card"));
+    w.receipt(
+        &h2,
+        &World::summary(&h2, &w.c0, " selection=card card_rule=2"),
+    );
     let c3 = w.review_card("apps/3/");
     let h3 = put_on(
         &w.project,
@@ -4288,7 +4490,10 @@ fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
         &signed("the lane change", S_A),
     );
     w.pass(&c3, &h3);
-    w.receipt(&h3, &World::summary(&h3, &h2, " selection=card"));
+    w.receipt(
+        &h3,
+        &World::summary(&h3, &h2, " selection=card card_rule=2"),
+    );
     let cargo = w.fake_cargo();
     w.slots(2);
     let cards = vec![(c1, h1), (c2, h2), (c3, h3)];

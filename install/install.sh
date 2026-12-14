@@ -473,6 +473,31 @@ detect_hosts() {
     done
 }
 
+# What a preview says keeps the card ledger from being registered in this HOME, if anything
+# (SPEC-20261213-fresh-home-marker REQ-8). Each preview read replaces the answer of the one
+# before; `finish` prints it once. The message holds no quote and no backslash, so the plain
+# match is enough.
+note_home_not_ready() {
+    HOME_NOT_READY=$(printf '%s' "$1" | sed -n 's/.*"home_not_ready":"\([^"]*\)".*/\1/p')
+}
+
+# A blocked host is not "up to date" (SPEC-20261213-install-blocked-second-branch REQ-1, REQ-2):
+# when the preview in $1 names one, this names what is blocked, why, and the exact command that
+# finishes it — never a success line — and returns 0; otherwise it prints nothing and returns 1.
+report_blocked_host() {
+    printf '%s' "$1" | grep -q '"preflight":"blocked"' || return 1
+    print_error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
+    printf '%s' "$1" | grep -o '"blocked_reason":"[^"]*"' | sed 's/^"blocked_reason":"\(.*\)"$/  reason: \1/' | head -1
+    blocked_token=$(printf '%s' "$1" | sed -n 's/.*"apply_flag":"--confirm-backup-replace \([^"]*\)".*/\1/p')
+    blocked_digest=$(printf '%s' "$1" | grep -o '"plan_digest":"sha256:[0-9a-f]*"' | head -1 | sed 's/.*"plan_digest":"\(.*\)"/\1/')
+    if [ -n "$blocked_token" ] && [ -n "$blocked_digest" ]; then
+        print_info "To finish this host yourself, run:"
+        echo "  cd $DEST && bin/moai update --confirm $blocked_digest --confirm-backup-replace $blocked_token"
+        echo "  (the old folder moves to a dated backup under ~/.moai/backups first; nothing is deleted)"
+    fi
+    return 0
+}
+
 # A failed `moai update`: the binary stays installed, and the product's own message is shown.
 update_failed() {
     msg=$(printf '%s' "$1" | sed -n 's/.*"message":"\([^"]*\)".*/\1/p' | head -n 1)
@@ -516,6 +541,7 @@ install_skill() {
         *) update_failed "$preview"; return 0 ;;
     esac
     note_left_over "$preview"
+    note_home_not_ready "$preview"
     # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
     # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
     # `moai update` writes nothing else until that is done.
@@ -524,18 +550,7 @@ install_skill() {
     case "$preview" in
         *'"nothing_to_apply":true'*)
             if [ -z "$home_token" ]; then
-                # A blocked host is not "up to date": the script names what is
-                # blocked, why, and the exact command that finishes it — never a success line.
-                if printf '%s' "$preview" | grep -q '"preflight":"blocked"'; then
-                    print_error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
-                    printf '%s' "$preview" | grep -o '"blocked_reason":"[^"]*"' | sed 's/^"blocked_reason":"\(.*\)"$/  reason: \1/' | head -1
-                    token=$(printf '%s' "$preview" | sed -n 's/.*"apply_flag":"--confirm-backup-replace \([^"]*\)".*/\1/p')
-                    digest=$(printf '%s' "$preview" | grep -o '"plan_digest":"sha256:[0-9a-f]*"' | head -1 | sed 's/.*"plan_digest":"\(.*\)"/\1/')
-                    if [ -n "$token" ] && [ -n "$digest" ]; then
-                        print_info "To finish this host yourself, run:"
-                        echo "  cd $DEST && bin/moai update --confirm $digest --confirm-backup-replace $token"
-                        echo "  (the old folder moves to a dated backup under ~/.moai/backups first; nothing is deleted)"
-                    fi
+                if report_blocked_host "$preview"; then
                     return 0
                 fi
                 print_success "The MoAI skill and agents are already installed and up to date"
@@ -599,8 +614,12 @@ install_skill() {
             *) update_failed "$preview"; return 0 ;;
         esac
         note_left_over "$preview"
+        note_home_not_ready "$preview"
         case "$preview" in
             *'"nothing_to_apply":true'*)
+                if report_blocked_host "$preview"; then
+                    return 0
+                fi
                 print_success "The MoAI skill and agents are already installed and up to date"
                 SKILL_READY=1
                 return 0
@@ -1172,6 +1191,10 @@ finish() {
         esac
     done
     echo ""
+    if [ -n "$HOME_NOT_READY" ]; then
+        print_warning "$HOME_NOT_READY"
+        echo ""
+    fi
     ask_participation
     if star_notice_wanted; then
         print_star_notice
@@ -1188,6 +1211,7 @@ main() {
     YES=""
     HOSTS=""
     SKILL_READY=""
+    HOME_NOT_READY=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --version)

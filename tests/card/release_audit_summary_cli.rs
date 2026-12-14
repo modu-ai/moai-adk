@@ -800,6 +800,51 @@ fn a_pass_event_without_a_relied_row_is_judged_by_the_land_rules() {
     assert!(!listed.contains(&a1.as_str()) && !listed.contains(&a2.as_str()));
 }
 
+/// SPEC-20261213-record-merge-authors REQ-5: the record-only merge of main into the integration
+/// branch is a pass line, and the session that wrote it is among the sessions the line excludes
+/// as reviewers.
+#[test]
+fn the_session_of_a_record_merge_is_excluded_from_its_pass_line() {
+    let w = World::new();
+    let base = w.head();
+    let c1 = w.commit("a change before the release", Some(S_AUTH));
+    // The merge the pull request made on main: no trailer, the tree of `c1`.
+    let tree = git(&w.project, &["rev-parse", &format!("{c1}^{{tree}}")]);
+    let main = git(
+        &w.project,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &base,
+            "-p",
+            &c1,
+            "-m",
+            "Merge release (PR)",
+        ],
+    );
+    // The record merge: the tree of `c1`, signed by its own session.
+    let message = format!("record main\n\nMoai-Session: {S_HOLD}");
+    let record = git(
+        &w.project,
+        &["commit-tree", &tree, "-p", &c1, "-p", &main, "-m", &message],
+    );
+    git(&w.project, &["reset", "-q", "--hard", &record]);
+    let card = w.passed(&record, S_REV);
+
+    let plan = w.plan(&base, &record);
+    let s = read(&plan);
+    let line = s.lines.iter().find(|l| l.sha == record).expect("a line");
+    let verdicts = pass_verdicts(&line.kind);
+    assert_eq!(verdicts.len(), 1, "{:?}", line.kind);
+    let v = &verdicts[0];
+    assert_eq!(v.card, card);
+    assert_eq!(session(&s, v.reviewer), S_REV);
+    let excluded: Vec<&str> = v.excluded.iter().map(|&i| session(&s, i)).collect();
+    assert!(excluded.contains(&S_HOLD), "{excluded:?}");
+    assert!(!excluded.contains(&S_REV), "{excluded:?}");
+}
+
 /// A merge that carries more than the join of its parents is not a clean join: an audit of its
 /// second parent says nothing about the added change, so the line has no passing verdict.
 #[test]

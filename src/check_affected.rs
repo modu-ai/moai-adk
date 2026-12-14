@@ -877,9 +877,20 @@ fn areas_of(
         .collect()
 }
 
-/// How many test targets may carry the name word of a changed module before the word says nothing
-/// (SPEC-20261124-card-select-batch-land REQ-2).
+/// How many test targets may reach a changed module before its name word says little: past it the
+/// card set takes every reaching target and the area rule's targets beside them, and reports the
+/// word in `card_ignored_words` (SPEC-20261124-card-select-batch-land REQ-2,
+/// SPEC-20261213-common-word-cap REQ-1 to REQ-3).
 const COMMON_WORD_CAP: usize = 10;
+
+/// The folder modules whose readers the card set does not take past [`COMMON_WORD_CAP`]: most of
+/// the tree names them, so they narrow nothing (SPEC-20261213-common-word-cap REQ-4, REQ-5).
+const COMMON_FOLDERS: [&str; 3] = ["card", "forge", "ledger"];
+
+/// The word a card run writes on its summary line: the version of the card selection rule it
+/// picked with. The landing batch re-derives a card receipt's cover with its own rule, so it counts
+/// only a receipt that carries this word (SPEC-20261213-common-word-cap REQ-9, REQ-10).
+pub(crate) const CARD_RULE_WORD: &str = "card_rule=2";
 
 /// Why `--card` answered the full set: the reason class of the first wide path and every wide path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -904,6 +915,10 @@ pub struct CardPick {
     /// Per changed source path, why its tests were picked (SPEC-20261125-check-affected-card-areas
     /// REQ-9, REQ-10): `module:<word>`, `area:<name>` or `units:<module path>`.
     pub picks: Vec<(String, Vec<String>)>,
+    /// The targets taken for a module that more than [`COMMON_WORD_CAP`] targets reach, by the
+    /// file's own module or by its folder module; a fall to the full set keeps them
+    /// (SPEC-20261213-common-word-cap REQ-6).
+    pub over_cap: BTreeSet<String>,
 }
 
 /// The `[areas]` of `tests/areas.toml` as `(area, words)`; `None` when the table is absent,
@@ -1151,9 +1166,10 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a s
 /// whose source names a changed module or whose name carries its word, the targets of each scan a
 /// changed path touches, and the tests that name a changed path by name, whatever it is (every
 /// tracked path — C-743 note 12753). A source path
-/// that no name word narrows (a `mod.rs`, a word that more than [`COMMON_WORD_CAP`] targets
-/// carry, a path that reaches no test) takes the carrying targets of its table area, or the whole
-/// area, never the full set; the library's unit tests narrow to the changed modules. A wide path
+/// that no name word narrows (a `mod.rs`, a path that reaches no test) takes the carrying targets
+/// of its table area, or the whole area, never the full set; a module that more than
+/// [`COMMON_WORD_CAP`] targets reach takes every one of them and the area's targets beside them
+/// (SPEC-20261213-common-word-cap). The library's unit tests narrow to the changed modules. A wide path
 /// (see [`wide_class`]), a source path that needs the area table when it is absent, or a scan
 /// list that cannot be read sets `wide`. Only the last two make the caller use the full set
 /// (`Wide::deferrable` is false); a wide path of a class the landing's wide check covers keeps the
@@ -1244,6 +1260,7 @@ pub fn select_card_with_registry(
     let mut rust = select_pick_in(lib, Pick::Lane, &own, tests, None, host_os).rust;
     let table = read_area_table(areas_text);
     let mut ignored = BTreeSet::new();
+    let mut over_cap: BTreeSet<String> = BTreeSet::new();
     let mut units = BTreeSet::new();
     let mut picks: Vec<(String, Vec<String>)> = Vec::new();
     // A change of the scan table that only grows it is no wide path: the tests whose source names
@@ -1290,8 +1307,13 @@ pub fn select_card_with_registry(
         };
         let common = reached.len() > COMMON_WORD_CAP;
         if common {
+            // Past the cap every reaching target is still taken; the area rule below only adds
+            // to them, so one more reader never takes a target away.
+            over_cap.extend(reached.iter().map(|s| s.to_string()));
+            rust.extend(reached.iter().map(|s| s.to_string()));
             if let Some((word, _)) = &module {
                 ignored.insert(word.clone());
+                by.push(format!("module:{word}"));
             }
         }
         if module.is_some() && !reached.is_empty() && !common {
@@ -1307,15 +1329,11 @@ pub fn select_card_with_registry(
                 Some(table) => {
                     if let Some(name) = path_area(path, table) {
                         let set = area_set(tests, table, name);
-                        let inside: BTreeSet<&str> = reached.intersection(&set).copied().collect();
                         by.push(format!("area:{name}"));
-                        if inside.is_empty() {
+                        // The area rule: the reaching targets inside the area, which are taken
+                        // above already, or the whole area when none is inside it.
+                        if set.is_disjoint(&reached) {
                             rust.extend(set.iter().map(|s| s.to_string()));
-                        } else {
-                            if let Some((word, _)) = &module {
-                                by.push(format!("module:{word}"));
-                            }
-                            rust.extend(inside.iter().map(|s| s.to_string()));
                         }
                     }
                 }
@@ -1323,15 +1341,20 @@ pub fn select_card_with_registry(
         }
         // A submodule is mostly called through its folder's module (`<lib>::home_routing::apply`
         // is a re-export of `home_routing/rules.rs`): the tests that name that folder module as a
-        // whole path join the pick, never replacing one, and only while few targets name it
-        // (SPEC-20261125-flow-receipt-revert-slot REQ-5, REQ-6).
+        // whole path join the pick, never replacing one
+        // (SPEC-20261125-flow-receipt-revert-slot REQ-5); past the cap too, except for the
+        // [`COMMON_FOLDERS`] (SPEC-20261213-common-word-cap REQ-4, REQ-5).
         if let Some(folder) = folder_module(path) {
             let named: Vec<&str> = tests
                 .iter()
                 .filter(|t| names_path(&t.text, &format!("{lib}::{folder}")))
                 .map(|t| t.name.as_str())
                 .collect();
-            if !named.is_empty() && named.len() <= COMMON_WORD_CAP {
+            let over = named.len() > COMMON_WORD_CAP;
+            if !(named.is_empty() || (over && COMMON_FOLDERS.contains(&folder.as_str()))) {
+                if over {
+                    over_cap.extend(named.iter().map(|s| s.to_string()));
+                }
                 rust.extend(named.iter().map(|s| s.to_string()));
                 let reason = format!("module:{folder}");
                 if !by.contains(&reason) {
@@ -1470,6 +1493,7 @@ pub fn select_card_with_registry(
         wide,
         ignored_words: ignored.into_iter().collect(),
         picks,
+        over_cap,
     }
 }
 
@@ -1561,9 +1585,14 @@ pub fn choose_with_registry(
     // set stays the answer there.
     let deferrable = card.wide.as_ref().is_some_and(|w| w.deferrable);
     if card.wide.is_some() && !deferrable {
+        let mut selection = select_pick_in(lib, Pick::Full, changed, tests, scan_list, host_os);
+        // The full pick reads no module's readers past what its area rule names: the targets the
+        // card request took for an over-cap module stay (SPEC-20261213-common-word-cap REQ-6).
+        selection.rust.extend(card.over_cap);
+        selection.areas = areas_of(tests, &selection.rust);
         return Chosen {
             pick: Pick::Full,
-            selection: select_pick_in(lib, Pick::Full, changed, tests, scan_list, host_os),
+            selection,
             card: Some((card.wide, card.ignored_words)),
             picks: Vec::new(),
         };
@@ -5488,7 +5517,7 @@ pub struct SummaryParts<'a> {
 /// two readers of a line (the READY gate in `card::ready_receipt` and the receipt count of
 /// `flow_measure`) read every other `<word>=<integer>` as a step's exit code. A word the run writes
 /// with a number goes here when it is added to the line.
-pub(crate) const NOT_STEP_WORDS: [&str; 8] = [
+pub(crate) const NOT_STEP_WORDS: [&str; 9] = [
     "base",
     "head",
     "base_from",
@@ -5497,6 +5526,7 @@ pub(crate) const NOT_STEP_WORDS: [&str; 8] = [
     "flaky",
     "slot_wait",
     "reuse_wait",
+    "card_rule",
 ];
 
 /// The one summary line of a finished run: the receipt that `card note` and `card land-batch`
@@ -5507,7 +5537,8 @@ pub fn summary_line(p: &SummaryParts<'_>) -> String {
 }
 
 /// [`summary_line`] with the `card_by=` word of a card set right after `selection=card`
-/// (SPEC-20261125-check-affected-card-areas REQ-9); `None` writes the line as before.
+/// (SPEC-20261125-check-affected-card-areas REQ-9); `None` writes no `card_by=` word. A card line
+/// names the selection rule after it ([`CARD_RULE_WORD`]).
 pub fn summary_line_by(p: &SummaryParts<'_>, card_by: Option<&str>) -> String {
     summary_line_full(
         p,
@@ -5552,8 +5583,8 @@ pub fn summary_line_for(p: &SummaryParts<'_>, verdict: Verdict) -> String {
 pub fn summary_line_full(p: &SummaryParts<'_>, verdict: Verdict, card_by: Option<&str>) -> String {
     let selection_word = match (p.pick, card_by) {
         (Pick::Lane, _) => " selection=lane".to_string(),
-        (Pick::Card, Some(by)) => format!(" selection=card card_by={by}"),
-        (Pick::Card, None) => " selection=card".to_string(),
+        (Pick::Card, Some(by)) => format!(" selection=card card_by={by} {CARD_RULE_WORD}"),
+        (Pick::Card, None) => format!(" selection=card {CARD_RULE_WORD}"),
         (Pick::Full, _) => String::new(),
     };
     let mut line = format!(
@@ -5823,11 +5854,13 @@ mod tests {
         ] {
             assert_eq!(
                 summary_line_full(&parts, verdict, Some("area:card")),
-                format!("{head} card_by=area:card test-threads=4 diff_check=0 result={word}")
+                format!(
+                    "{head} card_by=area:card card_rule=2 test-threads=4 diff_check=0 result={word}"
+                )
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
-                format!("{head} test-threads=4 diff_check=0 result={word}")
+                format!("{head} card_rule=2 test-threads=4 diff_check=0 result={word}")
             );
             assert_eq!(
                 summary_line_full(&parts, verdict, None),
@@ -5836,8 +5869,40 @@ mod tests {
         }
         assert_eq!(
             summary_line_by(&parts, Some("none")),
-            format!("{head} card_by=none test-threads=4 diff_check=0 result=FAIL")
+            format!("{head} card_by=none card_rule=2 test-threads=4 diff_check=0 result=FAIL")
         );
+    }
+
+    /// SPEC-20261213-common-word-cap AC-9 (REQ-9): a card run's line names the selection rule, no
+    /// other run's does, and the receipt readers take the word for no step's exit code.
+    #[test]
+    fn a_card_summary_line_carries_the_rule_word() {
+        let head = "b".repeat(40);
+        let results = vec![("diff_check".to_string(), 0)];
+        let line = |pick, by| {
+            let parts = SummaryParts {
+                base: "aaaaaaaaaaaaaaaa",
+                head: &head,
+                targets: 1,
+                scans: "none",
+                pick,
+                threads: "4",
+                results: &results,
+                stopped_at: None,
+                pass: true,
+            };
+            summary_line_full(&parts, Verdict::Pass, by)
+        };
+        for by in [Some("area:card"), None] {
+            let card = line(Pick::Card, by);
+            assert!(card.split(' ').any(|w| w == "card_rule=2"), "{card}");
+            let base = crate::card::ready_receipt::passed_run_base(&card, &head, true);
+            assert!(base.is_ok(), "{card}: {base:?}");
+        }
+        for pick in [Pick::Full, Pick::Lane] {
+            let other = line(pick, None);
+            assert!(!other.contains("card_rule="), "{other}");
+        }
     }
 
     /// SPEC-20261125-check-affected-non-rust REQ-2: a declared check is one heavy `sh -c` step

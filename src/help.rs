@@ -539,7 +539,7 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("keys-revert", &["keys-revert --receipt <keys-id> --permission-reference <ref> ~"]),
     ("models-revert", &["models-revert --receipt <models-id> --permission-reference <ref> ~"]),
     ("claude-doctor", &["claude-doctor ."]),
-    ("doctor", &["doctor", "doctor --auth-status"]),
+    ("doctor", &["doctor", "doctor --auth-status", "doctor --issue-info"]),
     ("install-inspect", &["install-inspect"]),
     ("identity", &["identity ."]),
     ("worktree-report", &["worktree-report ."]),
@@ -1971,6 +1971,11 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "관리 설정 파일을 플랫폼 기본 폴더 대신 이 폴더에서 읽어요",
     ),
     (
+        "doctor",
+        "issue_info",
+        "버그 신고에 붙일 환경 정보 13줄만 출력해요(파일은 쓰지 않아요)",
+    ),
+    (
         "cc|glm",
         "prompt",
         "첫 프롬프트에 덧붙일 글(받는 호스트가 없어요)",
@@ -1998,7 +2003,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "cc|glm",
         "effort",
-        "effort(기본: cc `medium`, glm `high`)",
+        "effort(기본: cc·glm 모두 `medium`)",
     ),
     (
         "cc|glm",
@@ -2016,8 +2021,8 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "permissions",
         "권한 플래그를 붙이지 않음(Claude 호스트): 호스트가 자기 설정의 모드로 시작. 없으면 \
          cc 는 auto mode(`--permission-mode auto`), glm 은 우회(`--dangerously-skip-permissions`)로 \
-         시작하고, 사용자 설정 `launcher.role_access` 가 모든 실행의 모드를 `auto`·`full`·`prompt` 로 \
-         바꿀 수 있음",
+         시작하고, 사용자 설정 `launcher.role_access` 가 일반 실행의 모드를 `auto`·`full`·`prompt` 로 \
+         바꿀 수 있음(glm 은 auto 를 쓰지 않아 우회, 역할 실행 -l·-a 는 무시). 터미널의 `moai update` 가 auto·full 을 한 번 묻고 저장",
     ),
     (
         "cc|glm",

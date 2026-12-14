@@ -306,6 +306,8 @@ fn a_run_with_nothing_to_write_leaves_no_receipt() {
     let (_t, home, exe) = setup();
     let top = digest_of(&result(&run(&exe, &home, &["update"])));
     result(&run(&exe, &home, &["update", "--confirm", &top]));
+    // The first confirm made `bin/moai`; mark now, or the next one publishes the HOME marker.
+    assert!(moai_cli::home_root::adopt_new(&home, "test").unwrap());
     let again = result(&run(&exe, &home, &["update"]));
     assert_eq!(again["nothing_to_apply"], json!(true), "{again}");
     let before = state(&home);

@@ -50,7 +50,6 @@
   },
   "files": {
     "SKILL.md": {
-      "sha256": "764db240b4e724787d35c3148c36ba4e0ba62553bee91261e7709edaa33b3ea8",
       "origin": {
         "kind": "design-template",
         "template_id": "router-core",
@@ -59,7 +58,6 @@
       }
     },
     "references/adapters/orca.md": {
-      "sha256": "39ec734ad8bc7c6fccc83af12cbe5dd46fdbd2e1d0765f5f5fcdf3a44a81634e",
       "origin": {
         "kind": "design-spec",
         "template_id": "adapter-orca",
@@ -68,7 +66,6 @@
       }
     },
     "references/audit.md": {
-      "sha256": "0d68cc40155d203be8caf23f49ff26aa9b820ff85c4a286ed2300e2a8ab60d53",
       "origin": {
         "kind": "design-spec",
         "template_id": "audit-contract",
@@ -77,7 +74,6 @@
       }
     },
     "references/chains/index.md": {
-      "sha256": "84384c2f804006db366aaf9c44aaaf0323451bdfcef61507645dfe66edb960a2",
       "origin": {
         "kind": "design-spec",
         "template_id": "chains-index",
@@ -85,8 +81,15 @@
         "reason": "Written for the chain table: request kind -> route -> agents in order -> what the parent reads first. Agents' own lists stay in their `reads:` key, so the chain never repeats them. A rule line for internal/lenses was added later."
       }
     },
+    "references/flows/ended-holders.md": {
+      "origin": {
+        "kind": "design-spec",
+        "template_id": "flow-ended-holders",
+        "adoption": "new",
+        "reason": "Written for SPEC-20261213-ended-holder-cards (REQ-17 to REQ-20, decision D-6): how a leader round triages the cards of ended holders from `card stats --ended-holders`, one row per kind and per takeover state, when the user is asked, how a landed card with open criteria is finished and what a criterion that waits for a release needs. It lives in its own file so the leader workflow stays within its byte budget."
+      }
+    },
     "references/flows/landing-release.md": {
-      "sha256": "2f319e181877a32dd48ee55560657478acf74dd25c94fef669b8495e8b6e2aac",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-landing-release",
@@ -95,7 +98,6 @@
       }
     },
     "references/flows/next-flow.md": {
-      "sha256": "c80d2b683699dd6d37c624ec348fc69a9320ddc7ade8dcfb406d9dd3ecd59af5",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-next-flow",
@@ -104,7 +106,6 @@
       }
     },
     "references/flows/team-messages.md": {
-      "sha256": "eb6c55ee945a2153a50455cb4489630e33b7273522b01a3e22c6001e32c37d7e",
       "origin": {
         "kind": "design-spec",
         "template_id": "flow-team-messages",
@@ -113,7 +114,6 @@
       }
     },
     "references/home/flow.md": {
-      "sha256": "43c9b1a68fce3124a85c5925bc2296eab3c9d87af3494c4352f4b4c9cd39101f",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-flow-rule",
@@ -122,7 +122,6 @@
       }
     },
     "references/home/output-style.md": {
-      "sha256": "8e29275b26c932700ec24474450732190dd9674dfd68ec9b3d91b21ed7d0a4f2",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-output-style",
@@ -131,7 +130,6 @@
       }
     },
     "references/home/routing.md": {
-      "sha256": "48868b83d33212a07848d159ff3bd6cd4e2aa305f1773482d81e88dbb95d91bd",
       "origin": {
         "kind": "design-spec",
         "template_id": "home-routing",
@@ -140,7 +138,6 @@
       }
     },
     "references/internal/boundary-checks.md": {
-      "sha256": "0309c1a33082b6da8885feb17bf09c2d8bfc122811e6da74d2902c6c398106f1",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-boundary-checks",
@@ -152,7 +149,6 @@
       }
     },
     "references/internal/build-slots.md": {
-      "sha256": "c47d16594ef31817ba08a8fc0a4a291b504a251411167597226c45c91532ff23",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-build-slots",
@@ -161,7 +157,6 @@
       }
     },
     "references/internal/change-claims.md": {
-      "sha256": "168d1a039f8f4e82843f8451915e96da81dff29147df1905322f48698924eb25",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-change-claims",
@@ -170,7 +165,6 @@
       }
     },
     "references/internal/check-completeness.md": {
-      "sha256": "7b32a82dc07e67b439a3f97602d8a2db198af18c196de24c8150e321fc10d955",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-check-completeness",
@@ -182,7 +176,6 @@
       }
     },
     "references/internal/check-rules.md": {
-      "sha256": "2b0ce311072fad3a2999ffe6f6e91dd113da20c1dfd922f36bfa5adca3ee0760",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-check-rules",
@@ -191,7 +184,6 @@
       }
     },
     "references/internal/code-atlas.md": {
-      "sha256": "cf02b8c4a34c8d7616267fefa22e39849262f8e7d9382e230f8cf141d048a664",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-code-atlas",
@@ -200,7 +192,6 @@
       }
     },
     "references/internal/commit-trailers.md": {
-      "sha256": "dc354b4784c3ef6aebf2afe1879f043a1a7cc8bbe8036db55bd973bffaa988b4",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-commit-trailers",
@@ -209,7 +200,6 @@
       }
     },
     "references/internal/core-rules.md": {
-      "sha256": "98195e8aeb85f91d644ed8c444e2ee8d45ebb58a3320f13f2f1fa28a69de46ff",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-core-rules",
@@ -218,7 +208,6 @@
       }
     },
     "references/internal/decide.md": {
-      "sha256": "0c385f23f688d4b9c1c6529e1753a06e8f0c04b81ede241fa8d7c0c68f5e8d8a",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-decide",
@@ -227,7 +216,6 @@
       }
     },
     "references/internal/destructive-ops.md": {
-      "sha256": "b2f51f4c7abe005b03089343e36812d81a10e6c1b45f60fa9729559b48d6a72e",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-destructive-ops",
@@ -236,7 +224,6 @@
       }
     },
     "references/internal/doc-claims.md": {
-      "sha256": "edf009f0bb26b6f43a37870d8ca541040efcd20d912daf387005d4e60434d079",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-doc-claims",
@@ -248,7 +235,6 @@
       }
     },
     "references/internal/git-safety.md": {
-      "sha256": "fe25d138dacaf9f0536e1ab5c19a8ac9ad8cf8b4bc14dffe1c30fa68481d94b6",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-git-safety",
@@ -257,7 +243,6 @@
       }
     },
     "references/internal/interview.md": {
-      "sha256": "f18b3d18bc5aae859dc76e36c5912a03e0c27c978e604964407007a0fe5da9ca",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-interview",
@@ -266,7 +251,6 @@
       }
     },
     "references/internal/lenses.md": {
-      "sha256": "7583f55985f6ee5b66bd0273ecc49e6a9d3055aca3ba40f7b33f07e8c242884b",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-lenses",
@@ -275,7 +259,6 @@
       }
     },
     "references/internal/loop.md": {
-      "sha256": "c5fa36b05f1d4bb002b98bbece29d76b7178729ada8b6d6a85399e9054a298ef",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-loop",
@@ -284,7 +267,6 @@
       }
     },
     "references/internal/quality.md": {
-      "sha256": "2025eb013987b2bc886dcc1bc6a11e4400fb12ca0bb39e2b19c30a7f34dbd361",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-quality",
@@ -293,7 +275,6 @@
       }
     },
     "references/internal/questions.md": {
-      "sha256": "7a07c90c9ebeeef60c0700ff3fcf08cc3f665b6a86c23424c88255d172ce16b8",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-questions",
@@ -302,7 +283,6 @@
       }
     },
     "references/internal/sdd.md": {
-      "sha256": "ab3de6d17f8d6865b2cf30739b7dcf83f237b7be2b8c20d07dbacb3e5d1d6d6b",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-sdd",
@@ -311,7 +291,6 @@
       }
     },
     "references/internal/security-checklist.md": {
-      "sha256": "b9ee220a0c4621084894b07fbf0fd373ca4d76ee7da0bb4d847d66b51a83a21d",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-security-checklist",
@@ -323,7 +302,6 @@
       }
     },
     "references/internal/self-check.md": {
-      "sha256": "1b78a02a0df2ebcdda44d5ee36fb00bff34573daf85bf19523df94b2786f32ce",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-self-check",
@@ -332,7 +310,6 @@
       }
     },
     "references/internal/shell-guards.md": {
-      "sha256": "cb9af8b027e20834063ac77cb0bb0296b6bbc787073f72a978ee15b6232b8de0",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-shell-guards",
@@ -341,7 +318,6 @@
       }
     },
     "references/internal/tdd-results.md": {
-      "sha256": "4af11c46edc7e3a894281d332c36fd63651c23218dadfdab5207a7f75bfea3df",
       "origin": {
         "kind": "go-generation",
         "template_id": "internal-tdd-results",
@@ -353,7 +329,6 @@
       }
     },
     "references/internal/test-design.md": {
-      "sha256": "f691eaa52318cab3605a097c9e93cb6785fa47bc14b65b62ca0cf7d5102bd5d4",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-test-design",
@@ -362,7 +337,6 @@
       }
     },
     "references/internal/versioning.md": {
-      "sha256": "a04f2bcdddc4e9c5fe6e94be93fc2c9904a82ce48827d9011f3ed4c328e6d8b4",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-versioning",
@@ -371,7 +345,6 @@
       }
     },
     "references/internal/web-pages.md": {
-      "sha256": "b6c20b3c7724a1baea129b4fe49870074a759d863d09ba73af7a9f1eb7c93536",
       "origin": {
         "kind": "design-spec",
         "template_id": "internal-web-pages",
@@ -380,7 +353,6 @@
       }
     },
     "references/languages/c-cpp.md": {
-      "sha256": "901b14c00310a609ef175f80b1eeda2ffd3a4099ecd0abc82db1796476e60269",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -389,7 +361,6 @@
       }
     },
     "references/languages/csharp.md": {
-      "sha256": "e5b179365a307fec104e95b6b0cb3c52bb8d4a92f76e8255bdd6ef5407d0e24e",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -398,7 +369,6 @@
       }
     },
     "references/languages/go.md": {
-      "sha256": "17e4afa4162422afc362fce30de80fbcdd3ef88b5c121ef908be463eb0419656",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -407,7 +377,6 @@
       }
     },
     "references/languages/java-kotlin.md": {
-      "sha256": "49bb2385714d016b8ae21a8ff0c7e6d84d4329d36273aa705d4328ff2289dddf",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -416,7 +385,6 @@
       }
     },
     "references/languages/javascript-typescript.md": {
-      "sha256": "312b6271fafec1481a6d1de6adf345ba8c96c94da5785fd26df10867fb510548",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -425,7 +393,6 @@
       }
     },
     "references/languages/lua.md": {
-      "sha256": "645e6226894b974b3b989d7e6e2fb7f93fc83c56ecddcca185cc920a5c2f077f",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -434,7 +401,6 @@
       }
     },
     "references/languages/php.md": {
-      "sha256": "e930d760e165c80e0abd97a7a28f900f62cc884d2362c09d0b9533ff0c99b34c",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -443,7 +409,6 @@
       }
     },
     "references/languages/python.md": {
-      "sha256": "12c64d49e0407ce5ee6ccb045608672e79b355e15ead3bab141e67840529b724",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -452,7 +417,6 @@
       }
     },
     "references/languages/ruby.md": {
-      "sha256": "89296848578548e064b6b313604198d8f98a966d7cce30107eb001c6eecf777f",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -461,7 +425,6 @@
       }
     },
     "references/languages/rust.md": {
-      "sha256": "d3f07852f7dd0f4512f8e0d86665d7b8689590b656568d2c8866ad50a24c0d17",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -470,7 +433,6 @@
       }
     },
     "references/languages/swift.md": {
-      "sha256": "744aa1eff7f8082941fe316dcf10e25fe32b4c3f5b13fb1532f5f6f6cb764986",
       "origin": {
         "kind": "design-spec",
         "template_id": "language-guide",
@@ -479,7 +441,6 @@
       }
     },
     "references/report/artifact-contract.md": {
-      "sha256": "5c5be66748b2d22c35963e49520d28e7bce2dd8d7ec4acb3a7bd37c9e8c82ef8",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-artifact-contract-md",
@@ -488,7 +449,6 @@
       }
     },
     "references/report/craft-fundamentals.md": {
-      "sha256": "d6b328a61cfb2f07793068210e89b5c7a2a4f7ecac9d78f7348908de6c52f2d0",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-craft-fundamentals-md",
@@ -497,7 +457,6 @@
       }
     },
     "references/report/design-tokens.md": {
-      "sha256": "8bdbb0338bbd49df3c251d113014886d19d2c8239f0a3b6a02ec09b86658a972",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-design-tokens-md",
@@ -506,7 +465,6 @@
       }
     },
     "references/report/fonts.md": {
-      "sha256": "d54182deed8b9cea997ced99c8b5b50f1fae6b0fd0ffc8b2c67c8950cd53b013",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-fonts-md",
@@ -515,7 +473,6 @@
       }
     },
     "references/report/report.md": {
-      "sha256": "2fba9ea6bdecd9ebe7f3c71e16097ad0ad1efb8709943ab99e1b7e8e0f2a9f33",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-report-md",
@@ -524,7 +481,6 @@
       }
     },
     "references/report/templates/explainer.html.mustache": {
-      "sha256": "99daed52c4b52a4aece1ed9b496db7517f7edd39e4bf5d66ad8b701238cda6c8",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-templates-explainer-html-mustache",
@@ -533,7 +489,6 @@
       }
     },
     "references/report/templates/financial.html.mustache": {
-      "sha256": "89bb280eed3461db6252e86d1ed8f634ce88f0dd416149b210bfcfef3066110e",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-templates-financial-html-mustache",
@@ -542,7 +497,6 @@
       }
     },
     "references/report/templates/incident.html.mustache": {
-      "sha256": "594f492b52e1e0de9da65acc09526e73ba7a78e9cda884a7fe7796c56741a7a2",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-templates-incident-html-mustache",
@@ -551,7 +505,6 @@
       }
     },
     "references/report/templates/plan.html.mustache": {
-      "sha256": "eec3ee73d9d49b9b63fd1bc4c181477bf4128771a137c329bc3bc607e2b9e02d",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-templates-plan-html-mustache",
@@ -560,7 +513,6 @@
       }
     },
     "references/report/templates/pr.html.mustache": {
-      "sha256": "0620cf992d2e5c276d961701db098e8a188cf7f97895e9c5bb7eb6228f0d4113",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-templates-pr-html-mustache",
@@ -569,7 +521,6 @@
       }
     },
     "references/report/templates/status.html.mustache": {
-      "sha256": "340d92faf6e07a31c55a842183d68e69a881ded420943992f57eb5a3762577dd",
       "origin": {
         "kind": "design-spec",
         "template_id": "report-templates-status-html-mustache",
@@ -578,7 +529,6 @@
       }
     },
     "references/routes.json": {
-      "sha256": "22f81d9253b3f3f42991edd00f3621b9f844a2fa0e1b1486ac4e67a4e209f539",
       "origin": {
         "kind": "design-template",
         "template_id": "router-routes",
@@ -592,11 +542,9 @@
         "template_id": "workflow-work",
         "adoption": "new",
         "reason": "Written for SPEC-20261122-next-flow-skills-agents: `/moai agent` takes one card at a time, hands its plan, implementation and documents to the base agents in turn, submits it with `moai card submit` and waits for the leader; a decision becomes a blocked note on the card. The card take, check, criterion and fresh-state sentences moved here from the retired MODE-AGENT workflow with their pins. Renamed when the route took the AGENT name (2026-12-03)."
-      },
-      "sha256": "d80421e60bf4ec176542ff2332b98d9e32377cd9a539fda78c9051390b3555fc"
+      }
     },
     "workflows/audit.md": {
-      "sha256": "ba204bfcc0ade3a95f67c21132e967ade8a03a0e22659f3f5455e8eba832c1ee",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-audit",
@@ -610,8 +558,7 @@
         "template_id": "workflow-improve",
         "adoption": "new",
         "reason": "Written for SPEC-20261121-self-improvement-loop (REQ-19 to REQ-23, AC-34): the IMPROVE route runs the self-improvement loop as one round - signals, `moai improve-plan`, judged replays through `moai improve-eval` (the replays run as host sub-agents that never write the evaluation set), the preview, `moai improve-apply` with its three inputs and the REQ-22 limits, and `moai improve-revert` on need; learned items go only inside the `moai-lessons` managed blocks and the team file is never a target."
-      },
-      "sha256": "0c15d55e8e5699e2ddf3c279bb2655719fe050da5e204acdf8a9f9123f102505"
+      }
     },
     "workflows/leader.md": {
       "origin": {
@@ -619,11 +566,9 @@
         "template_id": "workflow-leader",
         "adoption": "new",
         "reason": "Written for SPEC-20261124-moai-leader-route (REQ-1 to REQ-12): `/moai leader` makes the window that types it the registered coordination window; it registers with `session-register`, renews once per round, reads the ledger, sends audits to another session, lands with `moai card land --by leader` and releases the registration at the end. The completion-message and transition sentences stay in `flows/next-flow`. Step 2 gained the lane-limit-resume sentence of SPEC-20261129-lane-limit-resume (REQ-12), and descriptive clauses were shortened to keep the byte cap."
-      },
-      "sha256": "b083574ff7a99567624dcde686e50fce576ad6f3e2c57902e4b9b859a87c1a0f"
+      }
     },
     "workflows/plan.md": {
-      "sha256": "29af809527cc2af9bf6516c9686a8acf14afb66e6c1dc933216e7b0a27becf86",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-plan",
@@ -632,7 +577,6 @@
       }
     },
     "workflows/project.md": {
-      "sha256": "c37dc26568cf274042eed5fd76199016e09bfb45bbe398fcec5c04a17f4ba818",
       "origin": {
         "kind": "design-spec",
         "template_id": "workflow-project",
@@ -641,7 +585,6 @@
       }
     },
     "workflows/read.md": {
-      "sha256": "bd50381adcc55f840bf614aa0097c86093c0f52db68a8847d4229bfb0e19a684",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-read",
@@ -650,7 +593,6 @@
       }
     },
     "workflows/run.md": {
-      "sha256": "adeee965b1d5b27097fc64bdd5b8045d497b6a3300534f8199cba2824c2b38e1",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-run",
@@ -659,7 +601,6 @@
       }
     },
     "workflows/sync.md": {
-      "sha256": "d04ec90fec47a99120caa203d73e43c1bd1e16d882bb38d7bb82c39de6013e28",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-sync",
@@ -668,7 +609,6 @@
       }
     },
     "workflows/update.md": {
-      "sha256": "bb62f9ee0c473c206359f531c36de7e6d75b437e144d50005015f7e5087e0650",
       "origin": {
         "kind": "design-template",
         "template_id": "workflow-update",

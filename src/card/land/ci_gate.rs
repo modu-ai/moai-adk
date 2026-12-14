@@ -6,9 +6,10 @@
 //!
 //! - [`Outcome::Green`]: the run ended `success` and both targets' jobs ended green; the Linux
 //!   job's `summary.txt` line is the check receipt of the join (REQ-3, REQ-4).
-//! - [`Outcome::Red`]: the run ended `failure`; the failing tests its `land-gate-failed-tests`
-//!   artifact names (when it left one) go to the batch's triage in place of a local log
-//!   (REQ-5, REQ-6).
+//! - [`Outcome::Red`]: the run ended `failure`, or was cancelled after its Linux job failed (or
+//!   with jobs that cannot be read, SPEC-20261213-landing-pipeline-waste); the failing tests its
+//!   `land-gate-failed-tests` artifact names (when it left one) go to the batch's triage in place
+//!   of a local log (REQ-5, REQ-6).
 //! - [`Outcome::Unanswered`]: Actions cannot answer (origin is no github.com remote, the join has
 //!   no workflow file, the push was refused, no run appeared in the startup window, the source
 //!   cannot be reached, the run ended with no result, or the wait passed its timeout). The caller
@@ -92,7 +93,10 @@ enum Verdict {
 
 /// A `success` run is green only when its jobs name a Linux and a Windows job that both ended
 /// `success`: a workflow edit that dropped or skipped a target is no green (REQ-17). `failure` is
-/// red; every other ending (cancelled, timed out, skipped) is no result.
+/// red. So is a `cancelled` run whose Linux job ended `failure` or whose jobs cannot be read: the
+/// workflow cancels the run when the Linux job fails, and the local check could pass what only
+/// Linux fails (SPEC-20261213-landing-pipeline-waste REQ-12, REQ-13). Every other ending (a
+/// cancel with no failed Linux job, timed out, skipped) is no result.
 fn verdict(conclusion: &str, jobs: Option<&[(String, String)]>) -> Verdict {
     match conclusion {
         "success" => {
@@ -114,6 +118,15 @@ fn verdict(conclusion: &str, jobs: Option<&[(String, String)]>) -> Verdict {
             Verdict::Green
         }
         "failure" => Verdict::Red,
+        "cancelled"
+            if jobs.is_none_or(|jobs| {
+                jobs.iter().any(|(name, ended)| {
+                    name.to_lowercase().contains("linux") && ended == "failure"
+                })
+            }) =>
+        {
+            Verdict::Red
+        }
         other => Verdict::Unusable(format!("the run ended `{other}`, which is no result")),
     }
 }
@@ -177,7 +190,7 @@ fn wait<T: Transport, C: Clock>(
             let Some(run_id) = run["id"].as_u64() else {
                 return Waited::Stopped("the finished run names no id".to_string());
             };
-            let jobs = (conclusion == "success")
+            let jobs = matches!(conclusion.as_str(), "success" | "cancelled")
                 .then(|| read_jobs(transport, owner, repo, run_id))
                 .flatten();
             Waited::Done {
@@ -519,19 +532,79 @@ mod tests {
         ));
     }
 
+    /// A `cancelled` run is judged by its jobs, in the test of the cancelled run below.
     #[test]
     fn a_failure_is_red_and_every_other_ending_is_no_result() {
         assert_eq!(verdict("failure", None), Verdict::Red);
-        for ending in [
-            "cancelled",
-            "timed_out",
-            "skipped",
-            "neutral",
-            "action_required",
-        ] {
+        for ending in ["timed_out", "skipped", "neutral", "action_required"] {
             assert!(
                 matches!(verdict(ending, None), Verdict::Unusable(why) if why.contains(ending)),
                 "{ending}"
+            );
+        }
+    }
+
+    /// SPEC-20261213-landing-pipeline-waste AC-8 (REQ-12 to REQ-14): the gate workflow cancels a
+    /// run whose Linux job failed, so a cancelled run with that job, or with jobs that cannot be
+    /// read, is red; a cancelled run with no failed Linux job is no result, and only a `success`
+    /// run with both targets green is green.
+    #[test]
+    fn a_cancelled_run_after_a_red_linux_job_is_red() {
+        let red_linux = pairs(&[("linux", "failure"), ("windows / check", "cancelled")]);
+        assert_eq!(verdict("cancelled", Some(&red_linux)), Verdict::Red);
+        assert_eq!(verdict("cancelled", None), Verdict::Red);
+        for jobs in [
+            pairs(&[("linux", "cancelled"), ("windows / check", "failure")]),
+            pairs(&[("linux", "success"), ("windows / check", "cancelled")]),
+            pairs(&[]),
+        ] {
+            assert!(
+                matches!(verdict("cancelled", Some(&jobs)), Verdict::Unusable(why)
+                    if why.contains("cancelled")),
+                "{jobs:?}"
+            );
+        }
+        let both = pairs(&[("linux", "success"), ("windows / check", "success")]);
+        assert!(matches!(
+            verdict("cancelled", Some(&both)),
+            Verdict::Unusable(_)
+        ));
+        let windows_skipped = pairs(&[("linux", "success"), ("windows / check", "skipped")]);
+        assert_ne!(verdict("success", Some(&windows_skipped)), Verdict::Green);
+        assert_eq!(verdict("success", Some(&both)), Verdict::Green);
+
+        // The wait reads the jobs of a cancelled run, and a source that cannot give them is red.
+        let listed = jobs(&[("linux", "success"), ("windows / check", "cancelled")]);
+        let got = waited(
+            vec![
+                ok(RUNS_URL, run("completed", json!("cancelled"))),
+                ok(JOBS_URL, listed),
+            ],
+            600,
+        );
+        assert!(
+            matches!(
+                &got,
+                Waited::Done {
+                    verdict: Verdict::Unusable(_),
+                    ..
+                }
+            ),
+            "{got:?}"
+        );
+        for exchanges in [
+            vec![
+                ok(RUNS_URL, run("completed", json!("cancelled"))),
+                ok(JOBS_URL, jobs(&[("linux", "failure")])),
+            ],
+            vec![ok(RUNS_URL, run("completed", json!("cancelled")))],
+        ] {
+            assert_eq!(
+                waited(exchanges, 600),
+                Waited::Done {
+                    run_id: 7,
+                    verdict: Verdict::Red
+                }
             );
         }
     }

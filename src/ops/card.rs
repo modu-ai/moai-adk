@@ -68,6 +68,33 @@ enum Action {
         /// marks.
         #[arg(long)]
         all: bool,
+        /// Also show the landed-unfinished group: the review cards that carry a landed record
+        /// and still hold open criteria (SPEC-20261210-landed-reservations REQ-3), as the
+        /// `landed_awaiting` array beside the cards.
+        #[arg(long)]
+        landed_unfinished: bool,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Release the held reservations of every review card that carries a
+    /// landed record
+    ///
+    /// Writes the ledger. One command for the leader (SPEC-20261210-landed-reservations
+    /// REQ-8): every review card whose `card.landed` event names a head has its held
+    /// reservation released — the landed head is each release's own authority — and the
+    /// answer names each released card. A review card without a landed record is refused its
+    /// release and untouched. `--by` must be `leader`.
+    ReleaseLanded {
+        /// Who releases: `leader`.
+        #[arg(long)]
+        by: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -684,6 +711,33 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Answer the instruction and the spawn values of one reviewer teammate
+    ///
+    /// Reads the ledger, the lane registry and git only; nothing is written and no process is
+    /// started. For a session with no leader: the card must be in `review`, its READY range must
+    /// have a tier of 0 or 1 (computed from the changed paths here, never read from a note) and no
+    /// leader may be registered. The answer carries `instruction`, a fixed-form text for the
+    /// teammate (the card's criteria, the SPEC path, the head, the base, the diff command, the
+    /// check receipt and the verdict command; no note and no author text), `spawn` (the agent type
+    /// `moai-audit`, a name and a model) and `teams.enabled`, read from the
+    /// `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS` variable, with `teams.how` when it is off. The session
+    /// uses the instruction unchanged as the spawn prompt of an agent team teammate; the teammate
+    /// is a session of its own and records its verdict with `card verdict` under its own session id
+    /// (the author's own verdict is refused as today). A teammate starts with the permission mode
+    /// of the session that makes it; the `moai-audit` agent type has no write tools. A refusal
+    /// names its reason: `not_in_review`, `no_ready_range`, `leader_registered` or `tier_2`;
+    /// `tier_2` points to the leader and agent modes (`moai cc -l`, `moai cc -a`).
+    #[command(name = "review-brief")]
+    ReviewBrief {
+        /// The card, `C-12`.
+        card: String,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Link a card to the SPEC it works on, or unlink it
     ///
     /// Writes the ledger. Names the SPEC (`SPEC-<yyyymmdd>-<slug>`) the card works on, with one
@@ -1031,6 +1085,16 @@ enum Action {
     /// A part that cannot be read is `null` and named in `unread`; the others are still printed.
     /// A project without a ledger prints zero counts (`ledger: "absent"`, exit 0) and nothing is
     /// created.
+    ///
+    /// `--ended-holders` adds `ended_holders`: each `active` or `review` card whose holder session
+    /// has ended (its launcher or host process exited, or its lease ended while nothing shows it
+    /// alive), and each landed card in review with open criteria that nobody holds, under one kind:
+    /// `needs_decision`, `fail`, `landed_open`, `needs_rejoin`, `pass_unlanded`, `awaiting_audit`
+    /// or `active_abandoned`, with the evidence of the kind and the next step. A live holder is only
+    /// counted; a holder that is neither alive nor proven ended is under `unjudged`. It reads the
+    /// ledger, the session registry, the host's session records and git, and writes nothing. A
+    /// registry or ledger that cannot be read leaves `ended_holders` `null` and is named in
+    /// `unread`.
     Stats {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -1038,6 +1102,9 @@ enum Action {
         /// The project folder as a flag, as most card commands take it; not with the word.
         #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
         project_flag: Option<PathBuf>,
+        /// Add the cards of ended holders, each under one kind with its evidence and next step.
+        #[arg(long)]
+        ended_holders: bool,
         /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -2071,14 +2138,51 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             state,
             title_prefix,
             all,
+            landed_unfinished,
             home,
-        } => c::list_filtered(
-            &project_flag.unwrap_or(project),
-            &resolve_home(home)?,
-            state.as_deref(),
-            title_prefix.as_deref(),
-            all,
-        ),
+        } => {
+            let home = resolve_home(home)?;
+            let project = project_flag.unwrap_or(project);
+            let mut listed = c::list_filtered(
+                &project,
+                &home,
+                state.as_deref(),
+                title_prefix.as_deref(),
+                all,
+            )?;
+            if landed_unfinished {
+                let id = moai_cli::project_id::read(&project)?
+                    .ok_or_else(|| "no project profile: no cards".to_string())?;
+                let ledger =
+                    moai_cli::ledger::open_read_only(&home, &id).map_err(|e| e.to_string())?;
+                listed["landed_awaiting"] =
+                    serde_json::json!(moai_cli::ledger::workflow::landed_awaiting(ledger.conn())
+                        .map_err(|e| e.to_string())?);
+            }
+            Ok(listed)
+        }
+        Action::ReleaseLanded {
+            by,
+            project,
+            project_flag,
+            home,
+        } => {
+            if by != moai_cli::ledger::workflow::LEADER_BY {
+                return Err(format!(
+                    "--by must be `{}`: the landed reservations are the leader's to release",
+                    moai_cli::ledger::workflow::LEADER_BY
+                ));
+            }
+            let home = resolve_home(home)?;
+            let project = project_flag.unwrap_or(project);
+            let id = moai_cli::project_id::read(&project)?
+                .ok_or_else(|| "no project profile: no cards".to_string())?;
+            moai_cli::ledger::workflow::release_landed(
+                &mut moai_cli::ledger::open_write(&home, &id)?,
+                &by,
+            )
+            .map_err(|e| e.to_string())
+        }
         Action::Show {
             card,
             project,
@@ -2355,6 +2459,16 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             home,
         } => moai_cli::card::auditor_candidates::candidates(&project, &resolve_home(home)?, &card),
+        Action::ReviewBrief {
+            card,
+            project,
+            home,
+        } => moai_cli::card::review_brief::brief(
+            &project,
+            &resolve_home(home)?,
+            &card,
+            env(moai_cli::card::review_brief::TEAMS_VAR).as_deref(),
+        ),
         Action::Spec {
             card,
             spec,
@@ -2534,8 +2648,16 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Action::Stats {
             project,
             project_flag,
+            ended_holders,
             home,
-        } => moai_cli::card::stats::stats(&project_flag.unwrap_or(project), &resolve_home(home)?),
+        } => {
+            let read = if ended_holders {
+                moai_cli::card::stats::stats_with_ended_holders
+            } else {
+                moai_cli::card::stats::stats
+            };
+            read(&project_flag.unwrap_or(project), &resolve_home(home)?)
+        }
         Action::Query {
             card,
             reservations,

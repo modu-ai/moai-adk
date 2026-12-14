@@ -1,0 +1,60 @@
+# moai-template:bug-report@0.1.0; machine metadata is correlation only, never authorization
+# The public bug form (SPEC-20261213-issue-environment-block): English with Korean, for people
+# outside the team. The moai-* forms are the team's own work forms.
+name: Bug report / 버그 신고
+description: Report something that does not work as expected. 동작이 이상한 점을 알려 주세요.
+title: '[Bug] '
+labels:
+- type:fix
+body:
+- type: markdown
+  attributes:
+    value: |
+      This Issue is public. Remove secrets, personal data and home folder paths first. Report security problems through the private channel in SECURITY.md, not here.
+
+      이 Issue는 공개돼요. 비밀값·개인정보·홈 폴더 경로는 먼저 지워 주세요. 보안 문제는 여기가 아니라 SECURITY.md의 비공개 창구로 알려 주세요.
+- type: checkboxes
+  id: redaction
+  attributes:
+    label: Redaction / 비밀값 제거
+    options:
+    - label: I removed secrets, personal data, home folder paths and private content. 비밀값·개인정보·홈 폴더 경로·비공개 내용을 지웠어요.
+      required: true
+- type: input
+  id: version
+  attributes:
+    label: Version / 버전
+    description: The output of `moai --version`. Only the v4 line ends with `(rust)`. `moai --version` 출력을 적어 주세요. v4만 `(rust)`로 끝나요.
+  validations:
+    required: true
+- type: input
+  id: os
+  attributes:
+    label: Operating system / 운영체제
+    description: Name, version and CPU, for example macOS 15.5 arm64. 이름·버전·CPU를 적어 주세요.
+  validations:
+    required: true
+- type: dropdown
+  id: install
+  attributes:
+    label: Install method / 설치 방법
+    options:
+    - Install script (install.sh or install.ps1) / 설치 스크립트
+    - cargo install
+    - Built from source / 소스에서 직접 빌드
+    - Other or not sure / 그 밖 또는 모름
+  validations:
+    required: true
+- type: textarea
+  id: reproduction
+  attributes:
+    label: Reproduction / 재현
+    description: The exact steps or commands, what you expected and what happened. 실행한 순서와 명령, 기대한 것과 실제로 일어난 것을 적어 주세요.
+  validations:
+    required: true
+- type: textarea
+  id: environment
+  attributes:
+    label: Environment / 환경
+    description: Paste the output of `moai doctor --issue-info`. It holds no path, name or secret. `moai doctor --issue-info` 출력을 붙여 주세요. 경로·이름·비밀값은 나오지 않아요. A 3.x install has no such command, so leave this empty. 3.x에는 이 명령이 없으니 비워 두세요.
+    render: text

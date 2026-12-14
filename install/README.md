@@ -35,7 +35,7 @@ When the commands are linked, the installer runs `moai language-set --home <code
 
 ## The MoAI skill and agents
 
-After the commands are linked and the language is recorded, both installers offer the MoAI skill and agents to the Claude Code they find. When they find none, they say so, ask nothing and name `moai update` for later. Otherwise they run `moai update --json` from the version folder, which writes nothing. When everything is already installed and up to date they say that. When there is something to install, they print the skill and agents folders, say that MoAI's sections in the host's settings files are written too, and ask:
+After the commands are linked and the language is recorded, both installers offer the MoAI skill and agents to the Claude Code they find. When they find none, they say so, ask nothing and name `moai update` for later. Otherwise they run `moai update --json` from the version folder, which writes nothing. When everything is already installed and up to date they say that; when a host is blocked (an earlier edition's skill folder, say) they say what blocks it and print the `moai update --confirm <digest> --confirm-backup-replace <token>` command that finishes it, never the up-to-date line. When there is something to install, they print the skill and agents folders, say that MoAI's sections in the host's settings files are written too, and ask:
 
 ```text
 Install them now? [y/N]
@@ -44,6 +44,8 @@ Install them now? [y/N]
 When the preview carries a clean-up step for a Go-generation home state folder (`home.apply_flag`, `--confirm-home <token>`), the same question names that step and its backup folder and reads `Move the Go home files aside and install them now? [y/N]`. A yes (or `--yes`) applies `moai update --confirm-home <token>` first, reads the preview again and confirms the new plan digest; a failed clean-up stops there, says what was changed and prints both commands. A no, or nobody to ask without `--yes`, changes nothing in the home state folder and prints `moai update --confirm-home <token>` and `moai update`. Files of the Go edition inside a project are not read or changed by the installer; `moai update` in each project does that.
 
 Only a yes installs, by confirming that preview's plan with `moai update --confirm`: `install.sh` takes `y`, `Y`, `yes`, `Yes` or `YES`, and `install.ps1` takes `y` or `yes` in any case. With `--yes` (`-yes` in PowerShell) the preview is still shown and the plan is confirmed without a question. Without it the question is asked only where a person can answer: `install.sh` asks when stdout is a terminal and takes the answer from standard input when that is a terminal, otherwise from `/dev/tty` when it can be opened; `install.ps1` asks only when neither standard input nor standard output is redirected. In every other case nothing of the skill or the agents is written, and the message names `moai update` (or `--yes`). A failed preview or install prints a warning and leaves the installed command in place.
+
+A preview can also carry `home_not_ready`: the state folder holds entries this version does not write (for example `cache`, `todo` and `db` left by a 3.1.x install), so the card ledger cannot be registered. Both installers print that message once, as a warning near the end, also when nothing is to apply. No such line appears when no Claude Code is found, because no preview is read.
 
 ## Options, compared with the Go scripts
 

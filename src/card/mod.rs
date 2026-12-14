@@ -22,7 +22,9 @@
 //! of one round: the lanes, the dispatches, the clears, the audit requests, the landing queue
 //! and what waits for the user (`card orchestrate plan`, SPEC-20261124-orchestrate-plan).
 //! `query` is the leader's read-only answer about many cards, the live reservations and notes by
-//! number in one call (`card query`, SPEC-20261126-card-read-queries).
+//! number in one call (`card query`, SPEC-20261126-card-read-queries). `ended_holders` is the
+//! read-only sorting of the cards of an ended holder by what is left to do
+//! (`card stats --ended-holders`, SPEC-20261213-ended-holder-cards).
 
 pub mod adopt;
 pub mod auditor_candidates;
@@ -34,6 +36,7 @@ pub mod command;
 pub mod dispatch;
 pub mod drift;
 pub mod early_reclaim;
+pub mod ended_holders;
 pub mod export_db;
 pub mod export_dir;
 pub mod export_format;
@@ -57,6 +60,7 @@ pub mod remote_copy;
 pub mod repair;
 pub mod rescue;
 pub mod resume_pick;
+pub mod review_brief;
 pub mod roles;
 pub mod similar;
 pub mod spec_link;

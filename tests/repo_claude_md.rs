@@ -211,7 +211,7 @@ fn launcher_role_flags_are_back() {
         &text,
         "CLAUDE.md",
         &[
-            "Start a session with `moai cc|glm`: a plain host session with no role (model `opus`; effort `medium` for `cc`, `high` for `glm`); `--name <name>` names it.",
+            "Start a session with `moai cc|glm`: a plain host session with no role (model `opus`; effort `medium` for both `cc` and `glm`); `--name <name>` names it.",
             "`-l|--leader` and `-a|--agent` are launcher options again (user decision 2026-11-25, `SPEC-20261125-agent-team-session-names`, reversing D-1 of `SPEC-20261124-launcher-retire-role-flags`)",
             // SPEC-20261127-launcher-session-names: `leader-<project name>` and `agent-<english name>`,
             // a name no other session on this machine holds (it replaces the project-prefix names of
@@ -655,4 +655,13 @@ fn load_measurement_is_recorded_in_the_spec() {
             "세션 시작 시점뿐",
         ],
     );
+}
+
+/// SPEC-20261213-landing-pipeline-waste AC-12 (REQ-16): this repository lands on the Mac check,
+/// so no landing waits for a run on GitHub.
+#[test]
+fn this_repository_lands_on_the_local_check() {
+    let (profile, _) = moai_cli::profile::read_profile(root()).unwrap();
+    let land_gate = profile.work_flow.and_then(|w| w.land_gate);
+    assert_eq!(land_gate.as_deref(), Some("local"));
 }

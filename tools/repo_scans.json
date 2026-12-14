@@ -476,7 +476,7 @@
           "prefix": "skills/moai/"
         }
       ],
-      "rejects": "a package file without a manifest entry, a stale sha256, an extra adapter, a retired mode spelling"
+      "rejects": "a package file without a manifest entry, a sha256 left in an entry, an extra adapter, a retired mode spelling"
     },
     {
       "id": "skill-package-agents",

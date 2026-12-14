@@ -33,7 +33,7 @@
 use super::reservation::{self, FenceError, Reservation};
 use super::{LedgerError, WriteLedger};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::json;
+use serde_json::{json, Value};
 
 /// The kinds a note can have (the schema's list).
 pub const NOTE_KINDS: [&str; 4] = ["decision", "report", "observation", "comment"];
@@ -1795,6 +1795,28 @@ pub fn done(
     generation: i64,
     landing: Option<Landing>,
 ) -> Result<Moved, WorkflowError> {
+    // SPEC-20261210-landed-reservations REQ-6: a card whose landing released its reservation
+    // closes without one — the landing is the close's own authority (D-2), so the holder
+    // fence does not apply when the reservation is already `released` and the offered
+    // generation is the card's newest (the same staleness check the fence makes).
+    let released = match reservation::current(w.conn(), card_id)? {
+        Some(r) => r.generation == generation && r.status == "released",
+        None => false,
+    };
+    if released {
+        return w
+            .with_write_tx(|tx, now| {
+                Ok(close_body(
+                    tx,
+                    now,
+                    card_id,
+                    holder,
+                    generation,
+                    landing.as_ref(),
+                ))
+            })
+            .map_err(WorkflowError::from)?;
+    }
     reservation::fenced(
         w,
         "done",
@@ -1803,23 +1825,45 @@ pub fn done(
         generation,
         false,
         |tx, now, _| {
-            let from = card_state(tx, card_id)?;
-            if from != "review" {
-                return Ok(Err(WorkflowError::WrongState {
-                    card_id,
-                    state: from,
-                    needs: "review",
-                    action: "closed",
-                }));
-            }
-            // The three rules of `card_done_guard`, in its order and with its sentences.
-            let count = |sql: &str| -> Result<i64, LedgerError> {
-                Ok(tx.query_row(sql, [card_id], |r| r.get(0))?)
-            };
-            let refusal = if count(
-                "SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'met'",
-            )? == 0
-            {
+            Ok(close_body(
+                tx,
+                now,
+                card_id,
+                holder,
+                generation,
+                landing.as_ref(),
+            ))
+        },
+    )?
+}
+
+/// The close body of [`done`]: the state check, the three close rules, the `done` write and
+/// the reservation release, the `card.done` event and the cleanup request — one transaction's
+/// worth, shared by the holder-fenced close and the released-reservation close.
+fn close_body(
+    tx: &rusqlite::Connection,
+    now: i64,
+    card_id: i64,
+    holder: &str,
+    generation: i64,
+    landing: Option<&Landing>,
+) -> Result<Moved, WorkflowError> {
+    {
+        let from = card_state(tx, card_id)?;
+        if from != "review" {
+            return Err(WorkflowError::WrongState {
+                card_id,
+                state: from,
+                needs: "review",
+                action: "closed",
+            });
+        }
+        // The three rules of `card_done_guard`, in its order and with its sentences.
+        let count = |sql: &str| -> Result<i64, LedgerError> {
+            Ok(tx.query_row(sql, [card_id], |r| r.get(0))?)
+        };
+        let refusal =
+            if count("SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'met'")? == 0 {
                 Some("cannot close: the card has no acceptance criterion that is met")
             } else if count("SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'open'")?
                 > 0
@@ -1828,53 +1872,54 @@ pub fn done(
             } else if landing.is_none()
                 && count(
                     "SELECT count(*) FROM card_link WHERE from_card = ?1 AND kind = 'pr' \
-                     AND state = 'active' AND pr_state = 'merged'",
+                 AND state = 'active' AND pr_state = 'merged'",
                 )? == 0
             {
                 Some("cannot close: no merged pull request is linked")
             } else {
                 None
             };
-            if let Some(why) = refusal {
-                return Ok(Err(WorkflowError::NotClosable(why.to_string())));
-            }
-            tx.execute(
-                "UPDATE card SET state = 'done', closed_at = ?2, updated_at = ?2 WHERE card_id = ?1",
-                params![card_id, now],
-            )?;
-            tx.execute(
-                "UPDATE reservation SET status = 'released', updated_at = ?1 \
-                 WHERE card_id = ?2 AND generation = ?3",
-                params![now, card_id, generation],
-            )?;
-            reservation::add_event(
-                tx,
-                now,
-                holder,
-                card_id,
-                "card.done",
-                &json!({
-                    "from": from, "generation": generation, "closed_at": now,
-                    "mflow": landing.as_ref().map(|l| json!({"head": l.head, "tip": l.tip})),
-                }),
-            )?;
-            // The cleanup request goes in the transaction that closes the card
-            // (SPEC-20261123-cleanup-outbox REQ-1).
-            super::cleanup_outbox::record_request(tx, now, holder, card_id, "done")?;
-            let reservation =
-                reservation::load_reservation(tx, card_id, generation)?.ok_or_else(|| {
-                    LedgerError::Sql("the closed card's reservation cannot be read".into())
-                })?;
-            Ok(Ok(Moved {
-                card_id,
-                from,
-                state: "done".to_string(),
-                rev: card_rev(tx, card_id)?,
-                closed_at: Some(now),
-                reservation,
-            }))
-        },
-    )?
+        if let Some(why) = refusal {
+            return Err(WorkflowError::NotClosable(why.to_string()));
+        }
+        tx.execute(
+            "UPDATE card SET state = 'done', closed_at = ?2, updated_at = ?2 WHERE card_id = ?1",
+            params![card_id, now],
+        )
+        .map_err(|e| LedgerError::Sql(e.to_string()))?;
+        tx.execute(
+            "UPDATE reservation SET status = 'released', updated_at = ?1 \
+             WHERE card_id = ?2 AND generation = ?3",
+            params![now, card_id, generation],
+        )
+        .map_err(|e| LedgerError::Sql(e.to_string()))?;
+        reservation::add_event(
+            tx,
+            now,
+            holder,
+            card_id,
+            "card.done",
+            &json!({
+                "from": from, "generation": generation, "closed_at": now,
+                "mflow": landing.as_ref().map(|l| json!({"head": l.head, "tip": l.tip})),
+            }),
+        )?;
+        // The cleanup request goes in the transaction that closes the card
+        // (SPEC-20261123-cleanup-outbox REQ-1).
+        super::cleanup_outbox::record_request(tx, now, holder, card_id, "done")?;
+        let reservation =
+            reservation::load_reservation(tx, card_id, generation)?.ok_or_else(|| {
+                LedgerError::Sql("the closed card's reservation cannot be read".into())
+            })?;
+        Ok(Moved {
+            card_id,
+            from,
+            state: "done".to_string(),
+            rev: card_rev(tx, card_id)?,
+            closed_at: Some(now),
+            reservation,
+        })
+    }
 }
 
 // ---- finish ------------------------------------------------------------------------------------
@@ -3120,4 +3165,117 @@ fn card_rev(conn: &Connection, card_id: i64) -> Result<i64, LedgerError> {
             r.get(0)
         })?,
     )
+}
+
+/// SPEC-20261210-landed-reservations REQ-3: the review-state cards that carry a landed
+/// record (a `card.landed` event) and still hold open criteria — the "landed, awaiting
+/// verification" group the leader reads. Each row names the card, the head its newest
+/// `card.landed` event recorded and its open-criteria count. Reads only.
+pub fn landed_awaiting(conn: &Connection) -> Result<Vec<Value>, LedgerError> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT c.card_id, c.title, \
+                    (SELECT json_extract(e.payload, '$.head') FROM event e \
+                     WHERE e.card_id = c.card_id AND e.kind = 'card.landed' \
+                       AND json_type(e.payload, '$.head') = 'text' \
+                     ORDER BY e.event_id DESC LIMIT 1), \
+                    (SELECT count(*) FROM card_ac a \
+                     WHERE a.card_id = c.card_id AND a.status = 'open') \
+             FROM card c \
+             WHERE c.state = 'review' \
+               AND EXISTS (SELECT 1 FROM event e2 \
+                           WHERE e2.card_id = c.card_id AND e2.kind = 'card.landed') \
+               AND EXISTS (SELECT 1 FROM card_ac a2 \
+                           WHERE a2.card_id = c.card_id AND a2.status = 'open') \
+             ORDER BY c.card_id",
+        )
+        .map_err(LedgerError::from)?;
+    let rows = stmt
+        .query_map([], |r| {
+            let card_id: i64 = r.get(0)?;
+            let title: String = r.get(1)?;
+            let head: Option<String> = r.get(2)?;
+            let open: i64 = r.get(3)?;
+            Ok(json!({
+                "card": format!("C-{card_id}"),
+                "title": title,
+                "landed_head": head,
+                "open_criteria": open,
+            }))
+        })
+        .map_err(LedgerError::from)?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(LedgerError::from)
+}
+
+/// SPEC-20261210-landed-reservations REQ-8: one command for the leader that releases the
+/// held reservation of every review-state card carrying a landed record — the landed head
+/// is each release's own authority, exactly like [`reservation::release_at_landing`]. A
+/// review card without a landed record is not touched (that is the refusal of its
+/// release). One transaction: every release commits together or nothing does.
+pub fn release_landed(w: &mut WriteLedger, by: &str) -> Result<Value, LedgerError> {
+    w.with_write_tx(|tx, now| {
+        let mut stmt = tx
+            .prepare(
+                "SELECT c.card_id, r.holder, r.generation, r.reservation_id \
+                 FROM card c JOIN reservation r ON r.card_id = c.card_id \
+                 WHERE c.state = 'review' AND r.status = 'held' \
+                   AND r.generation = (SELECT MAX(r2.generation) FROM reservation r2 \
+                                       WHERE r2.card_id = c.card_id) \
+                   AND EXISTS (SELECT 1 FROM event e \
+                               WHERE e.card_id = c.card_id AND e.kind = 'card.landed') \
+                 ORDER BY c.card_id",
+            )
+            .map_err(LedgerError::from)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(LedgerError::from)?;
+        let mut released = Vec::new();
+        for row in rows {
+            let (card_id, holder, generation, reservation_id) = row.map_err(LedgerError::from)?;
+            tx.execute(
+                "UPDATE reservation SET status = 'released', updated_at = ?1 \
+                 WHERE reservation_id = ?2",
+                params![now, reservation_id],
+            )
+            .map_err(LedgerError::from)?;
+            let head: Option<String> = tx
+                .query_row(
+                    "SELECT json_extract(payload, '$.head') FROM event \
+                     WHERE card_id = ?1 AND kind = 'card.landed' \
+                       AND json_type(payload, '$.head') = 'text' \
+                     ORDER BY event_id DESC LIMIT 1",
+                    [card_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(LedgerError::from)?
+                .flatten();
+            reservation::add_event(
+                tx,
+                now,
+                by,
+                card_id,
+                "release",
+                &json!({
+                    "generation": generation, "holder": holder,
+                    "card_state": "review", "reason": "landed", "head": head,
+                }),
+            )?;
+            released.push(json!({
+                "card": format!("C-{card_id}"),
+                "holder": holder,
+                "generation": generation,
+                "landed_head": head,
+            }));
+        }
+        Ok(json!({"released": released, "count": released.len(), "by": by}))
+    })
 }

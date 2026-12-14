@@ -4,8 +4,9 @@
 //! The driver cases of the removed `tests/source_manifest_test.py` live here. Every case builds
 //! a temporary repository with a small package under `skills/moai/`, runs every git and `moai`
 //! child with a clean environment and a temporary HOME, and reads or writes no real HOME. The
-//! expected hashes come from `check_fix::render_manifest`, the function `moai check fix` writes
-//! the manifest with.
+//! expected bytes come from `check_fix::render_manifest`, the function `moai check fix` writes
+//! the manifest with. Git calls no driver when one side leaves the manifest as the common version,
+//! so a fixture that needs the driver changes an entry or an `origin` on both sides.
 //!
 //! The five name prefixes are the selectors of the SPEC's verify commands: `merged_`, `refused_`,
 //! `registered_`, `order_` and `text_`.
@@ -178,10 +179,7 @@ impl Repo {
         let mut files = Map::new();
         for (rel, content) in &contents {
             repo.put(rel, content);
-            files.insert(
-                rel.to_string(),
-                json!({"sha256": "", "origin": origin(rel)}),
-            );
+            files.insert(rel.to_string(), json!({"origin": origin(rel)}));
         }
         repo.save(&json!({
             "schema_version": 1,
@@ -277,7 +275,7 @@ impl Repo {
     fn add(&self, rel: &str, content: &str) {
         self.put(rel, content);
         let mut manifest = self.manifest();
-        manifest["files"][rel] = json!({"sha256": "", "origin": origin(rel)});
+        manifest["files"][rel] = json!({"origin": origin(rel)});
         self.save(&manifest);
     }
 
@@ -305,12 +303,6 @@ impl Repo {
     fn set_origin(&self, rel: &str, key: &str, value: &str) {
         let mut manifest = self.manifest();
         manifest["files"][rel]["origin"][key] = json!(value);
-        self.save(&manifest);
-    }
-
-    fn set_sha(&self, rel: &str, value: &str) {
-        let mut manifest = self.manifest();
-        manifest["files"][rel]["sha256"] = json!(value);
         self.save(&manifest);
     }
 
@@ -421,20 +413,6 @@ impl Repo {
             fs::write(path, self.blob(tree, name)).unwrap();
         }
         out
-    }
-
-    /// The entries whose committed sha256 differs from the file in the checked-out tree.
-    fn stale_entries(&self) -> Vec<String> {
-        let held = entries(&self.blob("HEAD", MANIFEST));
-        let right = entries(render_manifest(&self.root).unwrap().as_bytes());
-        assert_eq!(
-            held.keys().collect::<Vec<_>>(),
-            right.keys().collect::<Vec<_>>()
-        );
-        held.iter()
-            .filter(|(rel, entry)| right[rel.as_str()]["sha256"] != entry["sha256"])
-            .map(|(rel, _)| rel.clone())
-            .collect()
     }
 }
 
@@ -604,10 +582,23 @@ fn assert_both_edits(content: &str) {
     assert_eq!(content.lines().last(), Some("theirs"), "{content}");
 }
 
+/// `ours_first_line` with an `origin` change, so that the manifest differs too.
+fn ours_edit(r: &Repo) {
+    ours_first_line(r);
+    r.set_origin(A, "reason", "first, then ours");
+}
+
+/// `theirs_last_line` with a change of the line next to the one `ours_edit` changes: the text
+/// merge of the two manifests conflicts and the driver joins them.
+fn theirs_edit(r: &Repo) {
+    theirs_last_line(r);
+    r.set_origin(A, "adoption", "adapted by theirs");
+}
+
 #[test]
 fn merged_one_file_edited_apart_on_both_sides() {
     let r = Repo::registered();
-    let merge = r.branches(ours_first_line, theirs_last_line);
+    let merge = r.branches(ours_edit, theirs_edit);
     assert_clean_and_correct(&r, &merge);
     assert_both_edits(&r.read(A));
 }
@@ -615,14 +606,17 @@ fn merged_one_file_edited_apart_on_both_sides() {
 #[test]
 fn merged_different_files_on_each_side() {
     let r = Repo::registered();
-    let merge = r.branches(ours_first_line, |r| r.edit_line(B, 20, "theirs"));
+    let merge = r.branches(ours_edit, |r| {
+        r.edit_line(B, 20, "theirs");
+        r.set_origin(B, "reason", "theirs");
+    });
     assert_clean_and_correct(&r, &merge);
 }
 
 #[test]
 fn merged_a_merge_started_in_a_subfolder() {
     let r = Repo::registered();
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     let merge = r.run_in(&r.file("workflows"), &["merge", "-q", "--no-edit", "side"]);
     assert_clean_and_correct(&r, &merge);
     assert_both_edits(&r.read(A));
@@ -645,17 +639,17 @@ fn merged_new_files_on_both_sides_keep_sorted_keys() {
 
 #[test]
 fn merged_the_same_new_file_on_both_sides() {
-    // Added on both sides with the same contents is no refusal; the other edits make the two
+    // Added on both sides with the same contents is no refusal; the other changes make the two
     // manifests differ, so git asks the driver.
     let r = Repo::registered();
     let merge = r.branches(
         |r| {
             r.add("references/x.md", "same\n");
-            r.edit_line(A, 1, "ours");
+            r.set_origin(A, "reason", "ours");
         },
         |r| {
             r.add("references/x.md", "same\n");
-            r.edit_line(B, 20, "theirs");
+            r.set_origin(B, "reason", "theirs");
         },
     );
     assert_clean_and_correct(&r, &merge);
@@ -664,7 +658,7 @@ fn merged_the_same_new_file_on_both_sides() {
 #[test]
 fn merged_a_rename_on_one_side() {
     let r = Repo::registered();
-    let merge = r.branches(ours_first_line, |r| {
+    let merge = r.branches(ours_edit, |r| {
         r.rename(B, "workflows/c.md");
         r.edit_line(A, 20, "theirs");
     });
@@ -696,7 +690,7 @@ fn merged_a_folder_renamed_on_one_side_alone() {
 #[test]
 fn merged_a_file_deleted_on_one_side_alone_drops_its_entry() {
     let r = Repo::registered();
-    let merge = r.branches(ours_first_line, |r| r.delete(B));
+    let merge = r.branches(ours_edit, |r| r.delete(B));
     assert_clean_and_correct(&r, &merge);
     assert!(!entries(&r.blob("HEAD", MANIFEST)).contains_key(B));
 }
@@ -721,12 +715,12 @@ fn merged_origin_keys_changed_apart_are_both_kept() {
 }
 
 #[test]
-fn merged_two_branches_change_only_their_own_hash_lines() {
+fn merged_two_branches_change_only_their_own_origin_lines() {
     let r = Repo::registered();
     let base = text(&r.blob("HEAD", MANIFEST));
     let merge = r.branches(
-        |r| r.edit_line(A, 1, "card one"),
-        |r| r.edit_line(B, 1, "card two"),
+        |r| r.set_origin(A, "reason", "card one"),
+        |r| r.set_origin(B, "reason", "card two"),
     );
     assert_clean_and_correct(&r, &merge);
     let merged = text(&r.blob("HEAD", MANIFEST));
@@ -737,24 +731,17 @@ fn merged_two_branches_change_only_their_own_hash_lines() {
         .filter(|(old, new)| old != new)
         .map(|(_, new)| new.trim())
         .collect();
-    assert_eq!(moved.len(), 2, "{moved:?}");
-    assert!(
-        moved.iter().all(|l| l.starts_with("\"sha256\":")),
-        "{moved:?}"
+    assert_eq!(
+        moved,
+        ["\"reason\": \"card one\"", "\"reason\": \"card two\""]
     );
-    let (old, new) = (entries(base.as_bytes()), entries(merged.as_bytes()));
-    let changed: Vec<&String> = new
-        .keys()
-        .filter(|k| new[k.as_str()]["sha256"] != old[k.as_str()]["sha256"])
-        .collect();
-    assert_eq!(changed, [A, B]);
 }
 
 #[test]
-fn merged_by_merge_tree_with_the_hashes_of_the_merged_files() {
-    // `merge-tree` writes no work tree: a hash read from disk would be our side's.
+fn merged_by_merge_tree() {
+    // `merge-tree` writes no work tree, and the driver reads nothing from it.
     let r = Repo::registered();
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     let out = r.merge_tree();
     let tree = text(&out.stdout)
         .lines()
@@ -777,85 +764,24 @@ fn merged_by_merge_tree_with_the_hashes_of_the_merged_files() {
     assert_eq!(keys, package_files(written.path()));
 }
 
+// SPEC-20261214-manifest-join-regen AC-9
 #[test]
-fn merged_with_the_histogram_diff_of_git() {
-    // On this triple histogram and myers both merge cleanly but give different text; git's own
-    // merge gives the histogram text, so a myers hash would not match the merged file.
-    let (base, ours, theirs) = ("\nb\nx\nx\nx\n", "\nb\nb\nx\nx\n", "\nb\nx\nx\n");
-    let merged = "\nb\nb\nx\nx\n";
+fn merged_a_sha256_an_older_build_wrote_is_dropped() {
     let r = Repo::registered();
-    let t = "references/t.md";
-    r.add(t, base);
-    r.seal("t");
-
-    for (name, content) in [("o", base), ("a", ours), ("b", theirs)] {
-        fs::write(r.dir.path().join(name), content).unwrap();
-    }
-    let by = |algorithm: &str| {
-        let flag = format!("--diff-algorithm={algorithm}");
-        r.run_in(r.dir.path(), &["merge-file", "-p", &flag, "a", "o", "b"])
-    };
-    let (histogram, myers) = (by("histogram"), by("myers"));
-    assert_eq!(histogram.status.code(), Some(0), "{}", show(&histogram));
-    assert_eq!(myers.status.code(), Some(0), "{}", show(&myers));
-    assert_eq!(text(&histogram.stdout), merged, "fixture: histogram text");
-    assert_ne!(text(&myers.stdout), merged, "fixture: myers must differ");
-
-    let merge = r.branches(|r| r.put(t, ours), |r| r.put(t, theirs));
-    assert_clean_and_correct(&r, &merge);
-    assert_eq!(r.read(t), merged);
-}
-
-#[test]
-fn merged_with_the_git_settings_the_driver_repeats_set_explicitly() {
-    for (key, value) in [
-        ("diff.algorithm", "histogram"),
-        ("merge.renormalize", "false"),
-    ] {
-        let r = Repo::registered();
-        r.git(&["config", "--local", key, value]);
-        let merge = r.branches(ours_first_line, theirs_last_line);
-        assert_clean_and_correct(&r, &merge);
-    }
-}
-
-#[test]
-fn merged_a_side_with_an_unwritten_edit_is_not_repaired_by_the_merge() {
-    // The driver trusts each side's sha256: it merges the versions the manifests name, so an
-    // edit committed without writing the manifest still shows after the merge.
-    let r = Repo::registered();
-    r.git(&["checkout", "-q", "-b", "side"]);
-    r.edit_line(A, 20, "theirs");
-    r.seal("theirs, manifest written");
-    r.edit_line(A, 19, "theirs, not written");
-    r.commit("theirs, manifest stale");
-    r.git(&["checkout", "-q", "main"]);
-    r.edit_line(A, 1, "ours");
-    r.seal("ours");
-    let merge = r.merge();
-    assert_merge_clean(&r, &merge);
-    assert_eq!(r.stale_entries(), [A]);
-}
-
-#[test]
-fn merged_a_hand_typed_hash_is_not_repaired_by_the_merge() {
-    let r = Repo::registered();
-    let typed = "f".repeat(64);
     r.diverge_raw(
         |r| {
-            r.edit_line(A, 1, "card one");
+            r.set_origin(A, "reason", "ours");
             r.render();
         },
         |r| {
-            r.edit_line(B, 1, "card two");
-            r.render();
-            r.set_sha(B, &typed);
+            let mut manifest = r.manifest();
+            manifest["files"][B]["sha256"] = json!("f".repeat(64));
+            r.save(&manifest);
         },
     );
     let merge = r.merge();
-    let committed = assert_merge_clean(&r, &merge);
-    assert_eq!(r.stale_entries(), [B]);
-    assert_eq!(entries(&committed)[B]["sha256"], typed.as_str());
+    assert_clean_and_correct(&r, &merge);
+    assert!(!text(&r.blob("HEAD", MANIFEST)).contains("sha256"));
 }
 
 #[test]
@@ -889,59 +815,36 @@ fn merged_a_side_the_driver_wrote_never_gives_a_later_text_merge_a_key_twice() {
 }
 
 #[test]
-fn refused_a_file_with_its_own_merge_attribute_changed_on_one_side_alone() {
-    // The attribute refuses every skill file the merge changes. Here both sides change A, while
-    // B, which has the attribute, changes on one side: git takes B as it is, and the manifest
-    // is still left to a person.
-    let own_attribute: Step = |r| {
-        let path = r.root.join(".gitattributes");
-        let mut attributes = fs::read_to_string(&path).unwrap();
-        attributes.push_str(&format!("{PACKAGE}/{B} merge=binary\n"));
-        fs::write(path, attributes).unwrap();
-    };
-    for b_changed_by_ours in [true, false] {
-        let r = Repo::registered();
-        let merge = r.branches(
-            |r| {
-                own_attribute(r);
-                ours_first_line(r);
-                if b_changed_by_ours {
-                    r.edit_line(B, 1, "ours");
-                }
-            },
-            |r| {
-                theirs_last_line(r);
-                if !b_changed_by_ours {
-                    r.edit_line(B, 20, "theirs");
-                }
-            },
-        );
-        assert_eq!(r.unmerged(), [MANIFEST], "ours: {b_changed_by_ours}");
-        assert_refused(&r, &merge, &[B, "attribute"]);
-    }
+fn merged_entries_while_a_skill_file_conflicts() {
+    // The contents are git's own to merge: a conflicting skill file leaves the manifest merged.
+    let r = Repo::registered();
+    let merge = r.branches(
+        |r| {
+            r.edit_line(A, 10, "ours");
+            r.set_origin(A, "reason", "ours");
+        },
+        |r| {
+            r.edit_line(A, 10, "theirs");
+            r.add("references/z.md", "z\n");
+        },
+    );
+    assert_eq!(r.unmerged(), [format!("{PACKAGE}/{A}")], "{}", show(&merge));
+    let manifest = r.manifest();
+    assert_eq!(manifest["files"][A]["origin"]["reason"], "ours");
+    assert_eq!(
+        manifest["files"]["references/z.md"]["origin"],
+        origin("references/z.md")
+    );
 }
 
 // --- refused: the manifest stays a conflict ---------------------------------------------------
 
 #[test]
-fn refused_a_real_conflict_in_a_skill_file() {
-    let r = Repo::registered();
-    let merge = r.branches(
-        |r| r.edit_line(A, 10, "ours"),
-        |r| r.edit_line(A, 10, "theirs"),
-    );
-    assert_eq!(
-        r.unmerged(),
-        [MANIFEST.to_string(), format!("{PACKAGE}/{A}")]
-    );
-    assert!(r.read(A).contains(CONFLICT_MARKER));
-    assert_refused(&r, &merge, &[A]);
-    assert!(r.read(IN_PACKAGE).contains(CONFLICT_MARKER));
-}
-
-#[test]
 fn refused_a_rename_against_an_edit() {
-    let edit: Step = |r| r.edit_line(B, 1, "edited");
+    let edit: Step = |r| {
+        r.edit_line(B, 1, "edited");
+        r.set_origin(B, "reason", "edited");
+    };
     let rename: Step = |r| r.rename(B, "workflows/c.md");
     for (ours, theirs) in [(edit, rename), (rename, edit)] {
         let r = Repo::registered();
@@ -971,57 +874,6 @@ fn refused_an_origin_changed_on_both_sides() {
 }
 
 #[test]
-fn refused_a_skill_file_with_its_own_merge_attribute() {
-    let r = Repo::registered();
-    let merge = r.branches(
-        |r| {
-            let path = r.root.join(".gitattributes");
-            let mut attributes = fs::read_to_string(&path).unwrap();
-            attributes.push_str(&format!("{PACKAGE}/{A} merge=binary\n"));
-            fs::write(path, attributes).unwrap();
-            r.edit_line(A, 1, "ours");
-        },
-        theirs_last_line,
-    );
-    assert!(r.unmerged().contains(&format!("{PACKAGE}/{A}")));
-    assert_refused(&r, &merge, &[A, "attribute"]);
-}
-
-/// Both sides edit one file apart under a git setting the driver cannot repeat.
-fn assert_setting_refused(key: &str, value: &str) {
-    let r = Repo::registered();
-    r.git(&["config", "--local", key, value]);
-    let merge = r.branches(ours_first_line, theirs_last_line);
-    assert_eq!(r.unmerged(), [MANIFEST], "{key}={value}");
-    assert_refused(&r, &merge, &[key]);
-}
-
-#[test]
-fn refused_a_diff_algorithm_other_than_histogram() {
-    for value in ["myers", "patience"] {
-        assert_setting_refused("diff.algorithm", value);
-    }
-}
-
-#[test]
-fn refused_a_diff_algorithm_given_on_the_git_command_line() {
-    // `git -c` reaches the command only through the environment git hands the driver.
-    let r = Repo::registered();
-    r.diverge(ours_first_line, theirs_last_line);
-    let myers = "diff.algorithm=myers";
-    let merge = r.run(&["-c", myers, "merge", "-q", "--no-edit", "side"]);
-    assert_eq!(r.unmerged(), [MANIFEST]);
-    assert_refused(&r, &merge, &["diff.algorithm"]);
-}
-
-#[test]
-fn refused_when_merge_renormalize_is_on() {
-    for value in ["true", "yes"] {
-        assert_setting_refused("merge.renormalize", value);
-    }
-}
-
-#[test]
 fn refused_a_folder_renamed_on_one_side_while_the_other_adds_a_file_in_it() {
     // Git's directory-rename detection may move the new file, which the manifests cannot show.
     let add: Step = |r| r.add("workflows/n.md", "n\n");
@@ -1038,7 +890,10 @@ fn refused_a_folder_renamed_on_one_side_while_the_other_adds_a_file_in_it() {
 
 #[test]
 fn refused_a_file_deleted_on_one_side_and_changed_on_the_other() {
-    let change: Step = |r| r.edit_line(B, 1, "changed");
+    let change: Step = |r| {
+        r.edit_line(B, 1, "changed");
+        r.set_origin(B, "reason", "changed");
+    };
     let delete: Step = |r| r.delete(B);
     for (ours, theirs) in [(change, delete), (delete, change)] {
         let r = Repo::registered();
@@ -1049,39 +904,28 @@ fn refused_a_file_deleted_on_one_side_and_changed_on_the_other() {
 }
 
 #[test]
-fn refused_a_file_added_on_both_sides_with_different_contents() {
+fn refused_a_file_added_on_both_sides_with_different_origins() {
     let r = Repo::registered();
     let x = "references/x.md";
-    let merge = r.branches(|r| r.add(x, "ours\n"), |r| r.add(x, "theirs\n"));
+    let merge = r.branches(
+        |r| {
+            r.add(x, "ours\n");
+            r.set_origin(x, "reason", "ours");
+        },
+        |r| {
+            r.add(x, "theirs\n");
+            r.set_origin(x, "reason", "theirs");
+        },
+    );
     assert!(r.unmerged().contains(&format!("{PACKAGE}/{x}")));
-    assert_refused(&r, &merge, &[x]);
+    assert_refused(&r, &merge, &[x, "origin"]);
 }
 
-#[test]
-fn refused_a_version_not_found_in_the_history() {
-    let plain: Step = |r| {
-        r.edit_line(A, 1, "plain");
-        r.render();
-    };
-    let made_up: Step = |r| {
-        r.edit_line(A, 20, "made up");
-        r.render();
-        r.set_sha(A, &"e".repeat(64));
-    };
-    for (ours, theirs) in [(plain, made_up), (made_up, plain)] {
-        let r = Repo::registered();
-        r.diverge_raw(ours, theirs);
-        let merge = r.merge();
-        assert_eq!(r.unmerged(), [MANIFEST]);
-        assert_refused(&r, &merge, &[A]);
-    }
-}
-
-/// One side commits the manifest `broken` makes of its own; the other side changes `b.md` and
-/// writes the manifest. Both directions.
+/// One side commits the manifest `broken` makes of its own; the other side changes the `origin`
+/// of `b.md` and writes the manifest. Both directions.
 fn assert_broken_side_refused(broken: Step, reasons: &[&str]) {
     let sound: Step = |r| {
-        r.edit_line(B, 20, "sound");
+        r.set_origin(B, "reason", "sound");
         r.render();
     };
     for (ours, theirs) in [(sound, broken), (broken, sound)] {
@@ -1166,13 +1010,16 @@ fn refused_an_entry_the_common_version_holds_as_null() {
 
 #[test]
 fn refused_when_run_outside_a_repository_keeps_the_text_merge_and_exits_below_128() {
-    // Both sides changed one file, so deciding its hash needs the history: git fails here.
+    // An `origin` both sides changed cannot be decided, and no repository is at hand for it.
     let r = Repo::new();
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(
+        |r| r.set_origin(A, "reason", "first, ours"),
+        |r| r.set_origin(A, "reason", "first, theirs"),
+    );
     let sides = r.sides();
     assert!(
         text(&r.text_merge(&sides).1).contains(CONFLICT_MARKER),
-        "fixture: the two hash lines conflict as text"
+        "fixture: the two reason lines conflict as text"
     );
     let outside = r.dir.path().join("outside");
     fs::create_dir_all(&outside).unwrap();
@@ -1246,7 +1093,7 @@ fn registered_a_clone_with_only_the_old_driver_line_runs_no_python() {
     // get git's own text merge: no attribute of this layout names the earlier driver.
     let interpreter = format!("{}{}", "python", 3);
     let mut r = Repo::new();
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     let shim = limit_path(&mut r, Moai::Absent);
     let marker = r.dir.path().join("interpreter-ran");
     let fake = shim.join(&interpreter);
@@ -1326,11 +1173,11 @@ fn registered_the_attributes_of_the_checkout_that_merges_decide_the_driver() {
         r.diverge(
             |r| {
                 r.name_driver(main_names);
-                ours_first_line(r);
+                ours_edit(r);
             },
             |r| {
                 r.name_driver(side_names);
-                theirs_last_line(r);
+                theirs_edit(r);
             },
         );
         let merge = r.merge();
@@ -1354,7 +1201,7 @@ fn registered_command_merges_cleanly_with_moai_on_the_path() {
     let command = registration_command();
     let mut r = Repo::new();
     r.register(&command);
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     limit_path(&mut r, Moai::Built);
     let merge = r.merge();
     assert_clean_and_correct(&r, &merge);
@@ -1366,7 +1213,7 @@ fn registered_command_keeps_the_text_conflict_without_moai() {
     let command = registration_command();
     let mut r = Repo::new();
     r.register(&command);
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     limit_path(&mut r, Moai::Absent);
     let merge = r.merge();
     assert_eq!(r.unmerged(), [MANIFEST], "{}", show(&merge));
@@ -1379,7 +1226,7 @@ fn registered_command_keeps_the_text_conflict_when_moai_does_not_know_it() {
     let command = registration_command();
     let mut r = Repo::new();
     r.register(&command);
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     let calls = r.dir.path().join("calls");
     limit_path(&mut r, Moai::Unknowing(calls.clone()));
     let merge = r.merge();
@@ -1395,13 +1242,27 @@ fn registered_command_keeps_the_text_conflict_when_moai_does_not_know_it() {
 
 #[test]
 fn registered_command_keeps_a_refusal_whose_text_merge_is_clean() {
-    // The command refuses under this setting although git can merge the two manifests as text:
-    // a registration that ran the text merge after a refusal would resolve what was refused.
+    // The command refuses a side with a key twice although git can merge the two manifests as
+    // text: a registration that ran the text merge after a refusal would resolve what was refused.
     let command = registration_command();
     let mut r = Repo::new();
     r.register(&command);
-    r.git(&["config", "--local", "diff.algorithm", "myers"]);
-    r.diverge(ours_first_line, |r| r.edit_line(B, 20, "theirs"));
+    r.diverge_raw(
+        |r| {
+            r.set_origin("SKILL.md", "reason", "ours");
+            r.render();
+        },
+        |r| {
+            let held = r.read(IN_PACKAGE);
+            let first = held.find("    \"workflows/a.md\"").unwrap();
+            let next = held.find("    \"workflows/b.md\"").unwrap();
+            let entry = &held[first..next];
+            r.put(
+                IN_PACKAGE,
+                &format!("{}{entry}{}", &held[..next], &held[next..]),
+            );
+        },
+    );
     assert_eq!(
         r.text_merge(&r.sides()).0,
         0,
@@ -1410,7 +1271,7 @@ fn registered_command_keeps_a_refusal_whose_text_merge_is_clean() {
     limit_path(&mut r, Moai::Built);
     let merge = r.merge();
     assert_eq!(r.unmerged(), [MANIFEST], "{}", show(&merge));
-    assert_refused(&r, &merge, &["diff.algorithm"]);
+    assert_refused(&r, &merge, &[A, "twice"]);
 }
 
 #[test]
@@ -1418,8 +1279,8 @@ fn registered_command_leaves_merge_tree_output_as_the_text_merge_does() {
     let command = registration_command();
     let mut r = Repo::new();
     r.diverge(
-        |r| r.edit_line(A, 10, "ours"),
-        |r| r.edit_line(A, 10, "theirs"),
+        |r| r.set_origin(A, "reason", "first, ours"),
+        |r| r.set_origin(A, "reason", "first, theirs"),
     );
     limit_path(&mut r, Moai::Built);
     r.register(&command);
@@ -1438,7 +1299,7 @@ fn registered_command_adds_nothing_to_a_clean_merge_tree() {
     let command = registration_command();
     let mut r = Repo::new();
     r.register(&command);
-    r.diverge(ours_first_line, theirs_last_line);
+    r.diverge(ours_edit, theirs_edit);
     limit_path(&mut r, Moai::Built);
     let out = r.merge_tree();
     assert_eq!(out.status.code(), Some(0), "{}", show(&out));
@@ -1582,7 +1443,7 @@ fn order_case(case: u64) {
     );
     let files: Map<String, Value> = model
         .iter()
-        .map(|(rel, origin)| (rel.clone(), json!({"sha256": "", "origin": origin})))
+        .map(|(rel, origin)| (rel.clone(), json!({"origin": origin})))
         .collect();
     fs::write(
         merged.path().join(MANIFEST),

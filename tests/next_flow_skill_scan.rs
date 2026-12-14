@@ -1121,7 +1121,8 @@ fn refs_route_start_names_the_flow_reference() {
 /// Slice B audit N11: the flows folder holds the flow reference and, since
 /// SPEC-20261125-agent-team-session-names REQ-19 and REQ-23, the message table beside it; since
 /// SPEC-20261125-run-sync-procedure-receipt it also holds the lander's landing and release
-/// reference, where the lander's part of SYNC went.
+/// reference, where the lander's part of SYNC went; since SPEC-20261213-ended-holder-cards it
+/// holds the leader's ended-holder reference as well.
 #[test]
 fn refs_flows_folder_holds_exactly_the_flow_and_the_message_table() {
     let folder = package().join(Path::new(FLOW_REF).parent().unwrap());
@@ -1138,6 +1139,7 @@ fn refs_flows_folder_holds_exactly_the_flow_and_the_message_table() {
     assert_eq!(
         names,
         [
+            "ended-holders.md".to_string(),
             "landing-release.md".to_string(),
             want,
             "team-messages.md".to_string()

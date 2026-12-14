@@ -23,6 +23,12 @@ use std::path::PathBuf;
 /// now) and the lane's folder with `--session-cwd`; an observations file is only needed to
 /// pass a screen read earlier, with its own time.
 ///
+/// Where the profile's work flow is NeXT-Flow nothing is read from GitHub: the lane's cards are
+/// the reservations of its sessions in the card ledger (the session registry names them), each
+/// open card outside review needs a card note from the lane whose first line starts
+/// `moai-resume:` or `LANE-BLOCKED`, a commit is saved once the integration tip holds it, and a
+/// `claims` observation is ignored.
+///
 /// The answer also says what state the lane is in (`lane_state`, #3015 C3b), told from its
 /// open claims with their resume notes, the open pull requests those claims lead to, unsaved
 /// work, a running writer on the screen and the session lease — not from a quiet screen:
@@ -118,8 +124,10 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     // The claims: the file's, else read from GitHub; a failed or cut read is said in `unknowns`.
     let mut claims_note = None;
     let mut ignored = moai_cli::comment_authority::Dropped::default();
-    let claims_read_here = obs.claims.is_none();
-    if obs.claims.is_none() {
+    // NeXT-Flow reads the cards from the ledger: nothing is asked of GitHub.
+    let claims_read_here =
+        obs.claims.is_none() && moai_cli::lane_reset::reads_github(&args.project);
+    if claims_read_here {
         let read = repo_of(&args).and_then(|(owner, repo)| {
             let transport = GhTransport::from_env()?;
             let extra = moai_cli::lane_reset::local_lane_issues(&args.project, &args.lane);

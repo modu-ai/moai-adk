@@ -50,7 +50,7 @@ At a terminal, an install that ends with the skill and agents in place, and a `m
 
 ## Where MoAI installs
 
-The installer scripts (see [Install](/start/install/)) place each version at `~/.moai/versions/<version>/bin/moai` and link the `moai` command from `~/.moai/path`, so versions sit side by side and an upgrade replaces only a link. Until the first v4 release the scripts still serve the Go edition, and v4 is built from source.
+The installer scripts (see [Install](/start/install/)) place each version at `~/.moai/versions/<version>/bin/moai` and link the `moai` command from `~/.moai/path`, so versions sit side by side and an upgrade replaces only a link. The scripts install the v4 release; building from source is the other way ([Install](/start/install/)).
 
 ## Where to go next
 

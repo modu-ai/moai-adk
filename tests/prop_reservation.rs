@@ -324,3 +324,141 @@ fn random_interleavings_keep_the_two_invariants() {
         assert!(coverage.overlap_pairs >= 20, "{coverage:?}");
     }
 }
+
+/// C-953 (SPEC-20261210-landed-reservations REQ-4, REQ-5): the landing release — a review
+/// card with a held reservation and an open criterion releases the reservation without
+/// flipping the state, the criteria and history stay, and a card with no held reservation
+/// releases nothing.
+#[test]
+fn a_landing_releases_the_reservation_and_keeps_the_card_open() {
+    let mut world = setup_world();
+    let card = fresh_cards(&mut world.w)[0];
+    reservation::reserve(
+        &mut world.w,
+        card,
+        "s0",
+        &["src/**".to_string()],
+        3600,
+        Some("/wt"),
+        Some("branch"),
+    )
+    .unwrap();
+    world
+        .w
+        .with_write_tx(|tx, now| {
+            tx.execute(
+                "UPDATE card SET state = 'review' WHERE card_id = ?1",
+                [card],
+            )?;
+            tx.execute(
+                "INSERT INTO card_ac (card_id, seq, text, status, updated_at) \
+                 VALUES (?1, 1, 'ci green', 'open', ?2)",
+                params![card, now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    // The landing release: the landed head is its own authority — no holder fence, no lease
+    // check, the leader that landed the head is the by.
+    let released =
+        reservation::release_at_landing(&mut world.w, card, "leader", &"a".repeat(40), &[])
+            .unwrap();
+    let r = released.expect("the held reservation is released");
+    assert_eq!(r.status, "released");
+    assert_eq!(r.holder, "s0");
+    world
+        .w
+        .with_write_tx(|tx, _| {
+            // REQ-5: the card stays `review` with its criterion — no `ready` flip.
+            let state: String = tx
+                .query_row("SELECT state FROM card WHERE card_id = ?1", [card], |r| {
+                    r.get::<_, String>(0)
+                })
+                .unwrap();
+            assert_eq!(state, "review");
+            let open: i64 = tx
+                .query_row(
+                    "SELECT count(*) FROM card_ac WHERE card_id = ?1 AND status = 'open'",
+                    [card],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap();
+            assert_eq!(open, 1);
+            let payload: String = tx
+                .query_row(
+                    "SELECT payload FROM event WHERE card_id = ?1 AND kind = 'release' \
+                     ORDER BY event_id DESC LIMIT 1",
+                    [card],
+                    |r| r.get::<_, String>(0),
+                )
+                .unwrap();
+            assert!(payload.contains("\"reason\":\"landed\""), "{payload}");
+            Ok(())
+        })
+        .unwrap();
+    // Idempotent: a second landing release releases nothing.
+    let again = reservation::release_at_landing(&mut world.w, card, "leader", &"a".repeat(40), &[])
+        .unwrap();
+    assert!(again.is_none(), "nothing left to release: {again:?}");
+}
+
+/// C-953 (note 14407, REQ-4's letter): a landing whose PASS verdict holds criteria open
+/// keeps the reservation `held` — the lane's work remains — and the lane's criterion
+/// marking then succeeds without a fence conflict.
+#[test]
+fn a_landing_with_verdict_held_criteria_keeps_the_reservation() {
+    let mut world = setup_world();
+    let card = fresh_cards(&mut world.w)[0];
+    reservation::reserve(
+        &mut world.w,
+        card,
+        "s0",
+        &["src/**".to_string()],
+        3600,
+        Some("/wt"),
+        Some("branch"),
+    )
+    .unwrap();
+    world
+        .w
+        .with_write_tx(|tx, now| {
+            tx.execute(
+                "UPDATE card SET state = 'review' WHERE card_id = ?1",
+                [card],
+            )?;
+            tx.execute(
+                "INSERT INTO card_ac (card_id, seq, text, status, updated_at) \
+                 VALUES (?1, 1, 'ci green', 'open', ?2), \
+                        (?1, 2, 'the lane doc', 'open', ?2)",
+                params![card, now],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    // The verdict holds criterion 2 open: the lane's work remains.
+    let released =
+        reservation::release_at_landing(&mut world.w, card, "leader", &"a".repeat(40), &[2])
+            .unwrap();
+    assert!(
+        released.is_none(),
+        "the reservation stays held: {released:?}"
+    );
+    // The lane's criterion marking then succeeds — no fence conflict.
+    let marked = workflow::set_criterion(
+        &mut world.w,
+        card,
+        "s0",
+        1,
+        2,
+        workflow::CriterionChange::Met {
+            evidence: "the lane doc rewritten",
+        },
+    )
+    .unwrap();
+    assert_eq!(marked.status, "met", "{marked:?}");
+    // The reservation stays held through it.
+    let current = reservation::current(world.w.conn(), card)
+        .unwrap()
+        .expect("the reservation is still held");
+    assert_eq!(current.status, "held");
+}

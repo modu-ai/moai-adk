@@ -1,17 +1,17 @@
 //! `moai skill-manifest check|write` (SPEC-20261129-skill-manifest-command): the check and the
 //! rewrite of `skills/moai/references/source-manifest.json`.
 //!
-//! The manifest pairs every file under `skills/moai/` with its sha256 and a hand-written
-//! `origin`. Both commands build the text the manifest should have from the files on disk;
-//! `check` compares it and `write` replaces the file with it. A manifest left in conflict is
-//! joined from both sides first. A choice a person makes is never made here: it is an error and
-//! nothing is written.
+//! The manifest lists every file under `skills/moai/` with a hand-written `origin` and no hash
+//! (SPEC-20261214-manifest-join-regen). Both commands build the text the manifest should have from
+//! the files on disk; `check` compares it and `write` replaces the file with it, so a `sha256` an
+//! older build wrote fails `check`. A manifest left in conflict is joined from both sides first. A
+//! choice a person makes is never made here: it is an error and nothing is written.
 //!
 //! The parsing, the three-way choice and the rendering are those of the merge driver
 //! (`crate::manifest_merge`). One rule differs on purpose: here the work tree answers whether a
 //! file exists, so an entry only one side holds is kept and then judged by the file.
 
-use crate::manifest_merge::{common, joined_keys, merge_entry, parse, pick, render, sha256_hex};
+use crate::manifest_merge::{common, joined_keys, merge_entry, parse, pick, render};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -34,8 +34,6 @@ struct Rebuilt {
     wanted: String,
     /// The manifest is unmerged in the index or holds conflict markers.
     conflicted: bool,
-    /// Files whose entry holds another sha256 than the file has, sorted.
-    changed: Vec<String>,
     /// Entries of files that are gone, sorted.
     dropped: Vec<String>,
 }
@@ -47,7 +45,6 @@ impl Rebuilt {
             "result": result,
             "manifest": MANIFEST,
             "conflicted": self.conflicted,
-            "changed": self.changed,
             "dropped": self.dropped,
             "writes": writes,
         })
@@ -124,32 +121,23 @@ fn rebuild(root: &Path) -> Result<Rebuilt> {
         ));
     }
 
-    let (mut kept, mut changed, mut dropped) = (Map::new(), Vec::new(), Vec::new());
+    let (mut kept, mut dropped) = (Map::new(), Vec::new());
     for (rel, entry) in files {
         if present.binary_search(rel).is_err() {
             dropped.push(rel.clone());
             continue;
         }
-        let mut entry = entry
-            .as_object()
-            .ok_or_else(|| format!("{rel}: an entry is not an object"))?
-            .clone();
-        let bytes = std::fs::read(package.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
-        let sha = Value::String(sha256_hex(&bytes));
-        if entry.get("sha256") != Some(&sha) {
-            changed.push(rel.clone());
+        if !entry.is_object() {
+            return Err(format!("{rel}: an entry is not an object"));
         }
-        entry.insert("sha256".to_string(), sha);
-        kept.insert(rel.clone(), Value::Object(entry));
+        kept.insert(rel.clone(), entry.clone());
     }
-    changed.sort();
     dropped.sort();
     data.insert("files".to_string(), Value::Object(kept));
     Ok(Rebuilt {
         wanted: render(data)?,
         current,
         conflicted,
-        changed,
         dropped,
     })
 }

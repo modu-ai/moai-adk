@@ -59,14 +59,19 @@ pub fn is_new_home(home: &Path) -> bool {
 }
 
 /// Make a new HOME's `~/.moai/` and its marker, so the HOME is classified as this generation's.
-/// Does nothing for any other HOME (a Go `~/.moai` included) and says whether it wrote. The folder
-/// is created exclusively and the marker published without overwriting.
+/// A v4 install that no command has marked yet ([`crate::home_install::unmarked_v4_install`])
+/// gets the marker in the folder it already has (SPEC-20261213-fresh-home-marker REQ-4). Does
+/// nothing for any other HOME (a Go `~/.moai` included) and says whether it wrote. The folder is
+/// created exclusively and the marker published without overwriting.
 pub fn adopt_new(home: &Path, created_by: &str) -> Result<bool, String> {
-    if !is_new_home(home) {
+    let new = is_new_home(home);
+    if !new && !crate::home_install::unmarked_v4_install(home) {
         return Ok(false);
     }
-    std::fs::create_dir(home.join(MOAI_DIR))
-        .map_err(|_| format!("~/{MOAI_DIR}: folder create failed"))?;
+    if new {
+        std::fs::create_dir(home.join(MOAI_DIR))
+            .map_err(|_| format!("~/{MOAI_DIR}: folder create failed"))?;
+    }
     crate::apply::publish_exclusive(
         &home.join(MOAI_DIR).join(crate::state_root::RUST_MARKER),
         &crate::state_root::marker_bytes(created_by, &[]),

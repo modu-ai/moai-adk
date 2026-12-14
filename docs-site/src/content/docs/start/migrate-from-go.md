@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-Two generations of MoAI install a command named `moai`: the **Go generation** (v3.x; its latest published release is `v3.1.2`) and the **Rust generation** (v4.x, built from source until the first v4 release; see [Install](/start/install/)). `moai --version` tells them apart — the v4 line ends with `(rust)` — and the generations do not update each other, so a machine that moves from one to the other moves its state with the mover commands on this page.
+Two generations of MoAI install a command named `moai`: the **Go generation** (v3.x; its latest published release is `v3.1.2`) and the **Rust generation** (v4.x, first released as v4.2650.0; see [Install](/start/install/)). `moai --version` tells them apart — the v4 line ends with `(rust)` — and the generations do not update each other, so a machine that moves from one to the other moves its state with the mover commands on this page.
 
 ## Installing v4 on a machine that has v3
 
@@ -26,7 +26,7 @@ From v4, `moai update` offers the same for a v3 that is first on PATH, but the s
 
 ## Updating from inside v3 does not reach v4
 
-The v3 `moai update` does not fetch v4. v4 releases are published with `--latest=false`, so the Go edition's updater keeps its own latest, and no update from inside v3 brings v4. v4 comes only from a new install:
+The v3 `moai update` does not fetch v4. v4 releases are marked latest on GitHub but carry no v3 archives, so a v3 `moai update` stops with an error instead of updating, and no update from inside v3 brings v4. v4 comes only from a new install:
 
 1. Run the installer script (`install.sh`; `install.ps1` on Windows). It installs and links v4.
 2. Answer the installer's question about the v3 file on your PATH. A yes stops the v3 processes that run from that file (SIGTERM) and renames the file to `moai.v3-backup-<UTC>`; the section above describes both steps.

@@ -11,6 +11,9 @@
 //!   no weakened test ([`super::receipt`], REQ-11, REQ-12); any other card without a PASS is an
 //!   exception;
 //! - no HOLD is in force on the card;
+//! - no failed join check has dropped that head for a named test
+//!   ([`super::batch::gate_red`], SPEC-20261213-landing-pipeline-waste): such a head is an
+//!   exception (`gate_red:`) until the card has another head;
 //! - the head is not the head of another card of the queue;
 //! - the batch can join it onto the tip and the landing's read-only refusals pass (a tier 2 head
 //!   needs a PASS of that exact head from a session other than its author, a check receipt of the
@@ -25,15 +28,15 @@
 //! before it in its group is listed too: once that head lands it needs a new join on the new tip.
 //!
 //! A head that does not qualify is left out and printed with its card and the reason; it never
-//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads and a
-//! single `card land` skips the wide check, so it waits and is named under `waiting`.
+//! stops the rest. A single head that qualifies has no partner: a batch is 2 to 8 heads, so it
+//! waits for a partner and is named under `waiting`.
 //!
 //! The queue moves the integration branch only through the landing of the batch (one
 //! compare-and-swap per head). With `--preflight` it reads the ledger and git and writes nothing:
 //! no ledger row, no worktree and no process that stays. Only the session of the live leader entry
 //! of the lane registry may call it, as for `card land-batch`.
 
-use super::batch::{self, BatchRequest, MAX_HEADS};
+use super::batch::{self, gate_red, BatchRequest, MAX_HEADS};
 use super::receipt;
 use crate::card::input;
 use crate::card::landed;
@@ -68,6 +71,42 @@ struct Pick {
     /// The head stands on the card-set check its READY note names, not on a verdict.
     by_receipt: bool,
     card_id: i64,
+}
+
+/// Which head a card in review stands on. The queue picks with it, and `card stats
+/// --ended-holders` judges with the same answer, so the two never disagree about a head
+/// (SPEC-20261213-ended-holder-cards D-7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum HeadChoice {
+    /// The newest verdict of the card is a PASS: its head and that verdict's event.
+    Passed { head: String, event: i64 },
+    /// No verdict, or a newest FAIL on a head older than the newest READY note: the head that
+    /// note names, which the batch judges on its card-set check, tier and the weakened-test scan
+    /// (SPEC-20261207-lean-checks-auto-landing REQ-11, REQ-12).
+    Ready { head: String },
+    /// The newest verdict is a FAIL and no READY note names a different head: the failed head.
+    Failed { head: String },
+}
+
+/// [`HeadChoice`] from the card's newest verdict and the head its newest READY note names; `None`
+/// when it has neither.
+pub(crate) fn choose_head(
+    newest: Option<&workflow::VerdictEvent>,
+    ready: Option<String>,
+) -> Option<HeadChoice> {
+    match newest {
+        Some(newest) if newest.pass => Some(HeadChoice::Passed {
+            head: newest.head.clone(),
+            event: newest.event_id,
+        }),
+        Some(newest) => Some(match ready {
+            Some(ready) if ready != newest.head => HeadChoice::Ready { head: ready },
+            _ => HeadChoice::Failed {
+                head: newest.head.clone(),
+            },
+        }),
+        None => ready.map(|head| HeadChoice::Ready { head }),
+    }
 }
 
 fn exception(card: &str, head: Option<&str>, reason: &str) -> Value {
@@ -123,10 +162,7 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                 continue;
             }
         };
-        // The head to ask of the batch: the head of a newest PASS, or, when the card has no
-        // verdict (or its newest FAIL is on an older head than its newest READY note), the head
-        // that note names; the batch judges that one on its card-set check, tier and the
-        // weakened-test scan (SPEC-20261207-lean-checks-auto-landing REQ-11, REQ-12).
+        // The head to ask of the batch: see [`HeadChoice`].
         let ready = match receipt::newest_ready_head(conn, card_id) {
             Ok(head) => head,
             Err(e) => {
@@ -138,30 +174,25 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                 continue;
             }
         };
-        let (head, event, by_receipt) = match events.last() {
-            Some(newest) if newest.pass => (newest.head.clone(), newest.event_id, false),
-            Some(newest) => match ready {
-                Some(ready) if ready != newest.head => (ready, 0, true),
-                _ => {
-                    exceptions.push(exception(
-                        &name,
-                        Some(&newest.head),
-                        "verdict_fail: the newest verdict of the card is a FAIL",
-                    ));
-                    continue;
-                }
-            },
-            None => match ready {
-                Some(ready) => (ready, 0, true),
-                None => {
-                    exceptions.push(exception(
-                        &name,
-                        None,
-                        "no_verdict: no PASS is recorded yet and no READY note names a head",
-                    ));
-                    continue;
-                }
-            },
+        let (head, event, by_receipt) = match choose_head(events.last(), ready) {
+            Some(HeadChoice::Passed { head, event }) => (head, event, false),
+            Some(HeadChoice::Ready { head }) => (head, 0, true),
+            Some(HeadChoice::Failed { head }) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    "verdict_fail: the newest verdict of the card is a FAIL",
+                ));
+                continue;
+            }
+            None => {
+                exceptions.push(exception(
+                    &name,
+                    None,
+                    "no_verdict: no PASS is recorded yet and no READY note names a head",
+                ));
+                continue;
+            }
         };
         match workflow::current_hold(conn, card_id) {
             Ok(None) => {}
@@ -178,6 +209,25 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                     &name,
                     Some(&head),
                     &format!("the hold cannot be read ({e})"),
+                ));
+                continue;
+            }
+        }
+        match gate_red::recorded(conn, card_id, &head) {
+            Ok(None) => {}
+            Ok(Some(tests)) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &gate_red::held_reason(&tests),
+                ));
+                continue;
+            }
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &format!("the record of failed checks cannot be read ({e})"),
                 ));
                 continue;
             }

@@ -1548,6 +1548,67 @@ pub fn release(
     )?
 }
 
+/// SPEC-20261210-landed-reservations REQ-4: releases the held reservation of a card that
+/// `card land` just landed without closing (open criteria remain — decision 202-1). The
+/// landing is the release's own authority: the leader that landed the head calls this, so
+/// there is no holder fence and no lease check, and the card keeps its state and its
+/// criteria (REQ-5) — no `ready` flip. Releases nothing (`Ok(None)`) when the card holds
+/// no `held` reservation. The worktree and branch the released row recorded are handed
+/// over by the same fields every release frees, so no other card's take, scope or check
+/// collides with them any more.
+pub fn release_at_landing(
+    w: &mut WriteLedger,
+    card_id: i64,
+    by: &str,
+    head: &str,
+    held_open: &[i64],
+) -> Result<Option<Reservation>, LedgerError> {
+    // Decision 202-1's letter (note 14407): a landing whose PASS verdict holds criteria
+    // open leaves lane work behind — the reservation stays `held` so the lane can mark its
+    // criteria; only a card whose remaining criteria are verification-only releases.
+    if !held_open.is_empty() {
+        return Ok(None);
+    }
+    w.with_write_tx(|tx, now| {
+        let generation: i64 = tx
+            .query_row(
+                "SELECT COALESCE(MAX(generation), 0) FROM reservation WHERE card_id = ?1",
+                [card_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        if generation == 0 {
+            return Ok(None);
+        }
+        let Some(old) = load_reservation(tx, card_id, generation)? else {
+            return Ok(None);
+        };
+        if old.status != "held" {
+            return Ok(None);
+        }
+        tx.execute(
+            "UPDATE reservation SET status = 'released', updated_at = ?1 \
+             WHERE reservation_id = ?2",
+            params![now, old.reservation_id],
+        )?;
+        add_event(
+            tx,
+            now,
+            by,
+            card_id,
+            "release",
+            &json!({
+                "generation": generation, "holder": old.holder,
+                "card_state": "review", "reason": "landed", "head": head,
+            }),
+        )?;
+        let reservation = load_reservation(tx, card_id, generation)?
+            .ok_or_else(|| LedgerError::Sql("the released reservation cannot be read".into()))?;
+        Ok(Some(reservation))
+    })
+}
+
 /// Passes the card from `holder` to `to_holder` in one step: the old reservation becomes
 /// `released` and a new `held` one with generation + 1, the same scope, worktree, branch and
 /// lease end is inserted for `to_holder`. The card stays as it is (`active`). From then on the

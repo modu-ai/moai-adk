@@ -470,6 +470,10 @@ pub(crate) fn authors_of(project: &Path, base: &str, head: &str) -> Result<Autho
     let range = format!("{base}..{head}");
     let log = landcore::log_messages(project, &range)?;
     let mut authors = Authors::default();
+    // The record-merge shape (SPEC-20261213-record-merge-authors REQ-1): every commit of the range
+    // is a merge commit, and the head is one of them; its own message is read below.
+    let mut only_merges = true;
+    let mut head_record: Option<(usize, String)> = None;
     for record in log.split('\u{1e}') {
         let record = record.trim_start_matches('\n');
         if record.trim().is_empty() {
@@ -482,12 +486,30 @@ pub(crate) fn authors_of(project: &Path, base: &str, head: &str) -> Result<Autho
             return Err("git log answered a record this check cannot read".to_string());
         };
         let parents: Vec<&str> = parents.split_whitespace().collect();
+        only_merges &= parents.len() >= 2;
+        if hash == head {
+            head_record = Some((parents.len(), message.to_string()));
+        }
         if parents.len() == 2 && is_clean_join(project, hash, parents[0], parents[1]) {
             continue;
         }
         let sessions = sessions_of(message);
         authors.any_trailer |= !sessions.is_empty();
         authors.sessions.extend(sessions);
+    }
+    // No commit of the range counts as authored when nothing above found a trailer; a head that is
+    // a merge commit with the tree of `base` and only merge commits in its range is the record
+    // merge of a release, and the lane that made it signed it, so that session is the author. Any
+    // other range answers no session as before (REQ-3).
+    if !authors.any_trailer && only_merges {
+        if let Some((2, message)) = head_record {
+            if landcore::tree_of(project, head)?.trim() == landcore::tree_of(project, base)?.trim()
+            {
+                let sessions = sessions_of(&message);
+                authors.any_trailer = !sessions.is_empty();
+                authors.sessions.extend(sessions);
+            }
+        }
     }
     Ok(authors)
 }

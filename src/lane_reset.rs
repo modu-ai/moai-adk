@@ -14,13 +14,22 @@
 //! `--no-optional-locks` (a plain `status` may rewrite another lane's index) and a scrubbed
 //! environment, and no fetch is made — "unpushed" means "not on any local remote-tracking
 //! ref", which a stale clone can overstate but never understate.
+//!
+//! Where the profile's work flow is NeXT-Flow (SPEC-20261213-lane-reset-ledger) nothing is read
+//! from GitHub and no lane pushes: the lane's sessions come from the session registry, its cards
+//! from the card ledger's reservations, and a commit is saved once the integration tip holds it.
 
 use crate::forge::transport::Transport;
 use crate::identity::scrub_git_env;
+use crate::lane_registry::SessionEntry;
+use crate::lane_state::{CardFacts, OpenCard};
+use crate::ledger::reservation::{self, Reservation};
+use crate::ledger::LedgerError;
 use crate::worktree_report::{parse_worktree_list, WorktreeEntry};
+use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -200,7 +209,7 @@ pub fn read_claims<T: Transport, C: crate::forge::policy::Clock>(
     }
     let client =
         crate::forge::Client::new(transport, clock, Default::default(), Default::default());
-    let query = format!("repo:{owner}/{repo} is:open in:comments \"session={lane}\"");
+    let query = format!("repo:{owner}/{repo} is:issue is:open in:comments \"session={lane}\"");
     let url = format!(
         "https://api.github.com/search/issues?q={}&per_page={SEARCH_PAGE}",
         encode_query(&query)
@@ -372,6 +381,12 @@ fn matched_by(
     if cwd_worktree == Some(entry.path.as_path()) {
         why.push("session_cwd".into());
     }
+    named_for(entry, lane, &mut why);
+    why
+}
+
+/// Whether the worktree's folder or branch name carries the lane.
+fn named_for(entry: &WorktreeEntry, lane: &str, why: &mut Vec<String>) {
     if entry
         .path
         .file_name()
@@ -387,7 +402,6 @@ fn matched_by(
     {
         why.push("branch name".into());
     }
-    why
 }
 
 /// Stash entries per branch name (`WIP on <b>:` / `On <b>:`); `(no branch)` for detached.
@@ -409,12 +423,53 @@ fn count_lines(text: &str) -> u64 {
     text.lines().filter(|l| !l.is_empty()).count() as u64
 }
 
+/// What a worktree's commits are saved by.
+#[derive(Clone, Copy)]
+enum Basis<'a> {
+    /// The GitHub flow: any local remote-tracking ref (no fetch is made).
+    Remotes,
+    /// NeXT-Flow: the integration tip, `None` when it could not be read. No other ref stands in.
+    Tip(Option<&'a str>),
+}
+
+/// The commits of `rev` that `tip` does not hold.
+fn unlanded(dir: &Path, tip: &str, rev: &str) -> Option<u64> {
+    let range = format!("{tip}..{rev}");
+    git(
+        dir,
+        &["--no-replace-objects", "rev-list", "--count", &range],
+    )
+    .and_then(|t| t.trim().parse().ok())
+}
+
+/// One line per count: a finding for work that is there, an unknown for a count that could not
+/// be made.
+fn tally(
+    shown: &str,
+    counts: &[(&str, Option<u64>)],
+    findings: &mut Vec<String>,
+    unknowns: &mut Vec<String>,
+) {
+    for (what, value) in counts {
+        match value {
+            None => unknowns.push(format!("{shown}: {what}s could not be read")),
+            Some(0) => {}
+            Some(n) => findings.push(format!("{shown}: {n} {what}(s)")),
+        }
+    }
+}
+
+fn stashes_on(stashes: Option<&[String]>, branch: &str) -> Option<u64> {
+    stashes.map(|s| s.iter().filter(|b| *b == branch).count() as u64)
+}
+
 /// The worktree part of the answer; findings and unknowns are appended to the lists.
 fn check_worktree(
     entry: &WorktreeEntry,
     why: Vec<String>,
     stashes: Option<&[String]>,
     attributed: bool,
+    basis: Basis,
     findings: &mut Vec<String>,
     unknowns: &mut Vec<String>,
 ) -> Value {
@@ -424,35 +479,42 @@ fn check_worktree(
         &["status", "--porcelain=v1", "--untracked-files=normal"],
     )
     .map(|t| count_lines(&t));
-    // Commits reachable from HEAD and from no remote-tracking ref (no fetch is made).
-    let unpushed = git(
-        &entry.path,
-        &["rev-list", "--count", "HEAD", "--not", "--remotes"],
-    )
-    .and_then(|t| t.trim().parse::<u64>().ok());
-    let label = entry.branch.clone().unwrap_or_else(|| "(no branch)".into());
-    let stash = stashes.map(|s| s.iter().filter(|b| **b == label).count() as u64);
-    for (what, value) in [
+    let (what, key, commits) = match basis {
+        // Commits reachable from HEAD and from no remote-tracking ref (no fetch is made).
+        Basis::Remotes => (
+            "unpushed commit",
+            "unpushed",
+            git(
+                &entry.path,
+                &["rev-list", "--count", "HEAD", "--not", "--remotes"],
+            )
+            .and_then(|t| t.trim().parse::<u64>().ok()),
+        ),
+        Basis::Tip(tip) => (
+            "unlanded commit",
+            "unlanded",
+            tip.and_then(|t| unlanded(&entry.path, t, "HEAD")),
+        ),
+    };
+    let label = entry.branch.as_deref().unwrap_or("(no branch)");
+    let stash = stashes_on(stashes, label);
+    let counts = [
         ("uncommitted change", uncommitted),
-        ("unpushed commit", unpushed),
+        (what, commits),
         ("stash entry", stash),
-    ] {
-        match value {
-            None => unknowns.push(format!("{shown}: {what}s could not be read")),
-            Some(0) => {}
-            Some(n) => findings.push(format!("{shown}: {n} {what}(s)")),
-        }
-    }
-    json!({
+    ];
+    tally(&shown, &counts, findings, unknowns);
+    let mut row = json!({
         "attributed": attributed,
         "path": shown,
         "branch": entry.branch,
         "head": entry.head,
         "matched_by": why,
         "uncommitted": uncommitted,
-        "unpushed": unpushed,
         "stash": stash,
-    })
+    });
+    row[key] = json!(commits);
+    row
 }
 
 /// Builds the answer for `lane` in the repository holding `project`, with `now` as Unix
@@ -503,6 +565,692 @@ pub fn check_full(
     let list = git(project, &["worktree", "list", "--porcelain"])
         .ok_or("git worktree list unavailable for the project")?;
     let entries = parse_worktree_list(&list);
+    Ok(match flow_of(project, &entries) {
+        Flow::GitHub => check_github(project, lane, obs, now, claims_note, extras, &entries),
+        Flow::Local(root) => check_local(project, &root, lane, obs, now, extras, &entries),
+        Flow::Unread(why) => check_unread(&why, lane, obs, now, extras),
+    })
+}
+
+/// Which flow the project follows, as the lane check reads it.
+enum Flow {
+    GitHub,
+    /// NeXT-Flow, with the checkout whose profile says so.
+    Local(PathBuf),
+    /// A profile is there and cannot be read: why.
+    Unread(String),
+}
+
+/// The flow of the profile at `project`'s worktree top, else of the primary checkout's; with a
+/// profile in neither it is the GitHub one.
+fn flow_of(project: &Path, entries: &[WorktreeEntry]) -> Flow {
+    let top = git(project, &["rev-parse", "--show-toplevel"])
+        .map_or_else(|| project.to_path_buf(), |t| PathBuf::from(t.trim()));
+    let primary = entries.first().filter(|e| !e.bare).map(|e| e.path.clone());
+    for root in std::iter::once(top).chain(primary) {
+        match crate::profile::read_profile(&root) {
+            Ok((profile, _)) => {
+                return match profile.work_flow {
+                    Some(w) if crate::profile::is_local_flow(&w.flow) => Flow::Local(root),
+                    _ => Flow::GitHub,
+                }
+            }
+            Err(why) if why == crate::profile::PROFILE_MISSING => {}
+            Err(why) => return Flow::Unread(why),
+        }
+    }
+    Flow::GitHub
+}
+
+/// Whether the lane's claims are GitHub's to tell: only where the flow is known not to be
+/// NeXT-Flow. Otherwise the command asks GitHub nothing.
+pub fn reads_github(project: &Path) -> bool {
+    let list = git(project, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    matches!(flow_of(project, &parse_worktree_list(&list)), Flow::GitHub)
+}
+
+/// The session folder spelled as git spells paths, and the worktree that holds it. Linked
+/// worktrees usually live inside the primary checkout, so the folder belongs to the deepest
+/// worktree that contains it, not to every one.
+fn session_folder<'a>(
+    obs: &Observations,
+    entries: &'a [WorktreeEntry],
+) -> (Option<PathBuf>, Option<&'a Path>) {
+    // git lists real paths (`/private/var/…` on macOS), so a symlinked spelling is resolved.
+    // Spelled plain: git lists `C:/…` on Windows, and the verbatim `\\?\C:\…` that
+    // `canonicalize` answers there never starts with it (C-986).
+    let cwd = obs.session_cwd.as_ref().map(|c| real(&c.path));
+    let at = cwd.as_deref().and_then(|c| {
+        entries
+            .iter()
+            .filter(|e| !e.bare && c.starts_with(&e.path))
+            .max_by_key(|e| e.path.components().count())
+            .map(|e| e.path.as_path())
+    });
+    (cwd, at)
+}
+
+fn real(path: &Path) -> PathBuf {
+    crate::install::canonical_plain(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn outside_every_worktree(cwd: Option<&Path>, at: Option<&Path>, unknowns: &mut Vec<String>) {
+    if let (Some(c), None) = (cwd, at) {
+        unknowns.push(format!(
+            "session_cwd {} is in no worktree of this repository",
+            c.display()
+        ));
+    }
+}
+
+/// The background jobs on the lane's screen: the observation as the answer shows it, and the
+/// count when it is fresh enough to rely on.
+fn check_screen(
+    obs: &Observations,
+    now: i64,
+    findings: &mut Vec<String>,
+    unknowns: &mut Vec<String>,
+) -> (Value, Option<u64>) {
+    let Some(s) = &obs.screen else {
+        unknowns.push("no screen observation: background jobs unchecked".into());
+        return (Value::Null, None);
+    };
+    let mut fresh_jobs = None;
+    match crate::forge::policy::parse_utc(&s.observed_at) {
+        None => unknowns.push(format!(
+            "screen observed_at `{}` is not YYYY-MM-DDTHH:MM:SSZ",
+            s.observed_at
+        )),
+        Some(at) if now - at > SCREEN_MAX_AGE_SECS || at > now => unknowns.push(format!(
+            "screen observation is {} s old; the limit is {SCREEN_MAX_AGE_SECS} s",
+            now - at
+        )),
+        Some(_) if s.background_jobs > 0 => {
+            fresh_jobs = Some(s.background_jobs);
+            findings.push(format!(
+                "{} background job(s) still running on the lane's screen",
+                s.background_jobs
+            ));
+        }
+        Some(_) => fresh_jobs = Some(0),
+    }
+    let shown = json!({"source": s.source, "observed_at": s.observed_at, "background_jobs": s.background_jobs});
+    (shown, fresh_jobs)
+}
+
+fn verdict_of(findings: &[String], unknowns: &[String]) -> &'static str {
+    if !findings.is_empty() {
+        "not_safe"
+    } else if !unknowns.is_empty() {
+        "unknown"
+    } else {
+        "safe"
+    }
+}
+
+/// The answer when the profile is there and cannot be read: the flow is unknown, so neither
+/// reading is made.
+fn check_unread(why: &str, lane: &str, obs: &Observations, now: i64, extras: &Extras) -> Value {
+    let mut findings = Vec::new();
+    let mut unknowns = vec![format!(
+        "the project profile cannot be read, so the work flow is unknown: {why}"
+    )];
+    let (screen, jobs) = check_screen(obs, now, &mut findings, &mut unknowns);
+    let lane_state = crate::lane_state::classify_cards(&CardFacts {
+        cards: None,
+        partial: false,
+        unsaved: None,
+        background_jobs: jobs,
+        session_live: extras.session_live,
+    });
+    json!({
+        "lane": lane,
+        "verdict": verdict_of(&findings, &unknowns),
+        "lane_state": lane_state,
+        "findings": findings,
+        "unknowns": unknowns,
+        "unattributed": [],
+        "worktrees": [],
+        "claims": null,
+        "session_cwd": obs.session_cwd.as_ref().map(|c| json!({"source": c.source, "path": c.path})),
+        "screen": screen,
+    })
+}
+
+/// Every host session id a registry entry names.
+fn session_ids(entry: &SessionEntry) -> impl Iterator<Item = &str> {
+    entry
+        .session
+        .iter()
+        .chain(&entry.previous_sessions)
+        .map(String::as_str)
+}
+
+/// What the ledger says of the lane.
+struct LaneCards {
+    /// The cards it holds now, each with its reservation.
+    open: Vec<(OpenCard, Reservation)>,
+    /// Every reservation a session of the lane ever held that is not its open one, one per
+    /// recorded worktree and branch.
+    past: Vec<Reservation>,
+    /// Cards not done, held by a session no registry entry names; `true` when the card is
+    /// active.
+    orphans: Vec<(Reservation, bool)>,
+}
+
+fn lane_cards(
+    conn: &Connection,
+    lane: &str,
+    registered: &[SessionEntry],
+    sessions: &BTreeSet<&str>,
+    cwd_worktree: Option<&Path>,
+) -> std::result::Result<LaneCards, LedgerError> {
+    let named = |holder: &str| {
+        registered
+            .iter()
+            .any(|e| session_ids(e).any(|id| id == holder))
+    };
+    let another_lanes = |holder: &str| {
+        registered
+            .iter()
+            .any(|e| e.name != lane && session_ids(e).any(|id| id == holder))
+    };
+    let mut out = LaneCards {
+        open: Vec::new(),
+        past: Vec::new(),
+        orphans: Vec::new(),
+    };
+    for held in reservation::current_all(conn)? {
+        let state: String = conn.query_row(
+            "SELECT state FROM card WHERE card_id = ?1",
+            [held.card_id],
+            |r| r.get(0),
+        )?;
+        let in_folder = cwd_worktree.is_some()
+            && held
+                .worktree
+                .as_deref()
+                .map(|w| real(Path::new(w)))
+                .as_deref()
+                == cwd_worktree;
+        if sessions.contains(held.holder.as_str()) || (in_folder && !another_lanes(&held.holder)) {
+            let card = OpenCard {
+                card: format!("C-{}", held.card_id),
+                generation: held.generation,
+                resume_note: resume_note(conn, &held, sessions)?,
+                state,
+            };
+            out.open.push((card, held));
+        } else if state != "done" && !named(&held.holder) {
+            out.orphans.push((held, state == "active"));
+        }
+    }
+    let mut of_holder = conn.prepare("SELECT card_id FROM reservation WHERE holder = ?1")?;
+    let mut once_held = BTreeSet::new();
+    for session in sessions {
+        for card_id in of_holder.query_map([*session], |r| r.get::<_, i64>(0))? {
+            once_held.insert(card_id?);
+        }
+    }
+    // A worktree and branch already looked at is not asked about again.
+    let mut seen: BTreeSet<_> = out
+        .open
+        .iter()
+        .map(|(_, held)| (held.worktree.clone(), held.branch.clone()))
+        .collect();
+    for card_id in once_held {
+        let open = out
+            .open
+            .iter()
+            .find(|(_, held)| held.card_id == card_id)
+            .map(|(_, held)| held.generation);
+        for row in reservation::history(conn, card_id)? {
+            if sessions.contains(row.holder.as_str())
+                && Some(row.generation) != open
+                && seen.insert((row.worktree.clone(), row.branch.clone()))
+            {
+                out.past.push(row);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The lane's resume note on a card it holds: a note by a session of the lane (or the holder),
+/// written since the lane's unbroken run of reservations on the card began, whose first line
+/// says where to go on.
+fn resume_note(
+    conn: &Connection,
+    held: &Reservation,
+    sessions: &BTreeSet<&str>,
+) -> std::result::Result<Option<i64>, LedgerError> {
+    let ours = |id: &str| id == held.holder || sessions.contains(id);
+    let since = reservation::history(conn, held.card_id)?
+        .iter()
+        .rev()
+        .take_while(|r| ours(&r.holder))
+        .last()
+        .map_or(held.acquired_at, |r| r.acquired_at);
+    let mut stmt = conn.prepare(
+        "SELECT n.note_id, json_extract(e.payload, '$.session'), n.body \
+         FROM event e JOIN card_note n \
+           ON n.card_id = e.card_id AND n.note_id = json_extract(e.payload, '$.note_id') \
+         WHERE e.card_id = ?1 AND e.kind = 'card.note' AND n.created_at >= ?2 \
+         ORDER BY n.note_id DESC",
+    )?;
+    let rows = stmt.query_map([held.card_id, since], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (note, session, body) = row?;
+        let first = body.lines().next().unwrap_or("");
+        if session.as_deref().is_some_and(ours)
+            && (first.starts_with("moai-resume:") || first.starts_with("LANE-BLOCKED"))
+        {
+            return Ok(Some(note));
+        }
+    }
+    Ok(None)
+}
+
+/// The ledger of the project at `root` under this HOME, read-only. An absent one is a failed
+/// read, never "no cards".
+fn open_ledger(root: &Path) -> Result<crate::ledger::ReadLedger> {
+    let unread = |why: String| format!("the card ledger cannot be read: {why}");
+    let id = crate::project_id::read(root)
+        .map_err(unread)?
+        .ok_or_else(|| unread("the profile names no project".into()))?;
+    let home = crate::ledger::command::resolve_home(None).map_err(unread)?;
+    crate::ledger::open_read_only(&home, &id).map_err(|e| unread(e.to_string()))
+}
+
+/// The integration branch's full name and the commit it points at, as a landing reads them.
+fn integration_tip(root: &Path) -> Result<(String, String)> {
+    use crate::card::landed;
+    let branch = landed::integration_branch(root)?;
+    Ok((landed::branch_ref(&branch)?, landed::tip_of(root, &branch)?))
+}
+
+/// Where a reservation's work is.
+enum Place {
+    /// A listed worktree, by its index.
+    At(usize),
+    /// A branch checked out nowhere.
+    Branch(String),
+    Gone,
+}
+
+/// The worktree the reservation names, else the one its branch is checked out in, else that
+/// branch.
+fn place_of(project: &Path, entries: &[WorktreeEntry], held: &Reservation) -> Place {
+    if let Some(worktree) = held.worktree.as_deref() {
+        let at = real(Path::new(worktree));
+        if let Some(i) = entries.iter().position(|e| !e.bare && real(&e.path) == at) {
+            return Place::At(i);
+        }
+    }
+    let Some(branch) = held.branch.as_deref() else {
+        return Place::Gone;
+    };
+    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    if let Some(i) = checked_out(entries, branch) {
+        return Place::At(i);
+    }
+    if branch_exists(project, branch) {
+        Place::Branch(branch.to_string())
+    } else {
+        Place::Gone
+    }
+}
+
+fn branch_exists(project: &Path, branch: &str) -> bool {
+    let commit = format!("refs/heads/{branch}^{{commit}}");
+    git(project, &["rev-parse", "--verify", "--quiet", &commit]).is_some()
+}
+
+/// The listed worktree that has `branch` checked out.
+fn checked_out(entries: &[WorktreeEntry], branch: &str) -> Option<usize> {
+    entries
+        .iter()
+        .position(|e| !e.bare && e.branch.as_deref() == Some(branch))
+}
+
+/// The reserved branch when the reservation's worktree has something else checked out. Its work
+/// is in the worktree that has it checked out, else in the branch's commits and stash entries.
+fn other_branch<'a>(entry: &WorktreeEntry, held: &'a Reservation) -> Option<&'a str> {
+    let branch = held.branch.as_deref()?;
+    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+    (entry.branch.as_deref() != Some(branch)).then_some(branch)
+}
+
+fn add_once(why: &mut Vec<String>, label: &str) {
+    if !why.iter().any(|w| w == label) {
+        why.push(label.to_string());
+    }
+}
+
+fn recorded(held: &Reservation) -> String {
+    format!(
+        "its worktree {} or branch {}",
+        held.worktree.as_deref().unwrap_or("(none)"),
+        held.branch.as_deref().unwrap_or("(none)")
+    )
+}
+
+/// The unlanded commits and the stash entries of a branch checked out nowhere.
+fn check_branch(
+    project: &Path,
+    branch: &str,
+    stashes: Option<&[String]>,
+    tip: Option<&str>,
+    findings: &mut Vec<String>,
+    unknowns: &mut Vec<String>,
+) -> (Option<u64>, Option<u64>) {
+    let commits = tip.and_then(|t| unlanded(project, t, &format!("refs/heads/{branch}")));
+    let stash = stashes_on(stashes, branch);
+    let counts = [("unlanded commit", commits), ("stash entry", stash)];
+    tally(&format!("branch {branch}"), &counts, findings, unknowns);
+    (commits, stash)
+}
+
+/// What keeps a reservation of an unregistered holder from being set aside: the first unsaved
+/// work at its worktree or branch, or why that cannot be checked.
+fn left_at(
+    project: &Path,
+    entries: &[WorktreeEntry],
+    held: &Reservation,
+    stashes: Option<&[String]>,
+    tip: Option<&str>,
+) -> Option<String> {
+    let (mut f, mut u) = (Vec::new(), Vec::new());
+    match place_of(project, entries, held) {
+        Place::At(i) => {
+            let basis = Basis::Tip(tip);
+            check_worktree(
+                &entries[i],
+                Vec::new(),
+                stashes,
+                false,
+                basis,
+                &mut f,
+                &mut u,
+            );
+            if let Some(b) = other_branch(&entries[i], held) {
+                match checked_out(entries, b) {
+                    // Uncommitted files of the reserved branch are in that worktree.
+                    Some(j) => {
+                        let basis = Basis::Tip(tip);
+                        let at = &entries[j];
+                        check_worktree(at, Vec::new(), stashes, false, basis, &mut f, &mut u);
+                    }
+                    None if branch_exists(project, b) => {
+                        check_branch(project, b, stashes, tip, &mut f, &mut u);
+                    }
+                    None => u.push(format!("its reserved branch {b} does not exist")),
+                }
+            }
+        }
+        Place::Branch(b) => {
+            check_branch(project, &b, stashes, tip, &mut f, &mut u);
+        }
+        Place::Gone => u.push(format!("{} could not be found", recorded(held))),
+    }
+    f.into_iter().chain(u).next()
+}
+
+/// The NeXT-Flow reading (SPEC-20261213-lane-reset-ledger): the lane's sessions from the
+/// registry, its cards from the ledger's reservations, its worktrees from both, and commits
+/// counted against the integration tip. `root` is the checkout whose profile names the flow.
+fn check_local(
+    project: &Path,
+    root: &Path,
+    lane: &str,
+    obs: &Observations,
+    now: i64,
+    extras: &Extras,
+    entries: &[WorktreeEntry],
+) -> Value {
+    let (mut findings, mut unknowns) = (Vec::new(), Vec::new());
+    let (mut worktrees, mut unattributed) = (Vec::new(), Vec::new());
+
+    let registry = crate::lane_registry::session_entries(project);
+    if let Err(why) = &registry {
+        unknowns.push(why.clone());
+    }
+    let registered = registry.as_deref().unwrap_or_default();
+    // Every session the registry has had under the lane's name.
+    let sessions: BTreeSet<&str> = registered
+        .iter()
+        .filter(|e| e.name == lane)
+        .flat_map(session_ids)
+        .collect();
+    if registry.is_ok() && sessions.is_empty() {
+        unknowns.push(format!(
+            "the session registry names no session of lane {lane}"
+        ));
+    }
+
+    let (cwd, cwd_at) = session_folder(obs, entries);
+    let cwd_real = cwd_at.map(real);
+    let cards = open_ledger(root).and_then(|ledger| {
+        lane_cards(
+            ledger.conn(),
+            lane,
+            registered,
+            &sessions,
+            cwd_real.as_deref(),
+        )
+        .map_err(|e| format!("the card ledger cannot be read: {e}"))
+    });
+    let tip = integration_tip(root);
+    if let Err(why) = &tip {
+        unknowns.push(format!("the integration tip cannot be read: {why}"));
+    }
+    let tip_sha = tip.as_ref().ok().map(|(_, sha)| sha.as_str());
+    let stashes = stash_counts(project);
+    if stashes.is_none() {
+        unknowns.push("git stash list unavailable".into());
+    }
+    let (mut unsaved_found, mut unsaved_unread) = (false, stashes.is_none() || tip.is_err());
+
+    let claims = match &cards {
+        Err(why) => {
+            unknowns.push(why.clone());
+            Value::Null
+        }
+        Ok(cards) => {
+            for (card, _) in &cards.open {
+                if !card.waits() && card.resume_note.is_none() {
+                    findings.push(format!(
+                        "open card {} (generation {}) has no resume note: write a card note from the lane's session whose first line starts with `moai-resume:` or `LANE-BLOCKED`",
+                        card.card, card.generation
+                    ));
+                }
+            }
+            json!({"source": "ledger", "items": cards.open.iter().map(|(c, _)| c).collect::<Vec<_>>()})
+        }
+    };
+
+    // Why each listed worktree, and each branch checked out nowhere, is the lane's.
+    let mut why: Vec<Vec<String>> = vec![Vec::new(); entries.len()];
+    let mut branches: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if let Ok(cards) = &cards {
+        let open = cards.open.iter().map(|(_, held)| (held, ""));
+        let past = cards.past.iter().map(|held| (held, "past "));
+        for (held, was) in open.chain(past) {
+            let label = format!("{was}card C-{}", held.card_id);
+            match place_of(project, entries, held) {
+                Place::At(i) => {
+                    if let Some(b) = other_branch(&entries[i], held) {
+                        match checked_out(entries, b) {
+                            // The reserved branch's work is in that worktree.
+                            Some(j) => add_once(&mut why[j], &label),
+                            None if branch_exists(project, b) => {
+                                let of_branch = branches.entry(b.to_string()).or_default();
+                                of_branch.push(label.clone());
+                            }
+                            None if was.is_empty() => {
+                                unsaved_unread = true;
+                                unknowns.push(format!(
+                                    "{label}: its reserved branch {b} does not exist"
+                                ));
+                            }
+                            None => {}
+                        }
+                    }
+                    add_once(&mut why[i], &label);
+                }
+                Place::Branch(b) => branches.entry(b).or_default().push(label),
+                // A card let go may name a place long gone; an open one must be found.
+                Place::Gone if was.is_empty() => {
+                    unsaved_unread = true;
+                    unknowns.push(format!("{label}: {} could not be found", recorded(held)));
+                }
+                Place::Gone => {}
+            }
+        }
+    }
+    for (i, entry) in entries.iter().enumerate().filter(|(_, e)| !e.bare) {
+        if cwd_at == Some(entry.path.as_path()) {
+            why[i].push("session_cwd".into());
+        }
+        let at = real(&entry.path);
+        if registered
+            .iter()
+            .filter(|e| e.name == lane)
+            .filter_map(|e| e.worktree.as_deref())
+            .any(|w| real(Path::new(w)) == at)
+        {
+            why[i].push("registry worktree".into());
+        }
+        named_for(entry, lane, &mut why[i]);
+    }
+    let primary = entries
+        .first()
+        .filter(|e| !e.bare)
+        .map(|e| e.path.as_path());
+    for (entry, why) in entries.iter().zip(why).filter(|(_, why)| !why.is_empty()) {
+        // The primary checkout is shared: neither the session folder nor the folder the
+        // session registered from makes its changes the lane's.
+        let attributed = !(primary == Some(entry.path.as_path())
+            && why
+                .iter()
+                .all(|w| w == "session_cwd" || w == "registry worktree"));
+        let (mut f, mut u) = (Vec::new(), Vec::new());
+        worktrees.push(check_worktree(
+            entry,
+            why,
+            stashes.as_deref(),
+            attributed,
+            Basis::Tip(tip_sha),
+            &mut f,
+            &mut u,
+        ));
+        if attributed {
+            unsaved_found |= !f.is_empty();
+            unsaved_unread |= !u.is_empty();
+            findings.extend(f);
+            unknowns.extend(u);
+        } else {
+            unattributed.extend(f.into_iter().chain(u));
+        }
+    }
+    for (branch, why) in branches {
+        let (mut f, mut u) = (Vec::new(), Vec::new());
+        let (commits, stash) = check_branch(
+            project,
+            &branch,
+            stashes.as_deref(),
+            tip_sha,
+            &mut f,
+            &mut u,
+        );
+        worktrees.push(json!({
+            "attributed": true, "path": null, "branch": branch, "head": null,
+            "matched_by": why, "uncommitted": null, "unlanded": commits, "stash": stash,
+        }));
+        unsaved_found |= !f.is_empty();
+        unsaved_unread |= !u.is_empty();
+        findings.extend(f);
+        unknowns.extend(u);
+    }
+    outside_every_worktree(cwd.as_deref(), cwd_at, &mut unknowns);
+
+    // A card of a session nobody registered may be the lane's after all.
+    let mut partial = false;
+    if let (Ok(cards), true) = (&cards, registry.is_ok()) {
+        for (held, active) in &cards.orphans {
+            let who = format!(
+                "card C-{} is held by a session no registry entry names",
+                held.card_id
+            );
+            let left = if *active && !reservation::lease_ended(held.lease_until, now) {
+                Some("its lease runs".into())
+            } else {
+                left_at(project, entries, held, stashes.as_deref(), tip_sha)
+            };
+            match left {
+                Some(what) => {
+                    partial = true;
+                    unknowns.push(format!("{who}: {what}"));
+                }
+                None => unattributed.push(format!("{who}: nothing of it is unsaved")),
+            }
+        }
+    }
+
+    let (screen, jobs) = check_screen(obs, now, &mut findings, &mut unknowns);
+    let open: Option<Vec<OpenCard>> = match &cards {
+        Ok(c) if !sessions.is_empty() => {
+            Some(c.open.iter().map(|(card, _)| card.clone()).collect())
+        }
+        _ => None,
+    };
+    let lane_state = crate::lane_state::classify_cards(&CardFacts {
+        cards: open.as_deref(),
+        partial,
+        unsaved: (!unsaved_unread).then_some(unsaved_found),
+        background_jobs: jobs,
+        session_live: extras.session_live,
+    });
+    let basis = tip
+        .ok()
+        .map(|(name, sha)| format!("commits not in {name} at {sha}; no fetch"));
+    let mut out = json!({
+        "flow": "next-flow",
+        "lane": lane,
+        "verdict": verdict_of(&findings, &unknowns),
+        "lane_state": lane_state,
+        "findings": findings,
+        "unknowns": unknowns,
+        "unattributed": unattributed,
+        "worktrees": worktrees,
+        "claims": claims,
+        "session_cwd": obs.session_cwd.as_ref().map(|c| json!({"source": c.source, "path": c.path})),
+        "screen": screen,
+        "unlanded_basis": basis,
+    });
+    if obs.claims.is_some() {
+        out["claims_observation_ignored"] = json!(true);
+    }
+    out
+}
+
+/// The GitHub-flow reading: the claims are the observation's, and a commit is saved once a
+/// remote-tracking ref holds it.
+fn check_github(
+    project: &Path,
+    lane: &str,
+    obs: &Observations,
+    now: i64,
+    claims_note: Option<&str>,
+    extras: &Extras,
+    entries: &[WorktreeEntry],
+) -> Value {
     let (mut findings, mut unknowns) = (Vec::new(), Vec::new());
 
     // (4) every open claim has a resume note.
@@ -541,14 +1289,7 @@ pub fn check_full(
     };
 
     // (1) the lane's worktrees, (2) their uncommitted, unpushed and stashed work.
-    // git lists real paths (`/private/var/…` on macOS), so a symlinked spelling is resolved.
-    let cwd_real = obs
-        .session_cwd
-        .as_ref()
-        // Spelled plain: git lists `C:/…` on Windows, and the verbatim `\\?\C:\…` that
-        // `canonicalize` answers there never starts with it (C-986).
-        .map(|c| crate::install::canonical_plain(&c.path).unwrap_or_else(|_| c.path.clone()));
-    let cwd = cwd_real.as_deref();
+    let (cwd, cwd_worktree) = session_folder(obs, entries);
     if obs.session_cwd.is_none() {
         unknowns.push("no session_cwd observation: the session's own folder unchecked".into());
     }
@@ -559,15 +1300,6 @@ pub fn check_full(
     // For the lane's state: unsaved work in the lane's own worktrees, `None` when a check
     // of one of them could not run.
     let (mut unsaved_found, mut unsaved_unread) = (false, stashes.is_none());
-    // Linked worktrees usually live inside the primary checkout, so the session folder belongs
-    // to the deepest worktree that contains it, not to every one.
-    let cwd_worktree = cwd.and_then(|c| {
-        entries
-            .iter()
-            .filter(|e| !e.bare && c.starts_with(&e.path))
-            .max_by_key(|e| e.path.components().count())
-            .map(|e| e.path.as_path())
-    });
     // The primary checkout is shared: lanes start there and work in linked worktrees, so its
     // changes belong to the person and the leader, not to a lane whose only tie to it is the
     // session folder (leader's first use, #2669 comment 6851881955). Its counts are reported
@@ -593,6 +1325,7 @@ pub fn check_full(
             why,
             stashes.as_deref(),
             attributed,
+            Basis::Remotes,
             &mut f,
             &mut u,
         ));
@@ -605,14 +1338,7 @@ pub fn check_full(
             unattributed.extend(f.into_iter().chain(u));
         }
     }
-    if let Some(c) = cwd {
-        if cwd_worktree.is_none() {
-            unknowns.push(format!(
-                "session_cwd {} is in no worktree of this repository",
-                c.display()
-            ));
-        }
-    }
+    outside_every_worktree(cwd.as_deref(), cwd_worktree, &mut unknowns);
     for n in &claimed {
         let has = entries
             .iter()
@@ -625,42 +1351,8 @@ pub fn check_full(
     }
 
     // (3) background jobs on the lane's screen.
-    let mut fresh_jobs = None;
-    let screen = match &obs.screen {
-        None => {
-            unknowns.push("no screen observation: background jobs unchecked".into());
-            Value::Null
-        }
-        Some(s) => {
-            match crate::forge::policy::parse_utc(&s.observed_at) {
-                None => unknowns.push(format!(
-                    "screen observed_at `{}` is not YYYY-MM-DDTHH:MM:SSZ",
-                    s.observed_at
-                )),
-                Some(at) if now - at > SCREEN_MAX_AGE_SECS || at > now => unknowns.push(format!(
-                    "screen observation is {} s old; the limit is {SCREEN_MAX_AGE_SECS} s",
-                    now - at
-                )),
-                Some(_) if s.background_jobs > 0 => {
-                    fresh_jobs = Some(s.background_jobs);
-                    findings.push(format!(
-                        "{} background job(s) still running on the lane's screen",
-                        s.background_jobs
-                    ));
-                }
-                Some(_) => fresh_jobs = Some(0),
-            }
-            json!({"source": s.source, "observed_at": s.observed_at, "background_jobs": s.background_jobs})
-        }
-    };
-
-    let verdict = if !findings.is_empty() {
-        "not_safe"
-    } else if !unknowns.is_empty() {
-        "unknown"
-    } else {
-        "safe"
-    };
+    let (screen, fresh_jobs) = check_screen(obs, now, &mut findings, &mut unknowns);
+    let verdict = verdict_of(&findings, &unknowns);
     let open_claims: Option<Vec<OpenClaim>> = obs.claims.as_ref().map(|c| c.items.clone());
     let lane_state = crate::lane_state::classify(&crate::lane_state::Facts {
         claims: open_claims.as_deref(),
@@ -675,7 +1367,7 @@ pub fn check_full(
         background_jobs: fresh_jobs,
         session_live: extras.session_live,
     });
-    Ok(json!({
+    json!({
         "lane": lane,
         "verdict": verdict,
         "lane_state": lane_state,
@@ -687,7 +1379,7 @@ pub fn check_full(
         "session_cwd": obs.session_cwd.as_ref().map(|c| json!({"source": c.source, "path": c.path})),
         "screen": screen,
         "unpushed_basis": "local remote-tracking refs; no fetch",
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -996,7 +1688,7 @@ branch=issue/{issue}-x head=0123456789abcdef0123456789abcdef01234567 uncommitted
         // The whole encoded query (audit #3023 N6): open threads, comments, the lane's token.
         assert_eq!(
             sent[0].1,
-            "https://api.github.com/search/issues?q=repo%3Aacme%2Fwidgets%20is%3Aopen%20in%3Acomments%20%22session%3Dagent-9%22&per_page=30"
+            "https://api.github.com/search/issues?q=repo%3Aacme%2Fwidgets%20is%3Aissue%20is%3Aopen%20in%3Acomments%20%22session%3Dagent-9%22&per_page=30"
         );
         assert_eq!(sent[1].1, format!("{API}/issues/7/comments?per_page=100"));
     }

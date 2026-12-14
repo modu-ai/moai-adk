@@ -35,6 +35,14 @@
 //! [`Pace::claude_place_only`] (SPEC-20261201-cargo-gc-prune) narrows a plan, and so its apply,
 //! to the worktrees directly in that folder.
 //!
+//! The landing's proof (SPEC-20261209-card-land-removes-card-worktree): under
+//! [`Pace::place_removal`] a worktree directly in that folder is judged for removal under the
+//! same guards as [`Pace::remove_place`] — but only when a pair of the closing card proves it
+//! kit-made (the same canonical path, HEAD attached to the reserved branch, no fixed slot, no
+//! link at the path). Any other worktree of the folder keeps `preserved_location` and gains the
+//! guidance reason `not_kit_made`. A fact that cannot be read keeps the worktree, as everywhere
+//! in this plan.
+//!
 //! What the plan does not check, against design §D5 and the WT-4 card row (audit FAIL
 //! 6811382861 B2). `worktree.gc.apply` (#2498) re-checks open files right before it deletes;
 //! claim leases still need the network and stay unchecked by both:
@@ -77,6 +85,11 @@ pub const DEFAULT_BUDGET_MS: u64 = 120_000;
 pub struct Facts {
     pub primary: bool,
     pub preserved_location: bool,
+    /// A direct child of the place that is no fixed slot, planned under [`Pace::place_removal`],
+    /// that no pair of the closing card proves kit-made (SPEC-20261209-card-land-removes-card-
+    /// worktree REQ-6): it keeps `preserved_location` and gains `not_kit_made`, which tells the
+    /// reader of the list why it is not a removal candidate. Guidance, not a guard.
+    pub unproven_place: bool,
     pub current_directory: bool,
     pub locked: bool,
     pub prunable: bool,
@@ -144,6 +157,7 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
     for (hit, why) in [
         (f.primary, "primary"),
         (f.preserved_location, "preserved_location"),
+        (f.unproven_place, "not_kit_made"),
         (f.current_directory, "current_directory"),
         (f.locked, "locked"),
         (f.prunable, "prunable"),
@@ -1478,6 +1492,13 @@ pub struct Pace {
     /// and `worktree-remove-apply` turn it on, so `worktree-gc-plan`/`-apply`, `card land`,
     /// `optimize` and `hygiene` stay as before.
     pub remove_place: bool,
+    /// SPEC-20261209-card-land-removes-card-worktree (D-3): pairs of a worktree path and the
+    /// branch a reservation row of the closing card names for it. A direct child of the primary
+    /// checkout's `.claude/worktrees/` that is no fixed slot and matches a pair (the same
+    /// canonical path, HEAD attached to that branch) is proven kit-made and planned for removal
+    /// under the guards of [`Pace::remove_place`]; every other worktree is planned as before.
+    /// `None` by default: only the landing cleanup of a closing card sets it.
+    pub place_removal: Option<Vec<(PathBuf, String)>>,
 }
 
 /// The home worktree folder and the Go generation's folder (#2811), each as written and as
@@ -1912,6 +1933,15 @@ pub fn plan_settled(
         .iter()
         .map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
         .collect();
+    // SPEC-20261209-card-land-removes-card-worktree REQ-2: the pairs of [`Pace::place_removal`]
+    // as canonical paths. A path that cannot be resolved proves nothing, so its pair is dropped
+    // (fail closed).
+    let proven_pairs: Vec<(PathBuf, &str)> = pace
+        .place_removal
+        .iter()
+        .flatten()
+        .filter_map(|(p, branch)| Some((fs::canonicalize(p).ok()?, branch.as_str())))
+        .collect();
     for (want, given) in only.iter().zip(&pace.only) {
         let listed = entries
             .iter()
@@ -1948,11 +1978,28 @@ pub fn plan_settled(
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(crate::worktree_slot::is_slot);
+        // SPEC-20261209-card-land-removes-card-worktree REQ-2, D-2: kit-made is proven by the
+        // closing card's reservation row alone: its last path element is a real folder (no link),
+        // git lists it with HEAD attached to a branch (a detached HEAD has none), and a pair of
+        // [`Pace::place_removal`] names its canonical path and exactly that branch. The trim plan
+        // never takes this road (the two modes never come together). That the worktree is a
+        // direct child of the place and no fixed slot (so never the primary) is `place` below.
+        let kit_proven = !pace.trim_place
+            && fs::symlink_metadata(&e.path).is_ok_and(|m| !m.file_type().is_symlink())
+            && e.branch.as_deref().is_some_and(|attached| {
+                proven_pairs
+                    .iter()
+                    .any(|(pair_path, reserved)| *pair_path == path && *reserved == attached)
+            });
         // REQ-1, D-3: only a direct child of the primary's `.claude/worktrees/` that is no slot.
         // The removal preview (SPEC-20261201-worktree-remove-confirm) shares the geometry: its
         // candidates are the same direct children, judged for the whole worktree, not the build
-        // folders ([`Pace::remove_place`]).
-        let place = (pace.trim_place || pace.remove_place) && location == "claude" && !fixed_slot;
+        // folders ([`Pace::remove_place`]). A kit-proven worktree is judged the same way, and no
+        // other worktree of the place is: an unproven one keeps `preserved_location`.
+        let place = (pace.trim_place || pace.remove_place || kit_proven)
+            && location == "claude"
+            && !fixed_slot;
+        let whole_removal = place && (pace.remove_place || kit_proven);
         let build = if place {
             build_folders(&path)
         } else {
@@ -1973,6 +2020,12 @@ pub fn plan_settled(
                 || location == "codex"
                 || has_folders_before_a_child(&path, &[".moai", "worktrees", "projects"])
                 || (!place && has_folders_before_a_child(&path, &[".claude", "worktrees"])),
+            // REQ-6, D-8: under a landing's pairs, a direct non-slot child of the place that no
+            // pair proves says so beside `preserved_location`.
+            unproven_place: pace.place_removal.is_some()
+                && !place
+                && location == "claude"
+                && !fixed_slot,
             current_directory: cwd.as_ref().is_some_and(|c| c.starts_with(&path)) && i != 0,
             locked: e.locked,
             prunable: e.prunable,
@@ -1996,7 +2049,7 @@ pub fn plan_settled(
             fixed_slot,
             settled: i != 0 && settled_paths.contains(&path),
             build_only: pace.trim_place && place,
-            removable: pace.remove_place && place,
+            removable: whole_removal,
             ..Default::default()
         };
         let mut merged_by: Option<&str> = None;
@@ -2044,8 +2097,10 @@ pub fn plan_settled(
                 // A removable entry's census is a decision input ([`decide`]'s tail), so it is
                 // read like any linked worktree's, not only as a change-age input.
                 // SPEC-20261211-worktree-remove-disposable-ignored REQ-1: only a removable entry
-                // that is an ancestor of the tip may lose its disposable ignored files.
-                let disposable = f.removable && merged_by == Some("ancestor");
+                // that is an ancestor of the tip may lose its disposable ignored files, and only
+                // in the removal preview: a landing removes too, and there a listed file stays a
+                // user's ignored file (SPEC-20261209-card-land-removes-card-worktree REQ-3).
+                let disposable = pace.remove_place && f.removable && merged_by == Some("ancestor");
                 let split = if disposable {
                     disposable_split(
                         &path,
@@ -2501,7 +2556,7 @@ pub(crate) fn busy_now(wt: &Path, removing: bool, primary: Option<&Path>) -> Opt
             return Some("install_folder");
         }
         // The same split the plan used (#2879 D2): only safe ignored files may go with it.
-        return removal_file_refusal(wt, primary, None, None, &[]);
+        return removal_file_refusal(wt, primary, None, None, &[], false);
     }
     None
 }
@@ -2519,12 +2574,16 @@ fn removal_file_refusal(
     tip: Option<&str>,
     reports: Option<&Path>,
     planned: &[String],
+    removal_preview: bool,
 ) -> Option<&'static str> {
     let (_, preserved) = split_target(&wt.join("target"));
     // SPEC-20261211-worktree-remove-disposable-ignored REQ-5: the disposable table applies
-    // again, with the plan's own conditions — a plan that named evidence moves read every kept
-    // entry as evidence, so it used none, and the worktree is still an ancestor of the tip.
-    let disposable = planned.is_empty()
+    // again, with the plan's own conditions — the apply is the removal preview's (a landing
+    // apply never takes the table, as its plan never does), a plan that named evidence moves read
+    // every kept entry as evidence, so it used none, and the worktree is still an ancestor of the
+    // tip.
+    let disposable = removal_preview
+        && planned.is_empty()
         && primary.zip(tip).is_some_and(|(p, t)| {
             git_out(wt, &["rev-parse", "HEAD"])
                 .is_some_and(|head| merged(p, head.trim(), t) == Some(true))
@@ -2584,13 +2643,14 @@ fn recheck_entry(
     tip: Option<&str>,
     reports: Option<&Path>,
     planned: &[String],
+    removal_preview: bool,
 ) -> Option<&'static str> {
     if action != "remove" {
         return busy_now(wt, false, Some(primary));
     }
     busy_now(wt, false, Some(primary))
         .or_else(|| has_install_dir(wt).then_some("install_folder"))
-        .or_else(|| removal_file_refusal(wt, Some(primary), tip, reports, planned))
+        .or_else(|| removal_file_refusal(wt, Some(primary), tip, reports, planned, removal_preview))
 }
 
 /// The ledger and nesting facts the plan read, read again right before `apply` acts on `wt`
@@ -2694,6 +2754,7 @@ fn act_on(
     home: Option<&Path>,
     tip: Option<&str>,
     reports: Option<&Path>,
+    pace: &Pace,
 ) -> std::result::Result<&'static str, String> {
     let wt =
         fs::canonicalize(primary.join(shown_path)).unwrap_or_else(|_| primary.join(shown_path));
@@ -2713,7 +2774,17 @@ fn act_on(
                 .then(|| recheck_branch_claim(&wt, top, primary, home))
                 .flatten()
         })
-        .or_else(|| recheck_entry(&wt, action, primary, tip, reports, &planned))
+        .or_else(|| {
+            recheck_entry(
+                &wt,
+                action,
+                primary,
+                tip,
+                reports,
+                &planned,
+                pace.remove_place,
+            )
+        })
     {
         Err(format!("refused: {why}"))
     } else if action == "trim" {
@@ -2773,9 +2844,10 @@ fn act_on(
 /// Who may run it: the `worktree-gc-apply` command is a user-confirmed step the leader takes on
 /// the user's own machine. `card land` also reaches it, through [`crate::worktree_cleanup`], with
 /// no confirmation step of its own: once a landing closes a card, its merged, clean worktrees
-/// outside `.claude/worktrees/` are removed by this function on the digest of the plan just read
-/// (`git worktree remove` without `--force`; the branch stays). The `cleanup` key of the landing
-/// answer reports what it did.
+/// outside `.claude/worktrees/`, and those directly in it that a reservation row of the card
+/// proves kit-made ([`Pace::place_removal`]), are removed by this function on the digest of the
+/// plan just read (`git worktree remove` without `--force`; the branch stays). The `cleanup` key
+/// of the landing answer reports what it did.
 #[allow(clippy::too_many_arguments)]
 pub fn apply(
     project: &Path,
@@ -2919,6 +2991,7 @@ pub fn apply_settled(
             home,
             tip.as_deref(),
             reports.as_deref(),
+            pace,
         );
         let (status, detail) = match outcome {
             Ok(s) => (s, Value::Null),
@@ -3847,13 +3920,16 @@ mod tests {
         // `apply` asks through `recheck_entry`: a `remove` entry refuses, a `trim` entry does not.
         // A `None` classifier context keeps the refusal whatever the files are (fail closed).
         assert_eq!(
-            recheck_entry(&wt, "remove", &primary, None, None, &[]),
+            recheck_entry(&wt, "remove", &primary, None, None, &[], false),
             Some("files_outside_build_output")
         );
-        assert_eq!(recheck_entry(&wt, "trim", &primary, None, None, &[]), None);
+        assert_eq!(
+            recheck_entry(&wt, "trim", &primary, None, None, &[], false),
+            None
+        );
         fs::remove_file(wt.join("scratch.txt")).unwrap();
         assert_eq!(
-            recheck_entry(&wt, "remove", &primary, None, None, &[]),
+            recheck_entry(&wt, "remove", &primary, None, None, &[], false),
             None
         );
 
@@ -3902,8 +3978,9 @@ mod tests {
             &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
         );
         let tip = Some("main");
-        let recheck =
-            |tip, planned: &[String]| recheck_entry(&wt, "remove", &primary, tip, None, planned);
+        let recheck = |tip, planned: &[String]| {
+            recheck_entry(&wt, "remove", &primary, tip, None, planned, true)
+        };
 
         fs::write(wt.join("CLAUDE.local.md"), "mine\n").unwrap();
         assert_eq!(
@@ -3949,6 +4026,61 @@ mod tests {
             Some("files_outside_build_output"),
             "a worktree that is not an ancestor of the tip"
         );
+    }
+
+    /// SPEC-20261209-card-land-removes-card-worktree REQ-3, REQ-7: the re-check right before a
+    /// removal of a landing apply never takes the disposable table, so a listed file that
+    /// appeared after the plan refuses the entry; the same entry under the removal preview's pace
+    /// is the control that the file is one the table names.
+    #[cfg(unix)]
+    #[test]
+    fn a_landing_recheck_never_applies_the_disposable_table() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(primary.join(".gitignore"), "CLAUDE.local.md\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let wt = base.join("wt");
+        gc_git(
+            &primary,
+            &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
+        );
+        fs::write(wt.join("CLAUDE.local.md"), "mine\n").unwrap();
+        let worktrees = vec![primary.clone(), wt.clone()];
+        let path = wt.to_string_lossy().to_string();
+        let entry = json!({"path": path, "action": "remove", "trim_paths": []});
+        let act = |pace: &Pace| {
+            act_on(
+                &entry,
+                "remove",
+                &path,
+                &primary,
+                &primary,
+                &worktrees,
+                None,
+                Some("main"),
+                None,
+                pace,
+            )
+        };
+
+        assert_eq!(
+            act(&Pace::default()),
+            Err("refused: files_outside_build_output".to_string())
+        );
+        assert!(
+            wt.join("CLAUDE.local.md").is_file(),
+            "a refused entry leaves the file"
+        );
+        let preview = Pace {
+            remove_place: true,
+            ..Pace::default()
+        };
+        assert_eq!(act(&preview), Ok("removed"));
     }
 
     /// The empty table of [`use_empty_table`] is the holding thread's own: another thread of the
@@ -4005,7 +4137,8 @@ mod tests {
                 &worktrees,
                 None,
                 None,
-                None
+                None,
+                &Pace::default(),
             ),
             Err("refused: files_outside_build_output".to_string())
         );
@@ -4023,7 +4156,8 @@ mod tests {
                 &worktrees,
                 None,
                 None,
-                None
+                None,
+                &Pace::default(),
             ),
             Ok("trimmed")
         );
@@ -4041,7 +4175,8 @@ mod tests {
                 &worktrees,
                 None,
                 None,
-                None
+                None,
+                &Pace::default(),
             ),
             Err("not a linked worktree of this repository".to_string())
         );
@@ -4087,6 +4222,7 @@ mod tests {
                 None,
                 None,
                 None,
+                &Pace::default(),
             )
         };
 
@@ -4195,7 +4331,8 @@ mod tests {
                 &worktrees,
                 Some(&ledger_home),
                 None,
-                None
+                None,
+                &Pace::default(),
             ),
             Err("refused: live_claim".to_string())
         );
@@ -4266,6 +4403,7 @@ mod tests {
             Some(home),
             None,
             None,
+            &Pace::default(),
         )
     }
 

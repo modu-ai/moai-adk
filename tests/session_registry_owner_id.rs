@@ -275,13 +275,18 @@ fn registrar(fx: &Fixture) -> Command {
 /// `session-register <repo> <args> --now T0` run in the clone as the host session `session`
 /// (none: the host gave no id).
 fn reg(fx: &Fixture, session: Option<&str>, args: &[&str]) -> Output {
+    reg_in(fx, &fx.repo, session, args)
+}
+
+/// [`reg`] run in the folder `cwd`.
+fn reg_in(fx: &Fixture, cwd: &std::path::Path, session: Option<&str>, args: &[&str]) -> Output {
     let repo = fx.repo.to_str().unwrap();
     let mut cmd = registrar(fx);
     cmd.arg("session-register")
         .arg(repo)
         .args(args)
         .args(["--now", T0])
-        .current_dir(&fx.repo);
+        .current_dir(cwd);
     if let Some(s) = session {
         cmd.env("CLAUDE_CODE_SESSION_ID", s);
     }
@@ -584,9 +589,13 @@ fn ac1_a_renewal_with_the_instance_keeps_the_entry_in_its_file() {
     assert_eq!(fx.files(), sorted(&[&sfile(1)]));
     assert_eq!(fx.read(&sfile(1))["session"], sid(1).as_str());
 
-    // From another session: the same file, the stored session, no file of the caller's.
-    let renewed = ok(&reg(
+    // From another session that has no proof of being the lane's own restarted session (it runs
+    // in a folder that is no git worktree): the same file, the stored session, no file of the
+    // caller's. With the proof the entry follows its lane
+    // (SPEC-20261213-lane-renewal-follows-host-session; `tests/session_id_source.rs`).
+    let renewed = ok(&reg_in(
         &fx,
+        fx.home.path(),
         Some(&sid(2)),
         &["--name", "agent-1", "--instance", &instance],
     ));

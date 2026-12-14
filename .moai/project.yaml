@@ -4,7 +4,7 @@
   "purpose": "MoAI ADK v4: Rust online-first development kit with one common MoAI skill for Claude Code",
   "tools": [
     "Rust",
-    "Python"
+    "TypeScript"
   ],
   "development_methods": [
     "TDD",
@@ -18,12 +18,10 @@
     "manifests": [
       "Cargo.toml",
       "docs-site/package.json",
-      "docs-site/tsconfig.json",
-      "experiments/rc-cli/Cargo.toml"
+      "docs-site/tsconfig.json"
     ],
     "languages": [
       "javascript",
-      "python",
       "rust",
       "typescript"
     ],
@@ -41,7 +39,8 @@
     "flow": "next-flow",
     "integration_branch": "NeXT",
     "full_set_every": 12,
-    "card_check": "actions"
+    "card_check": "actions",
+    "land_gate": "local"
   },
   "remote_copy": true,
   "decisions": [

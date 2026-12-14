@@ -2885,6 +2885,13 @@ fn update_command_core(
         if let Some(v) = execution_link_version(home) {
             out["installed_version"] = json!(v);
         }
+        // SPEC-20261213-fresh-home-marker REQ-7: only a HOME whose ledger registration is
+        // refused over entries this version does not write shows `home_not_ready`, for the
+        // installers to print; it sits outside the plan and its digest.
+        let foreign = !crate::home_install::foreign_names(home).0.is_empty();
+        if let Some(why) = crate::home_install::registration_blocked(home).filter(|_| foreign) {
+            out["home_not_ready"] = json!(why);
+        }
         // #2871 I2 S3: only a HOME with legacy key files has a `keys` part.
         if !layer.keys.rows.is_empty() {
             out["keys"] = layer.keys.to_json();
@@ -3596,15 +3603,21 @@ pub fn model_step_opens(scripted: bool, terminal: bool, wrote: bool, models_save
     !scripted && terminal && (wrote || !models_saved)
 }
 
-/// Whether the user launcher settings under `home` save at least one model setting
-/// (`launcher.models` is a non-empty object). A file that cannot be read, or whose `models` is
+/// Whether the user launcher settings under `home` are done for the model step: at least one
+/// model setting is saved (`launcher.models` is a non-empty object) and, when the Claude Code
+/// host is installed, the permission mode is answered (`launcher.role_access` is present;
+/// SPEC-20261211-first-run-choices REQ-8). A file that cannot be read, or whose `models` is
 /// not an object, counts as saved: a run with nothing to apply then does not force the step
 /// open over it and says nothing about the damage. It reads the file and never writes it.
 pub fn models_saved(home: &Path) -> bool {
     match crate::model_effort_questions::read_launcher(&crate::update_models::settings_path(home)) {
         Ok(launcher) => match launcher.get("models") {
             None => false,
-            Some(serde_json::Value::Object(models)) => !models.is_empty(),
+            Some(serde_json::Value::Object(models)) if models.is_empty() => false,
+            Some(serde_json::Value::Object(_)) => {
+                !(crate::model_effort_questions::access_unanswered(&launcher)
+                    && crate::update_models::installed_tools(home).contains(&"claude"))
+            }
             Some(_) => true,
         },
         Err(_) => true,

@@ -341,10 +341,34 @@ function Write-UpdateFailed($Answer) {
 # is for an install with nothing left to do (SPEC-20261208-star-notice REQ-4).
 $script:NoticeHold = $false
 
+# What the last preview says keeps the card ledger from being registered in this HOME, if
+# anything (SPEC-20261213-fresh-home-marker REQ-8); Main prints it once, near the end.
+$script:HomeNotReady = ""
+
 # A preview or an applied answer that still names a conflict or a folder it could not take.
 function Set-NoticeHold($Result) {
     $text = ($Result | ConvertTo-Json -Depth 30 -Compress)
     if ($text -match '"action":"conflict"' -or $text -match '"status":"conflict"' -or $text -match '"preflight":"blocked"') { $script:NoticeHold = $true }
+}
+
+# A blocked host is not "up to date" (SPEC-20261213-install-blocked-second-branch REQ-3, REQ-4):
+# when the preview names one, this names what is blocked, why, and the exact command that
+# finishes it, never a success line, and returns $true; otherwise it prints nothing and
+# returns $false.
+function Write-BlockedHost([string]$Cli, $Result) {
+    $text = ($Result | ConvertTo-Json -Depth 30 -Compress)
+    if ($text -notmatch '"preflight":"blocked"') { return $false }
+    Print-Error "Your MoAI skill folder belongs to an earlier (Go-era) installation; moai update left that host blocked and wrote nothing there."
+    if ($text -match '"blocked_reason":"([^"]*)"') { Write-Host "  reason: $($Matches[1])" }
+    $token = ""
+    if ($text -match '"apply_flag":"--confirm-backup-replace ([^"]*)"') { $token = $Matches[1] }
+    $digest = [string]$Result.plan_digest
+    if ($token -and $digest -match '^sha256:[0-9a-f]{64}$') {
+        Print-Info "To finish this host yourself, run:"
+        Write-Host "  & `"$Cli`" update --confirm $digest --confirm-backup-replace $token"
+        Write-Host "  (the old folder moves to a dated backup under ~/.moai/backups first; nothing is deleted)"
+    }
+    return $true
 }
 
 # Installs the skill and the agents into the hosts found, through the product's preview and
@@ -361,6 +385,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
     if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
     $result = $preview.Json.result
     Set-NoticeHold $result
+    $script:HomeNotReady = [string]$result.home_not_ready
     # The preview's home clean-up step (SPEC-20261207-v3-stop-and-update-aside REQ-14): a Go
     # generation home state folder is moved to a dated backup by `--confirm-home <token>`, and
     # `moai update` writes nothing else until that is done.
@@ -371,6 +396,7 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         $homeBackup = [string]$result.home.backup_root
     }
     if ($result.nothing_to_apply -eq $true -and -not $homeToken) {
+        if (Write-BlockedHost $Cli $result) { return $false }
         Print-Success "The MoAI skill and agents are already installed and up to date"
         return $true
     }
@@ -422,7 +448,9 @@ function Install-Skill([string]$Cli, [string]$Folder, $Hosts, [bool]$Yes) {
         $preview = Invoke-Update $Cli $Folder @("--json")
         if ($preview.Code -ne 0 -or -not $preview.Json -or $preview.Json.ok -ne $true) { Write-UpdateFailed $preview; return $false }
         Set-NoticeHold $preview.Json.result
+        $script:HomeNotReady = [string]$preview.Json.result.home_not_ready
         if ($preview.Json.result.nothing_to_apply -eq $true) {
+            if (Write-BlockedHost $Cli $preview.Json.result) { return $false }
             Print-Success "The MoAI skill and agents are already installed and up to date"
             return $true
         }
@@ -844,6 +872,10 @@ function Main {
         }
     }
     Write-Host ""
+    if ($script:HomeNotReady) {
+        Print-Warning $script:HomeNotReady
+        Write-Host ""
+    }
     Ask-Participation $cli $Language $Yes
     # The notice only for a finished install with nothing left to do at a terminal: the skill and
     # agents are installed or up to date and the output is not redirected (REQ-2, REQ-4, REQ-5).
