@@ -1148,6 +1148,29 @@ pub fn register(
     register_with(project, name, instance, lease_secs, mode, now, false)
 }
 
+/// The file a leader registration leaves in the project's ledger folder under HOME, shared by
+/// every clone of one profile id. A release does not remove it: `spec approve` reads it as
+/// proof that the project has used a leader.
+pub(crate) const LEADER_MARK_FILE: &str = "leader-registered";
+
+/// Leaves [`LEADER_MARK_FILE`] for the project at `project`; a project with no profile id has
+/// no folder to mark, and a mark that is already there is fine. A HOME the ledger does not
+/// write into is not written into here either.
+fn mark_leader_registered(project: &Path) -> Result<(), String> {
+    let root = worktree_of(project).map_or_else(|| project.to_path_buf(), PathBuf::from);
+    let Some(id) = crate::project_id::read(&root)? else {
+        return Ok(());
+    };
+    let home = crate::ledger::command::resolve_home(None)?;
+    crate::ledger::open::check_ready(&home, &id)?;
+    crate::ledger::folders::create_chain(&home, &id)?;
+    let mark = crate::ledger::location::project_dir(&home, &id)?.join(LEADER_MARK_FILE);
+    match crate::apply::publish_exclusive(&mark, b"") {
+        Err(e) if fs::symlink_metadata(&mark).is_err() => Err(e.to_string()),
+        _ => Ok(()),
+    }
+}
+
 /// The worktrees that the `held` reservations of `sessions` record in the card ledger of the
 /// project at `project`; none when the project has no ledger. `Err` when that cannot be told: a
 /// profile that gives no project id, no HOME, or a ledger that is there and cannot be read.
@@ -1913,6 +1936,10 @@ pub fn register_with(
             file.display()
         ));
     }
+    // A mark that cannot be left never stops the registration; the answer says so.
+    let unmarked = (entry["mode"] == "leader")
+        .then(|| mark_leader_registered(project).err())
+        .flatten();
     // Written first, removed second: a failure here leaves the new entry in place, and the error
     // names the file that stayed.
     for old in &replaced {
@@ -1942,6 +1969,11 @@ pub fn register_with(
     });
     if let Some(m) = mode.or(live_leader.then_some("leader")) {
         out["mode"] = json!(m);
+    }
+    if let Some(why) = unmarked {
+        out["warning"] = json!(format!(
+            "registered, but the lasting leader mark under HOME was not written: {why}"
+        ));
     }
     Ok(out)
 }

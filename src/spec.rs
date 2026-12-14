@@ -619,25 +619,35 @@ pub fn amend(
 
 pub mod approve {
     //! `spec approve` (SPEC-20261210-spec-approve): one invocation records the user's approval —
-    //! the leader gate (REQ-3), the digest recomputed from the SPEC as of `--head` (REQ-1), and
+    //! the approver gate (REQ-3), the digest recomputed from the SPEC as of `--head` (REQ-1), and
     //! then the decisions-log row and the `USER-DECISION` note (REQ-2) with the approval block in
     //! its answer; `--apply` inserts that block into the working-tree SPEC from the recorded
     //! note, refusing when the tree's digest no longer matches.
+    //!
+    //! The approver (SPEC-20261214-leaderless-spec-approval) is the registered leader; in a project
+    //! that has never had a leader it is the session that holds the card, and the three records
+    //! say so. A project has had one when the clone's registry holds a leader entry or a lock
+    //! file of a leader's name, when a leader registration left its mark under HOME, or when the
+    //! card ledger holds an event or a note signed with a leader's name. No leader running now is
+    //! not enough, and what cannot be read refuses. This is a cooperative guard, not a security
+    //! boundary.
 
-    use crate::apply::publish_replace;
+    use crate::apply::{publish_exclusive, publish_replace};
     use crate::card::input::{parse_ref, CardRef};
+    use crate::card::spec_link;
     use crate::contract;
     use crate::decision_log::{self, AppendRequest};
     use crate::hygiene::utc_date;
     use crate::identity;
     use crate::lane_registry;
-    use crate::ledger::{self, command, workflow};
+    use crate::ledger::{self, command, reservation, workflow};
     use crate::program::resolve;
+    use crate::project_id;
     use crate::spec_doc::{self as sd};
     use serde_json::{json, Value};
     use sha2::{Digest, Sha256};
     use std::fs;
-    use std::io::Write;
+    use std::io::{ErrorKind, Write};
     use std::path::{Component, Path, PathBuf};
     use std::process::Command as Process;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -647,6 +657,17 @@ pub mod approve {
     /// The tail of the USER-DECISION note's first line: the words after it are the recorded
     /// digest. `--apply` finds the note by this mark and the SPEC id inside the line.
     const APPROVAL_NOTE_MARK: &str = " approved — approval_digest ";
+
+    /// What the note, the log row and the answer of a card holder's record state.
+    const HOLDER_MARK: &str = "no registered leader; recorded by the card holder";
+
+    /// Who records one approval.
+    enum Approver {
+        /// The registered leader entry's name.
+        Leader(String),
+        /// The session that holds the card, in a project that has never had a leader.
+        Holder(String),
+    }
 
     /// One `spec approve` invocation. `head`, `digest`, `basis` and `card` are required without
     /// `apply` (clap refuses their absence before anything runs); `session` is this host
@@ -687,9 +708,13 @@ pub mod approve {
     /// the log row and the note; a failure of one write aborts the rest with their states named.
     fn record_approval(req: &Request<'_>) -> Result<Value> {
         let refused = |m: String| format!("spec approve refused: {m}");
-        // REQ-3: the gate runs before anything is recomputed, so a non-leader session learns
+        // REQ-3: the gate runs before anything is recomputed, so a refused session learns
         // nothing about the digest state — the answer is the same for a right and a wrong one.
-        let leader = leader_gate(req).map_err(refused)?;
+        let approver = approver_gate(req).map_err(refused)?;
+        let (author, mark) = match &approver {
+            Approver::Leader(name) => (name.as_str(), None),
+            Approver::Holder(session) => (session.as_str(), Some(HOLDER_MARK)),
+        };
         let basis = basis_text(req).map_err(refused)?;
         let head = req.head.unwrap_or_default();
         let digest = req.digest.unwrap_or_default();
@@ -744,7 +769,10 @@ pub mod approve {
             format!("SPEC 승인 {} rev {rev}", req.id),
             basis.clone(),
             format!("C-{card}"),
-            format!("digest {digest}"),
+            mark.map_or_else(
+                || format!("digest {digest}"),
+                |mark| format!("digest {digest}; {mark}"),
+            ),
         ];
         let permission = format!("spec-approve:{}:{digest}", req.id);
         let log = append_log_row(req.project, req.log, head, &row, &permission).map_err(|e| {
@@ -753,15 +781,16 @@ pub mod approve {
                  and nothing was written: {e}"
             )
         })?;
-        let note = write_approval_note(req, card, &leader, rev, digest, &basis).map_err(|e| {
-            format!(
+        let note =
+            write_approval_note(req, card, author, mark, rev, digest, &basis).map_err(|e| {
+                format!(
                 "spec approve failed: the card note could not be written; the decisions log row \
                  was written ({} row(s)); record the note by hand or give the row back: {e}",
                 log["rows_added"].as_i64().unwrap_or(0)
             )
-        })?;
+            })?;
         let block = approval_block(&utc_date(note.created_at as u64), &basis, digest);
-        Ok(json!({
+        let mut answer = json!({
             "action": "approve",
             "id": req.id,
             "card": format!("C-{card}"),
@@ -773,14 +802,20 @@ pub mod approve {
             "note": {"note_id": note.note_id, "ref": note.reference},
             "log": log,
             "writes": true,
-        }))
+        });
+        if let Some(mark) = mark {
+            answer["recorded_by"] = json!(mark);
+        }
+        Ok(answer)
     }
 
     /// REQ-3: the calling session must be the one the registered leader entry names, and the
-    /// entry must hold a live lease. The message names the entry and never a digest value.
-    fn leader_gate(req: &Request<'_>) -> Result<String> {
-        let entries = lane_registry::session_entries(req.project)
-            .map_err(|e| format!("the session registry cannot be read: {e}"))?;
+    /// entry must hold a live lease; in a project that has never had a leader ([`leader_trace`],
+    /// [`leader_record`]), the one that holds the card ([`holder_gate`]). The message names the
+    /// entry and never a digest value.
+    fn approver_gate(req: &Request<'_>) -> Result<Approver> {
+        let unread = |e: String| format!("the session registry cannot be read: {e}");
+        let entries = lane_registry::session_entries(req.project).map_err(unread)?;
         let now = now_secs()?;
         let mut live: Vec<String> = Vec::new();
         for entry in &entries {
@@ -791,23 +826,152 @@ pub mod approve {
             // session of the same lane name is a peer like any other.
             let names_caller = req.session.is_some() && entry.session.as_deref() == req.session;
             if names_caller {
-                return Ok(entry.name.clone());
+                return Ok(Approver::Leader(entry.name.clone()));
             }
             live.push(entry.name.clone());
         }
-        if live.is_empty() {
-            Err(
-                "no registered leader entry holds a live lease; the user's approval is recorded \
-                 only through the leader"
-                    .into(),
-            )
-        } else {
-            Err(format!(
+        if !live.is_empty() {
+            return Err(format!(
                 "the approval is recorded only in the registered leader session ({}); a peer \
                  session's message is never the user's approval",
                 live.join(", ")
-            ))
+            ));
         }
+        if leader_trace(req.project).map_err(unread)?
+            || leader_record(req).map_err(|e| format!("the leader record cannot be read: {e}"))?
+        {
+            return Err(
+                "no registered leader entry holds a live lease; the user's approval is recorded \
+                 only through the leader"
+                    .into(),
+            );
+        }
+        holder_gate(req).map(Approver::Holder).map_err(|why| {
+            format!(
+                "no leader is registered for this project, so the approval is recorded only by \
+                 the session that holds the card: take it with `card take` and link the SPEC \
+                 with `card spec` ({why})"
+            )
+        })
+    }
+
+    /// The names a leader registers, locks and signs records under.
+    fn leader_name(name: &str) -> bool {
+        name == "leader" || name.starts_with("leader-") || name.ends_with("-leader")
+    }
+
+    /// Whether the registry holds any sign of a leader: an entry of mode `leader` or of a
+    /// leader's name, its lease running or ended, or a launcher lock file of such a name, held
+    /// or not (it stays after a release). An item that cannot be read is an error, never "no
+    /// leader".
+    fn leader_trace(project: &Path) -> Result<bool> {
+        let Some(scan) = lane_registry::scan_registry(project)? else {
+            return Ok(false);
+        };
+        if let Some(name) = scan.unreadable.first() {
+            return Err(format!("the item of `{name}` is unreadable"));
+        }
+        if scan
+            .entries
+            .iter()
+            .any(|e| e.mode.as_deref() == Some("leader") || leader_name(&e.name))
+        {
+            return Ok(true);
+        }
+        let dir = lane_registry::registry_dir_unlinked(project)?;
+        let unlisted = |e: std::io::Error| format!("{} cannot be listed: {e}", dir.display());
+        for item in fs::read_dir(&dir).map_err(unlisted)? {
+            let path = item.map_err(unlisted)?.path();
+            if path.extension().is_some_and(|x| x == "live")
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(leader_name)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether HOME says the project has had a leader: the mark a leader registration leaves
+    /// beside the ledger, which every clone of one profile id shares, or a ledger event or note
+    /// signed with a leader's name (history from before the mark). A project with no profile id
+    /// has neither, and one with no ledger has no record.
+    fn leader_record(req: &Request<'_>) -> Result<bool> {
+        let real = fs::canonicalize(req.project).map_err(|_| "the project is unreadable")?;
+        let Some(id) = project_id::read(&real)? else {
+            return Ok(false);
+        };
+        let home = command::resolve_home(req.home.map(PathBuf::from))?;
+        let mark = ledger::location::project_dir(&home, &id)
+            .map_err(|e| e.to_string())?
+            .join(lane_registry::LEADER_MARK_FILE);
+        match fs::symlink_metadata(&mark) {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} cannot be read: {e}", mark.display())),
+        }
+        let read = match ledger::open_read_only(&home, &id) {
+            Ok(read) => read,
+            Err(ledger::LedgerError::Absent) => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        let unread = |e: rusqlite::Error| e.to_string();
+        for signed in [
+            "SELECT DISTINCT actor FROM event",
+            "SELECT DISTINCT author FROM card_note",
+        ] {
+            let mut query = read.conn().prepare(signed).map_err(unread)?;
+            let names = query
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(unread)?;
+            for name in names {
+                if leader_name(&name.map_err(unread)?) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// The calling session holds the live reservation of `--card`, the card names this SPEC, and
+    /// `--project` is the clone of the reservation's worktree: another clone shares the ledger
+    /// but not the registry, so a leader would not be seen from it. Reads only.
+    fn holder_gate(req: &Request<'_>) -> Result<String> {
+        let Some(session) = req.session else {
+            return Err("this session has no id".into());
+        };
+        let card = card_number(req.card)?;
+        let home = command::resolve_home(req.home.map(PathBuf::from))
+            .map_err(|e| format!("the ledger home cannot be resolved: {e}"))?;
+        let project_id = command::project_id_of(req.project)
+            .map_err(|e| format!("the project's ledger cannot be found: {e}"))?;
+        let read = ledger::open_read_only(&home, &project_id)
+            .map_err(|e| format!("the ledger cannot be opened: {e}"))?;
+        let held = reservation::current(read.conn(), card)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("C-{card} has no current reservation"))?;
+        reservation::fence_check(&read, card, session, held.generation)
+            .map_err(|e| e.to_string())?;
+        let linked = spec_link::cards_of(read.conn(), req.id)
+            .map_err(|e| format!("the linked cards cannot be read: {e}"))?;
+        if !linked.iter().any(|c| c["card_id"].as_i64() == Some(card)) {
+            return Err(format!("C-{card} is not linked to {}", req.id));
+        }
+        // A relative path would be read from the running folder, so it names no clone.
+        let Some(worktree) = held
+            .worktree
+            .as_deref()
+            .map(Path::new)
+            .filter(|w| w.is_absolute())
+        else {
+            return Err("the reservation records no absolute worktree".into());
+        };
+        if lane_registry::registry_dir(worktree)? != lane_registry::registry_dir(req.project)? {
+            return Err("--project is not the clone of the reservation's worktree".into());
+        }
+        Ok(session.to_string())
     }
 
     /// The decision basis: present, one line, and safe in every place it lands — the note body,
@@ -836,11 +1000,13 @@ pub mod approve {
         }
     }
 
-    /// The `USER-DECISION` note: the first line the flow's readers match, the basis under it.
+    /// The `USER-DECISION` note: the first line the flow's readers match, the basis under it, and
+    /// under that the holder's `mark` when a card holder records.
     fn write_approval_note(
         req: &Request<'_>,
         card: i64,
-        leader: &str,
+        author: &str,
+        mark: Option<&str>,
         rev: u32,
         digest: &str,
         basis: &str,
@@ -850,21 +1016,25 @@ pub mod approve {
         let project_id = command::project_id_of(req.project)
             .map_err(|e| format!("the project's ledger cannot be found: {e}"))?;
         let mut w = ledger::open_write(&home, &project_id).map_err(|e| e.to_string())?;
-        let body = format!(
+        let mut body = format!(
             "USER-DECISION C-{card} {} rev {rev}{APPROVAL_NOTE_MARK}{digest}\n- 근거: {basis}",
             req.id
         );
-        workflow::add_note(&mut w, card, "decision", leader, req.session, &body, None)
+        if let Some(mark) = mark {
+            body.push_str(&format!("\n- {mark}"));
+        }
+        workflow::add_note(&mut w, card, "decision", author, req.session, &body, None)
             .map_err(|e| e.to_string())
     }
 
     // ---- the decisions log row ----------------------------------------------------------------
 
     /// Writes the approval's row to the decisions log. A log tracked at HEAD takes the checked
-    /// `decision append` path (HEAD equals `head`, clean file, atomic replace). A log no commit
-    /// carries — this repository keeps `docs/` out of git — takes a plain append to the
-    /// working-copy file instead; that path writes no git state, and its answer says so with
-    /// `mode: applied-untracked`.
+    /// `decision append` path (HEAD equals the base [`append_base`] names, clean file, atomic
+    /// replace). A log no commit carries — this repository keeps `docs/` out of git — takes a
+    /// plain append to the working-copy file instead, or is created when there is none; that
+    /// path writes no git state, and its answer says so with `mode: applied-untracked` or
+    /// `created-untracked`.
     fn append_log_row(
         project: &Path,
         log: &Path,
@@ -878,7 +1048,7 @@ pub mod approve {
                 log,
                 &AppendRequest {
                     protocol_version: contract::PROTOCOL_VERSION,
-                    base: head.to_string(),
+                    base: append_base(project, log, head)?,
                     rows: vec![row.to_vec()],
                 },
                 true,
@@ -886,6 +1056,70 @@ pub mod approve {
             );
         }
         append_untracked_row(project, log, head, row)
+    }
+
+    /// The `base` of the checked append: the current `HEAD` when everything after `head` is a
+    /// plain commit that changes the log alone, else `head`, so the append keeps refusing a
+    /// moved `HEAD`. Each commit is judged, not the two ends of the range, and a log inside the
+    /// project state folder never moves the base.
+    fn append_base(project: &Path, log: &Path, head: &str) -> Result<String> {
+        let as_given = Ok(head.to_string());
+        if log.starts_with(crate::state_root::dir(project)) {
+            return as_given;
+        }
+        let (ok, tip) = git_read(project, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let tip = String::from_utf8_lossy(&tip).trim().to_string();
+        let (ancestor, _) = git_read(project, &["merge-base", "--is-ancestor", head, &tip])?;
+        if !ok || !ancestor {
+            return as_given;
+        }
+        let range = format!("{head}..{tip}");
+        let (listed, commits) = git_read(project, &["rev-list", "--parents", &range])?;
+        if !listed {
+            return as_given;
+        }
+        for line in String::from_utf8_lossy(&commits).lines() {
+            // `<commit> <parent>`: a merge lists more, and its own changes are not listed below.
+            let ids: Vec<&str> = line.split(' ').collect();
+            if ids.len() != 2 {
+                return as_given;
+            }
+            let (read, changed) = git_read(
+                project,
+                &[
+                    "diff-tree",
+                    "-r",
+                    "-z",
+                    "--no-renames",
+                    "--no-commit-id",
+                    "--name-only",
+                    ids[0],
+                ],
+            )?;
+            let only_log = changed
+                .split(|b| *b == 0)
+                .filter(|path| !path.is_empty())
+                .all(|path| log.to_str().is_some_and(|l| l.as_bytes() == path));
+            if !read || !only_log {
+                return as_given;
+            }
+        }
+        Ok(tip)
+    }
+
+    /// One read-only git call in the project: whether it succeeded, and its standard output.
+    fn git_read(project: &Path, args: &[&str]) -> Result<(bool, Vec<u8>)> {
+        let mut cmd = Process::new(resolve("git"));
+        identity::scrub_git_env(&mut cmd);
+        let out = cmd
+            .arg("--no-optional-locks")
+            .arg("-C")
+            .arg(project)
+            .args(args)
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .output()
+            .map_err(|_| "git could not run".to_string())?;
+        Ok((out.status.success(), out.stdout))
     }
 
     /// Whether `HEAD` carries the log path as a blob.
@@ -945,8 +1179,13 @@ pub mod approve {
         Ok(lines[..=last].iter().map(|l| l.len()).sum())
     }
 
+    /// The head of a log this command creates; the row follows it.
+    const NEW_LOG_TABLE: &str =
+        "| Time (KST) | Subject | Decision | Card | Note |\n| --- | --- | --- | --- | --- |\n";
+
     /// The plain working-copy append: one row after the table's last row, written through a
-    /// temporary file beside the log and renamed over it, then read back byte for byte.
+    /// temporary file beside the log and renamed over it, then read back byte for byte. A log
+    /// that does not exist is created with [`NEW_LOG_TABLE`] and the row.
     fn append_untracked_row(
         project: &Path,
         log: &Path,
@@ -957,6 +1196,13 @@ pub mod approve {
             || !log.components().all(|c| matches!(c, Component::Normal(_)))
         {
             return Err("--log must be a relative path inside the repository".into());
+        }
+        // Git's and the host's folders never take a new or untracked log, in any letter case.
+        if log.components().any(|c| {
+            let c = c.as_os_str();
+            c.eq_ignore_ascii_case(".git") || c.eq_ignore_ascii_case(".claude")
+        }) {
+            return Err("--log must not lie under .git or .claude".into());
         }
         let root =
             fs::canonicalize(project).map_err(|_| "the project is unreadable".to_string())?;
@@ -974,43 +1220,57 @@ pub mod approve {
             return Err("a row cell holds a pipe or a control character".into());
         }
         let target = root.join(log);
-        let old = fs::read(&target).map_err(|_| {
-            format!(
-                "the log {} is neither tracked at HEAD nor readable in the working copy",
-                log.display()
-            )
-        })?;
-        let text =
-            String::from_utf8(old.clone()).map_err(|_| "the log is not UTF-8".to_string())?;
-        let at = table_end(&text)?;
+        // Only a file that is not there is created; any other read error refuses.
+        let old = match fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == ErrorKind::NotFound => None,
+            Err(_) => {
+                return Err(format!(
+                    "the log {} is neither tracked at HEAD nor readable in the working copy",
+                    log.display()
+                ))
+            }
+        };
         let line = format!(
             "| {} |\n",
             row.iter().map(|c| c.trim()).collect::<Vec<_>>().join(" | ")
         );
-        let mut new = Vec::with_capacity(old.len() + line.len());
-        new.extend_from_slice(&old[..at]);
-        new.extend_from_slice(line.as_bytes());
-        new.extend_from_slice(&old[at..]);
+        let new = match &old {
+            Some(old) => {
+                let text = std::str::from_utf8(old).map_err(|_| "the log is not UTF-8")?;
+                let at = table_end(text)?;
+                [&old[..at], line.as_bytes(), &old[at..]].concat()
+            }
+            None => format!("{NEW_LOG_TABLE}{line}").into_bytes(),
+        };
         let dir = target
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(|| root.clone());
-        let tmp = dir.join(format!(".spec-approve-{}.tmp", std::process::id()));
-        let write = (|| -> std::io::Result<()> {
-            let mut f = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp)?;
-            f.write_all(&new)?;
-            f.sync_all()?;
-            if let Ok(m) = fs::metadata(&target) {
-                fs::set_permissions(&tmp, m.permissions())?;
+        if old.is_none() {
+            // Exclusive: a file that appeared since the read is never overwritten.
+            fs::create_dir_all(&dir)
+                .ok()
+                .and_then(|()| publish_exclusive(&target, &new).ok())
+                .ok_or_else(|| format!("the log {} could not be created", log.display()))?;
+        } else {
+            let tmp = dir.join(format!(".spec-approve-{}.tmp", std::process::id()));
+            let write = (|| -> std::io::Result<()> {
+                let mut f = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&tmp)?;
+                f.write_all(&new)?;
+                f.sync_all()?;
+                if let Ok(m) = fs::metadata(&target) {
+                    fs::set_permissions(&tmp, m.permissions())?;
+                }
+                fs::rename(&tmp, &target)
+            })();
+            if write.is_err() {
+                let _ = fs::remove_file(&tmp);
+                return Err("the log replace failed; the log is unchanged".into());
             }
-            fs::rename(&tmp, &target)
-        })();
-        if write.is_err() {
-            let _ = fs::remove_file(&tmp);
-            return Err("the log replace failed; the log is unchanged".into());
         }
         if fs::read(&target).ok().as_deref() != Some(new.as_slice()) {
             return Err("the log replace failed: the read-back differs".into());
@@ -1018,11 +1278,11 @@ pub mod approve {
         let log_str = log.to_string_lossy();
         Ok(json!({
             "log": log_str,
-            "mode": "applied-untracked",
+            "mode": if old.is_some() { "applied-untracked" } else { "created-untracked" },
             "head": head,
             "rows_added": 1,
             "lines_removed": 0,
-            "sha256_before": format!("{:x}", Sha256::digest(&old)),
+            "sha256_before": old.map(|old| format!("{:x}", Sha256::digest(&old))),
             "sha256_after": format!("{:x}", Sha256::digest(&new)),
             "writes": [log_str],
             "note": "the log is not tracked at HEAD; the row went to the working-copy file and no git state was written",
