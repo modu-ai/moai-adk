@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261213-landing-pipeline-waste
 title: "랜딩을 게이트에서 기다리지 않게 하고 사후 검사를 샤딩하기"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-13
+approval:
+  by: user
+  at: 2026-12-14
+  basis: "카드 노트 15168과 결정 기록 638행(리더 기록): 2026-12-14 10:10 KST에 사용자가 리더 채팅에서 '승인 (권장)'을 골랐어요. 레인은 옮기기 전에 head 93a24da22f에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:6657eddb76faed47ef44b69277ee2c1ab9d271abdef237c2b9f42d1fe817d402"
 ---
 
 # 랜딩을 게이트에서 기다리지 않게 하고 사후 검사를 샤딩하기
@@ -32,6 +37,7 @@ created: 2026-12-13
 ## Interview
 
 - Q1: `SPEC-20261213-landing-pipeline-waste` revision 1을 승인할까요? 리더 채팅의 질문이에요. Decisions 표의 D-1부터 D-7까지는 승인 대상에 든 추천안 그대로예요. -> A: '추천안대로 승인' (2026-12-13 22:35 KST, 결정 기록 321번, 노트 15072)
+- Q2: 개정 2를 승인할까요? Decisions 표의 D-8부터 D-22까지는 승인 대상에 든 추천안 그대로예요. -> A: '승인 (권장)' (2026-12-14 10:10 KST, 결정 기록 638행, 노트 15168)
 
 ## Requirements
 
