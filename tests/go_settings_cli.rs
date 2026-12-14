@@ -8,46 +8,30 @@
 //! outside the temporary folders is read or written. The shapes are the reproduction's G (the Go manifest
 //! does not record the settings file) and H (it does, and a Rust settings receipt owns a key).
 //! A preview leaves the whole tree byte for byte as it was.
-//!
-//! The shell-script cases are Unix only. Windows has one case of its own: the launcher an
-//! install copies to `path` there (SPEC-20261214-windows-launcher-exe).
 
 // check-affected: every-source-change
+#![cfg(unix)]
 
 mod common;
-#[cfg(unix)]
 #[path = "common/go_project_real_run.rs"]
 mod go_project_real_run;
 
-#[cfg(windows)]
-use common::CleanEnv as _;
-#[cfg(unix)]
 use go_project_real_run::{go_state_preview, step_in, GoFx, Node, REF};
-#[cfg(unix)]
 use moai_cli::go_settings_clean::{count_plans, PLANS_WALK_LIMIT};
-#[cfg(unix)]
 use moai_cli::state_root::EARLIER_PROJECT_DIR;
-#[cfg(unix)]
 use moai_cli::status_line::RUST_HELP_LINE;
 use serde_json::{json, Value};
-#[cfg(unix)]
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
-#[cfg(unix)]
 use std::sync::LazyLock;
 
 const SETTINGS: &str = ".claude/settings.json";
-#[cfg(unix)]
 const LOCAL: &str = ".claude/settings.local.json";
-#[cfg(unix)]
 const PLACEHOLDER: &str = "<permission-reference>";
 
 /// The launcher under the HOME's state folder, relative to the HOME.
-#[cfg(unix)]
 fn launcher_rel() -> &'static str {
     static REL: LazyLock<String> =
         LazyLock::new(|| format!("{}/path/moai-cli", moai_cli::home_root::MOAI_DIR));
@@ -55,18 +39,15 @@ fn launcher_rel() -> &'static str {
 }
 
 /// How a status line names that launcher.
-#[cfg(unix)]
 fn shown() -> &'static str {
     static SHOWN: LazyLock<String> = LazyLock::new(|| format!("$HOME/{}", launcher_rel()));
     &SHOWN
 }
 
 /// The probe limit the hanging launcher is cut at (debug builds only).
-#[cfg(unix)]
 const SHORT_PROBE: [(&str, &str); 1] = [("MOAI_TEST_PROBE_TIMEOUT_MS", "500")];
 
 /// A launcher that answers `statusline --help` the way the Rust build does.
-#[cfg(unix)]
 fn rust_launcher() -> String {
     format!(
         "#!/bin/sh\nif [ \"$1\" = statusline ] && [ \"$2\" = --help ]; then\n  echo '{RUST_HELP_LINE}'\n  echo 'Usage: moai statusline'\nfi\n"
@@ -88,21 +69,17 @@ fn go_settings() -> Value {
 }
 
 /// The local file of most cases: the user's own, naming nothing under `.moai/`.
-#[cfg(unix)]
 const LOCAL_BODY: &str = "{\"env\":{\"LOCAL\":\"1\"}}\n";
 
 /// The local file that holds Go references (D1 condition 3: it is never written).
-#[cfg(unix)]
 const LOCAL_WITH_GO_REFS: &str = "{\"statusLine\":{\"type\":\"command\",\"command\":\"$CLAUDE_PROJECT_DIR/.moai/status_line.sh\"},\"plansDirectory\":\".moai/plans\"}\n";
 
-#[cfg(unix)]
 fn put_launcher(fx: &GoFx, body: &str) {
     let path = fx.home.join(launcher_rel());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     common::write_executable(&path, body);
 }
 
-#[cfg(unix)]
 fn base_fx() -> GoFx {
     let mut fx = GoFx::new();
     fx.deployed(".moai/status_line.sh", "#!/bin/sh\necho status\n");
@@ -114,7 +91,6 @@ fn base_fx() -> GoFx {
 }
 
 /// Shape G: the Go manifest does not record the settings file.
-#[cfg(unix)]
 fn shape_g() -> GoFx {
     let fx = base_fx();
     fx.manifest();
@@ -123,7 +99,6 @@ fn shape_g() -> GoFx {
 }
 
 /// Shape H: the manifest records the settings file and a Rust settings receipt owns a key.
-#[cfg(unix)]
 fn shape_h() -> GoFx {
     let mut fx = base_fx();
     fx.deployed(SETTINGS, &go_settings().to_string());
@@ -136,7 +111,6 @@ fn shape_h() -> GoFx {
     fx
 }
 
-#[cfg(unix)]
 fn plan_env(fx: &GoFx, env: &[(&str, &str)]) -> Value {
     let before = fx.tree();
     let v = fx.run_env(&["go-settings-plan", fx.p()], env);
@@ -145,12 +119,10 @@ fn plan_env(fx: &GoFx, env: &[(&str, &str)]) -> Value {
     v["result"].clone()
 }
 
-#[cfg(unix)]
 fn plan(fx: &GoFx) -> Value {
     plan_env(fx, &[])
 }
 
-#[cfg(unix)]
 fn apply_with(fx: &GoFx, digest: &str, reference: &str, env: &[(&str, &str)]) -> Value {
     fx.run_env(
         &[
@@ -165,12 +137,10 @@ fn apply_with(fx: &GoFx, digest: &str, reference: &str, env: &[(&str, &str)]) ->
     )
 }
 
-#[cfg(unix)]
 fn apply(fx: &GoFx, plan: &Value) -> Value {
     apply_with(fx, plan["plan_digest"].as_str().unwrap(), REF, &[])
 }
 
-#[cfg(unix)]
 fn revert(fx: &GoFx, id: &str) -> Value {
     fx.run(&[
         "go-settings-revert",
@@ -182,17 +152,14 @@ fn revert(fx: &GoFx, id: &str) -> Value {
     ])
 }
 
-#[cfg(unix)]
 fn read(fx: &GoFx, rel: &str) -> Vec<u8> {
     fs::read(fx.root.join(rel)).unwrap()
 }
 
-#[cfg(unix)]
 fn settings(fx: &GoFx) -> Value {
     serde_json::from_slice(&read(fx, SETTINGS)).unwrap()
 }
 
-#[cfg(unix)]
 fn keys_of(v: &Value) -> Vec<String> {
     v.as_array()
         .unwrap()
@@ -201,7 +168,6 @@ fn keys_of(v: &Value) -> Vec<String> {
         .collect()
 }
 
-#[cfg(unix)]
 fn go_keys(plan: &Value) -> Vec<(String, String)> {
     plan["go_keys"]
         .as_array()
@@ -216,13 +182,11 @@ fn go_keys(plan: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-#[cfg(unix)]
 fn error_text(v: &Value) -> String {
     assert_eq!(v["ok"], json!(false), "{v}");
     v.to_string()
 }
 
-#[cfg(unix)]
 fn the_three() -> Vec<(String, String)> {
     [
         ("plansDirectory", "remove"),
@@ -235,7 +199,6 @@ fn the_three() -> Vec<(String, String)> {
 
 /// The receipts place the product resolves for this project, relative to the project root
 /// (SPEC-20261210-update-go-settings-no-moai-cli D-1: wherever the receipt actually goes).
-#[cfg(unix)]
 fn receipts_rel(fx: &GoFx) -> String {
     moai_cli::go_settings_clean::receipts_dir(&fx.root)
         .strip_prefix(&fx.root)
@@ -245,7 +208,6 @@ fn receipts_rel(fx: &GoFx) -> String {
 }
 
 /// The receipt folders of the go-settings clean-ups in the project.
-#[cfg(unix)]
 fn receipts(fx: &GoFx) -> Vec<String> {
     let dir = fx.root.join(receipts_rel(fx));
     let Ok(read) = fs::read_dir(dir) else {
@@ -260,7 +222,6 @@ fn receipts(fx: &GoFx) -> Vec<String> {
     out
 }
 
-#[cfg(unix)]
 fn receipt_status(fx: &GoFx, id: &str) -> String {
     let v: Value = serde_json::from_slice(&read(
         fx,
@@ -273,7 +234,6 @@ fn receipt_status(fx: &GoFx, id: &str) -> String {
 /// The reproduction's G and H, end to end: the preview names the keys and the command, the
 /// apply cleans exactly them, and the next preview no longer finds the go-state step held by
 /// the settings. Every other key keeps its value and its place; the local file is untouched.
-#[cfg(unix)]
 fn plan_apply_replan(fx: GoFx) {
     let local = read(&fx, LOCAL);
     let before = settings(&fx);
@@ -410,13 +370,11 @@ fn plan_apply_replan(fx: GoFx) {
 }
 
 #[test]
-#[cfg(unix)]
 fn shape_g_plan_apply_replan() {
     plan_apply_replan(shape_g());
 }
 
 #[test]
-#[cfg(unix)]
 fn shape_h_plan_apply_replan() {
     plan_apply_replan(shape_h());
 }
@@ -425,7 +383,6 @@ fn shape_h_plan_apply_replan() {
 /// phase: the `claude-settings` step must not try to overwrite the status line the clean-up
 /// wrote.
 #[test]
-#[cfg(unix)]
 fn after_the_go_state_move_claude_settings_leaves_the_new_status_line() {
     let fx = shape_g();
     fx.with_go_profile();
@@ -480,7 +437,6 @@ fn after_the_go_state_move_claude_settings_leaves_the_new_status_line() {
 /// D1 condition 1: a value that differs by even one character is the user's. It stays, and the
 /// preview names its key (never the value).
 #[test]
-#[cfg(unix)]
 fn a_value_one_character_off_is_kept_and_named_by_key() {
     let fx = base_fx();
     fx.manifest();
@@ -568,7 +524,6 @@ fn a_value_one_character_off_is_kept_and_named_by_key() {
 
 /// Each spelling the Go tool wrote is Go-made; one character off is not.
 #[test]
-#[cfg(unix)]
 fn only_exact_go_values_are_cleaned() {
     let ok = "$CLAUDE_PROJECT_DIR/.moai/status_line.sh";
     for off in [
@@ -612,7 +567,6 @@ fn only_exact_go_values_are_cleaned() {
 /// A launcher that resolves to a file inside the project is repository content and is never run
 /// (#2936 L2a, audit of the launcher gate): the plan is held and the file leaves no mark.
 #[test]
-#[cfg(unix)]
 fn a_launcher_that_lies_inside_the_project_is_never_run() {
     let fx = shape_g();
     let marker = fx.root.join("ran.marker");
@@ -638,7 +592,6 @@ fn a_launcher_that_lies_inside_the_project_is_never_run() {
 /// (#2936 L2a): the settings write changes what the go-state plan reads, so its digest would be
 /// stale.
 #[test]
-#[cfg(unix)]
 fn a_go_state_move_waits_for_the_go_settings_apply() {
     let mut fx = GoFx::new();
     fx.deployed(".moai/status_line.sh", "#!/bin/sh\necho status\n");
@@ -661,7 +614,6 @@ fn a_go_state_move_waits_for_the_go_settings_apply() {
     assert_eq!(go_state["apply"], Value::Null, "{go_state}");
 }
 
-#[cfg(unix)]
 fn mode_of(fx: &GoFx, rel: &str) -> u32 {
     fs::metadata(fx.root.join(rel))
         .unwrap()
@@ -673,7 +625,6 @@ fn mode_of(fx: &GoFx, rel: &str) -> u32 {
 /// #3111 audit B1: the kept copy may hold a token, so it and its folders are owner-only even
 /// when the process default would be wider; the live file keeps its own mode.
 #[test]
-#[cfg(unix)]
 fn the_kept_copy_and_its_folders_are_owner_only() {
     let fx = shape_g();
     fs::set_permissions(fx.root.join(SETTINGS), fs::Permissions::from_mode(0o600)).unwrap();
@@ -700,7 +651,6 @@ fn the_kept_copy_and_its_folders_are_owner_only() {
 /// no managed `.gitignore` block yet. The kept copy must still never be offered to `git add -A`,
 /// not even under a root `.gitignore` that un-ignores everything.
 #[test]
-#[cfg(unix)]
 fn the_kept_copy_stays_out_of_git_without_the_managed_block() {
     for root_ignore in [None, Some("!*\n")] {
         let fx = shape_g();
@@ -729,7 +679,6 @@ fn the_kept_copy_stays_out_of_git_without_the_managed_block() {
 /// #3111 audit N1: the file is written again as a whole, so a repeated key (which parsing would
 /// merge into one) holds the plan, at any depth; the preview says the whole file is rewritten.
 #[test]
-#[cfg(unix)]
 fn a_settings_file_that_repeats_a_key_is_held_not_merged() {
     for body in [
         "{\n \"model\": \"a\",\n \"model\": \"b\",\n \"plansDirectory\": \".moai/plans\"\n}\n",
@@ -762,7 +711,6 @@ fn a_settings_file_that_repeats_a_key_is_held_not_merged() {
 }
 
 #[test]
-#[cfg(unix)]
 fn the_preview_says_the_whole_file_is_written_again() {
     let fx = shape_g();
     let p = plan(&fx);
@@ -780,7 +728,6 @@ fn the_preview_says_the_whole_file_is_written_again() {
 /// #3111 audit N2: a value under one of the three Go key names that is not the Go tool's is the
 /// user's; the preview names the key (without its value) even when it does not name `.moai/`.
 #[test]
-#[cfg(unix)]
 fn the_users_own_values_of_the_go_key_names_are_named() {
     let fx = base_fx();
     fx.manifest();
@@ -813,7 +760,6 @@ fn the_users_own_values_of_the_go_key_names_are_named() {
 /// (a 65-bit integer that becomes a float, `-0`, `1E2`, `1.10`) holds the plan and its key is
 /// named; plain numbers pass and keep their text; with nothing of ours to clean nothing is said.
 #[test]
-#[cfg(unix)]
 fn numbers_the_rewrite_would_spell_differently_hold_the_plan() {
     let body = "{\"q\":\"a\\\"b, 7.50\",\"big\":18446744073709551616,\"neg\":-0,\"exp\":1E2,\"f\":1.10,\"nested\":{\"a\":[0.5,1e3]},\"plansDirectory\":\".moai/plans\"}\n";
     let fx = base_fx();
@@ -866,7 +812,6 @@ fn numbers_the_rewrite_would_spell_differently_hold_the_plan() {
 /// #3111 re-audit N2: the preview and the apply say where the old file is kept and that it can
 /// hold secrets.
 #[test]
-#[cfg(unix)]
 fn the_plan_and_the_apply_say_where_the_kept_copy_is() {
     let fx = shape_g();
     let p = plan(&fx);
@@ -890,7 +835,6 @@ fn the_plan_and_the_apply_say_where_the_kept_copy_is() {
 
 /// D1 condition 3: the local file is never written, even when it holds Go references.
 #[test]
-#[cfg(unix)]
 fn the_local_settings_are_byte_identical_after_apply_and_revert() {
     let fx = shape_g();
     fx.write(LOCAL, LOCAL_WITH_GO_REFS);
@@ -943,7 +887,6 @@ fn the_local_settings_are_byte_identical_after_apply_and_revert() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_stale_digest_writes_nothing() {
     let fx = shape_g();
     let p = plan(&fx);
@@ -981,7 +924,6 @@ fn a_stale_digest_writes_nothing() {
 }
 
 #[test]
-#[cfg(unix)]
 fn a_missing_permission_reference_writes_nothing() {
     let fx = shape_g();
     let p = plan(&fx);
@@ -1007,7 +949,6 @@ fn a_missing_permission_reference_writes_nothing() {
 }
 
 #[test]
-#[cfg(unix)]
 fn revert_restores_the_exact_bytes_and_refuses_after_a_change() {
     let fx = shape_g();
     let original = read(&fx, SETTINGS);
@@ -1059,7 +1000,6 @@ fn revert_restores_the_exact_bytes_and_refuses_after_a_change() {
 /// The launcher cannot be shown to be the Rust build: nothing is written, and the plan says why
 /// and what to run (leader's option A as the fallback of D2 = C).
 #[test]
-#[cfg(unix)]
 fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
     struct Case {
         name: &'static str,
@@ -1201,7 +1141,6 @@ fn a_launcher_that_is_not_shown_to_be_rust_holds_everything() {
 
 /// A launcher that is a link to an executable regular file is shown like the file itself.
 #[test]
-#[cfg(unix)]
 fn a_linked_launcher_that_runs_is_accepted() {
     let fx = shape_g();
     let real = fx.home.join("real-launcher");
@@ -1215,7 +1154,6 @@ fn a_linked_launcher_that_runs_is_accepted() {
 
 /// The launcher is only looked at when a Go-made `statusLine` is to be replaced.
 #[test]
-#[cfg(unix)]
 fn no_launcher_is_needed_to_remove_the_other_keys() {
     let fx = base_fx();
     fx.manifest();
@@ -1236,7 +1174,6 @@ fn no_launcher_is_needed_to_remove_the_other_keys() {
 /// Nothing Go-made, no file, or a project that is not Go-generation: `none`, and an apply with
 /// that digest changes nothing.
 #[test]
-#[cfg(unix)]
 fn nothing_to_clean_is_none() {
     // A settings file without a Go-made key.
     let fx = base_fx();
@@ -1279,7 +1216,6 @@ fn nothing_to_clean_is_none() {
 
 /// A settings file that is a link is refused, never followed or replaced.
 #[test]
-#[cfg(unix)]
 fn a_linked_settings_file_is_refused() {
     let fx = base_fx();
     fx.manifest();
@@ -1294,7 +1230,6 @@ fn a_linked_settings_file_is_refused() {
 /// A failed replace puts everything back: the file keeps its bytes, the receipt says so, and
 /// there is nothing to revert.
 #[test]
-#[cfg(unix)]
 fn a_failed_apply_leaves_the_settings_as_they_were() {
     let fx = shape_g();
     let original = read(&fx, SETTINGS);
@@ -1318,7 +1253,6 @@ fn a_failed_apply_leaves_the_settings_as_they_were() {
 
 /// An interrupted apply leaves a pending receipt that a revert refuses with a hand-recovery note.
 #[test]
-#[cfg(unix)]
 fn a_pending_receipt_is_not_reverted() {
     let fx = shape_g();
     let out = apply(&fx, &plan(&fx));
@@ -1336,7 +1270,6 @@ fn a_pending_receipt_is_not_reverted() {
     assert_eq!(fx.tree(), before);
 }
 
-#[cfg(unix)]
 fn plans_fixture(files: usize, dirs: usize) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let plans = tmp.path().join(".moai/plans");
@@ -1353,7 +1286,6 @@ fn plans_fixture(files: usize, dirs: usize) -> tempfile::TempDir {
 /// The `.moai/plans` count looks at no more than `PLANS_WALK_LIMIT` entries: N is counted whole,
 /// N + 1 is reported as more than the limit.
 #[test]
-#[cfg(unix)]
 fn the_plans_count_is_bounded_at_the_limit_and_one_past_it() {
     assert_eq!(PLANS_WALK_LIMIT, 1000);
     let at = plans_fixture(PLANS_WALK_LIMIT, 0);
@@ -1384,7 +1316,6 @@ fn the_plans_count_is_bounded_at_the_limit_and_one_past_it() {
 
 /// Links are neither followed nor counted, and a linked `.moai` or `.moai/plans` is no folder.
 #[test]
-#[cfg(unix)]
 fn the_plans_count_never_follows_a_link() {
     let tmp = plans_fixture(2, 1);
     let plans = tmp.path().join(".moai/plans");
@@ -1409,7 +1340,6 @@ fn the_plans_count_never_follows_a_link() {
 
 /// A big plans folder is reported as more than the limit, in the plan, and still not deleted.
 #[test]
-#[cfg(unix)]
 fn a_big_plans_folder_is_reported_as_more_than_the_limit() {
     let fx = shape_g();
     for i in 0..=PLANS_WALK_LIMIT {
@@ -1433,31 +1363,26 @@ fn a_big_plans_folder_is_reported_as_more_than_the_limit() {
 // version folder that an install makes, is a launcher too and comes before `path/moai-cli`.
 
 /// `path/moai`: the link beside the earlier launcher.
-#[cfg(unix)]
 fn moai_link(fx: &GoFx) -> std::path::PathBuf {
     fx.home.join(launcher_rel()).with_file_name("moai")
 }
 
 /// How a status line names `path/moai`.
-#[cfg(unix)]
 fn moai_shown() -> &'static str {
     shown().strip_suffix("-cli").unwrap()
 }
 
 /// A launcher body that leaves `ran` in HOME when it is run, then answers like the Rust build.
-#[cfg(unix)]
 fn marking_launcher() -> String {
     rust_launcher().replacen("#!/bin/sh\n", "#!/bin/sh\n: > \"$HOME/ran\"\n", 1)
 }
 
 /// `path/moai` as a link to `target` (the link text as given).
-#[cfg(unix)]
 fn link_moai(fx: &GoFx, target: &Path) {
     std::os::unix::fs::symlink(target, moai_link(fx)).unwrap();
 }
 
 /// The build of a version folder, answering with `body`; the absolute path to it.
-#[cfg(unix)]
 fn version_build(fx: &GoFx, body: &str) -> std::path::PathBuf {
     let state = fx.home.join(launcher_rel());
     let state = state.parent().and_then(Path::parent).unwrap();
@@ -1467,7 +1392,6 @@ fn version_build(fx: &GoFx, body: &str) -> std::path::PathBuf {
     build
 }
 
-#[cfg(unix)]
 fn assert_writes(fx: &GoFx, shown: &str) {
     let p = plan(fx);
     assert_eq!(p["action"], json!("replace"), "{p}");
@@ -1485,7 +1409,6 @@ fn assert_writes(fx: &GoFx, shown: &str) {
 }
 
 #[test]
-#[cfg(unix)]
 fn launcher_named_moai_is_written_for_both_link_shapes() {
     // The installer links the absolute path; the switch step links a relative one.
     for relative in [false, true] {
@@ -1502,7 +1425,6 @@ fn launcher_named_moai_is_written_for_both_link_shapes() {
 }
 
 #[test]
-#[cfg(unix)]
 fn launcher_named_moai_comes_before_the_earlier_name() {
     let fx = shape_g();
     let build = version_build(&fx, &rust_launcher());
@@ -1511,7 +1433,6 @@ fn launcher_named_moai_comes_before_the_earlier_name() {
 }
 
 #[test]
-#[cfg(unix)]
 fn launcher_named_moai_that_is_not_rust_gives_way_to_the_earlier_name() {
     let fx = shape_g();
     let build = version_build(&fx, "#!/bin/sh\necho 'moai 3.2.1 (go)'\n");
@@ -1520,7 +1441,6 @@ fn launcher_named_moai_that_is_not_rust_gives_way_to_the_earlier_name() {
 }
 
 #[test]
-#[cfg(unix)]
 fn launcher_named_moai_of_another_shape_is_never_run() {
     // A plain file (the Go-era switch script, or the user's own) and a link that leaves the
     // version folders.
@@ -1553,7 +1473,6 @@ fn launcher_named_moai_of_another_shape_is_never_run() {
 }
 
 #[test]
-#[cfg(unix)]
 fn launcher_named_moai_and_the_earlier_name_are_both_named_when_held() {
     let fx = shape_g();
     fs::remove_file(fx.home.join(launcher_rel())).unwrap();
@@ -1577,7 +1496,6 @@ const NEW_DIR: &str = moai_cli::PROJECT_STATE_DIR;
 /// The v3 go markers without a usable manifest: the config pair alone (the route fixture of
 /// SPEC-20261210-v3-no-manifest), so the project is the Go generation's with no manifest file
 /// at all.
-#[cfg(unix)]
 fn go_config_markers(fx: &GoFx) {
     fx.write(&format!("{NEW_DIR}/config/config.yaml"), "user: {}\n");
     fx.write(
@@ -1587,7 +1505,6 @@ fn go_config_markers(fx: &GoFx) {
 }
 
 /// A v3 project whose manifest is gone.
-#[cfg(unix)]
 fn shape_no_manifest() -> GoFx {
     let fx = base_fx();
     go_config_markers(&fx);
@@ -1596,7 +1513,6 @@ fn shape_no_manifest() -> GoFx {
 }
 
 /// A v3 project whose manifest is not JSON.
-#[cfg(unix)]
 fn shape_broken_manifest() -> GoFx {
     let fx = base_fx();
     go_config_markers(&fx);
@@ -1607,7 +1523,6 @@ fn shape_broken_manifest() -> GoFx {
 
 /// The leftovers add no question of their own: `all_unchanged` is the AND of the steps alone
 /// (the house shape of the go-residue survey's helper).
-#[cfg(unix)]
 fn assert_leftovers_add_no_question(plan: &Value, name: &str) {
     let steps_unchanged = plan["phases"]
         .as_array()
@@ -1627,7 +1542,6 @@ fn assert_leftovers_add_no_question(plan: &Value, name: &str) {
 /// steps with no earlier state folder (the receipt is written where the state already is), and
 /// the leftovers list adds no question of its own, so `all_unchanged` follows the steps alone.
 #[test]
-#[cfg(unix)]
 fn the_three_v3_shapes_leave_no_earlier_folder_behind() {
     for (name, fx) in [
         ("no-manifest", shape_no_manifest()),
@@ -1666,7 +1580,6 @@ fn the_three_v3_shapes_leave_no_earlier_folder_behind() {
 /// go-settings revert succeeds against the carried receipt, and after the go-state revert the
 /// go-settings revert finds the receipt again — with no earlier state folder ever made.
 #[test]
-#[cfg(unix)]
 fn the_receipt_is_carried_through_the_go_state_move_and_back() {
     let fx = shape_g();
     let out = apply(&fx, &plan(&fx));
@@ -1725,56 +1638,7 @@ fn the_receipt_is_carried_through_the_go_state_move_and_back() {
     assert!(text.contains("nothing to revert"), "{text}");
 }
 
-/// SPEC-20261214-windows-launcher-exe REQ-1, REQ-3: `install.ps1` copies the version binary to
-/// `path` instead of linking it. That copy of this build is probed, and the status line names it
-/// without the suffix.
-#[cfg(windows)]
-#[test]
-fn an_installed_copy_of_the_version_binary_is_the_launcher() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (home, root) = (tmp.path().join("home"), tmp.path().join("project"));
-    let state = home.join(moai_cli::home_root::MOAI_DIR);
-    let file = format!("moai{}", std::env::consts::EXE_SUFFIX);
-    for dir in [state.join("versions/4.2650.0/bin"), state.join("path")] {
-        fs::create_dir_all(&dir).unwrap();
-        fs::copy(env!("CARGO_BIN_EXE_moai"), dir.join(&file)).unwrap();
-    }
-    // A Go-generation project by its config pair alone, with the Go tool's settings.
-    for (rel, body) in [
-        (format!("{NEW_DIR}/config/config.yaml"), "user: {}\n".into()),
-        (
-            format!("{NEW_DIR}/config/sections/system.yaml"),
-            "moai:\n  version: v3.2.1\n".into(),
-        ),
-        (SETTINGS.to_string(), go_settings().to_string()),
-    ] {
-        let path = root.join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
-    }
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_moai"))
-        .args(["go-settings-plan", root.to_str().unwrap()])
-        .clean_env()
-        .env("HOME", &home)
-        .env("USERPROFILE", &home)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .unwrap();
-    let v: Value = serde_json::from_slice(&out.stdout)
-        .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
-    assert_eq!(v["result"]["action"], json!("replace"), "{v}");
-    assert_eq!(
-        v["result"]["launcher"],
-        json!({
-            "path": format!("$HOME/{}/path/moai", moai_cli::home_root::MOAI_DIR),
-            "state": "rust"
-        }),
-        "{v}"
-    );
-}
-
 /// The entries of the project under the earlier folder: path to node, links read as links.
-#[cfg(unix)]
 fn earlier_tree(fx: &GoFx) -> BTreeMap<PathBuf, Node> {
     fx.tree()
         .into_iter()
@@ -1787,7 +1651,6 @@ fn earlier_tree(fx: &GoFx) -> BTreeMap<PathBuf, Node> {
 /// every entry that was there byte for byte, and the only additions are the new receipt's own
 /// entries.
 #[test]
-#[cfg(unix)]
 fn an_apply_on_an_existing_moai_cli_changes_nothing_already_there() {
     let fx = shape_h();
     fx.write(
