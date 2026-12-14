@@ -77,11 +77,19 @@ Windows 사용자는 설치한 상태 그대로 `project-update-plan`을 다시 
 
 ## Result
 
+- AC-1: met — `check affected`(6c46d477bc9d)에서 lib 테스트 통과, `the_launcher_file_carries_the_platform_suffix`. macOS에서는 접미사가 비어 있어 Windows 실행은 not_run
+- AC-2: met — 같은 실행에서 `go_settings_cli` 통과(파일은 base와 같음)
+- AC-3: met — `installer_copy` 단위 테스트 4개, 가드 뮤턴트 exit 100
+- AC-4: met — `the_status_line_spelling_has_no_suffix`
+- AC-5: met — 6c46d477bc9d에서 `windows_clippy=0`, `result=PASS`
+
 지금까지 측정한 내용이에요.
 
 - 바뀐 것: `src/go_settings_clean.rs`(찾는 런처 파일에 플랫폼 실행 파일 접미사를 붙임, Windows에서만 `versions/<v>/bin` 파일과 바이트가 같은 설치 스크립트 복사본을 받아들임, `held` 메시지에 찾아본 파일 이름을 적음), 새 파일 `tests/go_settings_windows_cli.rs`.
 - 테스트 파일을 옮기기 전에 macOS에서 실행: lib 테스트 `test(/go_settings_clean/)` 13개 통과(그중 2개는 스텁을 상대로 먼저 실패), `--test go_settings_cli` 36개 통과, 호스트 clippy `-D warnings` 문제 없음.
 - 가드 뮤턴트: 복사본 판정을 앞에서 `return true`로 바꾸자 `installer_copy` 테스트 4개 중 3개가 실패(exit 100). 원래대로 되돌렸어요.
 - 598158d2b1에서 처음 실행한 `moai check affected`: `clippy=0`, `windows_clippy=0`, 테스트는 게이트 스캔 하나(`windows_unix_gate_scan`: Unix 공용 픽스처가 Windows에서 컴파일하는 파일에서 도달 가능해짐)에서 실패했고, Windows 케이스를 별도 파일로 옮겨 수정했어요.
-- not_run: Windows에서의 실행 전부(Windows 테스트 포함). 마지막 카드 체크 결과는 여기가 아니라 카드의 READY 노트에 적어요.
+- 8f3abeae9b1d에서 두 번째로 실행한 `moai check affected`는 `test_tables`에서 멈췄어요: 새 테스트 파일이 상태 폴더 이름을 리터럴로 적었고, `PROJECT_STATE_DIR`를 쓰도록 수정했어요.
+- 6c46d477bc9d(base 3a6f8d1470da)에서 `moai check affected`가 `result=PASS`: `diff_check=0 fmt=0 test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0`, fast 4513개 통과, slow 21개 통과.
+- not_run: Windows에서의 실행 전부(Windows 테스트 포함).
 - 관찰만 하고 테스트하거나 바꾸지 않은 것: `src/ops/go_settings_plan.rs`는 홈 폴더를 `HOME`에서만 읽어요.
