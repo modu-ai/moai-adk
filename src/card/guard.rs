@@ -3,6 +3,10 @@
 //! the landing command wrote names exactly that move, keeps the case variants and the symbolic
 //! aliases of its name out of `refs/heads`, and lets `pack-refs` and `gc` through.
 //!
+//! That is `enforce`, the default. A repository where a user applied `warn` or `allow`
+//! (SPEC-20261213-integration-guard-modes, [`mode`]) relaxes the refusals of moves of the branch
+//! itself, never those of a variant or an alias.
+//!
 //! Two files live in the common git folder, one value for the whole repository:
 //!
 //! - [`RECORD_FILE`]: the full reference of the protected branch (`refs/heads/<name>`). The
@@ -21,6 +25,7 @@
 //! environment scrub, in the project folder), and for the hook with the environment git itself
 //! set, because the hook must work in the repository git is working in.
 
+pub mod mode;
 pub mod repoint;
 
 use super::landed;
@@ -647,19 +652,80 @@ pub fn run(state: &str, input: &str) -> Result<(), String> {
         intent,
         is_ancestor: &ancestor,
     };
-    judge(&facts, &lines).map_err(|why| {
-        let spelled = protected.strip_prefix(HEADS).unwrap_or(&protected);
-        let mut message = format!(
-            "moai ref guard refused: {why}. The integration branch `{spelled}` moves only through \
-             the landing command (`moai card land`), which writes the intent record this guard \
-             checks."
-        );
-        if let Some(note) = profile_note(&protected) {
-            message.push(' ');
-            message.push_str(&note);
+    // The mode is read only for a transaction enforce refuses, and only its record can relax it
+    // (SPEC-20261213-integration-guard-modes): without one the refusal below is today's.
+    judge(&facts, &lines)
+        .or_else(|why| match mode::read(&common, &protected) {
+            Ok(Some(record)) if record.mode != mode::Mode::Enforce => {
+                relaxed(env, &facts, &lines, &record)
+                    .map(|said| said.iter().for_each(|line| eprintln!("{line}")))
+            }
+            Ok(_) => Err((why, None)),
+            Err(problem) => Err((why, Some(mode::unusable(&problem)))),
+        })
+        .map_err(|(why, tail)| {
+            let spelled = protected.strip_prefix(HEADS).unwrap_or(&protected);
+            let mut message = format!(
+                "moai ref guard refused: {why}. The integration branch `{spelled}` moves only \
+                 through the landing command (`moai card land`), which writes the intent record \
+                 this guard checks."
+            );
+            for more in [profile_note(&protected), tail].into_iter().flatten() {
+                message.push(' ');
+                message.push_str(&more);
+            }
+            message
+        })
+}
+
+/// The mode `warn` or `allow` around the unchanged [`judge`], one line at a time: a line that is no
+/// plain move of the protected branch (a case variant, an alias, the branch made symbolic) is
+/// refused as in enforce. `Ok` holds the lines to write on stderr once every line passed; `Err` the
+/// reason and, from the allow list, the condition that failed.
+fn relaxed(
+    env: Env<'_>,
+    facts: &Facts<'_>,
+    lines: &[Line],
+    record: &mode::Record,
+) -> Result<Vec<String>, (String, Option<String>)> {
+    let mut said = Vec::new();
+    for line in lines {
+        let Err(why) = judge(facts, std::slice::from_ref(line)) else {
+            continue;
+        };
+        let moves_the_branch = line.name == facts.protected
+            && !line.new.starts_with("ref:")
+            && !line.old.starts_with("ref:");
+        if !moves_the_branch {
+            return Err((why, None));
         }
-        message
-    })
+        let current = (facts.current)(facts.protected);
+        if record.mode == mode::Mode::Warn {
+            said.push(mode::warning(
+                env,
+                &why,
+                facts.protected,
+                current.as_deref(),
+                &line.new,
+            ));
+            continue;
+        }
+        // `allow`: a move the intent record names is judged by that record alone.
+        if facts
+            .intent
+            .as_ref()
+            .is_some_and(|i| i.reference == facts.protected && i.new == line.new)
+        {
+            return Err((why, None));
+        }
+        match mode::listed_move(env, current.as_deref(), &line.new, &record.committers) {
+            Ok(count) => said.push(mode::allowed_line(count, facts.protected)),
+            Err(condition) => {
+                return Err((why, Some(format!("Not on the allow list: {condition}."))))
+            }
+        }
+    }
+    Ok(said)
 }
 
 /// A sentence about the checked-out profile when it names another integration branch than the

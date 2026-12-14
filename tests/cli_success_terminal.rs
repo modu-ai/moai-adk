@@ -2503,6 +2503,12 @@ static WALK: &[Row] = &[
         exit_zero: false,
     },
     Row {
+        word: "card guard-mode",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "card guard",
         tail: &[],
         want: Want::Human,

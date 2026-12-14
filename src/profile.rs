@@ -478,6 +478,32 @@ pub struct WorkFlowSettings {
     /// profile that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land_gate: Option<String>,
+    /// The guard mode the project declares for the integration branch
+    /// (SPEC-20261213-integration-guard-modes REQ-15); no key means `enforce`. As with
+    /// `card_check`, an installed moai older than this field refuses a profile that holds the
+    /// key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<GuardSettings>,
+}
+
+/// The `work_flow.guard` key: the declared mode, one of [`GUARD_MODES`], and for `allow` the
+/// committer emails whose fast-forwards pass. It is a declaration only: the reference guard reads
+/// the mode record that `card guard-mode --apply` writes, never the profile.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GuardSettings {
+    pub mode: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub committers: Vec<String>,
+}
+
+/// What is wrong with `work_flow.guard`, as words that follow the key name, or `None` when it is
+/// acceptable. The words never carry a value that was read.
+fn guard_problem(guard: &GuardSettings) -> Option<String> {
+    if !GUARD_MODES.contains(&guard.mode.as_str()) {
+        return Some(format!("mode must be {}", GUARD_MODES.join(" or ")));
+    }
+    committers_problem(&guard.mode, &guard.committers)
 }
 
 impl WorkFlowSettings {
@@ -528,6 +554,38 @@ pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
 /// The two words of `work_flow.land_gate`: `actions` runs the wide check of a landing's join on
 /// GitHub Actions (with the local check as the fallback), `local` always runs it on this computer.
 pub const LAND_GATE_MODES: &[&str] = &["actions", "local"];
+
+/// The three words of `work_flow.guard.mode`, and of the mode record.
+pub const GUARD_MODES: &[&str] = &["enforce", "warn", "allow"];
+
+/// The most committers `work_flow.guard` lists.
+pub const GUARD_COMMITTERS_LIMIT: usize = 64;
+
+/// What is wrong with a committer list of the mode `mode`, or `None`: the profile key and the
+/// mode record take the same list.
+pub(crate) fn committers_problem(mode: &str, committers: &[String]) -> Option<String> {
+    if committers.len() > GUARD_COMMITTERS_LIMIT {
+        return Some(format!("lists at most {GUARD_COMMITTERS_LIMIT} committers"));
+    }
+    if !committers.iter().all(|c| committer_email(c)) {
+        return Some("committers must be email addresses".into());
+    }
+    if mode == "allow" && committers.is_empty() {
+        return Some("allow needs at least one committer".into());
+    }
+    None
+}
+
+/// A committer email: at most 254 bytes, no white space, control character or angle bracket, with
+/// text on both sides of an `@`.
+fn committer_email(s: &str) -> bool {
+    s.len() <= 254
+        && !s
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>'))
+        && s.split_once('@')
+            .is_some_and(|(local, domain)| !local.is_empty() && !domain.is_empty())
+}
 
 /// The two values of a lane-run pick (SPEC-20261122-nonstop-lane).
 pub const LANE_RUNS: &[&str] = &["nonstop", "single"];
@@ -901,6 +959,11 @@ fn validate(p: &Profile) -> Result<()> {
                 "invalid work_flow setting: full_set_every is at least 1; no values were logged"
                     .into(),
             );
+        }
+        if let Some(why) = w.guard.as_ref().and_then(guard_problem) {
+            return Err(format!(
+                "invalid work_flow setting: guard {why}; no values were logged"
+            ));
         }
     }
     if let Some(r) = &p.lane_run {
@@ -2137,6 +2200,7 @@ mod tests {
                 full_set_every: None,
                 card_check: None,
                 land_gate: None,
+                guard: None,
             }),
             lane_run: Some(LaneRunSettings {
                 default: Some("nonstop".into()),
@@ -2761,6 +2825,86 @@ mod tests {
         file["work_flow"] = work_flow;
         fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
         read_profile(tmp.path())
+    }
+
+    /// SPEC-20261213-integration-guard-modes AC-9 (REQ-15): `work_flow.guard` takes the three
+    /// modes and committer emails; an unknown field or mode, an entry that is no email, too many
+    /// entries and `allow` with no committer are refused, and no refusal repeats a value.
+    #[test]
+    fn guard_key_is_validated() {
+        let with = |guard: Value| {
+            read_with_work_flow(
+                json!({"flow": "next-flow", "integration_branch": "NeXT", "guard": guard}),
+            )
+        };
+        let emails = |n: usize| -> Vec<String> {
+            (0..n).map(|i| format!("tool{i}@example.invalid")).collect()
+        };
+        // The longest accepted email: 254 bytes with `@example.invalid` at the end.
+        let longest = format!("{}@example.invalid", "a".repeat(254 - 16));
+        let too_long = format!("a{longest}");
+        assert_eq!((longest.len(), too_long.len()), (254, 255));
+        for good in [
+            json!({"mode": "enforce"}),
+            json!({"mode": "warn"}),
+            json!({"mode": "allow", "committers": ["codex@example.invalid"]}),
+            json!({"mode": "allow", "committers": emails(64)}),
+            json!({"mode": "allow", "committers": [longest]}),
+        ] {
+            let (profile, _) = with(good.clone()).unwrap_or_else(|why| panic!("{good}: {why}"));
+            assert_eq!(
+                serde_json::to_value(&profile).unwrap()["work_flow"]["guard"],
+                good
+            );
+        }
+        // No key means no `guard` in what is written back.
+        let (profile, _) =
+            read_with_work_flow(json!({"flow": "next-flow", "integration_branch": "NeXT"}))
+                .unwrap();
+        assert!(serde_json::to_value(&profile).unwrap()["work_flow"]
+            .get("guard")
+            .is_none());
+
+        let secret = "sentinel-guard-value";
+        let mut bad = vec![
+            json!({"mode": secret}),
+            json!({"mode": "Warn"}),
+            json!({"mode": ""}),
+            json!({}),
+            json!({ "committers": ["codex@example.invalid"] }),
+            json!({"mode": "warn", secret: true}),
+            json!({"mode": "allow"}),
+            json!({"mode": "allow", "committers": []}),
+            json!({"mode": "allow", "committers": emails(65)}),
+            json!(secret),
+        ];
+        for entry in [
+            "",
+            secret,
+            "@example.invalid",
+            "sentinel-guard-value@",
+            "sentinel-guard-value @example.invalid",
+            "<sentinel-guard-value@example.invalid>",
+            "sentinel-guard-value@example.invalid\n",
+            "sentinel-guard-value\u{1}@example.invalid",
+            too_long.as_str(),
+        ] {
+            for mode in ["warn", "allow"] {
+                bad.push(json!({"mode": mode, "committers": [entry]}));
+                bad.push(json!({
+                    "mode": mode, "committers": ["codex@example.invalid", entry]
+                }));
+            }
+        }
+        for case in bad {
+            let why = with(case.clone())
+                .err()
+                .unwrap_or_else(|| panic!("{case} must be refused"));
+            assert!(
+                !why.contains(secret) && !why.contains("example.invalid"),
+                "{case}: the reason must not repeat a value: {why}"
+            );
+        }
     }
 
     /// SPEC-20261125-land-sync-merge REQ-2 and AC-7: a missing `sync_sources` key is an empty

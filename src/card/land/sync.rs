@@ -441,7 +441,8 @@ fn sync_answer(project: &Path, home: &Path, req: &SyncRequest<'_>) -> Result<Val
         return Err(unchanged(why));
     }
     let (_, mut ledger) = open_for_write(project, home).map_err(unchanged)?;
-    let drifted = drift::refusal(ledger.conn(), &branch, &tip).map_err(unchanged)?;
+    let drifted =
+        drift::landing_refusal(project, ledger.conn(), &branch, &tip).map_err(unchanged)?;
     if let Some(why) = drifted {
         return Err(unchanged(why));
     }

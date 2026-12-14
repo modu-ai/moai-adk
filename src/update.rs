@@ -2214,6 +2214,7 @@ fn user_layer_plan_in(
     // SPEC-20261126-guard-record-repoint REQ-9: one notice while the guard record is stale,
     // read-only and built after every digest, so it changes no digest and no token.
     notices.extend(repoint_notice(&cwd));
+    notices.extend(guard_mode_notice(&cwd));
     // One snapshot: what the agents and the section were rendered from is the staged package.
     if agents.package_digest != staged.digest
         || routing.package_digest != staged.digest
@@ -2361,6 +2362,19 @@ fn repoint_notice(cwd: &Path) -> Option<serde_json::Value> {
             "the guard record names {} but the profile's integration branch is {}: the guard hook is withheld while the record names another branch than the profile. Preview the fix with: moai card guard-repoint",
             stale.record, stale.profile_branch
         ),
+    }))
+}
+
+/// The notice of a declared guard mode that is not the active one in the preview
+/// (SPEC-20261213-integration-guard-modes REQ-17): it names the difference and the command that
+/// applies the declaration. Text only, no part of any digest, and nothing is written.
+fn guard_mode_notice(cwd: &Path) -> Option<serde_json::Value> {
+    let differs = crate::card::guard::mode::pending(cwd)?;
+    Some(json!({
+        "kind": "guard_mode_pending",
+        "part": "guard",
+        "host": "git",
+        "reason": format!("{differs}. Preview the change with: moai card guard-mode"),
     }))
 }
 
