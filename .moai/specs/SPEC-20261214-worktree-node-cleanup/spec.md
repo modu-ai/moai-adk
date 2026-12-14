@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-worktree-node-cleanup
 title: "Reclaim a rebuildable node_modules of a merged idle worktree"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "권장값대로 승인 (리더 노트 15240, 결정 로그 2026-12-14 15:16 KST)", digest: "sha256:c53754757b4b03194d5ceccf55766fc542c3db746908daf426f0a60e211a6ae0"}
 ---
 
 # 머지되고 쉬는 워크트리의 다시 설치할 수 있는 node_modules 회수
