@@ -91,13 +91,14 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `tests/run_sync_text.rs`
 - write: `tests/agent_defs_package.rs`
 - write: `tests/review_checklist_cli.rs`
+- write: `tests/lane_team_names.rs`
 - write: `.moai/specs/SPEC-20261214-manifest-join-regen`
 - read-only: `tests/gate_check_cli.rs`
 - forbidden: `src/card`
 - forbidden: `src/landcore`
 - forbidden: `src/scope.rs`
 
-`skills/moai/references/source-manifest.json`은 공유 파일이라 `moai card line-lease`로만 써요.
+`skills/moai/references/source-manifest.json`과 `tools/repo_scans.json`(설명 문구 한 줄)은 공유 파일이라 `moai card line-lease`로만 써요.
 
 ## Plan
 
@@ -132,3 +133,62 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-3 | gate G6은 해시 대신 파일과 항목의 짝을 확인하고 남은 `sha256`을 거절해요. | 저장된 해시가 없으면 낡을 값도 없어요. 내용 머지는 git이 해요. | 커밋을 되돌려요. |
 | D-4 | 리뷰 체크리스트 항목 `skills-manifest-sha256`은 지우지 않고 문구를 바꿔요. | 막는 리뷰 항목을 지우면 게이트가 약해져요. | 커밋을 되돌려요. |
 | D-5 | 이 SPEC은 `SPEC-20261126-manifest-merge-driver-rust`와 `SPEC-20261129-skill-manifest-command`의 해시 계산 부분을 대체해요. | 두 SPEC의 다른 동작은 그대로예요. | D-1을 되돌리면 두 SPEC이 다시 유효해요. |
+
+## Result
+
+base는 `ad4088f7315561daf0feb248cf7edb787dda6508`이에요. 아래 AC 결과는 구현 에이전트가 돌린 대상 테스트와 명령의 결과예요.
+
+- AC-1: met — 8/8 통과
+- AC-2: met — 1/1 통과
+- AC-3: met — 2/2 통과
+- AC-4: 작성 시점에는 not_run — 결과는 카드의 READY 노트에 있어요.
+- AC-5: met — 2/2 통과
+- AC-6: met — 1/1 통과
+- AC-7: met — 5/5 통과
+- AC-8: met — 1/1 통과
+- AC-9: met — 16/16 통과
+- AC-10: met — 13/13 통과
+- AC-11: met — 3/3 통과
+- AC-12: met — 출력 없음, exit 1
+- AC-13: met — 33/33 통과
+- AC-14: met — 출력 없음, exit 1
+
+### 추가 확인
+
+- 바뀐 테스트 바이너리와 지침을 읽는 테스트 바이너리 26개를 돌렸을 때 559/560이었어요. 실패 1건은 `lane_team_names`가 아직 `sha256`을 검사한 것이고, 그 뒤에 고쳤어요.
+- 그 수정 뒤 `lane_team_names`, `skill_manifest_cli`, `check_fix_cli`, `source_manifest_facts`는 54/54 통과했어요.
+- 매니페스트 모듈의 lib 테스트는 11/11 통과했어요.
+- `cargo clippy --all-targets -- -D warnings`는 exit 0이었어요. 다만 help 문구 2줄과 테스트 1줄을 고치기 전에 돌린 결과예요.
+- `cargo fmt --check`와 `git diff --check`는 exit 0이었어요.
+
+### 새 가드 테스트
+
+세 테스트 모두 가드를 지우면 실패(exit 100)하는 것을 확인했어요.
+
+- `check_refuses_a_sha256_left_in_an_entry`
+- `merged_a_sha256_an_older_build_wrote_is_dropped`
+- `the_manifest_check_needs_every_file_and_refuses_a_hash`
+
+### 지운 테스트
+
+머지 드라이버 테스트 9개를 지웠어요. 이 테스트들이 다루던 동작(해시 선택과 해시 계산에만 필요했던 거절: histogram, git 머지 설정, `diff.algorithm`, renormalize, 파일별 `merge` attribute, 히스토리에 없는 버전)이 이제 없어요. 2개는 다른 테스트로 바꿨어요. 하나는 손으로 적은 해시 사례이고, 하나는 스킬 파일 충돌 사례예요. 뒤의 사례는 이제 스킬 파일은 충돌하고 매니페스트는 머지돼요.
+
+### SPEC과 다른 점
+
+- `src/gate.rs`는 다른 카드가 잡고 있어 고치지 않았어요. 그래서 78행 근처의 문서 주석에는 아직 `sha256`이 적혀 있어요.
+- `check fix`는 이제 "an entry is not an object"를 알리지 않아요. `skill-manifest write`와 `check`는 계속 알려요.
+- 처음 write 목록에 없던 `tests/lane_team_names.rs`와 `tools/repo_scans.json`을 한 줄씩 고쳤어요.
+
+### 측정
+
+랜딩 전 값은 `git log --merges --remerge-diff --since='2026-12-07 00:00' ad4088f731`로 봤어요.
+
+- 머지 277건 중 6건이 `skills/moai/references/source-manifest.json`에서 충돌했어요: `ad4088f731`, `ed157135dd`, `5aa3fd078b`, `028ba98a4e`, `612491b330`, `a2447a0a0a`.
+- 같은 기간에 매니페스트를 바꾼 비머지 커밋은 54개였어요.
+- 6건 중 몇 건이 `sha256` 없이도 충돌했을지는 다시 재현해 보지 않았어요.
+- 랜딩 뒤 값은 랜딩 이후에 만들어진 머지를 같은 명령으로 재요.
+
+### 하지 않은 확인
+
+- Windows와 Linux 확인: not_run
+- 랜딩 뒤 측정: not_run

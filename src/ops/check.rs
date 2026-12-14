@@ -202,10 +202,11 @@ enum Action {
         #[arg(long)]
         integration_ref: Option<String>,
     },
-    /// Writes files. Write the table lines and hashes a range needs, print the rest
+    /// Writes files. Write the table lines and manifest a range needs, print the rest
     ///
-    /// Writes files in the checkout: the sha256 values of the skill package's source manifest,
-    /// the first word of a new test file in `tests/areas.toml` (only for a word given with
+    /// Writes files in the checkout: the skill package's source manifest in the order the tool
+    /// writes it, without any `sha256` (it holds none), the first word of a new test file in
+    /// `tests/areas.toml` (only for a word given with
     /// `--area <word>=<area>`), and a new test target of an `always` scan in
     /// `tools/repo_scans.json` (a name in its `test_targets` list, or a `--test` option on a
     /// check line without a name filter) when the result reads as growth of that table. A

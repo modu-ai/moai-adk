@@ -77,7 +77,7 @@ struct Package {
 }
 
 impl Package {
-    /// The files and the entries, no repository and no hashes yet.
+    /// The files and the entries, no repository yet.
     fn bare() -> Package {
         let dir = tempfile::Builder::new()
             .prefix("moai-test-skill-manifest-")
@@ -97,10 +97,7 @@ impl Package {
             (B, lines("b")),
         ] {
             package.put(rel, &content);
-            files.insert(
-                rel.to_string(),
-                json!({"sha256": "0", "origin": origin(rel)}),
-            );
+            files.insert(rel.to_string(), json!({"origin": origin(rel)}));
         }
         package.save(&json!({
             "schema_version": 1,
@@ -163,7 +160,7 @@ impl Package {
     fn add(&self, rel: &str) {
         self.put(rel, &format!("{rel}\n"));
         let mut manifest = self.manifest();
-        manifest["files"][rel] = json!({"sha256": "", "origin": origin(rel)});
+        manifest["files"][rel] = json!({"origin": origin(rel)});
         self.save(&manifest);
     }
 
@@ -297,14 +294,11 @@ impl Package {
 fn check_names_a_stale_entry_and_a_gone_file_and_writes_nothing() {
     let p = Package::new();
     let clean = p.ok("check");
-    assert_eq!(clean["changed"], json!([]));
     assert_eq!(clean["dropped"], json!([]));
     assert_eq!(clean["conflicted"], false);
-    p.put(A, &(lines("a") + "more\n"));
     fs::remove_file(p.file(B)).unwrap();
     let before = p.text();
     let stale = p.stale();
-    assert_eq!(stale["changed"], json!([A]));
     assert_eq!(stale["dropped"], json!([B]));
     assert_eq!(p.text(), before, "check writes nothing");
 }
@@ -323,6 +317,54 @@ fn check_without_a_manifest_fails_and_writes_nothing() {
     assert_eq!(p.home.snapshot(), home);
 }
 
+// SPEC-20261214-manifest-join-regen AC-2
+#[test]
+fn check_passes_after_a_skill_edit_without_a_manifest_edit() {
+    let p = Package::new();
+    let before = p.text();
+    p.put(A, &(lines("a") + "more\n"));
+    p.ok("check");
+    assert_eq!(p.text(), before);
+}
+
+// SPEC-20261214-manifest-join-regen AC-6
+#[test]
+fn joined_two_branches_editing_one_skill_file_merge_without_a_manifest_conflict() {
+    // No `.gitattributes` and no configured driver: git alone merges.
+    let p = Package::repository();
+    let merge = p.merge(
+        |p| p.edit_line(A, 1, "ours"),
+        |p| p.edit_line(A, 20, "theirs"),
+    );
+    assert!(merge.status.success(), "{}", show(&merge));
+    assert_eq!(p.git(&["ls-files", "-u"]), "");
+    let merged = p.read(A);
+    assert_eq!(merged.lines().next(), Some("ours"), "{merged}");
+    assert_eq!(merged.lines().last(), Some("theirs"), "{merged}");
+    p.ok("check");
+}
+
+// SPEC-20261214-manifest-join-regen AC-8
+#[test]
+fn check_refuses_a_sha256_left_in_an_entry() {
+    let p = Package::new();
+    let right: String = Sha256::digest(p.read(A).as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    for left in [json!(right), Value::Null] {
+        let mut manifest = p.manifest();
+        manifest["files"][A]["sha256"] = left.clone();
+        p.save(&manifest);
+        let before = p.text();
+        p.stale();
+        assert_eq!(p.text(), before, "check writes nothing: {left}");
+        p.ok("write");
+        assert_eq!(p.manifest()["files"][A].get("sha256"), None, "{left}");
+        p.ok("check");
+    }
+}
+
 #[test]
 fn check_wants_the_sorted_key_order() {
     let p = Package::new();
@@ -335,15 +377,14 @@ fn check_wants_the_sorted_key_order() {
     manifest["files"] = Value::Object(reversed);
     p.save(&manifest);
     let stale = p.stale();
-    assert_eq!(stale["changed"], json!([]));
+    assert_eq!(stale["dropped"], json!([]));
     p.ok("write");
     p.ok("check");
 }
 
 #[test]
-fn write_recomputes_sorts_drops_and_writes_only_a_change() {
+fn write_sorts_drops_and_writes_only_a_change() {
     let p = Package::new();
-    p.put(A, &(lines("a") + "more\n"));
     p.add("references/m.md");
     assert_eq!(
         p.keys().last().unwrap(),
@@ -354,16 +395,10 @@ fn write_recomputes_sorts_drops_and_writes_only_a_change() {
     let before = p.text();
     let report = p.ok("write");
     assert_eq!(report["written"], true);
-    assert_eq!(report["changed"], json!(["references/m.md", A]));
     assert_eq!(report["dropped"], json!([B]));
     assert_ne!(p.text(), before);
     assert_eq!(p.keys(), ["SKILL.md", "references/m.md", A]);
-    // The hash is the one of the bytes on disk.
-    let want: String = Sha256::digest(p.read(A).as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    assert_eq!(p.manifest()["files"][A]["sha256"], want);
+    assert!(!p.text().contains("sha256"), "{}", p.text());
     let once = p.text();
     assert_eq!(p.ok("write")["written"], false);
     assert_eq!(p.text(), once);
@@ -375,7 +410,7 @@ fn write_keeps_the_manifest_mode_and_leaves_no_other_file() {
     let p = Package::new();
     let path = p.file(IN_PACKAGE);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    p.put(A, &(lines("a") + "more\n"));
+    fs::remove_file(p.file(B)).unwrap();
     assert_eq!(p.ok("write")["written"], true);
     let mode = fs::metadata(&path).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o640);
@@ -393,8 +428,8 @@ fn write_keeps_the_other_keys_in_place_and_non_ascii_text() {
     let mut manifest = p.manifest();
     manifest["zz_note"] = json!("kept");
     p.save(&manifest);
-    p.put(A, &(lines("a") + "more\n"));
-    p.ok("write");
+    fs::remove_file(p.file(B)).unwrap();
+    assert_eq!(p.ok("write")["written"], true);
     let top: Vec<String> = p.manifest().as_object().unwrap().keys().cloned().collect();
     assert_eq!(top, ["schema_version", "covers", "files", "zz_note"]);
     assert!(p.text().contains("첫 판"), "{}", p.text());
@@ -410,19 +445,30 @@ fn write_does_not_read_a_heading_underline_as_a_conflict() {
 }
 
 #[test]
-fn joined_a_conflict_only_in_the_hash_is_resolved_by_one_write() {
+fn joined_a_conflict_only_in_a_leftover_sha256_is_resolved_by_one_write() {
+    // Two branches an older build wrote: each holds another hash on the same line.
     let p = Package::repository();
-    let merge = p.merge(
-        |p| p.edit_line(A, 1, "ours"),
-        |p| p.edit_line(A, 20, "theirs"),
-    );
+    let hashed = |hash: &str| {
+        let mut manifest = p.manifest();
+        manifest["files"][A]["sha256"] = json!(hash);
+        p.save(&manifest);
+    };
+    hashed("0");
+    p.commit("an older build wrote the manifest");
+    p.git(&["checkout", "-q", "-b", "side"]);
+    hashed("2");
+    p.commit("theirs");
+    p.git(&["checkout", "-q", "main"]);
+    hashed("1");
+    p.commit("ours");
+    let merge = p.git_raw(&["merge", "-q", "--no-edit", "side"]);
     assert!(!merge.status.success(), "the hash line conflicts");
     assert!(p.text().contains("<<<<<<< "));
-    assert!(!p.read(A).contains("<<<<<<< "));
     p.stale();
     let report = p.ok("write");
     assert_eq!(report["conflicted"], true);
     assert!(!p.text().contains("<<<<<<< "));
+    assert!(!p.text().contains("sha256"), "{}", p.text());
     p.ok("check");
     assert_eq!(p.manifest()["files"][A]["origin"], origin(A));
 }
@@ -443,13 +489,9 @@ fn joined_different_skill_files_on_each_side_check_clean_after_write() {
 #[test]
 fn joined_an_unmerged_manifest_is_read_from_the_index_stages() {
     let p = Package::repository();
-    p.merge(
-        |p| p.edit_line(A, 1, "ours"),
-        |p| {
-            p.edit_line(A, 20, "theirs");
-            p.add("references/t.md");
-        },
-    );
+    // Entries added on both sides at the same place: the manifest itself conflicts.
+    let merge = p.merge(|p| p.add("references/u.md"), |p| p.add("references/t.md"));
+    assert!(!merge.status.success(), "{}", show(&merge));
     // The work tree holds our side alone, with no marker: only the stages know their entry.
     let ours = p.git(&["show", &format!(":2:{MANIFEST}")]);
     p.put(IN_PACKAGE, &ours);
@@ -468,19 +510,24 @@ fn joined_an_unmerged_manifest_is_read_from_the_index_stages() {
 #[test]
 fn joined_an_origin_changed_on_one_side_is_kept() {
     let p = Package::repository();
+    // The other side changes the line above, so the text of the two manifests conflicts.
     let merge = p.merge(
         |p| {
             p.edit_line(A, 1, "ours");
             p.set_reason(A, "first, then ours");
         },
-        |p| p.edit_line(A, 20, "theirs"),
+        |p| {
+            p.edit_line(A, 20, "theirs");
+            let mut manifest = p.manifest();
+            manifest["files"][A]["origin"]["adoption"] = json!("adapted by theirs");
+            p.save(&manifest);
+        },
     );
-    assert!(!merge.status.success());
+    assert!(!merge.status.success(), "{}", show(&merge));
     p.ok("write");
-    assert_eq!(
-        p.manifest()["files"][A]["origin"]["reason"],
-        "first, then ours"
-    );
+    let origin = p.manifest()["files"][A]["origin"].clone();
+    assert_eq!(origin["reason"], "first, then ours");
+    assert_eq!(origin["adoption"], "adapted by theirs");
     p.ok("check");
 }
 
@@ -516,11 +563,12 @@ fn joined_diff3_markers_without_a_repository_are_chosen_three_way() {
     let mut ours = base.clone();
     ours["files"][A]["origin"]["reason"] = json!("ours");
     let mut theirs = base.clone();
-    theirs["files"][A]["sha256"] = json!("2");
+    theirs["files"][A]["origin"]["note"] = json!("theirs");
     let (base, ours, theirs) = (pretty(&base), pretty(&ours), pretty(&theirs));
     p.put(IN_PACKAGE, &marked(&ours, Some(&base), &theirs));
     assert_eq!(p.ok("write")["conflicted"], true);
     assert_eq!(p.manifest()["files"][A]["origin"]["reason"], "ours");
+    assert_eq!(p.manifest()["files"][A]["origin"]["note"], "theirs");
     p.ok("check");
     // Without the common section only equal sides pass.
     p.put(IN_PACKAGE, &marked(&ours, None, &theirs));
@@ -609,12 +657,14 @@ fn guard_a_fifo_is_refused_without_reading_it() {
 fn guard_a_linked_path_to_the_manifest_changes_nothing_outside() {
     for linked in ["skills", "skills/moai", "skills/moai/references", MANIFEST] {
         let p = Package::new();
+        // A leftover hash, so a command that followed the link would write.
+        let mut manifest = p.manifest();
+        manifest["files"][A]["sha256"] = json!("0");
+        p.save(&manifest);
         let outside = p.dir.path().join("outside");
         let real = p.root.join(linked);
         fs::rename(&real, &outside).unwrap();
         symlink(&outside, &real).unwrap();
-        // A stale entry, so a command that followed the link would write.
-        fs::write(p.root.join(PACKAGE).join(A), "changed\n").unwrap();
         let before = bytes_under(&outside);
         for action in ["check", "write"] {
             p.refused(action, &[&format!("{linked} is a link")]);

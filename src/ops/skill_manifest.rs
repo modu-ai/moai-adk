@@ -5,10 +5,10 @@ use std::path::PathBuf;
 
 /// Check or rewrite the skill package's source manifest
 ///
-/// `skills/moai/references/source-manifest.json` pairs every file under `skills/moai/` with its
-/// sha256 and a hand-written `origin`. `check` answers whether the manifest is the text `write`
-/// would produce; `write` produces it: every sha256 recomputed from the file on disk, `files` in
-/// sorted key order, the entry of a file that is gone dropped, every other key in place.
+/// `skills/moai/references/source-manifest.json` lists every file under `skills/moai/` with a
+/// hand-written `origin`; it holds no hash. `check` answers whether the manifest is the text
+/// `write` would produce; `write` produces it: `files` in sorted key order, the entry of a file
+/// that is gone dropped, a `sha256` an older build wrote removed, every other key in place.
 ///
 /// While a merge left the manifest unmerged or with conflict markers, both read the two sides and
 /// join them three-way. While the git index holds the manifest unmerged, its versions are read
@@ -28,14 +28,13 @@ enum Action {
     /// Reads only. Answer whether the manifest matches the package files
     ///
     /// Reads only: the package files, the manifest and, in a merge, the git index. `result` is
-    /// `PASS` or `FAIL` with the files whose sha256 `changed` and the entries to be `dropped`;
-    /// `FAIL` exits 1.
+    /// `PASS` or `FAIL` with the entries to be `dropped`; `FAIL` exits 1.
     Check {
         /// The repository root (default: the current folder).
         #[arg(long, default_value = ".")]
         dir: PathBuf,
     },
-    /// Writes files. Recompute the manifest hashes and sort its entries
+    /// Writes files. Drop any manifest hash and sort the manifest entries
     ///
     /// Writes files: the manifest only, replaced in one rename that keeps its mode, and only
     /// when its text changes (`written`).

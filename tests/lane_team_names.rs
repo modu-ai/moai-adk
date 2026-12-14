@@ -292,7 +292,7 @@ fn the_flow_points_to_the_table_within_its_byte_budget() {
     let manifest: serde_json::Value =
         serde_json::from_str(&raw("references/source-manifest.json")).unwrap();
     assert!(
-        manifest["files"][TABLE]["sha256"].is_string(),
+        manifest["files"][TABLE].is_object(),
         "the source manifest lacks {TABLE}"
     );
 }

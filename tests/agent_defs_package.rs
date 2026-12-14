@@ -1064,7 +1064,7 @@ fn git_safety_tells_each_host_how_to_work_in_a_worktree() {
 /// `rustfmt --check src/ops` (the receipt of RUN step 7 is the one set before READY), the
 /// in-repository runner `tools/self_check.sh` with `--full-python` and its `exit=75` line, the
 /// Python `tools/source_manifest.py` pair (that tool and that option are since removed; the
-/// manifest hash is `shasum -a 256`), the
+/// manifest holds no hash since SPEC-20261214-manifest-join-regen), the
 /// `profile::LIMIT` wording of the size item (the bound itself is still read from the code
 /// below), and "at most 5 for audit tier 1 and 12 for tier 2" (mutants are asked for at audit
 /// tier 2 only).
@@ -1084,10 +1084,10 @@ fn self_check_lists_the_pre_pr_checks_and_is_named_by_impl_and_the_chains() {
         // Audit of 421b11a2c9, N1-N6.
         "`git diff --check <base>...HEAD`",
         "no commit message, branch name or pull request title carries a card number",
-        // The receipt of RUN step 7, the mutants of audit tier 2, and the manifest hash.
+        // The receipt of RUN step 7, the mutants of audit tier 2, and the manifest entry.
         "Check result: run the `verify:` commands of the SPEC's criteria, then the check result of `workflows/run.md`, step 7.",
         "at audit tier 2 only, one mutation per new guard, the riskiest first, at most 12; below tier 2 none is asked for",
-        "`shasum -a 256`",
+        "a file added, removed or renamed under `skills/moai/` adds, removes or renames its entry in the source manifest",
     ] {
         assert!(text.contains(needle), "self-check.md lacks {needle:?}");
     }

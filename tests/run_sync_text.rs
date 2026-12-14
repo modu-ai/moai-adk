@@ -9,7 +9,6 @@
 mod common;
 
 use common::home::TempHome;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -766,29 +765,10 @@ fn ac8_self_check_and_test_design_state_the_decisions() {
     }
 }
 
-/// AC-9 (REQ-12): the manifest holds each edited and new file's real SHA-256, and no shipped text
-/// points to a section name that no longer exists.
+/// AC-9 (REQ-12): no shipped text points to a section name that no longer exists.
 #[test]
-fn ac9_manifest_hashes_match_and_no_pointer_dangles() {
+fn ac9_no_shipped_pointer_dangles() {
     let mut problems: Vec<String> = Vec::new();
-
-    let manifest: serde_json::Value =
-        serde_json::from_str(&text("references/source-manifest.json"))
-            .expect("source-manifest.json is JSON");
-    for rel in EDITED.iter().chain(NEW.iter()) {
-        let Ok(bytes) = std::fs::read(skill_path(rel)) else {
-            problems.push(format!("{rel} does not exist"));
-            continue;
-        };
-        let actual = format!("{:x}", Sha256::digest(&bytes));
-        match manifest["files"][*rel]["sha256"].as_str() {
-            Some(listed) if listed == actual => {}
-            Some(listed) => problems.push(format!(
-                "manifest sha256 of {rel} is {listed}, the file hashes to {actual}"
-            )),
-            None => problems.push(format!("{rel} has no sha256 entry in source-manifest.json")),
-        }
-    }
 
     let shipped = shipped_texts();
     for gone in [

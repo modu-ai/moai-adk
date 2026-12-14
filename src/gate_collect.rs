@@ -7,7 +7,6 @@
 use crate::forge::policy::next_link;
 use crate::forge::transport::{HttpRequest, Transport};
 use crate::gate::{self, CheckRun, Comment, Snapshot};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 type Result<T> = std::result::Result<T, String>;
@@ -687,7 +686,8 @@ pub fn lines_kept(dir: &Path, tree: &str, file: &str, sides: &[(&str, &str)]) ->
     Ok(true)
 }
 
-/// Whether every skill file in `tree` has a manifest entry with its sha256, and every entry a file.
+/// Whether every skill file in `tree` has a manifest entry and every entry a file, and no entry
+/// holds a `sha256`: the manifest lists no hash (SPEC-20261214-manifest-join-regen).
 pub fn manifest_matches(dir: &Path, tree: &str) -> Result<bool> {
     let listing = git_ok(
         dir,
@@ -703,19 +703,13 @@ pub fn manifest_matches(dir: &Path, tree: &str) -> Result<bool> {
     if entries.len() != files.len() {
         return Ok(false);
     }
-    for f in files {
+    Ok(files.iter().all(|f| {
         let rel = f.strip_prefix("skills/moai/").unwrap_or(f);
-        let bytes = crate::audit_delta::command(dir)
-            .args(["show", &format!("{tree}:{f}")])
-            .output()
-            .map_err(|e| format!("cannot execute git: {e}"))?
-            .stdout;
-        let sha = format!("{:x}", Sha256::digest(&bytes));
-        if entries.get(rel).and_then(|e| e["sha256"].as_str()) != Some(sha.as_str()) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+        entries
+            .get(rel)
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|entry| !entry.contains_key("sha256"))
+    }))
 }
 
 /// The PR body Self-Audit check (`moai-cli pr-self-audit-check`, #2708). It used to run the

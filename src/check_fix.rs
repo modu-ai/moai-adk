@@ -1,7 +1,7 @@
-//! `check fix` (SPEC-20261125-check-fast-and-fix): writes the table lines and hashes a range needs
+//! `check fix` (SPEC-20261125-check-fast-and-fix): writes the table lines a range needs
 //! when no human has to choose them, and prints the line of every other violation as it is. The
-//! writes are three: the sha256 values of the skill package manifest, the first word of a new test
-//! file in the area the caller names, and a test target of an `always` scan (a name in its
+//! writes are three: the skill package manifest in the text the tool writes (it holds no hash), the
+//! first word of a new test file in the area the caller names, and a test target of an `always` scan (a name in its
 //! `test_targets` list, or, for a scan without the list, a `--test` option on a check line that
 //! has no name filter; with no such line the line to add is printed). Every write goes through a
 //! temporary file and a rename and is refused when the
@@ -9,8 +9,8 @@
 //! `check affected` uses are asked again, so the answer is `PASS` only when nothing is left to print.
 
 use crate::check_affected::{read_facts, scan_violations, table_violations, Facts};
-use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
+use crate::manifest_merge::{parse, render};
+use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Command;
 
@@ -37,67 +37,12 @@ fn manifest_path() -> String {
     format!("{PACKAGE}/{MANIFEST_IN_PACKAGE}")
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// The manifest text with every `sha256` recomputed from the file on disk. A file that is gone
-/// keeps its old hash and is listed in the second part when `lenient`; otherwise it is an error.
-fn render_with(root: &Path, text: &str, lenient: bool) -> Result<(String, Vec<String>)> {
-    let data: Value =
-        serde_json::from_str(text).map_err(|e| format!("{}: not JSON ({e})", manifest_path()))?;
-    let package = root.join(PACKAGE);
-    let mut out = Map::new();
-    let mut gone = Vec::new();
-    for (key, value) in data
-        .as_object()
-        .ok_or_else(|| format!("{}: not an object", manifest_path()))?
-    {
-        if key != "files" {
-            out.insert(key.clone(), value.clone());
-            continue;
-        }
-        let mut files: Vec<(&String, &Value)> = value
-            .as_object()
-            .ok_or_else(|| format!("{}: `files` is not an object", manifest_path()))?
-            .iter()
-            .collect();
-        files.sort_by(|a, b| a.0.cmp(b.0));
-        let mut sorted = Map::new();
-        for (rel, entry) in files {
-            let mut entry = entry
-                .as_object()
-                .ok_or_else(|| format!("{rel}: an entry is not an object"))?
-                .clone();
-            match std::fs::read(package.join(rel)) {
-                Ok(bytes) => {
-                    entry.insert("sha256".into(), Value::String(sha256_hex(&bytes)));
-                }
-                Err(e) if lenient && e.kind() == std::io::ErrorKind::NotFound => {
-                    gone.push(rel.clone());
-                }
-                Err(e) => return Err(format!("{rel}: {e}")),
-            }
-            sorted.insert(rel.clone(), Value::Object(entry));
-        }
-        out.insert(key.clone(), Value::Object(sorted));
-    }
-    let text = serde_json::to_string_pretty(&Value::Object(out))
-        .map_err(|e| format!("{}: {e}", manifest_path()))?
-        + "\n";
-    Ok((text, gone))
-}
-
-/// The manifest text the tool writes: every `sha256` recomputed from the file on disk under
-/// `<root>/skills/moai/`, `files` in sorted key order, every other key in place, two-space indent,
-/// non-ASCII kept, one newline. An unreadable file is the error `<rel>: <error>`.
+/// The manifest text the tool writes: `files` in sorted key order, every other key in place, no
+/// `sha256`, two-space indent, non-ASCII kept, one newline. No package file is read.
 pub fn render_manifest(root: &Path) -> Result<String> {
     let path = root.join(manifest_path());
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", manifest_path()))?;
-    render_with(root, &text, false).map(|(rendered, _)| rendered)
+    parse(&text, "the text").and_then(render)
 }
 
 /// Write `bytes` over the existing regular file `rel` of `root`: into a temporary file in the same
@@ -199,7 +144,7 @@ impl Outcome {
     }
 }
 
-/// The sha256 of every manifest entry, refreshed. An entry is neither added nor dropped.
+/// The manifest in the text the tool writes. An entry is neither added nor dropped.
 fn fix_manifest(root: &Path, out: &mut Outcome) {
     let rel = manifest_path();
     let text = match std::fs::read_to_string(root.join(&rel)) {
@@ -211,15 +156,15 @@ fn fix_manifest(root: &Path, out: &mut Outcome) {
             return;
         }
     };
-    match render_with(root, &text, true) {
+    match parse(&text, "the text").and_then(render) {
         Err(e) => out.print.push(format!(
-            "{rel}: the hashes cannot be refreshed ({e}); fix or restore the manifest"
+            "{rel}: cannot be rewritten ({e}); fix or restore the manifest"
         )),
-        Ok((rendered, _)) if rendered != text => out.write(
+        Ok(rendered) if rendered != text => out.write(
             root,
             &rel,
             &rendered,
-            "refreshed the sha256 of every entry".to_string(),
+            "rewrote it in the tool's order without sha256".to_string(),
         ),
         Ok(_) => {}
     }
@@ -246,7 +191,7 @@ fn manifest_lines(facts: &Facts) -> Vec<String> {
         };
         if key != MANIFEST_IN_PACKAGE && !files.contains_key(key) {
             out.push(format!(
-                "{path}: has no entry in {rel}; add `\"{key}\"` with an `origin` that names where the file came from (check fix writes its sha256)"
+                "{path}: has no entry in {rel}; add `\"{key}\"` with an `origin` that names where the file came from"
             ));
         }
     }
