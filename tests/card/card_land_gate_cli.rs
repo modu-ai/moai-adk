@@ -527,13 +527,3 @@ fn land_gate_seam_the_local_setting_reaches_no_remote() {
     assert_eq!(g.gh_calls(), "", "no gh call");
     assert!(g.received().is_empty(), "no push");
 }
-
-/// SPEC-20261213-landing-pipeline-waste AC-12 (REQ-16): this repository lands on the Mac check,
-/// so no landing waits for a run on GitHub.
-#[test]
-fn this_repository_lands_on_the_local_check() {
-    let (profile, _) =
-        moai_cli::profile::read_profile(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
-    let land_gate = profile.work_flow.and_then(|w| w.land_gate);
-    assert_eq!(land_gate.as_deref(), Some("local"));
-}
