@@ -1,0 +1,88 @@
+---
+id: SPEC-20261215-lane-status-line
+title: "레인마다 한 줄로 단계와 근거를 보여 줘요"
+status: draft
+revision: 1
+created: 2026-12-15
+branch: spec/lane-status-line-20261215
+---
+
+# 레인마다 한 줄로 단계와 근거를 보여 줘요
+
+## Intent
+
+대기 프롬프트만 보이면 레인이 멈춘 것처럼 보여요. 2026-12-15 03시대 전수조사에서 land-queue 는 46분째 로컬 nextest 를 돌리고 있었는데 `heavy-slot-status` 는 `held_secs` 와 `stalled` 만 보여 줘서 멈춤과 구별되지 않았어요(카드 C-1103, `docs/later.md` 2026-12-15 줄). 이 SPEC 은 읽기 전용 상태 한 줄을 정해요. 배차 정책과 카드 전환은 `SPEC-20261215-lane-card-switch` 가 맡아요. 요구사항이 12개를 넘어서 둘로 나눴어요.
+
+NeXT `7c91c15ad0` 에서 읽은 근거예요. `src/card/orchestrate.rs` 는 호스트 파일이 없으면 예약과 레인 등록부만 읽고, 돌고 있는 프로세스는 보지 않아요. 랜딩 게이트와 `ci-check` 의 실행 링크는 원장에 남지 않아요(`src/card/land/ci_gate.rs`, `src/card/ci_check.rs`).
+
+## Docs
+
+- `moai card status` 가 레인과 열린 카드마다 한 줄을 찍어요. 예: `agent-saul C-1103 실행 · 12분 · 마지막 활동 1분 전 · 다음: 제출`. CI 를 기다리면 실행 링크가 붙어요.
+- 단계는 `running`, `local_test`, `ci`, `review_wait`, `merge_wait`, `blocked`, `ended`, `idle`, `not_started`, `done`, `unknown` 이에요. `unknown` 은 증거를 읽지 못했거나 없다는 뜻이고, 멈췄다는 뜻이 아니에요.
+- `--watch` 는 단계나 차단 사유가 바뀔 때만 다시 찍어요.
+- `moai` CLI 만으로 읽어요. Orca 는 필요 없어요.
+
+## Interview
+
+- 출처: 카드 C-1103 본문과 수용 기준 4개, 노트 15319.
+- 사용자에게 직접 묻지 않았어요. 고를 것은 Decisions 에 있고 승인 때 함께 물어요.
+
+## Non-goals
+
+- 시간 경과만으로 예약을 회수하거나 프로세스를 끝내는 일. `stalled` 는 다시 확인하라는 표시일 뿐이에요.
+- 새 카드 상태, 장부의 손 기록, 메시지 전송.
+- 배차 정책과 카드 전환(`SPEC-20261215-lane-card-switch`).
+
+## Requirements
+
+- REQ-1: While a lane is registered or a card is in state `active` or `review`, `moai card status` shall print one line with the lane, the card, the stage, the time in that stage, the last measured activity, the wait reason, the next action and the recorded CI run link.
+- REQ-2 (REQ-1): IF a source of the line cannot be read, THEN `moai card status` shall give the stage `unknown`, name that source and exit 0.
+- REQ-3 (REQ-1): The stage shall be the first that fits of `done`, `blocked`, `ci`, `local_test`, `merge_wait`, `review_wait`, `running`, `ended`, `not_started`, `idle` and `unknown`.
+- REQ-4 (REQ-3): While a live process or an open remote run is linked to the card by its run record, heavy-slot record or waiting note, `moai card status` shall show `local_test` or `ci` however long its output has been quiet.
+- REQ-5 (REQ-3): The stage `idle` shall be shown only for a registered lane whose reservations and run records were all read, with no `held` reservation of an `active` card and no live run, and `ended` only with the dead-holder proof the WIP limit uses.
+- REQ-6 (REQ-4): When `moai card ci-check` or the landing gate starts a remote run, it shall write a run record with card, run id, link, process id, start and last poll in the home state folder and close it when the run ends.
+- REQ-7 (REQ-6): IF a run record cannot be written, THEN the check shall print one warning and go on with the same result.
+- REQ-8: While `moai card status --watch` runs, it shall print a line only when the stage, the wait reason or the card of a lane changes. · failure: none — a poll that cannot read prints nothing and the next poll reads again
+- REQ-9: When the newest `DISPATCH <card>` note of the leader is newer than every reservation of that card, `moai card status` shall show that the dispatch has no acknowledgement. · failure: none — with no such note nothing is added
+
+## Acceptance
+
+- AC-1 (REQ-1, REQ-2, REQ-3): 원장, 등록부, 실행 기록 픽스처로 열한 단계를 하나씩 만들면 각각 그 단계의 한 줄이 나오고, 읽지 못하는 소스는 `unknown` 과 소스 이름을 내요.
+  verify: `cargo test --locked --offline --test card_status_cli stages`
+- AC-2 (REQ-4, REQ-5): 출력이 조용한 살아 있는 프로세스는 `local_test` 예요. 죽음 증명이 다 있으면 `ended`, 하나라도 없으면 `unknown` 이고, 장부 바이트는 그대로예요.
+  verify: `cargo test --locked --offline --test card_status_cli liveness`
+- AC-3 (REQ-6, REQ-7): 대역 GitHub 에서 `ci-check` 와 랜딩 게이트가 실행 기록을 쓰고 닫아요. 기록을 못 써도 검사 결과는 같아요.
+  verify: `cargo test --locked --offline --test card_status_cli run_records`
+- AC-4 (REQ-8, REQ-9): 같은 상태를 두 번 읽으면 `--watch` 는 한 번만 찍고, 단계나 차단 사유가 바뀌면 다시 찍어요. 완료, 미착수, CI 대기 전환과 ACK 없는 배차가 줄에 보여요.
+  verify: `cargo test --locked --offline --test card_status_cli watch`
+
+## Scope
+
+- write: `src/card`
+- write: `src/heavy_slot.rs`
+- write: `src/lane_registry.rs`
+- write: `src/main.rs`
+- write: `src/help.rs`
+- write: `tests/card_status_cli.rs`
+- write: `tests/fixtures`
+- write: `docs-site/src/content/docs`
+
+## Plan
+
+1. 실행 기록의 형식과 읽기·쓰기를 만들고 `ci-check`, 랜딩 게이트에 연결해요(REQ-6, 7).
+2. 평범한 행을 받는 단계 판정 함수와 `card status` 를 만들어요(REQ-1~5, 9).
+3. `--watch` 를 붙이고 문서를 써요(REQ-8).
+
+## Decisions
+
+- D-1 명령: 새 하위 명령 `card status` (기본값). 다른 안은 `orchestrate plan` 의 `lanes[]` 에만 넣기인데, `plan` 은 시계에 기대지 않아 같은 상태면 바이트가 같다는 계약이 있어 경과 시간을 넣기 어려워요.
+- D-2 호스트 세션 파일(`SPEC-20261214-lane-evict-detect` 의 `host_session`)은 읽을 수 있을 때만 근거에 더해요 (기본값).
+
+## Risks
+
+- tier 2 예요(랜딩 게이트와 `src/card/**`).
+- C-1077 이 `.moai/specs` 를 잡고 있어요. 새 폴더라 겹치는 파일은 없어요.
+
+## Result
+
+아직 구현하지 않았어요.
