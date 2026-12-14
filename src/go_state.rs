@@ -772,7 +772,9 @@ fn tracked_under_moai(project: &Path) -> std::result::Result<BTreeSet<String>, S
     if no_git {
         return Ok(BTreeSet::new());
     }
-    let out = git_in(project, &["ls-files", "-z", "--", MOAI_DIR], &[])
+    // The pathspec ignores letter case: an index path spelled `.MoAI/` is the folder's too.
+    let icase = format!(":(icase){MOAI_DIR}");
+    let out = git_in(project, &["ls-files", "-z", "--", &icase], &[])
         .map_err(|e| format!("git could not be run: {e}"))?;
     if !out.status.success() {
         return Err(format!(
@@ -783,7 +785,12 @@ fn tracked_under_moai(project: &Path) -> std::result::Result<BTreeSet<String>, S
     let list = String::from_utf8(out.stdout).map_err(|_| "git named a path that is not UTF-8")?;
     Ok(list
         .split('\0')
-        .filter_map(|path| path.strip_prefix(MOAI_DIR)?.strip_prefix('/'))
+        .filter_map(|path| {
+            let (head, rest) = path.split_at_checked(MOAI_DIR.len())?;
+            head.eq_ignore_ascii_case(MOAI_DIR)
+                .then_some(rest)?
+                .strip_prefix('/')
+        })
         .map(str::to_string)
         .collect())
 }
@@ -1973,9 +1980,9 @@ fn git_states(project: &Path) -> Option<Vec<(String, &'static str)>> {
     fs::symlink_metadata(project.join(".git")).ok()?;
     let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
+    // A repository's own fsmonitor program never runs for this read.
     let out = cmd
-        .arg("--no-optional-locks")
-        .arg("-C")
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(project)
         .args([
             "status",
@@ -4847,8 +4854,8 @@ fn git_in(
 ) -> std::io::Result<std::process::Output> {
     let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
-    cmd.arg("--no-optional-locks")
-        .arg("-C")
+    // Every call here only reads, and a repository's own fsmonitor program never runs for it.
+    cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(project)
         .args(args)
         .args(paths)

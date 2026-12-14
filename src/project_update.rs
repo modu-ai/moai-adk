@@ -2703,12 +2703,14 @@ fn undo_order_rows() -> Value {
 /// the files the Go generation left behind, proven against the first manifest the survey still
 /// finds. Every surveyed item is listed. The step returns one of two states: `optional` while a
 /// `go_same` or `go_changed` file is left to move (a file something still reads, or one kept
-/// because a reader could not be read, is not left to move), and `unchanged` otherwise: nothing
-/// is surveyed, or what remains is the user's own files, files in use, markers, folders or items
-/// another step owns. It never returns `needs_decision`: leaving the files where they are is a
-/// valid answer, and `needs_decision` would hold `all_unchanged` false for good. `optional`
-/// counts as nothing to do. The reason always gives the number of files in use and the number of
-/// readers that could not be read (SPEC-20261126-go-residue-in-use REQ-6).
+/// because a reader could not be read, or one git tracks, is not left to move), and `unchanged`
+/// otherwise: nothing is surveyed, or what remains is the user's own files, files in use, files
+/// git tracks, markers, folders or items another step owns. It never returns `needs_decision`:
+/// leaving the files where they are is a valid answer, and `needs_decision` would hold
+/// `all_unchanged` false for good. `optional` counts as nothing to do. The reason always gives the
+/// number of files in use and the number of readers that could not be read
+/// (SPEC-20261126-go-residue-in-use REQ-6), and, when there are some, the number and names of the
+/// Go files kept because git tracks them (SPEC-20261214-go-residue-tracked-kept REQ-2).
 ///
 /// The proven bundle has a printed `go-residue-apply` command; a changed file moves only when
 /// the user names it with `--pick`, so no command carries one. While another backup step still
@@ -2736,6 +2738,7 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
         .filter(|i| i.class == "go_in_use")
         .count();
     let unread = survey.unread.len();
+    let tracked = crate::go_residue::kept_tracked(&survey);
     let (state, reason) = if survey.items.is_empty() {
         (
             "unchanged",
@@ -2769,12 +2772,33 @@ fn go_residue_step(root: &Path, shown: &str, others_pending: bool) -> Result<Ste
             ),
         )
     } else {
+        // A Go file the user committed is not called the user's own.
+        let whose = if tracked.is_empty() {
+            "the user's own and are kept"
+        } else {
+            "listed and all are kept in place"
+        };
         (
             "unchanged",
             format!(
-                "{} surveyed files are the user's own and are kept; no Go residue needs a decision",
+                "{} surveyed files are {whose}; no Go residue needs a decision",
                 survey.items.len(),
             ),
+        )
+    };
+    let reason = if tracked.is_empty() {
+        reason
+    } else {
+        let named = &tracked[..tracked.len().min(crate::go_residue::KEPT_TRACKED_NAMED)];
+        format!(
+            "{reason}; {} Go files git tracks stay where they are: {}{}",
+            tracked.len(),
+            named.join(", "),
+            if named.len() < tracked.len() {
+                " and more (see kept_tracked)"
+            } else {
+                ""
+            },
         )
     };
     let reason = format!(

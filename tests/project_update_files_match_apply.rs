@@ -611,7 +611,8 @@ fn every_agents_pick_previews_the_files_its_apply_writes_and_deletes() {
 fn the_go_residue_preview_names_the_files_go_residue_apply_moves() {
     let mut fx = GoFx::new();
     // A Rust state (marker and profile) beside files the Go generation left, proven by a manifest
-    // and byte-identical to what it deployed, in a git repository that tracks them.
+    // and byte-identical to what it deployed, in a git repository that does not track them (a file
+    // git tracks stays where it is, so it would not be moved).
     fx.write(
         &st("moai.json"),
         &json!({"generation": "moai", "created_by": "moai-cli test",
@@ -623,20 +624,6 @@ fn the_go_residue_preview_names_the_files_go_residue_apply_moves() {
     fx.deployed(&st("workflows/gtd.md"), "# gtd workflow\n");
     fx.manifest();
     common::git::git_ok(&fx.root, &["init", "-q"]);
-    common::git::git_ok(&fx.root, &["add", "-A"]);
-    common::git::git_ok(
-        &fx.root,
-        &[
-            "-c",
-            "user.name=fixture",
-            "-c",
-            "user.email=fixture@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "fixture",
-        ],
-    );
     let step = step_named(&fx.update_plan(), "go-residue");
     assert!(step["apply"].is_object(), "{step}");
     go_compare_folders(&fx, &step);
