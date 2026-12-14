@@ -818,6 +818,51 @@ function Main {
     }
     & $linkCommands
 
+    # The earlier command folder, `<state home>\bin` (SPEC-20261214-install-old-bin-link): an
+    # earlier install put the command there and users keep it first on PATH, so a link (a copy
+    # on Windows) to an older version hides the one just installed. Only a link into a version
+    # folder, or a copy of a `bin\moai` of one, is moved; any other file is the user's and stays,
+    # and nothing is created when the name is absent.
+    $earlierBin = Join-Path $stateHome "bin"
+    $earlierKept = $false
+    foreach ($name in @("moai$Exe")) {
+        $earlier = Join-Path $earlierBin $name
+        $src = Join-Path (Join-Path $dest "bin") $name
+        $item = Get-Item -LiteralPath $earlier -Force -ErrorAction SilentlyContinue
+        if (-not $item) { continue }
+        $tmp = Join-Path $earlierBin ".$name.install-$PID"
+        if ($IsWin) {
+            $have = Get-Sha256 $earlier
+            if ($have -eq (Get-Sha256 $src)) { continue }
+            $owned = Get-ChildItem -LiteralPath (Join-Path $stateHome "versions") -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $f = Join-Path (Join-Path $_.FullName "bin") $name; (Test-Path -LiteralPath $f) -and ((Get-Sha256 $f) -eq $have) }
+            if (-not $owned) { Print-Warning "$earlier is not a copy this installer placed; left as it is"; $earlierKept = $true; continue }
+        }
+        else {
+            if (-not $item.LinkType) { Print-Warning "$earlier is not a link made by this installer; left as it is"; $earlierKept = $true; continue }
+            $current = "$($item.Target)"
+            if ($current -eq $src) { continue }
+            if (-not $current.StartsWith($versionsPrefix)) {
+                Print-Warning "$earlier points to $current, not a version this installer placed; left as it is"
+                $earlierKept = $true
+                continue
+            }
+        }
+        # Made under a temporary name and renamed over the old one, so moai never goes missing.
+        try {
+            if ($IsWin) { Copy-Item -LiteralPath $src -Destination $tmp }
+            else { New-Item -ItemType SymbolicLink -Path $tmp -Target $src | Out-Null }
+            Move-Item -LiteralPath $tmp -Destination $earlier -Force
+            Print-Success "Linked: $earlier -> $src"
+        }
+        catch {
+            Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+            Print-Warning "Could not update the earlier command folder entry $earlier; it was not changed. To make it yourself:"
+            if ($IsWin) { Write-Host "  Copy-Item -LiteralPath '$src' -Destination '$earlier' -Force" }
+            else { Write-Host "  ln -sf -- '$src' '$earlier'" }
+        }
+    }
+
     # Record the language once, with the installed moai. It passes the record-once mode
     # (--if-absent), so a value that is already recorded is never overwritten: only an explicit
     # `moai language-set --home <code>` replaces it. A moai that has no language-set (an
@@ -846,6 +891,11 @@ function Main {
     if ($goOnPath) { $needPathHint = [bool](Invoke-GoAside $goPath $cli $linkDir $Yes $linkCommands) }
     $sep = [System.IO.Path]::PathSeparator
     $linkDirOnPath = "$sep$env:PATH$sep".Contains("$sep$linkDir$sep")
+    # An earlier command folder entry that was left as it is makes another moai the first one.
+    if ($earlierKept -and $linkDirOnPath) {
+        $firstMoai = Get-Command moai -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($firstMoai -and ($firstMoai.Source -ne (Join-Path $linkDir "moai$Exe"))) { $needPathHint = $true }
+    }
     if ($needPathHint -or -not $linkDirOnPath) {
         Write-Host ""
         if ($linkDirOnPath) { Print-Info "$linkDir is on your PATH but another moai comes first. Put it first (this installer does not edit PATH):" }
