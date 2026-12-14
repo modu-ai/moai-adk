@@ -1,8 +1,9 @@
 ---
 id: SPEC-20261214-land-gate-precompile
 title: "랜딩 게이트에 보내기 전에 조인을 로컬에서 컴파일하고, 같은 실패가 두 번 이어지면 큐가 멈춰요"
-status: draft
+status: approved
 revision: 1
+approval: {by: user, at: 2026-12-14, basis: "사용자 결정(승인 권장안, 2026-12-14 17:50 KST; 리더 USER-DECISION 노트 15264, 결정 로그 2026-12-14 17:50 KST 행)", digest: "sha256:f9bc6538eb80b50ed81e45a5468313a6b8e2163dbbf464cbd41b95f19c6d43a7"}
 created: 2026-12-14
 ---
 
