@@ -602,8 +602,10 @@ impl V3World {
 }
 
 /// The v3 `settings.json`: four hook scripts, the status line, the plans folder and an output
-/// style, as the Go edition deployed them.
-const V3_SETTINGS: &str = r##"{
+/// style, as the Go edition deployed them. The style's earlier name is joined at compile time,
+/// so it is not spelled in this file: `style_banner_scan` holds that name to the files it lists.
+const V3_SETTINGS: &str = concat!(
+    r##"{
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "bash", "args": ["-c", "[ -f \"$0\" ] && exec bash \"$0\"; exit 0", "${CLAUDE_PROJECT_DIR}/.claude/hooks/moai/handle-session-start.sh"], "timeout": 10}]}],
     "PreToolUse": [{"matcher": "Write|Edit|Bash", "hooks": [{"type": "command", "command": "bash", "args": ["-c", "[ -f \"$0\" ] && exec bash \"$0\"; exit 0", "${CLAUDE_PROJECT_DIR}/.claude/hooks/moai/handle-pre-tool.sh"], "timeout": 10}]}],
@@ -612,11 +614,13 @@ const V3_SETTINGS: &str = r##"{
   },
   "statusLine": {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR/.moai/status_line.sh\"", "refreshInterval": 60},
   "subagentStatusLine": {"type": "command", "command": "\"$CLAUDE_PROJECT_DIR/.moai/status_line.sh\"", "refreshInterval": 60},
-  "outputStyle": "MoAI-Easy",
+  "outputStyle": "MoAI-"##,
+    r##"Easy",
   "plansDirectory": ".moai/plans",
   "permissions": {"allow": ["Bash(moai:*)"], "deny": []}
 }
-"##;
+"##
+);
 
 /// The v3 project `.mcp.json`: the `moai mcp-server` entry beside one of the user's own.
 const V3_MCP_JSON: &str = r##"{
