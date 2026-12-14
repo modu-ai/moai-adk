@@ -56,6 +56,7 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. git에 커
 - write: `src/go_state.rs` (추적 목록을 읽는 git 호출만, go-state 추적 파일 보호가 랜딩한 뒤)
 - write: `tests/project_update_go_residue_cli.rs`
 - write: `tests/go_state_cli.rs`
+- write: `tests/project_update_files_match_apply.rs` (미리보기 픽스처를 추적하지 않는 파일로 바꾸는 한 곳)
 - write: `skills/moai/workflows/update.md`
 - read-only: `src/go_residue/readers.rs`, `src/identity.rs`, `src/program.rs`
 - forbidden: 파일 삭제, 비밀 이름 파일 열기, 영수증 형식 변경, 사용자 실제 HOME과 실제 프로젝트(테스트는 일회용 저장소), `CLAUDE.md`
@@ -80,3 +81,16 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. git에 커
 | D-1 | 추적 중인 Go 파일은 어느 묶음으로도, `--pick`으로도 옮기지 않아요. | 작업 카드의 기대 동작. 커밋한 파일은 사용자가 git으로 지울 수 있고 잘못 옮기면 작업 트리에서 사라져요. | 대안: `--pick`으로 이름을 지정하면 옮겨요 |
 | D-2 | 추적 목록을 읽지 못하면 Go 파일을 하나도 옮기지 않아요. | 지금은 빈 목록으로 보고 옮겨요. 지우는 쪽으로 틀리면 안 돼요. | 대안: 그 항목만 사용자에게 물어요 |
 | D-3 | 리뷰 후속 두 가지(대소문자, `core.fsmonitor`)를 go-state에도 적용해요. | 리더 노트 15221. 고치는 곳이 같은 git 호출이에요. | 후속 카드로 나눠요 |
+
+## Result
+
+구현 헤드의 결과예요. 모든 명령은 이 워크트리에서 `moai heavy-slot-acquire --name agent-thomas -- …` 안에서 실행했어요.
+
+- AC-1·AC-2: `cargo nextest run --offline --locked --test project_update_go_residue_cli -E 'test(tracked_kept_)'` exit 0, 8 passed.
+- AC-3: `… --test project_update_go_residue_cli --test go_state_cli -E 'test(tracked_kept_)'` exit 0, 10 passed. go-residue 미리보기·적용과 go-state 계획·적용 모두 `core.fsmonitor` 프로그램이 남긴 표시 파일이 없어요.
+- AC-4: `… --test go_state_cli -E 'test(tracked_kept_)'` exit 0, 2 passed.
+- AC-5: `… --test project_update_go_residue_cli --test go_state_cli --test update_end_to_end_cli --test project_update_plan_cli` exit 0, 216 passed.
+- 위험 경로: `tracked_kept_committed_go_files_stay_and_only_uncommitted_ones_move`가 실제 바이너리로 일회용 git 저장소에서 커밋한 `status_line.sh`·`user.yaml`·`plan.md`와 커밋하지 않은 정책 파일을 함께 두고 적용해요. 커밋한 파일은 같은 바이트로 제자리에 남고, 커밋하지 않은 두 파일만 옮겨지고, `git status --porcelain`에 삭제가 없어요.
+- guard mutant 4개가 모두 exit 100으로 잡혀요: pathspec의 `:(icase)` 제거, 접두어 비교를 대소문자 구분으로 되돌림, `git_in`의 `-c core.fsmonitor=false` 제거, `git_states`의 같은 플래그 제거. go-residue 쪽 두 개(git 실패를 빈 목록으로 보기, `item.tracked`를 `keep` 조건에서 빼기)도 exit 100이에요.
+- 바뀐 동작 둘: `owned_elsewhere`였던 추적 파일(예: 추적 중인 `CLAUDE.md`)도 이제 `keep`이고 `kept_tracked`에 세어요. 읽는 중이라 `go_in_use`인 추적 파일은 `kept_tracked`에 세지 않아요.
+- 이 변경이 하지 않은 것: `leftovers`·`claude-md` 단계의 git 호출, Windows·Linux 실행(맥 픽스처만).
