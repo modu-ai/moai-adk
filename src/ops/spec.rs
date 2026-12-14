@@ -181,10 +181,14 @@ enum Action {
     ///
     /// Records the user's approval of one SPEC in one invocation (SPEC-20261210-spec-approve).
     /// Without `--apply` the calling session must be the registered leader (`session-register
-    /// --mode leader`). Where no leader ever registered (no leader entry, live or ended, and no
-    /// held leader lock) the session that holds `--card` records instead: take the card with
-    /// `card take`, link the SPEC with `card spec`, and run from the clone of the reservation's
-    /// worktree; the note, the log row and the answer (`recorded_by`) say so.
+    /// --mode leader`). Only in a project that has never had a leader does the session that holds
+    /// `--card` record instead: take the card with `card take`, link the SPEC with `card spec`,
+    /// and run from the clone of the reservation's worktree; the note, the log row and the answer
+    /// (`recorded_by`) say so. A project has had a leader when the clone's session registry holds
+    /// a leader entry (live or ended) or a leader lock file (held or not), when a leader
+    /// registration left its mark in the project's ledger folder under HOME (every clone shares
+    /// it, and a release keeps it), or when the card ledger holds an event or a note signed with
+    /// a leader's name. No leader running now is not enough.
     ///
     /// The command then recomputes the SPEC's `approval_digest` from the file as of `--head`,
     /// compares it with `--digest`, and on a match appends one row to the user-decisions log
@@ -221,7 +225,8 @@ enum Action {
         /// | Time (KST) | Subject | Decision | Card | Note |
         ///
         /// Plain commits that change only this file keep `--head` valid; a merge commit, or a
-        /// log in the project state folder, does not.
+        /// log in the project state folder, does not. A new or untracked log under `.git` or
+        /// `.claude` is refused.
         #[arg(long, default_value = "docs/decisions-2026-11-08.md")]
         log: PathBuf,
         /// The project folder.

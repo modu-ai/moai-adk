@@ -625,8 +625,12 @@ pub mod approve {
     //! note, refusing when the tree's digest no longer matches.
     //!
     //! The approver (SPEC-20261214-leaderless-spec-approval) is the registered leader; in a project
-    //! whose registry holds no sign of any leader it is the session that holds the card, and the
-    //! three records say so. This is a cooperative guard, not a security boundary.
+    //! that has never had a leader it is the session that holds the card, and the three records
+    //! say so. A project has had one when the clone's registry holds a leader entry or a lock
+    //! file of a leader's name, when a leader registration left its mark under HOME, or when the
+    //! card ledger holds an event or a note signed with a leader's name. No leader running now is
+    //! not enough, and what cannot be read refuses. This is a cooperative guard, not a security
+    //! boundary.
 
     use crate::apply::{publish_exclusive, publish_replace};
     use crate::card::input::{parse_ref, CardRef};
@@ -638,6 +642,7 @@ pub mod approve {
     use crate::lane_registry;
     use crate::ledger::{self, command, reservation, workflow};
     use crate::program::resolve;
+    use crate::project_id;
     use crate::spec_doc::{self as sd};
     use serde_json::{json, Value};
     use sha2::{Digest, Sha256};
@@ -660,7 +665,7 @@ pub mod approve {
     enum Approver {
         /// The registered leader entry's name.
         Leader(String),
-        /// The session that holds the card, where no leader ever left a sign.
+        /// The session that holds the card, in a project that has never had a leader.
         Holder(String),
     }
 
@@ -805,8 +810,9 @@ pub mod approve {
     }
 
     /// REQ-3: the calling session must be the one the registered leader entry names, and the
-    /// entry must hold a live lease; where no leader left any sign, the one that holds the card
-    /// ([`holder_gate`]). The message names the entry and never a digest value.
+    /// entry must hold a live lease; in a project that has never had a leader ([`leader_trace`],
+    /// [`leader_record`]), the one that holds the card ([`holder_gate`]). The message names the
+    /// entry and never a digest value.
     fn approver_gate(req: &Request<'_>) -> Result<Approver> {
         let unread = |e: String| format!("the session registry cannot be read: {e}");
         let entries = lane_registry::session_entries(req.project).map_err(unread)?;
@@ -831,7 +837,9 @@ pub mod approve {
                 live.join(", ")
             ));
         }
-        if leader_trace(req.project).map_err(unread)? {
+        if leader_trace(req.project).map_err(unread)?
+            || leader_record(req).map_err(|e| format!("the leader record cannot be read: {e}"))?
+        {
             return Err(
                 "no registered leader entry holds a live lease; the user's approval is recorded \
                  only through the leader"
@@ -847,9 +855,15 @@ pub mod approve {
         })
     }
 
+    /// The names a leader registers, locks and signs records under.
+    fn leader_name(name: &str) -> bool {
+        name == "leader" || name.starts_with("leader-") || name.ends_with("-leader")
+    }
+
     /// Whether the registry holds any sign of a leader: an entry of mode `leader` or of a
-    /// leader's name, its lease running or ended, or a held launcher lock of such a name. An item
-    /// that cannot be read is an error, never "no leader".
+    /// leader's name, its lease running or ended, or a launcher lock file of such a name, held
+    /// or not (it stays after a release). An item that cannot be read is an error, never "no
+    /// leader".
     fn leader_trace(project: &Path) -> Result<bool> {
         let Some(scan) = lane_registry::scan_registry(project)? else {
             return Ok(false);
@@ -857,14 +871,68 @@ pub mod approve {
         if let Some(name) = scan.unreadable.first() {
             return Err(format!("the item of `{name}` is unreadable"));
         }
-        let leader_name = |name: &str| {
-            name == "leader" || name.starts_with("leader-") || name.ends_with("-leader")
-        };
-        Ok(scan
+        if scan
             .entries
             .iter()
             .any(|e| e.mode.as_deref() == Some("leader") || leader_name(&e.name))
-            || scan.locked.iter().any(|name| leader_name(name)))
+        {
+            return Ok(true);
+        }
+        let dir = lane_registry::registry_dir_unlinked(project)?;
+        let unlisted = |e: std::io::Error| format!("{} cannot be listed: {e}", dir.display());
+        for item in fs::read_dir(&dir).map_err(unlisted)? {
+            let path = item.map_err(unlisted)?.path();
+            if path.extension().is_some_and(|x| x == "live")
+                && path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(leader_name)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether HOME says the project has had a leader: the mark a leader registration leaves
+    /// beside the ledger, which every clone of one profile id shares, or a ledger event or note
+    /// signed with a leader's name (history from before the mark). A project with no profile id
+    /// has neither, and one with no ledger has no record.
+    fn leader_record(req: &Request<'_>) -> Result<bool> {
+        let real = fs::canonicalize(req.project).map_err(|_| "the project is unreadable")?;
+        let Some(id) = project_id::read(&real)? else {
+            return Ok(false);
+        };
+        let home = command::resolve_home(req.home.map(PathBuf::from))?;
+        let mark = ledger::location::project_dir(&home, &id)
+            .map_err(|e| e.to_string())?
+            .join(lane_registry::LEADER_MARK_FILE);
+        match fs::symlink_metadata(&mark) {
+            Ok(_) => return Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{} cannot be read: {e}", mark.display())),
+        }
+        let read = match ledger::open_read_only(&home, &id) {
+            Ok(read) => read,
+            Err(ledger::LedgerError::Absent) => return Ok(false),
+            Err(e) => return Err(e.to_string()),
+        };
+        let unread = |e: rusqlite::Error| e.to_string();
+        for signed in [
+            "SELECT DISTINCT actor FROM event",
+            "SELECT DISTINCT author FROM card_note",
+        ] {
+            let mut query = read.conn().prepare(signed).map_err(unread)?;
+            let names = query
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(unread)?;
+            for name in names {
+                if leader_name(&name.map_err(unread)?) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The calling session holds the live reservation of `--card`, the card names this SPEC, and
@@ -1128,6 +1196,13 @@ pub mod approve {
             || !log.components().all(|c| matches!(c, Component::Normal(_)))
         {
             return Err("--log must be a relative path inside the repository".into());
+        }
+        // Git's and the host's folders never take a new or untracked log, in any letter case.
+        if log.components().any(|c| {
+            let c = c.as_os_str();
+            c.eq_ignore_ascii_case(".git") || c.eq_ignore_ascii_case(".claude")
+        }) {
+            return Err("--log must not lie under .git or .claude".into());
         }
         let root =
             fs::canonicalize(project).map_err(|_| "the project is unreadable".to_string())?;

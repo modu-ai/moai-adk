@@ -299,14 +299,52 @@ impl World {
         git(&self.project, &["rev-parse", "HEAD"])
     }
 
-    fn register(home: &TempHome, project: &Path, session: &str, name: &str, mode: &str) {
+    /// `session-register --name name <extra>`; answers the registration.
+    fn session_register(
+        home: &TempHome,
+        project: &Path,
+        session: &str,
+        name: &str,
+        extra: &[&str],
+    ) -> Value {
         let p = project.to_str().unwrap();
-        let out = Self::moai(
-            home,
-            Some(session),
-            &["session-register", p, "--name", name, "--mode", mode],
+        let mut args = vec!["session-register", p, "--name", name];
+        args.extend_from_slice(extra);
+        result(&Self::moai(home, Some(session), &args))
+    }
+
+    fn register(home: &TempHome, project: &Path, session: &str, name: &str, mode: &str) -> Value {
+        Self::session_register(home, project, session, name, &["--mode", mode])
+    }
+
+    /// Writes one value into the ledger, for a record no command of this world makes.
+    fn ledger_exec(&self, sql: &str, params: impl rusqlite::Params) {
+        let file = ledger::ledger_path(self.home.path(), "demo").unwrap();
+        let conn = rusqlite::Connection::open(file).unwrap();
+        conn.execute(sql, params).expect(sql);
+    }
+
+    /// The number of the fixture card.
+    fn card_number(&self) -> i64 {
+        self.card.trim_start_matches("C-").parse().unwrap()
+    }
+
+    /// One card note signed `author`, with no event beside it.
+    fn add_bare_note(&self, author: &str) {
+        self.ledger_exec(
+            "INSERT INTO card_note (card_id, kind, author, body, created_at) \
+             VALUES (?1, 'comment', ?2, 'x', 1)",
+            rusqlite::params![self.card_number(), author],
         );
-        assert!(out.status.success(), "session-register: {}", text(&out));
+    }
+
+    /// One ledger event of `actor`, with no note beside it.
+    fn add_bare_event(&self, actor: &str) {
+        self.ledger_exec(
+            "INSERT INTO event (event_key, at, actor, card_id, kind) \
+             VALUES (?1, 1, ?2, ?3, 'card.note')",
+            rusqlite::params![format!("fixture:{actor}"), actor, self.card_number()],
+        );
     }
 
     /// `card ready` and `card take` of the fixture card as `S_HOLDER`, naming `worktree`;
@@ -1259,15 +1297,258 @@ fn every_shape_of_leader_entry_refuses_the_holder() {
     }
 }
 
-/// SPEC-20261214-leaderless-spec-approval AC-1: a held leader lock refuses with no entry at all;
-/// the lock file an exited leader left does not.
+/// SPEC-20261214-leaderless-spec-approval AC-1: a held leader lock refuses with no entry at all,
+/// and so does the lock file an exited leader left.
 #[test]
 fn a_held_leader_lock_refuses_the_holder() {
     let w = World::new_held();
     let lock = w.hold_lock(LEADER_NAME);
     assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER);
     drop(lock);
+    assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: an unheld lock file of a leader's name is all a
+/// released or exited leader leaves in the registry; it alone refuses.
+#[test]
+fn a_leader_lock_file_alone_refuses_the_holder() {
+    let w = World::new_held();
+    for name in ["leader", LEADER_NAME, "demo-leader"] {
+        let file = w.registry().join(format!("{name}.live"));
+        fs::write(&file, "").unwrap();
+        assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER, "{name}");
+        fs::remove_file(&file).unwrap();
+    }
+    assert!(!leader_mark(&w.home).exists(), "the file was the only sign");
     result(&w.approve(S_HOLDER, &w.digest, &[]));
+}
+
+/// Where a leader registration leaves its lasting mark: the project's ledger folder under HOME.
+fn leader_mark(home: &TempHome) -> PathBuf {
+    ledger::location::project_dir(home.path(), "demo")
+        .unwrap()
+        .join("leader-registered")
+}
+
+/// Releases the entry of `LEADER_NAME` that `registered` answered for, as `S_LEADER`.
+fn release_leader(w: &World, registered: &Value) {
+    let instance = registered["instance"].as_str().expect("an instance");
+    let released = World::session_register(
+        &w.home,
+        &w.project,
+        S_LEADER,
+        LEADER_NAME,
+        &["--release", "--instance", instance],
+    );
+    assert_eq!(released["status"], json!("released"), "{released}");
+}
+
+/// The registry of the clone holds no entry and no lock file of a leader.
+fn assert_no_registry_sign(w: &World) {
+    let dir = w.registry();
+    assert!(
+        lane_registry::entry_file(&dir, LEADER_NAME)
+            .unwrap()
+            .is_none(),
+        "no leader entry"
+    );
+    assert!(!dir.join(format!("{LEADER_NAME}.live")).exists());
+}
+
+/// The ledger holds no event and no note signed with a leader's name.
+fn assert_no_leader_record(w: &World) {
+    for sql in [
+        "SELECT count(*) FROM event WHERE actor LIKE '%leader%'",
+        "SELECT count(*) FROM card_note WHERE author LIKE '%leader%'",
+    ] {
+        assert_eq!(w.count(sql), 0, "{sql}");
+    }
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a leader that released its entry leaves nothing
+/// in the registry; the mark under HOME stays and refuses the holder.
+#[test]
+fn a_released_leader_still_refuses_the_holder() {
+    let w = World::new_held();
+    let registered = World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    release_leader(&w, &registered);
+    assert_no_registry_sign(&w);
+    assert_no_leader_record(&w);
+    assert!(leader_mark(&w.home).is_file(), "the release keeps the mark");
+    assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a leader registered in the original only. Its
+/// clone has a registry of its own and shares the ledger folder, so the mark refuses the holder
+/// there, and `--apply` in the original finds no record.
+#[test]
+fn a_clone_is_refused_when_a_leader_registered_only_in_the_original() {
+    let w = World::new_leaderless();
+    World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    let other = w.home.path().join("work").join("demo-clone");
+    let other_path = other.to_str().unwrap();
+    git(&w.project, &["clone", "-q", &w.p(), other_path]);
+    w.take(other_path);
+    w.link_spec(&w.card);
+    assert_no_leader_record(&w);
+    let (notes, log, spec_file) = (
+        w.notes(),
+        fs::read(other.join(LOG_REL)).unwrap(),
+        w.spec_bytes(),
+    );
+    let message = refusal(&w.approve_in(other_path, S_HOLDER, &w.digest, &[]));
+    assert_eq!(message, NO_LIVE_LEADER);
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(fs::read(other.join(LOG_REL)).unwrap(), log, "no log row");
+    refusal(&w.spec_out(S_HOLDER, &["approve", "--apply", ID, "--card", &w.card]));
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a registration and every renewal of a leader
+/// entry leave the mark; an agent registration leaves none.
+#[test]
+fn a_leader_registration_leaves_the_mark() {
+    let w = World::new_leaderless();
+    let lane = World::register(&w.home, &w.project, S_OTHER, "agent-1", "agent");
+    assert!(!leader_mark(&w.home).exists(), "an agent leaves no mark");
+    assert_eq!(lane.get("warning"), None, "{lane}");
+
+    let first = World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    assert!(leader_mark(&w.home).is_file(), "the first registration");
+    assert_eq!(first.get("warning"), None, "{first}");
+
+    let again = World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    assert_eq!(again["status"], json!("renewed"), "{again}");
+    assert_eq!(again.get("warning"), None, "an existing mark: {again}");
+
+    // A renewal that names no mode keeps the leader mode, so it marks too.
+    fs::remove_file(leader_mark(&w.home)).unwrap();
+    let kept = World::session_register(&w.home, &w.project, S_LEADER, LEADER_NAME, &[]);
+    assert_eq!(kept["status"], json!("renewed"), "{kept}");
+    assert!(leader_mark(&w.home).is_file(), "the renewal");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a mark that cannot be written never stops the
+/// registration; the answer says so.
+#[test]
+fn a_mark_that_cannot_be_written_does_not_stop_the_registration() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let w = World::new_leaderless();
+    let folder = leader_mark(&w.home).parent().unwrap().to_path_buf();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+    let registered = World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(registered["status"], json!("registered"), "{registered}");
+    assert!(registered["warning"].is_string(), "{registered}");
+    assert!(!leader_mark(&w.home).exists(), "nothing was written");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a HOME in a stopped move is not written into;
+/// the registration goes on with the warning.
+#[test]
+fn a_leader_registration_writes_no_mark_into_a_home_in_a_stopped_move() {
+    let home = TempHome::new();
+    let project = home.project("demo");
+    git(&project, &["init", "-q", "-b", "main"]);
+    home.make_interrupted_generation();
+    let registered = World::register(&home, &project, S_LEADER, LEADER_NAME, "leader");
+    assert_eq!(registered["status"], json!("registered"), "{registered}");
+    assert!(registered["warning"].is_string(), "{registered}");
+    assert!(
+        !moai_cli::home_root::path(home.path()).exists(),
+        "nothing was created"
+    );
+}
+
+/// The names the leader rule covers.
+const LEADER_SHAPES: [&str; 3] = ["leader", LEADER_NAME, "demo-leader"];
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a card note signed with a leader's name is the
+/// only sign, as a ledger written before the mark holds it.
+#[test]
+fn a_leader_note_alone_refuses_the_holder() {
+    for name in LEADER_SHAPES {
+        let w = World::new_held();
+        w.add_bare_note(name);
+        assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER, "{name}");
+    }
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a ledger event of a leader is the only sign.
+#[test]
+fn a_leader_event_alone_refuses_the_holder() {
+    for name in LEADER_SHAPES {
+        let w = World::new_held();
+        w.add_bare_event(name);
+        assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER, "{name}");
+    }
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: names that only resemble a leader's leave the
+/// holder path open.
+#[test]
+fn names_that_are_not_a_leaders_do_not_refuse() {
+    let w = World::new_held();
+    for name in ["agent-1", "leaderboard", "demo-leader-2", "Leader"] {
+        w.add_bare_note(name);
+        w.add_bare_event(name);
+    }
+    for name in ["agent-1", "leaderboard"] {
+        fs::write(w.registry().join(format!("{name}.live")), "").unwrap();
+    }
+    result(&w.approve(S_HOLDER, &w.digest, &[]));
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: ledger records that cannot be read are never
+/// "no leader".
+#[test]
+fn a_ledger_whose_records_cannot_be_read_refuses_the_holder() {
+    let w = World::new_held();
+    w.ledger_exec("ALTER TABLE card_note RENAME TO card_note_moved", []);
+    let log = w.log_bytes();
+    let message = refusal(&w.approve(S_HOLDER, &w.digest, &[]));
+    assert!(
+        message.contains("the leader record cannot be read"),
+        "{message}"
+    );
+    assert!(!message.contains("sha256:"), "{message}");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-2: no new or untracked log is written under git's
+/// or the host's folder, in any letter case; a folder that only resembles one is fine.
+#[test]
+fn a_log_under_git_or_host_folders_is_refused() {
+    let w = World::new();
+    let existing = ".claude/existing.md";
+    fs::create_dir_all(w.project.join(".claude")).unwrap();
+    fs::write(w.project.join(existing), LOG).unwrap();
+    let notes = w.notes();
+    for rel in [
+        ".git/decisions.md",
+        ".claude/decisions.md",
+        ".Git/decisions.md",
+        "sub/.CLAUDE/decisions.md",
+        existing,
+    ] {
+        let message = refusal(&w.approve(S_LEADER, &w.digest, &["--log", rel]));
+        assert!(message.contains(".git or .claude"), "{rel}: {message}");
+        if rel != existing {
+            assert!(!w.project.join(rel).exists(), "{rel} was created");
+        }
+    }
+    assert_eq!(fs::read_to_string(w.project.join(existing)).unwrap(), LOG);
+    assert!(!w.project.join("sub").exists(), "no folder was made");
+    assert_eq!(w.notes(), notes, "no note was written");
+    for rel in [
+        ".github/decisions.md",
+        "claude/decisions.md",
+        "a.git/log.md",
+    ] {
+        let r = result(&w.approve(S_LEADER, &w.digest, &["--log", rel]));
+        assert_eq!(r["log"]["mode"], json!("created-untracked"), "{rel}: {r}");
+    }
 }
 
 /// SPEC-20261214-leaderless-spec-approval AC-1: an entry that is not one, and a lock that cannot
