@@ -123,7 +123,7 @@ fn next_commit_date() -> String {
 
 /// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
 /// that has the branch checked out); no ref moves.
-fn take_off(project: &Path, parent: &str, path: &str, message: &str) -> String {
+pub(crate) fn take_off(project: &Path, parent: &str, path: &str, message: &str) -> String {
     let index = project.join(".git/put-on-index");
     let with_index = |args: &[&str]| -> String {
         let out = common::git::command()
@@ -373,7 +373,7 @@ impl World {
 
     /// Rewrites the fake cargo of [`World::fake_cargo`]: it still logs its arguments, then runs
     /// `body` and exits 0 unless the body ended it.
-    fn fake_cargo_doing(&self, body: &str) {
+    pub(crate) fn fake_cargo_doing(&self, body: &str) {
         let script = self.scripts.path().join("fakes").join("cargo");
         fs::write(
             &script,
@@ -896,7 +896,7 @@ fn split_a_failing_head_is_found_by_halving_and_the_others_land() {
 
 /// The nextest lines of one failing test, as a check program prints them: the event line, an
 /// output block of its own, and the line that ends the block.
-fn failing_test(binary: &str, test: &str, output: &str) -> String {
+pub(crate) fn failing_test(binary: &str, test: &str, output: &str) -> String {
     format!(
         "echo '  TRY 3 FAIL [   0.1s] {binary} {test}'; echo '  stderr ---'; echo '    {output}'; \
          echo '  Summary [   1.0s] 1 tests run: 0 passed, 1 failed';"
@@ -905,7 +905,7 @@ fn failing_test(binary: &str, test: &str, output: &str) -> String {
 
 /// A check program that logs its range and working folder, then fails with `body` when `cond`
 /// (a shell test) holds, else passes.
-fn triage_check(cond: &str, body: &str) -> String {
+pub(crate) fn triage_check(cond: &str, body: &str) -> String {
     format!(
         "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nif {cond}; then {body} exit 3; fi\nexit 0\n"
     )
@@ -915,7 +915,7 @@ impl World {
     /// One reviewed card and passing head per file name, each head adding `notes/<file>.md` and
     /// the same `tests/card/shared.rs`: the file of the failing tests that no one head owns, so
     /// the one-head suspect names no head and the triage runs.
-    fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
+    pub(crate) fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
         self.heads_adding_at("tests/card/shared.rs", files)
     }
 
@@ -4086,6 +4086,8 @@ fn a_suspect_and_a_pair_drop_are_recorded_gate_red() {
 
 /// SPEC-20261213-landing-pipeline-waste AC-5 (REQ-3): a test that every probed head fails alone
 /// is no head's own: it stays out of the records, and a head with nothing else is not recorded.
+/// SPEC-20261214-land-gate-precompile REQ-12: it also stays out of the reasons, and a head with
+/// nothing else is no longer dropped for it.
 #[test]
 fn a_test_every_head_fails_alone_records_no_gate_red() {
     let w = World::new();
@@ -4098,11 +4100,11 @@ fn a_test_every_head_fails_alone_records_no_gate_red() {
     let check = w.script("check.sh", &triage_check("true", &body));
     let r = result(&w.batch(&pairs(&cards), &check));
     let dropped = reasons(&r, "dropped");
-    assert_eq!(dropped.len(), 3, "{r}");
+    assert_eq!(dropped.len(), 1, "{r}");
     assert!(
         dropped
             .iter()
-            .all(|(_, why)| why.starts_with("check_failed_alone")),
+            .all(|(_, why)| why.starts_with("check_failed_alone") && !why.contains("everywhere")),
         "{r}"
     );
     let rows = w.gate_red_rows();
@@ -4511,4 +4513,79 @@ fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
     // The unqualified head's target runs beside the shared file's: the extend kept it.
     assert!(test_step.contains("--test beta"), "{test_step}");
     assert!(test_step.contains("--test alpha"), "{test_step}");
+}
+
+// ---- SPEC-20261214-land-gate-precompile REQ-11, REQ-12: a failure of every head is no head's ----
+
+/// AC-3 (REQ-11): every head fails the same test alone, so the cause is the tip or the join, not a
+/// head: nobody is dropped, nothing lands, and the answer stops with `check_failed_everywhere` and
+/// the test.
+#[test]
+fn land_shared_failure_every_head_failing_the_same_test_drops_nobody() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "true",
+            &failing_test("moai::card", "shared::broken_everywhere", "boom"),
+        ),
+    );
+    let tip = w.integ();
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        r["stopped"]["code"],
+        json!("check_failed_everywhere"),
+        "{r}"
+    );
+    let tests = r["stopped"]["tests"].to_string();
+    assert!(tests.contains("shared::broken_everywhere"), "{r}");
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(w.integ(), tip, "nothing moved the tip");
+    for (card, _) in &cards {
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+    // No head is held back for a failure that is not its own.
+    assert_eq!(w.gate_red_rows(), Vec::new());
+    // The join, then one probe per head.
+    assert_eq!(w.ranges().len(), 4, "{:?}", w.ranges());
+    assert_eq!(
+        r["runs"][0]["triage"]["probes"].as_array().unwrap().len(),
+        3,
+        "{r}"
+    );
+}
+
+/// AC-3 (REQ-12): a test that every head fails alone is no head's; a test that one head alone also
+/// fails still drops that head, and the heads that are left land after a check of their join.
+#[test]
+fn land_shared_failure_only_the_test_of_one_head_drops_that_head() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let everywhere = failing_test("moai::card", "shared::broken_everywhere", "boom");
+    let the_bad_one = failing_test("moai::card", "shared::the_bad_one", "boom");
+    let script = format!(
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nfail=0\n\
+         n=$(ls notes/*.md | wc -l)\n\
+         if [ \"$n\" -lt 2 ] || [ -e notes/bad.md ]; then {everywhere} fail=1; fi\n\
+         if [ -e notes/bad.md ]; then {the_bad_one} fail=1; fi\n\
+         [ \"$fail\" = 0 ] || exit 3\nexit 0\n"
+    );
+    let check = w.script("check.sh", &script);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("the_bad_one"), "{reason}");
+    assert!(
+        !reason.contains("broken_everywhere"),
+        "the shared test is no reason of the head: {reason}"
+    );
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(w.state(&cards[1].0), "review");
 }

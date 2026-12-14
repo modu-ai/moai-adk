@@ -63,7 +63,7 @@ created: 2026-12-14
 - write: `.moai/specs/SPEC-20261214-land-gate-precompile/spec.md`
 - write: `src/card/land/batch.rs`, `src/card/land/batch/triage.rs`, `src/card/land/batch/gate_red.rs`, `src/card/land/queue.rs`, `src/card/land/ci_gate.rs`
 - write: `src/card/land/batch/precompile.rs`, `src/card/land/batch/land_check.rs` (새 파일)
-- write: `tests/card/main.rs` (새 테스트 모듈 등록), `tests/card/land_precompile_cli.rs`, `tests/card/card_land_queue_cli.rs`, `tests/card/card_land_batch_cli.rs`
+- write: `tests/card/main.rs` (새 테스트 모듈 등록), `tests/card/land_precompile_cli.rs`, `tests/card/card_land_queue_cli.rs`, `tests/card/card_land_batch_cli.rs`, `tests/card/card_land_gate_cli.rs`, `tests/card/card_land_boundary_cli.rs`, `tests/fixtures/land_boundary/land_sync_git_calls.txt` (사전 컴파일의 git 호출 순서와 검사 이벤트를 못박은 곳만, 단언 의도는 그대로)
 - read-only: `src/card/land.rs`, `src/card/land/check.rs`, `src/card/ci_check.rs`, `src/ledger/open.rs`, `src/ledger/schema.rs`
 - forbidden: `CLAUDE.md`, `.moai/project.yaml`, 게이트·검사 단계의 축소, `.github/` 워크플로, 원격 설정, Docker
 
@@ -95,4 +95,12 @@ created: 2026-12-14
 
 ## Result
 
-(SYNC 때 채워요.)
+구현 결과 (2026-12-14, 측정은 아래 명령 그대로 실행):
+
+- 사전 컴파일(REQ-1~REQ-5): `src/card/land/batch/precompile.rs`가 게이트 경로의 `run_gated`에서 `ci_gate::attempt` 앞에 `cargo check --all-targets --locked --offline`을 조인의 비공개 워크트리에서 돌려요. 컴파일 오류가 있으면 푸시 없이 실패 실행을 돌려주고, 판단할 수 없는 경우(루트 `Cargo.toml` 없음, cargo 시작 불가, 오류 줄 없는 실패)는 게이트 로그에 `precompile: not run: <why>`를 쓰고 게이트로 넘어가요. 머리 하나만으로도 컴파일이 깨지면 `check_failed: the join of this head alone does not compile: <첫 오류 줄>`로 빼고 `card.gate_red`에 `compile: <첫 오류 줄>`을 남겨요.
+- 검사 기록과 멈춤(REQ-6~REQ-10): `land_check.rs`가 검사마다 카드 없는 `card.land_check` 이벤트를 쓰고, `queue.rs`가 최신 두 기록이 모두 빨강이고 서명이 겹치면 `repeated_failure`로 멈춰요(`--preflight`도 같은 답, 쓰기 없음). `card land-batch`는 읽지 않아요.
+- 같은 실패 묶음(REQ-11, REQ-12): `triage.rs`가 모든 머리가 혼자서도 같은 테스트에 실패하면 그 테스트를 머리 탓으로 돌리지 않고, 그것뿐이면 `check_failed_everywhere`로 멈춰요.
+- 테스트: AC-1 `test(land_precompile_)`, AC-2 `test(land_repeat_)`, AC-3 `test(land_shared_failure_)`, AC-4 기존 `test(card_land) or test(land_join_place_cli::) or test(boundary_world) or test(land_queue)`를 한 번에 돌려 391개 전부 통과(exit 0). 라이브러리 `--lib -E 'test(card::land)'` 60/60 통과. 가드 뮤턴트 7개 모두 exit 100.
+- 기존 테스트를 못박은 곳만 고쳤어요(단언 의도 그대로): 경계 테스트의 git 호출 골든 두 줄 순서(`worktree add`가 `remote get-url` 앞), 배치 이벤트 기대값에 `card.land_check` 세 줄, 게이트 테스트의 "로컬 wide 검사 없음" 단언이 사전 컴파일의 `cargo check`를 무시하도록, 모든 머리가 혼자 실패하는 테스트 하나의 기대 드롭 수.
+- AC-5 측정(깨진 한 줄 `let _ = pace;`를 넣은 이 저장소의 던져 버릴 복제본, 16코어, 부하 약 19~30): `cargo check --all-targets --locked --offline` 처음(콜드) 41초 exit 101, 두 번째(웜) 29초 exit 101, 첫 오류 줄 `error[E0425]: cannot find value \`pace\` in this scope`, 파일 `src/lib.rs`.
+- 안 한 것: 실제 cargo로 만든 조인에 대한 전체 게이트 경로 실행(테스트는 가짜 cargo·가짜 gh를 써요). Windows 전용 컴파일 오류(`cfg(windows)`)와 링크 오류는 `cargo check`로 못 잡고 게이트가 맡아요.

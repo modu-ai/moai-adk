@@ -705,3 +705,180 @@ fn only_a_low_tier_head_with_a_check_result_lands_without_a_verdict() {
         assert!(!w.is_ancestor(head, &w.integ()), "{head}");
     }
 }
+
+// ---- SPEC-20261214-land-gate-precompile REQ-6 to REQ-10: a failure that repeats stops the queue --
+
+/// A check that fails the same named test for every join and every head alone.
+const EVERYWHERE_RED_CHECK: &str = "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\necho '  TRY 3 FAIL [   0.1s] moai::card shared::everywhere'; exit 3\n";
+
+/// One `card.land_check` row, as the batch writes it: `result` red or green, `signatures` the
+/// failures it names.
+fn land_check_row(w: &World, key: &str, result: &str, signatures: &[&str], cards: &[&str]) {
+    let conn = rusqlite::Connection::open(
+        moai_cli::ledger::ledger_path(w.home.path(), "demo").expect("ledger path"),
+    )
+    .expect("open ledger");
+    let cards: Vec<Value> = cards
+        .iter()
+        .map(|c| json!({"card": c, "head": "0".repeat(40)}))
+        .collect();
+    conn.execute(
+        "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+         VALUES (?1, unixepoch(), ?2, NULL, 'card.land_check', ?3)",
+        rusqlite::params![
+            key,
+            S_LEAD,
+            json!({"cards": cards, "via": "gate", "result": result, "signatures": signatures})
+                .to_string()
+        ],
+    )
+    .expect("insert land_check");
+}
+
+/// Two heads in review, ready for a queue run, and a check that passes.
+fn two_in_review(w: &World) -> (Vec<(String, String)>, std::path::PathBuf) {
+    (many(w, 2), w.script("check.sh", CHECK))
+}
+
+/// AC-2 (REQ-7, REQ-9): two real queue runs that fail the same test leave two red landing checks
+/// with that test in common; the third queue run sends no group and runs no check, names the
+/// shared failure and what to do, holds the heads as `not_run`, and says it writes nothing.
+#[test]
+fn land_repeat_the_same_failure_twice_stops_the_queue_before_any_check() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b"]);
+    let check = w.script("check.sh", EVERYWHERE_RED_CHECK);
+    for round in 0..2 {
+        let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+        assert_eq!(
+            r["stopped"]["code"],
+            json!("check_failed_everywhere"),
+            "{round} {r}"
+        );
+        assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    }
+    let before_checks = w.ranges().len();
+    let before_tip = w.integ();
+
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(r["stopped"]["code"], json!("repeated_failure"), "{r}");
+    assert!(
+        r["stopped"]["signatures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s.as_str().is_some_and(|s| s.contains("shared::everywhere"))),
+        "{r}"
+    );
+    assert!(
+        r["stopped"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("shared::everywhere"),
+        "{r}"
+    );
+    assert_eq!(r["stopped"]["checks"].as_array().unwrap().len(), 2, "{r}");
+    assert!(r["groups"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    let held: Vec<String> = names(&r["not_run"]);
+    assert_eq!(
+        held,
+        cards.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+        "{r}"
+    );
+    for e in r["not_run"].as_array().unwrap() {
+        assert_eq!(e["reason"], json!("repeated_failure"), "{r}");
+    }
+    assert_eq!(w.ranges().len(), before_checks, "no check ran");
+    assert_eq!(w.integ(), before_tip);
+
+    // `--preflight` answers the same and writes nothing.
+    let before_events = events_in_ledger(&w);
+    let r = answer(&queue(&w, Some(S_LEAD), &["--preflight"], &check));
+    assert_eq!(r["stopped"]["code"], json!("repeated_failure"), "{r}");
+    assert_eq!(r["writes"], json!(false), "{r}");
+    assert_eq!(events_in_ledger(&w), before_events);
+
+    // REQ-10: the batch never reads the stop: the same heads land through `card land-batch` once
+    // the check passes.
+    let green = w.script("green.sh", CHECK);
+    let args = vec![
+        "land-batch".to_string(),
+        "--by".to_string(),
+        "leader".to_string(),
+        format!("{}={}", cards[0].0, cards[0].1),
+        format!("{}={}", cards[1].0, cards[1].1),
+    ];
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let r = super::card_land_batch_cli::result(&w.card_with(Some(S_LEAD), &args, Some(&green)));
+    assert_eq!(names(&r["landed"]).len(), 2, "{r}");
+}
+
+/// AC-2 (REQ-7): the same compile error twice in a row also stops the queue.
+#[test]
+fn land_repeat_the_same_compile_error_twice_stops_the_queue() {
+    let w = World::new();
+    let (_cards, check) = two_in_review(&w);
+    let signature = "compile: error[E0425]: cannot find value `pace` in this scope (src/lib.rs)";
+    land_check_row(&w, "t-1", "red", &[signature], &["C-1", "C-2"]);
+    land_check_row(&w, "t-2", "red", &[signature], &["C-1", "C-3"]);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert_eq!(r["stopped"]["code"], json!("repeated_failure"), "{r}");
+    assert_eq!(r["stopped"]["signatures"], json!([signature]), "{r}");
+    assert!(w.ranges().is_empty(), "no check ran");
+}
+
+/// AC-2 (REQ-8): two reds with different failures, a green after a red, one red alone and a red
+/// that names no failure are no repeat: the queue runs.
+#[test]
+fn land_repeat_other_histories_do_not_stop_the_queue() {
+    let cases: [(&str, Vec<(&str, Vec<&str>)>); 4] = [
+        (
+            "different signatures",
+            vec![
+                ("red", vec!["moai::card one"]),
+                ("red", vec!["moai::card two"]),
+            ],
+        ),
+        (
+            "green last",
+            // A green newest check stops nothing, even where an older red one shares its list.
+            vec![
+                ("red", vec!["moai::card one"]),
+                ("green", vec!["moai::card one"]),
+            ],
+        ),
+        ("one red only", vec![("red", vec!["moai::card one"])]),
+        ("no named failure", vec![("red", vec![]), ("red", vec![])]),
+    ];
+    for (name, rows) in cases {
+        let w = World::new();
+        let (cards, check) = two_in_review(&w);
+        for (i, (result, signatures)) in rows.iter().enumerate() {
+            land_check_row(&w, &format!("t-{i}"), result, signatures, &["C-1"]);
+        }
+        let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+        assert!(r["stopped"].is_null(), "{name}: {r}");
+        assert_eq!(
+            names(&r["landed"]),
+            cards.iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+            "{name}: {r}"
+        );
+    }
+}
+
+/// AC-2 (REQ-9): fewer than two heads wait for a partner as before; the stop needs a queue the
+/// batch would run.
+#[test]
+fn land_repeat_a_single_waiting_head_is_not_a_stop() {
+    let w = World::new();
+    let check = w.script("check.sh", CHECK);
+    many(&w, 1);
+    let signature = "moai::card shared::everywhere";
+    land_check_row(&w, "t-1", "red", &[signature], &["C-1"]);
+    land_check_row(&w, "t-2", "red", &[signature], &["C-1"]);
+    let r = answer(&queue(&w, Some(S_LEAD), &[], &check));
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(r["waiting"].as_array().unwrap().len(), 1, "{r}");
+}
