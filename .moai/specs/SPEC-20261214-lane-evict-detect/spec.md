@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-lane-evict-detect
 title: "호스트에서 사라진 레인을 lane-check가 알아보고 깨우는 방법을 알려요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅 질문 'C-1102 승인' → '승인 (권장)', 2026-12-14 19:30 KST; 리더 USER-DECISION 노트 15288, 결정 로그 665행)", digest: "sha256:454e1c77da4a4c2880619c85bc1e83767835a055905a181bdc8fa8b4a29f23c9"}
 ---
 
 # 호스트에서 사라진 레인을 lane-check가 알아보고 깨우는 방법을 알려요
