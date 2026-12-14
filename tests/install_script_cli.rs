@@ -4142,6 +4142,10 @@ fn an_earlier_bin_link_that_is_current_or_absent_changes_nothing() {
         fs::symlink_metadata(f.st(&["bin"])).is_err(),
         "the earlier bin folder was made"
     );
+    // Nothing there also means nothing said about it: no warning and no command to run.
+    let earlier_text = f.st(&["bin", "moai"]).display().to_string();
+    assert!(!r.text().contains(&earlier_text), "{}", r.text());
+    assert!(!r.text().contains("earlier command link"), "{}", r.text());
     // Current: the link already leads to the version a second install places.
     let earlier = f.st(&["bin", "moai"]);
     fs::create_dir_all(earlier.parent().expect("bin folder")).expect("bin folder");
@@ -4150,6 +4154,7 @@ fn an_earlier_bin_link_that_is_current_or_absent_changes_nothing() {
     let again = f.run_sh(&[]);
     assert_eq!(again.code, 0, "{}", again.text());
     assert_eq!(snapshot(&f.st(&["bin"])), before, "{}", again.text());
+    assert!(!again.text().contains(&earlier_text), "{}", again.text());
 }
 
 /// AC-3 (REQ-5, REQ-6, REQ-7): a regular file, and a link that leaves the version folders, are
