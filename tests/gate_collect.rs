@@ -359,34 +359,34 @@ fn comment_pages_are_followed() {
     assert!(s.verdict_base_known);
 }
 
+// SPEC-20261214-manifest-join-regen AC-11
 #[test]
-fn the_manifest_check_needs_every_file_and_hash() {
+fn the_manifest_check_needs_every_file_and_refuses_a_hash() {
     let dir = TempDir::new().unwrap();
     let d = dir.path();
     git_ok(d, &["init", "-q", "-b", "main"]);
-    let sha = |s: &str| {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(s.as_bytes()))
-    };
     let manifest = |entries: Value| json!({"schema_version": 1, "files": entries}).to_string();
+    let path = "skills/moai/references/source-manifest.json";
     commit(
         d,
         &[
             ("skills/moai/SKILL.md", "skill\n"),
-            (
-                "skills/moai/references/source-manifest.json",
-                &manifest(json!({"SKILL.md": {"sha256": sha("skill\n")}})),
-            ),
+            (path, &manifest(json!({"SKILL.md": {}}))),
         ],
         "ok",
     );
     assert!(manifest_matches(d, "HEAD^{tree}").unwrap());
-    commit(d, &[("skills/moai/SKILL.md", "changed\n")], "stale hash");
-    assert!(!manifest_matches(d, "HEAD^{tree}").unwrap());
+    commit(d, &[("skills/moai/SKILL.md", "changed\n")], "other content");
+    assert!(manifest_matches(d, "HEAD^{tree}").unwrap());
+    for (left, say) in [(json!("a".repeat(64)), "hex"), (Value::Null, "null")] {
+        let entry = manifest(json!({"SKILL.md": {"sha256": left}}));
+        commit(d, &[(path, &entry)], say);
+        assert!(!manifest_matches(d, "HEAD^{tree}").unwrap(), "{say}");
+    }
     commit(
         d,
         &[
-            ("skills/moai/SKILL.md", "skill\n"),
+            (path, &manifest(json!({"SKILL.md": {}}))),
             ("skills/moai/references/routes.json", "x\n"),
         ],
         "file without entry",
@@ -427,11 +427,7 @@ fn an_entry_without_a_file_and_a_body_without_the_section_fail() {
     let dir = TempDir::new().unwrap();
     let d = dir.path();
     git_ok(d, &["init", "-q", "-b", "main"]);
-    let sha = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(b"skill\n"))
-    };
-    let m = json!({"schema_version": 1, "files": {"SKILL.md": {"sha256": sha}, "gone.md": {"sha256": sha}}}).to_string();
+    let m = json!({"schema_version": 1, "files": {"SKILL.md": {}, "gone.md": {}}}).to_string();
     commit(
         d,
         &[

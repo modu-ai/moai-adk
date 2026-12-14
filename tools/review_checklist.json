@@ -126,7 +126,7 @@
           }
         ]
       },
-      "check": "Manifest after a conflict (WF-OBS #30): when a merge conflicts in a package's `source-manifest.json`, take neither side's sha256 — recompute it from the merged file, then check every entry of the manifest against its file. In the moai-adk repository, resolve the skill files first, then use `moai skill-manifest write` (Issue #2837): it joins both sides three-way against the common version, recomputes every sha256 and stops (exit 1, nothing written) when a person must choose. An entry's `origin.reason` says where the file came from; keep per-change notes in the commit message, because two branches appending to the same `reason` is the one conflict the tool leaves to a person.",
+      "check": "Manifest after a conflict (WF-OBS #30): when a merge conflicts in a package's `source-manifest.json`, resolve the skill files first, then check that the manifest has exactly one entry for each package file and no `sha256`. In the moai-adk repository, use `moai skill-manifest write` (Issue #2837): it joins both sides three-way against the common version, removes any `sha256` and stops (exit 1, nothing written) when a person must choose. An entry's `origin.reason` says where the file came from; keep per-change notes in the commit message, because two branches appending to the same `reason` is the one conflict the tool leaves to a person.",
       "source": "Issue #2401",
       "added": "2026-11-13"
     },
@@ -211,7 +211,7 @@
           }
         ]
       },
-      "check": "Important (blocks the merge): A change under `skills/moai/**` without the matching `sha256` in `skills/moai/references/source-manifest.json`.",
+      "check": "Important (blocks the merge): A file added, removed or renamed under `skills/moai/**` without its entry in `skills/moai/references/source-manifest.json`, or an entry there that holds `sha256`.",
       "source": "Issue #2614",
       "added": "2026-11-13"
     },

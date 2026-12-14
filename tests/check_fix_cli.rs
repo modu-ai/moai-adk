@@ -1,5 +1,6 @@
-//! SPEC-20261125-check-fast-and-fix: `check fix <base>..<head>` writes the table lines and hashes
-//! that need no human choice, prints the lines that do, and writes nothing through a link.
+//! SPEC-20261125-check-fast-and-fix: `check fix <base>..<head>` writes the table lines and the
+//! manifest text that need no human choice, prints the lines that do, and writes nothing through a
+//! link.
 //! Temporary git repositories only: the real tables, the real HOME and the real cargo are never
 //! used.
 mod common;
@@ -7,7 +8,6 @@ use common::git::{git, git_ok};
 use moai_cli::check_affected::{self, Pick};
 use moai_cli::check_fix::{self, Options};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
@@ -24,13 +24,6 @@ fn put(root: &Path, rel: &str, text: &[u8]) {
 
 fn text(root: &Path, rel: &str) -> String {
     fs::read_to_string(root.join(rel)).unwrap()
-}
-
-fn sha(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 fn init(root: &Path) {
@@ -70,13 +63,14 @@ fn registry(rule: &str) -> String {
     serde_json::to_string_pretty(&doc).unwrap() + "\n"
 }
 
-/// A manifest of the files under `skills/moai/`, each entry holding the given sha256 text.
-fn manifest(entries: &[(&str, &str)]) -> String {
+/// A manifest of the files under `skills/moai/`, each entry holding a `sha256` as an older build
+/// wrote it.
+fn manifest(entries: &[&str]) -> String {
     let mut files = serde_json::Map::new();
-    for (rel, hash) in entries {
+    for rel in entries {
         files.insert(
             rel.to_string(),
-            json!({"origin": "fixture", "sha256": hash}),
+            json!({"origin": "fixture", "sha256": "0".repeat(64)}),
         );
     }
     let doc = json!({"schema_version": 1, "covers": "fixture", "files": files});
@@ -122,7 +116,7 @@ fn area_opts(pairs: &[(&str, &str)]) -> Options {
 }
 
 /// AC-4: the mechanical facts are written (the word of a new test file into the area named by
-/// `--area`, the sha256 of the manifest, a `--test` option of an `always` scan that the registry
+/// `--area`, the manifest without its `sha256`, a `--test` option of an `always` scan that the registry
 /// reads as growth); the lines that need a human choice are printed and not written; the fixed
 /// tree, once the choices are made, has nothing left to do.
 #[test]
@@ -133,11 +127,7 @@ fn check_fix_writes_what_is_mechanical_and_prints_the_rest() {
     base_tables(root, AREA_TABLE);
     put(root, REGISTRY, registry("tests/zz_new_cli.rs").as_bytes());
     put(root, "skills/moai/references/a.md", b"alpha\n");
-    put(
-        root,
-        MANIFEST,
-        manifest(&[("references/a.md", &"0".repeat(64))]).as_bytes(),
-    );
+    put(root, MANIFEST, manifest(&["references/a.md"]).as_bytes());
     let base = commit_all(root, "base");
     let spelled = format!("// the layout of {}\nfn t() {{}}\n", earlier_name());
     put(root, "tests/zz_new_cli.rs", spelled.as_bytes());
@@ -164,11 +154,11 @@ fn check_fix_writes_what_is_mechanical_and_prints_the_rest() {
         text(root, AREAS),
         AREA_TABLE.replace("\"atlas\"]", "\"atlas\", \"zz\"]")
     );
-    // The hash is the file's own; no entry was added for the new file.
+    // The hash is gone; no entry was added for the new file.
     let fixed: Value = serde_json::from_str(&text(root, MANIFEST)).unwrap();
     assert_eq!(
-        fixed["files"]["references/a.md"]["sha256"],
-        sha(b"alpha\n"),
+        fixed["files"]["references/a.md"],
+        json!({"origin": "fixture"}),
         "{fixed}"
     );
     assert_eq!(fixed["files"].as_object().unwrap().len(), 1, "{fixed}");
@@ -234,8 +224,7 @@ fn check_fix_writes_what_is_mechanical_and_prints_the_rest() {
             .as_bytes(),
     );
     let mut with_entry: Value = serde_json::from_str(&text(root, MANIFEST)).unwrap();
-    with_entry["files"]["references/new.md"] =
-        json!({"origin": "fixture", "sha256": sha(b"new\n")});
+    with_entry["files"]["references/new.md"] = json!({"origin": "fixture"});
     put(
         root,
         MANIFEST,

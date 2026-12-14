@@ -1,5 +1,5 @@
 //! The facts of this repository's `skills/moai/references/source-manifest.json` (Issue #2837):
-//! every file under `skills/moai/` has one entry with its sha256, the
+//! every file under `skills/moai/` has one entry, no entry holds a `sha256`, the
 //! entries are in sorted key order with no key twice, the file is the text
 //! `json.dumps(indent=2, ensure_ascii=False)` plus a newline gives, and `.gitattributes` names
 //! the merge driver for it.
@@ -187,8 +187,8 @@ fn every_package_file_has_one_entry_and_every_entry_a_file() {
     );
 }
 
-/// The manifest text the tool writes: every sha256 recomputed from the file on disk, `files` in
-/// sorted key order, every other key in place, two-space indent, non-ASCII kept, one newline.
+/// The manifest text the tool writes: no `sha256`, `files` in sorted key order, every other key
+/// in place, two-space indent, non-ASCII kept, one newline.
 fn rendered() -> String {
     moai_cli::check_fix::render_manifest(Path::new(ROOT)).unwrap_or_else(|e| panic!("{e}"))
 }
@@ -203,7 +203,10 @@ fn this_repository_manifest_is_what_the_tool_writes() {
             .zip(want.lines())
             .position(|(a, b)| a != b)
             .map_or_else(|| "its length".to_string(), |i| format!("line {}", i + 1));
-        panic!("the manifest differs from what `write` produces, first at {line}: recompute the sha256 values");
+        panic!(
+            "the manifest differs from what `write` produces, first at {line}: run `moai \
+             skill-manifest write` with a build of this tree"
+        );
     }
 }
 
