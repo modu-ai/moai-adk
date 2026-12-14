@@ -3,7 +3,7 @@ title: 更新与恢复
 description: 从已安装的包更新 MoAI，替换冲突的文件，恢复停在 pending 的宿主，并让落后的项目赶上进度。
 sidebar:
   order: 4
-source_blob: "11b77c10bb1ca8bb71e20660687387f787b16712"
+source_blob: "f9b31be32a9ba32109f57e8a74513da0dbf3a6cc"
 ---
 
 `moai update` 用随这个二进制文件一起安装的包更新 MoAI：它预览将要写入的内容，询问一次，只有回答"是"才写入。当有事情只做了一半 — **宿主**（这台机器上的 Claude Code 安装）停在 pending、文件处于冲突、项目的已应用文件落后于已安装的构建 — 本页对每种情况都有修法，并附上命令。
@@ -51,7 +51,7 @@ MoAI 在项目的 generation manifest 里记录最后一次应用项目文件的
 
 ## MoAI 安装在哪里
 
-安装脚本（见 [安装](/zh/start/install/)）把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接 `moai` 命令，所以各版本并存，升级只替换一个链接。在首个 v4 发行版之前，脚本仍然服务 Go 版，v4 从源码构建。
+安装脚本（见 [安装](/zh/start/install/)）把每个版本放在 `~/.moai/versions/<version>/bin/moai`，并从 `~/.moai/path` 链接 `moai` 命令，所以各版本并存，升级只替换一个链接。脚本安装的是 v4 发行版；从源码构建是另一种方式。
 
 ## 接下来去哪里
 

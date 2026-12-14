@@ -11,7 +11,7 @@ hero:
     - text: MoAI-ADK の仕組み
       link: /ja/concepts/how-it-works/
       variant: secondary
-source_blob: "8a4e81d9c1195e013e82322bd98d5f4c5ddcab1d"
+source_blob: "4126b5eaf8f198e527a7f2808d49df1597ac64d2"
 ---
 
 ![MoAI-ADK（Agentic Development Kit）: 夕暮れの海岸に立つモアイ像のピクセルアート](../../../assets/moai-adk-og.jpg)
@@ -26,7 +26,7 @@ MoAI-ADK は、共有の `moai` スキルひとつを通して、Claude Code の
 
 ## 試してみる
 
-1. バイナリを手に入れます。[インストール](/ja/start/install/)。今日はソースからのビルドを意味します。v4 リリースはまだ公開されていないからで、インストーラースクリプトは最初の v4 リリースとともに動き始めます。
+1. バイナリを手に入れます。インストーラーを実行します — macOS/Linux では `curl -fsSL https://adk.mo.ai.kr/install.sh | sh`、Windows PowerShell では `irm https://adk.mo.ai.kr/install.ps1 | iex`。詳細とオプションは[インストール](/ja/start/install/)のページにあります。
 2. `moai update` を実行します — `moai` スキルとベースエージェントを自分の Claude Code にインストールします。
 3. プロジェクトフォルダーで `moai cc` を実行して、セッションを始めます。
 4. `/moai project` を入力して、プロジェクトをセットアップします。

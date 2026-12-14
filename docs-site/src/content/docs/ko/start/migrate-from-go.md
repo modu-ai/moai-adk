@@ -3,10 +3,10 @@ title: v3.x에서 v4.x로 마이그레이션
 description: 프로젝트와 홈 상태를 MoAI v3.x(Go 세대)에서 v4.x(Rust 세대)로 옮긴다.
 sidebar:
   order: 3
-source_blob: "309e798625a66d1cb5cb8302dc9dfabca898bc71"
+source_blob: "21b8450de7456abb46f7ec3b0ecb0fab83ac9d5b"
 ---
 
-MoAI의 두 세대가 같은 이름의 명령 `moai`를 설치한다. **Go 세대**(v3.x. 공개된 최신 릴리스는 `v3.1.2`)와 **Rust 세대**(v4.x. 첫 v4 릴리스 전까지는 소스에서 빌드한다. [설치](/ko/start/install/) 참고). `moai --version`이 둘을 구별한다 — v4 줄은 `(rust)`로 끝난다 — 그리고 두 세대는 서로를 갱신하지 않는다. 그러므로 세대를 옮기는 머신은 이 페이지의 무버(mover) 명령으로 상태를 함께 옮긴다.
+MoAI의 두 세대가 같은 이름의 명령 `moai`를 설치한다. **Go 세대**(v3.x. 공개된 최신 릴리스는 `v3.1.2`)와 **Rust 세대**(v4.x. 첫 릴리스는 v4.2650.0이다. [설치](/ko/start/install/) 참고). `moai --version`이 둘을 구별한다 — v4 줄은 `(rust)`로 끝난다 — 그리고 두 세대는 서로를 갱신하지 않는다. 그러므로 세대를 옮기는 머신은 이 페이지의 무버(mover) 명령으로 상태를 함께 옮긴다.
 
 ## v3가 있는 머신에 v4 설치하기
 
@@ -27,7 +27,7 @@ v4에서 `moai update`는 PATH에서 처음인 v3에 대해 같은 것을 제안
 
 ## v3 안에서 갱신해도 v4는 오지 않는다
 
-v3의 `moai update`는 v4를 가져오지 않는다. v4 릴리스는 `--latest=false`로 게시되므로 Go 에디션의 업데이터는 자기 latest를 그대로 지키고, v3 안에서 갱신해서는 v4가 오지 않는다. v4는 새 설치로만 받는다.
+v3의 `moai update`는 v4를 가져오지 않는다. v4 릴리스는 GitHub에서 latest로 표시되지만 v3 아카이브가 없어서, v3의 `moai update`는 갱신하지 않고 오류로 멈추며, v3 안에서 갱신해서는 v4가 오지 않는다. v4는 새 설치로만 받는다.
 
 1. 설치 스크립트(`install.sh`. Windows는 `install.ps1`)를 실행한다. v4를 설치하고 링크한다.
 2. PATH에 있는 v3 파일에 대한 설치 스크립트의 질문에 답한다. 예이면 그 파일로 돌고 있는 v3 프로세스를 멈추고(SIGTERM) 파일 이름을 `moai.v3-backup-<UTC>`로 바꾼다. 두 단계는 위 절에서 설명한다.

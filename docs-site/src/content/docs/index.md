@@ -25,7 +25,7 @@ MoAI-ADK runs **plan → implement → real verification → independent review 
 
 ## Try it
 
-1. Get the binary: [Install](/start/install/). Today that means building from source, because no v4 release is published yet; the installer scripts go live with the first v4 release.
+1. Get the binary: run the installer — `curl -fsSL https://adk.mo.ai.kr/install.sh | sh` on macOS/Linux, or `irm https://adk.mo.ai.kr/install.ps1 | iex` in Windows PowerShell. Details and options are on the [Install](/start/install/) page.
 2. Run `moai update` — it installs the `moai` skill and the base agents into your Claude Code.
 3. Run `moai cc` in a project folder to start a session.
 4. Type `/moai project` to set the project up.
