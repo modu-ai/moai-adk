@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261214-install-old-bin-link
 title: "설치와 moai update가 예전 ~/.moai/bin/moai 링크도 새 버전으로 옮겨요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval:
+  by: user
+  at: 2026-12-14
+  basis: "리더 USER-DECISION 노트 15269(2026-12-14 18:12 KST, 결정 로그 같은 시각 줄): 사용자가 리더 채팅의 질문 'C-1101 승인'에 '승인 (권장)'을 골랐어요. 리더가 head 728fb0eb22 에서 moai spec show 로 직접 읽은 approval_digest 를 노트가 이름으로 적었고 아래 digest 와 같아요. 결정 D-1~D-5 는 기본값 그대로예요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요."
+  digest: "sha256:ba669e33eaef53c8c476a5b3001230cf5258f3795e994f60bf61c9ccea63d9d0"
 ---
 
 # 설치와 moai update가 예전 ~/.moai/bin/moai 링크도 새 버전으로 옮겨요
