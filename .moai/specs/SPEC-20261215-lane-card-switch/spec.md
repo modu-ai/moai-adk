@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261215-lane-card-switch
 title: "기다리는 카드는 체크포인트로 두고 레인은 다음 카드를 맡아요. 무거운 일만 부하로 막아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
 branch: spec/lane-status-line-20261215
+approval: {by: user, at: 2026-12-15, basis: "사용자 선택(리더 채팅 질문 'SPEC 승인' → '둘 다 승인 (권장)', 2026-12-15 03:39 KST; 리더 USER-DECISION 노트 15324, 결정 로그 668행)", digest: "sha256:ea3385602ae55c35210384405c3878c19abae96fbc31e23c7e555b5c80df7397"}
 ---
 
 # 적은 레인으로 카드를 번갈아 맡기: 배차 정책과 체크포인트
@@ -57,8 +58,7 @@ NeXT `7c91c15ad0` 에서 읽은 지금의 막힘이에요(노트 15319).
 
 ## Interview
 
-- 출처: 노트 15319, 15320, 15322와 사용자 선택 "가벼운 일만 배차"(결정 로그 2026-12-15 03:32 KST).
-- 사용자에게 직접 묻지 않았어요. 고를 것은 Decisions 에 있어요.
+- none: 노트 15319, 15320, 15322와 사용자 선택 "가벼운 일만 배차"(결정 로그 2026-12-15 03:32 KST). 사용자에게 직접 묻지 않았고 고를 것은 Decisions 에 있어요.
 
 ## Non-goals
 

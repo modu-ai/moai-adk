@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261215-lane-status-line
 title: "레인마다 한 줄로 단계와 근거를 보여 줘요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
 branch: spec/lane-status-line-20261215
+approval: {by: user, at: 2026-12-15, basis: "사용자 선택(리더 채팅 질문 'SPEC 승인' → '둘 다 승인 (권장)', 2026-12-15 03:39 KST; 리더 USER-DECISION 노트 15324, 결정 로그 668행)", digest: "sha256:2f1d4a53e547cad435ee38169bceed235628403644061be1a9d3d5f4dc8da1e4"}
 ---
 
 # 레인마다 한 줄로 단계와 근거를 보여 줘요
@@ -24,8 +25,7 @@ NeXT `7c91c15ad0` 에서 읽은 근거예요. `src/card/orchestrate.rs` 는 호�
 
 ## Interview
 
-- 출처: 카드 C-1103 본문과 수용 기준 4개, 노트 15319.
-- 사용자에게 직접 묻지 않았어요. 고를 것은 Decisions 에 있고 승인 때 함께 물어요.
+- none: 카드 C-1103 본문과 수용 기준 4개, 노트 15319가 범위를 정해요. 사용자에게 직접 묻지 않았고 고를 것은 Decisions 에 있어요.
 
 ## Non-goals
 
