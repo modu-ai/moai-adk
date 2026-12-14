@@ -179,6 +179,10 @@ const STATE_ENTRIES: [&str; 18] = [
     "statusline.local.yaml",
     "workflows",
 ];
+/// The status line's cache of GitHub counts, below `.moai/` or the earlier root. This
+/// generation writes it again, so an untracked Go copy that meets a newer one is skipped, not a
+/// conflict (SPEC-20261214-go-state-restore-conflict REQ-5).
+const COUNTS_CACHE: &str = "state/github/counts.json";
 /// Root instruction files that move into the backup's `root-files/` with the Go folder (#2936
 /// O4); the install step writes a new `CLAUDE.md`, and the CLAUDE files take the place of the
 /// older two. `CLAUDE.local.md` is the user's and stays.
@@ -298,7 +302,7 @@ pub struct GoStatePlan {
     pub unrecorded: BTreeMap<String, u64>,
     /// AC-5: files copied from the Go backup's `specs/` into `.moai/specs` (`copy`), or not
     /// (`conflict`, `conflict_link`, `excluded_secret`, `excluded_unclassifiable`,
-    /// `leave_link`). Empty unless the folder moves.
+    /// `leave_link`, `skipped_existing`). Empty unless the folder moves.
     pub restores: Vec<Restore>,
     /// #2696: the name the Go `.moai/` gets — `.moai-backup`, or `.moai-backup-<UTC>` when
     /// that is taken. `None` unless the folder moves.
@@ -522,8 +526,8 @@ pub struct Restore {
     pub to: String,
     pub sha256: String,
     pub action: String,
-    /// Why a file is not copied (`excluded_secret`, `excluded_unclassifiable`, `leave_link`);
-    /// empty for `copy` and `conflict`.
+    /// Why a file is not copied (`excluded_secret`, `excluded_unclassifiable`, `leave_link`,
+    /// `skipped_existing`); empty for `copy` and `conflict`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reason: String,
 }
@@ -557,7 +561,9 @@ fn config_shaped(name: &str) -> bool {
 /// fail-closed, and a refusal carries its reason. Links, a linked user-data folder and special
 /// files are never followed or opened. The copy reads the file from the Go backup after the
 /// rename. A folder the earlier root also moves into `.moai/` (only `specs/`) lands there
-/// first, so a file already at `.moai-cli/<folder>/<same path>` is the conflict.
+/// first, so a file already at `.moai-cli/<folder>/<same path>` is the conflict. The one
+/// exception is the untracked [`COUNTS_CACHE`] met by a regular file: it reads
+/// `skipped_existing` (SPEC-20261214-go-state-restore-conflict REQ-5, REQ-6).
 fn plan_restores(
     project: &Path,
     go_backup: &str,
@@ -674,21 +680,31 @@ fn plan_restores(
                                             .to_string(),
                                     ),
                                     Err(why) => ("excluded_unclassifiable", why),
-                                    Ok(false) => (
-                                        match &lands {
-                                            Some(l) if linked_component(project, l) => {
-                                                "conflict_link"
-                                            }
-                                            Some(l)
-                                                if fs::symlink_metadata(project.join(l))
-                                                    .is_ok() =>
-                                            {
-                                                "conflict"
-                                            }
-                                            _ => "copy",
-                                        },
-                                        String::new(),
-                                    ),
+                                    Ok(false) => match &lands {
+                                        Some(l) if linked_component(project, l) => {
+                                            ("conflict_link", String::new())
+                                        }
+                                        Some(l)
+                                            if !is_tracked
+                                                && rel == COUNTS_CACHE
+                                                && fs::symlink_metadata(project.join(l))
+                                                    .is_ok_and(|m| m.is_file()) =>
+                                        {
+                                            (
+                                                "skipped_existing",
+                                                format!(
+                                                    "the newer file at {l} is kept; the Go copy \
+                                                     stays in the backup"
+                                                ),
+                                            )
+                                        }
+                                        Some(l)
+                                            if fs::symlink_metadata(project.join(l)).is_ok() =>
+                                        {
+                                            ("conflict", String::new())
+                                        }
+                                        _ => ("copy", String::new()),
+                                    },
                                 };
                                 (sha, action, reason)
                             }
@@ -844,6 +860,67 @@ fn tracked_hold_reason(lost: &[(String, String)]) -> String {
         lost.len(),
         named.join(", ")
     )
+}
+
+/// Why no apply command is offered while a restore row is a `conflict*`: the apply refuses the
+/// whole plan for one such row (SPEC-20261214-go-state-restore-conflict REQ-1, REQ-2). Gives the
+/// number of those rows, the first [`TRACKED_NAMED`] of them as the Go target path with the path
+/// that blocks it, and what to move away. `None` without such a row.
+pub(crate) fn restore_conflict_reason(project: &Path, restores: &[Restore]) -> Option<String> {
+    let rows: Vec<&Restore> = restores
+        .iter()
+        .filter(|r| r.action.starts_with("conflict"))
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = rows
+        .iter()
+        .take(TRACKED_NAMED)
+        .map(|r| {
+            // The blocking path has the target's place below the earlier root.
+            let earlier = format!(
+                "{LEGACY_ROOT}{}",
+                r.to.strip_prefix(MOAI_DIR).unwrap_or_default()
+            );
+            if r.action != "conflict_link" {
+                return format!("{} (blocked by {earlier})", r.to);
+            }
+            // The link itself: the first linked component from the project root down.
+            let link = Path::new(&earlier)
+                .ancestors()
+                .filter(|a| {
+                    fs::symlink_metadata(project.join(a)).is_ok_and(|m| m.file_type().is_symlink())
+                })
+                .last()
+                .and_then(Path::to_str)
+                .unwrap_or(&earlier);
+            format!("{} (blocked by the link {link})", r.to)
+        })
+        .collect();
+    let more = if rows.len() > TRACKED_NAMED {
+        format!("; the first {TRACKED_NAMED} are named")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{} file(s) of the Go {MOAI_DIR}/ cannot be restored, so go-state-apply would refuse and \
+         no apply command is offered: {}{more}. For each, move one of the two away (the Go file, \
+         or what blocks it), then preview again",
+        rows.len(),
+        named.join(", ")
+    ))
+}
+
+/// Whether the `restores` rows of a preview, as JSON, hold a `conflict*` row.
+pub(crate) fn previews_restore_conflict(restores: &serde_json::Value) -> bool {
+    restores.as_array().is_some_and(|rows| {
+        rows.iter().any(|r| {
+            r["action"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("conflict"))
+        })
+    })
 }
 
 /// How many restore rows are not copied, for each action; `None` when every row is copied.
@@ -3894,6 +3971,7 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             .collect();
         (items, Vec::new())
     };
+    warnings.extend(restore_conflict_reason(&project, &restores));
     // #2696 C4a: a project whose only state is the earlier `.moai-cli/` (verdict `none`, no
     // `.moai` of any kind) is offered the same move into a new `.moai/`, without a Go folder.
     let mut items = items;
