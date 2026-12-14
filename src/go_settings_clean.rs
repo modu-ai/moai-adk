@@ -14,7 +14,10 @@
 //! statusline`; not the PATH name `moai`, which a routing shim may send to the Go build).
 //! [`chosen_launcher`] picks it:
 //! `path/moai` as the link an install makes into a version folder, then the earlier
-//! `path/moai-cli`. That write is planned only after one of them is shown to be the Rust build;
+//! `path/moai-cli`. On Windows both files end in `.exe`, and `path\moai.exe` may also be the
+//! copy of a version binary that `install/install.ps1` makes instead of a link; the command
+//! written still names `path/moai`. That write is planned only after one of them is shown to be
+//! the Rust build;
 //! when neither can be shown the plan is `held`, writes nothing and says what to check.
 //!
 //! Only a project whose state is the Go generation's (`state_root` verdict `go`) has Go-made
@@ -58,6 +61,13 @@ fn shown_as(home: &Path, name: &str) -> String {
     let current = launcher_shown(home);
     let folder = current.strip_suffix(LAUNCHER_NAME).unwrap_or(&current);
     format!("{folder}{name}")
+}
+
+/// The launcher files [`chosen_launcher`] looks for, as a held plan names them.
+fn looked_for(home: &Path) -> String {
+    [LAUNCHER_NAME, EARLIER_LAUNCHER_NAME]
+        .map(|name| shown_as(home, &launcher_file(name)))
+        .join(" or ")
 }
 
 /// The most directory entries the `.moai/plans` count looks at (#2936 L2a, D1 condition 2): the
@@ -416,7 +426,7 @@ pub enum LauncherState {
     /// It ran and printed another first line.
     NotRust,
     /// It printed nothing within the probe limit, or it was not run: it lies inside the project,
-    /// or it is a `path/moai` that is not the link an install makes.
+    /// or it is a `path/moai` that is not what an install makes (a link; on Windows, a copy).
     Unprobed,
     /// No Go-made `statusLine` is to be replaced, so the launcher was not looked at.
     NotNeeded,
@@ -434,13 +444,53 @@ impl LauncherState {
     }
 }
 
+/// The file a launcher name has on disk: with the platform's executable suffix (`.exe` on
+/// Windows, none elsewhere). The status line spelling never carries it.
+fn launcher_file(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 fn launcher_path(home: &Path, name: &str) -> PathBuf {
-    crate::home_root::path(home).join("path").join(name)
+    crate::home_root::path(home)
+        .join("path")
+        .join(launcher_file(name))
+}
+
+/// Whether `path`, a launcher file in the state folder's `path/`, is the copy
+/// `install/install.ps1` makes on Windows instead of a link: a regular file (not a link) whose
+/// bytes equal a regular file `versions/<any>/bin/<same name>` of that state folder
+/// (SPEC-20261214-windows-launcher-exe REQ-3, REQ-4). Compiled and tested on every platform;
+/// only Windows runs a launcher for it.
+fn is_installer_copy(path: &Path) -> bool {
+    let Some(meta) = fs::symlink_metadata(path)
+        .ok()
+        .filter(fs::Metadata::is_file)
+    else {
+        return false;
+    };
+    // The state folder is the one `launcher_path` built `path` from.
+    let (Some(name), Some(state)) = (path.file_name(), path.parent().and_then(Path::parent)) else {
+        return false;
+    };
+    let Ok(versions) = fs::read_dir(state.join("versions")) else {
+        return false;
+    };
+    let mut own = None;
+    versions.flatten().any(|version| {
+        let build = version.path().join("bin").join(name);
+        // The sizes first: a build of another size is not read.
+        fs::symlink_metadata(&build).is_ok_and(|m| m.is_file() && m.len() == meta.len())
+            && own
+                .get_or_insert_with(|| fs::read(path).ok())
+                .as_ref()
+                .is_some_and(|own| fs::read(&build).is_ok_and(|bytes| bytes == *own))
+    })
 }
 
 /// Whether `path` is the link an install makes: a symbolic link that resolves to a file in the
 /// `bin/` of a version folder. Anything else at `path/moai` may be the Go-era switch script or
-/// the user's own file, so it is not run (SPEC-20261129-retire-moai-cli-name REQ-12).
+/// the user's own file, so it is not run (SPEC-20261129-retire-moai-cli-name REQ-12; Windows,
+/// whose install copies instead of linking, also accepts [`is_installer_copy`]).
 fn links_into_a_version(home: &Path, path: &Path) -> bool {
     if !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return false;
@@ -455,7 +505,9 @@ fn links_into_a_version(home: &Path, path: &Path) -> bool {
 
 /// The launcher the status line is to run, as a preview shows it, and what it is: the first of
 /// `path/moai` and `path/moai-cli` shown to be the Rust build; when neither is, the first of
-/// them where something is, else `path/moai`.
+/// them where something is, else `path/moai`. The files looked for carry the platform's
+/// executable suffix; the answer is spelled without it. `path/moai` is run only as the link
+/// [`links_into_a_version`] accepts or, on Windows, the copy [`is_installer_copy`] accepts.
 pub fn chosen_launcher(root: &Path, home: &Path) -> (String, LauncherState) {
     let mut there = None;
     for name in [LAUNCHER_NAME, EARLIER_LAUNCHER_NAME] {
@@ -463,7 +515,9 @@ pub fn chosen_launcher(root: &Path, home: &Path) -> (String, LauncherState) {
         if fs::symlink_metadata(&path).is_err() {
             continue;
         }
-        let may_run = name == EARLIER_LAUNCHER_NAME || links_into_a_version(home, &path);
+        let may_run = name == EARLIER_LAUNCHER_NAME
+            || links_into_a_version(home, &path)
+            || (cfg!(windows) && is_installer_copy(&path));
         let found = (shown_as(home, name), look_at(root, &path, may_run));
         if found.1 == LauncherState::Rust {
             return found;
@@ -659,16 +713,7 @@ fn plan_inner(project: &Path, home: Option<&Path>) -> Result<Planned> {
             ),
         ));
     } else if needs_launcher && launcher != LauncherState::Rust {
-        let both = home.map_or_else(
-            || LAUNCHER_SHOWN.to_string(),
-            |h| {
-                format!(
-                    "{} or {}",
-                    launcher_shown(h),
-                    shown_as(h, EARLIER_LAUNCHER_NAME)
-                )
-            },
-        );
+        let both = home.map_or_else(|| LAUNCHER_SHOWN.to_string(), looked_for);
         let detail = match launcher {
             LauncherState::Missing => format!("{shown} is missing or is not an executable file"),
             LauncherState::NotRust => format!(
@@ -676,8 +721,13 @@ fn plan_inner(project: &Path, home: Option<&Path>) -> Result<Planned> {
             ),
             _ => format!(
                 "{shown} did not answer `statusline --help` within the probe limit, or was not \
-                 run (it lies inside the project, or it is a `path/moai` that is not the link \
-                 an install makes)"
+                 run (it lies inside the project, or it is a `path/moai` that is not the {} \
+                 an install makes)",
+                if cfg!(windows) {
+                    "link or copy"
+                } else {
+                    "link"
+                }
             ),
         };
         let why = format!("no Rust launcher is shown at {both}: {detail}");
@@ -1219,6 +1269,112 @@ mod tests {
             json!("\"$HOME/.moai/path/moai\" statusline")
         );
         assert_eq!(out["b"], m["b"]);
+    }
+
+    /// SPEC-20261214-windows-launcher-exe AC-1: the file looked for carries the platform's
+    /// executable suffix, `moai` before `moai-cli`, and a held plan names those files.
+    #[test]
+    fn the_launcher_file_carries_the_platform_suffix() {
+        let home = tempfile::tempdir().unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        for name in [LAUNCHER_NAME, EARLIER_LAUNCHER_NAME] {
+            assert_eq!(
+                launcher_path(home.path(), name),
+                crate::home_root::path(home.path())
+                    .join("path")
+                    .join(format!("{name}{suffix}")),
+            );
+        }
+        assert_eq!(
+            looked_for(home.path()),
+            format!(
+                "{}{suffix} or {}{suffix}",
+                launcher_shown(home.path()),
+                shown_as(home.path(), EARLIER_LAUNCHER_NAME)
+            )
+        );
+    }
+
+    /// SPEC-20261214-windows-launcher-exe AC-4: the status line never spells the suffix.
+    #[test]
+    fn the_status_line_spelling_has_no_suffix() {
+        let home = tempfile::tempdir().unwrap();
+        let shown = launcher_shown(home.path());
+        assert_eq!(
+            shown,
+            format!("$HOME/{}/path/{LAUNCHER_NAME}", crate::home_root::MOAI_DIR)
+        );
+        assert_eq!(
+            chosen_launcher(home.path(), home.path()),
+            (shown, LauncherState::Missing)
+        );
+    }
+
+    /// A temporary HOME with `path/<launcher file>` holding `bytes`, and that file's path.
+    fn home_with_launcher(bytes: &[u8]) -> (tempfile::TempDir, PathBuf) {
+        let home = tempfile::tempdir().unwrap();
+        let path = launcher_path(home.path(), LAUNCHER_NAME);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes).unwrap();
+        (home, path)
+    }
+
+    /// `versions/<version>/bin/<launcher file>` under `home`, its folders made.
+    fn version_binary(home: &Path, version: &str) -> PathBuf {
+        let bin = crate::home_root::path(home)
+            .join("versions")
+            .join(version)
+            .join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        bin.join(launcher_file(LAUNCHER_NAME))
+    }
+
+    /// SPEC-20261214-windows-launcher-exe AC-3: only the bytes of a version binary make a copy.
+    #[test]
+    fn a_copy_of_any_version_binary_is_an_installer_copy() {
+        let (home, path) = home_with_launcher(b"build-2");
+        fs::write(version_binary(home.path(), "1.0.0"), b"build-1").unwrap();
+        fs::write(version_binary(home.path(), "2.0.0"), b"build-2").unwrap();
+        assert!(is_installer_copy(&path));
+    }
+
+    #[test]
+    fn other_bytes_are_no_installer_copy() {
+        // The same length with other bytes, and another length.
+        for bytes in [&b"build-9"[..], b"build-22", b""] {
+            let (home, path) = home_with_launcher(bytes);
+            fs::write(version_binary(home.path(), "1.0.0"), b"build-2").unwrap();
+            assert!(!is_installer_copy(&path), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_version_binary_there_is_no_installer_copy() {
+        let (home, path) = home_with_launcher(b"build-2");
+        assert!(!is_installer_copy(&path), "no versions folder");
+        let binary = version_binary(home.path(), "1.0.0");
+        assert!(!is_installer_copy(&path), "an empty bin folder");
+        fs::create_dir(binary).unwrap();
+        assert!(!is_installer_copy(&path), "a folder");
+    }
+
+    /// SPEC-20261214-windows-launcher-exe REQ-4: a link on either side is not a copy.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_on_either_side_is_no_installer_copy() {
+        use std::os::unix::fs::symlink;
+        // The version binary is a link to equal bytes.
+        let (home, path) = home_with_launcher(b"build-2");
+        let outside = home.path().join("outside");
+        fs::write(&outside, b"build-2").unwrap();
+        symlink(&outside, version_binary(home.path(), "1.0.0")).unwrap();
+        assert!(!is_installer_copy(&path));
+        // The launcher is a link to equal bytes.
+        fs::write(version_binary(home.path(), "2.0.0"), b"build-2").unwrap();
+        assert!(is_installer_copy(&path));
+        fs::remove_file(&path).unwrap();
+        symlink(&outside, &path).unwrap();
+        assert!(!is_installer_copy(&path));
     }
 
     /// SPEC-20261210-update-go-settings-no-moai-cli REQ-2: with no state folder to hold it, the
