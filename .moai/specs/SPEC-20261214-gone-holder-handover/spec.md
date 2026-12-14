@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-gone-holder-handover
 title: "사라진 보유자의 카드는 리더가 근거를 남기고 풀고, 이어 뜬 레인은 자기 카드를 이어받아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "리더 USER-DECISION 노트 15182(10:48 KST)의 사용자 선택 '그대로 승인 (권장)'. 작성 레인이 옮겨 적었고, 결정 로그 2026-12-14 10:48 KST 줄과 head b59c588aad 의 approval_digest 가 같음을 확인", digest: "sha256:fc2acfd0855fe23e86e249ab88cfdeb0093f2c6a20aa370e3bb6cf469fabc5df"}
 ---
 
 # 사라진 보유자의 카드는 리더가 근거를 남기고 풀고, 이어 뜬 레인은 자기 카드를 이어받아요
