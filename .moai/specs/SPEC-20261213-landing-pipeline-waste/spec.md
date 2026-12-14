@@ -1,8 +1,13 @@
 ---
 id: SPEC-20261213-landing-pipeline-waste
 title: "GitHub 랜딩 게이트를 나눠 돌려 빠르게 하기"
-status: draft
+status: approved
 revision: 3
+approval:
+  by: user
+  at: 2026-12-14
+  basis: "카드 노트 15260과 결정 기록 658행(리더 기록): 2026-12-14 17:44 KST에 사용자가 리더 채팅에서 개정 3에 대해 '승인 (권장)'을 골랐어요. 레인은 옮기기 전에 head 33550c1837에서 moai spec show 로 같은 approval_digest 를 확인했어요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:7fa3dcf02131df33972bb2c13b8462197989d112baa20e95942cb688a6fc79d2"
 created: 2026-12-13
 ---
 
