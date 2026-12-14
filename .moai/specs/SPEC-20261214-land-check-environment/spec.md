@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-land-check-environment
 title: "랜딩 로컬 검사가 작업 폴더 위치와 세션 변수 때문에 실패하지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 결정(기본값대로 승인, 2026-12-14 15:03 KST; 리더 USER-DECISION 노트 15234, 결정 로그 2026-12-14 15:03 KST 행)", digest: "sha256:5df4aec8a186eef06f3de43b37eec5dbbc3c9a538deda70ba67bec2809a7c2fe"}
 ---
 
 # 랜딩 로컬 검사가 작업 폴더 위치와 세션 변수 때문에 실패하지 않아요
