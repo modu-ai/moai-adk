@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-leaderless-spec-approval
 title: "리더 없는 프로젝트의 SPEC 승인 기록"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 선택 '그대로 승인 (권장)' (리더 USER-DECISION 노트 15178, 결정 로그 2026-12-14 10:42 KST 줄)", digest: "sha256:6f212b07f35a846132982b0aa45008ced3975e1a0c49cd1acea9c81eadecd7d4"}
 ---
 
 # 리더 없는 프로젝트의 SPEC 승인 기록
@@ -72,3 +73,7 @@ created: 2026-12-14
 | D-5 | 따로 플래그 없이 자동으로 판정해요 | 보고된 명령이 그대로 동작해요. 플래그는 보호를 더하지 않아요 | 플래그를 더해요 |
 | D-6 | 로그 자동 생성(REQ-4)과 로그 커밋 허용(REQ-7)은 리더가 있는 프로젝트에도 적용해요 | 기준 2와 3이 요구해요 | 두 갈래를 각각 지워요 |
 | D-7 | 새 로그의 표 머리는 `Time (KST)`, `Subject`, `Decision`, `Card`, `Note` 다섯 칸이에요 | 영어 CLI와 맞춰요. 쓰는 행이 다섯 칸이에요 | 머리 문자열을 바꿔요 |
+
+## Interview
+
+- Q1: 리더 없는 프로젝트의 SPEC 승인 기록 초안(기본값 D-1~D-7)을 승인하나요? → A: 그대로 승인 (권장) — 리더 USER-DECISION 노트 15178, 결정 로그 2026-12-14 10:42 KST 줄.
