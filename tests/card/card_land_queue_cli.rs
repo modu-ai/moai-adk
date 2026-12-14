@@ -803,7 +803,7 @@ fn land_repeat_the_same_failure_twice_stops_the_queue_before_any_check() {
     // REQ-10: the batch never reads the stop: the same heads land through `card land-batch` once
     // the check passes.
     let green = w.script("green.sh", CHECK);
-    let args = vec![
+    let args = [
         "land-batch".to_string(),
         "--by".to_string(),
         "leader".to_string(),
@@ -833,7 +833,8 @@ fn land_repeat_the_same_compile_error_twice_stops_the_queue() {
 /// that names no failure are no repeat: the queue runs.
 #[test]
 fn land_repeat_other_histories_do_not_stop_the_queue() {
-    let cases: [(&str, Vec<(&str, Vec<&str>)>); 4] = [
+    type History<'a> = Vec<(&'a str, Vec<&'a str>)>;
+    let cases: [(&str, History); 4] = [
         (
             "different signatures",
             vec![
