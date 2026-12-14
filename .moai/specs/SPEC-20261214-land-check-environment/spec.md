@@ -79,3 +79,20 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 결정(기본값대로 �
 | --- | --- | --- | --- |
 | D-1 | 작업 폴더는 기본 체크아웃 루트에 `node_modules`가 없으면 `<project>/target/land-workshop/`, 있으면 지금처럼 시스템 임시 폴더예요. | 결정 로그 12-14 14:59 KST 행의 방향(`target/` 아래)을 이 저장소에 적용하면서, 임시 폴더로 옮긴 이유(기본 체크아웃의 낡은 `node_modules`로 해석이 새서 실제 JS 프로젝트의 랜딩이 거절됨)가 성립하는 프로젝트는 지켜요. | 대안 A: 모든 프로젝트를 `target/` 아래로(위 JS 프로젝트 문제가 돌아올 수 있어요). 대안 B: 위치는 그대로 두고 `hook_path_boundary_cli`가 `MOAI_BOUNDARY_TEST_WORLD`를 쓰게 해요(제품 동작 변경 없음) |
 | D-2 | 빼는 변수는 제품이 세션 id를 읽는 두 이름(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`)이에요. | 검사 결과가 랜딩을 돌린 세션에 따라 달라지면 안 돼요. `card ci-check`도 같은 변수를 빼고 검사해요. | 대안: `CLAUDECODE` 등 다른 표지도 빼요 |
+
+## Result
+
+구현과 검증이 끝났어요(rev 1, 승인 digest는 그대로예요). 구현 head `2090cdc86f`, base `ff66c1214a`.
+
+**구현**
+- `src/card/land/batch.rs` `new_workshop`: 기본 체크아웃 루트에 `node_modules`(링크 포함)가 없으면 실행별 작업 폴더를 `<project>/target/land-workshop/` 아래에 만들고, 있으면 지금처럼 시스템 임시 폴더에 만들어요(REQ-1, REQ-3). 폴더를 만들 수 없으면 `check_not_started`예요(REQ-2). 정리 코드는 그대로라 자기 실행 폴더만 지워요(REQ-6).
+- `without_session`과 `EnvHidden`: 의존성 설치, 검사 프로그램, 넓은 검사가 도는 동안 `CLAUDE_CODE_SESSION_ID`·`CODEX_THREAD_ID`를 이 프로세스에서 빼고, 끝나면(오류 경로 포함) 기록보다 먼저 되돌려요(REQ-4, REQ-5).
+- 테스트: `tests/card/land_join_place_cli.rs`의 `land_check_env_*` 7개와 `batch.rs`의 가드 단위 테스트 1개. 옛 시스템 임시 폴더 위치를 못박던 단언 3곳과 골든 하네스는 새 위치로 갱신했고 의도는 그대로예요.
+
+**검증**
+- RED: 구현 전 `land_check_env_` 5개 실패 2개 통과(exit 100), 구현 뒤 7/7 통과(exit 0).
+- AC-1~AC-3: `cargo nextest run --locked --offline --test card -E 'test(land_check_env_)'` 통과. AC-4: `-E 'test(card_land) or test(land_join_place_cli::) or test(boundary_world)'` 380/380 통과(exit 0).
+- 가드 뮤턴트 10줄, 모두 해당 테스트가 exit 100으로 실패했고 되돌렸어요.
+- AC-5 실측(head `2090cdc86f`, `<project>/target/land-workshop/` 아래 분리 워크트리, `CLAUDE_CODE_SESSION_ID`가 설정된 세션에서): 세션 변수를 둔 채 `fp_*`+`mixed_line_merge_*` 37건은 35 통과 2 실패(exit 100, `mixed_line_merge_is_added_to_the_force_push_question`, `mixed_line_merge_is_recorded_in_observe_after_a_force_push`), 두 변수를 뺀 채(검사 자식 환경) 37/37 통과(exit 0). `fp_*`는 작업 폴더가 `target/` 아래라 두 경우 모두 통과해요. 실제 `card land`는 통합 브랜치를 옮기므로 돌리지 않고 검사기가 만드는 조건(위치와 환경)을 재현했어요.
+- 위험 경로: 작업 폴더 정리는 `land_check_env_`의 첫 테스트가 실제 실행에서 자기 실행 폴더만 지우는지 확인해요.
+- 남은 일: Linux·Windows 실행은 not_run. 고친 뒤 설치는 리더의 몫이에요(초록 팁에서).
