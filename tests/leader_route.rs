@@ -95,10 +95,11 @@ const VERDICT_OWN: &str = "The auditor records the verdict with `moai card verdi
 const BATCH: &str = "Use `moai card land-batch C-n=<head> ... --by leader` for 2 to 8 audited heads, which runs the wide check once on their join, and `moai card land` alone only for one head with a risk or an exception.";
 /// C-964: the landing is the ledger event `card land` writes, not a message to the lane.
 const LANDED: &str = "the `card.landed` event wakes the author's `card wait --as author`";
-/// SPEC-20261125-land-sync-merge REQ-8: a branch that is not a card head enters only through
+/// SPEC-20261125-land-sync-merge REQ-8: a local branch that is not a card head enters only through
 /// `moai card land-sync`, and the sentence names its gates and refusal codes and says that the
-/// answer tells whether the branch moved.
-const LAND_SYNC: &str = "A branch that is no card head (such as `main`) enters only through `moai card land-sync <branch> --spec <SPEC-ID> --by leader`, for a branch `work_flow.sync_sources` lists and an approved SPEC; it refuses `conflicts`, `check_failed`, `not_full_pass`, `stale_base` and `drift`, and its answer says whether the branch moved.";
+/// answer tells whether the branch moved. The remote `main` of a release enters through
+/// `moai card release-finish` instead (SPEC-20261214-release-finish-command D-11).
+const LAND_SYNC: &str = "A local branch that is no card head enters only through `moai card land-sync <branch> --spec <SPEC-ID> --by leader`, for a branch `work_flow.sync_sources` lists and an approved SPEC; it refuses `conflicts`, `check_failed`, `not_full_pass`, `stale_base` and `drift`, and its answer says whether the branch moved.";
 /// REQ-7: the audit goes to a session that wrote none of the change.
 const AUDIT: &str = "Send the audit of a head to a session that wrote none of the change (the AUDIT route); the author of a change never audits it.";
 /// REQ-7: landing after a `PASS` for the exact head, by the leader.
