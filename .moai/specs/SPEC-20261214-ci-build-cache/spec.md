@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-ci-build-cache
 title: "랜딩 게이트와 카드 체크가 Rust 빌드 캐시를 실제로 복원해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅 질문 'C-1099 승인' → '승인 (권장)', 2026-12-14 17:50 KST; 리더 USER-DECISION 노트 15263, 결정 로그 659행)", digest: "sha256:4e89d1d3c9f7904aeccde3bdd3b3d7703258d1360ad562ea36e9f6551c8711d7"}
 ---
 
 # 랜딩 게이트와 카드 체크가 Rust 빌드 캐시를 실제로 복원해요
