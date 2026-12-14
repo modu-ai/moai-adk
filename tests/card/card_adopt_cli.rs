@@ -791,17 +791,11 @@ fn ac6_a_worktree_that_is_not_the_running_one_is_refused() {
     let before = w.dump();
     let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
     w.refused_with("an entry with no worktree", out, "other_worktree", &before);
+    // An entry for another worktree no longer refuses the adoption by its own worktree
+    // (`resumed_lane_entry_for_another_worktree_is_adopted`); running in another worktree than
+    // the reservation records still does.
     entry["worktree"] = json!(w.wt_b.to_str().unwrap());
     w.write_entry(NAME, &entry);
-    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
-    w.refused_with(
-        "an entry for another worktree",
-        out,
-        "other_worktree",
-        &before,
-    );
-
-    // Running in another worktree than the reservation records.
     let out = w.adopt(&w.wt_b, &sid(2), &card, "1");
     w.refused_with(
         "a call from another worktree",
@@ -1136,4 +1130,368 @@ fn holder_process_adopt_records_the_host_process_of_the_adopter() {
     let p: Value = serde_json::from_str(events[0][2].as_str().unwrap()).unwrap();
     assert!(p["host_process"].is_null(), "{p}");
     assert!(p.get("host_process").is_some(), "the key is written: {p}");
+}
+
+// ---- a resumed lane (SPEC-20261214-gone-holder-handover) ---------------------------------------
+
+/// A helper process that is ended and waited for when it goes out of scope.
+struct Reaped(Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A process that stands for a host: a shell that waits on its input, started with `args` after
+/// its script, so `ps -o command=` shows them.
+fn host_process(args: &[&str]) -> Reaped {
+    Reaped(
+        Command::new("sh")
+            .args(["-c", "read line", "sh"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start sh"),
+    )
+}
+
+/// The start of process `pid` in the form the host writes to its session record.
+fn process_start_utc(pid: u32) -> String {
+    let out = Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "lstart="])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .expect("run ps");
+    assert!(out.status.success(), "ps -p {pid}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+impl World {
+    /// The host's session record folder under the temporary HOME: the default config root.
+    fn host_sessions(&self) -> PathBuf {
+        self.home.path().join(".claude").join("sessions")
+    }
+
+    /// The host session record of `process`, naming `session`; a second call for the same process
+    /// rewrites it, as the host does after a /clear.
+    fn host_record(&self, session: &str, process: &Reaped) -> PathBuf {
+        fs::create_dir_all(self.host_sessions()).unwrap();
+        let pid = process.0.id();
+        let path = self.host_sessions().join(format!("{pid}.json"));
+        let record = json!({"sessionId": session, "pid": pid, "procStart": process_start_utc(pid)});
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        path
+    }
+
+    /// `sid(1)` holds a card in `wt_a`; the lane's entry records another session and another
+    /// worktree, so the registry proves nothing for the resumed session `sid(2)`.
+    fn resumed_lane(&self) -> String {
+        let card = self.taken(&sid(1), &self.wt_a, "lane-a", "src/lane/");
+        self.forged_entry(NAME, &sid(3), Some(&self.wt_b), &[]);
+        card
+    }
+
+    /// The payload of the one `card.adopt` event.
+    fn adopt_payload(&self) -> Value {
+        let events = self.events_of("card.adopt");
+        assert_eq!(events.len(), 1, "{events:?}");
+        serde_json::from_str(events[0][2].as_str().unwrap()).unwrap()
+    }
+}
+
+/// SPEC-20261214-gone-holder-handover AC-4 (REQ-6, REQ-10): a restarted lane whose entry records
+/// another worktree than the running one adopts by its `previous_sessions`, and the event says so.
+#[test]
+fn resumed_lane_entry_for_another_worktree_is_adopted() {
+    let w = world();
+    let card = w.cleared_lane();
+    let mut entry = w.entry(NAME);
+    entry["worktree"] = json!(w.wt_b.to_str().unwrap());
+    w.write_entry(NAME, &entry);
+    let got = result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+    assert_eq!(got["reservation"]["holder"], json!(sid(2)));
+    assert_eq!(got["worktree"], json!(w.wt_a.to_str().unwrap()));
+    assert_eq!(got["lane"], json!(NAME));
+    assert_eq!(w.adopt_payload()["proof"], json!("previous-sessions"));
+}
+
+/// SPEC-20261214-gone-holder-handover AC-5 (REQ-7, REQ-8, REQ-10): a session whose own host
+/// process was started with the holder to resume adopts the card, though no entry is its own and
+/// the lane's entry records another id and another worktree.
+#[test]
+fn resumed_lane_adopts_with_a_resume_argument() {
+    let holder = sid(1);
+    let joined = format!("--resume={holder}");
+    for args in [
+        vec!["--resume", holder.as_str()],
+        vec![joined.as_str()],
+        vec!["-r", holder.as_str()],
+    ] {
+        let w = world();
+        let card = w.resumed_lane();
+        let host = host_process(&args);
+        w.host_record(&sid(2), &host);
+        let got = result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+        assert_eq!(got["reservation"]["holder"], json!(sid(2)), "{args:?}");
+        assert_eq!(got["reservation"]["generation"], json!(2), "{args:?}");
+        let p = w.adopt_payload();
+        assert_eq!(p["proof"], json!("resume-argument"), "{args:?}: {p}");
+        assert_eq!(p["lane"], json!(sid(2)), "no entry of its own: {p}");
+        assert_eq!(p["previous_sessions"], json!([]), "{p}");
+    }
+}
+
+/// SPEC-20261214-gone-holder-handover AC-5 (REQ-7, REQ-10): the same host process under a new
+/// session id is the same lane: its pid and start are the ones recorded for the holder.
+#[test]
+fn resumed_lane_adopts_in_the_same_process_after_a_new_id() {
+    let w = world();
+    let host = host_process(&[]);
+    w.host_record(&sid(1), &host);
+    let card = w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    // After the /clear the same process writes the new session id into its record.
+    w.host_record(&sid(2), &host);
+    w.forged_entry(NAME, &sid(2), Some(&w.wt_b), &[]);
+    let got = result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+    assert_eq!(got["reservation"]["holder"], json!(sid(2)));
+    let p = w.adopt_payload();
+    assert_eq!(p["proof"], json!("host-process"), "{p}");
+    assert_eq!(p["lane"], json!(NAME), "{p}");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-8, REQ-9): a command line that resumes another
+/// session, or only mentions the holder, proves nothing.
+#[test]
+fn resumed_lane_refused_for_another_resumed_id() {
+    let w = world();
+    let card = w.resumed_lane();
+    let before = w.dump();
+    let holder = sid(1);
+    let other = sid(7);
+    let joined_other = format!("--resume={other}");
+    let longer = format!("--resume={holder}0");
+    for args in [
+        vec!["--resume", other.as_str()],
+        vec![joined_other.as_str()],
+        vec!["-r", other.as_str()],
+        vec![longer.as_str()],
+        vec!["--resume"],
+        vec![holder.as_str()],
+        vec!["--session", holder.as_str()],
+    ] {
+        let host = host_process(&args);
+        let record = w.host_record(&sid(2), &host);
+        let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+        let message = w.refused_with(&format!("{args:?}"), out, "not_same_lane", &before);
+        assert!(message.contains("does not resume"), "{args:?}: {message}");
+        fs::remove_file(record).unwrap();
+    }
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-7, REQ-9): another process than the one recorded
+/// for the holder, and the recorded pid with another start, prove nothing.
+#[test]
+fn resumed_lane_refused_for_another_process_than_the_recorded_one() {
+    let w = world();
+    let holders = host_process(&[]);
+    let record = w.host_record(&sid(1), &holders);
+    let card = w.taken(&sid(1), &w.wt_a, "lane-a", "src/lane/");
+    fs::remove_file(record).unwrap();
+    let callers = host_process(&[]);
+    w.host_record(&sid(2), &callers);
+    let before = w.dump();
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("another process", out, "not_same_lane", &before);
+
+    // The newest record of the holder names the caller's pid with another start: a reused pid.
+    w.sql(&format!(
+        "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+         VALUES ('renew:reused', unixepoch(), 'test', {}, 'renew', \
+         '{{\"generation\":1,\"holder\":\"{}\",\"host_process\":{{\"pid\":{},\
+         \"start\":\"Mon Jan  1 00:00:00 2001\"}}}}')",
+        card_number(&card),
+        sid(1),
+        callers.0.id()
+    ));
+    let before = w.dump();
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("a reused pid", out, "not_same_lane", &before);
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-7, REQ-9): without a host record of the calling
+/// session's own running process there is no command line to read.
+#[test]
+fn resumed_lane_refused_without_the_callers_host_record() {
+    let w = world();
+    let card = w.resumed_lane();
+    let before = w.dump();
+    let holder = sid(1);
+    let host = host_process(&["--resume", &holder]);
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("no record", out, "not_same_lane", &before);
+
+    // The record of another session does not stand for the caller.
+    w.host_record(&sid(8), &host);
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("another session's record", out, "not_same_lane", &before);
+
+    // A record whose start is not the running process's start is a reused pid.
+    let path = w.host_record(&sid(2), &host);
+    let record =
+        json!({"sessionId": sid(2), "pid": host.0.id(), "procStart": "Mon Jan  1 00:00:00 2001"});
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("a reused pid", out, "not_same_lane", &before);
+
+    w.host_record(&sid(2), &host);
+    result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-8, REQ-9): a host record that names the holder for
+/// a running process, or a record that cannot be read, shows the holder is not proven gone.
+#[test]
+fn resumed_lane_refused_while_a_host_record_names_the_holder() {
+    let w = world();
+    let card = w.resumed_lane();
+    let holder = sid(1);
+    let host = host_process(&["--resume", &holder]);
+    w.host_record(&sid(2), &host);
+    let before = w.dump();
+
+    let holders = host_process(&[]);
+    let record = w.host_record(&sid(1), &holders);
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("a running holder", out, "holder_registered", &before);
+    fs::remove_file(record).unwrap();
+
+    let broken = w.host_sessions().join("999999.json");
+    fs::write(&broken, "{").unwrap();
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    w.refused_with("an unreadable record", out, "holder_registered", &before);
+    fs::remove_file(broken).unwrap();
+
+    result(&w.adopt(&w.wt_a, &sid(2), &card, "1"));
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-8, REQ-9): an entry that names the holder as its
+/// session refuses on the process proof too.
+#[test]
+fn resumed_lane_refused_when_an_entry_names_the_holder() {
+    let w = world();
+    let card = w.resumed_lane();
+    let holder = sid(1);
+    let host = host_process(&["--resume", &holder]);
+    w.host_record(&sid(2), &host);
+    w.forged_entry("agent-3", &sid(1), Some(&w.wt_a), &[]);
+    let before = w.dump();
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    let message = w.refused_with("an entry", out, "holder_registered", &before);
+    assert!(message.contains("agent-3"), "{message}");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-8, REQ-9): the process proof adopts only from the
+/// worktree the reservation records.
+#[test]
+fn resumed_lane_refused_from_another_worktree() {
+    let w = world();
+    let card = w.resumed_lane();
+    let holder = sid(1);
+    let host = host_process(&["--resume", &holder]);
+    w.host_record(&sid(2), &host);
+    let before = w.dump();
+    let out = w.adopt(&w.wt_b, &sid(2), &card, "1");
+    w.refused_with("another worktree", out, "other_worktree", &before);
+}
+
+/// SPEC-20261214-gone-holder-handover AC-6 (REQ-9): a command-line lookup that does not end is
+/// ended at its time limit and refuses. The `ps` on the PATH of this call hangs for that lookup
+/// and passes every other one to the real `ps`.
+#[test]
+fn resumed_lane_refused_when_ps_does_not_answer() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut w = world();
+    let card = w.resumed_lane();
+    let holder = sid(1);
+    let host = host_process(&["--resume", &holder]);
+    w.host_record(&sid(2), &host);
+    let stand_in = w.host.path().join("stand-in");
+    fs::create_dir_all(&stand_in).unwrap();
+    let ps = stand_in.join("ps");
+    fs::write(
+        &ps,
+        "#!/bin/sh\ncase \"$*\" in *command=*) exec sleep 60 ;; esac\nexec /bin/ps \"$@\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut path_env = stand_in.into_os_string();
+    path_env.push(":");
+    path_env.push(&w.path_env);
+    w.path_env = path_env;
+    let before = w.dump();
+    let started = std::time::Instant::now();
+    let out = w.adopt(&w.wt_a, &sid(2), &card, "1");
+    let message = w.refused_with("a hung ps", out, "not_same_lane", &before);
+    assert!(message.contains("did not end within"), "{message}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(45),
+        "the lookup was not ended at its limit: {:?}",
+        started.elapsed()
+    );
+}
+
+/// The words of `text` with every run of blanks and line breaks as one space.
+fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The long help of `moai card <command>`.
+fn card_help(command: &str) -> String {
+    let home = TempHome::new();
+    let out = home
+        .command(&["card", command, "--help"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run moai");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    flat(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// SPEC-20261214-gone-holder-handover AC-7 (REQ-11): the lane restart paragraph says to adopt in
+/// every card worktree also when `--continue` is refused.
+#[test]
+fn resumed_lane_text_the_agent_workflow_adopts_when_continue_is_refused() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/moai/workflows/agent.md");
+    let text = flat(&fs::read_to_string(path).unwrap());
+    let sentence = "A refused `--continue` does not stop this: run \
+                    `moai card adopt <card> --generation <g>` in each card's worktree anyway";
+    assert!(text.contains(sentence), "{sentence}");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-7 (REQ-12): the help of `card release` names the absent
+/// holder proof.
+#[test]
+fn resumed_lane_text_the_release_help_names_the_absent_holder() {
+    let help = card_help("release");
+    let words = "for a holder with no recorded host process, no host record or registry entry \
+                 shows the holder";
+    assert!(help.contains(words), "{help}");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-7 (REQ-12): the help of `card adopt` names the two new
+/// proofs and the event field.
+#[test]
+fn resumed_lane_text_the_adopt_help_names_the_process_proofs() {
+    let help = card_help("adopt");
+    for words in [
+        "this session's host process is the one recorded for the holder",
+        "`--resume <holder>`",
+        "the `proof`",
+    ] {
+        assert!(help.contains(words), "{words}: {help}");
+    }
 }

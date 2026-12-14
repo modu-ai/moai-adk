@@ -24,6 +24,7 @@ use crate::host_wake::{
     HostRecord, ProcessState,
 };
 use crate::ledger::{self, reservation};
+use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -122,7 +123,7 @@ pub fn assess_with(
         // With no recorded process nothing can be seen to exit, so the leader's release may still
         // find the holder absent (SPEC-20261214-gone-holder-handover REQ-1, REQ-5).
         Err(why) if by_process && host.is_none() => {
-            match prove_absent(project, &cur, now, to_holder) {
+            match prove_absent(ro.conn(), project, &cur, now, to_holder) {
                 Ok(proof) => Early::Proven(proof),
                 Err(missing) => {
                     Early::Unproven(format!("{why}; nor is the holder proven absent: {missing}"))
@@ -134,9 +135,11 @@ pub fn assess_with(
 }
 
 /// The proof for a holder that no recorded process stands for (SPEC-20261214-gone-holder-handover
-/// REQ-2, REQ-3): [`holder_absent`], then the worktree proofs behind the strict gate, so an
-/// uncommitted change is never handed over. `leader` is the calling session.
+/// REQ-2, REQ-3): [`no_recorded_process`] and [`holder_absent`], then the worktree proofs behind
+/// the strict gate, so an uncommitted change is never handed over. `leader` is the calling
+/// session.
 fn prove_absent(
+    conn: &Connection,
     project: &Path,
     cur: &reservation::Reservation,
     now: i64,
@@ -145,8 +148,34 @@ fn prove_absent(
     let Some(worktree) = cur.worktree.as_deref().filter(|w| !w.is_empty()) else {
         return Err("the reservation records no worktree".to_string());
     };
+    no_recorded_process(conn, cur)?;
     holder_absent(project, cur, now, leader)?;
     worktree_proofs(project, cur, worktree, None, None)
+}
+
+/// Whether the ledger holds no host process at all for the reservation of `cur` (REQ-1).
+/// [`reservation::host_process_of`] answers `None` also for a query that fails, for a value that
+/// cannot be used and for a blank record behind which an older one stands; each of those refuses
+/// here. The events read are the ones it reads.
+fn no_recorded_process(conn: &Connection, cur: &reservation::Reservation) -> Result<(), String> {
+    let held: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM event \
+             WHERE card_id = ?1 AND kind IN ('reserve', 'card.adopt', 'card.reclaim', 'renew') \
+               AND json_extract(payload, '$.generation') = ?2 \
+               AND json_extract(payload, '$.holder') = ?3 \
+               AND json_type(payload, '$.host_process') <> 'null'",
+            params![cur.card_id, cur.generation, cur.holder],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("the recorded host process cannot be read: {e}"))?;
+    if held > 0 {
+        return Err(
+            "the ledger holds a host process for the holder that does not show it exited"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// Whether nothing shows the holder of `cur` (REQ-2). Every part is required and one that cannot
@@ -177,14 +206,7 @@ fn holder_absent(
                 .to_string(),
         );
     }
-    let records = host_records_of(&config, holder)
-        .map_err(|e| format!("the host session records cannot be read: {e}"))?;
-    if any_record_runs(&records) {
-        return Err(
-            "a host session record names the holder for a process that runs or cannot be compared"
-                .to_string(),
-        );
-    }
+    holder_not_running(&config, holder)?;
     // The strict reader: an entry that cannot be read is an error, never "no entry".
     let entries = crate::lane_registry::session_entries(project)?;
     let named = entries.iter().find(|e| {
@@ -198,6 +220,65 @@ fn holder_absent(
         )),
         None => Ok(()),
     }
+}
+
+/// Whether no host session record in `config` stands for a running process of `holder` (REQ-2):
+/// the absent proof of the leader's release and the process proof of `card adopt` ask it.
+/// [`host_records_of`] skips an entry it cannot read, so [`all_records_readable`] comes first.
+pub(super) fn holder_not_running(config: &Path, holder: &str) -> Result<(), String> {
+    all_records_readable(config, holder)?;
+    let records = host_records_of(config, holder)
+        .map_err(|e| format!("the host session records cannot be read: {e}"))?;
+    if any_record_runs(&records) {
+        return Err(
+            "a host session record names the holder for a process that runs or cannot be compared"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// The most a host session record may be, the limit [`host_records_of`] reads by.
+const MAX_HOST_RECORD_BYTES: u64 = 64 * 1024;
+
+/// Every `*.json` entry of the host session folder can be read and parsed, and one that names
+/// `holder` carries a usable pid. An entry that cannot may be the record of a live holder, so it
+/// is never counted as "no record". A missing folder holds no entry.
+fn all_records_readable(config: &Path, holder: &str) -> Result<(), String> {
+    let folder = |e: std::io::Error| format!("the host session records cannot be read: {e}");
+    let entries = match std::fs::read_dir(config.join("sessions")) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(folder(e)),
+    };
+    for entry in entries {
+        let path = entry.map_err(folder)?.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let unread = |why: String| {
+            format!(
+                "a host session record cannot be read, and it may be the holder's: {}: {why}",
+                path.display()
+            )
+        };
+        let meta = std::fs::symlink_metadata(&path).map_err(|e| unread(e.to_string()))?;
+        if !meta.is_file() || meta.len() > MAX_HOST_RECORD_BYTES {
+            return Err(unread("not a regular file within the size limit".into()));
+        }
+        let text = std::fs::read_to_string(&path).map_err(|e| unread(e.to_string()))?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| unread(e.to_string()))?;
+        let usable_pid = value["pid"]
+            .as_u64()
+            .and_then(|p| u32::try_from(p).ok())
+            .is_some_and(|p| p > 0);
+        if value["sessionId"].as_str() == Some(holder) && !usable_pid {
+            return Err(
+                "a host session record names the holder with no process id to compare".to_string(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The three proofs for one live reservation, in the order the refusal names them. `now` is the
@@ -740,9 +821,9 @@ const LSOF_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// The standard output of `cmd`, or `Err` when it cannot start or has not ended within `limit`
 /// (it is killed then). The output is read on a thread of its own so a long answer never fills
 /// the pipe and looks like a hang; the exit code is not looked at, as `lsof`'s is no answer.
-/// Compiled exactly where it is called: the macOS process probe and the unix-only tests below.
-#[cfg(any(target_os = "macos", all(test, unix)))]
-fn stdout_within(
+/// The macOS process probe and the command-line lookup of `card adopt` call it.
+#[cfg(unix)]
+pub(super) fn stdout_within(
     mut cmd: std::process::Command,
     limit: std::time::Duration,
 ) -> Result<Vec<u8>, String> {

@@ -26,8 +26,11 @@ pub struct AdoptProof<'a> {
     pub lane: &'a str,
     /// The canonical worktree the proofs were made for.
     pub worktree: &'a str,
-    /// The `previous_sessions` of the new holder's entry: the proof that it continues the holder.
+    /// The `previous_sessions` of the new holder's entry, empty when it has none.
     pub previous_sessions: &'a [String],
+    /// Which proof showed the same lane: `previous-sessions`, `host-process` or
+    /// `resume-argument` (SPEC-20261214-gone-holder-handover REQ-10).
+    pub proof: &'a str,
 }
 
 /// What [`adopt`] did.
@@ -207,6 +210,7 @@ pub fn adopt(
             "worktree": proof.worktree,
             "branch": old.branch,
             "previous_sessions": proof.previous_sessions,
+            "proof": proof.proof,
             "card_state": state,
             "host_process": host_process,
         });
@@ -262,6 +266,7 @@ mod tests {
             lane: "agent-1",
             worktree: "/work/tree",
             previous_sessions: previous,
+            proof: "previous-sessions",
         }
     }
 

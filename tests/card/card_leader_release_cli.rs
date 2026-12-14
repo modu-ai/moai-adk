@@ -1900,6 +1900,93 @@ fn gone_holder_refused_for_a_holder_id_of_another_shape() {
     w.absent_refused(&card, "not shaped like a host session id");
 }
 
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-4): a `*.json` entry of the host session folder
+/// that cannot be read and parsed may be the record of a live holder, so it refuses; so does a
+/// record of the holder with no usable pid.
+#[test]
+fn gone_holder_refused_over_a_host_record_that_cannot_be_read() {
+    const WHY: &str = "a host session record cannot be";
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-unreadable/");
+    let entry = w.host_sessions().join("999999.json");
+
+    fs::write(&entry, "{").unwrap();
+    w.absent_refused(&card, WHY);
+
+    // Valid JSON of a given length: one byte past the limit only the size refuses it.
+    let sized = |len: usize| format!("{{}}{}", " ".repeat(len - 2));
+    fs::write(&entry, sized(64 * 1024 + 1)).unwrap();
+    w.absent_refused(&card, WHY);
+    fs::remove_file(&entry).unwrap();
+
+    let target = w.host.path().join("record-target");
+    fs::write(&target, "{}").unwrap();
+    std::os::unix::fs::symlink(&target, &entry).unwrap();
+    w.absent_refused(&card, WHY);
+    fs::remove_file(&entry).unwrap();
+
+    fs::create_dir_all(&entry).unwrap();
+    w.absent_refused(&card, WHY);
+    fs::remove_dir(&entry).unwrap();
+
+    let record = json!({"sessionId": sid(1), "pid": "none"});
+    fs::write(&entry, serde_json::to_vec(&record).unwrap()).unwrap();
+    w.absent_refused(&card, "a host session record names the holder");
+    fs::remove_file(&entry).unwrap();
+
+    // A file that is no `*.json` entry is not a record, and one of exactly the limit is read.
+    fs::write(w.host_sessions().join("999999.key"), "{").unwrap();
+    fs::write(&entry, sized(64 * 1024)).unwrap();
+    result(&w.release_as_leader(&card, "1"));
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-1, REQ-4): the absent proof runs only when the
+/// ledger holds no host process for the holder's reservation. A record that is there and cannot
+/// be used, an older one behind a blank newest one, and a query that fails each refuse.
+#[test]
+fn gone_holder_refused_when_the_ledger_record_cannot_be_used() {
+    let insert = |w: &World, card: &str, key: &str, payload: &str| {
+        w.sql(&format!(
+            "PRAGMA ignore_check_constraints = ON; \
+             INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES ('renew:{key}', unixepoch(), 'test', {}, 'renew', '{payload}'); \
+             PRAGMA ignore_check_constraints = OFF;",
+            id_of(card)
+        ));
+    };
+    let record = |process: &str| {
+        format!(
+            "{{\"generation\":1,\"holder\":\"{}\",\"host_process\":{process}}}",
+            sid(1)
+        )
+    };
+    let gone = |scope: &str| {
+        let w = world();
+        let leader = w.leader_with_a_host_record();
+        let card = w.card_of_an_unrecorded_holder(scope);
+        (w, leader, card)
+    };
+
+    let (w, _leader, card) = gone("src/gone-unusable/");
+    insert(&w, &card, "unusable", &record("{\"pid\":0,\"start\":\"\"}"));
+    w.absent_refused(&card, "the ledger holds a host process");
+
+    let (w, _leader, card) = gone("src/gone-older/");
+    insert(
+        &w,
+        &card,
+        "older",
+        &record("{\"pid\":1,\"start\":\"Mon Jan  1 00:00:00 2001\"}"),
+    );
+    insert(&w, &card, "blank", &record("null"));
+    w.absent_refused(&card, "the ledger holds a host process");
+
+    let (w, _leader, card) = gone("src/gone-query/");
+    insert(&w, &card, "broken", "{");
+    w.absent_refused(&card, "the recorded host process cannot be read");
+}
+
 /// SPEC-20261214-gone-holder-handover AC-3 (REQ-5): `card reclaim` never uses the absent proof,
 /// not even for the session that holds every part of it; the leader's release then goes through.
 #[test]
