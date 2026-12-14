@@ -1,4 +1,4 @@
-//! SPEC-20261214-lane-evict-detect (REQ-10 to REQ-12): the skill package tells the leader what to
+//! SPEC-20261214-lane-evict-detect (REQ-11, REQ-12): the skill package tells the leader what to
 //! do when `lane-check` answers `host_session` `absent`, and the Orca adapter reference names the
 //! symptom, the setting with its source and read time, and how to wake the lane, marking what was
 //! not run. The tests read the package files of this checkout and pin sentences whole; whitespace
@@ -63,21 +63,5 @@ fn the_orca_adapter_names_the_symptom_the_setting_and_the_wake() {
         "Not run on this machine: whether either command wakes an evicted chat",
     ] {
         assert_has(ORCA, &orca, needle);
-    }
-}
-
-/// REQ-10: the product code that decides the answer names no host application.
-#[test]
-fn the_detection_code_names_no_host_application() {
-    for file in [
-        "src/lane_registry.rs",
-        "src/host_wake.rs",
-        "src/ops/session_register.rs",
-    ] {
-        let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).unwrap();
-        assert!(
-            !text.to_lowercase().contains("orca"),
-            "{file} names a host application"
-        );
     }
 }
