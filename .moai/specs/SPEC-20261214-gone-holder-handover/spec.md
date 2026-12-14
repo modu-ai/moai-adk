@@ -25,7 +25,7 @@ created: 2026-12-14
 - 새 명령, 새 플래그, 장부 스키마 변경
 - `card reclaim`, `card rescue`, `card stats --ended-holders`, `session-register` 의 동작 변경
 - 보유자의 설정 폴더 기록, 부모 프로세스 추적, 대화 기록 읽기
-- 처음 세션 id 만 남은 낡은 등록 항목의 수리
+- 처음 세션 id 만 남은 낡은 등록 항목의 수정
 - `workflows/leader.md` 수정
 
 ## Risks
