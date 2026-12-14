@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-manifest-join-regen
 title: "소스 매니페스트에서 sha256 값을 빼서 조인 충돌 없애기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "승인 (권장)", digest: "sha256:fd5c167e063e228e1508cb7b76dd6d26b56e9ddb3192257bc5dc3690b214e0f2"}
 ---
 
 # 소스 매니페스트에서 sha256 값을 빼서 조인 충돌 없애기
@@ -116,6 +117,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 이 SPEC을 쓰는 시점에 해시 줄을 바꾼 브랜치가 6개 있어요. 이 변경 뒤에 랜딩하면 한 번씩 충돌할 수 있어요(재현하지 않은 추정). 랜딩 순서는 리더가 정해요.
 - 테스트를 지우거나 이름을 바꿔서 약화 테스트 스캔이 head를 붙잡을 수 있어요. tier 2 리뷰에서 확인해요.
 - 설치된 `check affected`는 테스트 목록이 컴파일돼 있어, 이름을 바꾼 테스트에서 실패하면 저장소 바이너리로 돌리고 receipt에 적어요.
+
+## Interview
+
+- Q1: 매니페스트 조인 충돌을 랜딩에서 다시 만들기로 없앨까, `sha256` 값을 빼서 없앨까? → A: 해시 빼기(2026-12-14 10:09 KST, 사용자).
+- Q2: 이 SPEC 1판을 승인할까? → A: 승인 (권장)(2026-12-14 10:19 KST, 사용자).
 
 ## Decisions
 
