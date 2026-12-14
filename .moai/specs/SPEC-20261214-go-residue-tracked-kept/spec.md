@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-go-residue-tracked-kept
 title: "go-residue가 git이 추적하는 파일을 옮기지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅, 권장값대로 D-1·D-2·D-3 승인, 2026-12-14 15:12 KST; 리더 USER-DECISION 노트 15238, 결정 로그 653행)", digest: "sha256:526a649af9f725a274b7d8d756824b94e47e6af95b304b1838b738e4c2c6be70"}
 ---
 
 # go-residue가 git이 추적하는 파일을 옮기지 않아요
@@ -17,6 +18,10 @@ created: 2026-12-14
 ## Docs
 
 Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. git에 커밋한 Go 템플릿은 정리 단계를 실행해도 제자리에 남고, 미리보기가 "추적 중이라 남겨 둠"으로 이름과 수를 보여 줘요. 지우고 싶으면 `git rm <경로>`로 직접 지워요. 커밋하지 않은 Go 파일은 전처럼 백업으로 옮겨져요.
+
+## Interview
+
+- none: 초안을 쓸 때까지 사용자에게 물은 것은 없어요. 선택지는 Decisions에 있고 승인 때 함께 물었어요.
 
 ## Non-goals
 
