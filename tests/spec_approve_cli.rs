@@ -1267,6 +1267,11 @@ fn an_ended_leader_entry_refuses_the_holder() {
     let w = World::new_held();
     World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
     w.end_lease(LEADER_NAME);
+    // The registration also left the mark under HOME, which refuses on its own. Take it away,
+    // so the ended entry is the only sign and only the entry check can refuse.
+    fs::remove_file(leader_mark(&w.home)).unwrap();
+    assert!(!w.registry().join(format!("{LEADER_NAME}.live")).exists());
+    assert_no_leader_record(&w);
     assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER);
 }
 

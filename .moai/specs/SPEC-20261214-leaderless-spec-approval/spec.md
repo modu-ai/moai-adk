@@ -45,8 +45,8 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 선택 '그대로 승인 
 - write: `src/spec.rs`
 - write: `src/ops/spec.rs`
 - write: `tests/spec_approve_cli.rs`
+- write: `src/lane_registry.rs`
 - read-only: `src/decision_log.rs`
-- read-only: `src/lane_registry.rs`
 - forbidden: `.github/**`
 
 ## Plan
@@ -84,6 +84,13 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 선택 '그대로 승인 
 - AC-2: met — 커밋 `98391bd46d`, 같은 테스트 실행 35/35 exit 0, 로그 규칙 가드 뮤턴트 10개(AC-3 포함) 레드.
 - AC-3: met — 커밋 `98391bd46d`, 같은 테스트 실행 35/35 exit 0. `cargo clippy --offline --locked --all-targets -- -D warnings`와 `cargo fmt --check`도 exit 0.
 - AC-3 수정: 폴더 스캔 테스트 두 건이 실패해, 로그를 거절하는 상태 폴더를 프로젝트별 `state_root::dir`로 바꿨어요(`.moai-cli`를 쓰는 프로젝트도 거절). 그 뒤 `spec_approve_cli` 36/36과 두 스캔 통과, 가드 뮤턴트 2개 레드.
+- AC-1 감사 수정: 독립 리뷰가 두 구멍을 FAIL로 짚었어요(리더가 있는 프로젝트의 클론에서 기록됨, 리더가 정상 해제되면 "리더 없음"이 됨). 사용자 결정 "리더가 없던 프로젝트에서만"에 맞춰 보유자 경로를 "리더를 한 번도 쓰지 않은 프로젝트"로 좁혔어요. 아래 중 하나라도 있으면 쓰기 전에 거절해요: 레지스트리의 리더 항목(끝난 것 포함), 리더 이름 `.live` 잠금 파일(잡혔든 아니든), 리더 등록이 HOME의 장부 폴더에 남기는 `leader-registered` 표식(같은 프로필의 모든 클론이 공유하고 해제해도 남아요), 장부에서 리더 이름으로 서명된 이벤트·노트. 읽을 수 없는 기록은 "리더 없음"이 아니라 거절이에요. 이 규칙은 D-2보다 엄격해요(거절만 더해요). `src/lane_registry.rs`는 표식을 남기는 함수 하나와 호출 한 줄을 위해 쓰기 범위에 더했어요. 표식을 못 써도 등록은 멈추지 않고 경고를 돌려줘요.
+- AC-2 수정: 로그를 `.git` 또는 `.claude` 아래에 새로 만들거나 추적 없이 쓰려 하면(글자 대소문자 무관) 거절해요.
+- 감사 수정 검증: 커밋 `347e43856c`, `spec_approve_cli` 47/47, `session_registry_cli`·`leader_registration_cli`·`path_root_direct_sites`·`git_env_scrub`·`state_folder_literal_scan` 통과, `home_write_scan` 37/37(새 HOME 사용 두 곳 분류), clippy와 `cargo fmt --check` exit 0. 새 가드 뮤턴트 14개와 예전 게이트 뮤턴트 12개를 새 head에서 다시 돌려 모두 레드예요. 예전 테스트 하나(`an_ended_leader_entry_refuses_the_holder`)는 표식에 가려져 뮤턴트가 통과해(exit 0) 표식을 지우도록 고쳤어요.
+- Risks의 "리더가 정상 해제되면 항목이 남지 않아 '리더 없음'으로 판정돼요" 줄은 이 수정으로 더는 맞지 않아요(위 표식이 남아요).
 - 미실행: Linux·Windows 검증(테스트 파일은 unix 전용).
+- 후속: 표식이 생기기 전에 리더를 썼고 장부에 리더 서명 기록이 없는 프로젝트의 새 클론은 보유자 경로가 열려요.
+- 후속: 리더 모드 없이 리더 이름만 쓴 등록, `renew_leader_lease`, 이름 바꾸기는 표식을 남기지 않아요. `leader_round::registration::renew`는 표식 경고를 버려요.
+- 후속: 승인 블록(SPEC 파일)에는 보유자 표시가 없어요. `skills/moai/workflows/plan.md`에는 리더 없는 경로가 없어요. 대소문자만 다른 `--log` 경로가 대소문자 무시 파일시스템에서 지워진 추적 로그를 다시 만들 수 있어요.
 - 후속: `--apply`는 표시가 있는 결정 노트를 세션 검사 없이 받고, 리더가 손으로 쓴 노트는 받지 않아요.
 - 후속: 추적되지 않는 로그의 열 수는 검사하지 않아요.
