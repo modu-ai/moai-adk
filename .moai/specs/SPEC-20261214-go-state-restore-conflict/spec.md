@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-go-state-restore-conflict
 title: "go-state preview offers no apply command while a restore conflict would refuse it"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅, 권장값대로 승인, 2026-12-14 15:18 KST; 리더 USER-DECISION 노트 15242, 결정 로그 655행)", digest: "sha256:6b3fc4c555671abd8ca24bfea1f687559c8c8c156e91a70e7cb503b86f26aa23"}
 ---
 
 # go-state preview offers no apply command while a restore conflict would refuse it
