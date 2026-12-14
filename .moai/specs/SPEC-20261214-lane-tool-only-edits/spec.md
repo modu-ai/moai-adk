@@ -51,6 +51,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - write: `.moai/specs/SPEC-20261214-lane-tool-only-edits/`, `skills/moai/references/internal/core-rules.md`, `skills/moai/workflows/agent.md`, `skills/moai/references/flows/team-messages.md`, `agents/impl.md`, `agents/docs.md`, `tests/core_rules_2876.rs`
 - line-lease: `skills/moai/references/source-manifest.json`
+- line-lease: `tools/repo_scans.json` (새 테스트가 `agents/`를 읽어서 스캔 표의 `reads-shipped-files`에 등록해요)
 - read-only: `skills/moai/references/flows/next-flow.md`, `tests/next_flow_skill_scan.rs`
 - forbidden: `src/`
 
@@ -65,6 +66,20 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 - 지시문만으로는 막지 못해요. 같은 일이 다시 관찰되면 D-1의 가드를 만드는 카드를 열어요.
 - `core-rules.md`는 지금 상한 6016바이트를 다 써서 상한을 올려야 해요(D-3). 약화 테스트 검사가 이 head를 보류할 수 있어요.
+
+## Interview
+
+- Q1: 이 문제로 카드를 열고 어디까지 금지할까요? → A: “카드 열기, 추적 파일만 (권장)” (mo.ai.kr 리더가 전한 moai-adk 사용자 선택, 카드 C-1092 본문, 2026-12-14)
+- Q2: SPEC의 D-1부터 D-4까지 추천값으로 승인할까요? → A: “추천값대로 승인 (권장)” (리더 USER-DECISION 노트 15185, 2026-12-14 11:03 KST)
+
+## Result
+
+- AC-1: met — `core_rules_2876` 7/7. 규칙 26은 `## File edits` 아래에 있고 `core-rules.md`는 6387/6400바이트예요.
+- AC-2: met — 같은 7/7의 `tracked_files_are_changed_with_the_file_tools_only`
+- AC-3: met — 다섯 파일을 읽는 테스트 타깃 19개 226/226(`next_flow_skill_scan` 포함)
+- AC-4: not_run — 카드 체크는 제출할 때 돌려요.
+- 가드 뮤턴트 5개: 다섯 파일에서 규칙을 하나씩 빼면 새 테스트가 exit 101로 실패해요.
+- 규칙 26을 `## Working`의 6번 뒤에 두면 번호 순서 테스트가 실패해서, 새 제목 `## File edits` 아래 25번 뒤에 뒀어요.
 
 ## Decisions
 

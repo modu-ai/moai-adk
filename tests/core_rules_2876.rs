@@ -10,8 +10,10 @@ use std::{fs, path::Path};
 /// skill entry (the same bytes leave `SKILL.md`, so the two files load as many bytes as before),
 /// and to 5632 bytes by SPEC-20261123-lsp-official-plugins for rule 25 (official LSP plugins),
 /// and to 6016 bytes for the own text of the eleven rules that were history pointers (a rule a
-/// session cannot read in the skill is no rule for a user project, which has no history file).
-const CORE_RULES_MAX_BYTES: usize = 6016;
+/// session cannot read in the skill is no rule for a user project, which has no history file),
+/// and to 6400 bytes by SPEC-20261214-lane-tool-only-edits for rule 26 (tracked files are changed
+/// with the host's file tools only, never by shell).
+const CORE_RULES_MAX_BYTES: usize = 6400;
 
 fn package(rel: &str) -> String {
     fs::read_to_string(
@@ -79,6 +81,49 @@ fn rule_seven_keeps_the_conversation_language_for_relayed_reports() {
             seven.contains(phrase),
             "rule 7 must say `{phrase}`: {seven}"
         );
+    }
+}
+
+/// SPEC-20261214-lane-tool-only-edits AC-1 AC-2: tracked files are changed with Write and Edit
+/// only. Rule 26 holds the rule; the AGENT route, the dispatch paragraph and the two writing base
+/// agents each name it on the line that says so.
+#[test]
+fn tracked_files_are_changed_with_the_file_tools_only() {
+    let rules = package("references/internal/core-rules.md");
+    let rule = rules
+        .lines()
+        .find(|l| l.starts_with("26. "))
+        .expect("core-rules.md has no rule 26");
+    for phrase in [
+        "Change tracked files only with the host's Write and Edit tools, never by shell",
+        "`sed -i`",
+        "`perl -pi`",
+        "awk rewrite",
+        "`>`/`>>`",
+        "`python -c`",
+        "heredoc",
+        "whatever a host hint allows",
+        "`target/` and temp files are exempt",
+        "`git`, `cargo fmt` and `moai` may write",
+        "read `git diff` for stray lines and note it on the card",
+    ] {
+        assert!(rule.contains(phrase), "rule 26 must say `{phrase}`: {rule}");
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for file in [
+        "skills/moai/workflows/agent.md",
+        "skills/moai/references/flows/team-messages.md",
+        "agents/impl.md",
+        "agents/docs.md",
+    ] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        let line = text
+            .lines()
+            .find(|l| l.contains("core rule 26"))
+            .unwrap_or_else(|| panic!("{file} does not name core rule 26"));
+        for phrase in ["Write", "Edit", "shell", "host hint", "`target/`"] {
+            assert!(line.contains(phrase), "{file} must say `{phrase}`: {line}");
+        }
     }
 }
 

@@ -18,6 +18,8 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 | Completion | agent | leader | `LANE-DONE <card> <state> head=<its head> (<name>)` where the state is READY, REPAIRED, AUDIT PASS, AUDIT FAIL or BLOCKED; once, after the note |
 | Next card | leader | agent | a `DISPATCH`, sent once the ledger shows the previous card done or released and only while no bottleneck card is open and `moai heavy-slot-status` does not answer `busy`; otherwise the lane rests |
 
+Every dispatch says that the lane changes tracked files only with Write and Edit, never by shell, even where a host hint allows it (core rule 26; `target/` and temporary files are exempt).
+
 ## A message is a notice
 
 A message is a notice and the ledger is the record. The receiver reads the ledger before it acts and acts on what the ledger shows; a message the ledger does not back starts nothing. One message per event, no retry loop.
