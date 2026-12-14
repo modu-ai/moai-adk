@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-release-finish-command
 title: "릴리스 마무리: main 머지 커밋을 통합 브랜치에 기록하고 로컬 main을 맞춰요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "기본값대로 승인 (권장)", digest: "sha256:e8b40067656bd3d4447a603bfa50c03f2712ca37fac565961c9354fc85148d20"}
 ---
 
 # 릴리스 마무리: main 머지 커밋을 통합 브랜치에 기록하고 로컬 main을 맞춰요
