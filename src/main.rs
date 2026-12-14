@@ -146,6 +146,11 @@ struct LaunchOpts {
     /// Main model (default `opus`).
     #[arg(long)]
     model: Option<String>,
+    /// Auto-compact window of a `-l` or `-a` launch (a token count from 100000 to 1000000, or like
+    /// `400k` or `1M`); a leader without it takes `work_flow.leader_autocompact` of the project
+    /// profile, then `1M`, and a lane `1M`. A launch without a role ignores it.
+    #[arg(long, value_name = "SIZE")]
+    autocompact: Option<String>,
     /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
@@ -1342,6 +1347,16 @@ fn launch(
     // one name; the refusal happens before anything else reads the name, so a disagreeing run
     // starts nothing.
     o.name = collapsed_session_name(&o.name_occurrences)?;
+    // SPEC-20261213-token-saving-rules REQ-1 to REQ-3, REQ-7: a role launch carries an auto-compact
+    // window; a launch without a role passes none, and an option it was given is ignored with a
+    // note. The option is read (and refused when malformed) first, before a resume renames a
+    // registry entry, so a refused value changes nothing.
+    let named_window = o
+        .autocompact
+        .as_deref()
+        .map(moai_cli::session::parse_window)
+        .transpose()
+        .map_err(|why| format!("--autocompact {why}"))?;
     // SPEC-20261210-launcher-name-ownership REQ-10: the name the caller gave themselves, read
     // before any resume handling derives or picks one — only a `--name`/`-n` spelling renames
     // a resumed conversation's registry entry; a lane-shaped resume id and the automatic pick
@@ -1597,6 +1612,17 @@ fn launch(
         (true, true) => moai_cli::session::Access::Prompt,
         (false, _) => settings.access,
     };
+    let window = match first_input {
+        None => None,
+        Some(_) if named_window.is_some() => named_window,
+        Some(moai_cli::session::FIRST_INPUT_LEADER) => Some(
+            moai_cli::session::profile_leader_window(&std::env::current_dir().unwrap_or_default())?
+                .unwrap_or(moai_cli::session::WINDOW_DEFAULT),
+        ),
+        Some(_) => Some(moai_cli::session::WINDOW_DEFAULT),
+    };
+    let window_note = (first_input.is_none() && named_window.is_some())
+        .then_some("--autocompact is ignored without -l or -a: a launch with no role leaves the window the host chooses");
     let mut request = SessionRequest {
         role: None,
         host: host.into(),
@@ -1610,6 +1636,7 @@ fn launch(
         resume,
         claude_bin: "claude".into(),
         key: o.key,
+        autocompact: window,
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
     // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
@@ -1673,6 +1700,7 @@ fn launch(
     let mut v = launched?;
     if let Some(notes) = v["notes"].as_array_mut() {
         notes.extend(advisor_note.map(Into::into));
+        notes.extend(window_note.map(Into::into));
         notes.extend(init.note.map(Into::into));
     }
     Ok(v)
@@ -1850,6 +1878,7 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     resume: None,
                     claude_bin,
                     key: None,
+                    autocompact: None,
                 },
                 dry_run,
             )

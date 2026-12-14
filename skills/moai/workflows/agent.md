@@ -14,6 +14,8 @@ Keep the `instance` the registration answered. Renew it with `moai session-regis
 
 **Non-stop loop.** When the pick in force (`effective` of `moai lane-run show --lane <its name>`) is `nonstop` and a turn starts with no loop pending, start the host's self-paced `/loop` with the text that `moai lane-run prompt --lane <its name>` prints; when the session cannot start a loop itself, print the prompt for the person to paste. Say in one line that the loop is gone after a resume and ends 30 days after it starts. A lane whose pick in force is `single` starts nothing.
 
+**Token rules.** A lane never clears itself: the leader clears it after a finished card, and each review starts in a fresh context (`internal/loop`).
+
 ## Input
 
 The project's card ledger, read with `moai card next`, the SPEC each card names and the worktree each card is worked in. Read the flow reference `flows/next-flow` before the first take: how a lane works, what it submits and how a card lands.

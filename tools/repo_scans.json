@@ -1897,6 +1897,7 @@
         "eval_cli",
         "git_hooks_cli",
         "home_style_ownership_cli",
+        "launcher_autocompact",
         "ops_table_gen_cli",
         "product_cli",
         "profile_apply_engine",
@@ -1938,7 +1939,8 @@
         "tests/update_switch_layer.rs",
         "tests/worktree_cli.rs",
         "tests/project_harness_namespace.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/launcher_autocompact.rs"
       ],
       "scope": [
         {
@@ -2029,6 +2031,7 @@
         "spawn_cap_test",
         "spec_branch_name_first",
         "test_home_guard",
+        "token_rules_text",
         "update_hooks_cli",
         "windows_build_config",
         "worktree_cli",
@@ -2090,7 +2093,8 @@
         "tests/worktree_include_copy.rs",
         "tests/worktree_report.rs",
         "tests/repo_scans_table.rs",
-        "tests/windows_build_config.rs"
+        "tests/windows_build_config.rs",
+        "tests/token_rules_text.rs"
       ],
       "scope": [
         {
@@ -2396,6 +2400,7 @@
         "style_banner_scan",
         "test_isolation_rules",
         "test_weakening",
+        "token_rules_text",
         "ui_korean_terminal_cli",
         "ui_summary_terminal_cli",
         "update_adopt_cli",
@@ -2561,7 +2566,8 @@
         "tests/claude_code_cli.rs",
         "tests/home_routing_rules.rs",
         "tests/spec_cli.rs",
-        "tests/participation_cli.rs"
+        "tests/participation_cli.rs",
+        "tests/token_rules_text.rs"
       ],
       "scope": [
         {
