@@ -13,10 +13,15 @@
 //! Anything that cannot be read, a platform without a probe included, is "unproven": the lease
 //! rule stays as it was. The proof writes nothing; the ledger transaction that uses it re-checks
 //! the holder and the generation ([`crate::ledger::reservation::reclaim_early`]).
+//!
+//! The leader's release alone has one more proof, for a holder that recorded no host process:
+//! the holder is absent from every place that would show it (SPEC-20261214-gone-holder-handover),
+//! with the same worktree proofs behind the strict gate.
 
 use super::dispatch::{worktree_gate_keeping_commits, worktree_gate_or_handover};
 use crate::host_wake::{
-    host_config_dir, host_records_of, process_state, HostProcess, ProcessState,
+    host_config_dir, host_process_of_session, host_records_of, process_state, HostProcess,
+    HostRecord, ProcessState,
 };
 use crate::ledger::{self, reservation};
 use serde_json::{json, Value};
@@ -78,7 +83,9 @@ pub fn assess(project: &Path, home: &Path, card_id: i64, to_holder: &str) -> Ear
 
 /// [`assess`], and with `by_process` (the leader's release) a holder whose recorded host process
 /// has exited may be proven gone without its registry entry (SPEC-20261206-lane-restart-takeover
-/// REQ-6); every other holder is judged by the proofs above exactly as before (REQ-7).
+/// REQ-6), and a holder with no recorded process may be proven absent
+/// (SPEC-20261214-gone-holder-handover REQ-1); every other holder is judged by the proofs above
+/// exactly as before (REQ-7).
 pub fn assess_with(
     project: &Path,
     home: &Path,
@@ -112,7 +119,84 @@ pub fn assess_with(
         .flatten();
     match prove(project, &cur, now, host.as_ref()) {
         Ok(proof) => Early::Proven(proof),
+        // With no recorded process nothing can be seen to exit, so the leader's release may still
+        // find the holder absent (SPEC-20261214-gone-holder-handover REQ-1, REQ-5).
+        Err(why) if by_process && host.is_none() => {
+            match prove_absent(project, &cur, now, to_holder) {
+                Ok(proof) => Early::Proven(proof),
+                Err(missing) => {
+                    Early::Unproven(format!("{why}; nor is the holder proven absent: {missing}"))
+                }
+            }
+        }
         Err(why) => Early::Unproven(why),
+    }
+}
+
+/// The proof for a holder that no recorded process stands for (SPEC-20261214-gone-holder-handover
+/// REQ-2, REQ-3): [`holder_absent`], then the worktree proofs behind the strict gate, so an
+/// uncommitted change is never handed over. `leader` is the calling session.
+fn prove_absent(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    leader: &str,
+) -> Result<Proof, String> {
+    let Some(worktree) = cur.worktree.as_deref().filter(|w| !w.is_empty()) else {
+        return Err("the reservation records no worktree".to_string());
+    };
+    holder_absent(project, cur, now, leader)?;
+    worktree_proofs(project, cur, worktree, None, None)
+}
+
+/// Whether nothing shows the holder of `cur` (REQ-2). Every part is required and one that cannot
+/// be read refuses.
+///
+/// @cc:careful this ends a live reservation because nothing was found, so each part guards
+/// against reading "nothing found" where nothing could have been found; keep all of them.
+fn holder_absent(
+    project: &Path,
+    cur: &reservation::Reservation,
+    now: i64,
+    leader: &str,
+) -> Result<(), String> {
+    let holder = cur.holder.as_str();
+    // Only a host session id is written into host records and registry entries as a session.
+    if !crate::session_current::well_formed(holder) {
+        return Err(
+            "the holder is not shaped like a host session id, so no host record could name it"
+                .to_string(),
+        );
+    }
+    // The leader's own record shows that the host records its sessions in this config folder.
+    let config = host_config_dir();
+    if host_process_of_session(&config, leader).is_none() {
+        return Err(
+            "no host record of this leader session names a running process, so a missing record \
+             of the holder shows nothing"
+                .to_string(),
+        );
+    }
+    let records = host_records_of(&config, holder)
+        .map_err(|e| format!("the host session records cannot be read: {e}"))?;
+    if any_record_runs(&records) {
+        return Err(
+            "a host session record names the holder for a process that runs or cannot be compared"
+                .to_string(),
+        );
+    }
+    // The strict reader: an entry that cannot be read is an error, never "no entry".
+    let entries = crate::lane_registry::session_entries(project)?;
+    let named = entries.iter().find(|e| {
+        e.session.as_deref() == Some(holder)
+            || (e.lease_until > now && e.previous_sessions.iter().any(|s| s == holder))
+    });
+    match named {
+        Some(entry) => Err(format!(
+            "the registry entry {} names the holder session",
+            entry.name
+        )),
+        None => Ok(()),
     }
 }
 
@@ -132,7 +216,7 @@ fn prove(
         );
     };
     let gone = holder_gone(project, cur, now, host)?;
-    worktree_proofs(project, cur, worktree, &gone.name, gone.exited)
+    worktree_proofs(project, cur, worktree, Some(&gone.name), gone.exited)
 }
 
 /// What shows the holder gone: the registry entry name of a holder whose launcher exited, or
@@ -202,13 +286,18 @@ fn process_exit_proven(
     let Ok(records) = host_records_of(&host_config_dir(), &cur.holder) else {
         return false;
     };
-    let session_runs = records.iter().any(|r| {
+    !any_record_runs(&records)
+        && crate::lane_registry::running_entry_of_session(project, &cur.holder, now).is_none()
+}
+
+/// Whether one of the host records of a session stands for a process that runs, or whose start
+/// cannot be compared.
+fn any_record_runs(records: &[HostRecord]) -> bool {
+    records.iter().any(|r| {
         r.start
             .as_deref()
             .is_none_or(|start| process_state(r.pid, start) != ProcessState::Exited)
-    });
-    !session_runs
-        && crate::lane_registry::running_entry_of_session(project, &cur.holder, now).is_none()
+    })
 }
 
 /// The launcher proofs of [`prove`]: the liveness lookup, the `.live` file and the registry lease.
@@ -300,13 +389,14 @@ pub(super) fn holder_launcher_proof(
     Ok(name)
 }
 
-/// The worktree proofs of [`prove`] and the proof itself; `name` is the holder's registry entry,
-/// and `exited` the recorded host process when that is what showed the holder gone.
+/// The worktree proofs of [`prove`] and the proof itself; `name` is the holder's registry entry
+/// (`None`: the holder is absent, [`prove_absent`]), and `exited` the recorded host process when
+/// that is what showed the holder gone.
 fn worktree_proofs(
     project: &Path,
     cur: &reservation::Reservation,
     worktree: &str,
-    name: &str,
+    name: Option<&str>,
     exited: Option<&HostProcess>,
 ) -> Result<Proof, String> {
     // The gate every takeover passes: a path that exists with uncommitted work, or that cannot be
@@ -315,7 +405,9 @@ fn worktree_proofs(
     // over in place (SPEC-20261206-lane-restart-takeover REQ-8). A holder whose launcher exited
     // hands over its unpushed commits in place, which a lane never pushes, and still refuses an
     // uncommitted change: `card rescue` commits it first (SPEC-20261209-card-rescue-wip REQ-11,
-    // REQ-12). The takeover of `card take` keeps the strict gate.
+    // REQ-12). An absent holder is judged the same way: nothing showed that its work ended, so no
+    // uncommitted change is handed over (SPEC-20261214-gone-holder-handover D-4). The takeover of
+    // `card take` keeps the strict gate.
     let handover = if exited.is_some() {
         worktree_gate_or_handover(project, Some(worktree))
     } else {
@@ -339,6 +431,17 @@ fn worktree_proofs(
         // path also counts what the takeover gate leaves out (REQ-3): a stash entry, the
         // reserved branch and an ignored draft. A handover keeps its unpushed commits.
         remaining_work(project, path, cur.branch.as_deref(), handover.is_some())?;
+        // The absent proof counts a stash of the reserved branch even when HEAD has left it
+        // (SPEC-20261214-gone-holder-handover REQ-3).
+        if let (None, Some(own)) = (name, cur.branch.as_deref().filter(|b| !b.is_empty())) {
+            let held = stash_entries(path, own)?;
+            if held > 0 {
+                return Err(format!(
+                    "the worktree holds {held} stash entr(ies) of the reserved branch {own}, which \
+                     a release would orphan"
+                ));
+            }
+        }
         let here = processes_in(path)?;
         if here > 0 {
             return Err(format!(
@@ -374,6 +477,24 @@ fn worktree_proofs(
             detail,
         });
     }
+    let Some(name) = name else {
+        let mut detail = json!({
+            "liveness": "host-session-absent",
+            "worktree": shape,
+            "processes_in_worktree": 0,
+        });
+        if let Some(handed) = handed {
+            detail["handover"] = handed;
+        }
+        return Ok(Proof {
+            holder: cur.holder.clone(),
+            text: format!(
+                "early release: no host session record or registry entry shows the holder; \
+                 worktree {shape}; no process in it"
+            ),
+            detail,
+        });
+    };
     let mut detail = json!({
         "liveness": "launcher-exited",
         "session_name": name,
@@ -435,6 +556,24 @@ pub(super) fn on_reserved_branch(path: &Path, reserved: Option<&str>) -> Result<
     Ok(())
 }
 
+/// How many stash entries of the clone of the worktree `path` were made on `branch`. `Err` when
+/// git cannot read the list: unreadable is unproven, never "none".
+fn stash_entries(path: &Path, branch: &str) -> Result<usize, String> {
+    let list = super::dispatch::git_output(path, &["stash", "list", "--format=%gs"])
+        .ok_or_else(|| "git could not read the stash list of the worktree".to_string())?;
+    Ok(list
+        .lines()
+        .filter(|l| {
+            l.strip_prefix("WIP on ")
+                .or_else(|| l.strip_prefix("On "))
+                .is_some_and(|rest| {
+                    rest.strip_prefix(branch)
+                        .is_some_and(|r| r.starts_with(':'))
+                })
+        })
+        .count())
+}
+
 /// What the early reclaim counts as work beyond the takeover gate (REQ-3): a stash entry of the
 /// worktree's own branch, unpushed commits on the branch the reservation names (HEAD's are the
 /// gate's; every other local branch of the clone belongs to nobody here and is not counted), and
@@ -463,17 +602,7 @@ fn remaining_work(
     let head = git(&["rev-parse", "--abbrev-ref", "HEAD"], "its branch")?;
     let head = head.trim();
     let branch = if head == "HEAD" { "(no branch)" } else { head };
-    let stashes = git(&["stash", "list", "--format=%gs"], "the stash list")?
-        .lines()
-        .filter(|l| {
-            l.strip_prefix("WIP on ")
-                .or_else(|| l.strip_prefix("On "))
-                .is_some_and(|rest| {
-                    rest.strip_prefix(branch)
-                        .is_some_and(|r| r.starts_with(':'))
-                })
-        })
-        .count();
+    let stashes = stash_entries(path, branch)?;
     if stashes > 0 {
         return Err(format!(
             "the worktree holds {stashes} stash entr(ies) of branch {branch}, which a reclaim \

@@ -17,6 +17,7 @@ use common::home::TempHome;
 use moai_cli::ledger;
 use serde_json::{json, Value};
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -1556,4 +1557,369 @@ fn handover_pin_card_reclaim_still_refuses_a_dirty_worktree() {
     let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
     assert!(m.contains("uncommitted"), "{m}");
     assert_eq!(tree_state(&w.wt), tree);
+}
+
+// ---- a holder with no recorded host process (SPEC-20261214-gone-holder-handover) ---------------
+
+/// A helper process that is ended and waited for when it goes out of scope.
+struct Reaped(Child);
+
+impl Drop for Reaped {
+    fn drop(&mut self) {
+        reap(&mut self.0);
+    }
+}
+
+impl World {
+    /// The leader registered, with the host record its running process writes: what shows that
+    /// this config folder is where the host records its sessions.
+    fn leader_with_a_host_record(&self) -> Reaped {
+        self.register_leader(&sid(LEADER));
+        let leader = Reaped(sleeper_in(self.host.path()));
+        self.host_record_of(&sid(LEADER), &leader.0);
+        leader
+    }
+
+    /// A card of `sid(1)`, which has no host record: nothing is recorded about its process.
+    fn card_of_an_unrecorded_holder(&self, scope: &str) -> String {
+        let card = self.taken(&sid(1), &self.wt, scope);
+        let reserve = self.payloads(&card, "reserve");
+        assert!(reserve[0]["host_process"].is_null(), "{}", reserve[0]);
+        card
+    }
+
+    /// The leader's release is refused with `lease_live`, its message names `why`, and neither the
+    /// ledger nor the worktree changed.
+    fn absent_refused(&self, card: &str, why: &str) -> String {
+        let (before, tree) = (self.dump(), tree_state(&self.wt));
+        let out = self.release_as_leader(card, "1");
+        let m = self.refused_and_unchanged(out, "lease_live", &before);
+        assert!(m.contains(why), "{why}: {m}");
+        assert_eq!(tree_state(&self.wt), tree, "a refusal changed the worktree");
+        m
+    }
+}
+
+/// SPEC-20261214-gone-holder-handover AC-1 (REQ-1, REQ-2, REQ-3): the leader releases an `active`
+/// and a `review` card inside their leases when nothing was recorded about the holder's process
+/// and nothing shows the holder. The event names `host-session-absent` and the reason; the files,
+/// HEAD, status and stash list of the worktree stay, and a commit on no remote stays there.
+#[test]
+fn gone_holder_released_active_and_review_cards_inside_the_lease() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let active = w.card_of_an_unrecorded_holder("src/gone-active/");
+    let review = w.taken(&sid(2), &w.wt, "src/gone-review/");
+    w.review(&sid(2), &review, "1");
+    // A stash entry of another branch and a commit on no remote stay where they are.
+    git_in(&w.wt, &["checkout", "-q", "-b", "side"]);
+    fs::write(w.wt.join("a.txt"), "side draft\n").unwrap();
+    git_in(&w.wt, &["stash", "push", "-q", "-m", "side-draft"]);
+    git_in(&w.wt, &["checkout", "-q", "main"]);
+    fs::write(w.wt.join("c.txt"), "committed\n").unwrap();
+    git_in(&w.wt, &["add", "c.txt"]);
+    git_in(&w.wt, &["commit", "-q", "-m", "unpushed work"]);
+    let commit = git(&w.wt, &["rev-parse", "HEAD"]);
+    let tree = tree_state(&w.wt);
+    assert!(tree.stashes.contains("side-draft"), "{}", tree.stashes);
+
+    for (card, holder) in [(&active, sid(1)), (&review, sid(2))] {
+        let id = id_of(card);
+        let lease = w.count(&format!(
+            "SELECT lease_until - unixepoch() FROM reservation WHERE card_id = {id}"
+        ));
+        assert!(lease > 3000, "the lease is live: {lease} s left");
+        let got = result(&w.release_as_leader(card, "1"));
+        assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+        assert_eq!(got["kept_commits"]["ids"], json!([commit.trim()]), "{got}");
+        assert_eq!(
+            w.rows(&format!("SELECT state FROM card WHERE card_id = {id}")),
+            vec![json!(["ready"])]
+        );
+        let events = w.release_events(card);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["from_holder"], json!(holder), "{}", events[0]);
+        assert_eq!(events[0]["reason"], json!(REASON), "{}", events[0]);
+        let proof = &events[0]["early_proof"];
+        assert_eq!(proof["liveness"], json!("host-session-absent"), "{proof}");
+        assert_eq!(proof["processes_in_worktree"], json!(0), "{proof}");
+        assert_eq!(proof["handover"]["uncommitted"], json!(0), "{proof}");
+        assert_eq!(proof["handover"]["unpushed"], json!(1), "{proof}");
+        assert_eq!(tree_state(&w.wt), tree, "the release changed the worktree");
+    }
+    assert_eq!(
+        w.count("SELECT count(*) FROM event WHERE kind = 'card.reclaim'"),
+        0
+    );
+}
+
+/// SPEC-20261214-gone-holder-handover AC-1 (REQ-2): what does not hold the holder does not stop
+/// the release: a record of the holder whose pid was reused, an entry that lists the holder only
+/// as a previous session and whose lease ended, and a live entry of another session.
+#[test]
+fn gone_holder_released_beside_records_and_entries_that_do_not_hold_it() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-beside/");
+    let other = Reaped(sleeper_in(w.host.path()));
+    w.host_record(&sid(1), other.0.id(), "Mon Jan  1 00:00:00 2001");
+    w.register("agent-2", &sid(9));
+    w.set_previous_sessions("agent-2", &[sid(1)]);
+    w.set_registry_lease("agent-2", -60);
+    w.register(NAME, &sid(8));
+    w.set_registry_lease(NAME, 3600);
+    let tree = tree_state(&w.wt);
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(got["reservation"]["status"], json!("released"), "{got}");
+    assert_eq!(
+        got["early_proof"]["liveness"],
+        json!("host-session-absent"),
+        "{got}"
+    );
+    assert_eq!(got["early_proof"]["worktree"], json!("clean"), "{got}");
+    assert!(got["early_proof"].get("handover").is_none(), "{got}");
+    let released = w.release_events(&card);
+    assert!(released[0].get("handed_over").is_none(), "{}", released[0]);
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-2, REQ-4): without a host record of the leader's
+/// own running process a missing record of the holder shows nothing.
+#[test]
+fn gone_holder_refused_without_the_leaders_own_record() {
+    const WHY: &str = "no host record of this leader session";
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.card_of_an_unrecorded_holder("src/gone-noleader/");
+    let m = w.absent_refused(&card, WHY);
+    assert!(m.contains("liveness is unknown"), "{m}");
+
+    // A record of the leader for a process that has ended is no running record.
+    let mut ended = sleeper_in(w.host.path());
+    w.host_record_of(&sid(LEADER), &ended);
+    reap(&mut ended);
+    w.absent_refused(&card, WHY);
+
+    // With the leader's running record the same card is released: that was the missing part.
+    let running = Reaped(sleeper_in(w.host.path()));
+    w.host_record_of(&sid(LEADER), &running.0);
+    result(&w.release_as_leader(&card, "1"));
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-2, REQ-4): a host record that names the holder
+/// for a process that runs, or whose start cannot be compared, refuses.
+#[test]
+fn gone_holder_refused_when_a_host_record_names_the_holder() {
+    const WHY: &str = "a host session record names the holder";
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-record/");
+    let holder = Reaped(sleeper_in(w.host.path()));
+    w.host_record_of(&sid(1), &holder.0);
+    w.absent_refused(&card, WHY);
+
+    // The same record without `procStart`: nothing to compare the start with.
+    let record = json!({"sessionId": sid(1), "pid": holder.0.id()});
+    fs::write(
+        w.host_sessions().join(format!("{}.json", holder.0.id())),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    w.absent_refused(&card, WHY);
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-2, REQ-4): a registry entry that names the holder
+/// as its session, a live entry that lists it as a previous one, and a registry that cannot be
+/// read each refuse.
+#[test]
+fn gone_holder_refused_when_a_registry_entry_names_the_holder() {
+    const WHY: &str = "names the holder session";
+    // The entry's session is the holder, its lease ended and it never had a launcher.
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-entry/");
+    w.register(NAME, &sid(1));
+    w.set_registry_lease(NAME, -60);
+    w.absent_refused(&card, WHY);
+
+    // A live entry of another session lists the holder as a previous one.
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-previous/");
+    w.register(NAME, &sid(9));
+    w.set_previous_sessions(NAME, &[sid(1)]);
+    w.set_registry_lease(NAME, 3600);
+    w.absent_refused(&card, WHY);
+
+    // An entry file that cannot be read as an entry: the leader confirmation, which reads the
+    // same registry first, already refuses, and nothing is written.
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-broken/");
+    fs::write(w.sessions_dir().join("broken.json"), "{").unwrap();
+    let before = w.dump();
+    let m = w.refused_and_unchanged(w.release_as_leader(&card, "1"), "not_leader", &before);
+    assert!(m.contains("is invalid"), "{m}");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-3, REQ-4): an uncommitted change, a stash entry of
+/// the reserved branch and an ignored draft each refuse; nothing is handed over.
+#[test]
+fn gone_holder_refused_over_work_in_the_worktree() {
+    let gone = |scope: &str| {
+        let w = world();
+        let leader = w.leader_with_a_host_record();
+        let card = w.card_of_an_unrecorded_holder(scope);
+        (w, leader, card)
+    };
+
+    let (w, _leader, card) = gone("src/gone-dirty/");
+    fs::write(w.wt.join("a.txt"), "a changed\n").unwrap();
+    w.absent_refused(&card, "uncommitted change");
+
+    let (w, _leader, card) = gone("src/gone-untracked/");
+    fs::write(w.wt.join("new.txt"), "x\n").unwrap();
+    w.absent_refused(&card, "uncommitted change");
+
+    let (w, _leader, card) = gone("src/gone-stash/");
+    fs::write(w.wt.join("a.txt"), "own draft\n").unwrap();
+    git_in(&w.wt, &["stash", "push", "-q", "-m", "own-draft"]);
+    w.absent_refused(&card, "stash entr");
+
+    // The stash is of the reserved branch and HEAD has moved to another one since.
+    let (w, _leader, card) = gone("src/gone-stash-aside/");
+    fs::write(w.wt.join("a.txt"), "own draft\n").unwrap();
+    git_in(&w.wt, &["stash", "push", "-q", "-m", "own-draft"]);
+    git_in(&w.wt, &["checkout", "-q", "-b", "aside"]);
+    w.absent_refused(&card, "stash entr");
+
+    let (w, _leader, card) = gone("src/gone-ignored/");
+    let exclude = w.wt.join(".git").join("info").join("exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "notes.tmp\n").unwrap();
+    fs::write(w.wt.join("notes.tmp"), "keep\n").unwrap();
+    w.absent_refused(&card, "ignored entry");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-3, REQ-4): a process whose working folder is the
+/// worktree refuses.
+#[test]
+fn gone_holder_refused_with_a_process_in_the_worktree() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-inside/");
+    let inside = Reaped(sleeper_in(&w.wt));
+    w.absent_refused(&card, "running process");
+    drop(inside);
+    result(&w.release_as_leader(&card, "1"));
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-3): the process that stands in the worktree is a
+/// child of a compound shell command whose own working folder is elsewhere.
+#[test]
+fn gone_holder_refused_with_a_child_of_a_compound_command_in_the_worktree() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-compound/");
+    let ready = w.host.path().join("child-ready");
+    // A group of its own, so the shell and its child are ended together.
+    let mut shell = Command::new("sh")
+        .args([
+            "-c",
+            "(cd \"$1\" && : > \"$2\" && exec sleep 30); true",
+            "sh",
+        ])
+        .arg(&w.wt)
+        .arg(&ready)
+        .current_dir(w.host.path())
+        .stdin(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .expect("start sh");
+    let started = std::time::Instant::now();
+    while !ready.exists() && started.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let child_stands_in_it = ready.exists();
+    let (before, tree) = (w.dump(), tree_state(&w.wt));
+    let refused = w.release_as_leader(&card, "1");
+    let group = libc::pid_t::try_from(shell.id()).unwrap();
+    // SAFETY: `kill` takes two integers and touches no memory; the group is the one started above.
+    unsafe { libc::kill(-group, libc::SIGKILL) };
+    let _ = shell.wait();
+    assert!(child_stands_in_it, "the child never reached the worktree");
+    let m = w.refused_and_unchanged(refused, "lease_live", &before);
+    assert!(m.contains("running process"), "{m}");
+    assert_eq!(tree_state(&w.wt), tree);
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-3): the reservation records a symlink to the
+/// worktree and a process stands in the real folder.
+#[test]
+fn gone_holder_refused_with_a_process_behind_a_symlinked_worktree_path() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let link = w.host.path().join("wt-link");
+    std::os::unix::fs::symlink(&w.wt, &link).unwrap();
+    let card = w.taken(&sid(1), &link, "src/gone-link/");
+    assert_eq!(
+        w.rows("SELECT worktree FROM reservation"),
+        vec![json!([link.to_str().unwrap()])],
+        "the fixture needs the link itself in the reservation"
+    );
+    let inside = Reaped(sleeper_in(&w.wt));
+    w.absent_refused(&card, "running process");
+    drop(inside);
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-1): a holder with a recorded process that still
+/// runs is never judged absent, even with no host record left that names it.
+#[test]
+fn gone_holder_refused_while_the_recorded_process_runs() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let holder = Reaped(sleeper_in(w.host.path()));
+    w.host_record_of(&sid(1), &holder.0);
+    let card = w.taken(&sid(1), &w.wt, "src/gone-recorded/");
+    fs::remove_file(w.host_sessions().join(format!("{}.json", holder.0.id()))).unwrap();
+    let m = w.absent_refused(&card, "liveness is unknown");
+    assert!(!m.contains("proven absent"), "{m}");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-2 (REQ-2): a holder that is no host session id (a lane
+/// name) is never looked up in the host records, so its absence there shows nothing.
+#[test]
+fn gone_holder_refused_for_a_holder_id_of_another_shape() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-shape/");
+    w.sql(&format!(
+        "UPDATE reservation SET holder = 'agent-gideon' WHERE card_id = {}",
+        id_of(&card)
+    ));
+    w.absent_refused(&card, "not shaped like a host session id");
+}
+
+/// SPEC-20261214-gone-holder-handover AC-3 (REQ-5): `card reclaim` never uses the absent proof,
+/// not even for the session that holds every part of it; the leader's release then goes through.
+#[test]
+fn gone_holder_only_release_uses_the_absent_proof() {
+    let w = world();
+    let _leader = w.leader_with_a_host_record();
+    let card = w.card_of_an_unrecorded_holder("src/gone-reclaim/");
+    let before = w.dump();
+    let m = w.refused_and_unchanged(
+        w.reclaim(&sid(LEADER), &card, "1"),
+        "only an ended lease",
+        &before,
+    );
+    assert!(m.contains("liveness is unknown"), "{m}");
+    assert!(!m.contains("proven absent"), "{m}");
+
+    let got = result(&w.release_as_leader(&card, "1"));
+    assert_eq!(
+        got["early_proof"]["liveness"],
+        json!("host-session-absent"),
+        "{got}"
+    );
 }
