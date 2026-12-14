@@ -4061,3 +4061,67 @@ fn tracked_restore_warnings_count_the_rows_not_copied() {
     let warnings = p["warnings"].to_string();
     assert!(warnings.contains("excluded_secret 2"), "{warnings}");
 }
+
+/// REQ-6: a file the index holds under the state folder spelled in another letter case (`.MoAI/`)
+/// is tracked all the same: the folder is held and the file stays. The fixture pins
+/// `core.ignorecase` off and writes the index entry by plumbing, so the answer does not depend on
+/// the file system the test runs on.
+#[test]
+fn tracked_kept_an_index_path_in_another_letter_case_holds_the_folder() {
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("design/.env.00"), "A=1\n");
+    git_here(&fx, &["init", "-q", "-b", "main"]);
+    git_here(&fx, &["config", "core.ignorecase", "false"]);
+    let blob = common::git::git_raw(
+        &fx.root,
+        &["hash-object", "-w", "--", &under("design/.env.00")],
+    );
+    assert!(blob.success, "{}", blob.stderr);
+    let entry = format!("100644,{},.MoAI/design/.env.00", blob.stdout.trim());
+    git_here(&fx, &["update-index", "--add", "--cacheinfo", &entry]);
+    let reason = tracked_restore_assert_held(&fx);
+    assert!(reason.contains(&under("design/.env.00")), "{reason}");
+}
+
+/// REQ-5: the program the repository names as `core.fsmonitor` is not run by the plan or the
+/// apply, which read the tracked list.
+#[test]
+fn tracked_kept_the_go_state_plan_and_apply_run_no_fsmonitor_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("design/.env.00"), "A=1\n");
+    tracked_restore_commit(&fx, &[MOAI_DIR]);
+    let base = fx.root.parent().unwrap();
+    let marker = base.join("fsmonitor-ran");
+    let program = base.join("fsmonitor.sh");
+    // The program writes the command line of the git that started it, so a failure names the call.
+    let script = format!(
+        "#!/bin/sh\nps -o command= -p $PPID >> '{}'\n",
+        marker.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    git_here(
+        &fx,
+        &["config", "core.fsmonitor", program.to_str().unwrap()],
+    );
+    // The control: this git does run the program for a plain `ls-files`.
+    git_here(&fx, &["ls-files"]);
+    assert!(marker.is_file(), "the fixture's program never runs");
+    fs::remove_file(&marker).unwrap();
+
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "leave", "{p}");
+    assert!(
+        !marker.exists(),
+        "REQ-5: the plan ran the program: {}",
+        fs::read_to_string(&marker).unwrap_or_default()
+    );
+    let v = tracked_restore_apply(&fx, &p);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert!(
+        !marker.exists(),
+        "REQ-5: the apply ran the program: {}",
+        fs::read_to_string(&marker).unwrap_or_default()
+    );
+}
