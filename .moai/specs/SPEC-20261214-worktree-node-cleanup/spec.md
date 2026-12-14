@@ -58,6 +58,10 @@ Node 프로젝트에서는 끝난 워크트리가 정리되지 않고 쌓여요(
 - write: `tests/worktree_node_cleanup_cli.rs`
 - write: `skills/moai/references/internal/build-slots.md`, `docs-site/src/content/docs/setup/worktrees.md`와 `ko`·`ja`·`zh`의 같은 페이지
 
+## Interview
+
+- Q1: D-1·D-2를 권장값으로 쓴 이 SPEC 1판을 승인할까요? → A: 권장값대로 승인(2026-12-14 15:16 KST, 사용자. 리더 노트 15240, 결정 로그 같은 시각 행).
+
 ## Decisions
 
 승인 때 사용자가 정해요. 아래는 이 SPEC이 쓴 권장값이고, 다른 선택이면 SPEC을 고쳐 다시 승인받아요.
