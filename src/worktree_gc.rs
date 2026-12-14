@@ -1722,7 +1722,7 @@ fn device_of(_: &fs::Metadata) -> u64 {
 /// A mount point at or below `folder` in a `/proc/self/mountinfo` text: a bind mount of the same
 /// file system keeps its device, so the device check alone does not see it. A line that does not
 /// read as one counts as a mount (fail closed).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn mount_under(mountinfo: &str, folder: &Path) -> bool {
     mountinfo.lines().any(|line| {
         line.split(' ').nth(4).is_none_or(|point| {
@@ -4872,6 +4872,7 @@ mod tests {
         (primary, wt)
     }
 
+    #[cfg(unix)]
     fn soon() -> Instant {
         Instant::now() + Duration::from_secs(60)
     }
