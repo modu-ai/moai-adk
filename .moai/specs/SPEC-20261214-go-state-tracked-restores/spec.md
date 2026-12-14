@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261214-go-state-tracked-restores
 title: "go-state 적용이 git이 추적하는 .moai 파일을 작업 트리에서 지우지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅, \"권장값대로 승인 (권장)\", 2026-12-14 12:02 KST; 리더 USER-DECISION 노트 15196, 결정 로그 645행)", digest: "sha256:dd1ac5c7b24f72ca501283e1190f4ec19a09b0ffc06e2f43ec8a661ece4555cd"}
 ---
 
 # go-state 적용이 git이 추적하는 .moai 파일을 작업 트리에서 지우지 않아요
