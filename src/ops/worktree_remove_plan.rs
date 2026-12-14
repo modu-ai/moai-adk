@@ -10,6 +10,8 @@ use std::path::PathBuf;
 /// worktrees directly in the primary checkout's `.claude/worktrees/` that are merged into
 /// `--integration-ref`, hold no reservation, no change, no lock, no process and no file
 /// open, each with its reasons. A fact that cannot be established keeps the worktree out.
+/// A candidate whose top-level `node_modules` a tracked lockfile can rebuild names it as
+/// `rebuildable_install` with the estimated bytes; the removal deletes it.
 /// Deletes nothing; the answer's `plan_digest` is the confirm code, and `apply` carries the
 /// ready-made `worktree-remove-apply` command line for after the user confirms the list.
 #[derive(clap::Args)]

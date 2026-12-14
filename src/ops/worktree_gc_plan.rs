@@ -7,8 +7,10 @@ use std::path::PathBuf;
 ///
 /// Read-only removal plan (WT-4, #2380): per linked worktree `remove`, `trim` (cargo
 /// build output only) or `skip` with reasons, and a digest. A worktree directly in
-/// `.claude/worktrees/` is only `trim` (its cargo build folders) or `skip`, never
-/// `remove`; `--claude-place-only` lists those worktrees alone. Deletes nothing.
+/// `.claude/worktrees/` is only `trim` (its cargo build folders, and a top-level
+/// `node_modules` that a tracked lockfile can rebuild when nothing else is left beside it)
+/// or `skip`, never `remove`; `--claude-place-only` lists those worktrees alone. Deletes
+/// nothing.
 #[derive(clap::Args)]
 pub struct Args {
     project: PathBuf,

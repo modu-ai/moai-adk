@@ -676,8 +676,10 @@ fn open_card_names(
 /// in force for the sweep. Never fails the run: a problem is the block's `error`.
 /// @cc:careful what the sweep frees for a place worktree is its cargo build folders
 /// (`build_folders`), not every `split_target` cargo-owned entry: `target/tmp`,
-/// `CACHEDIR.TAG` and `.rustc_info.json` stay, exactly as every other `Pace::trim_place` run
-/// frees — the machinery is reused unchanged, nothing of the boundary is widened here.
+/// `CACHEDIR.TAG` and `.rustc_info.json` stay, and a `node_modules` that a tracked lockfile
+/// can rebuild (SPEC-20261214-worktree-node-cleanup, approved for this automatic trim too),
+/// exactly as every other `Pace::trim_place` run frees — the machinery is reused unchanged,
+/// nothing of the boundary is widened here.
 fn sweep_pass(
     project: &Path,
     home: &Path,
