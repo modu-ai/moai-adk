@@ -54,7 +54,7 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. 옮길 자
 - write: `src/ui_summary.rs`
 - write: `tests/update_end_to_end_cli.rs`
 - read-only: `tests/go_state_cli.rs`, `src/statusline/counts.rs`, `src/state_root.rs`
-- forbidden: 적용·revert·영수증 동작 변경, 있는 파일 덮어쓰기나 삭제, `state/github/counts.json` 밖의 파일을 자동으로 건너뛰기, `src/go_residue*.rs`, 사용자 실제 HOME과 실제 프로젝트(테스트는 일회용 저장소), `CLAUDE.md`
+- forbidden: 적용·revert·영수증 동작 변경, 있는 파일 덮어쓰기나 삭제, 보고된 캐시 파일 하나 말고 다른 파일을 자동으로 건너뛰기, `src/go_residue*.rs`, 사용자 실제 HOME과 실제 프로젝트(테스트는 일회용 저장소), `CLAUDE.md`
 
 ## Plan
 
