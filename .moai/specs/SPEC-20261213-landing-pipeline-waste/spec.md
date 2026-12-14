@@ -213,3 +213,5 @@ Linux 검사 나누기.
 - docs-inbox 파일은 `/docs/`가 비공개라 커밋하지 않았어요(리더 결정).
 
 1단계(Windows leg, 2026-12-14): `candidate-target.yml`에 `fail_fast` 입력(기본 false)을 달고 `strategy.fail-fast`가 그 입력을 읽어요. `land-gate.yml`의 Windows는 버킷 4개와 `rest` leg를 `fail_fast: true`로 불러요. 실패 목록 단계는 `TRY n PASS` 줄도 남겨요(파서는 그 줄을 실패로 세지 않아요). 이 단계는 REQ-34, 57~60, 62이고 AC-35·37·38과 `release_ci_time_default_leg`가 고정해요. `fail-fast` 표현식과 `rest` leg의 실제 동작은 첫 게이트 run에서만 확인돼요.
+
+2단계(취소 job, 2026-12-14): `land-gate.yml`에 `stop-on-red` job을 더했어요. `linux`만 `needs`로 두고 Linux가 실패했을 때만 돌며, 이 job만 `actions: write`를 받아요. checkout도 `uses` 단계도 없고 `gh run cancel "$RUN_ID"`만 돌려요. Windows가 실패해도 Linux는 끊기지 않아요. 이 단계는 REQ-9~11, 61이고 AC-7(`land_gate_stops_the_other_leg_when_linux_fails`)과 `permissions_are_least_privilege`(허용 목록에 `land-gate.yml`의 `stop-on-red`·`actions` 추가)가 고정해요. `919783fa1e`가 들어간 `moai`를 설치한 뒤에만 랜딩해요. 취소 run의 실제 결론은 첫 게이트 run에서만 확인돼요.

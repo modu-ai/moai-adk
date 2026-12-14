@@ -49,10 +49,12 @@ const WORKFLOWS: [&str; 9] = [
 ];
 
 /// The only write scopes a workflow may hold, as (file, job, scope).
-const ALLOWED_WRITES: [(&str, &str, &str); 3] = [
+const ALLOWED_WRITES: [(&str, &str, &str); 4] = [
     ("moai-label-sync.yml", "apply", "issues"),
     ("audit-gate.yml", "audit-gate", "statuses"),
     ("check-guard.yml", "check-guard", "issues"),
+    // SPEC-20261213-landing-pipeline-waste REQ-10: the job that cancels a red land gate run.
+    ("land-gate.yml", "stop-on-red", "actions"),
 ];
 
 /// The three supported platforms of the candidate verification with their runners.
@@ -2685,6 +2687,10 @@ fn text_rules() -> Vec<TextRule> {
             land_gate_windows_runs_buckets_and_a_rest_leg_rule,
         ),
         on(LAND_GATE, land_gate_job_names_mark_checks_only_rule),
+        on(
+            LAND_GATE,
+            land_gate_stops_the_other_leg_when_linux_fails_rule,
+        ),
         on(CANDIDATE, candidate_leaves_the_land_branches_alone),
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
@@ -2795,9 +2801,9 @@ fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> 
     let jobs = map_at(file, &flow, "jobs")?;
     let ids: BTreeSet<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
     need(
-        ids == BTreeSet::from(["linux", "windows"]),
+        ids == BTreeSet::from(["linux", "stop-on-red", "windows"]),
         file,
-        format!("the jobs are {ids:?}, not linux and windows"),
+        format!("the jobs are {ids:?}, not linux, stop-on-red and windows"),
     )?;
     is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
     is_text(
@@ -2808,7 +2814,13 @@ fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> 
     )?;
     is_text(file, &flow, "jobs.windows.with.runner", "windows-2025")?;
     for (job_id, job) in jobs {
-        is_map(file, job, "permissions", &[("contents", s("read"))])?;
+        // REQ-10: the cancelling job holds `actions: write` and nothing else; every other job
+        // reads the contents only.
+        if job_id == "stop-on-red" {
+            is_map(file, job, "permissions", &[("actions", s("write"))])?;
+        } else {
+            is_map(file, job, "permissions", &[("contents", s("read"))])?;
+        }
         need(
             job.get("secrets").is_none(),
             file,
@@ -2886,6 +2898,121 @@ fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
                 "        run: cargo build --locked --bin moai\n",
                 "        run: cargo build --locked --bin moai && git push x\n",
                 "holds `git push`",
+            ),
+        ],
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-9, REQ-10, REQ-11, REQ-61: the land gate has one job
+/// that cancels the run when the Linux check fails. It needs `linux` only (so a Windows failure
+/// never cancels the Linux job), runs only on a failed Linux result, holds `actions: write` and
+/// nothing else, has no `uses` step (it checks nothing out and runs no repository code) and
+/// reaches the shell through `env:` only. No other job needs it or writes `actions`.
+fn land_gate_stops_the_other_leg_when_linux_fails_rule(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    is_text(file, &flow, "jobs.stop-on-red.name", "stop on red")?;
+    is(file, &flow, "jobs.stop-on-red.needs", &list(&["linux"]))?;
+    is_text(
+        file,
+        &flow,
+        "jobs.stop-on-red.if",
+        "${{ always() && needs.linux.result == 'failure' }}",
+    )?;
+    is_text(file, &flow, "jobs.stop-on-red.runs-on", "ubuntu-24.04")?;
+    is_map(
+        file,
+        &flow,
+        "jobs.stop-on-red.permissions",
+        &[("actions", s("write"))],
+    )?;
+    let job = at(file, &flow, "jobs.stop-on-red")?;
+    let steps = job_steps(file, job)?;
+    need(
+        steps.len() == 1,
+        file,
+        format!("`jobs.stop-on-red` has {} steps, not one", steps.len()),
+    )?;
+    need(
+        steps.iter().all(|step| step.get("uses").is_none()),
+        file,
+        "`jobs.stop-on-red` has a `uses` step",
+    )?;
+    is_text(file, &steps[0], "run", "gh run cancel \"$RUN_ID\"")
+        .map_err(|e| format!("{e} (the `jobs.stop-on-red` script)"))?;
+    is_map(
+        file,
+        &steps[0],
+        "env",
+        &[
+            ("GH_TOKEN", s("${{ github.token }}")),
+            ("GH_REPO", s("${{ github.repository }}")),
+            ("RUN_ID", s("${{ github.run_id }}")),
+        ],
+    )?;
+    for (job_id, other) in map_at(file, &flow, "jobs")? {
+        if job_id == "stop-on-red" {
+            continue;
+        }
+        let needs_it = other.get("needs").is_some_and(|n| {
+            n.str() == Some("stop-on-red")
+                || n.seq()
+                    .is_some_and(|items| items.iter().any(|i| i.str() == Some("stop-on-red")))
+        });
+        need(
+            !needs_it,
+            file,
+            format!("job `{job_id}` needs `stop-on-red`"),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn land_gate_stops_the_other_leg_when_linux_fails() {
+    holds(
+        LAND_GATE,
+        &repo(LAND_GATE),
+        land_gate_stops_the_other_leg_when_linux_fails_rule,
+        &[
+            (
+                "    needs: [linux]\n",
+                "    needs: [linux, windows]\n",
+                "`jobs.stop-on-red.needs`",
+            ),
+            (
+                "needs.linux.result == 'failure'",
+                "needs.windows.result == 'failure'",
+                "`jobs.stop-on-red.if`",
+            ),
+            (
+                "      actions: write\n",
+                "      actions: write\n      contents: write\n",
+                "`jobs.stop-on-red.permissions`",
+            ),
+            (
+                "      actions: write\n",
+                "      contents: read\n",
+                "`jobs.stop-on-red.permissions`",
+            ),
+            (
+                "      - name: Cancel the run\n",
+                "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n      - name: Cancel the run\n",
+                "has 2 steps",
+            ),
+            (
+                "        run: gh run cancel \"$RUN_ID\"\n",
+                "        run: gh run cancel \"$RUN_ID\" && git push x\n",
+                "the `jobs.stop-on-red` script",
+            ),
+            (
+                "    name: stop on red\n",
+                "    name: windows stop\n",
+                "`jobs.stop-on-red.name`",
+            ),
+            (
+                "    name: windows\n    permissions:",
+                "    name: windows\n    needs: [stop-on-red]\n    permissions:",
+                "job `windows` needs `stop-on-red`",
             ),
         ],
     );

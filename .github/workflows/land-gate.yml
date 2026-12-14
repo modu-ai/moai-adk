@@ -7,15 +7,19 @@
 # Windows runs the repository check set of the commit through `candidate-target.yml`, the same
 # call the release makes, split into four test buckets and a rest leg that run at the same time
 # (SPEC-20261213-landing-pipeline-waste). The landing reads the run: green on both lands the
-# heads, red names the failing tests, and no answer falls back to the local wide check. macOS is no target of this
-# gate (its run takes over an hour); the lanes' local checks and the release measurement cover it.
+# heads, red names the failing tests, and no answer falls back to the local wide check. macOS is
+# no target of this gate (its run takes over an hour); the lanes' local checks and the release
+# measurement cover it.
 # It never builds a release, publishes, tags, deletes, pushes or reads a secret: the token is
-# read-only. Nothing here is a required status.
+# read-only, except for the one `stop-on-red` job, which may cancel this run and nothing else.
+# Nothing here is a required status.
 # Rules this file keeps (tests/card/github_workflow_rules.rs pins them):
 #   - the one trigger is a push of `candidate/land-**`; `candidate.yml` leaves that prefix alone;
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
 #   - no `concurrency`: a newer push never cancels an older run (the older run is a measurement);
 #   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use;
+#   - `stop-on-red` is the one job with `actions: write`; it needs `linux` only, has no `uses`
+#     step, and a Windows failure never cancels the Linux job;
 #   - the run name below is the contract with `src/card/land/ci_gate.rs` (WORKFLOW_NAME).
 name: land gate
 
@@ -203,6 +207,27 @@ jobs:
           path: target/check-affected-*/
           if-no-files-found: error
           retention-days: 7
+
+  # SPEC-20261213-landing-pipeline-waste (REQ-9..11, REQ-61): when the Linux check fails, the
+  # run is cancelled from a job that checks nothing out and runs no repository code, so the
+  # Windows legs stop at once. It grants `actions: write` to this job only. A Windows failure
+  # never cancels the Linux job, and a refused cancel leaves the run to end `failure`, which the
+  # landing already reads as red.
+  stop-on-red:
+    name: stop on red
+    needs: [linux]
+    if: ${{ always() && needs.linux.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh run cancel "$RUN_ID"
 
   windows:
     name: windows
