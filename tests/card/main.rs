@@ -144,6 +144,7 @@ mod ledger_scope_return;
 mod ledger_sweep;
 mod ledger_workflow;
 mod orchestrate_cli;
+mod orchestrate_health;
 mod queue_cli;
 mod queue_query_cli;
 mod quickstart_card_cycle_cli;

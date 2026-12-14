@@ -8,10 +8,11 @@
 //!
 //! Every part is a function of rows the ledger and the registry already hold, and of one question
 //! to git (is a handed-back head inside the integration tip), asked with read-only commands.
-//! Nothing in the answer depends on the clock, so two plans of an unchanged state are byte for
+//! Only the round health items of `attention` (`health`, SPEC-20261213-leader-round-health) read
+//! the clock, for ages; two plans of an unchanged state taken in the same second are byte for
 //! byte equal.
 
-use super::{auditor_candidates, inbox, input, landed, spec_link, work};
+use super::{auditor_candidates, health, inbox, input, landed, spec_link, work};
 use crate::lane_registry::{self, SessionEntry};
 use crate::ledger::workflow::{self, VerdictEvent};
 use crate::ledger::{self, LedgerError};
@@ -736,6 +737,21 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
         .into_iter()
         .map(|q| q.3)
         .partition(|entry| entry["current"] == json!(true));
+    // ---- round health ----------------------------------------------------------------------
+    // The tip is asked only when a head waits in the queue: a project with no integration
+    // branch gets no new `integration` item from the health signals.
+    let tip = if land_queue.is_empty() {
+        None
+    } else {
+        landing.tip()
+    };
+    attention.extend(health::signals(&health::Input {
+        conn,
+        project,
+        now,
+        tip: tip.as_deref(),
+        land_queue: &land_queue,
+    })?);
     if let Some(reason) = &landing.unread {
         attention.push(json!({
             "kind": "integration", "status": "unread", "reason": reason, "answer": null,
