@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261214-lane-tool-only-edits
 title: "레인은 추적 파일을 파일 도구로만 고쳐요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-14
+approval:
+  by: user
+  at: 2026-12-14
+  basis: "사용자 선택 '추천값대로 승인 (권장)'(D-1~D-4 추천값). 리더 USER-DECISION 노트 15185와 결정 로그 643행(11:03 KST). 레인은 옮기기 전에 head ca7280560b에서 moai spec show로 같은 approval_digest를 확인했고, 그 선택을 직접 보지는 않았어요."
+  digest: "sha256:6374ced4597831299db9dd8689864cc507ac928e7d67b93ef11db9a1ea715d19"
 ---
 
 # 레인은 추적 파일을 파일 도구로만 고쳐요
