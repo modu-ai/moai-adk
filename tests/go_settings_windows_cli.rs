@@ -26,7 +26,8 @@ fn an_installed_copy_of_the_version_binary_is_the_launcher() {
     // A Go-generation project by its config pair alone, with the Go tool's status line.
     let dir = moai_cli::PROJECT_STATE_DIR;
     let settings = json!({
-        "statusLine": {"type": "command", "command": "$CLAUDE_PROJECT_DIR/.moai/status_line.sh"}
+        "statusLine": {"type": "command",
+                       "command": format!("$CLAUDE_PROJECT_DIR/{dir}/status_line.sh")}
     });
     for (rel, body) in [
         (format!("{dir}/config/config.yaml"), "user: {}\n".into()),
