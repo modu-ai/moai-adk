@@ -28,9 +28,9 @@ flowchart TD
 
 ## 片付ける
 
-`moai worktree-remove-plan --integration-ref <ref>` は、`.claude/worktrees/` 直下のワークツリーを対象にした読み取り専用の削除プレビューです。統合 ref にマージ済みで、予約・変更・ロック・プロセス・開いているファイルのどれもないワークツリーを一覧します。確認できない事実があると、そのワークツリーは一覧から外れます。`moai worktree-remove-apply` は、一覧のワークツリーを `git worktree remove` で削除します(force は使わず、ブランチは残ります)。削除の直前に、各ワークツリーを再確認します。plan のダイジェストと permission reference が必要で、リーダーはユーザーが一覧を確認したあとでだけ実行します。レーンがワークツリーを手で削除することはありません。削除はこの組を通ります。この組は plan を再計算し、ダイジェストがプレビューと違えば実行を拒否します。
+`moai worktree-remove-plan --integration-ref <ref>` は、`.claude/worktrees/` 直下のワークツリーを対象にした読み取り専用の削除プレビューです。統合 ref にマージ済みで、予約・変更・ロック・プロセス・開いているファイルのどれもないワークツリーを一覧します。確認できない事実があると、そのワークツリーは一覧から外れます。追跡されている lockfile で再インストールできる最上位の `node_modules` は、もうワークツリーを一覧から外す理由になりません。そのサイズは `rebuildable_install` として一覧に載り、apply は `git worktree remove` の直前に、リンクをたどらずにそのフォルダを削除します。`moai worktree-remove-apply` は、一覧のワークツリーを `git worktree remove` で削除します(force は使わず、ブランチは残ります)。削除の直前に、各ワークツリーを再確認します。plan のダイジェストと permission reference が必要で、リーダーはユーザーが一覧を確認したあとでだけ実行します。レーンがワークツリーを手で削除することはありません。削除はこの組を通ります。この組は plan を再計算し、ダイジェストがプレビューと違えば実行を拒否します。
 
-`moai worktree-gc-plan --integration-ref <ref>` は、クローン全体を対象にした読み取り専用の plan です。リンクされたワークツリーごとに、`remove`、`trim`(cargo のビルドフォルダだけ)、`skip` のどれかで答えます。head が統合 ref に含まれるワークツリーはマージ済みとみなし、`.claude/worktrees/` 直下のものは trim か skip のみで、決して remove にはなりません。plan に見えない 2 点を確認してください。開いているカードの予約がそのワークツリーを名指ししていないこと、そして中のどのファイルも別のセッションが開いたままにしていないことです。`moai worktree-gc-apply` がプレビューした集合を削除または trim します。
+`moai worktree-gc-plan --integration-ref <ref>` は、クローン全体を対象にした読み取り専用の plan です。リンクされたワークツリーごとに、`remove`、`trim`(cargo のビルドフォルダ)、`skip` のどれかで答えます。head が統合 ref に含まれるワークツリーはマージ済みとみなし、`.claude/worktrees/` 直下のものは trim か skip のみで、決して remove にはなりません。trim は、追跡されている lockfile で再インストールできる最上位の `node_modules` も対象にし、そのそばに他に何も残っていない場合に限ります。plan に見えない 2 点を確認してください。開いているカードの予約がそのワークツリーを名指ししていないこと、そして中のどのファイルも別のセッションが開いたままにしていないことです。`moai worktree-gc-apply` がプレビューした集合を削除または trim します。
 
 `moai branch-gc-plan --integration-ref <ref>` は、マージ済みで使われていないローカルブランチの削除をプレビューします。統合 ref にマージ済み、どのワークツリーもそのブランチを持たない、有効なカード予約が名指ししていない、保存 ref ではない、が条件です。`moai branch-gc-apply` は、プレビューした集合に `git branch -d` を実行し(強制の形は決して使わない)、リモートブランチには触れません。ブランチの削除はユーザーの選択です。確認のあとでだけ apply を実行してください。
 

@@ -85,3 +85,24 @@ Node 프로젝트에서는 끝난 워크트리가 정리되지 않고 쌓여요(
 2. `src/worktree_gc.rs`에 재설치 가능 판정(개수·최신 시각 포함)을 두고, 계획과 적용이 같은 함수를 써요.
 3. census는 판정을 통과한 `node_modules/`만 한 덩어리로 건너뛰어요.
 4. 문서와 도움말을 맞추고, 버릴 저장소에서 비우기와 삭제를 실제로 돌려 READY에 적어요.
+
+## Result
+
+바뀐 것: `src/worktree_gc.rs`(재설치 가능 판정과 계획·적용 공용 함수, 단위 테스트 6개), `src/worktree_cleanup.rs`(주석), `src/ops/worktree_gc_plan.rs`·`worktree_gc_apply.rs`·`worktree_remove_plan.rs`·`worktree_remove_apply.rs`(도움말), `tests/worktree_node_cleanup_cli.rs`(13개), 그리고 `skills/moai/references/internal/build-slots.md`와 docs-site `setup/worktrees.md`의 en·ko·ja·zh 4쪽이에요.
+
+- AC-1: met — `cargo nextest run --locked --offline --test worktree_node_cleanup_cli` 13개 통과. 머지·유휴이고 lockfile이 추적되며 다른 파일이 없는 워크트리는 `node_modules/`만 비워지고 워크트리와 추적 파일은 남아요. lockfile이 없거나 미추적이거나 다른 파일이 있으면 그대로예요.
+- AC-2: met — 같은 명령. `worktree-remove-plan`이 `rebuildable_install`(용량)과 함께 `remove`로 답하고, apply가 워크트리를 지우며 브랜치는 남아요. 조건이 안 맞으면 지금처럼 skip이에요.
+- AC-3: met — 같은 명령. 추적 파일, `.git`, 특수 파일, 읽을 수 없는 폴더, 최상단의 낯선 파일이 있으면 남겨요.
+- AC-4: met — 같은 명령. 안쪽 최근 변경은 건너뛰고, 계획 뒤에 바뀌면 apply가 거절하고 아무것도 지우지 않아요.
+- AC-5: met — 같은 명령. `node_modules` 안팎의 링크가 가리키는 워크트리 밖 파일은 지운 뒤에도 남고, 링크인 `node_modules`는 손대지 않아요.
+- AC-6: met — 기존 모듈(`worktree_gc_install_dir`, `worktree_landing_remove`, `worktree_remove_confirm`, `worktree_gc`, `worktree_gc_apply`, `worktree_gc_claude_place`, `worktree_gc_moai_evidence`)과 lib `worktree_gc`를 함께 돌려 187개 중 187개가 통과했어요. 단언은 바꾸지 않았어요.
+
+그 밖의 확인: `cargo clippy -D warnings`와 `cargo fmt --check` 둘 다 exit 0이에요. 가드 뮤턴트 18개를 하나씩 넣어 모두 테스트가 잡았어요(killed).
+
+버릴 저장소에서 실제로 돌린 결과: 비우기가 워크트리를 남기고 `node_modules`만 지웠고, 워크트리 밖을 가리키던 링크의 대상은 그대로 남았어요. 낡은 plan으로 apply를 하면 아무것도 쓰지 않고 거절했어요. 제거 미리보기가 용량을 `rebuildable_install`로 나열했고 apply가 워크트리를 지웠으며 브랜치는 남았어요. 최상단에 낯선 파일이 하나 있으면 `node_modules`를 남겼어요.
+
+SPEC 본문과 다른 점 둘: `rebuildable_install` 항목에는 용량 외에 `entries`(항목 수)와 `newest_mtime_ns`(가장 최근 변경 시각)도 실려요(REQ-9가 다시 비교하는 값이에요). Windows에서는 마운트 지점이 재해석 지점(reparse point)이라 링크로 다뤄요.
+
+not_run: Windows의 junction 처리, `node_modules` 아래 실제 Linux 마운트 지점(macOS에서는 mountinfo 파서 테스트만 돌았어요).
+
+한계: 자기 커밋이 없는 detached 리뷰 워크트리는 자동으로 비우지 않아요. 패키지 폴더 안에서 손으로 고친 내용은 삭제와 함께 사라져요. 용량은 추정치예요.

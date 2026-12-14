@@ -35,6 +35,12 @@
 //! [`Pace::claude_place_only`] (SPEC-20261201-cargo-gc-prune) narrows a plan, and so its apply,
 //! to the worktrees directly in that folder.
 //!
+//! The install (SPEC-20261214-worktree-node-cleanup): for a worktree of the place judged by the
+//! trim plan or the removal preview, a top-level `node_modules` that a tracked lockfile can
+//! rebuild ([`rebuildable_install`], any doubt answers no) may be trimmed or go with the removal.
+//! The plan binds its entry count and newest time, and the apply reads them again before it
+//! deletes. The landing removal and every worktree outside the place keep it.
+//!
 //! The landing's proof (SPEC-20261209-card-land-removes-card-worktree): under
 //! [`Pace::place_removal`] a worktree directly in that folder is judged for removal under the
 //! same guards as [`Pace::remove_place`] — but only when a pair of the closing card proves it
@@ -104,6 +110,12 @@ pub struct Facts {
     /// A real `node_modules` folder sits at the top (#3010 audit F1 on #3058): the worktree is
     /// never a `remove` candidate, whatever the file census says about what is inside.
     pub install_dir: bool,
+    /// The trim plan or the removal preview judges this worktree of the place, so its install may
+    /// be reclaimed (SPEC-20261214-worktree-node-cleanup).
+    pub(crate) judged_install: bool,
+    /// What the walk of a rebuildable `node_modules` found; set only when `judged_install`, and
+    /// in a `build_only` entry only when nothing else keeps the install (REQ-4).
+    pub(crate) install: Option<Install>,
     /// Another linked worktree sits inside this one (SPEC-20261123-worktree-slots REQ-8):
     /// removing it would take the nested checkout with it.
     pub nested: bool,
@@ -208,7 +220,7 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
         if f.census_failed {
             reasons.push("file_census_unknown");
         }
-        if !f.has_build_output {
+        if !f.has_build_output && f.install.is_none() {
             reasons.push("no_build_output");
         }
     }
@@ -226,6 +238,7 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
         (Some(0), Some(0))
             if !f.settled
                 && !f.has_build_output
+                && f.install.is_none()
                 && f.change_age_secs.is_some_and(|a| a < EMPTY_KEEP_SECS) =>
         {
             reasons.push("empty_worktree");
@@ -235,7 +248,14 @@ pub fn decide(f: &Facts, window_secs: u64) -> (&'static str, Vec<&'static str>) 
         // one the per-file rules call safe (the primary checkout's own bytes, logs, nothing at
         // all): the preview says "installed", so the decision must not say "remove" (leader
         // decision 6895403187, B).
-        (Some(0), Some(0)) if f.install_dir => {
+        // SPEC-20261214-worktree-node-cleanup REQ-6, REQ-7: only a rebuildable install gets past
+        // this arm, and in a judged worktree the evidence arm below never passes an install
+        // the walk did not accept.
+        (Some(0), Some(i))
+            if f.install_dir
+                && f.install.is_none()
+                && (i == 0 || (f.judged_install && f.evidence_only)) =>
+        {
             reasons.push("install_folder");
             return ("skip", reasons);
         }
@@ -400,9 +420,9 @@ fn own_commit(wt: &Path) -> Option<bool> {
 /// build folder first, the oldest change in whole days first, within a day more entries in the
 /// `deps` folders first. A stable sort keeps the listing order among equals. Only file times and
 /// folder listings are read; the ignored-file census waits for the examination.
-fn examination_key(wt: &Path, now: u64) -> (bool, Reverse<u64>, Reverse<usize>) {
+fn examination_key(wt: &Path, now: u64, installed: bool) -> (bool, Reverse<u64>, Reverse<usize>) {
     let build = build_folders(wt);
-    if build.is_empty() {
+    if build.is_empty() && !installed {
         return (true, Reverse(0), Reverse(0));
     }
     let target = wt.join("target");
@@ -1039,11 +1059,15 @@ fn walk_files(
 /// and its modification time still counts toward the newest time (D-5). A `target/` folder of
 /// the table is walked and is disposable only whole — one file that matches no rule, a link, or
 /// a `.git` inside keeps the folder, as it is kept today.
+///
+/// With `skip_install` (a `node_modules` that [`rebuildable_install`] accepted) exactly the
+/// top-level `node_modules/` entry is neither walked nor counted.
 pub(crate) fn ignored_split(
     wt: &Path,
     primary: &Path,
     preserved: &[String],
     disposable: bool,
+    skip_install: bool,
 ) -> Option<IgnoredSplit> {
     let s = git_out(
         wt,
@@ -1061,7 +1085,7 @@ pub(crate) fn ignored_split(
     let (mut disposed, mut rules): (Vec<String>, Vec<&'static str>) = (Vec::new(), Vec::new());
     for rec in s.split('\0').filter(|r| r.len() > 3) {
         let (code, entry) = rec.split_at(3);
-        if code != "!! " || entry == "target/" {
+        if code != "!! " || entry == "target/" || (skip_install && entry == "node_modules/") {
             continue;
         }
         let top = wt.join(entry.trim_end_matches('/'));
@@ -1186,8 +1210,9 @@ fn disposable_split(
     preserved: &[String],
     tip: Option<&str>,
     reports: Option<&Path>,
+    skip_install: bool,
 ) -> Option<IgnoredSplit> {
-    let mut split = ignored_split(wt, primary, preserved, true)?;
+    let mut split = ignored_split(wt, primary, preserved, true, skip_install)?;
     let Some(tip) = tip else {
         return Some(split);
     };
@@ -1583,6 +1608,164 @@ pub(crate) fn install_proof(wt: &Path) -> (bool, bool) {
     (install_dir, lockfile_tracked)
 }
 
+/// The package managers' own files at the top of `node_modules` (SPEC-20261214 REQ-3).
+const INSTALL_OWN_FILES: [&str; 6] = [
+    ".package-lock.json",
+    ".modules.yaml",
+    ".yarn-integrity",
+    ".yarn-state.yml",
+    ".pnpm-workspace-state.json",
+    ".pnpm-workspace-state-v1.json",
+];
+
+/// What the walk of a rebuildable `node_modules` found: the number of entries below it and the
+/// newest modification time (Unix nanoseconds) of the folder and of them. A plan binds both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Install {
+    entries: u64,
+    newest_ns: u64,
+}
+
+/// SPEC-20261214-worktree-node-cleanup REQ-1 to REQ-3: the top-level `node_modules` of `wt` can
+/// be rebuilt — a real folder, a tracked root lockfile, nothing below it in the index, no mount
+/// point, and a walk ([`walk_install`]) that met nothing but an install. `None` is any doubt.
+/// The plan and the apply both ask here.
+fn rebuildable_install(wt: &Path, deadline: Instant) -> Option<Install> {
+    let top = wt.join("node_modules");
+    let wt_meta = fs::symlink_metadata(wt).ok()?;
+    if !has_install_dir(wt) {
+        return None;
+    }
+    let listed = git_out(
+        wt,
+        &[&["ls-files", "-z", "--"][..], &INSTALL_LOCKFILES[..]].concat(),
+    )?;
+    if !listed.split('\0').any(|p| INSTALL_LOCKFILES.contains(&p)) {
+        return None;
+    }
+    // `icase`: a case-insensitive file system gives a tracked `Node_Modules/x` the same folder.
+    let tracked = git_out(wt, &["ls-files", "-z", "--", ":(icase)node_modules"])?;
+    if !tracked.is_empty() || holds_mount(&top) {
+        return None;
+    }
+    walk_install(&top, device_of(&wt_meta), deadline)
+}
+
+/// The walk of [`rebuildable_install`] (REQ-2, REQ-3): `None` on a `.git` entry, a socket, FIFO
+/// or other special file, a folder that cannot be read, anything on another `device`, a stranger
+/// at the top, or a spent budget. Links (Windows junctions included) are counted and never
+/// followed.
+fn walk_install(top: &Path, device: u64, deadline: Instant) -> Option<Install> {
+    let meta = fs::symlink_metadata(top).ok()?;
+    if !meta.is_dir() || device_of(&meta) != device {
+        return None;
+    }
+    let mut found = Install {
+        entries: 0,
+        newest_ns: mtime_ns(&meta)?,
+    };
+    let mut stack = vec![top.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).ok()? {
+            if Instant::now() >= deadline {
+                return None;
+            }
+            let entry = entry.ok()?;
+            let name = entry.file_name();
+            let path = entry.path();
+            let meta = fs::symlink_metadata(&path).ok()?;
+            let kind = meta.file_type();
+            if name.eq_ignore_ascii_case(".git")
+                || device_of(&meta) != device
+                || !(kind.is_symlink() || kind.is_dir() || kind.is_file())
+                || (dir == top && !install_top_entry(&path, &name.to_string_lossy(), kind))
+            {
+                return None;
+            }
+            found.entries += 1;
+            found.newest_ns = found.newest_ns.max(mtime_ns(&meta)?);
+            if kind.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    Some(found)
+}
+
+/// REQ-3: what an install puts at the top of `node_modules` — a link, a package folder (a
+/// `package.json` inside), an `@scope` or dot folder, or a package manager's own file.
+fn install_top_entry(path: &Path, name: &str, kind: fs::FileType) -> bool {
+    if kind.is_symlink() {
+        true
+    } else if kind.is_dir() {
+        name.starts_with('@')
+            || name.starts_with('.')
+            || fs::symlink_metadata(path.join("package.json")).is_ok_and(|m| m.is_file())
+    } else {
+        INSTALL_OWN_FILES.contains(&name)
+    }
+}
+
+#[cfg(unix)]
+fn device_of(meta: &fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.dev()
+}
+
+/// Windows: a volume mounted in a folder is a reparse point, which neither the walk nor the
+/// delete follows.
+#[cfg(not(unix))]
+fn device_of(_: &fs::Metadata) -> u64 {
+    0
+}
+
+/// A mount point at or below `folder` in a `/proc/self/mountinfo` text: a bind mount of the same
+/// file system keeps its device, so the device check alone does not see it. A line that does not
+/// read as one counts as a mount (fail closed).
+#[cfg(any(target_os = "linux", test))]
+fn mount_under(mountinfo: &str, folder: &Path) -> bool {
+    mountinfo.lines().any(|line| {
+        line.split(' ').nth(4).is_none_or(|point| {
+            let point = point
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\012", "\n")
+                .replace("\\134", "\\");
+            Path::new(&point).starts_with(folder)
+        })
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn holds_mount(folder: &Path) -> bool {
+    fs::read("/proc/self/mountinfo").map_or(true, |bytes| {
+        mount_under(&String::from_utf8_lossy(&bytes), folder)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn holds_mount(_: &Path) -> bool {
+    false
+}
+
+fn mtime_ns(meta: &fs::Metadata) -> Option<u64> {
+    let at = meta.modified().ok()?;
+    // A time before 1970 is old, not unknown.
+    Some(
+        at.duration_since(UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)),
+    )
+}
+
+/// The `rebuildable_install` of a candidate, as the apply compares it and the digest binds it.
+fn planned_install(c: &Value) -> Option<Install> {
+    let found = c.get("rebuildable_install")?;
+    Some(Install {
+        entries: found["entries"].as_u64().unwrap_or(0),
+        newest_ns: found["newest_mtime_ns"].as_u64().unwrap_or(0),
+    })
+}
+
 /// Whether `folders` appear as consecutive folder names of `path` with at least one more
 /// component after them (`a/.claude/worktrees/x` has `.claude/worktrees` before a child, `a/.claude/worktrees`
 /// does not). It compares components, so the platform's separator never decides the answer;
@@ -1910,7 +2093,9 @@ pub fn plan_settled(
         order.sort_by_cached_key(|&i| {
             let path = &entry_paths[i];
             if only.is_empty() || only.contains(path) {
-                examination_key(path, now)
+                let installed = path.parent() == Some(slot_dir.as_path())
+                    && install_proof(path) == (true, true);
+                examination_key(path, now, installed)
             } else {
                 (true, Reverse(0), Reverse(0))
             }
@@ -2009,7 +2194,11 @@ pub fn plan_settled(
         // Trim mode only: the removal preview examines build-folder-less worktrees too — their
         // removal is the point (D-4), and a missing `target/` never blocked a whole-worktree
         // decision.
-        let nothing_to_trim = pace.trim_place && place && build.is_empty();
+        // SPEC-20261214-worktree-node-cleanup: the trim plan and the removal preview may reclaim
+        // the install of a place worktree; a landing's proof (`kit_proven` alone) may not.
+        let judged = place && (pace.trim_place || pace.remove_place);
+        let install_backed = judged && install_proof(&path) == (true, true);
+        let nothing_to_trim = pace.trim_place && place && build.is_empty() && !install_backed;
         // D-2, D-8: a deeper path of the place is listed as a `preserved_location` skip and its
         // files are read no further — only direct children of the place are candidates.
         let listed_only = pace.remove_place && !place && !fixed_slot && path.starts_with(&slot_dir);
@@ -2035,6 +2224,7 @@ pub fn plan_settled(
                 !cargo.is_empty()
             },
             install_dir: has_install_dir(&path),
+            judged_install: judged,
             nested: i != 0
                 && entry_paths
                     .iter()
@@ -2086,6 +2276,9 @@ pub fn plan_settled(
             }
             f.tracked_dirty = git_out(&path, &["status", "--porcelain", "--untracked-files=no"])
                 .map(|s| !s.trim().is_empty());
+            // The walk of the install is dear, so only a merged, unchanged worktree gets it.
+            let walk_it =
+                install_backed && f.merged == Some(true) && f.tracked_dirty == Some(false);
             if i == 0 {
                 // The primary is never removed; its ignored folders (other worktrees, build
                 // output) are not walked file by file.
@@ -2101,6 +2294,10 @@ pub fn plan_settled(
                 // in the removal preview: a landing removes too, and there a listed file stays a
                 // user's ignored file (SPEC-20261209-card-land-removes-card-worktree REQ-3).
                 let disposable = pace.remove_place && f.removable && merged_by == Some("ancestor");
+                if walk_it && f.removable {
+                    f.install = rebuildable_install(&path, deadline);
+                }
+                let skip = f.install.is_some();
                 let split = if disposable {
                     disposable_split(
                         &path,
@@ -2108,9 +2305,10 @@ pub fn plan_settled(
                         &preserved,
                         Some(&*tip),
                         evidence_reports.as_deref(),
+                        skip,
                     )
                 } else {
-                    ignored_split(&path, &primary, &preserved, false)
+                    ignored_split(&path, &primary, &preserved, false, skip)
                 };
                 if let (Some((u, _, _)), Some(split)) = (census(&path), split) {
                     let IgnoredSplit {
@@ -2163,8 +2361,14 @@ pub fn plan_settled(
                     // worktree that every other check passed is walked.
                     let mut other_checks = f.clone();
                     other_checks.change_age_secs = Some(u64::MAX);
+                    // `no_build_output` waits for the walk of the install.
+                    other_checks.install = walk_it.then(Install::default);
                     if decide(&other_checks, window).1.is_empty() {
-                        match ignored_split(&path, &primary, &preserved, false) {
+                        if walk_it {
+                            f.install = rebuildable_install(&path, deadline);
+                        }
+                        match ignored_split(&path, &primary, &preserved, false, f.install.is_some())
+                        {
                             Some(split) => {
                                 ignored_safe = Some(split.safe);
                                 ignored_kept = split.kept;
@@ -2174,6 +2378,15 @@ pub fn plan_settled(
                         }
                     }
                 }
+            }
+            // REQ-8: the newest time inside a rebuildable install counts toward the window.
+            safe_newest = safe_newest.max(f.install.map(|i| i.newest_ns / 1_000_000_000));
+            // REQ-4, REQ-5: a trim takes the install only when nothing else is left beside it.
+            if f.build_only
+                && f.install.is_some()
+                && (!ignored_kept.is_empty() || census(&path).is_none_or(|(u, _, _)| u != 0))
+            {
+                f.install = None;
             }
             let mut change_inputs = cargo.clone();
             change_inputs.extend(build.iter().cloned());
@@ -2186,20 +2399,36 @@ pub fn plan_settled(
         } else {
             decide(&f, window)
         };
-        let trim_paths = if place { &build } else { &cargo };
+        let listed_install = f.install.filter(|_| action != "skip");
+        let mut trim_paths = if place { build } else { cargo };
+        if f.build_only && listed_install.is_some() {
+            trim_paths.push(path.join("node_modules"));
+        }
         let (trim_bytes, partial) = if action == "skip" || pace.trim_place {
             (0, false)
         } else {
-            bytes_under(trim_paths, deadline)
+            bytes_under(&trim_paths, deadline)
         };
         let trim_files = if action == "skip" || pace.trim_place {
             0
         } else {
-            count_files_under(trim_paths, deadline)
+            count_files_under(&trim_paths, deadline)
         };
         if pace.trim_place && action != "skip" {
             unmeasured.push((candidates.len(), trim_paths.clone()));
         }
+        // SPEC-20261214-worktree-node-cleanup REQ-6, REQ-9: the reclaimable estimate and the two
+        // values the digest binds and the apply reads again.
+        let install_entry = listed_install.map(|found| {
+            let (bytes, partial) = bytes_under(&[path.join("node_modules")], deadline);
+            json!({
+                "path": "node_modules",
+                "bytes": bytes,
+                "partial": partial,
+                "entries": found.entries,
+                "newest_mtime_ns": found.newest_ns,
+            })
+        });
         candidates.push(json!({
             "path": shown(&path, &primary),
             "location": location,
@@ -2234,6 +2463,10 @@ pub fn plan_settled(
                 now,
             ),
         }));
+        // Only a candidate that holds one carries the key.
+        if let (Some(entry), Some(candidate)) = (install_entry, candidates.last_mut()) {
+            candidate["rebuildable_install"] = entry;
+        }
     }
     for (at, paths) in unmeasured {
         let (bytes, partial) = bytes_under(&paths, deadline);
@@ -2252,12 +2485,21 @@ pub fn plan_settled(
     // only its `remove` candidates — path, head and the basis of the verdict — so a skip entry
     // that changes while the long preview runs, or the totals, leave the digest as it was. A
     // skip entry is never acted on, and the apply re-checks each removal right before it.
+    //
+    // SPEC-20261214-worktree-node-cleanup REQ-10: a candidate that holds a rebuildable install
+    // also binds its entry count and newest time, so a change inside it after the preview makes
+    // the plan stale. Other candidates keep the record they had.
+    let bind_install = |record: &mut Value, c: &Value| {
+        if let Some(found) = planned_install(c) {
+            record["install"] = json!([found.entries, found.newest_ns]);
+        }
+    };
     let bound: Vec<Value> = if pace.remove_place {
         candidates
             .iter()
             .filter(|c| c["action"] == "remove")
             .map(|c| {
-                json!({
+                let mut record = json!({
                     "path": c["path"],
                     "head": c["head"],
                     "basis": {
@@ -2265,7 +2507,9 @@ pub fn plan_settled(
                         "evidence_moves": c["evidence_moves"],
                         "disposable_rules": c["disposable_rules"],
                     },
-                })
+                });
+                bind_install(&mut record, c);
+                record
             })
             .collect()
     } else {
@@ -2276,6 +2520,7 @@ pub fn plan_settled(
                 if c["evidence_moves"].is_array() {
                     record["evidence_moves"] = c["evidence_moves"].clone();
                 }
+                bind_install(&mut record, c);
                 record
             })
             .collect()
@@ -2556,7 +2801,7 @@ pub(crate) fn busy_now(wt: &Path, removing: bool, primary: Option<&Path>) -> Opt
             return Some("install_folder");
         }
         // The same split the plan used (#2879 D2): only safe ignored files may go with it.
-        return removal_file_refusal(wt, primary, None, None, &[], false);
+        return removal_file_refusal(wt, primary, None, None, &[], false, false);
     }
     None
 }
@@ -2575,6 +2820,7 @@ fn removal_file_refusal(
     reports: Option<&Path>,
     planned: &[String],
     removal_preview: bool,
+    skip_install: bool,
 ) -> Option<&'static str> {
     let (_, preserved) = split_target(&wt.join("target"));
     // SPEC-20261211-worktree-remove-disposable-ignored REQ-5: the disposable table applies
@@ -2590,9 +2836,9 @@ fn removal_file_refusal(
         });
     let split = primary.and_then(|p| {
         if disposable {
-            disposable_split(wt, p, &preserved, tip, reports)
+            disposable_split(wt, p, &preserved, tip, reports, skip_install)
         } else {
-            ignored_split(wt, p, &preserved, false)
+            ignored_split(wt, p, &preserved, false, skip_install)
         }
     });
     match (census(wt), split) {
@@ -2650,7 +2896,47 @@ fn recheck_entry(
     }
     busy_now(wt, false, Some(primary))
         .or_else(|| has_install_dir(wt).then_some("install_folder"))
-        .or_else(|| removal_file_refusal(wt, Some(primary), tip, reports, planned, removal_preview))
+        .or_else(|| {
+            removal_file_refusal(
+                wt,
+                Some(primary),
+                tip,
+                reports,
+                planned,
+                removal_preview,
+                false,
+            )
+        })
+}
+
+/// SPEC-20261214-worktree-node-cleanup REQ-9, REQ-10: the re-check of an entry whose plan listed
+/// a rebuildable install, the last one before its delete. The rest of the worktree answers as the
+/// plan required (no untracked file and no kept ignored entry outside the install, or only the
+/// planned evidence of a removal), and the install is still rebuildable with the planned entry
+/// count and newest time.
+#[allow(clippy::too_many_arguments)]
+fn recheck_install(
+    wt: &Path,
+    action: &str,
+    primary: &Path,
+    tip: Option<&str>,
+    reports: Option<&Path>,
+    planned: &[String],
+    removal_preview: bool,
+    expected: Install,
+) -> Option<&'static str> {
+    busy_now(wt, false, Some(primary))
+        .or_else(|| {
+            let preview = action == "remove" && removal_preview;
+            removal_file_refusal(wt, Some(primary), tip, reports, planned, preview, true)
+        })
+        .or_else(|| install_changed(wt, expected))
+}
+
+/// The install half of [`recheck_install`] (REQ-1 to REQ-3 and the two planned values).
+fn install_changed(wt: &Path, expected: Install) -> Option<&'static str> {
+    let deadline = Instant::now() + Duration::from_millis(DEFAULT_BUDGET_MS);
+    (rebuildable_install(wt, deadline) != Some(expected)).then_some("node_modules_changed")
 }
 
 /// The ledger and nesting facts the plan read, read again right before `apply` acts on `wt`
@@ -2689,6 +2975,13 @@ fn recheck_branch_claim(
     };
     // A detached HEAD reads as `HEAD`, which no reservation records.
     claims.names_branch(head.trim()).then_some("live_claim")
+}
+
+/// SPEC-20261214-worktree-node-cleanup REQ-11: `remove_dir_all` follows no symlink and no
+/// Windows junction, so nothing a link in the install points at is touched.
+fn delete_install(wt: &Path) -> std::result::Result<(), String> {
+    fs::remove_dir_all(wt.join("node_modules"))
+        .map_err(|e| format!("node_modules could not be removed: {e}"))
 }
 
 /// The delete of a worktree of the place: each listed path must still be one of its cargo build
@@ -2766,6 +3059,8 @@ fn act_on(
         .collect();
     // A `claude` entry that is acted on is one of the place: the plan keeps every other one.
     let place = c["location"] == "claude";
+    // SPEC-20261214-worktree-node-cleanup: the plan listed a rebuildable install.
+    let install = planned_install(c);
     if wt == primary || !worktrees.contains(&wt) {
         Err("not a linked worktree of this repository".to_string())
     } else if let Some(why) = recheck_claims_and_nesting(&wt, top, worktrees, home)
@@ -2774,8 +3069,8 @@ fn act_on(
                 .then(|| recheck_branch_claim(&wt, top, primary, home))
                 .flatten()
         })
-        .or_else(|| {
-            recheck_entry(
+        .or_else(|| match install {
+            Some(expected) => recheck_install(
                 &wt,
                 action,
                 primary,
@@ -2783,17 +3078,32 @@ fn act_on(
                 reports,
                 &planned,
                 pace.remove_place,
-            )
+                expected,
+            ),
+            None => recheck_entry(
+                &wt,
+                action,
+                primary,
+                tip,
+                reports,
+                &planned,
+                pace.remove_place,
+            ),
         })
     {
         Err(format!("refused: {why}"))
     } else if action == "trim" {
-        let paths: Vec<String> = c["trim_paths"]
+        let mut paths: Vec<String> = c["trim_paths"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|p| p.as_str().map(str::to_string))
             .collect();
+        // The install goes first, right after its re-check.
+        if install.is_some() {
+            paths.retain(|p| p != "node_modules");
+            delete_install(&wt)?;
+        }
         let trimmed = if place {
             trim_build_folders(&wt, &paths)
         } else {
@@ -2813,6 +3123,16 @@ fn act_on(
             if let Err(why) = move_evidence(&wt, &moves) {
                 return Err(format!("refused: {why}"));
             }
+        }
+        if let Some(expected) = install {
+            // The moves took time: the install is read once more before it goes.
+            if let Some(why) = (!moves.is_empty())
+                .then(|| install_changed(&wt, expected))
+                .flatten()
+            {
+                return Err(format!("refused: {why}"));
+            }
+            delete_install(&wt)?;
         }
         let mut cmd = Command::new(crate::program::resolve("git"));
         scrub_git_env(&mut cmd);
@@ -4509,6 +4829,172 @@ mod tests {
         // a worktree that was a trim stays a trim
         f.untracked = Some(2);
         assert_eq!(decide(&f, 7_200), ("trim", vec!["untracked_files"]));
+    }
+
+    /// SPEC-20261214-worktree-node-cleanup REQ-6, REQ-7: an accepted install lets the removal
+    /// through; an evidence-only worktree of the place with an install the walk did not accept
+    /// keeps it, and one outside the judged set keeps today's answer (REQ-12).
+    #[test]
+    fn other_files_only_an_accepted_install_passes_the_install_arms() {
+        let mut f = eligible();
+        f.has_build_output = false;
+        f.install_dir = true;
+        f.judged_install = true;
+        f.install = Some(Install::default());
+        f.change_age_secs = Some(7_200);
+        assert_eq!(decide(&f, 7_200), ("remove", vec![]));
+        f.evidence_only = true;
+        f.ignored_outside_build = Some(1);
+        assert_eq!(decide(&f, 7_200), ("remove", vec![]));
+        f.install = None;
+        assert_eq!(decide(&f, 7_200), ("skip", vec!["install_folder"]));
+        f.judged_install = false;
+        assert_eq!(decide(&f, 7_200), ("remove", vec![]));
+    }
+
+    /// A primary with a tracked lockfile and a linked worktree `wt` holding a small install.
+    #[cfg(unix)]
+    fn install_fixture(base: &Path) -> (PathBuf, PathBuf) {
+        let primary = base.join("primary");
+        fs::create_dir_all(&primary).unwrap();
+        gc_git(&primary, &["init", "-q", "-b", "main"]);
+        fs::write(primary.join(".gitignore"), "node_modules\nnotes.md\n").unwrap();
+        fs::write(primary.join("package-lock.json"), "{}\n").unwrap();
+        gc_git(&primary, &["add", ".gitignore", "package-lock.json"]);
+        gc_git(&primary, &["commit", "-q", "-m", "init"]);
+        let wt = base.join("wt");
+        gc_git(
+            &primary,
+            &["worktree", "add", "-q", "-b", "b", wt.to_str().unwrap()],
+        );
+        fs::create_dir_all(wt.join("node_modules/pkg")).unwrap();
+        fs::write(wt.join("node_modules/pkg/package.json"), "{}\n").unwrap();
+        (primary, wt)
+    }
+
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    /// REQ-2: an entry on another device and a spent time budget each leave the install.
+    #[cfg(unix)]
+    #[test]
+    fn git_mark_another_device_or_a_spent_budget_is_not_an_install() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (_, wt) = install_fixture(&base);
+        let top = wt.join("node_modules");
+        let device = device_of(&fs::symlink_metadata(&wt).unwrap());
+        let found = walk_install(&top, device, soon()).unwrap();
+        assert_eq!(found.entries, 2);
+        assert_eq!(walk_install(&top, device.wrapping_add(1), soon()), None);
+        assert_eq!(walk_install(&top, device, Instant::now()), None);
+    }
+
+    /// REQ-2: a mount point at or below the folder, read from a `mountinfo` text (a bind mount
+    /// keeps its device).
+    #[cfg(unix)]
+    #[test]
+    fn git_mark_a_mount_point_below_the_folder_is_seen() {
+        let folder = Path::new("/w/my wt/node_modules");
+        let line = |point: &str| format!("36 35 98:0 / {point} rw,noatime - ext4 /dev/sda1 rw\n");
+        assert!(mount_under(&line("/w/my\\040wt/node_modules"), folder));
+        assert!(mount_under(&line("/w/my\\040wt/node_modules/dep"), folder));
+        assert!(!mount_under(&line("/w/my\\040wt"), folder));
+        assert!(!mount_under(&line("/w/my\\040wt/node_modules-x"), folder));
+        assert!(mount_under("unreadable\n", folder));
+    }
+
+    /// REQ-1: a linked `node_modules` and a tracked path below it are each no install, asked of
+    /// the eligibility function itself.
+    #[cfg(unix)]
+    #[test]
+    fn linked_or_tracked_node_modules_is_not_an_install() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (_, wt) = install_fixture(&base);
+        assert!(rebuildable_install(&wt, soon()).is_some());
+        gc_git(&wt, &["add", "-f", "node_modules/pkg/package.json"]);
+        assert_eq!(rebuildable_install(&wt, soon()), None, "a tracked path");
+        gc_git(
+            &wt,
+            &["rm", "-q", "--cached", "node_modules/pkg/package.json"],
+        );
+        assert!(rebuildable_install(&wt, soon()).is_some());
+        let outside = base.join("outside");
+        fs::rename(wt.join("node_modules"), &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, wt.join("node_modules")).unwrap();
+        assert_eq!(rebuildable_install(&wt, soon()), None, "a link");
+    }
+
+    /// REQ-1: without a tracked root lockfile the folder is no install, whether the file is
+    /// missing, untracked or only a lockfile of a subfolder.
+    #[cfg(unix)]
+    #[test]
+    fn no_tracked_lockfile_is_not_an_install() {
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (_, wt) = install_fixture(&base);
+        assert!(rebuildable_install(&wt, soon()).is_some());
+        gc_git(&wt, &["rm", "-q", "--cached", "package-lock.json"]);
+        assert_eq!(rebuildable_install(&wt, soon()), None, "untracked");
+        gc_git(&wt, &["add", "-f", "package-lock.json"]);
+        fs::create_dir_all(wt.join("sub")).unwrap();
+        fs::write(wt.join("sub/yarn.lock"), "\n").unwrap();
+        gc_git(&wt, &["rm", "-q", "--cached", "package-lock.json"]);
+        gc_git(&wt, &["add", "-f", "sub/yarn.lock"]);
+        assert_eq!(
+            rebuildable_install(&wt, soon()),
+            None,
+            "a subfolder lockfile"
+        );
+    }
+
+    /// REQ-9, REQ-10: the re-check right before the delete. An entry whose planned count or time
+    /// no longer matches, or whose worktree gained a file beside the install, is refused and
+    /// keeps the install; the matching one deletes it.
+    #[cfg(unix)]
+    #[test]
+    fn change_after_the_plan_is_refused_right_before_the_delete() {
+        let _table = use_empty_table();
+        let d = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(d.path()).unwrap();
+        let (primary, wt) = install_fixture(&base);
+        let worktrees = vec![primary.clone(), wt.clone()];
+        let path = wt.to_string_lossy().to_string();
+        let found = rebuildable_install(&wt, soon()).unwrap();
+        let act = |entries: u64, newest_ns: u64| {
+            let entry = json!({
+                "path": path,
+                "location": "claude",
+                "trim_paths": ["node_modules"],
+                "rebuildable_install": {"entries": entries, "newest_mtime_ns": newest_ns},
+            });
+            act_on(
+                &entry,
+                "trim",
+                &path,
+                &primary,
+                &primary,
+                &worktrees,
+                None,
+                Some("main"),
+                None,
+                &Pace::default(),
+            )
+        };
+        let changed = Err("refused: node_modules_changed".to_string());
+        assert_eq!(act(found.entries + 1, found.newest_ns), changed);
+        assert_eq!(act(found.entries, found.newest_ns - 1), changed);
+        fs::write(wt.join("notes.md"), "mine\n").unwrap();
+        assert_eq!(
+            act(found.entries, found.newest_ns),
+            Err("refused: files_outside_build_output".to_string())
+        );
+        fs::remove_file(wt.join("notes.md")).unwrap();
+        assert!(wt.join("node_modules/pkg/package.json").is_file());
+        assert_eq!(act(found.entries, found.newest_ns), Ok("trimmed"));
+        assert!(!wt.join("node_modules").exists());
     }
 
     #[test]
