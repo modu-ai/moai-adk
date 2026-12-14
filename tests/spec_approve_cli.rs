@@ -12,7 +12,7 @@
 mod common;
 
 use common::home::TempHome;
-use moai_cli::ledger;
+use moai_cli::{lane_registry, ledger};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,10 @@ const S_LEADER: &str = "11111111-0000-4000-8000-000000000001";
 const S_OTHER: &str = "22222222-0000-4000-8000-000000000002";
 /// A third session that takes the leader entry over with `session-register --continue`.
 const S_TAKEOVER: &str = "33333333-0000-4000-8000-000000000003";
+/// The session that holds the card in a project no leader registered in.
+const S_HOLDER: &str = "44444444-0000-4000-8000-000000000004";
+/// What an approval recorded by a card holder states in the note, the row and the answer.
+const HOLDER_MARK: &str = "no registered leader; recorded by the card holder";
 const ID: &str = "SPEC-20261210-approve-demo";
 /// The leader entry's name: `leader-<project name>` (`session-register --names`).
 const LEADER_NAME: &str = "leader-demo";
@@ -166,16 +170,30 @@ struct World {
 
 impl World {
     fn new() -> Self {
-        Self::build(false)
+        Self::build(false, true)
     }
 
     /// This repository's own shape: `docs/` is git-ignored, so the decisions log on disk is
     /// present but untracked at HEAD. Every other step is the same world.
     fn new_untracked_log() -> Self {
-        Self::build(true)
+        Self::build(true, true)
     }
 
-    fn build(gitignored_docs: bool) -> Self {
+    /// A project no leader ever registered in: no `session-register` at all.
+    fn new_leaderless() -> Self {
+        Self::build(false, false)
+    }
+
+    /// A leaderless world whose card `S_HOLDER` holds, with the project as its worktree, and
+    /// names the SPEC.
+    fn new_held() -> Self {
+        let w = Self::new_leaderless();
+        w.take(&w.p());
+        w.link_spec(&w.card);
+        w
+    }
+
+    fn build(gitignored_docs: bool, leader: bool) -> Self {
         let home = TempHome::new();
         let project = home.project("demo");
         // Throwaway world, verified: the git folder exists before anything runs in it.
@@ -221,19 +239,9 @@ impl World {
         ));
         let card = added["name"].as_str().unwrap().to_string();
         // The registered leader entry: `session-register --mode leader` as the leader session.
-        let out = Self::moai(
-            &home,
-            Some(S_LEADER),
-            &[
-                "session-register",
-                project.to_str().unwrap(),
-                "--name",
-                LEADER_NAME,
-                "--mode",
-                "leader",
-            ],
-        );
-        assert!(out.status.success(), "session-register: {}", text(&out));
+        if leader {
+            Self::register(&home, &project, S_LEADER, LEADER_NAME, "leader");
+        }
         // The digest the leader quotes: `spec show` on the clean tree at `head`.
         let (_, shown) = Self::spec_cli(&home, S_LEADER, &project, &["show", ID]);
         assert_eq!(shown["ok"], json!(true), "{shown}");
@@ -291,9 +299,105 @@ impl World {
         git(&self.project, &["rev-parse", "HEAD"])
     }
 
+    fn register(home: &TempHome, project: &Path, session: &str, name: &str, mode: &str) {
+        let p = project.to_str().unwrap();
+        let out = Self::moai(
+            home,
+            Some(session),
+            &["session-register", p, "--name", name, "--mode", mode],
+        );
+        assert!(out.status.success(), "session-register: {}", text(&out));
+    }
+
+    /// `card ready` and `card take` of the fixture card as `S_HOLDER`, naming `worktree`;
+    /// answers the generation.
+    fn take(&self, worktree: &str) -> i64 {
+        let p = self.p();
+        result(&Self::moai(
+            &self.home,
+            Some(S_HOLDER),
+            &["card", "ready", &self.card, "--project", &p],
+        ));
+        let taken = result(&Self::moai(
+            &self.home,
+            Some(S_HOLDER),
+            &[
+                "card",
+                "take",
+                &self.card,
+                "--scope",
+                "src/",
+                "--worktree",
+                worktree,
+                "--branch",
+                "task/spec-approve-demo",
+                "--project",
+                &p,
+            ],
+        ));
+        taken["reservation"]["generation"].as_i64().expect("taken")
+    }
+
+    /// `card spec`: the card names the SPEC.
+    fn link_spec(&self, card: &str) {
+        let p = self.p();
+        result(&Self::moai(
+            &self.home,
+            Some(S_HOLDER),
+            &["card", "spec", card, ID, "--project", &p],
+        ));
+    }
+
+    /// Sets one value of the card's reservation row, for a state no command makes.
+    fn set_reservation(&self, assignment: &str) {
+        let file = ledger::ledger_path(self.home.path(), "demo").unwrap();
+        let conn = rusqlite::Connection::open(file).unwrap();
+        let sql = format!("UPDATE reservation SET {assignment}");
+        assert_eq!(conn.execute(&sql, []).unwrap(), 1, "{sql}");
+    }
+
+    /// The clone's session registry folder, created when nothing registered yet.
+    fn registry(&self) -> PathBuf {
+        let dir = lane_registry::registry_dir(&self.project).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Ends the lease of the registered entry `name`, as time would.
+    fn end_lease(&self, name: &str) {
+        let file = lane_registry::entry_file(&self.registry(), name)
+            .unwrap()
+            .expect("the entry is there");
+        let mut entry: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        entry["lease_until"] = json!(1);
+        fs::write(&file, entry.to_string()).unwrap();
+    }
+
+    /// Holds the launcher lock of `name` until the answer is dropped.
+    fn hold_lock(&self, name: &str) -> fs::File {
+        let file = fs::File::create(self.registry().join(format!("{name}.live"))).unwrap();
+        file.lock().unwrap();
+        file
+    }
+
+    fn last_note_author(&self) -> String {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        l.conn()
+            .query_row(
+                "SELECT author FROM card_note ORDER BY note_id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
     /// `moai spec approve … --project P` as `session`, with the given digest.
     fn approve(&self, session: &str, digest: &str, extra: &[&str]) -> Output {
-        let p = self.p();
+        self.approve_in(&self.p(), session, digest, extra)
+    }
+
+    /// [`World::approve`] with another `--project`.
+    fn approve_in(&self, p: &str, session: &str, digest: &str, extra: &[&str]) -> Output {
         let mut args = vec![
             "spec",
             "approve",
@@ -307,7 +411,7 @@ impl World {
             "--decision",
             BASIS,
             "--project",
-            &p,
+            p,
         ];
         args.extend_from_slice(extra);
         Self::moai(&self.home, Some(session), &args)
@@ -940,4 +1044,298 @@ fn help_shows_the_table_header_of_a_new_log() {
         help.lines().any(|line| line.trim() == NEW_LOG_HEADER),
         "{help}"
     );
+}
+
+/// The holder's approval is refused, with the head's digest and with a wrong one: no digest is
+/// printed and nothing is written. Answers the message of the first call.
+fn assert_refused(w: &World, session: &str) -> String {
+    let (notes, log, spec_file) = (w.notes(), w.log_bytes(), w.spec_bytes());
+    let wrong = w.other_digest();
+    let mut messages = [&w.digest, &wrong].map(|digest| {
+        let message = refusal(&w.approve(session, digest, &[]));
+        assert!(!message.contains("sha256:"), "{message}");
+        message
+    });
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+    std::mem::take(&mut messages[0])
+}
+
+/// A refusal of the card holder's own conditions names the way to hold the card.
+fn assert_names_the_way(message: &str) {
+    assert!(message.contains("`card take`"), "{message}");
+    assert!(message.contains("`card spec`"), "{message}");
+}
+
+/// The refusal when a leader left a trace and none holds a live lease.
+const NO_LIVE_LEADER: &str = "spec approve refused: no registered leader entry holds a live \
+                              lease; the user's approval is recorded only through the leader";
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: with no leader ever registered, the card holder
+/// records the approval, the three records say so, and `--apply` inserts the block.
+#[test]
+fn a_card_holder_records_and_applies_when_no_leader_is_registered() {
+    let w = World::new_held();
+    let (notes, log) = (w.notes(), w.log_bytes());
+    let r = result(&w.approve(S_HOLDER, &w.digest, &[]));
+    assert_eq!(r["recorded_by"], json!(HOLDER_MARK), "{r}");
+    assert_eq!(w.notes(), notes + 1, "one note was written");
+    assert_eq!(w.last_note_author(), S_HOLDER);
+    let body = w.last_note_body();
+    let lines: Vec<&str> = body.lines().collect();
+    assert_eq!(
+        lines,
+        [
+            user_decision_line(&w.card, 1, &w.digest),
+            format!("- 근거: {BASIS}"),
+            format!("- {HOLDER_MARK}"),
+        ]
+    );
+    let new_log = w.log_bytes();
+    let added = String::from_utf8(new_log[log.len()..].to_vec()).unwrap();
+    assert!(
+        added.ends_with(&format!("| digest {}; {HOLDER_MARK} |\n", w.digest)),
+        "{added}"
+    );
+    let block = r["approval_block"].as_str().unwrap().to_string();
+    let (_, apply) = spec(&w, S_HOLDER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
+    let file = String::from_utf8(w.spec_bytes()).unwrap();
+    assert!(file.contains(&format!("{block}\n")), "{file}");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: the holder mark belongs to the holder's record
+/// only; a leader's record keeps its two-line note, its row and its answer.
+#[test]
+fn a_leader_record_carries_no_holder_mark() {
+    let w = World::new();
+    let r = result(&w.approve(S_LEADER, &w.digest, &[]));
+    assert_eq!(r.get("recorded_by"), None, "{r}");
+    assert_eq!(w.last_note_body().lines().count(), 2);
+    let log = String::from_utf8(w.log_bytes()).unwrap();
+    assert!(
+        log.ends_with(&format!("| digest {} |\n", w.digest)),
+        "{log}"
+    );
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: an agent lane that holds the card records, its
+/// launcher lock held; its worktree is a linked worktree of the clone `--project` names.
+#[test]
+fn a_lane_holder_in_a_linked_worktree_records() {
+    let w = World::new_leaderless();
+    let linked = w.home.path().join("work").join("demo-lane");
+    let linked = linked.to_str().unwrap();
+    git(&w.project, &["worktree", "add", "-q", "--detach", linked]);
+    World::register(&w.home, &w.project, S_HOLDER, "agent-1", "agent");
+    let _lane = w.hold_lock("agent-1");
+    w.take(linked);
+    w.link_spec(&w.card);
+    let r = result(&w.approve(S_HOLDER, &w.digest, &[]));
+    assert_eq!(r["recorded_by"], json!(HOLDER_MARK), "{r}");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a session that does not hold the card, one with
+/// no session id, and the holder once it gave the card back.
+#[test]
+fn a_session_that_does_not_hold_the_card_is_refused() {
+    let w = World::new_leaderless();
+    let generation = w.take(&w.p());
+    w.link_spec(&w.card);
+    assert_names_the_way(&assert_refused(&w, S_OTHER));
+    assert_names_the_way(&assert_refused(&w, "not a session id"));
+    result(&World::moai(
+        &w.home,
+        Some(S_HOLDER),
+        &[
+            "card",
+            "release",
+            &w.card,
+            "--generation",
+            &generation.to_string(),
+            "--project",
+            &w.p(),
+        ],
+    ));
+    assert_names_the_way(&assert_refused(&w, S_HOLDER));
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: the holder's lease has ended.
+#[test]
+fn a_holder_whose_lease_ended_is_refused() {
+    let w = World::new_held();
+    w.set_reservation("lease_until = 1");
+    assert_names_the_way(&assert_refused(&w, S_HOLDER));
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: the held card does not name the SPEC, though
+/// another card does.
+#[test]
+fn a_held_card_that_does_not_name_the_spec_is_refused() {
+    let w = World::new_leaderless();
+    w.take(&w.p());
+    let added = result(&World::moai(
+        &w.home,
+        None,
+        &[
+            "card",
+            "add",
+            "--title",
+            "another card of the spec",
+            "--scope",
+            "docs/",
+            "--ac",
+            "it works",
+            "--project",
+            &w.p(),
+        ],
+    ));
+    w.link_spec(added["name"].as_str().unwrap());
+    assert_names_the_way(&assert_refused(&w, S_HOLDER));
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: with a registered leader the holder gets the
+/// same refusal as any peer.
+#[test]
+fn a_registered_leader_still_refuses_the_holder() {
+    let w = World::new_held();
+    World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    assert_eq!(
+        assert_refused(&w, S_HOLDER),
+        format!(
+            "spec approve refused: the approval is recorded only in the registered leader \
+             session ({LEADER_NAME}); a peer session's message is never the user's approval"
+        )
+    );
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a leader that registered once and whose lease
+/// ended.
+#[test]
+fn an_ended_leader_entry_refuses_the_holder() {
+    let w = World::new_held();
+    World::register(&w.home, &w.project, S_LEADER, LEADER_NAME, "leader");
+    w.end_lease(LEADER_NAME);
+    assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER);
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a leader entry is one of mode `leader` or of a
+/// leader's name; each alone refuses.
+#[test]
+fn every_shape_of_leader_entry_refuses_the_holder() {
+    let w = World::new_held();
+    for (name, mode) in [
+        ("coordinator", Some("leader")),
+        ("leader", None),
+        ("leader-demo", Some("agent")),
+        ("demo-leader", None),
+    ] {
+        let file = w.registry().join(format!("{name}.json"));
+        let mut entry = json!({
+            "schema_version": 1,
+            "name": name,
+            "instance": lane_registry::new_instance(),
+            "lease_until": 1,
+        });
+        if let Some(mode) = mode {
+            entry["mode"] = json!(mode);
+        }
+        fs::write(&file, entry.to_string()).unwrap();
+        assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER, "{name}");
+        fs::remove_file(&file).unwrap();
+    }
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a held leader lock refuses with no entry at all;
+/// the lock file an exited leader left does not.
+#[test]
+fn a_held_leader_lock_refuses_the_holder() {
+    let w = World::new_held();
+    let lock = w.hold_lock(LEADER_NAME);
+    assert_eq!(assert_refused(&w, S_HOLDER), NO_LIVE_LEADER);
+    drop(lock);
+    result(&w.approve(S_HOLDER, &w.digest, &[]));
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: an entry that is not one, and a lock that cannot
+/// be probed: whether a leader is there cannot be told.
+#[test]
+fn an_unreadable_registry_item_refuses_the_holder() {
+    let w = World::new_held();
+    let entry = w.registry().join("agent-1.json");
+    fs::write(&entry, "not json").unwrap();
+    let message = assert_refused(&w, S_HOLDER);
+    assert!(
+        message.contains("session registry cannot be read"),
+        "{message}"
+    );
+    fs::remove_file(&entry).unwrap();
+    fs::create_dir(w.registry().join("agent-1.live")).unwrap();
+    let message = assert_refused(&w, S_HOLDER);
+    assert!(
+        message.contains("session registry cannot be read"),
+        "{message}"
+    );
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: another clone of the project shares its ledger
+/// but not its registry, so a leader of the first clone would not be seen there.
+#[test]
+fn another_clone_is_refused() {
+    let w = World::new_held();
+    let other = w.home.path().join("work").join("demo-clone");
+    let other_path = other.to_str().unwrap();
+    git(&w.project, &["clone", "-q", &w.p(), other_path]);
+    let (notes, log) = (w.notes(), fs::read(other.join(LOG_REL)).unwrap());
+    let message = refusal(&w.approve_in(other_path, S_HOLDER, &w.digest, &[]));
+    assert!(message.contains("clone"), "{message}");
+    assert!(!message.contains("sha256:"), "{message}");
+    assert_names_the_way(&message);
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(fs::read(other.join(LOG_REL)).unwrap(), log, "no log row");
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a reservation taken outside any git worktree
+/// records none, so no clone can be matched to it.
+#[test]
+fn a_reservation_without_a_worktree_is_refused() {
+    let w = World::new_held();
+    w.set_reservation("worktree = NULL");
+    assert_names_the_way(&assert_refused(&w, S_HOLDER));
+}
+
+/// SPEC-20261214-leaderless-spec-approval AC-1: a relative worktree would be read from the folder
+/// the command runs in, so it names no clone.
+#[test]
+fn a_reservation_with_a_relative_worktree_is_refused() {
+    let w = World::new_held();
+    w.set_reservation("worktree = '.'");
+    let (notes, log) = (w.notes(), w.log_bytes());
+    // Run from the project, where `.` would read as the project's own clone.
+    let out = w
+        .home
+        .command(&[
+            "spec",
+            "approve",
+            ID,
+            "--card",
+            &w.card,
+            "--head",
+            &w.head,
+            "--digest",
+            &w.digest,
+            "--decision",
+            BASIS,
+        ])
+        .env(SESSION_VAR, S_HOLDER)
+        .current_dir(&w.project)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run moai");
+    let message = refusal(&out);
+    assert!(!message.contains("sha256:"), "{message}");
+    assert_names_the_way(&message);
+    assert_eq!(w.notes(), notes, "no note was written");
+    assert_eq!(w.log_bytes(), log, "no log row was written");
 }

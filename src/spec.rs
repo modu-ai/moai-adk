@@ -619,19 +619,24 @@ pub fn amend(
 
 pub mod approve {
     //! `spec approve` (SPEC-20261210-spec-approve): one invocation records the user's approval —
-    //! the leader gate (REQ-3), the digest recomputed from the SPEC as of `--head` (REQ-1), and
+    //! the approver gate (REQ-3), the digest recomputed from the SPEC as of `--head` (REQ-1), and
     //! then the decisions-log row and the `USER-DECISION` note (REQ-2) with the approval block in
     //! its answer; `--apply` inserts that block into the working-tree SPEC from the recorded
     //! note, refusing when the tree's digest no longer matches.
+    //!
+    //! The approver (SPEC-20261214-leaderless-spec-approval) is the registered leader; in a project
+    //! whose registry holds no sign of any leader it is the session that holds the card, and the
+    //! three records say so. This is a cooperative guard, not a security boundary.
 
     use crate::apply::{publish_exclusive, publish_replace};
     use crate::card::input::{parse_ref, CardRef};
+    use crate::card::spec_link;
     use crate::contract;
     use crate::decision_log::{self, AppendRequest};
     use crate::hygiene::utc_date;
     use crate::identity;
     use crate::lane_registry;
-    use crate::ledger::{self, command, workflow};
+    use crate::ledger::{self, command, reservation, workflow};
     use crate::program::resolve;
     use crate::spec_doc::{self as sd};
     use serde_json::{json, Value};
@@ -647,6 +652,17 @@ pub mod approve {
     /// The tail of the USER-DECISION note's first line: the words after it are the recorded
     /// digest. `--apply` finds the note by this mark and the SPEC id inside the line.
     const APPROVAL_NOTE_MARK: &str = " approved — approval_digest ";
+
+    /// What the note, the log row and the answer of a card holder's record state.
+    const HOLDER_MARK: &str = "no registered leader; recorded by the card holder";
+
+    /// Who records one approval.
+    enum Approver {
+        /// The registered leader entry's name.
+        Leader(String),
+        /// The session that holds the card, where no leader ever left a sign.
+        Holder(String),
+    }
 
     /// One `spec approve` invocation. `head`, `digest`, `basis` and `card` are required without
     /// `apply` (clap refuses their absence before anything runs); `session` is this host
@@ -687,9 +703,13 @@ pub mod approve {
     /// the log row and the note; a failure of one write aborts the rest with their states named.
     fn record_approval(req: &Request<'_>) -> Result<Value> {
         let refused = |m: String| format!("spec approve refused: {m}");
-        // REQ-3: the gate runs before anything is recomputed, so a non-leader session learns
+        // REQ-3: the gate runs before anything is recomputed, so a refused session learns
         // nothing about the digest state — the answer is the same for a right and a wrong one.
-        let leader = leader_gate(req).map_err(refused)?;
+        let approver = approver_gate(req).map_err(refused)?;
+        let (author, mark) = match &approver {
+            Approver::Leader(name) => (name.as_str(), None),
+            Approver::Holder(session) => (session.as_str(), Some(HOLDER_MARK)),
+        };
         let basis = basis_text(req).map_err(refused)?;
         let head = req.head.unwrap_or_default();
         let digest = req.digest.unwrap_or_default();
@@ -744,7 +764,10 @@ pub mod approve {
             format!("SPEC 승인 {} rev {rev}", req.id),
             basis.clone(),
             format!("C-{card}"),
-            format!("digest {digest}"),
+            mark.map_or_else(
+                || format!("digest {digest}"),
+                |mark| format!("digest {digest}; {mark}"),
+            ),
         ];
         let permission = format!("spec-approve:{}:{digest}", req.id);
         let log = append_log_row(req.project, req.log, head, &row, &permission).map_err(|e| {
@@ -753,15 +776,16 @@ pub mod approve {
                  and nothing was written: {e}"
             )
         })?;
-        let note = write_approval_note(req, card, &leader, rev, digest, &basis).map_err(|e| {
-            format!(
+        let note =
+            write_approval_note(req, card, author, mark, rev, digest, &basis).map_err(|e| {
+                format!(
                 "spec approve failed: the card note could not be written; the decisions log row \
                  was written ({} row(s)); record the note by hand or give the row back: {e}",
                 log["rows_added"].as_i64().unwrap_or(0)
             )
-        })?;
+            })?;
         let block = approval_block(&utc_date(note.created_at as u64), &basis, digest);
-        Ok(json!({
+        let mut answer = json!({
             "action": "approve",
             "id": req.id,
             "card": format!("C-{card}"),
@@ -773,14 +797,19 @@ pub mod approve {
             "note": {"note_id": note.note_id, "ref": note.reference},
             "log": log,
             "writes": true,
-        }))
+        });
+        if let Some(mark) = mark {
+            answer["recorded_by"] = json!(mark);
+        }
+        Ok(answer)
     }
 
     /// REQ-3: the calling session must be the one the registered leader entry names, and the
-    /// entry must hold a live lease. The message names the entry and never a digest value.
-    fn leader_gate(req: &Request<'_>) -> Result<String> {
-        let entries = lane_registry::session_entries(req.project)
-            .map_err(|e| format!("the session registry cannot be read: {e}"))?;
+    /// entry must hold a live lease; where no leader left any sign, the one that holds the card
+    /// ([`holder_gate`]). The message names the entry and never a digest value.
+    fn approver_gate(req: &Request<'_>) -> Result<Approver> {
+        let unread = |e: String| format!("the session registry cannot be read: {e}");
+        let entries = lane_registry::session_entries(req.project).map_err(unread)?;
         let now = now_secs()?;
         let mut live: Vec<String> = Vec::new();
         for entry in &entries {
@@ -791,23 +820,90 @@ pub mod approve {
             // session of the same lane name is a peer like any other.
             let names_caller = req.session.is_some() && entry.session.as_deref() == req.session;
             if names_caller {
-                return Ok(entry.name.clone());
+                return Ok(Approver::Leader(entry.name.clone()));
             }
             live.push(entry.name.clone());
         }
-        if live.is_empty() {
-            Err(
-                "no registered leader entry holds a live lease; the user's approval is recorded \
-                 only through the leader"
-                    .into(),
-            )
-        } else {
-            Err(format!(
+        if !live.is_empty() {
+            return Err(format!(
                 "the approval is recorded only in the registered leader session ({}); a peer \
                  session's message is never the user's approval",
                 live.join(", ")
-            ))
+            ));
         }
+        if leader_trace(req.project).map_err(unread)? {
+            return Err(
+                "no registered leader entry holds a live lease; the user's approval is recorded \
+                 only through the leader"
+                    .into(),
+            );
+        }
+        holder_gate(req).map(Approver::Holder).map_err(|why| {
+            format!(
+                "no leader is registered for this project, so the approval is recorded only by \
+                 the session that holds the card: take it with `card take` and link the SPEC \
+                 with `card spec` ({why})"
+            )
+        })
+    }
+
+    /// Whether the registry holds any sign of a leader: an entry of mode `leader` or of a
+    /// leader's name, its lease running or ended, or a held launcher lock of such a name. An item
+    /// that cannot be read is an error, never "no leader".
+    fn leader_trace(project: &Path) -> Result<bool> {
+        let Some(scan) = lane_registry::scan_registry(project)? else {
+            return Ok(false);
+        };
+        if let Some(name) = scan.unreadable.first() {
+            return Err(format!("the item of `{name}` is unreadable"));
+        }
+        let leader_name = |name: &str| {
+            name == "leader" || name.starts_with("leader-") || name.ends_with("-leader")
+        };
+        Ok(scan
+            .entries
+            .iter()
+            .any(|e| e.mode.as_deref() == Some("leader") || leader_name(&e.name))
+            || scan.locked.iter().any(|name| leader_name(name)))
+    }
+
+    /// The calling session holds the live reservation of `--card`, the card names this SPEC, and
+    /// `--project` is the clone of the reservation's worktree: another clone shares the ledger
+    /// but not the registry, so a leader would not be seen from it. Reads only.
+    fn holder_gate(req: &Request<'_>) -> Result<String> {
+        let Some(session) = req.session else {
+            return Err("this session has no id".into());
+        };
+        let card = card_number(req.card)?;
+        let home = command::resolve_home(req.home.map(PathBuf::from))
+            .map_err(|e| format!("the ledger home cannot be resolved: {e}"))?;
+        let project_id = command::project_id_of(req.project)
+            .map_err(|e| format!("the project's ledger cannot be found: {e}"))?;
+        let read = ledger::open_read_only(&home, &project_id)
+            .map_err(|e| format!("the ledger cannot be opened: {e}"))?;
+        let held = reservation::current(read.conn(), card)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("C-{card} has no current reservation"))?;
+        reservation::fence_check(&read, card, session, held.generation)
+            .map_err(|e| e.to_string())?;
+        let linked = spec_link::cards_of(read.conn(), req.id)
+            .map_err(|e| format!("the linked cards cannot be read: {e}"))?;
+        if !linked.iter().any(|c| c["card_id"].as_i64() == Some(card)) {
+            return Err(format!("C-{card} is not linked to {}", req.id));
+        }
+        // A relative path would be read from the running folder, so it names no clone.
+        let Some(worktree) = held
+            .worktree
+            .as_deref()
+            .map(Path::new)
+            .filter(|w| w.is_absolute())
+        else {
+            return Err("the reservation records no absolute worktree".into());
+        };
+        if lane_registry::registry_dir(worktree)? != lane_registry::registry_dir(req.project)? {
+            return Err("--project is not the clone of the reservation's worktree".into());
+        }
+        Ok(session.to_string())
     }
 
     /// The decision basis: present, one line, and safe in every place it lands — the note body,
@@ -836,11 +932,13 @@ pub mod approve {
         }
     }
 
-    /// The `USER-DECISION` note: the first line the flow's readers match, the basis under it.
+    /// The `USER-DECISION` note: the first line the flow's readers match, the basis under it, and
+    /// under that the holder's `mark` when a card holder records.
     fn write_approval_note(
         req: &Request<'_>,
         card: i64,
-        leader: &str,
+        author: &str,
+        mark: Option<&str>,
         rev: u32,
         digest: &str,
         basis: &str,
@@ -850,11 +948,14 @@ pub mod approve {
         let project_id = command::project_id_of(req.project)
             .map_err(|e| format!("the project's ledger cannot be found: {e}"))?;
         let mut w = ledger::open_write(&home, &project_id).map_err(|e| e.to_string())?;
-        let body = format!(
+        let mut body = format!(
             "USER-DECISION C-{card} {} rev {rev}{APPROVAL_NOTE_MARK}{digest}\n- 근거: {basis}",
             req.id
         );
-        workflow::add_note(&mut w, card, "decision", leader, req.session, &body, None)
+        if let Some(mark) = mark {
+            body.push_str(&format!("\n- {mark}"));
+        }
+        workflow::add_note(&mut w, card, "decision", author, req.session, &body, None)
             .map_err(|e| e.to_string())
     }
 

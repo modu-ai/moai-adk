@@ -181,12 +181,17 @@ enum Action {
     ///
     /// Records the user's approval of one SPEC in one invocation (SPEC-20261210-spec-approve).
     /// Without `--apply` the calling session must be the registered leader (`session-register
-    /// --mode leader`); the command then recomputes the SPEC's `approval_digest` from the file
-    /// as of `--head`, compares it with `--digest`, and on a match appends one row to the
-    /// user-decisions log and writes the `USER-DECISION` note on `--card`; the answer carries
-    /// the approval block text and the `--apply` command that inserts it. A digest mismatch,
-    /// a non-leader session or a missing `--decision` refuses and writes nothing; the gate runs
-    /// first, so a non-leader learns nothing about the digest state. With `--apply` the approval
+    /// --mode leader`). Where no leader ever registered (no leader entry, live or ended, and no
+    /// held leader lock) the session that holds `--card` records instead: take the card with
+    /// `card take`, link the SPEC with `card spec`, and run from the clone of the reservation's
+    /// worktree; the note, the log row and the answer (`recorded_by`) say so.
+    ///
+    /// The command then recomputes the SPEC's `approval_digest` from the file as of `--head`,
+    /// compares it with `--digest`, and on a match appends one row to the user-decisions log
+    /// and writes the `USER-DECISION` note on `--card`; the answer carries the approval block
+    /// text and the `--apply` command that inserts it. A digest mismatch, a refused session or
+    /// a missing `--decision` refuses and writes nothing; the gate runs first, so a refused
+    /// session learns nothing about the digest state. With `--apply` the approval
     /// note is found through the card (the one given, else every card that names the SPEC), the
     /// working tree's digest is compared with the recorded one, and the approval block is
     /// inserted into the SPEC's frontmatter; a second apply changes nothing.
