@@ -3,21 +3,27 @@
 //! card over at the next generation, with no wait for the lease and none of the proofs of an
 //! early reclaim.
 //!
-//! The proofs are the session registry's own record and are read before anything is written
-//! (REQ-10): the running session's entry lists the holder session in `previous_sessions`
-//! (`not_same_lane`), no entry still names the holder (`holder_registered`), and the worktree
-//! the reservation records, the worktree of the running folder and the worktree the entry
-//! records are one (`other_worktree`). The card's state, the worktree's changes and processes
-//! and the `.live` lock are never read (REQ-12): the same lane in the same tree is the one who
-//! has the work, and the write fence stops a mistaken adoption from writing. The write is one
-//! ledger transaction (`ledger::adopt`) that re-checks the holder the proofs were read for.
+//! The proofs are read before anything is written (REQ-10). The same lane is shown by the session
+//! registry (the running session's entry lists the holder session in `previous_sessions`), or
+//! else by the host process of the running session (SPEC-20261214-gone-holder-handover REQ-7): it
+//! is the process recorded for the holder, or its command line resumes the holder
+//! (`not_same_lane` when neither holds). The process proof also asks that no host record shows the
+//! holder running. Either way no entry still names the holder (`holder_registered`), and the
+//! worktree the reservation records is the one of the running folder (`other_worktree`); by the
+//! registry proof the entry records a worktree, which may be another one. The card's state, the
+//! worktree's changes and processes and the `.live` lock are never read (REQ-12): the same lane
+//! in the same tree is the one who has the work, and the write fence stops a mistaken adoption
+//! from writing. The write is one ledger transaction (`ledger::adopt`) that re-checks the holder
+//! the proofs were read for.
 
 use super::command::open_for_write;
 use super::dispatch::{reservation_json, DEFAULT_LEASE_SECS};
+use super::early_reclaim;
 use super::input::{self, CardRef};
+use crate::host_wake::{host_config_dir, host_process_of_session, HostProcess};
 use crate::lane_registry::{self, SessionEntry};
 use crate::ledger::adopt::{self as ledger_adopt, AdoptProof};
-use crate::ledger::reservation::ReclaimError;
+use crate::ledger::reservation::{self, ReclaimError};
 use crate::ledger::{self};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -71,9 +77,13 @@ pub fn adopt(
     // are read for come from the reservation as it is now.
     let id = crate::ledger::command::project_id_of(project)
         .map_err(|e| format!("card adopt refused: {e}"))?;
-    let old = match ledger::open_read_only(home, &id) {
+    let (old, recorded) = match ledger::open_read_only(home, &id) {
         Ok(ro) => {
-            ledger_adopt::peek(ro.conn(), card_id, req.generation).map_err(|e| e.to_string())?
+            let old = ledger_adopt::peek(ro.conn(), card_id, req.generation)
+                .map_err(|e| e.to_string())?;
+            let recorded =
+                reservation::host_process_of(ro.conn(), card_id, req.generation, &old.holder);
+            (old, recorded)
         }
         Err(_) => {
             // The ledger's own refusal (absent, foreign, newer) is the answer.
@@ -83,7 +93,13 @@ pub fn adopt(
     };
     let holder = old.holder.clone();
 
-    let proofs = Proofs::read(project, req, &holder, old.worktree.as_deref())?;
+    let proofs = Proofs::read(
+        project,
+        req,
+        &holder,
+        old.worktree.as_deref(),
+        recorded.as_ref(),
+    )?;
 
     let (id, mut ledger) = open_for_write(project, home)?;
     let lease_secs = req.lease_secs.unwrap_or(DEFAULT_LEASE_SECS);
@@ -98,6 +114,7 @@ pub fn adopt(
             lane: &proofs.lane,
             worktree: &proofs.worktree,
             previous_sessions: &proofs.previous_sessions,
+            proof: proofs.proof,
         },
     )
     .map_err(|e| match e {
@@ -121,20 +138,111 @@ pub fn adopt(
     }))
 }
 
-/// What the proofs found: the lane's name, the canonical worktree and the ids the entry lists.
+/// The proof word of the session registry: this session's entry lists the holder.
+const BY_REGISTRY: &str = "previous-sessions";
+
+/// What the proofs found: the lane's name, the canonical worktree, the ids the entry lists and
+/// which proof showed the same lane (the `proof` of the event).
 struct Proofs {
     lane: String,
     worktree: String,
     previous_sessions: Vec<String>,
+    proof: &'static str,
+}
+
+/// The registry proof (REQ-5): this session's entry, with a live lease, lists the holder among
+/// its previous sessions. `Err` names what is missing.
+fn listed_by(mine: Option<&SessionEntry>, holder: &str, now: i64) -> Result<()> {
+    let Some(mine) = mine else {
+        return Err("this session has no entry in the session registry; run \
+                    `session-register --continue` for the lane first"
+            .to_string());
+    };
+    if mine.lease_until <= now {
+        return Err(format!(
+            "the registry entry `{}` of this session has ended its lease; run \
+             `session-register --continue` again",
+            mine.name
+        ));
+    }
+    if !mine.previous_sessions.iter().any(|s| s == holder) {
+        return Err(format!(
+            "the registry entry `{}` of this session does not list the holder session of the \
+             card among its previous sessions",
+            mine.name
+        ));
+    }
+    Ok(())
+}
+
+/// How long the command-line lookup waits for `ps`: one that does not answer proves nothing.
+#[cfg(unix)]
+const PS_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The command line of process `pid`, as `ps` shows it, within [`PS_LIMIT`].
+#[cfg(unix)]
+fn command_line(pid: u32) -> Result<String> {
+    let mut cmd = std::process::Command::new("ps");
+    cmd.args(["-ww", "-p", &pid.to_string(), "-o", "command="]);
+    let out = early_reclaim::stdout_within(cmd, PS_LIMIT)?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// A platform without `ps` shows no command line.
+#[cfg(not(unix))]
+fn command_line(_pid: u32) -> Result<String> {
+    Err("this platform has no command-line lookup".to_string())
+}
+
+/// Whether `command_line` was started to resume the session `holder`: `--resume <holder>`,
+/// `--resume=<holder>` or `-r <holder>`, each id compared whole.
+fn resumes(command_line: &str, holder: &str) -> bool {
+    let mut words = command_line.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        let named = match word {
+            "--resume" | "-r" => words.peek().copied(),
+            _ => word.strip_prefix("--resume="),
+        };
+        if named == Some(holder) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The process proof (SPEC-20261214-gone-holder-handover REQ-7): the host process of the session
+/// `caller` is the one recorded for the holder (pid and start), or was started to resume the
+/// holder. `Ok` names which; `Err` what is missing.
+fn same_process(
+    caller: &str,
+    holder: &str,
+    recorded: Option<&HostProcess>,
+) -> Result<&'static str> {
+    let own = host_process_of_session(&host_config_dir(), caller)
+        .ok_or("no host record of this session names a running process")?;
+    if recorded == Some(&own) {
+        return Ok("host-process");
+    }
+    let line = command_line(own.pid)
+        .map_err(|e| format!("the command line of this session's process cannot be read: {e}"))?;
+    if !resumes(&line, holder) {
+        return Err(
+            "its process is not the one recorded for the holder and its command line does not \
+             resume the holder"
+                .to_string(),
+        );
+    }
+    Ok("resume-argument")
 }
 
 impl Proofs {
-    /// REQ-5, REQ-6, REQ-7 in this order; each is read only.
+    /// The same lane, then the holder gone, then the worktree; each is read only.
     fn read(
         project: &Path,
         req: &AdoptRequest<'_>,
         holder: &str,
         reserved_worktree: Option<&str>,
+        recorded: Option<&HostProcess>,
     ) -> Result<Proofs> {
         let entries = lane_registry::session_entries(project).map_err(|why| {
             refuse(
@@ -143,37 +251,23 @@ impl Proofs {
             )
         })?;
         let now = now_secs();
-        // REQ-5: this session's entry lists the holder among its previous sessions.
-        let mine: &SessionEntry = entries
+        let mine: Option<&SessionEntry> = entries
             .iter()
             .filter(|e| e.session.as_deref() == Some(req.to_holder))
-            .max_by_key(|e| e.lease_until)
-            .ok_or_else(|| {
+            .max_by_key(|e| e.lease_until);
+        let proof = match listed_by(mine, holder, now) {
+            Ok(()) => BY_REGISTRY,
+            Err(unlisted) => same_process(req.to_holder, holder, recorded).map_err(|why| {
                 refuse(
                     "not_same_lane",
-                    "this session has no entry in the session registry; run \
-                     `session-register --continue` for the lane first",
+                    format!("{unlisted}; nor does the host process show the same lane: {why}"),
                 )
-            })?;
-        if mine.lease_until <= now {
-            return Err(refuse(
-                "not_same_lane",
-                format!(
-                    "the registry entry `{}` of this session has ended its lease; run \
-                     `session-register --continue` again",
-                    mine.name
-                ),
-            ));
-        }
-        if !mine.previous_sessions.iter().any(|s| s == holder) {
-            return Err(refuse(
-                "not_same_lane",
-                format!(
-                    "the registry entry `{}` of this session does not list the holder session \
-                     of the card among its previous sessions",
-                    mine.name
-                ),
-            ));
+            })?,
+        };
+        // The process proof alone says nothing about where the holder is now (REQ-8).
+        if proof != BY_REGISTRY {
+            early_reclaim::holder_not_running(&host_config_dir(), holder)
+                .map_err(|why| refuse("holder_registered", why))?;
         }
         // REQ-6: nothing still registers the holder, under any lane name or lease state.
         if let Some(other) = entries
@@ -189,7 +283,8 @@ impl Proofs {
                 ),
             ));
         }
-        // REQ-7: the reservation, the running folder and the entry name one worktree.
+        // REQ-7: the reservation and the running folder name one worktree; the registry proof
+        // also asks that the entry records one.
         let Some(reserved) = reserved_worktree.filter(|w| !w.is_empty()) else {
             return Err(refuse(
                 "other_worktree",
@@ -208,23 +303,11 @@ impl Proofs {
                 "the running folder is not inside a git worktree",
             ));
         };
-        match mine.worktree.as_deref() {
-            None => {
-                return Err(refuse(
-                    "other_worktree",
-                    format!("the registry entry `{}` records no worktree", mine.name),
-                ))
-            }
-            Some(w) if w != running => {
-                return Err(refuse(
-                    "other_worktree",
-                    format!(
-                        "the registry entry `{}` records another worktree than the running one",
-                        mine.name
-                    ),
-                ))
-            }
-            Some(_) => {}
+        if let Some(mine) = mine.filter(|m| proof == BY_REGISTRY && m.worktree.is_none()) {
+            return Err(refuse(
+                "other_worktree",
+                format!("the registry entry `{}` records no worktree", mine.name),
+            ));
         }
         if reserved.to_str() != Some(running.as_str()) {
             return Err(refuse(
@@ -232,10 +315,14 @@ impl Proofs {
                 "the reservation records another worktree than the running one",
             ));
         }
+        // A resumed session may have no entry of its own: its session id names it then.
         Ok(Proofs {
-            lane: mine.name.clone(),
+            lane: mine.map_or_else(|| req.to_holder.to_string(), |m| m.name.clone()),
             worktree: running,
-            previous_sessions: mine.previous_sessions.clone(),
+            previous_sessions: mine
+                .map(|m| m.previous_sessions.clone())
+                .unwrap_or_default(),
+            proof,
         })
     }
 }
