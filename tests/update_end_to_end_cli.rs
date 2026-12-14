@@ -134,7 +134,10 @@ fn shape_e() -> (GoFx, u32) {
     fx.manifest();
     fx.write(SETTINGS, &go_settings().to_string());
     git(&fx, &["init", "-q", "-b", "main"]);
-    git(&fx, &["add", "."]);
+    // The Go status line script stays untracked: a tracked one comes back with the Go folder's
+    // move and is then a `go-residue` candidate, one step more than this shape walks.
+    let untracked = format!(":(exclude){MOAI_DIR}/status_line.sh");
+    git(&fx, &["add", ".", &untracked]);
     git(&fx, &["commit", "-q", "-m", "init"]);
     let plan = fx.plan();
     let out = fx.apply(plan["plan_digest"].as_str().unwrap());
@@ -749,6 +752,21 @@ fn go_references_in_the_local_settings_are_named_and_left_to_the_user() {
     // generation ended, C-709).
     assert!(!fx.root.join(".moai/workflows").exists());
     assert_eq!(rest.last["state_root"]["rust_marker"], json!("valid"));
+}
+
+/// SPEC-20261214-go-state-tracked-restores AC-5 (REQ-5): the go-state step's preview says how
+/// many files the restore does not copy.
+#[test]
+fn tracked_restore_the_go_state_step_counts_the_files_not_copied() {
+    let fx = shape_g();
+    fx.write(&format!("{MOAI_DIR}/design/.env.local"), "A=1\n");
+    let first = fx.update_plan();
+    let cleaned = fx.apply_step(step_in(&first, 0, "go-settings"));
+    assert_eq!(cleaned["ok"], json!(true), "{cleaned}");
+    let plan = fx.update_plan();
+    let state = step_in(&plan, 0, "go-state");
+    let warnings = state["preview"]["warnings"].to_string();
+    assert!(warnings.contains("excluded_secret 1"), "{state}");
 }
 
 /// The same project, the user saying yes: the loop runs the printed command with the pick, the
