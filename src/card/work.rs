@@ -18,6 +18,7 @@
 use super::auditor_candidates;
 use super::command::{actor, open_for_write, ABSENT_HINT};
 use super::dispatch::{checked_scope, reservation_json, DEFAULT_LEASE_SECS};
+use super::finish;
 use super::input::{self, CardRef};
 use super::land;
 use super::landed;
@@ -1007,8 +1008,9 @@ pub fn reopen(
     Ok(answer)
 }
 
-/// `card done C-n`: `review` becomes `done` when a criterion is met, none is open and a merged
-/// pull request is linked; the reservation ends. A card that names a SPEC closes only while
+/// `card done C-n`: `review` becomes `done` when a criterion is met, none is open, no verdict
+/// holds one (SPEC-20261213-finish-verdict-holds) and a merged pull request is linked; the
+/// reservation ends. A card that names a SPEC closes only while
 /// that SPEC passes `spec check` and every one of its acceptance criteria has a `verify:`
 /// command or a `manual:` check (card C-86 slice 2, [`spec_link::done_refusal`]).
 pub fn done(
@@ -1028,16 +1030,19 @@ pub fn done(
         return Err(format!("card done refused: {why}; nothing was changed"));
     }
     let (landing, hint) = mflow_landing(&mut ledger, project, card_id)?;
-    let moved = workflow::done(&mut ledger, card_id, holder, generation, landing).map_err(|e| {
-        let refused = refusal("done", e);
-        // The hint explains the landing: it belongs on the landing-related refusal only
-        // (the delta audit's N1) — a card refused for an open criterion or a missing
-        // reservation reads its own reason, not the profile's.
-        match (&hint, refused.contains("no merged pull request is linked")) {
-            (Some(h), true) => format!("{refused}; {h}"),
-            _ => refused,
-        }
-    })?;
+    let contains = finish::hold_ancestry(project, ledger.conn(), card_id)?;
+    let moved =
+        workflow::done_with_ancestry(&mut ledger, card_id, holder, generation, landing, &contains)
+            .map_err(|e| {
+                let refused = refusal("done", e);
+                // The hint explains the landing: it belongs on the landing-related refusal only
+                // (the delta audit's N1) — a card refused for an open criterion or a missing
+                // reservation reads its own reason, not the profile's.
+                match (&hint, refused.contains("no merged pull request is linked")) {
+                    (Some(h), true) => format!("{refused}; {h}"),
+                    _ => refused,
+                }
+            })?;
     // The close wrote this card's cleanup request; the executor takes it, and every older pending
     // one, after the close and never undoes it (SPEC-20261123-cleanup-outbox REQ-12).
     let outbox =
