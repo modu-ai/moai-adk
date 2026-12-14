@@ -1143,13 +1143,13 @@ fn a_go_claude_md_is_stated_only_with_go_proof_and_without_the_go_folder() {
 
 // ---- restore conflicts (SPEC-20261214-go-state-restore-conflict) ----
 
-/// The status line's cache of GitHub counts, below `.moai/` or the earlier state folder.
+/// The status line's cache of GitHub counts, below the Go state folder or the earlier one.
 const COUNTS: &str = "state/github/counts.json";
 /// The `.mcp.json` of the Go generation: the `go-mcp` step prints a command for it.
 const GO_MCP: &str =
     "{\"mcpServers\":{\"moai\":{\"command\":\"moai\",\"args\":[\"mcp-server\"]}}}\n";
 
-/// `rel` under the Go `.moai/` and under the earlier state folder.
+/// `rel` under the Go state folder and under the earlier state folder.
 fn both_sides(rel: &str) -> (String, String) {
     (
         format!("{MOAI_DIR}/{rel}"),
