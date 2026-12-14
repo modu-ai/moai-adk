@@ -109,4 +109,10 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅 질�
 
 ## Result
 
-(not yet: filled at the SYNC step)
+2026-12-14에 verify 명령을 SPEC에 적힌 그대로 실행한 결과예요 (READY 노트가 가리키는 head).
+
+- 코드: `host_wake::host_session_state`가 호스트 세션 폴더(`<설정 폴더>/sessions`)를 읽어 `listed`·`absent`·`unknown`을 판정하고, `lane_registry::lane_check`가 `lane` 답에 `host_session`을 더해요. `absent`이면 한 줄 `hint`를 답에 넣고 stderr로도 찍어요. `status`·`basis`·종료 코드·`config_dir_mismatch`는 그대로예요.
+- 문서: `workflows/leader.md` 3단계, `flows/team-messages.md`의 Addressing 문단, `adapters/orca.md`의 새 절(증상·설정·깨우는 법).
+- AC-1~AC-5: 각 verify 명령 통과 (AC-5는 18개 테스트 전부). AC-6: `grep` 결과 없음. AC-7: `lane_evict_docs`와 `agent_defs_package` 25개 통과.
+- AC-8: 가드 뮤턴트 7개를 하나씩 넣어 실행했고 모두 `exit 100`이에요 (READY 노트에 줄별로 있어요). 첫 실행에서 stderr 줄을 지운 뮤턴트가 살아남아 stderr만 보는 단언으로 고쳤고 다시 `exit 100`이에요.
+- 실행하지 않은 것: `ps`가 답하지 못하는 경우(`ProcessState::Unknown`)의 `unknown` 분기는 테스트로 만들 수 없어 코드 읽기로만 확인했어요. Orca에서 `orca terminal send`가 중지된 챗을 깨우는지는 실행하지 않았어요(`adapters/orca.md`에 적혀 있어요).

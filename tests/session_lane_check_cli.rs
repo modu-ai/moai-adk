@@ -969,7 +969,8 @@ mod host_session {
         assert_eq!(said["basis"], "registry_lease", "{said}");
         assert_eq!(said["host_session"], "listed", "{said}");
         assert!(said.get("hint").is_none(), "{said}");
-        assert!(!text(&out).contains("프로세스가 없어요"), "{}", text(&out));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("프로세스가 없어요"), "stderr: {stderr}");
     }
 
     /// AC-2 (REQ-4, REQ-6, REQ-7): a lane whose session no record names, and one whose only record
@@ -991,7 +992,8 @@ mod host_session {
             hint.contains("agent-ben") && hint.contains("입력"),
             "{said}"
         );
-        assert!(text(&out).contains(hint), "stderr: {}", text(&out));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(hint), "stderr: {stderr}");
 
         // A record of an exited process is no process.
         let mut gone = sleeper();
@@ -1023,6 +1025,22 @@ mod host_session {
         let empty = config(&f, "empty");
         register(&f, "agent-cara", &empty, &sid(2));
         let (_, said) = lane_check(&f, "agent-cara", &empty);
+        assert_eq!(said["host_session"], "unknown", "{said}");
+        // A `sessions` folder that cannot be read is no proof that the lane is gone.
+        let locked = config(&f, "locked");
+        let mut holder = sleeper();
+        record(&locked, &sid(9), holder.id(), &start_of(holder.id()));
+        register(&f, "agent-fay", &locked, &sid(4));
+        let folder = locked.join("sessions");
+        let open_mode = fs::metadata(&folder).unwrap().permissions();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let (_, said) = lane_check(&f, "agent-fay", &locked);
+        fs::set_permissions(&folder, open_mode).unwrap();
+        holder.kill().unwrap();
+        holder.wait().unwrap();
         assert_eq!(said["host_session"], "unknown", "{said}");
         // An entry that records no session id.
         let cfg = config(&f, "cfg");
