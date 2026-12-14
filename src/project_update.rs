@@ -676,6 +676,19 @@ fn go_state_preview_step(
             plan_digest: Some(plan.plan_digest.clone()),
         });
     }
+    // SPEC-20261214-go-state-restore-conflict REQ-1, REQ-2: the apply refuses the whole plan for
+    // one restore conflict, so no command is offered: the user moves one of the two files away,
+    // then previews again.
+    if let Some(reason) = go_state::restore_conflict_reason(root, &plan.restores) {
+        return Ok(Step {
+            name: "go-state",
+            state: "needs_decision",
+            reason,
+            preview,
+            apply: None,
+            plan_digest: Some(plan.plan_digest.clone()),
+        });
+    }
     Ok(if pending {
         Step {
             name: "go-state",
@@ -3039,9 +3052,12 @@ pub fn plan(project: &Path) -> Result<Value> {
     // left against the first manifest it finds. It reads `optional` or `unchanged`, so it never
     // holds `all_unchanged` false or the install phase; its command waits while an earlier
     // backup step still has one to run.
-    let others_pending = [&settings, &state, &reports]
-        .iter()
-        .any(|s| s.apply.is_some());
+    // A go-state move held for a restore conflict is still to make, so they wait behind it too
+    // (SPEC-20261214-go-state-restore-conflict REQ-3).
+    let others_pending = go_state::previews_restore_conflict(&state.preview["restores"])
+        || [&settings, &state, &reports]
+            .iter()
+            .any(|s| s.apply.is_some());
     let residue = or_blocked("go-residue", go_residue_step(&root, &shown, others_pending));
     let mut backup = vec![settings, state, reports, residue];
     // The `go-mcp` step is the last backup step and is listed only for a `.mcp.json` that holds a

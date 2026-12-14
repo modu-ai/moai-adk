@@ -1140,3 +1140,263 @@ fn a_go_claude_md_is_stated_only_with_go_proof_and_without_the_go_folder() {
         "{l}"
     );
 }
+
+// ---- restore conflicts (SPEC-20261214-go-state-restore-conflict) ----
+
+/// The status line's cache of GitHub counts, below the Go state folder or the earlier one.
+const COUNTS: &str = "state/github/counts.json";
+/// The `.mcp.json` of the Go generation: the `go-mcp` step prints a command for it.
+const GO_MCP: &str =
+    "{\"mcpServers\":{\"moai\":{\"command\":\"moai\",\"args\":[\"mcp-server\"]}}}\n";
+
+/// `rel` under the Go state folder and under the earlier state folder.
+fn both_sides(rel: &str) -> (String, String) {
+    (
+        format!("{MOAI_DIR}/{rel}"),
+        format!("{EARLIER_PROJECT_DIR}/{rel}"),
+    )
+}
+
+/// The user's own file on both sides.
+fn write_conflict(fx: &GoFx, rel: &str) -> (String, String) {
+    let (go, earlier) = both_sides(rel);
+    fx.write(&go, "the Go copy\n");
+    fx.write(&earlier, "the newer copy\n");
+    (go, earlier)
+}
+
+/// The plan after the go-settings command of shape G ran: the go-state step decides the move.
+fn after_settings(fx: &GoFx) -> Value {
+    let first = fx.update_plan();
+    let cleaned = fx.apply_step(step_in(&first, 0, "go-settings"));
+    assert_eq!(cleaned["ok"], json!(true), "{cleaned}");
+    fx.update_plan()
+}
+
+/// The go-state step is held: `needs_decision`, no command.
+fn held_step(plan: &Value) -> &Value {
+    let state = step_in(plan, 0, "go-state");
+    assert_eq!(state["state"], "needs_decision", "{state}");
+    assert_eq!(state["apply"], Value::Null, "{state}");
+    state
+}
+
+/// The restore row of the Go file `rel` in a `go-state-plan` result.
+fn restore_row<'a>(plan: &'a Value, rel: &str) -> &'a Value {
+    let to = format!("{MOAI_DIR}/{rel}");
+    plan["restores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["to"] == to.as_str())
+        .unwrap_or_else(|| panic!("no restore row for {to}: {plan}"))
+}
+
+/// AC-1 (REQ-1, REQ-2): no command while a file is on both sides, both paths named, the apply
+/// still refused with nothing written, and the command back once the Go copy is moved away.
+#[test]
+fn restore_conflict_holds_the_step_until_one_file_is_moved_away() {
+    let fx = shape_g();
+    let (go, earlier) = write_conflict(&fx, "state/notes/mine.txt");
+    let plan = after_settings(&fx);
+    let state = held_step(&plan);
+    let pair = format!("{go} (blocked by {earlier})");
+    let reason = state["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("1 file(s)") && reason.contains(&pair) && reason.contains("move"),
+        "{reason}"
+    );
+    let warnings = state["preview"]["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&json!(reason)), "{state}");
+
+    let before = project_nodes(&fx);
+    let refused = fx.apply(state["plan_digest"].as_str().unwrap());
+    assert_eq!(refused["ok"], json!(false), "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("restore conflict"),
+        "{refused}"
+    );
+    assert_eq!(project_nodes(&fx), before, "a refused apply writes nothing");
+
+    fs::rename(fx.root.join(&go), fx.root.join("moved-away.txt")).unwrap();
+    let next = fx.update_plan();
+    let state = step_in(&next, 0, "go-state");
+    let moved = fx.apply_step(state);
+    assert_eq!(moved["ok"], json!(true), "{moved}");
+}
+
+/// AC-1 (REQ-2): the reason names every row up to 20; with 21 it says the number and names 20.
+#[test]
+fn restore_conflict_reason_names_at_most_twenty_files() {
+    let fx = shape_g();
+    for n in 0..20 {
+        write_conflict(&fx, &format!("state/notes/f{n:02}.txt"));
+    }
+    let plan = after_settings(&fx);
+    let reason = held_step(&plan)["reason"].as_str().unwrap();
+    assert!(reason.starts_with("20 file(s)"), "{reason}");
+    assert_eq!(reason.matches("(blocked by ").count(), 20, "{reason}");
+    assert!(!reason.contains("are named"), "{reason}");
+
+    write_conflict(&fx, "state/notes/f20.txt");
+    let plan = fx.update_plan();
+    let reason = held_step(&plan)["reason"].as_str().unwrap();
+    assert!(reason.starts_with("21 file(s)"), "{reason}");
+    assert_eq!(reason.matches("(blocked by ").count(), 20, "{reason}");
+    assert!(
+        reason.contains("the first 20 are named") && !reason.contains("f20.txt"),
+        "{reason}"
+    );
+}
+
+/// AC-2 (REQ-1, REQ-2): a linked path component gives the same hold, and the link is named.
+#[test]
+fn restore_conflict_names_a_linked_path_component() {
+    let fx = shape_g();
+    let (go, _) = both_sides("state/notes/mine.txt");
+    let (_, link) = both_sides("state/notes");
+    fx.write(&go, "the Go copy\n");
+    fx.write("elsewhere/other.txt", "x\n");
+    fx.link(&link, "../../elsewhere");
+    let plan = after_settings(&fx);
+    let state = held_step(&plan);
+    let pair = format!("{go} (blocked by the link {link})");
+    let reason = state["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("1 file(s)") && reason.contains(&pair),
+        "{reason}"
+    );
+    let warnings = state["preview"]["warnings"].as_array().unwrap();
+    assert!(warnings.contains(&json!(reason)), "{state}");
+}
+
+/// AC-3 (REQ-1): the preview with the local settings pick prints no command either.
+#[test]
+fn restore_conflict_holds_the_picked_command_too() {
+    let fx = shape_g();
+    fx.write(LOCAL, LOCAL_WITH_GO_REFS);
+    let (go, earlier) = write_conflict(&fx, "state/notes/mine.txt");
+    let plan = after_settings(&fx);
+    let state = held_step(&plan);
+    assert_eq!(
+        state["preview"]["local_references"]["picked"],
+        json!(true),
+        "the picked preview is the one shown: {state}"
+    );
+    let reason = state["reason"].as_str().unwrap();
+    assert!(
+        reason.contains(&format!("{go} (blocked by {earlier})")),
+        "{reason}"
+    );
+    assert_eq!(
+        step_in(&plan, 1, "generation")["state"],
+        "blocked",
+        "{plan}"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join(LOCAL)).unwrap(),
+        LOCAL_WITH_GO_REFS
+    );
+}
+
+/// AC-4 (REQ-3): while held, the later backup commands are withheld and every install step
+/// waits.
+#[test]
+fn restore_conflict_withholds_the_later_commands() {
+    let fx = shape_g();
+    write_conflict(&fx, "state/notes/mine.txt");
+    fx.write(".mcp.json", GO_MCP);
+    let plan = after_settings(&fx);
+    held_step(&plan);
+    let residue = step_in(&plan, 0, "go-residue");
+    // There is a proven file and a retire digest: the commands are withheld, not absent.
+    assert!(
+        residue["preview"]["bundles"]["proven"].as_u64().unwrap() > 0,
+        "{residue}"
+    );
+    assert_eq!(residue["apply"], Value::Null, "{residue}");
+    let mcp = step_in(&plan, 0, "go-mcp");
+    assert!(mcp["plan_digest"].is_string(), "{mcp}");
+    assert_eq!(mcp["apply"], Value::Null, "{mcp}");
+    for name in [
+        "profile",
+        "generation",
+        "claude-settings",
+        "hooks",
+        "github",
+    ] {
+        assert_eq!(step_in(&plan, 1, name)["state"], "blocked", "{plan}");
+    }
+    let leftovers = plan["leftovers"].as_array().unwrap();
+    assert!(
+        leftovers.iter().all(|l| l.get("action").is_none()),
+        "{plan}"
+    );
+}
+
+/// AC-5 (REQ-5): the reported case. The newer counts cache is kept, the Go copy stays in the
+/// backup, and the printed command succeeds.
+#[test]
+fn restore_conflict_skips_the_counts_cache_the_status_line_wrote_again() {
+    let fx = shape_g();
+    let (go, earlier) = write_conflict(&fx, COUNTS);
+    fx.write(&go, "{\"open_issues\":1}\n");
+    fx.write(&earlier, "{\"open_issues\":2}\n");
+    let plan = after_settings(&fx);
+    let state = step_in(&plan, 0, "go-state");
+    let row = restore_row(&state["preview"], COUNTS);
+    assert_eq!(row["action"], "skipped_existing", "{row}");
+    let why = row["reason"].as_str().unwrap();
+    assert!(
+        why.contains("newer file") && why.contains(&earlier) && why.contains("backup"),
+        "{why}"
+    );
+    let moved = fx.apply_step(state);
+    assert_eq!(moved["ok"], json!(true), "{moved}");
+    assert_eq!(
+        fs::read_to_string(fx.root.join(&go)).unwrap(),
+        "{\"open_issues\":2}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fx.root.join(GO_BACKUP).join(COUNTS)).unwrap(),
+        "{\"open_issues\":1}\n"
+    );
+}
+
+/// AC-5 (REQ-6): a tracked Go copy, a blocking path that is no regular file, a link and any
+/// other file name keep the conflict.
+#[test]
+fn restore_conflict_skips_only_an_untracked_counts_cache_met_by_a_plain_file() {
+    let counts = |prepare: &dyn Fn(&GoFx, &str, &str), rel: &str| -> String {
+        let fx = shape_g();
+        let (go, earlier) = both_sides(rel);
+        fx.write(&go, "{\"open_issues\":1}\n");
+        prepare(&fx, &go, &earlier);
+        let plan = after_settings(&fx);
+        held_step(&plan);
+        restore_row(&fx.plan(), rel)["action"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let tracked = |fx: &GoFx, go: &str, earlier: &str| {
+        fx.write(earlier, "{}\n");
+        git(fx, &["init", "-q", "-b", "main"]);
+        git(fx, &["add", "-f", go]);
+    };
+    assert_eq!(counts(&tracked, COUNTS), "conflict");
+    let folder = |fx: &GoFx, _: &str, earlier: &str| {
+        fs::create_dir_all(fx.root.join(earlier)).unwrap();
+    };
+    assert_eq!(counts(&folder, COUNTS), "conflict");
+    let link = |fx: &GoFx, _: &str, earlier: &str| {
+        fx.write("elsewhere.json", "{}\n");
+        fx.link(earlier, "../../../elsewhere.json");
+    };
+    assert_eq!(counts(&link, COUNTS), "conflict_link");
+    let plain = |fx: &GoFx, _: &str, earlier: &str| fx.write(earlier, "{}\n");
+    assert_eq!(counts(&plain, "state/github/other.json"), "conflict");
+}

@@ -384,6 +384,10 @@ pub fn render(
     out.push_str(&parts.join(if painter.unicode { " · " } else { " | " }));
     out.push('\n');
 
+    // A `go-state-plan` with a restore conflict has no next line: its apply would refuse
+    // (SPEC-20261214-go-state-restore-conflict REQ-4).
+    let apply_command =
+        apply_command.filter(|_| !crate::go_state::previews_restore_conflict(&result["restores"]));
     if let (Some(cmd), Some(digest)) = (apply_command, result.get("plan_digest").and_then(text)) {
         // The digest is copied as it is, so it is never cut: it gets a line of its own, the
         // only line that may run past a narrow terminal.
@@ -623,6 +627,32 @@ ACTION   PATH              NOTE
         assert!(ascii.is_ascii() && !ascii.contains('\x1b'), "{ascii}");
         // A missing apply command means no next line.
         assert!(!render("go_state.plan", &result, &utf8(), 80, None).contains("next:"));
+    }
+
+    /// SPEC-20261214-go-state-restore-conflict AC-6 (REQ-4): the apply refuses a plan with a
+    /// `conflict*` restore row, so no next line names it.
+    #[test]
+    fn restore_conflict_prints_no_apply_line() {
+        let text = |action: &str| {
+            let plan = json!({"project": "/work/demo", "plan_digest": "sha256:abc", "restores": [
+                {"from": ".moai-backup/specs/a.md", "to": ".moai/specs/a.md", "action": "copy"},
+                {"from": ".moai-backup/specs/b.md", "to": ".moai/specs/b.md", "action": action}]});
+            render("go_state.plan", &plan, &plain(), 80, Some("go-state-apply"))
+        };
+        for action in ["conflict", "conflict_link"] {
+            let out = text(action);
+            assert!(
+                !out.contains("go-state-apply") && !out.contains("--plan-digest"),
+                "{out}"
+            );
+        }
+        for action in ["copy", "skipped_existing"] {
+            let out = text(action);
+            assert!(
+                out.contains("moai go-state-apply") && out.contains("--plan-digest sha256:abc"),
+                "{out}"
+            );
+        }
     }
 
     #[test]
