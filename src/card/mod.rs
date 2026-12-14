@@ -63,6 +63,7 @@ pub mod rescue;
 pub mod resume_pick;
 pub mod review_brief;
 pub mod roles;
+pub mod self_pull;
 pub mod similar;
 pub mod spec_link;
 pub mod split;

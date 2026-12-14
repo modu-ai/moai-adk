@@ -2325,6 +2325,10 @@ mod card_floor_walk {
             "the leftovers line of a hand-back note",
         ),
         ("resume_pick.rs", "reads which card a session resumes"),
+        (
+            "self_pull.rs",
+            "reads the offers made to a session for card next; writes nothing",
+        ),
         ("similar.rs", "finds similar cards; advice"),
         (
             "split.rs",

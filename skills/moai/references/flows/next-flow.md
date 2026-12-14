@@ -30,7 +30,7 @@ NeXT means New · engineering · eXperience · Together: people and agents build
 - The lane reads the leader's session id with `moai session-register --show --name leader` and addresses exactly that session; it never sends to a row picked by the name `leader`, because another project's session can carry that name. The lane matches that id to a row of the host's session list; with no matching row it sends nothing.
 - Without a registered leader, a live lease or a cross-session channel, or when the send is refused or held, the lane writes the ledger note only; the leader's ledger watch picks the note up. One message per finished card, no retry loop. `LANE-DONE` is the lane's last line, after the message when one is sent.
 - The message is a notice, not proof: the ledger decides.
-- A lane never sends `/clear` to itself, and never takes its next card on its own while a leader is registered.
+- A lane never sends `/clear` to itself; after a hand-back it takes its next card on its own, inside the work cap.
 - No `moai` command sends this message yet: `moai host-wake` addresses a session by name, which the address rule forbids, so a lane uses the host's own message tool (SPEC-20261122-session-messages).
 - Every other message and the channel order: `flows/team-messages`; round pace and clearing a lane: `internal/loop`.
 
