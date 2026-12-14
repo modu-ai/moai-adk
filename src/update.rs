@@ -5341,10 +5341,13 @@ mod user_layer_tests {
             text.contains("  earlier link: kept /home/u/state/bin/moai: it is a regular file; left as it is\n"),
             "{text}"
         );
-        assert!(
-            text.contains("put /home/u/state/path first on PATH (this command does not edit PATH)"),
-            "{text}"
+        // The folder is shown with the platform separator (`state\path` on Windows).
+        let folder = Path::new("/home/u/state").join("path");
+        let guidance = format!(
+            "    if the shell finds it first, put {} first on PATH (this command does not edit PATH)\n",
+            folder.display()
         );
+        assert!(text.contains(&guidance), "{text}");
         // A stale link counts as a write; a kept one does not.
         layer.bin_names.state = "unchanged";
         layer.bin_names.earlier_link = Some(link("stale", None));
