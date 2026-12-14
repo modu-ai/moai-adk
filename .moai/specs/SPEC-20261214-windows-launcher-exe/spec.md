@@ -43,7 +43,7 @@ Windows 사용자는 설치한 상태 그대로 `project-update-plan`을 다시 
 ## Scope
 
 - write: `src/go_settings_clean.rs`
-- write: `tests/go_settings_cli.rs`
+- write: `tests/go_settings_windows_cli.rs`
 - write: `.moai/specs/SPEC-20261214-windows-launcher-exe`
 - read-only: `install/install.ps1`
 - read-only: `src/bin_names.rs`
@@ -53,7 +53,7 @@ Windows 사용자는 설치한 상태 그대로 `project-update-plan`을 다시 
 
 1. 런처 파일 이름에 플랫폼 접미사(`std::env::consts::EXE_SUFFIX`)를 붙여요. 상태줄 표기는 그대로 둬요.
 2. "설치 스크립트가 만든 복사본" 판정 함수를 더해요. `path` 쪽이 일반 파일이고, 상태 폴더의 `versions/*/bin/` 안 같은 이름의 일반 파일과 바이트가 같을 때만 참이에요. Windows에서만 실행 조건에 더해요. 판정 함수 자체는 모든 플랫폼에서 테스트해요.
-3. `cfg(windows)` 통합 테스트를 더해요: 빌드한 `moai.exe`를 버전 폴더와 `path`에 복사하면 plan이 `replace`예요. 이 테스트는 Windows 러너에서만 돌아요.
+3. `tests/go_settings_windows_cli.rs`에 `cfg(windows)` 통합 테스트를 더해요: 빌드한 `moai.exe`를 버전 폴더와 `path`에 복사하면 plan이 `replace`예요. 이 테스트는 Windows 러너에서만 돌아요.
 4. 판정 함수의 가드를 지우면 실패하는 테스트를 확인해요(뮤턴트).
 
 ## Risks
@@ -74,3 +74,14 @@ Windows 사용자는 설치한 상태 그대로 `project-update-plan`을 다시 
 | D-1 | Windows에서는 버전 바이너리와 바이트가 같은 `path\moai.exe` 복사본도 실행해요 (선택지: (a) 바이트가 같은 복사본만 / (b) 이름이 맞는 모든 파일 / (c) 지금처럼 링크만). 기본값: (a) | 설치 스크립트가 자기 복사본을 알아보는 기준과 같아요. (b)는 사용자의 파일이나 Go 실행 파일을 실행할 수 있고, (c)는 고쳐지지 않아요 | 커밋을 되돌려요 |
 | D-2 | 상태줄 명령 표기는 바꾸지 않아요 | 보고에서 Git Bash가 `.exe`를 붙여 실행했어요 | 표기에 접미사를 붙여요 |
 | D-3 | `SPEC-20261129-retire-moai-cli-name`의 REQ-12 중 "링크일 때만 실행"을 Windows에서만 대체해요 | Windows 설치는 링크를 만들지 않아요 | D-1을 되돌리면 REQ-12가 그대로예요 |
+
+## Result
+
+지금까지 측정한 내용이에요.
+
+- 바뀐 것: `src/go_settings_clean.rs`(찾는 런처 파일에 플랫폼 실행 파일 접미사를 붙임, Windows에서만 `versions/<v>/bin` 파일과 바이트가 같은 설치 스크립트 복사본을 받아들임, `held` 메시지에 찾아본 파일 이름을 적음), 새 파일 `tests/go_settings_windows_cli.rs`.
+- 테스트 파일을 옮기기 전에 macOS에서 실행: lib 테스트 `test(/go_settings_clean/)` 13개 통과(그중 2개는 스텁을 상대로 먼저 실패), `--test go_settings_cli` 36개 통과, 호스트 clippy `-D warnings` 문제 없음.
+- 가드 뮤턴트: 복사본 판정을 앞에서 `return true`로 바꾸자 `installer_copy` 테스트 4개 중 3개가 실패(exit 100). 원래대로 되돌렸어요.
+- 598158d2b1에서 처음 실행한 `moai check affected`: `clippy=0`, `windows_clippy=0`, 테스트는 게이트 스캔 하나(`windows_unix_gate_scan`: Unix 공용 픽스처가 Windows에서 컴파일하는 파일에서 도달 가능해짐)에서 실패했고, Windows 케이스를 별도 파일로 옮겨 수정했어요.
+- not_run: Windows에서의 실행 전부(Windows 테스트 포함). 마지막 카드 체크 결과는 여기가 아니라 카드의 READY 노트에 적어요.
+- 관찰만 하고 테스트하거나 바꾸지 않은 것: `src/ops/go_settings_plan.rs`는 홈 폴더를 `HOME`에서만 읽어요.
