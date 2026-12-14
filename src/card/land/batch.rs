@@ -2509,18 +2509,24 @@ mod tests {
     /// unset. The names are the test's own, so no other test reads them.
     #[test]
     fn land_check_env_the_guard_hides_and_puts_back() {
-        const SET: &str = "MOAI_TEST_ENV_HIDDEN_SET_C1097";
-        const UNSET: &str = "MOAI_TEST_ENV_HIDDEN_UNSET_C1097";
-        std::env::set_var(SET, "caller");
-        std::env::remove_var(UNSET);
+        // The constant names are long on purpose: the release scan reads every word-match of a
+        // constant that holds a test-switch spelling, so a short name such as `SET` would match the
+        // SQL `UPDATE ... SET` lines of this crate.
+        const HIDDEN_SET_VAR: &str = "MOAI_TEST_ENV_HIDDEN_SET_C1097";
+        const HIDDEN_UNSET_VAR: &str = "MOAI_TEST_ENV_HIDDEN_UNSET_C1097";
+        std::env::set_var(HIDDEN_SET_VAR, "caller");
+        std::env::remove_var(HIDDEN_UNSET_VAR);
         {
-            let _hidden = EnvHidden::of(&[SET, UNSET]);
-            assert!(std::env::var_os(SET).is_none(), "the guard kept it");
-            assert!(std::env::var_os(UNSET).is_none());
+            let _hidden = EnvHidden::of(&[HIDDEN_SET_VAR, HIDDEN_UNSET_VAR]);
+            assert!(
+                std::env::var_os(HIDDEN_SET_VAR).is_none(),
+                "the guard kept it"
+            );
+            assert!(std::env::var_os(HIDDEN_UNSET_VAR).is_none());
         }
-        assert_eq!(std::env::var(SET).as_deref(), Ok("caller"));
-        assert!(std::env::var_os(UNSET).is_none());
-        std::env::remove_var(SET);
+        assert_eq!(std::env::var(HIDDEN_SET_VAR).as_deref(), Ok("caller"));
+        assert!(std::env::var_os(HIDDEN_UNSET_VAR).is_none());
+        std::env::remove_var(HIDDEN_SET_VAR);
     }
 
     /// REQ-1: the world folder is a folder of the primary checkout's `target/`, and the variable
