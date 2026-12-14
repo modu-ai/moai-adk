@@ -95,4 +95,30 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅 질�
 
 ## Result
 
-(to be filled at the end of the card)
+Head `dfa9078a98` (change) with the approval at `51ddd64385`. State when this was written: AC-1, AC-2, AC-3 and AC-5 are met; AC-4 is not_run until the release that carries `cache-warm.yml` reaches `main`.
+
+Changed: `.github/workflows/cache-warm.yml` (new: a Linux job, a Windows job and a read-only `summary` job); the `Dependency cache` step of `land-gate.yml`, `candidate.yml`, `candidate-os.yml` and `candidate-target.yml` (only `shared-key: moai-gate-${{ runner.os }}` and the comment above it; `save-if: false` stays); `tests/card/github_workflow_rules.rs` (five `cache_warm_*` tests and the new rule set); `tests/card/release_ci_v4.rs` (the file list and `triggers_cache_warm_starts_on_a_main_or_warm_push_or_by_hand`).
+
+Checks run:
+- `cargo nextest run --offline --locked --test card -E 'test(github_workflow_rules) or test(cache_warm_) or test(release_ci_v4) or test(triggers_)'`: exit 0, 98 passed. `actionlint` over all 10 workflows: exit 0.
+- Card check on GitHub, run 49249980757: `result=PASS`, 208 targets, `runner=actions-linux`.
+- Guard mutants: six, each makes its test fail with exit 100 (listed in the READY note).
+
+AC-1 (run ids): push of `warm/c1099` at `dfa9078a98` is run 49250650598. Both jobs logged `No cache found.` and saved `v0-rust-moai-gate-Linux-Linux-x64-eb296fae-6bc0b443` (103 706 265 B) and `v0-rust-moai-gate-Windows-Windows_NT-x64-10967d50-6bc0b443` (110 071 375 B); `gh cache list --ref refs/heads/warm/c1099` shows both. The second push of the same tree (empty commit `4c023c9219`) is run 49252882966: both jobs logged the same `Cache Key`, restored a cache of the same size (99 MB and 105 MB), and the step times fell:
+
+| step | cold run 49250650598 | warm run 49252882966 |
+| --- | --- | --- |
+| windows build moai | 142 s | 101 s |
+| windows test binaries | 333 s | 274 s |
+| windows clippy | 182 s | 141 s |
+| linux build moai | 55 s | 52 s |
+| linux test binaries | 186 s | 202 s |
+| linux clippy | 119 s | 129 s |
+
+The gain is on Windows (about 40 s on the build step, about 100 s over the three steps); on Linux it is within the run-to-run noise, because the restored cache holds the dependencies and the workspace crate is compiled again either way.
+
+AC-2: the restoring card check (run 49249980757) logged `Restore Key: v0-rust-moai-gate-Linux-Linux-x64-eb296fae` and `Cache Key: …-eb296fae-6bc0b443`, the same as `cache-warm`. It logged `No cache found.` as expected, because a `candidate/**` branch cannot read the cache of `warm/c1099`; only a cache saved on `main` is read by it.
+
+AC-4 (not_run): after the release carries `cache-warm.yml` into `main`, run `gh cache list --ref refs/heads/main` and read the build-step times of the next `land gate` run.
+
+Unchecked: no Linux or Windows run of a restoring gate with a hit has happened yet (only the warm jobs have read their own cache); the measured Windows gain is one pair of runs.
