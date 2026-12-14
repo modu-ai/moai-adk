@@ -98,3 +98,25 @@ approval: {by: user, at: 2026-12-14, basis: "리더 USER-DECISION 노트 15182(1
 3. `card adopt` 의 같은 레인 증거를 넓혀요.
 4. 안내와 도움말을 고쳐요.
 5. 위험 경로 실행과 가드 뮤턴트를 READY 에 남겨요.
+
+## Result
+
+코드 커밋은 `dfe2a25b20`(부재 증거로 리더 해제)과 `a4273d49a1`(호스트 프로세스나 `--resume` 으로 `card adopt`, 더 엄격한 부재 증거, `agent.md` 문장, CLI 도움말)이에요. 아래 테스트는 `a4273d49a1` 내용의 최종 트리에서 heavy slot 안에서 `--locked --offline` 로 돌렸고 모두 exit 0 이에요.
+
+- AC-1: met — `gone_holder_` 14 passed (AC-1..3 을 함께 실행)
+- AC-2: met — 같은 `gone_holder_` 실행
+- AC-3: met — 같은 `gone_holder_` 실행
+- AC-4: met — 1 passed
+- AC-5: met — 2 passed
+- AC-6: met — 7 passed
+- AC-7: met — 3 passed
+- AC-8: met — 네 모듈 119 passed
+- AC-9: met — 1 passed
+
+- 그 밖의 검사: `cargo fmt --all` 변경 없음, `cargo clippy --all-targets -D warnings` 통과. 새 가드 테스트는 가드를 빼면 모두 실패(exit 100)했어요. adopt 와 안내·도움말 부분은 구현 전 실패 실행이 없어 가드 뮤턴트로 대신해요.
+- not_run: `--lib early_reclaim`, `--lib ledger::adopt`, 스킬 구조·스캔 테스트, source-manifest 와 도움말 골든 테스트, `moai check affected`, Linux, Windows. GitHub 카드 체크는 이 글 뒤에 돌고 결과는 READY 노트에 남겨요.
+- 관찰하지 못한 것: `/clear` 뒤 같은 pid 유지, Linux 의 프로세스 시작 시각 형식.
+- SPEC 문장보다 더 정한 것: 등록 항목이 없는 재개 세션은 레인 이름으로 세션 id 를 남겨요. 호스트 세션 폴더의 `*.json` 하나라도 읽을 수 없으면 부재 해제와 프로세스 증거가 모두 거절돼요. 장부의 빈 최신 기록 뒤에 옛 `host_process` 기록이 있어도 부재 해제는 거절해요.
+- 2026-12-14 이 머신에서 본 것: 재개한 레인의 호스트 세션 기록은 새 세션 id 를 담고 명령줄은 옛 id 를 이어요(기록 `ec0d5639`, `--resume 64390af8`). 그래서 12-14 재현은 `--resume` 증거가 맡아요.
+- 남은 일: 설치된 moai 를 다시 빌드해야 적용돼요. 세션 `64390af8` 이 가진 review 카드 여섯 장은 그때까지 그대로예요.
+- 알려진 빈틈(파일이 범위 밖이라 고치지 않음): 커밋 안 된 변경 때문에 부재 해제가 거절되면 안내가 여전히 `card rescue` 를 권하는데, rescue 는 임대가 살아 있는 이런 보유자를 거절해요. 또 `--resume <보유자>` 를 담은 프롬프트 인자는 `ps` 출력에서 옵션과 구별할 수 없어요.
