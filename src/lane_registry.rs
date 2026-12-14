@@ -1012,23 +1012,70 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         }
         answer
     };
+    // SPEC-20261214-lane-evict-detect REQ-1 to REQ-7: a lane carries `host_session`, whether the
+    // host's own session folder lists a running process of the session its entry records. The
+    // folder is the one the entry recorded, else the caller's. `absent` also carries `hint` and
+    // prints it; the status and basis of the answer are not touched.
+    let attach_host = |mut answer: Value| -> Value {
+        if answer["status"] == "lane" {
+            let state = entry_session_of(&dir, name).map_or(
+                crate::host_wake::HostSession::Unknown,
+                |(session, recorded)| {
+                    let folder = recorded
+                        .or_else(caller_config_dir)
+                        .map(std::path::PathBuf::from);
+                    folder.map_or(crate::host_wake::HostSession::Unknown, |folder| {
+                        crate::host_wake::host_session_state(&folder, &session)
+                    })
+                },
+            );
+            answer["host_session"] = json!(state.word());
+            if state == crate::host_wake::HostSession::Absent {
+                let hint = format!(
+                    "{name}의 레지스트리 임대는 살아 있지만 호스트에 그 세션의 프로세스가 없어요. 그 레인의 창에 아무 입력이나 주면 깨어나요"
+                );
+                eprintln!("moai: {hint}");
+                answer["hint"] = json!(hint);
+            }
+        }
+        answer
+    };
     let lock_error = match crate::session::live_lock_held(&dir.join(format!("{name}.live"))) {
         Ok(true) => {
-            return attach_mismatch(json!({"status": "lane", "name": name, "basis": "live_lock"}))
+            return attach_host(attach_mismatch(
+                json!({"status": "lane", "name": name, "basis": "live_lock"}),
+            ))
         }
         Ok(false) => None,
         Err(e) => Some(e),
     };
     match is_live(&dir, name, now) {
-        Ok(true) => {
-            attach_mismatch(json!({"status": "lane", "name": name, "basis": "registry_lease"}))
-        }
+        Ok(true) => attach_host(attach_mismatch(
+            json!({"status": "lane", "name": name, "basis": "registry_lease"}),
+        )),
         Ok(false) => not_lane(lock_error.unwrap_or_else(|| {
             "no live lock of this name is held and no registry entry of it has a running lease"
                 .into()
         })),
         Err(e) => not_lane(e),
     }
+}
+
+/// The host session id and the recorded configuration folder of the entry of `name`, longest
+/// lease first (the tie-break [`entry_config_dir_of`] uses). `None` when no readable entry of
+/// the name records a session id (SPEC-20261214-lane-evict-detect REQ-2, REQ-5).
+fn entry_session_of(dir: &Path, name: &str) -> Option<(String, Option<String>)> {
+    let found = scan_by_name(dir, name).ok()?;
+    let best = found
+        .into_iter()
+        .filter(|item| item.entry.session.is_some())
+        .max_by_key(|item| item.entry.lease_until)?;
+    let session = best.entry.session.clone()?;
+    let recorded = fs::read_to_string(&best.file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| v["config_dir"].as_str().map(str::to_string));
+    Some((session, recorded))
 }
 
 /// The caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute), when this
