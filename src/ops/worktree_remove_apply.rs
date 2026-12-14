@@ -12,7 +12,8 @@ use std::path::PathBuf;
 /// `--force`; the branch stays) after re-checking it right before the removal, and runs
 /// `git worktree prune` once when at least one entry was removed. `--permission-reference`
 /// is the reference of the user's confirmation of the list; the leader runs this command
-/// on the user's own machine only after that confirmation.
+/// on the user's own machine only after that confirmation. A listed `node_modules` is read
+/// again and deleted, without following links, before the worktree goes.
 ///
 /// C-856 (SPEC-20261210-cleanup-pages REQ-2): `--cursor` takes the plan's `next_cursor` and
 /// bounds the recomputation to that page, so the apply examines the page the user confirmed
