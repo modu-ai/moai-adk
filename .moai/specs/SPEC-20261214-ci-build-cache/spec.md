@@ -64,6 +64,7 @@ approval: {by: user, at: 2026-12-14, basis: "사용자 선택(리더 채팅 질�
 - write: `.github/workflows/candidate-os.yml` (the `Dependency cache` step lines only)
 - write: `.github/workflows/candidate-target.yml` (the `Dependency cache` step lines only)
 - write: `tests/card/github_workflow_rules.rs`
+- write: `tests/card/release_ci_v4.rs` (the list of workflow files and the trigger rule of `cache-warm.yml`; added after the approval, the SPEC text is unchanged)
 - read-only: `.github/workflows/windows-check.yml`, `.github/workflows/release.yml`, `.github/workflows/audit-gate.yml`, `tools/local_check.sh`
 - forbidden: any other line of the four gate workflows (the gate sharding work edits them), a `schedule` trigger, a secret, a push to `main`, a release, `CLAUDE.md`
 
