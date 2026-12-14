@@ -39,7 +39,6 @@ tests/generation_manifest_single_write.rs
 tests/generation_receipt_order.rs
 tests/generation_ref_slash.rs
 tests/git_env_scrub.rs
-tests/go_state_cli.rs
 tests/index_cli.rs
 tests/lane_handoff_cli.rs
 tests/parity_cli.rs

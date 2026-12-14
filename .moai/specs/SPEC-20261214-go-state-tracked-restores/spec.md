@@ -55,6 +55,7 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. git에 커
 - write: `src/migrate.rs`
 - write: `tests/go_state_cli.rs`
 - write: `tests/update_end_to_end_cli.rs`
+- write: `tests/fixtures/home_isolation/binary_without_home.txt`
 - read-only: `src/state_root.rs`, `src/home_state.rs`, `src/worktree_include.rs`, `src/project_update.rs`, `tests/go_state_classes_cli.rs`, `tests/go_state_digest_cli.rs`
 - forbidden: 설정 파일(`.md`가 아닌 것)의 자격 증명 검사 약화, 비밀 이름 파일 열기, 파일 삭제, 영수증 형식 변경, `src/go_residue*.rs`, 사용자 실제 HOME과 실제 프로젝트(테스트는 일회용 저장소), `CLAUDE.md`
 
@@ -92,6 +93,7 @@ Go 3.x 프로젝트를 v4로 옮기는 사람을 위한 것이에요. git에 커
 - `src/migrate.rs`: SPEC 문서용 `sensitive_document`를 더했어요. `sensitive_content`는 그대로예요.
 - `tests/go_state_cli.rs`: `tracked_restore_` 테스트를 더했어요.
 - `tests/update_end_to_end_cli.rs`: `tracked_restore_` 테스트 하나를 더하고, `shape_e` 픽스처는 `.moai/status_line.sh`를 커밋에서 뺐어요. 기존 단언은 바꾸지 않았어요.
+- `tests/fixtures/home_isolation/binary_without_home.txt`: 새 테스트가 임시 `HOME`을 지정해서 `tests/go_state_cli.rs` 줄을 지웠어요(`home_isolation_scan` 요구, 목록은 줄기만 해요). 그 파일의 기존 테스트는 전처럼 환경을 비운 채 실행돼요.
 
 확인
 
