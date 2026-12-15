@@ -912,42 +912,38 @@ fn bible_ac5_help_says_the_name_is_chosen_at_random() {
 /// line's place when the folder cannot be resolved and goes on, and a dry run prints the same
 /// plan — the resume pick and the configuration-folder line included — while making no folder,
 /// no file, no lock, and starting no host.
-/// Card C-938 (decision log 174, REQ-1): every launch shape — plain, `-l`, `-a`, both
-/// hosts — carries `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` in its host env list.
+/// Card C-1104 (decision log 342): every `glm` shape — plain, `-l`, `-a` — lists
+/// `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` in its host env list, and no `cc` shape does.
 #[test]
-fn every_launch_shape_passes_the_host_env() {
+fn only_glm_launch_shapes_list_the_host_env() {
     let f = Fixture::new("envproj");
-    for args in [
-        &["cc"][..],
-        &["glm"],
-        &["cc", "-l"],
-        &["glm", "-l"],
-        &["cc", "-a"],
-        &["glm", "-a"],
-    ] {
-        let (code, v, said) = f.dry(args);
-        assert_eq!(code, 0, "{args:?}: {said}");
-        assert!(
-            v["env_keys"]
-                .as_array()
-                .unwrap()
-                .contains(&serde_json::json!("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")),
-            "{args:?}: {}",
-            v["env_keys"]
-        );
+    for (host, passes) in [("cc", false), ("glm", true)] {
+        for flags in [&[][..], &["-l"], &["-a"]] {
+            let args = [&[host][..], flags].concat();
+            let (code, v, said) = f.dry(&args);
+            assert_eq!(code, 0, "{args:?}: {said}");
+            assert_eq!(
+                v["env_keys"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")),
+                passes,
+                "{args:?}: {}",
+                v["env_keys"]
+            );
+        }
     }
 }
 
-/// Card C-938 (REQ-1): a real launch overrides a value the caller's environment carries —
-/// the host process sees the launcher's `1`, not the caller's `0`.
-#[test]
-fn the_real_launch_overrides_the_callers_host_env_value() {
-    let f = Fixture::new("envoverproj");
+/// The value of the variable each started host process saw, for one real launch per shape.
+/// `caller` is what the launching environment carries; `None` removes it.
+fn host_env_seen(project: &str, host: &str, caller: Option<&str>) -> Vec<String> {
+    let f = Fixture::new(project);
     // The stub claude is rewritten for this test only: it records the one env value the
     // host process actually saw.
     let env_file = f.stub.path().join("host-env");
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS\" >> '{}'\nexit 0\n",
+        "#!/bin/sh\nprintf '%s\\n' \"${{CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS-unset}}\" >> '{}'\nexit 0\n",
         env_file.display()
     );
     let path = f.stub.path().join("claude");
@@ -956,16 +952,37 @@ fn the_real_launch_overrides_the_callers_host_env_value() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let mut cmd = f.command(&["cc"]);
-    cmd.env("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "0");
-    let out = cmd.output().unwrap();
-    assert!(out.status.success(), "{}", text(&out));
+    for flags in [&[][..], &["-l"], &["-a"]] {
+        let args = [&[host][..], flags].concat();
+        let mut cmd = f.command(&args);
+        match caller {
+            Some(value) => cmd.env("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", value),
+            None => cmd.env_remove("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"),
+        };
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", text(&out));
+    }
     let seen = fs::read_to_string(&env_file).unwrap();
-    assert_eq!(
-        seen.trim(),
-        "1",
-        "the launcher's 1 overrides the caller's 0"
-    );
+    seen.lines().map(str::to_string).collect()
+}
+
+/// Card C-1104: a real `cc` launch adds no value of its own.
+#[test]
+fn the_real_cc_launch_adds_no_host_env_value() {
+    assert_eq!(host_env_seen("envnoneproj", "cc", None), ["unset"; 3]);
+}
+
+/// Card C-1104: a real `cc` launch leaves the caller's own value untouched.
+#[test]
+fn the_real_cc_launch_keeps_the_callers_host_env_value() {
+    assert_eq!(host_env_seen("envkeepproj", "cc", Some("0")), ["0"; 3]);
+}
+
+/// Card C-938 (REQ-1), kept for `glm` by card C-1104: the launcher's `1` overrides the
+/// caller's `0`.
+#[test]
+fn the_real_glm_launch_overrides_the_callers_host_env_value() {
+    assert_eq!(host_env_seen("envoverproj", "glm", Some("0")), ["1"; 3]);
 }
 
 mod config_folder {
