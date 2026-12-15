@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261215-lane-foreground
 title: "Lane launches run long commands in the foreground"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
 branch: spec/lane-foreground-20261215
+approval: {by: user, at: 2026-12-15, basis: "카드 노트 15361(리더 대화에서 사용자가 승인을 골랐어요)과 결정 로그 357. digest는 리더가 spec show로 읽었고 작성 레인이 head d73af55fd86d659ed0e541a9df8ec03f12498cbf에서 같은 값을 확인하고 옮겨 적었어요.", digest: "sha256:03b5cee97824e7404e1dfdc384ea5e7a481ad2edb3986beae6db738fecf443ef"}
 ---
 
 # Lane launches run long commands in the foreground
@@ -27,6 +28,11 @@ branch: spec/lane-foreground-20261215
 - 리더의 랜딩 명령 안에서 도는 로컬 대체 검사(land gate가 답하지 않을 때)는 코드를 바꾸지 않아요.
 - 상태 표시줄은 `C-1103`의 몫이에요.
 - 지금 돌고 있는 레인은 다시 띄우지 않아요. 다음 실행부터 적용돼요.
+
+## Interview
+
+- Q1: 긴 명령의 진행이 화면에 안 보이는 문제를 어떤 기본값으로 풀까요 → A: 역할별 기본값대로 진행해요(결정 355).
+- Q2: 진행 표시는 무엇으로 할까요 → A: 둘 다 써요(결정 356).
 
 ## Requirements
 
