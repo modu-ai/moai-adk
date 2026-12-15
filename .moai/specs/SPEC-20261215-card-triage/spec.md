@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261215-card-triage
 title: "정리 안 된 카드 분류 제안 명령"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
+approval: {by: user, at: 2026-12-15, basis: "사용자 선택(리더 채팅, D-3 card stats가 제안한 카드만, D-5 릴리스 낱말+로컬 태그, 2026-12-15 12:13 KST; 리더 USER-DECISION 노트 15354, 결정 로그 353행)", digest: "sha256:bcfe703998520d70452ad0f615f3636c8555177d56de30fc69efdc062b949030"}
 ---
 
 # 정리 안 된 카드 분류 제안 명령
