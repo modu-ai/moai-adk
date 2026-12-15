@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261215-release-audit-fork-base
 title: "main 이 두 번째 부모로 합쳐진 뒤에도 릴리스 감사 요약이 만들어지고 게이트가 받게"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
+approval:
+  by: leader
+  at: 2026-12-15
+  basis: "사용자가 리더 채팅에서 \"승인 (권장)\"을 골랐어요(2026-12-15 11:35 KST, 결정 로그 348, USER-DECISION 노트 15346)"
+  digest: "sha256:63b9ab383879464efc388e442105bef886c65c4888af7afef162ec1df6cccd0f"
 ---
 
 # main 이 두 번째 부모로 합쳐진 뒤에도 릴리스 감사 요약이 만들어지고 게이트가 받게
@@ -11,6 +16,10 @@ created: 2026-12-15
 ## Intent
 
 릴리스 요약의 base 는 PR 의 merge base 인데, main 을 두 번째 부모로 합친 뒤에는 그 커밋이 head 의 first-parent 줄에 없어요. `release-audit-summary` 는 "first-parent line of --head does not pass through --base" 로 거절해요. v4.2650.1 PR #3246 에서 요약을 철회했어요. 실측(2026-12-15): `0096c948be..ed157135dd` 의 first-parent 커밋은 23개라, base 를 합친 커밋(`ed157135dd`)으로 옮기면 그 앞 22건의 랜딩이 요약에서 빠져요.
+
+## Interview
+
+- none: 카드 본문과 리더 지시로 정해져 사용자에게 따로 물은 선택이 없어요.
 
 ## Docs
 
