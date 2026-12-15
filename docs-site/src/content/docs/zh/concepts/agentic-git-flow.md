@@ -3,10 +3,27 @@ title: Agentic Git Flow
 description: 并行工作。落地一次。原则、角色、分支、一张卡片的流程，以及一次发行版如何离开这台机器。
 sidebar:
   order: 2
-source_blob: "793b3f2eae7b1ad4a2043b1d212cf188812bd50e"
+source_blob: "73fc4287a4a52588c439f7e22b88efe699693021"
 ---
 
 并行工作。落地一次。MoAI 的流程是 **Agentic Git Flow**，在产品自己的文件里叫 *NeXT-Flow*（`skills/moai/references/flows/next-flow.md`）；**NeXT**（New · engineering · eXperience · Together）同时也是**集成分支**的默认名字 — 每个完成的变更都汇入的唯一本地分支，名字由项目在 `.moai/project.yaml` 中设定。
+
+## 单人与团队
+
+NeXT-Flow 是一名开发者的流程：多个代理会话彼此隔离、并行工作。团队在它之上协作。
+
+| 层 | 工作 | 共享内容 |
+| --- | --- | --- |
+| 个人：NeXT-Flow | 卡片、工作树、落地到本地集成分支 | 不共享卡片台账 |
+| 团队：GitHub Flow 或 git-flow | 从该分支向 `main` 发起 pull request、人工审查、合并 | SPEC、代码、pull request 审查 |
+
+### 单人
+
+本页讲的就是单人工作时的流程：卡片、工作树、落地到本地集成分支。只有发布时才用到 GitHub。
+
+### 团队
+
+从你的集成分支向 `main` 发起 pull request（使用 git-flow 的团队向自己的集成分支发起），由人审查后合并。分支需要先在远程上，因此要打开默认关闭的 `remote_copy` 设置。团队共享 SPEC（`.moai/specs`）、代码和 pull request 审查；卡片台账是个人的本地工具，不共享。
 
 ## 原则
 
@@ -15,7 +32,7 @@ source_blob: "793b3f2eae7b1ad4a2043b1d212cf188812bd50e"
 - **不追 tip。** **tip**（分支当前指向的那个提交）会随着其他卡片落地而移动。通道不追随它：不合并新 tip，不 rebase，不重跑检查。落地者在落地时恰好处理一次移动过的 tip。
 - **先证据，后落地。** 一个修订版只在带着自己的检查结果 — 在该确切修订版上运行过的命令及其退出码 — 以及来自没有写过该变更的会话的通过**判定**（审查者记录下的判断）时才落地。落地命令自身会拒绝 SPEC 检查或卡片标准在其上不通过的 head。
 - **受保护的 tip。** git 的 `reference-transaction` 钩子运行 `moai card guard`，在默认的 `enforce` 下拒绝集成分支的其他一切变更 — 包括创建、移动、删除，以及重命名到它的名字上（`git branch -C` 不运行钩子，下一次落地会把它报告为 drift）。此时这个分支要么由落地命令移动，要么不动。还有别的工具或人也在这个分支上提交的项目，可以用 `moai card guard-mode` 启用 `warn` 或 `allow`（[守卫模式](/zh/setup/host-settings/)）。
-- **GitHub 不是台账。** 卡片、卡片的备注和预留都放在项目的本地台账里。GitHub 承载发行版、CI 和发布门禁，这条流程的其他任何东西都不承载。
+- **GitHub 不是台账。** 卡片、卡片的备注和预留都放在项目的本地台账里。GitHub 承载发行版、CI 和发布门禁，NeXT-Flow 本身的其他任何东西都不承载。团队的 pull request 是它之上的一层。
 
 ## 角色
 
@@ -63,7 +80,7 @@ flowchart TD
 
 ## 发布
 
-只有一次真实的发行版才会到达 GitHub。一个人推送一个分支 — `release/v{head}.{yearweek}.{n}`，从验证过的本地 tip 做出 — 这是唯一的发布分支形式。`{head}` 是世代号 `4`（被跟踪的 `HEADVER` 文件），`{yearweek}` 是推送当天 UTC 日期的 ISO 周，四位数字，`n` 从 0 开始数那一周的发行版。
+就 NeXT-Flow 本身而言，只有一次真实的发行版才会到达 GitHub。一个人推送一个分支 — `release/v{head}.{yearweek}.{n}`，从验证过的本地 tip 做出 — 这是唯一的发布分支形式。`{head}` 是世代号 `4`（被跟踪的 `HEADVER` 文件），`{yearweek}` 是推送当天 UTC 日期的 ISO 周，四位数字，`n` 从 0 开始数那一周的发行版。
 
 这一次推送是唯一的 CI 运行：计划、Linux、macOS 和 Windows 上的检查集、同样三个平台上的发行版构建，以及一个名为 `ci` 的汇总检查。发布工作流不发布任何东西，也不上传发行版资产；它把 v3 格式的归档和它们的 `checksums.txt` 保留为工作流产物。推送标签 `moai-adk-v{head}.{yearweek}.{n}` 和发布发行版是人的步骤。
 

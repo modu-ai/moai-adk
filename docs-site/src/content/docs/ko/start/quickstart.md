@@ -3,7 +3,7 @@ title: 빠른 시작
 description: 새로 설치한 뒤 첫 변경이 랜딩되기까지 — 세션을 시작하고, 카드 한 바퀴를 돌리고, 어떤 업데이트 명령이 무엇을 건드리는지 알아둔다.
 sidebar:
   order: 0
-source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
+source_blob: "26b45887aaa2a9b30e374fb526a801b6fd0d1a10"
 ---
 
 새로 설치한 뒤 첫 변경이 랜딩되기까지: 세션을 시작하고, 변경 하나를 카드로 한 바퀴 돌리고, 어떤 업데이트 명령이 무엇을 건드리는지 구별해 둔다.
@@ -51,6 +51,17 @@ moai card submit C-1 --generation 1
 ```
 
 [카드](/ko/workflow/cards/)가 이 명령들 사이의 카드 상태를 설명한다.
+
+## 혼자일 때와 팀일 때
+
+위의 한 바퀴가 NeXT-Flow이고, 격리된 병렬 에이전트 세션을 위한 개발자 한 사람의 흐름이다. 팀은 그 위에서 일한다.
+
+| 층 | 하는 일 | 공유하는 것 |
+| --- | --- | --- |
+| 개인: NeXT-Flow | 카드, 워크트리, 로컬 통합 브랜치 랜딩 | 카드 장부는 공유하지 않음 |
+| 팀: GitHub Flow 또는 git-flow | 그 브랜치에서 `main`으로 pull request, 사람의 리뷰, 머지 | SPEC, 코드, pull request 리뷰 |
+
+카드 장부는 공유하지 않는다. git-flow를 쓰는 팀은 팀의 통합 브랜치로 pull request를 열고, 열려면 기본으로 꺼져 있는 `remote_copy` 설정이 필요하다. [Agentic Git Flow](/ko/concepts/agentic-git-flow/)를 본다.
 
 ## 업데이트와 프로젝트
 

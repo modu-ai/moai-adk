@@ -3,7 +3,7 @@ title: 快速开始
 description: 从全新安装到第一个修改落地 — 启动一个会话，把一张卡片跑完一圈，并弄清每条更新命令各自改动什么。
 sidebar:
   order: 0
-source_blob: "672bc967f6749a6ba722b7359c6cbd9c7eab6410"
+source_blob: "26b45887aaa2a9b30e374fb526a801b6fd0d1a10"
 ---
 
 从全新安装到第一个修改落地：启动一个会话，让一个修改跟着一张卡片跑一圈，并弄清每条更新命令各自改动什么。
@@ -51,6 +51,17 @@ moai card submit C-1 --generation 1
 ```
 
 [卡片](/zh/workflow/cards/)解释这些命令之间的卡片状态。
+
+## 单人与团队
+
+上面这一圈就是 NeXT-Flow：一名开发者用于隔离的并行代理会话的流程。团队在它之上协作。
+
+| 层 | 工作 | 共享内容 |
+| --- | --- | --- |
+| 个人：NeXT-Flow | 卡片、工作树、落地到本地集成分支 | 不共享卡片台账 |
+| 团队：GitHub Flow 或 git-flow | 从该分支向 `main` 发起 pull request、人工审查、合并 | SPEC、代码、pull request 审查 |
+
+卡片台账不共享。使用 git-flow 的团队向自己的集成分支发起 pull request，发起它需要默认关闭的 `remote_copy` 设置。见 [Agentic Git Flow](/zh/concepts/agentic-git-flow/)。
 
 ## 更新与项目
 

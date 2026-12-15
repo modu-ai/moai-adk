@@ -83,9 +83,20 @@ The installers are tested against a temporary home folder and a local test relea
 - **One card, one session.** The SPEC is the design; the card and its notes are the state.
 - **No unobserved claims.** A check counts as passed only when its command ran and its output was read.
 - **Independent review.** A session other than the author reviews the exact head commit and records a verdict. A change lands only with its check results and a passing verdict.
-- **GitHub only for a release.** Pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`.
+- **GitHub only for a release, in NeXT-Flow itself.** NeXT-Flow's own pull requests and CI exist only for a release: one release branch `release/v{head}.{yearweek}.{n}`, one CI run that tests and builds on Linux, macOS and Windows, and one release pull request to `main`.
 
 The workflow text the host loads is in [skills/moai/](skills/moai/SKILL.md).
+
+## Alone or in a team
+
+NeXT-Flow is one developer's flow: parallel agent sessions, each isolated, landing on your local integration branch. A team works on top of it with GitHub Flow, or with its own git-flow.
+
+| Layer | Work | Shared |
+| --- | --- | --- |
+| Personal: NeXT-Flow | cards, worktrees, landing on the local integration branch | nothing of the card ledger |
+| Team: GitHub Flow or git-flow | a pull request from that branch to `main`, human review, merge | SPECs, code, pull request reviews |
+
+The card ledger is a local, personal tool and is not shared; a team shares SPECs (`.moai/specs`), code and pull request reviews. A team that uses git-flow opens the pull request to its own integration branch instead of `main`. Opening a pull request needs the branch on the remote, so turn on the `remote_copy` setting, which is off by default.
 
 ## Why MoAI ADK
 
@@ -94,7 +105,7 @@ Each point below is something the `moai` command or the skill does today; `moai 
 - **One skill, one workflow.** A single `moai` skill covers read, plan, run, verify, audit and sync inside Claude Code; the host loads only the part a request needs, and `moai index-build` builds the code map index the skill uses to find code.
 - **Verification you can check.** `moai check affected` picks the tests, scans, formatting and lint a change can break and runs them under one resource limit; a card records each command and its exit code, and a check that did not run is reported as `not_run`, never as passed.
 - **Review by someone else.** The session that wrote a change never reviews it; another session reviews the exact head and records the verdict, and the change lands once on the local integration branch.
-- **Local first.** Cards, notes and verdicts live in a local ledger (`moai card`), so work does not wait for a server; GitHub is used only for a release, and `moai card-import-plan` previews importing a repository's open issues as cards.
+- **Local first.** Cards, notes and verdicts live in a local ledger (`moai card`), so work does not wait for a server; NeXT-Flow itself uses GitHub only for a release, and `moai card-import-plan` previews importing a repository's open issues as cards.
 - **Preview, then apply, with a way back.** Commands that write files come in pairs: the `-plan` command writes nothing and prints a digest, the `-apply` command refuses to run without it; hook sets, state moves, instruction-file replacements and updates each have a `-revert` or a recovery command.
 - **Parallel work without collisions.** One card is held by one session in its own worktree, with a write scope that is checked before every write.
 - **Your language.** The conversation language is one of English, 한국어, 日本語 or 中文, chosen at install (a menu or `--language`) and asked again when a project's profile is set up; everything the commands print stays English.

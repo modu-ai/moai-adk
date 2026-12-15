@@ -39,6 +39,17 @@ Every change gets a card whose acceptance criteria judge it, every stage ends in
 
 Developers and teams who build software with Claude Code — or with z.ai GLM through the same launcher — and want every change to carry recorded verification and an independent review. If you use z.ai GLM, setup lives on [Keys and models](/setup/keys-and-models/).
 
+## Alone or in a team
+
+NeXT-Flow is one developer's flow for isolated parallel agent sessions; a team works on top of it.
+
+| Layer | Work | Shared |
+| --- | --- | --- |
+| Personal: NeXT-Flow | cards, worktrees, landing on the local integration branch | nothing of the card ledger |
+| Team: GitHub Flow or git-flow | a pull request from that branch to `main`, human review, merge | SPECs, code, pull request reviews |
+
+The card ledger is not shared. A git-flow team opens the pull request to its own integration branch, and opening it needs the `remote_copy` setting, off by default. See [Agentic Git Flow](/concepts/agentic-git-flow/).
+
 ## Where to go next
 
 - [Install](/start/install/) — get the `moai` binary on your machine and check the installation.

@@ -11,7 +11,7 @@ hero:
     - text: 工作原理
       link: /zh/concepts/how-it-works/
       variant: secondary
-source_blob: "4126b5eaf8f198e527a7f2808d49df1597ac64d2"
+source_blob: "10e322f47a9628bb1ab54c49ba3ac2b8c7d6db86"
 ---
 
 ![MoAI-ADK（Agentic Development Kit）：日落时分海岸边摩艾石像的像素画](../../../assets/moai-adk-og.jpg)
@@ -39,6 +39,17 @@ MoAI-ADK 通过一个共享的 `moai` 技能，在 Claude Code 内部把 **计�
 ## 适合谁
 
 用 Claude Code — 或通过同一个启动器用 z.ai GLM — 构建软件、并希望每个变更都带有记录在案的验证和一次独立审查的开发者和团队。如果你使用 z.ai GLM，设置在[密钥与模型](/zh/setup/keys-and-models/)。
+
+## 单人与团队
+
+NeXT-Flow 是一名开发者用于隔离的并行代理会话的流程，团队在它之上协作。
+
+| 层 | 工作 | 共享内容 |
+| --- | --- | --- |
+| 个人：NeXT-Flow | 卡片、工作树、落地到本地集成分支 | 不共享卡片台账 |
+| 团队：GitHub Flow 或 git-flow | 从该分支向 `main` 发起 pull request、人工审查、合并 | SPEC、代码、pull request 审查 |
+
+卡片台账不共享。使用 git-flow 的团队向自己的集成分支发起 pull request，发起它需要默认关闭的 `remote_copy` 设置。见 [Agentic Git Flow](/zh/concepts/agentic-git-flow/)。
 
 ## 接下来去哪
 
