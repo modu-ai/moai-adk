@@ -1033,9 +1033,7 @@ fn saved_note(host: &str, role: &str) -> &'static str {
     }
 }
 
-/// The notes of a launch that read `launcher.models` for `host`: a flat entry says so when it
-/// filled a value, and an old `leader` or `agent` entry says it is not read (one note each, key
-/// paths only; SPEC-20261124-launcher-retire-role-flags REQ-4 and REQ-5).
+/// The note of a launch that took a value from the flat entry: its key path only.
 fn flat_note(host: &str) -> &'static str {
     if host == "glm" {
         "model and effort not given on the command line come from launcher.models.glm (saved by moai update)"
@@ -1044,62 +1042,48 @@ fn flat_note(host: &str) -> &'static str {
     }
 }
 
-fn old_role_note(host: &str) -> &'static str {
-    if host == "glm" {
-        "launcher.models.glm.leader and launcher.models.glm.agent are not read: a launch takes the flat launcher.models.glm entry; save one with moai update"
-    } else {
-        "launcher.models.claude.leader and launcher.models.claude.agent are not read: a launch takes the flat launcher.models.claude entry; save one with moai update"
-    }
-}
-
-/// Fills the model and effort a person did not give. A launch (no role) takes them from the
-/// flat entry `moai update` saved under `launcher.models.<host>` of the user launcher settings
-/// file (`model` and `effort`), else from the defaults of its host
-/// (`model_effort_settings::launcher_default`, applied in [`claude_argv`]); an old `leader` or
-/// `agent` entry beside it is not read and adds one note (SPEC-20261124-launcher-retire-role-
-/// flags REQ-4, REQ-5, REQ-15). The legacy `session --role` request still takes the role row of
-/// the saved entry or of the default table (SPEC-20261119-launcher-reads-models, SPEC-20261121-
-/// model-defaults-one-table). The file is read at every call, so a rewritten file is used by the
-/// next launch; a saved entry outside the support table refuses the launch with key paths only.
-/// The glm host is Claude Code on z.ai: a saved id carries the `zai/` provider prefix, which the
-/// z.ai endpoint does not take, so the prefix is removed here (the alias mapping of the
-/// environment is unchanged). A flag the person gave stays, and only the other field is filled.
+/// Fills the model and effort a person did not give (SPEC-20261215-config-models REQ-1 to REQ-5).
+/// The role is `agent` for `-a`, the request's role for the legacy `session --role` path, and
+/// `leader` for `-l` and a launch without a role flag. The values come from that role's saved
+/// entry, else, for the leader, from the flat entry
+/// (`model_effort_settings::launch_choice`); with neither, a launch takes the leader defaults in
+/// [`claude_argv`] and the other forms take the role row of the default table. The file is read
+/// at every call, so a rewritten file is used by the next launch; a saved entry outside the
+/// support table refuses the launch with key paths only. The glm host is Claude Code on z.ai: a
+/// saved id carries the `zai/` provider prefix, which the z.ai endpoint does not take, so the
+/// prefix is removed here (the alias mapping of the environment is unchanged). A flag the person
+/// gave stays, and only the other field is filled.
 fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'static str>), String> {
     if !matches!(r.host.as_str(), "claude" | "glm") {
         return Ok((r.clone(), Vec::new()));
     }
-    // REQ-28: `-a` reads the agent row, like a role session; `-l` and a launch without a role
-    // flag read the flat entry as before.
     let agent_flag = r.role.is_none() && r.first_input.as_deref() == Some(FIRST_INPUT_AGENT);
-    let Some(role) = r.role.as_deref().or(agent_flag.then_some("agent")) else {
-        return apply_flat_choice(r);
-    };
+    let launched = r.role.is_none() && !agent_flag;
+    let role = r
+        .role
+        .as_deref()
+        .unwrap_or(if agent_flag { "agent" } else { "leader" });
     let saved = match user_launcher()? {
-        Some(launcher) => {
-            let unsupported = crate::model_effort_settings::unsupported_entries(&launcher)?;
-            if !unsupported.is_empty() {
-                return Err(format!(
-                    "saved model settings are not supported ({}): replace them with moai update",
-                    unsupported.join(", ")
-                ));
-            }
-            crate::model_effort_settings::saved_choice(&launcher, &r.host, role)
-        }
+        Some(launcher) => crate::model_effort_settings::launch_choice(&launcher, &r.host, role)?,
         None => None,
     };
-    let from_saved = saved.is_some();
-    let Some(choice) =
-        saved.or_else(|| crate::model_effort_settings::default_choice(&r.host, role))
-    else {
-        return Ok((r.clone(), Vec::new()));
+    let (choice, note) = match saved {
+        Some((choice, entry)) => {
+            let note = match entry {
+                crate::model_effort_settings::SavedEntry::Role => saved_note(&r.host, role),
+                crate::model_effort_settings::SavedEntry::Flat => flat_note(&r.host),
+            };
+            (choice, Some(note))
+        }
+        // [`claude_argv`] applies the leader defaults of a launch.
+        None if launched => return Ok((r.clone(), Vec::new())),
+        None => match crate::model_effort_settings::default_choice(&r.host, role) {
+            Some(choice) => (choice, None),
+            None => return Ok((r.clone(), Vec::new())),
+        },
     };
     let (filled, used) = fill_from(r, &choice);
-    let notes = if used && from_saved {
-        vec![saved_note(&r.host, role)]
-    } else {
-        Vec::new()
-    };
-    Ok((filled, notes))
+    Ok((filled, note.filter(|_| used).into_iter().collect()))
 }
 
 /// `r` with the model and effort it lacks taken from `choice`; whether a value was taken.
@@ -1123,26 +1107,6 @@ fn fill_from(
         used = true;
     }
     (filled, used)
-}
-
-/// The launch path of [`apply_saved_choice`]: the flat `launcher.models.<host>` entry.
-fn apply_flat_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'static str>), String> {
-    let Some(launcher) = user_launcher()? else {
-        return Ok((r.clone(), Vec::new()));
-    };
-    let read = crate::model_effort_settings::flat_for_launch(&launcher, &r.host)?;
-    let mut notes = Vec::new();
-    if read.old_role_entries {
-        notes.push(old_role_note(&r.host));
-    }
-    let Some(choice) = read.choice else {
-        return Ok((r.clone(), notes));
-    };
-    let (filled, used) = fill_from(r, &choice);
-    if used {
-        notes.push(flat_note(&r.host));
-    }
-    Ok((filled, notes))
 }
 
 /// Composes the host command without running it. Returns
@@ -1190,7 +1154,7 @@ fn compose_resolved(
             notes.push("a resumed conversation takes no first input: the role mode is already in the conversation it continues");
         }
         if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
-            notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role, else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
+            notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role (a flat launcher.models entry serves the leader only), else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
         } else {
             notes.push(if ROLELESS_LAUNCHER_DEFAULTS {
             if r.host == "glm" {
