@@ -4,6 +4,7 @@ title: "핵심 규칙 보강: 한 번 쓰는 추상화 금지, 내가 만든 고
 status: draft
 revision: 1
 created: 2026-12-15
+approval: {by: user, at: 2026-12-15, basis: "leader chat selection 상한 6656으로 승인 (권장), USER-DECISION note 15424, decisions log 363", digest: "sha256:c4331c53a22ba3576df1bc82bb985a420d1fa8558baac3d6c54bb133314ba7d3"}
 ---
 
 # 핵심 규칙 보강: 한 번 쓰는 추상화 금지, 내가 만든 고아만 정리, 버그는 재현 테스트부터
@@ -64,4 +65,7 @@ created: 2026-12-15
 
 ## Result
 
-(구현 뒤에 채워요.)
+- `skills/moai/references/internal/core-rules.md`: 규칙 3·4·5에 문장을 하나씩 더했어요. 번호와 기존 문장은 그대로고, 파일은 6398에서 6593바이트가 됐어요.
+- `tests/core_rules_2876.rs`: `CORE_RULES_MAX_BYTES`를 6400에서 6656으로만 올렸어요.
+- 홈 파일과 `source-manifest.json`은 바꾸지 않았어요(이 파일의 항목에 해시·크기가 없어요).
+- 검사 결과는 카드 검사의 `summary.txt`를 READY 노트에 인용해요.
