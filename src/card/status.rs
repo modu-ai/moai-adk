@@ -387,7 +387,6 @@ fn dispatch(
 
 /// One card as the ledger holds it, with its newest reservation.
 struct Card {
-    id: i64,
     state: String,
     updated_at: i64,
     closed_at: Option<i64>,
@@ -422,7 +421,6 @@ fn card_row(conn: &Connection, id: i64) -> rusqlite::Result<Card> {
         [id],
         |r| {
             Ok(Card {
-                id,
                 state: r.get(0)?,
                 updated_at: r.get(1)?,
                 closed_at: r.get(2)?,
@@ -472,7 +470,7 @@ fn card_line(
     let run = sources
         .records
         .iter()
-        .filter(|r| r.closed_at.is_none() && r.cards.iter().any(|c| *c == name))
+        .filter(|r| r.closed_at.is_none() && r.cards.contains(&name))
         .max_by_key(|r| r.started_at)
         .filter(|_| !done);
     let slot = sources
