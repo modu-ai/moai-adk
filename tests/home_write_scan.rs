@@ -6103,6 +6103,7 @@ const ROWS: &[Row] = &[
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
     ("src/card/command.rs", "export", 1, Class::Read, "resolves the state folder only to refuse an output file inside it"),
     ("src/card/finish.rs", "report_path", 1, Class::Read, "resolves the report file a finished card names; writes nothing"),
+    ("src/card/run_record.rs", "dir", 1, Class::Resolver, "returns the folder of the run records; the writer and the reader both warn or name it and go on, and no result depends on it"),
     ("src/claim.rs", "journal_root_in", 1, Class::Resolver, "returns the claim journal folder"),
     ("src/claim.rs", "open", 0, Class::Entry, "cli: claim-release"),
     ("src/edit_diagnostics.rs", "lock_dir", 1, Class::BestEffort, "the edit lock must not fail the host call"),
