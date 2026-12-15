@@ -40,7 +40,7 @@ approval: {by: user, at: 2026-12-15, basis: "사용자 결정(리더 채팅 6개
 
 ## Scope
 
-- write: `src/gate.rs`, `skills/moai/references/audit.md`, `skills/moai/references/source-manifest.json` (the sha256 line of audit.md, through `card line-lease`), `tests/card/check_selection_floor.rs` (new), `tests/card/main.rs` (its module line), `tests/gate_registry_tier.rs`, and the tests that use a path under a new prefix as an ordinary example (named in the READY note; only the example path moves)
+- write: `src/gate.rs`, `skills/moai/references/audit.md`, `skills/moai/references/source-manifest.json` (the sha256 line of audit.md, through `card line-lease`), `tests/card/card_check_selection_floor.rs` (new), `tests/card/main.rs` (its module line), `tests/gate_registry_tier.rs`, and the tests that use a path under a new prefix as an ordinary example (named in the READY note; only the example path moves)
 - read-only: `src/check_affected.rs`, `src/check_affected/`, `src/check_flaky.rs`, `src/check_fast.rs`, `src/repo_scans.rs`, `src/ops/check.rs`, `.config/nextest.toml`, `.github/workflows/land-gate.yml`
 - forbidden: removing, narrowing or renaming an existing floor entry, raising the size limit of the audit contract, any change of a gate's behaviour
 
