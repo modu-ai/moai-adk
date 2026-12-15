@@ -71,4 +71,10 @@ approval: {by: user, at: 2026-12-15, basis: "사용자 결정(리더 채팅 6개
 
 ## Result
 
-아직 없어요.
+- 구현 커밋 `bfc90ede68`, 테스트 파일 이름 수정 `9a0dae7e12`.
+- `src/gate.rs` FLOOR_CLASSES에 검사 선택 접두사 6개를 Gates로 더했고, `skills/moai/references/audit.md`의 tier 2 목록에도 같은 6개를 적었어요(파일 크기 한도 때문에 중복 문장을 줄였어요).
+- `source-manifest.json`의 audit.md 항목에는 sha256 줄이 없어 바꾸지 않았어요.
+- 새 테스트 파일은 영역 표 규칙 때문에 `tests/card/card_check_selection_floor.rs`가 됐어요.
+- AC-1, AC-2, AC-3 통과. card 체크는 `9a0dae7e12`에서 result=PASS(diff_check, fmt, ledger, clippy, windows_clippy, test 모두 0).
+- 뮤턴트: 접두사 6개 삭제 → card 101, gate 101. `src/check_affected`를 `src/check`로 넓힘 → card 101, gate 101.
+- 첫 card 체크(`bfc90ede68`)는 옛 테스트 파일 이름 때문에 ledger 단계에서 FAIL이었고, 이름을 바꿔 고쳤어요.
