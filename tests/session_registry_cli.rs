@@ -977,6 +977,97 @@ fn show_never_prints_a_hand_written_mode() {
     assert_eq!(show["mode"], "leader", "{show}");
 }
 
+// ---- `--name leader` finds the launcher's `leader-<project>` (SPEC-20261215-leader-lookup) ----
+
+/// Registers the leader under the launcher's name; returns the name and the answer.
+fn launched_leader(fx: &Fixture) -> (String, Value) {
+    let name = moai_cli::session::leader_session_name(&fx.repo);
+    let got = ok(&run(fx, &["--name", &name, "--now", T0]));
+    (name, got)
+}
+
+fn show_leader(fx: &Fixture, now: &str) -> Value {
+    ok(&run(fx, &["--show", "--name", "leader", "--now", now]))
+}
+
+/// SPEC-20261215-leader-lookup REQ-1, REQ-2
+#[test]
+fn leader_lookup_show_finds_the_project_leader_or_is_free() {
+    let fx = Fixture::new();
+    assert_eq!(
+        show_leader(&fx, T0),
+        json!({"status": "free", "name": "leader"})
+    );
+    let (name, first) = launched_leader(&fx);
+    let shown = show_leader(&fx, T0);
+    assert_eq!(shown["status"], "held", "{shown}");
+    assert_eq!(shown["name"], name.as_str());
+    assert_eq!(shown["instance"], first["instance"]);
+    // At the lease end second neither is held.
+    assert_eq!(
+        show_leader(&fx, "2026-11-13T14:00:00Z"),
+        json!({"status": "free", "name": "leader"})
+    );
+}
+
+/// SPEC-20261215-leader-lookup REQ-2
+#[test]
+fn leader_lookup_a_live_literal_leader_wins() {
+    let fx = Fixture::new();
+    let literal = ok(&run(&fx, &["--name", "leader", "--now", T0]));
+    launched_leader(&fx);
+    let shown = show_leader(&fx, T0);
+    assert_eq!(shown["name"], "leader", "{shown}");
+    assert_eq!(shown["instance"], literal["instance"]);
+}
+
+/// SPEC-20261215-leader-lookup REQ-1
+#[test]
+fn leader_lookup_renew_and_release_act_on_the_project_leader() {
+    let fx = Fixture::new();
+    let (name, first) = launched_leader(&fx);
+    let instance = first["instance"].as_str().unwrap();
+    let renewed = ok(&run(
+        &fx,
+        &["--name", "leader", "--instance", instance, "--now", T0],
+    ));
+    assert_eq!(renewed["status"], "renewed", "{renewed}");
+    assert_eq!(renewed["name"], name.as_str());
+    let released = ok(&run(
+        &fx,
+        &[
+            "--name",
+            "leader",
+            "--instance",
+            instance,
+            "--release",
+            "--now",
+            T0,
+        ],
+    ));
+    assert_eq!(released["status"], "released", "{released}");
+    assert_eq!(released["name"], name.as_str());
+    assert!(!fx.entry(&name).exists());
+}
+
+/// SPEC-20261215-leader-lookup REQ-3
+#[test]
+fn leader_lookup_another_session_cannot_take_the_project_leader() {
+    let fx = Fixture::new();
+    let (name, _) = launched_leader(&fx);
+    let before = registry_files(&fx);
+    let (kind, message) = refused(&run(&fx, &["--name", "leader", "--now", T0]));
+    assert_eq!(kind, "conflict", "{message}");
+    assert!(message.contains(&name), "{message}");
+    let other = "0".repeat(32);
+    for extra in [vec![], vec!["--release"]] {
+        let mut args = vec!["--name", "leader", "--instance", &other, "--now", T0];
+        args.extend_from_slice(&extra);
+        assert_eq!(refused(&run(&fx, &args)).0, "conflict", "{args:?}");
+    }
+    assert_eq!(registry_files(&fx), before);
+}
+
 // ---- `--continue`: a lane keeps its entry across a /clear (SPEC-20261123-lane-continues-card) ----
 
 /// A well-formed host session id for number `n`.

@@ -1,7 +1,7 @@
 //! `session-register` (#2592 S-C): the lane name registry; the logic is
 //! `moai_cli::lane_registry`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Register this session's lane name
 ///
@@ -94,6 +94,22 @@ pub struct Args {
 
 pub const OPERATION: &str = "session.register";
 
+/// SPEC-20261215-leader-lookup: `leader` means the launcher's `leader-<project>` while that
+/// entry is held and no literal `leader` entry is.
+fn resolve_name(project: &Path, name: String, now: i64) -> Result<String, String> {
+    if name != "leader" {
+        return Ok(name);
+    }
+    let held = |n: &str| {
+        moai_cli::lane_registry::show(project, n, now).map(|answer| answer["status"] == "held")
+    };
+    if held(&name)? {
+        return Ok(name);
+    }
+    let launched = moai_cli::session::leader_session_name(project);
+    Ok(if held(&launched)? { launched } else { name })
+}
+
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let now_text = args.now.unwrap_or_else(moai_cli::audit::utc_now);
     let now = moai_cli::forge::policy::parse_utc(&now_text)
@@ -173,11 +189,13 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     )?;
     if args.show {
         let project = args.project.unwrap_or_else(|| PathBuf::from("."));
+        let name = resolve_name(&project, name, now)?;
         return moai_cli::lane_registry::show(&project, &name, now);
     }
     let project = args
         .project
         .ok_or("PROJECT is required (only --show and --liveness-of may leave it out)")?;
+    let name = resolve_name(&project, name, now)?;
     let instance = args.instance.as_deref();
     match (args.release, instance) {
         (true, Some(i)) => {
