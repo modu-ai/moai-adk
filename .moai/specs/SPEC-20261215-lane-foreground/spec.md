@@ -19,7 +19,7 @@ branch: spec/lane-foreground-20261215
 - 셸에 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`나 `BASH_MAX_TIMEOUT_MS`를 이미 둔 사용자는 그 값이 그대로 쓰여요. `settings.json`의 `env`에 둔 값도 호스트가 프로세스 환경 위에 덮어쓰므로 그대로 이겨요.
 - 예: `BASH_MAX_TIMEOUT_MS=7200000 moai cc -a`는 상한을 2시간으로 둬요.
 - 리더(`-l`)와 역할 없는 `moai cc|glm`은 바뀌지 않아요.
-- 읽은 자료(https://code.claude.com/docs/en/env-vars, 2026-12-15): `BASH_MAX_TIMEOUT_MS`는 원문 표 행을 읽었어요(기본 600000, `BASH_DEFAULT_TIMEOUT_MS`와 더 큰 쪽이 실제 상한). `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`와 `CLAUDE_CODE_DISABLE_AGENT_VIEW` 설명은 모델 요약으로만 읽어서 `not_verified`예요. 요약에 따르면 Monitor와 MCP Tasks는 계속 백그라운드로 돌아요. 실제 동작은 손 시험(AC-7)에서 확인해요.
+- 읽은 자료(https://code.claude.com/docs/en/env-vars, 2026-12-15): `BASH_MAX_TIMEOUT_MS`는 원문 표 행을 읽었어요(기본 600000, `BASH_DEFAULT_TIMEOUT_MS`와 더 큰 쪽이 실제 상한). `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS`와 `CLAUDE_CODE_DISABLE_AGENT_VIEW` 설명은 모델 요약으로만 읽어서 `not_verified`예요. 요약에 따르면 Monitor와 MCP Tasks는 계속 백그라운드로 돌아요. 실제 동작은 손으로 써 보기(AC-7)에서 확인해요.
 
 ## Non-goals
 
@@ -64,8 +64,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Plan
 
-1. 승인 뒤 먼저 손 시험(AC-7)을 해요. 리더가 쉬는 레인 한 곳을 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 BASH_MAX_TIMEOUT_MS=3600000 moai cc -a`로 띄워요. 런처는 호출 환경을 물려주므로 코드 없이 시험할 수 있어요.
-2. 시험 결과를 카드 노트로 남긴 뒤에 구현해요. 문제가 나오면 SPEC을 고쳐 다시 승인받아요.
+1. 승인 뒤 먼저 손으로 써 보기(AC-7)을 해요. 리더가 쉬는 레인 한 곳을 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 BASH_MAX_TIMEOUT_MS=3600000 moai cc -a`로 띄워요. 런처는 호출 환경을 물려주므로 코드 없이 써 볼 수 있어요.
+2. 써 본 결과를 카드 노트로 남긴 뒤에 구현해요. 문제가 나오면 SPEC을 고쳐 다시 승인받아요.
 3. 조인 순서: `src/session.rs`는 `C-1075`가 든 사슬, `C-1104`, `C-1105`, `C-1108`이에요. 앞 카드가 랜딩한 팁을 랜딩하는 쪽이 한 번 합쳐요. `skills/**`의 겹치는 파일(`C-1082`, `C-1087` 등)도 먼저 랜딩한 쪽 뒤에 합쳐요.
 4. 테스트를 먼저 쓰고 `src/session.rs`, 지침, 출력 스타일, source manifest 순으로 바꿔요.
 
