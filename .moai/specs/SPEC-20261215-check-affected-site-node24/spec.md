@@ -1,10 +1,15 @@
 ---
 id: SPEC-20261215-check-affected-site-node24
 title: "site 단계가 설치된 Node를 찾아 써요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
 parent: SPEC-20261212-site-build-in-card-check
+approval:
+  by: user
+  at: 2026-12-15
+  basis: "리더의 USER-DECISION 노트 15345(결정 로그 347행): 사용자가 리더 채팅에서 '승인 (권장)'을 골랐어요(2026-12-15 11:35 KST). 승인 digest는 리더가 직접 읽은 값이고 결정 로그의 값과 같아요"
+  digest: "sha256:558f958e81fa420053e3ac6c66a9cf791423ce67490967526d36f0065d266ee0"
 ---
 
 # site 단계가 설치된 Node를 찾아 써요
@@ -64,3 +69,7 @@ parent: SPEC-20261212-site-build-in-card-check
 | D-1 | 바로 실패하는 대신 nvm에 설치된 필요한 주 버전을 찾아 써요 | 카드 기준 1과 리더 노트 15109. 이유를 남기는 실패는 지금도 해요 | 탐색 부분을 지워요 |
 | D-2 | nvm만 찾아요 | 이 머신에서 배치를 확인한 것은 nvm뿐이에요 | 다른 위치는 새 SPEC으로 더해요 |
 | D-3 | `PATH`의 `node`가 맞으면 그대로 써요 | GitHub와 사용자가 고른 버전을 바꾸지 않아요 | 해당 없음 |
+
+## Interview
+
+- Q1: SPEC-20261215-check-affected-site-node24를 승인하나요? → A: 승인 (권장) (2026-12-15 11:35 KST, 리더 채팅, 결정 로그 347행)
