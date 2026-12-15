@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261215-check-selection-floor
 title: "the tier 2 floor names the files that decide what check affected runs and how it judges"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
+approval: {by: user, at: 2026-12-15, basis: "사용자 결정(리더 채팅 6개 접두사 승인, 2026-12-15 11:35 KST; 리더 USER-DECISION 노트 15344, 결정 로그 346행)", digest: "sha256:a80a504d4482333e04251a5fc2659a458d33b955079ff281fd8ec2066c3a4a52"}
 ---
 
 # the tier 2 floor names the files that decide what check affected runs and how it judges
