@@ -1,8 +1,9 @@
 ---
 id: SPEC-20261215-next-flow-solo-definition
 title: "NeXT-Flow는 1인 흐름이고 팀은 그 위에 GitHub Flow를 쓴다고 문서에 적어요"
-status: draft
+status: approved
 revision: 1
+approval: {by: user, at: 2026-12-15, basis: "사용자 선택(리더 채팅, D-1~D-6 그대로 승인; 리더 USER-DECISION 노트 15351, 결정 로그 351, 2026-12-15 12:11 KST)", digest: "sha256:51699539771ec37293677416c81778e48d0e492e0ccca9ebe2d83070e51783dd"}
 created: 2026-12-15
 ---
 
