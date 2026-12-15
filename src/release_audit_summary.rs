@@ -5,7 +5,7 @@
 //! sides cannot drift apart.
 //!
 //! ```text
-//! RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> landings=<N> [pre=<K>]
+//! RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> [fork=<40hex>] landings=<N> [pre=<K>]
 //! S s1 <session id>                      (one line per session, numbered from 1)
 //! L <sha40> p=<first parent 12hex> PASS v=<card>:<head12>:<tier>:<sN>:<sN.sN|->:<event> [v=...]
 //! L <sha40> p=<12hex> ABS <target sha12>
@@ -21,6 +21,11 @@
 //! `part=<i>/<n> set=<64hex> from=<40hex> to=<40hex>` after `landings=` (and `pre=`), and a marker
 //! that names the head, the set and the part. `head` and `base` stay those of the whole range;
 //! `from` (excluded) and `to` bound the part's own chain.
+//!
+//! `fork=` (SPEC-20261215-release-audit-fork-base) is written only when the first-parent line of
+//! the head does not pass through `base`, because `base` (main) was merged back into the head as a
+//! second parent. The chain then starts at `fork`, the first parent of its oldest commit, which is
+//! an ancestor of `base`; the gate has to see that for itself.
 //!
 //! A `PRE` line is a `NONE` line of a commit committed before [`PRE_CUTOFF_UNIX`] (the first v4's
 //! D-1 rule); `pre=<K>`, written only when K is at least 1, says how many there are.
@@ -71,10 +76,20 @@ pub struct Summary {
     pub head: String,
     /// The merge base of the pull request, 40 lowercase hex.
     pub base: String,
+    /// Where the chain of [`Summary::lines`] starts when that is not [`Summary::base`]: an
+    /// ancestor of `base`, 40 lowercase hex. `None` when the chain starts at `base`.
+    pub fork: Option<String>,
     /// The session table; session `sN` is `sessions[N - 1]`.
     pub sessions: Vec<String>,
     /// One line per first-parent commit of `base..head`, oldest first.
     pub lines: Vec<Line>,
+}
+
+impl Summary {
+    /// The commit before the first line: [`Summary::fork`], else [`Summary::base`].
+    pub fn start(&self) -> &str {
+        self.fork.as_deref().unwrap_or(&self.base)
+    }
 }
 
 /// One first-parent commit.
@@ -235,12 +250,11 @@ pub fn render_part(summary: &Summary, part: &PartInfo) -> String {
 /// The text of a summary or a part; for a part, `with_set` says whether the `set=` field is
 /// written (the set id is computed over the text without it).
 fn render_text(summary: &Summary, part: Option<(&PartInfo, bool)>) -> String {
-    let mut out = format!(
-        "{HEADER} head={} base={} landings={}",
-        summary.head,
-        summary.base,
-        summary.lines.len()
-    );
+    let mut out = format!("{HEADER} head={} base={}", summary.head, summary.base);
+    if let Some(fork) = &summary.fork {
+        out.push_str(&format!(" fork={fork}"));
+    }
+    out.push_str(&format!(" landings={}", summary.lines.len()));
     let pre = pre_count(&summary.lines);
     if pre > 0 {
         out.push_str(&format!(" pre={pre}"));
@@ -400,6 +414,7 @@ pub fn parse_any(text: &str) -> Result<Parsed, String> {
     let Header {
         head,
         base,
+        fork,
         landings,
         pre,
         part,
@@ -466,12 +481,13 @@ pub fn parse_any(text: &str) -> Result<Parsed, String> {
             }
         ));
     }
+    let start = fork.as_deref().unwrap_or(&base);
     match &part {
-        None => check_chain(&parsed, &base, &head)?,
+        None => check_chain(&parsed, start, &head)?,
         Some(info) => {
             check_chain(&parsed, &info.from, &info.to)?;
-            if info.index == 1 && info.from != base {
-                return Err("part 1 starts at the base of the range".to_string());
+            if info.index == 1 && info.from != start {
+                return Err("part 1 starts at the base of the range, or at its fork".to_string());
             }
             if info.index == info.of && info.to != head {
                 return Err("the last part ends at the head of the range".to_string());
@@ -482,6 +498,7 @@ pub fn parse_any(text: &str) -> Result<Parsed, String> {
         summary: Summary {
             head,
             base,
+            fork,
             sessions,
             lines: parsed,
         },
@@ -511,6 +528,7 @@ fn number(text: &str, min: u64) -> Result<u64, String> {
 struct Header {
     head: String,
     base: String,
+    fork: Option<String>,
     landings: usize,
     /// The `pre=` count, 0 when the field is absent.
     pre: usize,
@@ -518,10 +536,18 @@ struct Header {
 }
 
 fn parse_header(line: &str) -> Result<Header, String> {
-    let shape = "the first line is `RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> landings=<N> \
-                 [pre=<K>] [part=<i>/<n> set=<64hex> from=<40hex> to=<40hex>]`";
+    let shape = "the first line is `RELEASE-AUDIT-SUMMARY head=<40hex> base=<40hex> \
+                 [fork=<40hex>] landings=<N> [pre=<K>] [part=<i>/<n> set=<64hex> from=<40hex> \
+                 to=<40hex>]`";
     let tokens: Vec<&str> = line.split(' ').collect();
-    let [name, head, base, landings, rest @ ..] = tokens.as_slice() else {
+    let [name, head, base, rest @ ..] = tokens.as_slice() else {
+        return Err(shape.into());
+    };
+    let (fork, rest) = match rest.split_first() {
+        Some((token, tail)) if token.starts_with("fork=") => (Some(&token["fork=".len()..]), tail),
+        _ => (None, rest),
+    };
+    let [landings, rest @ ..] = rest else {
         return Err(shape.into());
     };
     if *name != HEADER {
@@ -538,6 +564,17 @@ fn parse_header(line: &str) -> Result<Header, String> {
     if !is_hex(&head, 40) || !is_hex(&base, 40) {
         return Err("head and base are 40 lowercase hex digits".into());
     }
+    let fork = match fork {
+        None => None,
+        Some(fork) if is_hex(fork, 40) && fork != base => Some(fork.to_string()),
+        Some(_) => {
+            return Err(
+                "fork is 40 lowercase hex digits and is written only when it differs \
+                        from base"
+                    .into(),
+            )
+        }
+    };
     let landings = number(&field(landings, "landings=")?, 1)? as usize;
     let (pre, rest) = match rest.split_first() {
         Some((token, tail)) if token.starts_with("pre=") => {
@@ -577,6 +614,7 @@ fn parse_header(line: &str) -> Result<Header, String> {
     Ok(Header {
         head,
         base,
+        fork,
         landings,
         pre,
         part,
@@ -935,8 +973,46 @@ fn check_commit(project: &Path, flag: &str, sha: &str) -> Result<()> {
     Ok(())
 }
 
-/// The first-parent commits of `base..head`, oldest first, as one unbroken chain from `base`.
-fn read_entries(project: &Path, base: &str, head: &str) -> Result<Vec<Entry>> {
+/// Where the chain of `entries` (commit and first parent, oldest first) starts: the first parent
+/// of the oldest one. That is `base` for a head built on `base`'s line. When `base` was merged back
+/// into the head as a second parent it is an earlier commit, which must be an ancestor of `base`
+/// (`is_ancestor`), and `base` one of the head's, so no landing between the two is left out. The
+/// entries must be one unbroken chain from there (SPEC-20261215-release-audit-fork-base REQ-1,
+/// REQ-2).
+fn chain_start<'a>(
+    base: &str,
+    entries: &[(&str, Option<&'a str>)],
+    is_ancestor: impl Fn(&str, &str) -> bool,
+) -> Result<&'a str> {
+    const OFF_LINE: &str = "the first-parent line of --head does not pass through --base";
+    let (head, start) = match (entries.last(), entries.first()) {
+        (Some(&(head, _)), Some(&(_, Some(start)))) => (head, start),
+        _ => return Err(OFF_LINE.to_string()),
+    };
+    if start != base && !(is_ancestor(start, base) && is_ancestor(base, head)) {
+        return Err(format!(
+            "{OFF_LINE}: the line starts at {}, and it has to be an ancestor of --base, which has \
+             to be an ancestor of --head",
+            start.get(..12).unwrap_or(start)
+        ));
+    }
+    let mut previous = start;
+    for &(sha, parent) in entries {
+        if parent != Some(previous) {
+            return Err(format!(
+                "{OFF_LINE}: the first parent of {} is not {}",
+                sha.get(..12).unwrap_or(sha),
+                previous.get(..12).unwrap_or(previous)
+            ));
+        }
+        previous = sha;
+    }
+    Ok(start)
+}
+
+/// The first-parent commits of `base..head`, oldest first, and where their chain starts
+/// ([`chain_start`]).
+fn read_entries(project: &Path, base: &str, head: &str) -> Result<(String, Vec<Entry>)> {
     let range = format!("{base}..{head}");
     let log = check::git_text(
         project,
@@ -974,19 +1050,15 @@ fn read_entries(project: &Path, base: &str, head: &str) -> Result<Vec<Entry>> {
             &head[..12]
         ));
     }
-    let mut previous = base;
-    for entry in &entries {
-        if entry.parents.first().map(String::as_str) != Some(previous) {
-            return Err(format!(
-                "the first-parent line of --head does not pass through --base: the first parent \
-                 of {} is not {}",
-                &entry.sha[..12],
-                &previous[..12]
-            ));
-        }
-        previous = &entry.sha;
-    }
-    Ok(entries)
+    let chain: Vec<(&str, Option<&str>)> = entries
+        .iter()
+        .map(|e| (e.sha.as_str(), e.parents.first().map(String::as_str)))
+        .collect();
+    let is_ancestor = |ancestor: &str, of: &str| {
+        check::git_text(project, &["merge-base", "--is-ancestor", ancestor, of]).is_ok()
+    };
+    let start = chain_start(base, &chain, is_ancestor)?.to_string();
+    Ok((start, entries))
 }
 
 fn sql(e: rusqlite::Error) -> String {
@@ -1185,7 +1257,7 @@ pub fn build(req: &Request) -> Result<Built> {
     let project = req.project;
     check_commit(project, "--base", req.base)?;
     check_commit(project, "--head", req.head)?;
-    let entries = read_entries(project, req.base, req.head)?;
+    let (start, entries) = read_entries(project, req.base, req.head)?;
     let project_id = ledger::command::project_id_of(project)?;
     let read = ledger::open_read_only(req.home, &project_id).map_err(|e| match e {
         LedgerError::Absent => "ledger not found: register it first".to_string(),
@@ -1200,11 +1272,11 @@ pub fn build(req: &Request) -> Result<Built> {
         .enumerate()
         .map(|(i, e)| (e.sha.as_str(), i))
         .collect();
-    // The commit the landing at line `at` started from, when that is the base or an earlier
+    // The commit the landing at line `at` started from, when that is the chain's start or an earlier
     // line of the range: the one place a tip counts (SPEC D-7).
     let start_of = |card: i64, at: usize| -> Option<isize> {
         let tip = started.get(&(card, entries[at].sha.clone()))?;
-        if tip == req.base {
+        if *tip == start {
             return Some(-1);
         }
         index
@@ -1254,7 +1326,7 @@ pub fn build(req: &Request) -> Result<Built> {
             let mut judged: Vec<(i64, Judged)> = Vec::new();
             for (&card, row) in rows {
                 let tip = match start_of(card, at) {
-                    Some(-1) => req.base.to_string(),
+                    Some(-1) => start.clone(),
                     Some(i) => entries[i as usize].sha.clone(),
                     None => entry.parents[0].clone(),
                 };
@@ -1336,6 +1408,7 @@ pub fn build(req: &Request) -> Result<Built> {
     let summary = Summary {
         head: req.head.to_string(),
         base: req.base.to_string(),
+        fork: (start != req.base).then(|| start.clone()),
         sessions,
         lines,
     };
@@ -1454,7 +1527,7 @@ fn split(whole: &Summary) -> Result<Vec<(Summary, PartInfo)>, String> {
     let draft = |start: usize, end: usize| -> (Summary, PartInfo) {
         let (sessions, lines) = part_lines(whole, &whole.lines[start..end]);
         let from = if start == 0 {
-            whole.base.clone()
+            whole.start().to_string()
         } else {
             whole.lines[start - 1].sha.clone()
         };
@@ -1462,6 +1535,7 @@ fn split(whole: &Summary) -> Result<Vec<(Summary, PartInfo)>, String> {
             Summary {
                 head: whole.head.clone(),
                 base: whole.base.clone(),
+                fork: whole.fork.clone(),
                 sessions,
                 lines,
             },
@@ -1775,6 +1849,7 @@ mod tests {
         Summary {
             head: sha(5),
             base: sha(0),
+            fork: None,
             sessions: vec![S_REVIEW.into(), S_AUTHOR.into(), S_LEGACY.into()],
             lines: vec![
                 line(1, Kind::Abs { target: twelve(3) }),
@@ -2100,6 +2175,7 @@ mod tests {
         Summary {
             head: sha(n),
             base: sha(0),
+            fork: None,
             sessions: vec![],
             lines,
         }
@@ -2193,6 +2269,7 @@ mod tests {
                 Summary {
                     head: sha(5),
                     base: sha(0),
+                    fork: None,
                     sessions: vec![],
                     lines,
                 },
@@ -2507,6 +2584,7 @@ mod tests {
         Summary {
             head: sha(n),
             base: sha(0),
+            fork: None,
             sessions: vec![S_REVIEW.into(), S_AUTHOR.into(), S_LEGACY.into()],
             lines,
         }
@@ -2609,6 +2687,7 @@ mod tests {
         let whole = Summary {
             head: sha(1600),
             base: sha(0),
+            fork: None,
             sessions: vec![S_REVIEW.into(), S_AUTHOR.into()],
             lines,
         };
@@ -2727,5 +2806,52 @@ mod tests {
             .contains(" landings=3 pre=1 part=2/2 "));
         assert!(parse_any(&text).is_ok());
         assert!(parse_any(&text.replacen("pre=1", "pre=2", 1)).is_err());
+    }
+
+    /// SPEC-20261215-release-audit-fork-base AC-2 (REQ-2): a line that starts at a commit that is
+    /// no ancestor of the base, a base that is no ancestor of the head, a root commit and a broken
+    /// chain are all refused; the same entries with both ancestries read.
+    #[test]
+    fn a_chain_that_does_not_meet_the_base_is_refused() {
+        let (base, fork, one, two) = (sha(9), sha(0), sha(1), sha(2));
+        let entries = [
+            (one.as_str(), Some(fork.as_str())),
+            (two.as_str(), Some(one.as_str())),
+        ];
+        let yes = |_: &str, _: &str| true;
+        assert_eq!(chain_start(&base, &entries, yes), Ok(fork.as_str()));
+        let start_off = |a: &str, _: &str| a != fork;
+        assert!(chain_start(&base, &entries, start_off).is_err());
+        let base_off = |a: &str, _: &str| a != base;
+        assert!(chain_start(&base, &entries, base_off).is_err());
+        // A line that does start at the base asks for no ancestry.
+        let no = |_: &str, _: &str| false;
+        assert_eq!(chain_start(&fork, &entries, no), Ok(fork.as_str()));
+        assert!(chain_start(&base, &[(one.as_str(), None)], yes).is_err());
+        let broken = [
+            (one.as_str(), Some(fork.as_str())),
+            (two.as_str(), Some(base.as_str())),
+        ];
+        assert!(chain_start(&base, &broken, yes).is_err());
+    }
+
+    /// REQ-3, REQ-6: `fork=` follows `base=`, is never written equal to it, and part 1 of a set
+    /// starts at the fork.
+    #[test]
+    fn the_fork_is_in_the_header_only_when_it_differs_from_the_base() {
+        let mut s = sample();
+        let plain = render(&s);
+        assert!(!plain.contains("fork="));
+        s.base = sha(7);
+        s.fork = Some(sha(0));
+        let text = render(&s);
+        let want = format!(" base={} fork={} landings=5", sha(7), sha(0));
+        assert!(text.lines().next().unwrap().ends_with(&want), "{text}");
+        assert_eq!(parse(&text), Ok(s.clone()));
+        // Its chain fits, so only the header rule refuses a fork that equals the base.
+        let mut same = sample();
+        same.fork = Some(same.base.clone());
+        assert!(parse(&render(&same)).is_err());
+        assert!(parse(&text.replacen(&format!(" fork={}", sha(0)), "", 1)).is_err());
     }
 }

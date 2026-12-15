@@ -517,6 +517,7 @@ fn a_release_summary_comment_decides_the_gate() {
         let s = Summary {
             head: H.into(),
             base: base.into(),
+            fork: None,
             sessions: vec![S_AUTH.into(), S_REV.into()],
             lines: vec![
                 Line {
@@ -652,6 +653,7 @@ fn a_release_summary_part_set_decides_the_gate() {
                 Summary {
                     head: H.into(),
                     base: MB.into(),
+                    fork: None,
                     sessions: vec![S_AUTH.into(), S_REV.into()],
                     lines,
                 },
@@ -786,6 +788,7 @@ fn a_pre_line_set_decides_the_gate() {
                 Summary {
                     head: H.into(),
                     base: MB.into(),
+                    fork: None,
                     sessions: vec![S_AUTH.into(), S_REV.into()],
                     lines,
                 },
@@ -876,6 +879,141 @@ fn a_pre_line_set_decides_the_gate() {
             (r["state"].clone(), r["rule"].clone()),
             (json!("fail"), json!("summary-malformed")),
             "{wrong}: {r}"
+        );
+    }
+}
+
+// ---- a fork-based release summary (SPEC-20261215-release-audit-fork-base) ----------------------
+
+const FORK_MB: &str = "4444444444444444444444444444444444444444";
+const FORK: &str = "7777777777777777777777777777777777777777";
+
+/// A one-landing summary of `H` whose chain starts at [`FORK`] while its base is [`FORK_MB`]: the
+/// text of a summary based at the fork with the header rewritten.
+fn fork_summary_text() -> String {
+    use moai_cli::release_audit_summary::{self as summary, Kind, Line, Summary, Verdict};
+    let s = Summary {
+        head: H.into(),
+        base: FORK.into(),
+        fork: None,
+        sessions: vec![
+            "aaaaaaaa-0000-4000-8000-00000000000a".into(),
+            "cccccccc-0000-4000-8000-00000000000c".into(),
+        ],
+        lines: vec![Line {
+            sha: H.into(),
+            parent: FORK[..12].into(),
+            kind: Kind::Pass(vec![Verdict {
+                card: 1,
+                head: "abcdef012345".into(),
+                tier: 0,
+                reviewer: 1,
+                excluded: vec![0],
+                event: 7,
+            }]),
+        }],
+    };
+    summary::comment(&s).unwrap().replacen(
+        &format!("base={FORK}"),
+        &format!("base={FORK_MB} fork={FORK}"),
+        1,
+    )
+}
+
+fn fork_input(forks: Option<Vec<&str>>) -> Value {
+    let mut v = json!({"schema_version": 1, "pr": 9, "head": H, "release_base": FORK_MB,
+        "body": "audit-tier: 2 release\n\nbody",
+        "comments": [{"id": 41, "author_association": "MEMBER", "body": fork_summary_text()}]});
+    if let Some(forks) = forks {
+        v["release_forks"] = json!(forks);
+    }
+    v
+}
+
+/// AC-3 (REQ-4, REQ-5): a `fork=` summary counts only when the input records that fork as an
+/// ancestor of the merge base.
+#[test]
+fn a_fork_summary_counts_only_with_a_verified_fork() {
+    let r = decide(&fork_input(Some(vec![FORK])));
+    assert_eq!(
+        (r["state"].clone(), r["rule"].clone()),
+        (json!("pass"), json!("release-summary")),
+        "{r}"
+    );
+    for forks in [None, Some(vec![]), Some(vec![FORK_MB])] {
+        let r = decide(&fork_input(forks.clone()));
+        assert_eq!(
+            (r["state"].clone(), r["rule"].clone()),
+            (json!("missing"), json!("summary-fork")),
+            "{forks:?}: {r}"
+        );
+        assert!(r["reason"].as_str().unwrap().contains(&FORK[..12]), "{r}");
+    }
+}
+
+/// AC-3 (REQ-4, REQ-5): the collector asks GitHub compare `merge_base...fork` once and records the
+/// fork only for `behind` or `identical`.
+#[test]
+fn the_collector_records_a_fork_only_when_compare_says_it_is_an_ancestor() {
+    use moai_cli::forge::transport::{Exchange, HttpRequest, HttpResponse, RecordedTransport};
+    let api = "https://api.github.com/repos/o/r";
+    let base = "8888888888888888888888888888888888888888";
+    let ex = |url: String, body: Value| Exchange {
+        request: HttpRequest::new("GET", url),
+        response: HttpResponse::new(200).with_body(body),
+    };
+    let comment =
+        |id: u64| json!({"id": id, "author_association": "MEMBER", "body": fork_summary_text()});
+    for (status, verified) in [
+        (Some("behind"), true),
+        (Some("identical"), true),
+        (Some("ahead"), false),
+        (Some("diverged"), false),
+        (None, false),
+    ] {
+        let mut all = vec![
+            ex(
+                format!("{api}/pulls/9"),
+                json!({"head": {"sha": H}, "base": {"sha": base},
+                       "body": "audit-tier: 2", "commits": 1}),
+            ),
+            ex(
+                format!("{api}/pulls/9/files?per_page=100"),
+                json!([{"filename": "src/a.rs"}]),
+            ),
+            ex(format!("{api}/pulls/9/commits?per_page=100"), json!([])),
+            ex(
+                format!("{api}/issues/9/comments?per_page=100"),
+                json!([comment(41), comment(42)]),
+            ),
+            ex(
+                format!("{api}/compare/{base}...{H}?per_page=1"),
+                json!({"merge_base_commit": {"sha": FORK_MB}}),
+            ),
+        ];
+        if let Some(status) = status {
+            all.push(ex(
+                format!("{api}/compare/{FORK_MB}...{FORK}?per_page=1"),
+                json!({"status": status}),
+            ));
+        }
+        let t = RecordedTransport::new(all);
+        let input = moai_cli::audit_gate::collect("o", "r", 9, None, &t).unwrap();
+        assert_eq!(t.remaining(), 0, "{status:?}");
+        let compares = t
+            .sent
+            .borrow()
+            .iter()
+            .filter(|r| r.url.contains(&format!("...{FORK}?")))
+            .count();
+        assert_eq!(compares, 1, "{status:?}: one compare per distinct fork");
+        let want: Vec<String> = if verified { vec![FORK.into()] } else { vec![] };
+        assert_eq!(input.release_forks, want, "{status:?}");
+        let r = moai_cli::audit_gate::decide(&input);
+        assert_eq!(
+            r["state"],
+            if verified { "pass" } else { "missing" },
+            "{status:?}: {r}"
         );
     }
 }
