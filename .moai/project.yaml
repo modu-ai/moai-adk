@@ -40,8 +40,7 @@
     "integration_branch": "NeXT",
     "full_set_every": 12,
     "card_check": "actions",
-    "land_gate": "local",
-    "leader_autocompact": "400k"
+    "land_gate": "local"
   },
   "remote_copy": true,
   "decisions": [

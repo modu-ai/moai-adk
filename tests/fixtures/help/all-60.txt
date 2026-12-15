@@ -654,10 +654,9 @@ Options:
       --autocompact <SIZE>
           Auto-compact window of a `-l` or `-a` launch (a
           token count from 100000 to 1000000, or like `400k`
-          or `1M`); a leader without it takes
-          `work_flow.leader_autocompact` of the project
-          profile, then `1M`, and a lane `1M`. A launch
-          without a role ignores it
+          or `1M`); without it the launch passes no window
+          and the host chooses. A launch without a role
+          ignores it
       --effort <EFFORT>
           Effort (default `medium` on `cc` and `glm`)
       --key <NAME>

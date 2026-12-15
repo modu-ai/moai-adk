@@ -19,39 +19,23 @@ const LEADER: &str = "skills/moai/workflows/leader.md";
 const NEXT_FLOW: &str = "skills/moai/references/flows/next-flow.md";
 const CLAUDE_MD: &str = "CLAUDE.md";
 
-/// The cells of the `Leader window` row of the follow-up table.
-fn window_row() -> Vec<String> {
-    let bank = read(BANK);
-    let line = bank
-        .lines()
-        .find(|l| l.starts_with("| Leader window |"))
-        .unwrap_or_else(|| panic!("the question bank has no Leader window row"));
-    line.trim_matches('|')
-        .split(" | ")
-        .map(|c| c.trim().to_string())
-        .collect()
-}
-
-/// AC-8 (REQ-11, REQ-12): one row, four options in the order 400k, 600k, 800k, 1M with 400k the
-/// recommended one, the answer going to the profile key; the project workflow names the row in
-/// its second follow-up call, and a value the profile holds is shown and not asked.
+/// AC-7 (REQ-9, REQ-10): the question bank holds no Leader window row, the project workflow names
+/// no leader window question and no profile key for it, and the second follow-up call keeps the
+/// two rows it asks.
 #[test]
-fn interview_row() {
-    let row = window_row();
-    assert_eq!(row.len(), 4, "{row:?}");
-    let options: Vec<&str> = row[2].split("; ").collect();
-    assert_eq!(options.len(), 4, "{row:?}");
-    for (option, want) in options.iter().zip(["400k", "600k", "800k", "1M"]) {
-        assert!(option.starts_with(want), "{option:?} should start {want}");
-    }
-    assert!(options[0].contains("(recommended)"), "{row:?}");
-    assert_eq!(row[2].matches("(recommended)").count(), 1, "{row:?}");
-    assert!(row[3].contains("work_flow.leader_autocompact"), "{row:?}");
-
+fn interview_row_removed() {
     let bank = read(BANK);
     assert!(
-        bank.contains("the Landing check and the Leader window in the second"),
-        "the section names the row in its second call"
+        !bank.lines().any(|l| l.starts_with("| Leader window |")),
+        "the question bank still has a Leader window row"
+    );
+    assert!(
+        !bank.contains("Leader window"),
+        "the bank names the question"
+    );
+    assert!(
+        bank.contains("the minimal checks and the Landing check in the second"),
+        "the section names the rows of its second call"
     );
     assert!(
         bank.contains("A value the profile already holds is shown in the confirmation and asked again only when the user marks it wrong."),
@@ -63,14 +47,32 @@ fn interview_row() {
         .lines()
         .find(|l| l.starts_with("   - NeXT-Flow follow-up"))
         .expect("the follow-up step");
+    assert!(!follow_up.contains("Leader window"), "{follow_up}");
+    assert!(!follow_up.contains("leader_autocompact"), "{follow_up}");
     for text in [
-        "Leader window row",
-        "work_flow.leader_autocompact",
-        "none of the four rows",
+        "none of the three rows",
         "A follow-up value the profile already holds is shown in the confirmation and asked again only when the user marks it wrong.",
     ] {
         assert!(follow_up.contains(text), "{text:?} is missing from: {follow_up}");
     }
+}
+
+/// AC-8 (REQ-12): the loop reference, `CLAUDE.md` and the help source say a role launch passes a
+/// window only when the user gives `--autocompact`, and none names the removed key or a default.
+#[test]
+fn window_text_names_the_user_choice_only() {
+    for (name, text) in [
+        (LOOP, read(LOOP)),
+        (CLAUDE_MD, read(CLAUDE_MD)),
+        ("src/main.rs", read("src/main.rs")),
+        ("src/help.rs", read("src/help.rs")),
+    ] {
+        assert!(!text.contains("work_flow.leader_autocompact"), "{name}");
+    }
+    assert!(read(LOOP).contains("only when the user gives `--autocompact`"));
+    assert!(read(CLAUDE_MD).contains("the user's choice (`moai cc|glm -l --autocompact`)"));
+    assert!(!read(CLAUDE_MD).contains("400k here"));
+    assert!(!read(".moai/project.yaml").contains("leader_autocompact"));
 }
 
 /// AC-9 (REQ-13, REQ-14, REQ-15): the loop reference states the three rule groups.
@@ -103,7 +105,6 @@ fn each_entry_points_to_the_loop_reference() {
     assert!(read("skills/moai/workflows/agent.md").contains("`internal/loop`"));
     assert!(read(NEXT_FLOW).contains("`internal/loop`"));
     assert!(read(CLAUDE_MD).contains("skills/moai/references/internal/loop.md"));
-    assert!(read(CLAUDE_MD).contains("work_flow.leader_autocompact"));
 }
 
 /// AC-9 (REQ-16): the size caps stayed where they were; the room came from shorter text.

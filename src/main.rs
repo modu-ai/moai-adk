@@ -147,8 +147,8 @@ struct LaunchOpts {
     #[arg(long)]
     model: Option<String>,
     /// Auto-compact window of a `-l` or `-a` launch (a token count from 100000 to 1000000, or like
-    /// `400k` or `1M`); a leader without it takes `work_flow.leader_autocompact` of the project
-    /// profile, then `1M`, and a lane `1M`. A launch without a role ignores it.
+    /// `400k` or `1M`); without it the launch passes no window and the host chooses. A launch
+    /// without a role ignores it.
     #[arg(long, value_name = "SIZE")]
     autocompact: Option<String>,
     /// Effort (default `medium` on `cc` and `glm`).
@@ -1612,15 +1612,9 @@ fn launch(
         (true, true) => moai_cli::session::Access::Prompt,
         (false, _) => settings.access,
     };
-    let window = match first_input {
-        None => None,
-        Some(_) if named_window.is_some() => named_window,
-        Some(moai_cli::session::FIRST_INPUT_LEADER) => Some(
-            moai_cli::session::profile_leader_window(&std::env::current_dir().unwrap_or_default())?
-                .unwrap_or(moai_cli::session::WINDOW_DEFAULT),
-        ),
-        Some(_) => Some(moai_cli::session::WINDOW_DEFAULT),
-    };
+    // SPEC-20261215-launcher-no-default-autocompact: a role launch passes a window only when the
+    // user gives `--autocompact`; otherwise the host chooses.
+    let window = first_input.and(named_window);
     let window_note = (first_input.is_none() && named_window.is_some())
         .then_some("--autocompact is ignored without -l or -a: a launch with no role leaves the window the host chooses");
     let mut request = SessionRequest {

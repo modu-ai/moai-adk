@@ -1,9 +1,10 @@
-//! SPEC-20261213-token-saving-rules: `moai cc|glm -l` and `-a` hand the host an auto-compact
-//! window (`--autocompact <tokens>`). A leader takes the option, then `work_flow.leader_autocompact`
-//! of the project profile, then 1M; a lane takes the option, then 1M; a launch without a role passes
-//! none. A GLM launch also writes the window as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, because the host
-//! lets that variable win over the flag. Every case runs in a temporary git project with a
-//! temporary HOME and a dry run; no real host is started.
+//! SPEC-20261215-launcher-no-default-autocompact: `moai cc|glm -l` and `-a` pass the host an
+//! auto-compact window (`--autocompact <tokens>`) only when the user gives `--autocompact`; with no
+//! option they pass none, and a profile key `work_flow.leader_autocompact` that an earlier moai
+//! wrote is read and ignored. A GLM launch writes a given window as
+//! `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, because the host lets that variable win over the flag.
+//! Every case runs in a temporary git project with a temporary HOME and a dry run; no real host is
+//! started.
 #![cfg(unix)]
 
 mod common;
@@ -30,9 +31,9 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// A temporary git project; `window` is the profile's `work_flow.leader_autocompact`, none
+    /// A temporary git project; `window` is a value the profile still holds under `work_flow.leader_autocompact`, none
     /// when `None`, and the profile is not written at all when `profile` is false.
-    fn new(profile: bool, window: Option<&str>) -> Self {
+    fn new(profile: bool, window: Option<Value>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let project = root.path().join("myproj");
         fs::create_dir_all(&project).unwrap();
@@ -47,7 +48,7 @@ impl Fixture {
             let work_flow = file["work_flow"].as_object_mut().unwrap();
             work_flow.remove("leader_autocompact");
             if let Some(w) = window {
-                work_flow.insert("leader_autocompact".into(), json!(w));
+                work_flow.insert("leader_autocompact".into(), w);
             }
             let path = project
                 .join(moai_cli::PROJECT_STATE_DIR)
@@ -119,65 +120,62 @@ fn settings_window(argv: &[String]) -> Option<String> {
         .map(str::to_string)
 }
 
-/// AC-1 (REQ-1, REQ-2, REQ-3, REQ-5): a leader with a profile value passes that count; a leader
-/// without one passes 1M; a lane passes 1M whatever the profile holds; a launch without a role
-/// passes none.
+fn has_flag(v: &Value) -> bool {
+    argv(v).contains(&"--autocompact".to_string())
+}
+
+/// AC-1 (REQ-1, REQ-5): with no option a launch passes no window on `cc` and `glm`, for a leader, a
+/// lane and no role, with and without a profile that still holds a window; the GLM base
+/// environment is the same for all of them.
 #[test]
-fn argv_per_role_follows_the_profile_then_one_million() {
-    let with = Fixture::new(true, Some("400k"));
-    let (code, v, said) = with.dry(&["cc", "-l"]);
-    assert_eq!(code, 0, "{said}");
-    assert_eq!(
-        value_after(&argv(&v), "--autocompact").as_deref(),
-        Some("400000")
-    );
-    let (_, v, _) = with.dry(&["cc", "-a"]);
-    assert_eq!(
-        value_after(&argv(&v), "--autocompact").as_deref(),
-        Some("1000000"),
-        "a lane ignores the leader's profile value"
-    );
-    let (_, v, _) = with.dry(&["cc"]);
-    assert!(
-        !argv(&v).contains(&"--autocompact".to_string()),
-        "no role, no flag: {:?}",
-        argv(&v)
-    );
-    for fixture in [Fixture::new(true, None), Fixture::new(false, None)] {
-        let (code, v, said) = fixture.dry(&["cc", "-l"]);
-        assert_eq!(code, 0, "{said}");
-        assert_eq!(
-            value_after(&argv(&v), "--autocompact").as_deref(),
-            Some("1000000"),
-            "no profile value means 1M"
-        );
+fn no_default_window() {
+    for f in [
+        Fixture::new(true, Some(json!("400k"))),
+        Fixture::new(true, None),
+        Fixture::new(false, None),
+    ] {
+        for host in ["cc", "glm"] {
+            for role in [&["-l"][..], &["-a"][..], &[][..]] {
+                let mut args = vec![host];
+                args.extend_from_slice(role);
+                let (code, v, said) = f.dry(&args);
+                assert_eq!(code, 0, "{args:?}: {said}");
+                assert!(!has_flag(&v), "{args:?}: {:?}", argv(&v));
+                if host == "glm" {
+                    assert_eq!(
+                        settings_window(&argv(&v)).as_deref(),
+                        Some("1000000"),
+                        "{args:?}: the constant stays"
+                    );
+                }
+            }
+        }
     }
 }
 
-/// AC-2 (REQ-1, REQ-2): the option wins over the profile for a leader and also changes a lane; the
-/// host gets the token count whatever form was written.
+/// AC-2 (REQ-2, REQ-4): the option reaches the host as its token count for a leader and a lane; on
+/// `glm` it is also the variable in the inline settings; without a role it is ignored with a note.
 #[test]
-fn option_wins_over_the_profile_and_changes_a_lane() {
-    let f = Fixture::new(true, Some("400k"));
-    for (written, count) in [("600k", "600000"), ("1M", "1000000"), ("250000", "250000")] {
-        let (code, v, said) = f.dry(&["cc", "-l", "--autocompact", written]);
-        assert_eq!(code, 0, "{written}: {said}");
-        assert_eq!(
-            value_after(&argv(&v), "--autocompact").as_deref(),
-            Some(count),
-            "{written}"
-        );
+fn option_is_passed() {
+    let f = Fixture::new(true, Some(json!("400k")));
+    for role in ["-l", "-a"] {
+        for (written, count) in [("600k", "600000"), ("1M", "1000000"), ("250000", "250000")] {
+            let (code, v, said) = f.dry(&["cc", role, "--autocompact", written]);
+            assert_eq!(code, 0, "{role} {written}: {said}");
+            assert_eq!(
+                value_after(&argv(&v), "--autocompact").as_deref(),
+                Some(count)
+            );
+        }
+        let (code, v, said) = f.dry(&["glm", role, "--autocompact", "400k"]);
+        assert_eq!(code, 0, "{said}");
+        let a = argv(&v);
+        assert_eq!(value_after(&a, "--autocompact").as_deref(), Some("400000"));
+        assert_eq!(settings_window(&a).as_deref(), Some("400000"));
     }
-    let (code, v, said) = f.dry(&["cc", "-a", "--autocompact", "200k"]);
-    assert_eq!(code, 0, "{said}");
-    assert_eq!(
-        value_after(&argv(&v), "--autocompact").as_deref(),
-        Some("200000")
-    );
-    // Without a role the option is read and ignored, and the launch says so.
     let (code, v, said) = f.dry(&["cc", "--autocompact", "200k"]);
     assert_eq!(code, 0, "{said}");
-    assert!(!argv(&v).contains(&"--autocompact".to_string()));
+    assert!(!has_flag(&v));
     assert!(
         notes(&v)
             .iter()
@@ -185,26 +183,37 @@ fn option_wins_over_the_profile_and_changes_a_lane() {
         "{:?}",
         notes(&v)
     );
+    let pairs = moai_cli::session::glm_env(Some(400_000));
+    assert!(pairs
+        .iter()
+        .any(|(k, v)| *k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" && v == "400000"));
+    assert_eq!(pairs.len(), moai_cli::session::GLM_ENV.len());
 }
 
-/// AC-3 (REQ-4): a resumed launch with a role carries the same window as a new launch of that role;
-/// a resume without a role carries none.
+/// AC-3 (REQ-2): a resumed launch with a role and the option carries the window; with no option it
+/// carries none; a resume without a role carries none.
 #[test]
-fn resume_keeps_the_window_of_its_role() {
-    let f = Fixture::new(true, Some("400k"));
-    let (code, v, said) = f.dry(&["cc", "-l", "-r", "some-session"]);
+fn resume() {
+    let f = Fixture::new(true, Some(json!("400k")));
+    let (code, v, said) = f.dry(&["cc", "-l", "-r", "some-session", "--autocompact", "600k"]);
     assert_eq!(code, 0, "{said}");
     let a = argv(&v);
-    assert_eq!(value_after(&a, "--autocompact").as_deref(), Some("400000"));
+    assert_eq!(value_after(&a, "--autocompact").as_deref(), Some("600000"));
     assert_eq!(value_after(&a, "--resume").as_deref(), Some("some-session"));
-    let (code, v, said) = f.dry(&["cc", "-r", "some-session"]);
-    assert_eq!(code, 0, "{said}");
-    assert!(!argv(&v).contains(&"--autocompact".to_string()));
+    for args in [
+        &["cc", "-l", "-r", "some-session"][..],
+        &["cc", "-r", "some-session"][..],
+    ] {
+        let (code, v, said) = f.dry(args);
+        assert_eq!(code, 0, "{said}");
+        assert!(!has_flag(&v), "{args:?}");
+    }
 }
 
-/// AC-4 (REQ-6, REQ-7): the accepted forms and the refused ones, by the option and by the profile.
+/// AC-4 (REQ-3): the accepted forms and the refused ones, by the option; a refusal names the option
+/// and the range and never a profile key.
 #[test]
-fn value_forms_accepted_and_refused_by_option_and_profile() {
+fn value_forms() {
     let f = Fixture::new(true, None);
     for (written, count) in [
         ("100k", "100000"),
@@ -229,92 +238,61 @@ fn value_forms_accepted_and_refused_by_option_and_profile() {
         let (code, _, said) = f.dry(&["cc", "-l", &option]);
         assert_ne!(code, 0, "{bad:?} is refused");
         assert!(said.contains("--autocompact"), "{bad:?}: {said}");
-        assert!(
-            said.contains("100000 to 1000000"),
-            "the words name the range: {said}"
-        );
+        assert!(said.contains("100000 to 1000000"), "{said}");
+        assert!(!said.contains("leader_autocompact"), "{said}");
     }
-    for bad in ["99k", "1100k", "abc", "1.5M"] {
-        let g = Fixture::new(true, Some(bad));
-        let (code, _, said) = g.dry(&["cc", "-l"]);
-        assert_ne!(code, 0, "profile {bad:?} is refused");
-        assert!(said.contains("leader_autocompact"), "{bad:?}: {said}");
-        assert!(
-            !said.contains(&format!("\"{bad}\"")),
-            "the value read is not printed: {said}"
-        );
-    }
-    // A lane never reads the leader's key, so a bad profile value does not stop a lane.
-    let g = Fixture::new(true, Some("abc"));
-    let (_, v, _) = g.dry(&["cc", "-a"]);
-    assert_eq!(
-        value_after(&argv(&v), "--autocompact").as_deref(),
-        Some("1000000")
-    );
 }
 
-/// AC-4 (REQ-7): a hand-written number or other non-text value of the key is refused by the key's
-/// name for a leader and never starts it silently on the default window.
+/// AC-5 (REQ-6, REQ-7): a profile that still holds the key, of any JSON type, is read by the reader
+/// and by a launch without failure, and the launch carries no window.
 #[test]
-fn profile_value_that_is_not_text_is_refused_by_the_key_name() {
-    for bad in [json!(400000), json!(true), json!(["400k"])] {
-        let f = Fixture::new(true, None);
-        let path = f
-            .project
-            .join(moai_cli::PROJECT_STATE_DIR)
-            .join("project.yaml");
-        let mut file: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        file["work_flow"]["leader_autocompact"] = bad.clone();
-        fs::write(&path, serde_json::to_vec_pretty(&file).unwrap()).unwrap();
-        let (code, _, said) = f.dry(&["cc", "-l"]);
-        assert_ne!(code, 0, "profile {bad} is refused");
-        assert!(said.contains("leader_autocompact"), "{bad}: {said}");
-        assert!(said.contains("100000 to 1000000"), "{bad}: {said}");
+fn profile_key_ignored() {
+    for held in [
+        json!("400k"),
+        json!("sentinel-word"),
+        json!("99k"),
+        json!(400000),
+        json!(true),
+        json!(["400k"]),
+    ] {
+        let f = Fixture::new(true, Some(held.clone()));
+        let (profile, _) = moai_cli::profile::read_profile(&f.project)
+            .unwrap_or_else(|e| panic!("{held}: the profile must read: {e}"));
+        assert_eq!(
+            profile.work_flow.unwrap().leader_autocompact,
+            Some(held.clone())
+        );
+        for host in ["cc", "glm"] {
+            for role in ["-l", "-a"] {
+                let (code, v, said) = f.dry(&[host, role]);
+                assert_eq!(code, 0, "{host} {role} {held}: {said}");
+                assert!(!has_flag(&v), "{host} {role} {held}");
+            }
+        }
     }
 }
 
-/// AC-5 (REQ-8): a GLM leader carries the window in the settings object and the flag; a GLM lane
-/// 1M; a GLM launch without a role keeps the constant.
+/// AC-6 (REQ-8): the profile serializer writes no key of its own; a profile without it stays
+/// without it and a held key is kept as the user has it.
 #[test]
-fn glm_env_carries_the_window_in_settings_and_flag() {
-    let f = Fixture::new(true, Some("400k"));
-    let (code, v, said) = f.dry(&["glm", "-l"]);
-    assert_eq!(code, 0, "{said}");
-    let a = argv(&v);
-    assert_eq!(value_after(&a, "--autocompact").as_deref(), Some("400000"));
-    assert_eq!(settings_window(&a).as_deref(), Some("400000"));
-    let keys: Vec<String> = serde_json::from_value(v["env_keys"].clone()).unwrap();
-    assert!(
-        keys.contains(&"CLAUDE_CODE_AUTO_COMPACT_WINDOW".to_string()),
-        "{keys:?}"
-    );
-    let (_, v, _) = f.dry(&["glm", "-a"]);
-    let a = argv(&v);
-    assert_eq!(value_after(&a, "--autocompact").as_deref(), Some("1000000"));
-    assert_eq!(settings_window(&a).as_deref(), Some("1000000"));
-    let (_, v, _) = f.dry(&["glm"]);
-    let a = argv(&v);
-    assert!(!a.contains(&"--autocompact".to_string()));
-    assert_eq!(settings_window(&a).as_deref(), Some("1000000"));
-    // The pure function that builds the pair list.
-    let pairs = moai_cli::session::glm_env(Some(400_000));
-    assert!(pairs
-        .iter()
-        .any(|(k, v)| *k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" && v == "400000"));
-    assert_eq!(
-        pairs.len(),
-        moai_cli::session::GLM_ENV.len(),
-        "only the value changes"
-    );
+fn profile_key_not_written() {
+    let g = Fixture::new(true, None);
+    let (profile, _) = moai_cli::profile::read_profile(&g.project).unwrap();
+    let written = serde_json::to_value(profile.work_flow.unwrap()).unwrap();
+    assert!(written.get("leader_autocompact").is_none(), "{written}");
+    let f = Fixture::new(true, Some(json!("600k")));
+    let (profile, _) = moai_cli::profile::read_profile(&f.project).unwrap();
+    let kept = serde_json::to_value(profile.work_flow.unwrap()).unwrap();
+    assert_eq!(kept["leader_autocompact"], json!("600k"));
 }
 
-/// AC-6 (REQ-9): on `cc` an exported window variable is named in a note and left as it is; with no
-/// variable there is no such note; `glm` writes the variable itself and says nothing.
+/// AC-6 (REQ-9, kept): on `cc` an exported window variable is named in a note when the launch
+/// passes a window, and left as it is; `glm` writes the variable itself and says nothing.
 #[test]
 fn ambient_variable_note_on_cc_only() {
     let f = Fixture::new(true, None);
     let ambient = [("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "200000")];
-    let (code, v, said) = f.dry_with(&["cc", "-l"], &ambient);
+    let (code, v, said) = f.dry_with(&["cc", "-l", "--autocompact", "400k"], &ambient);
     assert_eq!(code, 0, "{said}");
     assert!(
         notes(&v)
@@ -323,60 +301,42 @@ fn ambient_variable_note_on_cc_only() {
         "{:?}",
         notes(&v)
     );
-    let (_, v, _) = f.dry(&["cc", "-l"]);
+    let (_, v, _) = f.dry(&["cc", "-l", "--autocompact", "400k"]);
     assert!(!notes(&v)
         .iter()
         .any(|n| n.contains("is set in this environment")));
-    let (_, v, _) = f.dry_with(&["glm", "-l"], &ambient);
+    let (_, v, _) = f.dry_with(&["cc", "-l"], &ambient);
+    assert!(!notes(&v)
+        .iter()
+        .any(|n| n.contains("is set in this environment")));
+    let (_, v, _) = f.dry_with(&["glm", "-l", "--autocompact", "400k"], &ambient);
     assert!(!notes(&v)
         .iter()
         .any(|n| n.contains("is set in this environment")));
 }
 
-/// AC-7 (REQ-10): the key is written and read back unchanged through the profile reader, and a
-/// profile without it reads as before.
+/// AC-9 (REQ-1, REQ-2, REQ-5): the dangerous path in a throwaway: the real binary composes a Claude
+/// and a GLM leader launch from a temporary project and HOME that still holds the key, with and
+/// without the option, and the answers agree.
 #[test]
-fn profile_key_round_trip_through_the_reader() {
-    let f = Fixture::new(true, Some("600k"));
-    let (profile, _) = moai_cli::profile::read_profile(&f.project).unwrap();
-    assert_eq!(
-        profile.work_flow.unwrap().leader_autocompact.as_deref(),
-        Some("600k")
-    );
-    let g = Fixture::new(true, None);
-    let (profile, _) = moai_cli::profile::read_profile(&g.project).unwrap();
-    assert_eq!(profile.work_flow.unwrap().leader_autocompact, None);
-    assert_eq!(
-        moai_cli::session::profile_leader_window(&f.project),
-        Ok(Some(600_000))
-    );
-    assert_eq!(
-        moai_cli::session::profile_leader_window(&g.project),
-        Ok(None)
-    );
-}
-
-/// AC-10 (REQ-1, REQ-8): the dangerous path in a throwaway: the real binary composes a Claude and a
-/// GLM leader launch from a temporary project and HOME, and the answers agree on one window.
-#[test]
-fn throwaway_leader_launches_agree_on_one_window() {
-    let f = Fixture::new(true, Some("800k"));
-    let (code_cc, cc, said_cc) = f.dry(&["cc", "-l"]);
-    let (code_glm, glm, said_glm) = f.dry(&["glm", "-l"]);
-    assert_eq!(code_cc, 0, "{said_cc}");
-    assert_eq!(code_glm, 0, "{said_glm}");
+fn throwaway() {
+    let f = Fixture::new(true, Some(json!("800k")));
+    let (c1, cc, s1) = f.dry(&["cc", "-l"]);
+    let (c2, glm, s2) = f.dry(&["glm", "-l"]);
+    assert_eq!((c1, c2), (0, 0), "{s1}{s2}");
+    assert!(!has_flag(&cc) && !has_flag(&glm));
+    let (c3, cc, s3) = f.dry(&["cc", "-l", "--autocompact", "500k"]);
+    let (c4, glm, s4) = f.dry(&["glm", "-l", "--autocompact", "500k"]);
+    assert_eq!((c3, c4), (0, 0), "{s3}{s4}");
     let (a_cc, a_glm) = (argv(&cc), argv(&glm));
     assert_eq!(
         value_after(&a_cc, "--autocompact").as_deref(),
-        Some("800000")
+        Some("500000")
     );
     assert_eq!(
         value_after(&a_glm, "--autocompact").as_deref(),
-        Some("800000")
+        Some("500000")
     );
-    assert_eq!(settings_window(&a_glm).as_deref(), Some("800000"));
-    assert!(
-        value_after(&a_cc, "--settings").is_none(),
-        "cc carries no inline settings"
-    );
+    assert_eq!(settings_window(&a_glm).as_deref(), Some("500000"));
+    assert!(value_after(&a_cc, "--settings").is_none());
 }

@@ -502,12 +502,7 @@ fn follow_up_rows_use_plain_words_and_answers_reach_the_profile() {
     // SPEC-20261203-nextflow-minimal-checks: the minimal-checks row sits between the other two.
     assert_eq!(
         names,
-        [
-            "Remote copy",
-            "Minimal checks",
-            "Landing check",
-            "Leader window"
-        ],
+        ["Remote copy", "Minimal checks", "Landing check"],
         "{section}"
     );
     let mut banned = vec![
