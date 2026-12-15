@@ -181,12 +181,21 @@ enum Action {
     ///
     /// Records the user's approval of one SPEC in one invocation (SPEC-20261210-spec-approve).
     /// Without `--apply` the calling session must be the registered leader (`session-register
-    /// --mode leader`); the command then recomputes the SPEC's `approval_digest` from the file
-    /// as of `--head`, compares it with `--digest`, and on a match appends one row to the
-    /// user-decisions log and writes the `USER-DECISION` note on `--card`; the answer carries
-    /// the approval block text and the `--apply` command that inserts it. A digest mismatch,
-    /// a non-leader session or a missing `--decision` refuses and writes nothing; the gate runs
-    /// first, so a non-leader learns nothing about the digest state. With `--apply` the approval
+    /// --mode leader`). Only in a project that has never had a leader does the session that holds
+    /// `--card` record instead: take the card with `card take`, link the SPEC with `card spec`,
+    /// and run from the clone of the reservation's worktree; the note, the log row and the answer
+    /// (`recorded_by`) say so. A project has had a leader when the clone's session registry holds
+    /// a leader entry (live or ended) or a leader lock file (held or not), when a leader
+    /// registration left its mark in the project's ledger folder under HOME (every clone shares
+    /// it, and a release keeps it), or when the card ledger holds an event or a note signed with
+    /// a leader's name. No leader running now is not enough.
+    ///
+    /// The command then recomputes the SPEC's `approval_digest` from the file as of `--head`,
+    /// compares it with `--digest`, and on a match appends one row to the user-decisions log
+    /// and writes the `USER-DECISION` note on `--card`; the answer carries the approval block
+    /// text and the `--apply` command that inserts it. A digest mismatch, a refused session or
+    /// a missing `--decision` refuses and writes nothing; the gate runs first, so a refused
+    /// session learns nothing about the digest state. With `--apply` the approval
     /// note is found through the card (the one given, else every card that names the SPEC), the
     /// working tree's digest is compared with the recorded one, and the approval block is
     /// inserted into the SPEC's frontmatter; a second apply changes nothing.
@@ -209,6 +218,15 @@ enum Action {
         #[arg(long)]
         apply: bool,
         /// The user-decisions log the approval row is appended to, relative to the project root.
+        ///
+        /// A log that is neither tracked at HEAD nor on disk is created, with its folders and
+        /// this table header:
+        ///
+        /// | Time (KST) | Subject | Decision | Card | Note |
+        ///
+        /// Plain commits that change only this file keep `--head` valid; a merge commit, or a
+        /// log in the project state folder, does not. A new or untracked log under `.git` or
+        /// `.claude` is refused.
         #[arg(long, default_value = "docs/decisions-2026-11-08.md")]
         log: PathBuf,
         /// The project folder.

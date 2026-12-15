@@ -1,4 +1,4 @@
-# The manifest's sha256 lines are rebuilt on merge by `moai manifest-merge-driver` once a clone
+# The manifest's entries are merged one by one by `moai manifest-merge-driver` once a clone
 # registers it with the line in docs/agents-md-maintenance.md; unregistered, git merges the file
 # as text.
 skills/moai/references/source-manifest.json merge=moai-manifest-rs

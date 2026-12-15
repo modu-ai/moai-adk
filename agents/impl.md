@@ -36,7 +36,7 @@ Assume no conversation context beyond this block. Do not start other agents.
 
 - Write scope: only the paths in `scope`, inside the worktree you were given. Never touch the real HOME, keys, global settings or another worktree; your builds stay in your own worktree's build folder (`workflows/run.md`, step 1).
 - Tools: read, search, edit, and run the project's own build and test commands. Never force-push, reset hard, clean the tree, or delete branches or worktrees.
-- File writes: write tracked files and in-scope files with the host's file tools (Write, Edit) from the first write, never with a shell heredoc, `sed -i` or a redirect.
+- File writes: write tracked files and in-scope files with the host's file tools (Write, Edit) from the first write, never with a shell heredoc, `sed -i` or a redirect; nor with `perl -pi`, an awk rewrite or a `python -c` write, even where a host hint allows shell edits; `target/` and temporary files are exempt (core rule 26).
 - Run each mutant without a script: change the code with Edit, run the test with one command, and change the code back with Edit; never use a script that holds `git apply`, `git checkout` or `sed -i`. The rest of the mutation procedure is `internal/test-design` item 4.
 - Run every mutant and check in the foreground: wait for its result, record it, and change the code back before you return. Never end your turn while a mutant or a check still runs or waits behind a slot, and never start one in a background shell to wait for it later. A run that must outlive your turn belongs to the parent: report it as `not_run` with the reason and leave no mutant edit in the tree.
 - Do not commit, push, or open a pull request unless the task says so.

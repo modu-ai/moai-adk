@@ -681,6 +681,43 @@ link_commands() {
     done
 }
 
+# The earlier command folder, `<state home>/bin` (SPEC-20261214-install-old-bin-link). An earlier
+# install put the command link there, and the instructions of that time told users to keep the
+# folder first on PATH, so a link there to an older version hides the one just installed. Only a
+# link into a version folder of this state home is moved; a file, a folder or a link elsewhere is
+# the user's and stays, and nothing is created when the name is absent.
+link_earlier_bin() {
+    EARLIER_KEPT=""
+    earlier="$STATE_HOME/bin/moai"
+    if [ -L "$earlier" ]; then
+        earlier_target=$(readlink "$earlier")
+        [ "$earlier_target" = "$DEST/bin/moai" ] && return 0
+        case "$earlier_target" in
+            "$STATE_HOME/versions/"*) ;;
+            *)
+                print_warning "$earlier points to $earlier_target, not a version this installer placed; left as it is"
+                EARLIER_KEPT=1
+                return 0
+                ;;
+        esac
+    elif [ -e "$earlier" ]; then
+        print_warning "$earlier is not a link made by this installer; left as it is"
+        EARLIER_KEPT=1
+        return 0
+    else
+        return 0
+    fi
+    # Made under a temporary name and renamed over the old link, as link_commands does.
+    earlier_tmp="$STATE_HOME/bin/.moai.install-$$"
+    if ln -s "$DEST/bin/moai" "$earlier_tmp" 2>/dev/null && mv -f "$earlier_tmp" "$earlier" 2>/dev/null; then
+        print_success "Linked: $earlier -> $DEST/bin/moai"
+    else
+        rm -f "$earlier_tmp" 2>/dev/null || true
+        print_warning "Could not update the earlier command link $earlier; it still leads to $earlier_target. To make it yourself:"
+        echo "  ln -sf -- '$DEST/bin/moai' '$earlier'"
+    fi
+}
+
 NL='
 '
 
@@ -1164,7 +1201,19 @@ finish() {
     record_language
     if [ -z "$PATH_SHOWN" ]; then
         case ":$PATH:" in
-            *":$LINK_DIR:"*) ;;
+            *":$LINK_DIR:"*)
+                # The earlier command folder was left as it is and the shell still finds
+                # another `moai` first: say how to put the link folder first.
+                if [ -n "$EARLIER_KEPT" ]; then
+                    finish_first=$(command -v moai 2>/dev/null || true)
+                    # -ef is not in POSIX, but every sh this script runs under has it.
+                    # shellcheck disable=SC3013
+                    if [ -n "$finish_first" ] && ! [ "$finish_first" -ef "$LINK_DIR/moai" ]; then
+                        echo ""
+                        print_path_line
+                    fi
+                fi
+                ;;
             *)
                 echo ""
                 print_path_line
@@ -1280,6 +1329,7 @@ main() {
     inspect
     place
     link_commands
+    link_earlier_bin
     go_aside_ask
     install_skill
     finish

@@ -238,9 +238,9 @@ fn set(root: &Path, value: &str, lane: Option<&str>) -> Result<Value, String> {
 }
 
 /// The plain text a non-stop lane gives to the self-paced loop. It names no card and no path.
-/// At every wake the lane reads the leader entry: with a registered leader it waits for a
-/// dispatch, and only a session that has never seen one takes what `moai card next` names. Its
-/// one watch is `moai card wait` under a Monitor.
+/// After a hand-back a lane, with a registered leader or without one, takes the next card on its
+/// own inside the work cap: it runs `moai card next` (accepting an offered card first), and the
+/// busy check comes before it. Its one watch is `moai card wait` under a Monitor.
 fn prompt(lane: &str) -> String {
     format!(
         "Lane {lane}: keep working without stopping, as a self-paced loop with no interval.\n\
@@ -254,13 +254,13 @@ fn prompt(lane: &str) -> String {
          entry, any other answer or a failure, take no new card, continue only the cards you \
          hold, and write one note that names the answer on the card you worked last.\n\
          1. Keep the current card: if a card is in progress, continue it first.\n\
-         2. With a leader registered: after your READY note, hand the card back, send the one \
-         completion message and wait for the leader's dispatch; never take the next card on \
-         your own. With no leader: when the ledger shows the previous card done or released, \
-         first run `moai heavy-slot-status`; while it shows a waiting run or as many held \
-         slots as allowed_now, or a bottleneck card is open, or it cannot be read, take no new \
-         card and wake again later. Otherwise run `moai card next`, take the card it names and \
-         read its body and notes whole.\n\
+         2. After your READY note, hand the card back and send the one completion message, then \
+         take your next card on your own, with a leader registered or not: first run `moai \
+         heavy-slot-status`; while it shows a waiting run or as many held slots as allowed_now, \
+         or a bottleneck card is open, or it cannot be read, take no new card and wake again \
+         later. Otherwise run `moai card next`; when next_is is offered, run `moai card accept \
+         <card> --generation <g>`, else take the card it names; read its body and notes \
+         whole.\n\
          3. Watch your cards: those `moai card next` lists under mine, and each card of `moai \
          card list --state review` whose `moai card show` roles.authors holds the \
          source_session_id that `moai session-current` prints. Keep a Monitor, with its timeout \

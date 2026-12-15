@@ -3621,3 +3621,507 @@ fn restore_rule_a_forged_restored_path_is_refused() {
     let rp = revert_plan(&fx, &backup);
     assert_eq!(rp["ok"], json!(true), "the unforged receipt reads: {rp}");
 }
+
+// ---- SPEC-20261214-go-state-tracked-restores: the apply deletes no file git tracks ----
+
+use moai_cli::state_root::{EARLIER_PROJECT_DIR, MOAI_DIR};
+
+/// The Go tool's marker files and update lock (under the state folder): never restored, so they
+/// stay in the backup alone.
+const TRACKED_RESTORE_MARKERS: [&str; 4] = [
+    ".update.lock",
+    "config/config.yaml",
+    "config/sections/system.yaml",
+    "manifest.json",
+];
+
+/// `rel` under the state folder, named through the library's constant.
+fn under(rel: &str) -> String {
+    format!("{MOAI_DIR}/{rel}")
+}
+
+/// A temporary HOME beside the project, so neither the binary nor its git reads the user's.
+fn tracked_restore_home(fx: &Fx) -> String {
+    let home = fx.root.parent().unwrap().join("home");
+    fs::create_dir_all(&home).unwrap();
+    home.to_str().unwrap().to_string()
+}
+
+fn tracked_restore_plan(fx: &Fx) -> Value {
+    let home = tracked_restore_home(fx);
+    let v = call_env(
+        &["go-state-plan", fx.root.to_str().unwrap()],
+        &[("HOME", &home)],
+    );
+    assert_eq!(v["ok"], json!(true), "{v}");
+    v["result"].clone()
+}
+
+fn tracked_restore_apply(fx: &Fx, plan: &Value) -> Value {
+    let home = tracked_restore_home(fx);
+    apply_env(
+        fx,
+        plan["plan_digest"].as_str().unwrap(),
+        &[("HOME", &home)],
+    )
+}
+
+/// `git init` and one commit of `paths`, added past any ignore rule.
+fn tracked_restore_commit(fx: &Fx, paths: &[&str]) {
+    git_here(fx, &["init", "-q", "-b", "main"]);
+    let mut add = vec!["add", "-f", "--"];
+    add.extend_from_slice(paths);
+    git_here(fx, &add);
+    git_here(
+        fx,
+        &[
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+}
+
+/// Every entry under the state folder with its bytes.
+fn tracked_restore_go_tree(fx: &Fx) -> Vec<(PathBuf, Vec<u8>)> {
+    let moai = fx.root.join(MOAI_DIR);
+    fx.tree()
+        .into_iter()
+        .filter(|(p, _)| p.starts_with(&moai))
+        .collect()
+}
+
+/// A Go project with one proven `.claude/` file, so an apply has work beside the folder.
+fn tracked_restore_held_fixture() -> Fx {
+    let mut fx = Fx::new();
+    fx.deployed(".claude/workflows/w.md", "# w\n");
+    fx.write(&under("specs/SPEC-1/spec.md"), "# spec\n");
+    fx.manifest();
+    fx
+}
+
+/// The folder's item stays, its reason is also a warning, no restore row is planned and an apply
+/// changes nothing under the folder while the proven `.claude/` file still moves. Returns the
+/// reason.
+fn tracked_restore_assert_held(fx: &Fx) -> String {
+    let p = tracked_restore_plan(fx);
+    let (act, reason) = action(&p, MOAI_DIR);
+    assert_eq!(act, "leave", "{p}");
+    assert!(
+        p["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w == reason),
+        "the hold is a warning too: {p}"
+    );
+    assert_eq!(p["restores"], json!([]), "{p}");
+    let before = tracked_restore_go_tree(fx);
+    let v = tracked_restore_apply(fx, &p);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(tracked_restore_go_tree(fx), before, "{v}");
+    assert!(!fx.root.join(".claude/workflows/w.md").exists(), "{v}");
+    reason.to_string()
+}
+
+/// AC-1 (REQ-1, REQ-6): after the apply every committed file but the named Go markers has the
+/// same bytes at the same path, whatever the Go manifest records or the file says, and git sees
+/// a deletion for the markers alone.
+#[test]
+fn tracked_restore_apply_keeps_every_committed_file_in_place() {
+    let mut fx = Fx::new();
+    for rel in [
+        "README.md",
+        "decisions/d1.md",
+        "evolution/log.md",
+        "policies/core/a.md",
+    ] {
+        fx.deployed(&under(rel), "# recorded\n");
+    }
+    fx.write(
+        &under("specs/SPEC-1/spec.md"),
+        "---\nid: SPEC-1\n---\nThe token budget and its key.\n",
+    );
+    fx.write(
+        &under("specs/SPEC-2/spec.md"),
+        "---\nid: SPEC-2\n---\nSet a=b.\n",
+    );
+    fx.write(
+        &under("specs/SPEC-3/spec.md"),
+        "---\nid: SPEC-3\n---\ngrep 'a\\|b'\n",
+    );
+    fx.write(&under("design/cfg.yaml"), "api_key: not-a-real-key\n");
+    fx.write(&under("config/config.yaml"), "go: true\n");
+    fx.write(
+        &under("config/sections/system.yaml"),
+        "moai:\n  version: v3\n",
+    );
+    fx.write(&under(".update.lock"), "{\"pid\":1}\n");
+    fx.manifest();
+    let kept = [
+        "README.md",
+        "decisions/d1.md",
+        "evolution/log.md",
+        "specs/SPEC-1/spec.md",
+        "specs/SPEC-2/spec.md",
+        "specs/SPEC-3/spec.md",
+        "design/cfg.yaml",
+    ]
+    .map(under);
+    let markers = TRACKED_RESTORE_MARKERS.map(under);
+    // `policies/core/a.md` is recorded and not tracked: it stays in the backup as before.
+    let committed: Vec<&str> = kept.iter().chain(&markers).map(String::as_str).collect();
+    tracked_restore_commit(&fx, &committed);
+    let bodies: Vec<Vec<u8>> = kept
+        .iter()
+        .map(|rel| fs::read(fx.root.join(rel)).unwrap())
+        .collect();
+
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "move", "{p}");
+    assert!(
+        !has_restore_row(&p, ".moai-backup/policies/core/a.md"),
+        "{p}"
+    );
+    let v = tracked_restore_apply(&fx, &p);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    for (rel, body) in kept.iter().zip(bodies) {
+        assert_eq!(
+            fs::read(fx.root.join(rel)).ok(),
+            Some(body),
+            "{rel} is not as committed"
+        );
+    }
+    let status = common::git::git_raw(&fx.root, &["status", "--porcelain", "--", MOAI_DIR]);
+    assert!(status.success, "{}", status.stderr);
+    let changed: Vec<&str> = status
+        .stdout
+        .lines()
+        .filter(|l| !l.starts_with("??"))
+        .collect();
+    let expected = markers.each_ref().map(|m| format!(" D {m}"));
+    assert_eq!(changed, expected, "{}", status.stdout);
+    // The preview had named each file the apply takes out of the work tree.
+    let warnings = p["warnings"].to_string();
+    for marker in &markers {
+        assert!(warnings.contains(marker.as_str()), "{marker}: {warnings}");
+    }
+}
+
+/// The other direction of the hold: a tracked file in the receipts folder rides with its
+/// rename, one already gone from the work tree has nothing to lose, and one whose target exists
+/// is a conflict that stops the whole apply. None of them holds the folder.
+#[test]
+fn tracked_restore_files_the_apply_cannot_lose_do_not_hold_the_folder() {
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("receipts/r.json"), "{}\n");
+    fx.write(&under("design/gone.md"), "# gone\n");
+    tracked_restore_commit(&fx, &[MOAI_DIR]);
+    fs::remove_file(fx.root.join(under("design/gone.md"))).unwrap();
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "move", "{p}");
+    let v = tracked_restore_apply(&fx, &p);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(
+        fs::read_to_string(fx.root.join(under("receipts/r.json"))).unwrap(),
+        "{}\n"
+    );
+
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("decisions/d.md"), "# go\n");
+    fx.write(
+        &format!("{EARLIER_PROJECT_DIR}/decisions/d.md"),
+        "# already here\n",
+    );
+    tracked_restore_commit(&fx, &[MOAI_DIR]);
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "move", "{p}");
+    assert_eq!(
+        restore_action(&p, ".moai-backup/decisions/d.md"),
+        "conflict",
+        "{p}"
+    );
+    let before = fx.tree();
+    let v = tracked_restore_apply(&fx, &p);
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert_eq!(fx.tree(), before);
+}
+
+/// AC-2 (REQ-2): a tracked file that cannot be given a copy row keeps the folder where it is,
+/// with its path and the cause in the reason.
+#[test]
+fn tracked_restore_a_tracked_file_that_cannot_be_copied_keeps_the_folder() {
+    type Step = fn(&Fx);
+    let nothing: Step = |_| {};
+    let cases: [(&str, &str, Step, Step); 7] = [
+        (
+            "design/.env.local",
+            "secret name",
+            |fx| fx.write(&under("design/.env.local"), "A=1\n"),
+            nothing,
+        ),
+        (
+            "specs/SPEC-1/secrets/note.md",
+            "secret name",
+            |fx| fx.write(&under("specs/SPEC-1/secrets/note.md"), "# n\n"),
+            nothing,
+        ),
+        (
+            "design/link.md",
+            "link",
+            |fx| {
+                fx.write(&under("design/x.md"), "# x\n");
+                symlink("x.md", fx.root.join(under("design/link.md"))).unwrap();
+            },
+            nothing,
+        ),
+        (
+            "reports",
+            "link",
+            |fx| symlink("../elsewhere", fx.root.join(under("reports"))).unwrap(),
+            nothing,
+        ),
+        (
+            "design/big.bin",
+            "file limit",
+            |fx| fx.write(&under("design/big.bin"), "x"),
+            |fx| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open(fx.root.join(under("design/big.bin")))
+                    .unwrap()
+                    .set_len(64 * 1024 * 1024 + 1)
+                    .unwrap()
+            },
+        ),
+        (
+            "backups/old/note.md",
+            "never restored",
+            |fx| fx.write(&under("backups/old/note.md"), "# old\n"),
+            nothing,
+        ),
+        // The folder of a committed file became a link after the commit.
+        (
+            "design/x.md",
+            "link",
+            |fx| fx.write(&under("design/x.md"), "# x\n"),
+            |fx| {
+                let outside = fx.root.join("outside");
+                fs::rename(fx.root.join(under("design")), &outside).unwrap();
+                symlink(&outside, fx.root.join(under("design"))).unwrap();
+            },
+        ),
+    ];
+    for (rel, cause, before_commit, after_commit) in cases {
+        let path = under(rel);
+        let fx = tracked_restore_held_fixture();
+        before_commit(&fx);
+        tracked_restore_commit(&fx, &[MOAI_DIR]);
+        after_commit(&fx);
+        let reason = tracked_restore_assert_held(&fx);
+        assert!(
+            reason.contains("1 file(s)")
+                && reason.contains(&format!("{path} ("))
+                && reason.contains(cause)
+                && reason.contains("git rm --cached"),
+            "{path}: {reason}"
+        );
+    }
+}
+
+/// REQ-2: a tracked file under a folder the walk cannot read is named, not dropped in silence.
+#[test]
+fn tracked_restore_a_tracked_file_in_an_unreadable_folder_keeps_the_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("design/x.md"), "# x\n");
+    tracked_restore_commit(&fx, &[MOAI_DIR]);
+    let dir = fx.root.join(under("design"));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let p = tracked_restore_plan(&fx);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let (act, reason) = action(&p, MOAI_DIR);
+    assert_eq!(act, "leave", "{p}");
+    assert!(
+        reason.contains(&format!("{} (", under("design/x.md"))),
+        "{reason}"
+    );
+}
+
+/// REQ-2: the reason gives the number of files and names at most 20 of them.
+#[test]
+fn tracked_restore_the_reason_names_at_most_twenty_files() {
+    for n in [20, 21] {
+        let fx = tracked_restore_held_fixture();
+        for i in 0..n {
+            fx.write(&under(&format!("design/.env.{i:02}")), "A=1\n");
+        }
+        tracked_restore_commit(&fx, &[MOAI_DIR]);
+        let reason = tracked_restore_assert_held(&fx);
+        assert!(
+            reason.contains(&format!("{n} file(s)")),
+            "{n}: the number: {reason}"
+        );
+        assert_eq!(
+            reason.matches(&under("design/.env.")).count(),
+            20,
+            "{n}: {reason}"
+        );
+        assert_eq!(
+            reason.contains("the first 20 are named"),
+            n > 20,
+            "{n}: {reason}"
+        );
+    }
+}
+
+/// AC-3 (REQ-3): a `.git` entry here or above with no readable tracked list keeps the folder.
+#[test]
+fn tracked_restore_an_unreadable_tracked_list_keeps_the_folder() {
+    // The index git cannot read.
+    let index = tracked_restore_held_fixture();
+    tracked_restore_commit(&index, &[MOAI_DIR]);
+    fs::write(index.root.join(".git/index"), "not an index").unwrap();
+    // A `.git` file above the project that names no repository.
+    let above = tracked_restore_held_fixture();
+    fs::write(above.root.parent().unwrap().join(".git"), "not a gitfile\n").unwrap();
+    for fx in [index, above] {
+        let reason = tracked_restore_assert_held(&fx);
+        assert!(
+            reason.contains("could not be read") && reason.contains("git"),
+            "{reason}"
+        );
+    }
+}
+
+/// AC-4 (REQ-4): an untracked SPEC document is refused for what it says, never for its shape;
+/// a config file under `specs/` keeps the shape check.
+#[test]
+fn tracked_restore_an_untracked_spec_document_is_judged_by_content_not_shape() {
+    let fx = movable_fixture();
+    fx.write(
+        &under("specs/SPEC-2/spec.md"),
+        "---\nid: SPEC-2\n---\nSet a=b, then grep 'a\\|b'.\n",
+    );
+    fx.write(
+        &under("specs/SPEC-3/spec.md"),
+        "---\nid: SPEC-3\n---\napi_key=sk-live-0123456789abcdef\n",
+    );
+    // The word only shows once the JSON escape is decoded.
+    fx.write(
+        &under("specs/SPEC-4/spec.md"),
+        "{\"api_\\u006bey\": \"sk-live-0123456789abcdef\"}\n",
+    );
+    fx.write(&under("specs/SPEC-5/conf.yaml"), "a=b\n");
+    // The same through a TOML escape.
+    fx.write(
+        &under("specs/SPEC-6/spec.md"),
+        "\"api_\\u006bey\" = \"sk-live-0123456789abcdef\"\n",
+    );
+    let p = tracked_restore_plan(&fx);
+    for (spec, want) in [
+        ("SPEC-2/spec.md", "copy"),
+        ("SPEC-3/spec.md", "excluded_secret"),
+        ("SPEC-4/spec.md", "excluded_secret"),
+        ("SPEC-5/conf.yaml", "excluded_unclassifiable"),
+        ("SPEC-6/spec.md", "excluded_secret"),
+    ] {
+        assert_eq!(
+            restore_action(&p, &format!(".moai-backup/specs/{spec}")),
+            want,
+            "{spec}: {p}"
+        );
+    }
+}
+
+/// AC-5 (REQ-5): the warnings give the number of rows that are not copied, for each action,
+/// whether the folder moves or is held.
+#[test]
+fn tracked_restore_warnings_count_the_rows_not_copied() {
+    let fx = movable_fixture();
+    fx.write(&under("design/.env.local"), "A=1\n");
+    fx.write(&under("design/.env.other"), "A=1\n");
+    symlink("nowhere", fx.root.join(under("design/link.md"))).unwrap();
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "move", "{p}");
+    let warnings = p["warnings"].to_string();
+    // Rows that are copied are not counted, so no action stands before the first one.
+    assert!(
+        warnings.contains("not copied, by action: excluded_secret 2, leave_link 1"),
+        "{warnings}"
+    );
+    tracked_restore_commit(&fx, &[MOAI_DIR]);
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "leave", "{p}");
+    let warnings = p["warnings"].to_string();
+    assert!(warnings.contains("excluded_secret 2"), "{warnings}");
+}
+
+/// REQ-6: a file the index holds under the state folder spelled in another letter case (`.MoAI/`)
+/// is tracked all the same: the folder is held and the file stays. The fixture pins
+/// `core.ignorecase` off and writes the index entry by plumbing, so the answer does not depend on
+/// the file system the test runs on.
+#[test]
+fn tracked_kept_an_index_path_in_another_letter_case_holds_the_folder() {
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("design/.env.00"), "A=1\n");
+    git_here(&fx, &["init", "-q", "-b", "main"]);
+    git_here(&fx, &["config", "core.ignorecase", "false"]);
+    let blob = common::git::git_raw(
+        &fx.root,
+        &["hash-object", "-w", "--", &under("design/.env.00")],
+    );
+    assert!(blob.success, "{}", blob.stderr);
+    let entry = format!("100644,{},.MoAI/design/.env.00", blob.stdout.trim());
+    git_here(&fx, &["update-index", "--add", "--cacheinfo", &entry]);
+    let reason = tracked_restore_assert_held(&fx);
+    assert!(reason.contains(&under("design/.env.00")), "{reason}");
+}
+
+/// REQ-5: the program the repository names as `core.fsmonitor` is not run by the plan or the
+/// apply, which read the tracked list.
+#[test]
+fn tracked_kept_the_go_state_plan_and_apply_run_no_fsmonitor_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = tracked_restore_held_fixture();
+    fx.write(&under("design/.env.00"), "A=1\n");
+    tracked_restore_commit(&fx, &[MOAI_DIR]);
+    let base = fx.root.parent().unwrap();
+    let marker = base.join("fsmonitor-ran");
+    let program = base.join("fsmonitor.sh");
+    // The program writes the command line of the git that started it, so a failure names the call.
+    let script = format!(
+        "#!/bin/sh\nps -o command= -p $PPID >> '{}'\n",
+        marker.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    git_here(
+        &fx,
+        &["config", "core.fsmonitor", program.to_str().unwrap()],
+    );
+    // The control: this git does run the program for a plain `ls-files`.
+    git_here(&fx, &["ls-files"]);
+    assert!(marker.is_file(), "the fixture's program never runs");
+    fs::remove_file(&marker).unwrap();
+
+    let p = tracked_restore_plan(&fx);
+    assert_eq!(action(&p, MOAI_DIR).0, "leave", "{p}");
+    assert!(
+        !marker.exists(),
+        "REQ-5: the plan ran the program: {}",
+        fs::read_to_string(&marker).unwrap_or_default()
+    );
+    let v = tracked_restore_apply(&fx, &p);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert!(
+        !marker.exists(),
+        "REQ-5: the apply ran the program: {}",
+        fs::read_to_string(&marker).unwrap_or_default()
+    );
+}

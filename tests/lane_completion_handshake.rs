@@ -52,7 +52,7 @@ const ADDRESS: &str = "The lane reads the leader's session id with `moai session
 /// The message is a notice only (Transition rule, ledger first).
 const NOTICE: &str = "The message is a notice, not proof: the ledger decides.";
 /// REQ-7: what a lane never does.
-const LANE_NEVER: &str = "A lane never sends `/clear` to itself, and never takes its next card on its own while a leader is registered.";
+const LANE_NEVER: &str = "A lane never sends `/clear` to itself; after a hand-back it takes its next card on its own, inside the work cap.";
 /// REQ-5: the leader reads the ledger first.
 const LEADER: &str = "When the leader gets the message, it reads the ledger first, and sends `/clear` and then the next card's dispatch only when the ledger shows the card done or released and nothing is open.";
 /// REQ-6: a notice the ledger does not back.
@@ -103,7 +103,7 @@ fn ac2_the_address_is_the_registered_id_and_a_lane_never_clears_itself() {
         "moai session-register --show --name leader",
         "never a row picked by name",
         "never send `/clear` to yourself",
-        "never take the next card on your own while a leader is registered",
+        "take the next card on your own as the wait step says",
         "match that id to a row of the host's session list",
         // SPEC-20261123-lane-next-card-rule REQ-6: the no-row sentence is pinned.
         "with no matching row, send nothing",
@@ -178,13 +178,14 @@ fn ac6_a_blocked_card_moves_the_lane_on_only_when_no_leader_is_registered() {
 
 /// SPEC-20261123-lane-next-card-rule REQ-1, REQ-2: `CLAUDE.md` says the same thing in both places.
 const CLAUDE_BLOCKED: &str = "as a note on the card; with no registered leader take the next card, otherwise wait for that leader's dispatch.";
-const CLAUDE_STEP9: &str = "nothing uncommitted is lost; with no registered leader take the next card, otherwise wait for that leader's dispatch.";
-/// REQ-3: step 7 (repeat) of `agent.md`.
-const WORK_REPEAT: &str = "is not the start signal: with no registered leader, take the next card once, when the ledger shows the previous card done or released (`flows/next-flow`); with a registered leader, wait for that leader's dispatch.";
+/// SPEC-20261211-lane-self-pull: after a hand-back the lane pulls its next card on its own.
+const CLAUDE_STEP9: &str = "nothing uncommitted is lost; take the next card `moai card next` names on your own, inside the work cap, with or without a registered leader";
+/// The wait step of `agent.md` (SPEC-20261211-lane-self-pull).
+const WORK_REPEAT: &str = "hands the card back and ends your work on it: take the next card `moai card next` names on your own, inside the work cap, with or without a registered leader;";
 /// REQ-4: the general `/clear` line of the Transition part.
 const CLEAR_LINE: &str = "The leader sends `/clear` to the exact existing window only after the ledger shows the lane's card done or released, and only when nothing is open:";
-/// REQ-5: the two phrases all three texts share.
-const SHARED: [&str; 2] = ["no registered leader", "for that leader's dispatch"];
+/// REQ-5: the phrase all three texts share.
+const SHARED: [&str; 1] = ["inside the work cap"];
 
 fn claude_md() -> String {
     let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("CLAUDE.md"))
@@ -192,14 +193,16 @@ fn claude_md() -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Every next-card sentence lets a lane that handed a card back pull its next card inside the work
+/// cap, with or without a registered leader; a blocked card still waits for the leader's dispatch.
 #[test]
-fn ac7_every_next_card_sentence_waits_for_a_registered_leader() {
+fn ac7_every_next_card_sentence_lets_the_lane_pull_inside_the_work_cap() {
     let c = claude_md();
     assert_has(&c, "CLAUDE.md", CLAUDE_BLOCKED);
     assert_has(&c, "CLAUDE.md", CLAUDE_STEP9);
     let w = work();
     assert_has(&w, WORK, WORK_REPEAT);
-    // The three texts say the same thing: the same two phrases stand in each of them.
+    // The three texts say the same thing: the same phrase stands in each of them.
     let nf = next_flow();
     for (text, file) in [(&c, "CLAUDE.md"), (&nf, NEXT_FLOW), (&w, WORK)] {
         for phrase in SHARED {

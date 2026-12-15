@@ -1,21 +1,15 @@
 ---
 title: Install
-description: Get the moai binary — build from source today, the installer scripts after the first v4 release — then check the installation and where state lives.
+description: Get the moai binary — one installer command from the first v4 release, or a build from source — then check the installation and where state lives.
 sidebar:
   order: 1
 ---
 
 MoAI installs one command, named `moai`. You also need a Claude Code install: MoAI starts its sessions in Claude Code, which you install yourself and sign in to. z.ai GLM runs through the same launcher (`moai glm`).
 
-## Install today: build from source
+## Install from a release
 
-No v4 release is published yet: the latest published release is still the Go edition, `v3.1.2` (`gh release list`, read 2026-12-09; `v3.1.3` exists only as a Draft release). Until the first v4 release, build from source with Git and [rustup](https://rustup.rs/): the steps are in `CONTRIBUTING.md`, section "Build and install the binary from source", in the v4 branch — clone the repository ([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk)), check out `v4`, run `cargo build --release --locked`.
-
-The build produces one binary, named `moai`; put it on your PATH or run it by path.
-
-Targets: macOS on Apple silicon, Linux x86_64 and Windows x86_64. Intel macOS and Linux arm64 are not supported — the installer scripts stop with an "Unsupported platform" message on them before anything is downloaded or written. No end-to-end test of Claude Code loading the skill on a release has run yet (`not_run`), so treat the list as the targets, not as a guarantee.
-
-## Install from a release (after the first v4 release)
+MoAI-ADK v4.2650.0 is the first release of the Rust generation. Install it with one command:
 
 ```sh
 curl -fsSL https://adk.mo.ai.kr/install.sh | sh
@@ -27,7 +21,7 @@ On Windows (PowerShell):
 irm https://adk.mo.ai.kr/install.ps1 | iex
 ```
 
-Today these two addresses still serve the Go edition's installer (the file behind the first address opens "MoAI-ADK Go Edition Installer", read 2026-12-09), so do not run them to get v4. Once the files behind the addresses are replaced, the scripts do this:
+The scripts do this:
 
 - Download the release archive and its checksum, and check the digest; a missing or different digest stops the install before anything outside a temporary folder is written.
 - Place the binary at `~/.moai/versions/<version>/bin/moai` and link the `moai` command from `~/.moai/path`, so versions sit side by side and an upgrade replaces only a link.
@@ -35,6 +29,14 @@ Today these two addresses still serve the Go edition's installer (the file behin
 - Offer to install the `moai` skill and the base agents into the Claude Code they find, showing what would be written and asking first.
 
 Options: `--version <V>` pins a version, `--install-dir <D>` sets the folder of the link, `--language <code>` sets the conversation language, `--yes` answers the questions; the full list is in `install/README.md`.
+
+Targets: macOS on Apple silicon, Linux x86_64 and Windows x86_64. Intel macOS and Linux arm64 are not supported — the installer scripts stop with an "Unsupported platform" message on them before anything is downloaded or written. No end-to-end test of Claude Code loading the skill on a release has run yet (`not_run`), so treat the list as the targets, not as a guarantee.
+
+### Build from source
+
+To build the binary yourself, use Git and [rustup](https://rustup.rs/): the steps are in `CONTRIBUTING.md`, section "Build and install the binary from source" — clone the repository ([github.com/modu-ai/moai-adk](https://github.com/modu-ai/moai-adk)), check out the branch you want, run `cargo build --release --locked`.
+
+The build produces one binary, named `moai`; put it on your PATH or run it by path.
 
 ## Check the installation
 

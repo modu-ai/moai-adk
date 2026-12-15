@@ -1,21 +1,20 @@
 //! The three-way merge of the skill source manifest, the work of
 //! `moai manifest-merge-driver %O %A %B %P` (SPEC-20261126-manifest-merge-driver-rust).
 //!
-//! Git calls a merge driver before it writes any merged file to the work tree (and `merge-tree`
-//! has no work tree), so nothing is read from the package on disk. Every manifest value is chosen
-//! three-way (equal sides, or the side that changed from the common version; `origin` one key at
-//! a time). The sha256 of a file both sides changed comes from git's histogram file merge of that
-//! file's three versions, found by their sha256 in the commit history.
+//! The manifest lists the package files with their `origin` and holds no hash of them
+//! (SPEC-20261214-manifest-join-regen); [`parse`] drops a `sha256` an older build wrote. Git calls
+//! a merge driver before it writes any merged file to the work tree (and `merge-tree` has no work
+//! tree), so nothing is read from the package on disk. Every manifest value is chosen three-way
+//! (equal sides, or the side that changed from the common version; `origin` one key at a time).
+//! The contents of the skill files are git's own to merge.
 //!
 //! Whatever cannot be decided, any error and any panic leave git's own text merge of the three
-//! manifests in the `%A` file and refuse. The command trusts each side's sha256 values, and `-X`
-//! options of `git merge` never reach a driver; `tests/source_manifest_facts.rs` fails on any
-//! manifest of this repository that does not match its files.
+//! manifests in the `%A` file and refuse. `tests/source_manifest_facts.rs` fails on any manifest
+//! of this repository that does not match its files.
 
 use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Number, Value};
-use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::Write as _;
 use std::panic::{self, AssertUnwindSafe};
@@ -24,17 +23,8 @@ use std::process::{Command, Output, Stdio};
 
 type Result<T> = std::result::Result<T, String>;
 
-/// How the path of a package manifest ends; what stands before it is the package folder.
+/// How the path of a package manifest ends.
 const MANIFEST_SUFFIX: &str = "/references/source-manifest.json";
-/// Pseudo-refs that may name a side of the merge in progress, besides every ref (`--all`).
-const HEADS: [&str; 6] = [
-    "HEAD",
-    "ORIG_HEAD",
-    "MERGE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "REBASE_HEAD",
-];
 
 /// The exit status of a refused merge. The shared command entry gives every operation error this
 /// status; git reads 1 to 127 as a conflict and anything above as a failed merge.
@@ -145,10 +135,10 @@ fn text_merge(base: &Path, ours: &Path, theirs: &Path) -> Result<()> {
 
 /// A git command with the environment git gave the driver.
 // @cc:careful: the environment is inherited on purpose, so `identity::scrub_git_env` is not used:
-// `GIT_DIR` names the repository being merged, `GITHEAD_*` its sides, and
-// `GIT_CONFIG_PARAMETERS` carries `git -c diff.algorithm=...`, which the settings refusal has to
-// see. `tests/git_env_scrub.rs` looks for the literal program name only and does not see this
-// spawn; the `MOAI_GIT_BIN` form is the one the git hook of `card/guard.rs` uses.
+// the text merge has to follow the settings of the merge in progress (`GIT_DIR`, and `git -c`
+// carried by `GIT_CONFIG_PARAMETERS`). `tests/git_env_scrub.rs` looks for the literal program name
+// only and does not see this spawn; the `MOAI_GIT_BIN` form is the one the git hook of
+// `card/guard.rs` uses.
 fn git() -> Command {
     // `MOAI_GIT_BIN` names the git program for a runner whose child carries no `PATH`.
     let program = std::env::var_os("MOAI_GIT_BIN").unwrap_or_else(|| "git".into());
@@ -159,236 +149,6 @@ fn git() -> Command {
 
 fn run(command: &mut Command) -> Result<Output> {
     command.output().map_err(|e| format!("git cannot run: {e}"))
-}
-
-/// The standard output of a git call that has to succeed; `what` names it in the error.
-fn succeeded(what: &str, out: Output) -> Result<Vec<u8>> {
-    if out.status.success() {
-        return Ok(out.stdout);
-    }
-    Err(format!(
-        "git {what} failed: {}",
-        String::from_utf8_lossy(&out.stderr).trim()
-    ))
-}
-
-/// The trimmed standard output of `git config <args>`; an unset key gives an empty answer.
-fn config(args: &[&str]) -> Result<String> {
-    let out = run(git().arg("config").args(args))?;
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// Refuses the settings that make git's own file merge differ from
-/// `git merge-file --diff-algorithm=histogram`.
-fn refuse_settings_git_merges_differently() -> Result<()> {
-    let algorithm = config(&["--get", "diff.algorithm"])?.to_lowercase();
-    if !matches!(algorithm.as_str(), "" | "histogram") {
-        return Err(format!(
-            "diff.algorithm is '{algorithm}'; the driver repeats only histogram"
-        ));
-    }
-    if config(&["--type=bool", "--get", "merge.renormalize"])? == "true" {
-        return Err(
-            "merge.renormalize is on; the driver cannot repeat renormalized merges".to_string(),
-        );
-    }
-    Ok(())
-}
-
-/// `--all` and the commits the pseudo-refs and `GITHEAD_<id>` variables name.
-fn candidate_revs() -> Result<Vec<String>> {
-    let mut revs = vec!["--all".to_string()];
-    let from_environment = std::env::vars_os().filter_map(|(key, _)| {
-        key.to_str()
-            .and_then(|k| k.strip_prefix("GITHEAD_"))
-            .map(str::to_string)
-    });
-    for name in HEADS
-        .map(str::to_string)
-        .into_iter()
-        .chain(from_environment)
-    {
-        let pseudo_ref =
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
-        let object_id = matches!(name.len(), 40 | 64)
-            && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !pseudo_ref && !object_id {
-            continue;
-        }
-        let out = run(git().args(["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")]))?;
-        if out.status.success() {
-            revs.push(String::from_utf8_lossy(&out.stdout).trim().to_string());
-        }
-    }
-    Ok(revs)
-}
-
-/// `{sha256: blob id}` of every past version of `paths` reachable from any ref or head.
-fn blobs_by_sha256(paths: &[String]) -> Result<HashMap<String, String>> {
-    let mut log = git();
-    log.arg("log").args(candidate_revs()?).args([
-        "--diff-merges=separate",
-        "--format=",
-        "--raw",
-        "--no-abbrev",
-        "--no-renames",
-        "--",
-    ]);
-    log.args(paths.iter().map(|p| format!(":(top,literal){p}")));
-    let raw = succeeded("log", run(&mut log)?)?;
-    let mut ids = BTreeSet::new();
-    for line in String::from_utf8_lossy(&raw).lines() {
-        if !line.starts_with(':') {
-            continue;
-        }
-        // `:<mode> <mode> <old id> <new id> <status>\t<path>`; an id of zeros names no blob.
-        let meta = line.split('\t').next().unwrap_or_default();
-        let fields: Vec<&str> = meta.split_whitespace().collect();
-        if fields.len() >= 4 {
-            ids.extend(
-                fields[2..4]
-                    .iter()
-                    .filter(|id| !id.trim_matches('0').is_empty())
-                    .map(|id| id.to_string()),
-            );
-        }
-    }
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let asked: String = ids.iter().map(|id| format!("{id}\n")).collect();
-    let data = fed("cat-file", git().args(["cat-file", "--batch"]), asked)?;
-    let mut found = HashMap::new();
-    let mut at = 0;
-    for _ in 0..ids.len() {
-        let cut_off = || "git cat-file answered less than it was asked".to_string();
-        let rest = data.get(at..).ok_or_else(cut_off)?;
-        let end = rest.iter().position(|b| *b == b'\n').ok_or_else(cut_off)?;
-        let header = String::from_utf8_lossy(&rest[..end]).into_owned();
-        let unread = || format!("git cat-file answered `{header}`");
-        // `<id> <type> <size>`; a missing object answers `<id> missing`.
-        let words: Vec<&str> = header.split_whitespace().collect();
-        let [id, kind, size] = words[..] else {
-            return Err(unread());
-        };
-        let size: usize = size.parse().map_err(|_| unread())?;
-        let body = rest
-            .get(end + 1..)
-            .and_then(|b| b.get(..size))
-            .ok_or_else(cut_off)?;
-        if kind == "blob" {
-            found.insert(sha256_hex(body), id.to_string());
-        }
-        // The body is followed by one newline.
-        at += end + 1 + size + 1;
-    }
-    Ok(found)
-}
-
-/// The standard output of a git call that has to succeed, with `input` on its standard input.
-fn fed(what: &str, command: &mut Command, input: String) -> Result<Vec<u8>> {
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("git cannot run: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| format!("git {what} takes no input"))?;
-    // Written from a thread of its own: git answers while it is still being asked.
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("git {what} failed: {e}"))?;
-    writer
-        .join()
-        .map_err(|_| format!("writing to git {what} failed"))?
-        .map_err(|e| format!("writing to git {what} failed: {e}"))?;
-    succeeded(what, out)
-}
-
-/// Refuses a skill file among `changed` that has a `merge` attribute of its own: git merges such
-/// a file its own way, which the manifests do not show.
-fn refuse_own_merge_attribute(package: &str, changed: &[&str]) -> Result<()> {
-    if changed.is_empty() {
-        return Ok(());
-    }
-    let top = succeeded(
-        "rev-parse",
-        run(git().args(["rev-parse", "--show-toplevel"]))?,
-    )?;
-    let top = String::from_utf8(top).map_err(|_| "the repository path is not UTF-8")?;
-    // On standard input: a merge that renames a whole folder changes more paths than one command
-    // line holds everywhere.
-    let asked: String = changed
-        .iter()
-        .map(|rel| format!("{package}/{rel}\n"))
-        .collect();
-    let attributes = fed(
-        "check-attr",
-        git().args(["-C", top.trim(), "check-attr", "--stdin", "merge"]),
-        asked,
-    )?;
-    if let Some(line) = String::from_utf8_lossy(&attributes)
-        .lines()
-        .find(|line| !line.ends_with(": merge: unspecified"))
-    {
-        return Err(format!("a skill file has its own merge attribute: {line}"));
-    }
-    Ok(())
-}
-
-/// A file both sides changed: its three versions by the sha256 each manifest names.
-struct Todo {
-    rel: String,
-    ours: Option<Value>,
-    base: Value,
-    theirs: Option<Value>,
-}
-
-/// The sha256 of git's histogram merge of each file of `todo`, in the same order.
-fn merged_hashes(package: &str, todo: &[Todo]) -> Result<Vec<String>> {
-    let paths: Vec<String> = todo
-        .iter()
-        .map(|t| format!("{package}/{}", t.rel))
-        .collect();
-    let blobs = blobs_by_sha256(&paths)?;
-    let mut hashes = Vec::new();
-    for file in todo {
-        let find = |sha: Option<&Value>| sha.and_then(Value::as_str).and_then(|s| blobs.get(s));
-        let (Some(ours), Some(base), Some(theirs)) = (
-            find(file.ours.as_ref()),
-            find(Some(&file.base)),
-            find(file.theirs.as_ref()),
-        ) else {
-            return Err(format!(
-                "a version of `{}` named by the manifests is not in the history",
-                file.rel
-            ));
-        };
-        let out = run(git()
-            .args([
-                "merge-file",
-                "-p",
-                "--object-id",
-                "--diff-algorithm=histogram",
-            ])
-            .args([ours, base, theirs]))?;
-        if !out.status.success() {
-            return Err(format!("`{}` does not merge cleanly", file.rel));
-        }
-        hashes.push(sha256_hex(&out.stdout));
-    }
-    Ok(hashes)
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 // --- the manifest --------------------------------------------------------------------------------
@@ -464,7 +224,8 @@ impl<'de> Visitor<'de> for NoKeyTwice {
     }
 }
 
-/// One side of the merge: a JSON object with a `files` object, no key twice.
+/// One side of the merge: a JSON object with a `files` object, no key twice. A `sha256` in an
+/// entry is dropped, so no result carries one.
 pub(crate) fn parse(text: &str, label: &str) -> Result<Map<String, Value>> {
     let mut reader = serde_json::Deserializer::from_str(text);
     let value = NoKeyTwice
@@ -478,7 +239,15 @@ pub(crate) fn parse(text: &str, label: &str) -> Result<Map<String, Value>> {
             }
         })?;
     match value {
-        Value::Object(map) if map.get("files").is_some_and(Value::is_object) => Ok(map),
+        Value::Object(mut map) if map.get("files").is_some_and(Value::is_object) => {
+            let files = map.get_mut("files").and_then(Value::as_object_mut);
+            for entry in files.into_iter().flat_map(Map::values_mut) {
+                if let Some(entry) = entry.as_object_mut() {
+                    entry.shift_remove("sha256");
+                }
+            }
+            Ok(map)
+        }
         _ => Err(format!("{label} of the manifest has no `files` object")),
     }
 }
@@ -527,8 +296,8 @@ pub(crate) fn pick<'a>(
     Err(format!("{what} differs between the sides"))
 }
 
-/// One `files` entry both sides hold: every key but `sha256` chosen three-way, an object value
-/// (`origin`) one key at a time. The `sha256` is decided by [`merge_files`].
+/// One `files` entry both sides hold: every key chosen three-way, an object value (`origin`) one
+/// key at a time.
 pub(crate) fn merge_entry(
     rel: &str,
     base: Option<&Value>,
@@ -546,12 +315,6 @@ pub(crate) fn merge_entry(
     let mut out = Map::new();
     for key in joined_keys(ours, theirs) {
         let (o, t) = (ours.get(key), theirs.get(key));
-        if key == "sha256" {
-            if let Some(value) = o.or(t) {
-                out.insert(key.clone(), value.clone());
-            }
-            continue;
-        }
         let b = common(base, key);
         let value = match (o, t, b) {
             // Both sides hold an object, and the common version holds one or is not known: one
@@ -580,15 +343,13 @@ pub(crate) fn merge_entry(
     Ok(out)
 }
 
-/// The `files` map merged three-way, and the files both sides changed, whose `sha256` still has to
-/// come from [`merged_hashes`].
+/// The `files` map merged three-way.
 fn merge_files(
     base: &Map<String, Value>,
     ours: &Map<String, Value>,
     theirs: &Map<String, Value>,
-) -> Result<(Map<String, Value>, Vec<Todo>)> {
+) -> Result<Map<String, Value>> {
     let mut files = Map::new();
-    let mut todo = Vec::new();
     for rel in joined_keys(ours, theirs) {
         let b = base.get(rel);
         let (o, t) = match (ours.get(rel), theirs.get(rel)) {
@@ -611,52 +372,10 @@ fn merge_files(
             }
             (None, None) => continue,
         };
-        let mut entry = merge_entry(rel, b, o, t)?;
-        let sha = |entry: &Value| entry.get("sha256").filter(|v| !v.is_null()).cloned();
-        let (bs, os, ts) = (b.and_then(sha), sha(o), sha(t));
-        let chosen = if os == ts {
-            os
-        } else if bs.is_some() && os == bs {
-            ts
-        } else if bs.is_some() && ts == bs {
-            os
-        } else if let Some(bs) = bs {
-            todo.push(Todo {
-                rel: rel.clone(),
-                ours: os,
-                base: bs,
-                theirs: ts,
-            });
-            None
-        } else {
-            return Err(format!(
-                "`{rel}` was added on both sides with different contents"
-            ));
-        };
-        entry.insert("sha256".to_string(), chosen.unwrap_or(Value::Null));
-        files.insert(rel.clone(), Value::Object(entry));
+        files.insert(rel.clone(), Value::Object(merge_entry(rel, b, o, t)?));
     }
     refuse_folder_moves(base, ours, theirs)?;
-    Ok((files, todo))
-}
-
-/// Every file whose entry either side changed from the common version: added, deleted or
-/// different.
-fn changed_files<'a>(
-    base: &'a Map<String, Value>,
-    ours: &'a Map<String, Value>,
-    theirs: &'a Map<String, Value>,
-) -> Vec<&'a str> {
-    let every: BTreeSet<&str> = base
-        .keys()
-        .chain(ours.keys())
-        .chain(theirs.keys())
-        .map(String::as_str)
-        .collect();
-    every
-        .into_iter()
-        .filter(|rel| ours.get(*rel) != base.get(*rel) || theirs.get(*rel) != base.get(*rel))
-        .collect()
+    Ok(files)
 }
 
 /// Every folder above a file of `files`.
@@ -667,8 +386,9 @@ fn folders(files: &Map<String, Value>) -> BTreeSet<&str> {
         .collect()
 }
 
-/// A folder that disappears on one side while the other side adds or changes a file in it: git's
-/// directory-rename detection may move that file, which the manifests cannot show.
+/// A folder that disappears on one side while the other side adds a file to it or changes an
+/// entry in it: git's directory-rename detection may move that file, which the manifests cannot
+/// show.
 fn refuse_folder_moves(
     base: &Map<String, Value>,
     ours: &Map<String, Value>,
@@ -705,10 +425,9 @@ fn files_of(side: &Map<String, Value>) -> Result<&Map<String, Value>> {
 
 /// The merged manifest text, from the texts of the common version, our side and their side.
 fn merged_manifest(texts: &[String; 3], path: &str) -> Result<String> {
-    let package = path
-        .strip_suffix(MANIFEST_SUFFIX)
-        .ok_or_else(|| format!("{path} is not a package manifest"))?;
-    refuse_settings_git_merges_differently()?;
+    if !path.ends_with(MANIFEST_SUFFIX) {
+        return Err(format!("{path} is not a package manifest"));
+    }
     let ours = parse(&texts[1], "our side")?;
     let theirs = parse(&texts[2], "their side")?;
     let base = parse(&texts[0], "the common version")?;
@@ -733,24 +452,15 @@ fn merged_manifest(texts: &[String; 3], path: &str) -> Result<String> {
     }
 
     let (bf, of, tf) = (files_of(&base)?, files_of(&ours)?, files_of(&theirs)?);
-    let (mut files, todo) = merge_files(bf, of, tf)?;
-    refuse_own_merge_attribute(package, &changed_files(bf, of, tf))?;
-    if !todo.is_empty() {
-        for (file, sha) in todo.iter().zip(merged_hashes(package, &todo)?) {
-            if let Some(entry) = files.get_mut(&file.rel).and_then(Value::as_object_mut) {
-                entry.insert("sha256".to_string(), Value::String(sha));
-            }
-        }
-    }
+    let files = merge_files(bf, of, tf)?;
     data.insert("files".to_string(), Value::Object(files));
     render(data)
 }
 
 /// The manifest text: `files` in sorted key order, every other key in place, two-space indent,
 /// non-ASCII kept, one newline.
-// @cc:careful: these are the bytes `check_fix::render_manifest` (`moai check fix`) writes for the
-// same tree. Change both together; `tests/manifest_merge_driver_cli.rs` compares them.
-// `moai skill-manifest` (`crate::skill_manifest`) renders with this function.
+// `moai check fix` (`crate::check_fix`) and `moai skill-manifest` (`crate::skill_manifest`) render
+// with this function too, so the three write the same bytes.
 pub(crate) fn render(mut data: Map<String, Value>) -> Result<String> {
     if let Some(Value::Object(files)) = data.get_mut("files") {
         let mut entries: Vec<(String, Value)> = std::mem::take(files).into_iter().collect();
@@ -829,7 +539,7 @@ mod tests {
             let manifest = |order: &[String]| {
                 let files: Map<String, Value> = order
                     .iter()
-                    .map(|n| (n.clone(), serde_json::json!({"sha256": n, "origin": {}})))
+                    .map(|n| (n.clone(), serde_json::json!({"origin": {"reason": n}})))
                     .collect();
                 let mut data = Map::new();
                 data.insert("schema_version".to_string(), Value::from(1));

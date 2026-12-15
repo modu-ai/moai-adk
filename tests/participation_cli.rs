@@ -9,12 +9,15 @@ mod common;
 
 use common::pty::{Screen, Terminal};
 use common::CleanEnv as _;
+use moai_cli::participation::checked_block;
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     os::unix::fs::{symlink, PermissionsExt},
-    path::PathBuf,
-    process::{Command, Stdio},
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::SystemTime,
 };
 use tempfile::TempDir;
 
@@ -479,6 +482,550 @@ fn failure_of_a_draft_that_cannot_be_recorded_keeps_the_exit_code() {
     fs::set_permissions(&config, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(screen.code, Some(101), "{}", screen.text);
     assert_eq!(w.creates(), 0);
+}
+
+// --- the environment block (SPEC-20261213-issue-environment-block) --------------------------
+
+use moai_cli::participation::facts::{self, Observed, Probe, ProfileRead, ProjectTraces, System};
+
+/// A fake tool in the fake folder that records its call with the shell's own redirection.
+fn tool(w: &World, name: &str, body: &str) {
+    let exe = w.gh.join(name);
+    let script = format!(
+        "#!/bin/sh\ndir=${{0%/*}}\nprintf '%s %s\\n' {name} \"$*\" >> \"$dir/probes\"\n{body}\n"
+    );
+    fs::write(&exe, script).unwrap();
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn probes(w: &World) -> Vec<String> {
+    fs::read_to_string(w.gh.join("probes"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The environment block of the draft on `screen`.
+fn block_of(screen: &Screen) -> &str {
+    let draft = draft_part(screen);
+    let start = draft
+        .find("moai version: ")
+        .unwrap_or_else(|| panic!("no block:\n{draft}"));
+    let end = draft
+        .find("\n\nCommand: ")
+        .unwrap_or_else(|| panic!("no blank line before the command:\n{draft}"));
+    &draft[start..end]
+}
+
+fn value<'a>(block: &'a str, key: &str) -> &'a str {
+    let prefix = format!("{key}: ");
+    block
+        .lines()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("no `{key}` line in:\n{block}"))
+}
+
+fn keys(block: &str) -> Vec<&str> {
+    block
+        .lines()
+        .map(|l| l.split_once(": ").map_or(l, |(key, _)| key))
+        .collect()
+}
+
+/// A token-shaped text built at run time, so none sits in the repository.
+fn token() -> String {
+    let prefix = moai_cli::redact::secret_shapes()
+        .into_iter()
+        .find(|s| s.starts_with("gh"))
+        .unwrap();
+    format!("{prefix}abcdefghijklmnopqrstuvwx")
+}
+
+/// What must appear nowhere in a block that was built from planted input.
+fn assert_nothing_planted(text: &str, token: &str) {
+    for planted in [
+        "zelda",
+        "Zelda",
+        "quincyhome",
+        "Acme-Secret-Project",
+        "Secret Client",
+        "/Users",
+        "/home",
+        "tokensecret",
+        "example",
+        ":8443",
+        token,
+    ] {
+        assert!(!text.contains(planted), "{planted} is in:\n{text}");
+    }
+}
+
+/// AC-2 (REQ-3, REQ-4): a user name, HOME, a project name, a token and paths planted in the
+/// profile, the settings, the recorded language, the locale, SHELL, the API address and the
+/// tools' own output stay out of the block.
+#[test]
+fn issue_block_leaks_nothing_planted_in_what_moai_reads() {
+    let w = World::new();
+    w.join();
+    let token = token();
+    fs::create_dir(w.project.join(".git")).unwrap();
+    let moai = w.project.join(moai_cli::state_root::MOAI_DIR);
+    fs::create_dir(&moai).unwrap();
+    let profile = serde_json::json!({
+        "schema_version": 1,
+        "project_id": "zelda-project",
+        "purpose": "Zelda private purpose",
+        "tools": ["rust"],
+        "development_methods": ["sdd"],
+        "hosts": ["claude"],
+        "detected": {
+            "project_kind": "existing",
+            "manifests": [],
+            "languages": ["Acme-Secret-Project", token, "rust", "zelda-user"],
+            "lsp": [],
+            "mcp_servers": [],
+            "databases": [],
+        },
+        "work_flow": {"flow": "next-flow", "integration_branch": "zelda-branch"},
+    });
+    fs::write(moai.join("project.yaml"), profile.to_string()).unwrap();
+    let claude = w.project.join(".claude");
+    fs::create_dir(&claude).unwrap();
+    fs::write(
+        claude.join("settings.json"),
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":".claude/hooks/moai/zelda.sh"}]}]}}"#,
+    )
+    .unwrap();
+    fs::write(
+        w.state_file().parent().unwrap().join("language.yaml"),
+        "language:\n  conversation_language: ko-zelda\n",
+    )
+    .unwrap();
+    tool(
+        &w,
+        "git",
+        &format!("echo \"git version 2.50.1 (zelda /Users/zelda/Secret Client {token})\""),
+    );
+    tool(
+        &w,
+        "claude",
+        "echo \"2.1.346 (Claude Code) zelda /Users/zelda\"",
+    );
+    tool(&w, "moai", "echo \"moai /Users/zelda/Secret (rust)\"");
+
+    let screen = w
+        .terminal("a plain failure", &["card", "note"])
+        .env("USER", "zelda-user")
+        .env("SHELL", "/Users/zelda/Secret Client/bin/zelda-shell")
+        .env(
+            "ANTHROPIC_BASE_URL",
+            "https://zelda:tokensecret@zelda.example:8443/Users/zelda",
+        )
+        .env("LANG", "zelda_ZZ.UTF-8@quincyhome")
+        .env("CARGO_HOME", "/Users/zelda/.cargo")
+        .answer("n\n")
+        .run();
+    let block = block_of(&screen);
+    assert_nothing_planted(draft_part(&screen), &token);
+    assert_eq!(keys(block), facts::KEYS, "{block}");
+    assert_eq!(value(block, "Shell"), "other", "{block}");
+    assert_eq!(value(block, "git"), "2.50.1", "{block}");
+    assert_eq!(value(block, "Claude Code"), "2.1.346", "{block}");
+    assert_eq!(value(block, "API endpoint"), "other", "{block}");
+    assert_eq!(value(block, "PATH moai"), "go", "{block}");
+    assert!(
+        value(block, "v3 traces").ends_with("project none, project hooks 1"),
+        "{block}"
+    );
+    assert_eq!(value(block, "Earlier state folder"), "absent", "{block}");
+    assert_eq!(
+        value(block, "Project"),
+        "languages rust, other 3; flow next-flow",
+        "{block}"
+    );
+    assert_eq!(value(block, "Language"), "unknown", "{block}");
+}
+
+/// AC-2: the sources this platform cannot plant (the OS release files) and every other field,
+/// given straight to the renderer.
+#[test]
+fn issue_block_leaks_nothing_from_any_observed_field() {
+    let token = token();
+    let planted = "zelda /Users/zelda Acme-Secret-Project quincyhome tokensecret";
+    let observed = Observed {
+        version: "4.2650.1",
+        os: "linux",
+        arch: "x86_64",
+        system: System::Linux {
+            release: Some(format!(
+                "ID=zelda\nVERSION_ID=\"/home/zelda\"\nNAME=\"{planted}\"\nHOSTNAME=example\n"
+            )),
+            kernel: Some(format!("{planted} microsoft")),
+        },
+        build_note: "local build 5 (MOAI_LOCAL_BUILD)",
+        build_commit: None,
+        exe: Some("/home/quincyhome/zelda/moai".into()),
+        home: Some("/home/quincyhome".into()),
+        cargo_home: Some("/home/zelda/.cargo".into()),
+        shell: Some(format!("/home/zelda/{token}")),
+        git: Probe::Output(format!("git version {planted} {token}")),
+        claude: Probe::Output(token.clone()),
+        base_url: Some(format!("https://{token}.zelda.example:8443/zelda")),
+        path_moai: Some(planted.into()),
+        home_verdict: Some(planted.into()),
+        project_traces: Some(ProjectTraces {
+            verdict: planted.into(),
+            hooks: Some(2),
+        }),
+        earlier: Some(true),
+        profile: ProfileRead::Read {
+            languages: vec![planted.into(), token.clone()],
+            flow: Some(planted.into()),
+        },
+        recorded_language: Some(planted.into()),
+        locale: Some(planted.into()),
+    };
+    let block = facts::render(&observed);
+    assert_nothing_planted(&block, &token);
+    assert_eq!(keys(&block), facts::KEYS, "{block}");
+    assert_eq!(value(&block, "OS"), "linux wsl other unknown x86_64");
+}
+
+/// AC-3 (REQ-5, REQ-6, REQ-7): a tool that is missing, fails, prints something else or hangs
+/// gives `unknown` with its reason, and no value is guessed.
+#[test]
+fn issue_block_unknown_for_a_missing_failing_odd_or_hung_tool() {
+    for case in ["missing", "failing", "odd", "hung"] {
+        let w = World::new();
+        w.join();
+        let want = match case {
+            "missing" => "unknown (not found)",
+            "failing" => {
+                tool(&w, "git", "echo 'git version 2.50.1'; exit 1");
+                tool(&w, "claude", "echo '2.1.346 (Claude Code)'; exit 1");
+                "unknown (unreadable)"
+            }
+            "odd" => {
+                tool(&w, "git", "echo 'git version latest'");
+                tool(&w, "claude", "echo 'Claude Code'");
+                "unknown (unreadable)"
+            }
+            _ => {
+                // git leaves a child of its own behind: the whole group has to be stopped.
+                tool(
+                    &w,
+                    "git",
+                    "/bin/sleep 30 &\necho $! > \"$dir/grandchild\"\nwait\necho 'git version 2.50.1'",
+                );
+                tool(&w, "claude", "/bin/sleep 30\necho '2.1.346 (Claude Code)'");
+                "unknown (timeout)"
+            }
+        };
+        let path = if case == "missing" {
+            w.gh.display().to_string()
+        } else {
+            w.path_with_gh()
+        };
+        let screen = w
+            .terminal("a plain failure", &["card", "note"])
+            .env("PATH", path)
+            .answer("n\n")
+            .run();
+        assert_eq!(screen.code, Some(101), "{case}: {}", screen.text);
+        let block = block_of(&screen);
+        assert_eq!(value(block, "git"), want, "{case}: {block}");
+        assert_eq!(value(block, "Claude Code"), want, "{case}: {block}");
+        assert_eq!(keys(block), facts::KEYS, "{case}: {block}");
+        if case == "missing" {
+            assert_eq!(value(block, "PATH moai"), "none", "{block}");
+        }
+        if case == "hung" {
+            let pid = fs::read_to_string(w.gh.join("grandchild")).unwrap();
+            assert!(process_ends(pid.trim()), "{pid} outlived its probe");
+        }
+    }
+}
+
+/// Whether the process `pid` is gone within two seconds.
+fn process_ends(pid: &str) -> bool {
+    (0..100).any(|_| {
+        let gone = !Command::new("/bin/kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        if !gone {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        gone
+    })
+}
+
+/// AC-3: with no HOME, project folder or profile nothing is filled in from elsewhere.
+#[test]
+fn issue_block_unknown_without_a_home() {
+    let observed = Observed {
+        version: "4.2650.1",
+        os: "macos",
+        arch: "aarch64",
+        system: System::Mac(None),
+        build_note: "unnumbered build",
+        build_commit: None,
+        exe: None,
+        home: None,
+        cargo_home: None,
+        shell: None,
+        git: Probe::NotFound,
+        claude: Probe::NotFound,
+        base_url: None,
+        path_moai: None,
+        home_verdict: None,
+        project_traces: None,
+        earlier: None,
+        profile: ProfileRead::None,
+        recorded_language: None,
+        locale: None,
+    };
+    let block = facts::render(&observed);
+    for (key, want) in [
+        ("OS", "macos unknown aarch64"),
+        ("Install", "unknown"),
+        ("Shell", "unknown"),
+        ("v3 traces", "home unknown, project n/a, project hooks n/a"),
+        ("Earlier state folder", "unknown"),
+        ("Project", "none"),
+        ("Language", "unknown"),
+    ] {
+        assert_eq!(value(&block, key), want, "{block}");
+    }
+}
+
+/// AC-4 (REQ-8): no tool is started for a panic that shows no draft.
+#[test]
+fn issue_block_quiet_when_no_draft_is_shown() {
+    let w = World::new();
+    tool(&w, "git", "echo 'git version 2.50.1'");
+    tool(&w, "claude", "echo '2.1.346 (Claude Code)'");
+    tool(&w, "moai", "echo 'moai 1.0 (rust)'");
+    let term = || w.terminal("a plain failure", &["card", "note"]);
+    no_draft(&w, &term().answer("y\n").run(), "no answer recorded");
+    w.call(&["participation", "off"]);
+    no_draft(&w, &term().answer("y\n").run(), "recorded no");
+    w.join();
+    let piped = term().stdin_not_a_terminal().answer("y\n").run();
+    no_draft(&w, &piped, "stdin is not a terminal");
+    let piped = term().stderr_not_a_terminal().answer("y\n").run();
+    assert!(!piped.stderr.contains("Title: "), "{}", piped.stderr);
+    no_draft(&w, &term().env("CI", "true").run(), "CI");
+    assert_eq!(probes(&w), Vec::<String>::new());
+}
+
+/// AC-4 (REQ-8, REQ-9): the same failure is not asked again when the environment changed, and
+/// nothing is gathered for it.
+#[test]
+fn issue_block_quiet_for_a_failure_already_shown_in_another_environment() {
+    let w = World::new();
+    w.join();
+    tool(&w, "git", "echo 'git version 2.50.1'");
+    tool(&w, "claude", "echo '2.1.346 (Claude Code)'");
+    let first = w.panic("a plain failure", "n\n");
+    assert_eq!(value(block_of(&first), "git"), "2.50.1");
+    let called = probes(&w);
+    for tool in ["git --version", "claude --version"] {
+        assert!(called.iter().any(|c| c == tool), "{tool}: {called:?}");
+    }
+    fs::remove_file(w.gh.join("probes")).unwrap();
+
+    tool(&w, "git", "echo 'git version 9.9.9'");
+    let again = w
+        .terminal("a plain failure", &["card", "note"])
+        .env("SHELL", "/bin/fish")
+        .env("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic")
+        .answer("y\n")
+        .run();
+    assert_eq!(again.code, Some(101), "{}", again.text);
+    assert!(!again.text.contains("Title: "), "{}", again.text);
+    assert_eq!(probes(&w), Vec::<String>::new());
+    assert_eq!(w.creates(), 0, "{:?}", w.gh_calls());
+}
+
+// --- `moai doctor --issue-info` (SPEC-20261213-issue-environment-block AC-5) ----------------
+
+const ISSUE_INFO: [&str; 2] = ["doctor", "--issue-info"];
+
+/// Variables the block reads, set alike for the draft, the pipe and the terminal.
+const BLOCK_ENV: [(&str, &str); 3] = [
+    ("SHELL", "/bin/zsh"),
+    ("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic"),
+    ("LANG", "ja_JP.UTF-8"),
+];
+
+fn issue_info_piped(w: &World, env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(EXE);
+    command
+        .args(ISSUE_INFO)
+        .clean_env()
+        .env("HOME", &w.home)
+        .env("PATH", w.path_with_gh())
+        .current_dir(&w.project)
+        .stdin(Stdio::null());
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    command.output().unwrap()
+}
+
+fn issue_info_terminal(w: &World, env: &[(&str, &str)]) -> Screen {
+    let mut terminal = Terminal::new(EXE)
+        .args(ISSUE_INFO)
+        .cwd(&w.project)
+        .env("HOME", &w.home)
+        .env("PATH", w.path_with_gh());
+    for (name, value) in env {
+        terminal = terminal.env(name, value);
+    }
+    terminal.run()
+}
+
+/// Every entry below `root` with its modification time and, for a file, its bytes, so a file
+/// that was made, changed or removed again shows.
+fn tree(root: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
+    let mut seen = BTreeMap::new();
+    let mut left = vec![root.to_path_buf()];
+    while let Some(path) = left.pop() {
+        let meta = fs::symlink_metadata(&path).unwrap();
+        let mut bytes = Vec::new();
+        if meta.is_dir() {
+            left.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else if meta.is_file() {
+            bytes = fs::read(&path).unwrap();
+        }
+        seen.insert(path, (meta.modified().unwrap(), bytes));
+    }
+    seen
+}
+
+/// AC-5 (REQ-10, REQ-13): the command prints the draft's block byte for byte and nothing else,
+/// on a pipe and at a terminal, and offers nothing to `gh`.
+#[test]
+fn issue_info_is_the_block_of_the_draft_on_a_pipe_and_at_a_terminal() {
+    let w = World::new();
+    w.join();
+    fs::create_dir(w.project.join(".git")).unwrap();
+    tool(&w, "git", "echo 'git version 2.50.1'");
+    tool(&w, "claude", "echo '2.1.346 (Claude Code)'");
+    tool(&w, "moai", "echo 'moai 1.0 (rust)'");
+    let mut drafted = w.terminal("a plain failure", &["card", "note"]);
+    for (name, value) in BLOCK_ENV {
+        drafted = drafted.env(name, value);
+    }
+    drafted.answer("y\n").run();
+    let body = fs::read_to_string(w.gh.join("body")).unwrap();
+    let (block, _) = body.split_once("\nCommand: ").expect("the failure's lines");
+    assert_eq!(value(block, "git"), "2.50.1", "{block}");
+    assert_eq!(value(block, "API endpoint"), "z.ai", "{block}");
+    assert_eq!(value(block, "Language"), "ja-JP", "{block}");
+    let calls = w.gh_calls();
+
+    let piped = issue_info_piped(&w, &BLOCK_ENV);
+    let stderr = String::from_utf8_lossy(&piped.stderr);
+    assert_eq!(piped.status.code(), Some(0), "{stderr}");
+    assert_eq!(String::from_utf8_lossy(&piped.stdout), block, "{stderr}");
+    assert_eq!(piped.stdout, block.as_bytes());
+    assert_eq!(stderr, "");
+
+    let screen = issue_info_terminal(&w, &BLOCK_ENV);
+    assert_eq!(screen.code, Some(0), "{}", screen.text);
+    assert_eq!(screen.text, block);
+    assert_eq!(w.gh_calls(), calls);
+}
+
+/// AC-5 (REQ-12): nothing below HOME or the project changes, with a state folder and without
+/// one. The planted notice of an installed update is one an ordinary command prints: the
+/// block is answered before that step, where the once-a-day update check is scheduled too.
+#[test]
+fn issue_info_writes_no_file() {
+    for state in ["with a state folder", "without one"] {
+        let w = World::new();
+        fs::create_dir(w.project.join(".git")).unwrap();
+        if state == "with a state folder" {
+            w.join();
+            let pending = moai_cli::update::installed_pending_file(&w.home);
+            fs::create_dir_all(pending.parent().unwrap()).unwrap();
+            let schema = moai_cli::update::AUTO_UPDATE_PENDING_SCHEMA;
+            let marker = format!(r#"{{"schema_version":{schema},"version":"4.2650.0"}}"#);
+            fs::write(pending, marker).unwrap();
+            let (_, _, err) = w.call(&["participation"]);
+            assert!(err.contains("4.2650.0"), "the notice is planted: {err}");
+        } else {
+            fs::remove_dir(moai_cli::home_root::path(&w.home)).unwrap();
+        }
+        let before = (tree(&w.home), tree(&w.project));
+
+        let piped = issue_info_piped(&w, &[]);
+        let stderr = String::from_utf8_lossy(&piped.stderr);
+        assert_eq!(piped.status.code(), Some(0), "{state}: {stderr}");
+        assert!(piped.stdout.starts_with(b"moai version: "), "{state}");
+        assert_eq!(stderr, "", "{state}");
+        let screen = issue_info_terminal(&w, &[]);
+        assert_eq!(screen.code, Some(0), "{state}: {}", screen.text);
+
+        assert_eq!((tree(&w.home), tree(&w.project)), before, "{state}");
+    }
+}
+
+/// AC-5 (REQ-11): a HOME path in the block refuses the whole block. No absolute path can be in
+/// a block, whose values come from lists, so the planted HOME is a text the block does hold.
+#[test]
+fn issue_info_refuses_the_command_when_the_block_holds_the_home_path() {
+    for home in ["moai version", "Earlier state folder"] {
+        let w = World::new();
+        let env = [("HOME", home)];
+        let piped = issue_info_piped(&w, &env);
+        let stderr = String::from_utf8_lossy(&piped.stderr);
+        assert_eq!(piped.status.code(), Some(1), "{home}: {stderr}");
+        assert_eq!(String::from_utf8_lossy(&piped.stdout), "", "{home}");
+        assert!(stderr.contains("not printed"), "{home}: {stderr}");
+        let screen = issue_info_terminal(&w, &env);
+        assert_eq!(screen.code, Some(1), "{home}: {}", screen.text);
+        for key in facts::KEYS {
+            let line = format!("{key}: ");
+            assert!(!stderr.contains(&line), "{home}: {stderr}");
+            assert!(!screen.text.contains(&line), "{home}: {}", screen.text);
+        }
+    }
+}
+
+/// AC-5 (REQ-11): a secret shape or the HOME path refuses, and the reason quotes neither. The
+/// renderer writes no secret shape, so the check is given planted lines.
+#[test]
+fn issue_info_refuses_a_block_with_a_secret_shape_or_the_home_path() {
+    let token = token();
+    let home = Path::new("/home/someone");
+    let clean = "moai version: 4.2650.1\nv3 traces: home none, project n/a, project hooks n/a\n";
+    assert_eq!(
+        checked_block(clean.to_string(), Some(home)),
+        Ok(clean.to_string())
+    );
+    // A HOME of one character names no one and would match `n/a`.
+    assert_eq!(
+        checked_block(clean.to_string(), Some(Path::new("/"))),
+        Ok(clean.to_string())
+    );
+    for (planted, with_home) in [
+        (token.as_str(), Some(home)),
+        ("password=abc", Some(home)),
+        ("/home/someone/bin", Some(home)),
+        (token.as_str(), None),
+    ] {
+        let block = format!("{clean}Shell: {planted}\n");
+        let reason = checked_block(block, with_home).expect_err(planted);
+        for part in [planted, "moai version", "v3 traces"] {
+            assert!(!reason.contains(part), "{part} is in: {reason}");
+        }
+    }
 }
 
 /// AC-3 (REQ-2, REQ-3, REQ-8, REQ-26, REQ-27): the end of `moai update` at a terminal asks the

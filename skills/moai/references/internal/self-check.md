@@ -19,7 +19,7 @@ Run the project's own equivalents of each line that fits. Every build uses the w
 ## Package and documents
 
 10. Size: `moai package-inspect skills/moai` exits 0 and no package file is over 65,536 bytes. Check `wc -c` of each file you grew and leave a margin.
-11. Manifest: after a change under `skills/moai/`, refresh the sha256 of each changed file in the source manifest with `shasum -a 256`; a new file needs its `origin` by hand.
+11. Manifest: a file added, removed or renamed under `skills/moai/` adds, removes or renames its entry in the source manifest, with a new entry's `origin` written by hand; a change of a file's text alone leaves the manifest as it is.
 12. Help: every example in a help text you changed runs as typed.
 13. Docs: every statement you changed about a platform, version, default, limit, count or command matches the code or a command's output you can name; fix the text or the code before the audit.
 

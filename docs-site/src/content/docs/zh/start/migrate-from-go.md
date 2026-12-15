@@ -3,10 +3,10 @@ title: 从 v3.x 迁移到 v4.x
 description: 把你的项目状态和 home 状态从 MoAI v3.x（Go 世代）迁到 v4.x（Rust 世代）。
 sidebar:
   order: 3
-source_blob: "309e798625a66d1cb5cb8302dc9dfabca898bc71"
+source_blob: "21b8450de7456abb46f7ec3b0ecb0fab83ac9d5b"
 ---
 
-MoAI 有两个世代安装同名的命令 `moai`：**Go 世代**（v3.x；它最新发布的发行版是 `v3.1.2`）和 **Rust 世代**（v4.x，在首个 v4 发行版之前从源码构建；见[安装](/zh/start/install/)）。`moai --version` 可以区分两者 — v4 的版本行以 `(rust)` 结尾 — 两个世代不会互相更新，所以一台从一个世代迁到另一个的机器，要用本页的迁移器命令把状态一起搬走。
+MoAI 有两个世代安装同名的命令 `moai`：**Go 世代**（v3.x；它最新发布的发行版是 `v3.1.2`）和 **Rust 世代**（v4.x，首个发行版是 v4.2650.0；见[安装](/zh/start/install/)）。`moai --version` 可以区分两者 — v4 的版本行以 `(rust)` 结尾 — 两个世代不会互相更新，所以一台从一个世代迁到另一个的机器，要用本页的迁移器命令把状态一起搬走。
 
 ## 在已有 v3 的机器上安装 v4
 
@@ -27,7 +27,7 @@ Windows 上的 `install.ps1` 没有可发送的温和停止信号，所以它不
 
 ## 在 v3 内部更新不会得到 v4
 
-v3 的 `moai update` 不会取来 v4。v4 的发行版以 `--latest=false` 发布，所以 Go 版的更新器保持它自己的 latest，在 v3 内部更新不会带来 v4。v4 只能通过全新安装得到：
+v3 的 `moai update` 不会取来 v4。v4 的发行版在 GitHub 上标为 latest，但不带 v3 归档，所以 v3 的 `moai update` 会以错误停止而不是更新，在 v3 内部更新不会带来 v4。v4 只能通过全新安装得到：
 
 1. 运行安装脚本（`install.sh`；Windows 上是 `install.ps1`）。它安装并链接 v4。
 2. 回答安装脚本关于 PATH 上 v3 文件的问题。回答"是"后，用该文件运行的 v3 进程会被停止（SIGTERM），文件被改名为 `moai.v3-backup-<UTC>`；这两个步骤在上文有说明。

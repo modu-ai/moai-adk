@@ -32,10 +32,12 @@ enum Action {
     /// `ledger` step stops `clippy` and `test`. The cargo steps (clippy,
     /// one `test` call by `cargo nextest run`, or `cargo test` when nextest is missing) run under
     /// one heavy slot held from the first to the last; a slot that is not obtained gives its exit
-    /// code to each of them and no cargo starts. The `test` step runs with a cap of 4 threads
-    /// (`-j 4` for nextest, `RUST_TEST_THREADS=4` for `cargo test`); a `NEXTEST_TEST_THREADS` or
-    /// `RUST_TEST_THREADS` the caller set stays as it is, and the slot folder's `limits.json` does
-    /// not carry the cap yet. The `test` step also gets a private `TMPDIR`: a new
+    /// code to each of them and no cargo starts. The `test` step runs with a test-thread cap: the
+    /// value saved as `test_threads` in the slot folder's `resources.json`
+    /// (SPEC-20261128-resource-defaults) when the file holds one, else the built-in 4 (also when
+    /// the file cannot be read or used), given to nextest as `-j <n>` and to `cargo test` as
+    /// `RUST_TEST_THREADS=<n>`; a `NEXTEST_TEST_THREADS` or `RUST_TEST_THREADS` the caller set
+    /// stays as it is and wins over both. The `test` step also gets a private `TMPDIR`: a new
     /// `moai-affected-<id>` folder under the first root of the caller's `TMPDIR`, the macOS user
     /// temporary folder and `/tmp` that lies outside the worktree, inside no git repository and
     /// has no session id shape in its path (the other steps keep the caller's `TMPDIR`; with no
@@ -202,10 +204,11 @@ enum Action {
         #[arg(long)]
         integration_ref: Option<String>,
     },
-    /// Writes files. Write the table lines and hashes a range needs, print the rest
+    /// Writes files. Write the table lines and manifest a range needs, print the rest
     ///
-    /// Writes files in the checkout: the sha256 values of the skill package's source manifest,
-    /// the first word of a new test file in `tests/areas.toml` (only for a word given with
+    /// Writes files in the checkout: the skill package's source manifest in the order the tool
+    /// writes it, without any `sha256` (it holds none), the first word of a new test file in
+    /// `tests/areas.toml` (only for a word given with
     /// `--area <word>=<area>`), and a new test target of an `always` scan in
     /// `tools/repo_scans.json` (a name in its `test_targets` list, or a `--test` option on a
     /// check line without a name filter) when the result reads as growth of that table. A

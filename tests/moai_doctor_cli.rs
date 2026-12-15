@@ -206,6 +206,69 @@ fn read_only_answer_has_the_fields_writes_nothing_and_prints_no_secret() {
     assert_eq!(w.recorded_calls(), vec!["--version".to_string()]);
 }
 
+// ---- issue_info_ (SPEC-20261213-issue-environment-block REQ-10, REQ-12; AC-5) ---------------
+
+#[test]
+fn issue_info_prints_the_block_alone_for_the_project_named() {
+    let w = World::new();
+    w.claude("2.1.332 (Claude Code)", "{}", 0);
+    // Only the named project holds this Go hook entry, so the count shows which was read.
+    w.project_file(
+        "settings.json",
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":".claude/hooks/moai/x.sh"}]}]}}"#,
+    );
+    let before = w.home.snapshot();
+
+    let out = w.run(&["--issue-info"], &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout} {stderr}");
+    assert_eq!(stderr, "");
+    let keys: Vec<&str> = stdout
+        .lines()
+        .map(|l| l.split_once(": ").map_or(l, |(key, _)| key))
+        .collect();
+    assert_eq!(keys, moai_cli::participation::facts::KEYS, "{stdout}");
+    assert!(stdout.ends_with('\n'), "{stdout}");
+    assert!(stdout.contains("\nClaude Code: 2.1.332\n"), "{stdout}");
+    assert!(stdout.contains("project hooks 1\n"), "{stdout}");
+    assert_eq!(w.home.snapshot(), before, "the HOME tree is unchanged");
+    assert_eq!(w.recorded_calls(), vec!["--version".to_string()]);
+}
+
+#[test]
+fn issue_info_without_a_home_says_unknown() {
+    let w = World::new();
+    w.claude("2.1.332 (Claude Code)", "{}", 0);
+    let out = w.run(&["--issue-info"], &[("HOME", "")]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stdout} {stderr}");
+    for line in [
+        "\nv3 traces: home unknown, ",
+        "\nEarlier state folder: unknown\n",
+        "\nLanguage: unknown\n",
+    ] {
+        assert!(stdout.contains(line), "{line:?}: {stdout}");
+    }
+}
+
+/// The options that add to the report say so instead of being dropped, and nothing is started.
+#[test]
+fn issue_info_refuses_the_options_that_add_to_the_report() {
+    let w = World::new();
+    w.claude("2.1.332 (Claude Code)", "{}", 0);
+    for option in ["--auth-status", "--table"] {
+        let out = w.run(&["--issue-info", option], &[]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{option}: {stdout} {stderr}");
+        assert!(stderr.contains("cannot be used with"), "{option}: {stderr}");
+        assert!(!stdout.contains("moai version: "), "{option}: {stdout}");
+    }
+    assert_eq!(w.recorded_calls(), Vec::<String>::new());
+}
+
 // ---- config_folder_ (REQ-3; AC-2) -----------------------------------------------------------
 
 #[test]

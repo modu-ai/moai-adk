@@ -1,7 +1,7 @@
 //! `doctor`: read-only diagnosis of the moai layer of a Claude Code setup
 //! (SPEC-20261127-doctor-moai-layer).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Check the MoAI part of your Claude Code setup
 ///
@@ -24,9 +24,21 @@ pub struct Args {
     /// Read the managed settings files from this folder (default: the platform's own folder).
     #[arg(long)]
     managed_dir: Option<PathBuf>,
+    /// Print only the environment lines a bug report asks for, as plain text; writes no file.
+    #[arg(long, conflicts_with_all = ["auth_status", "table"])]
+    issue_info: bool,
 }
 
 pub const OPERATION: &str = "doctor";
+
+impl Args {
+    /// The answer to `--issue-info`, `None` without the flag. `main` prints it as it is, on a
+    /// terminal and on a pipe, so it never reaches [`run`] or the envelope.
+    pub fn issue_info(&self, home: Option<&Path>) -> Option<Result<String, String>> {
+        self.issue_info
+            .then(|| moai_cli::participation::issue_info(home, &self.project))
+    }
+}
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     Ok(moai_cli::moai_doctor::run(

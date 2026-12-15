@@ -123,7 +123,7 @@ fn next_commit_date() -> String {
 
 /// A commit on `parent` whose tree no longer tracks `path` (it stays on disk in the worktree
 /// that has the branch checked out); no ref moves.
-fn take_off(project: &Path, parent: &str, path: &str, message: &str) -> String {
+pub(crate) fn take_off(project: &Path, parent: &str, path: &str, message: &str) -> String {
     let index = project.join(".git/put-on-index");
     let with_index = |args: &[&str]| -> String {
         let out = common::git::command()
@@ -373,7 +373,7 @@ impl World {
 
     /// Rewrites the fake cargo of [`World::fake_cargo`]: it still logs its arguments, then runs
     /// `body` and exits 0 unless the body ended it.
-    fn fake_cargo_doing(&self, body: &str) {
+    pub(crate) fn fake_cargo_doing(&self, body: &str) {
         let script = self.scripts.path().join("fakes").join("cargo");
         fs::write(
             &script,
@@ -654,6 +654,25 @@ impl World {
         self.card_with(session, &args, Some(check))
     }
 
+    /// The `card.gate_red` rows of the ledger, oldest first: the card and the payload.
+    pub(crate) fn gate_red_rows(&self) -> Vec<(String, Value)> {
+        let conn =
+            Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
+        let mut stmt = conn
+            .prepare(
+                "SELECT card_id, payload FROM event WHERE kind = 'card.gate_red' ORDER BY event_id",
+            )
+            .unwrap();
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .unwrap();
+        rows.map(|row| {
+            let (id, payload) = row.unwrap();
+            (format!("C-{id}"), serde_json::from_str(&payload).unwrap())
+        })
+        .collect()
+    }
+
     pub(crate) fn integ(&self) -> String {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
     }
@@ -877,7 +896,7 @@ fn split_a_failing_head_is_found_by_halving_and_the_others_land() {
 
 /// The nextest lines of one failing test, as a check program prints them: the event line, an
 /// output block of its own, and the line that ends the block.
-fn failing_test(binary: &str, test: &str, output: &str) -> String {
+pub(crate) fn failing_test(binary: &str, test: &str, output: &str) -> String {
     format!(
         "echo '  TRY 3 FAIL [   0.1s] {binary} {test}'; echo '  stderr ---'; echo '    {output}'; \
          echo '  Summary [   1.0s] 1 tests run: 0 passed, 1 failed';"
@@ -886,7 +905,7 @@ fn failing_test(binary: &str, test: &str, output: &str) -> String {
 
 /// A check program that logs its range and working folder, then fails with `body` when `cond`
 /// (a shell test) holds, else passes.
-fn triage_check(cond: &str, body: &str) -> String {
+pub(crate) fn triage_check(cond: &str, body: &str) -> String {
     format!(
         "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nif {cond}; then {body} exit 3; fi\nexit 0\n"
     )
@@ -896,7 +915,7 @@ impl World {
     /// One reviewed card and passing head per file name, each head adding `notes/<file>.md` and
     /// the same `tests/card/shared.rs`: the file of the failing tests that no one head owns, so
     /// the one-head suspect names no head and the triage runs.
-    fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
+    pub(crate) fn heads_adding(&self, files: &[&str]) -> Vec<(String, String)> {
         self.heads_adding_at("tests/card/shared.rs", files)
     }
 
@@ -2325,7 +2344,7 @@ fn times_a_run_that_stops_early_records_null_for_what_it_did_not_reach() {
 
 /// SPEC-20261129-landing-check-times AC-5: a record that cannot be written changes nothing. A
 /// folder sits where the record goes, under `target/land-batch/`, made by the first cargo step.
-/// The private worktree the step runs in stands in the run's temp workshop now
+/// The private worktree the step runs in stands in the run's workshop folder
 /// (SPEC-20261210-land-join-private-worktree REQ-1), so a folder built from the step's own
 /// working folder no longer sits beside the record.
 #[test]
@@ -2334,7 +2353,7 @@ fn times_a_record_that_cannot_be_written_changes_nothing() {
     let cards = w.two();
     w.fake_cargo();
     // @cc:careful the folder is made at the record's own path, never from the step's working
-    // folder: the private worktree moved to the temp workshop, so a `pwd`-built sibling lands
+    // folder: the private worktree moved to the workshop, so a `pwd`-built sibling lands
     // in the workshop and blocks nothing.
     w.fake_cargo_doing(&format!(
         "if [ \"$1\" = fmt ]; then\n  H=$(\"$MOAI_GIT_BIN\" rev-parse HEAD | cut -c1-12)\n  \
@@ -3832,8 +3851,9 @@ fn logs_a_check_that_leaves_no_log_folder_says_so() {
 
 /// REQ-10 and REQ-8: a log folder that cannot be moved is told, the set is halved as before, and a
 /// worktree that cannot be removed is named in the answer. The private worktree stands in the
-/// run's workshop folder under the system temp
-/// (SPEC-20261210-land-join-private-worktree REQ-1), so that is where the stuck one is named.
+/// run's workshop folder, under the project's `target/land-workshop/` when the root holds no
+/// `node_modules` (SPEC-20261214-land-check-environment REQ-1), so that is where the stuck one is
+/// named.
 #[test]
 fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     let w = World::new();
@@ -3870,8 +3890,8 @@ fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     // No estimate without the log: the set was halved, as before.
     assert!(r["runs"].as_array().unwrap().len() >= 2, "{r}");
     // @cc:proves the worktree that could not be removed is this run's own private worktree, the
-    // workshop folder `<join12>-1` of the run, outside the primary checkout and its
-    // `target/land-batch/`.
+    // workshop folder `<join12>-1` of the run, under the project's `target/land-workshop/` and
+    // outside its `target/land-batch/`.
     let range = run["range"].as_str().unwrap_or_else(|| panic!("{run}"));
     let join12 = range.split("..").nth(1).unwrap().get(..12).unwrap();
     let path = Path::new(left);
@@ -3882,7 +3902,10 @@ fn logs_a_folder_that_cannot_be_moved_is_told_and_a_stuck_worktree_is_named() {
     );
     let workshop = path.parent().unwrap().to_string_lossy();
     assert!(workshop.contains("moai-land-workshop-"), "{left}");
-    assert!(!path.starts_with(&w.project), "{left}");
+    assert!(
+        path.starts_with(w.project.join("target").join("land-workshop")),
+        "{left}"
+    );
     assert!(!path.starts_with(&base), "{left}");
 }
 
@@ -3954,6 +3977,182 @@ fn suspect_a_set_without_the_suspect_that_fails_again_puts_it_back() {
     for head in [&cards[1].1, &cards[3].1] {
         assert!(!w.is_ancestor(head, &w.integ()));
     }
+}
+
+// ---- SPEC-20261213-landing-pipeline-waste: a dropped head is recorded gate_red -------------------
+
+/// SPEC-20261213-landing-pipeline-waste AC-4 (REQ-1, REQ-8): a head the triage drops is recorded
+/// with the card, the full head, the failing test and the reason, no other card is; and a
+/// `land-batch` named by hand judges that head again and can land it.
+#[test]
+fn a_head_the_triage_drops_is_recorded_gate_red() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    // A machine failure shows on the whole join too: it is no test of any head.
+    let body = format!(
+        "{} if [ -e notes/a.md ] && [ -e notes/c.md ]; then {} fi;",
+        failing_test("moai::card", "shared::the_bad_one", "boom"),
+        failing_test(
+            "moai::audit_prep_cli",
+            "a_build",
+            "free disk under the floor"
+        ),
+    );
+    let check = w.script("check.sh", &triage_check("[ -e notes/bad.md ]", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert!(r.get("gate_red_unrecorded").is_none(), "{r}");
+
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let (card, row) = &rows[0];
+    assert_eq!(card, &cards[1].0);
+    assert_eq!(row["card"], json!(cards[1].0), "{row}");
+    assert_eq!(row["head"], json!(cards[1].1), "{row}");
+    assert_eq!(
+        row["tests"],
+        json!(["moai::card shared::the_bad_one"]),
+        "{row}"
+    );
+    assert_eq!(row["reason"], r["dropped"][0]["reason"], "{row}");
+
+    // By hand the same head is judged again: with a check that passes it lands.
+    let partner = w.review_card("apps/p/");
+    let partner_head = w.lane("notes/p.md", "ok\n");
+    w.pass(&partner, &partner_head);
+    let passing = w.script("passing.sh", CHECK);
+    let again = result(&w.batch(
+        &[(&cards[1].0, &cards[1].1), (&partner, &partner_head)],
+        &passing,
+    ));
+    assert_eq!(
+        names(&again["landed"]),
+        vec![cards[1].0.clone(), partner.clone()],
+        "{again}"
+    );
+    assert_eq!(w.state(&cards[1].0), "done");
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-1: the other two drops of a failed join check are
+/// recorded too, the one-head suspect's and the later head of a failing pair's.
+#[test]
+fn a_suspect_and_a_pair_drop_are_recorded_gate_red() {
+    let w = World::new();
+    w.ignore_target();
+    let cards = w.test_heads(4, &[1]);
+    let check = w.script("check.sh", &failing_test_check("$M::case"));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(
+        reasons(&r, "dropped")[0]
+            .1
+            .starts_with("suspect_check_failed"),
+        "{r}"
+    );
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, cards[1].0);
+    assert_eq!(rows[0].1["head"], json!(cards[1].1), "{rows:?}");
+    assert_eq!(
+        rows[0].1["tests"],
+        json!(["moai::card t1::case"]),
+        "{rows:?}"
+    );
+
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c", "d"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/a.md ] && [ -e notes/c.md ]",
+            &failing_test("moai::card", "shared::together", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(
+        reasons(&r, "dropped")[0]
+            .1
+            .starts_with("check_failed_together"),
+        "{r}"
+    );
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, cards[2].0);
+    assert_eq!(
+        rows[0].1["tests"],
+        json!(["moai::card shared::together"]),
+        "{rows:?}"
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste AC-5 (REQ-3): a test that every probed head fails alone
+/// is no head's own: it stays out of the records, and a head with nothing else is not recorded.
+/// SPEC-20261214-land-gate-precompile REQ-12: it also stays out of the reasons, and a head with
+/// nothing else is no longer dropped for it.
+#[test]
+fn a_test_every_head_fails_alone_records_no_gate_red() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let body = format!(
+        "{} if [ -e notes/bad.md ]; then {} fi;",
+        failing_test("moai::card", "shared::everywhere", "boom"),
+        failing_test("moai::card", "shared::only_bad", "boom"),
+    );
+    let check = w.script("check.sh", &triage_check("true", &body));
+    let r = result(&w.batch(&pairs(&cards), &check));
+    let dropped = reasons(&r, "dropped");
+    assert_eq!(dropped.len(), 1, "{r}");
+    assert!(
+        dropped
+            .iter()
+            .all(|(_, why)| why.starts_with("check_failed_alone") && !why.contains("everywhere")),
+        "{r}"
+    );
+    let rows = w.gate_red_rows();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, cards[1].0);
+    assert_eq!(
+        rows[0].1["tests"],
+        json!(["moai::card shared::only_bad"]),
+        "{rows:?}"
+    );
+}
+
+/// SPEC-20261213-landing-pipeline-waste REQ-4: a ledger that refuses the row changes nothing the
+/// batch did; the answer names the head whose record is missing and why.
+#[test]
+fn a_gate_red_row_the_ledger_refuses_is_named_in_the_batch_answer() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER fixture_refuses_gate_red BEFORE INSERT ON event \
+         WHEN NEW.kind = 'card.gate_red' \
+         BEGIN SELECT RAISE(ABORT, 'refused by the fixture'); END;",
+    )
+    .unwrap();
+    drop(conn);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "[ -e notes/bad.md ]",
+            &failing_test("moai::card", "shared::the_bad_one", "boom"),
+        ),
+    );
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(
+        names(&r["gate_red_unrecorded"]),
+        vec![cards[1].0.clone()],
+        "{r}"
+    );
+    let why = r["gate_red_unrecorded"][0]["why"].as_str().unwrap();
+    assert!(why.contains("refused by the fixture"), "{why}");
+    assert_eq!(w.gate_red_rows(), Vec::new());
 }
 
 // ---- SPEC-20261210-land-delta --------------------------------------------------------------------
@@ -4314,4 +4513,79 @@ fn the_shared_file_rule_extends_the_unqualified_heads_forced_targets() {
     // The unqualified head's target runs beside the shared file's: the extend kept it.
     assert!(test_step.contains("--test beta"), "{test_step}");
     assert!(test_step.contains("--test alpha"), "{test_step}");
+}
+
+// ---- SPEC-20261214-land-gate-precompile REQ-11, REQ-12: a failure of every head is no head's ----
+
+/// AC-3 (REQ-11): every head fails the same test alone, so the cause is the tip or the join, not a
+/// head: nobody is dropped, nothing lands, and the answer stops with `check_failed_everywhere` and
+/// the test.
+#[test]
+fn land_shared_failure_every_head_failing_the_same_test_drops_nobody() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c"]);
+    let check = w.script(
+        "check.sh",
+        &triage_check(
+            "true",
+            &failing_test("moai::card", "shared::broken_everywhere", "boom"),
+        ),
+    );
+    let tip = w.integ();
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        r["stopped"]["code"],
+        json!("check_failed_everywhere"),
+        "{r}"
+    );
+    let tests = r["stopped"]["tests"].to_string();
+    assert!(tests.contains("shared::broken_everywhere"), "{r}");
+    assert!(r["dropped"].as_array().unwrap().is_empty(), "{r}");
+    assert!(r["landed"].as_array().unwrap().is_empty(), "{r}");
+    assert_eq!(w.integ(), tip, "nothing moved the tip");
+    for (card, _) in &cards {
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+    // No head is held back for a failure that is not its own.
+    assert_eq!(w.gate_red_rows(), Vec::new());
+    // The join, then one probe per head.
+    assert_eq!(w.ranges().len(), 4, "{:?}", w.ranges());
+    assert_eq!(
+        r["runs"][0]["triage"]["probes"].as_array().unwrap().len(),
+        3,
+        "{r}"
+    );
+}
+
+/// AC-3 (REQ-12): a test that every head fails alone is no head's; a test that one head alone also
+/// fails still drops that head, and the heads that are left land after a check of their join.
+#[test]
+fn land_shared_failure_only_the_test_of_one_head_drops_that_head() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "bad", "c"]);
+    let everywhere = failing_test("moai::card", "shared::broken_everywhere", "boom");
+    let the_bad_one = failing_test("moai::card", "shared::the_bad_one", "boom");
+    let script = format!(
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nfail=0\n\
+         n=$(ls notes/*.md | wc -l)\n\
+         if [ \"$n\" -lt 2 ] || [ -e notes/bad.md ]; then {everywhere} fail=1; fi\n\
+         if [ -e notes/bad.md ]; then {the_bad_one} fail=1; fi\n\
+         [ \"$fail\" = 0 ] || exit 3\nexit 0\n"
+    );
+    let check = w.script("check.sh", &script);
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert!(r["stopped"].is_null(), "{r}");
+    assert_eq!(names(&r["dropped"]), vec![cards[1].0.clone()], "{r}");
+    let reason = r["dropped"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains("the_bad_one"), "{reason}");
+    assert!(
+        !reason.contains("broken_everywhere"),
+        "the shared test is no reason of the head: {reason}"
+    );
+    assert_eq!(
+        names(&r["landed"]),
+        vec![cards[0].0.clone(), cards[2].0.clone()],
+        "{r}"
+    );
+    assert_eq!(w.state(&cards[1].0), "review");
 }

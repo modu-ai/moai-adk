@@ -5808,6 +5808,7 @@ const CALL_ROWS: &[Row] = &[
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of
     // `update_command_core`, and the model stage and its revert in `src/update_models.rs`.
     ("src/key_vault.rs", "write_home_receipt", 1, Class::Under, "src/ops/key_import_apply.rs::run"),
+    ("src/lane_registry.rs", "mark_leader_registered", 1, Class::BestEffort, "the leader mark must not fail a registration; a HOME that the check refuses is skipped"),
     ("src/layout.rs", "default_home_root_in", 1, Class::Resolver, "returns the home state root of the HOME it is given"),
     ("src/ledger/command.rs", "plan_for", 1, Class::Read, "computes the register plan, opening an existing ledger read-only; writes nothing"),
     ("src/ledger/folders.rs", "components", 1, Class::Resolver, "names the ledger folder chain for the folder walks"),
@@ -5830,6 +5831,7 @@ const CALL_ROWS: &[Row] = &[
     ("src/recovery.rs", "save_record", 1, Class::Under, "src/recovery.rs::recovery_apply"),
     ("src/session/machine_names.rs", "claim", 1, Class::Entry, "cli: cc -l"),
     ("src/session/machine_names.rs", "probe", 1, Class::Read, "asks for a shared lock on an existing name file and lets it go; makes nothing"),
+    ("src/spec.rs", "leader_record", 1, Class::Read, "reads the leader mark and the names ledger records are signed with; writes nothing"),
     ("src/star_ask.rs", "load", 1, Class::Read, "reads the stored report consent; writes nothing"),
     ("src/star_ask.rs", "star_ask_dismissed", 1, Class::Read, "asks whether the dismissal marker is there; writes nothing"),
     ("src/star_ask.rs", "store", 2, Class::Entry, "no_runtime: no product caller"),
@@ -5870,7 +5872,7 @@ const CALL_ROWS: &[Row] = &[
     // Its only write under HOME goes through `Journal::open`, which checks a journal switched
     // into a HOME before it makes anything.
     ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
-    ("src/worktree_gc.rs", "apply_settled", 1, Class::Entry, "cli: worktree-remove-apply, worktree-gc-apply and the landing cleanup"),
+    ("src/worktree_gc.rs", "apply_planned", 1, Class::Entry, "cli: worktree-remove-apply (the whole plan and the confirmed lines), worktree-gc-apply and the landing cleanup"),
     ("src/worktree_gc.rs", "check_homes_touched", 1, Class::Entry, "cli: worktree-gc-apply"),
     ("src/worktree_gc.rs", "plan_settled", 2, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
 ];

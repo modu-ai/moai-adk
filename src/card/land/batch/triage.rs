@@ -40,6 +40,10 @@ pub(super) enum Outcome {
     },
     /// No head was named: today's rule goes on. `record` says why.
     Fallback { record: Value },
+    /// Every head fails the same tests alone, and nothing else fails: the cause is the tip or
+    /// the join, not a head, so nobody is dropped and the batch stops
+    /// (SPEC-20261214-land-gate-precompile REQ-11).
+    Everywhere { tests: Vec<Test>, record: Value },
 }
 
 /// The names of tests as the answer shows them: `<binary> <test>`, at most [`SHOWN`].
@@ -159,9 +163,36 @@ pub(super) fn triage(
             }
         }
     }
+    // REQ-11, REQ-12: a test that every head of the set fails alone is no head's: it is left out
+    // of the heads' reasons and of the pair stage, and where nothing else fails the batch stops.
+    let shared: Vec<Test> = if set.len() >= 2 {
+        heads
+            .iter()
+            .filter(|t| {
+                (0..set.len()).all(|n| alone.iter().any(|(m, hit)| *m == n && hit.contains(*t)))
+            })
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for (_, hit) in alone.iter_mut() {
+        hit.retain(|t| !shared.contains(t));
+    }
+    alone.retain(|(_, hit)| !hit.is_empty());
+    if !shared.is_empty() && shared.len() == heads.len() {
+        record["probes"] = json!(probes);
+        finish(&mut record, began);
+        record["shared"] = json!(show(&shared));
+        record["stopped"] = json!("check_failed_everywhere");
+        return Outcome::Everywhere {
+            tests: shared,
+            record,
+        };
+    }
     let mut drops: Vec<(Item, String)> = Vec::new();
     let mut dropped: BTreeSet<usize> = BTreeSet::new();
-    let mut explained: BTreeSet<Test> = BTreeSet::new();
+    let mut explained: BTreeSet<Test> = shared.iter().cloned().collect();
     for (n, hit) in &alone {
         dropped.insert(*n);
         explained.extend(hit.iter().cloned());

@@ -30,10 +30,10 @@ enum Remote {
 }
 
 /// A world whose landing can reach a stand-in GitHub.
-struct Gate {
-    w: World,
-    dir: PathBuf,
-    bare: PathBuf,
+pub(crate) struct Gate {
+    pub(crate) w: World,
+    pub(crate) dir: PathBuf,
+    pub(crate) bare: PathBuf,
     /// The file the fake cargo logs into: what the local wide check ran.
     cargo: PathBuf,
 }
@@ -44,7 +44,7 @@ fn executable(path: &Path, text: &str) {
 }
 
 impl Gate {
-    fn new() -> Gate {
+    pub(crate) fn new() -> Gate {
         Gate::build(Remote::Github, true, None)
     }
 
@@ -121,7 +121,7 @@ impl Gate {
 
     /// One step of the stand-in run source: the run ended as `conclusion`, its jobs ended as
     /// listed, and `artifacts` are files (path under the artifact folder, text) it left.
-    fn step(
+    pub(crate) fn step(
         &self,
         name: &str,
         conclusion: &str,
@@ -153,7 +153,7 @@ impl Gate {
 
     /// A run that ended green on both targets, with the summary line the Linux job left.
     /// `extra` is put into the line before its result word.
-    fn green(&self, name: &str, extra: &str) {
+    pub(crate) fn green(&self, name: &str, extra: &str) {
         let line = format!(
             "check-affected base=@TIP12@ head=@JOIN12@ targets=9 scans=listed:1{extra} test-threads=4 diff_check=0 fmt=0 ledger=0 clippy=0 test=0 result=PASS\n"
         );
@@ -179,7 +179,7 @@ impl Gate {
     }
 
     /// What the bare repository received: `(old, new, ref)` per update.
-    fn received(&self) -> Vec<(String, String, String)> {
+    pub(crate) fn received(&self) -> Vec<(String, String, String)> {
         fs::read_to_string(self.dir.join("receive.log"))
             .unwrap_or_default()
             .lines()
@@ -190,8 +190,17 @@ impl Gate {
             .collect()
     }
 
+    /// The gate branches pushed, in order, each with the commit it was pushed at.
+    pub(crate) fn pushed_at(&self) -> Vec<(String, String)> {
+        self.received()
+            .into_iter()
+            .filter(|(_, new, r)| r.starts_with("refs/heads/candidate/land-") && new != ZEROS)
+            .map(|(_, new, r)| (r.trim_start_matches("refs/heads/").to_string(), new))
+            .collect()
+    }
+
     /// The gate branches pushed, in order.
-    fn pushed(&self) -> Vec<String> {
+    pub(crate) fn pushed(&self) -> Vec<String> {
         self.received()
             .into_iter()
             .filter(|(_, new, r)| r.starts_with("refs/heads/candidate/land-") && new != ZEROS)
@@ -225,9 +234,20 @@ impl Gate {
         fs::read_to_string(self.dir.join("gh.log")).unwrap_or_default()
     }
 
-    /// What the fake cargo ran: the local wide check.
-    fn cargo_calls(&self) -> String {
+    /// What the fake cargo ran: the precompile and, when the gate gave no answer, the local wide
+    /// check.
+    pub(crate) fn cargo_calls(&self) -> String {
         fs::read_to_string(&self.cargo).unwrap_or_default()
+    }
+
+    /// The lines of [`Gate::cargo_calls`] that are not the precompile
+    /// (SPEC-20261214-land-gate-precompile): what the local wide check ran.
+    fn wide_calls(&self) -> Vec<String> {
+        self.cargo_calls()
+            .lines()
+            .filter(|l| !l.starts_with("cargo check --all-targets"))
+            .map(String::from)
+            .collect()
     }
 
     /// The full-set records the ledger holds.
@@ -245,7 +265,7 @@ impl Gate {
     }
 
     /// Every pushed gate branch was deleted and none stays.
-    fn assert_branches_gone(&self) {
+    pub(crate) fn assert_branches_gone(&self) {
         let pushed = self.pushed();
         assert_eq!(
             self.deleted(),
@@ -287,7 +307,7 @@ fn land_gate_green_two_heads_push_one_branch_and_land_both() {
     assert_eq!(run_of(&r, 0)["gate"]["branch"], json!(branch), "{r}");
     g.assert_branches_gone();
     // The local check never ran, and the Linux line is the run's log.
-    assert_eq!(g.cargo_calls(), "", "no local cargo step");
+    assert_eq!(g.wide_calls(), Vec::<String>::new(), "no local cargo step");
     let log = fs::read_to_string(run_of(&r, 0)["log"].as_str().unwrap()).unwrap();
     assert!(log.contains(&format!("head={}", &join[..12])), "{log}");
     assert!(log.trim_end().ends_with("result=PASS"), "{log}");
@@ -335,7 +355,11 @@ fn land_gate_red_the_failing_test_names_one_head_and_the_rest_lands() {
     assert_eq!(run_of(&r, 1)["gate"]["outcome"], json!("green"), "{r}");
     assert_eq!(g.pushed().len(), 2, "two gate runs, two branches");
     g.assert_branches_gone();
-    assert_eq!(g.cargo_calls(), "", "no local wide check for the failure");
+    assert_eq!(
+        g.wide_calls(),
+        Vec::<String>::new(),
+        "no local wide check for the failure"
+    );
 }
 
 /// AC-2 (REQ-6): a red run with no artifact takes the rule that holds today for a log that names
@@ -357,7 +381,11 @@ fn land_gate_red_without_the_artifact_halves_the_set_and_runs_no_local_check() {
     assert_eq!(run_of(&r, 0)["gate"]["outcome"], json!("red"), "{r}");
     assert_ne!(run_of(&r, 0)["exit"], json!(0), "{r}");
     g.assert_branches_gone();
-    assert_eq!(g.cargo_calls(), "", "no local wide check for the failure");
+    assert_eq!(
+        g.wide_calls(),
+        Vec::<String>::new(),
+        "no local wide check for the failure"
+    );
 }
 
 /// The words of the reason a gate attempt stopped with, and that the local wide check then ran.

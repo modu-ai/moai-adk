@@ -13,10 +13,13 @@
 //!    every head ([`preview`], SPEC-20261206-land-preflight);
 //! 3. the check runs on the last join, in the one private worktree of the batch that each run
 //!    moves to its join, under the one heavy slot the batch holds ([`Checker`]). The worktree
-//!    stands in a per-run workshop folder under the system temp, never inside the primary
-//!    checkout (SPEC-20261210-land-join-private-worktree REQ-1), so no module resolution of the
-//!    check reaches the primary checkout's own dependencies by walking up. The join tree's own
-//!    dependencies are installed at the workshop root before the check. What it runs is
+//!    stands in a per-run workshop folder ([`new_workshop`]): under the project's
+//!    `target/land-workshop/`, or under the system temp while the primary checkout's root holds a
+//!    `node_modules` (SPEC-20261214-land-check-environment REQ-1, REQ-3), so no module resolution
+//!    of the check reaches the primary checkout's own dependencies by walking up
+//!    (SPEC-20261210-land-join-private-worktree REQ-1). The processes of the check see no session
+//!    variable of the landing ([`without_session`]). The join tree's own dependencies are
+//!    installed at the workshop root before the check. What it runs is
 //!    the delta rule of SPEC-20261210-land-delta: the full join set when the landings since the
 //!    ledger's newest full-set record reach `work_flow.full_set_every` (default 5) or no record
 //!    exists, else only the part of the join selection that the moving heads' qualified receipts
@@ -32,7 +35,9 @@
 //!    `target/land-batch/`; when its failing tests belong to the file one head changed
 //!    ([`check::suspect_of`]), the set without that head runs once, and a passing set lands and
 //!    drops the suspect. Otherwise a larger set is cut to its first half and that half runs on its
-//!    own. A passing half lands; the rest is checked again on the new tip.
+//!    own. A passing half lands; the rest is checked again on the new tip. A head dropped for
+//!    named failing tests is recorded ([`gate_red`], SPEC-20261213-landing-pipeline-waste), which
+//!    `card land-queue` reads and this command never does.
 //!
 //! Each head is judged by the landing itself (verdict, scans, stale tip): a refusal stops the
 //! batch at that head and the heads after it are reported as not run. A join candidate is landed
@@ -66,6 +71,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub(in crate::card::land) mod gate_red;
+pub(in crate::card::land) mod land_check;
+mod precompile;
 mod triage;
 
 type Result<T> = std::result::Result<T, String>;
@@ -720,8 +728,8 @@ pub(super) struct Run {
 /// The variable that the boundary suite of the hook reads (`tests/hook_bash_boundary_cli.rs`,
 /// `tests/hook_preflight_bypass_cli.rs`): a checkout under a temporary root builds its fixture
 /// world only in the folder this names, because a sibling folder it calls "outside" would lie
-/// "inside" a temporary root. The private worktree of a landing check stands in a folder under
-/// the system temp (SPEC-20261210-land-join-private-worktree REQ-1), so every wide check names it
+/// "inside" a temporary root. The private worktree of a landing check can stand in a folder
+/// under the system temp ([`new_workshop`]), so every wide check names it
 /// (SPEC-20261211-land-workshop-boundary-world REQ-1).
 const BOUNDARY_WORLD_VAR: &str = "MOAI_BOUNDARY_TEST_WORLD";
 
@@ -757,12 +765,63 @@ impl Drop for EnvDefault {
     }
 }
 
+/// Variables of this process taken out for as long as the guard lives; when it goes, each one
+/// that was set holds its value again and an unset one stays unset
+/// (SPEC-20261214-land-check-environment REQ-4, REQ-5).
+struct EnvHidden {
+    held: Vec<(&'static str, std::ffi::OsString)>,
+}
+
+impl EnvHidden {
+    fn of(names: &[&'static str]) -> Self {
+        let held: Vec<_> = names
+            .iter()
+            .filter_map(|&name| std::env::var_os(name).map(|value| (name, value)))
+            .collect();
+        for (name, _) in &held {
+            std::env::remove_var(name);
+        }
+        EnvHidden { held }
+    }
+}
+
+impl Drop for EnvHidden {
+    fn drop(&mut self) {
+        for (name, value) in &self.held {
+            std::env::set_var(name, value);
+        }
+    }
+}
+
+/// Runs `step`, which starts processes of a landing check, with the session variables of this
+/// process taken out, so no check depends on the session that lands (REQ-4). They are back when
+/// `step` returns, before anything is recorded (REQ-5).
+fn without_session<T>(step: impl FnOnce() -> T) -> T {
+    let _hidden = EnvHidden::of(&crate::session_current::SOURCES);
+    step()
+}
+
+/// The per-run workshop folder of a landing check (SPEC-20261214-land-check-environment REQ-1,
+/// REQ-3). While the root of the primary checkout holds a `node_modules` entry, a link included,
+/// it is made under the system temp, so no walk up from the check reaches that entry; else under
+/// `<project>/target/land-workshop/`, which is no temporary folder.
+fn new_workshop(project: &Path) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("moai-land-workshop-");
+    if std::fs::symlink_metadata(project.join("node_modules")).is_ok() {
+        return builder.tempdir();
+    }
+    let parent = project.join("target").join("land-workshop");
+    std::fs::create_dir_all(&parent)?;
+    builder.tempdir_in(parent)
+}
+
 /// What one batch keeps across its checks (SPEC-20261206-batch-landing-reuse): the heavy slot of
 /// its in-process checks, taken once with the queue's front place, and the one private worktree,
 /// which each later check moves to its join so that the build folder of the earlier check carries
-/// over. The worktree stands in a per-run workshop folder under the system temp
-/// (SPEC-20261210-land-join-private-worktree REQ-1); the folder goes when the batch ends, and
-/// only what the batch created inside it is removed (REQ-9). Both go back when the batch ends:
+/// over. The worktree stands in a per-run workshop folder ([`new_workshop`]); the folder goes
+/// when the batch ends, and only what the batch created inside it is removed
+/// (SPEC-20261210-land-join-private-worktree REQ-9). Both go back when the batch ends:
 /// the explicit [`Checker::finish`] says what stayed, and dropping the value on an error path
 /// does the same without an answer.
 pub(super) struct Checker<'a> {
@@ -774,9 +833,9 @@ pub(super) struct Checker<'a> {
     work: Option<PathBuf>,
     /// The join `work` is checked out at: a place for the same join is no git call at all.
     placed: Option<String>,
-    /// The workshop folder of this run, under the system temp: the parent of the private
+    /// The workshop folder of this run ([`new_workshop`]): the parent of the private
     /// worktree. It is made when the first worktree is placed and removed, its content
-    /// included, when the batch ends (REQ-1, REQ-9).
+    /// included, when the batch ends (REQ-9).
     workshop: Option<tempfile::TempDir>,
     /// The worktree was newly made or replaced and its dependencies are not installed yet
     /// (SPEC-20261210-land-join-private-worktree REQ-7). The coverage read of
@@ -856,8 +915,7 @@ impl<'a> Checker<'a> {
     /// The private worktree at `last`, placed without running anything: the tree the batch
     /// re-derives the coverage of its receipts on, and the tree the check runs on
     /// (SPEC-20261210-land-delta REQ-1). A run reuses what this placed. The worktree stands in
-    /// this run's workshop folder under the system temp (SPEC-20261210-land-join-private-worktree
-    /// REQ-1), so this makes no folder in the primary checkout.
+    /// this run's workshop folder ([`new_workshop`]).
     fn worktree(&mut self, last: &str, number: usize) -> Result<PathBuf> {
         self.place(last, number)
     }
@@ -865,10 +923,10 @@ impl<'a> Checker<'a> {
     /// The private worktree at `last`: the first check makes it, each later one moves it (REQ-5);
     /// a worktree that cannot be moved is replaced by a new one at the join (REQ-6). A place for
     /// the join it already sits at is no git call: the coverage read and the run share it. The
-    /// worktree stands in this run's workshop folder under the system temp, never inside the
-    /// primary checkout, so nothing the check resolves through upward traversal is the checkout's
-    /// (SPEC-20261210-land-join-private-worktree REQ-1). A worktree newly made or replaced marks
-    /// its dependencies as not yet installed, so they are installed once per placement (REQ-7).
+    /// worktree stands in this run's workshop folder ([`new_workshop`]), and a folder that cannot
+    /// be made is `check_not_started`. A worktree newly made or replaced marks its dependencies
+    /// as not yet installed, so they are installed once per placement
+    /// (SPEC-20261210-land-join-private-worktree REQ-7).
     fn place(&mut self, last: &str, number: usize) -> Result<PathBuf> {
         if let Some(work) = self.work.clone() {
             if self.placed.as_deref() == Some(last) {
@@ -887,12 +945,9 @@ impl<'a> Checker<'a> {
         let workshop = match self.workshop.as_ref() {
             Some(dir) => dir.path().to_path_buf(),
             None => {
-                let dir = tempfile::Builder::new()
-                    .prefix("moai-land-workshop-")
-                    .tempdir()
-                    .map_err(|e| {
-                        format!("check_not_started: the workshop folder cannot be made: {e}")
-                    })?;
+                let dir = new_workshop(self.project).map_err(|e| {
+                    format!("check_not_started: the workshop folder cannot be made: {e}")
+                })?;
                 let path = dir.path().to_path_buf();
                 self.workshop = Some(dir);
                 path
@@ -936,6 +991,32 @@ impl<'a> Checker<'a> {
         left
     }
 
+    /// What every check of the batch needs before it starts: the heavy slot of the in-process
+    /// checks (none for a check program of the test seam), the world folder of the boundary suite,
+    /// and the private worktree at `last`. The compile check before the gate shares it with the
+    /// wide check, so both start from one setup.
+    fn prepare(
+        &mut self,
+        base: &Path,
+        last: &str,
+        number: usize,
+        check: Option<&Path>,
+    ) -> Result<PathBuf> {
+        if check.is_none() && self.slot.is_none() {
+            self.take_slot(base, last)?;
+        }
+        // The world folder of the boundary suite, named for every check this checker starts, the
+        // program of the test seam and the steps of the wide run alike; the placement of the
+        // private worktree and its removal are not touched by it (REQ-1, REQ-4).
+        if self.world.is_none() {
+            self.world = Some(EnvDefault::unless_named(
+                BOUNDARY_WORLD_VAR,
+                self.project.join("target").join(BOUNDARY_WORLD_DIR),
+            ));
+        }
+        self.place(last, number)
+    }
+
     /// Run the check on `last` in the private worktree of the batch. `Err` means the check could
     /// not start; an exit code other than 0 is a FAIL, and the log folder of a failed run is moved
     /// under `<project>/target/land-batch/` before the worktree moves on (REQ-9). A `delta`
@@ -953,19 +1034,7 @@ impl<'a> Checker<'a> {
         let base = project.join("target").join("land-batch");
         std::fs::create_dir_all(&base)
             .map_err(|e| format!("check_not_started: cannot create {}: {e}", base.display()))?;
-        if check.is_none() && self.slot.is_none() {
-            self.take_slot(&base, last)?;
-        }
-        // The world folder of the boundary suite, named for every check this checker starts, the
-        // program of the test seam and the steps of the wide run alike; the placement of the
-        // private worktree and its removal are not touched by it (REQ-1, REQ-4).
-        if self.world.is_none() {
-            self.world = Some(EnvDefault::unless_named(
-                BOUNDARY_WORLD_VAR,
-                project.join("target").join(BOUNDARY_WORLD_DIR),
-            ));
-        }
-        let work = self.place(last, number)?;
+        let work = self.prepare(&base, last, number, check)?;
         let log = base.join(format!("{}-{number}.log", short(last)));
         let range = format!("{tip}..{last}");
         let slot_wait = self.slot_wait.take();
@@ -975,27 +1044,29 @@ impl<'a> Checker<'a> {
         // (SPEC-20261210-land-delta REQ-1), so the pending mark, not this call's placement,
         // decides. A refusal here is `check_not_started` and nothing lands (REQ-6).
         if self.install_pending {
-            install_dependencies(&work, &log)?;
+            without_session(|| install_dependencies(&work, &log))?;
             self.install_pending = false;
         }
         let result = match check {
             Some(program) => {
                 // The log may already hold the install of this run, so the check's own output
                 // is appended, never truncated (REQ-5).
-                run_logged(program, &[range.as_str()], &work, &log).and_then(|started| {
-                    started.map(|s| s.code().unwrap_or(1)).map_err(|e| {
-                        format!("check_not_started: {} cannot run: {e}", program.display())
-                    })
-                })
+                without_session(|| run_logged(program, &[range.as_str()], &work, &log)).and_then(
+                    |started| {
+                        started.map(|s| s.code().unwrap_or(1)).map_err(|e| {
+                            format!("check_not_started: {} cannot run: {e}", program.display())
+                        })
+                    },
+                )
             }
             None => {
                 let opts = wide_options();
-                let started = match delta {
+                let started = without_session(|| match delta {
                     Some(sel) => {
                         crate::check_affected::run_timed_delta(&work, &range, &opts, Some(sel))
                     }
                     None => crate::check_affected::run_timed(&work, &range, &opts),
-                };
+                });
                 match started {
                     Ok((answer, mut times)) => {
                         let summary = answer["summary"].as_str().unwrap_or_default();
@@ -1073,6 +1144,11 @@ impl Checker<'_> {
         let stem = format!("{}-{number}", short(last));
         let gate_log = base.join(format!("{stem}-gate.log"));
         let out = base.join(format!("{stem}-gate"));
+        // A join that does not compile is found here, in this worktree, and never pushed
+        // (SPEC-20261214-land-gate-precompile REQ-1, REQ-2).
+        if let Some(broken) = self.precompile(last, number, &base)? {
+            return Ok(broken);
+        }
         let attempt = ci_gate::attempt(self.project, tip, last, &out, &gate_log);
         let log = base.join(format!("{stem}.log"));
         match &attempt.outcome {
@@ -1355,8 +1431,8 @@ impl Drop for Checker<'_> {
 }
 
 /// Moves the log folder of the failed run of `last` out of the private worktree to a free name
-/// under `base`, which is under the primary checkout's `target/land-batch/`. The worktree now
-/// stands outside the checkout, so a rename can cross a device; when it does, the folder is
+/// under `base`, which is under the primary checkout's `target/land-batch/`. The worktree can
+/// stand under the system temp, so a rename can cross a device; when it does, the folder is
 /// copied into place and deleted from the workshop
 /// (SPEC-20261210-land-join-private-worktree REQ-4). The answer is the new path, or why there is
 /// none.
@@ -1553,6 +1629,10 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
     // (SPEC-20261212-land-gate-ci REQ-8).
     let mut gate_left: Vec<String> = Vec::new();
     let mut checker = Checker::new(project, Some(home));
+    // The heads a failed check drops for named tests are remembered, so the next queue leaves
+    // them out (SPEC-20261213-landing-pipeline-waste REQ-1 to REQ-4).
+    let mut red_heads = gate_red::Recorder::new(project, home, req.session);
+    let mut land_checks = land_check::Recorder::new(project, home, req.session);
 
     'outer: while !pending.is_empty() {
         // The heads this round checks, in landing order, and the head left out of the set for the
@@ -1719,6 +1799,42 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                     record["logs_note"] = json!(note);
                                 }
                             }
+                            // SPEC-20261214-land-gate-precompile REQ-4, REQ-6: a join that did not
+                            // compile keeps its first error in the record; every executed check
+                            // run is one `card.land_check` event.
+                            let compile = run
+                                .gate
+                                .as_ref()
+                                .filter(|g| g["outcome"] == "precompile_red")
+                                .map(|g| (g["error"].as_str().unwrap_or(""), g["file"].as_str()));
+                            if let Some((first, file)) = compile {
+                                record["precompile"] = json!({"error": first, "file": file});
+                            }
+                            let via = if compile.is_some() {
+                                land_check::Via::Precompile
+                            } else if run
+                                .gate
+                                .as_ref()
+                                .is_some_and(|g| g["outcome"] != "unanswered")
+                            {
+                                land_check::Via::Gate
+                            } else {
+                                land_check::Via::Local
+                            };
+                            let signatures = if run.exit != 0 {
+                                let text = check::failure_text(run.logs.as_deref(), &run.log);
+                                land_check::signatures(text.as_deref(), compile)
+                            } else {
+                                Vec::new()
+                            };
+                            land_checks.record(
+                                &set.iter()
+                                    .map(|i| (i.name.clone(), i.head.clone()))
+                                    .collect::<Vec<_>>(),
+                                via,
+                                run.exit != 0,
+                                &signatures,
+                            );
                             runs.push(record);
                             scans_covered = run.scans_covered;
                             failed_logs = run.logs;
@@ -1774,19 +1890,39 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         Some(folder) => format!("; its kept folder is {}", folder.display()),
                         None => String::new(),
                     };
-                    dropped.push(entry(
-                        &item,
-                        Some(&format!(
-                            "check_failed: the check exited {exit} on the join of this head \
-                             alone{kept}"
-                        )),
-                    ));
+                    let compile_error = runs
+                        .last()
+                        .and_then(|r| r["precompile"]["error"].as_str())
+                        .map(String::from);
+                    let (why, tests) = match compile_error {
+                        Some(first) => (
+                            format!(
+                                "check_failed: the join of this head alone does not compile: {first}"
+                            ),
+                            vec![format!("compile: {first}")],
+                        ),
+                        None => (
+                            format!(
+                                "check_failed: the check exited {exit} on the join of this head alone{kept}"
+                            ),
+                            gate_red::head_failures(failure.as_deref()),
+                        ),
+                    };
+                    red_heads.record(&item, &tests, &why);
+                    dropped.push(entry(&item, Some(&why)));
                     continue 'outer;
                 }
                 if let Some(cut) = aside.take() {
                     // The set without the suspect failed too: the suspect is not the cause alone.
                     // It goes back and the set it was cut from is halved (REQ-12).
                     set = cut.before;
+                    set.truncate(set.len().div_ceil(2));
+                    continue;
+                }
+                // A join that does not compile names no failing test, so there is no suspect and
+                // no probe to ask: the set is halved, and each half is compiled before its own
+                // push (SPEC-20261214-land-gate-precompile REQ-4).
+                if runs.last().is_some_and(|r| r["precompile"].is_object()) {
                     set.truncate(set.len().div_ceil(2));
                     continue;
                 }
@@ -1814,6 +1950,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                             test: found.test,
                             file: found.file,
                             before,
+                            failures: gate_red::head_failures(failure.as_deref()),
                         });
                         continue;
                     }
@@ -1855,18 +1992,36 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                                 break 'outer;
                             }
                             triage::Outcome::Named { drops, record } => {
-                                if let Some(last_run) = runs.last_mut() {
-                                    last_run["triage"] = record;
-                                }
+                                let join_failures = gate_red::head_failures(Some(text));
                                 for (item, why) in drops {
+                                    let tests =
+                                        gate_red::probed(&record, &join_failures, &item.name);
+                                    red_heads.record(&item, &tests, &why);
                                     pending.retain(|p| p.name != item.name);
                                     set.retain(|s| s.name != item.name);
                                     dropped.push(entry(&item, Some(&why)));
+                                }
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
                                 }
                                 if set.is_empty() {
                                     continue 'outer;
                                 }
                                 continue;
+                            }
+                            triage::Outcome::Everywhere { tests, record } => {
+                                if let Some(last_run) = runs.last_mut() {
+                                    last_run["triage"] = record;
+                                }
+                                stopped = json!({
+                                    "code": "check_failed_everywhere",
+                                    "why": "every head of the set fails the same tests on its own \
+                                            join: the cause is the tip or the join, not a head, so \
+                                            no head is dropped and nothing landed; fix the failing \
+                                            tests, then run the batch again",
+                                    "tests": triage::show(&tests),
+                                });
+                                break 'outer;
                             }
                             triage::Outcome::Fallback { record } => {
                                 if let Some(last_run) = runs.last_mut() {
@@ -1964,14 +2119,13 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
             // submits it again gets that check.
             if let Some(cut) = aside.take() {
                 pending.retain(|p| p.name != cut.item.name);
-                dropped.push(entry(
-                    &cut.item,
-                    Some(&format!(
-                        "suspect_check_failed: the set failed on {} and passed without this \
-                         head, which changed {}",
-                        cut.test, cut.file
-                    )),
-                ));
+                let why = format!(
+                    "suspect_check_failed: the set failed on {} and passed without this head, \
+                     which changed {}",
+                    cut.test, cut.file
+                );
+                red_heads.record(&cut.item, &cut.failures, &why);
+                dropped.push(entry(&cut.item, Some(&why)));
             }
             continue 'outer;
         }
@@ -1999,6 +2153,9 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
         "landings_until_full": until_full,
         "writes": !landed_cards.is_empty(),
     });
+    // A gate_red record that could not be written is named (REQ-4).
+    red_heads.report(&mut answer);
+    land_checks.report(&mut answer);
     // A gate branch that could not be deleted is named (SPEC-20261212-land-gate-ci REQ-8).
     if !gate_left.is_empty() {
         answer["left"] = json!(gate_left);
@@ -2305,6 +2462,8 @@ struct Cut {
     test: String,
     file: String,
     before: Vec<Item>,
+    /// The head failures of the failed run the suspect was named from.
+    failures: Vec<String>,
 }
 
 /// The first head of `cands` that the landing would refuse, with its reason, judged with the
@@ -2438,6 +2597,31 @@ mod tests {
         );
         assert_eq!(std::env::var(NAMED).as_deref(), Ok("caller"));
         std::env::remove_var(NAMED);
+    }
+
+    /// SPEC-20261214-land-check-environment AC-3 (REQ-4, REQ-5): the guard takes out the
+    /// variables that are set and puts them back when it goes, and one that was unset stays
+    /// unset. The names are the test's own, so no other test reads them.
+    #[test]
+    fn land_check_env_the_guard_hides_and_puts_back() {
+        // The constant names are long on purpose: the release scan reads every word-match of a
+        // constant that holds a test-switch spelling, so a short name such as `SET` would match the
+        // SQL `UPDATE ... SET` lines of this crate.
+        const HIDDEN_SET_VAR: &str = "MOAI_TEST_ENV_HIDDEN_SET_C1097";
+        const HIDDEN_UNSET_VAR: &str = "MOAI_TEST_ENV_HIDDEN_UNSET_C1097";
+        std::env::set_var(HIDDEN_SET_VAR, "caller");
+        std::env::remove_var(HIDDEN_UNSET_VAR);
+        {
+            let _hidden = EnvHidden::of(&[HIDDEN_SET_VAR, HIDDEN_UNSET_VAR]);
+            assert!(
+                std::env::var_os(HIDDEN_SET_VAR).is_none(),
+                "the guard kept it"
+            );
+            assert!(std::env::var_os(HIDDEN_UNSET_VAR).is_none());
+        }
+        assert_eq!(std::env::var(HIDDEN_SET_VAR).as_deref(), Ok("caller"));
+        assert!(std::env::var_os(HIDDEN_UNSET_VAR).is_none());
+        std::env::remove_var(HIDDEN_SET_VAR);
     }
 
     /// REQ-1: the world folder is a folder of the primary checkout's `target/`, and the variable

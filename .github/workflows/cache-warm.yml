@@ -1,0 +1,235 @@
+# The Rust build cache warmer (SPEC-20261214-ci-build-cache).
+# The landing gate (`land-gate.yml`), the card check (`candidate.yml`, `candidate-os.yml`) and the
+# Windows leg of both (`candidate-target.yml`) run on one-use `candidate/**` branches. A push run
+# restores only the cache of its own branch and of the default branch, so a cache a one-use branch
+# saved under its own name is never read again. This workflow is the one place that saves the
+# cache: a run on `main` writes it under the `main` scope, and the four restoring workflows read it
+# with the same `shared-key` (they never save).
+# One Linux job and one Windows job build what the gate builds (`cargo build --locked --bin moai`,
+# the test binaries and clippy) under the key `moai-gate-${{ runner.os }}`, so the saved cache holds
+# the compiled dependencies the gate would otherwise compile again. No test runs here.
+# A cache that nobody reads for 7 days is evicted; a run on `main` or a manual dispatch
+# (`gh workflow run cache-warm.yml --ref main`) saves it again. A push to `warm/**` proves the
+# mechanism on a branch of its own (that cache is read only by that branch); there is no timer.
+# The job `summary` lists the cache entries saved under the ref of the run. It reads with the
+# read-only token and writes nothing.
+# It never builds a release, publishes, tags, deletes, pushes or reads a secret.
+# Rules this file keeps (tests/card/github_workflow_rules.rs pins them):
+#   - the triggers are a push of `main` or `warm/**` and a manual dispatch, nothing else;
+#   - the toolchain step and the job `env` equal those of the restoring jobs, because the cache key
+#     holds the compiler version and the CARGO, RUST and CC environment values;
+#   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
+#   - no `concurrency`: a newer push never cancels an older run;
+#   - every `uses` is pinned to a full commit SHA, the same actions the other workflows use.
+name: cache warm
+
+on:
+  push:
+    branches:
+      - main
+      - "warm/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+    outputs:
+      cache_hit: ${{ steps.cache.outputs.cache-hit }}
+      build_seconds: ${{ steps.build.outputs.seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+      # Saves when the job ends: the post step of the action writes the cache under the key of
+      # this run's ref. Nothing here turns the save off.
+      - name: Dependency cache
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: moai-gate-${{ runner.os }}
+      - name: Build moai
+        id: build
+        run: |
+          start="$(date +%s)"
+          cargo build --locked --bin moai
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Build test binaries
+        id: tests
+        run: |
+          start="$(date +%s)"
+          cargo test --locked --no-run --all-targets
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      # No `-D warnings`: a lint must never stop the cache from being saved.
+      - name: Clippy
+        id: clippy
+        run: |
+          start="$(date +%s)"
+          cargo clippy --locked --all-targets
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Job summary
+        if: ${{ always() }}
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          BUILD_S: ${{ steps.build.outputs.seconds }}
+          TESTS_S: ${{ steps.tests.outputs.seconds }}
+          CLIPPY_S: ${{ steps.clippy.outputs.seconds }}
+        run: |
+          {
+            echo "## cache warm / ${RUNNER_OS}"
+            echo
+            echo "- cache restored exactly: \`${CACHE_HIT:-none}\`"
+            echo "- build step seconds: \`${BUILD_S:-none}\` · test binaries: \`${TESTS_S:-none}\` · clippy: \`${CLIPPY_S:-none}\`"
+            echo "- the key saved by this run is listed by the \`summary\` job"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+    outputs:
+      cache_hit: ${{ steps.cache.outputs.cache-hit }}
+      build_seconds: ${{ steps.build.outputs.seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+      # Saves when the job ends: the post step of the action writes the cache under the key of
+      # this run's ref. Nothing here turns the save off.
+      - name: Dependency cache
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: moai-gate-${{ runner.os }}
+      - name: Build moai
+        id: build
+        run: |
+          start="$(date +%s)"
+          cargo build --locked --bin moai
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Build test binaries
+        id: tests
+        run: |
+          start="$(date +%s)"
+          cargo test --locked --no-run --all-targets
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      # No `-D warnings`: a lint must never stop the cache from being saved.
+      - name: Clippy
+        id: clippy
+        run: |
+          start="$(date +%s)"
+          cargo clippy --locked --all-targets
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Job summary
+        if: ${{ always() }}
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          BUILD_S: ${{ steps.build.outputs.seconds }}
+          TESTS_S: ${{ steps.tests.outputs.seconds }}
+          CLIPPY_S: ${{ steps.clippy.outputs.seconds }}
+        run: |
+          {
+            echo "## cache warm / ${RUNNER_OS}"
+            echo
+            echo "- cache restored exactly: \`${CACHE_HIT:-none}\`"
+            echo "- build step seconds: \`${BUILD_S:-none}\` · test binaries: \`${TESTS_S:-none}\` · clippy: \`${CLIPPY_S:-none}\`"
+            echo "- the key saved by this run is listed by the \`summary\` job"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The save happens in the post step of the cache action, after the last step of a job above, so
+  # only a later job can see the saved entry. This job reads; it holds no write scope.
+  summary:
+    name: summary
+    needs: [linux, windows]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Saved cache entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          LINUX_HIT: ${{ needs.linux.outputs.cache_hit }}
+          LINUX_S: ${{ needs.linux.outputs.build_seconds }}
+          WINDOWS_HIT: ${{ needs.windows.outputs.cache_hit }}
+          WINDOWS_S: ${{ needs.windows.outputs.build_seconds }}
+        run: |
+          set -u
+          {
+            echo "## cache warm"
+            echo
+            echo "| os | cache restored exactly | build step seconds |"
+            echo "| --- | --- | --- |"
+            echo "| linux | \`${LINUX_HIT:-none}\` | ${LINUX_S:-none} |"
+            echo "| windows | \`${WINDOWS_HIT:-none}\` | ${WINDOWS_S:-none} |"
+            echo
+            echo "Cache entries saved under \`${REF}\`, newest first:"
+            echo
+            echo "| key | bytes | created |"
+            echo "| --- | --- | --- |"
+            gh cache list --ref "$REF" --limit 30 --sort created_at --order desc \
+              --json key,sizeInBytes,createdAt \
+              --jq '.[] | "| `\(.key)` | \(.sizeInBytes) | \(.createdAt) |"' \
+              || echo "| the list could not be read | | |"
+          } >> "$GITHUB_STEP_SUMMARY"

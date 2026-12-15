@@ -14,8 +14,10 @@ use std::{fs, path::Path};
 /// them; it submits, takes a card back for a repair and records a verdict when it audits. It
 /// renews its own lease before a wait, and the route names `reclaim` as what a holder does not use
 /// on its own card (SPEC-20261127-waiting-card-lease). It also waits for its audit assignment with
-/// `card wait --as reviewer` and names `card assign` as the event that wakes that wait.
-const ACTIONS: [&str; 16] = [
+/// `card wait --as reviewer` and names `card assign` as the event that wakes that wait. It accepts a
+/// card the leader offered it and names `offer` as the leader's way to pin a card
+/// (SPEC-20261211-lane-self-pull).
+const ACTIONS: [&str; 18] = [
     "next",
     "take",
     "check",
@@ -32,6 +34,8 @@ const ACTIONS: [&str; 16] = [
     "wait",
     "assign",
     "review-brief",
+    "accept",
+    "offer",
 ];
 
 fn workflow(name: &str) -> String {

@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 // Stage 2 (`go-state-apply`, `go-state-revert-plan`, `go-state-revert`) is below `plan`.
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -179,6 +179,10 @@ const STATE_ENTRIES: [&str; 18] = [
     "statusline.local.yaml",
     "workflows",
 ];
+/// The status line's cache of GitHub counts, below `.moai/` or the earlier root. This
+/// generation writes it again, so an untracked Go copy that meets a newer one is skipped, not a
+/// conflict (SPEC-20261214-go-state-restore-conflict REQ-5).
+const COUNTS_CACHE: &str = "state/github/counts.json";
 /// Root instruction files that move into the backup's `root-files/` with the Go folder (#2936
 /// O4); the install step writes a new `CLAUDE.md`, and the CLAUDE files take the place of the
 /// older two. `CLAUDE.local.md` is the user's and stays.
@@ -298,7 +302,7 @@ pub struct GoStatePlan {
     pub unrecorded: BTreeMap<String, u64>,
     /// AC-5: files copied from the Go backup's `specs/` into `.moai/specs` (`copy`), or not
     /// (`conflict`, `conflict_link`, `excluded_secret`, `excluded_unclassifiable`,
-    /// `leave_link`). Empty unless the folder moves.
+    /// `leave_link`, `skipped_existing`). Empty unless the folder moves.
     pub restores: Vec<Restore>,
     /// #2696: the name the Go `.moai/` gets — `.moai-backup`, or `.moai-backup-<UTC>` when
     /// that is taken. `None` unless the folder moves.
@@ -522,8 +526,8 @@ pub struct Restore {
     pub to: String,
     pub sha256: String,
     pub action: String,
-    /// Why a file is not copied (`excluded_secret`, `excluded_unclassifiable`, `leave_link`);
-    /// empty for `copy` and `conflict`.
+    /// Why a file is not copied (`excluded_secret`, `excluded_unclassifiable`, `leave_link`,
+    /// `skipped_existing`); empty for `copy` and `conflict`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub reason: String,
 }
@@ -548,16 +552,23 @@ fn config_shaped(name: &str) -> bool {
 /// the markers and the Go backups folder are never restored, [`restore_excluded`],
 /// SPEC-20261126-go-state-restore-rule). Regular files are copied unless the target exists
 /// (never overwritten) or the name or content is or may be a secret (a secret name is
-/// excluded before any read). A document (`.md`, `.txt`, anything but a config file) passes on
-/// its name and size; a config-shaped file (`.json`, `.toml`, `.yaml`, `.yml`) and anything
-/// under `specs/` goes through the `migrate` filter, fail-closed, and a refusal carries its
-/// reason. Links, a linked user-data folder and special files are never followed or opened. The copy reads the file from the Go
-/// backup after the rename. A folder the earlier root also moves into `.moai/` (only `specs/`)
-/// lands there first, so a file already at `.moai-cli/<folder>/<same path>` is the conflict.
+/// excluded before any read). A file git tracks (`tracked`, relative to `.moai/`) is copied
+/// whatever the manifest records and without a content check: it is already in the project's
+/// history, and the apply must not take it out of the work tree. Of the untracked files, a
+/// document (`.md`, `.txt`, anything but a config file) passes on its name and size; a `.md`
+/// under `specs/` is refused only for what it says; a config-shaped file (`.json`, `.toml`,
+/// `.yaml`, `.yml`) and any other file under `specs/` goes through the `migrate` filter,
+/// fail-closed, and a refusal carries its reason. Links, a linked user-data folder and special
+/// files are never followed or opened. The copy reads the file from the Go backup after the
+/// rename. A folder the earlier root also moves into `.moai/` (only `specs/`) lands there
+/// first, so a file already at `.moai-cli/<folder>/<same path>` is the conflict. The one
+/// exception is the untracked [`COUNTS_CACHE`] met by a regular file: it reads
+/// `skipped_existing` (SPEC-20261214-go-state-restore-conflict REQ-5, REQ-6).
 fn plan_restores(
     project: &Path,
     go_backup: &str,
     recorded: &HashMap<String, Entry>,
+    tracked: &BTreeSet<String>,
 ) -> Vec<Restore> {
     let mut out = Vec::new();
     let moai = project.join(MOAI_DIR);
@@ -581,13 +592,14 @@ fn plan_restores(
                     let folder = rel.split('/').next().unwrap_or_default().to_string();
                     let folder = folder.as_str();
                     let user_data = USER_DATA_FROM.contains(&folder);
+                    let is_tracked = tracked.contains(&rel);
                     // Outside the ten folders only what the Go manifest does not record is
-                    // the user's: a recorded file is Go's own and stays in the backup, and the
-                    // markers and the Go backups are never restored
+                    // the user's: a recorded file is Go's own and stays in the backup unless
+                    // git tracks it, and the markers and the Go backups are never restored
                     // (SPEC-20261126-go-state-restore-rule REQ-2, REQ-3).
                     if !user_data
                         && (restore_excluded(&rel)
-                            || recorded.contains_key(&format!("{MOAI_DIR}/{rel}")))
+                            || (!is_tracked && recorded.contains_key(&format!("{MOAI_DIR}/{rel}"))))
                     {
                         continue;
                     }
@@ -650,9 +662,13 @@ fn plan_restores(
                                 let sha = format!("sha256:{:x}", Sha256::digest(&bytes));
                                 let is_spec = folder == "specs";
                                 // The config classifier is for config files. A document in a
-                                // user-data folder passes on its name and size alone; SPECs keep
-                                // the stricter text check they have always had.
-                                let verdict = if is_spec || config_shaped(&name) {
+                                // user-data folder passes on its name and size alone, a SPEC
+                                // document on what it says, and a tracked file is not judged.
+                                let verdict = if is_tracked {
+                                    Ok(false)
+                                } else if is_spec && markdown(&name) {
+                                    crate::migrate::sensitive_document(&bytes)
+                                } else if is_spec || config_shaped(&name) {
                                     crate::migrate::sensitive_content(&bytes, is_spec)
                                 } else {
                                     Ok(false)
@@ -664,21 +680,31 @@ fn plan_restores(
                                             .to_string(),
                                     ),
                                     Err(why) => ("excluded_unclassifiable", why),
-                                    Ok(false) => (
-                                        match &lands {
-                                            Some(l) if linked_component(project, l) => {
-                                                "conflict_link"
-                                            }
-                                            Some(l)
-                                                if fs::symlink_metadata(project.join(l))
-                                                    .is_ok() =>
-                                            {
-                                                "conflict"
-                                            }
-                                            _ => "copy",
-                                        },
-                                        String::new(),
-                                    ),
+                                    Ok(false) => match &lands {
+                                        Some(l) if linked_component(project, l) => {
+                                            ("conflict_link", String::new())
+                                        }
+                                        Some(l)
+                                            if !is_tracked
+                                                && rel == COUNTS_CACHE
+                                                && fs::symlink_metadata(project.join(l))
+                                                    .is_ok_and(|m| m.is_file()) =>
+                                        {
+                                            (
+                                                "skipped_existing",
+                                                format!(
+                                                    "the newer file at {l} is kept; the Go copy \
+                                                     stays in the backup"
+                                                ),
+                                            )
+                                        }
+                                        Some(l)
+                                            if fs::symlink_metadata(project.join(l)).is_ok() =>
+                                        {
+                                            ("conflict", String::new())
+                                        }
+                                        _ => ("copy", String::new()),
+                                    },
                                 };
                                 (sha, action, reason)
                             }
@@ -712,14 +738,214 @@ fn plan_restores(
 /// `.moai/` by one rename instead and is never a restore candidate
 /// (SPEC-20261210-update-go-settings-no-moai-cli REQ-11, D-2).
 fn restore_excluded(rel: &str) -> bool {
-    const NEVER_RESTORED: [&str; 4] = [
-        "manifest.json",
-        "config/config.yaml",
-        "config/sections/system.yaml",
-        ".update.lock",
-    ];
     NEVER_RESTORED.contains(&rel)
         || matches!(rel.split('/').next(), Some("backups") | Some("receipts"))
+}
+
+/// The Go markers and update lock among [`restore_excluded`]: tracked or not, they stay in the
+/// Go backup alone, and the preview names the tracked ones.
+const NEVER_RESTORED: [&str; 4] = [
+    "manifest.json",
+    "config/config.yaml",
+    "config/sections/system.yaml",
+    ".update.lock",
+];
+
+/// Whether the name is a Markdown document's.
+fn markdown(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+}
+
+/// The most files a hold reason names.
+const TRACKED_NAMED: usize = 20;
+
+/// The files git tracks under `.moai/`, relative to it. With no `.git` entry in the project or
+/// above it nothing is tracked. With one, a list that cannot be read is an error, never an empty
+/// list: the caller keeps the folder.
+fn tracked_under_moai(project: &Path) -> std::result::Result<BTreeSet<String>, String> {
+    let no_git = project.ancestors().all(|dir| {
+        matches!(fs::symlink_metadata(dir.join(".git")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    });
+    if no_git {
+        return Ok(BTreeSet::new());
+    }
+    // The pathspec ignores letter case: an index path spelled `.MoAI/` is the folder's too.
+    let icase = format!(":(icase){MOAI_DIR}");
+    let out = git_in(project, &["ls-files", "-z", "--", &icase], &[])
+        .map_err(|e| format!("git could not be run: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git ls-files failed: {}",
+            crate::identity::failure_summary(&out.stderr)
+        ));
+    }
+    let list = String::from_utf8(out.stdout).map_err(|_| "git named a path that is not UTF-8")?;
+    Ok(list
+        .split('\0')
+        .filter_map(|path| {
+            let (head, rest) = path.split_at_checked(MOAI_DIR.len())?;
+            head.eq_ignore_ascii_case(MOAI_DIR)
+                .then_some(rest)?
+                .strip_prefix('/')
+        })
+        .map(str::to_string)
+        .collect())
+}
+
+/// The tracked files the folder's move would take out of the work tree: those on disk, less what
+/// the apply puts back (a `copy` row; a conflict stops the whole apply; the receipts folder rides
+/// by rename). Counted from git's list, not from the restore walk, so what the walk drops is
+/// still seen. Returns the tracked markers, which stay in the Go backup on purpose, and every
+/// other file with the cause; both as project-relative paths.
+fn tracked_left_behind(
+    project: &Path,
+    tracked: &BTreeSet<String>,
+    restores: &[Restore],
+) -> (Vec<String>, Vec<(String, String)>) {
+    let rows: HashMap<&str, &Restore> = restores.iter().map(|r| (r.to.as_str(), r)).collect();
+    let receipts_carried = real_dir(project, &format!("{MOAI_DIR}/receipts"));
+    let mut markers = Vec::new();
+    let mut lost = Vec::new();
+    for rel in tracked {
+        let path = format!("{MOAI_DIR}/{rel}");
+        // Only a file that is surely gone has nothing to lose.
+        if matches!(fs::symlink_metadata(project.join(&path)), Err(e) if matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )) {
+            continue;
+        }
+        let put_back = rows
+            .get(path.as_str())
+            .is_some_and(|r| r.action == "copy" || r.action.starts_with("conflict"));
+        if put_back || (receipts_carried && rel.starts_with("receipts/")) {
+            continue;
+        }
+        if NEVER_RESTORED.contains(&rel.as_str()) {
+            markers.push(path);
+            continue;
+        }
+        // The walk's row for the file, or for the folder it stopped at.
+        let cause = Path::new(&path)
+            .ancestors()
+            .find_map(|a| rows.get(a.to_str()?))
+            .map(|r| r.reason.clone())
+            .unwrap_or_else(|| {
+                if rel.starts_with("backups/") {
+                    format!("under {MOAI_DIR}/backups/, which is never restored")
+                } else {
+                    "the restore does not reach it: a folder that cannot be read, a link, or a \
+                     name on disk that differs from the one git holds"
+                        .into()
+                }
+            });
+        lost.push((path, cause));
+    }
+    (markers, lost)
+}
+
+/// Why the folder stays when the move would delete tracked files: the number, the first files
+/// with their causes, and what the user can do.
+fn tracked_hold_reason(lost: &[(String, String)]) -> String {
+    let named: Vec<String> = lost
+        .iter()
+        .take(TRACKED_NAMED)
+        .map(|(path, cause)| format!("{path} ({cause})"))
+        .collect();
+    let more = if lost.len() > TRACKED_NAMED {
+        format!("; the first {TRACKED_NAMED} are named")
+    } else {
+        String::new()
+    };
+    format!(
+        "{} file(s) git tracks under {MOAI_DIR}/ would be deleted from the work tree, so the \
+         {MOAI_DIR}/ folder stays: {}{more}. Untrack them with `git rm --cached`, or move them \
+         away, then preview again",
+        lost.len(),
+        named.join(", ")
+    )
+}
+
+/// Why no apply command is offered while a restore row is a `conflict*`: the apply refuses the
+/// whole plan for one such row (SPEC-20261214-go-state-restore-conflict REQ-1, REQ-2). Gives the
+/// number of those rows, the first [`TRACKED_NAMED`] of them as the Go target path with the path
+/// that blocks it, and what to move away. `None` without such a row.
+pub(crate) fn restore_conflict_reason(project: &Path, restores: &[Restore]) -> Option<String> {
+    let rows: Vec<&Restore> = restores
+        .iter()
+        .filter(|r| r.action.starts_with("conflict"))
+        .collect();
+    if rows.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = rows
+        .iter()
+        .take(TRACKED_NAMED)
+        .map(|r| {
+            // The blocking path has the target's place below the earlier root.
+            let earlier = format!(
+                "{LEGACY_ROOT}{}",
+                r.to.strip_prefix(MOAI_DIR).unwrap_or_default()
+            );
+            if r.action != "conflict_link" {
+                return format!("{} (blocked by {earlier})", r.to);
+            }
+            // The link itself: the first linked component from the project root down.
+            let link = Path::new(&earlier)
+                .ancestors()
+                .filter(|a| {
+                    fs::symlink_metadata(project.join(a)).is_ok_and(|m| m.file_type().is_symlink())
+                })
+                .last()
+                .and_then(Path::to_str)
+                .unwrap_or(&earlier);
+            format!("{} (blocked by the link {link})", r.to)
+        })
+        .collect();
+    let more = if rows.len() > TRACKED_NAMED {
+        format!("; the first {TRACKED_NAMED} are named")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "{} file(s) of the Go {MOAI_DIR}/ cannot be restored, so go-state-apply would refuse and \
+         no apply command is offered: {}{more}. For each, move one of the two away (the Go file, \
+         or what blocks it), then preview again",
+        rows.len(),
+        named.join(", ")
+    ))
+}
+
+/// Whether the `restores` rows of a preview, as JSON, hold a `conflict*` row.
+pub(crate) fn previews_restore_conflict(restores: &serde_json::Value) -> bool {
+    restores.as_array().is_some_and(|rows| {
+        rows.iter().any(|r| {
+            r["action"]
+                .as_str()
+                .is_some_and(|a| a.starts_with("conflict"))
+        })
+    })
+}
+
+/// How many restore rows are not copied, for each action; `None` when every row is copied.
+fn not_copied_counts(restores: &[Restore]) -> Option<String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for row in restores.iter().filter(|r| r.action != "copy") {
+        *counts.entry(row.action.as_str()).or_default() += 1;
+    }
+    let listed: Vec<String> = counts
+        .iter()
+        .map(|(action, n)| format!("{action} {n}"))
+        .collect();
+    (!listed.is_empty()).then(|| {
+        format!(
+            "files of the Go {MOAI_DIR}/ that are not copied, by action: {}",
+            listed.join(", ")
+        )
+    })
 }
 
 pub(crate) fn sha256_file(path: &Path) -> Result<String> {
@@ -1754,9 +1980,9 @@ fn git_states(project: &Path) -> Option<Vec<(String, &'static str)>> {
     fs::symlink_metadata(project.join(".git")).ok()?;
     let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
+    // A repository's own fsmonitor program never runs for this read.
     let out = cmd
-        .arg("--no-optional-locks")
-        .arg("-C")
+        .args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(project)
         .args([
             "status",
@@ -3530,11 +3756,46 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
     } else {
         (Vec::new(), None)
     };
-    let folder_moves = checked
+    let folder_free = checked
         && !referenced_by_settings
         && worktrees_inside == Some(0)
         && nested_inside == Some(0)
         && state_block.is_none();
+    let go_backup = if fs::symlink_metadata(project.join(crate::state_root::GO_BACKUP)).is_err() {
+        crate::state_root::GO_BACKUP
+    } else {
+        GO_BACKUP_STAMPED
+    };
+    // #2725 (leader condition 6854854683): only a `.moai/` that `state_root` classifies as
+    // the Go generation's may move; the verdict is applied below.
+    let state = crate::state_root::classify(&project);
+    // The restores are planned before the folder's decision is taken: a move that would delete
+    // a file git tracks holds the folder, and everything below follows the final answer.
+    // @cc:careful the apply builds this plan again, so the same gate guards the rename.
+    let mut restores = Vec::new();
+    let mut tracked_hold = None;
+    let mut tracked_markers = Vec::new();
+    if folder_free && matches!(state.generation, "go" | "none") {
+        match tracked_under_moai(&project) {
+            Ok(tracked) => {
+                restores = plan_restores(&project, go_backup, &recorded, &tracked);
+                let (markers, lost) = tracked_left_behind(&project, &tracked, &restores);
+                tracked_markers = markers;
+                tracked_hold = (!lost.is_empty()).then(|| tracked_hold_reason(&lost));
+            }
+            Err(why) => {
+                tracked_hold = Some(format!(
+                    "the list of files git tracks under {MOAI_DIR}/ could not be read ({why}), \
+                     so the {MOAI_DIR}/ folder stays; repair git here, then preview again"
+                ));
+            }
+        }
+    }
+    let not_copied = not_copied_counts(&restores);
+    if tracked_hold.is_some() {
+        restores.clear();
+    }
+    let folder_moves = folder_free && tracked_hold.is_none();
     if checked {
         items.push(new_item(
             MOAI_DIR,
@@ -3549,6 +3810,8 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
                 } else {
                     "the Go .moai/ folder as a whole (decision 1, #2561 comment 6831345102)".into()
                 }
+            } else if let Some(why) = &tracked_hold {
+                why.clone()
             } else if referenced_by_settings {
                 let way = match &local_references {
                     None => String::new(),
@@ -3605,16 +3868,20 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             )
         });
     }
-    let go_backup = if fs::symlink_metadata(project.join(crate::state_root::GO_BACKUP)).is_err() {
-        crate::state_root::GO_BACKUP
-    } else {
-        GO_BACKUP_STAMPED
-    };
     if folder_moves {
         warnings.push(format!(
             "Stop moai commands and agent sessions in this project before the apply: the \
              Go .moai/ becomes {go_backup}, a new .moai/ is made and the {LEGACY_ROOT} product \
              state moves into it."
+        ));
+    }
+    warnings.extend(tracked_hold.clone());
+    warnings.extend(not_copied);
+    if folder_moves && !tracked_markers.is_empty() {
+        warnings.push(format!(
+            "git tracks these Go files, which are not restored and stay only in {go_backup}, so \
+             git shows them as deleted: {}",
+            tracked_markers.join(", ")
         ));
     }
     let mut keys: Vec<&String> = recorded.keys().collect();
@@ -3689,15 +3956,8 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
     } else {
         BTreeMap::new()
     };
-    let restores = if folder_moves {
-        plan_restores(&project, go_backup, &recorded)
-    } else {
-        Vec::new()
-    };
-    // #2725 (leader condition 6854854683): only a `.moai/` that `state_root` classifies as
-    // the Go generation's may move. Any other verdict (`rust`, `mixed`, `unknown`, `refuse`,
+    // #2725: any verdict but the Go generation's or none (`rust`, `mixed`, `unknown`, `refuse`,
     // `interrupted`, `empty`) moves nothing, and the preview says why.
-    let state = crate::state_root::classify(&project);
     let (items, restores) = if matches!(state.generation, "go" | "none") {
         (items, restores)
     } else {
@@ -3718,6 +3978,7 @@ pub fn plan_picked(project: &Path, picks: &[String], rewrite_local: bool) -> Res
             .collect();
         (items, Vec::new())
     };
+    warnings.extend(restore_conflict_reason(&project, &restores));
     // #2696 C4a: a project whose only state is the earlier `.moai-cli/` (verdict `none`, no
     // `.moai` of any kind) is offered the same move into a new `.moai/`, without a Go folder.
     let mut items = items;
@@ -4593,8 +4854,8 @@ fn git_in(
 ) -> std::io::Result<std::process::Output> {
     let mut cmd = std::process::Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
-    cmd.arg("--no-optional-locks")
-        .arg("-C")
+    // Every call here only reads, and a repository's own fsmonitor program never runs for it.
+    cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
         .arg(project)
         .args(args)
         .args(paths)

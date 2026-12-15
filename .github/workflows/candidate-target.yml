@@ -214,13 +214,14 @@ jobs:
           done
           rustc -V
           rustup show
-      # Restore only. A candidate branch is used once, so a cache saved under its name would
-      # never be read again. Whether anything is restored for a new branch is not guaranteed;
-      # the summary reports the outcome.
+      # Restore only. `cache-warm.yml` saves this cache on `main` under the same shared key; a
+      # one-use candidate branch could never read a cache saved under its own name. Whether
+      # anything is restored is not guaranteed; the summary reports the outcome.
       - name: Dependency cache
         id: cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: moai-gate-${{ runner.os }}
           save-if: false
       - name: cargo-nextest (pinned, sha256-checked)
         env:

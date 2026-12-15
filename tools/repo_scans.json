@@ -476,7 +476,7 @@
           "prefix": "skills/moai/"
         }
       ],
-      "rejects": "a package file without a manifest entry, a stale sha256, an extra adapter, a retired mode spelling"
+      "rejects": "a package file without a manifest entry, a sha256 left in an entry, an extra adapter, a retired mode spelling"
     },
     {
       "id": "skill-package-agents",
@@ -1897,6 +1897,7 @@
         "eval_cli",
         "git_hooks_cli",
         "home_style_ownership_cli",
+        "launcher_autocompact",
         "ops_table_gen_cli",
         "product_cli",
         "profile_apply_engine",
@@ -1938,7 +1939,8 @@
         "tests/update_switch_layer.rs",
         "tests/worktree_cli.rs",
         "tests/project_harness_namespace.rs",
-        "tests/repo_scans_table.rs"
+        "tests/repo_scans_table.rs",
+        "tests/launcher_autocompact.rs"
       ],
       "scope": [
         {
@@ -2029,6 +2031,7 @@
         "spawn_cap_test",
         "spec_branch_name_first",
         "test_home_guard",
+        "token_rules_text",
         "update_hooks_cli",
         "windows_build_config",
         "worktree_cli",
@@ -2090,7 +2093,8 @@
         "tests/worktree_include_copy.rs",
         "tests/worktree_report.rs",
         "tests/repo_scans_table.rs",
-        "tests/windows_build_config.rs"
+        "tests/windows_build_config.rs",
+        "tests/token_rules_text.rs"
       ],
       "scope": [
         {
@@ -2152,6 +2156,7 @@
         "bin_names_signature_cli",
         "bundle_user_assets_cli",
         "claude_python_adapter_removed",
+        "core_rules_2876",
         "docs_installer_paths",
         "git_hooks_cli",
         "html_report_skill",
@@ -2186,6 +2191,7 @@
         "tests/bin_names_signature_cli.rs",
         "tests/bundle_user_assets_cli.rs",
         "tests/claude_python_adapter_removed.rs",
+        "tests/core_rules_2876.rs",
         "tests/docs_installer_paths.rs",
         "tests/git_hooks_cli.rs",
         "tests/html_report_skill.rs",
@@ -2331,8 +2337,10 @@
         "home_write_cli",
         "host_home_cli",
         "html_report_skill",
+        "integration_guard_modes",
         "interview_nextflow_checks",
         "lane_completion_handshake",
+        "lane_evict_docs",
         "lane_limit_resume_cli",
         "lane_next_rules",
         "lane_rules_2401",
@@ -2392,6 +2400,7 @@
         "style_banner_scan",
         "test_isolation_rules",
         "test_weakening",
+        "token_rules_text",
         "ui_korean_terminal_cli",
         "ui_summary_terminal_cli",
         "update_adopt_cli",
@@ -2459,6 +2468,7 @@
         "tests/flow_name_scan.rs",
         "tests/generation_request_record.rs",
         "tests/generic_flow_questions.rs",
+        "tests/integration_guard_modes.rs",
         "tests/interview_nextflow_checks.rs",
         "tests/go_local_reference_cli.rs",
         "tests/go_mcp_cli.rs",
@@ -2470,6 +2480,7 @@
         "tests/host_home_cli.rs",
         "tests/html_report_skill.rs",
         "tests/lane_completion_handshake.rs",
+        "tests/lane_evict_docs.rs",
         "tests/lane_limit_resume_cli.rs",
         "tests/lane_next_rules.rs",
         "tests/lane_rules_2401.rs",
@@ -2555,7 +2566,8 @@
         "tests/claude_code_cli.rs",
         "tests/home_routing_rules.rs",
         "tests/spec_cli.rs",
-        "tests/participation_cli.rs"
+        "tests/participation_cli.rs",
+        "tests/token_rules_text.rs"
       ],
       "scope": [
         {
@@ -2603,6 +2615,35 @@
         }
       ],
       "rejects": "a shipped improve workflow or route-table change whose named commands the workflow command scan did not re-run on the changed tree (SPEC-20261121-self-improvement-loop AC-34)"
+    },
+    {
+      "id": "reads-project-route",
+      "always": true,
+      "tests": [
+        "tests/heavy_resources_cli.rs::res_ac11_the_route_step_offers_the_recommended_values_first_and_the_own_numbers_second",
+        "tests/heavy_resources_cli.rs::res_ac11_the_route_step_asks_once_for_each_differing_value_and_applies_only_the_pick",
+        "tests/heavy_resources_cli.rs::res_ac11_the_route_step_applies_nothing_when_the_question_is_declined_unanswered_or_not_interactive",
+        "tests/heavy_resources_cli.rs::res_ac11_the_final_report_and_the_completion_check_name_the_resource_outcomes"
+      ],
+      "test_targets": [
+        "heavy_resources_cli",
+        "plain_question_scan",
+        "repo_scans_table"
+      ],
+      "checks": [
+        "cargo test --offline --locked --test heavy_resources_cli res_ac11"
+      ],
+      "rules": [
+        "tests/heavy_resources_cli.rs",
+        "tests/plain_question_scan.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "skills/moai/workflows/project.md"
+        }
+      ],
+      "rejects": "a project-route text change the res_ac11 route tests did not re-run on the changed tree (SPEC-20261128-resource-defaults)"
     },
     {
       "id": "product-version-labels",
@@ -3746,10 +3787,12 @@
       ],
       "test_targets": [
         "docs_site_rules",
+        "integration_guard_modes",
         "repo_scans_table"
       ],
       "rules": [
         "tests/docs_site_rules.rs",
+        "tests/integration_guard_modes.rs",
         "docs-site/astro.config.mjs",
         "tests/repo_scans_table.rs"
       ],

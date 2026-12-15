@@ -293,6 +293,8 @@ const V3_2_0_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.2.0-pre-commi
 const V3_0_0_RC7_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.0.0-rc7-pre-commit.sh");
 const V3_0_0_RC8_PRE_COMMIT: &str = include_str!("fixtures/go_hooks/v3.0.0-rc8-pre-commit.sh");
 const V3_0_0_RC1_PRE_PUSH: &str = include_str!("fixtures/go_hooks/v3.0.0-rc1-pre-push.sh");
+const V3_0_0_RC5_PRE_PUSH: &str = include_str!("fixtures/go_hooks/v3.0.0-rc5-pre-push.sh");
+const V3_2_0_PRE_PUSH: &str = include_str!("fixtures/go_hooks/v3.2.0-pre-push.sh");
 const V3_1_HEADER: &str =
     "# MoAI-ADK pre-commit hook — fast subset (gofmt + go vet) + heavy gate (moai gate)";
 const V3_1_COMMAND: &str = "if ! moai gate; then";
@@ -411,6 +413,29 @@ fn recognition_every_v3_release_format() {
             assert_eq!(names(&plan, "kept"), vec![hook.to_string()], "{prefix}");
         }
     }
+}
+
+#[test]
+fn recognition_the_v3_0_0_rc4_to_rc7_pre_push_is_a_go_generation_hook() {
+    // The text the tags v3.0.0-rc4 to v3.0.0-rc7 shipped (the same bytes in all four).
+    assert!(sha_hex(V3_0_0_RC5_PRE_PUSH.as_bytes()).starts_with("7fa11013afed"));
+    let (_dir, root) = make_repo();
+    write_hook(&root, "pre-push", V3_0_0_RC5_PRE_PUSH);
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert_eq!(names(&plan, "go_hooks"), vec!["pre-push".to_string()]);
+    assert_eq!(plan["go_hooks"][0]["evidence"], "header");
+    assert!(names(&plan, "kept").is_empty(), "{}", plan["kept"]);
+}
+
+#[test]
+fn recognition_the_v3_2_0_pre_push_is_a_go_generation_hook() {
+    assert!(sha_hex(V3_2_0_PRE_PUSH.as_bytes()).starts_with("cb30c601eebd"));
+    let (_dir, root) = make_repo();
+    write_hook(&root, "pre-push", V3_2_0_PRE_PUSH);
+    let plan = git_hooks::plan(&root).expect("plan");
+    assert_eq!(names(&plan, "go_hooks"), vec!["pre-push".to_string()]);
+    assert_eq!(plan["go_hooks"][0]["evidence"], "header");
+    assert!(names(&plan, "kept").is_empty(), "{}", plan["kept"]);
 }
 
 #[test]

@@ -504,3 +504,27 @@ fn end_workflow_stays_within_its_byte_budget() {
     let n = raw(LEADER).len();
     assert!(n <= 10880, "{LEADER} is {n} bytes, over 10880");
 }
+
+/// SPEC-20261213-leader-round-health REQ-11: the round step handles every attention item by its
+/// `answered_at` and ends the round with one signal line per kind.
+#[test]
+fn the_round_step_handles_the_health_signals() {
+    let t = raw(LEADER);
+    let line = t
+        .lines()
+        .find(|l| l.starts_with("2. **round**"))
+        .expect("the round step");
+    for needle in [
+        "Handle every `attention` item this round by its `answered_at`",
+        "`pass_unlanded`",
+        "`gate_repeat_red`",
+        "`prerequisite_landed`",
+        "`lane_silent`",
+        "`landed_open`",
+        "`needs_rejoin`",
+        "`queue_long`",
+        "end the round with one signal line per kind",
+    ] {
+        assert!(line.contains(needle), "the round step lacks {needle}");
+    }
+}

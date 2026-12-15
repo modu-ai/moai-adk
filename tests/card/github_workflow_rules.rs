@@ -5,7 +5,9 @@
 //! Everything is read offline: nothing here shows how GitHub evaluates an expression, what a
 //! token may do or how a run ends. Text that later changes to the workflows and scripts edit
 //! sits in the tests ending in `_pinned_text`. The set also pins the manual windows-check
-//! dispatch workflow, which nothing starts on its own.
+//! dispatch workflow, which nothing starts on its own. The `cache_warm_` tests pin the workflow
+//! that saves the Rust build cache and the four workflows that only restore it
+//! (SPEC-20261214-ci-build-cache).
 
 use crate::github_yaml_read::{
     crlf, file_text, hidden_breaks_are_refused, not_allowed, read, Yaml,
@@ -25,6 +27,8 @@ type Checked = Result<(), String>;
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 const WORKFLOW_DIR: &str = ".github/workflows";
 const AUDIT_GATE: &str = ".github/workflows/audit-gate.yml";
+const CACHE_WARM: &str = ".github/workflows/cache-warm.yml";
+const CANDIDATE_OS: &str = ".github/workflows/candidate-os.yml";
 const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
 const CANDIDATE: &str = ".github/workflows/candidate.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
@@ -36,8 +40,9 @@ const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 9] = [
+const WORKFLOWS: [&str; 10] = [
     "audit-gate.yml",
+    "cache-warm.yml",
     "candidate-os.yml",
     "candidate-target.yml",
     "candidate.yml",
@@ -2273,9 +2278,9 @@ fn check_guard_workflow_judges_from_the_base_checkout_pinned_text() {
 
 /// The first release that carries `moai check-guard` is judged by a base that does not have it
 /// yet (SPEC-20261210-rust-check-guard, user decision 251): the base's own binary judges when it
-/// has the command, else the checker file the base still holds, else the job fails. Both judges
-/// are in the base checkout, so a PR head's code is never the judge, and a command that exists
-/// and refuses is a verdict, never a reason to try the file.
+/// has the command, else the job fails. The judge is built from the base checkout, so a PR head's
+/// code is never the judge, a command that exists and refuses is a verdict, and no script file
+/// (Python or other) is a fallback judge (SPEC-20261210-python-free-repo).
 fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
     let flow = load(file, text)?;
     let steps = seq_at(file, &flow, "jobs.check-guard.steps")?;
@@ -2285,14 +2290,10 @@ fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
         .find(|run| run.contains("./target/debug/moai check-guard"))
         .ok_or_else(|| format!("{file}: no step runs the guard"))?;
     let command = "if ./target/debug/moai check-guard --help >/dev/null 2>&1; then";
-    let file_branch = "elif [ -f tools/check_guard.py ]; then";
-    let python = "python3 tools/check_guard.py \"${args[@]}\"";
     let neither = "refusing to judge\" >&2\n            exit 1\n          fi";
     let positions = [
         index_of(file, text, command)?,
         index_of(file, text, "./target/debug/moai check-guard \"${args[@]}\"")?,
-        index_of(file, text, file_branch)?,
-        index_of(file, text, python)?,
         index_of(file, text, neither)?,
     ];
     need(
@@ -2300,11 +2301,8 @@ fn check_guard_has_a_base_bootstrap(file: &str, text: &str) -> Checked {
         file,
         "the branches are out of order",
     )?;
-    need(
-        run.matches("python3 ").count() == 1,
-        file,
-        "not exactly one python3 call",
-    )?;
+    lacks(file, text, "python")?;
+    lacks(file, text, "check_guard.py")?;
     lacks(file, run, " || ")?;
     lacks(file, text, "pull_request.head")?;
     lacks(file, text, "github.head_ref")
@@ -2323,14 +2321,9 @@ fn check_guard_workflow_bootstraps_from_the_base_files_only() {
                 "no `if ./target/debug/moai check-guard --help",
             ),
             (
-                "elif [ -f tools/check_guard.py ]; then",
-                "elif true; then",
-                "no `elif [ -f tools/check_guard.py ]; then`",
-            ),
-            (
-                "python3 tools/check_guard.py \"${args[@]}\"",
-                "python3 \"$RUNNER_TEMP/check_guard.py\" \"${args[@]}\"",
-                "no `python3 tools/check_guard.py",
+                "          else\n            echo \"check-guard: the base has no moai check-guard command",
+                "          elif [ -f tools/check_guard.py ]; then\n            python3 tools/check_guard.py \"${args[@]}\"\n          else\n            echo \"check-guard: the base has no moai check-guard command",
+                "holds `python`",
             ),
             (
                 "refusing to judge\" >&2\n            exit 1",
@@ -2341,11 +2334,6 @@ fn check_guard_workflow_bootstraps_from_the_base_files_only() {
                 "./target/debug/moai check-guard \"${args[@]}\"\n",
                 "./target/debug/moai check-guard \"${args[@]}\" || true\n",
                 "holds ` || `",
-            ),
-            (
-                "            python3 tools/check_guard.py \"${args[@]}\"\n",
-                "            python3 tools/check_guard.py \"${args[@]}\"\n            python3 tools/check_guard.py \"${args[@]}\"\n",
-                "not exactly one python3 call",
             ),
             (
                 "ref: ${{ github.event.pull_request.base.sha }}",
@@ -2706,6 +2694,19 @@ fn text_rules() -> Vec<TextRule> {
         on(CHECK_GUARD, gh_json_fields_are_known),
         on(PROTECTED, list_protects_the_workflows),
         on(CHECK_GUARD, check_guard_reads_the_api),
+        on(CACHE_WARM, least_privilege),
+        on(CACHE_WARM, actions_pinned),
+        on(CACHE_WARM, values_reach_scripts_through_env),
+        on(CACHE_WARM, cache_warm_is_started_by_a_push_or_by_hand),
+        on(CACHE_WARM, cache_warm_saves_the_gate_cache),
+        on(CACHE_WARM, cache_warm_summary_only_reads),
+        on(LAND_GATE, gate_restores_the_shared_cache_and_never_saves),
+        on(CANDIDATE, gate_restores_the_shared_cache_and_never_saves),
+        on(CANDIDATE_OS, gate_restores_the_shared_cache_and_never_saves),
+        on(
+            CANDIDATE_TARGET,
+            gate_restores_the_shared_cache_and_never_saves,
+        ),
     ];
     // The rules with another shape, and the second text of a rule that takes two.
     let more: [TextRule; 3] = [
@@ -2904,5 +2905,525 @@ fn candidate_check_does_not_start_for_a_land_gate_branch() {
         &repo(CANDIDATE),
         candidate_leaves_the_land_branches_alone,
         &[("      - \"!candidate/land-**\"\n", "", "`on.push.branches`")],
+    );
+}
+
+// ---- the Rust build cache (SPEC-20261214-ci-build-cache) ----
+
+/// REQ-3, REQ-5: the one cache key of an operating system, shared by `cache-warm.yml`, which saves
+/// it, and by the four workflows that restore it. The key `rust-cache` writes holds this text, the
+/// compiler version, the lockfile hash and the `CARGO*`, `RUST*` and `CC*` environment.
+const GATE_CACHE_KEY: &str = "moai-gate-${{ runner.os }}";
+const RUST_CACHE: &str = "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0";
+const CACHE_STEP: &str = "Dependency cache";
+const TOOLCHAIN_STEP: &str = "Toolchain (rust-toolchain.toml)";
+
+/// The workflows that restore the cache, each with the job id that holds a `Dependency cache`
+/// step (for the env comparison with `cache-warm.yml`).
+const RESTORING: [(&str, &str); 4] = [
+    (LAND_GATE, "linux"),
+    (CANDIDATE, "check"),
+    (CANDIDATE_OS, "check"),
+    (CANDIDATE_TARGET, "check"),
+];
+
+/// What a `cache-warm` job compiles, in order: the same artifacts the gate compiles (REQ-4).
+const WARM_COMPILE: [(&str, &str); 3] = [
+    ("Build moai", "cargo build --locked --bin moai"),
+    (
+        "Build test binaries",
+        "cargo test --locked --no-run --all-targets",
+    ),
+    ("Clippy", "cargo clippy --locked --all-targets"),
+];
+
+/// The `env` mapping of a job, sorted by name, so two jobs compare equal in any order.
+fn job_env(file: &str, flow: &Yaml, job: &str) -> Result<Vec<(String, Yaml)>, String> {
+    let mut pairs = map_at(file, flow, &format!("jobs.{job}.env"))?.to_vec();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(pairs)
+}
+
+/// REQ-1: `cache-warm.yml` starts on a push of `main` or `warm/**` and by hand, on no timer, and
+/// never cancels an older run.
+fn cache_warm_is_started_by_a_push_or_by_hand(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "on", &["push", "workflow_dispatch"])?;
+    keys_are(file, &flow, "on.push", &["branches"])?;
+    is(file, &flow, "on.push.branches", &list(&["main", "warm/**"]))?;
+    no_concurrency(file, &flow)
+}
+
+/// REQ-2, REQ-3, REQ-4: one Linux and one Windows job, each with the toolchain step of the gate,
+/// the job `env` of the restoring jobs, a `Dependency cache` step with the shared key that
+/// leaves saving on, and the three compile steps in order after it, with no lint level that
+/// could stop the save.
+fn cache_warm_saves_the_gate_cache(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    // Saving stays on: the step carries no save condition at all.
+    lacks(file, text, "save-if")?;
+    let flow = load(file, text)?;
+    let gate = repo(LAND_GATE);
+    let gate_flow = load(LAND_GATE, &gate)?;
+    let gate_toolchain = run_of(
+        LAND_GATE,
+        step(
+            LAND_GATE,
+            seq_at(LAND_GATE, &gate_flow, "jobs.linux.steps")?,
+            TOOLCHAIN_STEP,
+        )?
+        .1,
+    )?;
+    for (job_id, runner) in [("linux", "ubuntu-24.04"), ("windows", "windows-2025")] {
+        let job = format!("jobs.{job_id}");
+        is_text(file, &flow, &format!("{job}.runs-on"), runner)?;
+        is_text(file, &flow, &format!("{job}.defaults.run.shell"), "bash")?;
+        is_map(
+            file,
+            &flow,
+            &format!("{job}.permissions"),
+            &[("contents", s("read"))],
+        )?;
+        is_text(
+            file,
+            &flow,
+            &format!("{job}.outputs.cache_hit"),
+            "${{ steps.cache.outputs.cache-hit }}",
+        )?;
+        is_text(
+            file,
+            &flow,
+            &format!("{job}.outputs.build_seconds"),
+            "${{ steps.build.outputs.seconds }}",
+        )?;
+        let env = job_env(file, &flow, job_id)?;
+        for (other, other_job) in RESTORING {
+            let other_flow = load(other, &repo(other))?;
+            need(
+                job_env(other, &other_flow, other_job)? == env,
+                file,
+                format!("job `{job_id}`: the env differs from `{other}` job `{other_job}`"),
+            )?;
+        }
+        let steps = seq_at(file, &flow, &format!("{job}.steps"))?;
+        let checkout = steps
+            .first()
+            .ok_or_else(|| format!("{file}: job `{job_id}` has no step"))?;
+        need(
+            pinned_to_sha(uses_of(checkout), "actions/checkout"),
+            file,
+            format!("job `{job_id}`: the first step is not the pinned checkout"),
+        )?;
+        is(
+            file,
+            checkout,
+            "with.persist-credentials",
+            &Yaml::Bool(false),
+        )?;
+        let (tool_at, toolchain) = step(file, steps, TOOLCHAIN_STEP)?;
+        need(
+            run_of(file, toolchain)? == gate_toolchain,
+            file,
+            format!("job `{job_id}`: the toolchain step differs from land-gate.yml"),
+        )?;
+        let (cache_at, cache) = step(file, steps, CACHE_STEP)?;
+        need(
+            tool_at < cache_at,
+            file,
+            format!("job `{job_id}`: the toolchain is not installed before the cache"),
+        )?;
+        is_text(file, cache, "id", "cache")?;
+        is_text(file, cache, "uses", RUST_CACHE)?;
+        is_map(file, cache, "with", &[("shared-key", s(GATE_CACHE_KEY))])?;
+        let mut last = cache_at;
+        for (name, command) in WARM_COMPILE {
+            let (found, compile) = step(file, steps, name)?;
+            need(
+                found > last,
+                file,
+                format!("job `{job_id}`: `{name}` is not after the previous step"),
+            )?;
+            has(file, run_of(file, compile)?, command)?;
+            last = found;
+        }
+        lacks(
+            file,
+            run_of(file, step(file, steps, "Clippy")?.1)?,
+            "-D warnings",
+        )?;
+    }
+    Ok(())
+}
+
+/// REQ-5, REQ-6: every `Dependency cache` step of the four restoring workflows names the shared
+/// key and keeps `save-if: false`, and its job has the `env` of the `cache-warm` jobs, because the
+/// key holds the `CARGO*`, `RUST*` and `CC*` environment.
+fn gate_restores_the_shared_cache_and_never_saves(file: &str, text: &str) -> Checked {
+    let flow = load(file, text)?;
+    let warm = load(CACHE_WARM, &repo(CACHE_WARM))?;
+    let warm_env = job_env(CACHE_WARM, &warm, "linux")?;
+    let mut found = 0;
+    for (job_id, job) in map_at(file, &flow, "jobs")? {
+        let caches: Vec<&Yaml> = job_steps(file, job)?
+            .iter()
+            .filter(|step| step.get("name").and_then(Yaml::str) == Some(CACHE_STEP))
+            .collect();
+        if caches.is_empty() {
+            continue;
+        }
+        for cache in caches {
+            found += 1;
+            is_text(file, cache, "uses", RUST_CACHE)?;
+            let key = at(file, cache, "with.shared-key")?;
+            need(
+                key == &s(GATE_CACHE_KEY),
+                file,
+                format!("job `{job_id}`: `with.shared-key` is {key:?}, not {GATE_CACHE_KEY:?}"),
+            )?;
+            let save = at(file, cache, "with.save-if")?;
+            need(
+                save == &Yaml::Bool(false),
+                file,
+                format!("job `{job_id}`: `with.save-if` is {save:?}, not false"),
+            )?;
+        }
+        need(
+            job_env(file, &flow, job_id)? == warm_env,
+            file,
+            format!("job `{job_id}`: the env differs from the jobs of cache-warm.yml"),
+        )?;
+    }
+    need(found > 0, file, format!("no step named `{CACHE_STEP}`"))
+}
+
+/// REQ-7, REQ-8: the job after the two cache jobs reads the saved entries with the read-only
+/// token: it holds `actions: read` and `contents: read` and no write scope, reads no secret, and
+/// lists entries without changing or deleting any.
+fn cache_warm_summary_only_reads(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    need(
+        !text.contains("secrets.") && !text.contains("GITHUB_TOKEN") && !text.contains("id-token"),
+        file,
+        "reads a secret or a token",
+    )?;
+    let flow = load(file, text)?;
+    is(
+        file,
+        &flow,
+        "jobs.summary.needs",
+        &list(&["linux", "windows"]),
+    )?;
+    is_text(file, &flow, "jobs.summary.if", "always()")?;
+    is_text(file, &flow, "jobs.summary.runs-on", "ubuntu-24.04")?;
+    is_map(
+        file,
+        &flow,
+        "jobs.summary.permissions",
+        &[("contents", s("read")), ("actions", s("read"))],
+    )?;
+    let job = at(file, &flow, "jobs.summary")?;
+    for step in job_steps(file, job)? {
+        let words = format!(
+            "{}{}",
+            step.get("run").and_then(Yaml::str).unwrap_or(""),
+            uses_of(step)
+        )
+        .to_ascii_lowercase();
+        for forbidden in [
+            "gh cache delete",
+            "gh api",
+            "gh release",
+            "gh run",
+            "gh workflow",
+            "git push",
+            "git tag",
+            "upload-artifact",
+            "download-artifact",
+        ] {
+            need(
+                !words.contains(forbidden),
+                file,
+                format!("job `summary`: a step holds `{forbidden}`"),
+            )?;
+        }
+    }
+    let steps = seq_at(file, &flow, "jobs.summary.steps")?;
+    let listing = run_of(file, step(file, steps, "Saved cache entries")?.1)?;
+    has(file, listing, "gh cache list --ref \"$REF\"")
+}
+
+#[test]
+fn cache_warm_is_started_by_a_main_or_warm_push_or_by_hand() {
+    holds(
+        CACHE_WARM,
+        &repo(CACHE_WARM),
+        cache_warm_is_started_by_a_push_or_by_hand,
+        &[
+            ("      - \"warm/**\"\n", "", "`on.push.branches`"),
+            ("      - main\n", "      - NeXT\n", "`on.push.branches`"),
+            (
+                "  workflow_dispatch:\n",
+                "  workflow_dispatch:\n  schedule:\n",
+                "`on` has the keys",
+            ),
+            ("  workflow_dispatch:\n", "", "`on` has the keys"),
+            ("jobs:\n", "concurrency: x\n\njobs:\n", "has concurrency"),
+            (
+                "  linux:\n    name: linux\n",
+                "  linux:\n    concurrency: x\n    name: linux\n",
+                "job `linux` has concurrency",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn cache_warm_jobs_save_the_gate_cache_with_the_gate_toolchain_and_env() {
+    let text = repo(CACHE_WARM);
+    holds(
+        CACHE_WARM,
+        &text,
+        cache_warm_saves_the_gate_cache,
+        &[
+            (
+                "          shared-key: moai-gate-${{ runner.os }}\n",
+                "",
+                "`with`",
+            ),
+            (
+                "shared-key: moai-gate-${{ runner.os }}",
+                "shared-key: moai-gate",
+                "`with` is",
+            ),
+            (
+                "          shared-key: moai-gate-${{ runner.os }}\n",
+                "          shared-key: moai-gate-${{ runner.os }}\n          save-if: false\n",
+                "holds `save-if`",
+            ),
+            (
+                "      - name: Dependency cache\n",
+                "      - name: Cache\n",
+                "steps named `Dependency cache`",
+            ),
+            (
+                "        id: cache\n",
+                "        id: warm\n",
+                "`id` is",
+            ),
+            (
+                "        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3\n",
+                "        uses: Swatinem/rust-cache@v2\n",
+                "`uses` is",
+            ),
+            (
+                "          persist-credentials: false\n",
+                "          persist-credentials: true\n",
+                "`with.persist-credentials`",
+            ),
+            (
+                "      CARGO_TERM_COLOR: never\n",
+                "      CARGO_TERM_COLOR: always\n",
+                "the env differs from",
+            ),
+            (
+                "      PYTHONDONTWRITEBYTECODE: \"1\"\n",
+                "",
+                "the env differs from",
+            ),
+            (
+                "for attempt in 1 2 3",
+                "for attempt in 1 2",
+                "the toolchain step differs from land-gate.yml",
+            ),
+            (
+                "    runs-on: windows-2025\n",
+                "    runs-on: windows-latest\n",
+                "`jobs.windows.runs-on`",
+            ),
+            (
+                "      cache_hit: ${{ steps.cache.outputs.cache-hit }}\n",
+                "      cache_hit: ${{ steps.cache.outputs.cache-miss }}\n",
+                "`jobs.linux.outputs.cache_hit`",
+            ),
+            (
+                "cargo build --locked --bin moai\n",
+                "cargo build --bin moai\n",
+                "no `cargo build --locked --bin moai`",
+            ),
+            (
+                "cargo test --locked --no-run --all-targets",
+                "cargo test --locked --no-run",
+                "no `cargo test --locked --no-run --all-targets`",
+            ),
+            (
+                "cargo clippy --locked --all-targets\n",
+                "cargo clippy --locked --all-targets -- -D warnings\n",
+                "holds `-D warnings`",
+            ),
+        ],
+    );
+    // The compile steps come in this order; two whole steps in swapped places are out of order.
+    let timed = |name: &str, id: &str, command: &str| {
+        format!(
+            "      - name: {name}\n        id: {id}\n        run: |\n          start=\"$(date +%s)\"\n          {command}\n          echo \"seconds=$(( $(date +%s) - start ))\" >> \"$GITHUB_OUTPUT\"\n"
+        )
+    };
+    let build = timed("Build moai", "build", "cargo build --locked --bin moai");
+    let tests = timed(
+        "Build test binaries",
+        "tests",
+        "cargo test --locked --no-run --all-targets",
+    );
+    assert!(text.contains(&build) && text.contains(&tests));
+    let swapped = text
+        .replace(&build, "@swap@")
+        .replace(&tests, &build)
+        .replace("@swap@", &tests);
+    assert_ne!(swapped, text);
+    refused(
+        cache_warm_saves_the_gate_cache(CACHE_WARM, &swapped),
+        CACHE_WARM,
+        "is not after the previous step",
+    );
+}
+
+#[test]
+fn cache_warm_gate_workflows_restore_the_shared_key_and_never_save() {
+    for (file, _) in RESTORING {
+        holds(
+            file,
+            &repo(file),
+            gate_restores_the_shared_cache_and_never_saves,
+            &[
+                (
+                    "          shared-key: moai-gate-${{ runner.os }}\n",
+                    "",
+                    "nothing at `with.shared-key`",
+                ),
+                (
+                    "shared-key: moai-gate-${{ runner.os }}",
+                    "shared-key: moai-gate",
+                    "`with.shared-key` is",
+                ),
+                (
+                    "          save-if: false\n",
+                    "",
+                    "nothing at `with.save-if`",
+                ),
+                ("save-if: false", "save-if: true", "`with.save-if` is"),
+                (
+                    "      - name: Dependency cache\n",
+                    "      - name: Cache\n",
+                    "no step named `Dependency cache`",
+                ),
+                (
+                    "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+                    "Swatinem/rust-cache@v2",
+                    "`uses` is",
+                ),
+                (
+                    "      CARGO_TERM_COLOR: never\n",
+                    "      CARGO_TERM_COLOR: always\n",
+                    "the env differs from the jobs of cache-warm.yml",
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn cache_warm_summary_job_reads_the_saved_entries_with_no_write_scope() {
+    holds(
+        CACHE_WARM,
+        &repo(CACHE_WARM),
+        cache_warm_summary_only_reads,
+        &[
+            (
+                "      actions: read\n",
+                "      actions: write\n",
+                "`jobs.summary.permissions`",
+            ),
+            ("      actions: read\n", "", "`jobs.summary.permissions`"),
+            (
+                "    needs: [linux, windows]\n",
+                "    needs: [linux]\n",
+                "`jobs.summary.needs`",
+            ),
+            ("    if: always()\n", "", "nothing at `jobs.summary.if`"),
+            (
+                "          GH_TOKEN: ${{ github.token }}\n",
+                "          GH_TOKEN: ${{ secrets.TOKEN }}\n",
+                "reads a secret or a token",
+            ),
+            (
+                "gh cache list --ref",
+                "gh cache delete --ref",
+                "job `summary`: a step holds `gh cache delete`",
+            ),
+            (
+                "gh cache list --ref",
+                "gh cache list --branch",
+                "no `gh cache list --ref",
+            ),
+            (
+                "      - name: Saved cache entries\n",
+                "      - name: Saved cache entries\n        uses: actions/upload-artifact@v7\n",
+                "a step holds `upload-artifact`",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn cache_warm_keeps_the_read_only_pinned_env_only_rules() {
+    let text = repo(CACHE_WARM);
+    holds(
+        CACHE_WARM,
+        &text,
+        least_privilege,
+        &[
+            (
+                "permissions:\n  contents: read\n\njobs",
+                "permissions:\n  contents: write\n\njobs",
+                "`permissions`",
+            ),
+            (
+                "      actions: read\n",
+                "      actions: write\n",
+                "job `summary` writes",
+            ),
+            (
+                "  linux:\n    name: linux\n    runs-on: ubuntu-24.04\n    timeout-minutes: 60\n    permissions:\n      contents: read\n",
+                "  linux:\n    name: linux\n    runs-on: ubuntu-24.04\n    timeout-minutes: 60\n    permissions:\n      contents: write\n",
+                "job `linux` writes",
+            ),
+        ],
+    );
+    holds(
+        CACHE_WARM,
+        &text,
+        actions_pinned,
+        &[
+            (
+                "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                "actions/checkout@v7",
+                "not a commit SHA",
+            ),
+            (
+                "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0",
+                "Swatinem/rust-cache@v2",
+                "not a commit SHA",
+            ),
+        ],
+    );
+    holds(
+        CACHE_WARM,
+        &text,
+        values_reach_scripts_through_env,
+        &[(
+            "cargo build --locked --bin moai\n",
+            "cargo build --locked --bin moai ${{ github.ref_name }}\n",
+            "an expression inside a run script",
+        )],
     );
 }

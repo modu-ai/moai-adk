@@ -13,7 +13,7 @@ The check result is RUN step 7 and the wide set belongs to the lander; neither i
 | Repair lane: the repair changes code | every check on the repair head | no |
 | Auditor: the audited head changes code | what the tier line of the head says: the lane's check result is cited, the head is not run again, no mutant | no |
 | Delta auditor: merge-only delta (the merge-tree result equals the pushed tree and the lane changed nothing itself) | only the tests that target the files the merge brought in; the local full suite is `not_run` | yes, under the citation conditions |
-| Author: a skill package file changes | the file's sha256 entry refreshed in the package's source manifest in the same commit (`shasum -a 256 <file>`), then the package's manifest and route tests | no for the package tests; the rest follows the rows above |
+| Author: a skill package file changes | the package's manifest and route tests; a file added, removed or renamed gets its entry added, removed or renamed in the package's source manifest in the same commit, a new one with a hand-written `origin` | no for the package tests; the rest follows the rows above |
 
 ## Citing a remote run
 

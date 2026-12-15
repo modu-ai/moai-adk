@@ -11,6 +11,9 @@
 //!   no weakened test ([`super::receipt`], REQ-11, REQ-12); any other card without a PASS is an
 //!   exception;
 //! - no HOLD is in force on the card;
+//! - no failed join check has dropped that head for a named test
+//!   ([`super::batch::gate_red`], SPEC-20261213-landing-pipeline-waste): such a head is an
+//!   exception (`gate_red:`) until the card has another head;
 //! - the head is not the head of another card of the queue;
 //! - the batch can join it onto the tip and the landing's read-only refusals pass (a tier 2 head
 //!   needs a PASS of that exact head from a session other than its author, a check receipt of the
@@ -33,7 +36,7 @@
 //! no ledger row, no worktree and no process that stays. Only the session of the live leader entry
 //! of the lane registry may call it, as for `card land-batch`.
 
-use super::batch::{self, BatchRequest, MAX_HEADS};
+use super::batch::{self, gate_red, land_check, BatchRequest, MAX_HEADS};
 use super::receipt;
 use crate::card::input;
 use crate::card::landed;
@@ -210,6 +213,25 @@ fn picks(project: &Path, home: &Path) -> Result<(Vec<Pick>, Vec<Value>)> {
                 continue;
             }
         }
+        match gate_red::recorded(conn, card_id, &head) {
+            Ok(None) => {}
+            Ok(Some(tests)) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &gate_red::held_reason(&tests),
+                ));
+                continue;
+            }
+            Err(e) => {
+                exceptions.push(exception(
+                    &name,
+                    Some(&head),
+                    &format!("the record of failed checks cannot be read ({e})"),
+                ));
+                continue;
+            }
+        }
         if let Some(other) = found.iter().find(|p| p.head == head) {
             exceptions.push(exception(
                 &name,
@@ -266,6 +288,50 @@ fn split_held(project: &Path, tip: &str, picked: Vec<Pick>) -> Result<(Vec<Pick>
     Ok((queue, landed_open))
 }
 
+/// The most failures the stop names in its sentence; the answer holds them all.
+const STOP_SHOWN: usize = 5;
+
+/// The stop of a repeated failure: set when the two newest landing checks of the ledger are both
+/// red and name a failure in common (SPEC-20261214-land-gate-precompile REQ-7, REQ-8). A newest
+/// check that is green, or two reds with no failure in common, set none.
+fn repeated_stop(project: &Path, home: &Path) -> Result<Option<Value>> {
+    let id = ledger::command::project_id_of(project).map_err(refused)?;
+    let ledger = match ledger::open_read_only(home, &id) {
+        Ok(l) => l,
+        Err(LedgerError::Absent) => return Ok(None),
+        Err(e) => return Err(refused(format!("the ledger cannot be read ({e})"))),
+    };
+    let entries = land_check::newest_two(ledger.conn())
+        .map_err(|e| refused(format!("the ledger cannot be read ({e})")))?;
+    let Some(repeat) = land_check::repeated(&entries) else {
+        return Ok(None);
+    };
+    let mut named: Vec<&str> = repeat
+        .signatures
+        .iter()
+        .take(STOP_SHOWN)
+        .map(String::as_str)
+        .collect();
+    if repeat.signatures.len() > STOP_SHOWN {
+        named.push("...");
+    }
+    let named = named.join(", ");
+    Ok(Some(json!({
+        "code": "repeated_failure",
+        "why": format!(
+            "the two newest landing checks both failed with {named}: the same failure would stop \
+             this queue again, so no group is sent and no check runs; fix it first, then run the \
+             queue again"
+        ),
+        "signatures": repeat.signatures,
+        "checks": entries
+            .iter()
+            .map(|e| json!({"at": e.at, "cards": e.cards}))
+            .collect::<Vec<_>>(),
+        "next": format!("open a fix card for {}", repeat.signatures[0]),
+    })))
+}
+
 /// `card land-queue`: see the module comment.
 pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result<Value> {
     if req.by != LEADER_BY {
@@ -289,7 +355,19 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
         .map_err(|why| refused(format!("the integration tip cannot be read ({why})")))?;
     let (queue, landed_open) = split_held(project, &tip, picked)?;
     let mut needs_rejoin: Vec<Value> = Vec::new();
-    let sizes = group_sizes(queue.len());
+    // The same failure in the two newest landing checks stops the queue before any group is sent
+    // (SPEC-20261214-land-gate-precompile REQ-7 to REQ-9): read from the ledger only, so
+    // `--preflight` answers the same and `card land-batch` by hand never reads it.
+    let repeat = if queue.len() >= 2 {
+        repeated_stop(project, home)?
+    } else {
+        None
+    };
+    let sizes = if repeat.is_some() {
+        Vec::new()
+    } else {
+        group_sizes(queue.len())
+    };
     let waiting: Vec<Value> = if queue.len() == 1 {
         vec![json!({
             "card": queue[0].name,
@@ -304,6 +382,13 @@ pub fn land_queue(project: &Path, home: &Path, req: &QueueRequest<'_>) -> Result
     let mut landed_cards: Vec<Value> = Vec::new();
     let mut stopped = Value::Null;
     let mut not_run: Vec<Value> = Vec::new();
+    if let Some(stop) = repeat {
+        not_run = queue
+            .iter()
+            .map(|p| exception(&p.name, Some(&p.head), "repeated_failure"))
+            .collect();
+        stopped = stop;
+    }
     for size in sizes {
         let group = &queue[at..at + size];
         at += size;

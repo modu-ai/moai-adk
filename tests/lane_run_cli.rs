@@ -455,20 +455,27 @@ fn prompt_checks_the_leader_at_every_wake_and_reads_a_lapsed_entry() {
     );
 }
 
-/// SPEC-20261122-nonstop-lane AC-3 (REQ-4).
+/// SPEC-20261211-lane-self-pull (S6): after a hand-back the lane takes the next card on its own,
+/// with a leader registered or not, inside the work cap; a pinned (offered) card is accepted.
 #[test]
-fn prompt_waits_for_a_dispatch_with_a_leader_and_takes_the_next_card_without_one() {
+fn prompt_takes_the_next_card_after_a_hand_back_with_or_without_a_leader() {
+    let text = nonstop_prompt();
     assert_once(
-        &nonstop_prompt(),
+        &text,
         &[
-            "With a leader registered: after your READY note, hand the card back, send the one \
-             completion message and wait for the leader's dispatch",
-            "never take the next card on your own.",
-            "With no leader: when the ledger shows the previous card done or released, first run \
+            "After your READY note, hand the card back and send the one completion message, then \
+             take your next card on your own, with a leader registered or not: first run \
              `moai heavy-slot-status`;",
-            "Otherwise run `moai card next`, take the card it names and read its body and notes \
+            "Otherwise run `moai card next`; when next_is is offered, run `moai card accept \
+             <card> --generation <g>`, else take the card it names; read its body and notes \
              whole.",
         ],
+    );
+    // The leader-dispatch wait and the never-on-your-own rule are gone.
+    assert!(!text.contains("wait for the leader's dispatch"), "{text}");
+    assert!(
+        !text.contains("never take the next card on your own"),
+        "{text}"
     );
 }
 

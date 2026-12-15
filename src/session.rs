@@ -41,6 +41,10 @@ const ADVISOR_ALIASES: [&str; 3] = ["fable", "opus", "sonnet"];
 /// before the host starts (#3004 P9), so the text is shared with `launcher_terminal`.
 pub const NOTE_ADVISOR_OMITTED_GLM: &str =
     "--advisor omitted on glm: the advisor is Anthropic API only";
+/// The note of a role launch whose caller already exported the window variable: the host lets
+/// the variable win over `--autocompact` (SPEC-20261213-token-saving-rules REQ-9).
+pub const NOTE_AMBIENT_WINDOW: &str =
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW is set in this environment: the host lets it win over --autocompact (unset it to use the launch's window)";
 
 /// The role words a launcher flag hands the host as its first input (SPEC-20261125-agent-team-
 /// session-names REQ-7 and REQ-8). The text is typed into the session as the user would type it.
@@ -115,6 +119,29 @@ pub const AGENT_NAMES: [&str; 48] = [
 /// git repository uses its own name; an empty result is `project`.
 pub fn project_name(dir: &Path) -> String {
     project_names(dir).current
+}
+
+/// The leader's auto-compact window the project profile names, in tokens
+/// (SPEC-20261213-token-saving-rules REQ-1, REQ-7): `Ok(None)` when the profile has no
+/// `work_flow.leader_autocompact` or cannot be read at all (a profile problem never stops a
+/// launch); an error when the profile is read and that key holds a value outside the accepted
+/// forms.
+pub fn profile_leader_window(dir: &Path) -> Result<Option<u64>, String> {
+    let root = crate::identity::identity_in(dir, None)
+        .ok()
+        .and_then(|id| id["work_tree"].as_str().map(PathBuf::from))
+        .unwrap_or_else(|| dir.to_path_buf());
+    match crate::profile::read_profile(&root) {
+        Ok((profile, _)) => profile
+            .work_flow
+            .and_then(|w| w.leader_autocompact)
+            .map(|text| {
+                parse_window(&text).map_err(|why| format!("work_flow.leader_autocompact {why}"))
+            })
+            .transpose(),
+        Err(why) if why.contains("leader_autocompact") => Err(why),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The project name in the two cuts: the one the launcher uses now and the one the earlier
@@ -345,6 +372,62 @@ pub const GLM_ENV: [(&str, &str); 8] = [
     ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
     ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
 ];
+
+/// The environment variable that holds the auto-compact window of a GLM lane.
+const AUTO_COMPACT_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+/// The smallest and the largest auto-compact window the launcher passes, in tokens
+/// (SPEC-20261213-token-saving-rules REQ-6): the host accepts 100K and above and caps a window at
+/// the context window of the model, which is 1M for the models a role launch runs.
+pub const WINDOW_MIN: u64 = 100_000;
+pub const WINDOW_MAX: u64 = 1_000_000;
+/// The window of a role launch that names none: 1M, what a launch had before this setting.
+pub const WINDOW_DEFAULT: u64 = WINDOW_MAX;
+
+/// The words that follow the option or the key name when a window is refused. The value that
+/// was read is never part of them.
+pub const WINDOW_FORMS: &str =
+    "must be a token count from 100000 to 1000000, written as 400000, 400k or 1M";
+
+/// A window as a token count (REQ-5, REQ-6): a plain count, `<n>k` or `<n>M`, from 100000 to
+/// 1000000. The launcher passes the plain count whatever form was written, because the host
+/// reads a bare number from 100 to 1000 as thousands and a suffix in the variable only from
+/// v2.1.304.
+pub fn parse_window(text: &str) -> Result<u64, String> {
+    let (digits, factor) = match text.strip_suffix(['k', 'K']) {
+        Some(d) => (d, 1_000),
+        None => match text.strip_suffix(['m', 'M']) {
+            Some(d) => (d, 1_000_000),
+            None => (text, 1),
+        },
+    };
+    if digits.is_empty() || digits.len() > 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(WINDOW_FORMS.into());
+    }
+    let tokens = digits
+        .parse::<u64>()
+        .map_err(|_| WINDOW_FORMS.to_string())?
+        * factor;
+    if (WINDOW_MIN..=WINDOW_MAX).contains(&tokens) {
+        Ok(tokens)
+    } else {
+        Err(WINDOW_FORMS.into())
+    }
+}
+
+/// The pair list of a GLM lane: [`GLM_ENV`] with the auto-compact window set to `window` when
+/// the request names one (REQ-8). The host lets this variable win over `--autocompact`, so a
+/// GLM launch carries the window here, in the process environment and in the inline settings
+/// object, and the flag repeats the same value.
+pub fn glm_env(window: Option<u64>) -> Vec<(&'static str, String)> {
+    GLM_ENV
+        .iter()
+        .map(|(k, v)| match (*k == AUTO_COMPACT_VAR, window) {
+            (true, Some(w)) => (*k, w.to_string()),
+            _ => (*k, (*v).to_string()),
+        })
+        .collect()
+}
 
 /// The one environment pair every launch passes to its host process, whatever the host
 /// (`cc` or `glm`) and whatever the shape (plain, `-l`, `-a`; card C-938, decision log 174):
@@ -622,6 +705,11 @@ pub struct SessionRequest {
     /// (REQ-16).
     #[serde(default)]
     pub key: Option<String>,
+    /// The auto-compact window of a role launch in tokens (SPEC-20261213-token-saving-rules
+    /// REQ-1, REQ-2): the launcher sets it for `-l` and `-a` only; `None` passes no
+    /// `--autocompact`.
+    #[serde(default)]
+    pub autocompact: Option<u64>,
 }
 
 fn default_claude_bin() -> String {
@@ -950,6 +1038,19 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
     if let Some(e) = effort {
         argv.push("--effort".into());
         argv.push(e.into());
+    }
+    if let Some(w) = r.autocompact {
+        if !(WINDOW_MIN..=WINDOW_MAX).contains(&w) {
+            return Err(format!("autocompact {WINDOW_FORMS}"));
+        }
+        // The host has had the flag since v2.1.221 (CLI reference, read 2026-12-13).
+        argv.push("--autocompact".into());
+        argv.push(w.to_string());
+        // A GLM launch writes the variable itself (REQ-8); on `cc` the host lets a variable
+        // the caller already exported win over the flag (REQ-9).
+        if r.host != "glm" && std::env::var_os(AUTO_COMPACT_VAR).is_some_and(|v| !v.is_empty()) {
+            notes.push(NOTE_AMBIENT_WINDOW);
+        }
     }
     if let Some(a) = &r.advisor {
         clean("advisor", a)?;
@@ -1283,11 +1384,14 @@ fn compose_resolved(
             } else {
                 "--settings: one inline object holds the GLM pair list and no apiKeyHelper, because cmd cannot quote the path of this program safely; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)"
             });
+            let pairs = glm_env(r.autocompact);
+            let pair_refs: Vec<(&str, &str)> =
+                pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
             argv.splice(
                 1..1,
                 [
                     "--settings".to_string(),
-                    crate::glm_settings::argument(&GLM_ENV, &exe, shell),
+                    crate::glm_settings::argument(&pair_refs, &exe, shell),
                 ],
             );
             argv
@@ -1325,8 +1429,9 @@ fn glm_lane_env(
     token: &str,
     source: &KeySource,
     shell: crate::glm_settings::Shell,
+    window: Option<u64>,
 ) {
-    command.envs(GLM_ENV);
+    command.envs(glm_env(window));
     if crate::glm_settings::token_variable(*source == KeySource::Env, shell) {
         command.env(GLM_TOKEN_VAR, token);
     } else {
@@ -1392,6 +1497,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
             &token,
             &source,
             crate::glm_settings::Shell::host(),
+            r.autocompact,
         );
     }
     // The host env every launch passes (card C-938, REQ-1): the pair list above holds `1`,
@@ -1433,7 +1539,7 @@ mod glm_lane_env_tests {
     /// What the command does with the token variable: `Some(None)` is a removal.
     fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
         let mut command = std::process::Command::new("unused");
-        glm_lane_env(&mut command, "synthetic", source, shell);
+        glm_lane_env(&mut command, "synthetic", source, shell, None);
         let found = command
             .get_envs()
             .find(|(name, _)| *name == GLM_TOKEN_VAR)

@@ -50,5 +50,5 @@ MoAI 生成到项目中的文件，每种都来自一个 **plan → apply** 配�
 - `moai package-inspect <PACKAGE>` 检查技能包的摘要：逐文件的哈希，按字节说明这个包里有什么。
 - `moai package-resolve <PROJECT>` 解析项目使用哪个技能包。配置可以固定仓库中的包，否则回落到用户包，答复会说明采用的是哪一个。
 - `moai project-skill-plan <PROJECT>` 预览 moai 技能的项目副本（标准输入上的类型化请求；不写任何东西）。`moai project-skill-apply` 把暂存的技能复制到项目的宿主文件夹中，只有请求里带 `opt_in` 才会这样做。带上 `--plan-digest` 和 `--permission-reference` 时，只应用为这个项目和包打印出的 plan。`moai project-skill-revert` 根据回滚 receipt 撤销一次已应用的副本。
-- `moai skill-manifest check` 回答 `skills/moai/references/source-manifest.json` 是否仍是 `write` 会生成的文本。这个**源清单**把 `skills/moai/` 下的每个文件与它的 sha256 和手写的 `origin` 配成一张表。`moai skill-manifest write` 重新计算每个哈希，保留 `origin` 条目，按排序后的键顺序排列，只丢弃已不存在文件的条目。需要人来做的选择，命令从不替人做：合并两侧不一致的 `origin`、没有条目的文件、写了两次的键，都会产生点名它的错误，并且不写任何东西。
-- `moai manifest-merge-driver` 是该清单的 git 合并驱动。它在合并时由 git 运行，不由人手动运行。它对清单的两侧做三方合并，并从 git 对该文件自己的合并中取得两侧都改过的文件的哈希。无法决定时，它保留 git 的文本合并结果，说明原因，并以 1 退出。每个 clone 注册一次。
+- `moai skill-manifest check` 回答 `skills/moai/references/source-manifest.json` 是否仍是 `write` 会生成的文本。这个**源清单**把 `skills/moai/` 下的每个文件和手写的 `origin` 列成一张表。它不保存哈希，因此修改文件内容不会改动清单，只有新增、删除或重命名文件时才会改动。`moai skill-manifest write` 保留 `origin` 条目，按排序后的键顺序排列，只丢弃已不存在文件的条目。需要人来做的选择，命令从不替人做：合并两侧不一致的 `origin`、没有条目的文件、写了两次的键，都会产生点名它的错误，并且不写任何东西。
+- `moai manifest-merge-driver` 是该清单的 git 合并驱动。它在合并时由 git 运行，不由人手动运行。它对清单两侧的条目及其 `origin` 做三方合并；技能文件的内容由 git 自己合并。无法决定时，它保留 git 的文本合并结果，说明原因，并以 1 退出。每个 clone 注册一次。

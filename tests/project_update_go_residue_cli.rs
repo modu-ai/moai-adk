@@ -146,6 +146,33 @@ impl Fx {
         );
     }
 
+    /// A git repository that tracks nothing: every file of the frame stays untracked, so the
+    /// apply may move the Go files.
+    fn git_init(&self) {
+        common::git::git_ok(&self.root, &["init", "-q"]);
+    }
+
+    /// A git repository in which exactly `rels` are committed; every other file stays untracked.
+    fn git_commit_only(&self, rels: &[&str]) {
+        self.git_init();
+        let mut args = vec!["add", "-f", "--"];
+        args.extend_from_slice(rels);
+        common::git::git_ok(&self.root, &args);
+        common::git::git_ok(
+            &self.root,
+            &[
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
+            ],
+        );
+    }
+
     /// Every path under the project and HOME, links named as links, never followed.
     fn tree(&self) -> Vec<(PathBuf, String)> {
         fn node(p: &Path) -> String {
@@ -317,6 +344,21 @@ fn step<'v>(plan: &'v Value, name: &str) -> &'v Value {
 /// manifest, byte-identical deployed files, one user-changed file, one unmanifested user
 /// file, one secret-shaped name, and an output style a settings file references.
 fn survey_frame() -> Fx {
+    let fx = survey_files();
+    fx.git_commit_all();
+    fx
+}
+
+/// The survey frame with nothing committed: git tracks no Go file, so the apply may move them
+/// (SPEC-20261214-go-residue-tracked-kept keeps a tracked one in place).
+fn untracked_survey_frame() -> Fx {
+    let fx = survey_files();
+    fx.git_init();
+    fx
+}
+
+/// The files of the survey frame, before any git repository.
+fn survey_files() -> Fx {
     let mut fx = Fx::new();
     fx.deployed(st!("policies/core/a.md"), "# core policy\n");
     fx.deployed(st!("workflows/gtd.md"), "# gtd workflow\n");
@@ -340,7 +382,6 @@ fn survey_frame() -> Fx {
         "{\"outputStyle\": \"moai/moai-easy\"}\n",
     );
     fx.manifest_at(st!("manifest.json"));
-    fx.git_commit_all();
     fx
 }
 
@@ -516,7 +557,7 @@ fn assert_all_unchanged_follows_the_other_steps(plan: &Value) {
 #[test]
 fn residue_to_act_on_is_reported_and_does_not_hold_the_update() {
     // A proven file is there: `optional` with the printed proven-bundle command.
-    let fx = survey_frame();
+    let fx = untracked_survey_frame();
     let plan = fx.update_plan();
     let found = step(&plan, "go-residue");
     let same = Fx::residue_item(&plan, "a.md");
@@ -551,7 +592,7 @@ fn residue_to_act_on_is_reported_and_does_not_hold_the_update() {
         "tone: casual\n",
     );
     changed_only.manifest_at(st!("manifest.json"));
-    changed_only.git_commit_all();
+    changed_only.git_init();
     let plan = changed_only.update_plan();
     let found = step(&plan, "go-residue");
     assert_eq!(found["state"], json!("optional"), "{found:?}");
@@ -602,7 +643,7 @@ const STYLE_IN_USE: &str = st!("output-styles/moai/moai-easy.md");
 /// revert restores beside the files they break.
 fn survey_frame_with_a_third_proven_file() -> (Fx, &'static str) {
     let third = st!("policies/core/b.md");
-    let mut fx = survey_frame();
+    let mut fx = untracked_survey_frame();
     fx.deployed(third, "# core policy b\n");
     fx.manifest_at(st!("manifest.json"));
     (fx, third)
@@ -625,14 +666,14 @@ fn revert_args<'a>(fx: &'a Fx, stamp: &'a str) -> Vec<&'a str> {
     ]
 }
 
-/// AC-1 (REQ-1, REQ-10, REQ-11) and AC-7 (REQ-12): applying the proven bundle moves exactly
+/// AC-1 (REQ-1, REQ-10, REQ-11): applying the proven bundle moves exactly
 /// the two byte-identical files nothing reads into the backup area and nothing else (the output
 /// style the settings name stays in place); the changed file is asked about and moves only with
 /// an explicit pick; once nothing proven or changed is left the step reads `unchanged` although
 /// an earlier-generation folder is still listed.
 #[test]
 fn applying_the_proven_bundle_moves_only_the_go_same_files() {
-    let fx = survey_frame();
+    let fx = untracked_survey_frame();
     fs::create_dir_all(fx.root.join(".moai-backups/20261101T000000Z")).unwrap();
     let before = fx.bytes(true);
     let plan = fx.update_plan();
@@ -680,14 +721,10 @@ fn applying_the_proven_bundle_moves_only_the_go_same_files() {
         fx.root.join(STYLE_IN_USE).is_file(),
         "the output style the settings name left its place"
     );
-    // REQ-12: the two moved files are tracked; the result says so and warns.
-    assert_eq!(r["tracked_moved"], json!(2), "{r}");
-    assert!(
-        r["warning"]
-            .as_str()
-            .is_some_and(|w| w.contains("checkout")),
-        "the warning names the checkout: {r}"
-    );
+    // SPEC-20261214-go-residue-tracked-kept replaces REQ-12: a tracked file never moves, so the
+    // result has no count of moved tracked files and no warning about them.
+    assert!(r.get("tracked_moved").is_none(), "{r}");
+    assert!(r.get("warning").is_none(), "{r}");
 
     // The changed file is still offered by name, and nothing proven is left to move.
     let second = fx.update_plan();
@@ -749,7 +786,7 @@ fn applying_the_proven_bundle_moves_only_the_go_same_files() {
 /// permission reference each leave the whole tree as it was.
 #[test]
 fn a_stale_digest_or_a_rejected_permission_reference_changes_nothing() {
-    let fx = survey_frame();
+    let fx = untracked_survey_frame();
     let plan = fx.update_plan();
     let before = fx.bytes(true);
 
@@ -783,7 +820,7 @@ fn a_stale_digest_or_a_rejected_permission_reference_changes_nothing() {
 /// AC-7 aside (REQ-1, REQ-11): only a changed file may be picked, and one choice is needed.
 #[test]
 fn only_a_changed_file_can_be_picked_and_one_choice_is_needed() {
-    let fx = survey_frame();
+    let fx = untracked_survey_frame();
     let plan = fx.update_plan();
     let digest = step(&plan, "go-residue")["plan_digest"]
         .as_str()
@@ -851,7 +888,7 @@ fn hostile_frame() -> Fx {
     fx.link(st!("linkdir"), "../../outside_dir");
     fx.link(st!("policies/core/l.md"), "../../../../outside/x.md");
     fx.manifest_at(st!("manifest.json"));
-    fx.git_commit_all();
+    fx.git_init();
     fx
 }
 
@@ -924,7 +961,7 @@ fn a_manifest_that_names_a_secret_shaped_path_never_moves_it() {
         fx.deployed(rel, body);
     }
     fx.manifest_at(st!("manifest.json"));
-    fx.git_commit_all();
+    fx.git_init();
     let before = fx.bytes(true);
     let plan = fx.update_plan();
     let found = step(&plan, "go-residue");
@@ -1007,7 +1044,7 @@ fn a_receipt_above_256_kib_applies_and_reverts() {
         );
     }
     fx.manifest_at(st!("manifest.json"));
-    fx.git_commit_all();
+    fx.git_init();
     let before = fx.bytes(false);
     let plan = fx.update_plan();
     let done = fx.apply_printed(&plan, &[]);
@@ -1045,7 +1082,7 @@ fn a_receipt_above_256_kib_applies_and_reverts() {
 /// AC-4 (REQ-5): when the pending receipt cannot be saved, no file moves.
 #[test]
 fn an_unwritable_backup_area_moves_no_file() {
-    let fx = survey_frame();
+    let fx = untracked_survey_frame();
     let backups = fx.root.join(st!("backups"));
     fs::create_dir_all(&backups).unwrap();
     fs::set_permissions(&backups, fs::Permissions::from_mode(0o555)).unwrap();
@@ -1060,7 +1097,7 @@ fn an_unwritable_backup_area_moves_no_file() {
 /// AC-6 (REQ-8): the revert leaves every file byte for byte as it was before the apply.
 #[test]
 fn the_revert_restores_every_byte() {
-    let fx = survey_frame();
+    let fx = untracked_survey_frame();
     let before = fx.bytes(false);
     let plan = fx.update_plan();
     let done = fx.apply_printed(&plan, &[]);
@@ -1134,7 +1171,7 @@ fn the_proven_bundle_leaves_the_users_own_files() {
         st!("rules/unlabelled.md"),
     ];
     let edited = st!("rules/edited.md");
-    let mut fx = survey_frame();
+    let mut fx = untracked_survey_frame();
     fx.recorded(own[0], "# my skill\n", Some("user_created"));
     fx.recorded(own[1], "# my rule\n", Some("user_created"));
     fx.recorded(own[2], "# who wrote this\n", None);
@@ -2253,4 +2290,339 @@ fn the_mo_ai_kr_shape_moves_only_unread_proven_files() {
             "{rel} is in the backup"
         );
     }
+}
+
+// ---- SPEC-20261214-go-residue-tracked-kept: a file git tracks never moves ----
+
+/// The preview's `kept_tracked` value of the `go-residue` step.
+fn kept_tracked(plan: &Value) -> Value {
+    step(plan, "go-residue")["preview"]["kept_tracked"].clone()
+}
+
+/// REQ-1: `path` is a Go file the survey keeps because git tracks it.
+fn assert_kept_as_tracked(plan: &Value, path: &str) {
+    let item = item_at(plan, path);
+    assert!(
+        matches!(item["class"].as_str(), Some("go_same" | "go_changed")),
+        "REQ-1: {path} keeps its class: {item}"
+    );
+    assert_eq!(item["tracked"], json!(true), "REQ-4: {path}: {item}");
+    assert_eq!(
+        item["suggested_action"],
+        json!("keep"),
+        "REQ-1: {path}: {item}"
+    );
+}
+
+/// The paths a successful apply moved, sorted.
+fn moved_paths(done: &Value) -> Vec<String> {
+    assert_eq!(done["ok"], json!(true), "{done}");
+    let mut moved: Vec<String> = done["result"]["moved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    moved.sort();
+    moved
+}
+
+/// The Go files of the frame below that the user committed, in path order.
+const COMMITTED: [&str; 3] = [
+    ".claude/commands/moai/plan.md",
+    st!("config/sections/user.yaml"),
+    st!("status_line.sh"),
+];
+
+/// AC-1 (REQ-1, REQ-2): committed Go files beside uncommitted ones. The proven bundle moves the
+/// uncommitted ones only, git shows no deletion, the committed files keep their bytes, the
+/// preview and the reason name them, and a pick of the committed changed file is refused.
+#[test]
+fn tracked_kept_committed_go_files_stay_and_only_uncommitted_ones_move() {
+    let mut fx = Fx::new();
+    fx.deployed(COMMITTED[0], "# go plan command\n");
+    fx.changed(COMMITTED[1], "tone: formal\n", "tone: casual\n");
+    fx.deployed(COMMITTED[2], "#!/bin/sh\necho go\n");
+    fx.deployed(PROVEN[0], "# core policy\n");
+    fx.deployed(PROVEN[1], "# gtd workflow\n");
+    fx.manifest_at(st!("manifest.json"));
+    fx.git_commit_only(&COMMITTED);
+    let committed = |fx: &Fx| -> Vec<Vec<u8>> {
+        COMMITTED
+            .iter()
+            .map(|rel| fs::read(fx.root.join(rel)).unwrap_or_default())
+            .collect()
+    };
+    let bytes_before = committed(&fx);
+
+    let plan = fx.update_plan();
+    let found = step(&plan, "go-residue");
+    for rel in COMMITTED {
+        assert_kept_as_tracked(&plan, rel);
+    }
+    assert_eq!(
+        kept_tracked(&plan),
+        json!({"count": 3, "paths": COMMITTED}),
+        "REQ-2: {found}"
+    );
+    let reason = found["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("3 Go files git tracks"),
+        "REQ-2: the reason does not give the number: {reason}"
+    );
+    for rel in COMMITTED {
+        assert!(
+            reason.contains(rel),
+            "REQ-2: the reason does not name {rel}"
+        );
+    }
+    assert_eq!(found["preview"]["bundles"]["proven"], json!(2), "{found}");
+
+    let digest = found["plan_digest"].as_str().expect("the plan digest");
+    let before = fx.bytes(true);
+    let refused = fx.run(&[
+        "go-residue-apply",
+        fx.p(),
+        "--plan-digest",
+        digest,
+        "--permission-reference",
+        "test-approval",
+        "--pick",
+        COMMITTED[1],
+    ]);
+    assert_eq!(refused["ok"], json!(false), "REQ-1: {refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("git tracks it")),
+        "REQ-1: the refusal does not say why: {refused}"
+    );
+    assert_eq!(fx.bytes(true), before, "the refused pick moved something");
+
+    let done = fx.apply_printed(&plan, &[]);
+    assert_eq!(moved_paths(&done), PROVEN, "REQ-1: {done}");
+    assert_eq!(
+        committed(&fx),
+        bytes_before,
+        "REQ-1: a committed file changed"
+    );
+    let status = common::git::git_raw(&fx.root, &["status", "--porcelain"]);
+    assert!(status.success, "{}", status.stderr);
+    assert!(
+        status
+            .stdout
+            .lines()
+            .all(|line| !line.get(..2).is_some_and(|xy| xy.contains('D'))),
+        "REQ-1: git shows a deletion: {}",
+        status.stdout
+    );
+}
+
+/// REQ-2: the preview and the reason give the whole number and at most 20 paths; when the
+/// tracked Go files are all that is left, the reason does not call them the user's own.
+#[test]
+fn tracked_kept_names_at_most_twenty_and_never_calls_them_the_users_own() {
+    for total in [20usize, 21] {
+        let mut fx = Fx::new();
+        let paths: Vec<String> = (0..total)
+            .map(|i| st_at(&format!("policies/bulk/f{i:02}.md")))
+            .collect();
+        for (i, rel) in paths.iter().enumerate() {
+            fx.deployed(rel, &format!("# bulk {i}\n"));
+        }
+        // A backup manifest is no marker under the state folder, so nothing else is listed.
+        fx.manifest_at(".moai-backup/manifest.json");
+        fx.git_commit_all();
+        let plan = fx.update_plan();
+        let found = step(&plan, "go-residue");
+        assert_eq!(
+            kept_tracked(&plan),
+            json!({"count": total, "paths": &paths[..20]}),
+            "REQ-2: {total}"
+        );
+        assert_eq!(found["state"], json!("unchanged"), "{found}");
+        assert_eq!(found["apply"], json!(null), "{found}");
+        let reason = found["reason"].as_str().unwrap();
+        assert!(
+            reason.contains(&format!("{total} Go files git tracks")),
+            "REQ-2: {reason}"
+        );
+        for rel in &paths[..20] {
+            assert!(reason.contains(rel.as_str()), "REQ-2: {rel}: {reason}");
+        }
+        if let Some(beyond) = paths.get(20) {
+            assert!(!reason.contains(beyond.as_str()), "REQ-2: {reason}");
+        }
+        assert!(
+            !reason.contains("the user's own"),
+            "REQ-2: committed Go files are called the user's own: {reason}"
+        );
+    }
+}
+
+/// Without any `.git` in or above the project nothing is tracked and git is not asked (a failed
+/// `ls-files` would keep every file), so the Go files move as before.
+#[test]
+fn tracked_kept_a_project_outside_git_still_moves_its_go_files() {
+    let fx = survey_files();
+    let plan = fx.update_plan();
+    assert_command_is_printed(&plan);
+    assert!(
+        unread_readers(&plan).is_empty(),
+        "{:?}",
+        unread_readers(&plan)
+    );
+    assert_eq!(kept_tracked(&plan), json!({"count": 0, "paths": []}));
+    let done = fx.apply_printed(&plan, &[]);
+    assert_eq!(moved_paths(&done), PROVEN, "{done}");
+}
+
+/// AC-2 (REQ-3): when git cannot list the tracked files, no Go file moves and the git index is
+/// named, for a broken index of the project and for a broken repository above it. A command
+/// printed while the list could be read is refused afterwards.
+#[test]
+fn tracked_kept_an_unreadable_git_index_moves_nothing_and_is_named() {
+    for case in ["a broken index", "a broken repository above the project"] {
+        let fx = unread_frame();
+        if case == "a broken index" {
+            fx.git_init();
+        }
+        let readable = fx.update_plan();
+        assert_command_is_printed(&readable);
+        if case == "a broken index" {
+            fs::write(fx.root.join(".git/index"), "not an index at all\n").unwrap();
+        } else {
+            let above = fx.root.parent().unwrap().join(".git");
+            fs::write(above, "gitdir: no-such-folder\n").unwrap();
+        }
+        let before = fx.bytes(true);
+
+        let stale = fx.apply_printed(&readable, &[]);
+        assert_eq!(stale["ok"], json!(false), "REQ-3: {case}: {stale}");
+        assert_eq!(
+            stale["error"]["kind"],
+            json!("stale_plan"),
+            "REQ-3: {case}: {stale}"
+        );
+
+        let plan = fx.update_plan();
+        let found = step(&plan, "go-residue");
+        assert_unread_reader(&plan, "git index");
+        for path in UNREAD_FILES {
+            let item = item_at(&plan, path);
+            assert_eq!(
+                item["suggested_action"],
+                json!("keep"),
+                "REQ-3: {case}: {path}: {item}"
+            );
+        }
+        assert_eq!(found["apply"], json!(null), "REQ-3: {case}: {found}");
+        assert_eq!(found["plan_digest"], json!(null), "REQ-3: {case}: {found}");
+        assert_eq!(fx.bytes(true), before, "{case}: something moved");
+    }
+}
+
+/// REQ-4: a repository above the project counts too: what it tracks stays.
+#[test]
+fn tracked_kept_a_repository_above_the_project_keeps_what_it_tracks() {
+    let fx = unread_frame();
+    let above = fx.root.parent().unwrap();
+    common::git::git_ok(above, &["init", "-q"]);
+    let entry = format!("project/{}", UNREAD_FILES[0]);
+    common::git::git_ok(above, &["add", "-f", "--", &entry]);
+    let plan = fx.update_plan();
+    assert_kept_as_tracked(&plan, UNREAD_FILES[0]);
+    assert_candidate(&plan, UNREAD_FILES[1]);
+    let done = fx.apply_printed(&plan, &[]);
+    assert_eq!(moved_paths(&done), [UNREAD_FILES[1]], "{done}");
+}
+
+/// AC-2 (REQ-4): a file under a nested repository (a `.git` folder) or a nested worktree (a
+/// `.git` file) stays, although the project itself is no repository; a file beside them moves.
+#[test]
+fn tracked_kept_a_file_under_a_nested_repository_stays() {
+    let mut fx = Fx::new();
+    let repo = ".claude/skills/nested/SKILL.md";
+    let deeper = ".claude/skills/nested/more/notes.md";
+    let tree = ".claude/skills/linked/SKILL.md";
+    let plain = ".claude/skills/plain/SKILL.md";
+    for rel in [repo, deeper, tree, plain] {
+        fx.deployed(rel, &format!("# {rel}\n"));
+    }
+    fx.manifest_at(st!("manifest.json"));
+    common::git::git_ok(&fx.root.join(".claude/skills/nested"), &["init", "-q"]);
+    fx.write(".claude/skills/linked/.git", "gitdir: elsewhere\n");
+    let plan = fx.update_plan();
+    for rel in [repo, deeper, tree] {
+        assert_kept_as_tracked(&plan, rel);
+    }
+    assert_candidate(&plan, plain);
+    let done = fx.apply_printed(&plan, &[]);
+    assert_eq!(moved_paths(&done), [plain], "{done}");
+}
+
+/// AC-2 (REQ-4): an index path that differs only in letter case counts, for the file and for a
+/// gitlink folder above it; a name that only begins like a tracked one does not.
+#[test]
+fn tracked_kept_an_index_path_in_another_letter_case_stays() {
+    let mut fx = Fx::new();
+    let cased = st!("policies/core/a.md");
+    let in_link = ".claude/skills/sub/SKILL.md";
+    let beside = ".claude/skills/subway/SKILL.md";
+    let longer = st!("policies/core/a.md.old");
+    for rel in [cased, in_link, beside, longer] {
+        fx.deployed(rel, &format!("# {rel}\n"));
+    }
+    fx.manifest_at(st!("manifest.json"));
+    fx.git_init();
+    let blob = common::git::git(&fx.root, &["hash-object", "-w", "--", cased]);
+    let file = format!("100644,{blob},{}", cased.to_uppercase());
+    let link = format!("160000,{},.Claude/Skills/Sub", "1".repeat(40));
+    for entry in [&file, &link] {
+        common::git::git_ok(&fx.root, &["update-index", "--add", "--cacheinfo", entry]);
+    }
+    let plan = fx.update_plan();
+    assert_kept_as_tracked(&plan, cased);
+    assert_kept_as_tracked(&plan, in_link);
+    assert_candidate(&plan, beside);
+    assert_candidate(&plan, longer);
+}
+
+/// AC-3 (REQ-5), the go-residue half: the program the repository names as `core.fsmonitor` is
+/// not run, neither by the survey the apply takes nor by the preview.
+#[test]
+fn tracked_kept_the_preview_runs_no_fsmonitor_program() {
+    let fx = survey_frame();
+    let base = fx.root.parent().unwrap();
+    let marker = base.join("fsmonitor-ran");
+    let program = base.join("fsmonitor.sh");
+    fs::write(&program, format!("#!/bin/sh\n: > '{}'\n", marker.display())).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    common::git::git_ok(
+        &fx.root,
+        &["config", "core.fsmonitor", program.to_str().unwrap()],
+    );
+    // The control: this git does run the program for a plain `ls-files`.
+    common::git::git_ok(&fx.root, &["ls-files"]);
+    assert!(marker.is_file(), "the fixture's program never runs");
+    fs::remove_file(&marker).unwrap();
+
+    // The apply takes the go-residue survey and nothing else; the made-up digest ends it there.
+    let digest = format!("sha256:{}", "0".repeat(64));
+    let stale = fx.run(&[
+        "go-residue-apply",
+        fx.p(),
+        "--plan-digest",
+        &digest,
+        "--permission-reference",
+        "test-approval",
+        "--bundle",
+        "proven",
+    ]);
+    assert_eq!(stale["error"]["kind"], json!("stale_plan"), "{stale}");
+    assert!(!marker.exists(), "REQ-5: the survey ran the program");
+
+    fx.update_plan();
+    assert!(!marker.exists(), "REQ-5: the preview ran the program");
 }

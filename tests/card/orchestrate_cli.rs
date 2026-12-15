@@ -158,7 +158,7 @@ impl World {
         self.sql(
             "INSERT INTO reservation (card_id, generation, holder, status, acquired_at, \
              lease_until, updated_at, worktree, branch) \
-             VALUES (?1, ?2, ?3, ?4, 100, 99999999999, 100, NULL, NULL)",
+             VALUES (?1, ?2, ?3, ?4, unixepoch(), 99999999999, unixepoch(), NULL, NULL)",
             rusqlite::params![card, generation, holder, status],
         );
     }
@@ -167,7 +167,7 @@ impl World {
     fn note(&self, card: i64, author: &str, body: &str) -> i64 {
         self.sql(
             "INSERT INTO card_note (card_id, kind, author, origin, body, created_at) \
-             VALUES (?1, 'report', ?2, 'local', ?3, 1000)",
+             VALUES (?1, 'report', ?2, 'local', ?3, unixepoch())",
             rusqlite::params![card, author, body],
         )
     }
@@ -182,7 +182,7 @@ impl World {
         });
         self.sql(
             "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
-             VALUES (?1, 500, ?2, ?3, 'card.verdict', ?4)",
+             VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
             rusqlite::params![
                 format!("test-verdict-{n}"),
                 reviewer,

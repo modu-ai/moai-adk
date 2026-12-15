@@ -583,7 +583,7 @@ const REVIEW_RULES: [(&str, &str); 4] = [
     ),
     (
         "skills-manifest-sha256",
-        "A change under `skills/moai/**` without the matching `sha256` in `skills/moai/references/source-manifest.json`.",
+        "A file added, removed or renamed under `skills/moai/**` without its entry in `skills/moai/references/source-manifest.json`, or an entry there that holds `sha256`.",
     ),
     (
         "golden-files-rerecorded",

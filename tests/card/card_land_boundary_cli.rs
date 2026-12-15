@@ -242,11 +242,9 @@ struct World {
     project: PathBuf,
     p: String,
     scripts: tempfile::TempDir,
-    /// The fixed temp folder every `moai` child of this world gets as `TMPDIR`, so the private
-    /// worktree of a join check is made in a folder whose path the goldens can name
-    /// (SPEC-20261210-land-join-private-worktree REQ-1). It holds only what the child removed
-    /// again: the per-run `moai-land-workshop-` folder is gone when the run answers.
-    workshop_tmp: PathBuf,
+    /// The fixed temp folder every `moai` child of this world gets as `TMPDIR`, so no child
+    /// writes to the machine's own temp.
+    child_tmp: PathBuf,
     /// The first commit; `integ` starts on it.
     c0: String,
 }
@@ -301,16 +299,15 @@ impl World {
             .unwrap();
         fs::create_dir_all(scripts.path().join("fakes")).unwrap();
         common::write_executable(&scripts.path().join("fakes/cargo"), "#!/bin/sh\nexit 0\n");
-        // The child's temp: an existing fixed folder, so the workshop of a join check is made
-        // here and the goldens can name it through the `<workshop>` substitution.
-        let workshop_tmp = scripts.path().join("workshop-tmp");
-        fs::create_dir_all(&workshop_tmp).unwrap();
+        // The child's temp: an existing fixed folder of this world.
+        let child_tmp = scripts.path().join("child-tmp");
+        fs::create_dir_all(&child_tmp).unwrap();
         let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             project,
             scripts,
-            workshop_tmp,
+            child_tmp,
             c0,
         };
         w.write_recorder();
@@ -356,10 +353,7 @@ impl World {
             .env("MOAI_GIT_BIN", git_bin)
             .env("PATH", path)
             .env("MOAI_TEST_MACHINE", "free_gb=1000,swap_pct=0")
-            // The workshop of a join check is made under this folder
-            // (SPEC-20261210-land-join-private-worktree REQ-1), the way the machine's own temp
-            // would hold it.
-            .env("TMPDIR", &self.workshop_tmp)
+            .env("TMPDIR", &self.child_tmp)
             // Not `C`, so a recorded `C` can only come from the command's own scrub.
             .env("LC_ALL", "en_US.UTF-8")
             .env("GIT_CONFIG_KEY_0", "moai.boundary.planted")
@@ -546,7 +540,14 @@ impl World {
     /// `text` with paths replaced and every commit or tree id numbered in order of appearance.
     fn normalized(&self, texts: &[String]) -> Vec<String> {
         let replacements = self.replacements();
-        let root = self.workshop_tmp.display().to_string();
+        // The fixture's root holds no `node_modules`, so the workshop of a join check is made
+        // under the project's own `target/` (SPEC-20261214-land-check-environment REQ-1).
+        let root = self
+            .project
+            .join("target")
+            .join("land-workshop")
+            .display()
+            .to_string();
         let plain: Vec<String> = texts
             .iter()
             // The workshop folder of a run before the exact replacements: its name is only the
@@ -789,9 +790,9 @@ fn hex_runs(text: &str) -> Vec<(usize, usize)> {
 }
 
 /// Every `root/moai-land-workshop-<name>` folder of `text` becomes `<workshop>`: the run makes
-/// the folder under the fixed temp root the harness hands the child as `TMPDIR`, and its random
-/// name lives only while the run does
-/// (SPEC-20261210-land-join-private-worktree REQ-1, REQ-9). The span ends at the next path
+/// the folder under the project's `target/land-workshop/`, and its random name lives only while
+/// the run does (SPEC-20261214-land-check-environment REQ-1,
+/// SPEC-20261210-land-join-private-worktree REQ-9). The span ends at the next path
 /// separator, so the `<join12>-<n>` folder the golden names stays outside the substitution.
 fn workshop_replaced(text: &str, root: &str) -> String {
     let mut out = text.to_string();
@@ -1129,9 +1130,22 @@ fn card_land_boundary_batch_success_keys_and_events() {
     let mut closed_met_free = LANDING_EVENTS;
     closed_met_free[2] = "card.finish: by closed_at from head met note previous \
      previous.generation previous.holder previous.lease_until released report session tip via";
+    // One `card.land_check` event per check run (SPEC-20261214-land-gate-precompile REQ-6): the
+    // join of three heads, the join of two after one head dropped, and the last single head.
+    let check3 = "card.land_check: cards cards[0].card cards[0].head cards[1].card cards[1].head \
+     cards[2].card cards[2].head result signatures via";
+    let check2 = "card.land_check: cards cards[0].card cards[0].head cards[1].card cards[1].head \
+     result signatures via";
+    let check1 = "card.land_check: cards cards[0].card cards[0].head result signatures via";
     assert_eq!(
         b.w.events_after(since),
-        [closed_met_free, closed_met_free].concat()
+        [
+            vec![check3, check2],
+            closed_met_free.to_vec(),
+            closed_met_free.to_vec(),
+            vec![check1]
+        ]
+        .concat()
     );
 }
 

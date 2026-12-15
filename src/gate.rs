@@ -2303,6 +2303,10 @@ mod card_floor_walk {
         ("export_db.rs", "read-only export"),
         ("export_dir.rs", "read-only export"),
         ("export_format.rs", "read-only export"),
+        (
+            "health.rs",
+            "reads the ledger, git and kept gate lists to say where the flow stalled; writes nothing",
+        ),
         ("hold_candidates.rs", "lists candidates; refuses nothing"),
         ("inbox.rs", "reads notes for a session"),
         ("input.rs", "parses command input"),
@@ -2321,6 +2325,10 @@ mod card_floor_walk {
             "the leftovers line of a hand-back note",
         ),
         ("resume_pick.rs", "reads which card a session resumes"),
+        (
+            "self_pull.rs",
+            "reads the offers made to a session for card next; writes nothing",
+        ),
         ("similar.rs", "finds similar cards; advice"),
         (
             "split.rs",

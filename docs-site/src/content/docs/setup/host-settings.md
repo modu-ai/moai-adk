@@ -33,6 +33,50 @@ One update rule: `moai update` rewrites an installed hook set but never installs
 
 Two pairs clean a project that still carries Go-generation pieces: `moai go-hooks-plan` and `go-hooks-apply` replace the hook entries that run `.claude/hooks/moai/*` scripts (the scripts are archived, never deleted; entries of other tools block the plan), and `moai go-settings-plan` and `go-settings-apply` clean the Go `.moai/` references out of `.claude/settings.json` — a status line or plans directory that points at the Go script exactly is cleaned, while a value that differs by one character is yours and is only named. Each pair has its `revert`. These belong to [Migrate from Go](/start/migrate-from-go/).
 
+### Guard modes
+
+`git-hooks-apply` installs a `reference-transaction` hook that guards the integration branch, the local branch every finished change joins. Where another tool or a person commits on that branch too, the project can relax the guard:
+
+| Mode | A change of the integration branch that no landing command announced |
+| --- | --- |
+| `enforce` (default) | refused; a project that never sets a mode keeps this |
+| `warn` | passes, and the hook says on stderr why `enforce` would have refused it |
+| `allow` | passes only as a fast-forward whose new commits all have a committer email on the list, from a session without `CLAUDECODE` set; everything else is refused |
+
+The project profile, `.moai/project.yaml`, declares the mode in the `work_flow.guard` key. The file holds JSON: add the `guard` object to the `work_flow` object it already has and keep its other keys.
+
+```json
+{
+  "work_flow": {
+    "flow": "next-flow",
+    "integration_branch": "NeXT",
+    "guard": {
+      "mode": "allow",
+      "committers": ["dev@example.com"]
+    }
+  }
+}
+```
+
+`mode` is `enforce`, `warn` or `allow`, and `allow` needs at least one committer (64 at most). The list is matched exactly against the committer email each commit holds. It is not authentication: anyone can set any committer email, and every tool that shares an email passes with it.
+
+The declaration alone changes nothing. With the guard installed, switch the mode on from the primary checkout:
+
+```sh
+moai card guard-mode
+moai card guard-mode --apply --plan-digest <plan_digest> --permission-reference <ref>
+```
+
+The first command is a preview: it writes nothing and shows the active and the declared mode, with a `plan_digest` when the apply would change something. The second writes the active mode to `moai/guard-mode` in the repository's common git folder, the one place the hook reads it from. `<ref>` is your own reference for the approval behind the change; it is recorded, not verified. A record that cannot be read, or that names another branch than the guarded one, means `enforce`. While the declared mode is not the active one, the `moai update` preview says so.
+
+Every mode still refuses a branch name that differs from the integration branch only in letter case, an alias of the branch or a symbolic ref in its place, and renaming another branch onto it. (`git branch -C` and `-c` run no hook in any mode.) Other checks, such as what the MoAI hook set refuses in a Claude Code session, do not follow the mode.
+
+The landing commands follow the active mode. In `warn`, `moai card land`, `land-batch` and `land-sync` go on from a tip that holds the last landed commit; in `allow`, only when every commit after that one is also by a listed committer. A tip that dropped the last landed commit is drift in every mode. Commits that arrive this way pass no MoAI review.
+
+To go back, declare `enforce` (or remove the `guard` key), preview and apply. The preview lists the commits no landing brought (the newest 20), and the apply accepts that one tip so that the next landing can go on.
+
+A `moai` without guard modes refuses a profile that holds `work_flow.guard` and keeps enforcing, so update `moai` on every machine that uses the repository before you add the key.
+
 ### Merging AGENTS.local.md
 
 `moai agents-merge-plan` previews merging the text of a project's `AGENTS.local.md` into `CLAUDE.local.md` (the personal file Claude Code reads, kept out of git — the plan reports whether git ignores it and offers the ignore line when it does not); the text lands at the end of `CLAUDE.local.md`, created when it is missing, and a credential-shaped line blocks the plan. `moai agents-merge-apply` performs the merge and `moai agents-merge-revert` undoes it. For a project that holds `AGENTS.md` or `AGENTS.local.md`, `--pick move`, `--pick leave` or `--pick remove-originals` previews that pick instead — every file it writes, the text it copies and the reasons it is refused; where a CLAUDE file imports one of them, the `move` preview also lists each file and line it removes.

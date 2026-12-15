@@ -79,11 +79,6 @@ jobs:
             echo "tip=${tip}"
             echo "join=${join}"
           } >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install PyYAML (the check set's own Python steps)
-        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
       # The `site` step of the check builds docs-site/ when the range changes it, with the Node
       # major that docs-site/package.json requires (the same as release.yml).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -111,11 +106,12 @@ jobs:
             sleep $((attempt * 10))
           done
           rustc -V
-      # Restore only: a landing branch is used once, so a cache saved under its name would never
-      # be read again.
+      # Restore only. `cache-warm.yml` saves this cache on `main` under the same shared key; a
+      # one-use landing branch could never read a cache saved under its own name.
       - name: Dependency cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          shared-key: moai-gate-${{ runner.os }}
           save-if: false
       - name: cargo-nextest (pinned, sha256-checked)
         env:
