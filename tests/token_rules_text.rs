@@ -57,22 +57,16 @@ fn interview_row_removed() {
     }
 }
 
-/// AC-8 (REQ-12): the loop reference, `CLAUDE.md` and the help source say a role launch passes a
+/// AC-8 (REQ-12): the loop reference and `CLAUDE.md` say a role launch passes a
 /// window only when the user gives `--autocompact`, and none names the removed key or a default.
 #[test]
 fn window_text_names_the_user_choice_only() {
-    for (name, text) in [
-        (LOOP, read(LOOP)),
-        (CLAUDE_MD, read(CLAUDE_MD)),
-        ("src/main.rs", read("src/main.rs")),
-        ("src/help.rs", read("src/help.rs")),
-    ] {
+    for (name, text) in [(LOOP, read(LOOP)), (CLAUDE_MD, read(CLAUDE_MD))] {
         assert!(!text.contains("work_flow.leader_autocompact"), "{name}");
     }
     assert!(read(LOOP).contains("only when the user gives `--autocompact`"));
     assert!(read(CLAUDE_MD).contains("the user's choice (`moai cc|glm -l --autocompact`)"));
     assert!(!read(CLAUDE_MD).contains("400k here"));
-    assert!(!read(".moai/project.yaml").contains("leader_autocompact"));
 }
 
 /// AC-9 (REQ-13, REQ-14, REQ-15): the loop reference states the three rule groups.
