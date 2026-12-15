@@ -59,6 +59,7 @@ impl World {
     fn run(&self, session: Option<&str>, args: &[&str]) -> Output {
         let mut cmd = self.home.command(args);
         cmd.current_dir(&self.project);
+        cmd.env("MOAI_TEST_MACHINE", "cpu_cores=64,load1=0");
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
         }

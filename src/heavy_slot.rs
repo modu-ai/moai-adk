@@ -323,6 +323,20 @@ fn load_1m() -> Option<f64> {
     }
 }
 
+/// The machine's logical CPUs and its 1-minute load average, as the `auto` slot count reads them
+/// (a debug build can inject both with `MOAI_TEST_MACHINE`); the load is `None` when it cannot be
+/// read. `card take` sizes its work-in-progress limit from these (SPEC-20261215-capacity-wip-limit).
+#[cfg(unix)]
+pub fn cores_and_load() -> (u64, Option<f64>) {
+    (machine_size().0, load_1m())
+}
+
+/// Without a load average there is no reading.
+#[cfg(not(unix))]
+pub fn cores_and_load() -> (u64, Option<f64>) {
+    (machine_size().0, None)
+}
+
 /// The load a machine of `cores` CPUs may carry at `pct` percent; `None` when the rule is off.
 pub fn load_limit(cores: u64, pct: u64) -> Option<f64> {
     (pct > 0).then(|| cores as f64 * pct as f64 / 100.0)
