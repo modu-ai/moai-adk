@@ -2719,10 +2719,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project,
             project_flag,
             home,
-        } => moai_cli::card::triage::triage(
-            &project_flag.unwrap_or(project),
-            &resolve_home(home)?,
-        ),
+        } => moai_cli::card::triage::triage(&project_flag.unwrap_or(project), &resolve_home(home)?),
         Action::Query {
             card,
             reservations,

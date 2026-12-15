@@ -90,4 +90,13 @@ approval: {by: user, at: 2026-12-15, basis: "사용자 선택(리더 채팅, D-3
 
 ## Result
 
-- 아직 구현 전이에요.
+대상 커밋은 `1454cc83e92ee820f40112be0e3494764b901a52`예요.
+
+바뀐 것: `moai card triage`(`src/card/triage.rs`, `src/ops/card.rs`의 `Triage` 동작, `src/gate.rs`의 OFF 줄), 리더 라운드의 하루 한 번 단계(`skills/moai/workflows/leader.md`, 10873/10880바이트), 테스트 `tests/card/card_triage.rs`, 터미널 걷기 표 한 줄, `tests/leader_route.rs` 고정 한 개예요.
+
+- AC-1~AC-4: met — `cargo test --test card card_triage::` 4/4 통과(처음에는 0 통과 4 실패였어요)
+- AC-5: met — `every_enumerated_command_reads_human_at_a_terminal` 1/1
+- AC-6: met — `card_floor_walk` 2/2
+- AC-7: met — `leader_route` 28/28, 같은 문장을 고정한 다른 테스트 대상도 통과
+
+남은 점: 카드 체크(`check affected --card`)와 가드 뮤턴트 실행은 READY에서 해요.
