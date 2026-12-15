@@ -107,3 +107,12 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | The GLM base environment (`CLAUDE_CODE_AUTO_COMPACT_WINDOW=1000000`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000` in `GLM_ENV`) stays for every GLM launch. | It predates the default window (commit `c66564ee31`, "glm sets the same connection environment as the Go tool") and declares the 1M context of the glm models for every launch, with and without a role. The user's order names the launcher's default window, not this constant. Card criterion 1's "no window variable" is read as: the role launch adds no variable of its own. | A separate decision removes the constant and re-pins the GLM tests. |
 | D-3 | `--autocompact` without a role is still ignored with the existing one-line note. | The order is about the role defaults; a plain session is the user's own. | Pass the value to a launch with no role. |
 | D-4 | The `--autocompact` option, its value check and the ambient variable note stay. | The order says the window becomes the user's choice, so the choice must exist. | Remove the option too. |
+
+## Result
+
+승인 뒤 정해진 점은 없어요. 구현 결과예요.
+
+- 코드: `src/main.rs`는 역할 실행의 창을 `first_input.and(named_window)`로 정해요(옵션을 줄 때만). `src/session.rs`에서 `profile_leader_window`와 `WINDOW_DEFAULT`를 지웠고, 값 검사(`parse_window`)와 GLM 환경 변수 쓰기, 이미 내보낸 변수 안내는 그대로예요. `src/profile.rs`의 `leader_autocompact`는 어떤 JSON 값이든 받는 안 쓰는 필드로 남기고(D-1) 값 검사 두 곳을 지웠어요.
+- 문서: `internal/loop.md`의 창 규칙, `CLAUDE.md`의 리더 문맥 한 줄, `src/help.rs`와 도움말 픽스처 4개, `--autocompact` 주석을 "사용자가 줄 때만"으로 고쳤어요. `internal/interview.md`의 Leader window 행과 `workflows/project.md`의 언급을 지웠고 둘째 후속 호출은 질문 둘이에요. 이 프로젝트 `.moai/project.yaml`에서 `leader_autocompact` 줄을 뺐어요.
+- 테스트: `tests/launcher_autocompact.rs`를 새 동작(기본 창 없음, 옵션 전달, resume, 값 형식, 남은 키 무시, 키를 쓰지 않음, 임시 환경 실행)으로 다시 썼고, `tests/token_rules_text.rs`·`project_next_flow_setup.rs`·`launcher_role_flags.rs`는 지워진 기본값을 고정하던 줄만 바꿨어요. 프로필 단위 테스트는 "읽고 무시한다"로 바꿨어요.
+- 확인하지 못한 것: 실제 호스트가 창 없이 시작하는 모습은 드라이런으로만 봤고, Windows와 Linux는 돌리지 않았어요.
