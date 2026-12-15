@@ -48,13 +48,24 @@ fn sha(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-/// Saves the claude defaults (tool pick `1`, the model and effort Enters, the permission-mode Enter
-/// while `launcher.role_access` is absent, a yes).
+/// Saves the claude defaults (`2` to set again when a model is saved, tool pick `1`, the model and
+/// effort Enters of the leader and of the agent, the permission-mode Enter while
+/// `launcher.role_access` is absent, a yes).
 fn save(home: &Path) -> (Value, String) {
     let mut out = Vec::new();
-    let asked = !fs::read_to_string(settings_path(home)).is_ok_and(|t| t.contains("role_access"));
-    let input = if asked { "1\n\n\n\ny\n" } else { "1\n\n\ny\n" };
-    let result = stage(home, &mut Cursor::new(input.to_string()), &mut out);
+    let text = fs::read_to_string(settings_path(home)).unwrap_or_default();
+    let again = if text.contains("\"models\"") {
+        "2\n"
+    } else {
+        ""
+    };
+    let access = if text.contains("role_access") {
+        ""
+    } else {
+        "\n"
+    };
+    let input = format!("{again}1\n\n\n\n\n{access}y\n");
+    let result = stage(home, &mut Cursor::new(input), &mut out);
     (result, String::from_utf8(out).unwrap())
 }
 
@@ -280,7 +291,7 @@ fn a_no_and_an_unchanged_run_leave_no_receipt() {
     let mut out = Vec::new();
     let no = stage(
         &h.path,
-        &mut Cursor::new("1\n\n\n\nn\n".to_string()),
+        &mut Cursor::new("1\n\n\n\n\n\nn\n".to_string()),
         &mut out,
     );
     assert_eq!(no["state"], json!("declined"), "{no}");
@@ -292,6 +303,12 @@ fn a_no_and_an_unchanged_run_leave_no_receipt() {
     let (again, _) = save(&h.path);
     assert_eq!(again["state"], json!("unchanged"), "{again}");
     assert_eq!(names(&receipts(&h.path)).len(), 1, "no second receipt");
+    // Enter at the keep question writes nothing either.
+    let saved = fs::read_to_string(settings_path(&h.path)).unwrap();
+    let kept = stage(&h.path, &mut Cursor::new("\n".to_string()), &mut Vec::new());
+    assert_eq!(kept["state"], json!("nothing_picked"), "{kept}");
+    assert_eq!(fs::read_to_string(settings_path(&h.path)).unwrap(), saved);
+    assert_eq!(names(&receipts(&h.path)).len(), 1, "no receipt for keep");
 }
 
 #[test]

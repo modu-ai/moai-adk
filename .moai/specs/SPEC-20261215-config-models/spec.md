@@ -71,7 +71,7 @@ approval:
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261215-config-models/`, `src/model_effort_settings.rs`, `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/ops/config.rs`, `tests/role_models_config.rs`, `tests/model_effort_settings.rs`, `tests/model_effort_questions.rs`, `tests/model_defaults_one_table.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_reads_models.rs`, `tests/launcher_retire_role_flags.rs`, `tests/launcher_role_flags.rs`, `tests/omp_launcher_removed.rs`
+- write: `.moai/specs/SPEC-20261215-config-models/`, `src/model_effort_settings.rs`, `src/model_effort_questions.rs`, `src/update_models.rs`, `src/update.rs`, `src/session.rs`, `src/help.rs`, `src/ops/config.rs`, `tests/role_models_config.rs`, `tests/model_effort_settings.rs`, `tests/model_effort_questions.rs`, `tests/model_defaults_one_table.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/launcher_reads_models.rs`, `tests/launcher_retire_role_flags.rs`, `tests/launcher_role_flags.rs`, `tests/omp_launcher_removed.rs`, `tests/launcher_settings_receipt.rs`, `tests/update_command_cli.rs`, `tests/update_first_run_access_cli.rs`, `tests/models_revert_cli.rs`, `tests/participation_cli.rs`, `tests/home_write_cli.rs`
 - 공유 파일(도움말 골든 파일 `tests/fixtures/help/` 등)은 `card line-lease` 로만 써요.
 - read-only: `src/home_write.rs`, `src/key_vault.rs`, `src/ops/models_revert.rs`
 - forbidden: `docs-site/`
