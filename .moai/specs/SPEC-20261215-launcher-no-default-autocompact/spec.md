@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261215-launcher-no-default-autocompact
 title: "역할 실행이 자동 압축 창을 기본으로 넘기지 않아요: 사용자가 --autocompact를 줄 때만"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
+approval:
+  by: user
+  at: 2026-12-15
+  basis: "리더 USER-DECISION 노트 15414와 결정 로그 359행: 사용자가 리더 채팅에서 승인(권장)을 골랐어요. 승인 대상 digest는 리더가 c1109-no-default-autocompact 워크트리에서 moai spec show로 직접 읽은 approval_digest예요. D-1~D-4 그대로, GLM 공통 상수는 남겨요."
+  digest: "sha256:7e80f1157563d6e0793cf753354b6b8227c821eb4182eadd9f7d378ebc274ca8"
 ---
 
 # 역할 실행이 자동 압축 창을 기본으로 넘기지 않아요: 사용자가 --autocompact를 줄 때만
