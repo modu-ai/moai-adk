@@ -38,3 +38,9 @@ none: the refusal text of `card take` and `card add` now also names the cores, t
 1. Expose the machine's cores and load from `heavy_slot`.
 2. Compute the capacity in `wip_limit::read` and cap the limit by it; show it in the refusal and the JSON reading.
 3. Test with injected cores and load.
+
+## Result
+
+- REQ-1 to REQ-5 are met in `src/card/wip_limit.rs` (`capacity`, `Machine`, `read`, the refusal text) with the machine read through `heavy_slot::cores_and_load`.
+- Tests: `cargo test --test card card_wip_limit` (75 passed, 5 of them new: free cores below the fixed limit, capacity never above the fixed limit, no load reading, a named limit, a load spike leaves open cards alone).
+- The limit caps only new takes and adds; the count of open cards is not touched.
