@@ -93,3 +93,25 @@ created: 2026-12-15
 | D-4 | PR 대상은 `main`으로 적고, git-flow 팀은 팀의 통합 브랜치라고 덧붙여요. | 결정 333의 문장이에요. | 문장 하나 수정 |
 | D-5 | 릴리스 한정 문장은 "NeXT-Flow 자체는"으로 한정해요. | 그대로 두면 새 절과 어긋나요. | 문장 되돌리기 |
 | D-6 | `next-flow.md`를 고치는 다른 카드가 먼저 랜딩하면 조인한 뒤 AC-2를 다시 확인해요. 순서는 리더의 랜딩 큐에 맡겨요. | 같은 파일의 겹침이에요. | 순서를 바꿔 지정 |
+
+## Result
+
+대상 커밋은 `9fac50b97a04b4959b3403c23f69a992c7f9589b`이에요.
+
+바뀐 것: 흐름 원문 `skills/moai/references/flows/next-flow.md`, README 네 언어, 문서 사이트의 `concepts/agentic-git-flow`·`index`·`start/quickstart`·`help/glossary` 네 언어예요. NeXT-Flow는 1인 흐름이고 팀은 그 위에 GitHub Flow나 git-flow를 쓴다는 두 층을 적었고, 릴리스 한정 문장은 NeXT-Flow 자체에 대한 말로 한정했어요. 흐름 원문은 상한에 맞추려고 고정되지 않은 문장을 줄였고 지금 8177/8192바이트예요.
+
+- AC-1: met — SPEC의 `awk | grep -cE` 명령 결과 3(감사자의 첫머리 읽기는 남아 있어요)
+- AC-2: met — 구현 에이전트가 실행: AC-2·AC-5·AC-6의 `cargo nextest` 대상 164/164 통과, exit 0
+- AC-3: met — 구현 에이전트 실행 exit 0, 문서 작성 시 `grep -rn 'one product side by side'` 출력 없음(감사자의 용어집 ko·ja·zh 줄 읽기는 남아 있어요)
+- AC-4: met — `moai docs-sync`에 README 문제 없음, README 네 파일에 절 제목이 한 줄씩
+- AC-5: met — AC-2의 nextest 실행(164/164, exit 0)
+- AC-6: met — 절이 있는 문서 페이지 12개, `docs_site_rules`는 AC-2의 nextest 실행에 포함
+- AC-7: met — `moai docs-sync`에 `index`·`quickstart`·`agentic-git-flow` 문제 없음(true)
+- AC-8: met — 구현 에이전트가 실행: `npm --prefix docs-site ci`와 `run build` exit 0(Node 24.22.1, 113쪽)
+- AC-9: 감사자 몫이에요. 아직 확인하지 않았어요.
+
+남은 점과 한계:
+
+- 카드 check는 구현 에이전트가 돌리지 않았고, 부모 세션이 돌려 `allowed: true`를 받았어요.
+- 한국어 페이지는 파일마다의 기존 말투를 그대로 따랐어요.
+- 흐름 원문의 워크트리 제거 항목에서 `.claude/worktrees/` 위치 표기가 빠졌어요. 위치는 "A lane" 절에 남아 있어요.
