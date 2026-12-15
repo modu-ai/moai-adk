@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261215-config-models
 title: "moai keeps a leader and an agent model per tool, and moai config models changes them"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
+approval:
+  by: user
+  at: 2026-12-15
+  basis: "원장 노트 15356(리더 기록, 결정 로그 354): 사용자가 리더 채팅에서 D-2 리더에만 쓰기(기본안 B), D-3·D-4·D-5 기본안 A를 골랐고 그 선택으로 이 SPEC을 승인했어요. 승인 대상 head 는 d93875df7a1f2c39081300ea24662feb7ab22e89 예요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었어요."
+  digest: "sha256:5efb7fff1a679650a2f797e10603d3069d5096763b9953d83922031edfa12d5e"
 ---
 
 # moai keeps a leader and an agent model per tool, and moai config models changes them
@@ -91,6 +96,7 @@ created: 2026-12-15
 ## Interview
 
 - Q1: 설치 뒤에 값을 바꾸는 설정 명령을 둘까요? → A: `moai config models` 추가(권장안). 결정 로그 350.
+- Q2: 평평한 옛 값을 누가 쓰나요, D-3~D-5는 어떻게 할까요? -> A: D-2는 B(리더에만), D-3·D-4·D-5는 기본안 A (원장 노트 15356, 결정 로그 354).
 
 ## Decisions
 
