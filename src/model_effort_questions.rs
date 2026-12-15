@@ -1064,6 +1064,7 @@ mod tests {
     fn assert_skipped(folder: Option<&Path>, home: &Path) {
         let picks = [Pick {
             tool: "glm".into(),
+            role: ROLES[0].into(),
             model: "glm-4".into(),
             effort: "high".into(),
         }];
