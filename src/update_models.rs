@@ -1,9 +1,10 @@
 //! The model stage of `moai update` (SPEC-20261118-update-model-pick, card C-47 slice 3).
 //!
-//! On a person's terminal the stage asks the tool pick and one model and effort
-//! for each picked tool (`model_effort_questions`), shows what would change and writes the choice
-//! as the flat `launcher.models.<tool>` entry to the user launcher settings file through the
-//! digest-bound apply. In every other run
+//! On a person's terminal the stage asks, with a saved model, whether to keep it, and otherwise
+//! the tool pick and one model and effort for the leader and for the agent of each picked tool
+//! (`model_effort_questions`), shows what would change and writes the choice as the
+//! `launcher.models.<tool>.leader` and `.agent` entries to the user launcher settings file through
+//! the digest-bound apply. In every other run
 //! [`report`] lists the model and effort each tool would use. Neither function quotes
 //! saved text: a message names a key path or a fixed reason.
 
@@ -84,9 +85,9 @@ pub fn report(home: &Path) -> Value {
     let mut values = Vec::new();
     let mut role_entries = Vec::new();
     for tool in TOOLS {
-        // `flat_choice` answers only a supported entry; a launch with none saved starts with the
-        // launcher default of its host.
-        let saved = settings::flat_choice(&launcher, tool);
+        // The leader's value: only a supported entry counts; a launch with none saved starts
+        // with the launcher default of its host.
+        let saved = settings::role_choice(&launcher, tool, "leader");
         let source = if saved.is_some() { "saved" } else { "default" };
         let choice = saved.unwrap_or_else(|| settings::launcher_default(host_of(tool)));
         values.push(json!({
@@ -120,6 +121,7 @@ fn changes_json(changes: &[Change]) -> Vec<Value> {
         .map(|c| {
             json!({
                 "tool": c.tool,
+                "role": c.role,
                 "from": c.from.as_ref().map(choice_json),
                 "to": choice_json(&c.to),
             })
@@ -127,7 +129,7 @@ fn changes_json(changes: &[Change]) -> Vec<Value> {
         .collect()
 }
 
-/// A pick that saves what is saved and replaces no old role entry writes nothing.
+/// Picks that save what is saved and split no flat entry write nothing.
 fn unchanged(plan: &Plan) -> bool {
     plan.replaced.is_empty()
         && plan.changes.iter().all(|c| c.from.as_ref() == Some(&c.to))
@@ -145,8 +147,8 @@ fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
         });
         writeln!(
             out,
-            "  {}: {from} -> {} {}",
-            c.tool, c.to.model, c.to.effort
+            "  {} {}: {from} -> {} {}",
+            c.tool, c.role, c.to.model, c.to.effort
         )?;
     }
     if let Some(access) = &plan.access {
@@ -160,7 +162,7 @@ fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
     for path in &plan.replaced {
         writeln!(
             out,
-            "  an older role entry the launcher no longer reads, replaced: {path}"
+            "  the single entry becomes a leader and an agent entry: {path}"
         )?;
     }
     for path in &plan.kept_unsupported {

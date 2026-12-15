@@ -8,8 +8,8 @@
 //! line or saved text. The update command, the commands that expose the plan and the apply, and
 //! the skill step are slice 2b.
 use crate::model_effort_settings::{
-    flat_choice, launch_default_choice, role_entry_paths, supported, unsupported_entries,
-    with_flat_choice, Choice,
+    any_model_saved, default_choice, has_flat_entry, launch_default_choice, role_choice,
+    split_flat_entry, supported, unsupported_entries, with_choice, Choice, ROLES, TOOLS,
 };
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -238,10 +238,69 @@ pub fn read_answer(question: &Question, line: Option<&str>) -> Answer {
     )
 }
 
-/// One pick: the model and effort of a tool (one pick per host, no role).
+/// The value a role question offers first: what a launch of that role takes now (its role entry,
+/// else for the leader the flat entry), else the role's default.
+fn offered(launcher: &Map<String, Value>, tool: &str, role: &str) -> Option<Choice> {
+    role_choice(launcher, tool, role).or_else(|| match role {
+        "leader" => table_default(tool),
+        _ => default_choice(tool, role),
+    })
+}
+
+/// A tool question asked for one role: the role is in the id and the prompt.
+fn for_role(mut question: Question, tool: &str, role: &str) -> Question {
+    let label = tool_label(tool);
+    question.id = question.id.replacen(tool, &format!("{tool}.{role}"), 1);
+    question.prompt = question
+        .prompt
+        .replacen(label, &format!("{label} ({role})"), 1);
+    question
+}
+
+/// Keep the saved model settings or ask the model questions again. The default is keep.
+pub fn keep_question() -> Question {
+    Question {
+        id: "models.keep".into(),
+        prompt: "Keep these model settings, or set them again?".into(),
+        kind: Kind::One,
+        options: vec![
+            option("keep", "Keep them"),
+            option("again", "Set them again"),
+        ],
+        defaults: vec![0],
+    }
+}
+
+/// The leader and agent values of each tool, and the saved entries a launch would refuse.
+fn show_saved<W: Write>(out: &mut W, launcher: &Map<String, Value>) -> io::Result<()> {
+    writeln!(out, "Model settings in use now:")?;
+    for tool in TOOLS {
+        for role in ROLES {
+            let source = match role_choice(launcher, tool, role) {
+                Some(_) => "saved",
+                None => "default",
+            };
+            if let Some(choice) = offered(launcher, tool, role) {
+                writeln!(
+                    out,
+                    "  {tool} {role}: {} {} ({source})",
+                    choice.model, choice.effort
+                )?;
+            }
+        }
+    }
+    // A broken structure is refused by the plan; here there is then nothing to list.
+    for path in unsupported_entries(launcher).unwrap_or_default() {
+        writeln!(out, "  saved but not supported: {path}")?;
+    }
+    Ok(())
+}
+
+/// One pick: the model and effort of a tool and role.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pick {
     pub tool: String,
+    pub role: String,
     pub model: String,
     pub effort: String,
 }
@@ -315,8 +374,9 @@ fn ask<R: BufRead, W: Write>(
     Ok(None)
 }
 
-/// Runs the questions: the tool pick first, then for each picked tool (in option order) one model
-/// and one effort. An empty tool pick asks nothing more.
+/// Runs the questions: with a saved model the current values and keep or set again first (keep
+/// ends with no picks); then the tool pick, then for each picked tool (in option order) one model
+/// and one effort for the leader and for the agent. An empty tool pick asks nothing more.
 pub fn run<R: BufRead, W: Write>(
     input: &mut R,
     out: &mut W,
@@ -326,14 +386,22 @@ pub fn run<R: BufRead, W: Write>(
 }
 
 /// [`run`] where the saved supported choices of the launcher object are the defaults of the
-/// questions: Enter keeps what the person saved, and only an entry nobody saved gets the table
-/// default.
+/// questions: Enter keeps what the person saved, and only an entry nobody saved gets the default
+/// of its role.
 pub fn run_with<R: BufRead, W: Write>(
     input: &mut R,
     out: &mut W,
     installed: &[&str],
     launcher: &Map<String, Value>,
 ) -> io::Result<Outcome> {
+    if any_model_saved(launcher) {
+        show_saved(out, launcher)?;
+        match ask(input, out, &keep_question())? {
+            None => return Ok(Outcome::Cancelled),
+            Some(answer) if answer[0] == "keep" => return Ok(Outcome::Picks(Vec::new())),
+            Some(_) => {}
+        }
+    }
     let Some(tools) = ask(input, out, &tool_question(installed))? else {
         return Ok(Outcome::Cancelled);
     };
@@ -342,25 +410,28 @@ pub fn run_with<R: BufRead, W: Write>(
         .iter()
         .filter(|t| tools.iter().any(|p| p.as_str() == **t))
     {
-        let saved = flat_choice(launcher, tool);
-        let Some(models) = model_question_with(tool, saved.as_ref()) else {
-            continue;
-        };
-        let Some(model) = ask(input, out, &models)? else {
-            return Ok(Outcome::Cancelled);
-        };
-        let model = model[0].clone();
-        let Some(efforts) = effort_question_with(tool, &model, saved.as_ref()) else {
-            continue;
-        };
-        let Some(effort) = ask(input, out, &efforts)? else {
-            return Ok(Outcome::Cancelled);
-        };
-        picks.push(Pick {
-            tool: (*tool).to_string(),
-            model,
-            effort: effort[0].clone(),
-        });
+        for role in ROLES {
+            let first = offered(launcher, tool, role);
+            let Some(models) = model_question_with(tool, first.as_ref()) else {
+                continue;
+            };
+            let Some(model) = ask(input, out, &for_role(models, tool, role))? else {
+                return Ok(Outcome::Cancelled);
+            };
+            let model = model[0].clone();
+            let Some(efforts) = effort_question_with(tool, &model, first.as_ref()) else {
+                continue;
+            };
+            let Some(effort) = ask(input, out, &for_role(efforts, tool, role))? else {
+                return Ok(Outcome::Cancelled);
+            };
+            picks.push(Pick {
+                tool: (*tool).to_string(),
+                role: role.to_string(),
+                model,
+                effort: effort[0].clone(),
+            });
+        }
     }
     Ok(Outcome::Picks(picks))
 }
@@ -369,6 +440,7 @@ pub fn run_with<R: BufRead, W: Write>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
     pub tool: String,
+    pub role: String,
     /// The supported value saved before; `None` when nothing or an unsupported value was saved.
     pub from: Option<Choice>,
     pub to: Choice,
@@ -400,8 +472,8 @@ pub struct Plan {
     pub changes: Vec<Change>,
     /// The permission mode the plan saves, when the plan carries one.
     pub access: Option<AccessChange>,
-    /// Key paths of the saved `leader` and `agent` entries the write replaces (the launcher no
-    /// longer reads them; SPEC-20261124-launcher-retire-role-flags REQ-6).
+    /// Key paths of the flat entries the write turns into `leader` and `agent` entries
+    /// (SPEC-20261215-config-models REQ-12).
     pub replaced: Vec<String>,
     /// Key paths of saved entries outside the support table that the picks leave unchanged.
     pub kept_unsupported: Vec<String>,
@@ -428,12 +500,6 @@ fn canon(value: &Value) -> String {
         }
         other => other.to_string(),
     }
-}
-
-fn targets(tool: &str) -> Vec<&str> {
-    // A pick writes its own tool alone (the earlier OMP pick also set glm; OMP is not a tool
-    // any more, and a saved OMP entry is ignored like a saved Codex entry).
-    vec![tool]
 }
 
 /// Plans the picks on a launcher object. Refuses a structurally broken `launcher.models` and a
@@ -472,37 +538,39 @@ pub fn plan_with_access(
     };
     let mut changes = Vec::new();
     let mut replaced = Vec::new();
-    let mut role_entries = Vec::new();
     for pick in picks {
-        for tool in targets(&pick.tool) {
-            after = with_flat_choice(&after, tool, &pick.model, &pick.effort)?;
-            changes.push(Change {
-                tool: tool.to_string(),
-                from: flat_choice(launcher, tool),
-                to: Choice {
-                    model: pick.model.clone(),
-                    effort: pick.effort.clone(),
-                },
-            });
-            // The write replaces the whole `launcher.models.<tool>` object: its own path and
-            // every path under it, whatever the support table said about them.
-            replaced.push(format!("launcher.models.{tool}"));
-            role_entries.extend(role_entry_paths(launcher, tool));
+        // A pick writes its own tool and role alone; the first pick of a tool with a flat entry
+        // turns that entry into role entries.
+        let flat = format!("launcher.models.{}", pick.tool);
+        if has_flat_entry(&after, &pick.tool) {
+            after = split_flat_entry(&after, &pick.tool)?;
+            replaced.push(flat);
         }
+        after = with_choice(&after, &pick.tool, &pick.role, &pick.model, &pick.effort)?;
+        changes.push(Change {
+            tool: pick.tool.clone(),
+            role: pick.role.clone(),
+            from: role_choice(launcher, &pick.tool, &pick.role),
+            to: Choice {
+                model: pick.model.clone(),
+                effort: pick.effort.clone(),
+            },
+        });
     }
-    let under = |path: &str, tool_path: &String| {
-        path == tool_path
-            || path
-                .strip_prefix(tool_path.as_str())
-                .is_some_and(|r| r.starts_with('.'))
+    // The paths the write settles: each picked role entry and each flat entry it splits.
+    let written = |path: &String| {
+        replaced.contains(path)
+            || picks
+                .iter()
+                .any(|p| *path == format!("launcher.models.{}.{}", p.tool, p.role))
     };
     let kept_unsupported = unsupported
         .into_iter()
-        .filter(|path| !replaced.iter().any(|tool_path| under(path, tool_path)))
+        .filter(|path| !written(path))
         .collect();
-    let mut sorted: Vec<[&str; 3]> = picks
+    let mut sorted: Vec<[&str; 4]> = picks
         .iter()
-        .map(|p| [&*p.tool, &*p.model, &*p.effort])
+        .map(|p| [&*p.tool, &*p.role, &*p.model, &*p.effort])
         .collect();
     sorted.sort_unstable();
     let mut text = format!(
@@ -518,7 +586,7 @@ pub fn plan_with_access(
     Ok(Plan {
         changes,
         access: access_change,
-        replaced: role_entries,
+        replaced,
         kept_unsupported,
         after,
         digest: format!("{:x}", Sha256::digest(text.as_bytes())),

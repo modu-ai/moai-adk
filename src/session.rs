@@ -1064,7 +1064,9 @@ fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'stati
         .as_deref()
         .unwrap_or(if agent_flag { "agent" } else { "leader" });
     let saved = match user_launcher()? {
-        Some(launcher) => crate::model_effort_settings::launch_choice(&launcher, &r.host, role)?,
+        Some(launcher) => {
+            crate::model_effort_settings::launch_choice(&launcher, &r.host, role, launched)?
+        }
         None => None,
     };
     let (choice, note) = match saved {
