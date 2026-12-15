@@ -61,13 +61,13 @@ pub fn capacity(cores: u64, load1: Option<f64>) -> Option<usize> {
     Some(if free >= 1.0 { free as usize } else { 1 })
 }
 
-/// A debug build run by a test with `MOAI_WIP_CAPACITY=off` and no injected machine leaves the
+/// A debug build run by a test with `MOAI_TEST_WIP_CAPACITY=off` and no injected machine leaves the
 /// capacity out, so a test that takes cards does not depend on the load of the machine it runs
 /// on. A release build never reads the variable.
 #[cfg(debug_assertions)]
 fn capacity_off_for_tests() -> bool {
     std::env::var_os("MOAI_TEST_MACHINE").is_none()
-        && std::env::var("MOAI_WIP_CAPACITY").is_ok_and(|v| v == "off")
+        && std::env::var("MOAI_TEST_WIP_CAPACITY").is_ok_and(|v| v == "off")
 }
 
 #[cfg(not(debug_assertions))]
@@ -465,14 +465,20 @@ impl Reading {
                 entry
             })
             .collect();
-        json!({
+        let mut reading = json!({
             "per_lane": self.per_lane, "lanes": self.lanes, "limit": self.limit,
-            "fixed_limit": self.fixed, "capacity": self.capacity,
-            "cores": self.capacity.map(|_| self.machine.cores),
-            "load1": self.capacity.and(self.machine.load1),
             "count": self.count, "at_limit": self.at_limit(), "not_counted": left_out,
             "registry_error": self.registry_error, "unreadable": self.unreadable,
-        })
+        });
+        // The capacity keys come only when a capacity was read, so the answer of a project with a
+        // named limit (and of every test that leaves the capacity out) keeps its bytes.
+        if let Some(capacity) = self.capacity {
+            reading["capacity"] = json!(capacity);
+            reading["fixed_limit"] = json!(self.fixed);
+            reading["cores"] = json!(self.machine.cores);
+            reading["load1"] = json!(self.machine.load1);
+        }
+        reading
     }
 }
 
