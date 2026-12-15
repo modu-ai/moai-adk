@@ -88,6 +88,7 @@ mod card_wait_cli;
 mod card_wip_limit;
 mod card_withdraw_cli;
 mod card_work_cli;
+mod check_selection_floor;
 mod claim_cli;
 mod claim_expired_cli;
 mod claim_link_cli;
