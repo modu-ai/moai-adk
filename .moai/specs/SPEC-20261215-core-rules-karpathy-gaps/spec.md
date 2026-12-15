@@ -27,17 +27,17 @@ created: 2026-12-15
 - REQ-1: The core-rules file shall 규칙 3에, 한 번만 쓰는 추상화나 요청받지 않은 설정·옵션을 만들지 않는다는 문장을 더한다.
 - REQ-2: The core-rules file shall 규칙 4에, 내 변경 때문에 안 쓰이게 된 import·변수·함수는 내가 지우고 전부터 있던 죽은 코드는 지우지 않고 알린다는 문장을 더한다.
 - REQ-3: The core-rules file shall 규칙 5에, 버그 수정은 그 버그를 재현하는 실패 테스트부터 쓴다는 문장을 더한다.
-- REQ-4 (REQ-1, REQ-2, REQ-3): The core-rules file shall 규칙 번호와 기존 문장을 그대로 두고 크기 상한 안에 머문다.
+- REQ-4 (REQ-1, REQ-2, REQ-3): The core-rules file shall 규칙 번호와 기존 문장을 그대로 두고, `tests/core_rules_2876.rs`의 크기 상한을 6400에서 실제로 필요한 만큼(64바이트 단위, 6656)만 올려 그 안에 머문다.
 
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3): 규칙 3·4·5가 각각 새 문장을 담아요 · verify: `git diff 6f2e465418 -- skills/moai/references/internal/core-rules.md`
-- AC-2 (REQ-4): 번호 1~26과 기존 문장이 그대로이고 소스 매니페스트와 스킬 텍스트 테스트가 카드 검사에서 통과해요 · verify: `moai check affected --card 6f2e465418..HEAD`
+- AC-2 (REQ-4): 번호 1~26과 기존 문장이 그대로이고, 상한이 6656으로만 오르며, `core_rules_2876` 테스트와 소스 매니페스트 검사가 카드 검사에서 통과해요 · verify: `moai check affected --card 6f2e465418..HEAD`
 
 ## Scope
 
 - write: `skills/moai/references/internal/core-rules.md`
-- write: `skills/moai/source-manifest.json`
+- write: `tests/core_rules_2876.rs`
 - write: `.moai/specs/SPEC-20261215-core-rules-karpathy-gaps`
 
 ## Plan
@@ -55,6 +55,12 @@ created: 2026-12-15
 ## Decisions
 
 원본 문장은 옮기지 않고 moai의 말로 써요(카드 본문).
+
+상한을 올려야 하는 이유: `core-rules.md`가 이미 6398/6400바이트라 어떤 문장을 더해도 상한을 넘어요. 새 문장 세 개를 가장 짧게 다듬으면 6593바이트고, 상한은 64바이트 단위로 딱 맞게 6656으로 올려요(이전 SPEC들이 올린 방식과 같아요).
+
+다른 길: 기존 문장을 줄여 6400을 지키는 것. 카드가 "기존 문장은 그대로"라고 해서 택하지 않았어요. 테스트를 느슨하게 하는 일이라 사용자가 정해요.
+
+매니페스트(`source-manifest.json`)는 이 파일의 항목이 해시나 크기를 담지 않아서 바꾸지 않아요.
 
 ## Result
 

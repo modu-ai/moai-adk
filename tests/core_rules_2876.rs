@@ -12,8 +12,11 @@ use std::{fs, path::Path};
 /// and to 6016 bytes for the own text of the eleven rules that were history pointers (a rule a
 /// session cannot read in the skill is no rule for a user project, which has no history file),
 /// and to 6400 bytes by SPEC-20261214-lane-tool-only-edits for rule 26 (tracked files are changed
-/// with the host's file tools only, never by shell).
-const CORE_RULES_MAX_BYTES: usize = 6400;
+/// with the host's file tools only, never by shell),
+/// and to 6656 bytes by SPEC-20261215-core-rules-karpathy-gaps for one sentence each in rules 3, 4
+/// and 5 (no single-use abstraction or unrequested option, remove only your own orphans, a bug fix
+/// starts from a reproducing failing test).
+const CORE_RULES_MAX_BYTES: usize = 6656;
 
 fn package(rel: &str) -> String {
     fs::read_to_string(
