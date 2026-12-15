@@ -20,14 +20,15 @@ none: the refusal text of `card take` and `card add` now also names the cores, t
 
 - REQ-1: When the profile names no `work_flow.wip_limit`, the work-in-progress limit shall be the smaller of the fixed limit (2 per live lane) and the capacity, the machine's logical cores minus its 1-minute load average rounded down, at least 1.
 - REQ-2 (REQ-1): IF the load average cannot be read, THEN the limit shall be the fixed limit.
-- REQ-3: When a `work_flow.wip_limit` number is named in the profile, the limit shall be that number per live lane with no capacity applied.
-- REQ-4: When `card take` or `card add` is refused at the limit, the refusal text shall name the cores, the load, the capacity and the fixed limit it read.
-- REQ-5: When the load rises, the limit shall apply only to new takes and adds, and no card already open shall be closed, released or blocked.
+- REQ-3: When a `work_flow.wip_limit` number is named in the profile, the limit shall be that number per live lane with no capacity applied. · failure: none — a number the profile names is read as it is.
+- REQ-4: When `card take` or `card add` is refused at the limit, the refusal text shall name the cores, the load, the capacity and the fixed limit it read. · failure: none — the text is built from values already read.
+- REQ-5: When the load rises, the limit shall apply only to new takes and adds. · failure: none — a limit that is not read leaves the take as it was.
+- REQ-6 (REQ-5): IF a card is already open when the load rises, THEN the card shall stay open, held and unblocked.
 
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3): cores and load injected, the limit is the smaller value, the fixed value without a load reading, and the named number with an explicit profile value · verify: `cargo test --test card capacity`
-- AC-2 (REQ-4, REQ-5): a take refused by the capacity names the values, and a card already held stays held · verify: `cargo test --test card capacity`
+- AC-2 (REQ-4, REQ-5, REQ-6): a take refused by the capacity names the values, and a card already held stays held · verify: `cargo test --test card capacity`
 
 ## Scope
 
