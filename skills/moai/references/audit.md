@@ -33,7 +33,7 @@ The leader never records a verdict for an auditor.
 
 The base is the base the lane's ready note names when the head is the lane's own head, and the tip the head will land on for a merge that joins the tip: `card verdict` accepts only a base that is an ancestor of the head, and an older base puts other cards' commits into the authors' range; a verdict never names a head nobody audited.
 
-The auditing session then adds one `moai card note`. Its first line is the verdict line, `AUDIT <card> (<one-line scope>) head <40-hex> base <40-hex> — verdict: PASS|FAIL`: lowercase hex, the em dash `—` spaced, nothing after the verdict word; any other first line that starts with `AUDIT ` is an unreadable verdict, not a pass. A `tier <N>` in its scope is read. The next line names the auditing session as `Moai-Session: <value>`, the value `moai trailers --spec <SPEC id>` prints. For example:
+The auditing session adds one `moai card note`. Its first line is the verdict line, `AUDIT <card> (<one-line scope>) head <40-hex> base <40-hex> — verdict: PASS|FAIL`: lowercase hex, the em dash `—` spaced, nothing after the verdict word; any other first line starting with `AUDIT ` is an unreadable verdict, not a pass. A `tier <N>` in its scope is read. The next line names the auditing session as `Moai-Session: <value>`, the value `moai trailers --spec <SPEC id>` prints. For example:
 
 ```text
 AUDIT C-12 (repo-scans 4/4, tier 1) head 997af563452bfb36f2ce722a66e9068dae191568 base 9c8a8c51c9c059be389deeaebb19a3e45709b273 — verdict: PASS
@@ -63,7 +63,7 @@ The tier a ready note states never goes below the floor of its changed paths (`s
 2. Which checks the auditor runs, and when a remote run may be cited, follow `internal/check-rules`; the verdict names the run's id, head and conclusion.
 3. A re-audit checks only the listed repairs and classifies anything new by the four kinds.
 4. A Critical or High security finding blocks; only an exception the user approved — finding, severity, reason, scope, approver, expiry — lowers one; a missing or stale scan is unverified, never a pass.
-5. Scratch: one folder per audit, named for it; never touch another's.
+5. Scratch: one folder per audit, named for it; never touch another audit's folder.
 6. Read another head from your own worktree by object id (`git show`, `git diff`, `git merge-tree`); never `cd` or `git -C` into a worktree that is not your own.
 
 ## Side rules
