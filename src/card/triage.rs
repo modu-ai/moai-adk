@@ -339,12 +339,15 @@ fn superseded_by(conn: &Connection, card: &Card, landings: &Landings) -> Result<
         .filter(|id| **id != card.id)
         .map(|id| card_of(conn, *id))
         .collect::<Result<_>>()?;
-    let same_spec = card.spec.as_ref().and_then(|spec| {
-        others
+    let same_spec = match &card.spec {
+        Some(spec) => spec_link::cards_of(conn, spec)
+            .map_err(db)?
             .iter()
-            .find(|other| other.spec.as_ref() == Some(spec))
-            .map(|other| (other.id, vec!["same SPEC"]))
-    });
+            .filter_map(|c| c["card_id"].as_i64())
+            .find(|id| *id != card.id && landings.held.contains_key(id))
+            .map(|id| (id, vec!["same SPEC"])),
+        None => None,
+    };
     let found = same_spec.or_else(|| {
         let listed: Vec<similar::OpenCard> = others
             .iter()

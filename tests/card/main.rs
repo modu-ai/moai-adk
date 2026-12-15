@@ -84,6 +84,7 @@ mod card_take_scope_cli;
 mod card_take_worktree_cli;
 mod card_timeline_cli;
 mod card_times_cli;
+mod card_triage;
 mod card_verdict_cli;
 mod card_wait_cli;
 mod card_wip_limit;
