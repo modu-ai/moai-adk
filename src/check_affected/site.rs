@@ -2,8 +2,10 @@
 //! changes `docs-site/` or an installer script the site serves is checked by building the site the
 //! way its host does (`npm ci`, `npm run build`, the Node major `docs-site/package.json` requires).
 //!
-//! The step is a failure, never a `not_run`, when Node is missing or of another major: a check
-//! that cannot build the site must not read as a PASS for a range that can break it.
+//! When the `node` on PATH is of another major, an installed nvm version of the wanted one is used
+//! (SPEC-20261215-check-affected-site-node24). The step is a failure, never a `not_run`, when
+//! neither gives that major: a check that cannot build the site must not read as a PASS for a
+//! range that can break it.
 
 use super::Step;
 use std::path::Path;
@@ -72,19 +74,51 @@ fn first_number(text: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// When the `node` on PATH is not of the wanted major, puts the `bin` folder of the highest nvm
+/// version of that major first on PATH (SPEC-20261215-check-affected-site-node24 REQ-1). Only
+/// shell builtins, so it needs nothing from the PATH it is about to change.
+const FIND_NVM_NODE: &str = r#"from=
+case "$have" in
+  v$want.*) ;;
+  *)
+    nvm=${NVM_DIR:-${HOME:+$HOME/.nvm}}
+    best= top=-1 last=-1
+    for dir in ${nvm:+"$nvm"/versions/node/v$want.*/bin}; do
+      [ -x "$dir/node" ] && [ -x "$dir/npm" ] || continue
+      rest=${dir%/bin}
+      rest=${rest##*/v$want.}
+      case "$rest" in *[!0-9.]* | .* | *. | *.*.*) continue ;; *.*) ;; *) continue ;; esac
+      minor=${rest%.*} patch=${rest#*.}
+      if [ "$minor" -gt "$top" ] || { [ "$minor" -eq "$top" ] && [ "$patch" -gt "$last" ]; }; then
+        best=$dir top=$minor last=$patch
+      fi
+    done
+    if [ -n "$best" ]; then
+      found=$("$best/node" --version 2>&1)
+      case "$found" in
+        v$want.*) PATH="$best:$PATH"; export PATH; have=$found; from=" (nvm: $best)" ;;
+      esac
+    fi
+    ;;
+esac
+"#;
+
 /// The shell text of the step. Every way it can not build the site ends non-zero with its reason
-/// on stderr (the log): no site folder, no Node, Node of another major, a failing `npm ci` or
-/// `npm run build` (REQ-3, REQ-4). Only the major number, a `u32`, is put into the text.
+/// on stderr (the log): no site folder, no Node of the major on PATH or in nvm, a failing
+/// `npm ci` or `npm run build` (REQ-3, REQ-4). Only the major number, a `u32`, is put into the
+/// text.
 fn script(major: u32) -> String {
     format!(
         r#"cd {FOLDER} || {{ echo "site: {FOLDER}/ is not in this tree" >&2; exit 1; }}
 want={major}
-have=$(node --version 2>&1) || {{ echo "site: Node is not found (docs-site needs Node $want): $have" >&2; exit 1; }}
-case "$have" in
+missing=
+have=$(node --version 2>&1) || missing=$have have=
+{FIND_NVM_NODE}case "$have" in
   v$want.*) ;;
+  '') echo "site: Node is not found (docs-site needs Node $want): $missing" >&2; exit 1 ;;
   *) echo "site: Node $have found, docs-site needs Node $want" >&2; exit 1 ;;
 esac
-echo "site: Node $have, npm ci, npm run build in {FOLDER}/"
+echo "site: Node $have$from, npm ci, npm run build in {FOLDER}/"
 npm ci || exit $?
 npm run build
 "#
@@ -220,21 +254,156 @@ mod tests {
             }
 
             /// Runs the step script as the run does: `sh -c <script>` in the checkout, with only the
-            /// stand-ins on the PATH. Answers the exit code, the stderr text and the npm calls.
+            /// stand-ins on the PATH and no nvm of the host. Answers the exit code, the stderr text
+            /// and the npm calls.
             fn run(&self) -> (i32, String, String) {
-                let out = std::process::Command::new("/bin/sh")
-                    .args(["-c", &script(24)])
+                let (code, _, err, calls) = self.run_with(&[]);
+                (code, err, calls)
+            }
+
+            /// `run`, with extra variables, answering stdout as well.
+            fn run_with(&self, env: &[(&str, &Path)]) -> (i32, String, String, String) {
+                let mut cmd = std::process::Command::new("/bin/sh");
+                cmd.args(["-c", &script(24)])
                     .current_dir(self.root.path())
                     .env("PATH", self.bin.path())
-                    .output()
-                    .expect("sh starts");
+                    .env("HOME", self.root.path())
+                    .env_remove("NVM_DIR");
+                for (key, value) in env {
+                    cmd.env(key, value);
+                }
+                let out = cmd.output().expect("sh starts");
                 let calls =
                     std::fs::read_to_string(self.root.path().join("calls.txt")).unwrap_or_default();
                 (
                     out.status.code().unwrap_or(-1),
+                    String::from_utf8_lossy(&out.stdout).into_owned(),
                     String::from_utf8_lossy(&out.stderr).into_owned(),
                     calls,
                 )
+            }
+        }
+
+        /// A folder of an nvm version under `nvm`, with a `node` and an `npm` that records which
+        /// version ran it.
+        fn nvm_version(nvm: &Path, version: &str, root: &Path) -> std::path::PathBuf {
+            let bin = nvm.join("versions/node").join(version).join("bin");
+            std::fs::create_dir_all(&bin).expect("an nvm version");
+            write_exe(&bin, "node", &format!("echo {version}"));
+            let calls = root.join("calls.txt");
+            write_exe(
+                &bin,
+                "npm",
+                &format!("echo \"{version} $*\" >> \"{}\"", calls.display()),
+            );
+            bin
+        }
+
+        /// SPEC-20261215-check-affected-site-node24 AC-1 (REQ-1, REQ-4): with a PATH `node` of
+        /// another major, or none, the highest nvm version of the major builds, and is logged.
+        #[test]
+        fn a_wrong_or_missing_path_node_takes_the_highest_nvm_version() {
+            for path_node in [Some("v22.14.0"), None] {
+                let world = World::new(path_node, 9, 9);
+                let nvm = tempfile::Builder::new()
+                    .prefix("nvm with space ")
+                    .tempdir()
+                    .expect("an nvm folder");
+                nvm_version(nvm.path(), "v24.2.0", world.root.path());
+                let best = nvm_version(nvm.path(), "v24.10.1", world.root.path());
+                nvm_version(nvm.path(), "v24.9.9", world.root.path());
+                nvm_version(nvm.path(), "v25.0.0", world.root.path());
+                let (code, out, err, calls) = world.run_with(&[("NVM_DIR", nvm.path())]);
+                assert_eq!(code, 0, "{path_node:?}: {err}");
+                assert_eq!(calls, "v24.10.1 ci\nv24.10.1 run build\n");
+                let line = format!("site: Node v24.10.1 (nvm: {})", best.display());
+                assert!(out.contains(&line), "{out}");
+            }
+        }
+
+        /// AC-1 (REQ-1): without `NVM_DIR` the versions are looked for under `$HOME/.nvm`.
+        #[test]
+        fn without_nvm_dir_the_home_nvm_folder_is_used() {
+            let world = World::new(Some("v22.14.0"), 9, 9);
+            let home = tempfile::tempdir().expect("a HOME");
+            nvm_version(&home.path().join(".nvm"), "v24.2.0", world.root.path());
+            let (code, _, err, calls) = world.run_with(&[("HOME", home.path())]);
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(calls, "v24.2.0 ci\nv24.2.0 run build\n");
+        }
+
+        /// AC-2 (REQ-2): a PATH `node` of the major is kept.
+        #[test]
+        fn a_path_node_of_the_major_is_kept() {
+            let world = World::new(Some("v24.1.0"), 0, 0);
+            let nvm = tempfile::tempdir().expect("an nvm folder");
+            nvm_version(nvm.path(), "v24.10.1", world.root.path());
+            let (code, _, err, calls) = world.run_with(&[("NVM_DIR", nvm.path())]);
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(calls, "ci\nrun build\n");
+        }
+
+        /// AC-3 (REQ-3): no usable nvm version of the major fails with the reason and runs no npm.
+        #[test]
+        fn no_usable_nvm_version_fails_and_builds_nothing() {
+            for defect in [
+                "other major",
+                "no npm",
+                "dead node",
+                "lying node",
+                "no folder",
+            ] {
+                let nvm = tempfile::tempdir().expect("an nvm folder");
+                let world = World::new(Some("v22.14.0"), 0, 0);
+                let root = world.root.path();
+                let dir = match defect {
+                    "other major" => {
+                        nvm_version(nvm.path(), "v22.14.0", root);
+                        nvm.path().to_path_buf()
+                    }
+                    "no folder" => nvm.path().join("not-there"),
+                    _ => {
+                        break_version(&nvm_version(nvm.path(), "v24.5.0", root), defect);
+                        nvm.path().to_path_buf()
+                    }
+                };
+                let (code, _, err, calls) = world.run_with(&[("NVM_DIR", &dir)]);
+                assert_eq!(code, 1, "{defect}: {err}");
+                assert!(
+                    err.contains("site: Node v22.14.0 found, docs-site needs Node 24"),
+                    "{defect}: {err}"
+                );
+                assert_eq!(calls, "", "{defect}");
+            }
+        }
+
+        /// AC-3 (REQ-1): a higher version that can not run is passed over for a lower one that can.
+        #[test]
+        fn a_broken_higher_nvm_version_is_passed_over() {
+            for defect in ["no npm", "dead node"] {
+                let nvm = tempfile::tempdir().expect("an nvm folder");
+                let world = World::new(Some("v22.14.0"), 9, 9);
+                nvm_version(nvm.path(), "v24.2.0", world.root.path());
+                break_version(
+                    &nvm_version(nvm.path(), "v24.5.0", world.root.path()),
+                    defect,
+                );
+                let (code, _, err, calls) = world.run_with(&[("NVM_DIR", nvm.path())]);
+                assert_eq!(code, 0, "{defect}: {err}");
+                assert_eq!(calls, "v24.2.0 ci\nv24.2.0 run build\n", "{defect}");
+            }
+        }
+
+        fn break_version(bin: &Path, defect: &str) {
+            match defect {
+                "no npm" => std::fs::remove_file(bin.join("npm")).expect("no npm"),
+                "dead node" => std::fs::set_permissions(
+                    bin.join("node"),
+                    std::fs::Permissions::from_mode(0o644),
+                )
+                .expect("not executable"),
+                "lying node" => write_exe(bin, "node", "echo v22.0.0"),
+                other => panic!("unknown defect {other}"),
             }
         }
 
