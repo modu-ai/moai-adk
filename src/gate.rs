@@ -332,6 +332,15 @@ pub const FLOOR_CLASSES: &[(&str, FloorClass)] = &[
     ("src/scope.rs", FloorClass::Gates),
     ("src/landcore", FloorClass::Gates),
     ("src/check_guard", FloorClass::Gates),
+    // What `check affected` runs and how it judges (SPEC-20261215-check-selection-floor): the
+    // selection and its steps, the rerun and retry, the ledger step, the repository scans, the
+    // command's pick and the nextest profiles.
+    ("src/check_affected", FloorClass::Gates),
+    ("src/check_flaky", FloorClass::Gates),
+    ("src/check_fast", FloorClass::Gates),
+    ("src/repo_scans", FloorClass::Gates),
+    ("src/ops/check.rs", FloorClass::Gates),
+    (".config/nextest.toml", FloorClass::Gates),
     ("src/hook", FloorClass::Secrets),
     ("src/ops/hook", FloorClass::Secrets),
     ("src/go_hooks", FloorClass::Secrets),
