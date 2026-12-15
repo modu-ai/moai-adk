@@ -9,7 +9,7 @@
 #![cfg(unix)]
 
 // check-affected: when-changed src/card/run_record.rs src/card/ci_check.rs src/card/status.rs
-mod common;
+use super::common;
 
 use common::git::git_in;
 use common::home::TempHome;

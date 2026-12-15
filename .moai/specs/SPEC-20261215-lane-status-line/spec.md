@@ -48,13 +48,13 @@ NeXT `7c91c15ad0` 에서 읽은 근거예요. `src/card/orchestrate.rs` 는 호�
 ## Acceptance
 
 - AC-1 (REQ-1, REQ-2, REQ-3): 원장, 등록부, 실행 기록 픽스처로 열한 단계를 하나씩 만들면 각각 그 단계의 한 줄이 나오고, 읽지 못하는 소스는 `unknown` 과 소스 이름을 내요.
-  verify: `cargo test --locked --offline --test card_status_cli stages`
+  verify: `cargo test --locked --offline --test card card_status_cli::stages`
 - AC-2 (REQ-4, REQ-5): 출력이 조용한 살아 있는 프로세스는 `local_test` 예요. 죽음 증명이 다 있으면 `ended`, 하나라도 없으면 `unknown` 이고, 장부 바이트는 그대로예요.
-  verify: `cargo test --locked --offline --test card_status_cli liveness`
+  verify: `cargo test --locked --offline --test card card_status_cli::liveness`
 - AC-3 (REQ-6, REQ-7): 대역 GitHub 에서 `ci-check` 와 랜딩 게이트가 실행 기록을 쓰고 닫아요. 기록을 못 써도 검사 결과는 같아요.
-  verify: `cargo test --locked --offline --test card_status_cli run_records`
+  verify: `cargo test --locked --offline --test card card_status_cli::run_records`
 - AC-4 (REQ-8, REQ-9): 같은 상태를 두 번 읽으면 `--watch` 는 한 번만 찍고, 단계나 차단 사유가 바뀌면 다시 찍어요. 완료, 미착수, CI 대기 전환과 ACK 없는 배차가 줄에 보여요.
-  verify: `cargo test --locked --offline --test card_status_cli watch`
+  verify: `cargo test --locked --offline --test card card_status_cli::watch`
 
 ## Scope
 
@@ -63,7 +63,8 @@ NeXT `7c91c15ad0` 에서 읽은 근거예요. `src/card/orchestrate.rs` 는 호�
 - write: `src/lane_registry.rs`
 - write: `src/main.rs`
 - write: `src/help.rs`
-- write: `tests/card_status_cli.rs`
+- write: `tests/card/card_status_cli.rs`
+- write: `tests/card/main.rs`
 - write: `tests/fixtures`
 - write: `docs-site/src/content/docs`
 

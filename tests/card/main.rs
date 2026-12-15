@@ -75,6 +75,7 @@ mod card_small_cli_gaps_cli;
 mod card_spec_cli;
 mod card_split_cli;
 mod card_stale_cli;
+mod card_status_cli;
 mod card_submit_cli;
 mod card_summary_cli;
 mod card_summary_render;
