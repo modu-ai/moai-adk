@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261215-card-size-cap
 title: "카드 크기 상한 알림"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-15
+approval: {by: user, at: 2026-12-15, basis: "승인 (권장), 리더 노트 15420, 결정 로그 362", digest: "sha256:298e3ef7d49d3e9d9fc102f563bdfb393192d3683484042e4c5fc17fad182dd9"}
 ---
 
 # 카드 크기 상한 알림
@@ -37,6 +38,7 @@ created: 2026-12-15
 - write: `src/card/size_cap.rs`
 - write: `src/card/mod.rs`
 - write: `src/profile.rs`
+- write: `src/gate.rs`
 
 ## Plan
 
@@ -44,3 +46,7 @@ created: 2026-12-15
 2. `src/profile.rs`: the `card_size_cap` key and its check (shared file, through `card line-lease`).
 3. `src/card/submit.rs`: read the cap, count, add the `size:` and `size-warning:` lines and the `warnings` entry.
 4. Tests for the three acceptance lines.
+
+## Interview
+
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인(권장, 2026-12-15, 사용자. 리더 노트 15420, 결정 로그 362).
