@@ -109,9 +109,9 @@ fn landings(project: &Path, conn: &Connection, proposals: &[Value]) -> Result<La
         recorded.insert(card_id, head);
     }
     for card_id in proposals.iter().filter_map(|p| p["card_id"].as_i64()) {
-        if !recorded.contains_key(&card_id) {
+        if let std::collections::btree_map::Entry::Vacant(slot) = recorded.entry(card_id) {
             if let Some(head) = wip_limit::passed_head(conn, card_id)? {
-                recorded.insert(card_id, head);
+                slot.insert(head);
             }
         }
     }
