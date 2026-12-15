@@ -460,6 +460,105 @@ pub fn revert(home: &Path, receipt_id: &str, permission: &str) -> Result<Value, 
     }))
 }
 
+/// The values `moai config models` prints: each tool's leader and agent model and effort with
+/// the source, `saved_role` (its own entry), `saved_flat` (the flat entry, which serves the
+/// leader only, D-2 B) or `default`. Nothing is written.
+fn models_shown(home: &Path) -> Result<Value, String> {
+    let launcher = questions::read_launcher(&settings_path(home))?;
+    let unsupported = settings::unsupported_entries(&launcher)?;
+    let mut values = Vec::new();
+    for tool in TOOLS {
+        for role in settings::ROLES {
+            let (choice, source) = if let Some(c) = settings::saved_choice(&launcher, tool, role) {
+                (Some(c), "saved_role")
+            } else if let Some(c) =
+                settings::flat_choice(&launcher, tool).filter(|_| role == "leader")
+            {
+                (Some(c), "saved_flat")
+            } else {
+                (settings::default_choice(tool, role), "default")
+            };
+            let choice = choice.ok_or("no default for a supported tool and role")?;
+            values.push(json!({
+                "tool": tool,
+                "role": role,
+                "model": choice.model,
+                "effort": choice.effort,
+                "source": source,
+            }));
+        }
+    }
+    Ok(json!({"state": "ok", "values": values, "unsupported": unsupported}))
+}
+
+/// One `<model>:<effort>` argument as a pick; the support table judges the pair in the plan.
+fn pick_of(tool: &str, role: &str, text: &str) -> Result<questions::Pick, String> {
+    match text.rsplit_once(':') {
+        Some((model, effort)) if !model.is_empty() && !effort.is_empty() => Ok(questions::Pick {
+            tool: tool.to_string(),
+            role: role.to_string(),
+            model: model.to_string(),
+            effort: effort.to_string(),
+        }),
+        _ => Err(format!("--{role} must be <model>:<effort>")),
+    }
+}
+
+/// `moai config models` (SPEC-20261215-config-models REQ-9 to REQ-11). No option: the values
+/// ([`models_shown`]). `--tool` with `--leader` and/or `--agent`: the named role entries are
+/// saved at once through the plan, receipt and digest apply of `moai update` (a flat entry moves
+/// as the update does; a role not named keeps its value) and the before and after values and the
+/// receipt id are returned. `--ask`: the questions of `moai update`, on a terminal only. Anything
+/// the table does not support, a malformed value or `--ask` without a terminal is refused before
+/// any write.
+pub fn config_models(
+    home: &Path,
+    tool: Option<&str>,
+    leader: Option<&str>,
+    agent: Option<&str>,
+    ask: bool,
+) -> Result<Value, String> {
+    if ask {
+        if tool.is_some() || leader.is_some() || agent.is_some() {
+            return Err("--ask takes no other option".into());
+        }
+        if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+            return Err("--ask needs a terminal".into());
+        }
+        let stdin = std::io::stdin();
+        return Ok(stage(home, &mut stdin.lock(), &mut std::io::stderr()));
+    }
+    if tool.is_none() && leader.is_none() && agent.is_none() {
+        return models_shown(home);
+    }
+    let tool = tool.ok_or("--leader and --agent need --tool")?;
+    if !TOOLS.contains(&tool) {
+        return Err(format!("--tool must be one of: {}", TOOLS.join(", ")));
+    }
+    let mut picks = Vec::new();
+    if let Some(text) = leader {
+        picks.push(pick_of(tool, "leader", text)?);
+    }
+    if let Some(text) = agent {
+        picks.push(pick_of(tool, "agent", text)?);
+    }
+    if picks.is_empty() {
+        return Err("--tool needs --leader or --agent (or --ask)".into());
+    }
+    crate::home_write::check(home)?;
+    let path = settings_path(home);
+    let plan = questions::plan_file(&path, &picks)?;
+    if unchanged(&plan) {
+        return Ok(json!({"state": "unchanged", "unsupported": plan.kept_unsupported}));
+    }
+    let done = save(home, &path, &picks, &plan);
+    if done["state"] == "applied" {
+        Ok(done)
+    } else {
+        Err(done.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

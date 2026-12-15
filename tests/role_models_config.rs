@@ -418,3 +418,143 @@ fn a_broken_role_entry_refuses_the_launch_by_key_path() {
         }
     }
 }
+
+// SPEC-20261215-config-models (AC-8 to AC-10): `moai config models`.
+
+impl Fixture {
+    /// `moai config models <args>` with the synthetic HOME and no stdin.
+    fn config_models(&self, args: &[&str]) -> (Output, Value) {
+        let out = Command::new(common::MOAI_BIN)
+            .args(["config", "models"])
+            .args(args)
+            .current_dir(self.project.path())
+            .env("HOME", self.home.path())
+            .env("USERPROFILE", self.home.path())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let json = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out, json)
+    }
+}
+
+/// The row of the printed values for a tool and role.
+fn row(shown: &Value, tool: &str, role: &str) -> Value {
+    shown["result"]["values"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no values: {shown}"))
+        .iter()
+        .find(|r| r["tool"] == tool && r["role"] == role)
+        .unwrap_or_else(|| panic!("no row {tool} {role}: {shown}"))
+        .clone()
+}
+
+const ROLES_ONLY: &str = r#"{"other":1,"launcher":{"models":{
+  "claude":{"leader":{"model":"claude-opus-5-5","effort":"xhigh"},
+            "agent":{"model":"claude-sonnet-5-5","effort":"high"}}}}}"#;
+
+#[test]
+fn config_models_shows_values_and_writes_nothing() {
+    let f = Fixture::new();
+    // No file: the defaults, and no file afterwards.
+    let (out, shown) = f.config_models(&[]);
+    assert!(out.status.success(), "{shown}");
+    for (tool, role, model, effort) in DEFAULTS {
+        let r = row(&shown, tool, role);
+        assert_eq!(
+            (&r["model"], &r["effort"]),
+            (&Value::from(model), &Value::from(effort))
+        );
+        assert_eq!(r["source"], "default", "{r}");
+    }
+    assert!(f.text().is_none(), "the file was created");
+    // Role entries and a flat entry, each with its source; the file stays byte for byte.
+    f.config(
+        r#"{"launcher":{"models":{
+      "claude":{"leader":{"model":"claude-opus-5-5","effort":"xhigh"}},
+      "glm":{"model":"zai/glm-5.3","effort":"low"}}}}"#,
+    );
+    let before = f.text();
+    let (out, shown) = f.config_models(&[]);
+    assert!(out.status.success(), "{shown}");
+    assert_eq!(row(&shown, "claude", "leader")["source"], "saved_role");
+    assert_eq!(row(&shown, "claude", "leader")["effort"], "xhigh");
+    assert_eq!(row(&shown, "claude", "agent")["source"], "default");
+    assert_eq!(row(&shown, "glm", "leader")["source"], "saved_flat");
+    assert_eq!(row(&shown, "glm", "leader")["model"], "zai/glm-5.3");
+    assert_eq!(row(&shown, "glm", "agent")["source"], "default");
+    assert_eq!(f.text(), before);
+}
+
+#[test]
+fn config_models_sets_one_role_and_keeps_the_other() {
+    let f = Fixture::new();
+    f.config(ROLES_ONLY);
+    let (out, saved) = f.config_models(&["--tool", "claude", "--agent", "claude-fable-5-2:max"]);
+    assert!(
+        out.status.success(),
+        "{saved} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let models = f.models();
+    assert_eq!(
+        models["claude"]["leader"],
+        entry("claude-opus-5-5", "xhigh")
+    );
+    assert_eq!(models["claude"]["agent"], entry("claude-fable-5-2", "max"));
+    let root: Value = serde_json::from_str(&f.text().unwrap()).unwrap();
+    assert_eq!(root["other"], 1);
+    // The before and after values and the receipt are printed; the receipt reverts the save.
+    let change = &saved["result"]["changes"][0];
+    assert_eq!(change["role"], "agent");
+    assert_eq!(change["from"], entry("claude-sonnet-5-5", "high"));
+    assert_eq!(change["to"], entry("claude-fable-5-2", "max"));
+    let id = saved["result"]["receipt"].as_str().unwrap();
+    let done = moai_cli::update_models::revert(f.home.path(), id, "user-request:test").unwrap();
+    assert_eq!(done["state"], "reverted", "{done}");
+    assert_eq!(f.text().as_deref(), Some(ROLES_ONLY));
+    // A flat entry moves per D-2 B: the leader keeps the old value, the agent is the one set.
+    f.config(FLAT_FILE);
+    let (out, saved) = f.config_models(&["--tool", "glm", "--agent", "zai/glm-5.3-flash:max"]);
+    assert!(out.status.success(), "{saved}");
+    assert_eq!(
+        f.models()["glm"],
+        serde_json::json!({
+            "leader": entry("zai/glm-5.3", "low"),
+            "agent": entry("zai/glm-5.3-flash", "max"),
+        })
+    );
+    assert_eq!(f.models()["claude"]["model"], "claude-fable-5-2");
+}
+
+#[test]
+fn config_models_refuses_without_writing() {
+    let f = Fixture::new();
+    f.config(ROLES_ONLY);
+    let before = f.text();
+    let cases: [&[&str]; 8] = [
+        &["--tool", "codex", "--agent", "claude-fable-5-2:max"],
+        &["--tool", "claude", "--agent", "no-such-model:max"],
+        &[
+            "--tool",
+            "claude",
+            "--agent",
+            "claude-fable-5-2:no-such-effort",
+        ],
+        &["--tool", "claude", "--agent", "claude-fable-5-2"],
+        &["--tool", "claude", "--agent", ":max"],
+        &["--agent", "claude-fable-5-2:max"],
+        &["--tool", "claude"],
+        &["--tool", "claude", "--ask"],
+    ];
+    for args in cases {
+        let (out, shown) = f.config_models(args);
+        assert!(!out.status.success(), "{args:?} succeeded: {shown}");
+        assert_eq!(f.text(), before, "{args:?} changed the file");
+    }
+    let (out, _) = f.config_models(&["--ask"]);
+    assert!(!out.status.success());
+    assert_eq!(f.text(), before);
+}
