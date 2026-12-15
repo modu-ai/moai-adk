@@ -8,7 +8,9 @@
 //! network and the real remote are never used.
 #![cfg(unix)]
 
-// check-affected: when-changed src/card/run_record.rs src/card/ci_check.rs src/card/status.rs
+// check-affected: when-changed src/card/run_record.rs
+// check-affected: when-changed src/card/ci_check.rs
+// check-affected: when-changed src/card/status.rs
 use super::common;
 
 use common::git::git_in;
