@@ -50,3 +50,9 @@ approval: {by: user, at: 2026-12-15, basis: "승인 (권장), 리더 노트 1542
 ## Interview
 
 - Q1: 이 SPEC 1판을 승인할까요? → A: 승인(권장, 2026-12-15, 사용자. 리더 노트 15420, 결정 로그 362).
+
+## Result
+
+- 구현: `src/card/size_cap.rs`(줄 수 세기·경고 문구), `src/card/submit.rs`(READY 노트의 `size:`·`size-warning:` 줄과 결과의 `warnings`), `src/profile.rs`의 `work_flow.card_size_cap`(기본 300, 0은 거절), `src/gate.rs`의 OFF 목록 한 줄.
+- 확인: `cargo test --lib -- card::submit::tests card::size_cap profile::tests::card_size_cap gate::tests` 64건 통과(`size_line`, `size_warning_boundary`, `card_size_cap` 포함). 실제 저장소 대상의 `card submit` 실행은 이 제출이 처음이에요.
+- 남은 것: 없음. 상한은 알림만 하고 제출을 막지 않아요.
