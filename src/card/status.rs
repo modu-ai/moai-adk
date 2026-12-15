@@ -439,9 +439,7 @@ fn holder_facts(project: &Path, holder: &str, now: i64) -> Result<Stage, String>
     };
     match lane_registry::liveness_of_session(project, holder).0 {
         Liveness::Alive => Ok(Stage::Running),
-        Liveness::Unknown
-            if lane_registry::running_entry_of_session(project, holder, now).is_some() =>
-        {
+        _ if lane_registry::running_entry_of_session(project, holder, now).is_some() => {
             Ok(Stage::Running)
         }
         _ => Err(format!("holder liveness ({why})")),
