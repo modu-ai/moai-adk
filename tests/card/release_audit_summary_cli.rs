@@ -1760,3 +1760,59 @@ fn the_comment_the_command_prints_is_what_audit_gate_reads() {
         "an older head's text: {stale}"
     );
 }
+
+/// SPEC-20261215-release-audit-fork-base AC-1 (REQ-1, REQ-3): main merged back into the head as a
+/// second parent leaves the merge base off the head's first-parent line. The chain then starts at
+/// the fork, keeps every landing (also those before the merge) and names `fork=` after `base=`.
+#[test]
+fn a_main_merged_back_as_second_parent_keeps_every_landing() {
+    let w = World::new();
+    let fork = w.head();
+    git(&w.project, &["switch", "-q", "-c", "release-main"]);
+    let base = w.commit("a commit on main only", Some(S_AUTH));
+    git(&w.project, &["switch", "-q", "main"]);
+    let c1 = w.commit("landed before the merge", Some(S_AUTH));
+    w.passed(&c1, S_REV);
+    let c2 = w.commit("landed before the merge too", Some(S_AUTH));
+    w.passed(&c2, S_REV);
+    git(
+        &w.project,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge main back",
+            "release-main",
+        ],
+    );
+    let back = w.head();
+    w.passed(&back, S_REV);
+    let c3 = w.commit("landed after the merge", Some(S_AUTH));
+    w.passed(&c3, S_REV);
+
+    let plan = w.plan(&base, &c3);
+    let s = read(&plan);
+    let shas: Vec<&str> = s.lines.iter().map(|l| l.sha.as_str()).collect();
+    assert_eq!(shas, w.first_parent(&base, &c3));
+    assert_eq!(shas, [&c1, &c2, &back, &c3]);
+    assert_eq!(s.lines[0].parent, fork[..12]);
+    let text = plan["text"].as_str().unwrap();
+    let header = text.lines().next().unwrap();
+    assert!(
+        header.starts_with(&format!(
+            "RELEASE-AUDIT-SUMMARY head={c3} base={base} fork={fork} landings=4"
+        )),
+        "{header}"
+    );
+
+    let input: audit_gate::Input = serde_json::from_value(json!({
+        "schema_version": 1, "pr": 9, "head": c3, "body": "audit-tier: 2\n\nbody",
+        "comments": [{"id": 31, "body": text, "author_association": "MEMBER"}],
+        "release_base": base, "release_forks": [fork],
+    }))
+    .unwrap();
+    let decided = audit_gate::decide(&input);
+    assert_eq!(decided["state"], "pass", "{decided}");
+    assert_eq!(decided["rule"], "release-summary", "{decided}");
+}

@@ -1237,6 +1237,7 @@ fn gate_input(files: &[&str], registry: Option<(Option<&str>, Option<&str>)>) ->
             new: new.map(String::from),
         }),
         release_base: None,
+        release_forks: Vec::new(),
     }
 }
 

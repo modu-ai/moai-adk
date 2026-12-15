@@ -47,6 +47,7 @@ none: 명령의 인자와 사용법은 그대로이고, 요약 첫 줄에 필요
 - write: `src/audit_gate.rs`
 - write: `tests/card/release_audit_summary_cli.rs`
 - write: `tests/audit_gate_cli.rs`
+- write: `tests/gate_registry_tier.rs`
 
 `.github/workflows/audit-gate.yml` 은 고치지 않아요: 판정은 `moai audit-gate` 바이너리 안에 있어요.
 
@@ -60,3 +61,10 @@ none: 명령의 인자와 사용법은 그대로이고, 요약 첫 줄에 필요
 
 - 게이트는 PR base 커밋(main)으로 빌드돼요. 이 변경이 main 에 들어가기 전의 릴리스 PR 은 옛 게이트가 `fork=` 를 읽지 못해요. 지금 `origin/main`(198345e789 의 병합)의 merge base 는 NeXT first-parent 줄 위에 있어 v4.2651.1 은 영향이 없어요(2026-12-15 확인). main 을 다시 NeXT 에 합치기 전에 이 변경이 main 에 들어가야 해요.
 - 게이트 완전성: `fork` 가 merge base 의 조상이면 fork 아래의 first-parent 커밋은 이미 main 에 있어요. 조상 검사가 느슨해지면 랜딩이 빠지므로 AC-3 이 조상이 아닌 `fork` 를 반드시 거절해요.
+
+## Result
+
+- 변경: `src/release_audit_summary.rs`(헤더 `fork=`, 파서·체인 검사, `chain_start` 가 첫 부모를 fork 로 받아 `base` 의 조상인지와 `base` 가 head 의 조상인지 확인, part 1 의 `from` 이 fork), `src/audit_gate.rs`(`Input::release_forks`, 요약의 fork 마다 compare `{merge_base}...{fork}` 를 한 번 읽어 `behind`/`identical` 만 받음, 아니면 `summary-fork` 로 `missing`, 세트의 모든 파트가 같은 fork 를 가져야 함), 네 테스트 파일.
+- `fork` 가 `base` 와 같으면 헤더에 쓰지 않아서 옛 요약의 출력과 판정은 바이트까지 그대로예요(REQ-7).
+- guard 뮤턴트 다섯 개를 하나씩 넣어 모두 해당 테스트가 깨지는 것을 확인했고 원복했어요(로그 `target/c1058/m1.log`, `m2b.log`, `m3.log`, `m4.log`, `m5.log`).
+- 남은 일: 이 변경이 main 에 들어가야 main 을 NeXT 에 다시 합친 뒤의 릴리스 PR 을 게이트가 읽어요(Notes).
