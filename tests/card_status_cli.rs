@@ -1,23 +1,29 @@
-//! `moai card status` and what it reads (SPEC-20261215-lane-status-line). This slice holds the
-//! run records of `card ci-check` (AC-3); the landing gate's record is pinned by the unit tests
-//! of `src/card/land/ci_gate.rs`, where the recorded transport is reachable.
+//! `moai card status` and what it reads (SPEC-20261215-lane-status-line): the stages (AC-1),
+//! liveness (AC-2), `--watch` (AC-4) and the run records of `card ci-check` (AC-3). The landing
+//! gate's record is pinned by the unit tests of `src/card/land/ci_gate.rs`, where the recorded
+//! transport is reachable.
 //!
 //! A throwaway HOME, a throwaway repository, a local bare repository standing in for GitHub (a
 //! git wrapper maps the github.com address to it) and a stand-in `gh`. The real HOME, the
 //! network and the real remote are never used.
 #![cfg(unix)]
 
-// check-affected: when-changed src/card/run_record.rs src/card/ci_check.rs
+// check-affected: when-changed src/card/run_record.rs src/card/ci_check.rs src/card/status.rs
 mod common;
 
 use common::git::git_in;
 use common::home::TempHome;
+use moai_cli::card::status::{self, Facts, Line, Shown, Stage};
 use moai_cli::ledger;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 const SESSION: &str = "00000001-0000-4000-8000-000000000001";
 const GITHUB: &str = "https://github.com/o/r.git";
@@ -179,6 +185,308 @@ impl World {
     fn records(&self) -> PathBuf {
         self.home.path().join(".moai/projects/demo/run-records")
     }
+}
+
+impl World {
+    /// The lines `card status` prints, as their JSON rows.
+    fn status(&self) -> Vec<Value> {
+        let out = self.run(&[
+            "card",
+            "status",
+            "--project",
+            self.project.to_str().unwrap(),
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        let answer: Value = serde_json::from_slice(&out.stdout).unwrap();
+        answer["result"]["lines"].as_array().unwrap().clone()
+    }
+
+    fn line_of(&self, card: &str) -> Value {
+        let lines = self.status();
+        lines
+            .iter()
+            .find(|l| l["card"] == card)
+            .unwrap_or_else(|| panic!("no line for {card}: {lines:?}"))
+            .clone()
+    }
+
+    fn note(&self, card: &str, by: &str, body: &str) {
+        let mut cmd = self.home.command(&[
+            "card",
+            "note",
+            card,
+            "--kind",
+            "report",
+            "--by",
+            by,
+            "--project",
+            self.project.to_str().unwrap(),
+        ]);
+        cmd.current_dir(&self.project)
+            .env("CLAUDE_CODE_SESSION_ID", SESSION)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().expect("run moai");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    }
+
+    /// Every file of the project's home state but the SQLite side files, with its bytes.
+    fn state_bytes(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![self.home.path().join(".moai/projects/demo")];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if !path.to_string_lossy().ends_with("-shm")
+                    && !path.to_string_lossy().ends_with("-wal")
+                {
+                    found.insert(path.clone(), fs::read(path).unwrap());
+                }
+            }
+        }
+        found
+    }
+}
+
+fn row(stage: Stage, facts: impl FnOnce(&mut Facts)) {
+    let mut given = Facts::default();
+    facts(&mut given);
+    assert_eq!(status::stage(&given), stage, "{given:?}");
+}
+
+#[test]
+fn stages_each_of_the_eleven_has_its_evidence() {
+    row(Stage::Done, |f| f.done = true);
+    row(Stage::Blocked, |f| f.blocked = true);
+    row(Stage::Ci, |f| f.ci = true);
+    row(Stage::LocalTest, |f| f.local_test = true);
+    row(Stage::MergeWait, |f| f.merge_wait = true);
+    row(Stage::ReviewWait, |f| f.review_wait = true);
+    row(Stage::Running, |f| f.running = true);
+    row(Stage::Ended, |f| f.ended = true);
+    row(Stage::NotStarted, |f| f.not_started = true);
+    row(Stage::Idle, |f| f.idle = true);
+    row(Stage::Unknown, |_| {});
+}
+
+#[test]
+fn stages_follow_the_precedence_and_an_unread_source_is_unknown() {
+    row(Stage::Done, |f| {
+        f.done = true;
+        f.blocked = true;
+    });
+    row(Stage::Blocked, |f| {
+        f.blocked = true;
+        f.ci = true;
+    });
+    row(Stage::Ci, |f| {
+        f.ci = true;
+        f.local_test = true;
+    });
+    row(Stage::LocalTest, |f| {
+        f.local_test = true;
+        f.merge_wait = true;
+    });
+    row(Stage::MergeWait, |f| {
+        f.merge_wait = true;
+        f.review_wait = true;
+    });
+    row(Stage::NotStarted, |f| {
+        f.not_started = true;
+        f.idle = true;
+    });
+    row(Stage::Unknown, |f| {
+        f.idle = true;
+        f.unreadable = vec!["run records".to_string()];
+    });
+}
+
+#[test]
+fn stages_of_a_real_ledger_from_running_to_review_wait() {
+    let w = World::new();
+    let line = w.line_of("C-1");
+    assert_eq!(line["lane"], "agent-test", "{line}");
+    assert_eq!(line["stage"], "running", "{line}");
+    assert_eq!(line["next_action"], "submit", "{line}");
+
+    w.note("C-1", SESSION, "LANE-BLOCKED kind=decision C-1 which way");
+    let line = w.line_of("C-1");
+    assert_eq!(line["stage"], "blocked", "{line}");
+    assert!(
+        line["wait_reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("LANE-BLOCKED"),
+        "{line}"
+    );
+    w.note("C-1", "leader", "go left");
+
+    w.ok_card(&["review", "C-1", "--generation", "1"]);
+    let line = w.line_of("C-1");
+    assert_eq!(line["stage"], "review_wait", "{line}");
+}
+
+#[test]
+fn stages_of_an_unread_source_name_it_and_exit_zero() {
+    let w = World::new();
+    fs::write(w.records(), "in the way\n").unwrap();
+    let line = w.line_of("C-1");
+    assert_eq!(line["stage"], "unknown", "{line}");
+    assert_eq!(line["unreadable"], serde_json::json!(["run records"]));
+}
+
+#[test]
+fn liveness_a_quiet_live_slot_holder_is_local_test_and_nothing_is_written() {
+    let w = World::new();
+    let stop = w.project.join("stop-holder");
+    let script = format!("while [ ! -f '{}' ]; do sleep 0.1; done", stop.display());
+    let mut cmd = w.home.command(&[
+        "heavy-slot-acquire",
+        "--name",
+        "agent-test",
+        "--max",
+        "1",
+        "--",
+        "sh",
+        "-c",
+        &script,
+    ]);
+    let mut holder = cmd
+        .current_dir(&w.project)
+        .env("CLAUDE_CODE_SESSION_ID", SESSION)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run moai");
+    let started = Instant::now();
+    let mut line = w.line_of("C-1");
+    while line["stage"] != "local_test" && started.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(200));
+        line = w.line_of("C-1");
+    }
+    let before = w.state_bytes();
+    let again = w.line_of("C-1");
+    let after = w.state_bytes();
+    fs::write(&stop, "").unwrap();
+    holder.wait().unwrap();
+    assert_eq!(line["stage"], "local_test", "{line}");
+    assert_eq!(again["stage"], "local_test", "{again}");
+    assert!(before == after, "card status changed the ledger state");
+}
+
+#[test]
+fn liveness_ended_needs_the_proof_and_a_missing_part_is_unknown() {
+    row(Stage::Ended, |f| f.ended = true);
+    row(Stage::Unknown, |f| {
+        f.unreadable = vec!["holder liveness".to_string()];
+    });
+}
+
+fn shown_line(stage: Stage, card: &str, reason: Option<&str>) -> Line {
+    Line {
+        lane: "agent-test".to_string(),
+        card: card.to_string(),
+        stage,
+        in_stage_secs: Some(1),
+        activity_secs: Some(1),
+        wait_reason: reason.map(str::to_string),
+        link: None,
+        unacknowledged: false,
+        unreadable: Vec::new(),
+    }
+}
+
+#[test]
+fn watch_prints_a_line_only_when_stage_reason_or_card_changes() {
+    let mut shown = Shown::default();
+    let running = [shown_line(Stage::Running, "C-1", None)];
+    assert_eq!(shown.changed(&running).len(), 1);
+    let mut later = running.clone();
+    later[0].in_stage_secs = Some(90);
+    assert_eq!(shown.changed(&later).len(), 0, "time alone prints nothing");
+    let waiting = [shown_line(Stage::Ci, "C-1", Some("remote run ci-check"))];
+    assert_eq!(shown.changed(&waiting).len(), 1);
+    let blocked = [shown_line(Stage::Blocked, "C-1", Some("LANE-BLOCKED a"))];
+    assert_eq!(shown.changed(&blocked).len(), 1);
+    let other = [shown_line(Stage::Blocked, "C-1", Some("LANE-BLOCKED b"))];
+    assert_eq!(shown.changed(&other).len(), 1);
+    let mut unread = other.clone();
+    unread[0].unreadable = vec!["ledger".to_string()];
+    unread[0].card = "-".to_string();
+    assert_eq!(shown.changed(&unread).len(), 0);
+    assert_eq!(
+        shown.changed(&other).len(),
+        0,
+        "a failed poll forgets nothing"
+    );
+    let done = [shown_line(Stage::Done, "C-1", None)];
+    assert_eq!(shown.changed(&done).len(), 1);
+    let next = [shown_line(Stage::NotStarted, "C-2", Some("not taken"))];
+    assert_eq!(shown.changed(&next).len(), 1);
+    assert_eq!(shown.changed(&done).len(), 1, "back on a card prints again");
+}
+
+#[test]
+fn watch_shows_a_dispatch_nobody_acknowledged() {
+    let w = World::new();
+    w.ok_card(&["add", "--title", "u", "--body", "b", "--ac", "c"]);
+    w.ok_card(&["ready", "C-2"]);
+    assert!(w.status().iter().all(|l| l["card"] != "C-2"));
+    w.note("C-2", "leader", "DISPATCH C-2 ready");
+    let line = w.line_of("C-2");
+    assert_eq!(line["stage"], "not_started", "{line}");
+    assert_eq!(line["dispatch_unacknowledged"], true, "{line}");
+}
+
+#[test]
+fn watch_command_prints_again_only_after_a_change() {
+    let w = World::new();
+    let mut cmd = w.home.command(&[
+        "card",
+        "status",
+        "--watch",
+        "--every",
+        "1",
+        "--project",
+        w.project.to_str().unwrap(),
+    ]);
+    let mut child = cmd
+        .current_dir(&w.project)
+        .env("CLAUDE_CODE_SESSION_ID", SESSION)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("run moai");
+    let (send, lines) = mpsc::channel();
+    let out = BufReader::new(child.stdout.take().unwrap());
+    std::thread::spawn(move || {
+        for line in out.lines().map_while(Result::ok) {
+            let _ = send.send(line);
+        }
+    });
+    let wait = Duration::from_secs(60);
+    let first = lines.recv_timeout(wait).expect("a first line");
+    let quiet = lines.recv_timeout(Duration::from_secs(3));
+    w.note("C-1", SESSION, "LANE-BLOCKED kind=decision C-1 which way");
+    let second = lines.recv_timeout(wait);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(first.contains("C-1 running"), "{first}");
+    assert!(quiet.is_err(), "printed twice: {quiet:?}");
+    let second = second.expect("a line after the block");
+    assert!(second.contains("C-1 blocked"), "{second}");
 }
 
 #[test]

@@ -3069,7 +3069,7 @@ mod sys {
             let Some(file) = self.file.as_mut() else {
                 return;
             };
-            let record = slot_record(
+            let mut record = slot_record(
                 name,
                 command,
                 self.slot,
@@ -3077,6 +3077,15 @@ mod sys {
                 self.kind,
                 self.project.as_deref(),
             );
+            // The card of the checkout the holder runs in, when the ledger names one, so that
+            // `card status` can link a run whose name is no lane (SPEC-20261215-lane-status-line
+            // REQ-4). A record without it is read as before.
+            if let Some(rank) = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| super::card_rank(&cwd))
+            {
+                record["card"] = json!(rank.card);
+            }
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");

@@ -29,6 +29,10 @@ A note whose first line hands a head back (`LANE-READY-INTEGRATION <card> head=<
 
 `moai card submit <card> --generation <g>` is the hand-back. It checks the reserved worktree is clean, at its branch tip, with no criterion left open, runs the fast gates (`diff_check`, `fmt`, `ops_rustfmt`, `tables`, `trailers`), then quotes a passing check summary of the same head and base, or runs `moai check affected --card` once. It writes the READY note, sends the card to review and gives its paths back; a failing step leaves the ledger as it was. `moai card review <card> --generation <g>` sends a taken card to review without that machinery, keeping back any path named by `--keep`. A lapsed reservation is the leader's to clear — `moai card release <card> --generation <g> --by leader --reason <r>` — but a review card with a passing verdict refuses it, because it must be landed instead. The verdict itself is recorded by a session that did not write the change, with `moai card verdict`; [Review and merge](/workflow/review-and-merge/) has both.
 
+## Lane status
+
+`moai card status` prints one line for every registered lane and every card in `active` or `review`, for example `agent-saul C-1103 running · 12m · last activity 1m ago · next: submit`; a remote run adds its link. The stages are `done`, `blocked`, `ci`, `local_test`, `merge_wait`, `review_wait`, `running`, `ended`, `not_started`, `idle` and `unknown`. `unknown` means the evidence could not be read or is missing, not that work stopped; the line names the unreadable source. A leader's `DISPATCH <card>` note that no reservation answered is marked on the line. It only reads. `--watch` polls (`--every <seconds>`) and prints a line only when the stage, the wait reason or the card of a lane changes.
+
 ## Around the ledger
 
 - `moai ledger-status` — the ledger's state, read only. The ledger itself is held in your home MoAI state (`~/.moai`), not in the repository — one reason GitHub is not the ledger.

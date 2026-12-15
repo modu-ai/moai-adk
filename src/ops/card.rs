@@ -1240,6 +1240,28 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads only. One line per registered lane and open card with its stage
+    ///
+    /// Reads only. Prints the stage of each registered lane and open card, the time in it, the last
+    /// measured activity, the wait reason, the next action and the recorded CI run link. A source
+    /// that cannot be read gives the stage `unknown` with its name; nothing is written.
+    Status {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
+        /// Poll, and print a line only when a lane's stage, wait reason or card changes.
+        #[arg(long)]
+        watch: bool,
+        /// The time between two polls of `--watch` (default 10 s).
+        #[arg(long, value_parser = moai_cli::card::wait::every_arg, requires = "watch")]
+        every: Option<u64>,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Append a note to a card, the text on stdin
     ///
     /// Writes the ledger. Stores the text read from stdin as one note with one `card.note`
@@ -2697,6 +2719,27 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             &resolve_home(home)?,
             agents_json.as_deref(),
         ),
+        Action::Status {
+            project,
+            project_flag,
+            watch,
+            every,
+            home,
+        } => {
+            let project = project_flag.unwrap_or(project);
+            let home = resolve_home(home)?;
+            if watch {
+                moai_cli::card::status::watch(
+                    &project,
+                    &home,
+                    every.unwrap_or(10),
+                    &mut std::io::stdout(),
+                )?;
+                Ok(serde_json::json!({"action": "status", "writes": false}))
+            } else {
+                moai_cli::card::status::status(&project, &home)
+            }
+        }
         Action::Wait {
             cards,
             role,
