@@ -42,6 +42,7 @@ none: the refusal text of `card take` and `card add` now also names the cores, t
 
 ## Result
 
-- REQ-1 to REQ-5 are met in `src/card/wip_limit.rs` (`capacity`, `Machine`, `read`, the refusal text) with the machine read through `heavy_slot::cores_and_load`.
-- Tests: `cargo test --test card card_wip_limit` (75 passed, 5 of them new: free cores below the fixed limit, capacity never above the fixed limit, no load reading, a named limit, a load spike leaves open cards alone).
+- REQ-1 to REQ-6 are met in `src/card/wip_limit.rs` (`capacity`, `Machine`, `read`, the refusal text) with the machine read through `heavy_slot::cores_and_load`.
+- Tests: `cargo test --test card card_wip_limit` (80 passed, 5 of them new: free cores below the fixed limit, capacity never above the fixed limit, no load reading, a named limit, a load spike leaves open cards alone).
 - The limit caps only new takes and adds; the count of open cards is not touched.
+- A debug build run with `MOAI_WIP_CAPACITY=off` and no `MOAI_TEST_MACHINE` leaves the capacity out; the temp-home test helper sets it, so tests that take cards do not depend on the machine's load. A release build never reads it.

@@ -61,6 +61,20 @@ pub fn capacity(cores: u64, load1: Option<f64>) -> Option<usize> {
     Some(if free >= 1.0 { free as usize } else { 1 })
 }
 
+/// A debug build run by a test with `MOAI_WIP_CAPACITY=off` and no injected machine leaves the
+/// capacity out, so a test that takes cards does not depend on the load of the machine it runs
+/// on. A release build never reads the variable.
+#[cfg(debug_assertions)]
+fn capacity_off_for_tests() -> bool {
+    std::env::var_os("MOAI_TEST_MACHINE").is_none()
+        && std::env::var("MOAI_WIP_CAPACITY").is_ok_and(|v| v == "off")
+}
+
+#[cfg(not(debug_assertions))]
+fn capacity_off_for_tests() -> bool {
+    false
+}
+
 /// What the machine can carry, read when the limit is read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Machine {
@@ -453,8 +467,9 @@ impl Reading {
             .collect();
         json!({
             "per_lane": self.per_lane, "lanes": self.lanes, "limit": self.limit,
-            "fixed_limit": self.fixed, "capacity": self.capacity, "cores": self.machine.cores,
-            "load1": self.machine.load1,
+            "fixed_limit": self.fixed, "capacity": self.capacity,
+            "cores": self.capacity.map(|_| self.machine.cores),
+            "load1": self.capacity.and(self.machine.load1),
             "count": self.count, "at_limit": self.at_limit(), "not_counted": left_out,
             "registry_error": self.registry_error, "unreadable": self.unreadable,
         })
@@ -470,7 +485,7 @@ pub fn read(project: &Path, conn: &Connection) -> Result<Reading, String> {
     let lanes = found.live;
     let machine = Machine::read();
     let fixed = (per_lane as usize).saturating_mul(lanes);
-    let capacity = if named_per_lane(project).is_some() {
+    let capacity = if named_per_lane(project).is_some() || capacity_off_for_tests() {
         None
     } else {
         capacity(machine.cores, machine.load1)

@@ -65,7 +65,10 @@ impl TempHome {
         cmd.args(args)
             .clean_env()
             .env("HOME", self.path())
-            .env("USERPROFILE", self.path());
+            .env("USERPROFILE", self.path())
+            // The work-in-progress capacity reads the machine's load; a test names the machine
+            // with `MOAI_TEST_MACHINE` or leaves the capacity out (SPEC-20261215-capacity-wip-limit).
+            .env("MOAI_WIP_CAPACITY", "off");
         cmd
     }
 
