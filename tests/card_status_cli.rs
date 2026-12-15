@@ -1,0 +1,218 @@
+//! `moai card status` and what it reads (SPEC-20261215-lane-status-line). This slice holds the
+//! run records of `card ci-check` (AC-3); the landing gate's record is pinned by the unit tests
+//! of `src/card/land/ci_gate.rs`, where the recorded transport is reachable.
+//!
+//! A throwaway HOME, a throwaway repository, a local bare repository standing in for GitHub (a
+//! git wrapper maps the github.com address to it) and a stand-in `gh`. The real HOME, the
+//! network and the real remote are never used.
+#![cfg(unix)]
+
+// check-affected: when-changed src/card/run_record.rs src/card/ci_check.rs
+mod common;
+
+use common::git::git_in;
+use common::home::TempHome;
+use moai_cli::ledger;
+use serde_json::Value;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+
+const SESSION: &str = "00000001-0000-4000-8000-000000000001";
+const GITHUB: &str = "https://github.com/o/r.git";
+
+struct World {
+    home: TempHome,
+    project: PathBuf,
+    env: Vec<(&'static str, PathBuf)>,
+    base: String,
+}
+
+fn text(out: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+fn executable(path: &Path, body: &str) {
+    fs::write(path, body).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn head_of(dir: &Path) -> String {
+    let out = common::git::command()
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn real_git() -> String {
+    common::git::git_executable().to_string_lossy().into_owned()
+}
+
+impl World {
+    /// A lane session that holds C-1 in a project whose card check runs on Actions.
+    fn new() -> World {
+        let home = TempHome::new();
+        let project = home.project("demo");
+        ledger::register(home.path(), "demo").unwrap();
+        git_in(&project, &["init", "-q", "-b", "main"]);
+        let profile = moai_cli::state_root::path(&project, "project.yaml");
+        fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        fs::write(
+            &profile,
+            "{\"schema_version\": 1, \"project_id\": \"demo\", \"purpose\": \"fixture\", \
+             \"tools\": [\"rust\"], \"development_methods\": [\"tdd\"], \"hosts\": [\"claude\"], \
+             \"work_flow\": {\"flow\": \"next-flow\", \"integration_branch\": \"main\", \
+             \"card_check\": \"actions\"}}",
+        )
+        .unwrap();
+        fs::write(project.join("a.txt"), "a\n").unwrap();
+        fs::write(project.join(".gitignore"), "target/\n").unwrap();
+        let workflow = project.join(".github/workflows/candidate.yml");
+        fs::create_dir_all(workflow.parent().unwrap()).unwrap();
+        fs::write(&workflow, "name: candidate card check\n").unwrap();
+        git_in(&project, &["add", "-A"]);
+        git_in(&project, &["commit", "-q", "-m", "first"]);
+        let base = head_of(&project);
+        fs::write(project.join("a.txt"), "b\n").unwrap();
+        git_in(&project, &["add", "-A"]);
+        git_in(&project, &["commit", "-q", "-m", "second"]);
+
+        let scripts = home.path().join("scripts");
+        fs::create_dir_all(&scripts).unwrap();
+        let bare = scripts.join("remote.git");
+        git_in(&scripts, &["init", "--bare", "-q", bare.to_str().unwrap()]);
+        git_in(&project, &["remote", "add", "origin", GITHUB]);
+        let git = scripts.join("git");
+        executable(
+            &git,
+            &format!(
+                "#!/bin/sh\ncase \"$*\" in\n  *\"remote get-url origin\"*) echo '{GITHUB}'; \
+                 exit 0;;\nesac\nexec '{real}' -c 'url.{bare}.insteadOf={GITHUB}' \"$@\"\n",
+                real = real_git(),
+                bare = bare.display()
+            ),
+        );
+        let head12 = head_of(&project)[..12].to_string();
+        let gh = scripts.join("gh");
+        executable(
+            &gh,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = run ]; then\n  while [ $# -gt 0 ]; do [ \"$1\" = --dir ] \
+                 && out=\"$2\"; shift; done\n  mkdir -p \"$out/receipt\"\n  echo 'check-affected \
+                 head={head12} selection=card result=PASS' > \"$out/receipt/summary.txt\"\n  exit \
+                 0\nfi\nprintf 'HTTP/2.0 200 OK\\r\\nx-ratelimit-limit: \
+                 5000\\r\\nx-ratelimit-remaining: 4999\\r\\n\\r\\n'\nprintf '%s' \
+                 '{{\"workflow_runs\":[{{\"id\":7,\"name\":\"candidate card check\",\"status\":\
+                 \"completed\",\"conclusion\":\"success\"}}]}}'\n"
+            ),
+        );
+        let w = World {
+            home,
+            project,
+            env: vec![("MOAI_GIT_BIN", git), ("MOAI_FORGE_GH_BIN", gh)],
+            base,
+        };
+        let registered = w.run(&[
+            "session-register",
+            w.project.to_str().unwrap(),
+            "--name",
+            "agent-test",
+            "--mode",
+            "agent",
+        ]);
+        assert_eq!(registered.status.code(), Some(0), "{}", text(&registered));
+        w.ok_card(&["add", "--title", "t", "--body", "b", "--ac", "c"]);
+        w.ok_card(&["ready", "C-1"]);
+        w.ok_card(&[
+            "take",
+            "C-1",
+            "--scope",
+            "a.txt",
+            "--worktree",
+            w.project.to_str().unwrap(),
+            "--branch",
+            "run-record-fixture",
+        ]);
+        w
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let mut cmd = self.home.command(args);
+        cmd.current_dir(&self.project)
+            .env("CLAUDE_CODE_SESSION_ID", SESSION);
+        for (name, value) in &self.env {
+            cmd.env(name, value);
+        }
+        cmd.stdin(Stdio::null()).output().expect("run moai")
+    }
+
+    fn ok_card(&self, args: &[&str]) {
+        let mut all = vec!["card"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--project", self.project.to_str().unwrap()]);
+        let out = self.run(&all);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    }
+
+    fn ci_check(&self) -> Output {
+        self.run(&[
+            "card",
+            "ci-check",
+            "C-1",
+            "--generation",
+            "1",
+            "--base",
+            &self.base,
+            "--project",
+            self.project.to_str().unwrap(),
+        ])
+    }
+
+    fn records(&self) -> PathBuf {
+        self.home.path().join(".moai/projects/demo/run-records")
+    }
+}
+
+#[test]
+fn run_records_of_ci_check_are_written_and_closed() {
+    let w = World::new();
+    let out = w.ci_check();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    let name = format!("ci-check-{}.json", &head_of(&w.project)[..12]);
+    let record: Value = serde_json::from_slice(&fs::read(w.records().join(name)).unwrap()).unwrap();
+    assert_eq!(record["cards"], serde_json::json!(["C-1"]));
+    assert_eq!(record["run_id"], 7);
+    assert_eq!(record["link"], "https://github.com/o/r/actions/runs/7");
+    assert_eq!(record["outcome"], "completed");
+    assert!(record["pid"].as_u64().is_some_and(|p| p > 0), "{record}");
+    assert!(record["started_at"].is_i64(), "{record}");
+    assert!(record["last_poll_at"].is_i64(), "{record}");
+    assert!(record["closed_at"].is_i64(), "{record}");
+}
+
+#[test]
+fn run_records_that_cannot_be_written_warn_once_and_leave_the_result() {
+    let w = World::new();
+    // A file where the record folder belongs: no record can be written.
+    fs::write(w.records(), "in the way\n").unwrap();
+    let out = w.ci_check();
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert_eq!(
+        said.matches("the run record cannot be written").count(),
+        1,
+        "{said}"
+    );
+    assert!(
+        said.contains("\"outcome\":\"receipt\"") || said.contains("\"outcome\": \"receipt\""),
+        "{said}"
+    );
+}

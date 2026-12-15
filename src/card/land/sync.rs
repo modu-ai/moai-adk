@@ -25,6 +25,7 @@
 //! `card.synced` row follows it, so the worktree follow and the closing row are made then.
 
 use super::batch;
+use super::ci_gate;
 use crate::card::command::open_for_write;
 use crate::card::drift::{self, SyncRow};
 use crate::card::follow;
@@ -478,7 +479,13 @@ fn sync_answer(project: &Path, home: &Path, req: &SyncRequest<'_>) -> Result<Val
     // before the check and before the first write.
     let follow_plan = follow::plan(project, &full, &branch, &tip, &merge).map_err(unchanged)?;
 
-    let run = batch::run_check(project, req.check_cmd, &tip, &merge, 1).map_err(unchanged)?;
+    // A merged branch belongs to no card, so the run record names none.
+    let recording = ci_gate::Recording {
+        home: Some(home),
+        cards: &[],
+    };
+    let run =
+        batch::run_check(project, &recording, req.check_cmd, &tip, &merge, 1).map_err(unchanged)?;
     if run.exit != 0 {
         return Err(unchanged(format!(
             "check_failed: the wide check exited {} on the merge {merge}; its log is {}",

@@ -62,6 +62,7 @@ pub mod rescue;
 pub mod resume_pick;
 pub mod review_brief;
 pub mod roles;
+pub mod run_record;
 pub mod similar;
 pub mod spec_link;
 pub mod split;

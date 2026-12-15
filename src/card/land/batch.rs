@@ -830,6 +830,11 @@ pub(super) struct Checker<'a> {
     /// (SPEC-20261210-land-delta REQ-4); `None` records nothing, for the one private run of
     /// `card land` and `card land-sync`, which is no batch record.
     home: Option<&'a Path>,
+    /// The HOME and the cards the gate's run record names
+    /// (SPEC-20261215-lane-status-line REQ-6), apart from `home`: a single landing records its
+    /// run and no batch row.
+    record_home: Option<PathBuf>,
+    record_cards: Vec<String>,
     work: Option<PathBuf>,
     /// The join `work` is checked out at: a place for the same join is no git call at all.
     placed: Option<String>,
@@ -856,6 +861,8 @@ impl<'a> Checker<'a> {
         Checker {
             project,
             home,
+            record_home: home.map(Path::to_path_buf),
+            record_cards: Vec::new(),
             work: None,
             placed: None,
             workshop: None,
@@ -1149,7 +1156,11 @@ impl Checker<'_> {
         if let Some(broken) = self.precompile(last, number, &base)? {
             return Ok(broken);
         }
-        let attempt = ci_gate::attempt(self.project, tip, last, &out, &gate_log);
+        let recording = ci_gate::Recording {
+            home: self.record_home.as_deref(),
+            cards: &self.record_cards,
+        };
+        let attempt = ci_gate::attempt(self.project, &recording, tip, last, &out, &gate_log);
         let log = base.join(format!("{stem}.log"));
         match &attempt.outcome {
             ci_gate::Outcome::Green { line } => {
@@ -1276,12 +1287,15 @@ impl Checker<'_> {
 /// batch record (SPEC-20261210-land-delta REQ-4).
 pub(super) fn run_check(
     project: &Path,
+    recording: &ci_gate::Recording<'_>,
     check: Option<&Path>,
     tip: &str,
     last: &str,
     number: usize,
 ) -> Result<Run> {
     let mut checker = Checker::new(project, None);
+    checker.record_home = recording.home.map(Path::to_path_buf);
+    checker.record_cards = recording.cards.to_vec();
     let run = checker.run_gated(check, tip, last, number, None);
     let _ = checker.finish();
     run
@@ -1323,6 +1337,7 @@ fn install_command(root: &Path) -> Option<(&'static str, &'static str, &'static 
 /// switch (REQ-7): no run.
 pub(super) fn run_single_check(
     project: &Path,
+    recording: &ci_gate::Recording<'_>,
     check: Option<&Path>,
     tip: &str,
     head: &str,
@@ -1330,7 +1345,7 @@ pub(super) fn run_single_check(
     if own_check_skipped(check) {
         return Ok(None);
     }
-    run_check(project, check, tip, head, 1).map(Some)
+    run_check(project, recording, check, tip, head, 1).map(Some)
 }
 
 /// The test switch that skips the wide check of a single landing (SPEC-20261213-land-single-gate
@@ -1765,6 +1780,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         Round::Delta(sel) => Some(sel),
                         _ => None,
                     };
+                    checker.record_cards = set.iter().map(|i| i.name.clone()).collect();
                     match checker.run_gated(req.check_cmd, &tip, &last, runs.len() + 1, narrowed) {
                         Ok(run) => {
                             let mut record = json!({
