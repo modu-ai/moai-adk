@@ -11,7 +11,7 @@ hero:
     - text: MoAI-ADK の仕組み
       link: /ja/concepts/how-it-works/
       variant: secondary
-source_blob: "4126b5eaf8f198e527a7f2808d49df1597ac64d2"
+source_blob: "10e322f47a9628bb1ab54c49ba3ac2b8c7d6db86"
 ---
 
 ![MoAI-ADK（Agentic Development Kit）: 夕暮れの海岸に立つモアイ像のピクセルアート](../../../assets/moai-adk-og.jpg)
@@ -39,6 +39,17 @@ MoAI-ADK は、共有の `moai` スキルひとつを通して、Claude Code の
 ## 誰のためのもの
 
 Claude Code で — または同じランチャーを通る z.ai GLM で — ソフトウェアをビルドし、すべての変更に記録された検証と独立レビューを付けたい開発者とチームのためのものです。z.ai GLM を使う場合、セットアップは [キーとモデル](/ja/setup/keys-and-models/) にあります。
+
+## ひとりのときとチームのとき
+
+NeXT-Flow は、分離された並行エージェントセッションのための開発者ひとりのフローで、チームはその上で作業します。
+
+| 層 | 作業 | 共有するもの |
+| --- | --- | --- |
+| 個人: NeXT-Flow | カード、ワークツリー、ローカル統合ブランチへのランディング | カード台帳は共有しない |
+| チーム: GitHub Flow または git-flow | そのブランチから `main` へのプルリクエスト、人によるレビュー、マージ | SPEC、コード、プルリクエストのレビュー |
+
+カード台帳は共有しません。git-flow を使うチームはチームの統合ブランチへプルリクエストを開きます。開くには、既定でオフの `remote_copy` 設定が必要です。[Agentic Git Flow](/ja/concepts/agentic-git-flow/) を参照してください。
 
 ## 次に進む
 

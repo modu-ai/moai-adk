@@ -51,6 +51,17 @@ moai card submit C-1 --generation 1
 
 [Cards](/workflow/cards/) explains the card states between these commands.
 
+## Alone or in a team
+
+The lap above is NeXT-Flow, one developer's flow for isolated parallel agent sessions. A team works on top of it.
+
+| Layer | Work | Shared |
+| --- | --- | --- |
+| Personal: NeXT-Flow | cards, worktrees, landing on the local integration branch | nothing of the card ledger |
+| Team: GitHub Flow or git-flow | a pull request from that branch to `main`, human review, merge | SPECs, code, pull request reviews |
+
+The card ledger is not shared. A git-flow team opens the pull request to its own integration branch, and opening it needs the `remote_copy` setting, off by default. See [Agentic Git Flow](/concepts/agentic-git-flow/).
+
 ## Update versus project
 
 Three commands keep MoAI current, and they touch different layers:

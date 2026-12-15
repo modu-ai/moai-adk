@@ -7,6 +7,23 @@ sidebar:
 
 Work in parallel. Land once. MoAI's flow is **Agentic Git Flow**, called *NeXT-Flow* in the product's own files (`skills/moai/references/flows/next-flow.md`); **NeXT** (New · engineering · eXperience · Together) is also the default name of the **integration branch** — the one local branch every finished change joins, which a project sets in `.moai/project.yaml`.
 
+## Alone or in a team
+
+NeXT-Flow is one developer's flow: parallel agent sessions, each isolated. A team works on top of it.
+
+| Layer | Work | Shared |
+| --- | --- | --- |
+| Personal: NeXT-Flow | cards, worktrees, landing on the local integration branch | nothing of the card ledger |
+| Team: GitHub Flow or git-flow | a pull request from that branch to `main`, human review, merge | SPECs, code, pull request reviews |
+
+### Alone
+
+Everything on this page is what you do alone: cards, worktrees and landings on your local integration branch. GitHub comes in only for a release.
+
+### In a team
+
+Open a pull request from your integration branch to `main` (a team that uses git-flow opens it to its own integration branch), have people review it, and merge it. The branch has to be on the remote first, so turn on the `remote_copy` setting, which is off by default. The team shares SPECs (`.moai/specs`), code and pull request reviews; the card ledger is a local, personal tool and is not shared.
+
 ## Principles
 
 - **Work in parallel.** Every change is one **card** (one unit of work in the project's local ledger) worked by one agent session — a **lane** — in its own **worktree** (a separate checkout git keeps beside the main one) under the project's `.claude/worktrees/`, on its own branch cut from the integration tip. Nothing is implemented in the primary checkout.
@@ -14,7 +31,7 @@ Work in parallel. Land once. MoAI's flow is **Agentic Git Flow**, called *NeXT-F
 - **No tip chase.** The **tip** (the commit a branch currently points at) moves as other cards land. A lane does not follow it: no merging the new tip, no rebase, no re-running of checks. The lander deals with a moved tip exactly once, at landing.
 - **Evidence before landing.** A revision lands only with its check results — the commands run on that exact revision, with their exit codes — and a passing **verdict** (the auditor's recorded judgement) from a session that did not write the change. The landing command itself refuses a head whose SPEC check or card criteria do not pass at that head.
 - **Protected tip.** A git `reference-transaction` hook runs `moai card guard` and refuses every other change of the integration branch — a create, move, delete, rename or copy onto its name included. The branch is moved by the landing command or not at all.
-- **GitHub is not the ledger.** Cards, their notes and their reservations live in the project's local ledger. GitHub carries releases, CI and the release gate, and nothing else of this flow.
+- **GitHub is not the ledger.** Cards, their notes and their reservations live in the project's local ledger. GitHub carries releases, CI and the release gate, and nothing else of NeXT-Flow itself; a team's pull requests are the layer above it.
 
 ## Roles
 
@@ -62,7 +79,7 @@ No pull request is opened in this path, per card or per lane.
 
 ## Releasing
 
-Only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip — the only release branch form. `{head}` is the generation number `4` (the tracked `HEADVER` file), `{yearweek}` is the ISO week of the push's UTC date as four digits, and `n` counts the releases of that week from 0.
+In NeXT-Flow itself, only a real release reaches GitHub. A person pushes one branch, `release/v{head}.{yearweek}.{n}`, made from the verified local tip — the only release branch form. `{head}` is the generation number `4` (the tracked `HEADVER` file), `{yearweek}` is the ISO week of the push's UTC date as four digits, and `n` counts the releases of that week from 0.
 
 That one push is the only CI run: the plan, the check set on Linux, macOS and Windows, the release build on the same three, and one aggregate check named `ci`. The release workflow publishes nothing and uploads no release asset; it keeps the v3-format archives and their `checksums.txt` as workflow artifacts. Pushing the tag `moai-adk-v{head}.{yearweek}.{n}` and publishing the release are a person's steps.
 

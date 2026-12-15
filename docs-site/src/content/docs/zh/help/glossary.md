@@ -20,7 +20,7 @@ source_blob: "0a46972d5613bdf556a11d81579a972d97d04efb"
 - **HeadVer build** — 开发版本 `{head}.{yearweek}.{serial}-dev+{build}`：一个手工数字（本世代是 `4`）、构建所在的 ISO 周、该周的下一个发行版编号（`{serial}`，尚无则为 0），以及一个只增不减的构建计数器。同一周的发行版是 `{head}.{yearweek}.{n}`，`{n}` 从 `.0` 开始。`moai build-number` 分配下一个号码。（[安装](/zh/start/install/)）
 - **heavy slot** — 重型命令在其中运行的全机范围槽位；所有会话合计同时能跑几个，由机器的自动上限决定，最上面的槽位保留给落地检查。（[检查](/zh/workflow/verify/)）
 - **HOLD** — 等待只有用户才能做的决策而停下的状态；作为 `LANE-BLOCKED kind=decision` 备注记录在卡片上，写明决策、候选项和默认项。（[Leader 与通道会话](/zh/workflow/team/)）
-- **integration branch (NeXT)** — 所有完成的变更加入的唯一本地分支；名称由项目在 `.moai/project.yaml` 中设定，默认是 **NeXT**：New · engineering · eXperience · Together — 人和代理并肩构建同一个产品。只由落地命令移动。（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)）
+- **integration branch (NeXT)** — 所有完成的变更加入的唯一本地分支；名称由项目在 `.moai/project.yaml` 中设定，默认是 **NeXT**：New · engineering · eXperience · Together。只由落地命令移动。（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)）
 - **landing** — 用命令把一个完成且已评审的变更并入集成分支：一次 compare-and-swap，卡片在同一次调用中关闭。“并行工作。落地一次。”（[Agentic Git Flow](/zh/concepts/agentic-git-flow/)）
 - **landing batch** — 由 `moai card land-batch` 一起落地的 2 到 4 个已评审的 head：对它们的合并结果跑一次宽范围检查，每个 head 各做一次 compare-and-swap，单独失败的 head 被剔除，其余照常落地。（[评审与合并](/zh/workflow/review-and-merge/)）
 - **lane** — 在自己的工作树里一次处理一张卡片的会话，名为 `agent-<english name>`。（[Leader 与通道会话](/zh/workflow/team/)）

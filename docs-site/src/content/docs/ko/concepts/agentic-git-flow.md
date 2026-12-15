@@ -3,10 +3,27 @@ title: Agentic Git Flow
 description: Work in parallel. Land once. 원칙과 역할, 브랜치, 카드 하나의 흐름, 릴리스가 머신을 떠나는 방법.
 sidebar:
   order: 2
-source_blob: "271ce57a0ff84eeb442ef2e8c0aebf13e27e7c3f"
+source_blob: "cabc5d78a63d3a622fff8637f93b0282c912df55"
 ---
 
 Work in parallel. Land once. MoAI의 흐름은 **Agentic Git Flow**이고, 제품 파일 안에서는 *NeXT-Flow*라고 부른다(`skills/moai/references/flows/next-flow.md`). **NeXT**(New · engineering · eXperience · Together)는 **통합 브랜치**의 기본 이름이기도 하다 — 끝난 모든 변경이 합류하는 유일한 로컬 브랜치이고, 이름은 프로젝트가 `.moai/project.yaml`에 정한다.
+
+## 혼자일 때와 팀일 때
+
+NeXT-Flow는 개발자 한 사람의 흐름이다. 각각 격리된 에이전트 세션이 병렬로 일한다. 팀은 그 위에서 일한다.
+
+| 층 | 하는 일 | 공유하는 것 |
+| --- | --- | --- |
+| 개인: NeXT-Flow | 카드, 워크트리, 로컬 통합 브랜치 랜딩 | 카드 장부는 공유하지 않음 |
+| 팀: GitHub Flow 또는 git-flow | 그 브랜치에서 `main`으로 pull request, 사람의 리뷰, 머지 | SPEC, 코드, pull request 리뷰 |
+
+### 혼자일 때
+
+이 페이지의 내용은 혼자 일할 때의 흐름이다. 카드, 워크트리, 로컬 통합 브랜치 랜딩이다. GitHub은 릴리스 때만 들어온다.
+
+### 팀일 때
+
+개인 통합 브랜치에서 `main`으로 pull request를 열고(git-flow를 쓰는 팀은 팀의 통합 브랜치로), 사람이 리뷰하고, 머지한다. 먼저 브랜치가 원격에 있어야 하므로 기본으로 꺼져 있는 `remote_copy` 설정을 켠다. 팀이 공유하는 것은 SPEC(`.moai/specs`), 코드, pull request 리뷰다. 카드 장부는 개인 로컬 도구라 공유하지 않는다.
 
 ## 원칙
 
@@ -15,7 +32,7 @@ Work in parallel. Land once. MoAI의 흐름은 **Agentic Git Flow**이고, 제�
 - **팁을 쫓지 않는다.** **팁**(브랜치가 지금 가리키는 커밋)은 다른 카드가 랜딩되면서 움직인다. 레인은 쫓지 않는다. 새 팁을 머지하지 않고, 리베이스하지 않고, 체크를 다시 돌리지 않는다. 움직인 팁의 처리는 랜더가 랜딩에서 정확히 한 번 한다.
 - **랜딩 전에 증거.** 리비전은 자기 체크 결과 — 정확히 그 리비전에서 실행한 명령과 종료 코드 — 와 변경을 쓰지 않은 세션의 통과 **판정**(감사자가 기록한 판단)을 갖춰야 랜딩된다. 랜딩 명령 자체도, 그 헤드에서 SPEC 체크나 카드 기준이 통과하지 않으면 그 헤드를 거부한다.
 - **보호된 팁.** git `reference-transaction` 훅이 `moai card guard`를 실행해, 통합 브랜치의 다른 모든 변경을 거부한다 — 이름으로의 생성, 이동, 삭제, 이름 바꾸기, 복사까지. 브랜치는 랜딩 명령으로 움직이거나, 전혀 움직이지 않는다.
-- **GitHub은 장부가 아니다.** 카드와 노트와 예약은 프로젝트의 로컬 장부에 산다. GitHub은 릴리스와 CI와 릴리스 게이트를 나르고, 이 흐름의 다른 것은 아무것도 나르지 않는다.
+- **GitHub은 장부가 아니다.** 카드와 노트와 예약은 프로젝트의 로컬 장부에 산다. GitHub은 릴리스와 CI와 릴리스 게이트를 나르고, NeXT-Flow 자체의 다른 것은 아무것도 나르지 않는다. 팀의 pull request는 그 위의 층이다.
 
 ## 역할
 
@@ -63,7 +80,7 @@ flowchart TD
 
 ## 릴리스
 
-진짜 릴리스만 GitHub에 닿는다. 사람이 브랜치 하나를 푸시한다. `release/v{head}.{yearweek}.{n}` — 검증된 로컬 팁에서 만든 것. 유일한 릴리스 브랜치 형태다. `{head}`는 세대 번호 `4`(추적되는 `HEADVER` 파일)이고, `{yearweek}`는 푸시의 UTC 날짜의 ISO 주를 네 자리로 쓴 값이고, `n`은 그 주의 릴리스를 0부터 센다.
+NeXT-Flow 자체에서는 진짜 릴리스만 GitHub에 닿는다. 사람이 브랜치 하나를 푸시한다. `release/v{head}.{yearweek}.{n}` — 검증된 로컬 팁에서 만든 것. 유일한 릴리스 브랜치 형태다. `{head}`는 세대 번호 `4`(추적되는 `HEADVER` 파일)이고, `{yearweek}`는 푸시의 UTC 날짜의 ISO 주를 네 자리로 쓴 값이고, `n`은 그 주의 릴리스를 0부터 센다.
 
 그 한 번의 푸시가 유일한 CI 실행이다. 계획, Linux·macOS·Windows의 체크 집합, 같은 세 개의 릴리스 빌드, 그리고 `ci`라는 이름의 하나로 묶인 체크. 릴리스 워크플로는 아무것도 게시하지 않고, 릴리스 자산을 올리지도 않는다. v3 형식 아카이브와 그 `checksums.txt`를 워크플로 아티팩트로 둔다. 태그 `moai-adk-v{head}.{yearweek}.{n}`를 푸시하고 릴리스를 게시하는 것은 사람의 단계다.
 

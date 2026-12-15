@@ -20,7 +20,7 @@ source_blob: "0a46972d5613bdf556a11d81579a972d97d04efb"
 - **HeadVer build**: 개발 버전 `{head}.{yearweek}.{serial}-dev+{build}`. 손으로 정하는 숫자 하나(이 세대는 `4`), 빌드의 ISO 주, 그 주의 다음 릴리스 번호(`{serial}`, 아직 없으면 0), 그리고 오르기만 하는 빌드 카운터로 이루어집니다. 같은 주의 릴리스는 `{head}.{yearweek}.{n}`이고 `{n}`은 `.0`부터입니다. `moai build-number`가 다음 번호를 내줍니다. ([설치](/ko/start/install/))
 - **heavy slot**: 무거운 명령어가 안에서 실행되는 머신 전체 슬롯. 머신의 auto 한도가 모든 세션을 통틀어 동시에 몇 개가 도는지 정하고, 맨 위 슬롯은 랜딩 체크용으로 남겨 둡니다. ([체크](/ko/workflow/verify/))
 - **HOLD**: 사용자만 내릴 수 있는 결정을 기다리며 멈춘 상태. 카드에 `LANE-BLOCKED kind=decision` 노트로 기록하며, 결정과 선택지, 기본값을 밝힙니다. ([리더와 레인 세션](/ko/workflow/team/))
-- **integration branch (NeXT)**: 끝난 모든 변경이 합류하는 유일한 로컬 브랜치. 이름은 프로젝트가 `.moai/project.yaml`에서 정하며 기본값은 **NeXT**입니다. New · engineering · eXperience · Together, 곧 사람과 에이전트가 나란히 하나의 제품을 만든다는 뜻입니다. 움직이는 것은 랜딩 명령어뿐입니다. ([Agentic Git Flow](/ko/concepts/agentic-git-flow/))
+- **integration branch (NeXT)**: 끝난 모든 변경이 합류하는 유일한 로컬 브랜치. 이름은 프로젝트가 `.moai/project.yaml`에서 정하며 기본값은 **NeXT**입니다. New · engineering · eXperience · Together의 줄임말입니다. 움직이는 것은 랜딩 명령어뿐입니다. ([Agentic Git Flow](/ko/concepts/agentic-git-flow/))
 - **landing**: 끝나고 리뷰까지 마친 변경 하나를 통합 브랜치에 명령으로 합치는 일. compare-and-swap 한 번으로 이루어지고 같은 호출에서 카드를 닫습니다. "작업은 병렬로. 랜딩은 한 번." ([Agentic Git Flow](/ko/concepts/agentic-git-flow/))
 - **landing batch**: `moai card land-batch`가 함께 랜딩하는 리뷰를 마친 헤드 2~4개. 합친 결과에 넓은 체크를 한 번 실행하고, 헤드마다 compare-and-swap을 한 번씩 하며, 혼자 실패한 헤드는 빼고 나머지를 랜딩합니다. ([리뷰와 머지](/ko/workflow/review-and-merge/))
 - **lane**: 자기 워크트리에서 카드를 한 번에 하나씩 수행하는 세션. 이름은 `agent-<english name>`입니다. ([리더와 레인 세션](/ko/workflow/team/))
