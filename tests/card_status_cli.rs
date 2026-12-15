@@ -183,7 +183,7 @@ impl World {
     }
 
     fn records(&self) -> PathBuf {
-        self.home.path().join(".moai/projects/demo/run-records")
+        self.home.state_dir().join("projects/demo/run-records")
     }
 }
 
@@ -241,7 +241,7 @@ impl World {
     /// Every file of the project's home state but the SQLite side files, with its bytes.
     fn state_bytes(&self) -> BTreeMap<PathBuf, Vec<u8>> {
         let mut found = BTreeMap::new();
-        let mut folders = vec![self.home.path().join(".moai/projects/demo")];
+        let mut folders = vec![self.home.state_dir().join("projects/demo")];
         while let Some(folder) = folders.pop() {
             for entry in fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
