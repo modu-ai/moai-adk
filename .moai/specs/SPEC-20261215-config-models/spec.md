@@ -110,4 +110,35 @@ approval:
 
 ## Result
 
-아직 없어요.
+커밋 다섯 개(`e2153b0298`, `1079ff76f3`, `6d04d34bd6`, `9f58215bb6`, `f210313dbd`)가 담아요. 아래 증거는 `tests/role_models_config.rs` 의 테스트 이름과 `target/c1105-*.log` 를 읽어 확인했어요. 로그 중 Orca 재시작(15:17)에 끊긴 것은 쓰지 않았어요.
+
+- AC-1 met — `each_role_reads_its_own_saved_entry`: `target/c1105-run.log` 의 64/64 실행에서 PASS (`e2153b0298` 이 론처 읽기를 역할별로 바꿔요)
+- AC-2 met — `a_role_without_a_saved_entry_takes_its_default`: 같은 실행에서 PASS
+- AC-3 met — `a_flat_entry_serves_the_roles_d2_names`: 같은 실행에서 PASS
+- AC-4 met — `a_broken_role_entry_refuses_the_launch_by_key_path`: 같은 실행에서 PASS. 다른 도구의 깨진 항목은 에이전트 실행만 막는 `another_tools_broken_entry_refuses_only_an_agent_launch` 도 PASS
+- AC-5 met — `first_setup_asks_and_saves_both_roles`: 같은 실행에서 PASS (`1079ff76f3`)
+- AC-6 met — `a_cancelled_or_declined_step_writes_nothing`: 같은 실행에서 PASS
+- AC-7 met — `a_saved_setup_is_kept_on_enter_or_asked_again`: 같은 실행에서 PASS
+- AC-8 met — `config_models_shows_values_and_writes_nothing`: 같은 실행에서 PASS (`9f58215bb6`)
+- AC-9 met — `config_models_sets_one_role_and_keeps_the_other`: 같은 실행에서 PASS
+- AC-10 met — `config_models_refuses_without_writing`: 같은 실행에서 PASS. 단 `--ask` 는 터미널 없는 거절 경로만 테스트했고, 터미널에서 실제로 묻는 `--ask` 경로는 테스트하지 않았어요
+- AC-11 met — `a_save_moves_a_flat_entry_and_reverts_byte_for_byte`: 같은 실행에서 PASS
+
+바뀐 경로
+- 코드: `src/model_effort_questions.rs`, `src/model_effort_settings.rs`, `src/session.rs`, `src/update.rs`, `src/update_models.rs`, `src/ops/config.rs`
+- 테스트: `tests/role_models_config.rs`(새 파일), `tests/launcher_reads_models.rs`, `tests/launcher_retire_role_flags.rs`, `tests/launcher_role_flags.rs`, `tests/model_defaults_one_table.rs`, `tests/model_effort_questions.rs`, `tests/update_model_pick.rs`, `tests/update_model_step_reachable_tty.rs`, `tests/home_write_cli.rs`, `tests/launcher_settings_receipt.rs`, `tests/models_revert_cli.rs`, `tests/participation_cli.rs`, `tests/update_command_cli.rs`, `tests/update_first_run_access_cli.rs`, `tests/home_write_scan.rs`
+- 문서: 이 SPEC
+
+실행한 검사
+- `target/c1105-run.log` (15:17 재시작 뒤, 16:05): role_models_config, models_revert_cli, update_model_pick, update_command_cli — 64 tests run: 64 passed, 0 skipped, 종료 0. role_models_config 12개 전부 PASS
+- `target/c1105-run3.log`: 옛 CLI 테스트 여섯 target — 116 tests run: 116 passed, 종료 0
+- `target/c1105-clippy.log`: clippy 종료 0 (구현자 보고: lib, bins, role_models_config)
+- 구현자 보고(로그 없이 확인 못 함): 1단계 6개 target 80/80, `home_write_scan` 37/37
+
+실행하지 않은 검사
+- `moai check affected --card` 영수증: not_run — 부모가 READY 때 한 번 실행해요
+- 터미널에서 `moai config models --ask` 가 실제로 묻는 경로: not_run — 터미널 없는 거절만 테스트했어요
+- Windows·Linux 결과: not_run — Mac 에서만 실행했어요
+
+알려진 틈
+- 이 Result 는 테스트 이름과 로그를 읽어 쓴 것이고, 구현 코드를 줄 단위로 다시 읽지는 않았어요. 독립 감사가 그 몫이에요.
