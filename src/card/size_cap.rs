@@ -3,7 +3,6 @@
 //! is a warning line, never a refusal.
 
 use std::path::Path;
-use std::process::Command;
 
 /// The cap when `work_flow.card_size_cap` is not set.
 pub const DEFAULT_CAP: u32 = 300;
@@ -23,17 +22,8 @@ pub fn cap(project: &Path) -> u32 {
 /// The lines added plus deleted between `base` and `head` (`git diff --numstat`); a binary file
 /// counts 0.
 pub fn count(dir: &Path, base: &str, head: &str) -> Result<u64, String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "diff",
-            "--numstat",
-            "--no-renames",
-            &format!("{base}..{head}"),
-        ])
-        .output()
-        .map_err(|e| format!("cannot start git: {e}"))?;
+    let range = format!("{base}..{head}");
+    let out = super::landed::git(dir, &["diff", "--numstat", "--no-renames", &range])?;
     if !out.status.success() {
         return Err(format!(
             "git diff --numstat exit {}",
