@@ -73,3 +73,12 @@ approval:
 ## Interview
 
 - Q1: SPEC-20261215-check-affected-site-node24를 승인하나요? → A: 승인 (권장) (2026-12-15 11:35 KST, 리더 채팅, 결정 로그 347행)
+
+## Result
+
+- 코드 커밋: `42f0d73ef9891f9221983b60b3099df2420e6b5d`. `src/check_affected/site.rs`의 단계 스크립트가 `PATH`의 `node`가 다른 주 버전이면 nvm의 같은 주 버전 가운데 `node`와 `npm`이 실행 가능한 가장 높은 폴더를 `PATH` 앞에 더해요. 셸 내장 기능만 써요.
+- 수정 전 실패 확인: 새 테스트 2개가 실패했어요(9 통과, 2 실패, `cargo test --lib check_affected::site`).
+- verify(AC-1~AC-3): `cargo nextest run --locked --no-fail-fast -E 'test(check_affected::site)'` → exit 0, 12개 통과.
+- verify(AC-4): `cargo nextest run --locked --no-fail-fast --test check_affected_site` → exit 0, 6개 통과.
+- 뮤턴트 6개(실행 가능 확인 제거, 주 버전 재확인 제거, `PATH` 유지 제거, 가장 높은 버전 선택 제거, nvm 탐색 제거 2회: 단위와 통합) 모두 테스트가 실패했어요(각 exit 101).
+- 확인하지 않은 것: Linux와 Windows 실행. 새 실행 테스트는 unix 전용이에요. 이 머신의 진짜 nvm 폴더로 `check affected`를 돌린 것은 아니에요.
