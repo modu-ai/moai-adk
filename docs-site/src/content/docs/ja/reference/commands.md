@@ -3,7 +3,7 @@ title: コマンド
 description: ヘルプのグループ別の全 moai コマンドを、ヘルプ一覧から写して載せます。どのページが何を説明するかの索引も付きます。
 sidebar:
   order: 2
-source_blob: "8b80e134f7b9599df59b1d6546e4457722ee5d91"
+source_blob: "214585b9c55d1106abe75a337cae46332af051fb"
 ---
 
 このページはコマンドの完全な一覧です。`moai help --all` が表示するのと正確に同じグループ分けで載っています。同じ一覧がリポジトリの `tests/fixtures/help/all.txt` にも置かれていて（プレースホルダー版とセットです）、このページとヘルプがずれることはあり得ません。各コマンドのオプションと例は `moai <command> --help` で見てください。`moai cc` と `moai glm` はセッションを始めます。その起動オプションは [セッション](/ja/setup/sessions/) と `moai --help` にあります。
@@ -221,6 +221,8 @@ source_blob: "8b80e134f7b9599df59b1d6546e4457722ee5d91"
 | `usage-limit` | 使用上限までの残りを報告します |
 | `heavy-slot-acquire` | 重いコマンドをマシン全体で共有するスロットで実行します |
 | `heavy-slot-status` | 現在保持されているヘビー実行スロットを一覧します |
+| `resource-plan` | このマシンのリソース既定値をプレビューします |
+| `resource-apply` | 選んだリソース既定値を保存します |
 | `goal-show` | このクローンの常設ゴールを表示します |
 | `goal-plan` | 常設ゴールの変更をプレビューします |
 | `goal-apply` | プレビューした常設ゴールの変更を書き込みます |

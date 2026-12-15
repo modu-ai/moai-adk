@@ -240,6 +240,8 @@ pub const GROUPS: &[Group] = &[
             ("usage-limit", false),
             ("heavy-slot-acquire", false),
             ("heavy-slot-status", false),
+            ("resource-plan", false),
+            ("resource-apply", false),
             ("smoke", false),
             ("goal-show", false),
             ("goal-plan", false),
@@ -674,6 +676,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("usage-limit", &["usage-limit ~"]),
     ("heavy-slot-acquire", &["heavy-slot-acquire --name agent-1 -- cargo test"]),
     ("heavy-slot-status", &["heavy-slot-status"]),
+    ("resource-plan", &["resource-plan .", "resource-plan --recommended .", "resource-plan --slots auto --test-threads 2 --replace max ."]),
+    ("resource-apply", &["resource-apply --recommended --plan-digest <digest> --permission-reference <ref> .", "resource-apply --slots auto --test-threads 2 --replace max --plan-digest <digest> --permission-reference <ref> ."]),
     (
         "smoke",
         &["smoke install --bin target/debug/moai", "smoke all --keep"],
@@ -2004,6 +2008,11 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
         "cc|glm",
         "effort",
         "effort(기본: cc·glm 모두 `medium`)",
+    ),
+    (
+        "cc|glm",
+        "autocompact",
+        "-l·-a 실행의 자동 압축 창: 토큰 수(100000~1000000) 또는 `400k`·`1M` 꼴. 리더는 값이 없으면 프로젝트 프로필의 `work_flow.leader_autocompact`, 그것도 없으면 1M이고 레인은 1M이에요. 역할 없는 실행은 무시해요",
     ),
     (
         "cc|glm",

@@ -3,7 +3,7 @@ title: 리뷰와 머지
 description: READY 노트 뒤에 일어나는 일 — 정확한 헤드의 독립 리뷰, 판정, 랜딩, 그리고 릴리스 pull request 하나.
 sidebar:
   order: 6
-source_blob: "985955bab788f036ca440976615755f2f358499d"
+source_blob: "f1d933b54aae28dd037c7825bdcbc3655d50e2f1"
 ---
 
 아무것도 말 한마디로 랜딩되지 않습니다. 레인이 제출하면 세 가지가 일어나고, 각각 직전과 다른 세션이 합니다:
@@ -32,7 +32,7 @@ READY 노트가 밝히는 tier는 그 변경 경로의 하한보다 내려가지
 
 `moai card land <card> --head <40hex> --by leader`가 프로젝트의 로컬 통합 브랜치(`.moai/project.yaml`에 정하는, 기본값 `NeXT`)를 compare-and-swap 한 번으로 움직입니다 — 브랜치는 명령이 마지막으로 읽은 곳을 아직 가리킬 때만 움직입니다 — 그리고 같은 호출에서 카드를 닫습니다. 정확히 그 헤드의 독립 PASS가 없는 헤드는 거부합니다(`no_pass`). `--preflight`는 첫 쓰기까지 모든 거부를 돌려 보고 아무것도 움직이지 않습니다.
 
-움직인 팁은 랜딩에서 한 번 답합니다: 명령이 `stale_base`로 답하고 아무것도 바꾸지 않으면, 랜더가 제 워크트리에서 헤드를 팁 위에 머지하고(tip이 첫 부모) 그 머지를 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 감사 끝난 헤드 2–4개를 그 join의 넓은 검사 한 번에 랜딩하고, join에 못 넣거나 혼자 실패한 헤드는 떨어뜨리고 나머지는 그래도 랜딩합니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 원격 검사는 절대 랜딩을 막지 않습니다.
+움직인 팁은 랜딩에서 한 번 답합니다: 명령이 `stale_base`로 답하고 아무것도 바꾸지 않으면, 랜더가 제 워크트리에서 헤드를 팁 위에 머지하고(tip이 첫 부모) 그 머지를 랜딩합니다. `moai card land-batch C-n=<head> … --by leader`는 감사 끝난 헤드 2–4개를 그 join의 넓은 검사 한 번에 랜딩하고, join에 못 넣거나 혼자 실패한 헤드는 떨어뜨리고 나머지는 그래도 랜딩합니다. 보호 훅 — git의 `reference-transaction` 훅, `moai card guard`로 돕니다 — 가 기본 모드인 `enforce`에서는 통합 브랜치의 그 밖의 모든 변경을 거부하므로, 손으로도 리셋으로도 푸시로도 움직이는 사람은 없습니다. 다른 도구와 브랜치를 함께 쓰는 프로젝트는 `moai card guard-mode`로 `warn`이나 `allow`를 켤 수 있습니다([가드 모드](/ko/setup/host-settings/)). 원격 검사는 절대 랜딩을 막지 않습니다.
 
 ## identity 트레일러
 

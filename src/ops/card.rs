@@ -782,9 +782,10 @@ enum Action {
     /// With `--by leader --reason <why>` this is the leader's release of another session's
     /// reservation: only the confirmed leader session (the live registered `leader` entry in
     /// leader mode) may use it. It ends another session's `held` reservation as `released` when
-    /// its lease ended or every early proof holds (the launcher exited, the worktree holds no
-    /// uncommitted change or is gone, no process works in it; commits on no remote stay in the
-    /// worktree and the answer names them as `kept_commits`); a `review` card goes back through
+    /// its lease ended or every early proof holds (the launcher exited or, for a holder with no
+    /// recorded host process, no host record or registry entry shows the holder; the worktree
+    /// holds no uncommitted change or is gone, no process works in it; commits on no remote stay
+    /// in the worktree and the answer names them as `kept_commits`); a `review` card goes back through
     /// `active`, and the card
     /// returns to ready. Refusals: `not_leader`, `lease_live` (the first missing proof is named),
     /// `verdict_pass` (a card in `review` with a `pass` verdict is landed with `card land`
@@ -925,16 +926,20 @@ enum Action {
     /// --continue` first, which keeps the old session id in its registry entry, then this command
     /// moves the card's reservation at `--generation` to this session at the next generation, with
     /// the same write scope, worktree and branch and a new lease from the ledger clock. The proofs
-    /// are the registry's own record and are read before anything is written: this session's entry
-    /// lists the holder session among its previous sessions (`not_same_lane`), no entry still names
-    /// the holder session (`holder_registered`), and the reservation, the running folder and the
-    /// entry name one git worktree (`other_worktree`); each is a `conflict` that names the code. A
-    /// card that is `done`, a reservation that is not `held` and a generation that is not the
+    /// are read before anything is written. The same lane (`not_same_lane`): this session's
+    /// registry entry lists the holder session among its previous sessions, or else this
+    /// session's host process is the one recorded for the holder or was started with
+    /// `--resume <holder>`, `--resume=<holder>` or `-r <holder>`, and then no running host record
+    /// may name the holder (`holder_registered`). Either way no entry still names the holder
+    /// session (`holder_registered`), and the reservation and the running folder name one git
+    /// worktree (`other_worktree`; with the registry proof the entry must record a worktree, which
+    /// may be another one); each is a `conflict` that names the code. A card that is `done`, a reservation that is not `held` and a generation that is not the
     /// current one are refused with the answer `card reclaim` gives for the same state, and a
     /// reservation that changed holder while the proofs were read is `holder_changed`. Nothing is
     /// written by a refusal. The card keeps its state (also `review`), notes, criteria and links;
-    /// one `card.adopt` event names both sessions, both generations, the lane and the proof, and
-    /// the reclaim count of the card is untouched. The worktree's changes, its processes and the
+    /// one `card.adopt` event names both sessions, both generations, the lane and the `proof`
+    /// (`previous-sessions`, `host-process` or `resume-argument`), and the reclaim count of the
+    /// card is untouched. The worktree's changes, its processes and the
     /// launcher's lock are not read: the same lane in the same tree has the work. The old
     /// generation is stale from then on, so a session that is still running under the old id is
     /// refused by `card check`. The new holder is this session's own id, never typed.
@@ -1943,6 +1948,39 @@ enum Action {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
+    /// Writes the git folder only with `--apply`. Show the guard mode of the integration branch and change it
+    ///
+    /// The mode is `enforce` (the default), `warn` or `allow`. The profile declares it in
+    /// `work_flow.guard` (`mode`, and for `allow` the `committers` emails); editing the profile
+    /// changes nothing until this command applies it. The plain view writes nothing: it answers
+    /// the active mode, the declared one, `state` (`change` or `current`) and, for `change`, a
+    /// plan digest and the exact `--apply` command. `--apply` needs `--plan-digest` and
+    /// `--permission-reference` naming the user's yes, runs in the primary worktree only and
+    /// writes `moai/guard-mode` in the common git folder. `warn` lets every move of the branch
+    /// through and says on stderr why `enforce` would refuse it. `allow` lets through a
+    /// fast-forward whose new commits were all made by a listed committer, outside an agent
+    /// session; a committer email is a label anybody can set, not a sign-in. Case variants and
+    /// symbolic aliases of the branch are refused in every mode. In `warn` and `allow` the
+    /// landing commands go on from a tip that holds the last landed commit (in `allow`, with
+    /// listed committers only). Going back to `enforce` lists the commits no landing brought and
+    /// accepts that one tip for the landings.
+    GuardMode {
+        /// Write the mode record; needs `--plan-digest` and `--permission-reference`.
+        #[arg(long)]
+        apply: bool,
+        /// The `plan_digest` of a preview of the same state.
+        #[arg(long)]
+        plan_digest: Option<String>,
+        /// The reference of the user's yes (1 to 80 letters, digits or . _ : / -).
+        #[arg(long)]
+        permission_reference: Option<String>,
+        /// The project folder (its profile declares the mode).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the git folder only. Guard the integration branch (run by git, never typed)
     ///
     /// Run by the `reference-transaction` hook, never by hand: git runs it with the state of a
@@ -1952,7 +1990,7 @@ enum Action {
     /// git folder) does not name exactly, every case variant of the branch's name and every
     /// symbolic alias of it; `pack-refs` and `gc` pass. The branch is the one the record
     /// `moai/integration-branch` names. At `committed` it removes the intent record of a move that
-    /// went through. Any other state does nothing.
+    /// went through. Any other state does nothing. `card guard-mode` can relax the refusals.
     Guard {
         /// The state git gives the hook: `prepared` or `committed`.
         state: String,
@@ -3240,6 +3278,21 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             &moai_cli::card::guard::repoint::RepointRequest {
                 apply,
                 revert: revert.as_deref(),
+                plan_digest: plan_digest.as_deref(),
+                permission_reference: permission_reference.as_deref(),
+            },
+        ),
+        Action::GuardMode {
+            apply,
+            plan_digest,
+            permission_reference,
+            project,
+            home,
+        } => moai_cli::card::guard::mode::guard_mode(
+            &project,
+            &resolve_home(home)?,
+            &moai_cli::card::guard::mode::ModeRequest {
+                apply,
                 plan_digest: plan_digest.as_deref(),
                 permission_reference: permission_reference.as_deref(),
             },

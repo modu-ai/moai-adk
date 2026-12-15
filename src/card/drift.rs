@@ -11,6 +11,10 @@
 //! of the last landing included: a commit nobody landed is not a landing, and a rewind to where
 //! the previous landing started would make the next landing drop a landed change.
 //!
+//! The landing commands and the view ([`landing_refusal`]) relax that rule only under an applied
+//! guard mode (SPEC-20261213-integration-guard-modes), and never for a tip that does not hold the
+//! last landed commit: see [`guard::mode::drift_rule`].
+//!
 //! `git branch -C` writes a reference outside every reference transaction, so no hook sees it;
 //! this module is the layer that notices it at the next landing and shows it without landing.
 //!
@@ -230,6 +234,40 @@ pub fn refusal(conn: &Connection, branch: &str, tip: &str) -> Result<Option<Stri
     )))
 }
 
+/// Whether the guard mode of the repository lets a tip the ledger alone calls drift through
+/// ([`guard::mode::drift_rule`]).
+fn mode_rule(
+    project: &Path,
+    branch: &str,
+    want: &Expected,
+    tip: &str,
+) -> std::result::Result<(), Option<String>> {
+    let full = landed::branch_ref(branch).map_err(|_| None)?;
+    guard::mode::drift_rule(project, &full, &want.commit, tip)
+}
+
+/// [`refusal`] as the landing commands apply it: a tip the ledger alone would refuse goes on when
+/// the guard mode says so (SPEC-20261213-integration-guard-modes REQ-9, REQ-10), and a warn or
+/// allow mode that does not adds the rule that failed.
+pub fn landing_refusal(
+    project: &Path,
+    conn: &Connection,
+    branch: &str,
+    tip: &str,
+) -> Result<Option<String>> {
+    let Some(why) = refusal(conn, branch, tip)? else {
+        return Ok(None);
+    };
+    let Some(want) = expected(conn, branch)? else {
+        return Ok(Some(why));
+    };
+    Ok(match mode_rule(project, branch, &want, tip) {
+        Ok(()) => None,
+        Err(None) => Some(why),
+        Err(Some(rule)) => Some(format!("{why}; {rule}")),
+    })
+}
+
 /// The card a drift answer names, or the sync that has none.
 fn card_label(card: Option<i64>) -> String {
     card.map_or_else(
@@ -312,6 +350,12 @@ fn plan(project: &Path, conn: &Connection, branch: &str, tip: &str, nonce: &str)
     if w.accepted.iter().any(|c| c == tip) {
         return Err(format!(
             "card conflict in drift: no drift: {branch} points at {tip}, which the ledger \
+             accepts; nothing was changed"
+        ));
+    }
+    if mode_rule(project, branch, &w, tip).is_ok() {
+        return Err(format!(
+            "card conflict in drift: no drift: {branch} points at {tip}, which the guard mode \
              accepts; nothing was changed"
         ));
     }
@@ -548,6 +592,15 @@ pub fn drift(project: &Path, home: &Path, req: &DriftRequest<'_>) -> Result<Valu
         })?;
         let want = expected(reader.conn(), &branch)?;
         let mut out = compare_json(&branch, &tip, &want);
+        // The view judges the tip as the landing commands do.
+        if out["state"] == "drift"
+            && want
+                .as_ref()
+                .is_some_and(|w| mode_rule(project, &branch, w, &tip).is_ok())
+        {
+            out["state"] = json!("ok");
+            out["restore_command"] = Value::Null;
+        }
         out["action"] = json!("drift");
         out["project_id"] = json!(id);
         out["writes"] = json!(false);

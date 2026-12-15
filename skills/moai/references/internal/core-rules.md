@@ -49,3 +49,7 @@ Numbering is fixed so a reference such as "core rule 7" stays stable; a rule tha
 ## Code navigation
 
 25. Code navigation uses only the host's official LSP plugins, `<language>-lsp@claude-plugins-official`. A language server comes from the language's own tool route that the plugin's README lists (rustup, npm, pip or pipx, go install, gem, dotnet tool), never with Homebrew; a server whose README lists no such route is the user's choice. When the plugin or its server is missing, show the install commands as a selection (a `guarded` setting) before installing, and go on after the install and `/reload-plugins`; if the user declines or the install fails, use search and read tools and say in the report that no LSP was used.
+
+## File edits
+
+26. Change tracked files only with Write and Edit, never by shell (`sed -i`, `perl -pi`, awk rewrite, `>`/`>>`, `python -c`, heredoc), whatever a host or bypass hint allows; `target/` and temp files are exempt, and project commands (build, test, format, codegen, `git`, `moai`) may write. After a shell edit, read `git diff` for stray lines and note it on the card.

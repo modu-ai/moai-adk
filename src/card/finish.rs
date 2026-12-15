@@ -28,8 +28,12 @@
 //! and the answer says `closed: false` and which criteria are open; a research or audit card
 //! refuses instead. `--generation N` is checked against the card's newest reservation. All checks
 //! come before the first write (the git proof and the files here, the criteria, the generation,
-//! the reservation and the notes in [`workflow::finish`]), so a refusal leaves every ledger table
-//! as it was.
+//! the reservation, the notes and the verdict holds in [`workflow::finish_with_ancestry`]), so a
+//! refusal leaves every ledger table as it was.
+//!
+//! A call that would close a card whose criteria a verdict still holds is refused with
+//! `finish_held` (SPEC-20261213-finish-verdict-holds); [`hold_ancestry`] tells the ledger which
+//! later heads contain a held one.
 
 use super::command::open_for_write;
 use super::input::{self, CardRef};
@@ -399,6 +403,39 @@ fn pass_verdict_reviewer(
         .map(|event| event.reviewer.clone()))
 }
 
+/// The `(held head, later head)` pairs git proves for the card's verdicts
+/// (SPEC-20261213-finish-verdict-holds): a PASS that holds a criterion, and a later PASS of the
+/// same reviewer whose head contains the held one. A pair git cannot show, also when git fails,
+/// is left out, so the hold stands.
+pub(super) fn hold_ancestry(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    card_id: i64,
+) -> Result<Vec<(String, String)>> {
+    let events = workflow::verdict_events(conn, card_id).map_err(|e| e.to_string())?;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    for (n, held) in events.iter().enumerate() {
+        if !held.pass || held.open.is_empty() {
+            continue;
+        }
+        for later in &events[n + 1..] {
+            if !later.pass || !later.reviewer.eq_ignore_ascii_case(&held.reviewer) {
+                continue;
+            }
+            let pair = (held.head.clone(), later.head.clone());
+            if !pairs.contains(&pair)
+                && matches!(
+                    landed::contained(project, &held.head, &later.head),
+                    Ok(Containment::Inside)
+                )
+            {
+                pairs.push(pair);
+            }
+        }
+    }
+    Ok(pairs)
+}
+
 /// `card finish C-n`: see the module comment. Every refusal leaves the ledger as it was.
 pub fn finish(
     project: &Path,
@@ -533,7 +570,8 @@ pub fn finish(
     };
 
     let evidence = proven.evidence();
-    let done = workflow::finish(
+    let contains = hold_ancestry(project, ledger.conn(), card_id)?;
+    let done = workflow::finish_with_ancestry(
         &mut ledger,
         card_id,
         req.session,
@@ -541,6 +579,7 @@ pub fn finish(
         &evidence,
         &met,
         req.generation,
+        &contains,
     )
     .map_err(|e| match e {
         WorkflowError::InvalidInput(why) => refused(why),

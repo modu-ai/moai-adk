@@ -206,6 +206,20 @@ fn build(slot: &Path, rel: &str, o: &Prep) -> Result<Value> {
             )
         })?;
     let _ = writeln!(progress, "{}", held.taken_line("audit-prep"));
+    // SPEC-20261128-resource-defaults REQ-16: the settings line follows the taken line in the
+    // heavy-slot log. The build reads the folder's own `resources.json`, so `short` is false.
+    let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
+    let _ = writeln!(
+        progress,
+        "{}",
+        crate::heavy_slot::settings_line(
+            &folder,
+            false,
+            max,
+            &limits,
+            crate::heavy_slot::project_main(&cwd).as_deref(),
+        )
+    );
 
     let program = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut args: Vec<String> = [

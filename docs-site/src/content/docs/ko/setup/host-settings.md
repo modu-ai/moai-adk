@@ -3,7 +3,7 @@ title: Claude Code와 git 설정
 description: MoAI가 Claude Code 설정, git 훅, HOME에 쓰는 관리 대상 조각입니다. 각 조각은 plan으로 미리 보고, plan에서 적용하며, 되돌릴 수 있습니다.
 sidebar:
   order: 3
-source_blob: "51bc984c406549b07a33172a829564de9720b029"
+source_blob: "5dc64ce219e19c09ce7798057736e5d3e0546522"
 ---
 
 MoAI는 호스트 설정을 조용히 고치지 않습니다. 프로젝트나 HOME에 설치하는 모든 것(설정 키, **훅**(호스트가 정해진 시점에 실행하는 작은 명령어), git 훅, `~/.claude`의 라우팅 규칙과 출력 스타일)은 관리 대상 조각이며, 모든 관리 대상 조각은 같은 방식으로 움직입니다. **plan**은 쓰기를 미리 보여 주고 아무것도 쓰지 않고, **apply**는 미리 본 집합만을 미리보기의 다이제스트나 토큰과 함께 쓰며, **revert**는 apply 한 번을 그 **receipt**(apply가 무엇을 게시했는지 남기는 기록)로 되돌립니다. 프로젝트 조각은 프로젝트의 `.claude/settings.json`과 `.git/hooks/`에, HOME 조각은 `~/.claude/`에 들어갑니다. 대부분의 apply는 `--permission-reference`를 받습니다. 쓰기의 근거가 된 사용자 승인을 기록하려고 여러분이 넘기는 참조이며, 기록만 할 뿐 검증하지는 않습니다.
@@ -33,6 +33,50 @@ flowchart TD
 `moai git-hooks-plan <project>`는 MoAI가 `.git/hooks/`에서 관리하는 git 훅을 미리 봅니다. 해시 파일과 헤더로 식별한 Go 세대 훅은 은퇴하고, 배포되는 Rust 훅 텍스트는 비어 있는 이름에 설치되며, MoAI 표시가 없는 훅은 바이트 단위로 그대로입니다. `moai git-hooks-apply --confirm-git-hooks <token>`은 그 미리보기를 정확히 수행합니다. 은퇴한 훅은 `.git/hooks/moai-retired-<stamp>/`로 옮겨지고 지워지지 않습니다. `moai git-hooks-revert <stamp>`가 되돌립니다(이 기능이 설치했거나 없던 훅만 덮어씁니다).
 
 Go 세대 조각이 남은 프로젝트를 정리하는 쌍이 둘 있습니다. `moai go-hooks-plan`과 `go-hooks-apply`는 `.claude/hooks/moai/*` 스크립트를 실행하는 훅 항목을 교체하고(스크립트는 보관되며 지워지지 않고, 다른 도구의 항목이 있으면 plan이 막힙니다), `moai go-settings-plan`과 `go-settings-apply`는 Go의 `.moai/` 참조를 `.claude/settings.json`에서 정리합니다. Go 스크립트를 정확히 가리키는 상태 줄이나 plans 디렉터리는 정리되고, 한 글자라도 다른 값은 여러분의 것이므로 이름만 알려 줍니다. 각 쌍에는 `revert`가 있습니다. 이 작업은 [v3.x에서 v4.x로 마이그레이션](/ko/start/migrate-from-go/)에 속합니다.
+
+### 가드 모드
+
+`git-hooks-apply`가 설치하는 `reference-transaction` 훅은 통합 브랜치, 곧 끝난 모든 변경이 합류하는 로컬 브랜치를 지킵니다. 다른 도구나 사람도 그 브랜치에 커밋하는 저장소라면 프로젝트가 가드를 느슨하게 할 수 있습니다.
+
+| 모드 | 랜딩 명령어가 알리지 않은 통합 브랜치 변경 |
+| --- | --- |
+| `enforce` (기본) | 거부합니다. 모드를 정한 적이 없는 프로젝트는 이 상태 그대로입니다 |
+| `warn` | 통과시키고, `enforce`였다면 거부했을 이유를 훅이 stderr에 적습니다 |
+| `allow` | `CLAUDECODE`가 설정되지 않은 세션에서, 새 커밋의 커밋터 이메일이 모두 목록에 있는 fast-forward만 통과시키고 나머지는 거부합니다 |
+
+모드는 프로젝트 프로파일 `.moai/project.yaml`의 `work_flow.guard` 키가 선언합니다. 이 파일의 내용은 JSON입니다. 이미 있는 `work_flow` 객체에 `guard` 객체를 더하고 다른 키는 그대로 두세요.
+
+```json
+{
+  "work_flow": {
+    "flow": "next-flow",
+    "integration_branch": "NeXT",
+    "guard": {
+      "mode": "allow",
+      "committers": ["dev@example.com"]
+    }
+  }
+}
+```
+
+`mode`는 `enforce`, `warn`, `allow` 중 하나이고, `allow`에는 커밋터가 하나 이상 필요합니다(최대 64). 목록은 커밋이 담은 커밋터 이메일과 정확히 일치해야 합니다. 이 목록은 인증이 아닙니다. 커밋터 이메일은 누구나 원하는 값으로 정할 수 있고, 같은 이메일을 쓰는 도구는 모두 통과합니다.
+
+선언만으로는 아무것도 바뀌지 않습니다. 가드를 설치한 상태에서 주 체크아웃에서 모드를 켭니다.
+
+```sh
+moai card guard-mode
+moai card guard-mode --apply --plan-digest <plan_digest> --permission-reference <ref>
+```
+
+첫 명령어는 미리보기입니다. 아무것도 쓰지 않고 활성 모드와 선언한 모드를 보여 주며, apply가 바꿀 것이 있으면 `plan_digest`를 함께 줍니다. 둘째 명령어는 활성 모드를 저장소의 공용 git 폴더에 있는 `moai/guard-mode`에 씁니다. 훅은 모드를 이 한 곳에서만 읽습니다. `<ref>`는 이 변경의 근거가 된 승인을 가리키는 여러분의 참조이며, 기록만 할 뿐 검증하지는 않습니다. 읽을 수 없는 기록이나 지키는 브랜치와 다른 브랜치를 적은 기록은 `enforce`로 취급합니다. 선언한 모드와 활성 모드가 다른 동안에는 `moai update` 미리보기가 이를 알려 줍니다.
+
+어느 모드에서도 거부하는 것이 있습니다. 통합 브랜치와 대소문자만 다른 브랜치 이름, 그 브랜치의 별칭이나 그 자리의 심볼릭 ref, 다른 브랜치를 그 이름으로 바꾸는 것입니다. (`git branch -C`와 `-c`는 어느 모드에서도 훅을 부르지 않습니다.) Claude Code 세션에서 MoAI 훅 집합이 거부하는 것 같은 다른 검사는 모드를 따르지 않습니다.
+
+랜딩 명령어도 활성 모드를 따릅니다. `warn`에서는 마지막으로 랜딩한 커밋을 담은 팁이면 `moai card land`, `land-batch`, `land-sync`가 진행하고, `allow`에서는 그 뒤의 커밋도 모두 목록의 커밋터가 만든 것이어야 합니다. 마지막으로 랜딩한 커밋이 빠진 팁은 어느 모드에서나 drift입니다. 이렇게 들어온 커밋은 MoAI의 리뷰를 거치지 않습니다.
+
+되돌리려면 `enforce`를 선언하고(또는 `guard` 키를 지우고) 미리보기를 본 뒤 apply합니다. 미리보기는 랜딩이 가져오지 않은 커밋을 보여 주고(최신 20개), apply는 그 팁 하나를 받아들여 다음 랜딩이 이어지게 합니다.
+
+가드 모드를 모르는 `moai`는 `work_flow.guard`가 든 프로파일을 거부하며 계속 enforce로 동작합니다. 그러므로 키를 넣기 전에 그 저장소를 쓰는 모든 머신의 `moai`를 먼저 업데이트하세요.
 
 ### AGENTS.local.md 머지
 

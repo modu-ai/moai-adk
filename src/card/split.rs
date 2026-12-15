@@ -29,7 +29,7 @@ use super::dispatch::{self, ReclaimRequest};
 use super::finish::{self, FinishRequest};
 use super::input::{self, CardRef};
 use super::{spec_link, work};
-use crate::ledger::workflow::CriterionChange;
+use crate::ledger::workflow::{self, CriterionChange};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -62,6 +62,8 @@ struct Before {
     met: i64,
     /// The newest reservation: (generation, holder, status, lease still running).
     reservation: Option<(i64, String, String, bool)>,
+    /// The refusal for a `met` criterion a verdict still holds, when there is one.
+    held: Option<String>,
 }
 
 fn read_before(project: &Path, home: &Path, card_id: i64) -> Result<Before> {
@@ -122,6 +124,10 @@ fn read_before(project: &Path, home: &Path, card_id: i64) -> Result<Before> {
             rusqlite::Error::QueryReturnedNoRows => Ok(None),
             other => Err(sql(other)),
         })?;
+    let contains = finish::hold_ancestry(project, conn, card_id)?;
+    let held = workflow::verdict_hold_refusal(conn, card_id, &contains, true)
+        .map_err(|e| e.to_string())?
+        .map(|refusal| refusal.to_string());
     Ok(Before {
         state,
         kind,
@@ -130,6 +136,7 @@ fn read_before(project: &Path, home: &Path, card_id: i64) -> Result<Before> {
         open,
         met,
         reservation,
+        held,
     })
 }
 
@@ -169,6 +176,11 @@ pub fn split(
             "{name} has no open criterion to move; close it with `card finish {name} --head \
              <40hex> --by <name>`"
         )));
+    }
+    // A held `met` criterion would stop the close of step 5 after the open ones had moved, so the
+    // split is refused before its first write (SPEC-20261213-finish-verdict-holds REQ-12).
+    if let Some(why) = &before.held {
+        return Err(format!("{why}; nothing was moved"));
     }
     let head12 = req.head.get(..12).unwrap_or(req.head);
     // A card none of whose criteria was met cannot close: it is withdrawn, and `card withdraw`
