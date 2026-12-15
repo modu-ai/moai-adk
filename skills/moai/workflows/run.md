@@ -50,7 +50,7 @@ Skip this section when you are a base agent yourself: base agents never start ot
 RUN hands every planned change to `moai-impl` with the host's agent tool; do not write the change yourself when the agent is installed. Start the next change only after its `RESULT` line is in. Never run two `moai-impl` at once; only `moai-research` runs several at once.
 
 - Claude Code: the installed agent file sets `isolation: none`, so it works in this worktree. `isolation: worktree` would make a second worktree from the remote default branch and build it from nothing. Pass `base`; the agent confirms `git rev-parse HEAD` equals it before writing and ends `blocked` when it does not.
-- Claude Code runs a spawned agent in the background and sends a notice when it finishes; wait for that notice before you read its result or start the next step.
+- Outside `-a` lanes, Claude Code runs spawned agents in the background with a finish notice; wait for that notice before you read its result or start the next step.
 - Cleanup: the agent deletes nothing in `target/`: its build output in the worktree it works in stays, and `worktree-gc` trims it after the card has landed or been given back (`internal/build-slots`, Cleanup).
 
 ## Resume

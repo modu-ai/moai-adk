@@ -75,8 +75,9 @@ const DESCRIPTION: &str = "Plain words, four steps (understand, plan, do, check)
 /// frontmatter changes, the render this module made until then is appended here (the test
 /// `the_earlier_renders_are_pinned_and_never_hold_the_current_one` fails until it is). The
 /// eleventh is the text before the wording principles left for the rules template
-/// (SPEC-20261204-plain-terms-source).
-pub const EARLIER_RENDERS: [&str; 11] = [
+/// (SPEC-20261204-plain-terms-source). The twelfth is the text before the progress board let a
+/// lane's card steps show on the host's task list (SPEC-20261215-lane-foreground).
+pub const EARLIER_RENDERS: [&str; 12] = [
     "93e53607dd194da86abfbe7ea993303fff1d17af1a1a1ae6868788938ed785d2",
     "d4e1851a65eb0ed21d16de888925dc6ae8a7bcebcae45973e1b8cce884d75e67",
     "690c534220f9bb1614e27d608e56306da973e2fe7b53e2bc1a4d42d7d2b9c65e",
@@ -88,6 +89,7 @@ pub const EARLIER_RENDERS: [&str; 11] = [
     "0fe1ffc214757da192091abf5954c02db7fc139ff35e7a0a06450c946640f935",
     "4956255b681ab842697f9a6a6300ce28eb4df8270106d84eb0201ad6b393a5e7",
     "4dca32a4018689b20544c1444118c135092fec36b65fe8a90e6b27f54a82611f",
+    "6b651b93c0cedc1ac729a7164b7fab12584e852ef040ba36a9e201d09ce65f05",
 ];
 
 /// One write target of one host.

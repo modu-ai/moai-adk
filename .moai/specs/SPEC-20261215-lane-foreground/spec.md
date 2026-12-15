@@ -65,6 +65,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `.moai/specs/SPEC-20261215-lane-foreground/spec.md`
 - write: `src/session.rs`, `tests/launcher_lane_foreground_cli.rs`
 - write: `skills/moai/workflows/leader.md`, `skills/moai/workflows/agent.md`, `skills/moai/references`
+- write: `skills/moai/workflows/run.md`, `src/home_style.rs`, `tests/home_style_ownership_cli.rs`, `tests/fixtures/home-style/render-12.md`
 - write (line-lease): `skills/moai/references/source-manifest.json`
 - forbidden: `.moai/project.yaml`, `CLAUDE.md`
 
