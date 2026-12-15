@@ -1114,6 +1114,25 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Propose what to do with each card `card stats` proposes for
+    ///
+    /// Reads the ledger only, the project's SPEC files and local git references, and writes
+    /// nothing. Each card of the `card stats` proposals gets one proposal, the first that holds:
+    /// `waiting_to_land`, `close_satisfied`, `withdraw_criteria`, `close_superseded` or
+    /// `continue`, with its evidence and the next step in words. A part of one card's evidence
+    /// that cannot be read is named in that card's `unread` and never counts as proof. A project
+    /// without a ledger gives an empty list; a ledger that cannot be read is a failure.
+    Triage {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Reads the ledger only. Answer many cards, the live reservations and notes by number in one call
     ///
     /// Reads the ledger only. Pick at least one of `--card`, `--reservations` and `--note`; the
@@ -2696,6 +2715,14 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             };
             read(&project_flag.unwrap_or(project), &resolve_home(home)?)
         }
+        Action::Triage {
+            project,
+            project_flag,
+            home,
+        } => moai_cli::card::triage::triage(
+            &project_flag.unwrap_or(project),
+            &resolve_home(home)?,
+        ),
         Action::Query {
             card,
             reservations,
