@@ -1507,6 +1507,18 @@ static WALK: &[Row] = &[
         exit_zero: true,
     },
     Row {
+        word: "resource-plan",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
+        word: "resource-apply",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "goal-show",
         tail: &[],
         want: Want::Human,

@@ -27,7 +27,7 @@ The auditor never writes the verdict, never fixes what it finds and never commit
 
 The auditing session records the verdict itself with `moai card verdict <card> --head <40 hex> --base <40 hex> --verdict pass|fail --tier <0-2> --evidence "<one line>"`, plus, for a PASS above tier 0, the check result (`--receipt-head <head>`, one `--receipt-step NAME=EXIT` per step). `moai card land` refuses a head with no independent PASS (`no_pass`) in every mode, tier 0 included, save below tier 2 on its receipt. A PASS is independent when its session wrote no commit of the head and held no reservation (`self_verdict`); above tier 0 it also comes from another session than the lander (`lander_review`) and cites a check result whose every step exited 0 (`receipt_missing`).
 
-Record every criterion left open with `--open <n>`; a held head lands as a slice until that reviewer's newer PASS of that head, or of one containing it (`card finish`, `done`), omits it.
+Record every open criterion with `--open <n>`; a held head lands as a slice until that reviewer's newer PASS of it or a head containing it omits it.
 
 The leader never records a verdict for an auditor.
 
@@ -68,7 +68,7 @@ The tier a ready note states never goes below the floor of its changed paths (`s
 
 ## Side rules
 
-- A local code review of `<base>..<head>` is allowed evidence, never with its `--fix` or `--comment` option, and never replaces the steps or the verdict.
+- A local code review of the `<base>..<head>` range is allowed evidence, never with its `--fix` or `--comment` option; never replaces the steps or verdict.
 - A re-audit goes to the first auditor unless the lander hands it on by a card note.
 - A lane's tree-bound check result may be cited: the one its ready note quotes, made on the audited head's tree.
 - No forked session and no advisor session audits.
