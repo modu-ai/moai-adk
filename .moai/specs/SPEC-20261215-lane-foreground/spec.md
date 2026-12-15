@@ -91,3 +91,21 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | 상한은 3600000 | 카드 본문(사용자가 고른 제안) | 값을 바꿔요 |
 | D-3 | 작업 목록은 레인의 카드 단계에만 써요 | 결정 356 "둘 다" | 출력 스타일 문장을 되돌려요 |
 | D-4 | 레인의 대기는 Monitor로 해요 | 백그라운드를 끄면 `run_in_background`가 없어요 | 지침 문장을 지워요 |
+
+## Result
+
+구현 커밋은 `6ea1baa068`(브랜치 `spec/lane-foreground-20261215`, 베이스 `7c91c15ad0`)예요. 바뀐 곳은 `src/session.rs`, `src/home_style.rs`, 출력 스타일과 리더·레인·실행 지침, 테스트 둘, 렌더 12 픽스처예요. 구현 중에 안 적었던 `src/home_style.rs`, `tests/home_style_ownership_cli.rs`, `tests/fixtures/home-style/render-12.md`, `skills/moai/workflows/run.md`를 Scope에 더했어요(출력 스타일 본문이 바뀌면 이전 렌더 목록과 고정 테스트가 따라야 해서요). 승인 digest는 그대로예요.
+
+변수 `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`과 `BASH_MAX_TIMEOUT_MS=3600000`을 켠 창에서 앞에서 돌린 검사예요(15:37~16:2x KST).
+
+- `cargo clippy --offline --locked --all-targets -- -D warnings`: 종료 코드 0, 1333초(약 22분). 기본 상한 10분을 넘겼는데도 끊기지 않았어요.
+- `env -u CLAUDE_CODE_SESSION_ID moai check affected --card 7c91c15ad0..6ea1baa068`: 종료 코드 0, 2455초(약 41분), `result=PASS`, `selection=card`, `targets=252`, `diff_check=0 fmt=0 test_tables=0 ledger=0 clippy=0 windows_clippy=0 test=0`. 요약은 `target/check-affected-6ea1baa06862/summary.txt`예요.
+- 변수가 없는 창에서 `cargo nextest run --locked --offline --test home_style_ownership_cli --test run_sync_text --test launcher_lane_foreground_cli`: 27개 통과.
+
+- AC-1: met — `launcher_lane_foreground_cli`의 `lane_gets_both` 통과(위 27개와 카드 검사).
+- AC-2: met — `callers_value_wins` 통과. 빈 값도 호출자 값이 이겨요.
+- AC-3: met — `others_unchanged` 통과.
+- AC-4: met — `dry_run_env_keys` 통과.
+- AC-5: not_run — 리뷰어가 `skills/moai/workflows/leader.md`와 `agent.md`를 읽는 기준이에요.
+- AC-6: met — `home_style_ownership_cli` 통과(렌더 12 고정, 예외 문장 고정).
+- AC-7: not_run — 화면과 장부가 일치하는지는 독립 리뷰가 끝나야 채워져요. 관찰은 카드 노트로 남겨요.
