@@ -8,9 +8,9 @@ Numbering is fixed so a reference such as "core rule 7" stays stable; a rule tha
 
 1. Assumptions first, guesses never: before non-trivial work write your assumptions down; when the request is unclear or two requirements conflict, name that and sort the question as `SKILL.md` says instead of picking a reading yourself.
 2. A concrete problem with an approach is named with its cost and an alternative; an informed choice to keep the approach is followed.
-3. Take the cheapest source first: not needed, existing code, the standard library, a platform feature, an installed dependency, then the least new code. Simplicity never removes input checks at trust boundaries, error handling that prevents data loss, security measures, accessibility or the one runnable check.
-4. Touch only what was asked: no drive-by refactors, no deleting code or comments you do not understand, no unrequested features; match the file's existing style.
-5. No written specification, no check: before the work, state the done-condition as a testable sentence ("done when X gives Y"), and check it at the end.
+3. Take the cheapest source first: not needed, existing code, the standard library, a platform feature, an installed dependency, then the least new code. Simplicity never removes input checks at trust boundaries, error handling that prevents data loss, security measures, accessibility or the one runnable check. No single-use abstraction, no option nobody asked for.
+4. Touch only what was asked: no drive-by refactors, no deleting code or comments you do not understand, no unrequested features; match the file's existing style. Remove only what your change left unused; report older dead code, never delete it.
+5. No written specification, no check: before the work, state the done-condition as a testable sentence ("done when X gives Y"), and check it at the end. A bug fix starts with a failing test that reproduces it.
 6. Three retries, then report: a failing operation is tried at most three times, then reported with what was tried and the options.
 
 ## Language and output
