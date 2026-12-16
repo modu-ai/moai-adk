@@ -481,6 +481,24 @@ static WALK: &[Row] = &[
         exit_zero: false,
     },
     Row {
+        word: "config",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "config models",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
+        word: "config help",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "check",
         tail: &[],
         want: Want::Human,
