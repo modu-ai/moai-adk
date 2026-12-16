@@ -960,9 +960,10 @@ fn ready_stating(w: &World, card: i64, head: &str, tier: u8) {
     );
 }
 
-/// SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6: `card review` of a head that states tier 0
-/// or 1 and changes no floor path assigns no reviewer and says `below_tier_2`; a head that states
-/// tier 2 still gets the first candidate.
+/// SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6; SPEC-20261216-landing-ledger-rules REQ-3:
+/// `card review` of a head that states tier 0 or 1, changes no floor path, and whose passing
+/// card-set receipt routes it to land assigns no reviewer and says `below_tier_2`; a head that
+/// states tier 2 still gets the first candidate.
 #[test]
 fn a_head_that_lands_on_its_check_result_gets_no_reviewer_and_a_tier_2_head_still_does() {
     for (stated, assigned) in [(0u8, false), (1, false), (2, true)] {
@@ -974,6 +975,11 @@ fn a_head_that_lands_on_its_check_result_gets_no_reviewer_and_a_tier_2_head_stil
         w.lane("agent-2", S_TWO);
         let head = w.commit(Some(S_ONE));
         ready_stating(&w, id, &head, stated);
+        // A head that lands on its check result (SPEC-20261216-landing-ledger-rules REQ-3) holds
+        // a passing card-set receipt; a tier 2 head is judged before the route reads it.
+        if stated < 2 {
+            receipt_worktree(&w, &head);
+        }
         let answer = result(&w.card_cmd(Some(S_ONE), &["review", &name, "--generation", "1"]));
         assert_eq!(answer["state"], json!("review"), "{answer}");
         if assigned {
