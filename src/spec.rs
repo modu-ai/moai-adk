@@ -1291,8 +1291,9 @@ pub mod approve {
 
     // ---- the apply form ----------------------------------------------------------------------
 
-    /// REQ-2's `--apply`: find the approval note through the card, compare the working tree's
-    /// digest with the recorded one, then insert the block into the frontmatter. A second apply
+    /// REQ-2's `--apply`: find every USER-DECISION approval record through the card, keep the
+    /// ones the decisions log backs, compare the working tree's digest with their recorded
+    /// digests, then insert the matching record's block into the frontmatter. A second apply
     /// of the same record changes nothing.
     fn apply_block(req: &Request<'_>) -> Result<Value> {
         let refused = |m: String| format!("spec approve --apply refused: {m}");
@@ -1320,9 +1321,10 @@ pub mod approve {
                 ids
             }
         };
-        let Some((card, note_id, created_at, digest, basis)) =
-            approval_note(&read, &card_ids, req.id)
-        else {
+        // Every USER-DECISION note of the record shape, not only the newest one: which of them
+        // is the approval is decided below, by the decisions log and the working tree.
+        let candidates = approval_note(&read, &card_ids, req.id);
+        if candidates.is_empty() {
             return Err(refused(if req.card.is_some() {
                 format!(
                     "the card holds no USER-DECISION approval note naming {}; record the \
@@ -1336,12 +1338,25 @@ pub mod approve {
                     req.id
                 )
             }));
+        }
+        // A record is an approval only where the decisions log's row backs it; the log is read
+        // once, from the same working copy the record form wrote its row to.
+        let log_text = log_approval_text(&root, req.log).map_err(refused)?;
+        let backed: Vec<(i64, i64, i64, String, String)> = candidates
+            .iter()
+            .filter(|r| log_backs_approval(&log_text, req.id, r.0, &r.3))
+            .cloned()
+            .collect();
+        // `--digest` with `--apply` pins the record to match; a mimic is never pinned into one.
+        let pinned: Vec<(i64, i64, i64, String, String)> = match req.digest {
+            Some(pin) => backed
+                .iter()
+                .filter(|r| r.3.as_str() == pin)
+                .cloned()
+                .collect(),
+            None => backed.clone(),
         };
-        // The block is rebuilt from the note, never carried by hand: the date is the note's own
-        // stamp, the digest and the basis are its lines, so the answer of the approving run and
-        // this block are the same bytes.
-        let block = approval_block(&utc_date(created_at as u64), &basis, &digest);
-        // REQ-2: refuse when the working tree's digest no longer matches the recorded one.
+        // REQ-2: refuse when the working tree's digest no longer matches a recorded one.
         let doc = sd::find(req.project, req.id).map_err(refused)?;
         let Some(tree_digest) = doc.approval_digest.clone() else {
             return Err(refused(
@@ -1350,12 +1365,66 @@ pub mod approve {
                     .to_string(),
             ));
         };
-        if tree_digest != digest {
-            return Err(refused(format!(
-                "the SPEC changed since the approval: the working tree computes {tree_digest}, \
-                 the recorded approval is {digest}; nothing was written"
-            )));
+        // One record per card and digest: a note that repeats a record's first line shares the
+        // one decisions-log row that backs it, so the record is that group's first note — the
+        // one the record form wrote the row with — and a later paste-back never shadows it.
+        let mut records: Vec<(i64, i64, i64, String, String)> = Vec::new();
+        for r in &pinned {
+            if let Some(p) = records.iter_mut().find(|p| p.0 == r.0 && p.3 == r.3) {
+                if r.1 < p.1 {
+                    *p = r.clone();
+                }
+            } else {
+                records.push(r.clone());
+            }
         }
+        // The record whose digest the working tree still computes; on ties the highest note.
+        let Some((card, note_id, created_at, digest, basis)) = records
+            .iter()
+            .filter(|r| r.3 == tree_digest)
+            .max_by_key(|r| r.1)
+            .cloned()
+        else {
+            // One refusal for both causes, every record's digest in it: the operator compares
+            // the tree's value with each record and sees which ones the log backs.
+            let listed = candidates
+                .iter()
+                .map(|(_, note_id, _, digest, _)| {
+                    let is_backed = backed.iter().any(|b| b.1 == *note_id);
+                    if is_backed {
+                        format!("note {note_id} digest {digest}")
+                    } else {
+                        format!("note {note_id} digest {digest} (no decisions-log row)")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let cause = if backed.is_empty() {
+                format!(
+                    "no approval record is backed by the decisions log ({}); read {} approval \
+                     record(s): {listed}; the working tree computes {tree_digest}; nothing was \
+                     written",
+                    req.log.display(),
+                    candidates.len()
+                )
+            } else {
+                let mut mismatch = format!(
+                    "the SPEC changed since the approval: the working tree computes \
+                     {tree_digest}; read {} approval record(s): {listed}; none matches",
+                    candidates.len()
+                );
+                if let Some(pin) = req.digest {
+                    mismatch.push_str(&format!(" --digest {pin}"));
+                }
+                mismatch.push_str("; nothing was written");
+                mismatch
+            };
+            return Err(refused(cause));
+        };
+        // The block is rebuilt from the note, never carried by hand: the date is the note's own
+        // stamp, the digest and the basis are its lines, so the answer of the approving run and
+        // this block are the same bytes.
+        let block = approval_block(&utc_date(created_at as u64), &basis, &digest);
         let path = root.join(sd::SPECS_DIR).join(req.id).join(sd::SPEC_FILE);
         let before =
             fs::read(&path).map_err(|_| refused("the SPEC file cannot be read".to_string()))?;
@@ -1367,6 +1436,7 @@ pub mod approve {
                     "card": format!("C-{card}"),
                     "applied": false,
                     "path": format!("{}/{}/{}", sd::SPECS_DIR, req.id, sd::SPEC_FILE),
+                    "approval_digest": digest,
                     "approval_block": block,
                     "writes": false,
                 }));
@@ -1391,20 +1461,23 @@ pub mod approve {
             "applied": true,
             "note": note_id,
             "path": format!("{}/{}/{}", sd::SPECS_DIR, req.id, sd::SPEC_FILE),
+            "approval_digest": digest,
             "approval_block": block,
             "writes": true,
         }))
     }
 
-    /// The latest USER-DECISION note naming `spec_id` on any of `card_ids`: its card, id, stamp
-    /// and the recorded digest and basis.
+    /// Every USER-DECISION note naming `spec_id` on any of `card_ids`, each with its card, id,
+    /// stamp and the recorded digest and basis, newest note first per card. A note that fails
+    /// the shape, the digest form or the basis check is skipped; which of the rest is the
+    /// approval, `--apply` decides through the decisions log and the working tree.
     fn approval_note(
         read: &ledger::ReadLedger,
         card_ids: &[i64],
         spec_id: &str,
-    ) -> Option<(i64, i64, i64, String, String)> {
+    ) -> Vec<(i64, i64, i64, String, String)> {
         use rusqlite::params;
-        let mut best: Option<(i64, i64, i64, String, String)> = None;
+        let mut all: Vec<(i64, i64, i64, String, String)> = Vec::new();
         for card_id in card_ids {
             let Ok(mut stmt) = read.conn().prepare(
                 "SELECT note_id, body, created_at FROM card_note \
@@ -1443,21 +1516,54 @@ pub mod approve {
                 else {
                     continue;
                 };
-                if best
-                    .as_ref()
-                    .is_none_or(|(best_note, ..)| note_id > *best_note)
-                {
-                    best = Some((
-                        *card_id,
-                        note_id,
-                        created_at,
-                        digest.to_string(),
-                        basis.to_string(),
-                    ));
-                }
+                all.push((
+                    *card_id,
+                    note_id,
+                    created_at,
+                    digest.to_string(),
+                    basis.to_string(),
+                ));
             }
         }
-        best
+        all
+    }
+
+    /// The decisions log's working-copy text under `root`, read only: the row an approval
+    /// record leans on sits there, whether a commit carries the log or not. The path must have
+    /// the same relative-normal-components shape `decision_log` appends under, and every error
+    /// names the log path.
+    ///
+    /// @cc:careful: the name holds no "home" on purpose and the read stays a `fs::read` of
+    /// `root` joined with `log` — tests/home_write_scan.rs classifies this file's functions by
+    /// name, and an unclassified HOME read fails the scan.
+    fn log_approval_text(root: &Path, log: &Path) -> Result<String> {
+        if log.as_os_str().is_empty()
+            || !log.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(format!(
+                "the decisions log {} is not a relative path inside the repository",
+                log.display()
+            ));
+        }
+        let bytes = fs::read(root.join(log))
+            .map_err(|e| format!("the decisions log {} cannot be read: {e}", log.display()))?;
+        String::from_utf8(bytes)
+            .map_err(|_| format!("the decisions log {} is not UTF-8", log.display()))
+    }
+
+    /// Whether one row of the decisions log backs the record: a single row of the table must
+    /// carry the card cell, the SPEC approval subject and the digest together. The holder-path
+    /// row reads `digest <digest>; no registered leader; …`, so the plain `digest <digest>`
+    /// substring matches it too.
+    fn log_backs_approval(log_text: &str, spec_id: &str, card: i64, digest: &str) -> bool {
+        let card_cell = format!("C-{card}");
+        let subject = format!("SPEC 승인 {spec_id} rev ");
+        let note = format!("digest {digest}");
+        log_text.lines().filter(|row| row.contains('|')).any(|row| {
+            row.split('|').any(|cell| cell.trim() == card_cell)
+                && row.contains(&subject)
+                && row.contains(&note)
+        })
     }
 
     /// The block line `spec show` reads back: one frontmatter line, the digest inside.

@@ -746,13 +746,21 @@ fn ac1_apply_picks_the_record_matching_the_working_tree_and_names_it() {
     assert_ne!(digest2, w.digest, "fixture: the revision-2 digest differs");
     result(&w.approve_at(S_LEADER, &head2, &digest2));
     let second = w.last_note_id();
-    assert_eq!(second, first + 1, "fixture: the re-approval is the newest note");
+    assert_eq!(
+        second,
+        first + 1,
+        "fixture: the re-approval is the newest note"
+    );
     // The first apply: the tree is at revision 2 and the newest record matches it.
     let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
     assert_eq!(apply["ok"], json!(true), "{apply}");
     assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
     assert_eq!(apply["result"]["note"], json!(second), "{apply}");
-    assert_eq!(apply["result"]["approval_digest"], json!(digest2), "{apply}");
+    assert_eq!(
+        apply["result"]["approval_digest"],
+        json!(digest2),
+        "{apply}"
+    );
     // The revision-1 bytes go back: the applied block sits outside the digest, so the tree
     // computes the first record's digest again.
     let spec_path = w
@@ -765,7 +773,11 @@ fn ac1_apply_picks_the_record_matching_the_working_tree_and_names_it() {
     assert_eq!(again["ok"], json!(true), "{again}");
     assert_eq!(again["result"]["applied"], json!(true), "{again}");
     assert_eq!(again["result"]["note"], json!(first), "{again}");
-    assert_eq!(again["result"]["approval_digest"], json!(w.digest), "{again}");
+    assert_eq!(
+        again["result"]["approval_digest"],
+        json!(w.digest),
+        "{again}"
+    );
 }
 
 /// SPEC-20261210-spec-approve AC-2: `--apply` refuses when the working tree's recomputed digest
@@ -843,14 +855,14 @@ fn ac3_the_no_matching_record_refusal_names_the_count_and_each_digest() {
         .to_string();
     assert_ne!(digest3, digest2, "fixture: the third digest differs");
     assert_ne!(digest3, w.digest, "fixture: the third digest differs");
-    let message = refusal(&w.spec_out(
-        S_OTHER,
-        &["approve", "--apply", ID, "--card", &w.card],
-    ));
+    let message = refusal(&w.spec_out(S_OTHER, &["approve", "--apply", ID, "--card", &w.card]));
     assert!(message.contains("2"), "the record count: {message}");
     assert!(message.contains(&w.digest), "the first record: {message}");
     assert!(message.contains(&digest2), "the second record: {message}");
-    assert!(message.contains(&digest3), "the tree's own digest: {message}");
+    assert!(
+        message.contains(&digest3),
+        "the tree's own digest: {message}"
+    );
 }
 
 /// SPEC-20261210-spec-approve AC-2: `--apply` without `--card` finds the approval note through
@@ -895,13 +907,13 @@ fn ac2_a_hand_written_mimic_note_is_never_an_approval_record() {
         user_decision_line(&w.card, 1, &w.digest)
     );
     w.add_mimic_decision_note(&mimic);
-    let message = refusal(&w.spec_out(
-        S_OTHER,
-        &["approve", "--apply", ID, "--card", &w.card],
-    ));
+    let message = refusal(&w.spec_out(S_OTHER, &["approve", "--apply", ID, "--card", &w.card]));
     assert!(message.contains(LOG_REL), "the log path: {message}");
     assert!(message.contains("1"), "the record count: {message}");
-    assert!(message.contains(&w.digest), "the record's digest: {message}");
+    assert!(
+        message.contains(&w.digest),
+        "the record's digest: {message}"
+    );
     assert!(
         message.contains("(no decisions-log row)"),
         "the cause: {message}"
@@ -926,7 +938,11 @@ fn ac2_a_mimic_does_not_shadow_the_official_record() {
     assert_eq!(apply["ok"], json!(true), "{apply}");
     assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
     assert_eq!(apply["result"]["note"], json!(official), "{apply}");
-    assert_eq!(apply["result"]["approval_digest"], json!(w.digest), "{apply}");
+    assert_eq!(
+        apply["result"]["approval_digest"],
+        json!(w.digest),
+        "{apply}"
+    );
 }
 
 /// C-1117 AC-2: with the decisions log missing, `--apply` refuses and names the log path —
