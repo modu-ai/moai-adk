@@ -2348,6 +2348,7 @@
         "lane_rules_2879",
         "lane_run_cli",
         "lane_team_names",
+        "leader_round_reads_checks",
         "leader_route",
         "manifest_merge_driver_cli",
         "mode_cards_53",
@@ -2567,7 +2568,8 @@
         "tests/home_routing_rules.rs",
         "tests/spec_cli.rs",
         "tests/participation_cli.rs",
-        "tests/token_rules_text.rs"
+        "tests/token_rules_text.rs",
+        "tests/card/leader_round_reads_checks.rs"
       ],
       "scope": [
         {
