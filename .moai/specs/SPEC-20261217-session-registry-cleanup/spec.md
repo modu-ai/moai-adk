@@ -2,7 +2,7 @@
 id: SPEC-20261217-session-registry-cleanup
 title: "세션·등록 정리 묶음: 리더 전용 finish, 리더 리스 자동 연장, assign 배정 풀이, 끝난 세션 이어받기, 범위 거절 글"
 status: draft
-revision: 1
+revision: 2
 created: 2026-12-17
 ---
 
@@ -22,7 +22,7 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 
 ## Non-goals
 
-- `card finish`의 착지 증명·판정 검사·기준 요건은 그대로예요.
+- `card finish`의 랜딩 증명·판정 검사·기준 요건은 그대로예요.
 - 리더 리스 자동 연장은 쓰기 권한을 넓히지 않아요(기존 `session-register renew`를 부르는 것).
 - 배정 풀이는 짧은 id 추측을 하지 않아요(풀 수 없으면 거절).
 
@@ -31,15 +31,16 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 - REQ-1: When `card finish` runs with `--by leader`, the command shall accept it only when the calling session is the session of the registry's live leader entry.
 - REQ-2 (REQ-1): IF the calling session is not that session, THEN the command shall refuse with a message that names the holder.
 - REQ-3 (REQ-1): IF the registry holds no live leader entry, THEN `card finish --by leader` shall be refused as it refuses today.
-- REQ-4: While the leader session is alive, the statusline (or the session's hook path) shall renew the leader registry lease automatically.
+- REQ-4: While the leader session is alive, the statusline shall renew the leader registry lease automatically.
 - REQ-5 (REQ-4): IF the leader session ends, THEN the lease shall not be renewed and expires as it does today.
 - REQ-6: When `card assign --auditor` is given a value, the command shall resolve it to a registry session by full session id or by lane name.
 - REQ-7 (REQ-6): IF the value resolves to neither, THEN the command shall refuse with a message naming what it tried.
 - REQ-8 (REQ-6): IF the value names a session that does not hold a live lease, THEN the command shall refuse with the lease state in the message.
-- REQ-9: When `session-register --continue` runs for a session whose name and project match an ended entry, the command shall resume that entry even when the worktree differs.
+- REQ-9: When `session-register --continue` runs for a session whose name and project match an ended `agent`-mode entry, the command shall resume that entry even when the worktree differs.
 - REQ-10 (REQ-9): IF the entry is resumed, THEN the resumed entry shall keep its mode.
-- REQ-11 (REQ-12): IF `card check` refuses a path outside the reservation scope, THEN the refusal shall name the open card whose reservation covers that path, when one covers it.
-- REQ-12: IF a refusal of this SPEC happens, THEN the command shall leave the ledger as it was.
+- REQ-11 (REQ-9): IF the ended entry's mode is `leader`, THEN the resume shall keep today's condition: the same worktree, or a worktree a card the session (or a predecessor session) holds has recorded.
+- REQ-12 (REQ-9): IF `card check` refuses a path outside the reservation scope, THEN the refusal shall name the open card whose reservation covers that path, when one covers it.
+- REQ-13: IF a refusal of this SPEC happens, THEN the command shall leave the ledger as it was.
 
 ## Acceptance
 
@@ -76,8 +77,9 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 
 ## Risks
 
-- REQ-3의 자동 연장은 리더가 살아 있음의 증거가 필요해요: 상태 줄 갱신은 리더 세션 자신의 환경에서 도는 것이므로 그 호출이 리스를 늘리는 것이 안전해요. 다른 세션이 대신 늘리는 길은 만들지 않아요.
-- REQ-6은 워크트리가 달라진 이어받기가 예약을 건드리지 않는지 테스트로 확인해요(예약은 그대로, 등록만 이어받기).
+- REQ-4의 상태 줄 갱신은 세션이 화면을 다시 그릴 때만 도니 유휴가 길면 그 사이에 리스가 만료될 수 있어요. 오늘의 1차 연장(리더 라운드가 20분마다 `session-register`로 늘림)이 그대로 남아 있어 이 판이 그 한계를 줄이는 보조예요. 훅 경로로 정하려면 어느 훅인지 먼저 정해야 해요.
+- REQ-9의 대안(모든 항목을 이름·프로젝트 일치만으로 이어받기)은 `leader` 항목도 다른 워크트리의 세션이 가져갈 수 있게 되는데, 그 이름은 `--by leader` 권한(land-batch·assign·이름 풀이)이라 권한 탈취가 돼요. 이때문에 이 SPEC은 `agent` 항목만 넓혀요(D-4).
+- REQ-9은 워크트리가 달라진 이어받기가 예약을 건드리지 않는지 테스트로 확인해요(예약은 그대로, 등록만 이어받기).
 
 ## Interview
 
@@ -88,9 +90,9 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 | Id | Decision | Basis | Undo |
 | --- | --- | --- | --- |
 | D-1 | 리더 전용 판정은 레지스트리의 live 리더 항목 세션과 호출 세션의 일치예요. | later.md 240("등록된 리더 세션만 받기") | 문자열 비교로 완화 |
-| D-2 | 리스 자동 연장은 상태 줄 갱신 경로에서만 해요. | later.md 242(훅이나 상태 줄이 늘리기), 다른 쓰기 경로 추가 금지 | 별도 훅 추가 |
+| D-2 | 리스 자동 연장은 상태 줄 갱신 경로에서만 해요. 훅 경로는 쓰지 않아요. | 리더 검토 2026-12-17: 둘 중 하나로 정하라고 하여 상태 줄로 정함(유휴 한계는 Risks에 기록) | 훅 경로로 바꾸기 |
 | D-3 | 배정 풀이는 전체 id·레인 이름 두 가지예요. 짧은 id는 추측하지 않고 거절해요. | later.md 267(오늘 배정 혼선 두 번) | 짧은 id 접두 풀이 |
-| D-4 | 끝난 세션 이어받기는 이름·프로젝트 일치로 하고 모드를 유지해요. | later.md 280 | 워크트리 일치 요구 유지 |
+| D-4 | 끝난 세션 이어받기는 `agent` 항목만 워크트리 무관으로 하고, `leader` 항목은 오늘 조건(같은 워크트리 또는 그 세션·앞선 세션이 보유한 카드가 기록한 워크트리)을 유지해요. | 리더 검토 2026-12-17: leader 항목은 `--by leader` 권한(land-batch·assign·이름 풀이)이라 다른 워크트리에서 가져가면 안 돼요 | 모든 항목을 이름·프로젝트 일치만으로 넓히기 |
 | D-5 | 범위 거절 글의 덮는 카드는 `card query --reservations`로 찾아요. | later.md 243 | 글만 고치기 |
 
 ## Result
