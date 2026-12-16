@@ -91,3 +91,19 @@ Notes on the scope, outside the path lines: the card's write scope holds the key
 - Q1: 가드는 어디까지 돌아요? → A: `help --all`이 이름 대는 상위 명령과 각자 `--help`의 Commands 섹션이 이름 대는 하위까지, 사람에게 보이는 두 층이에요. 숨긴 명령·옵션은 렌더에 없어 검사 밖이고, 조사 노트에서 수와 사유를 적어요.
 - Q2: 기준선에는 무엇이 남아요? → A: 지금 예시 절이 없는 하위 명령 전부(card·spec·check·bundle 등)와, RED 실행에서 나오는 설명 없는 렌더 옵션이 있으면 그 쌍이에요. 상위 명령은 기존 핀이 완결을 이미 잠갔어요.
 - Q3: 예제 상한은? → A: 명령당 1~3(every_example_parses). key-set·key-use·glm은 3개로 재구성하고 cc도 3개로 채워요.
+
+## Result
+
+완료(2026-12-16, head b6231ad7cb14a863847f767a246ecee4088af1db + SPEC Result 커밋). 사용자 주문(2026-12-16, 리더 채팅, 결정 로그 375행)을 C-1112로 수행했어요.
+
+바뀐 경로: src/help.rs(EXAMPLES의 key-set·key-use·key-status·key-remove·cc·glm, ABOUT_KO key-use, LONG_ABOUT_KO key-set·key-status·key-use, ARG_HELP_KO의 cc|glm key), src/main.rs(LaunchOpts의 --key 문서, help_rules의 key_examples_show_the_named_rotation 핀), src/ops/key_set.rs(본문과 --name 설명), tests/cli_help_completeness.rs(신설 가드), tests/fixtures/help/all{,-60,-80,-dumb}.txt(--key 문구가 움직인 4개).
+
+검증(전부 이 세션이 heavy-slot에서 실행):
+- `cargo nextest run --locked --offline --bin moai -E 'test(help) or test(example) or test(korean)' --test help_layout --test help_text_names_moai --test cli_help_completeness --test launcher_role_flags --test omp_launcher_removed --test shipped_text_never_runs_moai_cli` → 37 passed, 0 failed(2026-12-16 21:05 KST). key_examples_show_the_named_rotation, every_example_parses, the_moved_groups_read_korean_in_their_help, help_matches_its_goldens가 들어 있어요.
+- `MOAI_HELP_TABLE=1 cargo nextest run --locked --offline --test cli_help_completeness --nocapture` → PASS(2026-12-16 21:05 KST). 조사 노트(note:1112:help-completeness-survey)의 그룹별 표와 기준선 수(107·3)가 같아요.
+- `cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0(2026-12-16 21:07 KST). `cargo fmt --all` 적용 후.
+- 카드 체크는 GitHub에서: `moai card ci-check C-1112 --generation 2`의 영수증(최종 헤드, result=PASS, runner=actions-linux)이 READY의 증거예요.
+
+기준 대응: AC-1·AC-2는 key_examples 핀, AC-3는 가드와 기준선·상한, AC-4는 the_moved_groups 핀과 바뀐 항목(ABOUT_KO key-use, LONG_ABOUT_KO key-set·key-status·key-use, ARG_HELP_KO cc|glm key), AC-5는 ci-check 영수증이어요.
+
+남은 것: 없음. 뒤 슬라이스(C-1113의 card 하위 등)는 기준선 목록에서 이름을 빼는 커밋으로 진행해요.
