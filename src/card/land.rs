@@ -649,6 +649,13 @@ fn land_inner(
     }
     let sql_err = |e: rusqlite::Error| LedgerError::from(e).to_string();
     let (id, mut ledger) = open_for_write(project, home)?;
+    // SPEC-20261216-landing-ledger-rules REQ-5: a structured HOLD in force refuses every path of
+    // this landing (plain, batch preflight, --preflight) before anything past the card row is
+    // read and before any write, with the one helper `card finish` refuses its own close by, so
+    // the words cannot drift.
+    if let Some(why) = super::finish::hold_refusal(ledger.conn(), card_id)? {
+        return Err(unchanged(why));
+    }
     let (kind, spec) = spec_link::kind_and_spec(ledger.conn(), card_id)
         .map_err(sql_err)?
         .ok_or_else(|| WorkflowError::CardNotFound(card_id).to_string())?;
@@ -1115,6 +1122,13 @@ fn land_inner(
 
     // Every check that can be made without a write: the SPEC at the candidate, then finish's own.
     if let Some(why) = spec_link::done_refusal_at_tip(project, &name, spec.as_deref(), req.head) {
+        return Err(unchanged(why));
+    }
+    // SPEC-20261216-landing-ledger-rules REQ-6: beside the SPEC judgment above, the linked
+    // SPEC's `## Result` must hold an `AC-<n>` line per acceptance criterion (the
+    // `result_missing` rule `moai bundle check` applies); the refusal names the SPEC id and the
+    // missing ids and nothing is written.
+    if let Some(why) = super::finish::result_line_refusal(project, spec.as_deref(), req.head) {
         return Err(unchanged(why));
     }
     let evidence = FinishEvidence::Landing {

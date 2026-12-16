@@ -238,12 +238,21 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
         .cloned()
         .collect();
     let tier = floor_tier(project, &base, &head, 0).map_err(refuse)?;
+    // SPEC-20261216-landing-ledger-rules REQ-6: a hand-in of a card linked to a SPEC (any tier)
+    // refuses when that SPEC's `## Result` lacks an `AC-<n>` line for a criterion — the
+    // `result_missing` rule `moai bundle check` applies — before the fast gates, so no check is
+    // started and the ledger is unchanged. A card with no SPEC link is not touched.
+    let (kind, linked) = card_kind_spec(project, home, card_id, &name).map_err(refuse)?;
+    if let Some(why) = super::finish::result_line_refusal(project, linked.as_deref(), &head) {
+        return Err(refuse(format!(
+            "{why}; no check was started and the ledger is unchanged"
+        )));
+    }
     // A tier 2 change lands under an approved SPEC (SPEC-20261206-land-preflight REQ-7): the hand-in
     // says so now, before any check, instead of the landing saying so an hour later. Paths that
     // cannot be read refuse above, as they always did.
     if tier >= 2 {
         // The gate `card review` runs too (SPEC-20261209-card-review-spec-link REQ-5).
-        let (kind, linked) = card_kind_spec(project, home, card_id, &name).map_err(refuse)?;
         let gate = spec_link::spec_gate(project, &name, &kind, linked.as_deref(), &head);
         if let Some(why) = gate.refusal(&name) {
             return Err(refuse(format!(

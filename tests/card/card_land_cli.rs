@@ -1127,6 +1127,12 @@ fn ac14_the_spec_is_read_at_the_candidate_and_not_at_the_old_tip() {
     let spec = w.draft_spec("land-candidate");
     let spec_path = format!(".moai/specs/{spec}/spec.md");
     let good = fs::read_to_string(w.project.join(&spec_path)).unwrap();
+    // The landing reads the linked SPEC's `## Result` lines too (SPEC-20261216-landing-ledger-
+    // rules REQ-6): the text put on the branches carries the one line its criterion needs.
+    let good = good.replace(
+        "## Scope",
+        "## Result\n\n- AC-1 (REQ-1, REQ-2): met · evidence: the fixture test\n\n## Scope",
+    );
     let card = w.review_card(&["one"]);
     result(&w.card(None, &["spec", &card, &spec]));
     let good_tip = put_on(&w.project, &w.tip, &spec_path, &good);

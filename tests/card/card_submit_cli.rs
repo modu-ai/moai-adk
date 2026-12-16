@@ -308,14 +308,21 @@ impl World {
     /// Links `card` to the approved fixture SPEC: the primary checkout holds the file for `card
     /// spec`, and the lane commits it, so its worktree reads it as the hand-in does.
     fn approve_spec(&self, card: &str) {
+        self.approve_spec_text(card, APPROVED_SPEC);
+    }
+
+    /// [`World::approve_spec`] with the SPEC text given: a hand-in that must pass the Result
+    /// lines rule (SPEC-20261216-landing-ledger-rules REQ-6) gives the text whose `## Result`
+    /// holds a line per criterion.
+    fn approve_spec_text(&self, card: &str, text: &str) {
         let id = "SPEC-20261125-fixture";
         let sub = format!("specs/{id}/spec.md");
         let primary = moai_cli::state_root::path(&self.project, &sub);
         fs::create_dir_all(primary.parent().unwrap()).unwrap();
-        fs::write(&primary, APPROVED_SPEC).unwrap();
+        fs::write(&primary, text).unwrap();
         let in_lane = moai_cli::state_root::path(&self.wt, &sub);
         let relative = in_lane.strip_prefix(&self.wt).unwrap().to_str().unwrap();
-        self.commit(relative, APPROVED_SPEC, &signed("the approved SPEC"));
+        self.commit(relative, text, &signed("the approved SPEC"));
         result(&self.card(None, &["spec", card, id]));
     }
 
@@ -944,8 +951,10 @@ fn submit_keep_open_does_not_accept_a_card_with_no_criterion_met() {
 fn a_tier_two_head_needs_the_guard_mutant_lines_and_the_note_carries_them() {
     let w = World::new();
     let (card, g) = w.taken_met(".github/", &["one"]);
-    // A tier 2 range lands under an approved SPEC; the hand-in asks for one first.
-    w.approve_spec(&card);
+    // A tier 2 range lands under an approved SPEC; the hand-in asks for one first. The SPEC's
+    // `## Result` holds a line per criterion, so the hand-in passes the Result lines rule
+    // (SPEC-20261216-landing-ledger-rules REQ-6) and the refusal below is the mutants one.
+    w.approve_spec_text(&card, APPROVED_SPEC_WITH_RESULT);
     w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
     w.plant("PASS");
     let before = w.dump();
@@ -1003,7 +1012,9 @@ fn floor_spec_a_tier_two_range_with_no_approved_spec_is_refused_before_the_check
 fn floor_spec_an_approved_spec_lets_a_tier_two_range_through() {
     let w = World::new();
     let (card, g) = w.taken_met(".github/", &["one"]);
-    w.approve_spec(&card);
+    // The SPEC's `## Result` holds a line per criterion, so the hand-in passes the Result lines
+    // rule too (SPEC-20261216-landing-ledger-rules REQ-6).
+    w.approve_spec_text(&card, APPROVED_SPEC_WITH_RESULT);
     w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
     w.plant("PASS");
     let file = w.home.path().join("mutants.txt");

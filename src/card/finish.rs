@@ -50,6 +50,7 @@ use crate::ledger::partial;
 use crate::ledger::reservation::Reservation;
 use crate::ledger::workflow::{self, FinishEvidence, WorkflowError, LEADER_BY, MAX_AUTHOR_CHARS};
 use crate::ledger::LedgerError;
+use crate::spec_doc;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -535,6 +536,65 @@ pub(super) fn hold_ancestry(
     Ok(pairs)
 }
 
+/// Why a close or a landing of a card whose structured HOLD is in force must refuse
+/// (SPEC-20261216-landing-ledger-rules REQ-5), or `None`: the card's category, its reason and
+/// the `card unhold` lift, the words `card take` refuses a reservation by
+/// (`workflow::hold_gate_refusal`). One command-layer helper that `card finish` and `card land`
+/// both call before any write, so the two refusals cannot drift and `src/ledger/` stays
+/// unwritten. Reads the ledger through the connection it is given; the error is the bare
+/// reason, so each command puts its own refusal prefix on it.
+pub(super) fn hold_refusal(conn: &rusqlite::Connection, card_id: i64) -> Result<Option<String>> {
+    let name = input::card_name(card_id);
+    let hold = workflow::current_hold(conn, card_id)
+        .map_err(|e| LedgerError::from(e).to_string())?;
+    Ok(hold.map(|hold| {
+        format!(
+            "{name} is on HOLD ({}): {}; lift it with `moai card unhold {name} --reason <why> \
+             --by <name>` only when the decision is made",
+            hold.category, hold.reason
+        )
+    }))
+}
+
+/// Why a hand-in or a landing of a card linked to SPEC `spec` must refuse
+/// (SPEC-20261216-landing-ledger-rules REQ-6), or `None`: the SPEC's `## Result` holds no
+/// `AC-<n>` line for every acceptance criterion it names, the `result_missing` rule `moai
+/// bundle check` applies to a review bundle. The SPEC is read from the commit `head` the way
+/// the SPEC link gate reads it; a SPEC the head does not carry, or one git cannot answer for,
+/// is the existing SPEC gates' finding and not this check's refusal. `card submit` calls it
+/// before its fast gates and `card land` beside its SPEC judgment at the candidate, so a
+/// refusal starts no check and moves no branch.
+pub(super) fn result_line_refusal(
+    project: &Path,
+    spec: Option<&str>,
+    head: &str,
+) -> Option<String> {
+    let id = spec?;
+    if spec_doc::id_form(id).is_none() {
+        return None;
+    }
+    let path = format!("{}/{id}/spec.md", spec_doc::SPECS_DIR);
+    let text = landed::show_at(project, head, &path).ok()??;
+    let opts = spec_doc::Options {
+        folder: Some(id.to_string()),
+        closure: false,
+    };
+    let doc = spec_doc::parse(&text, &opts);
+    let have: Vec<u32> = doc.result.iter().map(|o| o.number).collect();
+    let missing: Vec<&str> = doc
+        .acceptance
+        .iter()
+        .filter(|c| !have.contains(&c.number))
+        .map(|c| c.id.as_str())
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "its SPEC {id} has no ## Result line for {} (result_missing)",
+            missing.join(", ")
+        )
+    })
+}
+
 /// `card finish C-n`: see the module comment. Every refusal leaves the ledger as it was.
 pub fn finish(
     project: &Path,
@@ -570,6 +630,11 @@ pub fn finish_with_withdrawals(
     }
     let withdraw_seqs: Vec<i64> = withdraw.iter().map(|(seq, _)| *seq).collect();
     let (id, mut ledger) = open_for_write(project, home)?;
+    // REQ-5: a structured HOLD in force stops the close before the SPEC read and any recompute,
+    // with the words `card take` refuses a reservation by; nothing was written.
+    if let Some(why) = hold_refusal(ledger.conn(), card_id)? {
+        return Err(unchanged(why));
+    }
     let (kind, spec) = spec_link::kind_and_spec(ledger.conn(), card_id)
         .map_err(|e| LedgerError::from(e).to_string())?
         .ok_or_else(|| WorkflowError::CardNotFound(card_id).to_string())?;

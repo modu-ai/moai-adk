@@ -146,7 +146,8 @@ fn spec_text(id: &str, status: &str) -> String {
     let body =
         "## Intent\n\nLogins fail.\n\n## Requirements\n\n- REQ-1: When a user sends a valid \
                 password, the server shall accept the login. · failure: none\n\n## Acceptance\n\n\
-                - AC-1 (REQ-1): it logs in · verify: `cargo test --test login`\n\n## Scope\n\n\
+                - AC-1 (REQ-1): it logs in · verify: `cargo test --test login`\n\n## Result\n\n\
+                - AC-1 (REQ-1): met · evidence: the fixture test\n\n## Scope\n\n\
                 - write: `src/login.rs`\n\n## Plan\n\n1. Fix it.\n";
     let front = |status: &str, extra: &str| {
         format!(
