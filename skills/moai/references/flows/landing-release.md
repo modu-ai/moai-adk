@@ -48,6 +48,8 @@ Hand a separate session or subagent the approved SPEC digest, the exact candidat
 
 The integration owner, not the author, merges the release pull request. A card is integrated by its landing; this section is for the release pull request alone. Read the verdict's first line and confirm the head of the release pull request equals the audited SHA. The release pull request merges when its current head has a successful `ci`, read from the head's check runs, and a non-author PASS that cites that run, with no conflict; merge it with the audited head as the expected head, so that a newer push is refused. A new push needs its own CI and a delta re-audit. Never merge the tip into it just to follow it: that invalidates the audit and buys nothing.
 
+The release edit passes `--latest` explicitly: every `gh release edit` names it (a title-only edit without the flag still flips which release `/releases/latest` names), and after the edit the procedure reads `/releases/latest` back. Before a merge whose diff reaches the operations site, read the Preview's `/` and `/install.sh` for real (a protected preview is read with a curl against the deployment); when the preview cannot be read, the merge waits instead of proceeding on a `success` badge.
+
 ## Record main in the integration branch after the release
 
 When the release pull request has merged, `origin/main` holds a merge commit that the integration branch does not know, so the next release pull request would start from a main it never saw. The registered leader runs one command per release:

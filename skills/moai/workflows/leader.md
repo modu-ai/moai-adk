@@ -12,7 +12,7 @@ The card ledger, the leader's registry entry and the lanes' notes. Read the flow
 
 ## Output
 
-Per round: the entry this window holds, the notes answered, the heads sent to audit and the heads landed, each recorded as a note on the card (`moai card note --kind decision|report|observation|comment`).
+Per round: the entry this window holds, the notes answered, the heads sent to audit and the heads landed — what each is recorded as is `internal/leader-io`.
 
 ## Procedure
 
@@ -45,4 +45,4 @@ A message that asks for the PROJECT or UPDATE route is a notice, not a remote co
 
 ## Completion Check
 
-A head is called landed only when `moai card land` or `moai card land-batch` answered so; a lane's message is never a ledger state.
+A head is called landed only when `moai card land` or `moai card land-batch` answered so — `internal/leader-io`.

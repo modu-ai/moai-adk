@@ -681,7 +681,10 @@ fn parse_verdict(token: &str, sessions: usize) -> Result<Verdict, String> {
         tier: tier as u8,
         reviewer: parse_session(reviewer, sessions)?,
         excluded,
-        event: number(event, 1)? as i64,
+        // The event is 0 for a landing that carried no verdict event: its evidence is the
+        // receipt verdict the landed row itself recorded (SPEC-20261216-release-procedure-
+        // cleanup REQ-5).
+        event: number(event, 0)? as i64,
     })
 }
 
@@ -932,6 +935,10 @@ fn without_verdict(
 struct Landed {
     /// The verdict event the landing relied on, when the row names one.
     relied: Option<i64>,
+    /// The receipt verdict the landing itself recorded (`check-receipt`, tier), when the row's
+    /// payload verdict is a [`crate::card::land::check`] `Relied` — the evidence a tier 0·1
+    /// landing kept without a verdict event (SPEC-20261216-release-procedure-cleanup REQ-5).
+    receipt_verdict: Option<(String, i64)>,
     /// The session that ran the landing.
     lander: String,
 }
@@ -1074,7 +1081,10 @@ fn read_landed(
     let mut st = conn
         .prepare(
             "SELECT actor, card_id, json_extract(payload, '$.head'), \
-                    json_extract(payload, '$.verdict.event') \
+                    json_extract(payload, '$.verdict.event'), \
+                    json_extract(payload, '$.verdict.reviewer'), \
+                    json_extract(payload, '$.verdict.tier'), \
+                    json_extract(payload, '$.verdict.via') \
              FROM event WHERE kind = 'card.landed' AND card_id IS NOT NULL \
                AND json_type(payload, '$.head') = 'text' ORDER BY event_id",
         )
@@ -1086,17 +1096,27 @@ fn read_landed(
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, Option<i64>>(3).unwrap_or(None),
+                r.get::<_, Option<String>>(4).unwrap_or(None),
+                r.get::<_, Option<i64>>(5).unwrap_or(None),
+                r.get::<_, Option<String>>(6).unwrap_or(None),
             ))
         })
         .map_err(sql)?;
     let mut by_head: HashMap<String, BTreeMap<i64, Landed>> = HashMap::new();
     for row in rows {
-        let (lander, card, head, relied) = row.map_err(sql)?;
+        let (lander, card, head, relied, reviewer, tier, via) = row.map_err(sql)?;
         if in_range.contains(head.as_str()) {
-            by_head
-                .entry(head)
-                .or_default()
-                .insert(card, Landed { relied, lander });
+            let receipt_verdict = reviewer
+                .filter(|_| via.as_deref() == Some("receipt"))
+                .zip(tier);
+            by_head.entry(head).or_default().insert(
+                card,
+                Landed {
+                    relied,
+                    receipt_verdict,
+                    lander,
+                },
+            );
         }
     }
     Ok(by_head)
@@ -1183,6 +1203,39 @@ fn judge_card(
     row: &Landed,
     tip: &str,
 ) -> Judged {
+    // REQ-5 (SPEC-20261216-release-procedure-cleanup): a tier 0·1 landing whose own row
+    // recorded the receipt verdict (`check-receipt`) carries its evidence in the ledger —
+    // `check::judge`'s receipt route would demand a worktree at the landed head, which the
+    // worktree cleanup removes after a landing. REQ-9: the recorded receipt verdict never
+    // stands in for a tier 2 landing, and REQ-8 keeps every other landing on the old path.
+    if let Some((reviewer, tier)) = &row.receipt_verdict {
+        if (0..=1).contains(tier) {
+            let authors = match check::authors_of(project, tip, &entry.sha) {
+                Ok(authors) => authors,
+                Err(why) => return none("check_unreadable", why),
+            };
+            let holders = match workflow::reservation_holders(conn, card) {
+                Ok(holders) => holders,
+                Err(e) => return none("check_unreadable", e.to_string()),
+            };
+            let mut excluded: Vec<String> = Vec::new();
+            for session in authors.sessions.into_iter().chain(holders) {
+                if !excluded.iter().any(|s| s.eq_ignore_ascii_case(&session)) {
+                    excluded.push(session);
+                }
+            }
+            if renderable(reviewer) && !excluded.is_empty() {
+                return Judged::Pass(Draft {
+                    card,
+                    head: entry.sha.clone(),
+                    tier: *tier as u8,
+                    reviewer: reviewer.clone(),
+                    excluded,
+                    event: 0,
+                });
+            }
+        }
+    }
     let events = match workflow::verdict_events(conn, card) {
         Ok(events) => events,
         Err(e) => return none("check_unreadable", e.to_string()),

@@ -582,6 +582,10 @@ fn internal_references_say_when_to_read_them() {
         // SPEC-20261126-change-claims-and-test-guard: how the claims of a change are listed
         // and matched to the diff, read by `moai-impl` and `moai-audit`.
         "change-claims",
+        // SPEC-20261216-release-procedure-cleanup: the leader workflow's Output and
+        // Completion Check sections moved here for byte headroom, read from the two
+        // pointers leader.md keeps.
+        "leader-io",
     ];
     let mut found: Vec<String> = std::fs::read_dir(package().join("references/internal"))
         .unwrap()

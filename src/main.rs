@@ -943,6 +943,24 @@ enum Command {
         /// original marker; N >= 2 gives a further PR its own operation and marker.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=999))]
         pr_seq: u32,
+        /// Render the release pull request body instead of a claim PR body: no claim
+        /// record is read, the facts come from the arguments (SPEC-20261216-release-
+        /// procedure-cleanup REQ-4).
+        #[arg(long)]
+        release: bool,
+        /// The release branch the candidate head sits on (required with --release).
+        #[arg(long)]
+        release_branch: Option<String>,
+        /// The audit-tier line the audit gate parses: 0, 1 or 2 (required with --release).
+        #[arg(long)]
+        audit_tier: Option<u8>,
+        /// One check of the release run as `name=exit` (with --release, repeatable).
+        #[arg(long = "check")]
+        release_checks: Vec<String>,
+        /// The operation marker comment, e.g.
+        /// `<!-- moai-op pr_create:<id>:<task>:<epoch> -->` (required with --release).
+        #[arg(long)]
+        marker: Option<String>,
     },
     /// Preview syncing the project's GitHub labels
     ///
@@ -2190,7 +2208,46 @@ fn run_internal(
             review_link,
             gap,
             pr_seq,
+            release,
+            release_branch,
+            audit_tier,
+            release_checks,
+            marker,
         } => {
+            if release {
+                let _ = (&source, &receipts, &default_branch, &allow_close, &gap);
+                let _ = pr_seq;
+                let Some(branch) = release_branch.as_deref() else {
+                    return Err("--release needs --release-branch".into());
+                };
+                let Some(tier) = audit_tier else {
+                    return Err("--release needs --audit-tier".into());
+                };
+                let Some(marker) = marker.as_deref() else {
+                    return Err("--release needs --marker".into());
+                };
+                let mut checks = Vec::new();
+                for line in &release_checks {
+                    let (name, exit) = line
+                        .split_once('=')
+                        .ok_or_else(|| format!("--check `{line}` must be `name=exit`"))?;
+                    checks.push((name.to_string(), exit.to_string()));
+                }
+                let head = moai_cli::worktree::head(&project)?;
+                return Ok(moai_cli::pr_link::render_release(
+                    &moai_cli::pr_link::ReleaseRenderInput {
+                        base_branch: &base_branch,
+                        base_sha: &base_sha,
+                        candidate_sha: &head,
+                        release_branch: branch,
+                        audit_tier: tier,
+                        checks: &checks,
+                        not_run: &not_run,
+                        review_link: review_link.as_deref(),
+                        marker,
+                    },
+                )?);
+            }
             let rec = source.load(&project)?;
             let bytes = std::fs::read(&receipts).map_err(|_| "receipts file not found")?;
             let receipts: Vec<moai_cli::run::Receipt> =
