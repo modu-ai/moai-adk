@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261216-card-help-examples
 title: "moai card 하위 명령 도움말의 예시 절과 옵션 설명"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-16
+approval: {by: user, at: 2026-12-17, basis: "모두 진행(보드 답변), 리더 노트 15540", digest: "sha256:74ada39da92e2d1d7b4a2e688b5079d2dde95fc5607bda9bdb459fffe545d476"}
 ---
 
 # moai card 하위 명령 도움말의 예시 절과 옵션 설명
@@ -51,7 +52,7 @@ created: 2026-12-16
 
 ## Interview
 
-- none: 이 SPEC은 끝난 작업의 설계 기록이에요. 카드 C-1113의 본문이 사용자 지시(2026-12-16, 리더 채팅)를 그대로 옮기고, 그 지시가 이 작업의 근거예요.
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인(2026-12-17, 사용자의 "모두 진행" 보드 답변. 리더 노트 15540).
 
 ## Decisions
 
