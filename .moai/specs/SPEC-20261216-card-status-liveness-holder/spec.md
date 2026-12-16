@@ -71,3 +71,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-1 | 규칙 해제는 limits.json(임시 HOME의 슬롯 폴더)으로 해요 | heavy-slot의 규칙은 그 파일만 풀 수 있고(#2930 R-2), 제품 코드·환경 변수 우회는 없어요 | 기본 규칙으로 되돌림(테스트가 다시 러너 상태를 탐) |
 | D-2 | 진단 검증은 거절 limits로 죽는 실제 홀더를 띄우는 새 테스트로 해요 | 실패 메시지의 내용을 실제 홀더의 stderr·기록으로 증명하고, 60초 기다림 없이 빨리 끝나요 | 리포트 빌더만의 단위 테스트로 약화 |
 | D-3 | stderr는 끝까지 읽어 마지막 줄만 메시지에 넣어요 | 원인은 보통 마지막 거절·대기 줄에 있어요 | 전문을 넣는 개정 |
+
+## Result
+
+완료(2026-12-16, head 76ecc55643f0930aa1d8dc1612d7b8ee6a403a90 + SPEC Result 커밋). macOS 릴리스 CI에서 liveness 테스트가 60초 안에 local_test가 되지 않던 일(C-1116)의 테스트 쪽 보강이에요. 원인 가설과 근거는 카드 노트 15509(holder-hypothesis)에, 제품 코드는 한 줄도 안 바꿨어요.
+
+바뀐 경로: tests/card/card_status_cli.rs(슬롯 폴더 헬퍼 slot_dir, limits 작성 write_limits, 홀더 띄우기 spawn_holder — stdout·stderr 파이프 유지, 실패 리포트 holder_report·pipe_tail·slot_report·read_pipe_tail, 기존 liveness 테스트의 헬퍼 전환과 진단 panic, 새 테스트 liveness_diagnostics_name_the_holder_when_it_cannot_reach_local_test)과 이 SPEC.
+
+검증(전부 이 세션이 heavy-slot에서 실행, Mac):
+- `moai heavy-slot-acquire --name agent-isaac --max 3 -- cargo test --locked --offline --test card card_status_cli::` → **12 passed, 0 failed, exit 0**(2026-12-16 21:41 KST). 그 순간 기계는 cpu free 2%(rule off)였고 홀더는 즉시 슬롯을 잡았어요 — 기계 여유가 홀더를 막던 조건이 limits 파일로 사라진 실증이에요.
+- `cargo clippy --offline --locked --all-targets -- -D warnings` → exit 0(2026-12-16 21:45 KST). `cargo fmt --all` 적용 후.
+- GitHub 카드 체크는 `moai card ci-check C-1116 --generation 1`의 체크 결과(result=PASS, runner=actions-linux)가 READY의 증거예요.
+
+기준 대응: AC-1·AC-3은 위 로컬 실행과 헬퍼 구조, AC-2는 진단 테스트(리포트에 exited 75, "heavy-slot: … not started", limits.json 기록), AC-4는 ci-check 결과예요.
+
+남은 것: 없음. 원인 확정은 다시 빨개지면 실패 메시지의 홀더 상태·stderr·슬롯 폴더 기록으로부터예요(이 카드의 목적).
