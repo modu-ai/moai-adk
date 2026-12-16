@@ -133,4 +133,33 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-구현 뒤에 채워요.
+구현(커밋 `b854dc1a4496`): `moai card release-finish --head <40 hex> --by leader`를 추가했어요. 원격 `origin`의 `main`을 직접 fetch해 읽고(REQ-4), 두 부모 머지·트리 일치·팁 안 선행 검사를 모두 지나기 전엔 아무것도 쓰지 않으며(REQ-21), 지나면 트리가 그대로인 기록 머지를 intent 기록으로 compare-and-swap해 통합 브랜치에 남기고(`card.sync_started` → `card.synced` 행, REQ-10·REQ-12·REQ-14), 로컬 `main`을 만들거나 fast-forward해요(REQ-17). 새 파일은 `src/card/land/release_finish.rs`와 `tests/card/card_release_finish_cli.rs`이고, CLI 연결은 `src/ops/card.rs`, 모듈 등록은 `src/card/land.rs`, 리더 게이트 분기는 `src/card/land/batch.rs`, card 없는 장부 행을 위한 `SyncRow.spec: Option<String>`은 `src/card/drift.rs`(D-9, `src/card/land/sync.rs`가 거기에 맞춤), git 경계 함수는 `src/landcore/mod.rs`와 `src/landcore/run.rs`, `tests/card/main.rs` 등록과 `tests/cli_success_terminal.rs` 한 줄이 따라와요. 문서 두 개(`skills/moai/references/flows/landing-release.md`, `skills/moai/workflows/leader.md`)와 그 고정 테스트는 커밋 `135098407e`에서 썼어요. `source-manifest.json`은 그대로예요(파일 추가·삭제가 없고 AC-19 검사가 확인해요).
+
+확인: AC-1~AC-19은 모두 met이에요. 각 verify 명령을 head `b854dc1a4496`에서 SPEC에 적힌 그대로 돌렸고 전부 exit 0이에요(레인이 heavy slot에서 직접 실행).
+- AC-1: met — `card_release_finish_cli::ac1_` 2 passed
+- AC-2: met — `card_release_finish_cli::ac2_` 2 passed
+- AC-3: met — `ac3_` 1 passed
+- AC-4: met — `ac4_` 1 passed
+- AC-5: met — `ac5_` 1 passed
+- AC-6: met — `ac6_` 2 passed
+- AC-7: met — `ac7_` 4 passed
+- AC-8: met — `ac8_` 6 passed
+- AC-9: met — `ac9_` 1 passed
+- AC-10: met — `ac10_` 1 passed
+- AC-11: met — `ac11_` 1 passed
+- AC-12: met — `landcore_boundary_scan` 4 passed
+- AC-13: met — `card_land_cli card_land_sync_cli card_guard_cli` 126 passed
+- AC-14: met — `--lib card::drift` 10 passed
+- AC-15: met — `every_enumerated_command_reads_human_at_a_terminal` 1 passed
+- AC-16: met — `next_flow_skill_scan` 81 passed
+- AC-17: met — `leader_route` 27 passed
+- AC-18: met — `run_sync_text` 10 passed
+- AC-19: met — `source_manifest_covers_every_package_file` 1 passed
+
+`cargo clippy --offline --locked --all-targets -- -D warnings` exit 0, `cargo fmt --all` 변화 없음, `git diff ac98e04bd4..b854dc1a4496 --check` 출력 없음(base `ac98e04bd4`).
+
+가드 뮤턴트: 열 개를 각각 가드하던 검사를 하나씩 지우거나 뒤집은 복사에서 돌렸고, 그 가드 테스트가 설계대로 exit 101로 실패했어요. 리더 확인(`release_finish.rs:464` by-word → `if false`), 두 번째 부모 일치(:140 제거), 트리 일치(:153 → `if false`), 릴리스 head가 팁 안 확인(:265 → `if false`), `merged == tip_tree` 가드(:279 제거), symbolic `main` 거절(:176 → `if false`), 갈라진 `main` 조상 확인(:192 → `if false`), 체크아웃된 `main` 거절(:199 → `if false`), `main` 대소문자 변형 거절(:183 → `if false`), 통합 브랜치 대소문자 변형 거절(:504 → `if false`). 뮤턴트마다 `git restore`로 head를 되돌렸고 `git diff --quiet HEAD`가 깨끗했어요.
+
+기준 표기: 카드 기준 세 개는 레인이 `moai card criterion`으로 장부 쪽에 표기해요; 이 Result는 그 표기를 대신하지 않아요.
+
+남은 것: 카드 검사를 GitHub Actions에서 돌리는 중이에요(프로필 `work_flow.card_check: "actions"`). `moai card ci-check`(generation 3)의 체크 결과는 제출 head의 `target/check-affected-<head12>/summary.txt`에 `runner=actions-linux` 표지로 남고, READY 노트가 그 summary를 인용해요.
