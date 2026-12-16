@@ -202,7 +202,11 @@ pub(super) fn triage(
                  tests, then run the batch again",
                 show(&shared).join(", "),
                 heads.len() - shared.len(),
-                if heads.len() - shared.len() == 1 { "" } else { "s" },
+                if heads.len() - shared.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                },
             ),
             record,
         };

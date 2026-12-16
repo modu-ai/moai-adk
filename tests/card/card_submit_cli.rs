@@ -1306,9 +1306,18 @@ fn result_line_missing_refuses_submit() {
     w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
     let seam = w.seam("PASS");
     let file = w.home.path().join("mutants.txt");
-    fs::write(&file, "guard-mutant: test_a | removed the check | exit 100\n").unwrap();
+    fs::write(
+        &file,
+        "guard-mutant: test_a | removed the check | exit 100\n",
+    )
+    .unwrap();
     let before = w.dump();
-    let out = w.submit(&card, g, &["--mutants", file.to_str().unwrap()], Some(&seam));
+    let out = w.submit(
+        &card,
+        g,
+        &["--mutants", file.to_str().unwrap()],
+        Some(&seam),
+    );
     let why = w.refuse(&out, &["SPEC-20261125-fixture"], &before);
     assert!(why.contains("AC-1"), "{why}");
     assert!(!w.marker().exists(), "the check ran: {why}");
@@ -1328,12 +1337,20 @@ fn result_line_present_passes_submit() {
     fs::write(&primary, APPROVED_SPEC_WITH_RESULT).unwrap();
     let in_lane = moai_cli::state_root::path(&w.wt, &sub);
     let relative = in_lane.strip_prefix(&w.wt).unwrap().to_str().unwrap();
-    w.commit(relative, APPROVED_SPEC_WITH_RESULT, &signed("the approved SPEC"));
+    w.commit(
+        relative,
+        APPROVED_SPEC_WITH_RESULT,
+        &signed("the approved SPEC"),
+    );
     result(&w.card(None, &["spec", &card, id]));
     w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
     w.plant("PASS");
     let file = w.home.path().join("mutants.txt");
-    fs::write(&file, "guard-mutant: test_a | removed the check | exit 100\n").unwrap();
+    fs::write(
+        &file,
+        "guard-mutant: test_a | removed the check | exit 100\n",
+    )
+    .unwrap();
     let got = result(&w.submit(&card, g, &["--mutants", file.to_str().unwrap()], None));
     assert_eq!(got["tier"], json!(2), "{got}");
     assert_eq!(got["state"], json!("review"), "{got}");

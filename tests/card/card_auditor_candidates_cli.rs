@@ -1177,9 +1177,5 @@ fn review_receipt_clean_a_tier_0_head_with_a_passing_receipt_gets_no_reviewer() 
         Value::Null,
         "a clean receipt lands the head on its check result: {answer}"
     );
-    assert!(
-        w.assignments(id).is_empty(),
-        "{:?}",
-        w.assignments(id)
-    );
+    assert!(w.assignments(id).is_empty(), "{:?}", w.assignments(id));
 }

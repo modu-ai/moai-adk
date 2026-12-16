@@ -545,8 +545,8 @@ pub(super) fn hold_ancestry(
 /// reason, so each command puts its own refusal prefix on it.
 pub(super) fn hold_refusal(conn: &rusqlite::Connection, card_id: i64) -> Result<Option<String>> {
     let name = input::card_name(card_id);
-    let hold = workflow::current_hold(conn, card_id)
-        .map_err(|e| LedgerError::from(e).to_string())?;
+    let hold =
+        workflow::current_hold(conn, card_id).map_err(|e| LedgerError::from(e).to_string())?;
     Ok(hold.map(|hold| {
         format!(
             "{name} is on HOLD ({}): {}; lift it with `moai card unhold {name} --reason <why> \

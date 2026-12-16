@@ -813,7 +813,10 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
         }
         // A held card's blocked note waits for nobody (REQ-1): the card is folded, given up or
         // on HOLD.
-        if item["card_id"].as_i64().is_some_and(|id| held.contains(&id)) {
+        if item["card_id"]
+            .as_i64()
+            .is_some_and(|id| held.contains(&id))
+        {
             continue;
         }
         let (card, note) = (
