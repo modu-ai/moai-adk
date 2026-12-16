@@ -37,16 +37,35 @@ fn is_commit_prefix(text: &str) -> bool {
 }
 
 /// The tests a nextest log lists as failing: the text after the counter of each `FAIL [ <time> ]
-/// (n/m) <binary> <test>` line (and the lines of the other words in [`FAILING_WORDS`]). A retry
-/// line (`TRY 1 FAIL [`) is no failure of the run, and the recap at the end of a log repeats each
-/// line, so each test is listed once.
+/// (n/m) <binary> <test>` line (and the lines of the other words in [`FAILING_WORDS`]). A `TRY
+/// <n> ` prefix is stripped first (SPEC-20261216-landing-ledger-rules REQ-4, mirroring
+/// `nextest_failure` in `src/card/land/check.rs`), so a test that fails every attempt is named by
+/// its `TRY n FAIL` lines, and a name the same log later reports `TRY n PASS` or `FLAKY` leaves
+/// the set again. The recap at the end of a log repeats each line, so each test is listed once.
 pub fn failing_tests(log: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
+    let mut passed = BTreeSet::new();
     for line in log.lines() {
-        let Some((word, rest)) = line.trim_start().split_once(" [") else {
+        let trimmed = line.trim_start();
+        // A retry line names its status after the attempt number (`TRY`, blanks, digits, blanks);
+        // the same word check then applies to what follows. Any other line keeps its text.
+        let (retry, status) = match trimmed.strip_prefix("TRY ") {
+            Some(rest) => match rest.split_once(' ') {
+                Some((attempt, after))
+                    if !attempt.is_empty() && attempt.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    (true, after.trim_start())
+                }
+                _ => (false, trimmed),
+            },
+            None => (false, trimmed),
+        };
+        let Some((word, rest)) = status.split_once(" [") else {
             continue;
         };
-        if !FAILING_WORDS.contains(&word) {
+        let flaky = word.split_whitespace().next() == Some("FLAKY");
+        let pass = retry && word == "PASS";
+        if !flaky && !pass && !FAILING_WORDS.contains(&word) {
             continue;
         }
         let Some((_, after)) = rest.split_once(']') else {
@@ -59,9 +78,17 @@ pub fn failing_tests(log: &str) -> BTreeSet<String> {
             };
             name = tail.trim();
         }
-        if !name.is_empty() {
+        if name.is_empty() {
+            continue;
+        }
+        if flaky || pass {
+            passed.insert(name.to_string());
+        } else {
             found.insert(name.to_string());
         }
+    }
+    for name in passed {
+        found.remove(&name);
     }
     found
 }

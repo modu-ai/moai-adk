@@ -201,11 +201,19 @@ impl Block {
     }
 }
 
-/// Reads one stretch of nextest output that has no colour sequences left. A test counts only by
-/// its final status line (`FAIL`, `TIMEOUT`, `SIGABRT`, `SIGSEGV`); a retry line (`TRY n FAIL`)
-/// is no final failure.
+/// Reads one stretch of nextest output that has no colour sequences left. A test counts by its
+/// status line (`FAIL`, `TIMEOUT`, `SIGABRT`, `SIGSEGV`); a `TRY <n> ` prefix is stripped first
+/// (SPEC-20261216-landing-ledger-rules REQ-4, mirroring `nextest_failure` in
+/// `src/card/land/check.rs`), so a test that fails every attempt counts from its `TRY n FAIL`
+/// lines, and a test the same log later reports `TRY n PASS` or `FLAKY` leaves the ids again.
+///
+/// @cc:careful the exclusion names are a retry `PASS` and a `FLAKY` line only. A plain `PASS [`
+/// line removes nothing: real nextest prints a retry-passed test as `TRY n PASS` plus `FLAKY`,
+/// and a log that pairs `TRY n FAIL` with a later plain `PASS` for one test reads as more
+/// failures than its `Summary` counts (`failing_ids` then answers `None`).
 fn parse_block(log: &str) -> Block {
     let mut ids: Vec<String> = Vec::new();
+    let mut passed: Vec<String> = Vec::new();
     let mut failed_total: u64 = 0;
     let mut timed_out_total: u64 = 0;
     let mut summaries = 0usize;
@@ -218,9 +226,28 @@ fn parse_block(log: &str) -> Block {
             timed_out_total += count_before(&tokens, &["timed", "out"]).unwrap_or(0);
             continue;
         }
+        // A retry line names its status after the attempt number (`TRY`, blanks, digits, blanks);
+        // the same status-word match then applies to what follows. Any other line keeps its text.
+        let (retry, line) = match line.strip_prefix("TRY ") {
+            Some(rest) => match rest.split_once(' ') {
+                Some((attempt, after))
+                    if !attempt.is_empty() && attempt.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    (true, after.trim_start())
+                }
+                _ => (false, line),
+            },
+            None => (false, line),
+        };
+        let flaky = line.split(' ').next() == Some("FLAKY");
         let Some(status) = ["FAIL", "TIMEOUT", "SIGABRT", "SIGSEGV"]
             .into_iter()
             .find(|s| line.starts_with(&format!("{s} [")))
+            .or_else(|| match (flaky, retry && line.starts_with("PASS [")) {
+                (true, _) => Some("FLAKY"),
+                (false, true) => Some("PASS"),
+                _ => None,
+            })
         else {
             continue;
         };
@@ -232,9 +259,16 @@ fn parse_block(log: &str) -> Block {
             continue;
         };
         let id = format!("{binary} {test}");
-        if !ids.contains(&id) {
+        if flaky || status == "PASS" {
+            if !passed.contains(&id) {
+                passed.push(id);
+            }
+        } else if !ids.contains(&id) {
             ids.push(id);
         }
+    }
+    for id in passed {
+        ids.retain(|kept| kept != &id);
     }
     Block {
         ids,
