@@ -571,7 +571,7 @@ struct SlotRecord {
 
 /// The folder's records that parse to a valid shape, sorted by file name.
 fn slot_records(home: &Path) -> Vec<SlotRecord> {
-    let read = match std::fs::read_dir(&slot_folder(home)) {
+    let read = match std::fs::read_dir(slot_folder(home)) {
         Ok(read) => read,
         Err(_) => return Vec::new(),
     };
