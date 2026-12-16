@@ -5,8 +5,9 @@ mod common;
 
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const BIN: &str = crate::common::MOAI_BIN;
 const T0: &str = "2026-11-13T10:00:00Z";
@@ -1648,4 +1649,204 @@ fn continue_does_not_combine_with_instance_release_or_show() {
             "{args:?}"
         );
     }
+}
+
+// ---- an ended agent entry resumes across worktrees (SPEC-20261217-session-registry-cleanup REQ-9 to REQ-11) ----
+
+/// The reservation of `card`, as the row the ledger holds.
+fn reservation_row(fx: &Fixture, card: i64) -> (String, i64, i64, Option<String>) {
+    let ledger = moai_cli::ledger::open_read_only(&fx.home, PROJECT_ID).unwrap();
+    ledger
+        .conn()
+        .query_row(
+            "SELECT holder, generation, lease_until, worktree FROM reservation WHERE card_id = ?1",
+            [card],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap()
+}
+
+/// AC-4 (REQ-9, REQ-10, REQ-11, D-4): an ended `agent` entry resumes from a worktree the entry
+/// does not record — the mode is kept and the reservation the old session holds is untouched
+/// (the registry moves, the ledger stays). A live `agent` entry of another worktree still
+/// refuses, and a `leader` entry keeps today's condition even when its lease has ended: its
+/// name carries the `--by leader` authority.
+#[test]
+fn continue_resumes_an_ended_session_across_worktrees() {
+    let fx = Fixture::new();
+    let repo = repo_arg(&fx);
+    let wt_a = linked_worktree(&fx, "lane-a");
+    let wt_b = linked_worktree(&fx, "lane-b");
+
+    // REQ-11: an ended `leader` entry of another worktree keeps today's refusal.
+    ok(&run_as(
+        &fx,
+        &wt_a,
+        Some(&sid(3)),
+        &[
+            &repo,
+            "--name",
+            "agent-leader",
+            "--mode",
+            "leader",
+            "--now",
+            "2020-01-01T00:00:00Z",
+        ],
+    ));
+    let (kind, message) = refused(&run_as(
+        &fx,
+        &wt_b,
+        Some(&sid(2)),
+        &[&repo, "--name", "agent-leader", "--continue"],
+    ));
+    assert_eq!(kind, "invalid_input", "{message}");
+    assert!(message.contains("records another worktree"), "{message}");
+    assert_eq!(
+        entry_json(&fx, "agent-leader")["session"],
+        sid(3).as_str(),
+        "the refusal leaves the entry"
+    );
+
+    // Today's condition for a live `agent` entry of another worktree: refused.
+    ok(&run_as(
+        &fx,
+        &wt_a,
+        Some(&sid(4)),
+        &[
+            &repo,
+            "--name",
+            "agent-live",
+            "--mode",
+            "agent",
+            "--now",
+            "2100-01-01T00:00:00Z",
+        ],
+    ));
+    let (_, message) = refused(&run_as(
+        &fx,
+        &wt_b,
+        Some(&sid(2)),
+        &[&repo, "--name", "agent-live", "--continue"],
+    ));
+    assert!(message.contains("records another worktree"), "{message}");
+
+    // The ended `agent` entry resumes, and the ledger it holds is untouched.
+    ok(&run_as(
+        &fx,
+        &wt_a,
+        Some(&sid(1)),
+        &[
+            &repo,
+            "--name",
+            "agent-9",
+            "--mode",
+            "agent",
+            "--now",
+            "2020-01-01T00:00:00Z",
+        ],
+    ));
+    with_ledger(&fx);
+    let card = hold_card(&fx, &sid(1), Some(&wt_a), "src/a/");
+    let before = reservation_row(&fx, card);
+    let got = ok(&run_as(
+        &fx,
+        &wt_b,
+        Some(&sid(2)),
+        &[&repo, "--name", "agent-9", "--continue"],
+    ));
+    assert_eq!(got["status"], "continued", "{got}");
+    let e = entry_json(&fx, "agent-9");
+    assert_eq!(e["session"], sid(2).as_str());
+    assert_eq!(e["mode"], "agent", "REQ-10: the mode is kept: {e}");
+    assert_eq!(e["worktree"], wt_b.to_str().unwrap());
+    assert_eq!(e["previous_sessions"], json!([sid(1)]));
+    assert_eq!(
+        reservation_row(&fx, card),
+        before,
+        "the reservation is untouched: the registry moved, the ledger stayed"
+    );
+}
+
+/// AC-2 (REQ-4, REQ-5): a render of the leader's own session renews the leader entry's lease
+/// when it has ended (the same maintenance write the `card land-batch` gate makes, C-739), and
+/// a render of another session leaves the entry alone — a session that is gone renders nothing
+/// and its lease ends as before.
+#[test]
+fn statusline_renews_a_live_leader_lease() {
+    let fx = Fixture::new();
+    let repo = repo_arg(&fx);
+    ok(&run_as(
+        &fx,
+        &fx.repo,
+        Some(&sid(1)),
+        &[
+            &repo,
+            "--name",
+            "leader-demo",
+            "--mode",
+            "leader",
+            "--now",
+            "2020-01-01T00:00:00Z",
+        ],
+    ));
+    let stale = entry_json(&fx, "leader-demo");
+    assert_eq!(stale["lease_until"], 1_577_851_200, "{stale}");
+
+    // The render of the leader's own session, at a clock the lease does not cover.
+    let now = 1_735_689_600_i64; // 2025-01-01T00:00:00Z
+    let render = |session: &str| {
+        let mut cmd = registrar(&fx);
+        cmd.arg("statusline")
+            .arg("--render-budget-ms")
+            .arg("3600000")
+            .arg("--now-unix")
+            .arg(now.to_string())
+            .current_dir(&fx.repo)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().unwrap();
+        let stdin = json!({
+            "cwd": repo,
+            "session_id": session,
+            "model": {"display_name": "Opus"},
+        });
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.to_string().as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(!render(&sid(1)).is_empty(), "the render answers");
+    let renewed = entry_json(&fx, "leader-demo");
+    assert_eq!(
+        renewed["lease_until"],
+        now + moai_cli::lane_registry::DEFAULT_LEASE_SECS as i64,
+        "the render renewed the ended lease: {renewed}"
+    );
+    assert_eq!(
+        renewed["instance"], stale["instance"],
+        "the same entry is renewed, not a new one"
+    );
+    assert_eq!(renewed["mode"], "leader", "{renewed}");
+    assert_eq!(renewed["session"], sid(1).as_str(), "{renewed}");
+
+    // REQ-5: a render of another session leaves the entry alone.
+    let before = fs::read(fx.entry("leader-demo")).unwrap();
+    assert!(!render(&sid(2)).is_empty());
+    assert_eq!(
+        fs::read(fx.entry("leader-demo")).unwrap(),
+        before,
+        "another session's render renews nothing"
+    );
 }

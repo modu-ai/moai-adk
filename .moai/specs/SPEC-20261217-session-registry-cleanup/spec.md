@@ -50,16 +50,19 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 - AC-3 (REQ-4, REQ-5): `card assign`이 레인 이름과 전체 id를 풀고 짧은 id·죽은 세션은 거절해요 · verify: `cargo test --test card card_assign_auditor_resolution_cli::`
 - AC-4 (REQ-6): 같은 이름·프로젝트의 끝난 세션이 워크트리가 달라도 이어받아요 · verify: `cargo test --test session_registry_cli continue_resumes_an_ended_session_across_worktrees`
 - AC-5 (REQ-7, REQ-8): 범위 거절이 덮는 열린 카드를 이름하고 아무것도 쓰지 않아요 · verify: `cargo test --test card card_check_scope_refusal_names_the_cover::`
-- AC-6: card 체크가 result=PASS예요 · verify: `moai card ci-check C-1062 --generation 1`
+- AC-6: card 체크가 result=PASS예요 · verify: `moai card ci-check C-1062 --generation 2`
 
 ## Scope
 
-- write: `src/session_register.rs`
+- write: `src/lane_registry.rs`
+- write: `src/ops/session_register.rs`
 - write: `src/card/finish.rs`
 - write: `src/card/work.rs`
 - write: `src/card/take_scope.rs`
-- write: `src/statusline.rs`
+- write: `src/card/roles.rs`
+- write: `src/statusline/state.rs`
 - write: `src/ops/card.rs`
+- write: `tests/card/main.rs`
 - write: `tests/card/card_finish_leader_gate_cli.rs`
 - write: `tests/card/card_assign_auditor_resolution_cli.rs`
 - write: `tests/card/card_check_scope_refusal_names_the_cover.rs`
