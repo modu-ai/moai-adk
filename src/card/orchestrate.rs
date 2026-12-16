@@ -10,7 +10,8 @@
 //! to git (is a handed-back head inside the integration tip), asked with read-only commands.
 //! Only the round health items of `attention` (`health`, SPEC-20261213-leader-round-health) read
 //! the clock, for ages; two plans of an unchanged state taken in the same second are byte for
-//! byte equal.
+//! byte equal. The round-health items also read the project profile file and the heavy-slot
+//! state folder under the home (SPEC-20261216-leader-round-check-place), reading only.
 
 use super::{auditor_candidates, health, inbox, input, landed, spec_link, work};
 use crate::lane_registry::{self, SessionEntry};
@@ -748,6 +749,7 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
     attention.extend(health::signals(&health::Input {
         conn,
         project,
+        home,
         now,
         tip: tip.as_deref(),
         land_queue: &land_queue,
