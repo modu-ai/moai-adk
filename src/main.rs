@@ -154,8 +154,12 @@ struct LaunchOpts {
     /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
-    /// Use the named glm key for this launch only, ignoring the project's bound list; the
-    /// value is read from the vault, never printed.
+    /// Use a named glm key for this launch: with a project binding of several names
+    /// (`moai key-use glm glm-1,glm-2`) each launch picks the next name in the bound list,
+    /// and a running session keeps its key for its whole life. `--key NAME` uses exactly
+    /// that named key for this one launch, ignores the bound list and leaves the rotation
+    /// untouched; the value is read from the vault, never printed. `cc` (claude host)
+    /// refuses this flag: named keys are a glm feature.
     #[arg(long, value_name = "NAME")]
     key: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
@@ -4551,6 +4555,54 @@ mod help_rules {
             "examples that do not parse:\n{}",
             failed.join("\n")
         );
+    }
+
+    /// C-1112 (SPEC-20261216-cli-help-complete): the named-key rotation shows where people
+    /// read it — the examples of `key-set`, `key-use` and the launchers, and the `--key` help
+    /// both launchers render. The examples carry key names only, never a value (REQ-5).
+    #[test]
+    fn key_examples_show_the_named_rotation() {
+        let examples = |word: &str| {
+            moai_cli::help::EXAMPLES
+                .iter()
+                .find(|(w, _)| *w == word)
+                .map(|(_, e)| *e)
+                .unwrap_or_else(|| panic!("{word} holds no examples"))
+        };
+        assert_eq!(
+            examples("key-set"),
+            &[
+                "key-set glm < key.txt",
+                "key-set glm --name glm-1 --prompt",
+                "key-set glm --name glm-2 --prompt",
+            ]
+        );
+        assert_eq!(
+            examples("key-use"),
+            &[
+                "key-use glm work",
+                "key-use glm glm-1,glm-2",
+                "key-use glm --clear",
+            ]
+        );
+        assert_eq!(examples("glm"), &["glm", "glm -a", "glm --key glm-2 -a"]);
+        assert_eq!(examples("cc"), &["cc", "cc --name lane-1", "cc -r"]);
+        let cli = configured();
+        for host in ["cc", "glm"] {
+            let help = cli
+                .find_subcommand(host)
+                .unwrap_or_else(|| panic!("{host}"))
+                .get_arguments()
+                .find(|a| a.get_id().as_str() == "key")
+                .unwrap_or_else(|| panic!("{host} holds no --key"))
+                .get_help()
+                .unwrap()
+                .to_string();
+            assert!(help.contains("bound list"), "{host}: {help}");
+            assert!(help.contains("next name"), "{host}: {help}");
+            assert!(help.contains("running session"), "{host}: {help}");
+            assert!(help.contains("refuses"), "{host}: {help}");
+        }
     }
 
     /// #3004 P1 AC-5: every command the root help names — the first steps and the examples —
