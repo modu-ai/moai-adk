@@ -79,4 +79,8 @@ The `src/ops/card.rs` wiring runs under `card line-lease` (a shared file of the 
 
 ## Result
 
-아직 없음. 승인·구현 뒤 채워요.
+구현: `card finish --withdraw N=사유`를 리더 전용(`--by leader`)으로 더했어요(src/card/finish.rs). 랜딩이 통합 팁 안임이 증명된 카드에서만 받고, 사유는 카드의 `USER-DECISION` 노트 번호를 이름해야 하며, 거둔 기준은 같은 닫기 트랜잭션에서 `withdrawn`으로 표시되고 닫기 집계에서 빠져요(src/ledger/workflow.rs의 finish_with_ancestry 확장). verdict hold(`finish_held`)는 거두기에도 그대로 적용돼요. `src/ops/card.rs` 배선은 line-lease로 했어요.
+
+확인: `cargo test --locked --offline --test card` 2357 passed 0 failed(종료 0, 배선 컴파일 포함), `card_finish_withdraw::` 3 passed, help 골든 무변경(help_layout 14/14), `git diff --check` 깨끗. 거두기 호출은 닫기를 전제로 해요 — 남은 열린 기준을 `--met`이 다 이름하지 않으면 거절해요(REQ-5의 "같은 닫기 트랜잭션" 해석).
+
+남은 것: 카드 체크는 GitHub 카드 검사(`moai card ci-check`)로 READY에서 만들어요.
