@@ -250,6 +250,14 @@
         "reason": "Written as an internal reference (never a separate skill) read by the agents whose `reads:` names it; it points to the rules already merged instead of restating them."
       }
     },
+    "references/internal/leader-io.md": {
+      "origin": {
+        "kind": "hand-written",
+        "template_id": "internal-leader-io",
+        "adoption": "new",
+        "reason": "Written for C-1060 (SPEC-20261216-release-procedure-cleanup): the leader workflow's Output and Completion Check sections moved here for byte headroom; the workflow keeps one pointer sentence each."
+      }
+    },
     "references/internal/lenses.md": {
       "origin": {
         "kind": "design-spec",
