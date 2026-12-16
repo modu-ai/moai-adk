@@ -17,6 +17,7 @@
 //! log reading and the two-sided compare, are pure functions, tested without git or GitHub.
 
 use super::ci_check::{self, CiCheckRequest};
+use super::run_record;
 use crate::check_affected::TEST_GROUPS;
 use crate::forge::policy::Clock;
 use crate::forge::transport::GhTransport;
@@ -615,6 +616,8 @@ struct Completed {
 /// reason the run is not there (REQ-7).
 fn push_and_wait(
     project: &Path,
+    home: &Path,
+    card: &str,
     branch: &str,
     head: &str,
     timeout_secs: u64,
@@ -638,8 +641,22 @@ fn push_and_wait(
     let transport = GhTransport::from_env()?;
     let gh_bin = transport.bin.clone();
     let clock = crate::forge::policy::SystemClock;
-    match ci_check::wait_for_named_run(
-        &transport,
+    let record = std::cell::RefCell::new(run_record::Writer::open(
+        project,
+        Some(home),
+        run_record::CI_CHECK_OS,
+        &[card.to_string()],
+        head,
+        clock.now(),
+    ));
+    let tracked = run_record::Tracked {
+        inner: &transport,
+        writer: &record,
+        clock: &clock,
+        workflow: (OS_WORKFLOW_NAME, OS_WORKFLOW_FILE),
+    };
+    let stop = ci_check::wait_for_named_run(
+        &tracked,
         &clock,
         &owner,
         &repo,
@@ -647,7 +664,9 @@ fn push_and_wait(
         clock.now(),
         timeout_secs,
         (OS_WORKFLOW_NAME, OS_WORKFLOW_FILE),
-    ) {
+    );
+    record.borrow_mut().close(stop.word(), clock.now());
+    match stop {
         ci_check::Stop::Completed { run, conclusion } => Ok(Completed {
             run_id: run["id"].as_u64().unwrap_or(0),
             conclusion,
@@ -665,7 +684,7 @@ fn push_and_wait(
 /// `ci_check::run`. Answers with each selected OS's result, `PASS`, `FAIL` or `UNKNOWN`: an OS
 /// result is evidence and not a gate, so a `FAIL` or an `UNKNOWN` is a normal answer and the
 /// command's exit is a success; only a result file that cannot be written is a refusal.
-pub fn run(project: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> {
+pub fn run(project: &Path, home: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> {
     let out = ci_check::receipt_dir(project, range.head);
     fs::create_dir_all(&out).map_err(|e| {
         format!(
@@ -677,6 +696,8 @@ pub fn run(project: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> 
     let mut on_remote = false;
     let pushed = push_and_wait(
         project,
+        home,
+        range.card,
         &branch,
         range.head,
         req.timeout_minutes * 60,

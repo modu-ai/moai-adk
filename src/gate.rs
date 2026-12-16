@@ -2335,6 +2335,10 @@ mod card_floor_walk {
         ),
         ("resume_pick.rs", "reads which card a session resumes"),
         (
+            "run_record.rs",
+            "writes a progress record of a remote run in the home state; no gate reads it",
+        ),
+        (
             "self_pull.rs",
             "reads the offers made to a session for card next; writes nothing",
         ),
@@ -2349,6 +2353,10 @@ mod card_floor_walk {
         ),
         ("stale.rs", "reads staleness"),
         ("stats.rs", "read-only counts"),
+        (
+            "status.rs",
+            "read-only status lines; writes nothing and decides nothing",
+        ),
         ("sweep.rs", "reads input; the rules are in the ledger"),
         (
             "take_scope.rs",

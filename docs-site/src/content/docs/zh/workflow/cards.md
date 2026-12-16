@@ -30,6 +30,10 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 `moai card submit <card> --generation <g>` 就是交回。它检查预留的工作树是否干净、在分支顶端、没有开着的标准，跑快速门禁（`diff_check`、`fmt`、`ops_rustfmt`、`tables`、`trailers`），然后引用同一 head 和 base 的通过检查结果，或者跑一次 `moai check affected --card`。它写 READY 笔记，把卡片送进评审，把路径交回；任何一步失败，台账保持原样。`moai card review <card> --generation <g>` 不带那套机制地把持有的卡片送去评审，`--keep` 点名的路径为评审保留。收尾失效预留是 leader 的事 — `moai card release <card> --generation <g> --by leader --reason <r>` — 带着通过判定的评审中卡片会拒绝它：它应当被落地。判定本身由没写过这个变更的会话用 `moai card verdict` 记录；[Review and merge](/zh/workflow/review-and-merge/) 两者都讲。
 
+## 车道状态
+
+`moai card status` 为每条已登记的车道和每张处于 `active` 或 `review` 的卡片打印一行，例如 `agent-saul C-1103 running · 12m · last activity 1m ago · next: submit`；等待远程运行时附上运行链接。阶段有 `done`、`blocked`、`ci`、`local_test`、`merge_wait`、`review_wait`、`running`、`ended`、`not_started`、`idle`、`unknown`。`unknown` 表示证据读不到或不存在，不代表工作停了；行里会写出读不到的来源。leader 的 `DISPATCH <card>` 笔记没有对应预留时，行里会标出。该命令只读。`--watch` 定期读取（`--every <秒>`），只在车道的阶段、等待原因或卡片变化时打印。
+
 ## 台账周围
 
 - `moai ledger-status` — 台账的状态，只读。台账本身不在仓库里，而在你 home 的 MoAI 状态（`~/.moai`）里 — 这也是 GitHub 不是台账的原因之一。

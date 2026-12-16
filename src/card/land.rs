@@ -925,8 +925,12 @@ fn land_inner(
                 }
                 // REQ-2: the wide check of the join, in a private worktree of its own, before
                 // any ledger row or ref move; REQ-3: a failure refuses with its result.
-                let run =
-                    batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+                let recording = ci_gate::Recording {
+                    home: Some(home),
+                    cards: &[reference.to_string()],
+                };
+                let run = batch::run_check(project, &recording, req.check_cmd, &tip, &join, 1)
+                    .map_err(unchanged)?;
                 if run.exit != 0 {
                     return Err(unchanged(format!(
                         "check_failed: the wide check exited {} on the resolution join {join}; \
@@ -1027,8 +1031,12 @@ fn land_inner(
             // that refuses names its result and, when its log folder was kept, the folder beside
             // the log line, before any ledger row or ref move
             // (SPEC-20261210-land-join-private-worktree REQ-8, D-3).
-            let run =
-                batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+            let recording = ci_gate::Recording {
+                home: Some(home),
+                cards: &[reference.to_string()],
+            };
+            let run = batch::run_check(project, &recording, req.check_cmd, &tip, &join, 1)
+                .map_err(unchanged)?;
             if run.exit != 0 {
                 let kept = run
                     .logs
@@ -1198,8 +1206,12 @@ fn land_inner(
     // from its first read, as a join does: the hold, the verdicts (a FAIL recorded meanwhile, a
     // PASS that holds the card open) and the tip are read again before the first write.
     if standing == Standing::OnTip && wide == Wide::Own {
-        let ran =
-            batch::run_single_check(project, req.check_cmd, &tip, req.head).map_err(unchanged)?;
+        let recording = ci_gate::Recording {
+            home: Some(home),
+            cards: &[reference.to_string()],
+        };
+        let ran = batch::run_single_check(project, &recording, req.check_cmd, &tip, req.head)
+            .map_err(unchanged)?;
         if let Some(run) = ran {
             if run.exit != 0 {
                 let kept = run

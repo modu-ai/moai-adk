@@ -3260,6 +3260,16 @@ mod sys {
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");
+            // The card of the checkout the holder runs in, when the ledger names one, so that
+            // `card status` can link a run whose name is no lane (SPEC-20261215-lane-status-line
+            // REQ-4). It is added after the record above: reading the ledger is slow, and the
+            // previous holder's record must not stay in a taken slot meanwhile.
+            if let Some(rank) = std::env::current_dir()
+                .ok()
+                .and_then(|cwd| super::card_rank(&cwd))
+            {
+                self.patch_record("card", json!(rank.card));
+            }
         }
 
         /// Adds the command's process-group id (`pgid`) to the record [`write_record`]
@@ -3267,6 +3277,11 @@ mod sys {
         /// slot reaches the group even when a member holds no descriptor. Read-modify-write
         /// like `status` reads it; an inherited slot keeps its owner's record.
         fn patch_record_pgid(&mut self, pgid: i64) {
+            self.patch_record("pgid", json!(pgid));
+        }
+
+        /// Sets one key of the slot record, keeping the rest.
+        fn patch_record(&mut self, key: &str, value: Value) {
             let Some(file) = self.file.as_mut() else {
                 return;
             };
@@ -3282,7 +3297,7 @@ mod sys {
                     json!({})
                 }
             };
-            record["pgid"] = json!(pgid);
+            record[key] = value;
             let _ = file.set_len(0);
             let _ = file.seek(SeekFrom::Start(0));
             let _ = writeln!(file, "{record}");

@@ -213,10 +213,11 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 40] = [
+const RESOLVER_CALLS: [(&str, &str); 41] = [
     ("src/participation.rs", "state_file"),
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
+    ("src/card/run_record.rs", "dir"),
     ("src/claim.rs", "journal_root_in"),
     ("src/gate_schedule.rs", "schedule_dir"),
     ("src/go_settings_clean.rs", "launcher_path"),
@@ -5773,6 +5774,9 @@ const CALL_ROWS: &[Row] = &[
     ("src/auto_update.rs", "write_last_check", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/auto_update.rs", "write_pending", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
+    ("src/card/run_record.rs", "dir", 1, Class::Resolver, "returns the folder of the run records; the writer and the reader both warn or name it and go on, and no result depends on it"),
+    ("src/card/run_record.rs", "read_all", 1, Class::Read, "reads the record folder; writes nothing"),
+    ("src/card/run_record.rs", "write", 1, Class::BestEffort, "the run record never fails its command: the body calls the write check and a refusal only warns and stops the writing"),
     ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
     ("src/participation.rs", "read_with_bytes", 1, Class::Read, "reads the participation record; writes nothing"),
     ("src/participation.rs", "record_shown", 1, Class::BestEffort, "remembers a shown failure; checks HOME and its caller ignores a refusal"),

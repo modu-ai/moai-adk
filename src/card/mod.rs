@@ -24,7 +24,8 @@
 //! `query` is the leader's read-only answer about many cards, the live reservations and notes by
 //! number in one call (`card query`, SPEC-20261126-card-read-queries). `ended_holders` is the
 //! read-only sorting of the cards of an ended holder by what is left to do
-//! (`card stats --ended-holders`, SPEC-20261213-ended-holder-cards).
+//! (`card stats --ended-holders`, SPEC-20261213-ended-holder-cards). `status` is one read-only
+//! line per lane and open card with its stage (`card status`, SPEC-20261215-lane-status-line).
 
 pub mod adopt;
 pub mod auditor_candidates;
@@ -63,6 +64,7 @@ pub mod rescue;
 pub mod resume_pick;
 pub mod review_brief;
 pub mod roles;
+pub mod run_record;
 pub mod self_pull;
 pub mod similar;
 pub mod size_cap;
@@ -70,6 +72,7 @@ pub mod spec_link;
 pub mod split;
 pub mod stale;
 pub mod stats;
+pub mod status;
 pub mod submit;
 pub mod sweep;
 pub mod take_scope;
