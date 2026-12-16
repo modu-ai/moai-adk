@@ -1104,7 +1104,7 @@ impl Fixture {
 
     /// A regular file under the reports folder of the HOME; its path.
     fn report_file(&self, relative: &str) -> String {
-        let path = self.home.path().join(".moai/reports").join(relative);
+        let path = self.home.state_dir().join("reports").join(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, "the findings\n").unwrap();
         path.to_str().unwrap().to_string()

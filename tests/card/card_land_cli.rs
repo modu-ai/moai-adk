@@ -870,7 +870,7 @@ fn ac5_every_refusal_of_finish_comes_before_the_move() {
 
     // A SPEC with errors at the candidate: the checkout copy is good, the candidate's is not.
     let spec = w.draft_spec("land-fixture");
-    let spec_path = format!(".moai/specs/{spec}/spec.md");
+    let spec_path = spec_file(&spec);
     let good = fs::read_to_string(w.project.join(&spec_path)).unwrap();
     let card = w.review_card(&["one"]);
     result(&w.card(None, &["spec", &card, &spec]));
@@ -1125,7 +1125,7 @@ fn ac13_a_close_refused_after_the_move_says_the_branch_moved() {
 fn ac14_the_spec_is_read_at_the_candidate_and_not_at_the_old_tip() {
     let w = World::new();
     let spec = w.draft_spec("land-candidate");
-    let spec_path = format!(".moai/specs/{spec}/spec.md");
+    let spec_path = spec_file(&spec);
     let good = fs::read_to_string(w.project.join(&spec_path)).unwrap();
     // The landing reads the linked SPEC's `## Result` lines too (SPEC-20261216-landing-ledger-
     // rules REQ-6): the text put on the branches carries the one line its criterion needs.
@@ -3921,6 +3921,12 @@ fn ac_a_pass_does_not_mark_an_open_criterion_met() {
 
 // ---- the Result lines of the linked SPEC (SPEC-20261216-landing-ledger-rules REQ-6) -----------
 
+/// The path of a SPEC file inside the project, the one spelling of the state folder the
+/// file's tests share.
+fn spec_file(spec: &str) -> String {
+    format!(".moai/specs/{spec}/spec.md")
+}
+
 /// SPEC-20261216-landing-ledger-rules REQ-6: a landing of a card whose SPEC has no `## Result`
 /// line for a criterion refuses, naming the SPEC id and the missing AC id; the branch does not
 /// move and the card stays open. The draft SPEC the fixture builds carries no `## Result` at all,
@@ -3930,7 +3936,7 @@ fn ac_a_pass_does_not_mark_an_open_criterion_met() {
 fn result_line_missing_refuses_land() {
     let w = World::new();
     let spec = w.draft_spec("land-result-missing");
-    let spec_path = format!(".moai/specs/{spec}/spec.md");
+    let spec_path = spec_file(&spec);
     let good = fs::read_to_string(w.project.join(&spec_path)).unwrap();
     let card = w.review_card(&["one"]);
     result(&w.card(None, &["spec", &card, &spec]));
