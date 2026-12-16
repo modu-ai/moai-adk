@@ -1,9 +1,14 @@
 ---
 id: SPEC-20261216-leader-round-check-place
 title: "리더 라운드가 검사 위치를 점검하게"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-16
+approval:
+  by: user
+  at: 2026-12-16
+  basis: "카드 결정 노트 15493(리더 USER-DECISION)과 결정 기록 374행(리더 기록): 사용자가 리더 채팅에서 '승인 진행해라'로 rev 1 승인을 지시했어요(리더 접수 2026-12-16 20:22 KST). 리더가 head 2fd9b510415c14ff1bcf166ad081c42a25d3db71에서 moai spec show로 직접 읽은 approval_digest가 이 값이고, 노트 15493·결정 기록 374행이 같은 값을 이름해요. 레인은 그 선택을 직접 보지 않았고 노트를 옮겨 적었으며 승인을 스스로 정하지 않았어요."
+  digest: "sha256:1dbbbac12237df226094c300e0f02702a6c40005574d3f867fa5994d582e0c58"
 ---
 
 # 리더 라운드가 검사 위치를 점검하게
@@ -95,4 +100,4 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Interview
 
-- Q1: `SPEC-20261216-leader-round-check-place` revision 1을 승인할까요(D-1 신호는 `health.rs`, D-2 기준 1800초 재사용, D-3 슬롯 파일 직접 읽기, D-4 문장은 `internal/loop.md`, D-5 카드 이름은 첫 `C-` 인수, D-6 `project` 키 비교)? → A: (대기: 리더가 사용자에게 물어요)
+- Q1: `SPEC-20261216-leader-round-check-place` revision 1을 승인할까요(D-1 신호는 `health.rs`, D-2 기준 1800초 재사용, D-3 슬롯 파일 직접 읽기, D-4 문장은 `internal/loop.md`, D-5 카드 이름은 첫 `C-` 인수, D-6 `project` 키 비교)? → A: '승인 진행해라' 승인(결정 기록 374행, USER-DECISION 노트 15493)
