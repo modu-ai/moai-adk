@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn git(dir: &Path, args: &[&str]) {
-    let out = Command::new("git")
+    let out = common::git::command()
         .args(args)
         .current_dir(dir)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -34,7 +34,7 @@ fn init_repo() -> tempfile::TempDir {
 }
 
 fn head(dir: &Path) -> String {
-    let out = Command::new("git")
+    let out = common::git::command()
         .args(["rev-parse", "HEAD"])
         .current_dir(dir)
         .output()
