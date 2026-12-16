@@ -796,3 +796,38 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest, range: Range) -> R
     }
     Ok(answer)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-20261216-landing-ledger-rules REQ-4: the shape real nextest 0.9.152 prints with
+    /// `--retries 2` (measured, src/check_flaky.rs `REAL`): a test that fails every attempt only
+    /// appears as `TRY n FAIL` lines, the recap after `Summary` repeats the last TRY lines, and a
+    /// test a later retry passed prints `TRY n PASS` and `FLAKY`. The reader must count the
+    /// always-failing test from its TRY lines and keep the flaky one out, so the ids are the
+    /// failures the Summary counts, the log cross-checks, and the OS result does not fall to
+    /// `UNKNOWN` on a retry-only log.
+    #[test]
+    fn try_line_only_log_reads_the_test_that_failed_every_attempt() {
+        let log = "\
+  TRY 1 FAIL [   0.010s] (───) moai-cli::a t_b
+  TRY 1 FAIL [   0.010s] (───) moai-cli::b t_c
+  TRY 2 FAIL [   0.009s] (───) moai-cli::a t_b
+  TRY 2 PASS [   0.009s] (1/2) moai-cli::b t_c
+  TRY 3 FAIL [   0.026s] (2/2) moai-cli::a t_b
+     Summary [   0.048s] 2 tests run: 1 passed (1 flaky), 1 failed, 0 skipped
+   FLAKY 2/3 [   0.009s] (1/2) moai-cli::b t_c
+  TRY 3 FAIL [   0.026s] (2/2) moai-cli::a t_b
+";
+        let block = parse_block(log);
+        assert!(
+            block.cross_checked(),
+            "the ids {:?} must be the {} failures ({} timed out) the Summary counts",
+            block.ids,
+            block.failed,
+            block.timed_out
+        );
+        assert_eq!(failing_ids(log), Some(vec!["moai-cli::a t_b".to_string()]));
+    }
+}

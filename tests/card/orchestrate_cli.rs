@@ -1768,3 +1768,159 @@ fn auditor_a_range_git_cannot_read_lists_the_card_as_unassigned_as_range_unreada
         "{plan}"
     );
 }
+
+// ---- hold_ (SPEC-20261216-landing-ledger-rules AC-1: REQ-1) ------------------------------------
+
+impl World {
+    /// A `card.hold` event in force on the card (the newest hold event decides, so no other
+    /// hold event of the card may stand behind it).
+    fn hold_event(&self, card: i64, category: &str, reason: &str) {
+        let n = self.events.get() + 1;
+        self.events.set(n);
+        self.sql(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, 600, 'leader', ?2, 'card.hold', ?3)",
+            rusqlite::params![
+                format!("test-hold-{n}"),
+                card,
+                json!({"category": category, "reason": reason, "by": "leader"}).to_string()
+            ],
+        );
+    }
+
+    /// A `card.fold` event behind the card: the marker that reads a `hold` card as folded (the
+    /// payload shape `card fold` writes).
+    fn fold_event(&self, card: i64, into: i64) {
+        let n = self.events.get() + 1;
+        self.events.set(n);
+        self.sql(
+            "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+             VALUES (?1, 600, 'leader', ?2, 'card.fold', ?3)",
+            rusqlite::params![
+                format!("test-fold-{n}"),
+                card,
+                json!({"into": format!("C-{into}"), "reason": "the work moved", "by": "leader"})
+                    .to_string()
+            ],
+        );
+    }
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-1: a card whose state is `hold` leaves the plan's work
+/// entirely — its stale READY note asks for no audit and names no `audit_unassigned` attention
+/// item, and with a PASS verdict on it the card waits in no landing queue — while a review-state
+/// control card with the same verdict still queues.
+#[test]
+fn plan_hold_a_held_state_card_leaves_audits_and_land_queue() {
+    let w = world();
+    // C-1: state hold, a stale READY note, no judgement.
+    w.card(1, "research", "hold", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_TWO, "released");
+    w.ready_note(1, HEAD_A);
+    // C-2: state hold with an independent PASS on the handed-back head.
+    w.card(2, "research", "hold", "p1", &["docs/b.md"]);
+    w.reserve(2, 1, S_TWO, "released");
+    w.ready_note(2, HEAD_B);
+    w.verdict(2, HEAD_B, true, S_AUDITOR);
+    // C-3, the control: review with the same PASS still queues.
+    w.card(3, "research", "review", "p1", &["docs/c.md"]);
+    w.reserve(3, 1, S_TWO, "held_for_review");
+    w.ready_note(3, HEAD_C);
+    w.verdict(3, HEAD_C, true, S_AUDITOR);
+    let plan = w.plan();
+    assert!(
+        !audited(&plan).iter().any(|(card, _)| card == "C-1"),
+        "a held card's stale READY note is no audit request: {plan}"
+    );
+    assert!(
+        attention_of(&plan, "audit_unassigned")
+            .iter()
+            .all(|a| a["card"] != json!("C-1")),
+        "the held card names no unassigned audit: {plan}"
+    );
+    assert_eq!(
+        queued(&plan),
+        vec![("C-3".to_string(), "event".to_string())],
+        "only the control card waits for its landing: {plan}"
+    );
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-1: a structured HOLD in force (a `card.hold` event)
+/// hides a ready card from the audits and the landing queue too, while the `blocked` action with
+/// reason `hold` keeps it visible — a HOLD nobody sees is a decision nobody answers.
+#[test]
+fn plan_hold_structured_keeps_its_blocked_action_and_leaves_the_queue() {
+    let w = world();
+    // C-1: a ready card with a HOLD in force, a READY note and a PASS verdict.
+    w.card(1, "research", "ready", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_TWO, "released");
+    w.ready_note(1, HEAD_A);
+    w.verdict(1, HEAD_A, true, S_AUDITOR);
+    w.hold_event(1, "legal", "wait for counsel");
+    // C-2, the control: the same card without the HOLD queues.
+    w.card(2, "research", "ready", "p1", &["docs/b.md"]);
+    w.reserve(2, 1, S_TWO, "released");
+    w.ready_note(2, HEAD_B);
+    w.verdict(2, HEAD_B, true, S_AUDITOR);
+    let plan = w.plan();
+    assert_eq!(
+        queued(&plan),
+        vec![("C-2".to_string(), "event".to_string())],
+        "a HOLD in force hides the card from the landing queue: {plan}"
+    );
+    assert!(
+        !audited(&plan).iter().any(|(card, _)| card == "C-1"),
+        "the held card asks for no audit either: {plan}"
+    );
+    let blocked: Vec<(&str, &str)> = actions_of(&plan, "blocked")
+        .iter()
+        .map(|a| (a["card"].as_str().unwrap(), a["reason"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        blocked,
+        vec![("C-1", "hold")],
+        "the structured HOLD stays visible as a blocked action: {plan}"
+    );
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-1: a folded card (state `hold` behind a `card.fold`
+/// event) leaves the landing queue, and its stale blocked note leaves `attention` too, while an
+/// active control card's blocked note keeps its attention item.
+#[test]
+fn plan_folded_a_folded_card_leaves_the_queue_and_its_stale_note_leaves_attention() {
+    let w = world();
+    // C-1: folded, with a PASS verdict and a stale LANE-BLOCKED note.
+    w.card(1, "research", "hold", "p1", &["docs/a.md"]);
+    w.reserve(1, 1, S_TWO, "released");
+    w.ready_note(1, HEAD_A);
+    w.verdict(1, HEAD_A, true, S_AUDITOR);
+    w.fold_event(1, 3);
+    w.note(
+        1,
+        "agent-1",
+        "LANE-BLOCKED kind=decision C-1 which option?\noptions a b",
+    );
+    // C-2, the control: an active card whose blocked note waits for its answer.
+    w.card(2, "research", "active", "p1", &["docs/b.md"]);
+    w.reserve(2, 1, S_TWO, "held");
+    w.note(
+        2,
+        "agent-2",
+        "LANE-BLOCKED kind=decision C-2 which option?\noptions a b",
+    );
+    w.card(3, "research", "ready", "p1", &["docs/c.md"]);
+    let plan = w.plan();
+    assert!(
+        !queued(&plan).iter().any(|(card, _)| card == "C-1"),
+        "a folded card waits in no landing queue: {plan}"
+    );
+    let notes: Vec<String> = attention_of(&plan, "note")
+        .iter()
+        .map(|a| a["card"].as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        !notes.contains(&"C-1".to_string()),
+        "the folded card's stale blocked note left attention: {plan}"
+    );
+    assert_eq!(notes, vec!["C-2".to_string()], "{plan}");
+}

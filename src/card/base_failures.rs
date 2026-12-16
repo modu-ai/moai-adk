@@ -226,9 +226,12 @@ mod tests {
         );
     }
 
-    /// A retry that passed later and a line of test output are no failure of the run.
+    /// A retry the log later reported as `FLAKY` is no failure of the run, and a line of test
+    /// output is no status line. SPEC-20261216-landing-ledger-rules REQ-4 keeps the exclusion: a
+    /// `TRY n FAIL` of a test the same log later reports `FLAKY` stays out (a test that failed
+    /// every attempt counts, the next test).
     #[test]
-    fn a_retry_line_and_other_words_are_no_failure() {
+    fn try_fail_line_after_a_flaky_or_pass_is_no_failure() {
         let log = "\
  TRY 1 FAIL [   0.020s] (2/4) demo flaky::once
        FLAKY 2/3 [   0.020s] (2/4) demo flaky::once
@@ -237,6 +240,26 @@ mod tests {
     test result: FAILED. 0 passed; 1 failed
 ";
         assert!(failing_tests(log).is_empty());
+    }
+
+    /// SPEC-20261216-landing-ledger-rules REQ-4: a test that fails every attempt only ever
+    /// appears as `TRY n FAIL` lines (the shape real nextest 0.9.152 prints with `--retries 2`,
+    /// measured in src/check_flaky.rs `REAL`). The reader names it, counts the recap's repeat of
+    /// the last TRY lines once, and keeps out a test a later retry passed (`TRY 2 PASS`, then
+    /// `FLAKY`). Without the TRY lines a retry-only log reads as no failing test at all.
+    #[test]
+    fn try_fail_line_names_the_test_that_failed_every_attempt() {
+        let log = "\
+ TRY 1 FAIL [   0.010s] (───) dz::fails always_fails
+ TRY 1 FAIL [   0.010s] (───) dz::flaky flaky_once
+ TRY 2 FAIL [   0.009s] (───) dz::fails always_fails
+ TRY 2 PASS [   0.009s] (1/2) dz::flaky flaky_once
+ TRY 3 FAIL [   0.026s] (2/2) dz::fails always_fails
+    Summary [   0.048s] 2 tests run: 1 passed (1 flaky), 1 failed, 0 skipped
+  FLAKY 2/3 [   0.009s] (1/2) dz::flaky flaky_once
+ TRY 3 FAIL [   0.026s] (2/2) dz::fails always_fails
+";
+        assert_eq!(failing_tests(log), set(&["dz::fails always_fails"]));
     }
 
     /// A timeout and a signal are failures too.

@@ -4589,3 +4589,49 @@ fn land_shared_failure_only_the_test_of_one_head_drops_that_head() {
     );
     assert_eq!(w.state(&cards[1].0), "review");
 }
+
+/// SPEC-20261216-landing-ledger-rules REQ-2 (AC-2): every head fails the same test alone, but the
+/// join fails one test more than that shared set. The shared set does not exhaust the join's
+/// failures, so the residue is what fails only together: no head owns the stop, and the batch
+/// stops with `check_environment`, names the shared test, drops nobody and lands nothing. The
+/// case where the shared set does exhaust the join's failures keeps `check_failed_everywhere`
+/// (the test above).
+#[test]
+fn land_same_solo_residue_stops_as_check_environment() {
+    let w = World::new();
+    let cards = w.heads_adding(&["a", "b", "c"]);
+    let everywhere = failing_test("moai::card", "shared::broken_everywhere", "boom");
+    let residue = failing_test("moai::card", "shared::join_only_residue", "boom");
+    // Every join of one head holds one notes file: `everywhere` fails on it. The join of two or
+    // three heads holds more, and there — and only there — `residue` fails too.
+    let script = format!(
+        "#!/bin/sh\necho \"$1\" >> \"$BATCH_LOG\"\npwd >> \"$BATCH_LOG.cwd\"\nfail=0\n\
+         n=$(ls notes/*.md | wc -l)\n\
+         if [ \"$n\" -ge 1 ]; then {everywhere} fail=1; fi\n\
+         if [ \"$n\" -ge 2 ]; then {residue} fail=1; fi\n\
+         [ \"$fail\" = 0 ] || exit 3\nexit 0\n"
+    );
+    let check = w.script("check.sh", &script);
+    let tip = w.integ();
+    let r = result(&w.batch(&pairs(&cards), &check));
+    assert_eq!(
+        r["stopped"]["code"],
+        json!("check_environment"),
+        "the batch stops on the residue nobody owns: {r}"
+    );
+    let stopped = r["stopped"].to_string();
+    assert!(
+        stopped.contains("shared::broken_everywhere"),
+        "the stop names the shared test: {stopped}"
+    );
+    assert!(names(&r["dropped"]).is_empty(), "{r}");
+    assert!(names(&r["landed"]).is_empty(), "{r}");
+    // No head is held back for a failure that is not its own.
+    assert_eq!(w.gate_red_rows(), Vec::new());
+    assert_eq!(w.integ(), tip, "nothing moved the tip");
+    for (card, _) in &cards {
+        assert_eq!(w.state(card), "review", "{card}");
+    }
+    // The join, then one probe per head: nothing runs past the stop.
+    assert_eq!(w.ranges().len(), 4, "{:?}", w.ranges());
+}

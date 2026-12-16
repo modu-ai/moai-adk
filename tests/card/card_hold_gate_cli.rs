@@ -1040,3 +1040,247 @@ fn prereq_ac3_only_a_withdrawn_prerequisite_stops_blocking() {
         vec![withdrawn, folded, plain_hold, active, review]
     );
 }
+
+// ---- a HOLD in force stops finish and land (SPEC-20261216-landing-ledger-rules REQ-5) ---------
+
+/// The independent reviewer of the fixture verdicts: a session that is no author, holder or
+/// caller of these tests.
+const S_V: &str = "dddddddd-0000-4000-8000-00000000000d";
+
+/// `git` in `dir` as a fixture author, with no git variable of the caller's environment.
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = common::git::command()
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+impl Fixture {
+    /// A `research` card ready to close on a report file; returns its number.
+    fn research_card(&self) -> i64 {
+        let added = result(&run(
+            &self.home,
+            &[
+                "card",
+                "add",
+                "--title",
+                "t",
+                "--kind",
+                "research",
+                "--scope",
+                "study/r/",
+                "--ac",
+                "report written",
+                "--project",
+                &self.project,
+            ],
+        ));
+        let id = added["card_id"].as_i64().unwrap();
+        let name = added["name"].as_str().unwrap().to_string();
+        result(&run(
+            &self.home,
+            &["card", "ready", &name, "--project", &self.project],
+        ));
+        id
+    }
+
+    /// A regular file under the reports folder of the HOME; its path.
+    fn report_file(&self, relative: &str) -> String {
+        let path = self.home.path().join(".moai/reports").join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "the findings\n").unwrap();
+        path.to_str().unwrap().to_string()
+    }
+
+    /// The project folder as a git repository with `main` at one commit and the integration
+    /// branch `integ` at it, and the m-flow profile that names `integ`: the world `card land`
+    /// reads. Returns the commit `main` points at.
+    fn git_project(&self) -> String {
+        let project = std::path::PathBuf::from(&self.project);
+        git(&project, &["init", "-q", "-b", "main"]);
+        std::fs::write(project.join("a.txt"), "a\n").unwrap();
+        git(&project, &["add", "a.txt"]);
+        git(&project, &["commit", "-q", "-m", "init"]);
+        let head = git(&project, &["rev-parse", "HEAD"]);
+        git(&project, &["branch", "integ"]);
+        let cfg = moai_cli::state_root::path(&project, "project.yaml");
+        std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cfg,
+            br#"{"schema_version": 1, "project_id": "demo", "purpose": "fixture", "tools": ["rust"], "development_methods": ["sdd"], "hosts": ["claude"], "work_flow": {"flow": "m-flow", "integration_branch": "integ"}}"#,
+        )
+        .unwrap();
+        head
+    }
+
+    /// A tier 1 PASS verdict of the independent reviewer on `head`, with the receipt of that head
+    /// a closing landing asks for, in the shape `card verdict` writes.
+    fn pass_verdict(&self, card_id: i64, head: &str, base: &str) {
+        let payload = serde_json::json!({
+            "head": head, "base": base, "verdict": "pass", "tier": 1,
+            "evidence": "the fixture's evidence",
+            "receipt": {"head": head, "steps": [{"name": "fmt", "exit": 0}, {"name": "test", "exit": 0}]},
+            "reviewer": S_V,
+        });
+        let rows = self.count("SELECT count(*) FROM event");
+        let w = ledger::open_write(self.home.path(), "demo").unwrap();
+        w.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES (?1, unixepoch(), ?2, ?3, 'card.verdict', ?4)",
+                rusqlite::params![
+                    format!("test-verdict-{rows}"),
+                    S_V,
+                    card_id,
+                    payload.to_string()
+                ],
+            )
+            .unwrap();
+    }
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-5: `card finish` of a card with a structured HOLD in
+/// force refuses before any write, naming the HOLD's category and reason and the `card unhold`
+/// lift — today the close goes through behind the HOLD's back. The control close on a card
+/// without the HOLD proves the route the refusal stands in front of.
+#[test]
+fn hold_finish_refuses_a_held_card_and_writes_nothing() {
+    let f = Fixture::new();
+    let held = f.research_card();
+    let report = f.report_file("demo/answer.md");
+    let plain = f.research_card();
+    let plain_report = f.report_file("demo/plain.md");
+    let closed = result(&f.cli(&[
+        "card",
+        "finish",
+        &format!("C-{plain}"),
+        "--evidence-report",
+        &plain_report,
+        "--met",
+        "1=report written",
+        "--by",
+        "leader",
+    ]));
+    assert_eq!(closed["state"], json!("done"), "{closed}");
+
+    f.hold(held, "legal", "wait for counsel").unwrap();
+    let before = f.home.snapshot();
+    let message = refusal(&f.cli(&[
+        "card",
+        "finish",
+        &format!("C-{held}"),
+        "--evidence-report",
+        &report,
+        "--met",
+        "1=report written",
+        "--by",
+        "leader",
+    ]));
+    assert!(message.contains("card finish refused"), "{message}");
+    assert!(message.contains("legal"), "{message}");
+    assert!(message.contains("wait for counsel"), "{message}");
+    assert!(message.contains("card unhold"), "{message}");
+    assert_eq!(
+        f.home.snapshot(),
+        before,
+        "the refused close wrote to the ledger"
+    );
+    assert_eq!(f.show(held)["state"], json!("ready"), "the card stays open");
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-5: `card land` of a card with a structured HOLD in
+/// force refuses the same way before any write, and the integration branch does not move —
+/// today the landing lands the card behind the HOLD's back.
+#[test]
+fn hold_land_refuses_a_held_card_and_nothing_moves() {
+    let f = Fixture::new();
+    let base = f.git_project();
+    let added = result(&run(
+        &f.home,
+        &[
+            "card",
+            "add",
+            "--title",
+            "t",
+            "--kind",
+            "task",
+            "--scope",
+            "src/a.rs",
+            "--ac",
+            "it works",
+            "--project",
+            &f.project,
+        ],
+    ));
+    let id = added["card_id"].as_i64().unwrap();
+    let name = added["name"].as_str().unwrap().to_string();
+    result(&run(
+        &f.home,
+        &["card", "ready", &name, "--project", &f.project],
+    ));
+
+    // The candidate: one commit on the integration tip, signed by the lane session S_A (the
+    // authors of the range are read from the trailers; the PASS reviewer S_V is no author).
+    let project = std::path::PathBuf::from(&f.project);
+    std::fs::write(project.join("lane.txt"), "lane\n").unwrap();
+    git(&project, &["add", "lane.txt"]);
+    git(
+        &project,
+        &[
+            "commit",
+            "-q",
+            "-m",
+            "the lane change",
+            "-m",
+            &format!("Moai-Session: {S_A}"),
+        ],
+    );
+    let candidate = git(&project, &["rev-parse", "HEAD"]);
+    f.pass_verdict(id, &candidate, &base);
+
+    f.hold(id, "secret", "token not issued").unwrap();
+    let before = f.home.snapshot();
+    let integ_before = git(&project, &["rev-parse", "refs/heads/integ"]);
+    let message = refusal(&f.cli(&[
+        "card",
+        "land",
+        &format!("C-{id}"),
+        "--head",
+        &candidate,
+        "--by",
+        "leader",
+    ]));
+    assert!(message.contains("card land refused"), "{message}");
+    assert!(message.contains("secret"), "{message}");
+    assert!(message.contains("token not issued"), "{message}");
+    assert!(message.contains("card unhold"), "{message}");
+    assert_eq!(
+        f.home.snapshot(),
+        before,
+        "the refused landing wrote to the ledger"
+    );
+    assert_eq!(
+        git(&project, &["rev-parse", "refs/heads/integ"]),
+        integ_before,
+        "the refused landing moved the branch"
+    );
+    assert_eq!(f.show(id)["state"], json!("ready"), "the card stays open");
+}
