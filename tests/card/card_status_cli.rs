@@ -187,6 +187,16 @@ impl World {
     fn records(&self) -> PathBuf {
         self.home.state_dir().join("projects/demo/run-records")
     }
+
+    /// The slot folder this HOME's children use: `${XDG_CACHE_HOME:-~/.cache}/moai/heavy-slots`.
+    /// The children of [`TempHome::command`] carry no `XDG_CACHE_HOME`, so the HOME branch holds.
+    fn slot_dir(&self) -> PathBuf {
+        self.home
+            .path()
+            .join(".cache")
+            .join("moai")
+            .join("heavy-slots")
+    }
 }
 
 impl World {
@@ -347,11 +357,26 @@ fn stages_of_an_unread_source_name_it_and_exit_zero() {
     assert_eq!(line["unreadable"], serde_json::json!(["run records"]));
 }
 
-#[test]
-fn liveness_a_quiet_live_slot_holder_is_local_test_and_nothing_is_written() {
-    let w = World::new();
+/// The limits file that makes a holder machine-independent (REQ-1): one slot, and the disk,
+/// swap, memory-free, CPU-free and load rules off. These are the only keys
+/// `heavy_slot::LimitsFile` reads; an unknown key refuses the holder outright.
+const OFF_LIMITS: &str = r#"{"max":1,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0,"min_cpu_free_pct":0,"max_load_pct":0}"#;
+
+/// Writes `limits` into the temporary HOME's slot folder, where every child of this HOME's
+/// `heavy-slot-acquire` reads its rules (REQ-1).
+fn write_limits(w: &World, limits: &str) {
+    let dir = w.slot_dir();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("limits.json"), limits).unwrap();
+}
+
+/// Spawns a `heavy-slot-acquire` holder under the conditions this file states (REQ-1, REQ-4):
+/// the limits file is written first, and the holder's stdout and stderr stay in pipes (REQ-2)
+/// so a failure can say what the holder said. Returns the child and the stop file the
+/// `script` polls.
+fn spawn_holder(w: &World, limits: &str, script: &str) -> (std::process::Child, PathBuf) {
+    write_limits(w, limits);
     let stop = w.project.join("stop-holder");
-    let script = format!("while [ ! -f '{}' ]; do sleep 0.1; done", stop.display());
     let mut cmd = w.home.command(&[
         "heavy-slot-acquire",
         "--name",
@@ -361,21 +386,118 @@ fn liveness_a_quiet_live_slot_holder_is_local_test_and_nothing_is_written() {
         "--",
         "sh",
         "-c",
-        &script,
+        script,
     ]);
-    let mut holder = cmd
+    let holder = cmd
         .current_dir(&w.project)
         .env("CLAUDE_CODE_SESSION_ID", SESSION)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
         .expect("run moai");
+    (holder, stop)
+}
+
+/// The last lines of one pipe, however long it grew (REQ-3).
+fn pipe_tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(12);
+    lines[start..].join("\n")
+}
+
+/// The records of the slot folder: one line per entry, small files with their contents, so a
+/// failure message carries what the folder held (REQ-3).
+fn slot_report(dir: &Path) -> String {
+    let entries = match fs::read_dir(dir) {
+        Ok(read) => {
+            let mut paths: Vec<PathBuf> = read.map(|e| e.unwrap().path()).collect();
+            paths.sort();
+            paths
+        }
+        Err(e) => return format!("{}: unreadable: {e}", dir.display()),
+    };
+    let mut out = Vec::new();
+    for path in entries {
+        if path.is_dir() {
+            out.push(format!("{} (folder)", path.display()));
+            continue;
+        }
+        let bytes = fs::read(&path).unwrap_or_default();
+        if bytes.len() > 2000 {
+            out.push(format!("{} ({} bytes)", path.display(), bytes.len()));
+        } else {
+            out.push(format!(
+                "{}: {}",
+                path.display(),
+                String::from_utf8_lossy(&bytes).trim_end()
+            ));
+        }
+    }
+    out.join("\n")
+}
+
+/// Reads a pipe to its end (the holder is done by now) and returns its last lines.
+fn read_pipe_tail(mut pipe: impl std::io::Read) -> String {
+    let mut bytes = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut pipe, &mut bytes);
+    pipe_tail(&bytes)
+}
+
+/// Why a holder never made its stage: its running-or-ended state with the exit code, the
+/// tails of its stdout and stderr, and the slot folder's records (REQ-3). A holder that is
+/// still running is ended first, so the report leaks no process.
+fn holder_report(mut holder: std::process::Child, slot_dir: &Path) -> String {
+    let state = match holder.try_wait() {
+        Ok(None) => {
+            let _ = holder.kill();
+            "still running when the wait ran out (ended now)".to_string()
+        }
+        Ok(Some(status)) => match status.code() {
+            Some(code) => format!("exited {code}"),
+            None => "ended by a signal".to_string(),
+        },
+        Err(e) => format!("wait failed: {e}"),
+    };
+    let mut report = format!("holder: {state}\n");
+    if holder.wait().is_ok() {
+        for (name, pipe) in [
+            ("stdout tail", holder.stdout.take().map(read_pipe_tail)),
+            ("stderr tail", holder.stderr.take().map(read_pipe_tail)),
+        ] {
+            if let Some(tail) = pipe {
+                report.push_str(&format!("{name}:\n{tail}\n"));
+            }
+        }
+    }
+    report.push_str(&format!(
+        "slot folder {}:\n{}",
+        slot_dir.display(),
+        slot_report(slot_dir)
+    ));
+    report
+}
+
+#[test]
+fn liveness_a_quiet_live_slot_holder_is_local_test_and_nothing_is_written() {
+    let w = World::new();
+    let script = format!(
+        "while [ ! -f '{}' ]; do sleep 0.1; done",
+        w.project.join("stop-holder").display()
+    );
+    let (mut holder, stop) = spawn_holder(&w, OFF_LIMITS, &script);
     let started = Instant::now();
     let mut line = w.line_of("C-1");
     while line["stage"] != "local_test" && started.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(200));
         line = w.line_of("C-1");
+    }
+    if line["stage"] != "local_test" {
+        panic!(
+            "the stage never reached local_test within 60s: {}",
+            holder_report(holder, &w.slot_dir())
+        );
     }
     let before = w.state_bytes();
     let again = w.line_of("C-1");
@@ -385,6 +507,32 @@ fn liveness_a_quiet_live_slot_holder_is_local_test_and_nothing_is_written() {
     assert_eq!(line["stage"], "local_test", "{line}");
     assert_eq!(again["stage"], "local_test", "{again}");
     assert!(before == after, "card status changed the ledger state");
+}
+
+#[test]
+fn liveness_diagnostics_name_the_holder_when_it_cannot_reach_local_test() {
+    let w = World::new();
+    // A floor no disk has: the holder must refuse at once, and the failing message must say
+    // so from its own records (REQ-3, REQ-5). `heavy-slot-acquire` prints its refusal on
+    // stderr and leaves with its busy code.
+    let (mut holder, _stop) = spawn_holder(&w, r#"{"max":1,"min_free_gb":999999}"#, "sleep 30");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while holder.try_wait().ok().flatten().is_none() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let report = holder_report(holder, &w.slot_dir());
+    assert!(
+        report.contains("exited 75"),
+        "the report does not name the busy exit: {report}"
+    );
+    assert!(
+        report.contains("heavy-slot:") && report.contains("not started"),
+        "the report does not carry the holder's refusal line: {report}"
+    );
+    assert!(
+        report.contains("limits.json"),
+        "the report does not carry the slot folder's records: {report}"
+    );
 }
 
 #[test]
