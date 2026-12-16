@@ -4,6 +4,7 @@ title: "prop_reservation 인터리브 케이스 수 350으로 조정: Windows �
 status: draft
 revision: 2
 created: 2026-12-17
+approval: {by: user, at: 2026-12-16, basis: "승인 (Recommended) — 리더 채팅의 질문(2026-12-17, C-1125 SPEC 2판 승인 질문)에서 사용자가 고른 답. property 테스트 케이스 1000에서 350으로, 불변식 검사·시드 재현·시간 상한은 그대로(사용자 결정 340).", digest: "sha256:194b8f3a8e23313ce5d7f01007e73bc5fe69fc472398878d1a426888cf669d9e"}
 ---
 
 # prop_reservation 인터리브 케이스 수 350으로 조정: Windows 랜드 게이트 480초 상한 안으로(결정 340)
