@@ -557,6 +557,7 @@ mod resume_pick {
             .env("HOME", f.home())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env(common::NO_WIP_CAPACITY.0, common::NO_WIP_CAPACITY.1)
             .env_remove("CODEX_THREAD_ID");
         match session {
             Some(s) => {
