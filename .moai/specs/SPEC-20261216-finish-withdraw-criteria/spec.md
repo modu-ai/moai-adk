@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261216-finish-withdraw-criteria
 title: "card finish가 랜딩된 카드의 기준을 승인된 결정 근거로 거두기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-16
+approval: {by: user, at: 2026-12-16, basis: "승인 (권장), 리더 노트 15485, 결정 로그 372행", digest: "sha256:f9e4f0fcd04ecf2d70ed2de4a6094bd5381d5763b3ca58a865d57e54fb4a9a94"}
 ---
 
 # card finish가 랜딩된 카드의 기준을 승인된 결정 근거로 거두기
@@ -43,10 +44,13 @@ created: 2026-12-16
 ## Scope
 
 - write: `src/card/finish.rs`
+- write: `src/ledger/workflow.rs`
 - write: `tests/card/card_finish_withdraw.rs`
 - write: `tests/card/main.rs`
-- write: `src/ops/card.rs`(공유 파일, `card line-lease`로 한 줄 배선)
+- write: `src/ops/card.rs`
 - write: `.moai/specs/SPEC-20261216-finish-withdraw-criteria/`
+
+The `src/ops/card.rs` wiring runs under `card line-lease` (a shared file of the profile).
 
 ## Plan
 
@@ -63,7 +67,7 @@ created: 2026-12-16
 
 ## Interview
 
-- none: 승인 전이에요. 승인 선택에 Q1(이 SPEC 1판 승인)을 담아 물어요.
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인 (권장) (2026-12-16, 사용자. 리더 노트 15485, 결정 로그 372행).
 
 ## Decisions
 
