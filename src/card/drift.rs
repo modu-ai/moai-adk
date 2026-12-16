@@ -402,8 +402,9 @@ pub struct SyncRow {
     pub from_tip: String,
     /// The integration tip the merge was made on.
     pub old_tip: String,
-    /// The approved SPEC the sync names.
-    pub spec: String,
+    /// The approved SPEC the sync names; `None` for a merge no SPEC decides (`card
+    /// release-finish`, SPEC-20261214-release-finish-command D-9).
+    pub spec: Option<String>,
 }
 
 /// The card-less row `card land-sync` writes before the move; written once per branch, merge and
@@ -454,11 +455,11 @@ fn write_sync(w: &mut WriteLedger, row: &SyncRow, kind: &str) -> Result<()> {
         }
     }
     for (name, value) in [
-        ("branch", &row.branch),
-        ("from", &row.from),
-        ("spec", &row.spec),
+        ("branch", Some(&row.branch)),
+        ("from", Some(&row.from)),
+        ("spec", row.spec.as_ref()),
     ] {
-        if value.is_empty() {
+        if value.is_some_and(String::is_empty) {
             return Err(format!("card sync row refused: {name} is empty"));
         }
     }
@@ -777,7 +778,7 @@ mod tests {
             from: "hotfix".to_string(),
             from_tip: h('9'),
             old_tip: old.to_string(),
-            spec: "SPEC-20261117-sync-fixture".to_string(),
+            spec: Some("SPEC-20261117-sync-fixture".to_string()),
         }
     }
 
@@ -1010,7 +1011,7 @@ mod tests {
                 ..row.clone()
             },
             SyncRow {
-                spec: String::new(),
+                spec: Some(String::new()),
                 ..row.clone()
             },
         ] {

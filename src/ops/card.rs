@@ -1873,6 +1873,35 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Writes the integration branch, the local `main` and the ledger. Record the release merge of
+    /// `main`
+    ///
+    /// `card release-finish --head <40 hex> --by leader` runs after the release pull request is
+    /// merged. It reads `refs/heads/main` of the remote `origin`, which must be a merge of exactly
+    /// two parents whose second is `--head` and whose tree is the tree of `--head`, merges that
+    /// commit into the integration branch as one commit that changes no file, moves the branch by
+    /// one compare-and-swap through the same intent record `card land` writes, and makes the local
+    /// `main` name the commit (created, or fast-forwarded). Only the session of the live `leader`
+    /// entry of the lane registry may call it. It refuses, before any write, a release head outside
+    /// the integration tip, a local `main` that is a symbolic ref, has a commit `origin/main`
+    /// lacks or is checked out, and every other state it cannot prove safe. It runs no check
+    /// program and never pushes `main`. A call that stopped part way is finished by the same call
+    /// run again. The answer has `main`, `merge`, `to_tip`, `moved`, `local_main`,
+    /// `worktree_follow` and `remote_copy`.
+    ReleaseFinish {
+        /// The release head: the second parent of the merged `main`, 40 hex digits.
+        #[arg(long)]
+        head: String,
+        /// Who records the release: only `leader` is accepted, from the registered leader session.
+        #[arg(long)]
+        by: String,
+        /// The project folder (its profile holds the project id and the integration branch).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Record the audit verdict of one exact head as an event of the card
     ///
     /// Writes one `card.verdict` event of the card: the head and the base it was judged against
@@ -3236,6 +3265,27 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 let copy = moai_cli::card::remote_copy::copy(&project, "land");
                 answer["remote_copy"] = copy.json();
             }
+            Ok(answer)
+        }
+        Action::ReleaseFinish {
+            head,
+            by,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("land", env).ok();
+            let mut answer = moai_cli::card::land::release_finish::release_finish(
+                &project,
+                &resolve_home(home)?,
+                &moai_cli::card::land::release_finish::Request {
+                    session: session.as_deref(),
+                    by: &by,
+                    head: &head,
+                },
+            )?;
+            // The copy runs even when nothing moved, so an earlier copy that failed is finished;
+            // it never fails the command.
+            answer["remote_copy"] = moai_cli::card::remote_copy::copy(&project, "land").json();
             Ok(answer)
         }
         Action::Verdict {

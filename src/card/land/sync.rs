@@ -291,7 +291,7 @@ fn interrupted_sync(
         from: row_from,
         from_tip: row_tip,
         old_tip,
-        spec,
+        spec: Some(spec),
     }))
 }
 
@@ -528,7 +528,7 @@ fn sync_answer(project: &Path, home: &Path, req: &SyncRequest<'_>) -> Result<Val
         from: req.from.to_string(),
         from_tip: from_tip.clone(),
         old_tip: tip.clone(),
-        spec: req.spec.to_string(),
+        spec: Some(req.spec.to_string()),
     };
     drift::record_sync_started(&mut ledger, &row).map_err(unchanged)?;
     guard::write_intent(&common, &full, &tip, &merge).map_err(after_start_row)?;
@@ -838,8 +838,12 @@ mod tests {
         let open = events(&[start(&m1)]);
         let row = read(&open, "main", TIP, &m1).expect("an open sync");
         assert_eq!(
-            (row.merge.as_str(), row.old_tip.as_str(), row.spec.as_str()),
-            (m1.as_str(), old.as_str(), "SPEC-20261125-x")
+            (
+                row.merge.as_str(),
+                row.old_tip.as_str(),
+                row.spec.as_deref()
+            ),
+            (m1.as_str(), old.as_str(), Some("SPEC-20261125-x"))
         );
         assert_eq!((row.branch.as_str(), row.from.as_str()), ("NeXT", "main"));
         // The branch does not stand on the merge, another source, another source tip.

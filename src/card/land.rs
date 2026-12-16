@@ -63,6 +63,7 @@ mod ci_gate;
 pub mod queue;
 /// The landing route of a head of tier 0 or 1 that lands on its card-set check with no verdict.
 pub mod receipt;
+pub mod release_finish;
 pub mod runner_row;
 pub mod scans;
 pub mod sync;

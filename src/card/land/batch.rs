@@ -462,6 +462,7 @@ pub(super) fn leader_reason(
     let does = match what {
         "land-batch" => "lands a batch",
         "land-sync" => "syncs a branch",
+        "release-finish" => "records a release",
         "land" => "lands a card by its internal join",
         _ => "runs this command",
     };

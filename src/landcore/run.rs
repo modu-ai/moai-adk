@@ -19,6 +19,34 @@ pub(crate) fn git(project: &Path, args: &[&str]) -> Result<Output, String> {
         .map_err(|e| format!("git could not run: {e}"))
 }
 
+/// One git command in `project` that reaches a remote and never asks for a credential: the
+/// terminal and askpass prompts are off, and ssh runs in batch mode unless the repository or the
+/// environment names its own ssh command.
+pub(super) fn git_no_prompt(project: &Path, args: &[&str]) -> Result<Output, String> {
+    let program = std::env::var("MOAI_GIT_BIN").unwrap_or_else(|_| "git".to_string());
+    let own_ssh = std::env::var_os("GIT_SSH_COMMAND").is_some()
+        || std::env::var_os("GIT_SSH").is_some()
+        || git(project, &["config", "--get", "core.sshCommand"])
+            .is_ok_and(|out| out.status.success());
+    let mut cmd = Command::new(program);
+    crate::identity::scrub_git_env(&mut cmd);
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .env("GCM_INTERACTIVE", "never");
+    if !own_ssh {
+        cmd.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    }
+    cmd.arg("--no-optional-locks")
+        .args(["-c", "core.askPass="])
+        .arg("-C")
+        .arg(project)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("git could not run: {e}"))
+}
+
 /// One read-only git command in `project` that reads `input` on its standard input.
 pub(super) fn git_with_stdin(project: &Path, args: &[&str], input: &str) -> Result<Output, String> {
     use std::io::Write;
