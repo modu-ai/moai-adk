@@ -338,6 +338,16 @@ impl World {
         );
     }
 
+    /// One hand-written `card note --kind decision` with the given body, as a lane pastes the
+    /// official shape back: no event beside it and no decisions-log row behind it.
+    fn add_mimic_decision_note(&self, body: &str) {
+        self.ledger_exec(
+            "INSERT INTO card_note (card_id, kind, author, body, created_at) \
+             VALUES (?1, 'decision', ?2, ?3, 1)",
+            rusqlite::params![self.card_number(), S_OTHER, body],
+        );
+    }
+
     /// One ledger event of `actor`, with no note beside it.
     fn add_bare_event(&self, actor: &str) {
         self.ledger_exec(
@@ -455,6 +465,31 @@ impl World {
         Self::moai(&self.home, Some(session), &args)
     }
 
+    /// [`World::approve`] with an explicit `--head` and `--digest`: the re-approval of a later
+    /// revision, where `self.head` and `self.digest` still name the first record.
+    fn approve_at(&self, session: &str, head: &str, digest: &str) -> Output {
+        let p = self.p();
+        Self::moai(
+            &self.home,
+            Some(session),
+            &[
+                "spec",
+                "approve",
+                ID,
+                "--card",
+                &self.card,
+                "--head",
+                head,
+                "--digest",
+                digest,
+                "--decision",
+                BASIS,
+                "--project",
+                &p,
+            ],
+        )
+    }
+
     fn spec_out(&self, session: &str, args: &[&str]) -> Output {
         let p = self.p();
         let mut all = vec!["spec"];
@@ -481,6 +516,11 @@ impl World {
                 |r| r.get(0),
             )
             .unwrap()
+    }
+
+    /// The newest card note's id: the record the apply answer must name.
+    fn last_note_id(&self) -> i64 {
+        self.count("SELECT note_id FROM card_note ORDER BY note_id DESC LIMIT 1")
     }
 
     fn log_bytes(&self) -> Vec<u8> {
@@ -684,6 +724,50 @@ fn ac2_apply_inserts_the_block_and_show_keeps_the_digest() {
     assert_eq!(after, file, "the second apply changed nothing");
 }
 
+/// C-1117 AC-1: with two approval records on the card, `--apply` applies the record whose
+/// digest matches the working tree — the first one, once the tree is back at revision 1 —
+/// and the answer names that note and its `approval_digest`, not the newest record's.
+#[test]
+fn ac1_apply_picks_the_record_matching_the_working_tree_and_names_it() {
+    let w = World::new();
+    let spec1 = w.spec_bytes();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    result(&out);
+    let first = w.last_note_id();
+    // The re-approval: the SPEC moves to revision 2, and the commit carries the log row the
+    // first approval appended, so the tracked log still matches HEAD when the next row lands.
+    let log1 = String::from_utf8(w.log_bytes()).unwrap();
+    let head2 = w.commit(&[(LOG_REL, log1.as_str()), (&spec_rel(), &spec_rev2())]);
+    let (_, shown) = World::spec_cli(&w.home, S_LEADER, &w.project, &["show", ID]);
+    let digest2 = shown["result"]["spec"]["approval_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(digest2, w.digest, "fixture: the revision-2 digest differs");
+    result(&w.approve_at(S_LEADER, &head2, &digest2));
+    let second = w.last_note_id();
+    assert_eq!(second, first + 1, "fixture: the re-approval is the newest note");
+    // The first apply: the tree is at revision 2 and the newest record matches it.
+    let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(apply["ok"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["note"], json!(second), "{apply}");
+    assert_eq!(apply["result"]["approval_digest"], json!(digest2), "{apply}");
+    // The revision-1 bytes go back: the applied block sits outside the digest, so the tree
+    // computes the first record's digest again.
+    let spec_path = w
+        .project
+        .join(moai_cli::spec_doc::SPECS_DIR)
+        .join(ID)
+        .join("spec.md");
+    fs::write(&spec_path, &spec1).unwrap();
+    let (_, again) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(again["ok"], json!(true), "{again}");
+    assert_eq!(again["result"]["applied"], json!(true), "{again}");
+    assert_eq!(again["result"]["note"], json!(first), "{again}");
+    assert_eq!(again["result"]["approval_digest"], json!(w.digest), "{again}");
+}
+
 /// SPEC-20261210-spec-approve AC-2: `--apply` refuses when the working tree's recomputed digest
 /// no longer matches the recorded one, and writes nothing.
 #[test]
@@ -723,6 +807,52 @@ fn ac2_apply_refuses_when_the_tree_no_longer_matches() {
     assert_eq!(w.spec_bytes(), changed_bytes, "the SPEC file is untouched");
 }
 
+/// C-1117 AC-3: when no record matches the working tree, the refusal names the record count
+/// and every record's digest beside the tree's own.
+#[test]
+fn ac3_the_no_matching_record_refusal_names_the_count_and_each_digest() {
+    let w = World::new();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    result(&out);
+    let log1 = String::from_utf8(w.log_bytes()).unwrap();
+    let head2 = w.commit(&[(LOG_REL, log1.as_str()), (&spec_rel(), &spec_rev2())]);
+    let (_, shown) = World::spec_cli(&w.home, S_LEADER, &w.project, &["show", ID]);
+    let digest2 = shown["result"]["spec"]["approval_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    result(&w.approve_at(S_LEADER, &head2, &digest2));
+    // One more uncommitted word: the tree computes a third digest no record carries.
+    let spec_path = w
+        .project
+        .join(moai_cli::spec_doc::SPECS_DIR)
+        .join(ID)
+        .join("spec.md");
+    let before_text = String::from_utf8(w.spec_bytes()).unwrap();
+    let edited = before_text.replacen(
+        "equals the given digest exactly ·",
+        "equals the given digest exactly once ·",
+        1,
+    );
+    assert_ne!(edited, before_text, "fixture: the word edit matched");
+    fs::write(&spec_path, edited.as_bytes()).unwrap();
+    let (_, shown3) = World::spec_cli(&w.home, S_LEADER, &w.project, &["show", ID]);
+    let digest3 = shown3["result"]["spec"]["approval_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(digest3, digest2, "fixture: the third digest differs");
+    assert_ne!(digest3, w.digest, "fixture: the third digest differs");
+    let message = refusal(&w.spec_out(
+        S_OTHER,
+        &["approve", "--apply", ID, "--card", &w.card],
+    ));
+    assert!(message.contains("2"), "the record count: {message}");
+    assert!(message.contains(&w.digest), "the first record: {message}");
+    assert!(message.contains(&digest2), "the second record: {message}");
+    assert!(message.contains(&digest3), "the tree's own digest: {message}");
+}
+
 /// SPEC-20261210-spec-approve AC-2: `--apply` without `--card` finds the approval note through
 /// the card that names the SPEC (`card spec`); with no link it refuses and names the way out.
 #[test]
@@ -751,6 +881,83 @@ fn apply_finds_the_note_through_the_card_link() {
     assert!(file.contains(&format!("{block}\n")), "{file}");
     let (_, shown) = World::spec_cli(&w.home, S_OTHER, &w.project, &["show", ID]);
     assert_eq!(shown["result"]["spec"]["approval_digest"], json!(w.digest));
+}
+
+/// C-1117 AC-2: a hand-written `card note --kind decision` that copies the official body is no
+/// approval record of its own: with no `spec approve` beside it no decisions-log row backs it,
+/// and `--apply` refuses, naming the log path, the record count, the digest and the cause.
+#[test]
+fn ac2_a_hand_written_mimic_note_is_never_an_approval_record() {
+    let w = World::new();
+    let spec_file = w.spec_bytes();
+    let mimic = format!(
+        "{}\n- 근거: {BASIS}",
+        user_decision_line(&w.card, 1, &w.digest)
+    );
+    w.add_mimic_decision_note(&mimic);
+    let message = refusal(&w.spec_out(
+        S_OTHER,
+        &["approve", "--apply", ID, "--card", &w.card],
+    ));
+    assert!(message.contains(LOG_REL), "the log path: {message}");
+    assert!(message.contains("1"), "the record count: {message}");
+    assert!(message.contains(&w.digest), "the record's digest: {message}");
+    assert!(
+        message.contains("(no decisions-log row)"),
+        "the cause: {message}"
+    );
+    assert_eq!(w.spec_bytes(), spec_file, "the SPEC file is untouched");
+}
+
+/// C-1117 AC-2: a mimic note does not shadow the official record: `--apply` still applies the
+/// official one, names its note, and carries its digest.
+#[test]
+fn ac2_a_mimic_does_not_shadow_the_official_record() {
+    let w = World::new();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    result(&out);
+    let official = w.last_note_id();
+    let mimic = format!(
+        "{}\n- 근거: {BASIS}",
+        user_decision_line(&w.card, 1, &w.digest)
+    );
+    w.add_mimic_decision_note(&mimic);
+    let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(apply["ok"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["note"], json!(official), "{apply}");
+    assert_eq!(apply["result"]["approval_digest"], json!(w.digest), "{apply}");
+}
+
+/// C-1117 AC-2: with the decisions log missing, `--apply` refuses and names the log path —
+/// the row a record leans on cannot be read then.
+#[test]
+fn ac2_apply_refuses_when_the_decisions_log_is_missing() {
+    let w = World::new();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    result(&out);
+    let log = w.log_bytes();
+    let aside = w.project.join(format!("{LOG_REL}.aside"));
+    fs::rename(w.project.join(LOG_REL), &aside).unwrap();
+    let apply_out = w.spec_out(S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    // The log goes back before the assertions, so the fixture reads the same file either way.
+    fs::rename(&aside, w.project.join(LOG_REL)).unwrap();
+    let message = refusal(&apply_out);
+    assert!(message.contains(LOG_REL), "the log path: {message}");
+    assert_eq!(w.log_bytes(), log, "the log is back");
+}
+
+/// C-1117 AC-2, this repository's own shape: the decisions log is untracked, so a record's
+/// backing row lives only in the working copy — `--apply` reads it there. Green first: a
+/// guard locking the working-copy read the cross-check stands on.
+#[test]
+fn ac2_apply_reads_the_log_row_in_the_untracked_log() {
+    let w = World::new_untracked_log();
+    let out = w.approve(S_LEADER, &w.digest, &[]);
+    result(&out);
+    let (_, apply) = spec(&w, S_OTHER, &["approve", "--apply", ID, "--card", &w.card]);
+    assert_eq!(apply["ok"], json!(true), "{apply}");
+    assert_eq!(apply["result"]["applied"], json!(true), "{apply}");
 }
 
 /// SPEC-20261210-spec-approve AC-1, this repository's own shape: `docs/` is git-ignored, so
@@ -849,6 +1056,21 @@ fn changed_spec() -> String {
     let changed = SPEC.replacen("# Approve demo", "# Approve demo, edited", 1);
     assert_ne!(changed, SPEC);
     changed
+}
+
+/// The committed SPEC at revision 2: the frontmatter bump and one word in REQ-1, the edit a
+/// re-approval is recorded for. The word sits in the digest's covered text, so the revision-2
+/// digest differs from the revision-1 one; the title line outside it stays as it is.
+fn spec_rev2() -> String {
+    let bumped = SPEC.replacen("revision: 1", "revision: 2", 1);
+    assert_ne!(bumped, SPEC);
+    let edited = bumped.replacen(
+        "equals the given digest ·",
+        "equals the given digest exactly ·",
+        1,
+    );
+    assert_ne!(edited, bumped);
+    edited
 }
 
 fn spec_rel() -> String {
