@@ -2,7 +2,7 @@
 id: SPEC-20261217-prop-reservation-cases
 title: "prop_reservation 인터리브 케이스 수 350으로 조정: Windows 랜드 게이트 480초 상한 안으로(결정 340)"
 status: draft
-revision: 1
+revision: 2
 created: 2026-12-17
 ---
 
@@ -59,7 +59,7 @@ created: 2026-12-17
 
 ## Risks
 
-- Windows 게이트 러너의 변동(두 관측이 19% 차이)으로 350케이스가 240초를 넘을 수 있어요. 관측되면 기준 3(AC-5)에서 잡히고 REQ-5의 길로 케이스 수를 다시 내려요 — 상한은 움직이지 않아요.
+- Windows 게이트 러너의 변동(두 관측이 19% 차이)으로 350케이스가 240초를 넘을 수 있어요. 관측되면 기준 3(AC-6)에서 잡히고 REQ-7의 길로 케이스 수를 다시 내려요 — 상한은 움직이지 않아요.
 - 케이스 수 축소로 1000케이스에서만 걸리던 희귀 인터리빙이 검사 밖으로 나갈 수 있어요. 결정 340이 감수한 절충이고, 시드 고정과 `PROP_ONLY` 재현으로 재현 가능성은 그대로 남겨요.
 - SPEC이 구현 뒤에 쓰였어요(티어 2 정정의 결과). 승인 전에 구현이 랜딩되지 않도록 랜딩 게이트가 이 SPEC의 승인 digest를 조건으로 요구해요.
 
@@ -73,4 +73,4 @@ created: 2026-12-17
 
 ## Result
 
-2026-12-17 구현·측정 완료. 커밋 `3c5ca31fbaa2c5a37f61ed32e3ea93149dcb6d5d`(base `980e9b1808ca69db7e121e24593c5a7cd662af64`): 이 Mac 1000케이스 real 5.83초/CPU 3.96초 → 350케이스 real 2.49초/CPU 1.74초, PASS. 재현 확인: `PROP_ONLY=349` 1케이스 PASS, `PROP_ONLY=350`은 "runs 350 cases (seed 12345)"로 거절. 카드 체크 run 49893127832 PASS(runner=actions-linux, 위 head). Windows 실측은 not_run — 랜딩 게이트의 Windows 로그에서 AC-5로 확인해요. SPEC 커밋 head에서의 재검증은 승인 노트와 함께 적어요.
+2026-12-17 구현·측정 완료. 커밋 `3c5ca31fbaa2c5a37f61ed32e3ea93149dcb6d5d`(base `980e9b1808ca69db7e121e24593c5a7cd662af64`): 이 Mac 1000케이스 real 5.83초/CPU 3.96초 → 350케이스 real 2.49초/CPU 1.74초, PASS. 재현 확인: `PROP_ONLY=349` 1케이스 PASS, `PROP_ONLY=350`은 "runs 350 cases (seed 12345)"로 거절. 카드 체크 run 49893127832 PASS(runner=actions-linux, 위 head). Windows 실측은 not_run — 랜딩 게이트의 Windows 로그에서 AC-6으로 확인해요. SPEC 커밋 head에서의 재검증은 승인 노트와 함께 적어요.
