@@ -45,12 +45,12 @@ later.md 정리(결정 298·301, 근거 target/leader/later-triage/part2.md·par
 - AC-2 (REQ-2): landing-release.md의 릴리스 절차가 미리보기 확인 규칙을 말해요 · verify: `cargo test --locked --offline --test next_flow_skill_scan`
 - AC-3 (REQ-3, REQ-6): leader.md가 상한 안이고 두 절의 내용이 참조 파일과 일치해요 · verify: `cargo test --locked --offline --test leader_route`, `cargo test --locked --offline --test token_rules_text`
 - AC-4 (REQ-4, REQ-7): 렌더러가 릴리스 사실만으로 본문을 만들고 audit-tier 줄을 실어요 · verify: `cargo test --locked --offline --test release_pr_body_cli`
-- AC-5 (REQ-5, REQ-8, REQ-9): 요약이 기록된 수신증 판정을 증거로 받고 tier 2를 대신하지 않아요 · verify: `cargo test --locked --offline --test release_audit_summary_cli`
+- AC-5 (REQ-5, REQ-8, REQ-9): 요약이 기록된 수신증 판정을 증거로 받고 tier 2를 대신하지 않아요 · verify: `cargo test --locked --offline --test card -- release_audit_summary_cli::`
 - AC-6 (REQ-1, REQ-2): 바뀐 문서의 sync 표지 검사가 통과해요 · verify: `cargo test --locked --offline --test run_sync_text`
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261216-release-procedure-cleanup/spec.md`, `skills/moai/references/flows/landing-release.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/internal/leader-io.md`, `src/pr_link.rs`, `src/main.rs`, `src/release_audit_summary.rs`, `tests/release_pr_body_cli.rs`, `tests/release_audit_summary_cli.rs`
+- write: `.moai/specs/SPEC-20261216-release-procedure-cleanup/spec.md`, `skills/moai/references/flows/landing-release.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/internal/leader-io.md`, `src/pr_link.rs`, `src/main.rs`, `src/release_audit_summary.rs`, `tests/release_pr_body_cli.rs`, `tests/card/release_audit_summary_cli.rs`
 - shared through a line lease: `skills/moai/references/source-manifest.json`, `src/audit_gate.rs`(REQ-5가 gate 파일을 만질 때만)
 - read-only: `src/card/land/receipt.rs`, `src/card/land/check.rs`, `src/gate.rs`, `src/review_names.rs`, `tests/fixtures/help/*.txt`
 - forbidden: 감사 게이트의 tier 2 리뷰 규칙 변경, `docs/`(비공개), `.github/`
