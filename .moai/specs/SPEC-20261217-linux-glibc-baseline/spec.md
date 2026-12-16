@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261217-linux-glibc-baseline
 title: "Linux 릴리스 바이너리의 glibc 기준선을 2.17로 내리고 설치 오류 줄을 보여주기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-17
 branch: spec/linux-glibc-baseline-20261217
+approval: {by: user, at: 2026-12-16, basis: "승인 (Recommended) — 리더 채팅의 질문(2026-12-17, #3261 수정 C-1119 SPEC 승인 질문)에서 사용자가 고른 답. 방법 A: zig 0.17로 glibc 2.17 기준 빌드. 승인해야 이 수정이 4.2651.1에 들어가요.", digest: "sha256:ffe75c51d538f013d2a9d317ca47155149c4a34e547904bd174f45726ebddf16"}
 ---
 
 # Linux 릴리스 바이너리의 glibc 기준선을 2.17로 내리고 설치 오류 줄을 보여주기
@@ -95,6 +96,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-5 | 테스트의 GREEN 빌드는 기본 프로필(`--release` 아님) | 링크 경로(zig cc + 2.17 스텁)는 프로필과 무관하고 카드 체크를 가볍게 유지해요. release.yml의 실제 빌드는 `--release`를 유지해요 | `--release`로 맞춰 실측 일치 |
 | D-6 | RED 재현은 카드 체크가 이미 빌드한 디버그 바이너리(`CARGO_BIN_EXE_moai`)로 | 현재 방식(ubuntu-24.04 링크)을 그대로 재현하고 추가 빌드가 없어요 | 별도 `cargo build`로 재현 |
 | D-7 | 승인 전 RED의 GitHub 실행은 하지 않고, 첫 카드 체크에서 기록해요 | `card ci-check`은 세대(예약)를 요구하고 예약은 승인 SPEC을 요구해요(`card take`가 2026-12-17 02:1x KST 두 번 거절). 승인 전 대체 근거는 아티팩트 버전 표와 공식 문서예요 | 리더가 승인 전 실행 차량을 따로 열어주면 그 차량으로 앞당김 |
+
+## Interview
+
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인(Recommended — 방법 A: zig 0.17로 glibc 2.17 기준 빌드). 2026-12-17 리더 채팅의 승인 질문에 대한 사용자 픽이고, 리더가 `moai spec approve`로 기록했어요(카드 노트 15577).
 
 ## Result
 
