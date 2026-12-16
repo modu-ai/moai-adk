@@ -319,9 +319,10 @@ fn a_lane_resume_takes_the_model_and_effort_of_a_new_lane_launch() {
     );
 }
 
-/// A resumed `-l -r` takes the model and effort a new `moai cc -l` takes. Neither reads a saved
-/// `leader` row (SPEC-20261124-launcher-retire-role-flags REQ-5, SPEC-20261125-agent-team-
-/// session-names AC-5): `-l` keeps the flat entry or the host default.
+/// A resumed `-l -r` takes the model and effort a new `moai cc -l` takes: the saved `leader`
+/// row (SPEC-20261215-config-models D-1 and D-3, criterion 1: the `-l` and roleless launches
+/// read the leader row; this replaces the retire rule that had `-l` keep the flat entry or the
+/// host default).
 #[test]
 fn a_leader_resume_takes_the_model_and_effort_of_a_new_leader_launch() {
     let home = tempfile::TempDir::new().unwrap();
@@ -329,9 +330,9 @@ fn a_leader_resume_takes_the_model_and_effort_of_a_new_leader_launch() {
     let base = ["cc", "-l", "--name", "leader-test-resume", "--dry-run"];
     let new = dry_run(home.path(), &base);
     let resumed = dry_run(home.path(), &[&base[..], &["-r", "sess-abc"]].concat());
-    let default = ("opus".to_string(), "medium".to_string());
-    assert_eq!(model_and_effort(&new), default, "{new}");
-    assert_eq!(model_and_effort(&resumed), default, "{resumed}");
+    let saved = ("claude-opus-5-5".to_string(), "max".to_string());
+    assert_eq!(model_and_effort(&new), saved, "{new}");
+    assert_eq!(model_and_effort(&resumed), saved, "{resumed}");
 }
 
 /// A resumed lane whose name the launcher cannot know is refused: a resume never picks a new

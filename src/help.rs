@@ -107,6 +107,7 @@ pub const GROUPS: &[Group] = &[
         heading_ko: "업데이트와 이동",
         commands: &[
             ("update", true),
+            ("config", true),
             ("go-state-plan", true),
             ("go-state-apply", true),
             ("go-state-revert-plan", true),
@@ -538,6 +539,13 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("keys-revert", &["keys-revert --receipt <keys-id> --permission-reference <ref> ~"]),
     ("models-revert", &["models-revert --receipt <models-id> --permission-reference <ref> ~"]),
+    (
+        "config",
+        &[
+            "config models",
+            "config models --tool claude --agent claude-sonnet-5-5:high",
+        ],
+    ),
     ("claude-doctor", &["claude-doctor ."]),
     ("doctor", &["doctor", "doctor --auth-status", "doctor --issue-info"]),
     ("install-inspect", &["install-inspect"]),
@@ -1071,6 +1079,7 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("language-setup", "쓰는 언어를 항목마다 고르기"),
     ("index-build", "코드 지도 색인 만들기"),
     ("update", "설치된 패키지로 MoAI 업데이트"),
+    ("config", "론처 모델과 effort를 보고 바꾸기"),
     ("go-state-plan", "Go 세대 .moai 폴더 옮기기 미리 보기"),
     ("go-state-apply", "미리 본 Go 세대 .moai 폴더 옮기기"),
     (
@@ -1580,6 +1589,15 @@ pub const KOREAN_GROUPS: &[&str] = &["Start", "Project", "Update and move", "Key
 /// [`wrap`] at the help width before clap sees it: clap counts a Hangul letter as one cell.
 const LONG_ABOUT_KO: &[(&str, &str)] = &[
     (
+        "config",
+        "론처 자신의 설정을 보여 주고 바꿔요. `models` 는 도구마다 리더와 에이전트 모델, effort, \
+         값의 출처를 보여 주고 아무것도 쓰지 않아요. `--tool` 과 `--leader` 또는 \
+         `--agent`(`<model>:<effort>`)를 주면 그 역할 항목을 한 번에 저장해요(`moai update` 가 \
+         쓰는 receipt 경로로) 저장 전후 값과 `models-revert` 에 쓰 receipt id 를 출력해요. \
+         `--ask` 는 `moai update` 의 질문을 터미널에서 물어요. 이름을 주지 않은 역할은 값을 그대로 \
+         둬요.",
+    ),
+    (
         "work-flow-plan",
         "`work_flow` 인터뷰 단계의 통합 가지 질문 근거를 읽기 전용으로 내보내요. 후보 가지마다 \
          `canonical` 플래그를 붙이고, 원격의 풀 요청 후보 이름공간(예: `refs/remotes/origin/pr/<n>`)은 \
@@ -1954,6 +1972,11 @@ const LAUNCHER_ABOUT_KO: &[(&str, &str)] = &[
 /// The Korean help of a moved command's argument (S6e-2): `(command, id, text)`, an empty
 /// command for an argument id every command shares.
 const ARG_HELP_KO: &[(&str, &str, &str)] = &[
+    (
+        "config",
+        "home",
+        "설정을 저장할 HOME(기본 `$HOME`; 테스트는 임시 폴더를 넘겨요)",
+    ),
     ("", "project", "프로젝트 루트"),
     (
         "doctor",
