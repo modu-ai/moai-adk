@@ -1,11 +1,12 @@
 //! The round health signals of `moai card orchestrate plan`
-//! (SPEC-20261213-leader-round-health): seven read-only `attention` items that say where the flow
+//! (SPEC-20261213-leader-round-health): ten read-only `attention` items that say where the flow
 //! has stalled, so the coordination window sees it before a person has to point at it.
 //!
 //! Every signal is a function of ledger rows, the passes the landing queue already holds, the
-//! failing-test lists the land gate kept, and read-only git questions. Nothing here writes a
-//! ledger row, a ref, an index or a file. The thresholds are constants; the clock is the one
-//! reading the plan took.
+//! failing-test lists the land gate kept, and read-only git questions. Three signals
+//! (SPEC-20261216-leader-round-check-place) also read the project profile file and the heavy-slot
+//! records under the home. Nothing here writes a ledger row, a ref, an index or a file. The
+//! thresholds are constants; the clock is the one reading the plan took.
 
 use super::overlap::{judge_merge, Merge};
 use crate::landcore;
@@ -13,7 +14,7 @@ use crate::ledger::workflow::unfinished_prerequisites;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// A `PASS` of a current head that no landing contains is stalled after this many seconds.
 const PASS_UNLANDED_SECS: i64 = 20 * 60;
@@ -31,9 +32,12 @@ const GATE_LIST_BYTES: u64 = 1024 * 1024;
 /// The folder the land batch keeps gate failure lists in, and the list's name.
 const GATE_ROOT: [&str; 2] = ["target", "land-batch"];
 const GATE_LIST: &str = "gate-failed-tests.log";
+/// The folder under the cache root where the heavy slots keep their records — the shape
+/// `heavy_slot` writes (its `default_dir`), mirrored here, never called.
+const SLOT_FOLDER: [&str; 2] = ["moai", "heavy-slots"];
 
 /// The kinds in the order the plan lists them.
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 10] = [
     "pass_unlanded",
     "gate_repeat_red",
     "prerequisite_landed",
@@ -41,12 +45,17 @@ const KINDS: [&str; 7] = [
     "landed_open",
     "needs_rejoin",
     "queue_long",
+    "land_gate_local",
+    "card_check_local",
+    "slot_stalled",
 ];
 
 /// What the signals read.
 pub(super) struct Input<'a> {
     pub conn: &'a Connection,
     pub project: &'a Path,
+    /// The home the plan's command ran with; the heavy-slot records live under its cache folder.
+    pub home: &'a Path,
     pub now: i64,
     /// The tip of the integration branch, when git could read it.
     pub tip: Option<&'a str>,
@@ -84,6 +93,9 @@ pub(super) fn signals(input: &Input) -> Result<Vec<Value>, String> {
     found.extend(landed_open(input)?);
     found.extend(needs_rejoin(input));
     found.extend(queue_long(input, &queue));
+    found.extend(land_gate_local(input));
+    found.extend(card_check_local(input));
+    found.extend(slot_stalled(input));
     found.sort_by_key(|v| {
         let rank = KINDS
             .iter()
@@ -525,9 +537,298 @@ fn gate_repeat_red(input: &Input) -> Vec<Value> {
         .collect()
 }
 
+/// `${XDG_CACHE_HOME:-<home>/.cache}/moai/heavy-slots`, the folder the heavy slots keep their
+/// records in. The same rule `heavy_slot::cache_dir` applies, asked with the plan's home.
+fn slot_folder(home: &Path) -> PathBuf {
+    let root = match std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        Some(x) => PathBuf::from(x),
+        None => home.join(".cache"),
+    };
+    root.join(SLOT_FOLDER[0]).join(SLOT_FOLDER[1])
+}
+
+/// Whether a file name is `slot-<digits>`, the name a held slot writes its record to.
+fn slot_file_name(name: &str) -> bool {
+    match name.strip_prefix("slot-") {
+        Some(rest) => !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()),
+        None => false,
+    }
+}
+
+/// One valid slot record of the folder: a regular `slot-<digits>` file whose JSON carries a
+/// string `name`, a string-array `command` and a number `started_unix`. A folder that cannot be
+/// read, a file of another name, a non-regular file and bytes that do not parse, or parse to a
+/// record of another shape, are skipped without failing
+/// (SPEC-20261216-leader-round-check-place REQ-8). The files are read directly, never through
+/// `heavy_slot::status`, which probes processes (D-3); nothing here starts a process.
+struct SlotRecord {
+    file: String,
+    name: String,
+    command: Vec<String>,
+    started_unix: i64,
+    project: Option<String>,
+}
+
+/// The folder's records that parse to a valid shape, sorted by file name.
+fn slot_records(home: &Path) -> Vec<SlotRecord> {
+    let read = match std::fs::read_dir(slot_folder(home)) {
+        Ok(read) => read,
+        Err(_) => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for entry in read.flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if !slot_file_name(&file) {
+            continue;
+        }
+        let path = entry.path();
+        if !std::fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_file())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let (Some(name), Some(command), Some(started_unix)) = (
+            value["name"].as_str(),
+            value["command"].as_array().and_then(|words| {
+                words
+                    .iter()
+                    .map(|w| w.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+            }),
+            value["started_unix"].as_i64(),
+        ) else {
+            continue;
+        };
+        out.push(SlotRecord {
+            file,
+            name: name.to_string(),
+            command,
+            started_unix,
+            project: value["project"].as_str().map(str::to_string),
+        });
+    }
+    out.sort_by(|a, b| a.file.cmp(&b.file));
+    out
+}
+
+/// The first argument of `command` in the shape `C-<digits>` (D-5), or none.
+fn command_card(command: &[String]) -> Option<String> {
+    command.iter().find_map(|word| {
+        let digits = word.strip_prefix("C-")?;
+        (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| word.clone())
+    })
+}
+
+/// Whether `command` runs the card check locally: `check affected` as two adjacent words — the
+/// binary's own name before them is ignored — and a `--card` argument anywhere.
+fn is_card_check(command: &[String]) -> bool {
+    command.windows(2).any(|pair| pair == ["check", "affected"])
+        && command.iter().any(|word| word == "--card")
+}
+
+/// The 1-based number and value of the first line of `text` that holds `key` as a whole word
+/// followed by its colon — directly (`land_gate: "local"`) or over a JSON key's closing quote
+/// (`"land_gate": "local"`); the text between the word and the colon may hold quotes and spaces
+/// only. The value is the text after the colon, trimmed, one trailing comma dropped (it rides
+/// outside the closing quote), its surrounding quotes removed, trimmed again
+/// (`"card_check": "actions",` reads `actions`).
+fn work_flow_entry(text: &str, key: &str) -> Option<(usize, String)> {
+    for (no, line) in text.lines().enumerate() {
+        let mut from = 0;
+        while let Some(at) = line[from..].find(key) {
+            let at = from + at;
+            let after = at + key.len();
+            let whole = !line[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let rest = &line[after..];
+            let colon = rest.find(':');
+            let gap_is_entry =
+                colon.is_some_and(|colon| rest[..colon].chars().all(|c| c == '"' || c == ' '));
+            if whole && gap_is_entry {
+                let colon = colon.unwrap_or_default();
+                // The trailing comma of a JSON member rides outside the closing quote, so it
+                // comes off before the quotes are trimmed (`"actions",` is `actions`).
+                let value = rest[colon + 1..].trim();
+                let value = value.strip_suffix(',').unwrap_or(value);
+                let value = value.trim().trim_matches(['"', '\'']).trim();
+                return Some((no + 1, value.to_string()));
+            }
+            from = after;
+        }
+    }
+    None
+}
+
+/// The profile's `land_gate` entry, when the profile file reads.
+fn profile_entry(input: &Input, key: &str) -> Option<(usize, String)> {
+    let text =
+        std::fs::read_to_string(crate::state_root::path(input.project, "project.yaml")).ok()?;
+    work_flow_entry(&text, key)
+}
+
+/// REQ-1 (SPEC-20261216-leader-round-check-place): the profile's `land_gate` entry still reads
+/// `local`, so the land gate runs on this machine although GitHub is the gate. A profile that
+/// cannot be read, or an entry of another value or none, gives no item.
+fn land_gate_local(input: &Input) -> Vec<Value> {
+    let Some((line, value)) = profile_entry(input, "land_gate") else {
+        return Vec::new();
+    };
+    if value != "local" {
+        return Vec::new();
+    }
+    let path = crate::state_root::path(input.project, "project.yaml");
+    vec![item(
+        "land_gate_local",
+        None,
+        "the profile keeps the land gate local although GitHub is the gate".to_string(),
+        json!({"profile": path.display().to_string(), "line": line, "value": value}),
+        "the leader: read the project's decisions log for the land-gate decision, then remove the line or record why it stays",
+        "attention:land_gate_local".to_string(),
+    )]
+}
+
+/// REQ-2: a slot of this project runs the card check (`check affected` with `--card`) while the
+/// profile says `card_check: actions`, so the card check runs on this machine although GitHub
+/// runs it. A record counts only when its `project` key equals this project's slot key (D-6).
+fn card_check_local(input: &Input) -> Vec<Value> {
+    if profile_entry(input, "card_check")
+        .map(|(_, value)| value)
+        .as_deref()
+        != Some("actions")
+    {
+        return Vec::new();
+    }
+    let Some(project) = crate::heavy_slot::project_key(input.project) else {
+        return Vec::new();
+    };
+    slot_records(input.home)
+        .into_iter()
+        .filter(|r| r.project.as_deref() == Some(project.as_str()))
+        .filter(|r| is_card_check(&r.command))
+        .map(|r| {
+            let card = command_card(&r.command);
+            let evidence = json!({
+                "slot": &r.name, "file": &r.file, "card": &card,
+                "held_secs": input.now - r.started_unix,
+            });
+            item(
+                "card_check_local",
+                card.as_deref(),
+                format!(
+                    "{} runs the card check locally although the profile says actions",
+                    r.name
+                ),
+                evidence,
+                "the leader: read the lane's screen and its check result; the card's receipt is moai card ci-check",
+                format!("attention:card_check_local:{}", r.file),
+            )
+        })
+        .collect()
+}
+
+/// REQ-3: a slot of this project has held its slot for [`crate::heavy_slot::STALLED_AFTER_SECS`]
+/// or more (D-2). A slot this names may also be named by [`card_check_local`]; the two are
+/// separate readings of one record. Held seconds are counted on the ledger clock the plan read;
+/// a negative count is below the threshold.
+fn slot_stalled(input: &Input) -> Vec<Value> {
+    let Some(project) = crate::heavy_slot::project_key(input.project) else {
+        return Vec::new();
+    };
+    slot_records(input.home)
+        .into_iter()
+        .filter(|r| r.project.as_deref() == Some(project.as_str()))
+        .filter(|r| input.now - r.started_unix >= crate::heavy_slot::STALLED_AFTER_SECS as i64)
+        .map(|r| {
+            let held = input.now - r.started_unix;
+            let card = command_card(&r.command);
+            let evidence = json!({
+                "slot": &r.name, "file": &r.file, "card": &card, "lane": &r.name,
+                "held_secs": held,
+            });
+            item(
+                "slot_stalled",
+                card.as_deref(),
+                // The reason names the threshold, never the moving count: two plans of an
+                // unchanged state stay word for word equal (REQ-5), the evidence holds the count.
+                format!(
+                    "{} has held its slot for {}s or more",
+                    r.name,
+                    crate::heavy_slot::STALLED_AFTER_SECS
+                ),
+                evidence,
+                "the leader: read the holder's screen, then ask for a note or reclaim the slot's run",
+                format!("attention:slot_stalled:{}", r.file),
+            )
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_work_flow_entry_reads_json_and_bare_lines_alike() {
+        // JSON: the closing quote of the key sits between the word and the colon, a trailing
+        // comma rides on the value.
+        let text = "{\n  \"work_flow\": {\n    \"land_gate\": \"local\",\n    \"card_check\": \"actions\"\n  }\n}\n";
+        assert_eq!(
+            work_flow_entry(text, "land_gate"),
+            Some((3, "local".to_string()))
+        );
+        assert_eq!(
+            work_flow_entry(text, "card_check"),
+            Some((4, "actions".to_string()))
+        );
+        // A bare word line, quoted or plain, with or without space before the colon.
+        assert_eq!(
+            work_flow_entry("work_flow:\n  card_check: \"actions\"", "card_check"),
+            Some((2, "actions".to_string()))
+        );
+        assert_eq!(
+            work_flow_entry("land_gate : local", "land_gate"),
+            Some((1, "local".to_string()))
+        );
+        // No entry: a longer key asked, a partial word on either side, no colon, empty text.
+        assert_eq!(work_flow_entry(text, "land_gate_local"), None);
+        assert_eq!(work_flow_entry("land_gates: \"local\"", "land_gate"), None);
+        assert_eq!(
+            work_flow_entry("my_land_gate: \"local\"", "land_gate"),
+            None
+        );
+        assert_eq!(work_flow_entry("\"land_gate_x\": 1", "land_gate"), None);
+        assert_eq!(work_flow_entry("land_gate has no colon", "land_gate"), None);
+        assert_eq!(work_flow_entry("", "land_gate"), None);
+    }
+
+    #[test]
+    fn a_missing_profile_or_slot_folder_gives_no_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        let input = Input {
+            conn: &conn,
+            project: dir.path(),
+            home: dir.path(),
+            now: 0,
+            tip: None,
+            land_queue: &[],
+        };
+        // No profile file (the plan refuses such a project before the signals run; the read
+        // stays quiet all the same) and no slot folder: nothing matches, nothing fails.
+        assert!(land_gate_local(&input).is_empty());
+        assert!(card_check_local(&input).is_empty());
+        // `project_key` is None outside a git repository, so no slot record can match (D-6).
+        assert!(slot_stalled(&input).is_empty());
+    }
 
     #[test]
     fn a_failure_line_gives_the_test_after_the_progress_group() {
