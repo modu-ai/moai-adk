@@ -2567,7 +2567,8 @@
         "tests/home_routing_rules.rs",
         "tests/spec_cli.rs",
         "tests/participation_cli.rs",
-        "tests/token_rules_text.rs"
+        "tests/token_rules_text.rs",
+        "tests/card/land_gate_bisect_doc.rs"
       ],
       "scope": [
         {

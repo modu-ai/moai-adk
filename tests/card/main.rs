@@ -128,6 +128,8 @@ mod import_plan;
 mod journal_lock_busy_cli;
 mod labels_check;
 mod labels_sync;
+mod land_gate_bisect;
+mod land_gate_bisect_doc;
 mod land_installed_stale_cli;
 mod land_join_place_cli;
 mod land_precompile_cli;

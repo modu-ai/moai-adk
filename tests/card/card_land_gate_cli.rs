@@ -330,9 +330,11 @@ fn land_gate_green_a_line_that_is_no_full_run_leaves_the_scans_uncovered() {
     g.assert_branches_gone();
 }
 
-/// AC-2 (REQ-5): a red run names its failing tests in the artifact; the one head that owns the
-/// failing test's file is set aside, the rest is checked once more on the gate and lands, and no
-/// local check runs for the failure.
+/// AC-2 (REQ-5, SPEC-20261216-land-gate-github-bisect): a red run names its failing tests in the
+/// artifact; the bisect runs first, and a stand-in that answers every half green contradicts the
+/// red parent until its round cap hands the set to the local path, which sets the one head that
+/// owns the failing test's file aside, drops it, and the rest is checked once more on the gate
+/// and lands — with no local check anywhere.
 #[test]
 fn land_gate_red_the_failing_test_names_one_head_and_the_rest_lands() {
     let g = Gate::new();
@@ -353,7 +355,20 @@ fn land_gate_red_the_failing_test_names_one_head_and_the_rest_lands() {
     assert_eq!(run_of(&r, 0)["gate"]["outcome"], json!("red"), "{r}");
     assert_ne!(run_of(&r, 0)["exit"], json!(0), "{r}");
     assert_eq!(run_of(&r, 1)["gate"]["outcome"], json!("green"), "{r}");
-    assert_eq!(g.pushed().len(), 2, "two gate runs, two branches");
+    // SPEC-20261216-land-gate-github-bisect: the bisect runs before the local machinery. The
+    // stand-in answers every half from `step-default`, so both halves of a red parent come back
+    // green and the set is split again, until the round cap hands it to the local path: the red
+    // join, six rounds of two half joins, then the reduced join.
+    let pushed = g.pushed();
+    assert_eq!(pushed.len(), 14, "{pushed:?}");
+    for round in pushed[1..13].chunks(2) {
+        assert_ne!(
+            round[0], round[1],
+            "a round pushes two half joins: {pushed:?}"
+        );
+    }
+    assert_eq!(run_of(&r, 0)["bisect"]["outcome"], json!("local"), "{r}");
+    assert_eq!(run_of(&r, 0)["bisect"]["rounds"], json!(6), "{r}");
     g.assert_branches_gone();
     assert_eq!(
         g.wide_calls(),
