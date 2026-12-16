@@ -313,6 +313,39 @@ fn audit_notes(conn: &Connection) -> Result<BTreeMap<i64, Vec<NoteVerdict>>> {
     Ok(out)
 }
 
+/// The cards the plan's work must not name (SPEC-20261216-landing-ledger-rules REQ-1): state
+/// `hold` — folded or withdrawn, a legacy hold too — or a structured HOLD in force, the newest
+/// `card.hold`/`card.unhold` event of the card being a `card.hold` (`workflow::current_hold` in
+/// its per-card form; this is its one bulk read). A structured HOLD card stays visible as a
+/// `blocked` action with reason `hold`: that word is `card next`'s own, and a HOLD nobody sees is
+/// a decision nobody answers.
+/// @cc:careful a legacy `hold` (C-752) card leaves the plan too while `card list` still counts it
+/// open: the quiet plan for such a card is approved here (SPEC-20261216-landing-ledger-rules),
+/// and `card list` is where the leader looks for it.
+fn held_cards(conn: &Connection, cards: &BTreeMap<i64, CardRow>) -> Result<BTreeSet<i64>> {
+    let db = |e: rusqlite::Error| LedgerError::from(e).to_string();
+    let mut stmt = conn
+        .prepare(
+            "SELECT e.card_id FROM event e \
+              JOIN (SELECT card_id, MAX(event_id) AS event_id FROM event \
+                     WHERE card_id IS NOT NULL AND kind IN ('card.hold', 'card.unhold') \
+                     GROUP BY card_id) newest \
+                ON newest.card_id = e.card_id AND newest.event_id = e.event_id \
+              WHERE e.kind = 'card.hold'",
+        )
+        .map_err(db)?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0)).map_err(db)?;
+    let mut holds = BTreeSet::new();
+    for row in rows {
+        holds.insert(row.map_err(db)?);
+    }
+    Ok(cards
+        .values()
+        .filter(|c| c.state == "hold" || holds.contains(&c.id))
+        .map(|c| c.id)
+        .collect())
+}
+
 /// What judges a head (SPEC-20261124-orchestrate-plan, revision 3, "Judgement of a head").
 struct Judgement {
     pass: bool,
@@ -471,6 +504,7 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
     let heads = ready_heads(conn)?;
     let verdicts = all_verdicts(conn)?;
     let notes = audit_notes(conn)?;
+    let held = held_cards(conn, &cards)?;
     let mut landing = Landing::new(project);
     let entries = lane_registry::session_entries(project);
     let host = read_host(agents_json);
@@ -598,6 +632,11 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
     let mut audits: Vec<Value> = Vec::new();
     let mut waiting: BTreeSet<i64> = BTreeSet::new();
     for (card_id, (head, base)) in &heads {
+        // A held card's stale hand-back note asks for nothing (REQ-1): no audit, no
+        // `audit_unassigned`.
+        if held.contains(card_id) {
+            continue;
+        }
         if landing.is_landed(head) {
             waiting.insert(*card_id);
             continue;
@@ -675,6 +714,11 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
         let Some(card) = cards.get(card_id).filter(|c| c.state != "done") else {
             continue;
         };
+        // A held card waits in no landing queue and no superseded list (REQ-1); the check sits
+        // here, above the `land`/`superseded` partition.
+        if held.contains(card_id) {
+            continue;
+        }
         let authors: Vec<String> = reservations
             .iter()
             .filter(|r| r.card_id == *card_id)
@@ -765,6 +809,11 @@ pub fn plan(project: &Path, home: &Path, agents_json: Option<&Path>) -> Result<V
     for item in waiting["items"].as_array().into_iter().flatten() {
         let family = item["family"].as_str().unwrap_or_default();
         if family != "blocked" && family != "decision_question" {
+            continue;
+        }
+        // A held card's blocked note waits for nobody (REQ-1): the card is folded, given up or
+        // on HOLD.
+        if item["card_id"].as_i64().is_some_and(|id| held.contains(&id)) {
             continue;
         }
         let (card, note) = (
