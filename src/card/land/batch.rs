@@ -71,6 +71,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod bisect;
 pub(in crate::card::land) mod gate_red;
 pub(in crate::card::land) mod land_check;
 mod precompile;
@@ -1207,6 +1208,98 @@ impl Checker<'_> {
     }
 }
 
+/// The bisect's gate over the real GitHub attempts (SPEC-20261216-land-gate-github-bisect): a
+/// half join is built on the tip, precompiled (REQ-8, D-6 — a join that does not compile is
+/// never pushed) and pushed without waiting (D-2); the answers are read after both pushes, and
+/// every branch pushed is deleted before the bisect goes on (REQ-10). It is the provider of
+/// [`bisect::decide`], whose decision rules live in [`bisect`].
+struct BisectGate<'a, 'b, 'c> {
+    project: &'a Path,
+    session: Option<&'a str>,
+    branch: &'a str,
+    tip: &'a str,
+    checker: &'c mut Checker<'b>,
+    /// The HOME the runs of the halves are recorded under.
+    record_home: Option<PathBuf>,
+    /// The folder the half joins' precompile logs and worktrees are named under.
+    base: PathBuf,
+    /// The gate log of the red answer the bisect narrows.
+    log: PathBuf,
+    /// The `(join, branch)` pairs pushed and not yet deleted, in push order: `answer` waits in
+    /// this order (D-2), `cleanup` deletes every branch of them (REQ-10).
+    pushed: std::collections::VecDeque<(String, String)>,
+    /// The pushes `answer` has waited for already, so it asks for the next one.
+    awaited: usize,
+    /// The branches that stayed on the remote (SPEC-20261212-land-gate-ci REQ-8).
+    left: Vec<String>,
+    /// The rounds this bisect ran: one cleanup is one round.
+    rounds: usize,
+    /// The next number of the private worktree and the logs a half's precompile names; the
+    /// batch's own runs take `runs.len() + n`, so each red run's bisect takes a block of its own.
+    seq: usize,
+}
+
+impl bisect::GateAnswers<Item> for BisectGate<'_, '_, '_> {
+    fn push(&mut self, half: &[Item]) -> std::result::Result<(), String> {
+        let (cands, bad) = join(self.project, self.session, self.branch, self.tip, half)
+            .map_err(|why| format!("the half join cannot be read: {why}"))?;
+        if let Some((item, why)) = bad.first() {
+            return Err(format!(
+                "the half join cannot be made: {} leaves it: {why}",
+                item.name
+            ));
+        }
+        let commit = chain_end(self.project, self.tip, &cands);
+        self.seq += 1;
+        if let Some(broken) = self
+            .checker
+            .precompile(&commit, self.seq, &self.base)
+            .map_err(|why| format!("check_not_started: {why}"))?
+        {
+            let why = broken
+                .gate
+                .as_ref()
+                .and_then(|g| g["error"].as_str())
+                .unwrap_or("the compile check found no error line");
+            return Err(format!(
+                "the half join does not compile, so no run can answer for it: {why}"
+            ));
+        }
+        let branch = ci_gate::push_bisect_join(self.project, self.tip, &commit, &self.log)?;
+        self.pushed.push_back((commit, branch));
+        Ok(())
+    }
+
+    fn answer(&mut self, half: &[Item]) -> bisect::Answer {
+        let join = match self.pushed.get(self.awaited) {
+            Some((join, _)) => join.clone(),
+            None => return bisect::Answer::Undecided,
+        };
+        self.awaited += 1;
+        let cards: Vec<String> = half.iter().map(|i| i.name.clone()).collect();
+        let recording = ci_gate::Recording {
+            home: self.record_home.as_deref(),
+            cards: &cards,
+        };
+        match ci_gate::wait_bisect_join(self.project, &recording, &join, &self.log) {
+            ci_gate::HalfAnswer::Green => bisect::Answer::Green,
+            ci_gate::HalfAnswer::Red => bisect::Answer::Red,
+            ci_gate::HalfAnswer::Undecided => bisect::Answer::Undecided,
+        }
+    }
+
+    fn cleanup(&mut self) {
+        let branches: Vec<String> = self.pushed.drain(..).map(|(_, branch)| branch).collect();
+        self.awaited = 0;
+        self.rounds += 1;
+        self.left.extend(ci_gate::delete_bisect_branches(
+            self.project,
+            &branches,
+            &self.log,
+        ));
+    }
+}
+
 /// Keeps the failing tests a red gate run named in a folder of its own under `base`, with one
 /// `*test*.log` file the triage reads like the test log of a local run (REQ-5). No list: the
 /// answer says so, and the batch takes the rule that holds for a log that names no test (REQ-6).
@@ -1873,6 +1966,68 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                     .last()
                     .and_then(|r| r["log"].as_str())
                     .and_then(|log| check::failure_text(failed_logs.as_deref(), Path::new(log)));
+                // SPEC-20261216-land-gate-github-bisect REQ-1: a red answer of the GitHub gate
+                // for a join of two or more heads is bisected on GitHub — both half joins are
+                // pushed at once, exactly one red half narrows the set, and the culprit is
+                // dropped while the rest re-joins here (REQ-3 to REQ-5). Every other red takes
+                // today's local path below, and a bisect that names no culprit hands the set to
+                // it unchanged (REQ-6, REQ-7, REQ-9).
+                if req.check_cmd.is_none()
+                    && ci_gate::enabled(project)
+                    && set.len() >= 2
+                    && runs.last().and_then(|r| r["gate"]["outcome"].as_str()) == Some("red")
+                {
+                    let record_home = checker.record_home.clone();
+                    let base = project.join("target").join("land-batch");
+                    let log = runs
+                        .last()
+                        .and_then(|r| r["gate"]["log"].as_str())
+                        .map(PathBuf::from)
+                        .unwrap_or_default();
+                    let mut gate = BisectGate {
+                        project,
+                        session: req.session,
+                        branch: &branch,
+                        tip: &tip,
+                        checker: &mut checker,
+                        record_home,
+                        base,
+                        log,
+                        pushed: std::collections::VecDeque::new(),
+                        awaited: 0,
+                        left: Vec::new(),
+                        rounds: 0,
+                        seq: runs.len() * 1000,
+                    };
+                    let outcome = bisect::decide(&set, &mut gate);
+                    gate_left.append(&mut gate.left);
+                    let rounds = gate.rounds;
+                    if let Some(last_run) = runs.last_mut() {
+                        last_run["bisect"] = match &outcome {
+                            bisect::Decision::Culprit { drop, .. } => json!({
+                                "outcome": "drop",
+                                "card": drop.name.as_str(),
+                                "rounds": rounds,
+                            }),
+                            bisect::Decision::Local { why } => json!({
+                                "outcome": "local",
+                                "rounds": rounds,
+                                "why": why.as_str(),
+                            }),
+                        };
+                    }
+                    match outcome {
+                        bisect::Decision::Culprit { drop, why, land } => {
+                            let tests = gate_red::head_failures(failure.as_deref());
+                            red_heads.record(&drop, &tests, &why);
+                            dropped.push(entry(&drop, Some(&why)));
+                            pending.retain(|p| p.name != drop.name);
+                            set = land;
+                            continue;
+                        }
+                        bisect::Decision::Local { .. } => {}
+                    }
+                }
                 if let Some(text) = failure.as_deref() {
                     let failed = check::failed_tests(text);
                     let machine = check::machine_failures(text, &failed);
