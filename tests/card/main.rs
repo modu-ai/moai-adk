@@ -130,7 +130,6 @@ mod labels_sync;
 mod land_installed_stale_cli;
 mod land_join_place_cli;
 mod land_precompile_cli;
-mod leader_round_reads_checks;
 mod ledger_card_landed_migration_cli;
 mod ledger_cli;
 mod ledger_export_cli;
