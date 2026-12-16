@@ -3,7 +3,7 @@ id: SPEC-20261216-landing-ledger-rules
 title: "랜딩·장부 규칙 정리: 닫힌 카드는 계획에서 빼고, 같은 실패 묶음은 환경 실패로 멈추고, 수신증 없는 낮은 티어에 리뷰어를 자동 배정해요"
 status: approved
 revision: 1
-approval: {by: user, at: 2026-12-17, basis: "사용자 결정(모두 승인, 2026-12-17 00:03~00:05 KST 리더 채팅 접수 묶음 답변; 리더 USER-DECISION 노트 15539, 결정 로그 12-17 00:07 행)", digest: "sha256:776a14a1c2d52092629208cb3f5657053e4bb303d6d8ea231fc496db7daabbe1"}
+approval: {by: user, at: 2026-12-16, basis: "모두 승인 — 리더 채팅에서 2026-12-17 00:03~00:05 KST 사이에 접수한 세 SPEC(C-1060·C-1083·C-1061) 묶음 답변. C-1061은 초안의 Decisions 세 항목 그대로 승인으로 읽음", digest: "sha256:776a14a1c2d52092629208cb3f5657053e4bb303d6d8ea231fc496db7daabbe1"}
 created: 2026-12-16
 branch: spec/landing-ledger-rules-20261216
 ---
