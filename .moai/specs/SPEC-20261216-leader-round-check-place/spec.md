@@ -101,3 +101,15 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Interview
 
 - Q1: `SPEC-20261216-leader-round-check-place` revision 1을 승인할까요(D-1 신호는 `health.rs`, D-2 기준 1800초 재사용, D-3 슬롯 파일 직접 읽기, D-4 문장은 `internal/loop.md`, D-5 카드 이름은 첫 `C-` 인수, D-6 `project` 키 비교)? → A: '승인 진행해라' 승인(결정 기록 374행, USER-DECISION 노트 15493)
+
+## Result
+
+- 구현: `src/card/health.rs`에 attention 신호 세 개(`land_gate_local`, `card_check_local`, `slot_stalled`)를 두었어요. 슬롯 레코드는 상태 폴더를 직접 읽어요(D-3) — `heavy_slot::status`는 부르지 않고 lsof·프로세스 점검도 없으며, 파싱에 실패한 레코드는 건너뛰어요(REQ-8). 프로필은 텍스트 스캔으로 `land_gate` 줄 번호와 `card_check` 값을 읽어요. `KINDS`는 7개에서 10개로 늘었고 유닛 테스트 2개가 있어요.
+- `src/card/orchestrate.rs`는 `health::Input`에 `home`을 하나 더 넘기고(D-1) 파일 머리 설명 문장 한 개를 고쳤어요.
+- `tests/card/orchestrate_health.rs`는 KINDS 10 단정, `profile_text`·`slot_record` 픽스처 헬퍼, AC가 지정한 이름의 신호 테스트 6개와 `items_are_complete_stable_and_read_only` 확장(AC-4)을 담고, `// check-affected: when-changed src/card/health.rs` 지시문을 가요.
+- 리더 라운드 문장: `skills/moai/references/internal/loop.md` 토큰 규칙에 규칙 5 "Where checks run."을 넣었어요 — 세 종류를 이름해요(REQ-9, AC-5). `tests/card/leader_round_reads_checks.rs`(신규)는 규칙 5 단정 테스트와 `leader.md` 10873바이트 상한 테스트(REQ-10, AC-6)와 when-changed 지시문 2개를 담고, `tests/card/main.rs`는 모듈 선언 한 줄만 더했어요. `leader.md`는 한 바이트도 바뀌지 않았어요(REQ-10).
+- 검증(이 레인이 heavy slot 안 전경으로 직접 실행, 모두 통과): TDD 순서 — 신호 테스트 6종은 구현 전 red(exit 101, 의도한 red만 실패)를 확인한 뒤 구현으로 green이 되었어요. 최종 `cargo test --locked --offline --test card orchestrate_` exit 0, 65 passed. `cargo test --locked --offline --test card leader_round_reads_checks`는 규칙 추가 전 red(exit 101) → 추가 뒤 exit 0, 2 passed. loop.md를 읽는 기존 4 대상(lane_team_names 18, skill_generalization_scan 11, skill_structure 8, token_rules_text 5) exit 0. 영향 추가 확인 `--test card inbox`(8 passed), `--lib card::health`(4 passed), `--test leader_brief_cli`(9 passed), `--test home_write_cli plan_and_preview`(2 passed) 모두 exit 0. `cargo fmt --all`, `git diff --check`, rustfmt --check, `moai package-inspect skills/moai` 모두 exit 0.
+- Plan 대비: 4단계(source-manifest 줄 임대 갱신)는 불필요해서 하지 않았어요 — 매니페스트의 `references/internal/loop.md` 항목(source-manifest.json 261행)은 provenance(kind·template_id·adoption·reason)만 담고 해시·크기가 없어 바꿔 넣을 해시가 없고, `tests/source_manifest_facts.rs`가 항목이 sha256을 안 담는다고 고정해요. 나머지 단계는 그대로예요.
+- 구현 편차(계약 유지): 값 파싱은 쉼표 제거를 따옴표 제거 앞으로 해요 — 계약 문구 순서대로면 계약 예시 `"actions",`가 발화하지 못하고, 유닛 테스트가 JSON·bare·쉼표·부분단어 경계를 고정해요. 프로필이 아예 없는 프로젝트는 plan이 실행을 거절해 자식 테스트로 도달 불가라 파일-없음 경로는 health.rs 유닛 테스트 `a_missing_profile_or_slot_folder_gives_no_item`이 증명해요. 픽스처 프로젝트 경로는 canonicalize해요(macOS /var와 /private/var). `slot_stalled`의 reason은 이동하는 초수 대신 임계값을 이름해요(REQ-5 두 계획 동일, 초수는 evidence.held_secs에만).
+- not_run: `moai check affected --card` 로컬 실행(카드 규칙상 Mac에서 금지 — 체크 결과는 `moai card ci-check`가 GitHub Linux에서 만들어요), cargo clippy(실행 중이며 결과는 READY 단계에서 확인), 크기 테스트의 +1바이트 뮤턴트(leader.md가 카드 예약 범위 밖이라 뮤턴트를 범위 안에서 만들 수 없어요 — READY guard-mutant 줄에 사유로 남겨요; 규칙 테스트의 red 방향은 구현 전 red run exit 101로 입증됐어요).
+- 커밋: 2fd9b51041(SPEC draft) → 8559cf4a29(사용자 승인 전사) → 0cb217ab17(신호+픽스처) → fd6b4cfea4(loop.md 규칙+문서 테스트), 브랜치 `SPEC-20261216-leader-round-check-place`.
