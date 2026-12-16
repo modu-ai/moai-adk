@@ -255,7 +255,7 @@
         "kind": "hand-written",
         "template_id": "internal-leader-io",
         "adoption": "new",
-        "reason": "Written for C-1060 (SPEC-20261216-release-procedure-cleanup): the leader workflow's Output and Completion Check sections moved here for byte headroom; the workflow keeps one pointer sentence each."
+        "reason": "Written for the release procedure cleanup (SPEC-20261216-release-procedure-cleanup): the leader workflow's Output and Completion Check sections moved here for byte headroom; the workflow keeps one pointer sentence each."
       }
     },
     "references/internal/lenses.md": {

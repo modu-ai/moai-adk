@@ -42,11 +42,15 @@ fn head(dir: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn run(dir: &Path, args: &[&str]) -> Output {
+/// Runs the binary with `HOME` named at a temporary folder: the home isolation scan
+/// requires every binary run in a test to name a temporary HOME.
+fn run(home: &Path, dir: &Path, args: &[&str]) -> Output {
     let out = Command::new(common::MOAI_BIN)
         .args(args)
         .current_dir(dir)
         .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .env("HOME", home)
+        .env("USERPROFILE", home)
         .output()
         .unwrap();
     Output {
@@ -111,9 +115,11 @@ fn render_args(project: &Path, base: &str) -> Vec<String> {
 #[test]
 fn release_body_carries_the_tier_the_shas_the_checks_and_the_marker() {
     let repo = init_repo();
+    let home = tempfile::tempdir().unwrap();
     let base = head(repo.path());
     let args = render_args(repo.path(), &base);
     let out = run(
+        home.path(),
         repo.path(),
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
     );
@@ -151,6 +157,7 @@ fn release_body_carries_the_tier_the_shas_the_checks_and_the_marker() {
 #[test]
 fn release_render_needs_the_audit_tier() {
     let repo = init_repo();
+    let home = tempfile::tempdir().unwrap();
     let base = head(repo.path());
     let mut args = render_args(repo.path(), &base);
     let tier_at = args
@@ -159,6 +166,7 @@ fn release_render_needs_the_audit_tier() {
         .unwrap();
     args.drain(tier_at..=tier_at + 1);
     let out = run(
+        home.path(),
         repo.path(),
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
     );
@@ -174,12 +182,14 @@ fn release_render_needs_the_audit_tier() {
 #[test]
 fn release_render_refuses_a_short_base_sha() {
     let repo = init_repo();
+    let home = tempfile::tempdir().unwrap();
     let base = head(repo.path());
     let short = &base[..12];
     let mut args = render_args(repo.path(), &base);
     let sha_at = args.iter().position(|a| *a == base).unwrap();
     args[sha_at] = short.to_string();
     let out = run(
+        home.path(),
         repo.path(),
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
     );

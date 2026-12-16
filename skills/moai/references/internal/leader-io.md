@@ -1,4 +1,4 @@
-# The leader's output and completion check
+# Internal: leader-io
 
 When to read: a `/moai leader` round that needs what the window records per round, or the rule for calling a head landed (`workflows/leader.md`, the `## Output` and `## Completion Check` pointers).
 
