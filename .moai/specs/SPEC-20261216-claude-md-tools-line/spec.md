@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261216-claude-md-tools-line
 title: "CLAUDE.md 관리 섹션의 tools 줄을 프로필에 맞추기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-16
+approval: {by: user, at: 2026-12-16, basis: "승인, 리더 노트 15461, 결정 로그 368", digest: "sha256:40cff45a2ae4942f9eed995c89a0f7f1d7209501d752bd9b75e5b7d42256aed4"}
 ---
 
 # CLAUDE.md 관리 섹션의 tools 줄을 프로필에 맞추기
@@ -53,7 +54,7 @@ CLAUDE.md 관리 섹션의 프로젝트 줄이 `tools: Rust, TypeScript`로 바�
 
 ## Interview
 
-- none: 승인 전이에요. 승인 선택에 Q1(이 SPEC 1판 승인)을 담아 물어요.
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인(2026-12-16, 사용자. 리더 노트 15461, 결정 로그 368).
 
 ## Decisions
 
