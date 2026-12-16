@@ -1108,8 +1108,7 @@ fn read_landed(
         if in_range.contains(head.as_str()) {
             let receipt_verdict = reviewer
                 .filter(|_| via.as_deref() == Some("receipt"))
-                .zip(tier)
-                .map(|(r, t)| (r, t));
+                .zip(tier);
             by_head.entry(head).or_default().insert(
                 card,
                 Landed {
