@@ -83,6 +83,7 @@ static EXAMPLE_BASELINE: &[&str] = &[
     "card ready",
     "card reclaim",
     "card release",
+    "card release-finish",
     "card release-landed",
     "card remote-copy",
     "card renew",
@@ -111,6 +112,7 @@ static EXAMPLE_BASELINE: &[&str] = &[
     "check fast",
     "check fix",
     "check flaky",
+    "config models",
     "eval run",
     "eval score",
     "lane-run goal",
@@ -139,8 +141,10 @@ static EXAMPLE_BASELINE: &[&str] = &[
     "worktree-slot plan",
 ];
 
-/// The most example gaps the baseline may hold: the count the investigation note quotes.
-const EXAMPLE_BASELINE_CAP: usize = 107;
+/// The most example gaps the baseline may hold: the count the investigation note quotes. The
+/// two words the tip grew after this branch was cut (`card release-finish`, `config models`)
+/// were added at the red join gate of 2026-12-16, in the same commit as this line.
+const EXAMPLE_BASELINE_CAP: usize = 109;
 
 /// (word, option) pairs whose option renders without description text yet. The three live
 /// under `lane-run` (the card's investigation note); a slice that describes them removes the
