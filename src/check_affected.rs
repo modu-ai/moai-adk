@@ -1758,6 +1758,7 @@ impl Runner {
 pub fn runner_in(dir: &Path) -> Runner {
     let mut cmd = Command::new("cargo");
     unnumbered(&mut cmd);
+    sessionless(&mut cmd);
     let ok = cmd
         .args(["nextest", "--version"])
         .current_dir(dir)
@@ -2895,6 +2896,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     unnumbered(&mut cmd);
+    sessionless(&mut cmd);
     let o = cmd
         .args(args)
         .current_dir(dir)
@@ -3592,6 +3594,17 @@ fn unnumbered(cmd: &mut Command) {
     }
 }
 
+/// Takes the session id variables out of a child's environment (SPEC-20261217-check-tool-rules
+/// REQ-3): the same list `session_current` reads. A child of a check run must not inherit the
+/// host session's id — the id names the session that started the check, and no check step or
+/// probe reads session state, so the child starts clean the way `moai card ci-check` and
+/// `moai card submit` already start their own `check affected` children.
+fn sessionless(cmd: &mut Command) {
+    for var in crate::session_current::SOURCES {
+        cmd.env_remove(var);
+    }
+}
+
 /// SPEC-20261125-install-build-number AC-4: a check build is unnumbered, so no step of a check
 /// run carries `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, whether the step or the run's extra
 /// environment sets them; every other variable still reaches the step. The test sits here and not
@@ -3618,6 +3631,49 @@ fn unnumbered_check_environment() {
         ("MOAI_TEST_KEEP".to_string(), "1".to_string()),
     ];
     let extra = [("MOAI_LOCAL_BUILD", std::ffi::OsString::from("9"))];
+    assert_eq!(run_step(dir.path(), &s, &log, &extra), 0);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap().trim(),
+        "[unset][unset][1]"
+    );
+}
+
+/// SPEC-20261217-check-tool-rules REQ-3, REQ-4: no step of a check run carries the session id
+/// variables of `session_current::SOURCES`, whether the step or the run's extra environment sets
+/// them; a variable the parent does not hold changes nothing, so a step child answers the same
+/// as before. Like `unnumbered_check_environment`, the test sits here and not in `mod tests` so
+/// that the SPEC's filter `check_affected::session_id_check_environment` selects it (a filter
+/// that selects no test would pass with zero tests run).
+#[cfg(test)]
+#[test]
+fn session_id_check_environment() {
+    assert_eq!(
+        crate::session_current::SOURCES,
+        ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("env.log");
+    let mut s = step(
+        "env",
+        "sh",
+        &[
+            "-c",
+            "echo \"[${CLAUDE_CODE_SESSION_ID-unset}][${CODEX_THREAD_ID-unset}][${MOAI_TEST_KEEP-unset}]\"",
+        ],
+        false,
+    );
+    s.env = vec![
+        (
+            "CLAUDE_CODE_SESSION_ID".to_string(),
+            "from-step".to_string(),
+        ),
+        ("CODEX_THREAD_ID".to_string(), "from-step".to_string()),
+        ("MOAI_TEST_KEEP".to_string(), "1".to_string()),
+    ];
+    let extra = [(
+        "CLAUDE_CODE_SESSION_ID",
+        std::ffi::OsString::from("from-run"),
+    )];
     assert_eq!(run_step(dir.path(), &s, &log, &extra), 0);
     assert_eq!(
         std::fs::read_to_string(&log).unwrap().trim(),
@@ -3749,6 +3805,7 @@ fn run_fmt_batched(dir: &Path, log: &Path) -> i32 {
             .stdout(out)
             .stderr(err);
         unnumbered(&mut cmd);
+        sessionless(&mut cmd);
         let one = match cmd.status() {
             Ok(status) => exit_of(status),
             Err(_) => 127,
@@ -4318,6 +4375,7 @@ fn run_step_into(
         .stdout(file)
         .stderr(err);
     unnumbered(&mut cmd);
+    sessionless(&mut cmd);
     match cmd.status() {
         Ok(status) => exit_of(status),
         Err(_) => 127,
@@ -4643,6 +4701,7 @@ fn reuse_folder(target: &Path) -> std::path::PathBuf {
 fn toolchain_fingerprint(dir: &Path) -> String {
     let mut probe = Command::new("rustc");
     unnumbered(&mut probe);
+    sessionless(&mut probe);
     let version = probe
         .args(["-vV"])
         .current_dir(dir)

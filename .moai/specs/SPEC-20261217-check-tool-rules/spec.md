@@ -4,6 +4,7 @@ title: "검사 선택·도구 정리 묶음"
 status: draft
 revision: 1
 created: 2026-12-17
+approval: {by: user, at: 2026-12-16, basis: "승인, 기본안 그대로 (Recommended) — 리더 채팅의 질문(2026-12-17, C-1063 SPEC 승인 질문)에서 사용자가 고른 답. D-1 문자열 리터럴 대조로 테스트 고르기, D-2 프로세스 한도가 가까우면 슬롯 거절, D-3 자식 없이 sysctl로 측정, D-4 새 명령 moai throwaway-repo.", digest: "sha256:e6ca7acfec86ca51913071b6fd692d946ed270307f21b232510c5b60b0bbc9e8"}
 ---
 
 # 검사 선택·도구 정리 묶음
@@ -47,7 +48,7 @@ later.md 정리(결정 298·301, 백업 줄 129·132·137·138·273)의 네 항�
 
 - AC-1 (REQ-1, REQ-2): 문구를 고정한 테스트도 고르고 사유에 원본 파일이 남아요 · verify: `cargo test --locked --offline --test check_affected_selection`
 - AC-2 (REQ-1): 리플레이 표본에 새 선택 규칙의 행이 더해져요 · verify: `cargo test --locked --offline --test check_affected_selection_replay`
-- AC-3 (REQ-3, REQ-4): 검사 자식 환경에 세션 id 변수가 없고, 부모에 없으면 답변이 그대로예요 · verify: `cargo test --locked --offline --lib check_affected::unnumbered_check_environment`
+- AC-3 (REQ-3, REQ-4): 검사 자식 환경에 세션 id 변수가 없고, 부모에 없으면 답변이 그대로예요 · verify: `cargo test --locked --offline --lib -- check_affected::session_id_check_environment check_affected::unnumbered_check_environment`
 - AC-4 (REQ-5, REQ-6, REQ-7): 한도 여유 안에서 슬롯이 거절되고, 측정 불가 OS에서는 지금 답변이 유지돼요 · verify: `cargo test --locked --offline --test heavy_slot_cli`
 - AC-5 (REQ-8, REQ-9, REQ-10, REQ-11, REQ-12): 임시 저장소 명령이 스크럽·검증·거절 규칙을 지켜요 · verify: `cargo test --locked --offline --test card -- throwaway_repo_cli::`
 - AC-6 (REQ-8): 새 명령이 도움말과 골든에 실려요 · verify: `cargo test --locked --offline --test help_layout`
