@@ -3565,7 +3565,9 @@ pub fn update_command_full(
     let wrote = visible_change(&out);
     let models_saved = models_saved(home);
     let terminal = crate::update_tux::human() && crate::update_tux::can_ask();
-    let opens = model_step_opens(scripted, terminal, wrote, models_saved);
+    // A saved setting does not keep the step shut: every update on a terminal reaches its keep
+    // question (SPEC-20261215-config-models D-4).
+    let opens = model_step_opens(scripted, terminal, wrote, false);
     // The model step stays shut because there is no terminal to ask on (not a scripted run,
     // not the already-saved suppression): tell a Claude Code session what it did not get asked.
     if !scripted && !crate::update_tux::can_ask() && (wrote || !models_saved) {

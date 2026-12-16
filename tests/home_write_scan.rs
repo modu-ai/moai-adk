@@ -5859,6 +5859,8 @@ const CALL_ROWS: &[Row] = &[
     ("src/update/switch.rs", "revert", 1, Class::Entry, "cli: update --revert-switch"),
     ("src/update_cleanup.rs", "apply", 1, Class::Entry, "cli: cleanup-apply"),
     ("src/update_cleanup.rs", "projection_items", 1, Class::Read, "lists the skill folder files the package does not hold for the clean-up plan; reads only"),
+    ("src/update_models.rs", "config_models", 1, Class::Entry, "cli: config models"),
+    ("src/update_models.rs", "models_shown", 1, Class::Read, "reads the saved model settings; writes nothing"),
     ("src/update_models.rs", "report", 1, Class::Read, "reads the saved model settings; writes nothing"),
     ("src/update_models.rs", "revert", 1, Class::Entry, "cli: models-revert"),
     ("src/update_models.rs", "stage_with_from", 1, Class::Entry, "cli: models stage"),

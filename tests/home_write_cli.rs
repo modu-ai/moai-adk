@@ -1150,7 +1150,7 @@ fn model_stage(home: &TempHome) -> (Value, String) {
     let mut out = Vec::new();
     let state = moai_cli::update_models::stage_with(
         home.path(),
-        &mut Cursor::new("1\n\n\ny\n"),
+        &mut Cursor::new("1\n\n\n\n\ny\n"),
         &mut out,
         false,
     );

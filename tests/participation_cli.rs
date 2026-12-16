@@ -1110,8 +1110,8 @@ mod update {
         let applied = piped(&fx, &["update", "--confirm", &digest, "--json"]);
         let applied_at = std::time::SystemTime::now();
         assert_eq!(applied["mode"], "applied", "{applied}");
-        // A saved model setting keeps the model step shut, so no other question stands between
-        // the rows and the participation question.
+        // A saved model setting leaves one model question, keep or set again, between the rows and
+        // the participation question.
         let launcher = moai_cli::update_models::settings_path(&fx.home);
         fs::create_dir_all(launcher.parent().unwrap()).unwrap();
         fs::write(
@@ -1154,6 +1154,29 @@ mod update {
         t
     }
 
+    /// [`watched`] `update` on a fixture with a saved model setting. The first line typed, Enter,
+    /// answers the keep question and `answer` follows it. The terminal helper types only at a
+    /// `[y/N]` or `[Y/n]` tail and the keep question has neither, so a shell prints one first and
+    /// the input waits in the terminal until the questions read it.
+    fn kept(fx: &Installed, env: &[(&str, &str)], answer: &[u8]) -> Screen {
+        let mut t = Terminal::new("/bin/sh")
+            .args([
+                "-c",
+                "printf '[y/N] '; exec \"$0\" update",
+                fx.exe.to_str().unwrap(),
+            ])
+            .env("PATH", common::git::path_env())
+            .env("HOME", &fx.home)
+            .env("LC_ALL", "C")
+            .env("NO_COLOR", "1")
+            .env("COLUMNS", "200")
+            .cwd(&fx.home);
+        for (k, v) in env {
+            t = t.env(*k, *v);
+        }
+        t.answer([b"\n".as_slice(), answer].concat()).run()
+    }
+
     fn position(screen: &Screen, needle: &str) -> usize {
         screen
             .text
@@ -1184,7 +1207,7 @@ mod update {
                     answer,
                     s.spawn(move || {
                         let fx = installed();
-                        let screen = watched(&fx, &["update"], &[]).answer(answer).run();
+                        let screen = kept(&fx, &[], answer);
                         let case = format!("answer {answer:?}");
                         assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
                         assert_eq!(screen.text.matches(QUESTION_EN).count(), 1, "{case}");
@@ -1206,7 +1229,7 @@ mod update {
                         // The question is asked once: the next run has an answer, or asks again
                         // after EOF.
                         if want.is_some() {
-                            let again = watched(&fx, &["update"], &[]).run();
+                            let again = kept(&fx, &[], b"");
                             assert!(!again.text.contains(QUESTION_EN), "{case}: {}", again.text);
                         }
                     }),
@@ -1236,9 +1259,7 @@ mod update {
     #[test]
     fn update_asks_in_the_language_of_the_notice() {
         let fx = installed();
-        let screen = watched(&fx, &["update"], &[("MOAI_LANG", "ko")])
-            .answer(b"\n")
-            .run();
+        let screen = kept(&fx, &[("MOAI_LANG", "ko")], b"\n");
         assert!(
             position(&screen, QUESTION_KO) < position(&screen, "공식 문서는"),
             "{}",
@@ -1267,7 +1288,7 @@ mod update {
             let recorded_stays = s.spawn(|| {
                 let fx = installed();
                 piped(&fx, &["participation", "off"]);
-                let screen = watched(&fx, &["update"], &[]).run();
+                let screen = kept(&fx, &[], b"");
                 assert!(!screen.text.contains(QUESTION_EN), "{}", screen.text);
                 assert!(screen.text.contains(DOCS), "{}", screen.text);
                 assert!(recorded(&fx).unwrap().contains("\"enabled\":false"));
@@ -1292,11 +1313,18 @@ mod update {
                     case,
                     s.spawn(move || {
                         let fx = installed();
-                        let mut t = watched(&fx, args, &env);
-                        if no_terminal_stdin {
-                            t = t.stdin_not_a_terminal();
-                        }
-                        let screen = t.run();
+                        // These three runs sit on a terminal, so the model step still asks its
+                        // keep question there (SPEC-20261215-config-models D-4); Enter answers
+                        // it, and the participation question stays unasked.
+                        let screen = if matches!(case, "CI" | "CLAUDECODE" | "agent child") {
+                            kept(&fx, &env, b"")
+                        } else {
+                            let mut t = watched(&fx, args, &env);
+                            if no_terminal_stdin {
+                                t = t.stdin_not_a_terminal();
+                            }
+                            t.run()
+                        };
                         assert_eq!(screen.code, Some(0), "{case}: {}", screen.text);
                         assert!(
                             !screen.text.contains(QUESTION_EN),

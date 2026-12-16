@@ -850,7 +850,7 @@ fn ac5_agent_model_and_effort_come_from_the_agent_row() {
         pair(&a, "--model", "claude-opus-5-5") && pair(&a, "--effort", "medium"),
         "{said}"
     );
-    // `-l` and a launch without a role flag keep today's model and effort.
+    // `-l` and a launch without a role flag do not read the agent entry.
     for args in [&["cc", "-l"][..], &["cc"][..]] {
         let (_, v, said) = f.dry(args);
         let a = argv(&v);

@@ -1,9 +1,10 @@
 //! The model stage of `moai update` (SPEC-20261118-update-model-pick, card C-47 slice 3).
 //!
-//! On a person's terminal the stage asks the tool pick and one model and effort
-//! for each picked tool (`model_effort_questions`), shows what would change and writes the choice
-//! as the flat `launcher.models.<tool>` entry to the user launcher settings file through the
-//! digest-bound apply. In every other run
+//! On a person's terminal the stage asks, with a saved model, whether to keep it, and otherwise
+//! the tool pick and one model and effort for the leader and for the agent of each picked tool
+//! (`model_effort_questions`), shows what would change and writes the choice as the
+//! `launcher.models.<tool>.leader` and `.agent` entries to the user launcher settings file through
+//! the digest-bound apply. In every other run
 //! [`report`] lists the model and effort each tool would use. Neither function quotes
 //! saved text: a message names a key path or a fixed reason.
 
@@ -84,9 +85,9 @@ pub fn report(home: &Path) -> Value {
     let mut values = Vec::new();
     let mut role_entries = Vec::new();
     for tool in TOOLS {
-        // `flat_choice` answers only a supported entry; a launch with none saved starts with the
-        // launcher default of its host.
-        let saved = settings::flat_choice(&launcher, tool);
+        // The leader's value: only a supported entry counts; a launch with none saved starts
+        // with the launcher default of its host.
+        let saved = settings::role_choice(&launcher, tool, "leader");
         let source = if saved.is_some() { "saved" } else { "default" };
         let choice = saved.unwrap_or_else(|| settings::launcher_default(host_of(tool)));
         values.push(json!({
@@ -120,6 +121,7 @@ fn changes_json(changes: &[Change]) -> Vec<Value> {
         .map(|c| {
             json!({
                 "tool": c.tool,
+                "role": c.role,
                 "from": c.from.as_ref().map(choice_json),
                 "to": choice_json(&c.to),
             })
@@ -127,7 +129,7 @@ fn changes_json(changes: &[Change]) -> Vec<Value> {
         .collect()
 }
 
-/// A pick that saves what is saved and replaces no old role entry writes nothing.
+/// Picks that save what is saved and split no flat entry write nothing.
 fn unchanged(plan: &Plan) -> bool {
     plan.replaced.is_empty()
         && plan.changes.iter().all(|c| c.from.as_ref() == Some(&c.to))
@@ -145,8 +147,8 @@ fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
         });
         writeln!(
             out,
-            "  {}: {from} -> {} {}",
-            c.tool, c.to.model, c.to.effort
+            "  {} {}: {from} -> {} {}",
+            c.tool, c.role, c.to.model, c.to.effort
         )?;
     }
     if let Some(access) = &plan.access {
@@ -160,7 +162,7 @@ fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
     for path in &plan.replaced {
         writeln!(
             out,
-            "  an older role entry the launcher no longer reads, replaced: {path}"
+            "  the single entry becomes a leader and an agent entry: {path}"
         )?;
     }
     for path in &plan.kept_unsupported {
@@ -456,6 +458,105 @@ pub fn revert(home: &Path, receipt_id: &str, permission: &str) -> Result<Value, 
         "path": path.display().to_string(),
         "file_removed": before.is_none(),
     }))
+}
+
+/// The values `moai config models` prints: each tool's leader and agent model and effort with
+/// the source, `saved_role` (its own entry), `saved_flat` (the flat entry, which serves the
+/// leader only, D-2 B) or `default`. Nothing is written.
+fn models_shown(home: &Path) -> Result<Value, String> {
+    let launcher = questions::read_launcher(&settings_path(home))?;
+    let unsupported = settings::unsupported_entries(&launcher)?;
+    let mut values = Vec::new();
+    for tool in TOOLS {
+        for role in settings::ROLES {
+            let (choice, source) = if let Some(c) = settings::saved_choice(&launcher, tool, role) {
+                (Some(c), "saved_role")
+            } else if let Some(c) =
+                settings::flat_choice(&launcher, tool).filter(|_| role == "leader")
+            {
+                (Some(c), "saved_flat")
+            } else {
+                (settings::default_choice(tool, role), "default")
+            };
+            let choice = choice.ok_or("no default for a supported tool and role")?;
+            values.push(json!({
+                "tool": tool,
+                "role": role,
+                "model": choice.model,
+                "effort": choice.effort,
+                "source": source,
+            }));
+        }
+    }
+    Ok(json!({"state": "ok", "values": values, "unsupported": unsupported}))
+}
+
+/// One `<model>:<effort>` argument as a pick; the support table judges the pair in the plan.
+fn pick_of(tool: &str, role: &str, text: &str) -> Result<questions::Pick, String> {
+    match text.rsplit_once(':') {
+        Some((model, effort)) if !model.is_empty() && !effort.is_empty() => Ok(questions::Pick {
+            tool: tool.to_string(),
+            role: role.to_string(),
+            model: model.to_string(),
+            effort: effort.to_string(),
+        }),
+        _ => Err(format!("--{role} must be <model>:<effort>")),
+    }
+}
+
+/// `moai config models` (SPEC-20261215-config-models REQ-9 to REQ-11). No option: the values
+/// ([`models_shown`]). `--tool` with `--leader` and/or `--agent`: the named role entries are
+/// saved at once through the plan, receipt and digest apply of `moai update` (a flat entry moves
+/// as the update does; a role not named keeps its value) and the before and after values and the
+/// receipt id are returned. `--ask`: the questions of `moai update`, on a terminal only. Anything
+/// the table does not support, a malformed value or `--ask` without a terminal is refused before
+/// any write.
+pub fn config_models(
+    home: &Path,
+    tool: Option<&str>,
+    leader: Option<&str>,
+    agent: Option<&str>,
+    ask: bool,
+) -> Result<Value, String> {
+    if ask {
+        if tool.is_some() || leader.is_some() || agent.is_some() {
+            return Err("--ask takes no other option".into());
+        }
+        if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+            return Err("--ask needs a terminal".into());
+        }
+        let stdin = std::io::stdin();
+        return Ok(stage(home, &mut stdin.lock(), &mut std::io::stderr()));
+    }
+    if tool.is_none() && leader.is_none() && agent.is_none() {
+        return models_shown(home);
+    }
+    let tool = tool.ok_or("--leader and --agent need --tool")?;
+    if !TOOLS.contains(&tool) {
+        return Err(format!("--tool must be one of: {}", TOOLS.join(", ")));
+    }
+    let mut picks = Vec::new();
+    if let Some(text) = leader {
+        picks.push(pick_of(tool, "leader", text)?);
+    }
+    if let Some(text) = agent {
+        picks.push(pick_of(tool, "agent", text)?);
+    }
+    if picks.is_empty() {
+        return Err("--tool needs --leader or --agent (or --ask)".into());
+    }
+    crate::home_write::check(home)?;
+    let path = settings_path(home);
+    let plan = questions::plan_file(&path, &picks)?;
+    if unchanged(&plan) {
+        return Ok(json!({"state": "unchanged", "unsupported": plan.kept_unsupported}));
+    }
+    let done = save(home, &path, &picks, &plan);
+    if done["state"] == "applied" {
+        Ok(done)
+    } else {
+        Err(done.to_string())
+    }
 }
 
 #[cfg(test)]

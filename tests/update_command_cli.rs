@@ -389,8 +389,9 @@ fn in_a_terminal_update_asks_and_applies_only_on_yes() {
     );
     assert_eq!(state(&f.home), before);
     // Card C-47: an update that wrote files goes on to the model stage; the tool pick, the four
-    // model questions of the one installed tool and the save question are answered by Enter and a no.
-    let text = run_in_terminal(&a, &f.home, "y\n\n\n\n\nn\n");
+    // model questions of the one installed tool (leader and agent) and the permission question are
+    // answered by Enter, the save question by a no.
+    let text = run_in_terminal(&a, &f.home, "y\n\n\n\n\n\n\nn\n");
     assert!(text.contains("Applied") && text.contains("Done"), "{text}");
     assert!(text.contains("Save these model settings? [y/N]"), "{text}");
     assert!(
@@ -406,7 +407,7 @@ fn in_a_terminal_update_asks_and_applies_only_on_yes() {
 fn in_a_terminal_an_applied_update_asks_the_model_stage_and_saves_after_a_yes() {
     let f = fx();
     let a = install_version(&f.home, "a", &v1());
-    let text = run_in_terminal(&a, &f.home, "y\n\n\n\n\ny\n");
+    let text = run_in_terminal(&a, &f.home, "y\n\n\n\n\n\n\ny\n");
     assert!(text.contains("Save these model settings? [y/N]"), "{text}");
     // Exactly one settings file was written, and it is the one the command reads.
     let files = launcher_files(&f.home);
@@ -421,9 +422,13 @@ fn in_a_terminal_an_applied_update_asks_the_model_stage_and_saves_after_a_yes() 
         model: table.model,
         effort: launcher_default("claude").effort,
     };
+    let agent = default_choice("claude", "agent").expect("claude has an agent default");
     assert_eq!(
         saved["launcher"]["models"]["claude"],
-        json!({"model": want.model, "effort": want.effort}),
+        json!({
+            "leader": {"model": want.model, "effort": want.effort},
+            "agent": {"model": agent.model, "effort": agent.effort},
+        }),
         "{text}"
     );
     // The model stage opened with the tool question, and the end screen sends each project to
@@ -440,7 +445,7 @@ fn in_a_terminal_an_applied_update_asks_the_model_stage_and_saves_after_a_yes() 
     );
     assert!(!text.contains("\"protocol_version\""), "{text}");
     // A second run has nothing left to apply and points to the same step.
-    let again = run_in_terminal_unanswered(&a, &f.home);
+    let again = run_in_terminal_keeping(&a, &f.home);
     assert!(again.contains("Everything is up to date"), "{again}");
     assert!(!again.contains("[y/N]"), "{again}");
     assert!(
@@ -799,16 +804,35 @@ fn a_preview_with_only_a_conflict_has_nothing_to_apply() {
     assert_eq!(p["nothing_to_apply"], json!(true), "{p}");
 }
 
-/// Runs `update` at a terminal with nothing typed, and returns everything shown.
-fn run_in_terminal_unanswered(exe: &Path, home: &Path) -> String {
-    let s = at_terminal(exe, home, &["update"]).run();
+/// Runs `update` at a terminal where only the keep question of a saved model setting may be asked,
+/// answers it with Enter and returns everything shown. The terminal helper types only at a `[y/N]`
+/// or `[Y/n]` tail and the keep question has neither, so a shell prints one first and Enter waits
+/// in the terminal's input until the question reads it.
+fn run_in_terminal_keeping(exe: &Path, home: &Path) -> String {
+    let s = at_terminal(
+        Path::new("/bin/sh"),
+        home,
+        &[
+            "-c",
+            "printf '[Y/n] '; exec \"$0\" update",
+            exe.to_str().unwrap(),
+        ],
+    )
+    .answer("\n")
+    .run();
     assert_eq!(s.code, Some(0), "{}", s.text);
+    assert!(
+        s.text
+            .contains(&moai_cli::model_effort_questions::keep_question().prompt),
+        "{}",
+        s.text
+    );
     s.text
 }
 
-/// A model setting saved the way the model step saves one. The model questions open on a terminal
-/// when none is saved (SPEC-20261121-model-step-reachable), so a terminal case that is about
-/// something else saves one first.
+/// A model setting saved the way the model step saves one. The full model questions open on a
+/// terminal when none is saved (SPEC-20261121-model-step-reachable), so a terminal case that is
+/// about something else saves one first and then meets only the keep question.
 fn with_a_saved_model_setting(home: &Path) {
     let path = moai_cli::update_models::settings_path(home);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -827,7 +851,7 @@ fn in_a_terminal_nothing_to_write_asks_nothing() {
     foreign_skill_in_the_host(&f.home);
     with_a_saved_model_setting(&f.home);
     let before = state(&f.home);
-    let text = run_in_terminal_unanswered(&a, &f.home);
+    let text = run_in_terminal_keeping(&a, &f.home);
     assert!(!text.contains("[y/N]"), "{text}");
     // #2894 U1: the blocked screen instead of the preview envelope. SPEC-20261203-update-screen-
     // cleanup D-4 revised the closing wording this screen ends with.
@@ -842,7 +866,7 @@ fn in_a_terminal_an_already_applied_package_asks_nothing() {
     let (f, a) = applied_once();
     with_a_saved_model_setting(&f.home);
     let before = state(&f.home);
-    let text = run_in_terminal_unanswered(&a, &f.home);
+    let text = run_in_terminal_keeping(&a, &f.home);
     assert!(!text.contains("[y/N]"), "{text}");
     // #2894 U1: the up-to-date screen instead of `nothing_to_apply` in the envelope.
     assert!(text.contains("Everything is up to date"), "{text}");

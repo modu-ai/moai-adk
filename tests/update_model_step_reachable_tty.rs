@@ -217,8 +217,9 @@ fn saved_settings(fx: &Fx) -> Option<String> {
 fn nothing_to_apply_and_nothing_saved_opens_the_model_step() {
     let fx = installed_like_the_installer();
     assert_eq!(saved_settings(&fx), None, "the installer saves no models");
-    // Claude only (the update installed Claude and Codex), Enter at its four model questions, a no.
-    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\n\nn\n");
+    // Claude only, Enter at its four model questions (leader and agent) and at the permission
+    // question, a no.
+    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\n\n\n\nn\n");
     assert!(text.contains(SAVE_QUESTION), "{text}");
     assert!(
         !text.contains("\"protocol_version\""),
@@ -227,20 +228,25 @@ fn nothing_to_apply_and_nothing_saved_opens_the_model_step() {
     assert_eq!(saved_settings(&fx), None, "a no at the save writes nothing");
 }
 
-/// REQ-3: once a setting is saved, a run with nothing to apply asks nothing.
+/// SPEC-20261215-config-models D-4: once a setting is saved, a run on a terminal asks whether to
+/// keep it, and Enter writes nothing and asks no model question.
 #[test]
-fn a_saved_model_setting_keeps_the_model_step_closed() {
+fn a_saved_model_setting_opens_on_the_keep_question() {
     let fx = installed_like_the_installer();
-    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\n\ny\n");
+    let text = on_a_terminal(&fx, Some(TOOL_QUESTION), "1\n\n\n\n\n\ny\n");
     assert!(text.contains(SAVE_QUESTION), "{text}");
-    let saved: Value = serde_json::from_str(&saved_settings(&fx).expect("saved")).unwrap();
-    assert!(
-        saved["launcher"]["models"]["claude"]["model"].is_string(),
-        "{saved}"
-    );
-    let again = on_a_terminal(&fx, None, "");
+    let before = saved_settings(&fx).expect("saved");
+    let saved: Value = serde_json::from_str(&before).unwrap();
+    for role in ["leader", "agent"] {
+        assert!(
+            saved["launcher"]["models"]["claude"][role]["model"].is_string(),
+            "{saved}"
+        );
+    }
+    let again = on_a_terminal(&fx, Some("or set them again?"), "\n");
     assert!(!again.contains(TOOL_QUESTION), "{again}");
     assert!(!again.contains("[y/N]"), "{again}");
+    assert_eq!(saved_settings(&fx), Some(before), "Enter writes nothing");
 }
 
 /// REQ-4: a pipe and a scripted run never open the step, and the preview keeps exactly its keys.
@@ -311,7 +317,7 @@ fn a_glm_pick_on_a_terminal_reads_the_key_hidden_and_goes_on_by_itself() {
         &fx,
         &project,
         &[
-            (TOOL_QUESTION, "2\n\n\n"),
+            (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
             (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
@@ -320,7 +326,7 @@ fn a_glm_pick_on_a_terminal_reads_the_key_hidden_and_goes_on_by_itself() {
     assert!(text.contains("GLM API key"), "{text}");
     assert!(!text.contains(FAKE_KEY), "the key is not echoed: {text}");
     let saved: Value = serde_json::from_str(&saved_settings(&fx).expect("saved")).unwrap();
-    assert!(saved["launcher"]["models"]["glm"]["model"].is_string());
+    assert!(saved["launcher"]["models"]["glm"]["leader"]["model"].is_string());
     let scope = moai_cli::key_vault::project_scope_in(&project, Some(&fx.home))
         .unwrap()
         .expect("the project is a git work tree");
@@ -366,7 +372,7 @@ fn store_shared_key(fx: &Fx, value: &str) {
 fn assert_glm_pick_saved(fx: &Fx) {
     let saved: Value = serde_json::from_str(&saved_settings(fx).expect("saved")).unwrap();
     assert!(
-        saved["launcher"]["models"]["glm"]["model"].is_string(),
+        saved["launcher"]["models"]["glm"]["leader"]["model"].is_string(),
         "{saved}"
     );
 }
@@ -382,7 +388,7 @@ fn a_glm_pick_outside_a_project_asks_and_stores_a_shared_key() {
         &fx,
         &folder,
         &[
-            (TOOL_QUESTION, "2\n\n\n"),
+            (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
             (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
@@ -415,7 +421,7 @@ fn a_glm_pick_outside_a_project_keeps_the_shared_key_on_enter() {
         &fx,
         &folder,
         &[
-            (TOOL_QUESTION, "2\n\n\n"),
+            (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEEP_QUESTION, "\n"),
             (ACCESS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
@@ -440,7 +446,7 @@ fn a_glm_pick_outside_a_project_replaces_the_shared_key_on_n() {
         &fx,
         &folder,
         &[
-            (TOOL_QUESTION, "2\n\n\n"),
+            (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEEP_QUESTION, "n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
             (ACCESS_QUESTION, "\n"),
@@ -528,7 +534,7 @@ fn a_named_key_in_use_is_told_and_not_asked() {
             &fx,
             &project,
             &[
-                (TOOL_QUESTION, "2\n\n\n"),
+                (TOOL_QUESTION, "2\n\n\n\n\n"),
                 (ACCESS_QUESTION, "\n"),
                 (SAVE_QUESTION, "n\n"),
             ],
@@ -624,7 +630,7 @@ fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
         let path = unreadable_shared_key(&fx, how);
         let entry = entry_state(&path);
         let listing = vault_listing(&fx);
-        let mut steps = vec![(TOOL_QUESTION, "2\n\n\n"), (KEEP_QUESTION, answer)];
+        let mut steps = vec![(TOOL_QUESTION, "2\n\n\n\n\n"), (KEEP_QUESTION, answer)];
         if !answer.starts_with('\u{4}') {
             steps.push((ACCESS_QUESTION, "\n"));
             steps.push((SAVE_QUESTION, "n\n"));
@@ -643,7 +649,7 @@ fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
             &fx,
             &folder,
             &[
-                (TOOL_QUESTION, "2\n\n\n"),
+                (TOOL_QUESTION, "2\n\n\n\n\n"),
                 (KEEP_QUESTION, answer),
                 (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
                 (ACCESS_QUESTION, "\n"),

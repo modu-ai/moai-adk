@@ -164,6 +164,8 @@ Project
 Update and move
   update                           Install or update the
                                    MoAI skill and agents
+  config                           Show or set the launcher
+                                   settings
   go-state-plan                    Preview moving the Go-era
                                    .moai folder
   go-state-apply                   Move a previewed Go-era

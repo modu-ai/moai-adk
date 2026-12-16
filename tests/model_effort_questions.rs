@@ -31,9 +31,15 @@ fn object(value: Value) -> Map<String, Value> {
     }
 }
 
+/// A leader pick; [`pick_for`] names the role.
 fn pick(tool: &str, model: &str, effort: &str) -> Pick {
+    pick_for(tool, "leader", model, effort)
+}
+
+fn pick_for(tool: &str, role: &str, model: &str, effort: &str) -> Pick {
     Pick {
         tool: tool.into(),
+        role: role.into(),
         model: model.into(),
         effort: effort.into(),
     }
@@ -179,34 +185,36 @@ fn the_loop_asks_the_tool_pick_first_and_stops_on_an_empty_or_cancelled_pick() {
     // Three bad answers to one question end the loop; the line is never echoed.
     let mut out = Vec::new();
     // A fourth try would read the `1` and then complete with the empty lines after it.
-    let bad = format!("{SECRET}\n{SECRET}\n{SECRET}\n1\n{}", "\n".repeat(2));
+    let bad = format!("{SECRET}\n{SECRET}\n{SECRET}\n1\n{}", "\n".repeat(4));
     let outcome = run(&mut Cursor::new(bad), &mut out, &["claude"]).unwrap();
     assert_eq!(outcome, Outcome::Cancelled);
     assert!(!String::from_utf8(out).unwrap().contains(SECRET));
 
     // Two bad answers and then a good one still work.
     let mut out = Vec::new();
-    let input = "9\nx\n\n".to_string() + &"\n".repeat(2);
+    let input = "9\nx\n\n".to_string() + &"\n".repeat(4);
     let outcome = run(&mut Cursor::new(input), &mut out, &["claude"]).unwrap();
     assert!(
-        matches!(outcome, Outcome::Picks(ref p) if p.len() == 1),
+        matches!(outcome, Outcome::Picks(ref p) if p.len() == 2),
         "{outcome:?}"
     );
 }
 
 #[test]
 fn enter_everywhere_picks_the_defaults_of_the_installed_tools() {
-    // One line for the tool pick, then one model and one effort per tool.
-    let input = "\n".repeat(1 + 2 + 2);
+    // One line for the tool pick, then one model and one effort per tool and role.
+    let input = "\n".repeat(1 + 4 + 4);
     let outcome = run(&mut Cursor::new(input), &mut Vec::new(), &["claude", "glm"]).unwrap();
     assert_eq!(
         outcome,
         Outcome::Picks(vec![
             pick("claude", "claude-opus-5-5", "medium"),
+            pick_for("claude", "agent", "claude-sonnet-5-5", "high"),
             pick("glm", "zai/glm-5.4[1m]", "medium"),
+            pick_for("glm", "agent", "zai/glm-5.3-flash", "max"),
         ])
     );
-    // A chosen model changes the effort question: the glm pick takes its default model
+    // A chosen model changes the effort question: the glm leader takes its default model
     // explicitly, then Enter takes the default effort.
     let input = "2\n1\n\n".to_string() + &"\n".repeat(2);
     let outcome = run(&mut Cursor::new(input), &mut Vec::new(), &[]).unwrap();
@@ -216,22 +224,25 @@ fn enter_everywhere_picks_the_defaults_of_the_installed_tools() {
         }
         other => panic!("{other:?}"),
     }
-    // AC-9: the screen asks exactly one model question and one effort question per host, and
-    // none of them names a role.
+    // SPEC-20261215-config-models REQ-6: the screen asks one model question and one effort
+    // question per host and role, and each names its role.
     let mut out = Vec::new();
     run(
-        &mut Cursor::new("1,2\n".to_string() + &"\n".repeat(4)),
+        &mut Cursor::new("1,2\n".to_string() + &"\n".repeat(8)),
         &mut out,
         &[],
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
-    assert_eq!(text.matches("which model?").count(), 2, "{text}");
-    assert_eq!(text.matches("which effort").count(), 2, "{text}");
-    assert!(
-        !text.contains("leader") && !text.contains("agent"),
-        "{text}"
-    );
+    assert_eq!(text.matches("which model?").count(), 4, "{text}");
+    assert_eq!(text.matches("which effort").count(), 4, "{text}");
+    for role in ["leader", "agent"] {
+        assert_eq!(
+            text.matches(&format!("({role}): which model?")).count(),
+            2,
+            "{text}"
+        );
+    }
 }
 
 /// SPEC-20261121-model-defaults-one-table (revision 3) REQ-10, REQ-11, AC-8: the screen marks as
@@ -255,11 +266,15 @@ fn the_screen_default_is_what_a_plain_launch_runs_with() {
         );
 
         // Enter at every question of the tool picks that pair.
-        let input = format!("{}\n\n\n", index + 1);
+        let input = format!("{}\n\n\n\n\n", index + 1);
         let outcome = run(&mut Cursor::new(input), &mut Vec::new(), &[]).unwrap();
+        let agent = default_choice(tool, "agent").expect("an agent row");
         assert_eq!(
             outcome,
-            Outcome::Picks(vec![pick(tool, &table_model, &launch_effort)]),
+            Outcome::Picks(vec![
+                pick(tool, &table_model, &launch_effort),
+                pick_for(tool, "agent", &agent.model, &agent.effort),
+            ]),
             "{tool}"
         );
     }
@@ -322,25 +337,20 @@ fn the_plan_changes_only_the_picked_tools_and_lists_unsupported_ones() {
     assert_eq!(p.changes[0].tool, "claude");
     assert_eq!(
         p.changes[0].from, None,
-        "a saved role entry is not a flat choice, so there is no from"
+        "an unsupported value is not a from"
     );
     assert_eq!(p.changes[0].to.model, "claude-opus-5-5");
-    // AC-9: the write replaces the whole claude object, so both saved role entries are listed as
-    // replaced (their values are never quoted), and the claude entry is the flat pair alone.
-    assert_eq!(
-        p.replaced,
-        [
-            "launcher.models.claude.leader",
-            "launcher.models.claude.agent"
-        ]
-    );
+    // The write sets the picked role alone: the other role entry stays and nothing is split.
+    assert!(p.replaced.is_empty());
     assert_eq!(
         p.after["models"]["claude"],
-        json!({"model": "claude-opus-5-5", "effort": "low"})
+        json!({
+            "leader": {"model": "claude-opus-5-5", "effort": "low"},
+            "agent": {"model": "claude-sonnet-5-5", "effort": "high"}
+        })
     );
-    assert!(!format!("{:?}", p.replaced).contains(SECRET));
-    // The unsupported flat glm entry is not picked: it stays and is listed; the replaced claude
-    // role entries are not listed as unsupported.
+    // The unsupported flat glm entry is not picked: it stays and is listed; the overwritten
+    // claude leader is not listed as unsupported.
     assert_eq!(p.kept_unsupported, ["launcher.models.glm"]);
     assert_eq!(p.after["role_access"], json!("prompt"));
     assert_eq!(p.after["models"]["glm"], before["models"]["glm"]);
@@ -355,7 +365,11 @@ fn the_plan_changes_only_the_picked_tools_and_lists_unsupported_ones() {
     // claude role entry is not picked, so it stays listed.
     let glm = plan(&launcher, &[pick("glm", "zai/glm-5.3", "high")]).unwrap();
     assert_eq!(glm.kept_unsupported, ["launcher.models.claude.leader"]);
-    assert!(glm.replaced.is_empty(), "glm held no role entry");
+    assert_eq!(
+        glm.replaced,
+        ["launcher.models.glm"],
+        "the flat entry is split"
+    );
     assert_eq!(
         glm.changes[0].from, None,
         "an unsupported value is not a from"
@@ -396,14 +410,17 @@ fn a_pick_writes_only_its_own_tool() {
     let tools: Vec<&str> = p.changes.iter().map(|c| c.tool.as_str()).collect();
     assert_eq!(tools, ["glm"]);
     assert_eq!(
-        model_effort_settings::flat_choice(&p.after, "glm"),
+        model_effort_settings::saved_choice(&p.after, "glm", "leader"),
         Some(Choice {
             model: "zai/glm-5.3".into(),
             effort: "low".into()
         })
     );
     // Claude was not picked and keeps nothing saved, and omp stays untouched.
-    assert_eq!(model_effort_settings::flat_choice(&p.after, "claude"), None);
+    assert_eq!(
+        model_effort_settings::role_choice(&p.after, "claude", "leader"),
+        None
+    );
     assert_eq!(p.after.get("models").and_then(|m| m.get("omp")), None);
     assert!(plan(&Map::new(), &[pick("omp", "zai/glm-5.3", "low")]).is_err());
 }
@@ -495,7 +512,7 @@ fn apply_writes_through_the_digest_and_reads_back() {
     assert_eq!(after["launcher"]["models"], json!(applied.after["models"]));
     assert_eq!(
         after["launcher"]["models"]["glm"],
-        json!({"model": "zai/glm-5.3-flash", "effort": "max"})
+        json!({"leader": {"model": "zai/glm-5.3-flash", "effort": "max"}})
     );
     assert_eq!(
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -528,7 +545,7 @@ fn apply_writes_through_the_digest_and_reads_back() {
         ["launcher"]
     );
     assert_eq!(
-        created["launcher"]["models"]["claude"]["model"],
+        created["launcher"]["models"]["claude"]["leader"]["model"],
         json!("claude-opus-5-5")
     );
     assert_eq!(
@@ -669,7 +686,7 @@ fn the_apply_guards_hold_at_their_edges() {
     // Nothing to change writes nothing: the same pick again leaves odd formatting as it is, and
     // an empty pick list leaves an absent file (and its folder) absent.
     let home = tempfile::tempdir().unwrap();
-    let odd = r#"{ "z" : 1 ,"launcher":{"models":{"claude":{"model":"claude-sonnet-5-5","effort":"max"}}} }"#;
+    let odd = r#"{ "z" : 1 ,"launcher":{"models":{"claude":{"leader":{"model":"claude-sonnet-5-5","effort":"max"}}}} }"#;
     let path = launcher_file(home.path(), odd, 0o600);
     let preview = plan_file(&path, &picks).unwrap();
     apply(&path, &picks, &preview.digest).unwrap();
@@ -685,11 +702,11 @@ fn the_apply_guards_hold_at_their_edges() {
 fn an_overlong_answer_line_is_one_invalid_answer() {
     // The long line counts as one bad answer, its rest is dropped, and the next line is read.
     let long = "a".repeat(10_000);
-    let input = format!("{long}\n\n{}", "\n".repeat(2));
+    let input = format!("{long}\n\n{}", "\n".repeat(4));
     let mut out = Vec::new();
     let outcome = run(&mut Cursor::new(input), &mut out, &["claude"]).unwrap();
     assert!(
-        matches!(outcome, Outcome::Picks(ref p) if p.len() == 1),
+        matches!(outcome, Outcome::Picks(ref p) if p.len() == 2),
         "{outcome:?}"
     );
     assert!(!String::from_utf8(out).unwrap().contains("aaaa"));
@@ -710,8 +727,8 @@ fn the_answer_line_cap_is_exact_and_a_long_tail_never_leaks() {
             .matches("not one of the numbers")
             .count()
     };
-    let two_questions = "\n".repeat(2);
-    let one_pick = |outcome: &Outcome| matches!(outcome, Outcome::Picks(p) if p.len() == 1);
+    let two_questions = "\n".repeat(4);
+    let one_pick = |outcome: &Outcome| matches!(outcome, Outcome::Picks(p) if p.len() == 2);
 
     // 4096 content bytes are an ordinary line: the answer `1` is read.
     let line = format!("1{}\n", " ".repeat(4095));
@@ -792,14 +809,15 @@ fn a_saved_value_is_the_default_of_its_questions_and_enter_keeps_it() {
     let other = effort_question_with("claude", "claude-opus-5-5", Some(&saved)).unwrap();
     assert_eq!(other.options[other.defaults[0]].value, "medium");
 
-    // Enter at every question keeps the saved flat entry of claude and gives the table default to
-    // glm, which nobody saved; a saved role entry beside it is not a default of any question.
+    // Set again with Enter at every question: the flat entry of claude is the default of its
+    // leader questions only, a saved role entry is the default of its own, and a role nobody
+    // saved gets the role default.
     let launcher = object(json!({"models": {
         "claude": {"model": "claude-sonnet-5-5", "effort": "max"},
         "glm": {"leader": {"model": "zai/glm-5.3", "effort": "low"}}
     }}));
     let outcome = run_with(
-        &mut Cursor::new("1,2\n\n\n\n\n"),
+        &mut Cursor::new("2\n1,2\n\n\n\n\n\n\n\n\n"),
         &mut Vec::new(),
         &[],
         &launcher,
@@ -808,15 +826,14 @@ fn a_saved_value_is_the_default_of_its_questions_and_enter_keeps_it() {
     let Outcome::Picks(picks) = outcome else {
         panic!("picks expected");
     };
-    let claude = picks.iter().find(|p| p.tool == "claude").unwrap();
     assert_eq!(
-        (claude.model.as_str(), claude.effort.as_str()),
-        ("claude-sonnet-5-5", "max")
-    );
-    let glm = picks.iter().find(|p| p.tool == "glm").unwrap();
-    assert_eq!(
-        (glm.model.as_str(), glm.effort.as_str()),
-        ("zai/glm-5.4[1m]", "medium")
+        picks,
+        [
+            pick("claude", "claude-sonnet-5-5", "max"),
+            pick_for("claude", "agent", "claude-sonnet-5-5", "high"),
+            pick("glm", "zai/glm-5.3", "low"),
+            pick_for("glm", "agent", "zai/glm-5.3-flash", "max"),
+        ]
     );
 }
 
