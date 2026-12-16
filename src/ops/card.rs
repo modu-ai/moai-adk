@@ -1661,6 +1661,10 @@ enum Action {
         /// one line of 1..=500 characters).
         #[arg(long = "met")]
         met: Vec<String>,
+        /// Withdraw an open criterion with its reason, `N=REASON` (repeat for each; REASON names
+        /// a `USER-DECISION` note of the card by number; leader only, a proven-landed card only).
+        #[arg(long = "withdraw")]
+        withdraw: Vec<String>,
         /// A report file under `<HOME>/.moai/reports` or the project folder (research and audit
         /// cards only; a relative path is read from the project folder).
         #[arg(long)]
@@ -3064,6 +3068,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             card,
             head,
             met,
+            withdraw,
             evidence_report,
             evidence_note,
             generation,
@@ -3073,7 +3078,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         } => {
             // No session id is not a refusal: the call passes the gate only on an ended lease.
             let session = d::session_holder("finish", env).ok();
-            moai_cli::card::finish::finish(
+            let withdraw_pairs = moai_cli::card::finish::parse_withdraw(&withdraw)
+                .map_err(|why| format!("card finish refused: {why}"))?;
+            moai_cli::card::finish::finish_with_withdrawals(
                 &project,
                 &resolve_home(home)?,
                 &card,
@@ -3086,6 +3093,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     generation,
                     by: &by,
                 },
+                &withdraw_pairs,
             )
         }
         Action::Land {

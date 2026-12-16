@@ -2101,12 +2101,13 @@ struct FinishPlan {
     record_landing: bool,
 }
 
-/// The checks of [`finish`] that need no ledger: the shape of `by`, of each met option and of the
-/// evidence.
+/// The checks of [`finish`] that need no ledger: the shape of `by`, of each met option, of each
+/// withdraw entry and of the evidence.
 fn finish_input_checks(
     by: &str,
     met: &[(i64, String)],
     evidence: &FinishEvidence<'_>,
+    withdrawals: &[(i64, String)],
 ) -> Result<(), WorkflowError> {
     one_line("the by", by, MAX_AUTHOR_CHARS).map_err(WorkflowError::InvalidInput)?;
     for (n, (seq, text)) in met.iter().enumerate() {
@@ -2119,6 +2120,25 @@ fn finish_input_checks(
         if met[..n].iter().any(|(earlier, _)| earlier == seq) {
             return Err(WorkflowError::FinishRefused(format!(
                 "criterion {seq} is named twice by --met; each open criterion takes one"
+            )));
+        }
+    }
+    for (n, (seq, reason)) in withdrawals.iter().enumerate() {
+        if *seq < 1 {
+            return Err(WorkflowError::InvalidInput(
+                "a criterion number is 1 or more".into(),
+            ));
+        }
+        one_line("the reason", reason, MAX_LINE_CHARS).map_err(WorkflowError::InvalidInput)?;
+        if withdrawals[..n].iter().any(|(earlier, _)| earlier == seq) {
+            return Err(WorkflowError::FinishRefused(format!(
+                "criterion {seq} is named twice by --withdraw; each open criterion takes one"
+            )));
+        }
+        if met.iter().any(|(named, _)| named == seq) {
+            return Err(WorkflowError::FinishRefused(format!(
+                "criterion {seq} is named by both --met and --withdraw; each open criterion \
+                 takes one of the two"
             )));
         }
     }
@@ -2148,6 +2168,7 @@ fn finish_plan(
     met: &[(i64, String)],
     generation: Option<i64>,
     held: &[i64],
+    withdrawals: &[(i64, String)],
     now: i64,
 ) -> Result<Result<FinishPlan, WorkflowError>, LedgerError> {
     let refused = |why: String| Ok(Err(WorkflowError::FinishRefused(why)));
@@ -2210,6 +2231,19 @@ fn finish_plan(
             .map(|(seq, _)| seq)
             .collect()
     };
+    // A criterion the call withdraws must be open now (REQ-5 of
+    // SPEC-20261216-finish-withdraw-criteria): the close marks it withdrawn, and it counts out
+    // of the close's tally from here on.
+    if let Some((seq, _)) = withdrawals.iter().find(|(seq, _)| !open.contains(seq)) {
+        return refused(format!(
+            "criterion {seq} is not an open criterion of C-{card_id}; --withdraw names open \
+             criteria only"
+        ));
+    }
+    let open: Vec<i64> = open
+        .into_iter()
+        .filter(|seq| !withdrawals.iter().any(|(w, _)| w == seq))
+        .collect();
     if let Some((seq, _)) = met.iter().find(|(seq, _)| !open.contains(seq)) {
         return refused(format!(
             "criterion {seq} is not an open criterion of C-{card_id}; --met names open criteria only"
@@ -2227,6 +2261,16 @@ fn finish_plan(
             evidence,
             FinishEvidence::Landing { .. } | FinishEvidence::MergedPr
         );
+    // A call with --withdraw closes the card (REQ-5): a criterion left open is a refusal, so
+    // the withdrawal is never the half-applied record of a landing-only call.
+    if !withdrawals.is_empty() {
+        if let Some(seq) = uncovered.first() {
+            return refused(format!(
+                "criterion {seq} is an open criterion and no --met names it; --withdraw closes \
+                 the card, so every remaining open criterion takes one --met N=REF"
+            ));
+        }
+    }
     if landing_only {
         let holder = previous
             .as_ref()
@@ -2743,10 +2787,19 @@ pub fn record_land_started(
     from_tip: &str,
     verdict: Option<&serde_json::Value>,
 ) -> Result<bool, WorkflowError> {
-    finish_input_checks(by, met, evidence)?;
+    finish_input_checks(by, met, evidence, &[])?;
     w.with_write_tx(|tx, now| {
         let plan = finish_plan(
-            tx, card_id, session, by, evidence, met, generation, held, now,
+            tx,
+            card_id,
+            session,
+            by,
+            evidence,
+            met,
+            generation,
+            held,
+            &[],
+            now,
         )?;
         if let Err(e) = plan {
             return Ok(Err(e));
@@ -2820,12 +2873,21 @@ pub fn finish_preflight(
     generation: Option<i64>,
     held: &[i64],
 ) -> Result<(), WorkflowError> {
-    finish_input_checks(by, met, evidence)?;
+    finish_input_checks(by, met, evidence, &[])?;
     let now: i64 = conn
         .query_row("SELECT unixepoch()", [], |r| r.get(0))
         .map_err(LedgerError::from)?;
     finish_plan(
-        conn, card_id, session, by, evidence, met, generation, held, now,
+        conn,
+        card_id,
+        session,
+        by,
+        evidence,
+        met,
+        generation,
+        held,
+        &[],
+        now,
     )??;
     Ok(())
 }
@@ -2865,11 +2927,13 @@ pub fn finish(
     met: &[(i64, String)],
     generation: Option<i64>,
 ) -> Result<Finished, WorkflowError> {
-    finish_with_ancestry(w, card_id, session, by, evidence, met, generation, &[])
+    finish_with_ancestry(w, card_id, session, by, evidence, met, generation, &[], &[])
 }
 
 /// [`finish`], with the `(held head, later head)` pairs the caller proved with git: the later head
-/// contains the held one.
+/// contains the held one, and the `--withdraw N=REASON` entries the close applies
+/// (SPEC-20261216-finish-withdraw-criteria): each names an open criterion, which the close marks
+/// `withdrawn` with its reason, out of the close's tally, in the same transaction.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_with_ancestry(
     w: &mut WriteLedger,
@@ -2880,6 +2944,7 @@ pub fn finish_with_ancestry(
     met: &[(i64, String)],
     generation: Option<i64>,
     contains: &[(String, String)],
+    withdrawals: &[(i64, String)],
 ) -> Result<Finished, WorkflowError> {
     finish_writing(
         w,
@@ -2893,6 +2958,7 @@ pub fn finish_with_ancestry(
         false,
         &[],
         Some(contains),
+        withdrawals,
     )
 }
 
@@ -2929,7 +2995,18 @@ pub fn finish_naming(
     held: &[i64],
 ) -> Result<Finished, WorkflowError> {
     finish_writing(
-        w, card_id, session, by, evidence, met, generation, named, keep_open, held, None,
+        w,
+        card_id,
+        session,
+        by,
+        evidence,
+        met,
+        generation,
+        named,
+        keep_open,
+        held,
+        None,
+        &[],
     )
 }
 
@@ -2948,8 +3025,9 @@ fn finish_writing(
     keep_open: bool,
     held: &[i64],
     holds_contains: Option<&[(String, String)]>,
+    withdrawals: &[(i64, String)],
 ) -> Result<Finished, WorkflowError> {
-    finish_input_checks(by, met, evidence)?;
+    finish_input_checks(by, met, evidence, withdrawals)?;
     w.with_write_tx(|tx, now| {
         let FinishPlan {
             from,
@@ -2959,7 +3037,7 @@ fn finish_writing(
             landing_only,
             record_landing,
         } = match finish_plan(
-            tx, card_id, session, by, evidence, met, generation, held, now,
+            tx, card_id, session, by, evidence, met, generation, held, withdrawals, now,
         )? {
             Ok(plan) => plan,
             Err(e) => return Ok(Err(e)),
@@ -3038,6 +3116,18 @@ fn finish_writing(
                 events,
             }));
         }
+        // The criteria the call withdraws (SPEC-20261216-finish-withdraw-criteria REQ-5): marked
+        // withdrawn with the reason in the same close, keeping the evidence they had (the rule
+        // of [`set_criterion`]), so they count out of the close's tally. The hold check above
+        // read the ledger before this write, so a criterion a verdict holds refused the call
+        // before any write (REQ-7).
+        for (seq, reason) in withdrawals {
+            tx.execute(
+                "UPDATE card_ac SET status = 'withdrawn', withdrawn_reason = ?1, updated_at = ?2 \
+                 WHERE card_id = ?3 AND seq = ?4 AND status = 'open'",
+                params![reason, now, card_id, seq],
+            )?;
+        }
         for (seq, text) in met {
             tx.execute(
                 "UPDATE card_ac SET status = 'met', evidence_ref = ?1, withdrawn_reason = NULL, \
@@ -3072,22 +3162,22 @@ fn finish_writing(
                 params![now, card_id, held.generation],
             )?;
         }
-        reservation::add_event(
-            tx,
-            now,
-            actor,
-            card_id,
-            "card.finish",
-            &json!({
-                "from": from, "by": by, "session": session, "via": via,
-                "head": head, "tip": tip, "report": report, "note": note,
-                "met": met.iter().map(|(seq, text)| json!({"seq": seq, "evidence": text})).collect::<Vec<_>>(),
-                "previous": previous.as_ref().map(|p| json!({
-                    "holder": p.holder, "generation": p.generation, "lease_until": p.lease_until,
-                })),
-                "released": released, "closed_at": now,
-            }),
-        )?;
+        let mut payload = json!({
+            "from": from, "by": by, "session": session, "via": via,
+            "head": head, "tip": tip, "report": report, "note": note,
+            "met": met.iter().map(|(seq, text)| json!({"seq": seq, "evidence": text})).collect::<Vec<_>>(),
+            "previous": previous.as_ref().map(|p| json!({
+                "holder": p.holder, "generation": p.generation, "lease_until": p.lease_until,
+            })),
+            "released": released, "closed_at": now,
+        });
+        if !withdrawals.is_empty() {
+            payload["withdrawn"] = json!(withdrawals
+                .iter()
+                .map(|(seq, reason)| json!({"seq": seq, "reason": reason}))
+                .collect::<Vec<_>>());
+        }
+        reservation::add_event(tx, now, actor, card_id, "card.finish", &payload)?;
         events += 1;
         super::cleanup_outbox::record_request(tx, now, actor, card_id, "finish")?;
         Ok(Ok(Finished {
