@@ -18,7 +18,7 @@ use common::home::TempHome;
 use moai_cli::ledger::{self, WriteLedger};
 use moai_cli::ledger::{reservation, workflow};
 use moai_cli::scope;
-use prop::{run_property, MIN_CASES};
+use prop::run_property;
 use rusqlite::params;
 
 const PROJECT: &str = "prop";
@@ -35,6 +35,17 @@ const SCOPES: &[&str] = &[
 ];
 
 const SESSIONS: &[&str] = &["s0", "s1", "s2"];
+
+/// The case count of the interleave property. SPEC-20261119's 1000-case floor (`MIN_CASES`)
+/// stays for the other suites; user decision 340 lowers this one property after the Windows
+/// land gate ran its 1000 cases in 507.5 s, past the 480 s wall ceiling (run 49880533670;
+/// C-910's earlier Windows measurement of the same cases: 425.4 s — the two runs sit 19 %
+/// apart). 350 cases at the slower gate rate project 177.6 s on Windows, inside half the
+/// ceiling (240 s) with room for that spread; the Mac baseline of this change measured the
+/// 1000 cases at 5.83 s real / 3.96 s CPU (2026-12-17, load 33.8). The invariants, the seed
+/// replay (`PROP_SEED`·`PROP_ONLY`) and the per-case assertions are untouched; the coverage
+/// floors below keep their calibrated fractions of the case count.
+const INTERLEAVE_CASES: u64 = 350;
 
 struct World {
     /// Kept alive (never read again): the temporary HOME the ledger lives in.
@@ -189,7 +200,7 @@ struct Coverage {
 fn random_interleavings_keep_the_two_invariants() {
     let mut world = setup_world();
     let mut coverage = Coverage::default();
-    run_property("reservation interleave", MIN_CASES, |rng| {
+    run_property("reservation interleave", INTERLEAVE_CASES, |rng| {
         let cards = fresh_cards(&mut world.w);
         let scopes: Vec<Vec<String>> = cards
             .iter()
@@ -307,21 +318,24 @@ fn random_interleavings_keep_the_two_invariants() {
             }
         }
     });
-    // The driver must actually exercise the state machine (audit B1): the floors sit far
-    // below the observed counts of a healthy run. A `PROP_ONLY` replay runs one case on
+    // The driver must actually exercise the state machine (audit B1): each floor sits far
+    // below the observed count of a healthy run, as the same fraction of `INTERLEAVE_CASES`
+    // the first 1000-case run pinned (350 cases → 175, 17, 17, 17, 1, 7, 1, 175, 17, 35, 7),
+    // so the calibrated margins hold at any case count. A `PROP_ONLY` replay runs one case on
     // purpose, so the floors stand down for it (re-audit N7).
     if std::env::var("PROP_ONLY").is_err() {
-        assert!(coverage.reserve >= 500, "{coverage:?}");
-        assert!(coverage.renew >= 50, "{coverage:?}");
-        assert!(coverage.release >= 50, "{coverage:?}");
-        assert!(coverage.review >= 50, "{coverage:?}");
-        assert!(coverage.reopen >= 5, "{coverage:?}");
-        assert!(coverage.handoff >= 20, "{coverage:?}");
-        assert!(coverage.reclaim >= 5, "{coverage:?}");
-        assert!(coverage.aged >= 500, "{coverage:?}");
-        assert!(coverage.review_checks >= 50, "{coverage:?}");
-        assert!(coverage.live_pairs >= 100, "{coverage:?}");
-        assert!(coverage.overlap_pairs >= 20, "{coverage:?}");
+        let cases = u32::try_from(INTERLEAVE_CASES).expect("the case count fits u32");
+        assert!(coverage.reserve >= cases / 2, "{coverage:?}");
+        assert!(coverage.renew >= cases / 20, "{coverage:?}");
+        assert!(coverage.release >= cases / 20, "{coverage:?}");
+        assert!(coverage.review >= cases / 20, "{coverage:?}");
+        assert!(coverage.reopen >= cases / 200, "{coverage:?}");
+        assert!(coverage.handoff >= cases / 50, "{coverage:?}");
+        assert!(coverage.reclaim >= cases / 200, "{coverage:?}");
+        assert!(coverage.aged >= cases / 2, "{coverage:?}");
+        assert!(coverage.review_checks >= cases / 20, "{coverage:?}");
+        assert!(coverage.live_pairs >= cases / 10, "{coverage:?}");
+        assert!(coverage.overlap_pairs >= cases / 50, "{coverage:?}");
     }
 }
 
