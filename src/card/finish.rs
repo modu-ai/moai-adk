@@ -662,7 +662,7 @@ pub fn finish_with_withdrawals(
                          merged pull request link alone does not prove one",
                     ));
                 }
-                check_user_decision_notes(ledger.conn(), card_id, &withdraw)?;
+                check_user_decision_notes(ledger.conn(), card_id, withdraw)?;
             }
             // The SPEC the card names must pass what `card done` asks of it: read from the tip
             // git proved the landing against, because the checkout may not have moved to it yet.
@@ -736,7 +736,7 @@ pub fn finish_with_withdrawals(
         &met,
         req.generation,
         &contains,
-        &withdraw,
+        withdraw,
     )
     .map_err(|e| match e {
         WorkflowError::InvalidInput(why) => refused(why),
