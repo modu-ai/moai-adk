@@ -121,29 +121,6 @@ pub fn project_name(dir: &Path) -> String {
     project_names(dir).current
 }
 
-/// The leader's auto-compact window the project profile names, in tokens
-/// (SPEC-20261213-token-saving-rules REQ-1, REQ-7): `Ok(None)` when the profile has no
-/// `work_flow.leader_autocompact` or cannot be read at all (a profile problem never stops a
-/// launch); an error when the profile is read and that key holds a value outside the accepted
-/// forms.
-pub fn profile_leader_window(dir: &Path) -> Result<Option<u64>, String> {
-    let root = crate::identity::identity_in(dir, None)
-        .ok()
-        .and_then(|id| id["work_tree"].as_str().map(PathBuf::from))
-        .unwrap_or_else(|| dir.to_path_buf());
-    match crate::profile::read_profile(&root) {
-        Ok((profile, _)) => profile
-            .work_flow
-            .and_then(|w| w.leader_autocompact)
-            .map(|text| {
-                parse_window(&text).map_err(|why| format!("work_flow.leader_autocompact {why}"))
-            })
-            .transpose(),
-        Err(why) if why.contains("leader_autocompact") => Err(why),
-        Err(_) => Ok(None),
-    }
-}
-
 /// The project name in the two cuts: the one the launcher uses now and the one the earlier
 /// project-prefixed names (`<project name>-leader`, `<project name>-agent-<name>`) were cut with,
 /// which sessions started before SPEC-20261127-launcher-session-names still carry. One git
@@ -381,8 +358,6 @@ const AUTO_COMPACT_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 /// the context window of the model, which is 1M for the models a role launch runs.
 pub const WINDOW_MIN: u64 = 100_000;
 pub const WINDOW_MAX: u64 = 1_000_000;
-/// The window of a role launch that names none: 1M, what a launch had before this setting.
-pub const WINDOW_DEFAULT: u64 = WINDOW_MAX;
 
 /// The words that follow the option or the key name when a window is refused. The value that
 /// was read is never part of them.
