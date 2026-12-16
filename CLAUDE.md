@@ -113,7 +113,7 @@ This file is part of the RSI rule of Standing principles: a lesson whose cause i
 <!-- moai:managed:begin id=moai-workflow -->
 ## MoAI workflow (managed section)
 
-Project `moai-adk` · tools: Rust, Python · methods: TDD, characterization · hosts: claude.
+Project `moai-adk` · tools: Rust, TypeScript · methods: TDD, characterization · hosts: claude.
 Purpose: MoAI ADK v4: Rust online-first development kit with one common MoAI skill for Claude Code
 
 Confirm the approved SPEC and card scope, then proceed plan → implement → real verification → independent audit → report.
