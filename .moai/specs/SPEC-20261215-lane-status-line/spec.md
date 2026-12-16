@@ -86,4 +86,19 @@ NeXT `7c91c15ad0` 에서 읽은 근거예요. `src/card/orchestrate.rs` 는 호�
 
 ## Result
 
-아직 구현하지 않았어요.
+SYNC(moai-docs)가 2026-12-16에 채웠어요. 감사가 다시 확인해요. 근거는 base `7c91c15ad05d` 위 head `44f63584b684`(브랜치 `spec/lane-status-line-20261215`)이에요.
+
+바뀐 것: 새 읽기 전용 명령 `moai card status` — 등록된 레인과 `active`·`review` 카드마다 한 줄(카드·단계·경과·마지막 활동·대기 사유·다음 행동·기록된 CI 실행 링크), `--watch`(`--every <초>`, 기본 10초)는 단계·대기 사유·카드가 바뀔 때만 다시 찍어요. 원격 실행 기록(run record)은 `src/card/run_record.rs`가 쓰고 닫고, `ci-check`·`ci-check-os`·랜딩 게이트가 Writer·Tracked로 연결해요. 단계 판정은 heavy-slot 기록을 살아 있는 실행 근거로 사용해요(출력이 조용해도 `local_test`·`ci`). `src/gate.rs`의 card_floor_walk OFF 목록에 두 줄을 더했어요(`run_record.rs`, `status.rs`; 리더 결정 노트 15421). 문서는 docs-site `workflow/cards.md`와 ko·ja·zh 사본에 절 하나씩 더했어요.
+
+- AC-1: met — `cargo test --locked --offline --test card card_status_cli::stages` 4 passed, exit 0(SPEC verify 그대로 실행). 열한 단계 각각의 한 줄과 precedence, 읽지 못한 소스는 `unknown`과 소스 이름, exit 0
+- AC-2: met — `card_status_cli::liveness` 2 passed, exit 0(같은 방식). 조용한 살아 있는 슬롯 기록은 `local_test`, 죽음 증명이 다 있어야 `ended`, 하나라도 없으면 `unknown`, 장부 바이트 불변
+- AC-3: met — `card_status_cli::run_records` 2 passed, exit 0(같은 방식). 대역 GitHub에서 `ci-check`와 랜딩 게이트가 실행 기록을 쓰고 닫고, 못 쓰면 경고 한 번에 같은 결과
+- AC-4: met — `card_status_cli::watch` 3 passed, exit 0(같은 방식). 같은 상태를 두 번 읽으면 한 번만 찍고, 단계·대기 사유·카드가 바뀌면 다시 찍고, ACK 없는 배차를 줄에 보여요
+
+카드 세트 검사: `moai check affected --card 7c91c15ad05d..44f63584b684` result=PASS, 모든 단계 exit 0(diff_check·fmt·ops_rustfmt·ledger·clippy·windows_clippy·site·test, selection=card); 체크 결과 `target/check-affected-44f63584b684/summary.txt`.
+
+랜딩 판정 독립 근거(tier 2 리뷰어용, 리더 결정 노트 15421 요청): run record를 제품 코드에서 읽는 곳은 `src/card/status.rs` 289행이 유일해요. `src/card/ci_check.rs` 1052행·`src/card/ci_check_os.rs` 652행·`src/card/land/ci_gate.rs` 367행은 Writer·Tracked로 기록만 하고, `ci_gate.rs` 726행의 `read_all`은 `#[cfg(test)]`(475행) 안의 테스트예요. 랜딩 판정은 전송 답변에서 나오고 Tracked는 답을 그대로 돌려줘요(`src/card/run_record.rs` 258행에서 `answer` 반환). `status.rs`는 읽기 전용 명령이고 그것을 부르는 게이트는 없어요(`src/ops/card.rs`의 명령 분기만). 보안 리뷰 지점: Tracked가 게이트 전송 경로를 감싸지만 답변은 변경 없이 통과해요. OFF 이유 문구 보강과 `FloorClass::Gates` 선택은 리뷰어 몫이에요.
+
+실행 안 함: 전체 `cargo test`(카드 세트만), 실제 GitHub 원격 실행(테스트는 대역 전송). 환경 기록: check의 site 단계는 이 머신에서 nvm Node v24.22.1을 그 명령의 PATH 앞에 붙여 실행했어요(세션 기본 node는 v22.14.0이라 첫 실행은 site에서 실패 — 환경 문제지 코드 문제가 아니에요).
+
+남은 것: 같은 카드의 두 번째 SPEC `SPEC-20261215-lane-card-switch`(배차 정책·체크포인트·`/clear` 분기)는 승인만 받았고(노트 15324) 미착수예요 — 상태 표시 리뷰 뒤 별도 슬라이스로 진행해요(노트 15335).
