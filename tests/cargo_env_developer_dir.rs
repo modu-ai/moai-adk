@@ -26,8 +26,9 @@ fn a_cleared_child_environment_keeps_the_developer_dir() {
     let child = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = child.lines().collect();
     assert!(lines.contains(&"PATH=/usr/bin:/bin"), "{child}");
-    // `clean_env` also sets the process table switch (SPEC-20261122-test-process-table-default)
-    // and the landing gate switch (SPEC-20261213-land-single-gate).
+    // `clean_env` also sets the process table switch (SPEC-20261122-test-process-table-default),
+    // the landing gate switch (SPEC-20261213-land-single-gate) and the work-in-progress
+    // capacity switch (SPEC-20261215-capacity-wip-limit).
     let switch = format!(
         "{}={}",
         common::NO_PROCESS_TABLE.0,
@@ -36,13 +37,19 @@ fn a_cleared_child_environment_keeps_the_developer_dir() {
     assert!(lines.contains(&switch.as_str()), "{child}");
     let gate = format!("{}={}", common::NO_LAND_GATE.0, common::NO_LAND_GATE.1);
     assert!(lines.contains(&gate.as_str()), "{child}");
+    let capacity = format!(
+        "{}={}",
+        common::NO_WIP_CAPACITY.0,
+        common::NO_WIP_CAPACITY.1
+    );
+    assert!(lines.contains(&capacity.as_str()), "{child}");
     match std::env::var("DEVELOPER_DIR") {
         Ok(dir) if Path::new(&dir).is_dir() => {
             assert!(
                 lines.contains(&format!("DEVELOPER_DIR={dir}").as_str()),
                 "{child}"
             );
-            assert_eq!(lines.len(), 4, "nothing else survives the clear: {child}");
+            assert_eq!(lines.len(), 5, "nothing else survives the clear: {child}");
         }
         _ => assert!(!child.contains("DEVELOPER_DIR="), "{child}"),
     }

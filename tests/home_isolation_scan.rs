@@ -558,6 +558,7 @@ fn a_temp_home_child_sees_only_the_temp_home() {
                 "DEVELOPER_DIR",
                 common::PROCESS_TABLE_SWITCH,
                 common::LAND_GATE_SWITCH,
+                common::WIP_CAPACITY_SWITCH,
             ]
             .contains(*k)
         })

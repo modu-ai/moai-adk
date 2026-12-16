@@ -128,6 +128,15 @@ pub const NO_LAND_GATE: (&str, &str) = (LAND_GATE_SWITCH, "skip");
 #[allow(dead_code)] // only the tests that list a child's variables name it
 pub const LAND_GATE_SWITCH: &str = "MOAI_TEST_LAND_GATE";
 
+/// The debug-build test switch of SPEC-20261215-capacity-wip-limit: with `off` and no
+/// `MOAI_TEST_MACHINE`, the work-in-progress limit leaves the machine's load out, so a test that
+/// takes cards does not depend on the load of the machine it runs on. A release build never reads
+/// it.
+#[allow(dead_code)]
+pub const WIP_CAPACITY_SWITCH: &str = "MOAI_TEST_WIP_CAPACITY";
+#[allow(dead_code)]
+pub const NO_WIP_CAPACITY: (&str, &str) = (WIP_CAPACITY_SWITCH, "off");
+
 thread_local! {
     // libtest runs each test on a thread of its own, so the choice stays with one test.
     static REAL_TABLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -182,7 +191,7 @@ impl CleanEnv for std::process::Command {
         if let Some(dir) = std::env::var_os("DEVELOPER_DIR").filter(|d| Path::new(d).is_dir()) {
             self.env("DEVELOPER_DIR", dir);
         }
-        self.envs([process_table(), NO_LAND_GATE]);
+        self.envs([process_table(), NO_LAND_GATE, NO_WIP_CAPACITY]);
         // A Windows child with a cleared environment has no PATH, so its first git spawn
         // fails with "program not found" (card C-918); git's own children then need
         // SystemRoot for their Winsock/crypto start-up (the card C-910 lesson; the launcher

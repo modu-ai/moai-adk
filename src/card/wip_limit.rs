@@ -1,8 +1,11 @@
 //! The limit of cards in work and in review (SPEC-20261125-landing-moves-checkout REQ-1 to
 //! REQ-4, user decision 2026-11-24T21:52:39Z): the `active` and `review` cards may number at
 //! most `wip_limit` (profile key `work_flow.wip_limit`, default [`DEFAULT_PER_LANE`]) times the
-//! live registered lanes. Only a card whose reservation of the current generation has a lease that
-//! has not ended is counted (SPEC-20261125-wip-limit-live-leases, user decision 2026-11-25); the
+//! live registered lanes. With no profile number the limit is also capped by the
+//! machine's free cores (cores minus the 1-minute load, at least 1;
+//! SPEC-20261215-capacity-wip-limit), only for a new take or add: a card already open is never
+//! closed or blocked by a load spike. Only a card whose reservation of the current generation has
+//! a lease that has not ended is counted (SPEC-20261125-wip-limit-live-leases, user decision 2026-11-25); the
 //! others are listed apart in a refusal and in `card next`. A card whose live lease belongs to a
 //! session proven gone (the launcher exited, its `.live` file exists and is free, its registry
 //! lease ended) is not counted either and is listed apart as `holder ended`; a proof with any part
@@ -39,10 +42,51 @@ fn now_secs() -> i64 {
 /// The multiple per lane: the profile's `work_flow.wip_limit`, [`DEFAULT_PER_LANE`] when it names
 /// none or the profile cannot be read (a profile problem never stops a take).
 pub fn per_lane(project: &Path) -> u32 {
+    named_per_lane(project).unwrap_or(DEFAULT_PER_LANE)
+}
+
+/// The multiple the profile names, `None` when it names none or cannot be read.
+fn named_per_lane(project: &Path) -> Option<u32> {
     crate::profile::read_profile(project)
         .ok()
         .and_then(|(profile, _)| profile.work_flow.and_then(|w| w.wip_limit))
-        .unwrap_or(DEFAULT_PER_LANE)
+}
+
+/// The cards the machine can carry now (SPEC-20261215-capacity-wip-limit REQ-1): its logical
+/// cores minus its 1-minute load average, rounded down, at least 1. `None` when the load cannot
+/// be read (REQ-2), so the fixed limit stands.
+pub fn capacity(cores: u64, load1: Option<f64>) -> Option<usize> {
+    let load = load1.filter(|l| l.is_finite() && *l >= 0.0)?;
+    let free = (cores as f64 - load).floor();
+    Some(if free >= 1.0 { free as usize } else { 1 })
+}
+
+/// A debug build run by a test with `MOAI_TEST_WIP_CAPACITY=off` and no injected machine leaves the
+/// capacity out, so a test that takes cards does not depend on the load of the machine it runs
+/// on. A release build never reads the variable.
+#[cfg(debug_assertions)]
+fn capacity_off_for_tests() -> bool {
+    std::env::var_os("MOAI_TEST_MACHINE").is_none()
+        && std::env::var("MOAI_TEST_WIP_CAPACITY").is_ok_and(|v| v == "off")
+}
+
+#[cfg(not(debug_assertions))]
+fn capacity_off_for_tests() -> bool {
+    false
+}
+
+/// What the machine can carry, read when the limit is read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Machine {
+    pub cores: u64,
+    pub load1: Option<f64>,
+}
+
+impl Machine {
+    pub fn read() -> Machine {
+        let (cores, load1) = crate::heavy_slot::cores_and_load();
+        Machine { cores, load1 }
+    }
 }
 
 /// The live lanes of the session registry and what could not be read of it.
@@ -369,12 +413,18 @@ pub fn in_work(project: &Path, conn: &Connection) -> Result<Vec<InWork>, String>
 }
 
 /// The limit now: the numbers and whether the cards in work reach it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
     pub per_lane: u32,
     pub lanes: usize,
-    /// `per_lane` times `lanes`; 0 when the limit is off.
+    /// The limit: `fixed` capped by `capacity`; 0 when the limit is off.
     pub limit: usize,
+    /// `per_lane` times `lanes`: the limit before the capacity (SPEC-20261215-capacity-wip-limit).
+    pub fixed: usize,
+    /// The cards the machine can carry now; `None` when the profile names a number (REQ-3) or the
+    /// load could not be read (REQ-2).
+    pub capacity: Option<usize>,
+    pub machine: Machine,
     /// The cards counted: in work or in review with a live lease, a passed card in review left out.
     pub count: usize,
     pub cards: Vec<InWork>,
@@ -415,11 +465,20 @@ impl Reading {
                 entry
             })
             .collect();
-        json!({
+        let mut reading = json!({
             "per_lane": self.per_lane, "lanes": self.lanes, "limit": self.limit,
             "count": self.count, "at_limit": self.at_limit(), "not_counted": left_out,
             "registry_error": self.registry_error, "unreadable": self.unreadable,
-        })
+        });
+        // The capacity keys come only when a capacity was read, so the answer of a project with a
+        // named limit (and of every test that leaves the capacity out) keeps its bytes.
+        if let Some(capacity) = self.capacity {
+            reading["capacity"] = json!(capacity);
+            reading["fixed_limit"] = json!(self.fixed);
+            reading["cores"] = json!(self.machine.cores);
+            reading["load1"] = json!(self.machine.load1);
+        }
+        reading
     }
 }
 
@@ -430,13 +489,23 @@ pub fn read(project: &Path, conn: &Connection) -> Result<Reading, String> {
     let per_lane = per_lane(project);
     let found = live_lanes(project);
     let lanes = found.live;
+    let machine = Machine::read();
+    let fixed = (per_lane as usize).saturating_mul(lanes);
+    let capacity = if named_per_lane(project).is_some() || capacity_off_for_tests() {
+        None
+    } else {
+        capacity(machine.cores, machine.load1)
+    };
     let (cards, not_counted): (Vec<InWork>, Vec<InWork>) = in_work(project, conn)?
         .into_iter()
         .partition(|c| c.lease == Lease::Live && c.passed_head.is_none());
     Ok(Reading {
         per_lane,
         lanes,
-        limit: (per_lane as usize).saturating_mul(lanes),
+        limit: capacity.map_or(fixed, |c| c.min(fixed)),
+        fixed,
+        capacity,
+        machine,
         count: cards.len(),
         cards,
         not_counted,
@@ -486,14 +555,23 @@ pub fn refusal(project: &Path, conn: &Connection, action: &str) -> Result<Option
             reading.unreadable.join(", ")
         )
     };
+    let basis = match reading.capacity {
+        Some(c) if c < reading.fixed => format!(
+            "capacity {c} = {} cores - load {:.1}, below the fixed {} ({} per lane, {} lane(s))",
+            reading.machine.cores,
+            reading.machine.load1.unwrap_or(0.0),
+            reading.fixed,
+            reading.per_lane,
+            reading.lanes
+        ),
+        _ => format!("{} per lane, {} lane(s)", reading.per_lane, reading.lanes),
+    };
     Ok(Some(format!(
         "card conflict in wip_limit: card {action} refused: the work-in-progress limit is reached: \
-         {} cards are in work or in review and the limit is {} ({} per lane, {} lane(s)); help with \
+         {} cards are in work or in review and the limit is {} ({basis}); help with \
          a check or a landing first: {}{left_out}",
         reading.count,
         reading.limit,
-        reading.per_lane,
-        reading.lanes,
         waiting.join("; ")
     )))
 }
