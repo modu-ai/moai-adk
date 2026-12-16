@@ -155,7 +155,8 @@ fn release_render_needs_the_audit_tier() {
     let tier_at = args
         .iter()
         .position(|a| a.as_str() == "--audit-tier")
-        .unwrap();    args.drain(tier_at..=tier_at + 1);
+        .unwrap();
+    args.drain(tier_at..=tier_at + 1);
     let out = run(
         repo.path(),
         &args.iter().map(String::as_str).collect::<Vec<_>>(),
