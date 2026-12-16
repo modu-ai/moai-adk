@@ -1,5 +1,6 @@
 ---
 id: SPEC-20261213-ended-holder-cards
+branch: spec/ended-holder-cards-20261216
 title: "끝난 보유자가 잡은 카드를 종류별로 분류해 리더가 처리하기"
 status: approved
 revision: 1
