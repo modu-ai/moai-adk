@@ -363,8 +363,11 @@ pub const GROUPS: &[Group] = &[
 /// An example carries ` < file` exactly when its command reads standard input (pinned by
 /// `stdin_examples_match_the_commands_that_read_stdin`).
 pub const EXAMPLES: &[(&str, &[&str])] = &[
-    ("cc", &["cc", "cc --name lane-1"]),
-    ("glm", &["glm"]),
+    ("cc", &["cc", "cc --name lane-1", "cc -r"]),
+    (
+        "glm",
+        &["glm", "glm -a", "glm --key glm-2 -a"],
+    ),
     ("project-detect", &["project-detect ."]),
     ("project-plan", &["project-plan . < request.json", "project-apply --plan-digest <digest> --permission-reference <ref> . < plan.json"]),
     ("project-apply", &["project-apply --plan-digest <digest> --permission-reference <ref> . < plan.json"]),
@@ -527,13 +530,20 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         "key-set",
         &[
             "key-set glm < key.txt",
-            "key-set glm --prompt",
-            "key-set glm --name work --prompt",
+            "key-set glm --name glm-1 --prompt",
+            "key-set glm --name glm-2 --prompt",
         ],
     ),
-    ("key-status", &["key-status glm"]),
-    ("key-remove", &["key-remove glm"]),
-    ("key-use", &["key-use glm work", "key-use glm --clear"]),
+    ("key-status", &["key-status glm", "key-status glm --name glm-1"]),
+    ("key-remove", &["key-remove glm", "key-remove glm --name glm-2"]),
+    (
+        "key-use",
+        &[
+            "key-use glm work",
+            "key-use glm glm-1,glm-2",
+            "key-use glm --clear",
+        ],
+    ),
     ("key-which", &["key-which glm"]),
     ("key-list", &["key-list glm"]),
     ("key-helper", &["key-helper glm"]),
@@ -1104,7 +1114,10 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-set", "공급자 키를 금고에 저장"),
     ("key-status", "공급자 키를 보이지 않고 확인"),
     ("key-remove", "금고에서 공급자 키 지우기"),
-    ("key-use", "이 프로젝트가 쓸 이름 있는 glm 키 고르기"),
+    (
+        "key-use",
+        "이 프로젝트가 쓸 glm 키 이름 고르기(목록이면 실행마다 돌려 뽑음)",
+    ),
     ("key-which", "이 폴더에서 쓰일 glm 키 확인"),
     ("key-list", "저장한 glm 키 이름과 연결 프로젝트 보기"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
@@ -1906,23 +1919,28 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
     (
         "key-set",
         "공급자 키를 암호화해 금고에 저장해요: 지금 프로젝트용, `--shared` 면 모든 프로젝트용, \
-         `--name` 이면 이름 있는 glm 키예요. 값은 stdin 에서 읽고(argv 로는 받지 않음) 대화형 \
-         터미널이면 거절해요. 다만 `--prompt` 를 붙이면 터미널에서 화면에 보이지 않게 입력받아요. \
-         답에는 값이 절대 들어가지 않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` 변수, 이 \
-         프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목이에요.",
+         `--name` 이면 이름 있는 glm 키예요. 이름 있는 키는 여러 개 저장할 수 있고, 프로젝트가 \
+         쓸 키는 `moai key-use` 로 골라요(쉼표 목록이면 실행마다 돌려 뽑아요). 값은 stdin 에서 \
+         읽고(argv 로는 받지 않음) 대화형 터미널이면 거절해요. 다만 `--prompt` 를 붙이면 \
+         터미널에서 화면에 보이지 않게 입력받아요. 답에는 값이 절대 들어가지 않아요. 고르는 \
+         순서는 `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
+         항목이에요.",
     ),
     (
         "key-status",
         "공급자 항목(지금 프로젝트, `--shared`, 또는 `--name` 의 이름 있는 glm 키)이 있는지, \
-         안전한지, 복호화되는지 확인해요. 값·길이·지문은 절대 보이지 않아요. 고르는 순서는 \
+         안전한지, 복호화되는지 확인해요. 프로젝트에 목록이 묶여 있으면 이름 목록과 다음 \
+         차례를 보여 줘요. 값·길이·지문은 절대 보이지 않아요. 고르는 순서는 \
          `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
          항목이에요.",
     ),
     (
         "key-use",
         "이 프로젝트가 `moai key-set glm --name <name>` 으로 저장한 이름의 glm 키를 쓴다고 \
-         금고에 기록하거나, `--clear` 로 그 기록을 지워요. 기록은 이 컴퓨터에만 남고 키는 \
-         지우거나 바꾸지 않아요. 프로젝트의 worktree 는 같은 기록을 써요. 고르는 순서는 \
+         금고에 기록하거나, `--clear` 로 그 기록과 순환 기록을 함께 지워요. 이름을 쉼표로 \
+         나열하면(`moai key-use glm glm-1,glm-2`) 새 실행마다 목록의 다음 이름을 골라 돌려 \
+         쓰고, 돌아가는 세션의 키는 바뀌지 않아요. 기록은 이 컴퓨터에만 남고 키는 지우거나 \
+         바꾸지 않아요. 프로젝트의 worktree 는 같은 기록을 써요. 고르는 순서는 \
          `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
          항목이에요. 연결한 이름의 키가 없거나 읽을 수 없으면 실행이 멈춰요.",
     ),
@@ -2074,8 +2092,11 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "cc|glm",
         "key",
-        "이번 실행만 쓸 이름 있는 glm 키. 프로젝트에 묶은 목록과 상관없이 그 키로 시작하고, 묶은 \
-         목록의 차례는 그대로예요. 값은 볼트에서 읽고 어디에도 보이지 않아요",
+        "이번 실행이 쓸 이름 있는 glm 키. 프로젝트에 묶은 목록(`moai key-use glm \
+         glm-1,glm-2`)은 새 실행마다 다음 이름을 골라요 — 돌아가는 세션의 키는 바뀌지 \
+         않아요. `--key` 는 그 목록과 상관없이 이번 실행만 그 키로 시작하고 목록의 차례는 \
+         그대로 두어요. claude(cc)는 이 플래그를 거절해요. 값은 볼트에서 읽고 어디에도 \
+         보이지 않아요",
     ),
     (
         "install-inspect",
