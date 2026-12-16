@@ -3,6 +3,7 @@
 //! `audit-tier:` line first, and a refusal when the render would lose the tier or the
 //! candidate.
 
+use crate::common;
 use std::path::Path;
 use std::process::Command;
 
@@ -42,7 +43,7 @@ fn head(dir: &Path) -> String {
 }
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    let out = Command::new(env!("CARGO_BIN_EXE_moai"))
+    let out = Command::new(common::MOAI_BIN)
         .args(args)
         .current_dir(dir)
         .env("PATH", std::env::var("PATH").unwrap_or_default())

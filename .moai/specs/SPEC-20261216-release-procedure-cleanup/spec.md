@@ -50,7 +50,7 @@ later.md 정리(결정 298·301, 근거 target/leader/later-triage/part2.md·par
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261216-release-procedure-cleanup/spec.md`, `skills/moai/references/flows/landing-release.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/internal/leader-io.md`, `src/pr_link.rs`, `src/main.rs`, `src/release_audit_summary.rs`, `tests/release_pr_body_cli.rs`, `tests/card/release_audit_summary_cli.rs`
+- write: `.moai/specs/SPEC-20261216-release-procedure-cleanup/spec.md`, `skills/moai/references/flows/landing-release.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/internal/leader-io.md`, `src/pr_link.rs`, `src/main.rs`, `src/release_audit_summary.rs`, `tests/card/release_pr_body_cli.rs`, `tests/card/release_audit_summary_cli.rs`, `tests/card/main.rs`
 - shared through a line lease: `skills/moai/references/source-manifest.json`, `src/audit_gate.rs`(REQ-5가 gate 파일을 만질 때만)
 - read-only: `src/card/land/receipt.rs`, `src/card/land/check.rs`, `src/gate.rs`, `src/review_names.rs`, `tests/fixtures/help/*.txt`
 - forbidden: 감사 게이트의 tier 2 리뷰 규칙 변경, `docs/`(비공개), `.github/`
