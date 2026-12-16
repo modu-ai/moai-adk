@@ -570,9 +570,7 @@ pub(super) fn result_line_refusal(
     head: &str,
 ) -> Option<String> {
     let id = spec?;
-    if spec_doc::id_form(id).is_none() {
-        return None;
-    }
+    spec_doc::id_form(id)?;
     let path = format!("{}/{id}/spec.md", spec_doc::SPECS_DIR);
     let text = landed::show_at(project, head, &path).ok()??;
     let opts = spec_doc::Options {
