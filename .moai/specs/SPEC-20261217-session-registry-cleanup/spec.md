@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261217-session-registry-cleanup
 title: "세션·등록 정리 묶음: 리더 전용 finish, 리더 리스 자동 연장, assign 배정 풀이, 끝난 세션 이어받기, 범위 거절 글"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-17
+approval: {by: user, at: 2026-12-17, basis: "승인 (Recommended), 리더 노트 15578", digest: "sha256:0d0d47cf17b9fd0637e1e5b3dc1513b0f2a03d108976164643b5e9c6650fd310"}
 ---
 
 # 세션·등록 정리 묶음
@@ -83,7 +84,7 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 
 ## Interview
 
-- none: 승인 전이에요. 승인 선택에 Q1(이 SPEC 1판 승인)을 담아 물어요.
+- Q1: 이 SPEC 2판을 승인할까요? → A: 승인 (Recommended) (2026-12-17, 사용자. 리더 노트 15578).
 
 ## Decisions
 
