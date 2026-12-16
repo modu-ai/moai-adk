@@ -65,4 +65,8 @@ CLAUDE.md 관리 섹션의 프로젝트 줄이 `tools: Rust, TypeScript`로 바�
 
 ## Result
 
-아직 없음. 승인·구현 뒤 채워요.
+구현: CLAUDE.md 관리 섹션의 tools 줄 한 줄(`Rust, Python` → `Rust, TypeScript`, 커밋 b3893e423f). 마커 쌍과 다른 줄, `.moai/project.yaml`은 무변경이에요.
+
+확인: `cargo test --test repo_claude_md` 25 passed 0 failed(종료 0, heavy slot), `git diff --check` 깨끗. REQ-3는 전달 상태에서 선행조건이 거짓으로 충족돼요 — 관리 줄과 프로필이 일치해 불일치가 없고, tests/repo_claude_md.rs는 tools 줄을 단정하지 않아요(호스트와 마커 수만 검사).
+
+남은 것: 카드 체크(`moai check affected --card`)는 READY에서 돌려요.
