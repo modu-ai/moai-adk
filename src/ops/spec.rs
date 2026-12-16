@@ -31,6 +31,8 @@ enum Action {
     /// and revision 1 from the template built into this binary (`--minimal`: Intent,
     /// Requirements, Acceptance, Scope and Plan; otherwise also Non-goals, Risks and Decisions).
     /// Refused when that folder exists. Writes nothing else and prints the file's path.
+    ///
+    /// Examples:{n}  moai spec new login-fix --title fix-login --minimal --project .
     New {
         /// Lowercase letters and digits in words joined by `-`, at most 48 characters.
         slug: String,
@@ -60,6 +62,8 @@ enum Action {
     /// `approval_digest`. A new approval also covers the lines of the `## Decisions` section, so
     /// changing one needs a new approval, while `## Risks` and other uncovered parts need none.
     /// Records of the earlier digests keep their earlier coverage.
+    ///
+    /// Examples:{n}  moai spec check --all --project .
     Check {
         /// The SPEC id.
         #[arg(conflicts_with = "all", required_unless_present = "all")]
@@ -78,6 +82,8 @@ enum Action {
     ///
     /// Reads only. One row per SPEC folder, in name order: id, status, title, parent and the
     /// number of errors and warnings. A project without SPECs answers an empty list.
+    ///
+    /// Examples:{n}  moai spec list --project .
     List {
         /// The project folder.
         #[arg(long, default_value = ".")]
@@ -97,6 +103,8 @@ enum Action {
     /// the SPEC (`moai card spec`); they are personal and never written to the SPEC. Without a
     /// project profile or a ledger the list is empty and `ledger` says why; the SPEC is shown
     /// all the same.
+    ///
+    /// Examples:{n}  moai spec show SPEC-20261117-login-fix --project .
     Show {
         /// The SPEC id.
         id: String,
@@ -121,6 +129,8 @@ enum Action {
     /// user's own configuration, so the repository's hooks (`post-checkout`, `pre-push`) and
     /// `core.fsmonitor` run even without `--push`; git never asks for a password, but ssh may
     /// still ask for a key passphrase on the terminal.
+    ///
+    /// Examples:{n}  moai spec take SPEC-20261117-login-fix --card C-12 --project .
     Take {
         /// The SPEC id.
         id: String,
@@ -157,6 +167,8 @@ enum Action {
     /// as `card done` checks it; an ended lease is no refusal), and the status line becomes `completed`;
     /// nothing else in the file changes. Every refusal changes nothing. Commits and pushes
     /// nothing: the commit command is printed.
+    ///
+    /// Examples:{n}  moai spec close SPEC-20261117-login-fix --project .
     Close {
         /// The SPEC id.
         id: String,
@@ -199,6 +211,8 @@ enum Action {
     /// note is found through the card (the one given, else every card that names the SPEC), the
     /// working tree's digest is compared with the recorded one, and the approval block is
     /// inserted into the SPEC's frontmatter; a second apply changes nothing.
+    ///
+    /// Examples:{n}  moai spec approve SPEC-20261117-login-fix --apply{n}  moai spec approve SPEC-20261117-login-fix --card C-12 --head <head> --digest <digest> --decision <quote>
     Approve {
         /// The SPEC id.
         id: String,

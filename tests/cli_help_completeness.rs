@@ -26,22 +26,10 @@ use tempfile::TempDir;
 
 /// Words whose `--help` renders no `Examples:` section yet (the gap baseline of REQ-7). A
 /// slice that fills a word's examples removes its name here in the same commit; a new gap is
-/// added here and under the cap below. The list is the run's own count at the tip of
-/// 2026-12-16 (the card's investigation note quotes the same numbers): all of them are
-/// nested actions — the top-level commands are already complete (`every_command_has_examples`).
+/// added here and under the cap below. The non-card words of the 2026-12-16 count are filled
+/// and gone; what is left are the `card` words (C-1113's work) and `config models` — all of
+/// them nested actions, the top-level commands already complete (`every_command_has_examples`).
 static EXAMPLE_BASELINE: &[&str] = &[
-    "audit-slot done",
-    "audit-slot prep",
-    "build-number next",
-    "build-number show",
-    "bundle add",
-    "bundle body",
-    "bundle build",
-    "bundle check",
-    "bundle list",
-    "bundle ready",
-    "bundle remove",
-    "bundle verify",
     "card accept",
     "card add",
     "card adopt",
@@ -108,37 +96,7 @@ static EXAMPLE_BASELINE: &[&str] = &[
     "card verdict",
     "card wait",
     "card withdraw",
-    "check affected",
-    "check fast",
-    "check fix",
-    "check flaky",
     "config models",
-    "eval run",
-    "eval score",
-    "lane-run goal",
-    "lane-run prompt",
-    "lane-run set",
-    "lane-run show",
-    "leader brief",
-    "leader-run begin",
-    "leader-run end",
-    "leader-run status",
-    "skill-manifest check",
-    "skill-manifest write",
-    "spec approve",
-    "spec check",
-    "spec close",
-    "spec list",
-    "spec new",
-    "spec show",
-    "spec take",
-    "tdd done",
-    "tdd green",
-    "tdd red",
-    "tdd reopen",
-    "tdd status",
-    "worktree-slot ensure",
-    "worktree-slot plan",
 ];
 
 /// The most example gaps the baseline may hold: the count the investigation note quotes. The
@@ -146,14 +104,10 @@ static EXAMPLE_BASELINE: &[&str] = &[
 /// were added at the red join gate of 2026-12-16, in the same commit as this line.
 const EXAMPLE_BASELINE_CAP: usize = 109;
 
-/// (word, option) pairs whose option renders without description text yet. The three live
-/// under `lane-run` (the card's investigation note); a slice that describes them removes the
-/// pair here in the same commit.
-static OPTION_BASELINE: &[(&str, &str)] = &[
-    ("lane-run goal", "--card"),
-    ("lane-run prompt", "--lane"),
-    ("lane-run set", "--lane"),
-];
+/// (word, option) pairs whose option renders without description text yet. The three the
+/// card's investigation note named, all under `lane-run`, are described and gone; a new gap
+/// is added here and under the cap below.
+static OPTION_BASELINE: &[(&str, &str)] = &[];
 
 /// The most undescribed options the baseline may hold.
 const OPTION_BASELINE_CAP: usize = 3;

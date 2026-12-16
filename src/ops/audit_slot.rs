@@ -31,6 +31,8 @@ pub struct Args {
 #[derive(clap::Subcommand)]
 enum Action {
     /// Take an audit slot for a head and place a build in it.
+    ///
+    /// Examples:{n}  moai audit-slot prep auto --head <head> --holder agent-audit
     Prep {
         /// `audit-1`, `audit-2`, `audit-3`, or `auto` for the first slot without a live holder.
         slot: String,
@@ -51,6 +53,8 @@ enum Action {
         lease_secs: u64,
     },
     /// Leave an audit slot clean for the next audit and release it; `target/` stays.
+    ///
+    /// Examples:{n}  moai audit-slot done audit-1 --holder agent-audit
     Done {
         /// `audit-1`, `audit-2` or `audit-3`.
         slot: String,
