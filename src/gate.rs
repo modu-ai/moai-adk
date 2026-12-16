@@ -2340,6 +2340,10 @@ mod card_floor_walk {
         ),
         ("similar.rs", "finds similar cards; advice"),
         (
+            "size_cap.rs",
+            "counts changed lines and words a warning; never refuses",
+        ),
+        (
             "split.rs",
             "composes reclaim, withdraw and finish; their gates stay",
         ),

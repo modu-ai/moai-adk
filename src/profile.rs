@@ -466,6 +466,12 @@ pub struct WorkFlowSettings {
     /// the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_set_every: Option<u32>,
+    /// The most lines (added plus deleted) a card's range may change before `card submit` words a
+    /// size warning (SPEC-20261215-card-size-cap REQ-5, REQ-6): at least 1; no key means 300. As
+    /// with `full_set_every`, an installed moai older than this field refuses a profile that holds
+    /// the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card_size_cap: Option<u32>,
     /// Where a lane's card check runs (SPEC-20261210-card-check-actions REQ-7, D-5): one of
     /// [`CARD_CHECK_MODES`]; no key means `local`, the local `moai check affected --card`.
     /// As with `docs_gate`, an installed moai older than this field refuses a profile that
@@ -958,6 +964,12 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: sync_sources {why}; no values were logged"
             ));
+        }
+        if w.card_size_cap == Some(0) {
+            return Err(
+                "invalid work_flow setting: card_size_cap is at least 1; no values were logged"
+                    .into(),
+            );
         }
         if w.full_set_every == Some(0) {
             return Err(
@@ -2203,6 +2215,7 @@ mod tests {
                 sync_sources: None,
                 docs_gate: None,
                 full_set_every: None,
+                card_size_cap: None,
                 card_check: None,
                 land_gate: None,
                 guard: None,
@@ -2713,6 +2726,35 @@ mod tests {
     /// SPEC-20261212-land-gate-ci REQ-1, REQ-2: `land_gate` is `actions` or `local`, loads from a
     /// hand-edited file and is kept when the profile is written back; a profile without the key
     /// reads as no setting (the `actions` default) and another word is refused.
+    #[test]
+    fn card_size_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(profile.work_flow.unwrap().card_size_cap, None);
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT", "card_size_cap": 5}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        let w = profile.work_flow.unwrap();
+        assert_eq!(w.card_size_cap, Some(5));
+        assert_eq!(serde_json::to_value(&w).unwrap()["card_size_cap"], json!(5));
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT", "card_size_cap": 0}));
+        let why = read_profile(tmp.path())
+            .err()
+            .map(|e| e.to_string())
+            .expect("0 is refused");
+        assert!(why.contains("card_size_cap"), "{why}");
+    }
+
     #[test]
     fn land_gate_key_is_validated() {
         let tmp = tempfile::tempdir().unwrap();

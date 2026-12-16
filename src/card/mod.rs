@@ -65,6 +65,7 @@ pub mod review_brief;
 pub mod roles;
 pub mod self_pull;
 pub mod similar;
+pub mod size_cap;
 pub mod spec_link;
 pub mod split;
 pub mod stale;

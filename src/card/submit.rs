@@ -259,6 +259,9 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
         }
     }
     let mutants = read_mutants(req.mutants, tier).map_err(refuse)?;
+    // The size of the hand-in: advice only, never a refusal (SPEC-20261215-card-size-cap).
+    let size = super::size_cap::count(&worktree, &base, &head);
+    let size_cap = super::size_cap::cap(project);
     // ---- 3b. the stale and copy warnings: advisory, never a refusal --------------------------
     // The warnings compare commits, so the tip is resolved to its hash here: the branch name
     // compares unequal to every hash and made the stale_base warnings fire on a head whose
@@ -352,6 +355,8 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
         outside: &outside,
         mutants: &mutants,
         kept: &kept,
+        size: &size,
+        size_cap,
     });
     let noted = work::note(
         project,
@@ -383,6 +388,9 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     // The review is recorded even when the lease could not be held for the audit; the answer
     // says so (SPEC-20261125-review-lease-hold REQ-1) instead of dropping the warning.
     let mut warnings: Vec<Value> = stale.iter().map(|w| json!(w)).collect();
+    if let Some(w) = super::size_cap::warning(&size, size_cap) {
+        warnings.push(json!(w));
+    }
     if let Some(more) = moved.get("warnings").and_then(Value::as_array) {
         warnings.extend(more.iter().cloned());
     }
@@ -996,6 +1004,9 @@ struct NoteParts<'a> {
     mutants: &'a [String],
     /// The open criteria `--keep-open` named: each is listed as `open (kept)`.
     kept: &'a [i64],
+    /// The lines the range changes and the cap they are worded against (`size_cap`).
+    size: &'a Result<u64>,
+    size_cap: u32,
 }
 
 /// The READY note. The first line is the submission marker the receipt gate reads; the last is
@@ -1029,6 +1040,12 @@ fn ready_text(p: &NoteParts<'_>) -> String {
         })
         .collect();
     out.push_str(&format!("fast gates: {}\n", gates.join(" ")));
+    out.push_str(&super::size_cap::size_line(p.size, p.size_cap));
+    out.push('\n');
+    if let Some(w) = super::size_cap::warning(p.size, p.size_cap) {
+        out.push_str(&w);
+        out.push('\n');
+    }
     out.push_str("criteria:\n");
     // C-802: the copied evidence and reason are text the card already holds, recorded maybe
     // before the word list existed. The note screen checks the whole body, so the copy is
@@ -1101,6 +1118,57 @@ mod tests {
     /// The test seam for the long check is read by a debug build only: the line that reads
     /// `MOAI_TEST_SUBMIT_CHECK` stands under `cfg(debug_assertions)` and a release build takes
     /// `None`, so no program named by the environment is ever started by a release binary.
+    fn parts<'a>(size: &'a Result<u64>, cap: u32) -> NoteParts<'a> {
+        NoteParts {
+            card: "C-1",
+            head: "0123456789abcdef0123456789abcdef01234567",
+            base: "fedcba9876543210fedcba9876543210fedcba98",
+            branch: "b",
+            tier: 0,
+            summary: "s",
+            reused: true,
+            gates: &[],
+            receipt_dir: Path::new("r"),
+            criteria: &[],
+            outside: &[],
+            mutants: &[],
+            kept: &[],
+            size,
+            size_cap: cap,
+        }
+    }
+
+    /// SPEC-20261215-card-size-cap REQ-1, REQ-2: the note carries the count, or `not_run`.
+    #[test]
+    fn size_line() {
+        let ok = Ok(42);
+        let text = ready_text(&parts(&ok, 300));
+        assert!(text.contains("\nsize: 42 lines (cap 300)\n"), "{text}");
+        let bad = Err("git diff --numstat exit 128".to_string());
+        let text = ready_text(&parts(&bad, 300));
+        assert!(text.contains("\nsize: not_run (git diff"), "{text}");
+        assert!(!text.contains("size-warning:"), "{text}");
+    }
+
+    /// REQ-3, REQ-5: the warning starts one line above the cap and follows the profile's cap.
+    #[test]
+    fn size_warning_boundary() {
+        for (lines, cap, warned) in [
+            (300, 300, false),
+            (301, 300, true),
+            (5, 5, false),
+            (6, 5, true),
+        ] {
+            let size = Ok(lines);
+            let text = ready_text(&parts(&size, cap));
+            assert_eq!(
+                text.contains("\nsize-warning:"),
+                warned,
+                "{lines}/{cap}: {text}"
+            );
+        }
+    }
+
     #[test]
     fn the_check_program_seam_is_read_by_debug_builds_only() {
         let source = include_str!("../ops/card.rs");
