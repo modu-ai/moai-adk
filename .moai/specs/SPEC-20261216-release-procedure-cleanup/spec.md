@@ -4,6 +4,7 @@ title: "릴리스 절차 정리: latest 편집·미리보기 확인 규칙, PR �
 status: draft
 revision: 1
 created: 2026-12-16
+approval: {by: user, at: 2026-12-16, basis: "모두 승인 — 리더 채팅에서 2026-12-17 00:03~00:05 KST 사이에 접수한 세 SPEC(C-1060·C-1083·C-1061) 묶음 답변. C-1060은 리더가 제시한 권장안(승인, D-1 A, D-2 A)으로 읽음", digest: "sha256:16f7159d2565b95bcf0cd58385adf127f73fa0e2006a1ec2dd8e15dffe693ba6"}
 ---
 
 # 릴리스 절차 정리: latest 편집·미리보기 확인 규칙, PR 본문 렌더러, tier 0·1 수신증 증거, leader.md 여유
