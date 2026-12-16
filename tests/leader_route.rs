@@ -496,6 +496,23 @@ fn ended_holders_reference_closes_a_release_criterion_only_with_a_green_release_
     ended_has("A criterion that waits for a release is closed only with the id of a green release run whose head contains the card's landed head (`git merge-base --is-ancestor <landed head> <run head>` exits 0).");
 }
 
+/// SPEC-20261215-card-triage AC-7 (REQ-13, REQ-14): the first round of a day runs `card triage`,
+/// the user is asked once and only the picks are acted on; a failed or unread part is reported.
+#[test]
+fn the_round_step_triages_once_a_day_and_acts_only_on_picks() {
+    let t = raw(LEADER);
+    let line = t
+        .lines()
+        .find(|l| l.starts_with("2. **round**"))
+        .expect("the round step");
+    for needle in [
+        "Once a day, in its first round, run `moai card triage`, ask the user once about the whole list, and act only on the picks.",
+        "What fails or stays unread is reported, never acted on.",
+    ] {
+        assert!(line.contains(needle), "the round step lacks {needle}");
+    }
+}
+
 #[test]
 fn end_workflow_stays_within_its_byte_budget() {
     // C-712 raised the budget from 10240: the message-route paragraph it added to leader.md

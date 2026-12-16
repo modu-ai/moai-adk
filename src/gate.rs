@@ -2351,6 +2351,10 @@ mod card_floor_walk {
             "where a take gets its scope; the fence is the dispatch code",
         ),
         ("timeline.rs", "read-only timeline"),
+        (
+            "triage.rs",
+            "read-only proposals about unfinished cards; decides nothing that may land",
+        ),
         ("wait.rs", "waits for notes; writes nothing"),
         ("wip_limit.rs", "a work cap; loosening it lands nothing"),
     ];

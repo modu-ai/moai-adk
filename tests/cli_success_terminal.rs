@@ -2377,6 +2377,12 @@ static WALK: &[Row] = &[
         exit_zero: true,
     },
     Row {
+        word: "card triage",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
         word: "card query",
         tail: &[],
         want: Want::Human,
