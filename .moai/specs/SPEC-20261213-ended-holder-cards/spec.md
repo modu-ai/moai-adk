@@ -126,7 +126,7 @@ approval: {by: user, at: 2026-12-13, basis: "사용자 선택(리더 채팅 질�
 - AC-6: met — AC-1과 같은 실행(14/14).
 - AC-7: met — AC-1과 같은 실행(14/14).
 - AC-8: met — AC-1과 같은 실행(14/14).
-- AC-9: withdrawn — 레인 시작 경고(REQ-15, REQ-16)는 이 변경에 없어요. 바탕이 되는 앞선 작업이 랜딩되지 않았고 레인은 움직인 팁을 머지하지 않아서, 계획 6번대로 후속 작업으로 넘겨요(리더가 2026-12-13에 동의했고 그 작업을 만들어요). D-4는 그 후속 작업에 적용해요.
+- AC-9: met — 후속 카드가 레인 시작 경고를 전달했어요. `src/card/resume_pick.rs`의 `judge_kinds`는 증명된 끝난 보유자 가운데 `active_abandoned`와 `fail` 카드만 후보로 내놓고, `landed_open`·`pass_unlanded`·`awaiting_audit`·`needs_decision`은 리더의 종류라 내놓지 않아요. 통합 팁을 못 읽으면 UNKNOWN으로 후보를 남기고(REQ-16), 장부를 못 읽으면 `Err`예요(REQ-2). `tests/card/card_resume_pick.rs`에 테스트 7개(4개는 먼저 빨강 — 팁이 이미 가진 head의 review 카드가 `One`으로 내놓인 버그 재현, 나머지는 fail·팁 못 읽음·FAIL 있는 active를 고정)와 `tests/launcher_resume_cli.rs`의 `the_notice_counts_only_cards_a_lane_can_resume`(먼저 빨강 "5 ended holders" → 통과 "2 ended holders", 이어받을 수 있는 보유자만 이름으로)를 넣었어요. verify 두 명령은 최종 트리에서 그대로 통과: `card_resume_pick::` 11/11, `launcher_resume_cli` 38/38(heavy slot). 카드 체크는 Actions run 49790211277(head 97de5ebdf92b) `runner=actions-linux result=PASS`, targets=188 `selection=card card_rule=2`, 영수증 `target/check-affected-97de5ebdf92b/summary.txt`.
 - AC-10: met — `leader_route`, `lane_limit_resume_cli`, `source_manifest_facts`, `skill_generalization_scan`, `skill_references_scan` 63/63 통과.
 - AC-11: met — `cli_success_terminal` 16/16, `card_wip_limit::stats::` 10/10 통과.
 - AC-12: 여기에는 결과를 적지 않아요 — 제출하는 head의 카드 체크 결과는 카드 READY 노트에 적어요.
