@@ -17,6 +17,10 @@ later.md 정리(결정 298·301)에서 온 네 항목 묶음이에요. ① 언�
 
 `moai update`를 새로 돌리는 사람이 알아둘 것은 세 가지예요. 첫째, 홈에 `~/.claude/rules/moai-language.md`가 라우팅·플로우 파일과 함께 관리돼요 — 프로젝트의 `.moai/project.yaml` `language` 블록을 읽어라는 규칙이고, 사용자가 그 파일을 고치면 다음 update-plan이 conflict로 보고하고 쓰지 않아요(예: `rules/moai.md`와 같은 소유 규칙). 둘째, 정식 설치가 끝난 뒤 PATH의 `moai`가 방금 링크한 바이너리로 이어지지 않으면 스크립트가 두 경로를 이름하며 알려줘요 — `moai --version`이 예상과 다르게 나올 때의 원인이 바로 보여요. 셋째, 레인 워크트리처럼 기준 파일이 없는 곳에서도 프로필 갱신이 `detected` 키 때문에 막히지 않아요. 개념 소속: 04-B 호스트 갱신의 홈 파일 층(`update.rs`·`home_routing.rs`), 설치 스크립트의 보고, 프로필의 삼방 테이블(`profile.rs` `decide`), 생성 뒤처짐 표시(SPEC-20261201-harness-behind-notice).
 
+## Interview
+
+- Q1: 이 SPEC 1판(REQ-1~10·D-1~D-4)을 승인할까요? → A: 승인 (Recommended) — 리더 채팅 질문 2026-12-17, USER-DECISION 노트 15589(approval_digest sha256:1d66828a32f1b69c885ab25843ad9d4209671b09ff839dddf6f1906532cfff56).
+
 ## Non-goals
 
 - 홈 `~/.claude/CLAUDE.md`에 관리 구역을 여는 방법은 채택하지 않아요(D-1).
