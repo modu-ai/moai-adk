@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261217-release-rehearsal
 title: "릴리스 리허설과 p0 빠른 경로: 게시 없이 candidate 브랜치에서 릴리스 체크·빌드를 돌리고, 릴리스 차단 수정은 그 한 번을 랜딩 게이트로 인정"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-17
 branch: spec/release-rehearsal-20261217
+approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질문, 2026-12-17 20:58 KST): 승인 — 초안 그대로(리허설, 리허설 필수 대상, p0 빠른 경로, 잡 분리, macOS 슬롯 충돌 방지, CLAUDE.md·next-flow·landing-release 반영)", digest: "sha256:a7ae659d1c5e96d50059cb27b1079241a996b407c308085f91a168bdec0c5297"}
 ---
 
 # 릴리스 리허설과 p0 빠른 경로: 게시 없이 candidate 브랜치에서 릴리스 체크·빌드를 돌리고, 릴리스 차단 수정은 그 한 번을 랜딩 게이트로 인정
