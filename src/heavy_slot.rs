@@ -2367,6 +2367,12 @@ mod windows_tests {
     /// The env key that tells a child which slot folder to work in.
     const CHILD_DIR: &str = "MOAI_WIN_SLOT_DIR";
 
+    /// The full test path of [`slot_child_mode`]. `--exact` matches the whole path and nothing
+    /// shorter: a bare `slot_child_mode` runs no test at all and the child exits 0 having done
+    /// nothing, which is what failed the first Windows run of these tests (landing gate
+    /// 49983114832).
+    const CHILD_TEST: &str = "heavy_slot::windows_tests::slot_child_mode";
+
     /// Re-invokes this test binary for `role`: one exact test filter, so the child process
     /// runs only [`slot_child_mode`] and exits when its role is done. `extra` rides on the
     /// inherited environment.
@@ -2377,7 +2383,7 @@ mod windows_tests {
     ) -> std::process::Child {
         let exe = std::env::current_exe().unwrap();
         let mut cmd = Command::new(exe);
-        cmd.args(["slot_child_mode", "--exact", "--nocapture"])
+        cmd.args([CHILD_TEST, "--exact", "--nocapture"])
             .env(CHILD_ROLE, role)
             .env(CHILD_DIR, dir)
             .stdout(std::process::Stdio::null())
@@ -2386,6 +2392,15 @@ mod windows_tests {
             cmd.env(key, value);
         }
         cmd.spawn().unwrap()
+    }
+
+    /// The child filter names this module's test by its whole path: the path of this module
+    /// without the crate name, then `slot_child_mode`. A filter that names no test would make
+    /// every child a silent no-op that exits 0.
+    #[test]
+    fn the_child_filter_names_the_child_test_by_its_full_path() {
+        let (_crate_name, module) = module_path!().split_once("::").unwrap();
+        assert_eq!(CHILD_TEST, format!("{module}::slot_child_mode"));
     }
 
     /// The child roles: `hold` takes the slot and keeps it until the parent writes
