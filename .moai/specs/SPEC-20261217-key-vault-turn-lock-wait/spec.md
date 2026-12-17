@@ -98,3 +98,21 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | 고르지 않은 선택지: (a) `TURN_LOCK_WINDOW_MS`만 올리기, (b) 테스트를 결정적 시드나 느슨한 한도로 바꾸기 | (a)는 카드가 수정이 아니라고 했고 멈춘 락의 거절도 같이 늦춰요. (b)는 사용자가 승인한 테스트 모양을 약화해요(`docs/later.md` 2026-12-14 줄의 두 안 가운데 시간 한도 재기는 REQ-5의 숫자가 대신해요) | 해당 없음 |
 | D-3 | 채택: Windows에서 자기 락 삭제가 접근 거부면 대기 창 안에서 다시 지우고, 끝까지 안 되면 락을 남기고 pick을 돌려줘요(`src/key_vault.rs:1681`) | 사용자가 선택지 1과 2를 모두 고르기로 했어요(2026-12-17 13:19 KST, 리더 결정 노트). 같은 로그로 두 후보를 가릴 수 없어서 둘 다 고쳐요. 접근 거부만 기다려요: 다른 운영체제의 접근 거부는 진짜 권한 문제예요(앞선 SPEC의 D-1과 같은 이유) | 삭제 재시도 제거 |
 | D-4 | 한 실행이 기다리는 총 상한은 기존 `TURN_LOCK_STALE_MS`(10초)예요 | 새 상수를 만들지 않아요. 낡은 락 기준 이상은 기다릴 이유가 없어요 | 상수를 따로 두기 |
+
+## Result
+
+수정 head `dc890b80b540495566a7b2c580186a66d6d12cf9`예요(앞선 `a5b385f848`에 락 파일 정체를 생성시각과 수정시각 쌍으로 읽는 수정을 더했어요).
+
+- AC-1 (REQ-1): met · `turn_lock_wait_restarts_when_the_lock_file_changes` 통과: macOS 43/43, Windows 러너 3/3(1.391·1.372·1.406초). 앞선 head `a5b385f848`은 Windows에서 이 테스트가 3번 모두 실패했고(`lock files seen: 1`, NTFS 파일명 터널링이 생성시각을 이어받아 락 파일 교체를 같은 파일로 읽었어요) 정체를 쌍으로 바꿔 고쳤어요. 뮤턴트 M1·M1b(창 다시 시작 줄 삭제) exit 100.
+- AC-2 (REQ-3): met · `turn_lock_same_file_to_the_window_end_refuses` 통과(macOS 43/43, Windows 러너에서도 통과).
+- AC-3 (REQ-4): met · `turn_lock_wait_ends_at_the_ceiling_whatever_changes` 통과: macOS, Windows 러너 3/3(0.425·0.461·0.460초). 앞선 head에서는 Windows 3번 모두 실패(같은 원인)했어요. 뮤턴트 M2(상한 검사 제거) exit 100.
+- AC-4 (REQ-2): met · `turn_lock_unreadable_identity_keeps_the_fixed_window` 통과. 뮤턴트 M3·M3b(읽지 못한 정체를 새 파일로 취급) exit 100.
+- AC-5 (REQ-5): met · `turn_lock_refusal_reports_the_wait_and_the_files_seen` 통과. 뮤턴트 M4a(본 락 파일 수 제거)·M4b(기다린 ms 제거) exit 100. 사유에 키 이름이나 값은 없어요.
+- AC-6 (REQ-1, REQ-3): met · `cargo nextest run --offline --locked --lib -E 'test(key_vault::tests::)'` 43/43 통과, `--test key_rotation_cli --test key_vault_cli --test key_names_cli --test key_helper_cli --test launcher_key_vault` 68/68 통과(기존 단언 변경 없음). Windows 러너에서 `repeated_contention_never_refuses_a_launch` 3/3 통과(4.589·4.834·4.316초).
+- AC-7 (REQ-1): uncertain · 수정 전 head `8dbbf81eff`(16개 × 100회로 넓힌 커밋)를 Windows 러너에서 3번 돌렸는데 3번 모두 `result=PASS`였고 거절 줄은 한 번도 나오지 않았어요(run 49977030479 외 2건). 그래서 수정 전 실패를 이 방법으로 재현하지 못해 met으로 적지 않아요. 수정 전 실패 증거는 실제 랜딩 게이트의 두 실패예요: run 49934227634(round 0)와 run 49987836606(round 9, 7.758초, 라운드당 약 0.64초로 macOS의 약 0.12초보다 느려요, `held by another launch`). 최종 head(`dc890b80b5`) 위에 같은 16 × 100 프로브만 얹은 임시 커밋을 Windows 러너에서 3번 돌려 3번 모두 `result=PASS`(프로브 21.8·24.1·24.7초, 거절 0)였어요. 프로브 커밋은 제출에 넣지 않았어요.
+- AC-8 (REQ-1): 제출 노트(READY)에 카드 체크 요약(`selection=card`, `result=`)을 인용해요. 그 요약이 `result=PASS`가 아니면 이 줄을 고쳐요.
+- AC-9 (REQ-5): met · `cargo nextest run --offline --locked --test home_write_scan --test home_env_readers` 42/42 통과.
+- AC-10 (REQ-6): met · `turn_lock_removal_waits_out_a_denied_remove_on_windows` 통과(macOS, Windows 러너에서도 통과). 뮤턴트 M5(재시도 조건 제거) exit 100.
+- AC-11 (REQ-7): met · `turn_lock_removal_denied_to_the_window_end_keeps_the_pick`, `turn_lock_removal_tries_once_off_windows_and_on_other_errors` 통과. 뮤턴트 M6(Windows 아닌 분기에서도 재시도)·M7(삭제 실패를 pick 실패로 올림) exit 100.
+
+실행 방법: 뮤턴트는 `moai heavy-slot-acquire` 안에서 `cargo nextest run --offline --locked --lib -E <테스트>`를 15초 한도로 돌려 exit 100(빨강)만 인정했어요. Windows 증거는 `moai card ci-check <카드> --generation 1 --os win` 이에요.
