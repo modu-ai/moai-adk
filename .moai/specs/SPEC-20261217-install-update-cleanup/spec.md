@@ -4,6 +4,7 @@ title: "설치·업데이트 정리 묶음"
 status: draft
 revision: 1
 created: 2026-12-17
+approval: {by: user, at: 2026-12-17, basis: "승인 (Recommended) — 리더 채팅의 질문(2026-12-17, C-1064 SPEC 승인 질문)에서 사용자가 고른 답. 네 항목(REQ-1~10)과 D-1~D-4를 1판 그대로 구현해요.", digest: "sha256:1d66828a32f1b69c885ab25843ad9d4209671b09ff839dddf6f1906532cfff56"}
 ---
 
 # 설치·업데이트 정리 묶음
