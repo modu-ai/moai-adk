@@ -976,6 +976,7 @@ mod tests {
             scan_list: None,
             registry: None,
             added: Vec::new(),
+            hunk_literals: Default::default(),
             areas_text: None,
             allow_text: None,
             unreadable: Vec::new(),

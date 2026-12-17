@@ -664,3 +664,141 @@ fn landing_keeps_clippy_and_unit_tests_for_a_docs_only_range() {
         assert!(has_word(&steps, "test", "--lib"), "{extra:?}: {steps:?}");
     }
 }
+
+/// SPEC-20261217-check-tool-rules REQ-1, REQ-2: a changed source hunk's string literal that a
+/// test's own text pins joins the card set with a `pins:` reason naming the changed file; a
+/// change that adds no literal selects exactly what the other rules select, so the rule only
+/// ever adds.
+#[test]
+fn a_changed_wording_picks_the_test_that_pins_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git_ok(p, &["init", "-q", "-b", "main"]);
+    git_ok(p, &["config", "user.email", "t@example.invalid"]);
+    git_ok(p, &["config", "user.name", "t"]);
+    put(p, "notes.txt", "x\n");
+    put(p, "tests/areas.toml", AREAS);
+    put(p, "Cargo.toml", MANIFEST);
+    put(p, "src/lib.rs", "// lib\n");
+    put(
+        p,
+        "tests/wording_pin.rs",
+        "const SENTENCE: &str = \"the credential looks unusual here\";\n",
+    );
+    put(p, "src/claude.rs", "const OLD: &str = \"one short key\";\n");
+    put(
+        p,
+        "tests/other.rs",
+        "const OTHER: &str = \"unrelated wording entirely\";\n",
+    );
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "base"]);
+    let base = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    // The head changes the sentence the wording test pins.
+    put(
+        p,
+        "src/claude.rs",
+        "const SENTENCE: &str = \"the credential looks unusual here\";\n",
+    );
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "wording"]);
+    let wording_head = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    let out = Command::new(BIN)
+        .args([
+            "check",
+            "affected",
+            &format!("{base}..{wording_head}"),
+            "--list",
+            "--card",
+            "--dir",
+        ])
+        .arg(p)
+        .env_remove("MOAI_HOME")
+        .env_remove("CARGO_TARGET_DIR")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let v: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|_| panic!("{text} / {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(v["ok"], Value::Bool(true), "{v}");
+    let rust_targets: Vec<String> = v["result"]["rust_targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        rust_targets.contains(&"wording_pin".to_string()),
+        "the test that pins the new wording must join: {v}"
+    );
+    assert!(
+        !rust_targets.contains(&"other".to_string()),
+        "a test that pins nothing must stay out: {v}"
+    );
+    let reasons: Vec<String> = v["result"]["card_picks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["path"] == "src/claude.rs")
+        .flat_map(|p| {
+            p["by"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r.as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(
+        reasons.iter().any(|r| r == "pins:src/claude.rs"),
+        "the reason must name the changed file: {reasons:?}"
+    );
+    // REQ-2: the next change adds no string literal, so the wording test joins through no
+    // pins: reason and the unrelated test stays out.
+    put(p, "src/claude.rs", "// a comment only change\n");
+    git_ok(p, &["add", "-A"]);
+    git_ok(p, &["commit", "-q", "-m", "comment"]);
+    let comment_head = git(p, &["rev-parse", "HEAD"]).trim().to_string();
+    let out = Command::new(BIN)
+        .args([
+            "check",
+            "affected",
+            &format!("{wording_head}..{comment_head}"),
+            "--list",
+            "--card",
+            "--dir",
+        ])
+        .arg(p)
+        .env_remove("MOAI_HOME")
+        .env_remove("CARGO_TARGET_DIR")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let v: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|_| panic!("{text} / {}", String::from_utf8_lossy(&out.stderr)));
+    assert_eq!(v["ok"], Value::Bool(true), "{v}");
+    let rust_targets: Vec<String> = v["result"]["rust_targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        !rust_targets.contains(&"wording_pin".to_string()),
+        "no literal, no wording pick: {v}"
+    );
+    assert!(
+        v["result"]["card_picks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| !p["by"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r.as_str().unwrap().starts_with("pins:"))),
+        "no pick carries a pins: reason: {v}"
+    );
+}

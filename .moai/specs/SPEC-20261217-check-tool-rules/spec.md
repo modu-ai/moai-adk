@@ -55,7 +55,7 @@ later.md 정리(결정 298·301, 백업 줄 129·132·137·138·273)의 네 항�
 
 ## Scope
 
-- write: `.moai/specs/SPEC-20261217-check-tool-rules/spec.md`, `src/check_affected.rs`(항목 1·2와 안쪽 테스트), `src/heavy_slot.rs`(항목 3), `src/throwaway_repo.rs`(새, 항목 4), `src/ops/throwaway_repo.rs`(새, 항목 4), `tests/heavy_slot_cli.rs`, `tests/check_affected_selection.rs`, `tests/check_affected_selection_replay.rs`, `tests/card/throwaway_repo_cli.rs`(새), `tests/card/main.rs`(모듈 한 줄)
+- write: `.moai/specs/SPEC-20261217-check-tool-rules/spec.md`, `src/check_affected.rs`(항목 1·2와 안쪽 테스트), `src/heavy_slot.rs`(항목 3), `src/throwaway_repo.rs`(새, 항목 4), `src/ops/throwaway_repo.rs`(새, 항목 4), `tests/heavy_slot_cli.rs`, `tests/check_affected_selection.rs`, `tests/check_affected_selection_replay.rs`, `tests/card/throwaway_repo_cli.rs`(새), `tests/card/main.rs`(모듈 한 줄), `src/check_flaky.rs`와 `src/check_fast.rs`(선택 재유도 호출부 한 줄씩 — 리터럴을 facts에서 그대로 넘기게), `tests/fixtures/selection-samples/samples.tsv`(replay 표본 한 행)
 - shared through a line lease: `src/lib.rs`(항목 4 한 줄), `src/help.rs`(항목 4 두 곳), `tests/areas.toml`(새 이름 단어 규칙이 필요할 때만), `tests/fixtures/help/*.txt`(도움말 골든)
 - read-only: `src/session_current.rs`, `src/identity.rs`, `src/contract.rs`, `src/headless_run.rs`, `src/card/ci_check.rs`, `src/card/submit.rs`, `tests/common/`
 - forbidden: 훅·가드 파일(`src/hook*`, `src/hook_guards*`)의 판정 변경, 랜딩·게이트 경로(`src/card/land*`, `src/gate.rs`), `.github/`, 사용자 홈 아래의 설정·상태 데이터, CPU 대기 규칙과 메모리 압박 거절의 완화
