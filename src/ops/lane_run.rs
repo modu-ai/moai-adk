@@ -25,26 +25,35 @@ pub struct Args {
 #[derive(clap::Subcommand)]
 enum Action {
     /// The saved pick, the pick in force and the facts behind it.
+    ///
+    /// Examples:{n}  moai lane-run show --project .{n}  moai lane-run show --lane <lane> --project .
     Show {
         /// A lane name, as `session-register` gave it.
         #[arg(long)]
         lane: Option<String>,
     },
     /// Save `nonstop` or `single` for the project, or for one lane with `--lane`.
+    ///
+    /// Examples:{n}  moai lane-run set nonstop --project .{n}  moai lane-run set single --lane <lane> --project .
     Set {
         value: String,
+        /// The lane to save the pick for; without it the project's default pick is saved.
         #[arg(long)]
         lane: Option<String>,
     },
     /// The loop text for a lane whose pick in force is `nonstop`; none for `single`.
+    ///
+    /// Examples:{n}  moai lane-run prompt --lane <lane> --project .
     Prompt {
+        /// The lane to print the loop text for, as `session-register` gave it.
         #[arg(long)]
         lane: String,
     },
     /// A `/goal` condition for one card, with a turn limit.
     ///
-    /// Example: moai lane-run goal --card <card>
+    /// Examples:{n}  moai lane-run goal --card <card>
     Goal {
+        /// The card the goal condition is for.
         #[arg(long)]
         card: String,
         #[arg(long, default_value_t = DEFAULT_TURNS)]

@@ -40,6 +40,8 @@ pub struct Args {
 #[derive(clap::Subcommand)]
 enum Action {
     /// Write the set's prompt files under the output folder.
+    ///
+    /// Examples:{n}  moai eval run audit --out target/eval-audit-prompts
     Run {
         /// The evaluation set: `audit` or `style`.
         set: Set,
@@ -48,6 +50,8 @@ enum Action {
         out: Option<PathBuf>,
     },
     /// Score a findings file of the set and print the report.
+    ///
+    /// Examples:{n}  moai eval score audit --findings findings.json
     Score {
         /// The evaluation set: `audit` or `style`.
         set: Set,

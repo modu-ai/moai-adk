@@ -111,6 +111,8 @@ enum Action {
     /// the way its host does (`npm ci`, `npm run build` in `docs-site/`, the Node major that
     /// `docs-site/package.json` `engines.node` requires, 24 without one). A missing Node or one of
     /// another major fails the step with the reason in its log; it never reads as `not_run`.
+    ///
+    /// Examples:{n}  moai check affected main..HEAD --list{n}  moai check affected --card main..HEAD
     Affected {
         /// The range, `<base>..<head>`.
         range: String,
@@ -179,6 +181,8 @@ enum Action {
     /// runs under one heavy slot. The step logs go under `<build folder>/check-fast-<head>` (or
     /// `--out`); no `summary.txt` is written, because only `check affected` writes the check result
     /// of a READY note.
+    ///
+    /// Examples:{n}  moai check fast main..HEAD
     Fast {
         /// The range, `<base>..<head>`.
         range: String,
@@ -221,6 +225,8 @@ enum Action {
     /// print, `nothing_to_do` is `true` when it wrote nothing and nothing is left, and `FAIL`
     /// exits 1. The range is `<base>..<head>` and the checkout must be at the head with no
     /// modified tracked file; commit what it wrote and run it again on the new head.
+    ///
+    /// Examples:{n}  moai check fix main..HEAD
     Fix {
         /// The range, `<base>..<head>`.
         range: String,
@@ -240,6 +246,8 @@ enum Action {
     /// and in the new ledger (one line per run). The answer lists each name with its count; a name
     /// seen twice has `status` `fix`: fix that test. An unreadable ledger answers an error and no
     /// counts.
+    ///
+    /// Examples:{n}  moai check flaky
     Flaky {
         /// The repository (default: the current folder).
         #[arg(long, default_value = ".")]

@@ -39,6 +39,8 @@ enum Action {
     /// `<tip>..<head>`, whether the head is present here and on `origin`, and the tip's SHA and
     /// commit time. A card whose newest hand-back note does not read is listed under `unreadable`
     /// and gives no head. Never fetches.
+    ///
+    /// Examples:{n}  moai bundle ready --project .
     Ready {
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
@@ -74,6 +76,8 @@ enum Action {
     /// (`mutant_line_missing`, also when no note names the head), a line that fits neither form
     /// (`mutant_line_unreadable`) and a mutant the test passed on (`mutant_survived`). Never
     /// fetches.
+    ///
+    /// Examples:{n}  moai bundle check C-1 C-2 --project .
     Check {
         /// `C-<n>` or `C-<n>=<40 hex>`, in the order they would be merged.
         #[arg(required = true)]
@@ -104,6 +108,8 @@ enum Action {
     /// the branch's SHA, `## Self-Audit` and `## Result`. A fact with no record, or any finding of
     /// `check` for a head, refuses the whole body and names every one; the body must pass the
     /// Self-Audit checker.
+    ///
+    /// Examples:{n}  moai bundle body C-1 --branch next-flow/bundle-20261217-1 --run run.json --out pr-body.md
     Body {
         /// `C-<n>` or `C-<n>=<40 hex>`: the heads the branch was built from.
         #[arg(required = true)]
@@ -142,6 +148,8 @@ enum Action {
     /// files, and `rebuild` is the command that builds again without it (a new branch: an
     /// existing branch or worktree is never moved or deleted). Heads already in the tip or in the
     /// branch are skipped and named. Never fetches, pushes or opens a pull request.
+    ///
+    /// Examples:{n}  moai bundle build C-1 C-2 --project .
     Build {
         /// `C-<n>` or `C-<n>=<40 hex>`, in the order they are merged.
         #[arg(required = true)]
@@ -180,6 +188,8 @@ enum Action {
     /// uncommitted changes to tracked files, a head is in neither the tip nor the branch, the
     /// folder exists, or `--self-audit` is not a JSON object. Never fetches, pushes or opens a
     /// pull request.
+    ///
+    /// Examples:{n}  moai bundle verify C-1 --branch next-flow/bundle-20261217-1 --self-audit self-audit.json
     Verify {
         /// `C-<n>` or `C-<n>=<40 hex>`: the heads the branch was built from.
         #[arg(required = true)]
@@ -228,6 +238,8 @@ enum Action {
     },
     /// Writes the user HOME. Install an opt-in pack's entries into the user folders and record
     /// the selection in the user-assets manifest (the Go output contract rides in `result.text`)
+    ///
+    /// Examples:{n}  moai bundle add <pack>
     Add {
         /// The pack name (the valid names: `bundle list`).
         name: String,
@@ -235,12 +247,16 @@ enum Action {
     /// Writes the user HOME. Remove a pack's entries; entries shared with the base set or
     /// another selection survive, and a declared dependency of a preserved asset is deferred
     /// (the Go output contract rides in `result.text`)
+    ///
+    /// Examples:{n}  moai bundle remove <pack>
     Remove {
         /// The pack name (the valid names: `bundle list`).
         name: String,
     },
     /// Reads only. List the opt-in packs with their skill and agent counts (the Go output
     /// contract rides in `result.text`)
+    ///
+    /// Examples:{n}  moai bundle list
     List,
 }
 
