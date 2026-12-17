@@ -2375,23 +2375,35 @@ mod windows_tests {
 
     /// Re-invokes this test binary for `role`: one exact test filter, so the child process
     /// runs only [`slot_child_mode`] and exits when its role is done. `extra` rides on the
-    /// inherited environment.
+    /// inherited environment, except `GITHUB_ACTIONS`: on the landing gate's runner it is
+    /// `true`, and `hold_ordered` then seats the caller with no slot at all (the CI stand-in,
+    /// card C-1016), so a child that kept it would never lock or inherit anything — which
+    /// failed the second Windows run of these tests (landing gate 50073535417). The child's
+    /// stderr goes to `<role>.err` in `dir`; [`child_said`] reads it for a failure message.
     fn spawn_child(
         role: &str,
         dir: &Path,
         extra: &[(&str, &std::ffi::OsStr)],
     ) -> std::process::Child {
         let exe = std::env::current_exe().unwrap();
+        let err = std::fs::File::create(dir.join(format!("{role}.err"))).unwrap();
         let mut cmd = Command::new(exe);
         cmd.args([CHILD_TEST, "--exact", "--nocapture"])
             .env(CHILD_ROLE, role)
             .env(CHILD_DIR, dir)
+            .env_remove("GITHUB_ACTIONS")
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+            .stderr(err);
         for (key, value) in extra {
             cmd.env(key, value);
         }
         cmd.spawn().unwrap()
+    }
+
+    /// What the `role` child wrote to its stderr, for the failure message of its parent test.
+    fn child_said(dir: &Path, role: &str) -> String {
+        std::fs::read_to_string(dir.join(format!("{role}.err")))
+            .unwrap_or_else(|e| format!("(no stderr file: {e})"))
     }
 
     /// The child filter names this module's test by its whole path: the path of this module
@@ -2463,7 +2475,8 @@ mod windows_tests {
         while !is_held(&slot) {
             assert!(
                 began.elapsed() < Duration::from_secs(10),
-                "the hold child never took the slot"
+                "the hold child never took the slot; it said: {}",
+                child_said(dir.path(), "hold")
             );
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -2475,7 +2488,8 @@ mod windows_tests {
         while !dir.path().join("started.txt").is_file() {
             assert!(
                 began.elapsed() < Duration::from_secs(30),
-                "the waiting child never started"
+                "the waiting child never started; it said: {}",
+                child_said(dir.path(), "run")
             );
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -2483,8 +2497,18 @@ mod windows_tests {
         std::fs::write(dir.path().join("release.txt"), "release").unwrap();
         let held = first.wait().unwrap();
         let waiter = second.wait().unwrap();
-        assert_eq!(held.code(), Some(0), "the hold child failed");
-        assert_eq!(waiter.code(), Some(0), "the waiting child failed");
+        assert_eq!(
+            held.code(),
+            Some(0),
+            "the hold child failed; it said: {}",
+            child_said(dir.path(), "hold")
+        );
+        assert_eq!(
+            waiter.code(),
+            Some(0),
+            "the waiting child failed; it said: {}",
+            child_said(dir.path(), "run")
+        );
         let said = std::fs::read_to_string(dir.path().join("waited.txt"))
             .expect("the waiter never saved what it announced");
         assert!(
@@ -2514,10 +2538,16 @@ mod windows_tests {
         file.try_lock().unwrap();
         let mut child = spawn_child("inherit", dir.path(), &[(SLOT_FD_ENV, slot.as_os_str())]);
         let code = child.wait().unwrap();
-        assert_eq!(code.code(), Some(0), "the inheriting child failed");
+        assert_eq!(
+            code.code(),
+            Some(0),
+            "the inheriting child failed; it said: {}",
+            child_said(dir.path(), "inherit")
+        );
         assert!(
             dir.path().join("inherited.txt").is_file(),
-            "the child did not inherit the slot"
+            "the child did not inherit the slot; it said: {}",
+            child_said(dir.path(), "inherit")
         );
         drop(file);
     }
