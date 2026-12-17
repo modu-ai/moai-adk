@@ -215,7 +215,33 @@ impl World {
         self.finish_as(S_LEAD, card, extra)
     }
 
+    /// `session-register --name leader --mode leader` as `session`: `card finish --by leader`
+    /// is accepted only from the session of the registry's live leader entry
+    /// (SPEC-20261217-session-registry-cleanup REQ-1).
+    fn register_leader_as(&self, session: &str) {
+        let mut cmd = self.home.command(&[
+            "session-register",
+            self.p.as_str(),
+            "--name",
+            "leader",
+            "--mode",
+            "leader",
+        ]);
+        cmd.env("LC_ALL", "C")
+            .env(SESSION_VAR, session)
+            .stdin(Stdio::null());
+        let out = cmd.output().expect("run moai");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     fn finish_as(&self, session: &str, card: &str, extra: &[&str]) -> Output {
+        self.register_leader_as(session);
         let mut all = vec!["finish", card];
         all.extend_from_slice(extra);
         all.extend_from_slice(&["--by", "leader"]);

@@ -16,6 +16,9 @@ use std::process::{Command, Output, Stdio};
 const SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
 const S_A: &str = "aaaaaaaa-0000-4000-8000-00000000000a";
 const S_B: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
+/// The leader session: `card finish --by leader` is accepted only from the session of the
+/// registry's live leader entry (SPEC-20261217-session-registry-cleanup REQ-1).
+const S_LEAD: &str = "dddddddd-0000-4000-8000-00000000000d";
 const WORKTREE_KEY: &str = "0123456789ab";
 
 fn profile() -> Vec<u8> {
@@ -164,6 +167,30 @@ impl World {
 
     fn card(&self, session: Option<&str>, args: &[&str]) -> Output {
         self.card_in(session, None, args)
+    }
+
+    /// `session-register --name leader --mode leader` as the leader session, so a `card finish
+    /// --by leader` of `S_LEAD` passes the leader gate.
+    fn register_leader(&self) {
+        let mut cmd: Command = self.home.command(&[
+            "session-register",
+            self.p.as_str(),
+            "--name",
+            "leader",
+            "--mode",
+            "leader",
+        ]);
+        cmd.env("MOAI_GIT_BIN", common::git::git_executable());
+        cmd.env(SESSION_VAR, S_LEAD);
+        cmd.stdin(Stdio::null());
+        let out = cmd.output().expect("run moai");
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     /// A `ready` task card with one criterion.
@@ -665,8 +692,9 @@ fn a_released_card_closes_when_its_criterion_is_measured_met() {
     let mut w = World::new();
     let card = w.released_review_card("c953close");
     assert_eq!(w.held_reservations_of(&card), 0);
+    w.register_leader();
     let finished = result(&w.card(
-        Some(S_A),
+        Some(S_LEAD),
         &[
             "finish",
             &card,

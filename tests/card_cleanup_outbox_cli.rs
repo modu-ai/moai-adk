@@ -209,6 +209,31 @@ impl World {
         self.run(session, &all)
     }
 
+    /// `session-register --name leader --mode leader` as `S_A`: `card finish --by leader` is
+    /// accepted only from the session of the registry's live leader entry
+    /// (SPEC-20261217-session-registry-cleanup REQ-1), and a finish inside the holder's lease
+    /// needs the holder's own session, so the holder is also the registered leader here.
+    fn register_leader(&self) {
+        let out = self.run(
+            Some(S_A),
+            &[
+                "session-register",
+                self.p.as_str(),
+                "--name",
+                "leader",
+                "--mode",
+                "leader",
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// A folder of the fixture, outside the project.
     fn outside(&self, name: &str) -> PathBuf {
         fs::canonicalize(self.dir.path()).unwrap().join(name)
@@ -395,9 +420,10 @@ impl World {
         result(&self.card(None, &args))
     }
 
-    /// `card finish` as the holder, on the card's change.
+    /// `card finish` as the holder, who is also the registered leader, on the card's change.
     fn finish(&self, card: &str) -> Value {
         self.pass_of_code(card, &self.head);
+        self.register_leader();
         result(&self.card(
             Some(S_A),
             &[
@@ -600,6 +626,7 @@ fn ac1_a_refusal_and_a_landing_that_leaves_the_card_open_write_no_request() {
     assert_eq!(w.events(&card, "cleanup.requested"), 0);
 
     // A finish that names no met option for either open criterion records the landing only.
+    w.register_leader();
     let out = w.card(
         Some(S_A),
         &[
@@ -1864,6 +1891,7 @@ fn fu2_a_killed_executor_leaves_its_lease_and_the_next_attempt_names_it() {
     );
     let card = w.card_in("apps/a/", &wt, Some("lane/kill"), &["one"]);
     w.pass_of_code(&card, &w.head);
+    w.register_leader();
     let mut child = w.spawn_card(
         S_A,
         &[
@@ -1962,6 +1990,7 @@ fn fu1_a_real_executor_whose_lease_ends_under_it_answers_what_it_deleted() {
     );
     let card = w.card_in("apps/h/", &wt, Some("lane/handover"), &["one"]);
     w.pass_of_code(&card, &w.head);
+    w.register_leader();
     let child = w.spawn_card_piped(
         S_A,
         &[
