@@ -1,11 +1,10 @@
 ---
 id: SPEC-20261217-release-rehearsal
 title: "릴리스 리허설과 p0 빠른 경로: 게시 없이 candidate 브랜치에서 릴리스 체크·빌드를 돌리고, 릴리스 차단 수정은 그 한 번을 랜딩 게이트로 인정"
-status: approved
-revision: 1
+status: draft
+revision: 2
 created: 2026-12-17
 branch: spec/release-rehearsal-20261217
-approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질문, 2026-12-17 20:58 KST): 승인 — 초안 그대로(리허설, 리허설 필수 대상, p0 빠른 경로, 잡 분리, macOS 슬롯 충돌 방지, CLAUDE.md·next-flow·landing-release 반영)", digest: "sha256:a7ae659d1c5e96d50059cb27b1079241a996b407c308085f91a168bdec0c5297"}
 ---
 
 # 릴리스 리허설과 p0 빠른 경로: 게시 없이 candidate 브랜치에서 릴리스 체크·빌드를 돌리고, 릴리스 차단 수정은 그 한 번을 랜딩 게이트로 인정
@@ -30,6 +29,7 @@ approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질�
 - `candidate.yml`은 `candidate/**`에서 `!candidate/land-**`만 빼요. `candidate/release-dry-**`를 그대로 두면 카드 체크가 이름을 `<card>-<head12>-from-<base12>`로 읽으려다 실패하니 같은 방식의 제외 한 줄이 필요해요. `land-gate.yml`은 `candidate/land-**`만 받아서 겹치지 않아요.
 - `candidate-target.yml`은 `workflow_call`로 이미 재사용돼요(release.yml의 세 check, land-gate.yml의 Windows). 반면 `release.yml`의 `build` 잡(약 330줄)과 land-gate.yml의 `linux` 잡은 인라인이에요.
 - 랜딩 게이트와 릴리스 체크 세트의 차이(읽은 것): 랜딩 게이트 Linux는 `moai check affected <tip>..<join>`(diff_check, fmt, ledger, clippy, windows_clippy, test + `scans=listed:19`)이고, `candidate-target.yml`은 `tools/local_check.sh`의 nextest 전체(+doctest) / clippy / rustfmt / `git diff --check` / smoke예요. `check affected`의 `ledger` 단계는 장부에 적힌 테스트 이름을 실행하는 것이라(`src/check_fast.rs`) 전체 nextest가 덮어요. 덮지 못하는 것은 `windows_clippy`(C-1138 READY의 체크 결과도 `not_run`)와 `repo_scans.json`의 Python 줄이에요. 그러므로 "릴리스 세트는 랜딩 게이트의 상위 집합"은 지금 사실이 아니에요. 이 SPEC은 리허설에 랜딩 게이트 Linux 잡을 **그대로 포함**시켜(REQ-4) 상위 집합이 구성으로 성립하게 해요.
+- 리허설이 Windows `rest` 레그를 가져야 하는 이유(리더 결정 노트 15683, 사용자 선택 2026-12-18): 랜딩 게이트의 Windows 잡은 `candidate-target.yml`을 legs `p1of2`·`p2of2`·`rest`로 호출하고(C-1139, NeXT `4d69cc9a04`), `rest`가 Windows 네이티브 clippy `-D warnings`·rustfmt·diff check를 돌려요. 리허설의 Windows는 `p1of2`·`p2of2`뿐이었으므로 p0 빠른 경로가 켜지면 그 세 가지 없이 랜딩돼요(게이트 약화). 그래서 리허설과 `release.yml`(REQ-3의 같은 세트)의 Windows legs를 `p1of2`·`p2of2`·`rest`로 해요(REQ-26). REQ-4의 "리허설은 랜딩 게이트의 모든 잡을 가진다"는 Linux 와이드 체크(`land-gate-linux.yml`)와 Windows 체크(같은 호출, 같은 legs)를 함께 덮어요.
 - 읽지 못한 것: macOS 동시 실행 한도 5개와 7일 미사용 캐시 삭제는 C-1139 카드의 원문 설명으로만 알고, 공식 문서를 이 SPEC에서 읽지 않았어요(not_run). C-1139가 그 근거를 가져요.
 
 ### 알려진 한계 (이 SPEC이 못 하는 것)
@@ -78,7 +78,7 @@ CLAUDE.md는 현재 125줄이고 새 문구를 더해도 200줄 아래예요. �
 - 릴리스 run을 리허설 초록이 있을 때 건너뛰거나 줄이는 일: 이 SPEC은 릴리스 `ci`의 의미를 바꾸지 않아요. 같은 커밋에서 같은 체크를 두 번 돌리지 않는 최적화는 근거가 쌓인 뒤 따로 해요.
 - 리허설이 게시·태그·릴리스·번호 소비·`ci` 체크를 만드는 일.
 - 카드 체크(`candidate.yml`)·릴리스 `plan`·`docs` 모드 판정·HeadVer 번호 규칙·릴리스 브랜치 이름 규칙의 변경.
-- 캐시, macOS 분할 수, Windows 분할 수, Docker 테스트 분리: C-1139 소유예요(아래 "C-1139와의 경계").
+- 캐시, macOS 분할 수, 랜딩 게이트의 Windows 분할, Docker 테스트 분리: C-1139 소유예요(릴리스·리허설 Windows의 `rest` 레그는 이 SPEC의 REQ-26)(아래 "C-1139와의 경계").
 - 리뷰·verdict·분류(triage) 규칙, 규칙 26791615(브랜치 보호)의 변경.
 - 모든 카드에 리허설을 요구하는 일: 릴리스 세트 경로를 바꾸는 카드와 릴리스 직전 팁만이에요.
 
@@ -113,6 +113,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-23: The text of the flow documents named in the Docs table shall carry the changed paragraphs, while no other flow text contradicts them and `CLAUDE.md` stays under 200 lines.
 - REQ-24: When `moai card ci-check <card> --generation <g> --rehearsal` is about to push, the command shall read the queued and in-progress runs of `release.yml` and `release-rehearsal.yml` and refuse to push while any exists, naming the run. · failure: none — a refusal pushes nothing and the failed read is REQ-25
 - REQ-25 (REQ-24): IF the list of runs cannot be read, THEN the command shall print `rehearsal: UNKNOWN <reason>` and push nothing.
+- REQ-26: The check call for Windows in `release.yml` and in `release-rehearsal.yml` shall pass the legs `["p1of2","p2of2","rest"]`, so the `rest` leg runs the Windows native clippy with `-D warnings`, rustfmt and the diff check on every release and rehearsal run, as the Windows job of the land gate does. · failure: none — a red leg is REQ-9
 
 ## Acceptance
 
@@ -127,6 +128,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-11 (REQ-24, REQ-25): with a stand-in run source that lists one in-progress run of `release.yml`, one queued run of `release-rehearsal.yml`, none, and an unreadable list, the command pushes only in the "none" case and names the run in the refusals · verify: `cargo test --locked --offline --test card card_rehearsal_busy`
 - AC-9 (REQ-1, REQ-3, REQ-9, REQ-10, REQ-11): one real rehearsal on GitHub of a throwaway commit that reintroduces the glibc compare defect (C-1138 before its fix), the baseline-container defect and a failing macOS test shows all three as failing jobs in the same run, `rehearsal` ends `failure`, and the tag and release lists are identical before and after · verify: manual: the leader pushes the branch after the implementation lands, reads `gh run view` and `git ls-remote --tags` and `gh release list` before and after, and writes the run id in the Result. Limit: a defect upstream of the binary (the zig setup of C-1135) still hides the jobs that read the binary; the Result says so.
 - AC-10 (REQ-4, REQ-16): one real rehearsal of a join with `-on-<tip12>` runs the Linux wide check job of a land-gate run and its summary has the same step labels as a land-gate summary · verify: manual: the leader compares `summary.txt` of both runs and writes the result in the Result
+- AC-12 (REQ-26): the Windows check call of `release.yml` and of `release-rehearsal.yml` passes exactly `["p1of2","p2of2","rest"]`, and a mutant that drops `rest` from the rehearsal fails the test · verify: `cargo test --locked --offline --test card release_rehearsal_workflow`
 
 ## Scope
 
@@ -140,7 +142,7 @@ C-1139(CI 속도 1차)와 이 SPEC은 `release.yml`과 `land-gate.yml`을 같이
 
 | 파일 | C-1139 소유 | C-1140(이 SPEC) 소유 |
 | --- | --- | --- |
-| `release.yml` | `Dependency cache` 복원 단계, check `legs:` 값(macOS 3→4), Docker 테스트 분리 | `build` 잡을 `release-build.yml` 호출로 바꾸기, `ci` `needs` |
+| `release.yml` | `Dependency cache` 복원 단계, check `legs:` 값(macOS 3→4), Docker 테스트 분리 | `build` 잡을 `release-build.yml` 호출로 바꾸기, `ci` `needs`, Windows check `legs:`에 `rest`(REQ-26) |
 | `land-gate.yml` | Windows legs 1→2, `Dependency cache` 복원 | `linux` 잡을 `land-gate-linux.yml` 호출로 바꾸기 |
 | `cache-warm.yml` | 전부 | 읽기 전용 |
 | `candidate-target.yml` | 캐시·분할 | 읽기 전용(호출만) |
@@ -199,3 +201,13 @@ C-1139(CI 속도 1차)와 이 SPEC은 `release.yml`과 `land-gate.yml`을 같이
 - 확인한 것(스탠드인 실행 소스, 로컬): AC-1 `github_workflow_rules`, AC-2 `release_rehearsal_workflow`, AC-3 `release_rehearsal_aggregate`(`needs`에서 잡 하나를 뺀 뮤턴트는 exit 101), AC-4 `card_rehearsal_cli`, AC-5 `card_rehearsal_ready_gap`, AC-6 `card_land_p0_fast_path`, AC-7 `card_land_p0_fast_path_rules`, AC-8 `release_rehearsal_docs`, AC-11 `card_rehearsal_busy`.
 - 따로 테스트하지 않은 것: AC-6의 "옮겨진 팁"(기존 `stale_base` 경로가 같은 CAS 앞에서 막아요)과 "헤드 둘"(`--p0-rehearsal`은 `card land` 한 헤드에만 있어요), AC-7의 "약화된 테스트" 거절(가벼운 픽스처가 없어서 `not_run`; 리뷰·스캔 코드는 이 슬라이스가 건드리지 않아요).
 - 아직 안 한 것: AC-9, AC-10은 승인 뒤 리더가 GitHub에서 직접 돌리는 수동 검증이라 `not_run`이고, 실제 run id는 그때 채워요. 랜딩과 릴리스는 4.2651.1 배포 뒤, C-1139 뒤예요.
+
+### 개정 2 (2026-12-18, 리더 결정 노트 15683, 사용자 선택 "리허설·릴리스 Windows에 rest 추가")
+
+개정 1의 승인(digest `sha256:a7ae659d1c5e96d50059cb27b1079241a996b407c308085f91a168bdec0c5297`, 노트 15668)은 이 개정에 적용되지 않아요. 새 approval_digest는 리더가 승인 때 읽어요. 리뷰어의 PASS(노트 15682, head `3f540d61d50298536afb92ebe3637bbc49271a56`)는 개정 1 head의 판정이에요.
+
+- Windows `rest`(REQ-26, AC-12): `release.yml`과 `release-rehearsal.yml`의 `check-windows-x86_64`가 legs `["p1of2","p2of2","rest"]`를 넘겨요. `tests/card/release_rehearsal_workflow.rs`가 두 파일을 고정하고, 리허설에서 `rest`를 뺀 뮤턴트는 그 테스트를 실패시켜요. 기존 `release_ci_v4::release_ci_time_legs`의 Windows 항목도 `rest`로 바꿨어요(가드를 약하게 한 것이 아니라 기대값을 REQ-26에 맞춘 거예요).
+- 리허설 macOS legs: C-1139(NeXT `4d69cc9a04`)에 맞춰 `p1of4`..`p4of4`로 했어요. `release.yml`의 macOS legs는 이 브랜치에서 3분할 그대로 두었고(리더 지시: 랜딩 때 리더가 해소 트리로 합쳐요), 그래서 `the_rehearsal_calls_the_release_check_legs_with_the_same_inputs`는 macOS `legs`에 한해 "릴리스 3분할 + 리허설 4분할" 한 쌍만 한시적으로 허용해요. C-1139가 NeXT에 있는 상태에서 `release.yml`이 따라오면 그 예외를 지워요(테스트 안 상수에 적었어요).
+- 약화 되돌림: `install_archive_cli`의 `v3_the_rest_of_the_workflow_is_the_base_text_with_one_block_inserted`(잡 위치만 보던 대체 테스트)를 지우고 `v3_each_base_step_survives_with_its_base_text`로 바꿨어요. 기준 커밋 `7d5c012a55`의 빌드 잡 여섯 스텝이 `release-build.yml`에 기준 본문 그대로 남아 있는지 스텝마다 비교해요(입력 이름, 아티팩트 접두사, `BIN_DIR`·`chmod` 줄은 되돌려 읽고, glibc 기준선 SPEC이 바꾼 다섯 스텝은 이전처럼 제외하며, 검증 스텝은 기준 줄이 순서대로 남아 있으면 통과). v3 스텝 줄을 바꾼 뮤턴트는 exit 101로 실패했어요. 같은 파일에 `v3_and_installer_steps_sit_in_their_own_jobs_once`가 두 스텝의 잡 위치를 따로 고정해요.
+- next-flow.md 상한: `next-flow.md`는 8192바이트 상한(기준 8189바이트)이라 리허설과 p0 문장을 넣을 수 없어요. 두 문장은 `landing-release.md`의 Landing 절에 있고, `tests/card/release_rehearsal_docs.rs`가 거기를 읽어요. Docs 표의 `next-flow.md` 항목은 `landing-release.md`로 읽어요.
+- 건드리지 않은 것: `land-gate.yml`(C-1139 소유, 이 브랜치 기준에는 Windows `rest`가 아직 없어서 고정 테스트도 릴리스·리허설 두 파일만 봐요).

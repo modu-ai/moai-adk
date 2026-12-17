@@ -63,8 +63,24 @@ fn needs(job: &Yaml) -> BTreeSet<String> {
     }
 }
 
+/// The macOS split of `release.yml` before SPEC-20261217-ci-speed (C-1139) and the split the
+/// rehearsal already uses: the only pair of `legs` values the two workflows may differ in, until
+/// C-1139 lands on the integration branch and `release.yml` follows. Delete this exception then.
+const MACOS_LEGS_BEFORE_CI_SPEED: &str = r#"["p1of3","p2of3","p3of3"]"#;
+const MACOS_LEGS_CI_SPEED: &str = r#"["p1of4","p2of4","p3of4","p4of4"]"#;
+/// The Windows legs of the release and the rehearsal (revision 2 of the SPEC), the legs the land gate runs (C-1139):
+/// two nextest buckets and the `rest` leg, which runs the Windows native clippy, rustfmt and diff
+/// check that no other job runs on Windows.
+const WINDOWS_LEGS: &str = r#"["p1of2","p2of2","rest"]"#;
+
+/// `with` without the `legs` input.
+fn without_legs(with: &[(String, Yaml)]) -> Vec<&(String, Yaml)> {
+    with.iter().filter(|(k, _)| k != "legs").collect()
+}
+
 /// REQ-3: each of the three check legs of the rehearsal is the call, with the inputs, that
-/// `release.yml` makes for the same target: the one input that differs is none.
+/// `release.yml` makes for the same target: the one input that differs is none, but for the macOS
+/// `legs` while C-1139 is not yet in `release.yml` (the one allowed pair above).
 #[test]
 fn the_rehearsal_calls_the_release_check_legs_with_the_same_inputs() {
     let release = workflow(RELEASE);
@@ -82,11 +98,39 @@ fn the_rehearsal_calls_the_release_check_legs_with_the_same_inputs() {
             Some(CHECK_CALL),
             "{name}"
         );
+        let (wa, wb) = (with(a, name), with(b, name));
         assert_eq!(
-            with(a, name),
-            with(b, name),
+            without_legs(wa),
+            without_legs(wb),
             "{name}: the inputs of the two workflows differ"
         );
+        let (la, lb) = (
+            value(wa, "legs").and_then(Yaml::str),
+            value(wb, "legs").and_then(Yaml::str),
+        );
+        let transition = name == "check-macos-arm64"
+            && la == Some(MACOS_LEGS_BEFORE_CI_SPEED)
+            && lb == Some(MACOS_LEGS_CI_SPEED);
+        assert!(
+            la.is_some() && (la == lb || transition),
+            "{name}: the legs of the two workflows differ: {la:?} and {lb:?}"
+        );
+    }
+}
+
+/// Revision 2 of the SPEC: the Windows check of the release and the rehearsal runs
+/// the legs of the land gate (C-1139), `rest` included, so a p0 head that lands on a rehearsal run has had the Windows
+/// native clippy `-D warnings`, rustfmt and diff check that the land gate runs.
+#[test]
+fn the_windows_check_runs_the_rest_leg_in_the_release_and_the_rehearsal() {
+    for (rel, name) in [
+        (RELEASE, "check-windows-x86_64"),
+        (REHEARSAL, "check-windows-x86_64"),
+    ] {
+        let file = workflow(rel);
+        let j = job(&file, rel, name);
+        let legs = value(with(j, rel), "legs").and_then(Yaml::str);
+        assert_eq!(legs, Some(WINDOWS_LEGS), "{rel} job {name}");
     }
 }
 

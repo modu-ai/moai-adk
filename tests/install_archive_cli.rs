@@ -979,13 +979,145 @@ exit 0
         assert!(output.contains("asset=moai-"), "{output}");
     }
 
-    /// SPEC-20261217-release-rehearsal split the build job of `release.yml` into the reusable
-    /// `release-build.yml`, so the line-by-line comparison of the whole build job with the base
-    /// commit no longer has one job to compare. What stays pinned: the v3 step and its upload keep
-    /// the base text (`v3_step_and_its_upload_keep_their_base_text`), each of the two steps sits in
-    /// a job of its own, and the installer step is the only addition next to the v3 step's job.
+    /// The commit this change builds on: its `release.yml` holds the base text of the build job.
+    const BASE: &str = "7d5c012a55c0016899df2bdc0ee8085a4c1059a6";
+    /// Where the base text sits at `BASE`; the build job moved to `release-build.yml` (`WORKFLOW`).
+    const BASE_WORKFLOW: &str = ".github/workflows/release.yml";
+    /// The verify step: SPEC-20261217-release-rehearsal wrapped its branch check in a `KIND` switch,
+    /// so its base lines stay as an ordered subsequence of the new step, and the real script runs in
+    /// `bin_names_signature_cli`.
+    const VERIFY_STEP: &str = "- name: Binaries, tag and release note agree";
+    /// The steps SPEC-20261217-linux-glibc-baseline changed or added in the build job.
+    const LINUX_BASELINE_STEPS: [&str; 5] = [
+        "- name: Build",
+        "- name: Zig (pinned)",
+        "- name: cargo-zigbuild (pinned)",
+        "- name: glibc version ceiling",
+        "- name: baseline container run",
+    ];
+
+    /// The step blocks of `lines`: a block opens at a line indented six spaces that starts with
+    /// `- `, and runs over the blank lines and the lines indented deeper; a comment or a key at
+    /// the step indent ends it, and trailing blank lines are dropped.
+    fn step_blocks(lines: &[&str]) -> Vec<Vec<String>> {
+        let mut out: Vec<Vec<String>> = Vec::new();
+        let mut open = false;
+        for line in lines {
+            if line.starts_with("      - ") {
+                out.push(vec![line.to_string()]);
+                open = true;
+            } else if line.trim().is_empty() {
+                if open {
+                    out.last_mut().unwrap().push(String::new());
+                }
+            } else if indent_of(line) > 6 && open {
+                out.last_mut().unwrap().push(line.to_string());
+            } else {
+                open = false;
+            }
+        }
+        for block in &mut out {
+            while block.last().is_some_and(|l| l.is_empty()) {
+                block.pop();
+            }
+        }
+        out
+    }
+
+    /// `block` of the reusable build file read as the base text read it: the inputs are the
+    /// outputs of `plan` and the branch name, the binary sits in `target/release/`, the artifact
+    /// names carry no prefix, and the lines that only the split added (the `BIN_DIR` env line, the
+    /// `chmod` of a downloaded binary) are gone.
+    fn as_base_text(block: &[String]) -> Vec<String> {
+        block
+            .iter()
+            .filter(|l| l.trim() != "BIN_DIR: ${{ matrix.bin_dir }}")
+            .filter(|l| l.trim() != "chmod +x \"target/${BIN_DIR}/${EXE}\"")
+            .map(|l| {
+                l.replace("target/${BIN_DIR}/", "target/release/")
+                    .replace("${{ inputs.artifact_prefix }}", "")
+                    .replace("${{ inputs.version }}", "${{ needs.plan.outputs.version }}")
+                    .replace("${{ inputs.serial }}", "${{ needs.plan.outputs.serial }}")
+                    .replace("${{ inputs.tag }}", "${{ needs.plan.outputs.tag }}")
+                    .replace("${{ inputs.sha }}", "${{ needs.plan.outputs.sha }}")
+                    .replace("${{ inputs.ref_name }}", "${{ github.ref_name }}")
+            })
+            .collect()
+    }
+
+    /// SPEC-20261217-release-rehearsal moved the build job of `release.yml` into the reusable
+    /// `release-build.yml` and split it into jobs, so the steps are compared one by one: each step
+    /// of the base build job (the steps the SPECs after the base changed on purpose left out) is
+    /// still there with the base text, apart from the renames `as_base_text` undoes. A step body
+    /// that a later change edits fails here and is read by the reviewer; comments between steps
+    /// are not part of a step.
     #[test]
-    fn v3_the_rest_of_the_workflow_is_the_base_text_with_one_block_inserted() {
+    fn v3_each_base_step_survives_with_its_base_text() {
+        let out = crate::common::git::command()
+            .args(["-C", ROOT, "show", &format!("{BASE}:{BASE_WORKFLOW}")])
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            eprintln!(
+                "skip: the base commit {BASE} is not in this clone, so the workflow cannot be \
+                 compared with it ({})",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+            return;
+        }
+        let base_text = String::from_utf8(out.stdout).unwrap();
+        let base_lines: Vec<&str> = base_text.lines().collect();
+        let job = base_lines.iter().position(|l| *l == "  build:").unwrap();
+        let steps = job
+            + base_lines[job..]
+                .iter()
+                .position(|l| *l == "    steps:")
+                .expect("the build job has steps");
+        // The job ends at the next line indented by exactly two spaces (a job or its comment).
+        let end = base_lines[steps + 1..]
+            .iter()
+            .position(|l| l.starts_with("  ") && !l.starts_with("   ") && !l.trim().is_empty())
+            .map_or(base_lines.len(), |n| steps + 1 + n);
+        let base_blocks = step_blocks(&base_lines[steps..end]);
+        assert_eq!(base_blocks.len(), 6, "the base build job has six steps");
+
+        let text = workflow_text();
+        let now_lines: Vec<&str> = text.lines().collect();
+        let now_blocks: Vec<Vec<String>> = step_blocks(&now_lines)
+            .iter()
+            .map(|b| as_base_text(b))
+            .collect();
+        for base in &base_blocks {
+            let first = base[0].trim();
+            if LINUX_BASELINE_STEPS.contains(&first) {
+                continue;
+            }
+            if first == VERIFY_STEP {
+                let wanted: Vec<&str> = base.iter().map(|l| l.trim()).collect();
+                let found = now_blocks
+                    .iter()
+                    .filter(|b| b[0].trim() == VERIFY_STEP)
+                    .any(|b| {
+                        let mut have = b.iter().map(|l| l.trim());
+                        wanted.iter().all(|w| have.any(|h| h == *w))
+                    });
+                assert!(
+                    found,
+                    "a line of the base verify step is gone or moved:\n{base:#?}"
+                );
+                continue;
+            }
+            assert!(
+                now_blocks.iter().any(|b| b == base),
+                "the base step is gone or its text changed:\n{}",
+                base.join("\n")
+            );
+        }
+    }
+
+    /// The v3 step and the installer step each sit in a job of their own, once.
+    #[test]
+    fn v3_and_installer_steps_sit_in_their_own_jobs_once() {
         let text = workflow_text();
         let lines: Vec<&str> = text.lines().collect();
         let job_of = |step: &str| -> String {

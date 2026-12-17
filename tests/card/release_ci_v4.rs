@@ -893,13 +893,14 @@ const CHECK_FILE: &str = ".github/workflows/candidate-target.yml";
 const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 
 /// The legs each target of the release run gets: the bucket count after `of` and whether the
-/// target also runs the `rest` leg (clippy, rustfmt, the diff check; the one place they run).
+/// target also runs the `rest` leg (clippy, rustfmt, the diff check; on Linux and, since revision 2
+/// of SPEC-20261217-release-rehearsal, on Windows native).
 /// macOS has the fewest runners to spare: a plan allows five concurrent macOS jobs (GitHub
 /// Actions limits page, read 2026-12-12), so its buckets and the one build job stay at four.
 const LEGS: [(&str, usize, bool); 3] = [
     ("linux-x86_64", 2, true),
     ("macos-arm64", 3, false),
-    ("windows-x86_64", 2, false),
+    ("windows-x86_64", 2, true),
 ];
 const MACOS_CONCURRENT_BUDGET: usize = 4;
 

@@ -25,7 +25,7 @@
 # instead, and any doubt is `full`; (2) `check-<target>` runs the check set
 # on linux-x86_64, macos-arm64 and windows-x86_64 for the planned commit through
 # `candidate-target.yml`, each target split into legs that run at the same time (nextest buckets,
-# and on Linux the `rest` leg with clippy, rustfmt and the diff check); (3) `build`, which does
+# and on Linux and Windows the `rest` leg with clippy, rustfmt and the diff check); (3) `build`, which does
 # not wait for the checks, calls `release-build.yml` (SPEC-20261217-release-rehearsal: the same
 # file a rehearsal calls, so the two cannot differ in a step). That workflow builds the commit on
 # the same three targets with `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or
@@ -271,7 +271,8 @@ jobs:
   #
   # SPEC-20261212-release-ci-time: each check is split into legs that run at the same time. Linux
   # runs two nextest buckets and the `rest` leg (clippy, rustfmt, the diff check; the one place
-  # they run), macOS three buckets and Windows two (the bucket count is the number after `of`,
+  # they run on Linux), macOS three buckets and Windows two plus its own `rest` leg (the Windows
+  # native clippy, rustfmt and diff check; the bucket count is the number after `of`,
   # chosen from the measured per-step times and the five concurrent macOS jobs a plan allows).
   # In mode `docs` (the plan found only docs paths changed) the checks do not run.
   check-linux-x86_64:
@@ -321,7 +322,7 @@ jobs:
       timeout: 90
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
-      legs: '["p1of2","p2of2"]'
+      legs: '["p1of2","p2of2","rest"]'
 
   # The release build, as soon as the plan is done: it does not wait for the checks
   # (SPEC-20261212-release-ci-time). It is the one build set that `release-build.yml` defines and

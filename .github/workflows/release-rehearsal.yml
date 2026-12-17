@@ -13,7 +13,8 @@
 # also runs the Linux wide check of the land gate (`land-gate-linux.yml`, the job `land-gate.yml`
 # calls for its Linux job), so a green rehearsal holds every job a land-gate run holds and the
 # release's own set on top of them: the release check set alone is not a superset of the gate
-# (the Windows clippy step and the repository scan lines run only in the gate's check).
+# (the repository scan lines run only in the gate's check; the Windows `rest` leg runs the Windows native
+# clippy, rustfmt and diff check, as the gate's Windows job does).
 #
 # What it does: (1) `plan` reads the branch name against the pushed commit, computes the version the
 # commit would carry as a release (HEADVER, one clock reading, the next free serial: no tag is
@@ -266,7 +267,7 @@ jobs:
       timeout: 90
       nextest_asset: universal-apple-darwin
       nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
-      legs: '["p1of3","p2of3","p3of3"]'
+      legs: '["p1of4","p2of4","p3of4","p4of4"]'
 
   check-windows-x86_64:
     name: rehearsal / check / windows-x86_64
@@ -282,7 +283,7 @@ jobs:
       timeout: 90
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
-      legs: '["p1of2","p2of2"]'
+      legs: '["p1of2","p2of2","rest"]'
 
   # The Linux wide check of the land gate, when the branch names the tip it would land on
   # (`-on-<tip12>`): the one job the release check set lacks. Without a tip, or in mode `docs`, it
