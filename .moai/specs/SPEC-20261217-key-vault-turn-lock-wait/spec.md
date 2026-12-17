@@ -4,6 +4,7 @@ title: "차례 잠금 대기가 바쁜 Windows 러너에서도 거절하지 않�
 status: draft
 revision: 2
 created: 2026-12-17
+approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질문, 2026-12-17 13:19 KST): 선택지 1 + 2 승인 — 같은 락 파일 기준 대기 창(상한 10초)과 Windows 자기 락 삭제 접근 거부 재시도. 개정 2(head edfffe45e7)가 그 선택을 담음", digest: "sha256:cb765b9365710c72256594f94d912e5712b3c716481d1397d0883b01ca8d0c30"}
 ---
 
 # 차례 잠금 대기가 바쁜 Windows 러너에서도 거절하지 않게 하기
