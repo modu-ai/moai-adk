@@ -103,4 +103,19 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(구현 후 채움)
+완료(2026-12-17, 구현 head 7f96098de771e6aa77a89be452ebe29c92cddcfc + SPEC Result 커밋). 카드 C-1119로 수행했어요.
+
+바뀐 경로: .github/workflows/release.yml(Linux build 잡: pinned zig 액션·cargo-zigbuild·2.17 zigbuild 명령·glibc version ceiling 단계·baseline container run 단계·matrix BIN_DIR과 verify·v3·installer의 경로 치환, 헤더 문장), install/install.sh(inspect()의 stderr 캡처와 die 메시지 첨부, cleanup에 INSPECT_ERR), install/install.ps1(2>$inspectErr 캡처와 Fail 메시지 첨부), tests/release_glibc_baseline.rs(신설: 정적 가드 4개 + GitHub 러너 전용 동적 검사 1개 — 관측 줄을 수신증 폴더에 기록), tests/install_script_cli.rs(fake의 FAKE_INSPECT_FAIL 갈래 + inspect 실패 표시·stdin 0 핀), tests/card/release_branch_version.rs(verify 픽스처에 다리별 BIN_DIR).
+
+구현에서의 한 변경(결정의 의도는 같아요): Plan 3(a)의 "zig tarball을 sha256 검증 후 풀기"는 release.yml의 스크립트 안 curl 금지 규칙(a script holds "curl" — the_workflow_publishes_nothing 가드)에 걸려, pinned action `mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29`(v2.2.1, 2026-12-17 읽음)로 바꿨어요. 이 액션은 Zig 공식 미러에서 내려받아 공식 minisign 서명을 검증해요(README 인용: "The tarball's minisign signature is also downloaded and verified"). D-3의 의도(버전 고정·무결성 검증·비-PyPI)는 그대로고 zig 0.17.0·cargo-zigbuild 0.25.0(`cargo install --locked --version`) 고정도 같아요. 동적 검사(테스트 코드라 규칙 밖)는 여전히 tarball+sha256 방식으로 zig을 받아 같은 무결성을 이중으로 확인해요.
+
+검증(전부 이 세션이 실행):
+- `cargo clippy --locked --offline --all-targets -- -D warnings` → 오류 0(2026-12-17 09:0x KST, cargo fmt --all 뒤).
+- `cargo nextest run --locked --offline --test release_glibc_baseline` → 5 passed(2026-12-17, 정적 가드 4 + 동적 1은 로컬 스킵 — 로컬 Docker 금지).
+- `cargo nextest run --locked --offline --test card -E 'test(release_branch_version) | test(github_workflow)'` → 71 passed. `--test install_script_cli` → 88 passed(inspect 실패 표시 핀 포함).
+- 가드 뮤턴트 3회 실측: Linux zigbuild 명령 제거·ceiling 단계 제거(이름 변경)·install.sh stderr 캡처 제거 — 각각 대응 가드가 FAIL, nextest exit 100, 변형 뒤 원본 복원(파일 비교) 확인.
+- 카드 체크는 GitHub에서: `moai card ci-check C-1119 --generation 1`의 영수증(이 수신증의 요약 줄을 READY가 인용)이고, 동적 검사가 우분투 러너에서 RED(현재 방식 바이너리의 로더 거절 줄)·GREEN(ceiling·컨테이너 통과)을 수신증 폴더의 glibc-baseline-observation.txt에 기록해요 — 그 줄들이 기준 1·2의 GitHub 증거예요.
+
+기준 대응: 기준 1·2는 위 GitHub 실행의 관측 줄(READY 노트가 인용), 기준 3은 release.yml의 두 검사 단계와 정적 가드(뮤턴트 실측), 기준 4는 install.sh·ps1의 stderr 표시와 install_script_cli 핀, 기준 5는 mac·windows 다리·경로·에셋 이름의 불변 가드와 github_workflow_rules·release_branch_version 통과, 기준 6은 이 SPEC의 승인 블록(노트 15577)·독립 전체 리뷰 PASS·랜딩으로 채워져요.
+
+남은 것: 없음 — 기준 6의 랜딩과(리뷰 뒤) 첫 실제 릴리스 실행에서 두 검사 단계의 잡별 시간은 observe로 남겨요(지금 단계에서는 잴 수 없어요, 카드 기준 3의 실패 조건 자체가 증거예요).
