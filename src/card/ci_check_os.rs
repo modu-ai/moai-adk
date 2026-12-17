@@ -17,6 +17,7 @@
 //! log reading and the two-sided compare, are pure functions, tested without git or GitHub.
 
 use super::ci_check::{self, CiCheckRequest};
+use super::run_record;
 use crate::check_affected::TEST_GROUPS;
 use crate::forge::policy::Clock;
 use crate::forge::transport::GhTransport;
@@ -200,11 +201,19 @@ impl Block {
     }
 }
 
-/// Reads one stretch of nextest output that has no colour sequences left. A test counts only by
-/// its final status line (`FAIL`, `TIMEOUT`, `SIGABRT`, `SIGSEGV`); a retry line (`TRY n FAIL`)
-/// is no final failure.
+/// Reads one stretch of nextest output that has no colour sequences left. A test counts by its
+/// status line (`FAIL`, `TIMEOUT`, `SIGABRT`, `SIGSEGV`); a `TRY <n> ` prefix is stripped first
+/// (SPEC-20261216-landing-ledger-rules REQ-4, mirroring `nextest_failure` in
+/// `src/card/land/check.rs`), so a test that fails every attempt counts from its `TRY n FAIL`
+/// lines, and a test the same log later reports `TRY n PASS` or `FLAKY` leaves the ids again.
+///
+/// @cc:careful the exclusion names are a retry `PASS` and a `FLAKY` line only. A plain `PASS [`
+/// line removes nothing: real nextest prints a retry-passed test as `TRY n PASS` plus `FLAKY`,
+/// and a log that pairs `TRY n FAIL` with a later plain `PASS` for one test reads as more
+/// failures than its `Summary` counts (`failing_ids` then answers `None`).
 fn parse_block(log: &str) -> Block {
     let mut ids: Vec<String> = Vec::new();
+    let mut passed: Vec<String> = Vec::new();
     let mut failed_total: u64 = 0;
     let mut timed_out_total: u64 = 0;
     let mut summaries = 0usize;
@@ -217,9 +226,28 @@ fn parse_block(log: &str) -> Block {
             timed_out_total += count_before(&tokens, &["timed", "out"]).unwrap_or(0);
             continue;
         }
+        // A retry line names its status after the attempt number (`TRY`, blanks, digits, blanks);
+        // the same status-word match then applies to what follows. Any other line keeps its text.
+        let (retry, line) = match line.strip_prefix("TRY ") {
+            Some(rest) => match rest.split_once(' ') {
+                Some((attempt, after))
+                    if !attempt.is_empty() && attempt.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    (true, after.trim_start())
+                }
+                _ => (false, line),
+            },
+            None => (false, line),
+        };
+        let flaky = line.split(' ').next() == Some("FLAKY");
         let Some(status) = ["FAIL", "TIMEOUT", "SIGABRT", "SIGSEGV"]
             .into_iter()
             .find(|s| line.starts_with(&format!("{s} [")))
+            .or_else(|| match (flaky, retry && line.starts_with("PASS [")) {
+                (true, _) => Some("FLAKY"),
+                (false, true) => Some("PASS"),
+                _ => None,
+            })
         else {
             continue;
         };
@@ -231,9 +259,16 @@ fn parse_block(log: &str) -> Block {
             continue;
         };
         let id = format!("{binary} {test}");
-        if !ids.contains(&id) {
+        if flaky || status == "PASS" {
+            if !passed.contains(&id) {
+                passed.push(id);
+            }
+        } else if !ids.contains(&id) {
             ids.push(id);
         }
+    }
+    for id in passed {
+        ids.retain(|kept| kept != &id);
     }
     Block {
         ids,
@@ -615,6 +650,8 @@ struct Completed {
 /// reason the run is not there (REQ-7).
 fn push_and_wait(
     project: &Path,
+    home: &Path,
+    card: &str,
     branch: &str,
     head: &str,
     timeout_secs: u64,
@@ -638,8 +675,22 @@ fn push_and_wait(
     let transport = GhTransport::from_env()?;
     let gh_bin = transport.bin.clone();
     let clock = crate::forge::policy::SystemClock;
-    match ci_check::wait_for_named_run(
-        &transport,
+    let record = std::cell::RefCell::new(run_record::Writer::open(
+        project,
+        Some(home),
+        run_record::CI_CHECK_OS,
+        &[card.to_string()],
+        head,
+        clock.now(),
+    ));
+    let tracked = run_record::Tracked {
+        inner: &transport,
+        writer: &record,
+        clock: &clock,
+        workflow: (OS_WORKFLOW_NAME, OS_WORKFLOW_FILE),
+    };
+    let stop = ci_check::wait_for_named_run(
+        &tracked,
         &clock,
         &owner,
         &repo,
@@ -647,7 +698,9 @@ fn push_and_wait(
         clock.now(),
         timeout_secs,
         (OS_WORKFLOW_NAME, OS_WORKFLOW_FILE),
-    ) {
+    );
+    record.borrow_mut().close(stop.word(), clock.now());
+    match stop {
         ci_check::Stop::Completed { run, conclusion } => Ok(Completed {
             run_id: run["id"].as_u64().unwrap_or(0),
             conclusion,
@@ -665,7 +718,7 @@ fn push_and_wait(
 /// `ci_check::run`. Answers with each selected OS's result, `PASS`, `FAIL` or `UNKNOWN`: an OS
 /// result is evidence and not a gate, so a `FAIL` or an `UNKNOWN` is a normal answer and the
 /// command's exit is a success; only a result file that cannot be written is a refusal.
-pub fn run(project: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> {
+pub fn run(project: &Path, home: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> {
     let out = ci_check::receipt_dir(project, range.head);
     fs::create_dir_all(&out).map_err(|e| {
         format!(
@@ -677,6 +730,8 @@ pub fn run(project: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> 
     let mut on_remote = false;
     let pushed = push_and_wait(
         project,
+        home,
+        range.card,
         &branch,
         range.head,
         req.timeout_minutes * 60,
@@ -774,4 +829,39 @@ pub fn run(project: &Path, req: &CiCheckRequest, range: Range) -> Result<Value> 
         answer["branch_delete_why"] = json!(why);
     }
     Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SPEC-20261216-landing-ledger-rules REQ-4: the shape real nextest 0.9.152 prints with
+    /// `--retries 2` (measured, src/check_flaky.rs `REAL`): a test that fails every attempt only
+    /// appears as `TRY n FAIL` lines, the recap after `Summary` repeats the last TRY lines, and a
+    /// test a later retry passed prints `TRY n PASS` and `FLAKY`. The reader must count the
+    /// always-failing test from its TRY lines and keep the flaky one out, so the ids are the
+    /// failures the Summary counts, the log cross-checks, and the OS result does not fall to
+    /// `UNKNOWN` on a retry-only log.
+    #[test]
+    fn try_line_only_log_reads_the_test_that_failed_every_attempt() {
+        let log = "\
+  TRY 1 FAIL [   0.010s] (───) moai-cli::a t_b
+  TRY 1 FAIL [   0.010s] (───) moai-cli::b t_c
+  TRY 2 FAIL [   0.009s] (───) moai-cli::a t_b
+  TRY 2 PASS [   0.009s] (1/2) moai-cli::b t_c
+  TRY 3 FAIL [   0.026s] (2/2) moai-cli::a t_b
+     Summary [   0.048s] 2 tests run: 1 passed (1 flaky), 1 failed, 0 skipped
+   FLAKY 2/3 [   0.009s] (1/2) moai-cli::b t_c
+  TRY 3 FAIL [   0.026s] (2/2) moai-cli::a t_b
+";
+        let block = parse_block(log);
+        assert!(
+            block.cross_checked(),
+            "the ids {:?} must be the {} failures ({} timed out) the Summary counts",
+            block.ids,
+            block.failed,
+            block.timed_out
+        );
+        assert_eq!(failing_ids(log), Some(vec!["moai-cli::a t_b".to_string()]));
+    }
 }

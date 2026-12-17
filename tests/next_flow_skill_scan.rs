@@ -1288,6 +1288,38 @@ fn refs_sync_lands_a_card_through_the_flow() {
     );
 }
 
+/// SPEC-20261214-release-finish-command REQ-26: the release reference names the command that
+/// records the remote `main` after a release, each refusal and what to do, and the hand join is gone.
+#[test]
+fn refs_release_record_names_release_finish() {
+    let landing = read(LANDING_RELEASE);
+    for phrase in [
+        "`moai card release-finish --head <40 hex of the release head> --by leader`",
+        "it runs no check and takes no second review",
+        "The command never pushes `main`",
+        "A refusal leaves both local branches where they were",
+        "`origin` cannot be read or the fetch fails",
+        "`main` is not a two-parent merge of that head",
+        "its tree differs from the head's tree",
+        "The release head is not inside the integration tip",
+        "would change a file",
+        "it has a case variant",
+        "is checked out in a worktree",
+        "The same call finishes what an earlier one left",
+    ] {
+        assert!(
+            landing.contains(phrase),
+            "landing-release.md lacks {phrase:?}"
+        );
+    }
+    for retired in ["git merge --no-ff --no-commit origin/main", "open question"] {
+        assert!(
+            !landing.contains(retired),
+            "landing-release.md keeps {retired:?}"
+        );
+    }
+}
+
 /// Slice C audit B3: AUDIT does not send its reader to SYNC for how a verdict reaches
 /// integration; its own verdict note and the audit contract say it.
 #[test]

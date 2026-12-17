@@ -19,6 +19,11 @@
 //! `go_changed` file is kept and the reader is listed under `unread_readers`. The survey also
 //! lists, report only and with the action `keep`, the local rules and harness files of REQ-5
 //! (`report_only_path`).
+//!
+//! SPEC-20261214-go-residue-tracked-kept: a `go_same` or `go_changed` file that git tracks
+//! (`Tracked::holds`) has the action `keep`, so nothing moves it; the preview counts and names
+//! those under `kept_tracked`. When the project lies in a repository whose tracked list cannot
+//! be read, the git index is one more unread reader.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -39,6 +44,11 @@ const WALK_LIMIT: usize = 4000;
 const LISTED_LIMIT: usize = 1000;
 /// The walk descends at most this many levels under the state folder.
 const WALK_DEPTH: usize = 8;
+/// The preview and the step reason name at most this many of the files kept because git
+/// tracks them; the count is always the whole number.
+pub(crate) const KEPT_TRACKED_NAMED: usize = 20;
+/// What `unread_readers` names when the tracked list cannot be read.
+const GIT_INDEX: &str = "git index";
 /// Receipt stamps read for `resurrected` and the receipt-named backup manifest.
 const RECEIPT_SCAN: usize = 64;
 /// Go markers the state-root classifier reads; a copy back on disk is `go_marker`.
@@ -276,20 +286,61 @@ fn file_hash(path: &Path) -> Option<String> {
     Some(format!("sha256:{:x}", Sha256::digest(&bytes)))
 }
 
-/// Whether git tracks the path in this project (one listing, never per file).
-fn tracked_paths(project: &Path) -> BTreeSet<String> {
+/// Whether `folder` holds a `.git` entry of any kind. Only "there is none" answers no: an
+/// entry that cannot be looked at counts, so the files are kept.
+fn holds_git_entry(folder: &Path) -> bool {
+    !matches!(fs::symlink_metadata(folder.join(".git")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The index entries under the project, lower-cased (one listing, never per file). With no
+/// `.git` entry in the project or above it nothing is tracked and git is not run. With one, a
+/// listing that fails is an error and never an empty list.
+fn tracked_entries(project: &Path) -> Result<BTreeSet<String>, &'static str> {
+    let real = fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    if !real.ancestors().any(holds_git_entry) {
+        return Ok(BTreeSet::new());
+    }
     let mut cmd = std::process::Command::new(crate::program::resolve("git"));
-    cmd.arg("-C").arg(project).args(["ls-files", "-z"]);
+    // A repository's own fsmonitor program never runs for this read-only survey.
+    cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false", "-C"])
+        .arg(project)
+        .args(["ls-files", "-z"]);
     // Every git subprocess in src runs with the scrubbed environment.
     crate::identity::scrub_git_env(&mut cmd);
-    let out = cmd.output();
-    match out {
-        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+    cmd.env("GIT_OPTIONAL_LOCKS", "0")
+        .stdin(std::process::Stdio::null());
+    match cmd.output() {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout)
             .split('\0')
             .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect(),
-        _ => BTreeSet::new(),
+            .map(str::to_lowercase)
+            .collect()),
+        _ => Err("git could not list the tracked files"),
+    }
+}
+
+/// What git tracks in one project.
+struct Tracked<'a> {
+    project: &'a Path,
+    entries: BTreeSet<String>,
+}
+
+impl Tracked<'_> {
+    /// A file counts as tracked when its path, or a folder above it inside the project (a
+    /// gitlink or a link entry), is in the index without regard to letter case, or when a folder
+    /// between the project and the file is a repository or a worktree of its own.
+    fn holds(&self, rel: &str) -> bool {
+        let lower = rel.to_lowercase();
+        let listed = lower
+            .match_indices('/')
+            .map(|(at, _)| &lower[..at])
+            .chain([lower.as_str()])
+            .any(|path| self.entries.contains(path));
+        listed
+            || rel
+                .match_indices('/')
+                .any(|(at, _)| holds_git_entry(&self.project.join(&rel[..at])))
     }
 }
 
@@ -347,7 +398,12 @@ pub fn survey(project: &Path) -> Survey {
         return Survey::default();
     };
     let (walked, mut secrets) = walk(project);
-    let tracked = tracked_paths(project);
+    let listed_entries = tracked_entries(project);
+    let unread_index = listed_entries.as_ref().err().copied();
+    let tracked = Tracked {
+        project,
+        entries: listed_entries.unwrap_or_default(),
+    };
     let moved = moved_by_receipts(project);
     let mut items: Vec<Item> = Vec::new();
     let mut refused = 0usize;
@@ -385,7 +441,7 @@ pub fn survey(project: &Path) -> Survey {
             path: rel.clone(),
             class,
             sha256: actual,
-            tracked: tracked.contains(rel),
+            tracked: tracked.holds(rel),
             resurrected: moved.contains(rel),
             suggested_action: if class == "user_data" || report_only_path(rel) {
                 "keep"
@@ -421,7 +477,7 @@ pub fn survey(project: &Path) -> Survey {
             } else {
                 file_hash(&project.join(rel))
             },
-            tracked: tracked.contains(rel) && !marker,
+            tracked: !marker && tracked.holds(rel),
             resurrected: marker || moved.contains(rel),
             suggested_action: if marker { "archive" } else { "keep" },
             used_by: Vec::new(),
@@ -452,7 +508,7 @@ pub fn survey(project: &Path) -> Survey {
         let is_link = fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink());
         items.push(Item {
             sha256: if is_link { None } else { file_hash(&full) },
-            tracked: tracked.contains(&rel),
+            tracked: tracked.holds(&rel),
             resurrected: false,
             path: rel,
             class: "user_data",
@@ -466,7 +522,14 @@ pub fn survey(project: &Path) -> Survey {
         .filter(|i| matches!(i.class, "go_same" | "go_changed"))
         .map(|i| i.path.clone())
         .collect();
-    let found = readers::collect(project, &targets);
+    let mut found = readers::collect(project, &targets);
+    // What git tracks is not known then, so it keeps every file like a reader that cannot be read.
+    if let Some(reason) = unread_index {
+        found.unread.push(readers::Unread {
+            file: GIT_INDEX.into(),
+            reason: reason.into(),
+        });
+    }
     for item in items
         .iter_mut()
         .filter(|i| matches!(i.class, "go_same" | "go_changed"))
@@ -475,7 +538,7 @@ pub fn survey(project: &Path) -> Survey {
             item.class = "go_in_use";
             item.used_by = readers.iter().cloned().collect();
         }
-        if item.class == "go_in_use" || !found.unread.is_empty() {
+        if item.class == "go_in_use" || item.tracked || !found.unread.is_empty() {
             item.suggested_action = "keep";
         }
     }
@@ -571,8 +634,19 @@ fn list_report_only(project: &Path) -> (Vec<String>, usize, bool) {
     (files, secrets, cut)
 }
 
+/// The `go_same` and `go_changed` files that stay because git tracks them, in path order.
+pub(crate) fn kept_tracked(survey: &Survey) -> Vec<&str> {
+    survey
+        .items
+        .iter()
+        .filter(|i| matches!(i.class, "go_same" | "go_changed") && i.tracked)
+        .map(|i| i.path.as_str())
+        .collect()
+}
+
 /// The step's `preview` value: the items with every field the SPEC requires.
 pub fn preview(survey: &Survey) -> Value {
+    let kept = kept_tracked(survey);
     json!({
         "items": survey.items.iter().map(|i| {
             let mut item = json!({
@@ -598,6 +672,10 @@ pub fn preview(survey: &Survey) -> Value {
             .map(|u| json!({"file": u.file, "reason": u.reason}))
             .collect::<Vec<_>>(),
         "listing_cut": survey.listing_cut,
+        "kept_tracked": {
+            "count": kept.len(),
+            "paths": kept.iter().take(KEPT_TRACKED_NAMED).collect::<Vec<_>>(),
+        },
     })
 }
 
@@ -612,6 +690,9 @@ pub(crate) fn kept_because(survey: &Survey, path: &str) -> Option<String> {
             .map(|(reader, kind)| format!("{reader} ({kind})"))
             .collect();
         return Some(format!("it is still read by {}", readers.join(", ")));
+    }
+    if matches!(item.class, "go_same" | "go_changed") && item.tracked {
+        return Some("git tracks it (`git rm` removes it when you no longer want it)".into());
     }
     if matches!(item.class, "go_same" | "go_changed") && item.suggested_action == "keep" {
         let files: Vec<&str> = survey.unread.iter().map(|u| u.file.as_str()).collect();

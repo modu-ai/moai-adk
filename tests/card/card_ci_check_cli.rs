@@ -554,17 +554,22 @@ fn read(log: &str) -> os_check::SideRead {
 }
 
 /// One group of a nextest run: a retry line, two failures, a passing test and the recap the
-/// runner prints at the end, then the summary line.
+/// runner prints at the end, then the summary line. The retry-passed test prints in the shape
+/// real nextest 0.9.152 prints with retries (measured, src/check_flaky.rs `REAL`): every attempt
+/// as `TRY n`, the pass as `TRY n PASS`, the recap as a `FLAKY n/m` line, the summary counting
+/// the flaky test inside `passed`. A plain `PASS [` line for that test would leave its
+/// `TRY n FAIL` counted and break the summary cross-check.
 const NEXTEST_LOG: &str = "\
 == group fast: cargo nextest run
         PASS [   0.010s] ( 1/6) moai-cli::bin/moai ok_one
         TRY 1 FAIL [   0.020s] ( 2/6) moai-cli::bin/moai flaky_then_ok
-        PASS [   0.030s] ( 2/6) moai-cli::bin/moai flaky_then_ok
+        TRY 2 PASS [   0.030s] ( 2/6) moai-cli::bin/moai flaky_then_ok
         FAIL [   0.040s] ( 3/6) moai-cli::test/card worktree_paths
         FAIL [   0.050s] ( 4/6) moai-cli::test/card line_endings
         PASS [   0.060s] ( 5/6) moai-cli::test/card ok_two
 ------------
-     Summary [   1.000s] 6 tests run: 4 passed, 2 failed, 0 skipped
+     Summary [   1.000s] 5 tests run: 3 passed (1 flaky), 2 failed, 0 skipped
+        FLAKY 2/2 [   0.030s] ( 2/6) moai-cli::bin/moai flaky_then_ok
         FAIL [   0.040s] ( 3/6) moai-cli::test/card worktree_paths
         FAIL [   0.050s] ( 4/6) moai-cli::test/card line_endings
 ";

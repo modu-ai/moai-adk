@@ -48,9 +48,27 @@ Hand a separate session or subagent the approved SPEC digest, the exact candidat
 
 The integration owner, not the author, merges the release pull request. A card is integrated by its landing; this section is for the release pull request alone. Read the verdict's first line and confirm the head of the release pull request equals the audited SHA. The release pull request merges when its current head has a successful `ci`, read from the head's check runs, and a non-author PASS that cites that run, with no conflict; merge it with the audited head as the expected head, so that a newer push is refused. A new push needs its own CI and a delta re-audit. Never merge the tip into it just to follow it: that invalidates the audit and buys nothing.
 
+The release edit passes `--latest` explicitly: every `gh release edit` names it (a title-only edit without the flag still flips which release `/releases/latest` names), and after the edit the procedure reads `/releases/latest` back. Before a merge whose diff reaches the operations site, read the Preview's `/` and `/install.sh` for real (a protected preview is read with a curl against the deployment); when the preview cannot be read, the merge waits instead of proceeding on a `success` badge.
+
 ## Record main in the integration branch after the release
 
-When the release pull request has merged, `origin/main` holds a merge commit that the integration branch does not know, so the next release pull request would start from a main it never saw. Land one record-only join per release: the lander fetches `origin/main` (`git fetch origin main`) and reads the merge commit of the release pull request back from it, cuts a worktree of its own from the integration tip, and runs `git merge --no-ff --no-commit origin/main`. The tree must stay the integration tree: `git diff HEAD --stat` prints nothing. Any output means main holds content the integration branch lacks; stop and report it, never commit it. Commit with the usual trailers, have a session that did not make the join review it, and land it through the batch like any head, so the integration branch moves by one compare-and-swap. Use only the remote-tracking `origin/main`: the protection hook refuses a local `main` branch made or moved by hand, and nothing is pushed to `main` by this step. Whether a `moai` command should do this join is an open question of `SPEC-20261212-release-main-sync`.
+When the release pull request has merged, `origin/main` holds a merge commit that the integration branch does not know, so the next release pull request would start from a main it never saw. The registered leader runs one command per release:
+
+`moai card release-finish --head <40 hex of the release head> --by leader`
+
+It fetches `main` from `origin`, requires that commit to be a two-parent merge whose second parent is the given head and whose tree equals the head's tree, records it in the integration branch as a merge that keeps the integration tree (one compare-and-swap), makes local `main` the same commit (created, or fast-forwarded), and copies the integration branch to the remote when the profile turns the remote copy on. The record merge changes no file, so it runs no check and takes no second review. The command never pushes `main`, and local `main` is never made or moved by hand: the protection hook refuses that.
+
+A refusal leaves both local branches where they were. What to do:
+
+- The caller is not the live registered leader, `--head` is not a full commit id, or the integration branch is missing or is `main`: call it from the leader session of a NeXT-Flow project with the full head.
+- `origin` cannot be read or the fetch fails: restore the access and call again.
+- `main` is not a two-parent merge of that head (a squash merge, or `main` moved past the release), or its tree differs from the head's tree: stop and report what the answer names. Content that only `main` holds comes in as a card's work; never record it by hand.
+- The release head is not inside the integration tip: land the release branch's own commits first, then call again.
+- The merge of the tip and `main` would change a file: stop and report the paths.
+- The integration branch moved or is drifted, its worktree cannot follow, it has a case variant, or the protection record cannot be read: clear that cause and call again.
+- Local `main` is a symbolic ref, has a case variant, holds a commit `origin/main` lacks, or is checked out in a worktree: report it, or switch that worktree to its own branch, then call again.
+
+The same call finishes what an earlier one left: an interrupted run, a ledger row that was not written after the move, or a local `main` that changed while the command ran.
 
 ## Reconcile, then report
 

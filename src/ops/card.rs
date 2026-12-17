@@ -26,6 +26,8 @@ enum OrchestrateAction {
     /// an unchanged ledger and registry are equal. `--agents-json` reads a file in the shape of
     /// `claude agents --json`; without it the host is `not_read`. A project without a ledger has
     /// an empty plan (`ledger: "absent"`, exit 0) and nothing is created.
+    ///
+    /// Examples:{n}  moai card orchestrate plan --project .
     Plan {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -49,6 +51,12 @@ enum Action {
     /// Reads the ledger only. Prints each card's name (`C-12`), title, kind, state, priority and
     /// source. A project without a ledger has no cards (`ledger: "absent"`, exit 0) and nothing is
     /// created.
+    ///
+    // The examples render through clap's `{n}` marker: the derive merges the lines of one
+    // doc-comment paragraph with single spaces and trims each line's leading spaces, so every
+    // example must keep its `Examples:{n}  ` and `{n}  ` separators on one source line, and a
+    // multi-word option value needs its quotes. @cc:careful
+    /// Examples:{n}  moai card list --project .
     List {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -85,6 +93,8 @@ enum Action {
     /// reservation released — the landed head is each release's own authority — and the
     /// answer names each released card. A review card without a landed record is refused its
     /// release and untouched. `--by` must be `leader`.
+    ///
+    /// Examples:{n}  moai card release-landed --by leader
     ReleaseLanded {
         /// Who releases: `leader`.
         #[arg(long)]
@@ -103,6 +113,8 @@ enum Action {
     ///
     /// Reads the ledger only. The card is named `C-12` (the ledger's number) or `#3066` (the number
     /// it came from on its code host; refused when more than one card has that number).
+    ///
+    /// Examples:{n}  moai card show C-12
     Show {
         /// `C-12` or `#3066`.
         card: String,
@@ -125,6 +137,8 @@ enum Action {
     /// read what follows, with no gap and no overlap; `--after` never waits for new events. The
     /// `renew` bookkeeping events are left out unless `--all`; a rejected call (`fence_reject`)
     /// always shows. The card is named `C-12`.
+    ///
+    /// Examples:{n}  moai card timeline C-12
     Timeline {
         /// `C-12`.
         card: String,
@@ -153,6 +167,8 @@ enum Action {
     /// upstream) whose subject, body or `Moai-Spec:` trailer names the card, the SPEC the
     /// ledger links to it, the SPEC folders naming it, and every `decision` note sharing a
     /// path with the card's write scope or a phrase from its criteria (card C-96, W3).
+    ///
+    /// Examples:{n}  moai card precheck C-12
     Precheck {
         /// `C-12` or `#3066`.
         card: String,
@@ -181,6 +197,8 @@ enum Action {
     /// text, criteria, notes, links and every event with its payload, which includes reservation
     /// holders (session ids) and lease times. Look at it before you share it. The folder may not be inside
     /// `<HOME>/.moai`. Links in the parent folders are followed; the real path is printed as `out`.
+    ///
+    /// Examples:{n}  moai card export --out cards-export
     Export {
         /// The folder to write: new, or empty and closed to other users (its parent must exist).
         #[arg(long)]
@@ -204,6 +222,8 @@ enum Action {
     /// that card instead (`card note`, `card criterion-add`, `card scope`). When the new card is a
     /// different one, add it again with `--differs-from <card>` for every candidate and
     /// `--differs-because "<why>"`; the reason is kept on the `card.add` event.
+    ///
+    /// Examples:{n}  moai card add --title fix-login --ac login-works --scope src/login.rs
     Add {
         /// The card's title: one line, 1 to 300 characters.
         #[arg(long)]
@@ -282,6 +302,8 @@ enum Action {
     /// refused with `conflict in spec` while that SPEC has another open card (a card that is
     /// neither `done` nor `hold`): add a new card with `card add --spec <SPEC> --follow-up`, or add
     /// the work to the open card with `card criterion-add`. The ledger must already exist.
+    ///
+    /// Examples:{n}  moai card ready C-12
     Ready {
         /// `C-12`.
         card: String,
@@ -315,6 +337,8 @@ enum Action {
     /// project profile is refused: write that file in short with `card line-lease`.
     /// Any other state is refused (`conflict`) with its state and holder, and nothing is
     /// written.
+    ///
+    /// Examples:{n}  moai card scope C-12 --scope src/login.rs --by leader --reason "review needs the fixture"
     Scope {
         /// `C-12`.
         card: String,
@@ -361,6 +385,8 @@ enum Action {
     /// is the SPEC the card names (`card spec`) and its status; `warnings` names a card that
     /// changes the repository without an approved SPEC, and `--require-approved-spec` refuses
     /// that card instead (`invalid_input`, nothing taken).
+    ///
+    /// Examples:{n}  moai card take C-12 --scope src/login.rs --worktree lane-wt --branch lane-fix
     Take {
         /// `C-12`.
         card: String,
@@ -401,6 +427,8 @@ enum Action {
     /// live lease, and a reservation that is not `held`, are refused. A legacy `hold` card — no
     /// structured HOLD in force and no `card.withdraw` or `card.fold` event — is closed only
     /// with `--by leader`.
+    ///
+    /// Examples:{n}  moai card withdraw C-12 --reason "duplicate of C-14" --by leader
     Withdraw {
         /// The card to withdraw (`C-12` or `#3066`).
         card: String,
@@ -431,6 +459,8 @@ enum Action {
     /// folds a card whose `held` lease has ended, and that ends the reservation as `released`.
     /// `card ready` takes a folded card back. A legacy `hold` card — no structured HOLD in force
     /// and no `card.withdraw` or `card.fold` event — is closed only with `--by leader`.
+    ///
+    /// Examples:{n}  moai card fold C-12 --into C-14 --reason "duplicate of C-14" --by leader
     Fold {
         /// The card to fold (`C-12` or `#3066`).
         card: String,
@@ -464,6 +494,8 @@ enum Action {
     /// is not `held` and a lease renewed after the listing are left as they are and listed as
     /// skipped. Only `--by leader` sweeps. Name one card to sweep only it; `--dry-run` lists
     /// and writes nothing.
+    ///
+    /// Examples:{n}  moai card sweep --by leader --dry-run
     Sweep {
         /// One card to sweep (`C-12`); without it, every card with an ended lease past the grace.
         card: Option<String>,
@@ -489,6 +521,8 @@ enum Action {
     /// `card show` carries the HOLD. Only a person's `card unhold` lifts it: a note that says
     /// HOLD or lifts it in free text changes nothing. A card that is held, done, withdrawn or
     /// already on HOLD is refused and nothing is written.
+    ///
+    /// Examples:{n}  moai card hold C-12 --category money --reason "waiting for the user's pick" --by leader
     Hold {
         /// The card (`C-12` or `#3066`).
         card: String,
@@ -513,6 +547,8 @@ enum Action {
     /// Writes the ledger. One `card.unhold` event ends the `card.hold` in force; this command is
     /// the only writer of that event, so run it only when the decision behind the HOLD is made.
     /// A card with no HOLD in force is refused and nothing is written.
+    ///
+    /// Examples:{n}  moai card unhold C-12 --reason "the pick is made" --by leader
     Unhold {
         /// The card (`C-12` or `#3066`).
         card: String,
@@ -542,6 +578,8 @@ enum Action {
     /// `card.prereq_remove` event records the by, and the answer has `removed` (`false` and
     /// nothing written when there is no active link). Adding the pair again makes the same row
     /// active after the loop check.
+    ///
+    /// Examples:{n}  moai card prereq C-12 --needs C-14 --by leader
     Prereq {
         /// The card that waits (`C-12` or `#3066`).
         card: String,
@@ -568,6 +606,8 @@ enum Action {
     /// the body) and a short quote of the line. The list is a hint: nothing is written and
     /// `card next` and `card take` ignore it. When a candidate is a real HOLD, a person runs
     /// `card hold` for it.
+    ///
+    /// Examples:{n}  moai card hold-candidates --project .
     HoldCandidates {
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
@@ -585,6 +625,8 @@ enum Action {
     /// (the head, the profile or the reservation cannot be read; `reason` says which). All three
     /// exit 0. `warnings` names a `Moai-Spec` trailer that differs from the card's linked SPEC.
     /// Without `--head` the head is the tip of the card's reserved branch; any session may ask.
+    ///
+    /// Examples:{n}  moai card spec-gate C-12
     SpecGate {
         /// The card to judge (`C-12`).
         card: String,
@@ -609,6 +651,8 @@ enum Action {
     /// and `review`. `card done` then closes the card without a pull request
     /// when the profile's work flow is NeXT-Flow and the head sits inside the profile's
     /// integration branch.
+    ///
+    /// Examples:{n}  moai card landed C-12 --head <head> --by leader
     Landed {
         /// The card whose head landed (`C-12` or `#3066`).
         card: String,
@@ -638,6 +682,8 @@ enum Action {
     /// card, and a lease that still runs is refused before anything is written. A card with no
     /// open criterion is refused (use `card finish`). A second run moves only what is still
     /// open.
+    ///
+    /// Examples:{n}  moai card split C-12 --head <head> --by leader
     Split {
         /// The card to split (`C-12`).
         card: String,
@@ -673,6 +719,8 @@ enum Action {
     /// by `:` and 12 hex digits. Nothing is written then.
     /// `card review` and `card submit` assign the first candidate of `card auditor-candidates` by
     /// themselves (event actor `auto`); this command is for the leader's own pick.
+    ///
+    /// Examples:{n}  moai card assign C-12 --auditor <session-id> --by leader
     Assign {
         /// The card, `C-12`.
         card: String,
@@ -700,6 +748,8 @@ enum Action {
     /// generation, status or reclaim) or wrote a commit of the READY range is never a candidate. It
     /// is the same rule `card review` uses to assign an auditor by itself and the one
     /// `card orchestrate plan` lists under `audit`.
+    ///
+    /// Examples:{n}  moai card auditor-candidates C-12
     #[command(name = "auditor-candidates")]
     AuditCandidates {
         /// The card, `C-12`.
@@ -727,6 +777,8 @@ enum Action {
     /// of the session that makes it; the `moai-audit` agent type has no write tools. A refusal
     /// names its reason: `not_in_review`, `no_ready_range`, `leader_registered` or `tier_2`;
     /// `tier_2` points to the leader and agent modes (`moai cc -l`, `moai cc -a`).
+    ///
+    /// Examples:{n}  moai card review-brief C-12
     #[command(name = "review-brief")]
     ReviewBrief {
         /// The card, `C-12`.
@@ -750,10 +802,12 @@ enum Action {
     /// `conflict in spec`; `--unlink` and the link of a `done` or `hold` card are not. Add a new
     /// card with `card add --spec <SPEC> --follow-up`, or add the work to the open card with `card
     /// criterion-add`.
+    ///
+    /// Examples:{n}  moai card spec C-12 SPEC-20261216-card-help
     Spec {
         /// `C-12`.
         card: String,
-        /// The SPEC id.
+        /// The SPEC id the card works on (`SPEC-<yyyymmdd>-<slug>`).
         #[arg(required_unless_present = "unlink", conflicts_with = "unlink")]
         spec: Option<String>,
         /// Remove the card's link.
@@ -782,18 +836,22 @@ enum Action {
     /// With `--by leader --reason <why>` this is the leader's release of another session's
     /// reservation: only the confirmed leader session (the live registered `leader` entry in
     /// leader mode) may use it. It ends another session's `held` reservation as `released` when
-    /// its lease ended or every early proof holds (the launcher exited, the worktree holds no
-    /// uncommitted change or is gone, no process works in it; commits on no remote stay in the
-    /// worktree and the answer names them as `kept_commits`); a `review` card goes back through
+    /// its lease ended or every early proof holds (the launcher exited or, for a holder with no
+    /// recorded host process, no host record or registry entry shows the holder; the worktree
+    /// holds no uncommitted change or is gone, no process works in it; commits on no remote stay
+    /// in the worktree and the answer names them as `kept_commits`); a `review` card goes back through
     /// `active`, and the card
     /// returns to ready. Refusals: `not_leader`, `lease_live` (the first missing proof is named),
     /// `verdict_pass` (a card in `review` with a `pass` verdict is landed with `card land`
     /// instead) and `holder_changed`. No reclaim is counted: a card at the reclaim limit is taken
     /// again with `card take` after the release.
+    ///
+    /// Examples:{n}  moai card release C-12 --generation 1
     Release {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// Who releases for the holder: `leader`, together with `--reason`.
@@ -830,11 +888,12 @@ enum Action {
     /// carries the commit and the one command that takes it back (`undo`). The reclaim or release
     /// that follows hands the commits over as `kept_commits`.
     ///
-    /// Example: `moai card rescue C-12 --generation 3 --by leader --reason "session ended"`.
+    /// Examples:{n}  moai card rescue C-12 --generation 3 --by leader --reason "session ended"
     Rescue {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// Who rescues: `leader`.
@@ -855,6 +914,8 @@ enum Action {
     /// Writes the ledger. Ends this session's reservation and gives `--to` the next generation with
     /// the same scope, worktree, branch and lease end; the card stays `active`. The old generation
     /// is stale from then on. Needs a live lease.
+    ///
+    /// Examples:{n}  moai card handoff C-12 --generation 1 --to <session-id>
     Handoff {
         /// `C-12`.
         card: String,
@@ -897,6 +958,8 @@ enum Action {
     /// the worktree): then they are kept the same way. A reservation that is not `held` stops it.
     /// An uncommitted change in that worktree stops either takeover (`conflict`, nothing
     /// written): commit or give it up first, or let the leader commit it with `card rescue`.
+    ///
+    /// Examples:{n}  moai card reclaim C-12 --generation 1 --by leader --reason "holder's launcher exited"
     Reclaim {
         /// `C-12`.
         card: String,
@@ -925,19 +988,25 @@ enum Action {
     /// --continue` first, which keeps the old session id in its registry entry, then this command
     /// moves the card's reservation at `--generation` to this session at the next generation, with
     /// the same write scope, worktree and branch and a new lease from the ledger clock. The proofs
-    /// are the registry's own record and are read before anything is written: this session's entry
-    /// lists the holder session among its previous sessions (`not_same_lane`), no entry still names
-    /// the holder session (`holder_registered`), and the reservation, the running folder and the
-    /// entry name one git worktree (`other_worktree`); each is a `conflict` that names the code. A
-    /// card that is `done`, a reservation that is not `held` and a generation that is not the
+    /// are read before anything is written. The same lane (`not_same_lane`): this session's
+    /// registry entry lists the holder session among its previous sessions, or else this
+    /// session's host process is the one recorded for the holder or was started with
+    /// `--resume <holder>`, `--resume=<holder>` or `-r <holder>`, and then no running host record
+    /// may name the holder (`holder_registered`). Either way no entry still names the holder
+    /// session (`holder_registered`), and the reservation and the running folder name one git
+    /// worktree (`other_worktree`; with the registry proof the entry must record a worktree, which
+    /// may be another one); each is a `conflict` that names the code. A card that is `done`, a reservation that is not `held` and a generation that is not the
     /// current one are refused with the answer `card reclaim` gives for the same state, and a
     /// reservation that changed holder while the proofs were read is `holder_changed`. Nothing is
     /// written by a refusal. The card keeps its state (also `review`), notes, criteria and links;
-    /// one `card.adopt` event names both sessions, both generations, the lane and the proof, and
-    /// the reclaim count of the card is untouched. The worktree's changes, its processes and the
+    /// one `card.adopt` event names both sessions, both generations, the lane and the `proof`
+    /// (`previous-sessions`, `host-process` or `resume-argument`), and the reclaim count of the
+    /// card is untouched. The worktree's changes, its processes and the
     /// launcher's lock are not read: the same lane in the same tree has the work. The old
     /// generation is stale from then on, so a session that is still running under the old id is
     /// refused by `card check`. The new holder is this session's own id, never typed.
+    ///
+    /// Examples:{n}  moai card adopt C-12 --generation 1
     Adopt {
         /// `C-12`.
         card: String,
@@ -964,6 +1033,8 @@ enum Action {
     /// newest offer (`no_offer` when there is none). Fenced like `handoff`: only the holder at the
     /// current generation with a live lease offers, and a refused holder call is recorded as one
     /// `fence_reject`. The reclaim count of the card is untouched.
+    ///
+    /// Examples:{n}  moai card offer C-12 --generation 1 --to <session-id> --handover "criteria met"
     Offer {
         /// `C-12`.
         card: String,
@@ -1002,6 +1073,8 @@ enum Action {
     /// `offer_expired` and `lease_expired` (the holder's lease ended: the card goes the reclaim
     /// way). A session that is not named can never take a card this way. The new holder is this
     /// session's own id, never typed.
+    ///
+    /// Examples:{n}  moai card accept C-12 --generation 2
     Accept {
         /// `C-12`.
         card: String,
@@ -1033,6 +1106,8 @@ enum Action {
     /// status (`spec`); `warnings` names each card that changes the repository without an
     /// approved SPEC. A project without a ledger has no cards (`ledger: "absent"`, exit 0) and
     /// nothing is created.
+    ///
+    /// Examples:{n}  moai card next --project .
     Next {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -1055,6 +1130,8 @@ enum Action {
     /// written by the leader. Notes imported from a code host are left out. The items come oldest
     /// first with their age in seconds; `LANE-NOTE` progress lines are not requests. A project
     /// without a ledger has nothing waiting (`ledger: "absent"`, exit 0) and nothing is created.
+    ///
+    /// Examples:{n}  moai card inbox --project .
     Inbox {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -1095,6 +1172,8 @@ enum Action {
     /// ledger, the session registry, the host's session records and git, and writes nothing. A
     /// registry or ledger that cannot be read leaves `ended_holders` `null` and is named in
     /// `unread`.
+    ///
+    /// Examples:{n}  moai card stats --ended-holders
     Stats {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
@@ -1105,6 +1184,27 @@ enum Action {
         /// Add the cards of ended holders, each under one kind with its evidence and next step.
         #[arg(long)]
         ended_holders: bool,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Reads the ledger only. Propose what to do with each card `card stats` proposes for
+    ///
+    /// Reads the ledger only, the project's SPEC files and local git references, and writes
+    /// nothing. Each card of the `card stats` proposals gets one proposal, the first that holds:
+    /// `waiting_to_land`, `close_satisfied`, `withdraw_criteria`, `close_superseded` or
+    /// `continue`, with its evidence and the next step in words. A part of one card's evidence
+    /// that cannot be read is named in that card's `unread` and never counts as proof. A project
+    /// without a ledger gives an empty list; a ledger that cannot be read is a failure.
+    ///
+    /// Examples:{n}  moai card triage --project .
+    Triage {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
         /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
         #[arg(long)]
         home: Option<PathBuf>,
@@ -1124,6 +1224,8 @@ enum Action {
     /// whether its lease has ended. `--note 10436,10437` (at most 10) gives each note whole. A
     /// card or a note that does not exist refuses the call and nothing partial is printed. Text is
     /// shown as stored, as `card show` does. `card land` still decides what may land.
+    ///
+    /// Examples:{n}  moai card query --card C-12,C-13 --reservations
     Query {
         /// Cards, each `C-12`, comma separated.
         #[arg(
@@ -1162,6 +1264,8 @@ enum Action {
     /// cards each later one pairs with. `--paths a.txt,src/` answers instead which open cards
     /// changed files those paths cover (`matches`), for a card that has not started. The answer is
     /// advice: nothing is refused for it.
+    ///
+    /// Examples:{n}  moai card overlap --paths src/login.rs
     Overlap {
         /// Paths of a card that has not started, comma separated; without them the open cards are
         /// compared among themselves.
@@ -1181,6 +1285,8 @@ enum Action {
     /// free, busy or unknown; the cards to dispatch to the free lanes; the lanes to clear; the
     /// heads that need an audit; the audited heads that wait to land; and what waits for the user.
     /// It starts no host program and writes no file.
+    ///
+    /// Examples:{n}  moai card orchestrate plan
     Orchestrate {
         #[command(subcommand)]
         action: OrchestrateAction,
@@ -1205,6 +1311,8 @@ enum Action {
     /// card, and `--since` is then an event id (`--since 0` lists the assignments still open).
     /// `--as leader` ends on a PASS verdict that joins the landing queue; `--as author` ends on
     /// a verdict or a landing on a card this session held. Neither writes anything.
+    ///
+    /// Examples:{n}  moai card wait --card C-12 --timeout 5m
     Wait {
         /// A card to watch, `C-<n>` or `#<number>` as `card show` reads it (repeat, or join with
         /// commas). Not with `--as`.
@@ -1240,6 +1348,30 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads only. One line per registered lane and open card with its stage
+    ///
+    /// Reads only. Prints the stage of each registered lane and open card, the time in it, the last
+    /// measured activity, the wait reason, the next action and the recorded CI run link. A source
+    /// that cannot be read gives the stage `unknown` with its name; nothing is written.
+    ///
+    /// Examples:{n}  moai card status --project .
+    Status {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
+        /// Poll, and print a line only when a lane's stage, wait reason or card changes.
+        #[arg(long)]
+        watch: bool,
+        /// The time between two polls of `--watch` (default 10 s).
+        #[arg(long, value_parser = moai_cli::card::wait::every_arg, requires = "watch")]
+        every: Option<u64>,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the ledger. Append a note to a card, the text on stdin
     ///
     /// Writes the ledger. Stores the text read from stdin as one note with one `card.note`
@@ -1257,7 +1389,10 @@ enum Action {
     /// the `result=PASS` line of a bare or `--card` `moai check affected` run of that head (a
     /// `--lane` run is no check result). Otherwise the note is refused with the way out and nothing is written.
     /// A first line with a blank before the marker is refused the same way, and the `base` of the
-    /// receipt's summary line must be an ancestor of that head.
+    /// receipt's summary line must be an ancestor of that head. A lane's open question goes out
+    /// as a `report` note whose first line starts `LANE-BLOCKED kind=decision`; the leader
+    /// answers it with a `decision` note, and the user's SPEC approval arrives as a
+    /// `USER-DECISION` note naming the approval digest.
     ///
     /// The same notes need exactly one `leftovers:` line in the body: `leftovers: none`, or
     /// `leftovers: <path> | <path>` for what the lane could not remove (a throwaway copy, a
@@ -1266,6 +1401,8 @@ enum Action {
     /// nothing is written. The answer of a kept note adds `shared_checkout_new`: the untracked or
     /// ignored files that appeared in the primary checkout since the card was reserved (nothing
     /// is refused for them yet), or `shared_checkout: "not_checked"` with the reason.
+    ///
+    /// Examples:{n}  moai card note C-12 --kind report < ready-note.md{n}  moai card note C-12 --kind decision < user-decision.md
     Note {
         /// `C-12`.
         card: String,
@@ -1295,12 +1432,15 @@ enum Action {
     /// Writes the ledger. As this session, holding the card at `--generation` with a live lease:
     /// `--met --evidence REF` marks criterion N met, `--withdraw --reason TEXT` withdraws it. A
     /// stale generation or a card held by another session is refused (`conflict`).
+    ///
+    /// Examples:{n}  moai card criterion C-12 2 --generation 1 --met --evidence "cargo test exit 0"
     Criterion {
         /// `C-12`.
         card: String,
         /// The criterion's number on the card, from 1.
         number: i64,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// The criterion is met; needs `--evidence`.
@@ -1332,6 +1472,8 @@ enum Action {
     /// (withdrawn ones included), not its highest number. It needs no generation and no holder, so
     /// a card nobody holds, such as a migrated Issue card, can be given one; the reservation of a
     /// held card is left as it is; a `done` card is refused.
+    ///
+    /// Examples:{n}  moai card criterion-add C-12 --ac login-works
     CriterionAdd {
         /// `C-12`.
         card: String,
@@ -1354,12 +1496,15 @@ enum Action {
     /// written there) and stores it on the card's link: `open`, `closed`, or `merged` with the
     /// merge commit. Run it again after the merge; `done` needs a merged link. As this session,
     /// holding the card at `--generation`; another session is refused before the host is asked.
+    ///
+    /// Examples:{n}  moai card pr C-12 42 --generation 1
     Pr {
         /// `C-12`.
         card: String,
         /// The pull request's number.
         number: u64,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// The host project, written `owner/repo`. A card that came from a host project takes
@@ -1384,10 +1529,13 @@ enum Action {
     /// for any card at once; the answer lists `given_back` and `kept`. A `--keep` path the
     /// reservation does not hold is refused and nothing is written. A card sent back with
     /// `card reopen` widens its scope again with `card scope` and a reason.
+    ///
+    /// Examples:{n}  moai card review C-12 --generation 1
     Review {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// A path of the reservation to keep for the review (repeat for more); the others are
@@ -1420,10 +1568,13 @@ enum Action {
     /// `result=FAIL` is kept as the FAIL receipt and the command exits non-zero; no PASS is
     /// recorded without a receipt. Only a lane session (the session registry's `agent` mode) may
     /// run it.
+    ///
+    /// Examples:{n}  moai card ci-check C-12 --generation 1
     CiCheck {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// The longest wait for the workflow run, in minutes (default 30, 1 to 120).
@@ -1464,10 +1615,13 @@ enum Action {
     /// leaves the ledger as it was and names the step and its log. A slice of a card whose
     /// other criteria stay open hands in with `--keep-open N,M`: step (1) accepts exactly those
     /// open criteria, the note lists each as `open (kept)` and the card still ends in `review`.
+    ///
+    /// Examples:{n}  moai card submit C-12 --generation 1
     Submit {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// A file of `guard-mutant: <test> | <code removed> | exit <n>` lines; a tier 2 head
@@ -1494,10 +1648,13 @@ enum Action {
     /// or card changes (a stale generation or another session leaves the ledger's usual
     /// `fence_reject` event). One `card.scope` event names the paths. A reopened card widens its scope again with
     /// `card scope` and a reason.
+    ///
+    /// Examples:{n}  moai card give-back C-12 --generation 1 --path src/login.rs
     GiveBack {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// A path of the reservation to give back (repeat for more).
@@ -1525,10 +1682,13 @@ enum Action {
     /// If this process is killed while the command runs, the leased paths stay in the
     /// reservation until `card give-back` frees them. A reopened card widens its scope again
     /// with `card scope` and a reason.
+    ///
+    /// Examples:{n}  moai card line-lease C-12 --generation 1 --path src/help.rs -- cargo fmt --all
     LineLease {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// A path to lease (repeat for more).
@@ -1552,10 +1712,13 @@ enum Action {
     /// Writes the ledger. A `review` card becomes `active` again, with one `card.reopen` event:
     /// the way back when the review found something to repair. As this session, holding the
     /// card at `--generation` with a live lease; the reservation stays.
+    ///
+    /// Examples:{n}  moai card reopen C-12 --generation 1
     Reopen {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// The project folder (its profile holds the project id).
@@ -1573,10 +1736,13 @@ enum Action {
     /// the merge) — or, when the profile's work flow is NeXT-Flow, the card's `card landed`
     /// head is contained in the profile's integration branch. Anything else is refused with the
     /// rule that is not met. As this session, holding the card at `--generation`.
+    ///
+    /// Examples:{n}  moai card done C-12 --generation 1
     Done {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// The project folder (its profile holds the project id).
@@ -1605,16 +1771,23 @@ enum Action {
     /// for a card that never had one). A card that is already `done` is refused, and when two
     /// calls reach one card at the same time one closes it and the other is refused. Every
     /// refusal writes nothing.
+    ///
+    /// Examples:{n}  moai card finish C-12 --head <head> --met 1="tests exit 0" --by leader
     Finish {
         /// The card to close (`C-12`).
         card: String,
-        /// The head that landed (40 lowercase hex); not for a research or audit card.
+        /// The head that landed (40 lowercase hex), the commit the card closes on; not for a
+        /// research or audit card.
         #[arg(long)]
         head: Option<String>,
         /// One open criterion and its evidence, `N=REF` (repeat for each open criterion; REF is
         /// one line of 1..=500 characters).
         #[arg(long = "met")]
         met: Vec<String>,
+        /// Withdraw an open criterion with its reason, `N=REASON` (repeat for each; REASON names
+        /// a `USER-DECISION` note of the card by number; leader only, a proven-landed card only).
+        #[arg(long = "withdraw")]
+        withdraw: Vec<String>,
         /// A report file under `<HOME>/.moai/reports` or the project folder (research and audit
         /// cards only; a relative path is read from the project folder).
         #[arg(long)]
@@ -1686,10 +1859,12 @@ enum Action {
     /// the same text, that a landing gives now. A stale head whose join is clean answers
     /// `would_land` naming the join commit it would land (`join`). The landing itself judges
     /// again when it runs.
+    ///
+    /// Examples:{n}  moai card land C-12 --head <head> --by leader --met 2="receipt exit 0"
     Land {
         /// The card to land (`C-12`).
         card: String,
-        /// The candidate commit (40 lowercase hex) that has the integration tip on its
+        /// The candidate commit to land (40 lowercase hex) that has the integration tip on its
         /// first-parent line.
         #[arg(long)]
         head: String,
@@ -1708,9 +1883,10 @@ enum Action {
         /// Judge the landing only: every refusal up to the first write, no check, nothing written.
         #[arg(long)]
         preflight: bool,
-        /// The tree a human resolved for a conflicting merge (SPEC-20261210): the call
-        /// builds the resolution join with commit-tree plumbing, wide-checks it in a
-        /// private worktree and refuses until the join holds its own recorded PASS verdict
+        /// The tree a human resolved for a conflicting merge (SPEC-20261210): give it when the
+        /// landing's automatic join is refused as conflicting and the merge was resolved
+        /// outside. The call builds the resolution join with commit-tree plumbing, wide-checks
+        /// it in a private worktree and refuses until the join holds its own recorded PASS verdict
         /// (`card verdict --head <join>` by a session that did not author the resolution);
         /// then `card land --head <join>` lands it. The resolved tree is made outside this
         /// command with read-tree, hash-object, update-index and write-tree (see the card).
@@ -1747,6 +1923,8 @@ enum Action {
     /// `--preflight` the call joins and judges every head with the refusals of the landing, starts
     /// no check, writes no ledger row and moves no ref, and answers `would_land`, `dropped` (with
     /// the reason) and `unjudged` (a head whose refusal could not be read, with the reason).
+    ///
+    /// Examples:{n}  moai card land-batch C-12=<head> C-13=<head> --by leader
     LandBatch {
         /// Each `C-n=<head>`: a card and its audited head (40 lowercase hex), 2 to 8 in all.
         #[arg(required = true)]
@@ -1782,6 +1960,8 @@ enum Action {
     /// `leader` entry of the lane registry may call it. The answer has `queued`, `groups` (the
     /// answer of each batch), `landed`, `exceptions`, `landed_open`, `needs_rejoin`, `waiting`,
     /// `not_run` and `stopped`.
+    ///
+    /// Examples:{n}  moai card land-queue --by leader
     LandQueue {
         /// Who lands: only `leader` is accepted, from the registered leader session.
         #[arg(long)]
@@ -1811,6 +1991,8 @@ enum Action {
     /// move so the next landing is not refused as drift. The answer has `moved`, `merge`,
     /// `to_tip`, `rev_list_count` (`git rev-list --count <branch>..<from>` after the move),
     /// `worktree_follow`, `runs` and `remote_copy`.
+    ///
+    /// Examples:{n}  moai card land-sync release/v4.2650.0 --spec SPEC-20261216-card-help --by leader
     LandSync {
         /// The local branch to merge in (listed in `work_flow.sync_sources`).
         from: String,
@@ -1818,6 +2000,37 @@ enum Action {
         #[arg(long)]
         spec: String,
         /// Who syncs: only `leader` is accepted, from the registered leader session.
+        #[arg(long)]
+        by: String,
+        /// The project folder (its profile holds the project id and the integration branch).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the integration branch, the local `main` and the ledger. Record the release merge of
+    /// `main`
+    ///
+    /// `card release-finish --head <40 hex> --by leader` runs after the release pull request is
+    /// merged. It reads `refs/heads/main` of the remote `origin`, which must be a merge of exactly
+    /// two parents whose second is `--head` and whose tree is the tree of `--head`, merges that
+    /// commit into the integration branch as one commit that changes no file, moves the branch by
+    /// one compare-and-swap through the same intent record `card land` writes, and makes the local
+    /// `main` name the commit (created, or fast-forwarded). Only the session of the live `leader`
+    /// entry of the lane registry may call it. It refuses, before any write, a release head outside
+    /// the integration tip, a local `main` that is a symbolic ref, has a commit `origin/main`
+    /// lacks or is checked out, and every other state it cannot prove safe. It runs no check
+    /// program and never pushes `main`. A call that stopped part way is finished by the same call
+    /// run again. The answer has `main`, `merge`, `to_tip`, `moved`, `local_main`,
+    /// `worktree_follow` and `remote_copy`.
+    ///
+    /// Examples:{n}  moai card release-finish --head <head> --by leader
+    ReleaseFinish {
+        /// The release head: the second parent of the merged `main`, 40 hex digits.
+        #[arg(long)]
+        head: String,
+        /// Who records the release: only `leader` is accepted, from the registered leader session.
         #[arg(long)]
         by: String,
         /// The project folder (its profile holds the project id and the integration branch).
@@ -1836,10 +2049,14 @@ enum Action {
     /// `--receipt-step NAME=EXIT` for each step). The reviewer is the session id the host sets;
     /// no option names one. The same call again writes nothing and answers the event it wrote,
     /// unless it changes what a PASS of this reviewer holds on the head now.
-    /// `card land` reads these events and lands a head only on an independent PASS of it.
+    /// `card land` reads these events and lands a head only on an independent PASS of it. The
+    /// reviewer also posts the verdict on the card as a note whose first line starts
+    /// `AUDIT <card> (<scope>) head <40hex> base <40hex> — verdict: PASS|FAIL`.
     /// `--open N` (PASS only, repeatable) holds criterion N open: the landing marks no criterion
     /// met and keeps the card open until the same reviewer records a PASS of that head without
     /// it.
+    ///
+    /// Examples:{n}  moai card verdict C-12 --head <head> --base <base> --verdict pass --tier 0 --evidence <text>
     Verdict {
         /// The card the audit belongs to (`C-12`).
         card: String,
@@ -1892,6 +2109,8 @@ enum Action {
     /// `--permission-reference` naming the user's yes: the branch moves under the guard (a restore
     /// intent that names the recorded landing and its ledger row, the one move that may be no
     /// fast-forward) and one `card.tip_restored` row is written.
+    ///
+    /// Examples:{n}  moai card drift --project .{n}  moai card drift --restore
     Drift {
         /// Preview the move back to the recorded commit.
         #[arg(long)]
@@ -1926,6 +2145,8 @@ enum Action {
     /// `moai/record-repoint/` and answers the receipt, its stamp and the `--revert` command.
     /// `--revert <stamp>` restores the old bytes only while the record still equals the receipt's
     /// new bytes. The old branch is not guarded after the re-point; the preview says so.
+    ///
+    /// Examples:{n}  moai card guard-repoint --project .
     GuardRepoint {
         /// Make the re-point; needs `--plan-digest` and `--permission-reference`.
         #[arg(long, conflicts_with = "revert")]
@@ -1943,6 +2164,41 @@ enum Action {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
+    /// Writes the git folder only with `--apply`. Show the guard mode of the integration branch and change it
+    ///
+    /// The mode is `enforce` (the default), `warn` or `allow`. The profile declares it in
+    /// `work_flow.guard` (`mode`, and for `allow` the `committers` emails); editing the profile
+    /// changes nothing until this command applies it. The plain view writes nothing: it answers
+    /// the active mode, the declared one, `state` (`change` or `current`) and, for `change`, a
+    /// plan digest and the exact `--apply` command. `--apply` needs `--plan-digest` and
+    /// `--permission-reference` naming the user's yes, runs in the primary worktree only and
+    /// writes `moai/guard-mode` in the common git folder. `warn` lets every move of the branch
+    /// through and says on stderr why `enforce` would refuse it. `allow` lets through a
+    /// fast-forward whose new commits were all made by a listed committer, outside an agent
+    /// session; a committer email is a label anybody can set, not a sign-in. Case variants and
+    /// symbolic aliases of the branch are refused in every mode. In `warn` and `allow` the
+    /// landing commands go on from a tip that holds the last landed commit (in `allow`, with
+    /// listed committers only). Going back to `enforce` lists the commits no landing brought and
+    /// accepts that one tip for the landings.
+    ///
+    /// Examples:{n}  moai card guard-mode --project .
+    GuardMode {
+        /// Write the mode record; needs `--plan-digest` and `--permission-reference`.
+        #[arg(long)]
+        apply: bool,
+        /// The `plan_digest` of a preview of the same state.
+        #[arg(long)]
+        plan_digest: Option<String>,
+        /// The reference of the user's yes (1 to 80 letters, digits or . _ : / -).
+        #[arg(long)]
+        permission_reference: Option<String>,
+        /// The project folder (its profile declares the mode).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Writes the git folder only. Guard the integration branch (run by git, never typed)
     ///
     /// Run by the `reference-transaction` hook, never by hand: git runs it with the state of a
@@ -1952,7 +2208,9 @@ enum Action {
     /// git folder) does not name exactly, every case variant of the branch's name and every
     /// symbolic alias of it; `pack-refs` and `gc` pass. The branch is the one the record
     /// `moai/integration-branch` names. At `committed` it removes the intent record of a move that
-    /// went through. Any other state does nothing.
+    /// went through. Any other state does nothing. `card guard-mode` can relax the refusals.
+    ///
+    /// Examples:{n}  moai card guard prepared < transaction-lines.txt
     Guard {
         /// The state git gives the hook: `prepared` or `committed`.
         state: String,
@@ -1964,6 +2222,8 @@ enum Action {
     /// behind or absent, never forced. A copy that could not finish answers pending and is
     /// retried by this command or the next landing; diverged histories and a remote tip this
     /// repository does not know answer hold and move nothing.
+    ///
+    /// Examples:{n}  moai card remote-copy --project .
     RemoteCopy {
         /// The project folder (its profile holds the project id and the integration branch).
         #[arg(long, default_value = ".")]
@@ -1974,10 +2234,13 @@ enum Action {
     /// Writes the ledger. The lease of this session's reservation at `--generation` ends
     /// `--lease-secs` from now, never earlier than it already did. The holder renews its own reservation whether or not the lease has
     /// ended, at the same generation, until another session reclaims it or a sweep returns the card.
+    ///
+    /// Examples:{n}  moai card renew C-12 --generation 1
     Renew {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// Lease length in seconds from now, 60 to 86400 (default 14400).
@@ -2000,10 +2263,13 @@ enum Action {
     /// characters. Another session's reservation is never repaired; a refusal writes nothing.
     /// `card take` records a relative `--worktree` as the absolute top of the checkout it names,
     /// resolved against the folder the command runs in.
+    ///
+    /// Examples:{n}  moai card repair C-12 --generation 1 --branch lane-fix --by leader --reason "branch renamed"
     Repair {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// The branch the reservation should record (a short name, no `refs/heads/`).
@@ -2033,10 +2299,13 @@ enum Action {
     /// a symbolic link on disk is not followed. A path outside the scope that overlaps a
     /// `shared_files` entry of the project profile ends the refusal with the `card line-lease`
     /// form for that path.
+    ///
+    /// Examples:{n}  moai card check C-12 --generation 1 --path src/login.rs
     Check {
         /// `C-12`.
         card: String,
-        /// The generation `take` or `handoff` answered with.
+        /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
+        /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
         generation: i64,
         /// A path to write, relative to the repository and written with `/` (repeat for more).
@@ -2658,6 +2927,11 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             };
             read(&project_flag.unwrap_or(project), &resolve_home(home)?)
         }
+        Action::Triage {
+            project,
+            project_flag,
+            home,
+        } => moai_cli::card::triage::triage(&project_flag.unwrap_or(project), &resolve_home(home)?),
         Action::Query {
             card,
             reservations,
@@ -2697,6 +2971,27 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             &resolve_home(home)?,
             agents_json.as_deref(),
         ),
+        Action::Status {
+            project,
+            project_flag,
+            watch,
+            every,
+            home,
+        } => {
+            let project = project_flag.unwrap_or(project);
+            let home = resolve_home(home)?;
+            if watch {
+                moai_cli::card::status::watch(
+                    &project,
+                    &home,
+                    every.unwrap_or(10),
+                    &mut std::io::stdout(),
+                )?;
+                Ok(serde_json::json!({"action": "status", "writes": false}))
+            } else {
+                moai_cli::card::status::status(&project, &home)
+            }
+        }
         Action::Wait {
             cards,
             role,
@@ -2959,6 +3254,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             card,
             head,
             met,
+            withdraw,
             evidence_report,
             evidence_note,
             generation,
@@ -2968,7 +3264,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         } => {
             // No session id is not a refusal: the call passes the gate only on an ended lease.
             let session = d::session_holder("finish", env).ok();
-            moai_cli::card::finish::finish(
+            let withdraw_pairs = moai_cli::card::finish::parse_withdraw(&withdraw)
+                .map_err(|why| format!("card finish refused: {why}"))?;
+            moai_cli::card::finish::finish_with_withdrawals(
                 &project,
                 &resolve_home(home)?,
                 &card,
@@ -2981,6 +3279,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     generation,
                     by: &by,
                 },
+                &withdraw_pairs,
             )
         }
         Action::Land {
@@ -3133,6 +3432,27 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             }
             Ok(answer)
         }
+        Action::ReleaseFinish {
+            head,
+            by,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("land", env).ok();
+            let mut answer = moai_cli::card::land::release_finish::release_finish(
+                &project,
+                &resolve_home(home)?,
+                &moai_cli::card::land::release_finish::Request {
+                    session: session.as_deref(),
+                    by: &by,
+                    head: &head,
+                },
+            )?;
+            // The copy runs even when nothing moved, so an earlier copy that failed is finished;
+            // it never fails the command.
+            answer["remote_copy"] = moai_cli::card::remote_copy::copy(&project, "land").json();
+            Ok(answer)
+        }
         Action::Verdict {
             card,
             head,
@@ -3240,6 +3560,21 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             &moai_cli::card::guard::repoint::RepointRequest {
                 apply,
                 revert: revert.as_deref(),
+                plan_digest: plan_digest.as_deref(),
+                permission_reference: permission_reference.as_deref(),
+            },
+        ),
+        Action::GuardMode {
+            apply,
+            plan_digest,
+            permission_reference,
+            project,
+            home,
+        } => moai_cli::card::guard::mode::guard_mode(
+            &project,
+            &resolve_home(home)?,
+            &moai_cli::card::guard::mode::ModeRequest {
+                apply,
                 plan_digest: plan_digest.as_deref(),
                 permission_reference: permission_reference.as_deref(),
             },

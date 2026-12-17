@@ -475,7 +475,7 @@ fn each_host_starts_with_its_own_permission_and_effort_default() {
     );
     let notes = glm["notes"].to_string();
     assert!(
-        notes.contains("opus, sonnet and fable to glm-5.4[1m]"),
+        notes.contains("opus and fable to glm-5.4[1m], sonnet and haiku to glm-5.3-flash"),
         "{notes}"
     );
     assert!(
@@ -570,28 +570,30 @@ fn no_saved_entry_keeps_the_roleless_defaults() {
     assert!(has_pair(&argv, "--effort", "medium"), "{argv:?}");
 }
 
-/// AC-8 (REQ-5): saved `leader` and `agent` entries are not read and add one note that names both
-/// key paths and `moai update`.
+/// SPEC-20261215-config-models REQ-1 (D-3): saved `leader` and `agent` entries are read; a launch
+/// takes the leader entry and one note names its key path.
 #[test]
-fn old_role_entries_are_ignored_with_one_note() {
+fn old_role_entries_are_read_with_one_note() {
     let fx = Fixture::new(Some(
         r#"{"launcher":{"models":{"claude":{
-            "leader":{"model":"claude-opus-5-5","effort":"high"},
+            "leader":{"model":"claude-fable-5-2","effort":"high"},
             "agent":{"model":"claude-sonnet-5-5","effort":"high"}}}}}"#,
     ));
     let cc = fx.dry(&["cc"]);
     let argv = argv_of(&cc);
-    assert!(has_pair(&argv, "--model", "opus"), "{argv:?}");
-    assert!(has_pair(&argv, "--effort", "medium"), "{argv:?}");
+    assert!(has_pair(&argv, "--model", "claude-fable-5-2"), "{argv:?}");
+    assert!(has_pair(&argv, "--effort", "high"), "{argv:?}");
     let notes: Vec<String> = serde_json::from_value(cc["notes"].clone()).unwrap();
     let ours: Vec<&String> = notes
         .iter()
-        .filter(|n| n.contains("launcher.models.claude.leader"))
+        .filter(|n| n.contains("come from launcher.models.claude"))
         .collect();
     assert_eq!(ours.len(), 1, "{notes:?}");
-    for want in ["launcher.models.claude.agent", "moai update"] {
-        assert!(ours[0].contains(want), "{}", ours[0]);
-    }
+    assert!(
+        ours[0].contains("launcher.models.claude.leader"),
+        "{}",
+        ours[0]
+    );
 }
 
 /// AC-10 (REQ-7): the permission notes and the long help say that `launcher.role_access` sets the

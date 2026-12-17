@@ -41,6 +41,10 @@ const ADVISOR_ALIASES: [&str; 3] = ["fable", "opus", "sonnet"];
 /// before the host starts (#3004 P9), so the text is shared with `launcher_terminal`.
 pub const NOTE_ADVISOR_OMITTED_GLM: &str =
     "--advisor omitted on glm: the advisor is Anthropic API only";
+/// The note of a role launch whose caller already exported the window variable: the host lets
+/// the variable win over `--autocompact` (SPEC-20261213-token-saving-rules REQ-9).
+pub const NOTE_AMBIENT_WINDOW: &str =
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW is set in this environment: the host lets it win over --autocompact (unset it to use the launch's window)";
 
 /// The role words a launcher flag hands the host as its first input (SPEC-20261125-agent-team-
 /// session-names REQ-7 and REQ-8). The text is typed into the session as the user would type it.
@@ -329,29 +333,219 @@ pub fn access_default(host: &str) -> Access {
         ACCESS_DEFAULT
     }
 }
-/// The environment that points Claude Code at z.ai GLM. The set follows the Go tool's
-/// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout, the model each Claude alias maps
-/// to and the 1M context window of those models (since Claude Code 2.1.323 it assumes 1M for an
-/// id it does not know; before that, 200K, so the pair stays). The opus, sonnet
-/// and fable aliases map to `glm-5.4[1m]` by the user decision of 2026-11-23
-/// (SPEC-20261123-glm-54-model); haiku stays `glm-5.3-flash`, as no 5.4 flash model was named.
-pub const GLM_ENV: [(&str, &str); 8] = [
+/// The environment that points Claude Code at z.ai GLM. The fixed pairs follow the Go tool's
+/// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout and the 1M context window of the
+/// models a role launch runs (since Claude Code 2.1.323 it assumes 1M for an id it does not
+/// know; before that, 200K, so the pair stays). The four alias pairs are [`glm_alias_pairs`],
+/// the one source of the alias table.
+pub const GLM_ENV_FIXED: [(&str, &str); 4] = [
     ("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic"),
     ("API_TIMEOUT_MS", "3000000"),
-    ("ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
-    ("ANTHROPIC_DEFAULT_SONNET_MODEL", "glm-5.4[1m]"),
-    ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.3-flash"),
-    ("ANTHROPIC_DEFAULT_FABLE_MODEL", "glm-5.4[1m]"),
     ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
     ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
 ];
 
-/// The one environment pair every launch passes to its host process, whatever the host
-/// (`cc` or `glm`) and whatever the shape (plain, `-l`, `-a`; card C-938, decision log 174):
-/// Claude Code suppresses the experimental beta headers it sends to the Anthropic API, the
-/// ones proxy gateways and Bedrock or Vertex endpoints answer with 400s (official CHANGELOG
-/// entries 2.1.81, 2.1.123, 2.1.287, 2.1.319 and 2.1.328, read 2026-12-10 11:08 KST,
-/// sha256 533b0e861146…). `1` overrides any value the caller's environment carries.
+/// The Claude aliases a GLM lane maps: the environment variable each one travels in and the
+/// z.ai model the default table points it at (user decision 2026-12-17 ①, replacing the
+/// sonnet row of the 2026-11-23 decision SPEC-20261123-glm-54-model): opus and fable to
+/// `glm-5.4[1m]`, sonnet and haiku to `glm-5.3-flash`, as no 5.4 flash model was named.
+const GLM_ALIAS_VARS: [(&str, &str, &str); 4] = [
+    ("opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
+    ("sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", "glm-5.3-flash"),
+    ("haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.3-flash"),
+    ("fable", "ANTHROPIC_DEFAULT_FABLE_MODEL", "glm-5.4[1m]"),
+];
+
+/// The one source of the alias table (SPEC-20261217-glm-alias-model REQ-5): `pinned` points
+/// every alias at that one model (the `--alias-model` option, or the saved
+/// `launcher.glm_alias_model` key), `None` uses the default table. The process-environment
+/// pairs, the inline `--settings` object, the run notes and the statusline slot resolution all
+/// read this function; no file holds a second copy of the mapping.
+pub fn glm_alias_pairs(pinned: Option<&str>) -> Vec<(&'static str, String)> {
+    GLM_ALIAS_VARS
+        .iter()
+        .map(|(_, var, default)| (*var, pinned.unwrap_or(default).to_string()))
+        .collect()
+}
+
+/// The model a GLM launch with the alias pin on runs (REQ-3): an alias value (`opus` and
+/// friends) resolves through the default table first, so the pin never points an alias at
+/// itself; a `zai/` prefixed id loses the prefix, because the z.ai endpoint does not take it.
+pub fn glm_alias_resolved(model: &str) -> String {
+    let stripped = model.strip_prefix("zai/").unwrap_or(model);
+    GLM_ALIAS_VARS
+        .iter()
+        .find(|(alias, _, _)| alias.eq_ignore_ascii_case(stripped))
+        .map(|(_, _, default)| (*default).to_string())
+        .unwrap_or_else(|| stripped.to_string())
+}
+
+/// The run note that names this run's alias mapping, built from the pairs the launch passes
+/// (REQ-6): the aliases grouped by the model they point at — or `every alias` when the pin
+/// maps all four — with the 1M window declaration riding on the same sentence.
+pub fn glm_alias_note(pairs: &[(&str, String)]) -> String {
+    // Group by model, in the order the models first appear: the default table then reads
+    // "opus and fable to glm-5.4[1m], sonnet and haiku to glm-5.3-flash" although the alias
+    // order puts opus and fable at the ends.
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (alias, var, _) in GLM_ALIAS_VARS {
+        let model = pairs
+            .iter()
+            .find(|(k, _)| *k == var)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        match groups.iter_mut().find(|(m, _)| *m == model) {
+            Some((_, names)) => names.push(alias),
+            None => groups.push((model, vec![alias])),
+        }
+    }
+    let mapping = if groups.len() == 1 {
+        format!("every alias to {}", groups[0].0)
+    } else {
+        groups
+            .iter()
+            .map(|(model, names)| format!("{} to {}", join_and(names), model))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!("model aliases map to z.ai models for this session: {mapping}, with the 1M context window declared")
+}
+
+/// An English list: `a`, `a and b`, `a, b and c`.
+fn join_and(names: &[&str]) -> String {
+    match names.len() {
+        1 => names[0].to_string(),
+        2 => format!("{} and {}", names[0], names[1]),
+        _ => {
+            let (last, rest) = names.split_last().expect("checked non-empty");
+            format!("{} and {}", rest.join(", "), last)
+        }
+    }
+}
+
+/// The environment variable that holds the auto-compact window of a GLM lane.
+const AUTO_COMPACT_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+
+/// The smallest and the largest auto-compact window the launcher passes, in tokens
+/// (SPEC-20261213-token-saving-rules REQ-6): the host accepts 100K and above and caps a window at
+/// the context window of the model, which is 1M for the models a role launch runs.
+pub const WINDOW_MIN: u64 = 100_000;
+pub const WINDOW_MAX: u64 = 1_000_000;
+
+/// The words that follow the option or the key name when a window is refused. The value that
+/// was read is never part of them.
+pub const WINDOW_FORMS: &str =
+    "must be a token count from 100000 to 1000000, written as 400000, 400k or 1M";
+
+/// A window as a token count (REQ-5, REQ-6): a plain count, `<n>k` or `<n>M`, from 100000 to
+/// 1000000. The launcher passes the plain count whatever form was written, because the host
+/// reads a bare number from 100 to 1000 as thousands and a suffix in the variable only from
+/// v2.1.304.
+pub fn parse_window(text: &str) -> Result<u64, String> {
+    let (digits, factor) = match text.strip_suffix(['k', 'K']) {
+        Some(d) => (d, 1_000),
+        None => match text.strip_suffix(['m', 'M']) {
+            Some(d) => (d, 1_000_000),
+            None => (text, 1),
+        },
+    };
+    if digits.is_empty() || digits.len() > 9 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(WINDOW_FORMS.into());
+    }
+    let tokens = digits
+        .parse::<u64>()
+        .map_err(|_| WINDOW_FORMS.to_string())?
+        * factor;
+    if (WINDOW_MIN..=WINDOW_MAX).contains(&tokens) {
+        Ok(tokens)
+    } else {
+        Err(WINDOW_FORMS.into())
+    }
+}
+
+/// The pair list of a GLM lane: [`GLM_ENV_FIXED`] plus [`glm_alias_pairs`], with the
+/// auto-compact window set to `window` when the request names one (REQ-8). The host lets this
+/// variable win over `--autocompact`, so a GLM launch carries the window here, in the process
+/// environment and in the inline settings object, and the flag repeats the same value.
+pub fn glm_env(window: Option<u64>, pinned: Option<&str>) -> Vec<(&'static str, String)> {
+    // The pair order is the one the constant had before the alias table moved out of it:
+    // endpoint and timeout, the four aliases, then the two window variables.
+    let (head, tail) = GLM_ENV_FIXED.split_at(2);
+    let owned = |(k, v): &(&'static str, &str)| (*k, (*v).to_string());
+    let mut pairs: Vec<(&'static str, String)> = head.iter().map(owned).collect();
+    pairs.extend(glm_alias_pairs(pinned));
+    pairs.extend(tail.iter().map(owned));
+    for (key, value) in pairs.iter_mut() {
+        if *key == AUTO_COMPACT_VAR {
+            if let Some(w) = window {
+                *value = w.to_string();
+            }
+        }
+    }
+    pairs
+}
+
+/// The pin model of a GLM launch with the alias pin on (REQ-2, REQ-4): the `--model` value,
+/// else the model [`apply_saved_choice`] filled from the saved launcher entry, else the role
+/// default (the `-a` and role rows of the default table; a roleless launch takes the launcher
+/// default `opus`), each resolved through the default table first (REQ-3, D-4).
+fn glm_pin_model(r: &SessionRequest) -> String {
+    let role =
+        r.role
+            .as_deref()
+            .unwrap_or(if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
+                "agent"
+            } else {
+                "leader"
+            });
+    let model = r.model.clone().or_else(|| {
+        if r.role.is_none() && r.first_input.as_deref() != Some(FIRST_INPUT_AGENT) {
+            Some(crate::model_effort_settings::launcher_default(&r.host).model)
+        } else {
+            crate::model_effort_settings::default_choice(&r.host, role).map(|c| c.model)
+        }
+    });
+    model
+        .map(|m| glm_alias_resolved(&m))
+        .unwrap_or_else(|| "glm-5.4[1m]".to_string())
+}
+
+/// Whether the user launcher settings pin the glm aliases to the launch model, and the
+/// validation of their value (REQ-2, REQ-9): an absent key or `false` keeps the default
+/// table, `true` pins, and anything else refuses the launch naming the key path.
+fn launcher_alias_pin() -> Result<bool, String> {
+    let Some(launcher) = user_launcher()? else {
+        return Ok(false);
+    };
+    match launcher.get("glm_alias_model") {
+        None | Some(Value::Bool(false)) => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        Some(_) => {
+            Err("user launcher configuration launcher.glm_alias_model must be true or false".into())
+        }
+    }
+}
+
+/// The pin of a GLM launch (REQ-2): `Some(model)` when the `--alias-model` option or the saved
+/// key turns the pin on, `None` for the default table. The claude host carries no alias pin.
+fn glm_alias_pinned(r: &SessionRequest) -> Result<Option<String>, String> {
+    if r.host != "glm" {
+        return Ok(None);
+    }
+    if r.alias_model || launcher_alias_pin()? {
+        Ok(Some(glm_pin_model(r)))
+    } else {
+        Ok(None)
+    }
+}
+
+/// The environment pair a `glm` launch passes to its host process, whatever the shape (plain,
+/// `-l`, `-a`): Claude Code suppresses the experimental beta headers that proxy gateways answer
+/// with 400s (card C-938; official CHANGELOG entries 2.1.81, 2.1.123, 2.1.287, 2.1.319 and
+/// 2.1.328, read 2026-12-10 11:08 KST, sha256 533b0e861146…). `1` overrides any value the
+/// caller's environment carries.
+// @cc:careful never pass this on `cc`: it also turns MCP tool search off, so every MCP tool
+// loads upfront on a direct Anthropic connection (card C-1104, GitHub #3260, decision 342).
 pub const HOST_ENV: [(&str, &str); 1] = [("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")];
 /// The z.ai MCP server reads the same key under this name; the launcher passes it along.
 pub const GLM_MCP_KEY_VAR: &str = "Z_AI_API_KEY";
@@ -622,6 +816,15 @@ pub struct SessionRequest {
     /// (REQ-16).
     #[serde(default)]
     pub key: Option<String>,
+    /// The auto-compact window of a role launch in tokens (SPEC-20261213-token-saving-rules
+    /// REQ-1, REQ-2): the launcher sets it for `-l` and `-a` only; `None` passes no
+    /// `--autocompact`.
+    #[serde(default)]
+    pub autocompact: Option<u64>,
+    /// The alias pin of a GLM launch (`--alias-model`, SPEC-20261217-glm-alias-model REQ-2):
+    /// every alias maps to this run's model. The claude host refuses it (REQ-10).
+    #[serde(default)]
+    pub alias_model: bool,
 }
 
 fn default_claude_bin() -> String {
@@ -951,6 +1154,19 @@ fn claude_argv(r: &SessionRequest, notes: &mut Vec<&'static str>) -> Result<Vec<
         argv.push("--effort".into());
         argv.push(e.into());
     }
+    if let Some(w) = r.autocompact {
+        if !(WINDOW_MIN..=WINDOW_MAX).contains(&w) {
+            return Err(format!("autocompact {WINDOW_FORMS}"));
+        }
+        // The host has had the flag since v2.1.221 (CLI reference, read 2026-12-13).
+        argv.push("--autocompact".into());
+        argv.push(w.to_string());
+        // A GLM launch writes the variable itself (REQ-8); on `cc` the host lets a variable
+        // the caller already exported win over the flag (REQ-9).
+        if r.host != "glm" && std::env::var_os(AUTO_COMPACT_VAR).is_some_and(|v| !v.is_empty()) {
+            notes.push(NOTE_AMBIENT_WINDOW);
+        }
+    }
     if let Some(a) = &r.advisor {
         clean("advisor", a)?;
         if !ADVISOR_ALIASES.contains(&a.as_str()) && !a.starts_with("claude-") {
@@ -1033,9 +1249,7 @@ fn saved_note(host: &str, role: &str) -> &'static str {
     }
 }
 
-/// The notes of a launch that read `launcher.models` for `host`: a flat entry says so when it
-/// filled a value, and an old `leader` or `agent` entry says it is not read (one note each, key
-/// paths only; SPEC-20261124-launcher-retire-role-flags REQ-4 and REQ-5).
+/// The note of a launch that took a value from the flat entry: its key path only.
 fn flat_note(host: &str) -> &'static str {
     if host == "glm" {
         "model and effort not given on the command line come from launcher.models.glm (saved by moai update)"
@@ -1044,62 +1258,50 @@ fn flat_note(host: &str) -> &'static str {
     }
 }
 
-fn old_role_note(host: &str) -> &'static str {
-    if host == "glm" {
-        "launcher.models.glm.leader and launcher.models.glm.agent are not read: a launch takes the flat launcher.models.glm entry; save one with moai update"
-    } else {
-        "launcher.models.claude.leader and launcher.models.claude.agent are not read: a launch takes the flat launcher.models.claude entry; save one with moai update"
-    }
-}
-
-/// Fills the model and effort a person did not give. A launch (no role) takes them from the
-/// flat entry `moai update` saved under `launcher.models.<host>` of the user launcher settings
-/// file (`model` and `effort`), else from the defaults of its host
-/// (`model_effort_settings::launcher_default`, applied in [`claude_argv`]); an old `leader` or
-/// `agent` entry beside it is not read and adds one note (SPEC-20261124-launcher-retire-role-
-/// flags REQ-4, REQ-5, REQ-15). The legacy `session --role` request still takes the role row of
-/// the saved entry or of the default table (SPEC-20261119-launcher-reads-models, SPEC-20261121-
-/// model-defaults-one-table). The file is read at every call, so a rewritten file is used by the
-/// next launch; a saved entry outside the support table refuses the launch with key paths only.
-/// The glm host is Claude Code on z.ai: a saved id carries the `zai/` provider prefix, which the
-/// z.ai endpoint does not take, so the prefix is removed here (the alias mapping of the
-/// environment is unchanged). A flag the person gave stays, and only the other field is filled.
+/// Fills the model and effort a person did not give (SPEC-20261215-config-models REQ-1 to REQ-5).
+/// The role is `agent` for `-a`, the request's role for the legacy `session --role` path, and
+/// `leader` for `-l` and a launch without a role flag. The values come from that role's saved
+/// entry, else, for the leader, from the flat entry
+/// (`model_effort_settings::launch_choice`); with neither, a launch takes the leader defaults in
+/// [`claude_argv`] and the other forms take the role row of the default table. The file is read
+/// at every call, so a rewritten file is used by the next launch; a saved entry outside the
+/// support table refuses the launch with key paths only. The glm host is Claude Code on z.ai: a
+/// saved id carries the `zai/` provider prefix, which the z.ai endpoint does not take, so the
+/// prefix is removed here (the alias mapping of the environment is unchanged). A flag the person
+/// gave stays, and only the other field is filled.
 fn apply_saved_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'static str>), String> {
     if !matches!(r.host.as_str(), "claude" | "glm") {
         return Ok((r.clone(), Vec::new()));
     }
-    // REQ-28: `-a` reads the agent row, like a role session; `-l` and a launch without a role
-    // flag read the flat entry as before.
     let agent_flag = r.role.is_none() && r.first_input.as_deref() == Some(FIRST_INPUT_AGENT);
-    let Some(role) = r.role.as_deref().or(agent_flag.then_some("agent")) else {
-        return apply_flat_choice(r);
-    };
+    let launched = r.role.is_none() && !agent_flag;
+    let role = r
+        .role
+        .as_deref()
+        .unwrap_or(if agent_flag { "agent" } else { "leader" });
     let saved = match user_launcher()? {
         Some(launcher) => {
-            let unsupported = crate::model_effort_settings::unsupported_entries(&launcher)?;
-            if !unsupported.is_empty() {
-                return Err(format!(
-                    "saved model settings are not supported ({}): replace them with moai update",
-                    unsupported.join(", ")
-                ));
-            }
-            crate::model_effort_settings::saved_choice(&launcher, &r.host, role)
+            crate::model_effort_settings::launch_choice(&launcher, &r.host, role, launched)?
         }
         None => None,
     };
-    let from_saved = saved.is_some();
-    let Some(choice) =
-        saved.or_else(|| crate::model_effort_settings::default_choice(&r.host, role))
-    else {
-        return Ok((r.clone(), Vec::new()));
+    let (choice, note) = match saved {
+        Some((choice, entry)) => {
+            let note = match entry {
+                crate::model_effort_settings::SavedEntry::Role => saved_note(&r.host, role),
+                crate::model_effort_settings::SavedEntry::Flat => flat_note(&r.host),
+            };
+            (choice, Some(note))
+        }
+        // [`claude_argv`] applies the leader defaults of a launch.
+        None if launched => return Ok((r.clone(), Vec::new())),
+        None => match crate::model_effort_settings::default_choice(&r.host, role) {
+            Some(choice) => (choice, None),
+            None => return Ok((r.clone(), Vec::new())),
+        },
     };
     let (filled, used) = fill_from(r, &choice);
-    let notes = if used && from_saved {
-        vec![saved_note(&r.host, role)]
-    } else {
-        Vec::new()
-    };
-    Ok((filled, notes))
+    Ok((filled, note.filter(|_| used).into_iter().collect()))
 }
 
 /// `r` with the model and effort it lacks taken from `choice`; whether a value was taken.
@@ -1125,42 +1327,26 @@ fn fill_from(
     (filled, used)
 }
 
-/// The launch path of [`apply_saved_choice`]: the flat `launcher.models.<host>` entry.
-fn apply_flat_choice(r: &SessionRequest) -> Result<(SessionRequest, Vec<&'static str>), String> {
-    let Some(launcher) = user_launcher()? else {
-        return Ok((r.clone(), Vec::new()));
-    };
-    let read = crate::model_effort_settings::flat_for_launch(&launcher, &r.host)?;
-    let mut notes = Vec::new();
-    if read.old_role_entries {
-        notes.push(old_role_note(&r.host));
-    }
-    let Some(choice) = read.choice else {
-        return Ok((r.clone(), notes));
-    };
-    let (filled, used) = fill_from(r, &choice);
-    if used {
-        notes.push(flat_note(&r.host));
-    }
-    Ok((filled, notes))
-}
-
 /// Composes the host command without running it. Returns
 /// `{host, role, name, argv, env_keys, notes, executed:false, host_loaded:false}`.
 /// `env_keys` lists variable names only, never values. The glm key is resolved here without
 /// recording (REQ-13 of SPEC-20261209-glm-key-rotation) — a display answer.
 pub fn compose(r: &SessionRequest) -> Result<Value, String> {
     let (resolved, saved) = apply_saved_choice(r)?;
-    compose_resolved(&resolved, saved, None)
+    let pinned = glm_alias_pinned(&resolved)?;
+    compose_resolved(&resolved, saved, None, pinned.as_deref())
 }
 
 /// [`compose`] with the glm key a launch already resolved. A real launch passes the pick its
 /// one recording read made, so the composition and the lane env reuse exactly that result; a
-/// display passes `None` and the read below is made without recording.
+/// display passes `None` and the read below is made without recording. `pinned` is the alias
+/// pin [`glm_alias_pinned`] decided, so the composition and the lane env of one launch share
+/// exactly one mapping (REQ-5).
 fn compose_resolved(
     r: &SessionRequest,
     saved: Vec<&'static str>,
     glm_key: Option<&(String, KeySource)>,
+    pinned: Option<&str>,
 ) -> Result<Value, String> {
     if let Some(role) = &r.role {
         if !ROLES.contains(&role.as_str()) {
@@ -1169,6 +1355,13 @@ fn compose_resolved(
     }
     if !HOSTS.contains(&r.host.as_str()) {
         return Err(format!("unknown host {} (claude|glm)", r.host));
+    }
+    // REQ-10 (SPEC-20261217-glm-alias-model): the claude host keeps its own model settings and
+    // refuses the glm-only option, the same shape as the named-key refusal of REQ-16.
+    if r.alias_model && r.host != "glm" {
+        return Err(
+            "--alias-model is a glm feature: the claude host keeps its own model settings".into(),
+        );
     }
     // REQ-16 (SPEC-20261209-glm-key-rotation): a launch of another host with `--key` refuses
     // with the named-provider refusal, which never repeats the argument; the glm host passes.
@@ -1190,7 +1383,7 @@ fn compose_resolved(
             notes.push("a resumed conversation takes no first input: the role mode is already in the conversation it continues");
         }
         if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
-            notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role, else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
+            notes.push("-a model and effort: --model and --effort, else the choice saved for the agent role (a flat launcher.models entry serves the leader only), else the agent row of the default table (user decision 2026-11-25); no advisor unless --advisor [model] or launcher.advisor asks for one, and none on glm (user decision 2026-11-26)");
         } else {
             notes.push(if ROLELESS_LAUNCHER_DEFAULTS {
             if r.host == "glm" {
@@ -1203,13 +1396,17 @@ fn compose_resolved(
         });
         }
     }
-    let mut env_keys: Vec<&str> = HOST_ENV.iter().map(|(k, _)| *k).collect();
+    let mut env_keys: Vec<&str> = Vec::new();
     let mut key_source: Option<String> = None;
     // The moved-folder warning of the glm arm (REQ-5, REQ-6 of
     // SPEC-20261202-key-cli-usability): set only when the launch's own vault read fell
     // through to the shared entry; a named or project key answers without it, a stopped
     // launch returns early, and an env key read no vault.
     let mut moved_warning: Option<String> = None;
+    // The alias note of the glm arm (REQ-6, SPEC-20261217-glm-alias-model): one runtime
+    // sentence built from the pair list, joined after the answer object is built, the same way
+    // the moved-folder warning rides on the composed notes.
+    let mut alias_note: Option<String> = None;
     let argv = match r.host.as_str() {
         "glm" => {
             let shell = crate::glm_settings::Shell::host();
@@ -1257,8 +1454,13 @@ fn compose_resolved(
             if plain.advisor.take().is_some() {
                 notes.push(NOTE_ADVISOR_OMITTED_GLM);
             }
-            notes.push("model aliases map to z.ai models for this session: opus, sonnet and fable to glm-5.4[1m], haiku to glm-5.3-flash, with the 1M context window declared");
-            env_keys.extend(GLM_ENV.iter().map(|(k, _)| *k));
+            // The key order is the pair order of `glm_env`, so the listing never drifts from it.
+            env_keys.extend(
+                HOST_ENV
+                    .iter()
+                    .map(|(k, _)| *k)
+                    .chain(glm_env(None, None).into_iter().map(|(k, _)| k)),
+            );
             if token_variable {
                 env_keys.push(GLM_TOKEN_VAR);
             }
@@ -1283,11 +1485,15 @@ fn compose_resolved(
             } else {
                 "--settings: one inline object holds the GLM pair list and no apiKeyHelper, because cmd cannot quote the path of this program safely; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)"
             });
+            let pairs = glm_env(r.autocompact, pinned);
+            alias_note = Some(glm_alias_note(&pairs));
+            let pair_refs: Vec<(&str, &str)> =
+                pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
             argv.splice(
                 1..1,
                 [
                     "--settings".to_string(),
-                    crate::glm_settings::argument(&GLM_ENV, &exe, shell),
+                    crate::glm_settings::argument(&pair_refs, &exe, shell),
                 ],
             );
             argv
@@ -1309,6 +1515,12 @@ fn compose_resolved(
             .expect("the composed notes are an array");
         notes.push(json!(warning));
     }
+    if let Some(note) = alias_note {
+        let notes = out["notes"]
+            .as_array_mut()
+            .expect("the composed notes are an array");
+        notes.push(json!(note));
+    }
     Ok(out)
 }
 
@@ -1325,8 +1537,10 @@ fn glm_lane_env(
     token: &str,
     source: &KeySource,
     shell: crate::glm_settings::Shell,
+    window: Option<u64>,
+    pinned: Option<&str>,
 ) {
-    command.envs(GLM_ENV);
+    command.envs(glm_env(window, pinned));
     if crate::glm_settings::token_variable(*source == KeySource::Env, shell) {
         command.env(GLM_TOKEN_VAR, token);
     } else {
@@ -1357,6 +1571,9 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
     let (resolved, saved) = apply_saved_choice(r)?;
     let r = &resolved;
+    // The alias pin is decided once, here (REQ-5): the composition below and the lane env
+    // reuse exactly this mapping, so the host process cannot see another one.
+    let pinned = glm_alias_pinned(r)?;
     // The glm key of this launch is resolved once, here (REQ-12 of
     // SPEC-20261209-glm-key-rotation): a real launch records its bundle pick in this one read,
     // and the composition below and the lane env reuse exactly this result — no second read
@@ -1376,7 +1593,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     } else {
         None
     };
-    let mut v = compose_resolved(r, saved, glm_key.as_ref())?;
+    let mut v = compose_resolved(r, saved, glm_key.as_ref(), pinned.as_deref())?;
     if dry_run {
         return Ok(v);
     }
@@ -1392,12 +1609,13 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
             &token,
             &source,
             crate::glm_settings::Shell::host(),
+            r.autocompact,
+            pinned.as_deref(),
         );
+        // An `env` write lands after the child inherited the caller's environment, so a
+        // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses on this host only.
+        command.envs(HOST_ENV);
     }
-    // The host env every launch passes (card C-938, REQ-1): the pair list above holds `1`,
-    // and an `env` write lands after the child inherited the caller's environment, so a
-    // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses.
-    command.envs(HOST_ENV);
     let status = command
         .status()
         .map_err(|e| format!("cannot start {}: {e}", argv[0]))?;
@@ -1433,7 +1651,7 @@ mod glm_lane_env_tests {
     /// What the command does with the token variable: `Some(None)` is a removal.
     fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
         let mut command = std::process::Command::new("unused");
-        glm_lane_env(&mut command, "synthetic", source, shell);
+        glm_lane_env(&mut command, "synthetic", source, shell, None, None);
         let found = command
             .get_envs()
             .find(|(name, _)| *name == GLM_TOKEN_VAR)

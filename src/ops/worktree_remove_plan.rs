@@ -10,6 +10,8 @@ use std::path::PathBuf;
 /// worktrees directly in the primary checkout's `.claude/worktrees/` that are merged into
 /// `--integration-ref`, hold no reservation, no change, no lock, no process and no file
 /// open, each with its reasons. A fact that cannot be established keeps the worktree out.
+/// A candidate whose top-level `node_modules` a tracked lockfile can rebuild names it as
+/// `rebuildable_install` with the estimated bytes; the removal deletes it.
 /// Deletes nothing; the answer's `plan_digest` is the confirm code, and `apply` carries the
 /// ready-made `worktree-remove-apply` command line for after the user confirms the list.
 #[derive(clap::Args)]
@@ -63,11 +65,39 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         .as_deref()
         .map(|c| format!("--cursor {c} "))
         .unwrap_or_default();
+    // SPEC-20261213-worktree-remove-confirmed-lines REQ-3, REQ-4: one `--line` for each remove
+    // candidate (the list the user confirms) and the options the preview ran with when they are
+    // not the defaults, so the apply recomputes under the same inputs.
+    let mut options = String::new();
+    if args.recent_minutes != moai_cli::worktree_gc::DEFAULT_RECENT_MINUTES {
+        options.push_str(&format!("--recent-minutes {} ", args.recent_minutes));
+    }
+    if args.budget_ms != moai_cli::worktree_gc::DEFAULT_BUDGET_MS {
+        options.push_str(&format!("--budget-ms {} ", args.budget_ms));
+    }
+    if let Some(n) = args.max_checked {
+        options.push_str(&format!("--max-checked {n} "));
+    }
+    let lines: String = answer["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c["action"] == "remove")
+        .filter_map(|c| {
+            Some(format!(
+                "--line {}:{} ",
+                c["path"].as_str()?,
+                c["line_digest"].as_str()?
+            ))
+        })
+        .collect();
     answer["apply"] = serde_json::Value::String(format!(
-        "moai worktree-remove-apply --integration-ref {} {}--plan-digest {} \
+        "moai worktree-remove-apply --integration-ref {} {}{}{}--plan-digest {} \
          --permission-reference <the user's confirmation reference> {}",
         args.integration_ref,
+        options,
         cursor_part,
+        lines,
         answer["plan_digest"].as_str().unwrap_or_default(),
         args.project.display(),
     ));

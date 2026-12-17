@@ -18,10 +18,12 @@
 use super::auditor_candidates;
 use super::command::{actor, open_for_write, ABSENT_HINT};
 use super::dispatch::{checked_scope, reservation_json, DEFAULT_LEASE_SECS};
+use super::finish;
 use super::input::{self, CardRef};
 use super::land;
 use super::landed;
 use super::note_terms;
+use super::self_pull;
 use super::spec_link;
 use super::stale;
 use super::take_scope;
@@ -58,8 +60,10 @@ fn refusal(action: &str, error: WorkflowError) -> String {
     }
 }
 
-/// `card next`: the cards this session holds, then the `ready` cards by priority and number,
-/// then every card that cannot be taken with the reason. Each held and ready card carries the
+/// `card next`: the cards this session holds (`mine`), then the `ready` cards by priority and
+/// number, then every card that cannot be taken with the reason. `next` points at the first held
+/// card that is not in `review` (a card handed in for its audit stays in `mine` but is no longer
+/// this session's next work), else at the first card it could take. Each held and ready card carries the
 /// SPEC it names and that SPEC's status (`spec`), and `warnings` names each card that changes
 /// the repository without an approved SPEC (SDD-4). Reads only; a project without a ledger
 /// has no cards (exit 0) and nothing is created.
@@ -77,7 +81,8 @@ fn offer(project: &Path, home: &Path, holder: Option<&str>) -> Result<Value> {
             return Ok(json!({
                 "action": "next", "project_id": id, "ledger": "absent", "holder": holder,
                 "next": null, "next_is": null,
-                "mine": [], "ready": [], "skipped": [], "warnings": [], "writes": false,
+                "mine": [], "offered": [], "ready": [], "skipped": [], "warnings": [],
+                "writes": false,
                 "landing": landed::absent_json(), "stale": [], "partial_landing": [],
             }));
         }
@@ -200,20 +205,46 @@ fn offer(project: &Path, home: &Path, holder: Option<&str>) -> Result<Value> {
     } else {
         wip_limit::audit_needed(ledger.conn(), holder)?
     };
-    // The card to work on now: one this session already holds, else the first it could take, at
-    // the limit the first card that waits for an audit.
-    let (next, next_is) = match (found.mine.first(), found.ready.first()) {
-        (Some(m), _) => (
+    // The cards another session offered to this one with `card offer` and that an accept would
+    // still take (SPEC-20261211-lane-self-pull REQ-2); read only, so `card next` writes nothing.
+    let offers = self_pull::open_offers(ledger.conn(), holder, found.now)?;
+    // The card to work on now: one this session already holds and has not handed in (a card in
+    // `review` waits for its audit and is no longer this lane's next work; it stays in `mine`),
+    // else a card offered to it that is in work (an offered card in review is only listed), at
+    // the limit the first card that waits for an audit, else the first card it could take. An
+    // accepted offer adds no work, so the limit does not hide it.
+    let (next, next_is) = match (
+        found.mine.iter().find(|m| m.state != "review"),
+        offers.iter().find(|o| o.state == "active"),
+        found.ready.first(),
+    ) {
+        (Some(m), _, _) => (
             json!(input::card_name(m.reservation.card_id)),
             json!("mine"),
         ),
-        (None, _) if wip.at_limit() => match audit.first() {
+        (None, Some(o), _) => (
+            json!(input::card_name(o.reservation.card_id)),
+            json!("offered"),
+        ),
+        (None, None, _) if wip.at_limit() => match audit.first() {
             Some(c) => (json!(input::card_name(c.card_id)), json!("audit")),
             None => (Value::Null, json!("limit")),
         },
-        (None, Some(c)) => (json!(input::card_name(c.card_id)), json!("ready")),
-        (None, None) => (Value::Null, Value::Null),
+        (None, None, Some(c)) => (json!(input::card_name(c.card_id)), json!("ready")),
+        (None, None, None) => (Value::Null, Value::Null),
     };
+    let offered: Vec<Value> = offers
+        .iter()
+        .map(|o| {
+            let mut v = reservation_json(&o.reservation);
+            v["title"] = json!(o.title);
+            v["state"] = json!(o.state);
+            v["priority"] = json!(o.priority);
+            v["valid_until"] = json!(o.valid_until);
+            v["handover"] = json!(o.handover);
+            v
+        })
+        .collect();
     let audit_needed: Vec<Value> = audit
         .iter()
         .map(|c| json!({"name": input::card_name(c.card_id), "card_id": c.card_id, "title": c.title}))
@@ -233,8 +264,8 @@ fn offer(project: &Path, home: &Path, holder: Option<&str>) -> Result<Value> {
     Ok(json!({
         "action": "next", "project_id": id, "ledger": "ready", "holder": holder,
         "now": found.now, "next": next, "next_is": next_is,
-        "mine": mine, "ready": ready, "skipped": skipped, "warnings": warnings,
-        "landing": landing.json(), "stale": stale, "writes": false,
+        "mine": mine, "offered": offered, "ready": ready, "skipped": skipped,
+        "warnings": warnings, "landing": landing.json(), "stale": stale, "writes": false,
         "wip": wip.json(), "audit_needed": audit_needed, "partial_landing": partial_landing,
     }))
 }
@@ -750,12 +781,25 @@ pub fn review_keeping_with_hold(
     // The third step: one auditor for the card, by the candidate rule
     // (SPEC-20261209-auditor-auto-assign REQ-7). It never fails the review: a refusal to assign is
     // an answer (`auditor.reason`) and an error is one more warning. A head that lands on its
-    // card-set check result (it states tier 0 or 1 and changes no floor path) gets no reviewer
-    // (SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6).
-    let assigned = if lands_on_check_result(project, home, card_id) {
+    // card-set check result (it states tier 0 or 1, changes no floor path, and its newest
+    // card-set receipt routes it to land) gets no reviewer
+    // (SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6; SPEC-20261216-landing-ledger-rules
+    // REQ-3). The assignment runs only when the two READY-note readers name the same head; a
+    // disagreement assigns nothing and names both heads, so the leader assigns by hand.
+    let (lands, review_head) = lands_on_check_result(project, home, card_id);
+    let assigned = if lands {
         Ok(json!({"assigned": null, "reason": "below_tier_2"}))
     } else {
-        auditor_candidates::auto_assign(project, home, card_id)
+        match head_disagreement(project, home, card_id, review_head.as_deref()) {
+            Ok(Some((route_head, range_head))) => Ok(json!({
+                "assigned": null,
+                "reason": "ready_head_disagreement",
+                "route_head": route_head,
+                "range_head": range_head,
+            })),
+            Ok(None) => auditor_candidates::auto_assign(project, home, card_id),
+            Err(e) => Err(e),
+        }
     };
     match assigned {
         Ok(assigned) => answer["auditor"] = assigned,
@@ -775,26 +819,78 @@ pub fn review_keeping_with_hold(
 
 /// Whether the newest READY head of the card is one the landing takes on its card-set check
 /// result: its note states tier 0 or 1 and the floor of the paths it changes against the
-/// integration tip stays below 2, the route [`land::receipt`] judges. Whatever cannot be read
-/// answers `false`, so the head keeps the reviewer `card review` assigned before.
-fn lands_on_check_result(project: &Path, home: &Path, card_id: i64) -> bool {
-    let judge = || -> Result<bool> {
+/// integration tip stays below 2, and the head's newest card-set receipt routes it to land
+/// ([`land::receipt::route`]; SPEC-20261216-landing-ledger-rules REQ-3 — a held route, receipt
+/// missing, scan unreadable or a weakened test, keeps the automatic assignment). Whatever cannot
+/// be read answers `false`, so the head keeps the reviewer `card review` assigned before. The
+/// head the judgment read comes back beside it, so the assignment can check that its own
+/// READY-note reader names the same head.
+///
+/// @cc:careful the route is asked with `on_tip: true`: the review judges the head as a landing
+/// standing on the tip would, so even a head the integration tip already holds reads its receipt
+/// here and can answer held.
+fn lands_on_check_result(project: &Path, home: &Path, card_id: i64) -> (bool, Option<String>) {
+    let judge = || -> Result<(bool, Option<String>)> {
         let id = ledger::command::project_id_of(project)?;
         let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
         let conn = ledger.conn();
         let Some(head) = land::receipt::newest_ready_head(conn, card_id)? else {
-            return Ok(false);
+            return Ok((false, None));
         };
         let Some(note) = land::receipt::ready_note_of(conn, card_id, &head)? else {
-            return Ok(false);
+            return Ok((false, Some(head)));
         };
         let Some(stated) = crate::gate::parse_body_tier(&note).filter(|t| *t <= 1) else {
-            return Ok(false);
+            return Ok((false, Some(head)));
         };
         let tip = landed::tip_of(project, &landed::integration_branch(project)?)?;
-        Ok(land::check::floor_tier(project, &tip, &head, stated)? < 2)
+        if land::check::floor_tier(project, &tip, &head, stated)? >= 2 {
+            return Ok((false, Some(head)));
+        }
+        // The review judges the head as a landing standing on the tip would (`on_tip`); a route
+        // that answers anything but held leaves today's judgment standing.
+        let route = land::receipt::route(&land::check::Input {
+            project,
+            conn,
+            card_id,
+            head: &head,
+            verdict_head: &head,
+            tip: &tip,
+            on_tip: true,
+            lander: None,
+        });
+        Ok((!matches!(route, land::receipt::Route::Held(_)), Some(head)))
     };
-    judge().unwrap_or(false)
+    judge().unwrap_or((false, None))
+}
+
+/// The disagreement REQ-3 of SPEC-20261216-landing-ledger-rules refuses to assign over: the
+/// automatic assignment's own READY-note reader ([`auditor_candidates::ready_range`]) derives a
+/// different head than the one the review path's route reader named. `Ok(None)` when both readers
+/// name the same head, when either names none (the assignment's own answer says why then), or
+/// when the review path read no READY head at all. A read that fails is the error, so no lane is
+/// ever chosen over heads nobody compared.
+///
+/// @cc:careful no test pins this branch yet: it is kept safe rather than silent, so the
+/// `ready_head_disagreement` answer and both head fields it names can move when a test pins it.
+fn head_disagreement(
+    project: &Path,
+    home: &Path,
+    card_id: i64,
+    route_head: Option<&str>,
+) -> Result<Option<(String, String)>> {
+    let Some(route_head) = route_head else {
+        return Ok(None);
+    };
+    let id = ledger::command::project_id_of(project)?;
+    let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+    let Some(range) = auditor_candidates::ready_range(ledger.conn(), card_id)? else {
+        return Ok(None);
+    };
+    if range.head == route_head {
+        return Ok(None);
+    }
+    Ok(Some((route_head.to_string(), range.head)))
 }
 
 /// The SPEC link gate for `card review`, or `None` when the review is not the caller's to make
@@ -1007,8 +1103,9 @@ pub fn reopen(
     Ok(answer)
 }
 
-/// `card done C-n`: `review` becomes `done` when a criterion is met, none is open and a merged
-/// pull request is linked; the reservation ends. A card that names a SPEC closes only while
+/// `card done C-n`: `review` becomes `done` when a criterion is met, none is open, no verdict
+/// holds one (SPEC-20261213-finish-verdict-holds) and a merged pull request is linked; the
+/// reservation ends. A card that names a SPEC closes only while
 /// that SPEC passes `spec check` and every one of its acceptance criteria has a `verify:`
 /// command or a `manual:` check (card C-86 slice 2, [`spec_link::done_refusal`]).
 pub fn done(
@@ -1028,16 +1125,19 @@ pub fn done(
         return Err(format!("card done refused: {why}; nothing was changed"));
     }
     let (landing, hint) = mflow_landing(&mut ledger, project, card_id)?;
-    let moved = workflow::done(&mut ledger, card_id, holder, generation, landing).map_err(|e| {
-        let refused = refusal("done", e);
-        // The hint explains the landing: it belongs on the landing-related refusal only
-        // (the delta audit's N1) — a card refused for an open criterion or a missing
-        // reservation reads its own reason, not the profile's.
-        match (&hint, refused.contains("no merged pull request is linked")) {
-            (Some(h), true) => format!("{refused}; {h}"),
-            _ => refused,
-        }
-    })?;
+    let contains = finish::hold_ancestry(project, ledger.conn(), card_id)?;
+    let moved =
+        workflow::done_with_ancestry(&mut ledger, card_id, holder, generation, landing, &contains)
+            .map_err(|e| {
+                let refused = refusal("done", e);
+                // The hint explains the landing: it belongs on the landing-related refusal only
+                // (the delta audit's N1) — a card refused for an open criterion or a missing
+                // reservation reads its own reason, not the profile's.
+                match (&hint, refused.contains("no merged pull request is linked")) {
+                    (Some(h), true) => format!("{refused}; {h}"),
+                    _ => refused,
+                }
+            })?;
     // The close wrote this card's cleanup request; the executor takes it, and every older pending
     // one, after the close and never undoes it (SPEC-20261123-cleanup-outbox REQ-12).
     let outbox =

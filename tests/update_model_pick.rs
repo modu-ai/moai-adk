@@ -1,6 +1,6 @@
-//! SPEC-20261124-launcher-retire-role-flags (REQ-6, AC-9): the stage asks one model and one effort
-//! per host, saves the flat `launcher.models.<host>` entry and lists a saved role entry as
-//! replaced.
+//! SPEC-20261215-config-models (REQ-6, REQ-8, REQ-12): the stage asks one model and one effort
+//! for the leader and for the agent of each picked tool, saves the two role entries, turns a flat
+//! entry into them and, with a saved model, asks first whether to keep it.
 //!
 //! SPEC-20261118-update-model-pick (card C-47 slice 3): the model stage of `moai update`. The
 //! stage tests feed a captured input and read a captured output; the command test runs copies of
@@ -81,12 +81,16 @@ fn only_supported_values_are_offered_and_an_unknown_saved_value_is_kept() {
     fs::create_dir_all(h.path.join(".claude")).unwrap();
     let body = r#"{"launcher":{"role_access":"prompt","models":{"glm":{"leader":{"model":"SECRET-MODEL","effort":"ultra"}}}}}"#;
     let path = write_settings(&h.path, body);
-    // Tool pick Enter (claude is installed), Enter for the model and the effort, then no save answer.
-    let (result, out) = run_stage(&h.path, &enters(3));
+    // Something is saved, so "set them again" first; then Enter at the tool pick (claude is
+    // installed) and at the leader and agent questions, then no save answer.
+    let again = format!("2\n{}", enters(5));
+    let (result, out) = run_stage(&h.path, &again);
     assert_eq!(result["state"], json!("declined"), "{result}");
     assert!(out.contains("claude-opus-5-5") && out.contains("claude-sonnet-5-5"));
+    // The values list above the tool pick names glm; its questions are not asked.
+    let questions = &out[out.find(&tool_question(&[]).prompt).unwrap()..];
     assert!(
-        !out.contains("gpt-6.1") && !out.contains("zai/glm"),
+        !questions.contains("gpt-6.1") && !questions.contains("zai/glm"),
         "{out}"
     );
     assert!(
@@ -100,7 +104,7 @@ fn only_supported_values_are_offered_and_an_unknown_saved_value_is_kept() {
     assert_eq!(fs::read_to_string(&path).unwrap(), body, "nothing written");
 
     // Saved after a yes, the unsupported entry and the other keys are still there.
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    let (result, _) = run_stage(&h.path, &format!("{again}y\n"));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved["launcher"]["role_access"], json!("prompt"));
@@ -108,10 +112,15 @@ fn only_supported_values_are_offered_and_an_unknown_saved_value_is_kept() {
         saved["launcher"]["models"]["glm"]["leader"],
         json!({"model": "SECRET-MODEL", "effort": "ultra"})
     );
-    assert_eq!(
-        saved["launcher"]["models"]["claude"],
-        json!({"model": "claude-opus-5-5", "effort": "medium"})
-    );
+    assert_eq!(saved["launcher"]["models"]["claude"], claude_defaults());
+}
+
+/// The claude role entries Enter saves when nothing was saved.
+fn claude_defaults() -> Value {
+    json!({
+        "leader": {"model": "claude-opus-5-5", "effort": "medium"},
+        "agent": {"model": "claude-sonnet-5-5", "effort": "high"}
+    })
 }
 
 #[test]
@@ -120,23 +129,25 @@ fn enter_selects_the_defaults_and_the_preview_shows_them() {
     fs::create_dir_all(h.path.join(".claude")).unwrap();
     // A `.codex` folder is no installed tool any more: the pick offers `claude` only.
     fs::create_dir_all(h.path.join(".codex")).unwrap();
-    // Tool pick, then the model and the effort question of the one tool, then the permission
-    // question (nothing is saved for it yet), then no save answer.
-    let (result, out) = run_stage(&h.path, &enters(4));
+    // Tool pick, then the model and effort questions of the leader and the agent of the one tool,
+    // then the permission question (nothing is saved for it yet), then no save answer.
+    let (result, out) = run_stage(&h.path, &enters(6));
     assert_eq!(result["state"], json!("declined"), "{result}");
     assert!(
         out.contains("permission mode of `moai cc`: nothing saved -> auto"),
         "the preview shows the default permission mode: {out}"
     );
-    assert!(
-        out.contains("claude: nothing saved -> claude-opus-5-5 medium"),
-        "the preview shows the one pick of the host: {out}"
-    );
+    for line in [
+        "claude leader: nothing saved -> claude-opus-5-5 medium",
+        "claude agent: nothing saved -> claude-sonnet-5-5 high",
+    ] {
+        assert!(out.contains(line), "{line}: {out}");
+    }
     assert!(
         !out.contains("gpt-6"),
         "no Codex model in the preview: {out}"
     );
-    assert_eq!(result["changes"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(result["changes"].as_array().unwrap().len(), 2, "{result}");
     assert!(
         !settings_path(&h.path).exists(),
         "the preview was shown and nothing is written yet"
@@ -151,15 +162,12 @@ fn the_choice_is_written_through_the_digest_bound_apply_and_read_back() {
         &h.path,
         r#"{"keep":1,"launcher":{"advisor":"x","role_access":"prompt"}}"#,
     );
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(5)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(saved["keep"], json!(1));
     assert_eq!(saved["launcher"]["advisor"], json!("x"));
-    assert_eq!(
-        saved["launcher"]["models"]["claude"],
-        json!({"model": "claude-opus-5-5", "effort": "medium"})
-    );
+    assert_eq!(saved["launcher"]["models"]["claude"], claude_defaults());
     // The report reads the same file back.
     let reported = report(&h.path);
     let claude = reported["values"]
@@ -173,15 +181,15 @@ fn the_choice_is_written_through_the_digest_bound_apply_and_read_back() {
 
 /// SPEC-20261123-glm-54-followups AC-1 and AC-2 (REQ-3, REQ-4), as changed by the one-pick-per-host
 /// screen: with the glm tool picked, Enter everywhere saves the 5.4 id at effort medium
-/// (SPEC-20261201-launcher-role-defaults REQ-5) as the one glm entry, and the report reads the
-/// same value back as saved.
+/// (SPEC-20261201-launcher-role-defaults REQ-5) as the glm leader entry, with the agent default
+/// beside it, and the report reads the leader value back as saved.
 #[test]
-fn enter_saves_glm_54_as_the_one_glm_entry() {
+fn enter_saves_glm_54_as_the_glm_leader_entry() {
     let h = home();
     let path = write_settings(&h.path, r#"{"launcher":{"advisor":"x"}}"#);
-    // Tool pick "2" is glm; then its model and effort; then Enter at the glm key question
-    // (skip); then the yes.
-    let (result, out) = run_stage(&h.path, &format!("2\n{}\ny\n", enters(2)));
+    // Tool pick "2" is glm; then the model and effort of its leader and agent; then Enter at the
+    // glm key question (skip); Enter at the alias question (keep, nothing saved); then the yes.
+    let (result, out) = run_stage(&h.path, &format!("2\n{}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     assert!(
         out.contains("zai/glm-5.4[1m]"),
@@ -191,7 +199,10 @@ fn enter_saves_glm_54_as_the_one_glm_entry() {
     assert_eq!(saved["launcher"]["advisor"], json!("x"));
     assert_eq!(
         saved["launcher"]["models"]["glm"],
-        json!({"model": "zai/glm-5.4[1m]", "effort": "medium"})
+        json!({
+            "leader": {"model": "zai/glm-5.4[1m]", "effort": "medium"},
+            "agent": {"model": "zai/glm-5.3-flash", "effort": "max"}
+        })
     );
     let reported = report(&h.path);
     let glm = reported["values"]
@@ -211,7 +222,7 @@ fn a_typed_glm_key_is_vaulted_and_appears_nowhere_else() {
     const FAKE: &str = "FAKE-glm-key-for-the-stage-test";
     let h = home();
     let path = write_settings(&h.path, r#"{"launcher":{"advisor":"x"}}"#);
-    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\ny\n", enters(2)));
+    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     assert!(
         out.contains("GLM API key"),
@@ -270,7 +281,7 @@ fn a_vault_that_cannot_be_written_does_not_lose_the_model_pick() {
             .unwrap()
             .to_path_buf();
     fs::write(&vault, b"in the way").unwrap();
-    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\ny\n", enters(2)));
+    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}\n{out}");
     assert!(
         out.contains("The key could not be stored:"),
@@ -283,50 +294,58 @@ fn a_vault_that_cannot_be_written_does_not_lose_the_model_pick() {
     );
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
-        saved["launcher"]["models"]["glm"]["model"],
+        saved["launcher"]["models"]["glm"]["leader"]["model"],
         json!("zai/glm-5.4[1m]"),
         "the model pick was saved: {saved}"
     );
 }
 
 /// SPEC-20261123-glm-54-followups AC-2 (REQ-2): a `zai/glm-5.3` entry saved before 5.4 is not
-/// reported as unsupported, is the default of the next model step, and stays as it is when the
-/// person presses Enter everywhere: nothing is asked to save and the bytes stay.
+/// reported as unsupported, stays as it is when the person keeps the saved values, and is the
+/// default of the leader questions when they set them again (SPEC-20261215-config-models REQ-12).
 #[test]
-fn a_saved_glm_53_entry_stays_through_enter_everywhere() {
+fn a_saved_glm_53_entry_stays_on_keep_and_is_the_leader_default() {
     let h = home();
     let body = r#"{"launcher":{"models":{"glm":{"model":"zai/glm-5.3","effort":"low"}}}}"#;
     let path = write_settings(&h.path, body);
-    let (result, out) = run_stage(&h.path, &format!("2\n{}", enters(2)));
-    assert_eq!(result["state"], json!("unchanged"), "{result}");
+    // Enter at the keep question.
+    let (result, out) = run_stage(&h.path, "\n");
+    assert_eq!(result["state"], json!("nothing_picked"), "{result}");
     assert!(
         !out.contains("launcher.models.glm"),
         "a supported saved value is not listed as unsupported: {out}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), body, "nothing written");
-    let (result, _) = run_stage(&h.path, &format!("2\n{}\ny\n", enters(2)));
-    assert_eq!(result["state"], json!("unchanged"), "{result}");
-    assert_eq!(fs::read_to_string(&path).unwrap(), body, "the bytes stay");
+    // Set again, glm, Enter at the four questions, skip the key, keep the alias answer, yes.
+    let (result, _) = run_stage(&h.path, &format!("2\n2\n{}\n\ny\n", enters(4)));
+    assert_eq!(result["state"], json!("applied"), "{result}");
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        saved["launcher"]["models"]["glm"],
+        json!({
+            "leader": {"model": "zai/glm-5.3", "effort": "low"},
+            "agent": {"model": "zai/glm-5.3-flash", "effort": "max"}
+        })
+    );
 }
 
-/// SPEC-20261124-launcher-retire-role-flags AC-9 (REQ-6): a saved `leader` or `agent` entry is
-/// listed among the keys the write replaces, in the preview and in the result, and the written
-/// entry of that host is the flat pair alone. Nothing is written before the yes.
+/// SPEC-20261215-config-models REQ-8: a saved role entry is the default of its own questions and
+/// is not listed as replaced; an unsupported one is named by key path, offered the default and
+/// written only after the yes.
 #[test]
-fn a_saved_role_entry_is_listed_as_replaced_and_dropped_by_the_write() {
+fn a_saved_role_entry_is_kept_and_an_unsupported_one_is_asked_again() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
     let body = r#"{"launcher":{"role_access":"prompt","models":{"claude":{"leader":{"model":"claude-opus-5-5","effort":"high"},"agent":{"model":"SECRET-MODEL","effort":"ultra"}}}}}"#;
     let path = write_settings(&h.path, body);
-    let (result, out) = run_stage(&h.path, &enters(3));
+    let again = format!("2\n{}", enters(5));
+    let (result, out) = run_stage(&h.path, &again);
     assert_eq!(result["state"], json!("declined"), "{result}");
-    for key in [
-        "launcher.models.claude.leader",
-        "launcher.models.claude.agent",
-    ] {
-        assert!(out.contains(key), "{key} in the preview: {out}");
-        assert!(result["replaced"].to_string().contains(key), "{result}");
-    }
+    assert!(
+        out.contains("saved but not supported: launcher.models.claude.agent"),
+        "{out}"
+    );
+    assert_eq!(result["replaced"], json!([]), "{result}");
     assert!(
         !out.contains("SECRET-MODEL") && !result.to_string().contains("SECRET-MODEL"),
         "saved text is never quoted"
@@ -336,79 +355,53 @@ fn a_saved_role_entry_is_listed_as_replaced_and_dropped_by_the_write() {
         body,
         "nothing written before the yes"
     );
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    let (result, _) = run_stage(&h.path, &format!("{again}y\n"));
     assert_eq!(result["state"], json!("applied"), "{result}");
-    assert_eq!(
-        result["replaced"],
-        json!([
-            "launcher.models.claude.leader",
-            "launcher.models.claude.agent"
-        ])
-    );
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         saved["launcher"]["models"]["claude"],
-        json!({"model": "claude-opus-5-5", "effort": "medium"}),
-        "no role entry is left beside the flat pair"
+        json!({
+            "leader": {"model": "claude-opus-5-5", "effort": "high"},
+            "agent": {"model": "claude-sonnet-5-5", "effort": "high"}
+        })
     );
 }
 
-/// SPEC-20261124-launcher-retire-role-flags AC-9 (REQ-6), the case a pick that saves the value the
-/// flat entry already has leaves open: the flat entry equals the picked pair and a `leader` and an
-/// `agent` entry sit beside it. The role entries are still replaced, so the result is `applied`
-/// (not `unchanged`), both keys are listed, and the file keeps the flat pair alone.
+/// SPEC-20261215-config-models REQ-12: a flat entry beside role entries equal to the picks is
+/// still a change. Keeping writes nothing; setting them again removes the flat keys, lists the
+/// flat entry and leaves the role entries as they were.
 #[test]
-fn a_flat_entry_equal_to_the_pick_still_replaces_the_role_entries_beside_it() {
+fn a_flat_entry_beside_equal_role_entries_is_removed_on_the_next_save() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    // The first run saves the default pair as the flat entry (and answers the permission
-    // question once, which later runs no longer ask).
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(4)));
+    // The first run saves the default role entries (and answers the permission question once,
+    // which later runs no longer ask).
+    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(6)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let path = settings_path(&h.path);
     let mut saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    let flat = saved["launcher"]["models"]["claude"].clone();
-    assert!(
-        flat["model"].is_string() && flat["effort"].is_string(),
-        "{flat}"
-    );
-    // Old role entries come back beside the same flat pair.
-    saved["launcher"]["models"]["claude"]["leader"] =
-        json!({"model": "OLD-LEADER", "effort": "low"});
-    saved["launcher"]["models"]["claude"]["agent"] = json!({"model": "OLD-AGENT", "effort": "low"});
+    let roles = saved["launcher"]["models"]["claude"].clone();
+    assert_eq!(roles, claude_defaults());
+    saved["launcher"]["models"]["claude"]["model"] = json!("claude-opus-5-5");
+    saved["launcher"]["models"]["claude"]["effort"] = json!("medium");
     fs::write(&path, saved.to_string()).unwrap();
     let before = fs::read_to_string(&path).unwrap();
-    let (result, out) = run_stage(&h.path, &format!("{}n\n", enters(3)));
+    let (result, _) = run_stage(&h.path, "\n");
+    assert_eq!(result["state"], json!("nothing_picked"), "{result}");
+    let again = format!("2\n{}", enters(5));
+    let (result, out) = run_stage(&h.path, &format!("{again}n\n"));
     assert_eq!(result["state"], json!("declined"), "{result}");
+    assert!(out.contains("launcher.models.claude"), "{out}");
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         before,
         "nothing is written before the yes"
     );
-    for key in [
-        "launcher.models.claude.leader",
-        "launcher.models.claude.agent",
-    ] {
-        assert!(out.contains(key), "{key} is listed as replaced: {out}");
-    }
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
-    assert_eq!(
-        result["state"],
-        json!("applied"),
-        "the role entries make the pick a change even though the flat pair is the same: {result}"
-    );
-    assert_eq!(
-        result["replaced"],
-        json!([
-            "launcher.models.claude.leader",
-            "launcher.models.claude.agent"
-        ])
-    );
+    let (result, _) = run_stage(&h.path, &format!("{again}y\n"));
+    assert_eq!(result["state"], json!("applied"), "{result}");
+    assert_eq!(result["replaced"], json!(["launcher.models.claude"]));
     let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        after["launcher"]["models"]["claude"], flat,
-        "the role entries are gone and the flat pair is as it was"
-    );
+    assert_eq!(after["launcher"]["models"]["claude"], roles);
 }
 
 /// SPEC-20261121-codex-launcher-and-models-removed REQ-5, REQ-6, REQ-8: a saved
@@ -428,14 +421,14 @@ fn a_saved_codex_value_is_ignored_and_dropped_on_the_next_save() {
         let body =
             format!(r#"{{"launcher":{{"role_access":"prompt","models":{{"codex":{codex}}}}}}}"#);
         let path = write_settings(&h.path, &body);
-        let (result, out) = run_stage(&h.path, &enters(3));
+        let (result, out) = run_stage(&h.path, &enters(5));
         assert_eq!(result["state"], json!("declined"), "{codex}: {result}");
         assert!(
             !out.contains("launcher.models.codex") && !out.contains("SECRET-CODEX-MODEL"),
             "{codex}: the saved Codex value is not listed or quoted: {out}"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), body, "nothing written");
-        let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+        let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(5)));
         assert_eq!(result["state"], json!("applied"), "{codex}: {result}");
         let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(
@@ -460,7 +453,7 @@ fn a_saved_omp_value_is_not_reported_and_leaves_the_file_on_the_next_save() {
         fs::create_dir_all(h.path.join(".omp")).unwrap();
         let body = format!(r#"{{"launcher":{{"role_access":"prompt","models":{{"omp":{omp}}}}}}}"#);
         let path = write_settings(&h.path, &body);
-        let (result, out) = run_stage(&h.path, &enters(3));
+        let (result, out) = run_stage(&h.path, &enters(5));
         assert_eq!(result["state"], json!("declined"), "{omp}: {result}");
         assert!(
             !out.contains("launcher.models.omp") && !out.contains("SECRET-OMP-MODEL"),
@@ -471,7 +464,7 @@ fn a_saved_omp_value_is_not_reported_and_leaves_the_file_on_the_next_save() {
             "{omp}: the models step offers OMP: {out}"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), body, "nothing written");
-        let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+        let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(5)));
         assert_eq!(result["state"], json!("applied"), "{omp}: {result}");
         let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(
@@ -486,16 +479,16 @@ fn a_saved_omp_value_is_not_reported_and_leaves_the_file_on_the_next_save() {
 fn a_no_and_an_unchanged_pick_write_nothing() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
-    let (result, _) = run_stage(&h.path, &format!("{}n\n", enters(4)));
+    let (result, _) = run_stage(&h.path, &format!("{}n\n", enters(6)));
     assert_eq!(result["state"], json!("declined"), "{result}");
     assert!(!settings_path(&h.path).exists());
 
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(4)));
+    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(6)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let path = settings_path(&h.path);
     let before = fs::read(&path).unwrap();
     // The same picks again: nothing changes, nothing is asked to save, the bytes stay.
-    let (result, _) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    let (result, _) = run_stage(&h.path, &format!("2\n{}\n\ny\n", enters(5)));
     assert_eq!(result["state"], json!("unchanged"), "{result}");
     assert_eq!(fs::read(&path).unwrap(), before);
 }
@@ -531,7 +524,7 @@ fn a_broken_or_changed_settings_file_is_an_error_and_stays_as_it_was() {
     let h = home();
     fs::create_dir_all(h.path.join(".claude")).unwrap();
     let path = write_settings(&h.path, "SECRET-MARKER: [not json");
-    let (result, out) = run_stage(&h.path, &format!("{}y\n", enters(3)));
+    let (result, out) = run_stage(&h.path, &format!("{}y\n", enters(6)));
     assert_eq!(result["state"], json!("error"), "{result}");
     assert!(!result.to_string().contains("SECRET-MARKER"));
     assert!(!out.contains("SECRET-MARKER"));
@@ -546,13 +539,14 @@ fn a_broken_or_changed_settings_file_is_an_error_and_stays_as_it_was() {
     let path = write_settings(&h.path, r#"{"launcher":{}}"#);
     let changed = r#"{"launcher":{"role_access":"prompt"}}"#;
     let target = path.clone();
-    // Tool, model, effort and the permission question, then the save answer.
-    let mut lines: Vec<String> = (0..4).map(|_| "\n".to_string()).collect();
+    // Tool, model and effort of the leader and the agent and the permission question, then the
+    // save answer.
+    let mut lines: Vec<String> = (0..6).map(|_| "\n".to_string()).collect();
     lines.push("y\n".to_string());
     let hooked = Hooked {
         lines,
         next: 0,
-        hook_at: 4,
+        hook_at: 6,
         hook: Some(Box::new(move || fs::write(&target, changed).unwrap())),
     };
     let mut out = Vec::new();
@@ -765,31 +759,25 @@ fn enter_keeps_a_saved_value_instead_of_the_table_default() {
     fs::create_dir_all(h.path.join(".claude")).unwrap();
     let body = r#"{"launcher":{"role_access":"prompt","models":{"claude":{"model":"claude-sonnet-5-5","effort":"max"}}}}"#;
     let path = write_settings(&h.path, body);
-    // Enter at every question: the saved entry stays, so there is nothing to save and the bytes
-    // stay.
-    let (result, out) = run_stage(&h.path, &format!("{}y\n", enters(3)));
-    assert_eq!(result["state"], json!("unchanged"), "{result}");
+    // Enter at the keep question: the saved entry stays and the bytes stay.
+    let (result, out) = run_stage(&h.path, "\n");
+    assert_eq!(result["state"], json!("nothing_picked"), "{result}");
     assert!(
-        out.contains("claude-sonnet-5-5"),
-        "the saved model is offered first: {out}"
+        out.contains("claude leader: claude-sonnet-5-5 max (saved)"),
+        "the saved value is shown: {out}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), body, "nothing written");
-    // A different effort is a change: the preview shows saved -> new.
-    let (result, out) = run_stage(&h.path, "\n\n2\ny\n");
+    // Set again with a different leader effort: the preview shows saved -> new.
+    let (result, out) = run_stage(&h.path, "2\n\n\n2\n\n\ny\n");
     assert_eq!(result["state"], json!("applied"), "{result}");
     assert!(
-        out.contains("claude: claude-sonnet-5-5 max -> claude-sonnet-5-5"),
+        out.contains("claude leader: claude-sonnet-5-5 max -> claude-sonnet-5-5"),
         "the preview shows the saved entry replaced: {out}"
     );
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        saved["launcher"]["models"]["claude"]["model"],
-        json!("claude-sonnet-5-5")
-    );
-    assert_ne!(
-        saved["launcher"]["models"]["claude"]["effort"],
-        json!("max")
-    );
+    let leader = &saved["launcher"]["models"]["claude"]["leader"];
+    assert_eq!(leader["model"], json!("claude-sonnet-5-5"));
+    assert_ne!(leader["effort"], json!("max"));
 }
 
 /// A project folder with `git init` and a stub `claude` on the path, for a launcher dry run.

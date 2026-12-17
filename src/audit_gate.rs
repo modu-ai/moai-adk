@@ -33,7 +33,10 @@
 //!    part is `missing` at every tier (`summary-parts`). At tier 1 and 2 every single summary and
 //!    every set that names this head must pass on its own and the old path is not consulted: a
 //!    base other than `Input::release_base` is `missing` (`summary-base`), a landing with no
-//!    passing verdict is `missing` (`summary-landings`), else `pass` (`release-summary`). A `PRE`
+//!    passing verdict is `missing` (`summary-landings`), else `pass` (`release-summary`). A summary
+//!    with `fork=` (SPEC-20261215-release-audit-fork-base) whose fork is not in
+//!    `Input::release_forks`, the forks GitHub compare showed to be ancestors of the merge base,
+//!    is `missing` (`summary-fork`). A `PRE`
 //!    line counts only when its commit time is before `summary::PRE_CUTOFF_UNIX`; the result
 //!    reports the number counted as `pre_counted`. A comment of another head is not read.
 //!    Without a summary rules 1 to 4 decide exactly as before.
@@ -75,6 +78,11 @@ pub struct Input {
     /// when no summary is present or the merge base could not be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_base: Option<String>,
+    /// The `fork=` commits of the member summaries that GitHub compare showed to be ancestors of
+    /// `release_base` (SPEC-20261215-release-audit-fork-base REQ-4). A fork that could not be read
+    /// or is no ancestor is not listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_forks: Vec<String>,
 }
 
 /// The two sides of the scan registry's change; a side that could not be read is `None`.
@@ -292,6 +300,7 @@ type PartRead = (u64, Summary, summary::PartInfo);
 /// present; the contradiction, if any, is the first the parts show (REQ-11).
 fn read_set(set: &str, found: Vec<PartRead>) -> (Unit, Option<(u64, String)>) {
     let (of, base) = (found[0].2.of, found[0].1.base.clone());
+    let fork = found[0].1.fork.clone();
     let contradiction: std::cell::RefCell<Option<(u64, String)>> = std::cell::RefCell::new(None);
     let note = |id: u64, why: String| {
         contradiction.borrow_mut().get_or_insert((id, why));
@@ -306,6 +315,10 @@ fn read_set(set: &str, found: Vec<PartRead>) -> (Unit, Option<(u64, String)>) {
                     info.index, info.of
                 ),
             );
+            continue;
+        }
+        if s.fork != fork {
+            note(id, "names another fork than the set".to_string());
             continue;
         }
         if s.base != base {
@@ -637,6 +650,22 @@ pub fn decide(input: &Input) -> Value {
             r["comment"] = json!(unit.id);
             return r;
         }
+        if let Some(fork) = &unit.parts[0].1.fork {
+            if !input.release_forks.contains(fork) {
+                let mut r = out(
+                    "missing",
+                    Some(tier),
+                    "summary-fork",
+                    format!(
+                        "{} starts its chain at fork {fork}, which GitHub compare did not show \
+                         to be an ancestor of the PR's merge base {base}",
+                        unit.name()
+                    ),
+                );
+                r["comment"] = json!(unit.id);
+                return r;
+            }
+        }
         let mut open: Vec<String> = Vec::new();
         let mut first_open: Option<u64> = None;
         for (id, s) in &unit.parts {
@@ -833,6 +862,10 @@ pub fn collect<T: Transport>(
         .filter(|_| wants_registry)
         .map(|merge_base| read_registry(t, &base, merge_base.as_deref(), &head));
     let release_base = merge_base.flatten().filter(|_| wants_summary);
+    let release_forks = release_base
+        .as_deref()
+        .map(|merge_base| ancestor_forks(t, &base, merge_base, &comments, &head))
+        .unwrap_or_default();
     Ok(Input {
         schema_version: 1,
         pr,
@@ -843,7 +876,39 @@ pub fn collect<T: Transport>(
         comments,
         registry,
         release_base,
+        release_forks,
     })
+}
+
+/// The distinct forks of the member summaries of `head` that are ancestors of `merge_base`
+/// (REQ-4): GitHub compare `merge_base...fork` answers `behind` or `identical`. Each is asked
+/// once; no answer or another one leaves the fork out, and the decision is then `missing`.
+fn ancestor_forks<T: Transport>(
+    t: &T,
+    base_url: &str,
+    merge_base: &str,
+    comments: &[Comment],
+    head: &str,
+) -> Vec<String> {
+    use crate::gate_collect::get_json;
+    let mut members = comments.to_vec();
+    crate::comment_authority::retain_members(&mut members);
+    let forks: std::collections::BTreeSet<String> = summaries(&members, head)
+        .units
+        .into_iter()
+        .flat_map(|unit| unit.parts)
+        .filter_map(|(_, s)| s.fork)
+        .collect();
+    forks
+        .into_iter()
+        .filter(|fork| {
+            get_json(
+                t,
+                &format!("{base_url}/compare/{merge_base}...{fork}?per_page=1"),
+            )
+            .is_ok_and(|(v, _)| matches!(v["status"].as_str(), Some("behind" | "identical")))
+        })
+        .collect()
 }
 
 /// The merge base of the PR's base and `head`, from the compare answer; `None` when GitHub does
@@ -999,6 +1064,7 @@ mod tests {
             comments,
             registry: None,
             release_base: None,
+            release_forks: Vec::new(),
         }
     }
 
@@ -1458,6 +1524,7 @@ mod tests {
         Summary {
             head: head.into(),
             base: base.into(),
+            fork: None,
             sessions: sessions.iter().map(|s| s.to_string()).collect(),
             lines,
         }
@@ -1493,6 +1560,7 @@ mod tests {
             comments,
             registry: None,
             release_base: base.map(String::from),
+            release_forks: Vec::new(),
         }
     }
 
@@ -1976,6 +2044,7 @@ mod tests {
                 Summary {
                     head: whole.head.clone(),
                     base: whole.base.clone(),
+                    fork: whole.fork.clone(),
                     sessions: whole.sessions.clone(),
                     lines,
                 },

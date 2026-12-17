@@ -193,6 +193,7 @@ impl Run {
             "MOAI_HEAVY_SLOT_FD",
             "RUST_TEST_THREADS",
             "NEXTEST_TEST_THREADS",
+            "NVM_DIR",
             "FAKE_NODE",
             "FAKE_NPM_CI",
             "FAKE_NPM_BUILD",
@@ -364,5 +365,32 @@ fn no_node_or_the_wrong_node_fails_with_its_reason() {
         let log = step_log(&v, "site");
         assert!(log.contains(reason), "{reason} not in: {log}");
         assert!(run.npm_calls().is_empty(), "{reason}");
+    }
+}
+
+/// SPEC-20261215-check-affected-site-node24 AC-4 (REQ-1, REQ-3): behind a PATH Node 22 the check
+/// builds with the nvm Node 24 of its HOME and passes; with no such version it fails.
+#[test]
+fn an_nvm_node_behind_a_wrong_path_node_passes_the_check() {
+    for with_nvm in [true, false] {
+        let run = Run::new(true);
+        if with_nvm {
+            let bin = run.home.path().join(".nvm/versions/node/v24.22.1/bin");
+            fs::create_dir_all(&bin).unwrap();
+            common::write_executable(&bin.join("node"), "#!/bin/sh\necho v24.22.1\n");
+            common::write_executable(&bin.join("npm"), FAKE_NPM);
+        }
+        let fx = Fixture::changing(&[PAGE_CHANGED]);
+        let out = run.run(&fx, &[("FAKE_NODE", "v22.14.0")], false);
+        let v = answer(&out);
+        let line = summary(&v);
+        if with_nvm {
+            assert_eq!(word(line, "site"), Some("0"), "{line}");
+            assert_eq!(word(line, "result"), Some("PASS"), "{line}");
+            assert_eq!(run.npm_calls(), ["ci @ docs-site", "run build @ docs-site"]);
+        } else {
+            assert_eq!(word(line, "result"), Some("FAIL"), "{line}");
+            assert!(run.npm_calls().is_empty(), "{line}");
+        }
     }
 }

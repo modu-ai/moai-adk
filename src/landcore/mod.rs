@@ -9,7 +9,7 @@ pub(crate) mod worktree;
 
 pub(crate) use run::{git, git_text};
 
-use run::git_with_stdin;
+use run::{git_no_prompt, git_with_stdin};
 
 use std::path::Path;
 use std::process::Output;
@@ -296,4 +296,46 @@ pub(crate) fn update_ref(
     old: &str,
 ) -> Raw {
     git(project, &["update-ref", "-m", message, full_ref, new, old])
+}
+
+/// [`update_ref`] that never writes through a symbolic ref: `full_ref` itself is what moves.
+pub(crate) fn update_ref_no_deref(
+    project: &Path,
+    message: &str,
+    full_ref: &str,
+    new: &str,
+    old: &str,
+) -> Raw {
+    git(
+        project,
+        &[
+            "update-ref",
+            "--no-deref",
+            "-m",
+            message,
+            full_ref,
+            new,
+            old,
+        ],
+    )
+}
+
+/// Exit 0 when `name` is a symbolic ref (its target is the output), 1 when it is not.
+pub(crate) fn symbolic_target(project: &Path, name: &str) -> Raw {
+    git(project, &["symbolic-ref", "-q", name])
+}
+
+// ---- the remote --------------------------------------------------------------------------------
+
+/// Where `refs/heads/<branch>` of `remote` stands: `ls-remote`, with no credential prompt.
+pub(crate) fn ls_remote_branch(project: &Path, remote: &str, full_ref: &str) -> Raw {
+    git_no_prompt(project, &["ls-remote", "--", remote, full_ref])
+}
+
+/// Fetches the objects of `full_ref` from `remote`, with no tags and no credential prompt.
+pub(crate) fn fetch_branch(project: &Path, remote: &str, full_ref: &str) -> Raw {
+    git_no_prompt(
+        project,
+        &["fetch", "--quiet", "--no-tags", "--", remote, full_ref],
+    )
 }

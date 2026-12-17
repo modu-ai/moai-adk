@@ -121,10 +121,10 @@ pub fn default_choice(tool: &str, role: &str) -> Option<Choice> {
 /// `launcher.models.<host>` entry (SPEC-20261124-launcher-retire-role-flags D-8, REQ-15): the
 /// alias `opus` and the effort `medium` on both hosts (the glm effort changed from `high` by
 /// SPEC-20261201-launcher-role-defaults REQ-1). The glm environment maps the alias `opus` to
-/// `glm-5.4[1m]`, so glm needs no model id of its own here. The role rows of [`default_choice`]
-/// are not read by a launch; they serve `-a` sessions and the legacy `session --role` path. The
-/// "(default)" of the question screen comes from [`launch_default_choice`], which reads this
-/// function for the effort.
+/// `glm-5.4[1m]`, so glm needs no model id of its own here. A leader launch with nothing saved
+/// takes this pair; `-a` and the legacy `session --role` path take the role rows of
+/// [`default_choice`]. The "(default)" of the question screen comes from
+/// [`launch_default_choice`], which reads this function for the effort.
 pub fn launcher_default(_host: &str) -> Choice {
     Choice {
         model: "opus".to_string(),
@@ -144,13 +144,13 @@ pub fn launch_default_choice(tool: &str) -> Option<Choice> {
     })
 }
 
-/// What a launch reads of `launcher.models` for one host.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FlatRead {
-    /// The saved flat `launcher.models.<host>` entry (`model` and `effort`), when it is there.
-    pub choice: Option<Choice>,
-    /// Whether the host holds an old `leader` or `agent` entry, which a launch does not read.
-    pub old_role_entries: bool,
+/// Which saved entry a launch took its choice from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SavedEntry {
+    /// `launcher.models.<tool>.<role>`.
+    Role,
+    /// The flat `launcher.models.<tool>` entry.
+    Flat,
 }
 
 /// A flat entry of a tool: `model` and `effort` as text, a model of the tool's table, an effort
@@ -180,54 +180,38 @@ fn check_flat(tool: &str, fields: &Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-/// What a launch of `tool` reads of the launcher object: the flat `launcher.models.<tool>` entry
-/// and whether an old role entry sits beside it (SPEC-20261124-launcher-retire-role-flags REQ-4,
-/// REQ-5). The old `leader` and `agent` entries are not read and not checked; the flat entry of
-/// every known tool is checked, so a broken one is never skipped silently. A tool this version
-/// does not know, a level that is not an object and a key that is none of `model`, `effort`,
-/// `leader` and `agent` refuse the launch with key paths only.
-pub fn flat_for_launch(launcher: &Map<String, Value>, tool: &str) -> Result<FlatRead, String> {
-    let Some(models) = models_of(launcher)? else {
-        return Ok(FlatRead::default());
-    };
-    let mut read = FlatRead::default();
-    for (name, per_tool) in models {
-        if retired(name, &TOOLS) {
-            continue;
-        }
-        if !TOOLS.contains(&name.as_str()) {
-            return Err("launcher.models names a tool this version does not know".into());
-        }
-        let Value::Object(fields) = per_tool else {
-            return Err(format!("launcher.models.{name} must be an object"));
-        };
-        if fields
-            .keys()
-            .any(|k| !["model", "effort", "leader", "agent"].contains(&k.as_str()))
-        {
-            return Err(format!(
-                "launcher.models.{name} names a key this version does not know"
-            ));
-        }
-        let flat = fields.contains_key("model") || fields.contains_key("effort");
-        if flat {
-            check_flat(name, fields).map_err(|_| {
-                format!(
-                    "saved model settings are not supported (launcher.models.{name}): replace them with moai update"
-                )
-            })?;
-        }
-        if name == tool {
-            if flat {
-                read.choice = Some(Choice {
-                    model: fields["model"].as_str().unwrap_or_default().to_string(),
-                    effort: fields["effort"].as_str().unwrap_or_default().to_string(),
-                });
-            }
-            read.old_role_entries = fields.contains_key("leader") || fields.contains_key("agent");
-        }
+/// The saved entry a launch of `tool` in `role` takes (SPEC-20261215-config-models REQ-1,
+/// REQ-3): the `launcher.models.<tool>.<role>` entry, else, for the leader only, the flat
+/// `launcher.models.<tool>` entry. An unsupported saved entry refuses the launch, naming key
+/// paths only (REQ-4, REQ-5): with `launched_only` (`-l` and a launch without a role flag) the
+/// entries of `tool`, otherwise (`-a` and `session --role`) those of every tool. Structural
+/// damage refuses both.
+pub fn launch_choice(
+    launcher: &Map<String, Value>,
+    tool: &str,
+    role: &str,
+    launched_only: bool,
+) -> Result<Option<(Choice, SavedEntry)>, String> {
+    let mut unsupported = unsupported_entries(launcher)?;
+    if launched_only {
+        let own = format!("launcher.models.{tool}");
+        unsupported.retain(|path| {
+            path.strip_prefix(&own)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        });
     }
-    Ok(read)
+    if !unsupported.is_empty() {
+        return Err(format!(
+            "saved model settings are not supported ({}): replace them with moai update",
+            unsupported.join(", ")
+        ));
+    }
+    if let Some(choice) = saved_choice(launcher, tool, role) {
+        return Ok(Some((choice, SavedEntry::Role)));
+    }
+    Ok(flat_choice(launcher, tool)
+        .filter(|_| role == "leader")
+        .map(|choice| (choice, SavedEntry::Flat)))
 }
 
 fn offers(tool: &str, model: &str, effort: &str) -> bool {
@@ -410,30 +394,63 @@ pub fn role_entry_paths(launcher: &Map<String, Value>, tool: &str) -> Vec<String
         .collect()
 }
 
-/// A copy of the launcher object with the flat choice of a tool set: the whole
-/// `launcher.models.<tool>` object becomes `{model, effort}`, so a saved `leader` or `agent`
-/// entry of that tool is replaced; every other key and tool is kept and the input is not
-/// changed. Refused when the tool, model or effort is not supported or when `launcher.models` is
-/// not an object.
-pub fn with_flat_choice(
+/// The saved value a launch of `tool` in `role` would take: the role entry, else, for the leader
+/// only, the flat entry. Unsupported entries count as not saved.
+pub fn role_choice(launcher: &Map<String, Value>, tool: &str, role: &str) -> Option<Choice> {
+    saved_choice(launcher, tool, role)
+        .or_else(|| flat_choice(launcher, tool).filter(|_| role == "leader"))
+}
+
+/// Whether any model of a known tool is saved, as a flat or a role entry, supported or not.
+pub fn any_model_saved(launcher: &Map<String, Value>) -> bool {
+    TOOLS.iter().any(|tool| {
+        launcher
+            .get("models")
+            .and_then(|models| models.get(tool))
+            .and_then(Value::as_object)
+            .is_some_and(|entry| !entry.is_empty())
+    })
+}
+
+/// Whether `launcher.models.<tool>` still holds a flat `model` or `effort`.
+pub fn has_flat_entry(launcher: &Map<String, Value>, tool: &str) -> bool {
+    launcher
+        .get("models")
+        .and_then(|models| models.get(tool))
+        .and_then(Value::as_object)
+        .is_some_and(|entry| entry.contains_key("model") || entry.contains_key("effort"))
+}
+
+/// A copy of the launcher object with the flat entry of a tool turned into role entries
+/// (SPEC-20261215-config-models D-2, REQ-12): a role without its own entry gets what a launch of
+/// it uses now, the flat value for the leader and the agent default for the agent; the flat keys
+/// are removed. A tool without a flat entry is returned as it is.
+pub fn split_flat_entry(
     launcher: &Map<String, Value>,
     tool: &str,
-    model: &str,
-    effort: &str,
 ) -> Result<Map<String, Value>, String> {
-    if retired(tool, &TOOLS) || !TOOLS.contains(&tool) {
-        return Err("model settings: unknown tool".into());
+    if !has_flat_entry(launcher, tool) {
+        return Ok(launcher.clone());
     }
-    if !offers(tool, model, effort) {
-        return Err(format!(
-            "model settings: that model and effort are not supported for {tool}"
-        ));
-    }
-    let mut models = models_of(launcher)?.cloned().unwrap_or_default();
-    models.retain(|saved_tool, _| !retired(saved_tool, &TOOLS));
-    models.insert(tool.to_string(), json!({"model": model, "effort": effort}));
     let mut out = launcher.clone();
-    out.insert("models".to_string(), Value::Object(models));
+    for role in ROLES {
+        let missing = launcher
+            .get("models")
+            .and_then(|models| models.get(tool))
+            .is_some_and(|entry| entry.get(role).is_none());
+        let uses = role_choice(launcher, tool, role).or_else(|| default_choice(tool, role));
+        if let (true, Some(choice)) = (missing, uses) {
+            out = with_choice(&out, tool, role, &choice.model, &choice.effort)?;
+        }
+    }
+    let entry = out
+        .get_mut("models")
+        .and_then(|models| models.get_mut(tool))
+        .and_then(Value::as_object_mut);
+    if let Some(entry) = entry {
+        entry.remove("model");
+        entry.remove("effort");
+    }
     Ok(out)
 }
 

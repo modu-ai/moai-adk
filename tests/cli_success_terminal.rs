@@ -164,7 +164,7 @@ const KEY_WHICH_GLM_GOLDEN: &str = r#"{"protocol_version":1,"operation":"key.whi
 
 const CARD_LIST_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"action":"list","project_id":"demo","ledger":"ready","count":1,"open":1,"cards":[{"name":"C-1","card_id":1,"title":"t","kind":"task","state":"draft","priority":"p2","rev":2,"updated_at":1796880307,"source":null,"spec":null,"landed":false}],"writes":false}}"#;
 
-const CARD_NEXT_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"action":"next","project_id":"demo","ledger":"ready","holder":null,"now":1796880307,"next":null,"next_is":null,"mine":[],"ready":[],"skipped":[],"warnings":[],"landing":{"checked":false,"branch":null,"truncated":false,"note":"git proofs were not checked: the project profile cannot be read; only recorded merged pull request links were used","spec_trailer_hints":[]},"stale":[],"writes":false,"wip":{"per_lane":2,"lanes":0,"limit":0,"count":0,"at_limit":false,"not_counted":[],"registry_error":null,"unreadable":[]},"audit_needed":[],"partial_landing":[]}}"#;
+const CARD_NEXT_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"action":"next","project_id":"demo","ledger":"ready","holder":null,"now":1796880307,"next":null,"next_is":null,"mine":[],"offered":[],"ready":[],"skipped":[],"warnings":[],"landing":{"checked":false,"branch":null,"truncated":false,"note":"git proofs were not checked: the project profile cannot be read; only recorded merged pull request links were used","spec_trailer_hints":[]},"stale":[],"writes":false,"wip":{"per_lane":2,"lanes":0,"limit":0,"count":0,"at_limit":false,"not_counted":[],"registry_error":null,"unreadable":[]},"audit_needed":[],"partial_landing":[]}}"#;
 
 const CARD_STATS_GOLDEN: &str = r#"{"protocol_version":1,"operation":"card","ok":true,"result":{"action":"stats","project_id":"demo","ledger":"ready","writes":false,"now":1796880308,"open":1,"closed":0,"waiting_to_land":{"count":0,"oldest_age_secs":null,"cards":[]},"landed_open_criteria":{"count":0,"cards":[]},"ended_reservations":[],"ended_auditors":[],"decisions":[],"proposals":[],"needs_a_hand":{"count":0,"first":null},"unread":[]}}"#;
 
@@ -476,6 +476,24 @@ static WALK: &[Row] = &[
     },
     Row {
         word: "smoke",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "config",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "config models",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
+        word: "config help",
         tail: &[],
         want: Want::Human,
         exit_zero: false,
@@ -1507,6 +1525,18 @@ static WALK: &[Row] = &[
         exit_zero: true,
     },
     Row {
+        word: "resource-plan",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
+        word: "resource-apply",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "goal-show",
         tail: &[],
         want: Want::Human,
@@ -2365,6 +2395,12 @@ static WALK: &[Row] = &[
         exit_zero: true,
     },
     Row {
+        word: "card triage",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: true,
+    },
+    Row {
         word: "card query",
         tail: &[],
         want: Want::Human,
@@ -2384,6 +2420,12 @@ static WALK: &[Row] = &[
     },
     Row {
         word: "card wait",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "card status",
         tail: &[],
         want: Want::Human,
         exit_zero: false,
@@ -2479,6 +2521,12 @@ static WALK: &[Row] = &[
         exit_zero: false,
     },
     Row {
+        word: "card release-finish",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
         word: "card land-sync",
         tail: &[],
         want: Want::Human,
@@ -2498,6 +2546,12 @@ static WALK: &[Row] = &[
     },
     Row {
         word: "card guard-repoint",
+        tail: &[],
+        want: Want::Human,
+        exit_zero: false,
+    },
+    Row {
+        word: "card guard-mode",
         tail: &[],
         want: Want::Human,
         exit_zero: false,

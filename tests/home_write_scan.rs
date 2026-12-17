@@ -213,10 +213,11 @@ const ROOT_CALLS: [(&str, &str); 14] = [
 /// The resolver call list: the defining file and the name of each function whose callers the
 /// resolver call table holds. It is a constant of its own (D-2 of
 /// SPEC-20261130-home-scan-shapes): a call is counted whatever either table holds.
-const RESOLVER_CALLS: [(&str, &str); 40] = [
+const RESOLVER_CALLS: [(&str, &str); 41] = [
     ("src/participation.rs", "state_file"),
     ("src/agent_install.rs", "state_root"),
     ("src/apply.rs", "receipts_dir"),
+    ("src/card/run_record.rs", "dir"),
     ("src/claim.rs", "journal_root_in"),
     ("src/gate_schedule.rs", "schedule_dir"),
     ("src/go_settings_clean.rs", "launcher_path"),
@@ -5773,6 +5774,9 @@ const CALL_ROWS: &[Row] = &[
     ("src/auto_update.rs", "write_last_check", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/auto_update.rs", "write_pending", 1, Class::Under, "src/auto_update.rs::check"),
     ("src/build_number.rs", "place", 1, Class::Read, "names the record place and writes nothing; `next_at` checks before it and `show` only reads"),
+    ("src/card/run_record.rs", "dir", 1, Class::Resolver, "returns the folder of the run records; the writer and the reader both warn or name it and go on, and no result depends on it"),
+    ("src/card/run_record.rs", "read_all", 1, Class::Read, "reads the record folder; writes nothing"),
+    ("src/card/run_record.rs", "write", 1, Class::BestEffort, "the run record never fails its command: the body calls the write check and a refusal only warns and stops the writing"),
     ("src/claim.rs", "journal_root", 1, Class::Resolver, "returns the claim journal folder of the environment HOME"),
     ("src/participation.rs", "read_with_bytes", 1, Class::Read, "reads the participation record; writes nothing"),
     ("src/participation.rs", "record_shown", 1, Class::BestEffort, "remembers a shown failure; checks HOME and its caller ignores a refusal"),
@@ -5808,6 +5812,7 @@ const CALL_ROWS: &[Row] = &[
     // Every caller asks the check first: `key-import-apply`, `keys-revert`, the keys layer of
     // `update_command_core`, and the model stage and its revert in `src/update_models.rs`.
     ("src/key_vault.rs", "write_home_receipt", 1, Class::Under, "src/ops/key_import_apply.rs::run"),
+    ("src/lane_registry.rs", "mark_leader_registered", 1, Class::BestEffort, "the leader mark must not fail a registration; a HOME that the check refuses is skipped"),
     ("src/layout.rs", "default_home_root_in", 1, Class::Resolver, "returns the home state root of the HOME it is given"),
     ("src/ledger/command.rs", "plan_for", 1, Class::Read, "computes the register plan, opening an existing ledger read-only; writes nothing"),
     ("src/ledger/folders.rs", "components", 1, Class::Resolver, "names the ledger folder chain for the folder walks"),
@@ -5830,6 +5835,7 @@ const CALL_ROWS: &[Row] = &[
     ("src/recovery.rs", "save_record", 1, Class::Under, "src/recovery.rs::recovery_apply"),
     ("src/session/machine_names.rs", "claim", 1, Class::Entry, "cli: cc -l"),
     ("src/session/machine_names.rs", "probe", 1, Class::Read, "asks for a shared lock on an existing name file and lets it go; makes nothing"),
+    ("src/spec.rs", "leader_record", 1, Class::Read, "reads the leader mark and the names ledger records are signed with; writes nothing"),
     ("src/star_ask.rs", "load", 1, Class::Read, "reads the stored report consent; writes nothing"),
     ("src/star_ask.rs", "star_ask_dismissed", 1, Class::Read, "asks whether the dismissal marker is there; writes nothing"),
     ("src/star_ask.rs", "store", 2, Class::Entry, "no_runtime: no product caller"),
@@ -5853,6 +5859,8 @@ const CALL_ROWS: &[Row] = &[
     ("src/update/switch.rs", "revert", 1, Class::Entry, "cli: update --revert-switch"),
     ("src/update_cleanup.rs", "apply", 1, Class::Entry, "cli: cleanup-apply"),
     ("src/update_cleanup.rs", "projection_items", 1, Class::Read, "lists the skill folder files the package does not hold for the clean-up plan; reads only"),
+    ("src/update_models.rs", "config_models", 1, Class::Entry, "cli: config models"),
+    ("src/update_models.rs", "models_shown", 1, Class::Read, "reads the saved model settings; writes nothing"),
     ("src/update_models.rs", "report", 1, Class::Read, "reads the saved model settings; writes nothing"),
     ("src/update_models.rs", "revert", 1, Class::Entry, "cli: models-revert"),
     ("src/update_models.rs", "stage_with_from", 1, Class::Entry, "cli: models stage"),
@@ -5870,7 +5878,7 @@ const CALL_ROWS: &[Row] = &[
     // Its only write under HOME goes through `Journal::open`, which checks a journal switched
     // into a HOME before it makes anything.
     ("src/worktree.rs", "open_locked_journal_in", 1, Class::Under, "src/claim.rs::open"),
-    ("src/worktree_gc.rs", "apply_settled", 1, Class::Entry, "cli: worktree-remove-apply, worktree-gc-apply and the landing cleanup"),
+    ("src/worktree_gc.rs", "apply_planned", 1, Class::Entry, "cli: worktree-remove-apply (the whole plan and the confirmed lines), worktree-gc-apply and the landing cleanup"),
     ("src/worktree_gc.rs", "check_homes_touched", 1, Class::Entry, "cli: worktree-gc-apply"),
     ("src/worktree_gc.rs", "plan_settled", 2, Class::Read, "plans the worktree clean-up from git, processes and ledger claims; writes nothing"),
 ];

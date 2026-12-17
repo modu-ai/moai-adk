@@ -38,7 +38,8 @@ const TEXT: &str = "A valid password logs in again.\n\nExample: sign in with you
 const BODY: &str = "## Requirements\n\n- REQ-1: When a user sends a valid password, the server \
      shall accept the login.\n- REQ-2 (REQ-1): IF the password check fails, THEN the server shall \
      refuse the login.\n\n## Acceptance\n\n- AC-1 (REQ-1, REQ-2): A valid password logs in · \
-     verify: `cargo test --test login`\n\n## Scope\n\n- write: `src/login.rs`\n\n## Plan\n\n1. Fix \
+     verify: `cargo test --test login`\n\n## Result\n\n- AC-1 (REQ-1, REQ-2): met · evidence: the \
+     fixture test\n\n## Scope\n\n- write: `src/login.rs`\n\n## Plan\n\n1. Fix \
      the comparison.\n";
 
 fn spec_path(id: &str) -> String {

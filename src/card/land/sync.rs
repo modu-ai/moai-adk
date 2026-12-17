@@ -25,6 +25,7 @@
 //! `card.synced` row follows it, so the worktree follow and the closing row are made then.
 
 use super::batch;
+use super::ci_gate;
 use crate::card::command::open_for_write;
 use crate::card::drift::{self, SyncRow};
 use crate::card::follow;
@@ -290,7 +291,7 @@ fn interrupted_sync(
         from: row_from,
         from_tip: row_tip,
         old_tip,
-        spec,
+        spec: Some(spec),
     }))
 }
 
@@ -441,7 +442,8 @@ fn sync_answer(project: &Path, home: &Path, req: &SyncRequest<'_>) -> Result<Val
         return Err(unchanged(why));
     }
     let (_, mut ledger) = open_for_write(project, home).map_err(unchanged)?;
-    let drifted = drift::refusal(ledger.conn(), &branch, &tip).map_err(unchanged)?;
+    let drifted =
+        drift::landing_refusal(project, ledger.conn(), &branch, &tip).map_err(unchanged)?;
     if let Some(why) = drifted {
         return Err(unchanged(why));
     }
@@ -478,7 +480,13 @@ fn sync_answer(project: &Path, home: &Path, req: &SyncRequest<'_>) -> Result<Val
     // before the check and before the first write.
     let follow_plan = follow::plan(project, &full, &branch, &tip, &merge).map_err(unchanged)?;
 
-    let run = batch::run_check(project, req.check_cmd, &tip, &merge, 1).map_err(unchanged)?;
+    // A merged branch belongs to no card, so the run record names none.
+    let recording = ci_gate::Recording {
+        home: Some(home),
+        cards: &[],
+    };
+    let run =
+        batch::run_check(project, &recording, req.check_cmd, &tip, &merge, 1).map_err(unchanged)?;
     if run.exit != 0 {
         return Err(unchanged(format!(
             "check_failed: the wide check exited {} on the merge {merge}; its log is {}",
@@ -520,7 +528,7 @@ fn sync_answer(project: &Path, home: &Path, req: &SyncRequest<'_>) -> Result<Val
         from: req.from.to_string(),
         from_tip: from_tip.clone(),
         old_tip: tip.clone(),
-        spec: req.spec.to_string(),
+        spec: Some(req.spec.to_string()),
     };
     drift::record_sync_started(&mut ledger, &row).map_err(unchanged)?;
     guard::write_intent(&common, &full, &tip, &merge).map_err(after_start_row)?;
@@ -830,8 +838,12 @@ mod tests {
         let open = events(&[start(&m1)]);
         let row = read(&open, "main", TIP, &m1).expect("an open sync");
         assert_eq!(
-            (row.merge.as_str(), row.old_tip.as_str(), row.spec.as_str()),
-            (m1.as_str(), old.as_str(), "SPEC-20261125-x")
+            (
+                row.merge.as_str(),
+                row.old_tip.as_str(),
+                row.spec.as_deref()
+            ),
+            (m1.as_str(), old.as_str(), Some("SPEC-20261125-x"))
         );
         assert_eq!((row.branch.as_str(), row.from.as_str()), ("NeXT", "main"));
         // The branch does not stand on the merge, another source, another source tip.

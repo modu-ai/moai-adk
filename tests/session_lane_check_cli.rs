@@ -854,3 +854,263 @@ exit 0
         assert_eq!(bob["session"], sid(2), "{bob}");
     }
 }
+
+// ---- a lane the host stopped ----
+// SPEC-20261214-lane-evict-detect AC-1 to AC-5 (REQ-1 to REQ-9): `--lane-check` on a lane answer
+// carries `host_session`, whether the host's own session folder (`<config folder>/sessions`)
+// lists a running process of the session the entry records. Every case runs in a temporary git
+// project with a temporary HOME and temporary configuration folders; the processes are children
+// of the test (`sleep`), never a session of this machine.
+mod host_session {
+    use super::*;
+    use std::process::{Child, Stdio};
+
+    /// A well-formed host session id for `n`.
+    fn sid(n: u64) -> String {
+        format!("{n:08x}-0000-4000-8000-{n:012x}")
+    }
+
+    /// Runs `session-register` with the caller's configuration folder, and the session id when
+    /// there is one.
+    fn run_in(
+        f: &Fixture,
+        args: &[&str],
+        config_dir: &Path,
+        session: Option<&str>,
+    ) -> (Output, Value) {
+        let mut cmd = Command::new(common::MOAI_BIN);
+        cmd.arg("session-register")
+            .args(args)
+            .current_dir(&f.repo)
+            .clean_env()
+            .env("HOME", &f.home)
+            .env("PATH", common::git::path_env())
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("MOAI_ACCOUNT_HOME", &f.home)
+            .env("CLAUDE_CONFIG_DIR", config_dir);
+        if let Some(session) = session {
+            cmd.env("CLAUDE_CODE_SESSION_ID", session);
+        }
+        let out = cmd.output().unwrap();
+        let v = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (out, v)
+    }
+
+    /// A configuration folder of the fixture whose `sessions` folder exists.
+    fn config(f: &Fixture, tag: &str) -> PathBuf {
+        let dir = f._root.path().join(tag);
+        fs::create_dir_all(dir.join("sessions")).unwrap();
+        dir
+    }
+
+    /// Registers `name` as a lane of `session`, recorded from `config_dir`.
+    fn register(f: &Fixture, name: &str, config_dir: &Path, session: &str) {
+        let (out, v) = run_in(
+            f,
+            &["--name", name, "--mode", "agent", f.repo.to_str().unwrap()],
+            config_dir,
+            Some(session),
+        );
+        assert!(out.status.success(), "{}", text(&out));
+        assert_eq!(v["ok"], true, "{v}");
+    }
+
+    /// A child process that runs until it is killed.
+    fn sleeper() -> Child {
+        Command::new("sleep")
+            .arg("600")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    /// The start of process `pid` as the host session record keeps it: `ps -o lstart=` in UTC.
+    fn start_of(pid: u32) -> String {
+        let out = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "lstart="])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Writes the host record `<pid>.json` of `session` into `config_dir/sessions`.
+    fn record(config_dir: &Path, session: &str, pid: u32, start: &str) {
+        let body = serde_json::json!({"sessionId": session, "pid": pid, "procStart": start});
+        fs::write(
+            config_dir.join("sessions").join(format!("{pid}.json")),
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn lane_check(f: &Fixture, name: &str, config_dir: &Path) -> (Output, Value) {
+        let (out, v) = run_in(f, &["--lane-check", name], config_dir, None);
+        assert!(out.status.success(), "{}", text(&out));
+        (out, v["result"].clone())
+    }
+
+    /// AC-1 (REQ-1, REQ-3, REQ-8): a lane whose recorded session has a running process in the
+    /// host session folder answers `listed`, with no hint and the earlier fields.
+    #[test]
+    fn host_session_listed() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let mut child = sleeper();
+        record(&cfg, &sid(1), child.id(), &start_of(child.id()));
+        register(&f, "agent-ben", &cfg, &sid(1));
+        let (out, said) = lane_check(&f, "agent-ben", &cfg);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(said["status"], "lane", "{said}");
+        assert_eq!(said["basis"], "registry_lease", "{said}");
+        assert_eq!(said["host_session"], "listed", "{said}");
+        assert!(said.get("hint").is_none(), "{said}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stderr.contains("프로세스가 없어요"), "stderr: {stderr}");
+    }
+
+    /// AC-2 (REQ-4, REQ-6, REQ-7): a lane whose session no record names, and one whose only record
+    /// belongs to an exited process, answer `absent` with the hint that names the lane, and the
+    /// hint line reaches standard error.
+    #[test]
+    fn host_session_absent() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        // Another session keeps the folder non-empty: the host is there, this lane is not.
+        let mut other = sleeper();
+        record(&cfg, &sid(9), other.id(), &start_of(other.id()));
+        register(&f, "agent-ben", &cfg, &sid(1));
+        let (out, said) = lane_check(&f, "agent-ben", &cfg);
+        assert_eq!(said["status"], "lane", "{said}");
+        assert_eq!(said["host_session"], "absent", "{said}");
+        let hint = said["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.contains("agent-ben") && hint.contains("입력"),
+            "{said}"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(hint), "stderr: {stderr}");
+
+        // A record of an exited process is no process.
+        let mut gone = sleeper();
+        let start = start_of(gone.id());
+        record(&cfg, &sid(2), gone.id(), &start);
+        gone.kill().unwrap();
+        gone.wait().unwrap();
+        register(&f, "agent-cara", &cfg, &sid(2));
+        let (_, said) = lane_check(&f, "agent-cara", &cfg);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(said["host_session"], "absent", "{said}");
+        assert!(said["hint"].is_string(), "{said}");
+    }
+
+    /// AC-3 (REQ-5): no folder, an empty folder, an entry without a session id each answer
+    /// `unknown` and never `absent`; so does a session folder that cannot be read.
+    #[test]
+    fn host_session_unknown() {
+        let f = Fixture::new("demo");
+        // No `sessions` folder at all.
+        let bare = f._root.path().join("bare");
+        fs::create_dir_all(&bare).unwrap();
+        register(&f, "agent-ben", &bare, &sid(1));
+        let (out, said) = lane_check(&f, "agent-ben", &bare);
+        assert_eq!(said["host_session"], "unknown", "{said}");
+        assert!(said.get("hint").is_none() && !text(&out).contains("프로세스가 없어요"));
+        // A `sessions` folder with no record.
+        let empty = config(&f, "empty");
+        register(&f, "agent-cara", &empty, &sid(2));
+        let (_, said) = lane_check(&f, "agent-cara", &empty);
+        assert_eq!(said["host_session"], "unknown", "{said}");
+        // A `sessions` folder that cannot be read is no proof that the lane is gone.
+        let locked = config(&f, "locked");
+        let mut holder = sleeper();
+        record(&locked, &sid(9), holder.id(), &start_of(holder.id()));
+        register(&f, "agent-fay", &locked, &sid(4));
+        let folder = locked.join("sessions");
+        let open_mode = fs::metadata(&folder).unwrap().permissions();
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        let (_, said) = lane_check(&f, "agent-fay", &locked);
+        fs::set_permissions(&folder, open_mode).unwrap();
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        assert_eq!(said["host_session"], "unknown", "{said}");
+        // An entry that records no session id.
+        let cfg = config(&f, "cfg");
+        let mut other = sleeper();
+        record(&cfg, &sid(9), other.id(), &start_of(other.id()));
+        let (out, _) = run_in(
+            &f,
+            &[
+                "--name",
+                "agent-dana",
+                "--mode",
+                "agent",
+                f.repo.to_str().unwrap(),
+            ],
+            &cfg,
+            None,
+        );
+        assert!(out.status.success(), "{}", text(&out));
+        let (_, said) = lane_check(&f, "agent-dana", &cfg);
+        assert_eq!(said["status"], "lane", "{said}");
+        assert_eq!(said["host_session"], "unknown", "{said}");
+        // A record that names the session but has no start to compare: the process runs, so it is
+        // listed; a record of a pid that does not run is absent only because the other session
+        // is there.
+        record(&cfg, &sid(3), other.id(), "");
+        register(&f, "agent-eli", &cfg, &sid(3));
+        let (_, said) = lane_check(&f, "agent-eli", &cfg);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(said["host_session"], "listed", "{said}");
+    }
+
+    /// AC-4 (REQ-2): an entry recorded from another configuration folder than the caller's is read
+    /// in its own folder, so the caller's folder does not make a live lane `absent`.
+    #[test]
+    fn host_session_reads_the_recorded_folder() {
+        let f = Fixture::new("demo");
+        let mine = config(&f, "mine");
+        let theirs = config(&f, "theirs");
+        let mut child = sleeper();
+        record(&theirs, &sid(1), child.id(), &start_of(child.id()));
+        // The caller's folder has another session, so it is no empty folder.
+        let mut other = sleeper();
+        record(&mine, &sid(9), other.id(), &start_of(other.id()));
+        register(&f, "agent-ben", &theirs, &sid(1));
+        let (_, said) = lane_check(&f, "agent-ben", &mine);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(said["status"], "lane", "{said}");
+        assert_eq!(said["host_session"], "listed", "{said}");
+        assert!(said["config_dir_mismatch"].is_object(), "{said}");
+    }
+
+    /// AC-5 (REQ-9): the check changes no byte of the registry folder or of the host folder.
+    #[test]
+    fn host_session_check_writes_nothing() {
+        let f = Fixture::new("demo");
+        let cfg = config(&f, "cfg");
+        let mut other = sleeper();
+        record(&cfg, &sid(9), other.id(), &start_of(other.id()));
+        register(&f, "agent-ben", &cfg, &sid(1));
+        let before = (snapshot(&f.sessions()), snapshot(&cfg.join("sessions")));
+        lane_check(&f, "agent-ben", &cfg);
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert_eq!(
+            before,
+            (snapshot(&f.sessions()), snapshot(&cfg.join("sessions")))
+        );
+    }
+}

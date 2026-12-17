@@ -1012,23 +1012,70 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         }
         answer
     };
+    // SPEC-20261214-lane-evict-detect REQ-1 to REQ-7: a lane carries `host_session`, whether the
+    // host's own session folder lists a running process of the session its entry records. The
+    // folder is the one the entry recorded, else the caller's. `absent` also carries `hint` and
+    // prints it; the status and basis of the answer are not touched.
+    let attach_host = |mut answer: Value| -> Value {
+        if answer["status"] == "lane" {
+            let state = entry_session_of(&dir, name).map_or(
+                crate::host_wake::HostSession::Unknown,
+                |(session, recorded)| {
+                    let folder = recorded
+                        .or_else(caller_config_dir)
+                        .map(std::path::PathBuf::from);
+                    folder.map_or(crate::host_wake::HostSession::Unknown, |folder| {
+                        crate::host_wake::host_session_state(&folder, &session)
+                    })
+                },
+            );
+            answer["host_session"] = json!(state.word());
+            if state == crate::host_wake::HostSession::Absent {
+                let hint = format!(
+                    "{name}의 레지스트리 임대는 살아 있지만 호스트에 그 세션의 프로세스가 없어요. 그 레인의 창에 아무 입력이나 주면 깨어나요"
+                );
+                eprintln!("moai: {hint}");
+                answer["hint"] = json!(hint);
+            }
+        }
+        answer
+    };
     let lock_error = match crate::session::live_lock_held(&dir.join(format!("{name}.live"))) {
         Ok(true) => {
-            return attach_mismatch(json!({"status": "lane", "name": name, "basis": "live_lock"}))
+            return attach_host(attach_mismatch(
+                json!({"status": "lane", "name": name, "basis": "live_lock"}),
+            ))
         }
         Ok(false) => None,
         Err(e) => Some(e),
     };
     match is_live(&dir, name, now) {
-        Ok(true) => {
-            attach_mismatch(json!({"status": "lane", "name": name, "basis": "registry_lease"}))
-        }
+        Ok(true) => attach_host(attach_mismatch(
+            json!({"status": "lane", "name": name, "basis": "registry_lease"}),
+        )),
         Ok(false) => not_lane(lock_error.unwrap_or_else(|| {
             "no live lock of this name is held and no registry entry of it has a running lease"
                 .into()
         })),
         Err(e) => not_lane(e),
     }
+}
+
+/// The host session id and the recorded configuration folder of the entry of `name`, longest
+/// lease first (the tie-break [`entry_config_dir_of`] uses). `None` when no readable entry of
+/// the name records a session id (SPEC-20261214-lane-evict-detect REQ-2, REQ-5).
+fn entry_session_of(dir: &Path, name: &str) -> Option<(String, Option<String>)> {
+    let found = scan_by_name(dir, name).ok()?;
+    let best = found
+        .into_iter()
+        .filter(|item| item.entry.session.is_some())
+        .max_by_key(|item| item.entry.lease_until)?;
+    let session = best.entry.session.clone()?;
+    let recorded = fs::read_to_string(&best.file)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| v["config_dir"].as_str().map(str::to_string));
+    Some((session, recorded))
 }
 
 /// The caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute), when this
@@ -1146,6 +1193,29 @@ pub fn register(
     now: i64,
 ) -> Result<Value, String> {
     register_with(project, name, instance, lease_secs, mode, now, false)
+}
+
+/// The file a leader registration leaves in the project's ledger folder under HOME, shared by
+/// every clone of one profile id. A release does not remove it: `spec approve` reads it as
+/// proof that the project has used a leader.
+pub(crate) const LEADER_MARK_FILE: &str = "leader-registered";
+
+/// Leaves [`LEADER_MARK_FILE`] for the project at `project`; a project with no profile id has
+/// no folder to mark, and a mark that is already there is fine. A HOME the ledger does not
+/// write into is not written into here either.
+fn mark_leader_registered(project: &Path) -> Result<(), String> {
+    let root = worktree_of(project).map_or_else(|| project.to_path_buf(), PathBuf::from);
+    let Some(id) = crate::project_id::read(&root)? else {
+        return Ok(());
+    };
+    let home = crate::ledger::command::resolve_home(None)?;
+    crate::ledger::open::check_ready(&home, &id)?;
+    crate::ledger::folders::create_chain(&home, &id)?;
+    let mark = crate::ledger::location::project_dir(&home, &id)?.join(LEADER_MARK_FILE);
+    match crate::apply::publish_exclusive(&mark, b"") {
+        Err(e) if fs::symlink_metadata(&mark).is_err() => Err(e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 /// The worktrees that the `held` reservations of `sessions` record in the card ledger of the
@@ -1913,6 +1983,10 @@ pub fn register_with(
             file.display()
         ));
     }
+    // A mark that cannot be left never stops the registration; the answer says so.
+    let unmarked = (entry["mode"] == "leader")
+        .then(|| mark_leader_registered(project).err())
+        .flatten();
     // Written first, removed second: a failure here leaves the new entry in place, and the error
     // names the file that stayed.
     for old in &replaced {
@@ -1942,6 +2016,11 @@ pub fn register_with(
     });
     if let Some(m) = mode.or(live_leader.then_some("leader")) {
         out["mode"] = json!(m);
+    }
+    if let Some(why) = unmarked {
+        out["warning"] = json!(format!(
+            "registered, but the lasting leader mark under HOME was not written: {why}"
+        ));
     }
     Ok(out)
 }

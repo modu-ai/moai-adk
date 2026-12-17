@@ -99,10 +99,11 @@ fn the_default_table_keeps_its_rows_for_the_question_screen() {
     assert_eq!(rows, 4);
 }
 
-/// A launch takes no row of the table: with or without a name, and with a settings file that
-/// still holds an old role entry, a Claude launch starts with `opus` and `medium`.
+/// With nothing saved a launch takes no row of the table: with or without a name, a Claude
+/// launch starts with `opus` and `medium`. A saved leader entry is what a launch without a role
+/// flag reads (SPEC-20261215-config-models REQ-1).
 #[test]
-fn a_launch_takes_no_role_row_of_the_table() {
+fn a_launch_takes_no_role_row_of_the_table_until_one_is_saved() {
     let f = Fixture::new();
     for args in [&["cc"][..], &["cc", "--name", "lane-1"][..]] {
         let a = f.argv(args);
@@ -114,8 +115,8 @@ fn a_launch_takes_no_role_row_of_the_table() {
     );
     for args in [&["cc"][..], &["cc", "--name", "lane-1"][..]] {
         let a = f.argv(args);
-        assert_eq!(value_of(&a, "--model"), Some("opus"), "{a:?}");
-        assert_eq!(value_of(&a, "--effort"), Some("medium"), "{a:?}");
+        assert_eq!(value_of(&a, "--model"), Some("claude-sonnet-5-5"), "{a:?}");
+        assert_eq!(value_of(&a, "--effort"), Some("low"), "{a:?}");
     }
 }
 

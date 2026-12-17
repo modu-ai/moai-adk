@@ -7,7 +7,8 @@ use std::path::PathBuf;
 ///
 /// Act on a `worktree-gc-plan` (WT-9, #2498): recomputes the plan with the same inputs,
 /// refuses before any write unless its digest equals `--plan-digest`, then trims the
-/// listed cargo output and removes the listed worktrees (no `--force`; branches kept).
+/// listed cargo output and `node_modules` folders and removes the listed worktrees (no
+/// `--force`; branches kept). A listed `node_modules` is read again right before it goes.
 /// Give `--claude-place-only` when the plan was made with it.
 #[derive(clap::Args)]
 pub struct Args {

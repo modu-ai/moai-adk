@@ -3,7 +3,7 @@ title: 用語集
 description: MoAI の語彙を、それぞれ 1〜2 行で。台帳の言葉、フローの言葉、そしてドキュメントサイト自身を作っている道具。
 sidebar:
   order: 3
-source_blob: "0a46972d5613bdf556a11d81579a972d97d04efb"
+source_blob: "6f01dcb7a15a3ed48897af96ea3582a0ddcc5e99"
 ---
 
 以下の用語は、このガイドのページでの使われ方に沿って説明してあり、各項目はその用語を詳しく説明するページへリンクしています。ワークフローの言葉は、説明とともに [仕組み](/ja/concepts/how-it-works/) と [Agentic Git Flow](/ja/concepts/agentic-git-flow/) で最初に登場します。
@@ -16,11 +16,11 @@ source_blob: "0a46972d5613bdf556a11d81579a972d97d04efb"
 - **evidence** — 実行されたコマンドと、その出力と終了コードを、次に読む人が見つけられる場所に記録したもの。チェックが通ったと数えられるのは、そのコマンドが実行され、その出力が見られたときだけです。([仕組み](/ja/concepts/how-it-works/))
 - **Expressive Code** — このドキュメントサイトのコードブロックレンダラー。そのプラグインの 1 つが、すべてのコードフェンスを macOS のターミナルウィンドウに変えます。([ドキュメント](/ja/workflow/docs/))
 - **generation** — カードの予約が返すバージョン番号。カードへのすべての書き込みは、この番号でゲートされます。コード側では、同じ言葉が別の意味でも使われます。インデックスの世代は、コードマップの不変なスナップショット 1 つです。([カード](/ja/workflow/cards/)、[コードインデックスと検索](/ja/setup/code-map/))
-- **guard** — 統合ブランチへの予告のない変更を拒むチェック。git フックが、ブランチへの書き込みのたびに `moai card guard` を実行します。ゲートを弱めることは、判定が fail になりうる 4 つの原因のうちの 1 つです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/)、[レビューとマージ](/ja/workflow/review-and-merge/))
+- **guard** — 統合ブランチへの予告のない変更を拒むチェック。git フックが、ブランチへの書き込みのたびに `moai card guard` を実行します。既定の `enforce` では拒否し、プロジェクトは `moai card guard-mode` で `warn` か `allow` を有効にできます。ゲートを弱めることは、判定が fail になりうる 4 つの原因のうちの 1 つです。([ガードのモード](/ja/setup/host-settings/)、[Agentic Git Flow](/ja/concepts/agentic-git-flow/)、[レビューとマージ](/ja/workflow/review-and-merge/))
 - **HeadVer build** — 開発バージョン `{head}.{yearweek}.{serial}-dev+{build}`。手で決める番号 1 つ(この世代は `4`)、ビルドの ISO 週、その週の次のリリース番号(`{serial}`、まだなければ 0)、そして上がるだけのビルドカウンターからなります。同じ週のリリースは `{head}.{yearweek}.{n}` で、`{n}` は `.0` から始まります。次の番号を配るのは `moai build-number` です。([インストール](/ja/start/install/))
 - **heavy slot** — 重いコマンドがその中で実行される、マシン全体のスロット。マシンの auto 上限が、全セッションを通じて同時にいくつ実行できるかを決め、いちばん上のスロットはランディングチェック用に取っておかれます。([チェック](/ja/workflow/verify/))
 - **HOLD** — ユーザーにしか下せない決定を待って止まっている状態。決定と、その選択肢と既定を名指す `LANE-BLOCKED kind=decision` ノートとしてカードに記録します。([リーダーとレーンのセッション](/ja/workflow/team/))
-- **integration branch (NeXT)** — 完成したすべての変更が合流する唯一のローカルブランチ。名前はプロジェクトが `.moai/project.yaml` で決め、既定は **NeXT**(New · engineering · eXperience · Together — 人とエージェントが並んで 1 つの製品を作る、という意味)です。動かすのはランディングコマンドだけです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/))
+- **integration branch (NeXT)** — 完成したすべての変更が合流する唯一のローカルブランチ。名前はプロジェクトが `.moai/project.yaml` で決め、既定は **NeXT**(New · engineering · eXperience · Together の略)です。既定の `enforce` では、動かすのはランディングコマンドだけです。([Agentic Git Flow](/ja/concepts/agentic-git-flow/))
 - **landing** — 完成してレビューまで済んだ変更 1 つを、コマンドで統合ブランチへ結合すること。compare-and-swap の 1 回で行われ、同じ呼び出しの中でカードが閉じます。「作業は並行で。ランディングは一度。」([Agentic Git Flow](/ja/concepts/agentic-git-flow/))
 - **landing batch** — `moai card land-batch` がまとめてランディングする、レビュー済みの head 2〜4 個。結合した結果に対する広いチェックが 1 回走り、head ごとに compare-and-swap が 1 回ずつ行われ、単独で失敗した head は外されて、残りがランディングされます。([レビューとマージ](/ja/workflow/review-and-merge/))
 - **lane** — 自分のワークツリーで、一度に 1 枚のカードを担当するセッション。名前は `agent-<english name>` です。([リーダーとレーンのセッション](/ja/workflow/team/))

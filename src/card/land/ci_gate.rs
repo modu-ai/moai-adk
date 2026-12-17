@@ -21,9 +21,11 @@
 //! [`enabled`] reads the setting and the caller reads the seam.
 
 use crate::card::ci_check::{self, Stop};
+use crate::card::run_record;
 use crate::forge::policy::{Clock, SystemClock};
 use crate::forge::transport::{GhTransport, HttpRequest, Transport};
 use serde_json::Value;
+use std::cell::RefCell;
 use std::path::Path;
 
 /// The workflow the pushed join starts, and the name its runs carry.
@@ -290,10 +292,19 @@ fn collect_failed(dir: &Path, depth: usize, text: &mut String) {
     }
 }
 
+/// What the run record of an attempt names (SPEC-20261215-lane-status-line REQ-6): the HOME it
+/// is written under (`None` writes none) and the cards of the join.
+pub(super) struct Recording<'a> {
+    pub(super) home: Option<&'a Path>,
+    pub(super) cards: &'a [String],
+}
+
 /// Pushes the join, waits for its run and reads the answer; `on_remote` names the branch that is
 /// on the remote when this returns, for the caller to delete.
+#[allow(clippy::too_many_arguments)]
 fn drive(
     project: &Path,
+    recording: &Recording<'_>,
     tip: &str,
     join: &str,
     out: &Path,
@@ -344,7 +355,29 @@ fn drive(
             }
         },
     }
-    match wait(&transport, &SystemClock, &owner, &repo, join, TIMEOUT_SECS) {
+    let record = RefCell::new(run_record::Writer::open(
+        project,
+        recording.home,
+        run_record::LAND_GATE,
+        recording.cards,
+        join,
+        SystemClock.now(),
+    ));
+    let waited = {
+        let tracked = run_record::Tracked {
+            inner: &transport,
+            writer: &record,
+            clock: &SystemClock,
+            workflow: (WORKFLOW_NAME, WORKFLOW_FILE),
+        };
+        wait(&tracked, &SystemClock, &owner, &repo, join, TIMEOUT_SECS)
+    };
+    let ended = match &waited {
+        Waited::Done { .. } => "completed",
+        Waited::Stopped(_) => "stopped",
+    };
+    record.borrow_mut().close(ended, SystemClock.now());
+    match waited {
         Waited::Stopped(why) => unanswered(why),
         Waited::Done {
             run_id: id,
@@ -376,10 +409,26 @@ fn drive(
 
 /// One attempt to have GitHub check `join`, which lands on `tip`. The artifacts of the run go to
 /// `out`; what happened goes to `log`. The pushed branch is deleted before this returns.
-pub(super) fn attempt(project: &Path, tip: &str, join: &str, out: &Path, log: &Path) -> Attempt {
+pub(super) fn attempt(
+    project: &Path,
+    recording: &Recording<'_>,
+    tip: &str,
+    join: &str,
+    out: &Path,
+    log: &Path,
+) -> Attempt {
     let mut on_remote = None;
     let mut run_id = None;
-    let outcome = drive(project, tip, join, out, log, &mut on_remote, &mut run_id);
+    let outcome = drive(
+        project,
+        recording,
+        tip,
+        join,
+        out,
+        log,
+        &mut on_remote,
+        &mut run_id,
+    );
     let mut left = None;
     if let Some(branch) = &on_remote {
         match ci_check::delete_branch(project, branch) {
@@ -628,6 +677,66 @@ mod tests {
                 verdict: Verdict::Green
             }
         );
+    }
+
+    /// SPEC-20261215-lane-status-line AC-3: the gate's wait records its run through the tracked
+    /// transport and the record closes; without a project home folder the wait answers the same.
+    #[test]
+    fn run_records_of_the_gate_wait_hold_the_run_and_never_change_it() {
+        let project = tempfile::tempdir().unwrap();
+        let profile = crate::state_root::path(project.path(), "project.yaml");
+        std::fs::create_dir_all(profile.parent().unwrap()).unwrap();
+        std::fs::write(
+            profile,
+            r#"{"schema_version": 1, "project_id": "demo", "purpose": "fixture",
+                "tools": ["rust"], "development_methods": ["tdd"], "hosts": ["claude"]}"#,
+        )
+        .unwrap();
+        for registered in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            if registered {
+                crate::ledger::register(home.path(), "demo").unwrap();
+            }
+            let recorded =
+                RecordedTransport::new(vec![ok(RUNS_URL, run("completed", json!("failure")))]);
+            let time = clock();
+            let writer = RefCell::new(run_record::Writer::open(
+                project.path(),
+                Some(home.path()),
+                run_record::LAND_GATE,
+                &["C-1".to_string()],
+                JOIN,
+                time.now(),
+            ));
+            let tracked = run_record::Tracked {
+                inner: &recorded,
+                writer: &writer,
+                clock: &time,
+                workflow: (WORKFLOW_NAME, WORKFLOW_FILE),
+            };
+            let got = wait(&tracked, &time, "o", "r", JOIN, 600);
+            writer.borrow_mut().close("completed", time.now());
+            assert_eq!(
+                got,
+                Waited::Done {
+                    run_id: 7,
+                    verdict: Verdict::Red
+                }
+            );
+            let records = run_record::read_all(home.path(), "demo").unwrap().records;
+            if !registered {
+                assert!(records.is_empty(), "{records:?}");
+                continue;
+            }
+            assert_eq!(records.len(), 1, "{records:?}");
+            assert_eq!(records[0].run_id, Some(7));
+            assert_eq!(
+                records[0].link.as_deref(),
+                Some("https://github.com/o/r/actions/runs/7")
+            );
+            assert_eq!(records[0].pid, std::process::id());
+            assert_eq!(records[0].closed_at, Some(1_000));
+        }
     }
 
     #[test]

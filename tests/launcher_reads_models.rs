@@ -1,8 +1,8 @@
 //! SPEC-20261119-launcher-reads-models (card C-47 slice 8, criteria 5 and 7), as changed by
 //! SPEC-20261124-launcher-retire-role-flags (REQ-4, REQ-5): the launchers read the model and
 //! effort that `moai update` saved as the flat entry `launcher.models.<tool>` (`model` and
-//! `effort`) in the user launcher settings file; an old `leader` or `agent` entry beside it is not
-//! read. The `glm` host follows in SPEC-20261119-glm-launcher-settings-receipt: its saved id
+//! `effort`) in the user launcher settings file; since SPEC-20261215-config-models a `leader` or
+//! `agent` entry is read first and the flat entry serves the leader only. The `glm` host follows in SPEC-20261119-glm-launcher-settings-receipt: its saved id
 //! carries the `zai/` provider prefix of the support table, and the host takes the bare z.ai model
 //! name. Every case uses `--dry-run` with a synthetic HOME and a temporary git project; no host
 //! is started and no real settings file is read.
@@ -12,7 +12,7 @@
 
 mod common;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -179,9 +179,10 @@ fn without_a_saved_choice_nothing_changes() {
     assert_eq!(argv(&f.dry(&["glm"])), bare.1);
 }
 
-/// SPEC-20261123-glm-54-model AC-1: the glm dry run names the alias mapping it will set — opus,
-/// sonnet and fable to glm-5.4[1m] (user decision 2026-11-23), haiku to glm-5.3-flash — and no
-/// main alias to glm-5.3 any more; the env list stays names only.
+/// SPEC-20261123-glm-54-model AC-1, as changed by SPEC-20261217-glm-alias-model (user decision
+/// 2026-12-17 ①): the glm dry run names the alias mapping it will set — opus and fable to
+/// glm-5.4[1m], sonnet and haiku to glm-5.3-flash — and no main alias to glm-5.3 any more; the
+/// env list stays names only.
 #[test]
 fn the_glm_dry_run_maps_the_main_aliases_to_glm_5_4() {
     let f = Fixture::new();
@@ -190,7 +191,7 @@ fn the_glm_dry_run_maps_the_main_aliases_to_glm_5_4() {
         let v = f.dry(&args);
         let text = notes(&v);
         assert!(
-            text.contains("opus, sonnet and fable to glm-5.4[1m], haiku to glm-5.3-flash"),
+            text.contains("opus and fable to glm-5.4[1m], sonnet and haiku to glm-5.3-flash"),
             "{args:?}: {text}"
         );
         assert!(!text.contains("to glm-5.3,"), "{args:?}: {text}");
@@ -222,9 +223,10 @@ fn a_rewritten_file_is_used_by_the_next_launch() {
     assert!(has_pair(&third, "--effort", "medium"), "{third:?}");
 }
 
-/// AC-5: a flat saved entry outside the support table refuses a launch on claude and glm (the
-/// entry of another tool counts: the whole file is checked) and names key paths only. An old role
-/// entry is not read, so even an unsupported one refuses nothing.
+/// AC-5: a saved entry outside the support table refuses a launch of its tool and names key
+/// paths only; `-a` refuses it for any tool, as it did before role entries were read by the
+/// other launches (SPEC-20261215-config-models REQ-4). A role entry is read, so an unsupported
+/// one refuses too.
 #[test]
 fn an_unsupported_saved_entry_refuses_a_launch() {
     // The file and the key path the refusal has to name (audit N5 of the first head).
@@ -239,9 +241,8 @@ fn an_unsupported_saved_entry_refuses_a_launch() {
             r#"{"launcher":{"models":{"glm":{"model":"zai/glm-5.3","effort":"medium"}}}}"#,
             "launcher.models.glm",
         ),
-        // The bad entry belongs to another tool than the one launched below.
         (
-            r#"{"launcher":{"models":{"glm":{"model":"SECRET-other-tool","effort":"low"}}}}"#,
+            r#"{"launcher":{"models":{"glm":{"model":"SECRET-other-model","effort":"low"}}}}"#,
             "launcher.models.glm",
         ),
         // Only one of the two fields.
@@ -253,27 +254,31 @@ fn an_unsupported_saved_entry_refuses_a_launch() {
     for (bad, key_path) in bad_files {
         let f = Fixture::new();
         f.config(bad);
-        for args in [vec!["cc"], vec!["cc", "--name", "lane-1"], vec!["glm"]] {
-            let out = f.run(&args);
-            assert_eq!(out.status.code(), Some(1), "{args:?} {bad}");
-            assert!(out.stdout.is_empty(), "{args:?} {bad}");
-            let err = String::from_utf8_lossy(&out.stderr).to_string();
-            assert!(!err.contains("SECRET"), "{args:?} {bad}: {err}");
-            assert!(err.contains(key_path), "{args:?} {bad}: {err}");
-        }
+        refused_by_its_tool_and_by_agent_launches(&f, bad, key_path);
     }
+    let bad = r#"{"launcher":{"models":{"claude":{"leader":{"model":"SECRET-unknown-model","effort":"high"}}}}}"#;
     let f = Fixture::new();
-    f.config(
-        r#"{"launcher":{"models":{"claude":{"leader":{"model":"SECRET-unknown-model","effort":"high"}}}}}"#,
-    );
-    for args in [vec!["cc"], vec!["glm"]] {
-        let out = f.run(&args);
-        assert!(
-            out.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+    f.config(bad);
+    refused_by_its_tool_and_by_agent_launches(&f, bad, "launcher.models.claude.leader");
+}
+
+fn refused_by_its_tool_and_by_agent_launches(f: &Fixture, bad: &str, key_path: &str) {
+    let claude = key_path.starts_with("launcher.models.claude");
+    let own = if claude { "cc" } else { "glm" };
+    let other = if claude { "glm" } else { "cc" };
+    let mut refused = vec![vec![own], vec!["cc", "-a"], vec!["glm", "-a"]];
+    if claude {
+        refused.push(vec!["cc", "--name", "lane-1"]);
     }
+    for args in refused {
+        let out = f.run(&args);
+        assert_eq!(out.status.code(), Some(1), "{args:?} {bad}");
+        assert!(out.stdout.is_empty(), "{args:?} {bad}");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(!err.contains("SECRET"), "{args:?} {bad}: {err}");
+        assert!(err.contains(key_path), "{args:?} {bad}: {err}");
+    }
+    f.dry(&[other]);
 }
 
 /// A saved `launcher.models.codex` value of any shape is ignored: it neither refuses a launch of
@@ -349,7 +354,7 @@ fn a_saved_glm_54_reaches_the_argv_and_a_saved_53_still_does() {
     // The alias environment of the same launch is the same text, so the saved model is no
     // different from the alias it replaces.
     assert!(
-        notes(&launch).contains("opus, sonnet and fable to glm-5.4[1m]"),
+        notes(&launch).contains("opus and fable to glm-5.4[1m]"),
         "{}",
         notes(&launch)
     );
@@ -359,10 +364,10 @@ fn a_saved_glm_54_reaches_the_argv_and_a_saved_53_still_does() {
     assert!(has_pair(&older, "--effort", "low"), "{older:?}");
 }
 
-/// SPEC-20261124-launcher-retire-role-flags AC-8 (REQ-5): the old `leader` and `agent` entries
-/// are not read and add one note that names both key paths and `moai update`, once per launch.
+/// SPEC-20261215-config-models REQ-1 (D-3): `leader` and `agent` entries saved by an earlier
+/// version are read again; a launch takes the leader entry and its note names that key path.
 #[test]
-fn old_role_entries_are_not_read() {
+fn old_role_entries_are_read() {
     let f = Fixture::new();
     f.config(
         r#"{"launcher":{"models":{"glm":{
@@ -371,24 +376,29 @@ fn old_role_entries_are_not_read() {
     );
     let v = f.dry(&["glm"]);
     let a = argv(&v);
-    assert!(has_pair(&a, "--model", "opus"), "{a:?}");
-    assert!(has_pair(&a, "--effort", "medium"), "{a:?}");
+    assert!(has_pair(&a, "--model", "glm-5.4[1m]"), "{a:?}");
+    assert!(has_pair(&a, "--effort", "high"), "{a:?}");
     let all: Vec<String> = serde_json::from_value(v["notes"].clone()).unwrap();
     let ours: Vec<&String> = all
         .iter()
-        .filter(|n| n.contains("launcher.models.glm.leader"))
+        .filter(|n| n.contains("launcher.models.glm"))
         .collect();
     assert_eq!(ours.len(), 1, "{all:?}");
-    assert!(ours[0].contains("launcher.models.glm.agent"), "{}", ours[0]);
-    assert!(ours[0].contains("moai update"), "{}", ours[0]);
+    assert!(
+        ours[0].contains("launcher.models.glm.leader"),
+        "{}",
+        ours[0]
+    );
 }
 
 /// SPEC-20261123-glm-54-followups AC-3 (REQ-7): the built-in super-advisor template names, as the
 /// model of the GLM carve-out, the launcher's own opus alias value without the `[1m]` marker —
-/// read from `GLM_ENV`, so the wording follows the launcher — and no longer says glm-5.3.
+/// read from the launcher's own pair list (`glm_env(None, None)`), so the wording follows the
+/// launcher — and no longer says glm-5.3.
 #[test]
 fn the_super_advisor_template_names_the_launchers_glm_model() {
-    let opus = moai_cli::session::GLM_ENV
+    let pairs = moai_cli::session::glm_env(None, None);
+    let opus = pairs
         .iter()
         .find(|(key, _)| *key == "ANTHROPIC_DEFAULT_OPUS_MODEL")
         .map(|(_, value)| value.trim_end_matches("[1m]"))
@@ -484,4 +494,68 @@ fn a_saved_glm_model_reaches_the_started_host() {
         args.windows(2).any(|w| w == ["--effort", "max"]),
         "{args:?}"
     );
+}
+
+/// The alias values of the inline `--settings` object of a dry run, keyed by variable name.
+fn settings_aliases(v: &Value) -> Value {
+    let argv: Vec<String> = serde_json::from_value(v["argv"].clone()).unwrap();
+    let at = argv
+        .iter()
+        .position(|a| a == "--settings")
+        .expect("a glm launch carries one --settings");
+    let object: Value = serde_json::from_str(&argv[at + 1]).unwrap();
+    object["env"].clone()
+}
+
+/// AC-4 (REQ-2, REQ-7): a saved `launcher.glm_alias_model` of true pins every alias without the
+/// flag; the run model is the role default (`opus`, resolved through the table → `glm-5.4[1m]`).
+#[test]
+fn the_alias_key_pins_the_launch_without_the_flag() {
+    let f = Fixture::new();
+    f.config(r#"{"launcher":{"glm_alias_model":true}}"#);
+    let env = settings_aliases(&f.dry(&["glm"]));
+    for key in [
+        "ANTHROPIC_DEFAULT_OPUS_MODEL",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL",
+    ] {
+        assert_eq!(env[key], json!("glm-5.4[1m]"), "{key}");
+    }
+    let all: Vec<String> = serde_json::from_value(f.dry(&["glm"])["notes"].clone()).unwrap();
+    assert!(
+        all.iter().any(|n| n.contains("every alias to glm-5.4[1m]")),
+        "{all:?}"
+    );
+}
+
+/// REQ-7: a false key keeps the 2026-12-17 default table (sonnet on the flash model).
+#[test]
+fn the_alias_key_false_keeps_the_default_table() {
+    let f = Fixture::new();
+    f.config(r#"{"launcher":{"glm_alias_model":false}}"#);
+    let env = settings_aliases(&f.dry(&["glm"]));
+    assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], json!("glm-5.4[1m]"));
+    assert_eq!(
+        env["ANTHROPIC_DEFAULT_SONNET_MODEL"],
+        json!("glm-5.3-flash")
+    );
+    assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], json!("glm-5.3-flash"));
+    assert_eq!(env["ANTHROPIC_DEFAULT_FABLE_MODEL"], json!("glm-5.4[1m]"));
+}
+
+/// REQ-9: a value that is neither true nor false refuses the launch naming the key path.
+#[test]
+fn a_non_boolean_alias_key_refuses_naming_the_key_path() {
+    let f = Fixture::new();
+    f.config(r#"{"launcher":{"glm_alias_model":"yes"}}"#);
+    let out = f.run(&["glm"]);
+    assert!(!out.status.success(), "a non-boolean key refuses");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("launcher.glm_alias_model"), "{text}");
+    assert!(text.contains("true or false"), "{text}");
 }

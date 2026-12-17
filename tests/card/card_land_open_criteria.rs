@@ -147,7 +147,13 @@ impl World {
         // The command answers where it wrote the SPEC, so the test spells no state folder.
         let spec_rel = result(&made)["path"].as_str().unwrap().to_string();
         let spec_file = project.join(&spec_rel);
-        fs::write(&spec_file, filled(&fs::read_to_string(&spec_file).unwrap())).unwrap();
+        // The landing reads the linked SPEC's `## Result` lines too (SPEC-20261216-landing-
+        // ledger-rules REQ-6): the fixture carries the one line its criterion needs.
+        let spec_text = filled(&fs::read_to_string(&spec_file).unwrap()).replace(
+            "## Scope",
+            "## Result\n\n- AC-1 (REQ-1, REQ-2): met · evidence: the fixture test\n\n## Scope",
+        );
+        fs::write(&spec_file, spec_text).unwrap();
         git(&project, &["add", "a.txt", "Cargo.toml", &spec_rel]);
         git(&project, &["commit", "-q", "-m", "init"]);
         let c0 = git(&project, &["rev-parse", "HEAD"]);
@@ -290,6 +296,11 @@ impl World {
 
     /// A lane head on the base commit that adds `path`; no ref moves.
     fn lane(&self, path: &str) -> String {
+        self.commit_on(&self.c0, path)
+    }
+
+    /// A commit on `parent` that adds `path`, so it contains `parent`; no ref moves.
+    fn commit_on(&self, parent: &str, path: &str) -> String {
         let blob_file = self.project.join("lane-blob.tmp");
         fs::write(&blob_file, "lane\n").unwrap();
         let blob = git(&self.project, &["hash-object", "-w", "lane-blob.tmp"]);
@@ -306,7 +317,7 @@ impl World {
             assert!(out.status.success(), "git {args:?}");
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         };
-        with_index(&["read-tree", &self.c0]);
+        with_index(&["read-tree", parent]);
         with_index(&[
             "update-index",
             "--add",
@@ -320,7 +331,7 @@ impl World {
         );
         git(
             &self.project,
-            &["commit-tree", &tree, "-p", &self.c0, "-m", &message],
+            &["commit-tree", &tree, "-p", parent, "-m", &message],
         )
     }
 
@@ -387,6 +398,71 @@ impl World {
 
     fn integ(&self) -> String {
         git(&self.project, &["rev-parse", "refs/heads/integ"])
+    }
+
+    /// Moves the integration branch to `head`: the head has landed.
+    fn point_integ(&self, head: &str) {
+        git(&self.project, &["update-ref", "refs/heads/integ", head]);
+    }
+
+    /// `card finish` on the landed `head`, by the leader.
+    fn finish(&self, card: &str, head: &str, extra: &[&str]) -> Output {
+        let mut args = vec!["finish", card, "--head", head, "--by", "leader"];
+        args.extend_from_slice(extra);
+        self.card(Some(S_LEAD), &args)
+    }
+
+    /// Every row of every ledger table, as text: what a refusal must leave as it was.
+    fn snapshot(&self) -> Vec<String> {
+        let l = ledger::open_read_only(self.home.path(), "demo").unwrap();
+        let mut names = l
+            .conn()
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap();
+        let tables: Vec<String> = names
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut rows = Vec::new();
+        for table in tables {
+            let mut st = l
+                .conn()
+                .prepare(&format!("SELECT * FROM \"{table}\""))
+                .unwrap();
+            let columns = st.column_count();
+            let mut found = st.query([]).unwrap();
+            while let Some(row) = found.next().unwrap() {
+                let values: Vec<rusqlite::types::Value> =
+                    (0..columns).map(|i| row.get(i).unwrap()).collect();
+                rows.push(format!("{table}: {values:?}"));
+            }
+        }
+        rows
+    }
+
+    /// Ends the lease of the card: the reclaim a split makes needs an ended one.
+    fn end_lease(&self, card: &str) {
+        let conn =
+            Connection::open(ledger::ledger_path(self.home.path(), "demo").unwrap()).unwrap();
+        conn.execute(
+            "UPDATE reservation SET lease_until = unixepoch() - 100 WHERE card_id = ?1",
+            [number(card)],
+        )
+        .unwrap();
+    }
+
+    /// A PASS of `head` written straight into the ledger, for a head `card verdict` would refuse
+    /// (no commit of the repository); its event number.
+    fn stored_pass(&self, card: &str, head: &str, reviewer: &str, open: &[i64]) -> i64 {
+        self.insert_event(
+            card,
+            reviewer,
+            "card.verdict",
+            &json!({"head": head, "base": self.c0, "verdict": "pass", "tier": 0,
+                "evidence": "hand written", "receipt": null, "reviewer": reviewer, "open": open}),
+        );
+        self.query("SELECT max(event_id) FROM event")
     }
 
     fn query<T: rusqlite::types::FromSql>(&self, sql: &str) -> T {
@@ -962,6 +1038,284 @@ fn a_hold_asks_for_the_same_pass_as_a_close() {
     assert_eq!(w.integ(), w.c0);
     assert_eq!(w.events(&card, "card.land_started"), 0);
     assert_eq!(w.events(&card, "card.landed"), 0);
+}
+
+/// Asserts that `why` is a verdict-hold refusal naming each `(criterion, reviewer, event, head)`.
+fn assert_held(why: &str, holds: &[(i64, &str, i64, &str)]) {
+    assert!(
+        why.starts_with("card conflict in state: finish_held: "),
+        "{why}"
+    );
+    for (seq, reviewer, event, head) in holds {
+        let named =
+            format!("criterion {seq} held by reviewer {reviewer} (verdict {event}, head {head})");
+        assert!(why.contains(&named), "{named}: {why}");
+    }
+}
+
+/// SPEC-20261213-finish-verdict-holds AC-1 (REQ-1, REQ-2, REQ-3, REQ-4): `finish` closes neither
+/// a held criterion named by `--met` nor a held criterion already `met`, names every hold and
+/// leaves every ledger table as it was.
+#[test]
+fn finish_refuses_a_held_criterion_and_writes_nothing() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", 2);
+    let head = w.lane("notes/a.md");
+    w.point_integ(&head);
+    let second = w.pass(&card, &head, S_AUD, &[2]);
+    let first = w.pass(&card, &head, S_AUD2, &[1]);
+
+    let before = w.snapshot();
+    let why = refusal(&w.finish(&card, &head, &["--met", "1=ref one", "--met", "2=ref two"]));
+    assert_held(
+        &why,
+        &[(1, S_AUD2, first, &head), (2, S_AUD, second, &head)],
+    );
+    assert_eq!(w.snapshot(), before);
+    assert_ne!(w.state(&card), "done");
+
+    // The criteria the author marked met: no `--met` is left to give, and the hold still stands.
+    let w = World::new();
+    let card = w.active_card("apps/a/", 2);
+    w.met(&card, 1, "run one");
+    w.met(&card, 2, "run two");
+    w.to_review(&card);
+    let head = w.lane("notes/a.md");
+    w.point_integ(&head);
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+
+    let before = w.snapshot();
+    let why = refusal(&w.finish(&card, &head, &[]));
+    assert_held(&why, &[(2, S_AUD, event, &head)]);
+    assert!(!why.contains("criterion 1 "), "{why}");
+    assert_eq!(w.snapshot(), before);
+    assert_ne!(w.state(&card), "done");
+}
+
+/// SPEC-20261213-finish-verdict-holds AC-2 (REQ-5): the holding reviewer's newer PASS without the
+/// number, on the held head or on a head that contains it, lets `finish` close the card.
+#[test]
+fn finish_closes_after_the_holding_reviewers_newer_pass() {
+    for descendant in [false, true] {
+        let w = World::new();
+        let card = w.review_card("apps/a/", 2);
+        let head = w.lane("notes/a.md");
+        w.point_integ(&head);
+        let event = w.pass(&card, &head, S_AUD, &[2]);
+        let met = ["--met", "1=ref one", "--met", "2=ref two"];
+        let why = refusal(&w.finish(&card, &head, &met));
+        assert_held(&why, &[(2, S_AUD, event, &head)]);
+
+        // The later head contains the held one and is the head the card closes on.
+        let closing = if descendant {
+            let child = w.commit_on(&head, "notes/b.md");
+            w.point_integ(&child);
+            child
+        } else {
+            head.clone()
+        };
+        w.pass(&card, &closing, S_AUD, &[]);
+        let got = result(&w.finish(&card, &closing, &met));
+        assert_eq!(got["closed"], json!(true), "{descendant}: {got}");
+        assert_eq!(w.state(&card), "done", "{descendant}");
+    }
+}
+
+/// SPEC-20261213-finish-verdict-holds AC-3 (REQ-4, REQ-6, REQ-7): only the holding reviewer's
+/// later PASS of a head that git shows to contain the held head lifts a hold, and only for the
+/// numbers it leaves out.
+#[test]
+fn finish_keeps_a_hold_its_reviewer_did_not_lift() {
+    const MET: [&str; 4] = ["--met", "1=ref one", "--met", "2=ref two"];
+    /// A review card with two open criteria whose head `notes/a.md` has landed.
+    fn landed() -> (World, String, String) {
+        let w = World::new();
+        let card = w.review_card("apps/a/", 2);
+        let head = w.lane("notes/a.md");
+        w.point_integ(&head);
+        (w, card, head)
+    }
+    fn kept(w: &World, card: &str, head: &str, holds: &[(i64, &str, i64, &str)]) -> String {
+        let before = w.snapshot();
+        let why = refusal(&w.finish(card, head, &MET));
+        assert_held(&why, holds);
+        assert_eq!(w.snapshot(), before, "{why}");
+        why
+    }
+
+    // Another reviewer's PASS of the same head.
+    let (w, card, head) = landed();
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    w.pass(&card, &head, S_AUD2, &[]);
+    kept(&w, &card, &head, &[(2, S_AUD, event, &head)]);
+
+    // Another reviewer's PASS of a descendant, although the holder's own later PASS of it (which
+    // keeps the hold) shows git the descent.
+    let (w, card, head) = landed();
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    let child = w.commit_on(&head, "notes/b.md");
+    w.pass(&card, &child, S_AUD, &[2]);
+    w.pass(&card, &child, S_AUD2, &[]);
+    kept(&w, &card, &head, &[(2, S_AUD, event, &head)]);
+
+    // The holder's FAIL of a descendant.
+    let (w, card, head) = landed();
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    let child = w.commit_on(&head, "notes/b.md");
+    w.pass(&card, &child, S_AUD, &[2]);
+    result(&w.verdict(&card, &child, S_AUD, "fail", &[]));
+    kept(&w, &card, &head, &[(2, S_AUD, event, &head)]);
+
+    // The holder's PASS of a descendant recorded before the hold is no later PASS.
+    let (w, card, head) = landed();
+    let child = w.commit_on(&head, "notes/b.md");
+    w.pass(&card, &child, S_AUD, &[]);
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    w.pass(&card, &child, S_AUD, &[2]);
+    kept(&w, &card, &head, &[(2, S_AUD, event, &head)]);
+
+    // The holder's PASS of another branch.
+    let (w, card, head) = landed();
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    let sibling = w.lane("notes/s.md");
+    w.pass(&card, &sibling, S_AUD, &[]);
+    kept(&w, &card, &head, &[(2, S_AUD, event, &head)]);
+
+    // The holder's PASS of a head git does not know.
+    let (w, card, head) = landed();
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    w.stored_pass(&card, &"1".repeat(40), S_AUD, &[]);
+    kept(&w, &card, &head, &[(2, S_AUD, event, &head)]);
+
+    // A hold on a head git does not know: no later head can be shown to contain it.
+    let (w, card, head) = landed();
+    let gone = "2".repeat(40);
+    let event = w.stored_pass(&card, &gone, S_AUD, &[2]);
+    w.pass(&card, &head, S_AUD, &[]);
+    kept(&w, &card, &head, &[(2, S_AUD, event, &gone)]);
+
+    // A newer PASS that leaves out one number keeps the other, on the same head and on a
+    // descendant.
+    for descendant in [false, true] {
+        let (w, card, head) = landed();
+        let first = w.pass(&card, &head, S_AUD, &[1, 2]);
+        let later = if descendant {
+            w.commit_on(&head, "notes/b.md")
+        } else {
+            head.clone()
+        };
+        let second = w.pass(&card, &later, S_AUD, &[1]);
+        let holds = if descendant {
+            vec![(1, S_AUD, first, head.as_str()), (1, S_AUD, second, &later)]
+        } else {
+            vec![(1, S_AUD, second, head.as_str())]
+        };
+        let why = kept(&w, &card, &head, &holds);
+        assert!(!why.contains("criterion 2 "), "{descendant}: {why}");
+    }
+}
+
+/// SPEC-20261213-finish-verdict-holds AC-4 (REQ-9, REQ-10): a card with no standing hold closes as
+/// before, and a `finish` that only records a landing is not stopped by a hold.
+#[test]
+fn finish_without_a_hold_and_a_record_only_finish_are_unchanged() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", 2);
+    let head = w.lane("notes/a.md");
+    w.point_integ(&head);
+    w.pass(&card, &head, S_AUD, &[]);
+    let got = result(&w.finish(&card, &head, &["--met", "1=ref one", "--met", "2=ref two"]));
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(w.state(&card), "done");
+
+    // Criterion 2 is held and marked met; criterion 1 is open and has no `--met`.
+    let w = World::new();
+    let card = w.active_card("apps/a/", 2);
+    w.met(&card, 2, "run two");
+    w.to_review(&card);
+    let head = w.lane("notes/a.md");
+    w.point_integ(&head);
+    w.pass(&card, &head, S_AUD, &[1, 2]);
+    let got = result(&w.finish(&card, &head, &[]));
+    assert_eq!(got["closed"], json!(false), "{got}");
+    assert_eq!(got["open_criteria"], json!([1]), "{got}");
+    assert_eq!(w.statuses(&card), ["open", "met"]);
+    assert_eq!(w.events(&card, "card.landed"), 1);
+    assert_ne!(w.state(&card), "done");
+}
+
+/// SPEC-20261213-finish-verdict-holds AC-6 (REQ-11): `card done` refuses a held criterion that was
+/// marked met after the landing, writes nothing, and closes once the reviewer passes a descendant.
+#[test]
+fn done_refuses_a_held_criterion() {
+    let w = World::new();
+    let card = w.review_card("apps/a/", 2);
+    let head = w.lane("notes/a.md");
+    let event = w.pass(&card, &head, S_AUD, &[2]);
+    result(&w.land(&card, &head, &[]));
+    w.met(&card, 1, "run one");
+    w.met(&card, 2, "run two");
+    let done = ["done", &card, "--generation", "1"];
+
+    let before = w.snapshot();
+    let why = refusal(&w.card(Some(S_A), &done));
+    assert_held(&why, &[(2, S_AUD, event, &head)]);
+    assert_eq!(w.snapshot(), before);
+    assert_eq!(w.state(&card), "review");
+
+    let child = w.commit_on(&head, "notes/b.md");
+    w.pass(&card, &child, S_AUD, &[]);
+    result(&w.card(Some(S_A), &done));
+    assert_eq!(w.state(&card), "done");
+}
+
+/// SPEC-20261213-finish-verdict-holds AC-7 (REQ-12): `card split` refuses a held `met` criterion
+/// before its first write; a hold on a criterion that is still open does not stop it (D-5).
+#[test]
+fn split_refuses_a_held_met_criterion_before_it_writes() {
+    /// A review card with criterion 1 met, whose head has landed.
+    fn landed() -> (World, String, String) {
+        let w = World::new();
+        let card = w.active_card("apps/a/", 2);
+        w.met(&card, 1, "run one");
+        w.to_review(&card);
+        let head = w.lane("notes/a.md");
+        w.point_integ(&head);
+        (w, card, head)
+    }
+    fn split(w: &World, card: &str, head: &str) -> Output {
+        w.card(
+            Some(S_LEAD),
+            &["split", card, "--head", head, "--by", "leader"],
+        )
+    }
+
+    let (w, card, head) = landed();
+    let event = w.pass(&card, &head, S_AUD, &[1]);
+    w.end_lease(&card);
+    let before = w.snapshot();
+    let why = refusal(&split(&w, &card, &head));
+    assert_held(&why, &[(1, S_AUD, event, &head)]);
+    assert!(why.contains("nothing was moved"), "{why}");
+    assert_eq!(w.snapshot(), before);
+    assert_eq!(w.statuses(&card), ["met", "open"]);
+    assert_eq!(w.state(&card), "review");
+
+    // The holder's PASS of a descendant lifts the hold, so the split goes through.
+    let child = w.commit_on(&head, "notes/b.md");
+    w.pass(&card, &child, S_AUD, &[]);
+    w.end_lease(&card);
+    let got = result(&split(&w, &card, &head));
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(w.state(&card), "done");
+
+    let (w, card, head) = landed();
+    w.pass(&card, &head, S_AUD, &[2]);
+    w.end_lease(&card);
+    let got = result(&split(&w, &card, &head));
+    assert_eq!(got["moved"], json!([2]), "{got}");
+    assert_eq!(got["closed"], json!(true), "{got}");
+    assert_eq!(w.state(&card), "done");
 }
 
 /// REQ-3: a criterion withdrawn after the verdict is held no longer.

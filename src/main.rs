@@ -146,11 +146,20 @@ struct LaunchOpts {
     /// Main model (default `opus`).
     #[arg(long)]
     model: Option<String>,
+    /// Auto-compact window of a `-l` or `-a` launch (a token count from 100000 to 1000000, or like
+    /// `400k` or `1M`); without it the launch passes no window and the host chooses. A launch
+    /// without a role ignores it.
+    #[arg(long, value_name = "SIZE")]
+    autocompact: Option<String>,
     /// Effort (default `medium` on `cc` and `glm`).
     #[arg(long)]
     effort: Option<String>,
-    /// Use the named glm key for this launch only, ignoring the project's bound list; the
-    /// value is read from the vault, never printed.
+    /// Use a named glm key for this launch: with a project binding of several names
+    /// (`moai key-use glm glm-1,glm-2`) each launch picks the next name in the bound list,
+    /// and a running session keeps its key for its whole life. `--key NAME` uses exactly
+    /// that named key for this one launch, ignores the bound list and leaves the rotation
+    /// untouched; the value is read from the vault, never printed. `cc` (claude host)
+    /// refuses this flag: named keys are a glm feature.
     #[arg(long, value_name = "NAME")]
     key: Option<String>,
     /// Advisor model on Claude hosts (fable|opus|sonnet or a full claude-* id); `opus` when the
@@ -181,6 +190,13 @@ struct LaunchOpts {
     /// rules as `--resume`; refused with `--resume`.
     #[arg(short = 'c', long = "continue", id = "continue")]
     continue_conversation: bool,
+    /// Map every model alias (opus, sonnet, haiku, fable) to this launch's model, so a
+    /// subagent that declares `model: opus` runs the same model as the lane (GitHub #3263).
+    /// The model is `--model`, else the saved launcher model, else the role default. `moai cc`
+    /// refuses it: aliases are a glm feature. Saved for every launch with `moai update` as
+    /// `launcher.glm_alias_model`.
+    #[arg(long)]
+    alias_model: bool,
     /// Print the composed command as JSON instead of starting the host.
     #[arg(long, visible_alias = "print-command")]
     dry_run: bool,
@@ -934,6 +950,24 @@ enum Command {
         /// original marker; N >= 2 gives a further PR its own operation and marker.
         #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=999))]
         pr_seq: u32,
+        /// Render the release pull request body instead of a claim PR body: no claim
+        /// record is read, the facts come from the arguments (SPEC-20261216-release-
+        /// procedure-cleanup REQ-4).
+        #[arg(long)]
+        release: bool,
+        /// The release branch the candidate head sits on (required with --release).
+        #[arg(long)]
+        release_branch: Option<String>,
+        /// The audit-tier line the audit gate parses: 0, 1 or 2 (required with --release).
+        #[arg(long)]
+        audit_tier: Option<u8>,
+        /// One check of the release run as `name=exit` (with --release, repeatable).
+        #[arg(long = "check")]
+        release_checks: Vec<String>,
+        /// The operation marker comment, e.g.
+        /// `<!-- moai-op pr_create:<id>:<task>:<epoch> -->` (required with --release).
+        #[arg(long)]
+        marker: Option<String>,
     },
     /// Preview syncing the project's GitHub labels
     ///
@@ -1342,6 +1376,16 @@ fn launch(
     // one name; the refusal happens before anything else reads the name, so a disagreeing run
     // starts nothing.
     o.name = collapsed_session_name(&o.name_occurrences)?;
+    // SPEC-20261213-token-saving-rules REQ-1 to REQ-3, REQ-7: a role launch carries an auto-compact
+    // window; a launch without a role passes none, and an option it was given is ignored with a
+    // note. The option is read (and refused when malformed) first, before a resume renames a
+    // registry entry, so a refused value changes nothing.
+    let named_window = o
+        .autocompact
+        .as_deref()
+        .map(moai_cli::session::parse_window)
+        .transpose()
+        .map_err(|why| format!("--autocompact {why}"))?;
     // SPEC-20261210-launcher-name-ownership REQ-10: the name the caller gave themselves, read
     // before any resume handling derives or picks one — only a `--name`/`-n` spelling renames
     // a resumed conversation's registry entry; a lane-shaped resume id and the automatic pick
@@ -1597,6 +1641,11 @@ fn launch(
         (true, true) => moai_cli::session::Access::Prompt,
         (false, _) => settings.access,
     };
+    // SPEC-20261215-launcher-no-default-autocompact: a role launch passes a window only when the
+    // user gives `--autocompact`; otherwise the host chooses.
+    let window = first_input.and(named_window);
+    let window_note = (first_input.is_none() && named_window.is_some())
+        .then_some("--autocompact is ignored without -l or -a: a launch with no role leaves the window the host chooses");
     let mut request = SessionRequest {
         role: None,
         host: host.into(),
@@ -1610,6 +1659,8 @@ fn launch(
         resume,
         claude_bin: "claude".into(),
         key: o.key,
+        autocompact: window,
+        alias_model: o.alias_model,
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
     // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
@@ -1673,6 +1724,7 @@ fn launch(
     let mut v = launched?;
     if let Some(notes) = v["notes"].as_array_mut() {
         notes.extend(advisor_note.map(Into::into));
+        notes.extend(window_note.map(Into::into));
         notes.extend(init.note.map(Into::into));
     }
     Ok(v)
@@ -1850,6 +1902,8 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     resume: None,
                     claude_bin,
                     key: None,
+                    autocompact: None,
+                    alias_model: false,
                 },
                 dry_run,
             )
@@ -2163,7 +2217,46 @@ fn run_internal(
             review_link,
             gap,
             pr_seq,
+            release,
+            release_branch,
+            audit_tier,
+            release_checks,
+            marker,
         } => {
+            if release {
+                let _ = (&source, &receipts, &default_branch, &allow_close, &gap);
+                let _ = pr_seq;
+                let Some(branch) = release_branch.as_deref() else {
+                    return Err("--release needs --release-branch".into());
+                };
+                let Some(tier) = audit_tier else {
+                    return Err("--release needs --audit-tier".into());
+                };
+                let Some(marker) = marker.as_deref() else {
+                    return Err("--release needs --marker".into());
+                };
+                let mut checks = Vec::new();
+                for line in &release_checks {
+                    let (name, exit) = line
+                        .split_once('=')
+                        .ok_or_else(|| format!("--check `{line}` must be `name=exit`"))?;
+                    checks.push((name.to_string(), exit.to_string()));
+                }
+                let head = moai_cli::worktree::head(&project)?;
+                return Ok(moai_cli::pr_link::render_release(
+                    &moai_cli::pr_link::ReleaseRenderInput {
+                        base_branch: &base_branch,
+                        base_sha: &base_sha,
+                        candidate_sha: &head,
+                        release_branch: branch,
+                        audit_tier: tier,
+                        checks: &checks,
+                        not_run: &not_run,
+                        review_link: review_link.as_deref(),
+                        marker,
+                    },
+                )?);
+            }
             let rec = source.load(&project)?;
             let bytes = std::fs::read(&receipts).map_err(|_| "receipts file not found")?;
             let receipts: Vec<moai_cli::run::Receipt> =
@@ -4528,6 +4621,54 @@ mod help_rules {
             "examples that do not parse:\n{}",
             failed.join("\n")
         );
+    }
+
+    /// C-1112 (SPEC-20261216-cli-help-complete): the named-key rotation shows where people
+    /// read it — the examples of `key-set`, `key-use` and the launchers, and the `--key` help
+    /// both launchers render. The examples carry key names only, never a value (REQ-5).
+    #[test]
+    fn key_examples_show_the_named_rotation() {
+        let examples = |word: &str| {
+            moai_cli::help::EXAMPLES
+                .iter()
+                .find(|(w, _)| *w == word)
+                .map(|(_, e)| *e)
+                .unwrap_or_else(|| panic!("{word} holds no examples"))
+        };
+        assert_eq!(
+            examples("key-set"),
+            &[
+                "key-set glm < key.txt",
+                "key-set glm --name glm-1 --prompt",
+                "key-set glm --name glm-2 --prompt",
+            ]
+        );
+        assert_eq!(
+            examples("key-use"),
+            &[
+                "key-use glm work",
+                "key-use glm glm-1,glm-2",
+                "key-use glm --clear",
+            ]
+        );
+        assert_eq!(examples("glm"), &["glm", "glm -a", "glm --key glm-2 -a"]);
+        assert_eq!(examples("cc"), &["cc", "cc --name lane-1", "cc -r"]);
+        let cli = configured();
+        for host in ["cc", "glm"] {
+            let help = cli
+                .find_subcommand(host)
+                .unwrap_or_else(|| panic!("{host}"))
+                .get_arguments()
+                .find(|a| a.get_id().as_str() == "key")
+                .unwrap_or_else(|| panic!("{host} holds no --key"))
+                .get_help()
+                .unwrap()
+                .to_string();
+            assert!(help.contains("bound list"), "{host}: {help}");
+            assert!(help.contains("next name"), "{host}: {help}");
+            assert!(help.contains("running session"), "{host}: {help}");
+            assert!(help.contains("refuses"), "{host}: {help}");
+        }
     }
 
     /// #3004 P1 AC-5: every command the root help names — the first steps and the examples —

@@ -11,7 +11,7 @@ hero:
     - text: 동작 방식
       link: /ko/concepts/how-it-works/
       variant: secondary
-source_blob: "4126b5eaf8f198e527a7f2808d49df1597ac64d2"
+source_blob: "10e322f47a9628bb1ab54c49ba3ac2b8c7d6db86"
 ---
 
 ![MoAI-ADK(Agentic Development Kit): 해 질 녘 해안에 선 모아이 석상을 그린 픽셀 아트](../../../assets/moai-adk-og.jpg)
@@ -39,6 +39,17 @@ MoAI-ADK는 공유 `moai` 스킬 하나로, Claude Code 안에서 **계획 → �
 ## 누구를 위한 것인가
 
 Claude Code로 — 또는 같은 런처를 쓰는 z.ai GLM으로 — 소프트웨어를 만들면서, 모든 변경이 기록된 검증과 독립 리뷰를 거치기를 바라는 개발자와 팀. z.ai GLM을 쓴다면 설정은 [키와 모델](/ko/setup/keys-and-models/)에 있다.
+
+## 혼자일 때와 팀일 때
+
+NeXT-Flow는 격리된 병렬 에이전트 세션을 위한 개발자 한 사람의 흐름이고, 팀은 그 위에서 일한다.
+
+| 층 | 하는 일 | 공유하는 것 |
+| --- | --- | --- |
+| 개인: NeXT-Flow | 카드, 워크트리, 로컬 통합 브랜치 랜딩 | 카드 장부는 공유하지 않음 |
+| 팀: GitHub Flow 또는 git-flow | 그 브랜치에서 `main`으로 pull request, 사람의 리뷰, 머지 | SPEC, 코드, pull request 리뷰 |
+
+카드 장부는 공유하지 않는다. git-flow를 쓰는 팀은 팀의 통합 브랜치로 pull request를 열고, 열려면 기본으로 꺼져 있는 `remote_copy` 설정이 필요하다. [Agentic Git Flow](/ko/concepts/agentic-git-flow/)를 본다.
 
 ## 다음으로
 

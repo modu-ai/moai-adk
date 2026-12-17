@@ -63,6 +63,7 @@ mod ci_gate;
 pub mod queue;
 /// The landing route of a head of tier 0 or 1 that lands on its card-set check with no verdict.
 pub mod receipt;
+pub mod release_finish;
 pub mod runner_row;
 pub mod scans;
 pub mod sync;
@@ -648,6 +649,13 @@ fn land_inner(
     }
     let sql_err = |e: rusqlite::Error| LedgerError::from(e).to_string();
     let (id, mut ledger) = open_for_write(project, home)?;
+    // SPEC-20261216-landing-ledger-rules REQ-5: a structured HOLD in force refuses every path of
+    // this landing (plain, batch preflight, --preflight) before anything past the card row is
+    // read and before any write, with the one helper `card finish` refuses its own close by, so
+    // the words cannot drift.
+    if let Some(why) = super::finish::hold_refusal(ledger.conn(), card_id)? {
+        return Err(unchanged(why));
+    }
     let (kind, spec) = spec_link::kind_and_spec(ledger.conn(), card_id)
         .map_err(sql_err)?
         .ok_or_else(|| WorkflowError::CardNotFound(card_id).to_string())?;
@@ -925,8 +933,12 @@ fn land_inner(
                 }
                 // REQ-2: the wide check of the join, in a private worktree of its own, before
                 // any ledger row or ref move; REQ-3: a failure refuses with its result.
-                let run =
-                    batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+                let recording = ci_gate::Recording {
+                    home: Some(home),
+                    cards: &[reference.to_string()],
+                };
+                let run = batch::run_check(project, &recording, req.check_cmd, &tip, &join, 1)
+                    .map_err(unchanged)?;
                 if run.exit != 0 {
                     return Err(unchanged(format!(
                         "check_failed: the wide check exited {} on the resolution join {join}; \
@@ -1027,8 +1039,12 @@ fn land_inner(
             // that refuses names its result and, when its log folder was kept, the folder beside
             // the log line, before any ledger row or ref move
             // (SPEC-20261210-land-join-private-worktree REQ-8, D-3).
-            let run =
-                batch::run_check(project, req.check_cmd, &tip, &join, 1).map_err(unchanged)?;
+            let recording = ci_gate::Recording {
+                home: Some(home),
+                cards: &[reference.to_string()],
+            };
+            let run = batch::run_check(project, &recording, req.check_cmd, &tip, &join, 1)
+                .map_err(unchanged)?;
             if run.exit != 0 {
                 let kept = run
                     .logs
@@ -1094,7 +1110,8 @@ fn land_inner(
     if let (Covering::NotClean(why), false) = (&covering, req.keep_open) {
         return Err(unchanged(why));
     }
-    if let Some(why) = drift::refusal(ledger.conn(), &branch, &tip).map_err(unchanged)? {
+    let drifted = drift::landing_refusal(project, ledger.conn(), &branch, &tip);
+    if let Some(why) = drifted.map_err(unchanged)? {
         return Err(conflict(why));
     }
     let to_tip = if standing == Standing::OnTip {
@@ -1105,6 +1122,13 @@ fn land_inner(
 
     // Every check that can be made without a write: the SPEC at the candidate, then finish's own.
     if let Some(why) = spec_link::done_refusal_at_tip(project, &name, spec.as_deref(), req.head) {
+        return Err(unchanged(why));
+    }
+    // SPEC-20261216-landing-ledger-rules REQ-6: beside the SPEC judgment above, the linked
+    // SPEC's `## Result` must hold an `AC-<n>` line per acceptance criterion (the
+    // `result_missing` rule `moai bundle check` applies); the refusal names the SPEC id and the
+    // missing ids and nothing is written.
+    if let Some(why) = super::finish::result_line_refusal(project, spec.as_deref(), req.head) {
         return Err(unchanged(why));
     }
     let evidence = FinishEvidence::Landing {
@@ -1197,8 +1221,12 @@ fn land_inner(
     // from its first read, as a join does: the hold, the verdicts (a FAIL recorded meanwhile, a
     // PASS that holds the card open) and the tip are read again before the first write.
     if standing == Standing::OnTip && wide == Wide::Own {
-        let ran =
-            batch::run_single_check(project, req.check_cmd, &tip, req.head).map_err(unchanged)?;
+        let recording = ci_gate::Recording {
+            home: Some(home),
+            cards: &[reference.to_string()],
+        };
+        let ran = batch::run_single_check(project, &recording, req.check_cmd, &tip, req.head)
+            .map_err(unchanged)?;
         if let Some(run) = ran {
             if run.exit != 0 {
                 let kept = run

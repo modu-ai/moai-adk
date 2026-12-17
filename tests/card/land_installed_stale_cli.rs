@@ -154,6 +154,13 @@ impl World {
             "{}",
             String::from_utf8_lossy(&made.stdout)
         );
+        // The landing reads the linked SPEC's `## Result` lines too (SPEC-20261216-landing-
+        // ledger-rules REQ-6): the fixture carries the one line its criterion needs.
+        let spec_text = fs::read_to_string(&spec_file).unwrap().replace(
+            "## Scope",
+            "## Result\n\n- AC-1 (REQ-1, REQ-2): met · evidence: the fixture test\n\n## Scope",
+        );
+        fs::write(&spec_file, spec_text).unwrap();
         git(&project, &["add", "a.txt", ".moai/specs"]);
         git(&project, &["commit", "-q", "-m", "init"]);
         let c0 = git(&project, &["rev-parse", "HEAD"]);

@@ -32,10 +32,12 @@ enum Action {
     /// `ledger` step stops `clippy` and `test`. The cargo steps (clippy,
     /// one `test` call by `cargo nextest run`, or `cargo test` when nextest is missing) run under
     /// one heavy slot held from the first to the last; a slot that is not obtained gives its exit
-    /// code to each of them and no cargo starts. The `test` step runs with a cap of 4 threads
-    /// (`-j 4` for nextest, `RUST_TEST_THREADS=4` for `cargo test`); a `NEXTEST_TEST_THREADS` or
-    /// `RUST_TEST_THREADS` the caller set stays as it is, and the slot folder's `limits.json` does
-    /// not carry the cap yet. The `test` step also gets a private `TMPDIR`: a new
+    /// code to each of them and no cargo starts. The `test` step runs with a test-thread cap: the
+    /// value saved as `test_threads` in the slot folder's `resources.json`
+    /// (SPEC-20261128-resource-defaults) when the file holds one, else the built-in 4 (also when
+    /// the file cannot be read or used), given to nextest as `-j <n>` and to `cargo test` as
+    /// `RUST_TEST_THREADS=<n>`; a `NEXTEST_TEST_THREADS` or `RUST_TEST_THREADS` the caller set
+    /// stays as it is and wins over both. The `test` step also gets a private `TMPDIR`: a new
     /// `moai-affected-<id>` folder under the first root of the caller's `TMPDIR`, the macOS user
     /// temporary folder and `/tmp` that lies outside the worktree, inside no git repository and
     /// has no session id shape in its path (the other steps keep the caller's `TMPDIR`; with no
@@ -109,6 +111,8 @@ enum Action {
     /// the way its host does (`npm ci`, `npm run build` in `docs-site/`, the Node major that
     /// `docs-site/package.json` `engines.node` requires, 24 without one). A missing Node or one of
     /// another major fails the step with the reason in its log; it never reads as `not_run`.
+    ///
+    /// Examples:{n}  moai check affected main..HEAD --list{n}  moai check affected --card main..HEAD
     Affected {
         /// The range, `<base>..<head>`.
         range: String,
@@ -177,6 +181,8 @@ enum Action {
     /// runs under one heavy slot. The step logs go under `<build folder>/check-fast-<head>` (or
     /// `--out`); no `summary.txt` is written, because only `check affected` writes the check result
     /// of a READY note.
+    ///
+    /// Examples:{n}  moai check fast main..HEAD
     Fast {
         /// The range, `<base>..<head>`.
         range: String,
@@ -219,6 +225,8 @@ enum Action {
     /// print, `nothing_to_do` is `true` when it wrote nothing and nothing is left, and `FAIL`
     /// exits 1. The range is `<base>..<head>` and the checkout must be at the head with no
     /// modified tracked file; commit what it wrote and run it again on the new head.
+    ///
+    /// Examples:{n}  moai check fix main..HEAD
     Fix {
         /// The range, `<base>..<head>`.
         range: String,
@@ -238,6 +246,8 @@ enum Action {
     /// and in the new ledger (one line per run). The answer lists each name with its count; a name
     /// seen twice has `status` `fix`: fix that test. An unreadable ledger answers an error and no
     /// counts.
+    ///
+    /// Examples:{n}  moai check flaky
     Flaky {
         /// The repository (default: the current folder).
         #[arg(long, default_value = ".")]

@@ -1239,10 +1239,7 @@ fn launcher_default_claude() {
         (v["host"].clone(), v["role"].clone()),
         (json!("claude"), Value::Null)
     );
-    assert_eq!(
-        v["env_keys"],
-        json!(["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"])
-    );
+    assert_eq!(v["env_keys"], json!([]));
     let v = launched(&launcher(&["cc", "--name", "lane-1", "--dry-run"], None));
     assert_eq!(
         v["argv"],

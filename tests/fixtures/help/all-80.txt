@@ -99,6 +99,7 @@ Project
   claude-md-revert                 Undo a replacement of the instruction files
 Update and move
   update                           Install or update the MoAI skill and agents
+  config                           Show or set the launcher settings
   go-state-plan                    Preview moving the Go-era .moai folder
   go-state-apply                   Move a previewed Go-era .moai folder
   go-state-revert-plan             Preview undoing a Go-era folder move
@@ -246,6 +247,8 @@ Lane and leader
   usage-limit                      Report how close the usage limits are
   heavy-slot-acquire               Run a heavy command in a machine-wide slot
   heavy-slot-status                List the heavy-run slots held now
+  resource-plan                    Preview the resource defaults of this machine
+  resource-apply                   Save the chosen resource defaults
   smoke                            Run the smoke harness in a temporary world
   goal-show                        Show the standing goal of this clone
   goal-plan                        Preview a change of the standing goal
@@ -368,63 +371,82 @@ Internal
   session                          Start a Claude Code session (legacy form)
 
 Options:
-      --color <WHEN>       Color on a terminal: auto, always (even with NO_COLOR
-                           or TERM=dumb) or never; put it before the command
-  -l, --leader             Start the coordination window: session
-                           `leader-<project name>`, the permission bypass
-                           (`--dangerously-skip-permissions`) unless
-                           `--permissions` is given, and the first input `/moai
-                           leader`
-  -a, --agent              Start a lane: session `agent-<english name>` (a name
-                           chosen at random among the names of the launcher's
-                           list that no other session on this machine holds),
-                           the permission bypass unless `--permissions` is
-                           given, and the first input `/moai agent`
-  -n, --name <NAME>        Session name (none by default; `-l` names it
-                           `leader-<project name>`, `-a` takes a name chosen at
-                           random among the free `agent-<english name>`; with a
-                           role flag this name replaces those and is held on
-                           this machine the same way). `-n` is the short form of
-                           `--name`; when one run spells a name with both
-                           spellings, both must spell the same one
-      --model <MODEL>      Main model (default `opus`)
-      --effort <EFFORT>    Effort (default `medium` on `cc` and `glm`)
-      --key <NAME>         Use the named glm key for this launch only, ignoring
-                           the project's bound list; the value is read from the
-                           vault, never printed
-      --advisor [<MODEL>]  Advisor model on Claude hosts (fable|opus|sonnet or a
-                           full claude-* id); `opus` when the model is left out.
-                           None by default, also with `-a`; the user setting
-                           `launcher.advisor` can turn it on. May bill to usage
-                           credits
-      --no-advisor         Pass no `--advisor` even when the user setting
-                           `launcher.advisor` turns it on
-      --permissions        Keep permission prompts: no permission flag at all
-                           (Claude hosts), so the host starts in the mode its
-                           own settings choose. Without it a launch starts in
-                           the mode of its host: `cc` in auto mode
-                           (`--permission-mode auto`), `glm` in the bypass
-                           (`--dangerously-skip-permissions`); the user setting
-                           `launcher.role_access` sets `auto`, `full` or
-                           `prompt` for every launch without a role flag (`glm`
-                           never uses auto mode, and `-l`/`-a` start in the
-                           bypass whatever it holds)
-  -r, --resume [<ID>]      Continue an existing conversation instead of opening
-                           a new one: `-r <id>` (or `--resume <id>`) resumes
-                           that session by its id or name, bare `-r`/`--resume`
-                           opens the host's session picker. The mode, effort,
-                           key helper and permission flags of a new launch stay
-                           the same, the session keeps its name, and no first
-                           input is sent: the conversation already holds the
-                           role mode. With `-a`, give `--name` unless the value
-                           is the lane's `agent-` name: no new name is picked.
-                           Refused with `--continue`
-  -c, --continue           Continue the most recent conversation in the current
-                           directory (`--continue`). Same rules as `--resume`;
-                           refused with `--resume`
-      --dry-run            Print the composed command as JSON instead of
-                           starting the host [aliases: --print-command]
-  -h, --help               Print help
-  -V, --version            Print version
+      --color <WHEN>        Color on a terminal: auto, always (even with
+                            NO_COLOR or TERM=dumb) or never; put it before the
+                            command
+  -l, --leader              Start the coordination window: session
+                            `leader-<project name>`, the permission bypass
+                            (`--dangerously-skip-permissions`) unless
+                            `--permissions` is given, and the first input `/moai
+                            leader`
+  -a, --agent               Start a lane: session `agent-<english name>` (a name
+                            chosen at random among the names of the launcher's
+                            list that no other session on this machine holds),
+                            the permission bypass unless `--permissions` is
+                            given, and the first input `/moai agent`
+  -n, --name <NAME>         Session name (none by default; `-l` names it
+                            `leader-<project name>`, `-a` takes a name chosen at
+                            random among the free `agent-<english name>`; with a
+                            role flag this name replaces those and is held on
+                            this machine the same way). `-n` is the short form
+                            of `--name`; when one run spells a name with both
+                            spellings, both must spell the same one
+      --model <MODEL>       Main model (default `opus`)
+      --autocompact <SIZE>  Auto-compact window of a `-l` or `-a` launch (a
+                            token count from 100000 to 1000000, or like `400k`
+                            or `1M`); without it the launch passes no window and
+                            the host chooses. A launch without a role ignores it
+      --effort <EFFORT>     Effort (default `medium` on `cc` and `glm`)
+      --key <NAME>          Use a named glm key for this launch: with a project
+                            binding of several names (`moai key-use glm
+                            glm-1,glm-2`) each launch picks the next name in the
+                            bound list, and a running session keeps its key for
+                            its whole life. `--key NAME` uses exactly that named
+                            key for this one launch, ignores the bound list and
+                            leaves the rotation untouched; the value is read
+                            from the vault, never printed. `cc` (claude host)
+                            refuses this flag: named keys are a glm feature
+      --advisor [<MODEL>]   Advisor model on Claude hosts (fable|opus|sonnet or
+                            a full claude-* id); `opus` when the model is left
+                            out. None by default, also with `-a`; the user
+                            setting `launcher.advisor` can turn it on. May bill
+                            to usage credits
+      --no-advisor          Pass no `--advisor` even when the user setting
+                            `launcher.advisor` turns it on
+      --permissions         Keep permission prompts: no permission flag at all
+                            (Claude hosts), so the host starts in the mode its
+                            own settings choose. Without it a launch starts in
+                            the mode of its host: `cc` in auto mode
+                            (`--permission-mode auto`), `glm` in the bypass
+                            (`--dangerously-skip-permissions`); the user setting
+                            `launcher.role_access` sets `auto`, `full` or
+                            `prompt` for every launch without a role flag (`glm`
+                            never uses auto mode, and `-l`/`-a` start in the
+                            bypass whatever it holds)
+  -r, --resume [<ID>]       Continue an existing conversation instead of opening
+                            a new one: `-r <id>` (or `--resume <id>`) resumes
+                            that session by its id or name, bare `-r`/`--resume`
+                            opens the host's session picker. The mode, effort,
+                            key helper and permission flags of a new launch stay
+                            the same, the session keeps its name, and no first
+                            input is sent: the conversation already holds the
+                            role mode. With `-a`, give `--name` unless the value
+                            is the lane's `agent-` name: no new name is picked.
+                            Refused with `--continue`
+  -c, --continue            Continue the most recent conversation in the current
+                            directory (`--continue`). Same rules as `--resume`;
+                            refused with `--resume`
+      --alias-model         Map every model alias (opus, sonnet, haiku, fable)
+                            to this launch's model, so a subagent that declares
+                            `model: opus` runs the same model as the lane
+                            (GitHub #3263). The model is `--model`, else the
+                            saved launcher model, else the role default. `moai
+                            cc` refuses it: aliases are a glm feature. Saved for
+                            every launch with `moai update` as
+                            `launcher.glm_alias_model`
+      --dry-run             Print the composed command as JSON instead of
+                            starting the host [aliases: --print-command]
+  -h, --help                Print help
+  -V, --version             Print version
 
 Run 'moai <command> --help' for details and examples.

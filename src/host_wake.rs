@@ -560,6 +560,91 @@ pub fn recorded_host_process(session: &str) -> serde_json::Value {
         .map_or(serde_json::Value::Null, |p| p.to_json())
 }
 
+/// What the host session folder says about one session
+/// (SPEC-20261214-lane-evict-detect REQ-3 to REQ-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostSession {
+    /// A record names the session and its process runs.
+    Listed,
+    /// The folder is readable and holds records, and no record of a running process names the
+    /// session.
+    Absent,
+    /// Nothing can be said: no session id, no folder, an unreadable or empty folder, or a probe
+    /// that cannot tell. Never read as `Absent`.
+    Unknown,
+}
+
+impl HostSession {
+    /// The word the `lane-check` answer carries.
+    pub fn word(self) -> &'static str {
+        match self {
+            HostSession::Listed => "listed",
+            HostSession::Absent => "absent",
+            HostSession::Unknown => "unknown",
+        }
+    }
+}
+
+/// Whether the host session folder `config_dir/sessions` lists a running process of `session`.
+/// Read-only. `Absent` needs a readable folder with at least one record of any session, and every
+/// record that names `session` (none is also enough) belonging to a process that has exited; a
+/// record whose process cannot be probed makes the answer `Unknown`, and so does a `session` that
+/// is no host session id.
+pub fn host_session_state(config_dir: &std::path::Path, session: &str) -> HostSession {
+    if !crate::session_current::well_formed(session) {
+        return HostSession::Unknown;
+    }
+    let dir = config_dir.join("sessions");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return HostSession::Unknown;
+    };
+    let mut any_record = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() > MAX_RECORD_BYTES {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if serde_json::from_str::<serde_json::Value>(&text)
+            .is_ok_and(|v| v["sessionId"].as_str().is_some())
+        {
+            any_record = true;
+        }
+    }
+    let Ok(records) = host_records_of(config_dir, session) else {
+        return HostSession::Unknown;
+    };
+    let mut unknown = false;
+    for record in &records {
+        let state = match &record.start {
+            Some(start) => process_state(record.pid, start),
+            None => match start_of_process(record.pid) {
+                Ok(Some(_)) => ProcessState::Running,
+                Ok(None) => ProcessState::Exited,
+                Err(_) => ProcessState::Unknown,
+            },
+        };
+        match state {
+            ProcessState::Running => return HostSession::Listed,
+            ProcessState::Unknown => unknown = true,
+            ProcessState::Exited => {}
+        }
+    }
+    if unknown || !any_record {
+        HostSession::Unknown
+    } else {
+        HostSession::Absent
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -973,6 +1058,107 @@ mod tests {
             .send_once(&fake);
             assert!(answer.is_err(), "{why} must be refused");
             assert!(fake.sends.borrow().is_empty(), "{why} reached no transport");
+        }
+    }
+
+    /// SPEC-20261214-lane-evict-detect REQ-3 to REQ-5: the classification of a session in a host
+    /// folder, run on temporary folders and a child of the test.
+    #[cfg(unix)]
+    mod host_session_state {
+        use super::*;
+
+        const MINE: &str = "00000001-0000-4000-8000-000000000001";
+        const OTHER: &str = "00000002-0000-4000-8000-000000000002";
+
+        fn folder() -> tempfile::TempDir {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("sessions")).unwrap();
+            dir
+        }
+
+        fn record(dir: &std::path::Path, session: &str, pid: u32, start: &str) {
+            let body = serde_json::json!({"sessionId": session, "pid": pid, "procStart": start});
+            std::fs::write(
+                dir.join("sessions").join(format!("{pid}.json")),
+                serde_json::to_vec(&body).unwrap(),
+            )
+            .unwrap();
+        }
+
+        fn child() -> std::process::Child {
+            std::process::Command::new("sleep")
+                .arg("600")
+                .spawn()
+                .unwrap()
+        }
+
+        fn start_of(pid: u32) -> String {
+            start_of_process(pid).unwrap().unwrap()
+        }
+
+        fn end(mut c: std::process::Child) {
+            c.kill().unwrap();
+            c.wait().unwrap();
+        }
+
+        #[test]
+        fn a_running_record_of_the_session_is_listed() {
+            let dir = folder();
+            let c = child();
+            record(dir.path(), MINE, c.id(), &start_of(c.id()));
+            let state = host_session_state(dir.path(), MINE);
+            end(c);
+            assert_eq!(state, HostSession::Listed);
+        }
+
+        #[test]
+        fn a_record_without_a_start_is_listed_while_its_process_runs() {
+            let dir = folder();
+            let c = child();
+            record(dir.path(), MINE, c.id(), "");
+            let state = host_session_state(dir.path(), MINE);
+            end(c);
+            assert_eq!(state, HostSession::Listed);
+        }
+
+        #[test]
+        fn a_folder_of_other_sessions_only_is_absent() {
+            let dir = folder();
+            let c = child();
+            record(dir.path(), OTHER, c.id(), &start_of(c.id()));
+            let state = host_session_state(dir.path(), MINE);
+            end(c);
+            assert_eq!(state, HostSession::Absent);
+        }
+
+        #[test]
+        fn an_exited_process_and_a_reused_pid_are_absent() {
+            let dir = folder();
+            let gone = child();
+            let start = start_of(gone.id());
+            let pid = gone.id();
+            end(gone);
+            record(dir.path(), MINE, pid, &start);
+            assert_eq!(host_session_state(dir.path(), MINE), HostSession::Absent);
+            // A reused pid: the process runs, but its start is not the recorded one.
+            let c = child();
+            record(dir.path(), MINE, c.id(), "Thu Jan  1 00:00:00 1970");
+            let state = host_session_state(dir.path(), MINE);
+            end(c);
+            assert_eq!(state, HostSession::Absent);
+        }
+
+        #[test]
+        fn nothing_to_read_is_unknown_never_absent() {
+            let dir = folder();
+            assert_eq!(host_session_state(dir.path(), MINE), HostSession::Unknown);
+            let none = tempfile::tempdir().unwrap();
+            assert_eq!(host_session_state(none.path(), MINE), HostSession::Unknown);
+            let c = child();
+            record(dir.path(), OTHER, c.id(), &start_of(c.id()));
+            let state = host_session_state(dir.path(), "not an id");
+            end(c);
+            assert_eq!(state, HostSession::Unknown);
         }
     }
 }

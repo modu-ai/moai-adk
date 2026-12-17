@@ -62,10 +62,14 @@ print_error() { printf '%s[ERROR]%s %s\n' "$RED" "$NC" "$1" >&2; }
 TMP_DIR=""
 STAGE_DIR=""
 PART_TMP=""
+# The captured stderr of the inspect invocation (SPEC-20261217-linux-glibc-baseline): the
+# loader's or kernel's own failure lines, shown beside the message when the binary cannot run.
+INSPECT_ERR=""
 cleanup() {
     if [ -n "$PART_TMP" ] && [ -d "$PART_TMP" ]; then rm -rf "$PART_TMP"; fi
     if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi
     if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi
+    if [ -n "$INSPECT_ERR" ] && [ -f "$INSPECT_ERR" ]; then rm -f "$INSPECT_ERR"; fi
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -408,7 +412,17 @@ add_parts() {
 # input, and a child that read it would eat the part not yet run. Answers are read by `ask_line`,
 # from standard input or /dev/tty, never by a child.
 inspect() {
-    out=$("$NEW_BIN" install-inspect </dev/null 2>/dev/null) || die "The downloaded moai does not run on this machine"
+    # The failure output is captured, not discarded (SPEC-20261217-linux-glibc-baseline REQ-5):
+    # when the downloaded binary cannot run, the loader's or kernel's own lines are the real
+    # cause and they are shown beside the message. Standard input stays /dev/null
+    # (SPEC-20261118-installer-stdin-null).
+    INSPECT_ERR=$(mktemp "${TMPDIR:-/tmp}/moai-inspect.XXXXXXXX")
+    out=$("$NEW_BIN" install-inspect </dev/null 2>"$INSPECT_ERR") || {
+        die "The downloaded moai does not run on this machine:
+$(head -n 5 "$INSPECT_ERR")"
+    }
+    rm -f "$INSPECT_ERR"
+    INSPECT_ERR=""
     STATE_HOME=$(printf '%s' "$out" | sed -n 's/.*"home_state_root":"\([^"\\]*\)".*/\1/p')
     case "$STATE_HOME" in
         /*) ;;
@@ -679,6 +693,43 @@ link_commands() {
         mv -f "$tmp_link" "$link"
         print_success "Linked: $link -> $DEST/bin/$name"
     done
+}
+
+# The earlier command folder, `<state home>/bin` (SPEC-20261214-install-old-bin-link). An earlier
+# install put the command link there, and the instructions of that time told users to keep the
+# folder first on PATH, so a link there to an older version hides the one just installed. Only a
+# link into a version folder of this state home is moved; a file, a folder or a link elsewhere is
+# the user's and stays, and nothing is created when the name is absent.
+link_earlier_bin() {
+    EARLIER_KEPT=""
+    earlier="$STATE_HOME/bin/moai"
+    if [ -L "$earlier" ]; then
+        earlier_target=$(readlink "$earlier")
+        [ "$earlier_target" = "$DEST/bin/moai" ] && return 0
+        case "$earlier_target" in
+            "$STATE_HOME/versions/"*) ;;
+            *)
+                print_warning "$earlier points to $earlier_target, not a version this installer placed; left as it is"
+                EARLIER_KEPT=1
+                return 0
+                ;;
+        esac
+    elif [ -e "$earlier" ]; then
+        print_warning "$earlier is not a link made by this installer; left as it is"
+        EARLIER_KEPT=1
+        return 0
+    else
+        return 0
+    fi
+    # Made under a temporary name and renamed over the old link, as link_commands does.
+    earlier_tmp="$STATE_HOME/bin/.moai.install-$$"
+    if ln -s "$DEST/bin/moai" "$earlier_tmp" 2>/dev/null && mv -f "$earlier_tmp" "$earlier" 2>/dev/null; then
+        print_success "Linked: $earlier -> $DEST/bin/moai"
+    else
+        rm -f "$earlier_tmp" 2>/dev/null || true
+        print_warning "Could not update the earlier command link $earlier; it still leads to $earlier_target. To make it yourself:"
+        echo "  ln -sf -- '$DEST/bin/moai' '$earlier'"
+    fi
 }
 
 NL='
@@ -1164,7 +1215,19 @@ finish() {
     record_language
     if [ -z "$PATH_SHOWN" ]; then
         case ":$PATH:" in
-            *":$LINK_DIR:"*) ;;
+            *":$LINK_DIR:"*)
+                # The earlier command folder was left as it is and the shell still finds
+                # another `moai` first: say how to put the link folder first.
+                if [ -n "$EARLIER_KEPT" ]; then
+                    finish_first=$(command -v moai 2>/dev/null || true)
+                    # -ef is not in POSIX, but every sh this script runs under has it.
+                    # shellcheck disable=SC3013
+                    if [ -n "$finish_first" ] && ! [ "$finish_first" -ef "$LINK_DIR/moai" ]; then
+                        echo ""
+                        print_path_line
+                    fi
+                fi
+                ;;
             *)
                 echo ""
                 print_path_line
@@ -1280,6 +1343,7 @@ main() {
     inspect
     place
     link_commands
+    link_earlier_bin
     go_aside_ask
     install_skill
     finish

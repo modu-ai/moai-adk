@@ -47,6 +47,8 @@ enum Action {
     /// with `holder`, `age_secs` and `lease_until` when another session's lease runs, nothing
     /// changed; `idle` with `wake_on` (`card_ready` or `hold_lifted`) when `--ready` is 0 or
     /// `--hold` is given, no lease taken or touched.
+    ///
+    /// Examples:{n}  moai leader-run begin . --session leader-moai-adk --ready 2
     Begin {
         /// Any checkout of the project (its state folder holds the lease).
         project: PathBuf,
@@ -71,6 +73,8 @@ enum Action {
     /// Writes (removes) the lease file. Releases the lease only when the named session holds it
     /// (`released: true`); another session's lease is refused and kept; no lease is not an error
     /// (`released: false`).
+    ///
+    /// Examples:{n}  moai leader-run end . --session leader-moai-adk
     End {
         /// Any checkout of the project.
         project: PathBuf,
@@ -82,6 +86,8 @@ enum Action {
     ///
     /// Reads only. Prints `lease` (`session`, `started`, `lease_until`, `age_secs`, `ended`) or
     /// null; writes nothing, not even the lock file.
+    ///
+    /// Examples:{n}  moai leader-run status .
     Status {
         /// Any checkout of the project.
         project: PathBuf,

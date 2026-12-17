@@ -29,7 +29,10 @@
 # not wait for the checks, builds the commit on the same three targets with
 # `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
 # `release build`), fails unless the binary and the tag agree on the version, and writes the
-# release note to the job summary, and packs two archives of its target: the v3 archive
+# release note to the job summary. The Linux leg links for glibc 2.17 (cargo-zigbuild with a
+# pinned zig; SPEC-20261217-linux-glibc-baseline) and fails unless the binary's glibc version
+# requirements stay at or below 2.17 and `moai --version` runs inside the digest-pinned CentOS
+# 7 container, and packs two archives of its target: the v3 archive
 # (`moai-adk_{version}_{os}_{arch}.tar.gz`, `.zip` on Windows: `moai`, `skills/` and `agents/`,
 # the form the v3 updater looks for) with its checksum line, and the installer archive
 # (`moai-{triple}.tar.xz`, `.zip` on Windows: one folder `moai-{triple}/` holding `moai`,
@@ -337,12 +340,15 @@ jobs:
           - target: linux-x86_64
             runner: ubuntu-24.04
             exe: moai
+            bin_dir: x86_64-unknown-linux-gnu/release
           - target: macos-arm64
             runner: macos-15
             exe: moai
+            bin_dir: release
           - target: windows-x86_64
             runner: windows-2025
             exe: moai.exe
+            bin_dir: release
     defaults:
       run:
         shell: bash
@@ -375,8 +381,111 @@ jobs:
             sleep $((attempt * 10))
           done
           rustc -V
+      # The Linux leg links for glibc 2.17 (SPEC-20261217-linux-glibc-baseline REQ-1): zig comes
+      # from the pinned setup action (its download is verified against Zig's official minisign
+      # signature), cargo-zigbuild is the pinned cargo tool — no PyPI. macOS and Windows keep
+      # the plain cargo build.
+      - name: Zig (pinned)
+        if: ${{ matrix.target == 'linux-x86_64' }}
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: "0.17.0"
+      - name: cargo-zigbuild (pinned)
+        if: ${{ matrix.target == 'linux-x86_64' }}
+        env:
+          ZGB_VERSION: 0.25.0
+        run: |
+          fail() { echo "$1" >&2; exit 1; }
+
+          cargo install --locked --version "${ZGB_VERSION}" cargo-zigbuild \
+            || fail "cargo install cargo-zigbuild ${ZGB_VERSION} failed"
+          cargo-zigbuild --version
+          # renameat2 is a glibc 2.28 symbol that rustix references; the 2.17 stubs of
+          # zig do not define it, so the link fails without this stub
+          # (SPEC-20261217-linux-glibc-baseline REQ-1). Three instructions issue the raw
+          # renameat2 syscall (316 on x86_64, in the kernel since 3.15), the same old-glibc
+          # polyfill pattern rustup uses, so the binary keeps full renameat2 behavior on
+          # every supported glibc.
+          obj="${RUNNER_TEMP}/renameat2-polyfill.o"
+          cat > "${RUNNER_TEMP}/renameat2-polyfill.c" <<'POLYFILL'
+          __asm__(
+              ".global renameat2\n"
+              "renameat2:\n"
+              "  mov $316, %rax\n"
+              "  syscall\n"
+          );
+          POLYFILL
+          zig cc -target x86_64-linux-gnu.2.17 -c "${RUNNER_TEMP}/renameat2-polyfill.c" -o "$obj" \
+            || fail "the renameat2 polyfill could not be compiled"
+          echo "RUSTFLAGS=-Clink-arg=$obj" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --release --locked
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          case "$TARGET" in
+            linux-x86_64) cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 ;;
+            *) cargo build --release --locked ;;
+          esac
+      # The ceiling of the Linux binary's glibc symbol-version requirements
+      # (SPEC-20261217-linux-glibc-baseline REQ-2): any requirement above the 2.17 baseline
+      # fails the build, naming the version that broke it.
+      - name: glibc version ceiling
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN_DIR: ${{ matrix.bin_dir }}
+          EXE: ${{ matrix.exe }}
+          BASELINE: "2.17"
+        run: |
+          case "$TARGET" in
+            linux-x86_64) ;;
+            *) exit 0 ;;
+          esac
+          fail() { echo "$1" >&2; exit 1; }
+
+          path="target/${BIN_DIR}/${EXE}"
+          [ -x "$path" ] || fail "${path} is missing"
+          command -v readelf >/dev/null 2>&1 \
+            || fail "readelf is missing: the glibc version requirements cannot be read"
+          max="$(readelf -W --version-info --dyn-syms "$path" 2>/dev/null \
+            | grep -o 'GLIBC_[0-9]*\(\.[0-9]*\)\+' | sort -uV | tail -n 1 || true)"
+          [ -n "$max" ] || fail "no glibc version requirement was read from ${path}"
+          # Compare the bare version numbers: GLIBC_2.17 against 2.17 would sort above it
+          # (release run 50033511508), so the GLIBC_ prefix is cut first.
+          need="${max#GLIBC_}"
+          lowest="$(printf '%s\n%s\n' "$need" "$BASELINE" | sort -V | head -n 1)"
+          [ "$lowest" = "$need" ] \
+            || fail "the glibc version requirement ${max} of ${path} is above the ${BASELINE} baseline"
+          echo "the highest glibc version requirement of ${path} is ${max} (baseline ${BASELINE})"
+      # The binary runs in the baseline container (SPEC-20261217-linux-glibc-baseline REQ-3 and
+      # REQ-4): the digest-pinned CentOS 7 image (glibc 2.17) must load and run moai --version,
+      # or the build fails. The container runs the binary; it installs nothing.
+      - name: baseline container run
+        env:
+          TARGET: ${{ matrix.target }}
+          BIN_DIR: ${{ matrix.bin_dir }}
+          EXE: ${{ matrix.exe }}
+          IMAGE: centos:centos7.9.2009@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
+        run: |
+          case "$TARGET" in
+            linux-x86_64) ;;
+            *) exit 0 ;;
+          esac
+          fail() { echo "$1" >&2; exit 1; }
+
+          path="$PWD/target/${BIN_DIR}/${EXE}"
+          [ -x "$path" ] || fail "${path} is missing"
+          # Pull first and quietly: a pull inside `docker run` prints its progress lines on
+          # stderr, which `2>&1` below would take for the first line of the version output.
+          docker pull --quiet "$IMAGE" >/dev/null \
+            || fail "the baseline image ${IMAGE} could not be pulled"
+          out="$(docker run --rm -v "$path:/mnt/moai:ro" "$IMAGE" /mnt/moai --version 2>&1)" \
+            || fail "the binary did not run in the baseline container: ${out}"
+          first="$(printf '%s\n' "$out" | sed -n 1p)"
+          echo "the baseline container printed: ${first}"
+          case "$first" in
+            "moai "*|"moai-cli "*) ;;
+            *) fail "the container run printed '${first}', expected a moai version line" ;;
+          esac
       - name: Binaries, tag and release note agree
         id: verify
         env:
@@ -387,6 +496,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           TARGET: ${{ matrix.target }}
           EXE: ${{ matrix.exe }}
+          BIN_DIR: ${{ matrix.bin_dir }}
         run: |
           fail() { echo "$1" >&2; exit 1; }
 
@@ -396,7 +506,7 @@ jobs:
             "release/v${VERSION}") ;;
             *) fail "the branch ${REF_NAME} does not spell release/v${VERSION}" ;;
           esac
-          path="target/release/${EXE}"
+          path="target/${BIN_DIR}/${EXE}"
           [ -x "$path" ] || fail "${path} is missing"
           out="$("$path" --version)" || fail "${path} --version failed"
           first="$(printf '%s\n' "$out" | sed -n 1p)"
@@ -430,6 +540,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           TARGET: ${{ matrix.target }}
           EXE: ${{ matrix.exe }}
+          BIN_DIR: ${{ matrix.bin_dir }}
         run: |
           fail() { echo "$1" >&2; exit 1; }
 
@@ -441,7 +552,7 @@ jobs:
           esac
           name="moai-adk_${VERSION}_${goos}_${goarch}.${ext}"
           mkdir -p dist-v3/stage
-          cp "target/release/${EXE}" dist-v3/stage/
+          cp "target/${BIN_DIR}/${EXE}" dist-v3/stage/
           cp -R skills agents dist-v3/stage/
           if [ "$ext" = tar.gz ]; then
             tar -C dist-v3/stage -czf "dist-v3/${name}" .
@@ -475,6 +586,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           EXE: ${{ matrix.exe }}
+          BIN_DIR: ${{ matrix.bin_dir }}
         run: |
           fail() {
             echo "$1" >&2
@@ -505,7 +617,7 @@ jobs:
           if [ "$ext" != zip ]; then echo "xz: $(command -v xz || echo none)"; fi
 
           mkdir -p "dist-install/stage/${top}"
-          cp "target/release/${EXE}" "dist-install/stage/${top}/"
+          cp "target/${BIN_DIR}/${EXE}" "dist-install/stage/${top}/"
           cp -R skills agents "dist-install/stage/${top}/"
           if [ "$ext" = zip ]; then
             pwsh -NoProfile -Command "Compress-Archive -Path 'dist-install/stage/${top}' -DestinationPath 'dist-install/${name}'" \

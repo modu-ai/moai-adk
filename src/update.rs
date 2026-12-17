@@ -2214,6 +2214,7 @@ fn user_layer_plan_in(
     // SPEC-20261126-guard-record-repoint REQ-9: one notice while the guard record is stale,
     // read-only and built after every digest, so it changes no digest and no token.
     notices.extend(repoint_notice(&cwd));
+    notices.extend(guard_mode_notice(&cwd));
     // One snapshot: what the agents and the section were rendered from is the staged package.
     if agents.package_digest != staged.digest
         || routing.package_digest != staged.digest
@@ -2361,6 +2362,19 @@ fn repoint_notice(cwd: &Path) -> Option<serde_json::Value> {
             "the guard record names {} but the profile's integration branch is {}: the guard hook is withheld while the record names another branch than the profile. Preview the fix with: moai card guard-repoint",
             stale.record, stale.profile_branch
         ),
+    }))
+}
+
+/// The notice of a declared guard mode that is not the active one in the preview
+/// (SPEC-20261213-integration-guard-modes REQ-17): it names the difference and the command that
+/// applies the declaration. Text only, no part of any digest, and nothing is written.
+fn guard_mode_notice(cwd: &Path) -> Option<serde_json::Value> {
+    let differs = crate::card::guard::mode::pending(cwd)?;
+    Some(json!({
+        "kind": "guard_mode_pending",
+        "part": "guard",
+        "host": "git",
+        "reason": format!("{differs}. Preview the change with: moai card guard-mode"),
     }))
 }
 
@@ -2690,6 +2704,9 @@ pub fn layer_summary(p: &UserLayerPlan) -> String {
     out.push_str(&format!("command names\n  moai: {}\n", p.bin_names.state));
     for left in &p.bin_names.left_in_place {
         out.push_str(&format!("  left in place: {}\n", left.display()));
+    }
+    if let Some(earlier) = &p.bin_names.earlier_link {
+        out.push_str(&earlier.summary());
     }
     out.push_str(&p.hooks.summary());
     out.push_str(&p.keys.summary());
@@ -3205,6 +3222,8 @@ fn update_command_core(
         || routing["state"] == json!("applied")
         || style["state"] == json!("applied")
         || bin_names["state"] == json!("applied")
+        // The earlier command link is repointed in the same step (SPEC-20261214-install-old-bin-link).
+        || bin_names["earlier_link"]["state"] == json!("repointed")
         || matches!(hooks["state"].as_str(), Some("applied" | "partial"));
     // #2872 stage 2: the confirmed cleanup, after the layer; an error is reported beside it.
     let cleanup = cleanup.map(|t| part(run_cleanup(home, &staged, t, PERMISSION)));
@@ -3546,7 +3565,9 @@ pub fn update_command_full(
     let wrote = visible_change(&out);
     let models_saved = models_saved(home);
     let terminal = crate::update_tux::human() && crate::update_tux::can_ask();
-    let opens = model_step_opens(scripted, terminal, wrote, models_saved);
+    // A saved setting does not keep the step shut: every update on a terminal reaches its keep
+    // question (SPEC-20261215-config-models D-4).
+    let opens = model_step_opens(scripted, terminal, wrote, false);
     // The model step stays shut because there is no terminal to ask on (not a scripted run,
     // not the already-saved suppression): tell a Claude Code session what it did not get asked.
     if !scripted && !crate::update_tux::can_ask() && (wrote || !models_saved) {
@@ -3591,6 +3612,7 @@ pub fn visible_change(out: &serde_json::Value) -> bool {
         || state("routing_result") == Some("applied")
         || state("style_result") == Some("applied")
         || state("bin_names_result") == Some("applied")
+        || out["bin_names_result"]["earlier_link"]["state"] == json!("repointed")
         || matches!(state("hooks_result"), Some("applied" | "partial"))
 }
 
@@ -5287,6 +5309,67 @@ mod user_layer_tests {
             names[1].display()
         );
         assert!(text.contains(&expected), "{text}");
+    }
+
+    /// SPEC-20261214-install-old-bin-link AC-8: the summary names the earlier command link under
+    /// `command names`: both versions of a stale one, the reason and the PATH-order guidance of
+    /// a kept one, and nothing for an absent one.
+    #[test]
+    fn the_summary_names_the_earlier_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let pkg = root.join("skills/moai");
+        let agents = root.join(crate::agent_defs::SOURCE_DIR);
+        let mut layer =
+            user_layer_plan(&home, &pkg, &agents, &stage_package(&pkg).unwrap()).unwrap();
+        let link = |state: &'static str, reason: Option<&str>| crate::bin_names::EarlierLink {
+            state,
+            path: PathBuf::from("/home/u/state/bin/moai"),
+            kind: "link",
+            target: Some("/home/u/state/versions/1.0.0/bin/moai".into()),
+            found_version: Some("1.0.0".into()),
+            this_version: "2.0.0".into(),
+            to: PathBuf::from("/home/u/state/versions/2.0.0/bin/moai"),
+            reason: reason.map(String::from),
+        };
+        layer.bin_names.earlier_link = None;
+        assert!(
+            !layer_summary(&layer).contains("earlier link"),
+            "{}",
+            layer_summary(&layer)
+        );
+        layer.bin_names.earlier_link = Some(link("absent", None));
+        assert!(!layer_summary(&layer).contains("earlier link"));
+        layer.bin_names.earlier_link = Some(link("stale", None));
+        let text = layer_summary(&layer);
+        assert!(
+            text.contains(
+                "  earlier link: stale /home/u/state/bin/moai (version 1.0.0 -> 2.0.0)\n"
+            ),
+            "{text}"
+        );
+        layer.bin_names.earlier_link =
+            Some(link("kept", Some("it is a regular file; left as it is")));
+        let text = layer_summary(&layer);
+        assert!(
+            text.contains("  earlier link: kept /home/u/state/bin/moai: it is a regular file; left as it is\n"),
+            "{text}"
+        );
+        // The folder is shown with the platform separator (`state\path` on Windows).
+        let folder = Path::new("/home/u/state").join("path");
+        let guidance = format!(
+            "    if the shell finds it first, put {} first on PATH (this command does not edit PATH)\n",
+            folder.display()
+        );
+        assert!(text.contains(&guidance), "{text}");
+        // A stale link counts as a write; a kept one does not.
+        layer.bin_names.state = "unchanged";
+        layer.bin_names.earlier_link = Some(link("stale", None));
+        assert!(layer.bin_names.writes());
+        layer.bin_names.earlier_link = Some(link("kept", Some("x")));
+        assert!(!layer.bin_names.writes());
     }
 
     /// #2872 stage 2: the terminal summary gets a cleanup block only when the cleanup plan

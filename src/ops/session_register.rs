@@ -1,7 +1,7 @@
 //! `session-register` (#2592 S-C): the lane name registry; the logic is
 //! `moai_cli::lane_registry`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Register this session's lane name
 ///
@@ -36,8 +36,11 @@ pub struct Args {
     /// Read-only (SPEC-20261125-session-names-project-prefix REQ-7, REQ-8): whether the session
     /// name NAME is a lane of this clone's registry, the check a leader runs before it sends a
     /// message. `lane` when the name's `.live` lock is held (`basis` `live_lock`) or its entry has
-    /// a running lease (`registry_lease`); `not_lane` with the reason in every other case. Writes
-    /// nothing and makes no folder; reads the clone of the current folder unless PROJECT is given.
+    /// a running lease (`registry_lease`); `not_lane` with the reason in every other case. A
+    /// `lane` answer also carries `host_session`: `listed` when the host's session folder lists a
+    /// running process of the session the entry records, `absent` (with a one-line `hint`, also
+    /// printed) when it lists none, `unknown` when that cannot be told. Writes nothing and makes
+    /// no folder; reads the clone of the current folder unless PROJECT is given.
     #[arg(long, value_name = "NAME", conflicts_with_all = ["instance", "release", "show", "mode", "name", "liveness_of", "continue_session", "names"])]
     lane_check: Option<String>,
     /// Read-only (REQ-12): print the project name the launcher uses, the leader session name and
@@ -90,6 +93,22 @@ pub struct Args {
 }
 
 pub const OPERATION: &str = "session.register";
+
+/// SPEC-20261215-leader-lookup: `leader` means the launcher's `leader-<project>` while that
+/// entry is held and no literal `leader` entry is.
+fn resolve_name(project: &Path, name: String, now: i64) -> Result<String, String> {
+    if name != "leader" {
+        return Ok(name);
+    }
+    let held = |n: &str| {
+        moai_cli::lane_registry::show(project, n, now).map(|answer| answer["status"] == "held")
+    };
+    if held(&name)? {
+        return Ok(name);
+    }
+    let launched = moai_cli::session::leader_session_name(project);
+    Ok(if held(&launched)? { launched } else { name })
+}
 
 pub fn run(args: Args) -> Result<serde_json::Value, String> {
     let now_text = args.now.unwrap_or_else(moai_cli::audit::utc_now);
@@ -170,11 +189,13 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
     )?;
     if args.show {
         let project = args.project.unwrap_or_else(|| PathBuf::from("."));
+        let name = resolve_name(&project, name, now)?;
         return moai_cli::lane_registry::show(&project, &name, now);
     }
     let project = args
         .project
         .ok_or("PROJECT is required (only --show and --liveness-of may leave it out)")?;
+    let name = resolve_name(&project, name, now)?;
     let instance = args.instance.as_deref();
     match (args.release, instance) {
         (true, Some(i)) => {

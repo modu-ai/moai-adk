@@ -753,3 +753,278 @@ fn a_read_error_is_not_an_absent_name() {
         "a name below a regular file is a read error, not an absent name"
     );
 }
+
+// SPEC-20261214-install-old-bin-link (REQ-9 to REQ-13): the earlier command link
+// `<state home>/bin/moai`. An earlier install made it a link to a version file, and users keep
+// that folder first on PATH, so a link to an older version hides the one that was just installed.
+
+/// The version folder the tested binary runs from, and the one it replaces.
+const THIS_VERSION: &str = "4.2651.0";
+const OLDER_VERSION: &str = "4.2650.1";
+
+/// A temporary HOME whose state folder holds `versions/<THIS_VERSION>/bin/moai`, a regular copy
+/// of this build (the installed shape), and the package a full `update` needs. Returns
+/// `(guard, home, state, moai)`.
+fn earlier_world() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+    let d = TempDir::new().unwrap();
+    let home = fs::canonicalize(d.path()).unwrap();
+    let state = moai_cli::home_root::path(&home);
+    let bin = state.join("versions").join(THIS_VERSION).join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let moai = bin.join("moai");
+    common::copy_executable(Path::new(MOAI), &moai);
+    put_package(bin.parent().unwrap());
+    (d, home, state, moai)
+}
+
+/// A version folder `version` with a file `bin/moai` of the given text; returns that file.
+fn old_version_file(state: &Path, version: &str, text: &str) -> PathBuf {
+    let file = state.join("versions").join(version).join("bin/moai");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+    file
+}
+
+/// The earlier command link `<state home>/bin/moai`, made to lead to `target`.
+fn earlier_link_to(state: &Path, target: &Path) -> PathBuf {
+    let link = state.join("bin/moai");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(target, &link).unwrap();
+    link
+}
+
+/// The earlier-link entry of the plan for `moai`.
+fn earlier_of(moai: &Path, home: &Path) -> Value {
+    plan(moai, home)["earlier_link"].clone()
+}
+
+#[test]
+fn the_earlier_link_plan_reports_stale_current_kept_and_absent() {
+    // absent: no name, no folder, and the plan makes none.
+    let (_d, home, state, moai) = earlier_world();
+    let e = earlier_of(&moai, &home);
+    assert_eq!(e["state"], json!("absent"), "{e}");
+    assert_eq!(e["kind"], json!("none"), "{e}");
+    assert!(
+        !exists_by_lstat(&state.join("bin")),
+        "the plan made a folder"
+    );
+
+    // stale: a link to an older MoAI version names both versions and counts as a write.
+    let (_d, home, state, moai) = earlier_world();
+    let old = old_version_file(&state, OLDER_VERSION, "old moai\n");
+    let link = earlier_link_to(&state, &old);
+    let before = snapshot(&state.join("bin"));
+    let p = plan(&moai, &home);
+    let e = &p["earlier_link"];
+    assert_eq!(e["state"], json!("stale"), "{e}");
+    assert_eq!(e["kind"], json!("link"), "{e}");
+    assert_eq!(e["found_version"], json!(OLDER_VERSION), "{e}");
+    assert_eq!(e["this_version"], json!(THIS_VERSION), "{e}");
+    assert_eq!(e["path"], json!(link.to_string_lossy()), "{e}");
+    assert_eq!(e["target"], json!(old.to_string_lossy()), "{e}");
+    assert_eq!(
+        e["to"],
+        json!(moai.to_string_lossy()),
+        "the link is repointed to this build's bin/moai: {e}"
+    );
+    assert_eq!(p["state"], json!("unchanged"), "{p}");
+    assert_eq!(snapshot(&state.join("bin")), before, "the plan wrote");
+
+    // The digest follows the link: another target is another plan.
+    let other = old_version_file(&state, "4.2649.0", "older moai\n");
+    fs::remove_file(&link).unwrap();
+    earlier_link_to(&state, &other);
+    assert_ne!(plan(&moai, &home)["plan_digest"], p["plan_digest"]);
+
+    // current: a link to this build's own file is no work.
+    let (_d, home, state, moai) = earlier_world();
+    earlier_link_to(&state, &moai);
+    let e = earlier_of(&moai, &home);
+    assert_eq!(e["state"], json!("current"), "{e}");
+
+    // kept: a newer version, a version this build cannot read, a file, a folder and a link
+    // outside the version folders are left as they are, each with its reason.
+    type Setup = fn(&Path) -> PathBuf;
+    let cases: [(&str, Setup); 5] = [
+        ("newer version", |s| {
+            let f = old_version_file(s, "4.2652.0", "newer moai\n");
+            earlier_link_to(s, &f)
+        }),
+        ("unreadable version", |s| {
+            let f = old_version_file(s, "nightly", "other moai\n");
+            earlier_link_to(s, &f)
+        }),
+        ("regular file", |s| {
+            let p = s.join("bin/moai");
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "user moai\n").unwrap();
+            p
+        }),
+        ("folder", |s| {
+            let p = s.join("bin/moai");
+            fs::create_dir_all(&p).unwrap();
+            p
+        }),
+        ("link outside the version folders", |s| {
+            let outside = s.join("elsewhere");
+            fs::create_dir_all(&outside).unwrap();
+            fs::write(outside.join("moai"), "go moai\n").unwrap();
+            earlier_link_to(s, &outside.join("moai"))
+        }),
+    ];
+    for (label, setup) in cases {
+        let (_d, home, state, moai) = earlier_world();
+        setup(&state);
+        let before = snapshot(&state.join("bin"));
+        let p = plan(&moai, &home);
+        let e = &p["earlier_link"];
+        assert_eq!(e["state"], json!("kept"), "{label}: {e}");
+        assert!(
+            e["reason"]
+                .as_str()
+                .is_some_and(|r| r.contains("left as it is")),
+            "{label}: {e}"
+        );
+        assert_eq!(
+            snapshot(&state.join("bin")),
+            before,
+            "{label}: the plan wrote"
+        );
+    }
+}
+
+#[test]
+fn apply_repoints_a_stale_earlier_link_and_refuses_a_changed_one() {
+    // A stale link is repointed under a temporary name; nothing else is touched.
+    let (_d, home, state, moai) = earlier_world();
+    let old = old_version_file(&state, OLDER_VERSION, "old moai\n");
+    let link = earlier_link_to(&state, &old);
+    let p = plan(&moai, &home);
+    let digest = p["plan_digest"].as_str().unwrap().to_string();
+    let v = apply(&moai, &home, &digest, "perm");
+    assert_eq!(v["ok"], json!(true), "{v}");
+    let r = &v["result"];
+    assert_eq!(r["earlier_link"]["state"], json!("repointed"), "{r}");
+    assert_eq!(r["written"], json!([link.to_string_lossy()]), "{r}");
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        moai,
+        "the link was not repointed"
+    );
+    assert_eq!(
+        fs::read(&old).unwrap(),
+        b"old moai\n",
+        "the old version file changed"
+    );
+    let left: Vec<String> = snapshot(&state.join("bin"))
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(left, ["moai"], "a temporary link was left behind");
+    assert!(
+        version_line(&link).contains("(rust)"),
+        "the link does not run"
+    );
+
+    // A second plan is `current` and its apply writes nothing.
+    let e = earlier_of(&moai, &home);
+    assert_eq!(e["state"], json!("current"), "{e}");
+    let before = snapshot(&state.join("bin"));
+    let digest = plan(&moai, &home)["plan_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let v = apply(&moai, &home, &digest, "perm");
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert!(v["result"]["earlier_link"].is_null(), "{v}");
+    assert_eq!(snapshot(&state.join("bin")), before);
+
+    // A link that changed after the preview is refused and stays as it is.
+    let (_d, home, state, moai) = earlier_world();
+    let old = old_version_file(&state, OLDER_VERSION, "old moai\n");
+    let link = earlier_link_to(&state, &old);
+    let digest = plan(&moai, &home)["plan_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = old_version_file(&state, "4.2649.0", "older moai\n");
+    fs::remove_file(&link).unwrap();
+    earlier_link_to(&state, &other);
+    let v = apply(&moai, &home, &digest, "perm");
+    assert_eq!(v["ok"], json!(false), "{v}");
+    assert_eq!(
+        fs::read_link(&link).unwrap(),
+        other,
+        "a refused apply wrote"
+    );
+
+    // A kept entry is never written, whatever the digest says.
+    let (_d, home, state, moai) = earlier_world();
+    let file = state.join("bin/moai");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "user moai\n").unwrap();
+    let digest = plan(&moai, &home)["plan_digest"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let v = apply(&moai, &home, &digest, "perm");
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert!(v["result"]["earlier_link"].is_null(), "{v}");
+    assert_eq!(fs::read(&file).unwrap(), b"user moai\n");
+}
+
+#[test]
+fn update_repoints_a_stale_earlier_link_and_leaves_a_kept_one() {
+    // A stale link is a write of the preview and is repointed by the confirm.
+    let (_d, home, state, moai) = earlier_world();
+    let old = old_version_file(&state, OLDER_VERSION, "old moai\n");
+    let link = earlier_link_to(&state, &old);
+    let v = update(&moai, &home, &["--json"]);
+    let r = &v["result"];
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(r["mode"], json!("preview"), "{v}");
+    assert_eq!(
+        r["bin_names"]["earlier_link"]["state"],
+        json!("stale"),
+        "{}",
+        r["bin_names"]
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), old, "the preview wrote");
+    let digest = r["plan_digest"].as_str().unwrap().to_string();
+    let v = update(&moai, &home, &["--confirm", &digest]);
+    let r = &v["result"];
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert_eq!(r["mode"], json!("applied"), "{v}");
+    assert_eq!(
+        r["bin_names_result"]["earlier_link"]["state"],
+        json!("repointed"),
+        "{}",
+        r["bin_names_result"]
+    );
+    assert_eq!(fs::read_link(&link).unwrap(), moai);
+    assert_eq!(fs::read(&old).unwrap(), b"old moai\n");
+
+    // A regular file there is previewed as kept and is not touched by the confirm.
+    let (_d, home, state, moai) = earlier_world();
+    let file = state.join("bin/moai");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "user moai\n").unwrap();
+    let v = update(&moai, &home, &["--json"]);
+    let r = &v["result"];
+    assert_eq!(
+        r["bin_names"]["earlier_link"]["state"],
+        json!("kept"),
+        "{}",
+        r["bin_names"]
+    );
+    let digest = r["plan_digest"].as_str().unwrap().to_string();
+    let v = update(&moai, &home, &["--confirm", &digest]);
+    assert_eq!(v["ok"], json!(true), "{v}");
+    assert!(
+        v["result"]["bin_names_result"]["earlier_link"].is_null(),
+        "{}",
+        v["result"]["bin_names_result"]
+    );
+    assert_eq!(fs::read(&file).unwrap(), b"user moai\n");
+}

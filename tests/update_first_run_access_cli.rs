@@ -56,8 +56,9 @@ fn role_access(path: &Path) -> Option<Value> {
 fn a_yes_saves_the_permission_mode_the_person_picked() {
     for (answer, want) in [("\n", "auto"), ("2\n", "full")] {
         let h = home(true);
-        // Tool, model, effort, the permission answer, then the save answer.
-        let (result, out) = run_stage(&h.path, &format!("\n\n\n{answer}y\n"));
+        // Tool, model and effort of the leader and of the agent, the permission answer, then the
+        // save answer.
+        let (result, out) = run_stage(&h.path, &format!("\n\n\n\n\n{answer}y\n"));
         assert_eq!(result["state"], json!("applied"), "{result}");
         assert_eq!(result["access"], json!(want), "{result}");
         assert!(out.contains(QUESTION), "{out}");
@@ -70,7 +71,9 @@ fn a_yes_saves_the_permission_mode_the_person_picked() {
         let path = settings_path(&h.path);
         assert_eq!(role_access(&path), Some(json!(want)));
         let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert!(saved["launcher"]["models"]["claude"]["model"].is_string());
+        for role in ["leader", "agent"] {
+            assert!(saved["launcher"]["models"]["claude"][role]["model"].is_string());
+        }
     }
 }
 
@@ -78,7 +81,7 @@ fn a_yes_saves_the_permission_mode_the_person_picked() {
 #[test]
 fn the_receipt_reverts_the_saved_permission_mode() {
     let h = home(true);
-    let (result, _) = run_stage(&h.path, "\n\n\n\ny\n");
+    let (result, _) = run_stage(&h.path, "\n\n\n\n\n\ny\n");
     assert_eq!(result["state"], json!("applied"), "{result}");
     let receipt = result["receipt"].as_str().unwrap().to_string();
     let path = settings_path(&h.path);
@@ -89,7 +92,7 @@ fn the_receipt_reverts_the_saved_permission_mode() {
     // A saved file is put back byte for byte.
     let body = r#"{"keep":1,"launcher":{"advisor":"x"}}"#;
     write_settings(&h.path, body);
-    let (result, _) = run_stage(&h.path, "\n\n\n2\ny\n");
+    let (result, _) = run_stage(&h.path, "\n\n\n\n\n2\ny\n");
     assert_eq!(result["state"], json!("applied"), "{result}");
     assert_eq!(role_access(&path), Some(json!("full")));
     revert(&h.path, result["receipt"].as_str().unwrap(), PERMISSION).unwrap();
@@ -101,14 +104,14 @@ fn the_receipt_reverts_the_saved_permission_mode() {
 #[test]
 fn a_no_and_an_unusable_file_leave_the_settings_as_they_are() {
     let h = home(true);
-    let (result, _) = run_stage(&h.path, "\n\n\n2\nn\n");
+    let (result, _) = run_stage(&h.path, "\n\n\n\n\n2\nn\n");
     assert_eq!(result["state"], json!("declined"), "{result}");
     assert!(!settings_path(&h.path).exists());
 
     let h = home(true);
     let body = "SECRET-MARKER: [not json";
     let path = write_settings(&h.path, body);
-    let (result, out) = run_stage(&h.path, "\n\n\n\ny\n");
+    let (result, out) = run_stage(&h.path, "\n\n\n\n\n\ny\n");
     assert_eq!(result["state"], json!("error"), "{result}");
     assert!(!result.to_string().contains("SECRET-MARKER"), "{result}");
     assert!(!out.contains("SECRET-MARKER"), "{out}");
@@ -123,7 +126,7 @@ fn a_saved_value_is_never_asked_again_or_replaced() {
         let h = home(true);
         let body = format!(r#"{{"launcher":{{"role_access":"{saved}"}}}}"#);
         write_settings(&h.path, &body);
-        let (result, out) = run_stage(&h.path, "\n\n\ny\n");
+        let (result, out) = run_stage(&h.path, "\n\n\n\n\ny\n");
         assert_eq!(result["state"], json!("applied"), "{saved}: {result}");
         assert!(!out.contains(QUESTION), "{saved}: {out}");
         assert_eq!(role_access(&settings_path(&h.path)), Some(json!(saved)));
@@ -135,8 +138,9 @@ fn a_saved_value_is_never_asked_again_or_replaced() {
 #[test]
 fn no_claude_no_permission_question() {
     let h = home(false);
-    // Tool pick: glm only; its model and effort; an empty key line skips the key.
-    let (result, out) = run_stage(&h.path, "2\n\n\n\nn\n");
+    // Tool pick: glm only; its leader and agent model and effort; an empty key line skips the
+    // key.
+    let (result, out) = run_stage(&h.path, "2\n\n\n\n\n\nn\n");
     assert!(!out.contains(QUESTION), "{out}");
     assert_ne!(result["state"], json!("error"), "{result}");
     assert!(result["access"].is_null(), "{result}");

@@ -235,6 +235,114 @@ pub fn render(rec: &ClaimRecord, receipts: &[Receipt], input: &RenderInput) -> R
     }))
 }
 
+/// The release pull request's render input: no claim record — the facts come from the release
+/// procedure (SPEC-20261216-release-procedure-cleanup REQ-4).
+pub struct ReleaseRenderInput<'a> {
+    pub base_branch: &'a str,
+    pub base_sha: &'a str,
+    pub candidate_sha: &'a str,
+    pub release_branch: &'a str,
+    /// The tier the body declares for the audit gate: the `audit-tier:` line among the first
+    /// ten lines, parsed by `gate::parse_body_tier`.
+    pub audit_tier: u8,
+    /// `(name, exit)` per check of the release run.
+    pub checks: &'a [(String, String)],
+    pub not_run: &'a [String],
+    pub review_link: Option<&'a str>,
+    /// The operation marker comment, e.g. `<!-- moai-op pr_create:<id>:<task>:<epoch> -->`.
+    pub marker: &'a str,
+}
+
+/// SPEC-20261216-release-procedure-cleanup REQ-4 and REQ-7: the release pull request body,
+/// rendered from the release facts alone — no claim record. The first line is the
+/// `audit-tier:` line the audit gate parses (`gate::parse_body_tier` reads a body's first ten
+/// lines), so a render that lost it cannot leave the gate undecided.
+pub fn render_release(input: &ReleaseRenderInput<'_>) -> Result<Value> {
+    for (name, sha) in [
+        ("base_sha", input.base_sha),
+        ("candidate_sha", input.candidate_sha),
+    ] {
+        if !is_sha(sha) {
+            return Err(format!("invalid {name}: must be 40 lowercase hex"));
+        }
+    }
+    if input.audit_tier > 2 {
+        return Err(format!(
+            "invalid audit-tier {}: 0, 1 or 2",
+            input.audit_tier
+        ));
+    }
+    let check_rows = if input.checks.is_empty() {
+        "| (검사 없음) | not_run | 릴리스 실행의 검사 줄이 입력되지 않았다 |".to_string()
+    } else {
+        input
+            .checks
+            .iter()
+            .map(|(name, exit)| format!("| {} | {} |", cell(name), cell(exit)))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let not_run_lines = if input.not_run.is_empty() {
+        "- not_run: 없음".to_string()
+    } else {
+        input
+            .not_run
+            .iter()
+            .map(|s| format!("- not_run: {s}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let review = input
+        .review_link
+        .unwrap_or("<대기: 독립 review 판정 뒤 채운다>");
+    let body = format!(
+        "audit-tier: {tier}\n\n\
+## 릴리스 pull request 대상\n\n\
+- release branch: `{branch}` @ `{head}` (exact SHA, 독립 review가 본 SHA와 같아야 한다)\n\
+- base: `{base_branch}` @ `{base}`\n\n\
+## 실행한 검사와 exit\n\n\
+| 검사 | exit |\n\
+| --- | --- |\n\
+{checks}\n\n\
+## 독립 review\n\n\
+- 판정: <대기> · 본 SHA: `{head}`\n\
+- 판정 링크: {review}\n\n\
+## not_run / blocked\n\n\
+{not_run}\n\n\
+{marker}\n",
+        tier = input.audit_tier,
+        branch = input.release_branch,
+        head = input.candidate_sha,
+        base_branch = input.base_branch,
+        base = input.base_sha,
+        checks = check_rows,
+        not_run = not_run_lines,
+        marker = input.marker,
+    );
+    // REQ-7: the gate reads the tier and the candidate from this body; a render that lost
+    // either would be judged on nothing.
+    if !body.contains(&format!("audit-tier: {}", input.audit_tier)) {
+        return Err("conflict in PR body: the rendered body lacks its audit-tier line".into());
+    }
+    if !body.contains(input.candidate_sha) {
+        return Err(
+            "conflict in PR body: the rendered body does not name the candidate SHA".into(),
+        );
+    }
+    let found = closing_keywords(&body);
+    if !found.is_empty() {
+        return Err(format!(
+            "conflict in PR body: closing keyword {} would be rendered; nothing written",
+            found.join(", ")
+        ));
+    }
+    Ok(json!({
+        "body": body,
+        "body_digest": digest(body.as_bytes()),
+        "closing_keywords": 0,
+    }))
+}
+
 /// The intent payload: what is being created, not the body text, so a re-render after a
 /// new commit is the same intent (06-B rejects a different payload under one key).
 fn intent_payload(rec: &ClaimRecord, base_branch: &str, pr_seq: u32) -> Vec<u8> {

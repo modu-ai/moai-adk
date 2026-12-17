@@ -31,6 +31,8 @@ enum Action {
     /// and revision 1 from the template built into this binary (`--minimal`: Intent,
     /// Requirements, Acceptance, Scope and Plan; otherwise also Non-goals, Risks and Decisions).
     /// Refused when that folder exists. Writes nothing else and prints the file's path.
+    ///
+    /// Examples:{n}  moai spec new login-fix --title fix-login --minimal --project .
     New {
         /// Lowercase letters and digits in words joined by `-`, at most 48 characters.
         slug: String,
@@ -60,6 +62,8 @@ enum Action {
     /// `approval_digest`. A new approval also covers the lines of the `## Decisions` section, so
     /// changing one needs a new approval, while `## Risks` and other uncovered parts need none.
     /// Records of the earlier digests keep their earlier coverage.
+    ///
+    /// Examples:{n}  moai spec check --all --project .
     Check {
         /// The SPEC id.
         #[arg(conflicts_with = "all", required_unless_present = "all")]
@@ -78,6 +82,8 @@ enum Action {
     ///
     /// Reads only. One row per SPEC folder, in name order: id, status, title, parent and the
     /// number of errors and warnings. A project without SPECs answers an empty list.
+    ///
+    /// Examples:{n}  moai spec list --project .
     List {
         /// The project folder.
         #[arg(long, default_value = ".")]
@@ -97,6 +103,8 @@ enum Action {
     /// the SPEC (`moai card spec`); they are personal and never written to the SPEC. Without a
     /// project profile or a ledger the list is empty and `ledger` says why; the SPEC is shown
     /// all the same.
+    ///
+    /// Examples:{n}  moai spec show SPEC-20261117-login-fix --project .
     Show {
         /// The SPEC id.
         id: String,
@@ -121,6 +129,8 @@ enum Action {
     /// user's own configuration, so the repository's hooks (`post-checkout`, `pre-push`) and
     /// `core.fsmonitor` run even without `--push`; git never asks for a password, but ssh may
     /// still ask for a key passphrase on the terminal.
+    ///
+    /// Examples:{n}  moai spec take SPEC-20261117-login-fix --card C-12 --project .
     Take {
         /// The SPEC id.
         id: String,
@@ -157,6 +167,8 @@ enum Action {
     /// as `card done` checks it; an ended lease is no refusal), and the status line becomes `completed`;
     /// nothing else in the file changes. Every refusal changes nothing. Commits and pushes
     /// nothing: the commit command is printed.
+    ///
+    /// Examples:{n}  moai spec close SPEC-20261117-login-fix --project .
     Close {
         /// The SPEC id.
         id: String,
@@ -181,15 +193,26 @@ enum Action {
     ///
     /// Records the user's approval of one SPEC in one invocation (SPEC-20261210-spec-approve).
     /// Without `--apply` the calling session must be the registered leader (`session-register
-    /// --mode leader`); the command then recomputes the SPEC's `approval_digest` from the file
-    /// as of `--head`, compares it with `--digest`, and on a match appends one row to the
-    /// user-decisions log and writes the `USER-DECISION` note on `--card`; the answer carries
-    /// the approval block text and the `--apply` command that inserts it. A digest mismatch,
-    /// a non-leader session or a missing `--decision` refuses and writes nothing; the gate runs
-    /// first, so a non-leader learns nothing about the digest state. With `--apply` the approval
+    /// --mode leader`). Only in a project that has never had a leader does the session that holds
+    /// `--card` record instead: take the card with `card take`, link the SPEC with `card spec`,
+    /// and run from the clone of the reservation's worktree; the note, the log row and the answer
+    /// (`recorded_by`) say so. A project has had a leader when the clone's session registry holds
+    /// a leader entry (live or ended) or a leader lock file (held or not), when a leader
+    /// registration left its mark in the project's ledger folder under HOME (every clone shares
+    /// it, and a release keeps it), or when the card ledger holds an event or a note signed with
+    /// a leader's name. No leader running now is not enough.
+    ///
+    /// The command then recomputes the SPEC's `approval_digest` from the file as of `--head`,
+    /// compares it with `--digest`, and on a match appends one row to the user-decisions log
+    /// and writes the `USER-DECISION` note on `--card`; the answer carries the approval block
+    /// text and the `--apply` command that inserts it. A digest mismatch, a refused session or
+    /// a missing `--decision` refuses and writes nothing; the gate runs first, so a refused
+    /// session learns nothing about the digest state. With `--apply` the approval
     /// note is found through the card (the one given, else every card that names the SPEC), the
     /// working tree's digest is compared with the recorded one, and the approval block is
     /// inserted into the SPEC's frontmatter; a second apply changes nothing.
+    ///
+    /// Examples:{n}  moai spec approve SPEC-20261117-login-fix --apply{n}  moai spec approve SPEC-20261117-login-fix --card C-12 --head <head> --digest <digest> --decision <quote>
     Approve {
         /// The SPEC id.
         id: String,
@@ -209,6 +232,15 @@ enum Action {
         #[arg(long)]
         apply: bool,
         /// The user-decisions log the approval row is appended to, relative to the project root.
+        ///
+        /// A log that is neither tracked at HEAD nor on disk is created, with its folders and
+        /// this table header:
+        ///
+        /// | Time (KST) | Subject | Decision | Card | Note |
+        ///
+        /// Plain commits that change only this file keep `--head` valid; a merge commit, or a
+        /// log in the project state folder, does not. A new or untracked log under `.git` or
+        /// `.claude` is refused.
         #[arg(long, default_value = "docs/decisions-2026-11-08.md")]
         log: PathBuf,
         /// The project folder.

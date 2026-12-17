@@ -14,7 +14,7 @@ A chain is the order in which the parent session uses agents for one kind of req
 | Set up a project | PROJECT | none | internal/interview, internal/questions |
 | Update documents and the work card after a merge | SYNC | moai-docs | internal/decide |
 | Work through the cards | AGENT | moai-plan, moai-impl, moai-docs | internal/git-safety, flows/next-flow |
-| Coordinate the lanes | LEADER | none | flows/next-flow |
+| Coordinate the lanes | LEADER | none | flows/next-flow, internal/leader-io |
 | A test fails once and passes on a rerun of the same head (flaky) | RUN | none | internal/check-rules |
 | Repair after a FAIL verdict | RUN, SYNC, AUDIT | moai-impl, moai-docs, moai-audit | audit |
 

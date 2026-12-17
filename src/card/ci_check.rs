@@ -27,6 +27,7 @@
 
 use super::input;
 use super::ready_receipt::write_summary;
+use super::run_record;
 use crate::forge::policy::Clock;
 use crate::forge::transport::{GhTransport, HttpRequest, Transport};
 use crate::ledger::{self, LedgerError};
@@ -180,6 +181,18 @@ pub(super) enum Stop {
     TimedOut { why: String },
     /// GitHub could not be asked (REQ-5).
     Unreachable { why: String },
+}
+
+impl Stop {
+    /// The word a run record closes with.
+    pub(super) fn word(&self) -> &'static str {
+        match self {
+            Stop::Completed { .. } => "completed",
+            Stop::NoRun { .. } => "no_run",
+            Stop::TimedOut { .. } => "timed_out",
+            Stop::Unreachable { .. } => "unreachable",
+        }
+    }
 }
 
 /// Polls the run list of `head` until a matching run ends, the startup window passes without
@@ -944,6 +957,7 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
     if !req.os.is_empty() {
         return super::ci_check_os::run(
             project,
+            home,
             req,
             super::ci_check_os::Range {
                 card: &card,
@@ -1025,8 +1039,24 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
     };
     let gh_bin = transport.bin.clone();
     let clock = crate::forge::policy::SystemClock;
+    // The run record (SPEC-20261215-lane-status-line REQ-6): a failed write changes nothing
+    // below (REQ-7).
+    let record = std::cell::RefCell::new(run_record::Writer::open(
+        project,
+        Some(home),
+        run_record::CI_CHECK,
+        std::slice::from_ref(&card),
+        &head,
+        clock.now(),
+    ));
+    let tracked = run_record::Tracked {
+        inner: &transport,
+        writer: &record,
+        clock: &clock,
+        workflow: (WORKFLOW_NAME, WORKFLOW_FILE),
+    };
     let stop = wait_for_run(
-        &transport,
+        &tracked,
         &clock,
         &owner,
         &repo,
@@ -1034,6 +1064,7 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
         clock.now(),
         timeout_secs,
     );
+    record.borrow_mut().close(stop.word(), clock.now());
     let out = receipt_dir(project, &head);
     match stop {
         Stop::Completed { run, conclusion } => {

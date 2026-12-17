@@ -344,18 +344,12 @@ fn apply_chosen(
             chosen.len()
         )
     })?;
-    let tracked_moved = chosen.iter().filter(|c| c.tracked).count();
     Ok(json!({
         "state": "committed",
         "receipt": stamp,
         "backup": area,
         "plan_digest": digest,
         "moved": chosen.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
-        "tracked_moved": tracked_moved,
-        "warning": (tracked_moved > 0).then(|| format!(
-            "{tracked_moved} of the moved files are tracked by git; a checkout brings them back \
-             unless the deletions are committed"
-        )),
         "revert": {"argv": [
             "moai", "go-residue-revert", root.to_string_lossy(), "--receipt", stamp,
             "--permission-reference", crate::project_update::PERMISSION_PLACEHOLDER,

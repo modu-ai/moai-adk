@@ -19,9 +19,10 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use tempfile::TempDir;
 
 mod common;
@@ -171,6 +172,10 @@ impl Fixture {
     }
 
     fn run_wrapper(&self) -> (i32, Vec<u8>, Vec<u8>) {
+        self.run_wrapper_with_stdin(STDIN)
+    }
+
+    fn run_wrapper_with_stdin(&self, stdin: &[u8]) -> (i32, Vec<u8>, Vec<u8>) {
         let mut child = Command::new(wrapper())
             .clean_env()
             .env("HOME", &self.home)
@@ -182,12 +187,20 @@ impl Fixture {
             .stderr(Stdio::piped())
             .spawn()
             .expect("the wrapper runs");
-        child
+        if let Err(err) = child
             .stdin
             .as_mut()
             .expect("stdin is piped")
-            .write_all(STDIN)
-            .expect("stdin written");
+            .write_all(stdin)
+        {
+            // Only a broken pipe asks whether the wrapper ended: any other write error
+            // fails at once, without a wait.
+            let ended =
+                err.kind() == io::ErrorKind::BrokenPipe && wrapper_ends_within_grace(&mut child);
+            if !stdin_write_error_tolerated(&err, ended) {
+                panic!("stdin written: {err:?}");
+            }
+        }
         let out = child.wait_with_output().expect("the wrapper exits");
         (out.status.code().unwrap_or(-1), out.stdout, out.stderr)
     }
@@ -229,6 +242,58 @@ impl Fixture {
     fn path_append(&mut self, extra: &str) {
         self.path_value.push_str(extra);
     }
+}
+
+// ---- the stdin write ------------------------------------------------------------------------
+
+/// Whether a stdin write error is the benign race with a wrapper that ends without
+/// reading its stdin: a broken pipe is benign only once the wrapper has ended (every
+/// silent-exit path of the wrapper skips stdin). A broken pipe while it still runs, and
+/// every other write error, is a real failure - the same case `src/forge/transport.rs`
+/// tolerates when `gh` exits before reading the body it rejects.
+fn stdin_write_error_tolerated(err: &io::Error, wrapper_ended: bool) -> bool {
+    err.kind() == io::ErrorKind::BrokenPipe && wrapper_ended
+}
+
+/// Whether the wrapper ends within a short grace. The kernel closes a wrapper's stdin
+/// before `try_wait` answers (the fd close happens inside the exit, before the child
+/// turns waitable), so a broken pipe can arrive while the wrapper is still counted as
+/// running. A wrapper that still runs after the grace closed its stdin while alive,
+/// which this suite treats as a real failure; the exiting thread always finishes its
+/// exit within a scheduler quantum, so 100 ms is far beyond the race.
+fn wrapper_ends_within_grace(child: &mut Child) -> bool {
+    for _ in 0..100 {
+        if child.try_wait().expect("the wrapper state").is_some() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    false
+}
+
+// The tolerated branch is exactly the race this suite can hit: a broken pipe after the
+// wrapper has ended without reading stdin. A broken pipe while it still runs, and any
+// other write error, stays a failure.
+#[test]
+fn only_a_broken_pipe_after_the_wrapper_ended_is_tolerated() {
+    let broken_pipe = io::Error::from(io::ErrorKind::BrokenPipe);
+    let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+    assert!(
+        stdin_write_error_tolerated(&broken_pipe, true),
+        "the race this suite hits: the wrapper ended without reading stdin"
+    );
+    assert!(
+        !stdin_write_error_tolerated(&broken_pipe, false),
+        "a broken pipe while the wrapper still runs is a real failure"
+    );
+    assert!(
+        !stdin_write_error_tolerated(&denied, true),
+        "any other write error is a real failure"
+    );
+    assert!(
+        !stdin_write_error_tolerated(&denied, false),
+        "any other write error is a real failure"
+    );
 }
 
 // ---- the lookup chain -----------------------------------------------------------------------
@@ -352,6 +417,23 @@ fn directories_at_both_paths_exit_0_silently() {
 fn nothing_installed_exits_0_silently_and_never_uses_path() {
     let f = fixture();
     let (code, out, err) = f.run_wrapper();
+    assert_eq!(
+        (code, out.as_slice(), err.as_slice()),
+        (0, b"".as_slice(), b"".as_slice())
+    );
+    assert!(f.calls().is_empty());
+}
+
+// The silent exits never read stdin (the script only hands stdin through to an exec'd
+// process), so the write can race the wrapper's end and meet a broken pipe - the flake
+// the Linux release CI hit. A payload larger than every pipe buffer (16 KiB on macOS,
+// 64 KiB on Linux) pins the race: the write must wait on a reader, and the wrapper
+// never becomes one.
+#[test]
+fn a_big_stdin_write_survives_a_wrapper_that_ends_without_reading_it() {
+    let f = fixture();
+    let big = vec![b'x'; 128 * 1024];
+    let (code, out, err) = f.run_wrapper_with_stdin(&big);
     assert_eq!(
         (code, out.as_slice(), err.as_slice()),
         (0, b"".as_slice(), b"".as_slice())

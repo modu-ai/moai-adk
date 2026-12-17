@@ -95,10 +95,11 @@ const VERDICT_OWN: &str = "The auditor records the verdict with `moai card verdi
 const BATCH: &str = "Use `moai card land-batch C-n=<head> ... --by leader` for 2 to 8 audited heads, which runs the wide check once on their join, and `moai card land` alone only for one head with a risk or an exception.";
 /// C-964: the landing is the ledger event `card land` writes, not a message to the lane.
 const LANDED: &str = "the `card.landed` event wakes the author's `card wait --as author`";
-/// SPEC-20261125-land-sync-merge REQ-8: a branch that is not a card head enters only through
+/// SPEC-20261125-land-sync-merge REQ-8: a local branch that is not a card head enters only through
 /// `moai card land-sync`, and the sentence names its gates and refusal codes and says that the
-/// answer tells whether the branch moved.
-const LAND_SYNC: &str = "A branch that is no card head (such as `main`) enters only through `moai card land-sync <branch> --spec <SPEC-ID> --by leader`, for a branch `work_flow.sync_sources` lists and an approved SPEC; it refuses `conflicts`, `check_failed`, `not_full_pass`, `stale_base` and `drift`, and its answer says whether the branch moved.";
+/// answer tells whether the branch moved. The remote `main` of a release enters through
+/// `moai card release-finish` instead (SPEC-20261214-release-finish-command D-11).
+const LAND_SYNC: &str = "A local branch that is no card head enters only through `moai card land-sync <branch> --spec <SPEC-ID> --by leader`, for a branch `work_flow.sync_sources` lists and an approved SPEC; it refuses `conflicts`, `check_failed`, `not_full_pass`, `stale_base` and `drift`, and its answer says whether the branch moved.";
 /// REQ-7: the audit goes to a session that wrote none of the change.
 const AUDIT: &str = "Send the audit of a head to a session that wrote none of the change (the AUDIT route); the author of a change never audits it.";
 /// REQ-7: landing after a `PASS` for the exact head, by the leader.
@@ -496,10 +497,51 @@ fn ended_holders_reference_closes_a_release_criterion_only_with_a_green_release_
     ended_has("A criterion that waits for a release is closed only with the id of a green release run whose head contains the card's landed head (`git merge-base --is-ancestor <landed head> <run head>` exits 0).");
 }
 
+/// SPEC-20261215-card-triage AC-7 (REQ-13, REQ-14): the first round of a day runs `card triage`,
+/// the user is asked once and only the picks are acted on; a failed or unread part is reported.
+#[test]
+fn the_round_step_triages_once_a_day_and_acts_only_on_picks() {
+    let t = raw(LEADER);
+    let line = t
+        .lines()
+        .find(|l| l.starts_with("2. **round**"))
+        .expect("the round step");
+    for needle in [
+        "Once a day, in its first round, run `moai card triage`, ask the user once about the whole list, and act only on the picks.",
+        "What fails or stays unread is reported, never acted on.",
+    ] {
+        assert!(line.contains(needle), "the round step lacks {needle}");
+    }
+}
+
 #[test]
 fn end_workflow_stays_within_its_byte_budget() {
     // C-712 raised the budget from 10240: the message-route paragraph it added to leader.md
     // put the file over the old cap.
     let n = raw(LEADER).len();
     assert!(n <= 10880, "{LEADER} is {n} bytes, over 10880");
+}
+
+/// SPEC-20261213-leader-round-health REQ-11: the round step handles every attention item by its
+/// `answered_at` and ends the round with one signal line per kind.
+#[test]
+fn the_round_step_handles_the_health_signals() {
+    let t = raw(LEADER);
+    let line = t
+        .lines()
+        .find(|l| l.starts_with("2. **round**"))
+        .expect("the round step");
+    for needle in [
+        "Handle every `attention` item this round by its `answered_at`",
+        "`pass_unlanded`",
+        "`gate_repeat_red`",
+        "`prerequisite_landed`",
+        "`lane_silent`",
+        "`landed_open`",
+        "`needs_rejoin`",
+        "`queue_long`",
+        "end the round with one signal line per kind",
+    ] {
+        assert!(line.contains(needle), "the round step lacks {needle}");
+    }
 }

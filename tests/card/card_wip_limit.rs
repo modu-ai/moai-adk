@@ -37,6 +37,9 @@ fn profile(wip_limit: Option<u32>) -> Vec<u8> {
 struct World {
     home: TempHome,
     project: PathBuf,
+    /// The `MOAI_TEST_MACHINE` text every command runs with: a roomy idle machine unless a test
+    /// sets another (SPEC-20261215-capacity-wip-limit).
+    machine: std::cell::RefCell<String>,
 }
 
 fn world(wip_limit: Option<u32>) -> World {
@@ -47,7 +50,11 @@ fn world(wip_limit: Option<u32>) -> World {
     fs::write(project.join("a.txt"), "a\n").unwrap();
     git_in(&project, &["add", "-A"]);
     git_in(&project, &["commit", "-q", "-m", "first"]);
-    let w = World { home, project };
+    let w = World {
+        home,
+        project,
+        machine: std::cell::RefCell::new("cpu_cores=64,load1=0".to_string()),
+    };
     w.set_limit(wip_limit);
     w
 }
@@ -62,6 +69,7 @@ impl World {
     fn run(&self, session: Option<&str>, args: &[&str]) -> Output {
         let mut cmd = self.home.command(args);
         cmd.current_dir(&self.project);
+        cmd.env("MOAI_TEST_MACHINE", self.machine.borrow().as_str());
         if let Some(id) = session {
             cmd.env(SESSION_VAR, id);
         }
@@ -1980,3 +1988,89 @@ fn ended_holder_an_unregistered_holder_still_counts() {
 // `--ended-holders` tests (SPEC-20261213-ended-holder-cards) do the same.
 mod ended_holders;
 mod stats;
+
+impl World {
+    fn set_machine(&self, text: &str) {
+        *self.machine.borrow_mut() = text.to_string();
+    }
+}
+
+/// SPEC-20261215-capacity-wip-limit REQ-1, REQ-4: with no named limit the limit is the free cores
+/// (cores minus load, rounded down) when that is below the fixed two per lane, and the refusal
+/// names the values it read.
+#[test]
+fn the_limit_follows_the_free_cores_below_the_fixed_limit() {
+    let w = world(None);
+    w.lane("agent-1", &sid(1));
+    w.lane("agent-2", &sid(2));
+    // Four lanes' worth fixed (2 x 2); 4 cores at load 3.2 leave 0.8, so one card.
+    w.set_machine("cpu_cores=4,load1=3.2");
+    w.working(&sid(1), 1);
+    let second = w.ready_card("src/second/");
+    let (kind, message) = refusal(&w.take(&sid(2), &second));
+    assert_eq!(kind, "conflict", "{message}");
+    for part in ["capacity 1 = 4 cores - load 3.2", "below the fixed 4"] {
+        assert!(message.contains(part), "{part}: {message}");
+    }
+
+    // 4 cores at load 1.5 leave 2.5, so two cards: the second take passes, the third refuses.
+    w.set_machine("cpu_cores=4,load1=1.5");
+    result(&w.take(&sid(2), &second));
+    let third = w.ready_card("src/third/");
+    let (kind, message) = refusal(&w.take(&sid(1), &third));
+    assert_eq!(kind, "conflict", "{message}");
+    assert!(message.contains("capacity 2"), "{message}");
+}
+
+/// REQ-1: the capacity never raises the limit past the fixed one.
+#[test]
+fn the_capacity_never_exceeds_the_fixed_limit() {
+    let w = world(None);
+    w.lane("agent-1", &sid(1));
+    w.set_machine("cpu_cores=64,load1=0");
+    w.working(&sid(1), 2);
+    let third = w.ready_card("src/third/");
+    let (kind, message) = refusal(&w.take(&sid(1), &third));
+    assert_eq!(kind, "conflict", "{message}");
+    assert!(message.contains("2 per lane"), "{message}");
+}
+
+/// REQ-2: with no readable load the fixed limit stands.
+#[test]
+fn without_a_load_reading_the_fixed_limit_stands() {
+    let w = world(None);
+    w.lane("agent-1", &sid(1));
+    w.set_machine("cpu_cores=1");
+    w.working(&sid(1), 2);
+    let third = w.ready_card("src/third/");
+    let (kind, message) = refusal(&w.take(&sid(1), &third));
+    assert_eq!(kind, "conflict", "{message}");
+    assert!(message.contains("2 per lane"), "{message}");
+}
+
+/// REQ-3: a number named in the profile is the limit per lane; the load does not lower it.
+#[test]
+fn a_named_limit_ignores_the_load() {
+    let w = world(Some(2));
+    w.lane("agent-1", &sid(1));
+    w.set_machine("cpu_cores=2,load1=50");
+    w.working(&sid(1), 2);
+}
+
+/// REQ-5: a load spike closes or blocks no card that is already open: the held cards stay held,
+/// and `card next` reads the limit as reached without touching them.
+#[test]
+fn a_load_spike_leaves_the_open_cards_alone() {
+    let w = world(None);
+    w.lane("agent-1", &sid(1));
+    let held = w.working(&sid(1), 2);
+    w.set_machine("cpu_cores=4,load1=40");
+    let got = result(&w.next(&sid(1)));
+    assert_eq!(got["wip"]["at_limit"], json!(true), "{got}");
+    assert_eq!(got["wip"]["capacity"], json!(1), "{got}");
+    assert_eq!(got["wip"]["count"], json!(2), "{got}");
+    for card in &held {
+        let shown = result(&w.card(None, &["show", card]));
+        assert_eq!(shown["state"], json!("active"), "{shown}");
+    }
+}

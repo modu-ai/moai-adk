@@ -37,16 +37,35 @@ fn is_commit_prefix(text: &str) -> bool {
 }
 
 /// The tests a nextest log lists as failing: the text after the counter of each `FAIL [ <time> ]
-/// (n/m) <binary> <test>` line (and the lines of the other words in [`FAILING_WORDS`]). A retry
-/// line (`TRY 1 FAIL [`) is no failure of the run, and the recap at the end of a log repeats each
-/// line, so each test is listed once.
+/// (n/m) <binary> <test>` line (and the lines of the other words in [`FAILING_WORDS`]). A `TRY
+/// <n> ` prefix is stripped first (SPEC-20261216-landing-ledger-rules REQ-4, mirroring
+/// `nextest_failure` in `src/card/land/check.rs`), so a test that fails every attempt is named by
+/// its `TRY n FAIL` lines, and a name the same log later reports `TRY n PASS` or `FLAKY` leaves
+/// the set again. The recap at the end of a log repeats each line, so each test is listed once.
 pub fn failing_tests(log: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
+    let mut passed = BTreeSet::new();
     for line in log.lines() {
-        let Some((word, rest)) = line.trim_start().split_once(" [") else {
+        let trimmed = line.trim_start();
+        // A retry line names its status after the attempt number (`TRY`, blanks, digits, blanks);
+        // the same word check then applies to what follows. Any other line keeps its text.
+        let (retry, status) = match trimmed.strip_prefix("TRY ") {
+            Some(rest) => match rest.split_once(' ') {
+                Some((attempt, after))
+                    if !attempt.is_empty() && attempt.bytes().all(|b| b.is_ascii_digit()) =>
+                {
+                    (true, after.trim_start())
+                }
+                _ => (false, trimmed),
+            },
+            None => (false, trimmed),
+        };
+        let Some((word, rest)) = status.split_once(" [") else {
             continue;
         };
-        if !FAILING_WORDS.contains(&word) {
+        let flaky = word.split_whitespace().next() == Some("FLAKY");
+        let pass = retry && word == "PASS";
+        if !flaky && !pass && !FAILING_WORDS.contains(&word) {
             continue;
         }
         let Some((_, after)) = rest.split_once(']') else {
@@ -59,9 +78,17 @@ pub fn failing_tests(log: &str) -> BTreeSet<String> {
             };
             name = tail.trim();
         }
-        if !name.is_empty() {
+        if name.is_empty() {
+            continue;
+        }
+        if flaky || pass {
+            passed.insert(name.to_string());
+        } else {
             found.insert(name.to_string());
         }
+    }
+    for name in passed {
+        found.remove(&name);
     }
     found
 }
@@ -226,9 +253,12 @@ mod tests {
         );
     }
 
-    /// A retry that passed later and a line of test output are no failure of the run.
+    /// A retry the log later reported as `FLAKY` is no failure of the run, and a line of test
+    /// output is no status line. SPEC-20261216-landing-ledger-rules REQ-4 keeps the exclusion: a
+    /// `TRY n FAIL` of a test the same log later reports `FLAKY` stays out (a test that failed
+    /// every attempt counts, the next test).
     #[test]
-    fn a_retry_line_and_other_words_are_no_failure() {
+    fn try_fail_line_after_a_flaky_or_pass_is_no_failure() {
         let log = "\
  TRY 1 FAIL [   0.020s] (2/4) demo flaky::once
        FLAKY 2/3 [   0.020s] (2/4) demo flaky::once
@@ -237,6 +267,26 @@ mod tests {
     test result: FAILED. 0 passed; 1 failed
 ";
         assert!(failing_tests(log).is_empty());
+    }
+
+    /// SPEC-20261216-landing-ledger-rules REQ-4: a test that fails every attempt only ever
+    /// appears as `TRY n FAIL` lines (the shape real nextest 0.9.152 prints with `--retries 2`,
+    /// measured in src/check_flaky.rs `REAL`). The reader names it, counts the recap's repeat of
+    /// the last TRY lines once, and keeps out a test a later retry passed (`TRY 2 PASS`, then
+    /// `FLAKY`). Without the TRY lines a retry-only log reads as no failing test at all.
+    #[test]
+    fn try_fail_line_names_the_test_that_failed_every_attempt() {
+        let log = "\
+ TRY 1 FAIL [   0.010s] (───) dz::fails always_fails
+ TRY 1 FAIL [   0.010s] (───) dz::flaky flaky_once
+ TRY 2 FAIL [   0.009s] (───) dz::fails always_fails
+ TRY 2 PASS [   0.009s] (1/2) dz::flaky flaky_once
+ TRY 3 FAIL [   0.026s] (2/2) dz::fails always_fails
+    Summary [   0.048s] 2 tests run: 1 passed (1 flaky), 1 failed, 0 skipped
+  FLAKY 2/3 [   0.009s] (1/2) dz::flaky flaky_once
+ TRY 3 FAIL [   0.026s] (2/2) dz::fails always_fails
+";
+        assert_eq!(failing_tests(log), set(&["dz::fails always_fails"]));
     }
 
     /// A timeout and a signal are failures too.

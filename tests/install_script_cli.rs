@@ -112,6 +112,13 @@ if [ -d "$HOME/.moai-cli" ]; then state_root="$HOME/.moai-cli"; else state_root=
 if [ -n "${FAKE_STDIN_LOG:-}" ]; then printf '%s %s\n' "$1" "$(wc -c | tr -d ' ')" >> "$FAKE_STDIN_LOG"; fi
 case "$1" in
   install-inspect)
+    # SPEC-20261217-linux-glibc-baseline: a fake that cannot run, the way a binary linked on a
+    # newer glibc fails on an older loader. The installer must show these lines beside its
+    # message instead of discarding them.
+    if [ -n "${FAKE_INSPECT_FAIL:-}" ]; then
+      printf 'simulated loader failure: version %s not found (required by moai)\n' "${FAKE_INSPECT_FAIL:-}" >&2
+      exit 126
+    fi
     if [ -n "${FAKE_FIRST_PATH:-}" ]; then first="\"$FAKE_FIRST_PATH\""; else first=null; fi
     printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":%s,"generation":"%s"}%s,"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "$first" "${FAKE_GEN:-absent}" "${FAKE_AFTER:-}"
     ;;
@@ -4035,4 +4042,294 @@ fn a_blocked_host_is_not_reported_up_to_date_under_pwsh() {
         return;
     }
     a_blocked_host_is_not_reported_up_to_date_with(Some(&pwsh));
+}
+
+// ---- the earlier command folder: <state home>/bin/moai ---------------------------------------
+// SPEC-20261214-install-old-bin-link: an earlier install put the command link at
+// `<state home>/bin/moai`; users keep that folder first on PATH, so the link must follow the
+// version this install places (a MoAI link), and anything else there is left as it is.
+
+/// A HOME an earlier install made: `<state>/versions/<old>/bin/moai` (a fake `moai <old>`) and the
+/// earlier command link `<state>/bin/moai` to it. Returns the earlier link.
+#[cfg(unix)]
+fn earlier_layout(f: &Fixture, old: &str) -> PathBuf {
+    let old_bin = f.st(&["versions", old, "bin"]);
+    fs::create_dir_all(&old_bin).expect("old version folder");
+    let old_moai = old_bin.join("moai");
+    fs::write(&old_moai, fake_cli(old)).expect("old moai");
+    make_executable(&old_moai);
+    let earlier = f.st(&["bin", "moai"]);
+    fs::create_dir_all(earlier.parent().expect("bin folder")).expect("earlier bin folder");
+    make_symlink(&old_moai, &earlier);
+    earlier
+}
+
+/// An install run whose PATH puts `first_dir` before the usual folders.
+#[cfg(unix)]
+fn run_with_first(f: &Fixture, first_dir: &Path) -> Run {
+    let path = format!("{}:{}", first_dir.display(), common::git::path_env());
+    f.run_sh_env(&[], &[("PATH", path.as_str())])
+}
+
+/// `<file> --version`, the first line.
+#[cfg(unix)]
+fn version_line_of(file: &Path) -> String {
+    let out = Command::new(file).arg("--version").output().expect("runs");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// AC-1 (REQ-1, REQ-7): a link of an earlier install to an older version is moved to the version
+/// just installed; the user's own link to it follows; nothing else of the earlier install is
+/// touched.
+#[cfg(unix)]
+#[test]
+fn an_earlier_bin_link_to_an_older_version_is_moved_to_the_new_one() {
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let earlier = earlier_layout(&f, "1.0.0");
+    let old_moai = f.st(&["versions", "1.0.0", "bin", "moai"]);
+    let old_bytes = fs::read(&old_moai).expect("old bytes");
+    let user_link = f.home.join(".local").join("bin").join("moai");
+    fs::create_dir_all(user_link.parent().expect("local bin")).expect("local bin folder");
+    make_symlink(&earlier, &user_link);
+    assert_eq!(version_line_of(&earlier), "moai 1.0.0 (rust)");
+
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    let new_moai = f.st(&["versions", "1.2.3", "bin", "moai"]);
+    assert_eq!(fs::read_link(&earlier).expect("earlier link"), new_moai);
+    assert_eq!(
+        version_line_of(&earlier),
+        "moai 1.2.3 (rust)",
+        "{}",
+        r.text()
+    );
+    // The user's own link still leads to the earlier link, and so to the new version.
+    assert_eq!(fs::read_link(&user_link).expect("user link"), earlier);
+    assert_eq!(version_line_of(&user_link), "moai 1.2.3 (rust)");
+    // The older version folder and the new link folder are as they were.
+    assert_eq!(fs::read(&old_moai).expect("old moai"), old_bytes);
+    assert_eq!(
+        fs::read_link(f.st(&["path", "moai"])).expect("path link"),
+        new_moai
+    );
+    assert!(
+        r.stdout.contains(&format!("Linked: {}", earlier.display())),
+        "{}",
+        r.stdout
+    );
+    // The temporary link name is gone.
+    let names: Vec<String> = fs::read_dir(f.st(&["bin"]))
+        .expect("bin folder")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["moai"], "{names:?}");
+}
+
+/// AC-2 (REQ-3, REQ-4): a link that already leads to the new version, and a folder that holds
+/// no `moai` at all, are left exactly as they are; the folder is never made.
+#[cfg(unix)]
+#[test]
+fn an_earlier_bin_link_that_is_current_or_absent_changes_nothing() {
+    if !skip_unless_xz() {
+        return;
+    }
+    // Absent: no earlier folder is made.
+    let f = fixture();
+    let r = f.run_sh(&[]);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert!(
+        fs::symlink_metadata(f.st(&["bin"])).is_err(),
+        "the earlier bin folder was made"
+    );
+    // Nothing there also means nothing said about it: no warning and no command to run.
+    let earlier_text = f.st(&["bin", "moai"]).display().to_string();
+    assert!(!r.text().contains(&earlier_text), "{}", r.text());
+    assert!(!r.text().contains("earlier command link"), "{}", r.text());
+    // Current: the link already leads to the version a second install places.
+    let earlier = f.st(&["bin", "moai"]);
+    fs::create_dir_all(earlier.parent().expect("bin folder")).expect("bin folder");
+    make_symlink(&f.st(&["versions", "1.2.3", "bin", "moai"]), &earlier);
+    let before = snapshot(&f.st(&["bin"]));
+    let again = f.run_sh(&[]);
+    assert_eq!(again.code, 0, "{}", again.text());
+    assert_eq!(snapshot(&f.st(&["bin"])), before, "{}", again.text());
+    assert!(!again.text().contains(&earlier_text), "{}", again.text());
+}
+
+/// AC-3 (REQ-5, REQ-6, REQ-7): a regular file, and a link that leaves the version folders, are
+/// the user's: bytes and target stay, the output says what the entry is and shows the PATH line.
+#[cfg(unix)]
+#[test]
+fn an_earlier_bin_file_that_is_not_ours_is_left_with_the_path_line() {
+    if !skip_unless_xz() {
+        return;
+    }
+    for case in ["file", "foreign_link"] {
+        let f = fixture();
+        let earlier = f.st(&["bin", "moai"]);
+        fs::create_dir_all(earlier.parent().expect("bin folder")).expect("bin folder");
+        let other = f._tmp.path().join("elsewhere");
+        fs::create_dir_all(&other).expect("other folder");
+        let other_moai = other.join("moai");
+        fs::write(&other_moai, "#!/bin/sh\necho user moai\n").expect("user moai");
+        make_executable(&other_moai);
+        if case == "file" {
+            fs::write(&earlier, "#!/bin/sh\necho user moai\n").expect("user file");
+            make_executable(&earlier);
+        } else {
+            make_symlink(&other_moai, &earlier);
+        }
+        let before = snapshot(&f.st(&["bin"]));
+        let r = run_with_first(&f, &f.st(&["bin"]));
+        assert_eq!(r.code, 0, "{case}: {}", r.text());
+        assert_eq!(snapshot(&f.st(&["bin"])), before, "{case}: {}", r.text());
+        assert!(
+            r.stdout.contains("left as it is") && r.stdout.contains(&earlier.display().to_string()),
+            "{case}: {}",
+            r.stdout
+        );
+        let line = format!("export PATH=\"{}:$PATH\"", f.st(&["path"]).display());
+        assert!(
+            r.stdout.contains(&line),
+            "{case}: the PATH line: {}",
+            r.stdout
+        );
+    }
+}
+
+/// AC-4 (REQ-2): a folder that cannot be written leaves the link and prints the command that
+/// makes it; the install itself still succeeds.
+#[cfg(unix)]
+#[test]
+fn an_unwritable_earlier_bin_folder_gets_the_command_only() {
+    use std::os::unix::fs::PermissionsExt;
+    if !skip_unless_xz() {
+        return;
+    }
+    let f = fixture();
+    let earlier = earlier_layout(&f, "1.0.0");
+    let folder = f.st(&["bin"]);
+    let old_target = fs::read_link(&earlier).expect("earlier link");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).expect("lock the folder");
+    let locked = fs::write(folder.join(".probe"), b"x").is_err();
+    let r = f.run_sh(&[]);
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("unlock the folder");
+    if !locked {
+        eprintln!("not_run: this user can write a folder with mode 0555");
+        return;
+    }
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(fs::read_link(&earlier).expect("earlier link"), old_target);
+    let command = format!(
+        "ln -sf -- '{}' '{}'",
+        f.st(&["versions", "1.2.3", "bin", "moai"]).display(),
+        earlier.display()
+    );
+    assert!(r.stdout.contains(&command), "the command: {}", r.stdout);
+    assert!(!r.text().contains("sudo"), "{}", r.text());
+}
+
+/// AC-5 (REQ-8): the PowerShell installer carries the same step, in text only (no Windows run).
+#[test]
+fn the_ps1_installer_has_the_earlier_bin_step_in_text() {
+    let ps1 = fs::read_to_string(install_ps1()).expect("install.ps1");
+    for needle in [
+        "$earlierBin",
+        "earlier command folder",
+        "not a version this installer placed",
+        "left as it is",
+        "Move-Item",
+    ] {
+        assert!(ps1.contains(needle), "install.ps1 lacks {needle:?}");
+    }
+    assert!(
+        ps1.contains("Join-Path $stateHome \"bin\""),
+        "the earlier folder is <state home>\\bin"
+    );
+}
+
+/// REQ-8 under `pwsh` (this host, not Windows): the PowerShell installer moves a link of an
+/// earlier install to the new version and leaves a user file in the same place as it is.
+#[cfg(unix)]
+#[test]
+fn the_ps1_installer_moves_an_earlier_bin_link_under_pwsh() {
+    let Some(pwsh) = pwsh() else {
+        eprintln!("not_run: no pwsh on PATH");
+        return;
+    };
+    if !skip_unless_xz() {
+        return;
+    }
+    let ps1 = |f: &Fixture| {
+        let g = go_on_path(f, true);
+        let mut run = run_ps1_go(f, &g, &pwsh, &[]);
+        // `run_ps1_go` names the Go shim as the first moai; this case has none, so read the
+        // run as it ended and let the test body judge the folder.
+        run.stdout = run.stdout.replace("\r\n", "\n");
+        run
+    };
+    // A link to an older version follows the install.
+    let f = fixture();
+    let earlier = earlier_layout(&f, "1.0.0");
+    let r = ps1(&f);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(
+        fs::read_link(&earlier).expect("earlier link"),
+        f.st(&["versions", "1.2.3", "bin", "moai"]),
+        "{}",
+        r.text()
+    );
+    // A user file in that place is left with its bytes.
+    let f = fixture();
+    let earlier = f.st(&["bin", "moai"]);
+    fs::create_dir_all(earlier.parent().expect("bin folder")).expect("bin folder");
+    fs::write(&earlier, "#!/bin/sh\necho user moai\n").expect("user file");
+    let before = snapshot(&f.st(&["bin"]));
+    let r = ps1(&f);
+    assert_eq!(r.code, 0, "{}", r.text());
+    assert_eq!(snapshot(&f.st(&["bin"])), before, "{}", r.text());
+    assert!(r.text().contains("left as it is"), "{}", r.text());
+}
+
+/// SPEC-20261217-linux-glibc-baseline REQ-5 and REQ-6: when the downloaded `moai` cannot run,
+/// the failure shows the captured stderr lines beside the message, and the invocation it
+/// reports ran with standard input from /dev/null (SPEC-20261118-installer-stdin-null).
+#[cfg(unix)]
+#[test]
+fn inspect_failure_shows_the_real_error_lines_with_stdin_null() {
+    let f = fixture();
+    let r = f.assert_refused_without_writes(
+        &[],
+        &[
+            ("FAKE_INSPECT_FAIL", "GLIBC_2.34"),
+            ("FAKE_STDIN_LOG", f.log.to_str().expect("log path")),
+        ],
+    );
+    assert!(
+        r.stderr
+            .contains("The downloaded moai does not run on this machine:"),
+        "{}",
+        r.text()
+    );
+    assert!(
+        r.stderr
+            .contains("simulated loader failure: version GLIBC_2.34 not found (required by moai)"),
+        "{}",
+        r.text()
+    );
+    // The invocation the failure reports read no standard input: the fake logs the byte count
+    // of what it was handed, and /dev/null is 0 bytes.
+    assert_eq!(
+        fs::read_to_string(&f.log).expect("the fake ran"),
+        "install-inspect 0\n",
+        "the inspect invocation read a non-empty standard input"
+    );
 }

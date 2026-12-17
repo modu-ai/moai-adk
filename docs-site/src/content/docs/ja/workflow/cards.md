@@ -30,6 +30,10 @@ source_blob: "decb4f6628464fa51c93099a31d95f6bbe840b40"
 
 `moai card submit <card> --generation <g>` が返却です。予約されたワークツリーがきれいでブランチの先端にあり、開いた基準がないことを検査し、高速ゲート（`diff_check`・`fmt`・`ops_rustfmt`・`tables`・`trailers`）を回してから、同じ head・base の通ったチェック結果を引用するか、`moai check affected --card` を一度回します。READY ノートを書き、カードをレビューへ送り、パスを返します; 1 ステップでも失敗すれば台帳は元のままです。`moai card review <card> --generation <g>` はその仕組みなしに持っているカードをレビューへ送り、`--keep` で名指したパスはレビューのために残します。終わったセッションの予約の片付けはリーダーの役目です — `moai card release <card> --generation <g> --by leader --reason <r>` — ただし通った判定の付いたレビュー中カードはこれを拒みます。ランディングされるべきだからです。判定そのものは、変更を書いていないセッションが `moai card verdict` で記録します; [Review and merge](/ja/workflow/review-and-merge/) がその両方を扱います。
 
+## レーンの状態
+
+`moai card status` は登録されたレーンと `active`・`review` のカードごとに 1 行を出力します。例: `agent-saul C-1103 running · 12m · last activity 1m ago · next: submit`。リモート実行を待つ行には実行リンクが付きます。段階は `done`、`blocked`、`ci`、`local_test`、`merge_wait`、`review_wait`、`running`、`ended`、`not_started`、`idle`、`unknown` です。`unknown` は証拠が読めないか存在しないという意味で、停止を意味しません。読めなかったソース名が行に出ます。リーダーの `DISPATCH <card>` ノートに予約が続いていない場合は行に表示されます。読み取り専用です。`--watch` は定期的に（`--every <秒>`）読み、レーンの段階・待ち理由・カードが変わったときだけ出力します。
+
 ## 台帳のまわり
 
 - `moai ledger-status` — 台帳の状態、読み取り専用。台帳そのものはリポジトリではなく、ホームの MoAI 状態（`~/.moai`）にあります — GitHub が台帳でない理由のひとつです。

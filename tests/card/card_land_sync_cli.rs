@@ -146,7 +146,8 @@ fn spec_text(id: &str, status: &str) -> String {
     let body =
         "## Intent\n\nLogins fail.\n\n## Requirements\n\n- REQ-1: When a user sends a valid \
                 password, the server shall accept the login. · failure: none\n\n## Acceptance\n\n\
-                - AC-1 (REQ-1): it logs in · verify: `cargo test --test login`\n\n## Scope\n\n\
+                - AC-1 (REQ-1): it logs in · verify: `cargo test --test login`\n\n## Result\n\n\
+                - AC-1 (REQ-1): met · evidence: the fixture test\n\n## Scope\n\n\
                 - write: `src/login.rs`\n\n## Plan\n\n1. Fix it.\n";
     let front = |status: &str, extra: &str| {
         format!(
@@ -1156,9 +1157,10 @@ fn ac4_a_replaced_check_program_gives_not_full_pass_even_with_a_pass_line() {
 }
 
 /// AC-4: the full-selection PASS of the command's own in-process wide run lets the move happen:
-/// the cargo steps ran once each, in the join's private worktree in the run's temp workshop,
-/// never in the checkout (SPEC-20261210-land-join-private-worktree REQ-1), and the branch is
-/// the merge.
+/// the cargo steps ran once each, in the join's private worktree in the run's workshop, never in
+/// the checkout itself (SPEC-20261210-land-join-private-worktree REQ-1,
+/// SPEC-20261214-land-check-environment REQ-1: the root holds no `node_modules`), and the branch
+/// is the merge.
 #[test]
 fn ac4_the_wide_run_of_the_command_itself_lets_the_move_happen() {
     let w = World::new();
@@ -1175,13 +1177,15 @@ fn ac4_the_wide_run_of_the_command_itself_lets_the_move_happen() {
         w.cargo_calls()
     );
     // @cc:proves the wide run happens in the join's private worktree, in the per-run
-    // `moai-land-workshop-` folder under the system temp, and in no step in the checkout.
+    // `moai-land-workshop-` folder under the project's `target/land-workshop/`, and in no step
+    // in the checkout itself. A call line ends in the folder the step ran in.
+    let workshop = format!(
+        " @ {}/target/land-workshop/moai-land-workshop-",
+        fs::canonicalize(&w.p).unwrap().display()
+    );
     assert!(
-        w.cargo_calls()
-            .iter()
-            .all(|l| l.contains("moai-land-workshop-") && !l.contains(&w.p)),
-        "the wide run ran in the join's private worktree in the run's temp workshop, outside \
-         the checkout: {:?}",
+        w.cargo_calls().iter().all(|l| l.contains(&workshop)),
+        "the wide run ran in the join's private worktree in the run's workshop: {:?}",
         w.cargo_calls()
     );
     assert!(!w.worktrees().contains("land-sync"), "{}", w.worktrees());
@@ -1599,4 +1603,57 @@ fn guard_record_stale_sync_moves_the_recorded_branch_and_reports_the_record() {
     assert_eq!(stale["would_refuse"], json!(true), "{r}");
     assert_eq!(stale["repoint"], json!("moai card guard-repoint"), "{r}");
     assert!(stale.get("note").is_none(), "{r}");
+}
+
+/// SPEC-20261213-integration-guard-modes AC-7: after a commit somebody else put on the branch,
+/// `card land-sync` refuses in enforce and merges in warn and in allow with that committer listed;
+/// allow refuses one that is not listed.
+#[test]
+fn guard_mode_land_sync_after_an_outside_commit() {
+    let w = World::new();
+    let (_card, head) = w.land_one(1);
+    let outside = w.commit_on(&head, "notes/outside.md", "o\n");
+    w.point(BRANCH, &outside);
+    let src = w.commit_on(&w.c0, "notes/h.md", "h\n");
+    w.point(SOURCE, &src);
+    w.set_sources(&[SOURCE]);
+    let record = w.project.join(".git").join(guard::mode::MODE_RECORD);
+    let write = |mode: &str, committer: &str| {
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        fs::write(
+            &record,
+            json!({
+                "schema": 1, "ref": format!("refs/heads/{BRANCH}"), "mode": mode,
+                "committers": [committer],
+                "applied_at": "2026-12-13T00:00:00Z", "permission_reference": "user-pick-1",
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    // No record, and allow with another committer: drift, nothing written and no check run.
+    for listed in [None, Some("codex@example.invalid")] {
+        if let Some(committer) = listed {
+            write("allow", committer);
+        }
+        let before = w.snap();
+        w.refused(&w.lead(SOURCE), &["drift"], &before);
+        assert!(w.cargo_calls().is_empty(), "{:?}", w.cargo_calls());
+    }
+    // The fixture's commits are by `fixture@example.invalid`.
+    write("allow", "fixture@example.invalid");
+    let got = result(&w.lead(SOURCE));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(w.parents(&w.integ()), vec![outside, src]);
+
+    // Another outside commit, and warn takes it whoever made it.
+    let merged = w.integ();
+    let again = w.commit_on(&merged, "notes/outside-2.md", "o\n");
+    w.point(BRANCH, &again);
+    let more = w.commit_on(&w.c0, "notes/i.md", "i\n");
+    w.point(SOURCE, &more);
+    write("warn", "codex@example.invalid");
+    let got = result(&w.lead(SOURCE));
+    assert_eq!(got["moved"], json!(true), "{got}");
+    assert_eq!(w.parents(&w.integ()), vec![again, more]);
 }

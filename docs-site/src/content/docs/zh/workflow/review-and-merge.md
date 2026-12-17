@@ -3,7 +3,7 @@ title: 评审与合并
 description: READY 笔记之后发生的事 — 对确切头部的独立评审、判定、落地，以及唯一的发布 pull request。
 sidebar:
   order: 6
-source_blob: "985955bab788f036ca440976615755f2f358499d"
+source_blob: "f1d933b54aae28dd037c7825bdcbc3655d50e2f1"
 ---
 
 没有任何东西因为一句话就落地。通道提交之后，会发生三件事，每一件都出自和上一件不同的会话：
@@ -32,7 +32,7 @@ READY 笔记声明的层级，不会低于其变更路径的下限。`moai bundl
 
 `moai card land <card> --head <40hex> --by leader` 以一次 compare-and-swap 移动项目的本地集成分支（在 `.moai/project.yaml` 里设定，默认 `NeXT`）— 只有分支仍指向命令上次读取的位置时它才会移动 — 并在同一次调用里关闭卡片。没有该确切头部的独立 PASS 就拒绝这个头（`no_pass`）。`--preflight` 把所有拒绝跑到第一次写入为止，什么都不移动。
 
-被移走的顶端只在落地时回答一次：命令答 `stale_base` 且什么都不改，落地者在自己的工作树里把这个头合并到顶端之上（tip 作第一父），再落地那个合并。`moai card land-batch C-n=<head> … --by leader` 在一次对它们联合的宽检查里落地两到四个审计完的头；无法并入或单独失败的头被丢弃，其余照常落地。保护钩子 — git 的 `reference-transaction` 钩子，以 `moai card guard` 运行 — 拒绝对集成分支的一切其他改动，所以没人能用手、重置或推送去移动它。远程检查从不阻塞落地。
+被移走的顶端只在落地时回答一次：命令答 `stale_base` 且什么都不改，落地者在自己的工作树里把这个头合并到顶端之上（tip 作第一父），再落地那个合并。`moai card land-batch C-n=<head> … --by leader` 在一次对它们联合的宽检查里落地两到四个审计完的头；无法并入或单独失败的头被丢弃，其余照常落地。保护钩子 — git 的 `reference-transaction` 钩子，以 `moai card guard` 运行 — 在默认的 `enforce` 下拒绝对集成分支的一切其他改动，所以没人能用手、重置或推送去移动它。与别的工具共用这个分支的项目，可以用 `moai card guard-mode` 启用 `warn` 或 `allow`（[守卫模式](/zh/setup/host-settings/)）。远程检查从不阻塞落地。
 
 ## identity trailer
 

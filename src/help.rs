@@ -107,6 +107,7 @@ pub const GROUPS: &[Group] = &[
         heading_ko: "업데이트와 이동",
         commands: &[
             ("update", true),
+            ("config", true),
             ("go-state-plan", true),
             ("go-state-apply", true),
             ("go-state-revert-plan", true),
@@ -240,6 +241,8 @@ pub const GROUPS: &[Group] = &[
             ("usage-limit", false),
             ("heavy-slot-acquire", false),
             ("heavy-slot-status", false),
+            ("resource-plan", false),
+            ("resource-apply", false),
             ("smoke", false),
             ("goal-show", false),
             ("goal-plan", false),
@@ -360,8 +363,11 @@ pub const GROUPS: &[Group] = &[
 /// An example carries ` < file` exactly when its command reads standard input (pinned by
 /// `stdin_examples_match_the_commands_that_read_stdin`).
 pub const EXAMPLES: &[(&str, &[&str])] = &[
-    ("cc", &["cc", "cc --name lane-1"]),
-    ("glm", &["glm"]),
+    ("cc", &["cc", "cc --name lane-1", "cc -r"]),
+    (
+        "glm",
+        &["glm", "glm -a", "glm --key glm-2 -a"],
+    ),
     ("project-detect", &["project-detect ."]),
     ("project-plan", &["project-plan . < request.json", "project-apply --plan-digest <digest> --permission-reference <ref> . < plan.json"]),
     ("project-apply", &["project-apply --plan-digest <digest> --permission-reference <ref> . < plan.json"]),
@@ -524,13 +530,20 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
         "key-set",
         &[
             "key-set glm < key.txt",
-            "key-set glm --prompt",
-            "key-set glm --name work --prompt",
+            "key-set glm --name glm-1 --prompt",
+            "key-set glm --name glm-2 --prompt",
         ],
     ),
-    ("key-status", &["key-status glm"]),
-    ("key-remove", &["key-remove glm"]),
-    ("key-use", &["key-use glm work", "key-use glm --clear"]),
+    ("key-status", &["key-status glm", "key-status glm --name glm-1"]),
+    ("key-remove", &["key-remove glm", "key-remove glm --name glm-2"]),
+    (
+        "key-use",
+        &[
+            "key-use glm work",
+            "key-use glm glm-1,glm-2",
+            "key-use glm --clear",
+        ],
+    ),
     ("key-which", &["key-which glm"]),
     ("key-list", &["key-list glm"]),
     ("key-helper", &["key-helper glm"]),
@@ -538,6 +551,13 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("key-import-apply", &["key-import-apply --plan-digest <digest> --permission-reference <ref> glm"]),
     ("keys-revert", &["keys-revert --receipt <keys-id> --permission-reference <ref> ~"]),
     ("models-revert", &["models-revert --receipt <models-id> --permission-reference <ref> ~"]),
+    (
+        "config",
+        &[
+            "config models",
+            "config models --tool claude --agent claude-sonnet-5-5:high",
+        ],
+    ),
     ("claude-doctor", &["claude-doctor ."]),
     ("doctor", &["doctor", "doctor --auth-status", "doctor --issue-info"]),
     ("install-inspect", &["install-inspect"]),
@@ -674,6 +694,8 @@ pub const EXAMPLES: &[(&str, &[&str])] = &[
     ("usage-limit", &["usage-limit ~"]),
     ("heavy-slot-acquire", &["heavy-slot-acquire --name agent-1 -- cargo test"]),
     ("heavy-slot-status", &["heavy-slot-status"]),
+    ("resource-plan", &["resource-plan .", "resource-plan --recommended .", "resource-plan --slots auto --test-threads 2 --replace max ."]),
+    ("resource-apply", &["resource-apply --recommended --plan-digest <digest> --permission-reference <ref> .", "resource-apply --slots auto --test-threads 2 --replace max --plan-digest <digest> --permission-reference <ref> ."]),
     (
         "smoke",
         &["smoke install --bin target/debug/moai", "smoke all --keep"],
@@ -1071,6 +1093,7 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("language-setup", "쓰는 언어를 항목마다 고르기"),
     ("index-build", "코드 지도 색인 만들기"),
     ("update", "설치된 패키지로 MoAI 업데이트"),
+    ("config", "론처 모델과 effort를 보고 바꾸기"),
     ("go-state-plan", "Go 세대 .moai 폴더 옮기기 미리 보기"),
     ("go-state-apply", "미리 본 Go 세대 .moai 폴더 옮기기"),
     (
@@ -1091,7 +1114,10 @@ pub const ABOUT_KO: &[(&str, &str)] = &[
     ("key-set", "공급자 키를 금고에 저장"),
     ("key-status", "공급자 키를 보이지 않고 확인"),
     ("key-remove", "금고에서 공급자 키 지우기"),
-    ("key-use", "이 프로젝트가 쓸 이름 있는 glm 키 고르기"),
+    (
+        "key-use",
+        "이 프로젝트가 쓸 glm 키 이름 고르기(목록이면 실행마다 돌려 뽑음)",
+    ),
     ("key-which", "이 폴더에서 쓰일 glm 키 확인"),
     ("key-list", "저장한 glm 키 이름과 연결 프로젝트 보기"),
     ("key-import-plan", "옛 키 파일 가져오기 미리 보기"),
@@ -1580,6 +1606,15 @@ pub const KOREAN_GROUPS: &[&str] = &["Start", "Project", "Update and move", "Key
 /// [`wrap`] at the help width before clap sees it: clap counts a Hangul letter as one cell.
 const LONG_ABOUT_KO: &[(&str, &str)] = &[
     (
+        "config",
+        "론처 자신의 설정을 보여 주고 바꿔요. `models` 는 도구마다 리더와 에이전트 모델, effort, \
+         값의 출처를 보여 주고 아무것도 쓰지 않아요. `--tool` 과 `--leader` 또는 \
+         `--agent`(`<model>:<effort>`)를 주면 그 역할 항목을 한 번에 저장해요(`moai update` 가 \
+         쓰는 receipt 경로로) 저장 전후 값과 `models-revert` 에 쓰 receipt id 를 출력해요. \
+         `--ask` 는 `moai update` 의 질문을 터미널에서 물어요. 이름을 주지 않은 역할은 값을 그대로 \
+         둬요.",
+    ),
+    (
         "work-flow-plan",
         "`work_flow` 인터뷰 단계의 통합 가지 질문 근거를 읽기 전용으로 내보내요. 후보 가지마다 \
          `canonical` 플래그를 붙이고, 원격의 풀 요청 후보 이름공간(예: `refs/remotes/origin/pr/<n>`)은 \
@@ -1884,23 +1919,28 @@ const LONG_ABOUT_KO: &[(&str, &str)] = &[
     (
         "key-set",
         "공급자 키를 암호화해 금고에 저장해요: 지금 프로젝트용, `--shared` 면 모든 프로젝트용, \
-         `--name` 이면 이름 있는 glm 키예요. 값은 stdin 에서 읽고(argv 로는 받지 않음) 대화형 \
-         터미널이면 거절해요. 다만 `--prompt` 를 붙이면 터미널에서 화면에 보이지 않게 입력받아요. \
-         답에는 값이 절대 들어가지 않아요. 고르는 순서는 `ANTHROPIC_AUTH_TOKEN` 변수, 이 \
-         프로젝트에 연결한 이름, 프로젝트 항목, 공유 항목이에요.",
+         `--name` 이면 이름 있는 glm 키예요. 이름 있는 키는 여러 개 저장할 수 있고, 프로젝트가 \
+         쓸 키는 `moai key-use` 로 골라요(쉼표 목록이면 실행마다 돌려 뽑아요). 값은 stdin 에서 \
+         읽고(argv 로는 받지 않음) 대화형 터미널이면 거절해요. 다만 `--prompt` 를 붙이면 \
+         터미널에서 화면에 보이지 않게 입력받아요. 답에는 값이 절대 들어가지 않아요. 고르는 \
+         순서는 `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
+         항목이에요.",
     ),
     (
         "key-status",
         "공급자 항목(지금 프로젝트, `--shared`, 또는 `--name` 의 이름 있는 glm 키)이 있는지, \
-         안전한지, 복호화되는지 확인해요. 값·길이·지문은 절대 보이지 않아요. 고르는 순서는 \
+         안전한지, 복호화되는지 확인해요. 프로젝트에 목록이 묶여 있으면 이름 목록과 다음 \
+         차례를 보여 줘요. 값·길이·지문은 절대 보이지 않아요. 고르는 순서는 \
          `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
          항목이에요.",
     ),
     (
         "key-use",
         "이 프로젝트가 `moai key-set glm --name <name>` 으로 저장한 이름의 glm 키를 쓴다고 \
-         금고에 기록하거나, `--clear` 로 그 기록을 지워요. 기록은 이 컴퓨터에만 남고 키는 \
-         지우거나 바꾸지 않아요. 프로젝트의 worktree 는 같은 기록을 써요. 고르는 순서는 \
+         금고에 기록하거나, `--clear` 로 그 기록과 순환 기록을 함께 지워요. 이름을 쉼표로 \
+         나열하면(`moai key-use glm glm-1,glm-2`) 새 실행마다 목록의 다음 이름을 골라 돌려 \
+         쓰고, 돌아가는 세션의 키는 바뀌지 않아요. 기록은 이 컴퓨터에만 남고 키는 지우거나 \
+         바꾸지 않아요. 프로젝트의 worktree 는 같은 기록을 써요. 고르는 순서는 \
          `ANTHROPIC_AUTH_TOKEN` 변수, 이 프로젝트에 연결한 이름, 프로젝트 항목, 공유 \
          항목이에요. 연결한 이름의 키가 없거나 읽을 수 없으면 실행이 멈춰요.",
     ),
@@ -1954,6 +1994,11 @@ const LAUNCHER_ABOUT_KO: &[(&str, &str)] = &[
 /// The Korean help of a moved command's argument (S6e-2): `(command, id, text)`, an empty
 /// command for an argument id every command shares.
 const ARG_HELP_KO: &[(&str, &str, &str)] = &[
+    (
+        "config",
+        "home",
+        "설정을 저장할 HOME(기본 `$HOME`; 테스트는 임시 폴더를 넘겨요)",
+    ),
     ("", "project", "프로젝트 루트"),
     (
         "doctor",
@@ -2007,6 +2052,16 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     ),
     (
         "cc|glm",
+        "autocompact",
+        "-l·-a 실행의 자동 압축 창: 토큰 수(100000~1000000) 또는 `400k`·`1M` 꼴. 값이 없으면 창을 넘기지 않고 호스트가 정해요. 역할 없는 실행은 무시해요",
+    ),
+    (
+        "cc|glm",
+        "alias_model",
+        "네 별칭(opus·sonnet·haiku·fable)을 이 실행의 모델로 맞춰요. 하위 에이전트가 `model: opus` 를 선언해도 레인과 같은 모델로 돌아요. 모델은 `--model`, 없으면 저장된 launcher 모델, 그것도 없으면 역할 기본 모델이에요. `moai cc` 는 거절해요(glm 전용). `moai update` 로 `launcher.glm_alias_model` 에 저장하면 매 실행에 적용돼요",
+    ),
+    (
+        "cc|glm",
         "advisor",
         "Claude 호스트의 advisor 모델(fable|opus|sonnet 또는 claude-* 전체 id, 값을 빼면 opus). 기본 없음, -a 도 같음 — \
          사용자 설정 `launcher.advisor` 로 켤 수 있음. 사용량 크레딧이 청구될 수 있음",
@@ -2042,8 +2097,11 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "cc|glm",
         "key",
-        "이번 실행만 쓸 이름 있는 glm 키. 프로젝트에 묶은 목록과 상관없이 그 키로 시작하고, 묶은 \
-         목록의 차례는 그대로예요. 값은 볼트에서 읽고 어디에도 보이지 않아요",
+        "이번 실행이 쓸 이름 있는 glm 키. 프로젝트에 묶은 목록(`moai key-use glm \
+         glm-1,glm-2`)은 새 실행마다 다음 이름을 골라요 — 돌아가는 세션의 키는 바뀌지 \
+         않아요. `--key` 는 그 목록과 상관없이 이번 실행만 그 키로 시작하고 목록의 차례는 \
+         그대로 두어요. claude(cc)는 이 플래그를 거절해요. 값은 볼트에서 읽고 어디에도 \
+         보이지 않아요",
     ),
     (
         "install-inspect",

@@ -1185,6 +1185,36 @@ fn ledger_gate_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate()
     }
 }
 
+/// SPEC-20261215-check-selection-floor AC-2: a head that changes the check selection is tier 2 in
+/// the three judgments that read git, and `src/check_fix.rs` keeps the tier its change has.
+#[test]
+fn check_selection_code_is_tier_2_in_bundle_check_the_landing_floor_and_audit_gate() {
+    let w = World::new();
+    let gate_files = [
+        "src/check_affected.rs",
+        "src/check_affected/tmp.rs",
+        "src/check_flaky.rs",
+        "src/check_fast.rs",
+        "src/repo_scans.rs",
+        "src/ops/check.rs",
+        ".config/nextest.toml",
+    ];
+    for (n, file) in gate_files.iter().enumerate() {
+        let head = w.head(&format!("spec/selection{n}"), &[(*file, "// a change\n")]);
+        let bundle = w.audit_floor(n as u32 + 1, &head).as_u64().unwrap();
+        assert_eq!(bundle, 2, "bundle check: {file}");
+        assert_eq!(w.landing_floor(&head), 2, "landing: {file}");
+        assert_eq!(w.audit_gate_tier(&head), 2, "audit-gate: {file}");
+    }
+    let off = w.head(
+        "spec/selection-off",
+        &[("src/check_fix.rs", "// a change\n")],
+    );
+    let bundle = w.audit_floor(gate_files.len() as u32 + 1, &off);
+    assert!(bundle.as_u64().unwrap() < 2, "off floor: {bundle}");
+    assert!(w.landing_floor(&off) < 2, "landing: src/check_fix.rs");
+}
+
 #[test]
 fn a_renamed_registry_is_tier_2_in_bundle_check_and_the_landing_floor() {
     let w = World::new();
@@ -1237,6 +1267,7 @@ fn gate_input(files: &[&str], registry: Option<(Option<&str>, Option<&str>)>) ->
             new: new.map(String::from),
         }),
         release_base: None,
+        release_forks: Vec::new(),
     }
 }
 

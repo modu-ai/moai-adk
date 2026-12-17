@@ -18,6 +18,8 @@ Every message is one line whose head is `<KIND> <card> <state> head=<10 characte
 | Completion | agent | leader | `LANE-DONE <card> <state> head=<its head> (<name>)` where the state is READY, REPAIRED, AUDIT PASS, AUDIT FAIL or BLOCKED; once, after the note |
 | Next card | leader | agent | a `DISPATCH`, sent once the ledger shows the previous card done or released and only while no bottleneck card is open and `moai heavy-slot-status` does not answer `busy`; otherwise the lane rests |
 
+Every dispatch says that the lane changes tracked files only with Write and Edit, never by shell, even where a host hint allows it (core rule 26; `target/` and temporary files are exempt).
+
 ## A message is a notice
 
 A message is a notice and the ledger is the record. The receiver reads the ledger before it acts and acts on what the ledger shows; a message the ledger does not back starts nothing. One message per event, no retry loop.
@@ -30,7 +32,7 @@ An agent may send a message to another agent to check a fact, for example which 
 
 ## Addressing
 
-Address the registered leader by the session id that `moai session-register --show --name leader` answers, matched to a row of `ListAgents`. Before you send a message to any session other than the registered leader, run `moai session-register --lane-check <listed name>` and send only when it answers `lane` (the name's live lock is held or its registry entry has a running lease); on `not_lane` send nothing and write one ledger note that names the row and the answer. When two rows of `ListAgents` carry the same name, send to neither and write one ledger note. Address a checked session by its listed name. Never send to a row picked by the bare name `leader`: another project's session can carry it.
+Address the registered leader by the session id that `moai session-register --show --name leader` answers, matched to a row of `ListAgents`. Before you send a message to any session other than the registered leader, run `moai session-register --lane-check <listed name>` and send only when it answers `lane` (the name's live lock is held or its registry entry has a running lease); on `not_lane` send nothing and write one ledger note that names the row and the answer. A `lane` answer also carries `host_session`: `listed` or `unknown` change nothing, and on `absent` the host holds no process of that lane's session (its lease runs, the window was stopped), so send nothing, write one ledger note that names the lane and the answer, and tell the user the answer's `hint`; the lane wakes when its window gets an input. When two rows of `ListAgents` carry the same name, send to neither and write one ledger note. Address a checked session by its listed name. Never send to a row picked by the bare name `leader`: another project's session can carry it.
 
 ## Channel order
 

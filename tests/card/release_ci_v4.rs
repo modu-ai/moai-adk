@@ -211,8 +211,14 @@ fn release_run_build_takes_its_version_from_the_plan_and_sets_no_local_number() 
     }
     let text = repo(RELEASE);
     assert!(
-        text.contains("run: cargo build --release --locked"),
-        "the build runs `cargo build --release --locked`"
+        text.contains(
+            "linux-x86_64) cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 ;;"
+        ),
+        "the Linux leg builds for the 2.17 glibc baseline (SPEC-20261217-linux-glibc-baseline)"
+    );
+    assert!(
+        text.contains("*) cargo build --release --locked ;;"),
+        "the other legs keep the plain `cargo build --release --locked`"
     );
 }
 
@@ -580,6 +586,29 @@ fn triggers_a_candidate_os_push_runs_the_os_card_check_and_nothing_else() {
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
 }
 
+/// SPEC-20261214-ci-build-cache REQ-1: the cache warm run starts on a push of `main` or `warm/**`
+/// and by hand, never on a schedule: only a run on the default branch saves a cache that the
+/// one-use `candidate/**` gates can restore.
+#[test]
+fn triggers_cache_warm_starts_on_a_main_or_warm_push_or_by_hand() {
+    let rel = format!("{WORKFLOW_DIR}/cache-warm.yml");
+    let (events, on) = events(&rel);
+    assert_eq!(
+        events,
+        names(&["push", "workflow_dispatch"]),
+        "{rel} starts on"
+    );
+    assert_eq!(
+        at(&on, "push.branches"),
+        &Yaml::Seq(vec![
+            Yaml::Str("main".to_string()),
+            Yaml::Str("warm/**".to_string())
+        ]),
+        "{rel} starts on a push of main or warm/** only"
+    );
+    assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
+}
+
 #[test]
 fn triggers_a_pull_request_to_main_runs_the_audit_gate_and_the_check_guard_only() {
     for file in ["audit-gate.yml", "check-guard.yml"] {
@@ -624,6 +653,7 @@ fn triggers_every_workflow_file_is_judged_here() {
         found,
         [
             "audit-gate.yml",
+            "cache-warm.yml",
             "candidate-os.yml",
             "candidate-target.yml",
             "candidate.yml",

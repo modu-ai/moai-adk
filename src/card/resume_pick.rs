@@ -13,6 +13,18 @@
 //! Every read here is read-only; an unreadable ledger, an unreadable registry or a project
 //! with no ledger is [`scan`]'s `Err` naming what could not be read, `None`, or `None` as the
 //! ledger rules of [`crate::lane_registry::held_lane_names`] have it (REQ-2).
+//!
+//! SPEC-20261213-ended-holder-cards REQ-15, REQ-16 (D-4): of the proven-gone holders the scan
+//! offers only the cards the ended-holder classification calls `active_abandoned` or `fail`. A
+//! review card the integration tip already holds (`landed_open`), one whose head carries every
+//! reviewer's newest PASS (`pass_unlanded`), one whose READY head has no verdict
+//! (`awaiting_audit`) and one with an unanswered decision request or a HOLD (`needs_decision`)
+//! are the leader's kinds and are never offered. The judgment is evidence only — the same head
+//! rule and per-reviewer newest verdicts `card stats --ended-holders` judges with (D-7), git
+//! only through `landed::tip_of` and `landed::contained_many`, no worktree read and no process
+//! check — and a kind that cannot be judged keeps the card: an unreadable integration tip is
+//! UNKNOWN, never read as "landed" (REQ-16), while an unreadable ledger stays `Err` (REQ-2).
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// One card whose holder the launcher could resume.
@@ -113,11 +125,9 @@ pub fn scan(project: &Path, now: i64) -> Result<Pick, String> {
 }
 
 /// [`scan`] with the ledger HOME named, for a caller that runs outside the launcher's
-/// environment (the card tests judge a fixture ledger this way).
-pub fn scan_at(project: &Path, home: Option<&Path>, _now: i64) -> Result<Pick, String> {
-    // `_now` stays in the signature because the callers judge at one moment; the
-    // qualification itself is the launcher-exit proof alone and does not read the registry
-    // lease (D-1).
+/// environment (the card tests judge a fixture ledger this way). `now` is the moment the
+/// candidate kinds are judged at.
+pub fn scan_at(project: &Path, home: Option<&Path>, now: i64) -> Result<Pick, String> {
     crate::lane_registry::session_entries(project)?;
     let Some(opened) = open_ledger_at(project, home)? else {
         return Ok(Pick::None);
@@ -165,11 +175,220 @@ pub fn scan_at(project: &Path, home: Option<&Path>, _now: i64) -> Result<Pick, S
             worktree,
         });
     }
+    let mut found = judge_kinds(project, opened.conn(), found, now)?;
     match found.len() {
         0 => Ok(Pick::None),
         1 => Ok(Pick::One(found.swap_remove(0))),
         _ => Ok(Pick::Many(found)),
     }
+}
+
+/// A card in review that passed the decision and fail tests and waits for its landing
+/// judgment (REQ-15): the head the shared rule picks, the card's verdicts and its newest
+/// READY note, each read once.
+struct LandingCheck {
+    candidate: Candidate,
+    head: Option<String>,
+    events: Vec<crate::ledger::workflow::VerdictEvent>,
+    ready: Option<String>,
+}
+
+/// What remains of a candidate after the tests that read no git, in the candidates' order.
+enum Stage {
+    /// The card stays (`active_abandoned`, or `fail` for a review card).
+    Kept(Candidate),
+    /// The card is dropped: `needs_decision` already judged.
+    Gone,
+    /// The landing judgment of `landing[index]` decides.
+    Landing(usize),
+}
+
+/// REQ-15, REQ-16 (D-4): of the candidates whose holder is proven gone, only the cards the
+/// ended-holder classification calls `active_abandoned` or `fail` stay, judged in the
+/// classification's fixed order from evidence only — no worktree read, no process check. An
+/// unanswered decision request or a HOLD is `needs_decision` and stops first, an `active`
+/// card is `active_abandoned` whatever its verdicts say (a FAIL never makes it `fail`), and
+/// a `review` card is `fail` on any reviewer's newest FAIL of its head — judged before the
+/// landing judgment — or otherwise what the landing judgment and the head's verdicts say.
+/// A ledger read that fails is `Err` (REQ-2); a git read that fails is REQ-16's UNKNOWN and
+/// keeps the card.
+fn judge_kinds(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    candidates: Vec<Candidate>,
+    now: i64,
+) -> Result<Vec<Candidate>, String> {
+    let ledger = |e: String| format!("card ledger cannot be read: {e}");
+    let db = |e: rusqlite::Error| ledger(e.to_string());
+    let led = |e: crate::ledger::LedgerError| ledger(e.to_string());
+    let ids: BTreeSet<i64> = candidates.iter().map(|c| c.card_id).collect();
+    let mut decided: BTreeSet<i64> = BTreeSet::new();
+    for (card_id, ..) in super::stats::decisions(conn, &ids, now).map_err(ledger)? {
+        decided.insert(card_id);
+    }
+    let mut stages: Vec<Stage> = Vec::with_capacity(candidates.len());
+    let mut landing: Vec<Option<LandingCheck>> = Vec::new();
+    for candidate in candidates {
+        if decided.contains(&candidate.card_id)
+            || crate::ledger::workflow::current_hold(conn, candidate.card_id)
+                .map_err(db)?
+                .is_some()
+        {
+            // needs_decision: the classification's first kind, the leader's to answer.
+            stages.push(Stage::Gone);
+            continue;
+        }
+        if candidate.state != "review" {
+            // active_abandoned: no git is read for it (SPEC-20261213-ended-holder-cards
+            // Result: a FAIL never makes an `active` card `fail`).
+            stages.push(Stage::Kept(candidate));
+            continue;
+        }
+        let events =
+            crate::ledger::workflow::verdict_events(conn, candidate.card_id).map_err(led)?;
+        let ready =
+            super::land::receipt::newest_ready_head(conn, candidate.card_id).map_err(ledger)?;
+        let head =
+            super::land::queue::choose_head(events.last(), ready.clone()).map(
+                |choice| match choice {
+                    super::land::queue::HeadChoice::Passed { head, .. }
+                    | super::land::queue::HeadChoice::Ready { head }
+                    | super::land::queue::HeadChoice::Failed { head } => head,
+                },
+            );
+        if let Some(head) = head.as_deref() {
+            if newest_on(&events, head).iter().any(|e| !e.pass) {
+                // fail: judged before the landing judgment, the classification's order.
+                stages.push(Stage::Kept(candidate));
+                continue;
+            }
+        }
+        stages.push(Stage::Landing(landing.len()));
+        landing.push(Some(LandingCheck {
+            candidate,
+            head,
+            events,
+            ready,
+        }));
+    }
+    // The landing judgment's git reads, once for the whole scan: the integration tip and the
+    // containment of every head it tests. A read that fails is UNKNOWN (REQ-16), never a
+    // judgment by git, and a scan where no review card reaches this judgment reads no git at
+    // all.
+    let mut contained: BTreeMap<String, super::landed::Containment> = BTreeMap::new();
+    let mut unknown = false;
+    let heads: Vec<&str> = landing
+        .iter()
+        .filter_map(|l| l.as_ref().unwrap().head.as_deref())
+        .collect();
+    if !heads.is_empty() {
+        let tip = super::landed::integration_branch(project)
+            .and_then(|branch| super::landed::tip_of(project, &branch));
+        match tip {
+            Ok(tip) => match super::landed::contained_many(project, &heads, &tip) {
+                Ok(found) => contained = found,
+                Err(_) => unknown = true,
+            },
+            Err(_) => unknown = true,
+        }
+    }
+    // The ledger's own landing records, one query, for the cards whose head git cannot
+    // answer about (no head, or a head that names no commit of this repository): a
+    // `card.landed` record is out of reach for a scan candidate — the SQL above leaves
+    // landed cards out — so a merged pull request record is what can decide (D-7: the scan
+    // answers like `card stats --ended-holders`).
+    let facts: BTreeMap<i64, crate::ledger::workflow::LandingFacts> = if landing.is_empty() {
+        BTreeMap::new()
+    } else {
+        crate::ledger::workflow::landing_facts(conn)
+            .map_err(led)?
+            .into_iter()
+            .map(|f| (f.card_id, f))
+            .collect()
+    };
+    let mut kept: Vec<Candidate> = Vec::new();
+    for stage in stages {
+        match stage {
+            Stage::Kept(candidate) => kept.push(candidate),
+            Stage::Gone => {}
+            Stage::Landing(index) => {
+                let check = landing[index]
+                    .take()
+                    .expect("each landing index resolves once");
+                if unknown && check.head.is_some() {
+                    // REQ-16: the tip cannot be read, the landing kind is UNKNOWN, and no
+                    // later test of the order may exclude what might be landed: the card
+                    // stays. A card without a head never asked git, so its judgment reads
+                    // the records either way.
+                    kept.push(check.candidate);
+                    continue;
+                }
+                let landed = match check.head.as_deref() {
+                    Some(head) => match contained.get(head) {
+                        Some(super::landed::Containment::Inside) => true,
+                        Some(super::landed::Containment::Outside) => false,
+                        _ => facts_landed(&facts, check.candidate.card_id, Some(head)),
+                    },
+                    None => facts_landed(&facts, check.candidate.card_id, None),
+                };
+                if landed {
+                    // landed_open: the leader closes it, the lane does not resume it.
+                    continue;
+                }
+                if let Some(head) = check.head.as_deref() {
+                    let newest = newest_on(&check.events, head);
+                    // pass_unlanded (needs_rejoin with it): the fail test ran first, so any
+                    // verdict here is a PASS.
+                    if !newest.is_empty() {
+                        continue;
+                    }
+                    // awaiting_audit: no verdict on the head and the READY note names it.
+                    if check.ready.as_deref() == Some(head) {
+                        continue;
+                    }
+                }
+                // Otherwise the classification calls it `active_abandoned`: the lane resumes.
+                kept.push(check.candidate);
+            }
+        }
+    }
+    Ok(kept)
+}
+
+/// Each reviewer's newest verdict on `head`, newest first — the verdicts
+/// `ended_holders::Card::newest_on` judges with (D-7), so a FAIL that follows a reviewer's
+/// PASS of the same head keeps the card a `fail`, and a PASS that follows a FAIL excludes it.
+fn newest_on<'a>(
+    events: &'a [crate::ledger::workflow::VerdictEvent],
+    head: &str,
+) -> Vec<&'a crate::ledger::workflow::VerdictEvent> {
+    let mut newest: Vec<&crate::ledger::workflow::VerdictEvent> = Vec::new();
+    for event in events.iter().rev().filter(|e| e.head == head) {
+        if !newest
+            .iter()
+            .any(|n| n.reviewer.eq_ignore_ascii_case(&event.reviewer))
+        {
+            newest.push(event);
+        }
+    }
+    newest
+}
+
+/// Whether the ledger's own landing records land the card, read the way
+/// `ended_holders::landed_how` reads them (D-7): a `card.landed` record that names this head
+/// — or names one when the judgment has none — or an active merged pull request record.
+fn facts_landed(
+    facts: &BTreeMap<i64, crate::ledger::workflow::LandingFacts>,
+    card_id: i64,
+    head: Option<&str>,
+) -> bool {
+    let Some(fact) = facts.get(&card_id) else {
+        return false;
+    };
+    if fact.head.is_some() && (head.is_none() || fact.head.as_deref() == head) {
+        return true;
+    }
+    fact.merged_pr.is_some()
 }
 
 /// The finished card whose recorded reservation worktree is the running folder's git worktree

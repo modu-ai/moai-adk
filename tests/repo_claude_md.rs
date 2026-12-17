@@ -657,11 +657,13 @@ fn load_measurement_is_recorded_in_the_spec() {
     );
 }
 
-/// SPEC-20261213-landing-pipeline-waste AC-12 (REQ-16): this repository lands on the Mac check,
-/// so no landing waits for a run on GitHub.
+/// SPEC-20261216-land-gate-default (user decision 370, reversing the local gate of
+/// SPEC-20261213-landing-pipeline-waste AC-12): the profile names no `land_gate`, so this
+/// repository lands through the GitHub gate (`land-gate.yml`, Linux and Windows) — a real
+/// gate, not the Mac shortcut.
 #[test]
-fn this_repository_lands_on_the_local_check() {
+fn this_repository_lands_on_the_github_check() {
     let (profile, _) = moai_cli::profile::read_profile(root()).unwrap();
     let land_gate = profile.work_flow.and_then(|w| w.land_gate);
-    assert_eq!(land_gate.as_deref(), Some("local"));
+    assert_eq!(land_gate.as_deref(), None);
 }

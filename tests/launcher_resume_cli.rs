@@ -319,9 +319,10 @@ fn a_lane_resume_takes_the_model_and_effort_of_a_new_lane_launch() {
     );
 }
 
-/// A resumed `-l -r` takes the model and effort a new `moai cc -l` takes. Neither reads a saved
-/// `leader` row (SPEC-20261124-launcher-retire-role-flags REQ-5, SPEC-20261125-agent-team-
-/// session-names AC-5): `-l` keeps the flat entry or the host default.
+/// A resumed `-l -r` takes the model and effort a new `moai cc -l` takes: the saved `leader`
+/// row (SPEC-20261215-config-models D-1 and D-3, criterion 1: the `-l` and roleless launches
+/// read the leader row; this replaces the retire rule that had `-l` keep the flat entry or the
+/// host default).
 #[test]
 fn a_leader_resume_takes_the_model_and_effort_of_a_new_leader_launch() {
     let home = tempfile::TempDir::new().unwrap();
@@ -329,9 +330,9 @@ fn a_leader_resume_takes_the_model_and_effort_of_a_new_leader_launch() {
     let base = ["cc", "-l", "--name", "leader-test-resume", "--dry-run"];
     let new = dry_run(home.path(), &base);
     let resumed = dry_run(home.path(), &[&base[..], &["-r", "sess-abc"]].concat());
-    let default = ("opus".to_string(), "medium".to_string());
-    assert_eq!(model_and_effort(&new), default, "{new}");
-    assert_eq!(model_and_effort(&resumed), default, "{resumed}");
+    let saved = ("claude-opus-5-5".to_string(), "max".to_string());
+    assert_eq!(model_and_effort(&new), saved, "{new}");
+    assert_eq!(model_and_effort(&resumed), saved, "{resumed}");
 }
 
 /// A resumed lane whose name the launcher cannot know is refused: a resume never picks a new
@@ -557,6 +558,7 @@ mod resume_pick {
             .env("HOME", f.home())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env(common::NO_WIP_CAPACITY.0, common::NO_WIP_CAPACITY.1)
             .env_remove("CODEX_THREAD_ID");
         match session {
             Some(s) => {
@@ -622,6 +624,125 @@ mod resume_pick {
     fn ended_holder(f: &Fixture, name: &str, session: &str) {
         register_session(f, name, session);
         fs::write(f.sessions().join(format!("{name}.live")), b"").unwrap();
+    }
+
+    /// The NeXT-Flow profile of the ended-holder fixture, written over the bare one
+    /// `Fixture::new` made: an integration branch named `integ`, which the landing judgment
+    /// of the scan reads (the shape `card_wip_limit::profile` verifies). The state folder is
+    /// resolved, never spelled.
+    fn write_flow_profile(f: &Fixture) {
+        let cfg = moai_cli::state_root::path(&f.project, "project.yaml");
+        fs::write(
+            &cfg,
+            format!(
+                "{{\"schema_version\": 1, \"project_id\": \"{PROJECT_ID}\", \"purpose\": \
+                 \"fixture\", \"tools\": [\"rust\"], \"development_methods\": [\"sdd\"], \
+                 \"hosts\": [\"claude\"], \"work_flow\": {{\"flow\": \"m-flow\", \
+                 \"integration_branch\": \"integ\"}}}}"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// The commits the ended-holder fixture names: `base` is the first commit, `tip` ends the
+    /// `integ` branch, and `clean` and `other` are heads outside it (the shape
+    /// `card_wip_limit/ended_holders.rs::repo` verifies).
+    struct Heads {
+        base: String,
+        tip: String,
+        clean: String,
+        other: String,
+    }
+
+    /// Builds the fixture repository in the fixture project.
+    fn repo(f: &Fixture) -> Heads {
+        let head = || common::git::git(&f.project, &["rev-parse", "HEAD"]);
+        let commit = |file: &str, text: &str| {
+            fs::write(f.project.join(file), text).unwrap();
+            common::git::git_in(&f.project, &["add", file]);
+            common::git::git_in(&f.project, &["commit", "-q", "-m", file]);
+            head()
+        };
+        let branch = |from: &str, name: &str, file: &str| {
+            common::git::git_in(&f.project, &["checkout", "-q", "-b", name, from]);
+            let at = commit(file, &format!("{file}\n"));
+            common::git::git_in(&f.project, &["checkout", "-q", "main"]);
+            at
+        };
+        let base = head();
+        common::git::git_in(&f.project, &["checkout", "-q", "-b", "integ-work", &base]);
+        commit("landed.txt", "landed\n");
+        let tip = commit("a.txt", "tip\n");
+        common::git::git_in(&f.project, &["checkout", "-q", "main"]);
+        common::git::git_in(&f.project, &["branch", "integ", &tip]);
+        let clean = branch(&base, "h/clean", "c1.txt");
+        let other = branch(&base, "h/other", "c3.txt");
+        Heads {
+            base,
+            tip,
+            clean,
+            other,
+        }
+    }
+
+    /// A card taken by holder `n`, handed back with `head` and sent to review, run outside
+    /// any worktree so none is recorded (the shape `card_wip_limit::handed_back` verifies).
+    fn handed_back_card(f: &Fixture, n: u64, head: &str) -> String {
+        let card = taken_card(f, n);
+        let id: i64 = card.trim_start_matches("C-").parse().unwrap();
+        let mut l = moai_cli::ledger::open_write(&f.home(), PROJECT_ID).unwrap();
+        moai_cli::ledger::workflow::add_note(
+            &mut l,
+            id,
+            "report",
+            "lane",
+            None,
+            &format!("LANE-READY-INTEGRATION {card} head={head}"),
+            None,
+        )
+        .unwrap();
+        card_result(
+            f,
+            &f.base,
+            Some(&sid(n)),
+            &["review", &card, "--generation", "1"],
+        );
+        card
+    }
+
+    /// `card verdict` of `head` by reviewer session `reviewer`, which never held the card;
+    /// each call carries its own evidence, so none is a repeat (the shape
+    /// `card_wip_limit::verdict` verifies).
+    fn verdict(f: &Fixture, reviewer: u64, card: &str, base: &str, head: &str, word: &str) {
+        static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let evidence = format!(
+            "read the diff, call {}",
+            CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let got = card_result(
+            f,
+            &f.base,
+            Some(&sid(reviewer)),
+            &[
+                "verdict",
+                card,
+                "--head",
+                head,
+                "--base",
+                base,
+                "--verdict",
+                word,
+                "--tier",
+                "1",
+                "--evidence",
+                &evidence,
+                "--receipt-head",
+                head,
+                "--receipt-step",
+                "test=0",
+            ],
+        );
+        assert_eq!(got["written"], json!(true), "{got}");
     }
 
     /// One host session record naming `session` with the given pid: the shape
@@ -942,6 +1063,83 @@ mod resume_pick {
             !stderr.contains("C-1"),
             "the landed card is not counted or listed: {stderr}"
         );
+    }
+
+    /// SPEC-20261213-ended-holder-cards AC-9 (REQ-15, REQ-16, D-4): the ended-holders notice
+    /// counts only the cards a lane can resume — `active_abandoned` and `fail`. A review card
+    /// whose READY head the integration tip holds (`landed_open`), one with the reviewer's
+    /// newest PASS (`pass_unlanded`) and one that waits for the audit (`awaiting_audit`) are
+    /// the leader's kinds: never counted, never listed, never named.
+    #[test]
+    fn the_notice_counts_only_cards_a_lane_can_resume() {
+        let f = Fixture::new("kindproj");
+        write_flow_profile(&f);
+        let r = repo(&f);
+        // C-1: a review card whose hand-back head is inside the tip, no verdict — landed_open.
+        let landed = handed_back_card(&f, 1, &r.tip);
+        assert_eq!(&landed, "C-1");
+        ended_holder(&f, "agent-priscilla", &sid(1));
+        // C-2: a PASS head out of the tip — pass_unlanded.
+        let passed = handed_back_card(&f, 2, &r.clean);
+        assert_eq!(&passed, "C-2");
+        verdict(&f, 7, &passed, &r.base, &r.clean, "pass");
+        ended_holder(&f, "agent-noah", &sid(2));
+        // C-3: a READY note and no verdict — awaiting_audit.
+        let audit = handed_back_card(&f, 3, &r.other);
+        assert_eq!(&audit, "C-3");
+        ended_holder(&f, "agent-tess", &sid(3));
+        // C-4: a card in work — active_abandoned.
+        let active = taken_card(&f, 4);
+        assert_eq!(&active, "C-4");
+        ended_holder(&f, "agent-esther", &sid(4));
+        // C-5: a review card whose head carries the reviewer's newest FAIL — fail.
+        let failed = handed_back_card(&f, 5, &r.other);
+        assert_eq!(&failed, "C-5");
+        verdict(&f, 7, &failed, &r.base, &r.other, "fail");
+        ended_holder(&f, "agent-ruth", &sid(5));
+        let _locked = hold_names_except(
+            &f,
+            &[
+                "agent-priscilla",
+                "agent-noah",
+                "agent-tess",
+                "agent-esther",
+                "agent-ruth",
+            ],
+            &["agent-lydia"],
+        );
+        let (code, v, stderr) = f.dry(&["cc", "-a", "--dry-run"]);
+        assert_eq!(code, 0, "{stderr}");
+        assert_eq!(
+            v["name"],
+            json!("agent-lydia"),
+            "a fresh name is planned: {stderr}"
+        );
+        assert!(
+            !argv_of(&v).contains(&"--resume".to_string()),
+            "nothing is resumed: {stderr}"
+        );
+        let first_line = stderr.lines().next().unwrap_or_default();
+        assert!(
+            first_line.contains("2") && first_line.contains("ended holders"),
+            "only the resumable holders are counted: {first_line}"
+        );
+        let line = line_naming(&stderr, "C-4");
+        assert!(
+            line.contains("agent-esther"),
+            "the active holder is listed: {line}"
+        );
+        let line = line_naming(&stderr, "C-5");
+        assert!(
+            line.contains("agent-ruth"),
+            "the failed card's holder is listed: {line}"
+        );
+        for card in ["C-1", "C-2", "C-3"] {
+            assert!(
+                !stderr.contains(card),
+                "{card} is the leader's kind, never counted or named: {stderr}"
+            );
+        }
     }
 
     /// AC-4 (REQ-4): the per-card listing keeps to the first few cards — five ended holders
