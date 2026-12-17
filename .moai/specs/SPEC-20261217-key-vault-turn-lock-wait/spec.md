@@ -115,4 +115,6 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-10 (REQ-6): met · `turn_lock_removal_waits_out_a_denied_remove_on_windows` 통과(macOS, Windows 러너에서도 통과). 뮤턴트 M5(재시도 조건 제거) exit 100.
 - AC-11 (REQ-7): met · `turn_lock_removal_denied_to_the_window_end_keeps_the_pick`, `turn_lock_removal_tries_once_off_windows_and_on_other_errors` 통과. 뮤턴트 M6(Windows 아닌 분기에서도 재시도)·M7(삭제 실패를 pick 실패로 올림) exit 100.
 
+대기가 빠진 창: 만들기 단계예요. 실제 게이트 실패(run 49987836606, round 9)는 사유가 `is held by another launch`인데, 이 문구는 락 만들기가 `AlreadyExists`를 받은 분기에서만 나와요(`src/key_vault.rs:1665`, 접근 거부 분기 `:1671`는 `cannot be taken (os error N)`이라는 다른 문구예요). 수정 전에는 이 분기가 첫 시도부터 잰 고정 2.0초 창(`TURN_LOCK_WINDOW_MS`)이 끝나면 거절했고, 줄이 계속 움직여도 같은 창이어서 줄 전체의 길이가 창을 넘으면 거절했어요. 수정 후에는 다른 락 파일이 보일 때마다 창을 다시 시작해요(`:1658`, 상한은 `TURN_LOCK_STALE_MS`). 지우기 단계(`:1742` 이하)는 실패 로그에 접근 거부 문구가 없어서 이 실패의 원인으로 확인하지 못했고, 승인된 선택지 2로 같이 고쳤어요(AC-10, AC-11). 두 실패 로그에는 락 삭제 오류 번호가 남지 않아서 어느 쪽이 실제 원인이었는지는 이 Result로 가려내지 못해요.
+
 실행 방법: 뮤턴트는 `moai heavy-slot-acquire` 안에서 `cargo nextest run --offline --locked --lib -E <테스트>`를 15초 한도로 돌려 exit 100(빨강)만 인정했어요. Windows 증거는 `moai card ci-check <카드> --generation 1 --os win` 이에요.
