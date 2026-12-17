@@ -1591,6 +1591,14 @@ enum Action {
         /// run is `UNKNOWN`, not a local fallback.
         #[arg(long, value_parser = moai_cli::card::ci_check_os::os_arg)]
         os: Option<moai_cli::card::ci_check_os::OsSelection>,
+        /// Run the release rehearsal of HEAD (SPEC-20261217-release-rehearsal): pushes
+        /// `candidate/release-dry-<head12>`, waits for the `release-rehearsal.yml` run (the three-OS
+        /// check and the release build without numbering, tags or a `ci` check), writes
+        /// `target/rehearsal-<head12>/summary.txt` and deletes the branch. Refuses to push while a
+        /// run of `release.yml` or `release-rehearsal.yml` is queued or running; a missing answer
+        /// prints `rehearsal: UNKNOWN <reason>` and exits non-zero, with no local substitute.
+        #[arg(long, conflicts_with = "os")]
+        rehearsal: bool,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -3144,6 +3152,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             timeout,
             base,
             os,
+            rehearsal,
             project,
             home,
         } => {
@@ -3164,6 +3173,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     base: base.as_deref(),
                     check_cmd: fallback_check.as_deref(),
                     os: os.as_ref().map(|s| s.0.as_slice()).unwrap_or(&[]),
+                    rehearsal,
                 },
             )
         }

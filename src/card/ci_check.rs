@@ -25,6 +25,8 @@
 //! (SPEC-20261211-candidate-os-check): the Windows and macOS run of that module's workflow, its
 //! own branch name and result files, and no local fallback.
 
+pub mod rehearsal;
+
 use super::input;
 use super::ready_receipt::write_summary;
 use super::run_record;
@@ -667,6 +669,9 @@ pub struct CiCheckRequest<'a> {
     /// `--os`: the operating systems whose card check runs on a pushed `candidate/os-…` branch
     /// (SPEC-20261211-candidate-os-check); empty keeps the Linux card check.
     pub os: &'a [super::ci_check_os::OsKind],
+    /// `--rehearsal`: push HEAD to `candidate/release-dry-<head12>` and wait for the release
+    /// rehearsal run (SPEC-20261217-release-rehearsal); no local fallback.
+    pub rehearsal: bool,
 }
 
 /// The lane mode the registry records for this session: `Some("agent")` only when a live entry
@@ -900,6 +905,11 @@ pub fn run(project: &Path, home: &Path, req: &CiCheckRequest) -> Result<Value> {
             ))
         })?;
     drop(ro);
+    // A rehearsal is evidence of its own commit like `--os`: it does not read the setting, has its
+    // own pushed name and workflow, and never falls back to a local check (REQ-13, REQ-14).
+    if req.rehearsal {
+        return rehearsal::run(project, home, &card, card_id, timeout_secs);
+    }
     // The setting decides the place of the card check (REQ-7, D-5). A `--os` run is evidence
     // only and writes no gate receipt, so it runs whatever the setting is (decision 242).
     let (actions, integration_branch) = card_check_setting(profile_bytes(project).as_deref());
