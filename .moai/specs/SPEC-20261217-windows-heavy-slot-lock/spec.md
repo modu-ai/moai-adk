@@ -80,4 +80,17 @@ GitHub #3264(moai 4.2651.0): CI가 아닌 Windows PC에서 원격 없는 저장�
 
 ## Result
 
-구현 뒤에 채워요.
+구현은 `src/heavy_slot.rs`의 `#[cfg(not(unix))]` 영역과 `#[cfg(all(windows, test))] mod windows_tests`, 그리고 `skills/moai/references/internal/build-slots.md`의 한 문장이에요.
+
+- REQ-1, REQ-2: `try_take`가 슬롯 폴더의 `slot-1`을 만들거나 열어(자르지 않아요) 표준 `File::try_lock`으로 잠가요. 다른 보유자가 있으면 `hold_ordered`가 200 ms마다 다시 시도하고, 처음 한 번 "waits for the only slot" 줄을 남겨요. 파일을 열 수 없으면 이유를 적고 `REFUSED`로 거절해요.
+- REQ-3, REQ-4: `inherited`가 환경 `MOAI_HEAVY_SLOT_FD`의 경로가 이 폴더의 `slot-1`이고 지금 누가 쥐고 있을 때만 잠금 없이 물려받아요. 아니면 REQ-1의 대기로 흘러가요.
+- REQ-5: CI 러너(`GITHUB_ACTIONS=true`) 자리는 C-1016 그대로예요. 유닉스 코드는 건드리지 않았어요.
+- REQ-6: `status`가 유닉스와 같은 JSON 봉투로 답하고, 쥔 슬롯 항목은 `holders` null과 `holders_source` `unavailable`이에요.
+- REQ-7: `acquire`가 명령의 종료 코드를 돌려주고, 시작하지 못하면 127이에요. 시간 제한은 이 플랫폼에서 적용하지 않아요(D-2 기본안 A).
+- REQ-8: build-slots 문서에 "one run at a time" 문장이 들어갔고 소스에 "flock is unavailable" 문구는 없어요.
+
+검증 상태(이 Mac에서 관찰한 것만):
+
+- Windows 타깃 컴파일: `cargo check --locked --offline --target x86_64-pc-windows-msvc --lib --tests`(표준 대체 `CC`/`AR` 스크립트)가 오류·경고 없이 `Finished`예요.
+- Windows 테스트(`windows_tests` 넷)는 이 Mac에서 돌지 않았어요. 첫 실행은 GitHub 랜딩 게이트의 Windows 다리이고, 그 전까지 AC-1·AC-2·AC-3·AC-5의 실행 결과와 AC-6의 실제 `card submit`·`card land` 동작은 `not_run`이에요.
+- 유닉스 쪽 회귀는 READY의 카드 검사 수신증이 보여요.
