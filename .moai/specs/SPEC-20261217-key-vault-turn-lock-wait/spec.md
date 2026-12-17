@@ -2,7 +2,7 @@
 id: SPEC-20261217-key-vault-turn-lock-wait
 title: "차례 잠금 대기가 바쁜 Windows 러너에서도 거절하지 않게 하기"
 status: draft
-revision: 1
+revision: 2
 created: 2026-12-17
 ---
 
@@ -20,18 +20,18 @@ created: 2026-12-17
 
 좁힌 창: 락을 쥔 실행의 임계 구역은 읽기, 임시 파일 쓰기와 `sync_all`, 이름 바꾸기, 락 삭제예요(`src/key_vault.rs:1666-1681`, `1349-1360`). 8개가 같이 시작하면 일곱 번째와 여덟 번째 실행은 앞선 실행 여섯 개의 임계 구역 합을 기다려요. 고정 창 2초는 "락 하나가 오래 걸리는 것"이 아니라 "줄 전체가 끝나는 시간"을 재고 있어서, 줄은 계속 움직이는데도 뒤쪽 실행이 거절될 수 있어요. 이것이 가장 그럴듯한 원인이고 아직 Windows에서 관측하지 않았어요(추정).
 
-다른 후보: 임계 구역 끝의 락 삭제가 실패해도 `let _ = fs::remove_file(...)`로 버려져요(`src/key_vault.rs:1681`). 삭제가 실패하면 락 파일이 낡은 락 기준 `TURN_LOCK_STALE_MS`(10초)까지 남아 모든 대기자가 같은 문구로 거절돼요. 이것도 같은 로그만으로는 가려낼 수 없어요(추정, 관측하지 않음). 이 SPEC은 두 후보 가운데 앞의 것만 고치고, 뒤의 것은 Windows 측정이 보이면 개정으로 더해요(D-3).
+다른 후보: 임계 구역 끝의 락 삭제가 실패해도 `let _ = fs::remove_file(...)`로 버려져요(`src/key_vault.rs:1681`). 삭제가 실패하면 락 파일이 낡은 락 기준 `TURN_LOCK_STALE_MS`(10초)까지 남아 모든 대기자가 같은 문구로 거절돼요. 이것도 같은 로그만으로는 가려낼 수 없어요(추정, 관측하지 않음). 사용자가 두 후보를 모두 고치기로 골랐어요(2026-12-17, 리더 결정 노트): 이 SPEC은 앞의 것을 대기 방식으로, 뒤의 것을 삭제 재시도로 고쳐요(D-3). 두 후보 중 어느 쪽이 이 실패의 원인인지는 이 SPEC도 주장하지 않아요. 효과는 수정 전·후 Windows 재현으로 확인해요(AC-7).
 
 ## Docs
 
-같은 프로젝트의 실행이 한꺼번에 여러 개 시작돼도, 앞선 실행이 락을 계속 넘겨 주는 동안은 뒤쪽 실행이 `key_turn_busy`로 멈추지 않고 기다려요. 같은 락 파일이 대기 창 내내 그대로이면 지금처럼 멈추고, 그때의 사유에 기다린 시간과 본 락 파일 수가 붙어요.
+같은 프로젝트의 실행이 한꺼번에 여러 개 시작돼도, 앞선 실행이 락을 계속 넘겨 주는 동안은 뒤쪽 실행이 `key_turn_busy`로 멈추지 않고 기다려요. 같은 락 파일이 대기 창 내내 그대로이면 지금처럼 멈추고, 그때의 사유에 기다린 시간과 본 락 파일 수가 붙어요. Windows에서 실행이 자기 락을 지우다 접근 거부를 받으면, 락을 그대로 남겨 뒤 실행을 낡은 락 기준까지 막지 않고 대기 창 안에서 삭제를 다시 시도해요.
 
 ## Non-goals
 
 - `TURN_LOCK_WINDOW_MS`, 재시도 간격, `TURN_LOCK_STALE_MS`를 바꾸지 않아요. 시간 상한만 올리는 것은 수정이 아니에요.
 - 락 방식(`create_new` 파일)을 `flock`이나 `File::try_lock`으로 바꾸지 않아요(결정 137B).
 - 접근 거부 분기(`SPEC-20261213-key-turn-delete-pending`), 낡은 락 삭제, 다른 운영체제의 동작은 바꾸지 않아요.
-- 락 삭제 실패 처리는 이번에 넣지 않아요(D-3).
+- 삭제가 접근 거부가 아닌 다른 오류로 실패하거나 Windows가 아닌 호스트에서 실패하는 경우의 처리는 바꾸지 않아요(지금처럼 버려요).
 - 테스트 `repeated_contention_never_refuses_a_launch`의 모양(8개 × 25회)과 단언을 바꾸지 않아요. 사용자가 3df3d7a185에서 승인한 모양이에요.
 
 ## Requirements
@@ -45,6 +45,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - REQ-3 (REQ-1): IF the same lock file is still there when the wait window ends, THEN the launcher shall refuse with `key_turn_busy` saying the lock is held by another launch.
 - REQ-4 (REQ-1): IF the launcher has waited `TURN_LOCK_STALE_MS` since its first attempt, THEN the launcher shall refuse with `key_turn_busy` whatever lock file is there.
 - REQ-5: When the launcher refuses because the lock is held by another launch, the launcher shall state in the reason the milliseconds it waited and the number of different lock files it saw. · failure: none — the reason is built from two numbers the wait loop already holds
+- REQ-6: When the removal of the launcher's own turn lock is refused with permission denied on Windows, the launcher shall retry the removal within the wait window.
+- REQ-7 (REQ-6): IF the removal is still refused when the wait window ends, THEN the launcher shall leave the lock file in place and return the pick it recorded.
 
 ## Acceptance
 
@@ -57,6 +59,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-7 (REQ-1): Windows 러너에서 같은 테스트를 임시로 16개 × 100회로 넓힌 커밋이 수정 전 head에서 한 번 이상 `held by another launch`로 실패하고 최종 head에서는 세 번 모두 통과해요. 수정 전 head가 세 번 안에 실패하지 않으면 기준을 met으로 적지 않고 uncertain으로 보고해요 · verify: manual, 두 head에서 `moai card ci-check <card> --generation <g> --os win` 후 `gh run view <run-id> --log`의 해당 테스트 줄 인용
 - AC-8 (REQ-1): 카드 체크가 `result=PASS`예요 · verify: `moai check affected --card <base>..<head>`
 - AC-9 (REQ-5): 소스를 읽는 스캔이 행 변경 없이 통과해요 · verify: `cargo nextest run --offline --locked --test home_write_scan --test home_env_readers`
+- AC-10 (REQ-6): Windows 분기에서 삭제가 접근 거부를 두 번 받은 뒤 지워지고 락이 남지 않아요(삭제 호출을 이음새로 줘서 확인) · verify: `cargo nextest run --offline --locked --lib -E 'test(=key_vault::tests::turn_lock_removal_waits_out_a_denied_remove_on_windows)'`
+- AC-11 (REQ-7): 삭제가 창 끝까지 접근 거부면 락 파일을 남기고 기록한 pick을 돌려줘요. Windows가 아닌 분기와 다른 오류는 삭제를 한 번만 시도해요 · verify: `cargo nextest run --offline --locked --lib -E 'test(=key_vault::tests::turn_lock_removal_denied_to_the_window_end_keeps_the_pick) | test(=key_vault::tests::turn_lock_removal_tries_once_off_windows_and_on_other_errors)'`
 
 ## Scope
 
@@ -66,15 +70,17 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Plan
 
-1. 재현 커밋(최종 head에는 넣지 않아요): 같은 테스트를 16개 × 100회로 넓히고 거절 사유의 기다린 시간과 본 락 파일 수를 찍어서(REQ-5의 숫자를 먼저 넣어요), 수정 전 head를 Windows 러너에서 세 번 돌려요. 락 하나가 계속 남은 실패(본 파일 수 1)와 줄이 움직이는 실패(본 파일 수가 2 이상)를 가려요.
-2. 이음새와 실패하는 테스트: `take_turn_lock_with`가 대기 창과 상한을 받게 하고, AC-1~AC-5 테스트를 추가해요(AC-1은 여기서 실패해야 해요).
-3. 수정: 락 파일의 정체(만든 시각, 없으면 고친 시각)가 지난 시도와 다르면 창을 다시 시작하고, 상한 `TURN_LOCK_STALE_MS`에서 끝내요. 정체를 읽지 못하면 지금과 같은 창이에요. doc 주석과 `@cc:careful`을 맞춰요.
-4. guard mutant(창 다시 시작 제거, 상한 제거, 정체 못 읽을 때 창 다시 시작, 거절 사유의 숫자 제거)를 돌려 각 테스트가 빨개지는지 확인해요.
+1. 재현 커밋(최종 head에는 넣지 않아요): 같은 테스트를 16개 × 100회로 넓히고 거절 사유의 기다린 시간과 본 락 파일 수를 찍고(REQ-5의 숫자를 먼저 넣어요), 락 삭제가 실패하면 그 오류 번호도 찍어서, 수정 전 head를 Windows 러너에서 세 번 돌려요. 락 하나가 계속 남은 실패(본 파일 수 1, 삭제 오류 있음)와 줄이 움직이는 실패(본 파일 수가 2 이상)를 가려요. 이 숫자는 효과를 설명하는 데 쓰고, 두 수정은 이 숫자와 상관없이 해요.
+2. 이음새와 실패하는 테스트: `take_turn_lock_with`가 대기 창과 상한을 받게 하고, 락 삭제를 같은 방식의 이음새(`remove_turn_lock_with(path, windows, window, remove)`)로 빼고, AC-1~AC-5, AC-10, AC-11 테스트를 추가해요(AC-1과 AC-10은 여기서 실패해야 해요).
+3. 수정: 락 파일의 정체(만든 시각, 없으면 고친 시각)가 지난 시도와 다르면 창을 다시 시작하고, 상한 `TURN_LOCK_STALE_MS`에서 끝내요. 정체를 읽지 못하면 지금과 같은 창이에요. `advance_turn`의 끝에서 Windows의 접근 거부는 `TURN_LOCK_RETRY_MS` 간격으로 `TURN_LOCK_WINDOW_MS` 안에서 다시 지우고, 끝까지 안 되면 락을 남기고 pick을 돌려줘요. doc 주석과 `@cc:careful`을 맞춰요.
+4. guard mutant(창 다시 시작 제거, 상한 제거, 정체 못 읽을 때 창 다시 시작, 거절 사유의 숫자 제거, 삭제 재시도 제거, 삭제 재시도의 `windows &&` 제거, 삭제 실패를 pick 실패로 올림)를 돌려 각 테스트가 빨개지는지 확인해요.
 5. 같은 재현 커밋을 최종 head 위에서 Windows 러너에 세 번 돌려요(AC-7). 그 뒤 `## Result`를 채우고 READY를 써요.
 
 ## Risks
 
-- 원인은 Windows에서 아직 관측하지 않았어요. 1단계의 숫자가 답해요. 본 락 파일 수가 모두 1이면 줄이 움직이는 문제가 아니라 락이 남는 문제(삭제 실패)라서 이 SPEC의 수정은 효과가 없고, 그때는 개정(D-3)이 먼저예요. 효과가 없는데 met으로 적지 않아요.
+- 원인은 Windows에서 아직 관측하지 않았어요. 1단계의 숫자가 답해요. 두 수정(대기 방식, 삭제 재시도)을 모두 넣은 최종 head에서도 Windows 재현이 `held by another launch`로 실패하면, 이 SPEC이 짚지 못한 원인이에요. 그때는 효과가 있다고 적지 않고 uncertain으로 보고하고 SPEC을 다시 개정해요.
+- 삭제 재시도가 다른 원인으로 죽은 코드일 수 있어요. 사용자가 이것까지 고르기로 했고(D-3), 이음새 테스트가 분기를 지켜요. 재현에서 삭제 오류가 한 번도 안 찍히면 Result에 그렇게 적어요.
+- 삭제 재시도는 접근 거부가 계속될 때 `advance_turn`의 반환을 최대 대기 창만큼 늦춰요. pick은 이미 기록한 뒤라서 값은 같아요.
 - 락 파일의 만든 시각 해상도가 거칠면 새 파일을 같은 파일로 봐서 창이 다시 시작되지 않아요. 그 경우는 지금의 고정 창과 같아서 지금보다 나빠지지 않아요(REQ-2).
 - 새 락이 계속 만들어지는 바쁜 줄에서 한 실행이 오래 밀릴 수 있어요. 상한 10초가 그 끝이에요.
 - 같은 테스트가 다른 이유(기록 쓰기, 락 삭제)로 Windows에서 실패하면 다른 결함이에요. 말없이 이 수정에 섞지 않아요.
@@ -85,5 +91,5 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | --- | --- | --- | --- |
 | D-1 | 대기 창을 "같은 락 파일이 그대로 있는 시간"으로 재요: 다른 락 파일이 보이면 창을 다시 시작해요 | 거절은 창 2.0초가 끝난 뒤 `AlreadyExists`에서 났고(로그 2.427초, 문구 `held by another launch`), 고정 창은 줄 전체의 길이를 재요. 줄이 움직이는 동안은 기다리고 멈춘 락만 거절하는 것이 앞선 SPEC의 "일시적 거절은 기다린다"와 같은 원리예요 | 창 다시 시작 제거 |
 | D-2 | 고르지 않은 선택지: (a) `TURN_LOCK_WINDOW_MS`만 올리기, (b) 테스트를 결정적 시드나 느슨한 한도로 바꾸기 | (a)는 카드가 수정이 아니라고 했고 멈춘 락의 거절도 같이 늦춰요. (b)는 사용자가 승인한 테스트 모양을 약화해요(`docs/later.md` 2026-12-14 줄의 두 안 가운데 시간 한도 재기는 REQ-5의 숫자가 대신해요) | 해당 없음 |
-| D-3 | 임계 구역 끝의 락 삭제 실패(`src/key_vault.rs:1681`)는 이번에 고치지 않아요. 1단계의 숫자가 이것을 가리키면 SPEC을 개정해요 | 같은 로그만으로는 두 후보를 가릴 수 없어요. 관측 없이 고치면 죽은 코드가 될 수 있어요 | 개정 |
+| D-3 | 채택: Windows에서 자기 락 삭제가 접근 거부면 대기 창 안에서 다시 지우고, 끝까지 안 되면 락을 남기고 pick을 돌려줘요(`src/key_vault.rs:1681`) | 사용자가 선택지 1과 2를 모두 고르기로 했어요(2026-12-17 13:19 KST, 리더 결정 노트). 같은 로그로 두 후보를 가릴 수 없어서 둘 다 고쳐요. 접근 거부만 기다려요: 다른 운영체제의 접근 거부는 진짜 권한 문제예요(앞선 SPEC의 D-1과 같은 이유) | 삭제 재시도 제거 |
 | D-4 | 한 실행이 기다리는 총 상한은 기존 `TURN_LOCK_STALE_MS`(10초)예요 | 새 상수를 만들지 않아요. 낡은 락 기준 이상은 기다릴 이유가 없어요 | 상수를 따로 두기 |
