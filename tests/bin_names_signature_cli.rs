@@ -106,7 +106,7 @@ const VERSION: &str = "4.2649.0";
 /// whose `target/release/` holds two stand-in binaries that print the given first lines. Returns
 /// (exit ok, stderr, the step summary the script wrote).
 fn run_release_check(first_of_cli: &str, first_of_moai: &str) -> (bool, String, String) {
-    let script = step_script(&repo_file(".github/workflows/release.yml"), "verify");
+    let script = step_script(&repo_file(".github/workflows/release-build.yml"), "verify");
     let d = TempDir::new().unwrap();
     let root = fs::canonicalize(d.path()).unwrap();
     let release = root.join("target/release");
@@ -132,6 +132,7 @@ fn run_release_check(first_of_cli: &str, first_of_moai: &str) -> (bool, String, 
         .env("BIN_DIR", "release")
         .env("SHA", "0".repeat(40))
         .env("PRERELEASE", "false")
+        .env("KIND", "release")
         .env("GITHUB_STEP_SUMMARY", &summary)
         .stdin(Stdio::null())
         .output()

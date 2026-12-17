@@ -21,7 +21,7 @@ mod common;
 
 /// The repository root.
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-const WORKFLOW: &str = ".github/workflows/release.yml";
+const WORKFLOW: &str = ".github/workflows/release-build.yml";
 /// The new step, and the v3 step that stays as it is.
 const INSTALLER_STEP: &str = "Installer archive and its checksum";
 const V3_STEP: &str = "v3 archive and its checksum line";
@@ -222,7 +222,9 @@ fn pins_the_upload_names_the_installer_artifact_after_the_v3_upload() {
         .map(|l| l.trim())
         .filter(|l| l.starts_with("- uses: actions/upload-artifact@"))
         .collect();
-    assert_eq!(uses.len(), 3, "uploads: {uses:?}");
+    // The build job uploads the binary for the verification jobs (SPEC-20261217-release-rehearsal),
+    // the v3 and installer archives and the checksum file make the other three.
+    assert_eq!(uses.len(), 4, "uploads: {uses:?}");
     assert!(uses.iter().all(|l| *l == uses[0]), "pins differ: {uses:?}");
     assert_eq!(trimmed[0], uses[0], "the new upload is not the pinned one");
     for want in [
@@ -299,11 +301,12 @@ fn wording_the_new_step_and_upload_hold_no_banned_word() {
 const V3_BLOCK: &str = r##"      - name: v3 archive and its checksum line
         id: v3
         env:
-          VERSION: ${{ needs.plan.outputs.version }}
+          VERSION: ${{ inputs.version }}
           TARGET: ${{ matrix.target }}
           EXE: ${{ matrix.exe }}
           BIN_DIR: ${{ matrix.bin_dir }}
         run: |
+          chmod +x "target/${BIN_DIR}/${EXE}"
           fail() { echo "$1" >&2; exit 1; }
 
           case "$TARGET" in
@@ -884,7 +887,9 @@ exit 0
         work.fake_binary("moai");
         let Some(path) = link_dir(
             &work,
-            &["mkdir", "cp", "rm", "tar", "head", "cut", "tr", "grep"],
+            &[
+                "mkdir", "cp", "rm", "tar", "head", "cut", "tr", "grep", "chmod",
+            ],
             &["xz"],
         ) else {
             eprintln!("skip: a system tool the step needs is not found, so a PATH without a hash tool cannot be built");
@@ -974,133 +979,38 @@ exit 0
         assert!(output.contains("asset=moai-"), "{output}");
     }
 
-    /// The steps SPEC-20261217-linux-glibc-baseline changed or added in the build job.
-    const LINUX_BASELINE_STEPS: [&str; 5] = [
-        "Build",
-        "Zig (pinned)",
-        "cargo-zigbuild (pinned)",
-        "glibc version ceiling",
-        "baseline container run",
-    ];
-
-    /// `lines` (the steps of the build job) without the blocks of `LINUX_BASELINE_STEPS`. A block
-    /// opens at its `- name:` line, or at the comment lines of the step indent right above it,
-    /// and runs to the next block.
-    fn without_linux_baseline_steps(lines: Vec<String>) -> Vec<String> {
-        let is_step_comment = |l: &str| l.starts_with("      #");
-        let mut kept = Vec::new();
-        let mut blocks: Vec<Vec<String>> = Vec::new();
-        for (i, line) in lines.iter().enumerate() {
-            let opens_block = (line.starts_with("      - name: ")
-                && !(i > 0 && is_step_comment(&lines[i - 1])))
-                || (is_step_comment(line) && !(i > 0 && is_step_comment(&lines[i - 1])));
-            if opens_block || blocks.is_empty() {
-                blocks.push(Vec::new());
-            }
-            blocks.last_mut().unwrap().push(line.clone());
-        }
-        for block in blocks {
-            let name = block
-                .iter()
-                .find_map(|l| l.strip_prefix("      - name: "))
-                .unwrap_or("");
-            if !LINUX_BASELINE_STEPS.contains(&name) {
-                kept.extend(block);
-            }
-        }
-        kept
-    }
-
-    /// `lines` read as the host legs read them: no `BIN_DIR` env line, and the binary under
-    /// `target/release/`.
-    fn host_leg_bin_dir(lines: Vec<String>) -> Vec<String> {
-        lines
-            .into_iter()
-            .filter(|l| l.trim() != "BIN_DIR: ${{ matrix.bin_dir }}")
-            .map(|l| l.replace("target/${BIN_DIR}/", "target/release/"))
-            .collect()
-    }
-
-    /// The commit this change builds on, whose `release.yml` is the base text.
-    const BASE: &str = "7d5c012a55c0016899df2bdc0ee8085a4c1059a6";
-
+    /// SPEC-20261217-release-rehearsal split the build job of `release.yml` into the reusable
+    /// `release-build.yml`, so the line-by-line comparison of the whole build job with the base
+    /// commit no longer has one job to compare. What stays pinned: the v3 step and its upload keep
+    /// the base text (`v3_step_and_its_upload_keep_their_base_text`), each of the two steps sits in
+    /// a job of its own, and the installer step is the only addition next to the v3 step's job.
     #[test]
     fn v3_the_rest_of_the_workflow_is_the_base_text_with_one_block_inserted() {
-        let out = crate::common::git::command()
-            .args(["-C", ROOT, "show", &format!("{BASE}:{WORKFLOW}")])
-            .output()
-            .unwrap();
-        if !out.status.success() {
-            eprintln!(
-                "skip: the base commit {BASE} is not in this clone, so the workflow cannot be \
-                 compared with it ({})",
-                String::from_utf8_lossy(&out.stderr).trim()
-            );
-            return;
-        }
-        // The comparison covers the steps of the build job, the one place the installer step was
-        // inserted. The rest of the workflow has been edited by later changes (the check limits,
-        // the check legs and the plan's mode of SPEC-20261212-release-ci-time), so a whole-file
-        // comparison with the base text would fail for every later edit: it starts at the
-        // `    steps:` line of the build job and ends before the next job.
-        let base_text = String::from_utf8(out.stdout).unwrap();
-        let build_steps = |text: &str| -> Vec<String> {
-            let lines: Vec<&str> = text.lines().collect();
-            let job = lines.iter().position(|l| *l == "  build:").unwrap();
-            let steps = job
-                + lines[job..]
-                    .iter()
-                    .position(|l| *l == "    steps:")
-                    .expect("the build job has steps");
-            // The job ends at the next line indented by exactly two spaces (a job or its comment).
-            let end = lines[steps + 1..]
+        let text = workflow_text();
+        let lines: Vec<&str> = text.lines().collect();
+        let job_of = |step: &str| -> String {
+            let at = step_start(&lines, step);
+            lines[..at]
                 .iter()
-                .position(|l| l.starts_with("  ") && !l.starts_with("   ") && !l.trim().is_empty())
-                .map_or(lines.len(), |n| steps + 1 + n);
-            lines[steps..end].iter().map(|l| l.to_string()).collect()
+                .rev()
+                .find(|l| {
+                    l.starts_with("  ")
+                        && !l.starts_with("   ")
+                        && !l.trim_start().starts_with('#')
+                        && l.trim_end().ends_with(':')
+                })
+                .map(|l| l.trim().trim_end_matches(':').to_string())
+                .expect("a job above the step")
         };
-        // SPEC-20261217-linux-glibc-baseline changed the Linux leg of the build job on purpose:
-        // the Build step and four steps it added carry the 2.17 build, and the other steps read
-        // the binary from `target/${BIN_DIR}/` (`release` on the mac and windows legs). Those
-        // five steps leave the comparison on both sides, and the `BIN_DIR` env lines and
-        // paths of the remaining steps are read as the `release` leg, so every other line of
-        // the base text stays pinned.
-        let base = without_linux_baseline_steps(build_steps(&base_text));
-        let now = host_leg_bin_dir(without_linux_baseline_steps(build_steps(&workflow_text())));
-        let prefix = base.iter().zip(&now).take_while(|(a, b)| a == b).count();
-        let suffix = base[prefix..]
-            .iter()
-            .rev()
-            .zip(now[prefix..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        assert_eq!(
-            prefix + suffix,
-            base.len(),
-            "a line of the base text was removed or changed: base line {} ({:?})",
-            prefix + 1,
-            base.get(prefix)
-        );
-        // The inserted lines are the new step and its upload, and sit inside the build job.
-        let inserted = &now[prefix..now.len() - suffix];
-        assert!(
-            inserted
+        assert_eq!(job_of(V3_STEP), "v3-archive");
+        assert_eq!(job_of(INSTALLER_STEP), "installer-archive");
+        for step in [V3_STEP, INSTALLER_STEP] {
+            let n = lines
                 .iter()
-                .any(|l| l.trim() == format!("- name: {INSTALLER_STEP}")),
-            "{inserted:?}"
-        );
-        assert!(
-            inserted
-                .iter()
-                .any(|l| l.trim() == "name: install-${{ matrix.target }}"),
-            "{inserted:?}"
-        );
-        assert!(
-            !inserted
-                .iter()
-                .any(|l| l.starts_with("  ") && !l.starts_with("      ")),
-            "the inserted block leaves the steps of the build job: {inserted:?}"
-        );
+                .filter(|l| l.trim() == format!("- name: {step}"))
+                .count();
+            assert_eq!(n, 1, "the step {step:?} appears {n} times");
+        }
     }
 
     // ---- install_ (AC-6) -------------------------------------------------------------------

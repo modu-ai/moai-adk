@@ -6,7 +6,6 @@
 use std::{fs, path::Path};
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-const NEXT_FLOW: &str = "skills/moai/references/flows/next-flow.md";
 const LANDING_RELEASE: &str = "skills/moai/references/flows/landing-release.md";
 
 fn read(rel: &str) -> String {
@@ -76,17 +75,6 @@ fn the_changed_paragraphs_are_in_the_six_places() {
         "CLAUDE.md Verify",
         &["--rehearsal", "release-set path"],
     );
-    has_all(
-        &read(NEXT_FLOW),
-        "next-flow.md Landing",
-        &[
-            "- Rehearsal:",
-            "ci-check <card> --generation <g> --rehearsal",
-            "`UNKNOWN` is no pass",
-            "- P0 fast path (`work_flow.p0_fast_path: rehearsal`, default `off`)",
-            "the compare-and-swap are unchanged",
-        ],
-    );
     let landing = read(LANDING_RELEASE);
     has_all(
         &landing,
@@ -95,6 +83,11 @@ fn the_changed_paragraphs_are_in_the_six_places() {
             "from `land-gate.yml` or, for one p0 head under `work_flow.p0_fast_path: rehearsal`",
             "A rehearsal run is evidence of its own commit only",
             "posts no `ci` check",
+            "Rehearsal: for a card that changes a release-set path",
+            "ci-check <card> --generation <g> --rehearsal",
+            "`UNKNOWN` is no pass",
+            "P0 fast path (`work_flow.p0_fast_path: rehearsal`, default `off`)",
+            "the compare-and-swap are unchanged",
         ],
     );
 }
@@ -111,12 +104,7 @@ fn claude_md_stays_under_two_hundred_lines() {
 /// rehearsal. A release run, a card check or any other workflow never answers it.
 #[test]
 fn the_flow_texts_name_no_second_path_to_the_land_gate() {
-    for rel in [
-        "CLAUDE.md",
-        NEXT_FLOW,
-        LANDING_RELEASE,
-        "skills/moai/references/flows/leader.md",
-    ] {
+    for rel in ["CLAUDE.md", LANDING_RELEASE] {
         let path = Path::new(ROOT).join(rel);
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
@@ -133,7 +121,7 @@ fn the_flow_texts_name_no_second_path_to_the_land_gate() {
         }
     }
     // The fast path is gated twice in the text: the setting and the flag, never one alone.
-    let next = read(NEXT_FLOW);
+    let next = read(LANDING_RELEASE);
     assert!(next.contains("default `off`"));
     let claude = read("CLAUDE.md");
     assert!(claude.contains("`work_flow.p0_fast_path: rehearsal`"));
