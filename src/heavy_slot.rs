@@ -2384,10 +2384,11 @@ mod windows_tests {
         cmd.spawn().unwrap()
     }
 
-    /// The child roles: `hold` takes the slot and holds it for a moment; `run` waits for the
-    /// slot, says it waited, and takes it; `inherit` finds the parent's slot in the
-    /// environment and reuses it without a second lock. Without a role the test is a no-op —
-    /// a normal run of the suite does nothing here.
+    /// The child roles: `hold` takes the slot and keeps it until the parent writes
+    /// `release.txt`; `run` marks `started.txt`, waits for the slot, saves what it announced,
+    /// and takes it; `inherit` finds the parent's slot in the environment and reuses it
+    /// without a second lock. Without a role the test is a no-op — a normal run of the suite
+    /// does nothing here.
     #[test]
     fn slot_child_mode() {
         let Ok(role) = std::env::var(CHILD_ROLE) else {
@@ -2399,10 +2400,16 @@ mod windows_tests {
                 let mut sink = Vec::new();
                 let held =
                     hold_ordered(&dir, 1, "first", &[], DEFAULT_LIMITS, &mut sink, false).unwrap();
-                std::thread::sleep(Duration::from_millis(600));
+                let began = std::time::Instant::now();
+                while !dir.join("release.txt").is_file()
+                    && began.elapsed() < Duration::from_secs(30)
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
                 drop(held);
             }
             "run" => {
+                std::fs::write(dir.join("started.txt"), "started").unwrap();
                 let mut sink = Vec::new();
                 let held =
                     hold_ordered(&dir, 1, "second", &[], DEFAULT_LIMITS, &mut sink, false).unwrap();
@@ -2442,13 +2449,32 @@ mod windows_tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         let mut second = spawn_child("run", dir.path(), &[]);
+        // The holder keeps the slot until `release.txt` exists, so the waiter has tried and
+        // failed at least once: wait for its start mark, give its 200 ms retry loop time to
+        // announce the wait, then release.
+        let began = std::time::Instant::now();
+        while !dir.path().join("started.txt").is_file() {
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "the waiting child never started"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(800));
+        std::fs::write(dir.path().join("release.txt"), "release").unwrap();
         let held = first.wait().unwrap();
         let waiter = second.wait().unwrap();
         assert_eq!(held.code(), Some(0), "the hold child failed");
         assert_eq!(waiter.code(), Some(0), "the waiting child failed");
+        let said = std::fs::read_to_string(dir.path().join("waited.txt"))
+            .expect("the waiter never saved what it announced");
         assert!(
-            dir.path().join("waited.txt").is_file(),
-            "the waiter never announced a wait"
+            said.contains("waits for the only slot"),
+            "the waiter did not announce a wait: {said}"
+        );
+        assert!(
+            said.contains("took the only slot"),
+            "the waiter did not take the slot after the holder ended: {said}"
         );
     }
 
