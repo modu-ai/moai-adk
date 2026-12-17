@@ -121,15 +121,30 @@ fn the_ceiling_and_container_checks_are_failure_conditions() {
         format!("BASELINE: \"{BASELINE}\""),
         "sort -uV".to_string(),
         "is above the".to_string(),
+        // The comparison runs on bare numbers: `GLIBC_2.17` sorts above `2.17`, so the
+        // prefixed value failed an equal requirement (release run 50033511508).
+        "need=\"${max#GLIBC_}\"".to_string(),
+        "printf '%s\\n%s\\n' \"$need\" \"$BASELINE\" | sort -V".to_string(),
+        "[ \"$lowest\" = \"$need\" ]".to_string(),
     ] {
         assert!(
             ceiling.contains(want.as_str()),
             "the ceiling step lost {want:?}:\n{ceiling}"
         );
     }
+    for gone in [
+        "printf '%s\\n%s\\n' \"$max\" \"$BASELINE\"",
+        "[ \"$lowest\" = \"$max\" ]",
+    ] {
+        assert!(
+            !ceiling.contains(gone),
+            "the ceiling step compares the GLIBC_-prefixed value again ({gone:?}):\n{ceiling}"
+        );
+    }
     let container = build_step(&text, "baseline container run");
     for want in [
         format!("IMAGE: {CONTAINER}"),
+        "docker pull --quiet \"$IMAGE\"".to_string(),
         "docker run --rm -v".to_string(),
         "/mnt/moai --version".to_string(),
         "did not run in the baseline container".to_string(),
@@ -139,6 +154,14 @@ fn the_ceiling_and_container_checks_are_failure_conditions() {
             "the container step lost {want:?}:\n{container}"
         );
     }
+    // The pull comes before the run: a pull inside `docker run` prints its progress on stderr,
+    // which the run's `2>&1` would read as the first line of the version output.
+    let pull = container.find("docker pull --quiet").expect("pull");
+    let run = container.find("docker run --rm -v").expect("run");
+    assert!(
+        pull < run,
+        "the image is pulled after the run:\n{container}"
+    );
 }
 
 /// REQ-8: every step that reads the binary reads `target/${BIN_DIR}/${EXE}` — the old

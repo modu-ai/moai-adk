@@ -449,8 +449,11 @@ jobs:
           max="$(readelf -W --version-info --dyn-syms "$path" 2>/dev/null \
             | grep -o 'GLIBC_[0-9]*\(\.[0-9]*\)\+' | sort -uV | tail -n 1 || true)"
           [ -n "$max" ] || fail "no glibc version requirement was read from ${path}"
-          lowest="$(printf '%s\n%s\n' "$max" "$BASELINE" | sort -V | head -n 1)"
-          [ "$lowest" = "$max" ] \
+          # Compare the bare version numbers: GLIBC_2.17 against 2.17 would sort above it
+          # (release run 50033511508), so the GLIBC_ prefix is cut first.
+          need="${max#GLIBC_}"
+          lowest="$(printf '%s\n%s\n' "$need" "$BASELINE" | sort -V | head -n 1)"
+          [ "$lowest" = "$need" ] \
             || fail "the glibc version requirement ${max} of ${path} is above the ${BASELINE} baseline"
           echo "the highest glibc version requirement of ${path} is ${max} (baseline ${BASELINE})"
       # The binary runs in the baseline container (SPEC-20261217-linux-glibc-baseline REQ-3 and
@@ -471,6 +474,10 @@ jobs:
 
           path="$PWD/target/${BIN_DIR}/${EXE}"
           [ -x "$path" ] || fail "${path} is missing"
+          # Pull first and quietly: a pull inside `docker run` prints its progress lines on
+          # stderr, which `2>&1` below would take for the first line of the version output.
+          docker pull --quiet "$IMAGE" >/dev/null \
+            || fail "the baseline image ${IMAGE} could not be pulled"
           out="$(docker run --rm -v "$path:/mnt/moai:ro" "$IMAGE" /mnt/moai --version 2>&1)" \
             || fail "the binary did not run in the baseline container: ${out}"
           first="$(printf '%s\n' "$out" | sed -n 1p)"
