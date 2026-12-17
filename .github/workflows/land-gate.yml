@@ -211,3 +211,6 @@ jobs:
       timeout: 90
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
+      # Two nextest buckets at the same time (SPEC-20261217-ci-speed): the one job took 23.6 to
+      # 38.9 minutes, 1376.8 s of them tests. Each job name keeps `windows` for the landing.
+      legs: '["p1of2","p2of2"]'

@@ -992,9 +992,20 @@ fn release_ci_time_default_leg() {
             "{name}"
         );
     }
-    // The land gate gives the check workflow no `legs`, so it runs the one default job.
-    let gate = repo(LAND_GATE);
-    assert!(!gate.contains("legs:"), "{LAND_GATE} passes a legs input");
+    // SPEC-20261217-ci-speed: the land gate runs its Windows target as two buckets, the one-job
+    // default (1376.8 s of tests in one job) is gone. Every job name keeps `windows`, which is
+    // how the landing reads the run (`verdict` in `src/card/land/ci_gate.rs`).
+    let gate = workflow(LAND_GATE);
+    assert_eq!(
+        json_names(text_at(at(&gate, "jobs.windows"), "with.legs")),
+        vec!["p1of2".to_string(), "p2of2".to_string()],
+        "{LAND_GATE}: the Windows target runs as two legs"
+    );
+    assert_eq!(
+        text_at(at(&gate, "jobs.windows"), "name"),
+        "windows",
+        "{LAND_GATE}: the landing matches job names on the substring `windows`"
+    );
     // The job keeps its name `check` for the default leg.
     assert!(text_at(&flow, "jobs.check.name").contains("matrix.leg == 'all' && 'check'"));
 }
