@@ -112,6 +112,13 @@ if [ -d "$HOME/.moai-cli" ]; then state_root="$HOME/.moai-cli"; else state_root=
 if [ -n "${FAKE_STDIN_LOG:-}" ]; then printf '%s %s\n' "$1" "$(wc -c | tr -d ' ')" >> "$FAKE_STDIN_LOG"; fi
 case "$1" in
   install-inspect)
+    # SPEC-20261217-linux-glibc-baseline: a fake that cannot run, the way a binary linked on a
+    # newer glibc fails on an older loader. The installer must show these lines beside its
+    # message instead of discarding them.
+    if [ -n "${FAKE_INSPECT_FAIL:-}" ]; then
+      printf 'simulated loader failure: version %s not found (required by moai)\n' "${FAKE_INSPECT_FAIL:-}" >&2
+      exit 126
+    fi
     if [ -n "${FAKE_FIRST_PATH:-}" ]; then first="\"$FAKE_FIRST_PATH\""; else first=null; fi
     printf '{"protocol_version":1,"operation":"install.inspect","ok":true,"result":{"home_state_root":"%s","path_first_moai":{"path":%s,"generation":"%s"}%s,"writes":false}}\n' "${FAKE_STATE_ROOT:-$state_root}" "$first" "${FAKE_GEN:-absent}" "${FAKE_AFTER:-}"
     ;;
@@ -4290,4 +4297,38 @@ fn the_ps1_installer_moves_an_earlier_bin_link_under_pwsh() {
     assert_eq!(r.code, 0, "{}", r.text());
     assert_eq!(snapshot(&f.st(&["bin"])), before, "{}", r.text());
     assert!(r.text().contains("left as it is"), "{}", r.text());
+}
+
+/// SPEC-20261217-linux-glibc-baseline REQ-5 and REQ-6: when the downloaded `moai` cannot run,
+/// the failure shows the captured stderr lines beside the message, and the invocation it
+/// reports ran with standard input from /dev/null (SPEC-20261118-installer-stdin-null).
+#[test]
+fn inspect_failure_shows_the_real_error_lines_with_stdin_null() {
+    let f = fixture();
+    let r = f.assert_refused_without_writes(
+        &[],
+        &[
+            ("FAKE_INSPECT_FAIL", "GLIBC_2.34"),
+            ("FAKE_STDIN_LOG", f.log.to_str().expect("log path")),
+        ],
+    );
+    assert!(
+        r.stderr
+            .contains("The downloaded moai does not run on this machine:"),
+        "{}",
+        r.text()
+    );
+    assert!(
+        r.stderr
+            .contains("simulated loader failure: version GLIBC_2.34 not found (required by moai)"),
+        "{}",
+        r.text()
+    );
+    // The invocation the failure reports read no standard input: the fake logs the byte count
+    // of what it was handed, and /dev/null is 0 bytes.
+    assert_eq!(
+        fs::read_to_string(&f.log).expect("the fake ran"),
+        "install-inspect 0\n",
+        "the inspect invocation read a non-empty standard input"
+    );
 }

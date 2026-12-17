@@ -665,17 +665,20 @@ fn the_head_file_must_hold_one_head() {
     }
 }
 
-/// The legs of the build matrix as `(target, binary file name)`: the binary is `moai` on Linux
-/// and macOS and `moai.exe` on Windows.
-const TARGETS: [(&str, &str); 3] = [
-    ("linux-x86_64", "moai"),
-    ("macos-arm64", "moai"),
-    ("windows-x86_64", "moai.exe"),
+/// The legs of the build matrix as `(target, binary file name, binary dir under target/)`:
+/// the binary is `moai` on Linux and macOS and `moai.exe` on Windows; the Linux leg builds
+/// for `x86_64-unknown-linux-gnu.2.17` (SPEC-20261217-linux-glibc-baseline), so its binary
+/// lands under the triple's own folder and the other legs keep `release`.
+const TARGETS: [(&str, &str, &str); 3] = [
+    ("linux-x86_64", "moai", "x86_64-unknown-linux-gnu/release"),
+    ("macos-arm64", "moai", "release"),
+    ("windows-x86_64", "moai.exe", "release"),
 ];
 
-/// A fake binary named `exe` that prints the given two `--version` lines.
-fn fake_binaries(dir: &Path, exe: &str, first: &str, second: &str) {
-    let bin = dir.join("target/release");
+/// A fake binary named `exe` that prints the given two `--version` lines, placed at
+/// `target/<bin_dir>/`.
+fn fake_binaries(dir: &Path, bin_dir: &str, exe: &str, first: &str, second: &str) {
+    let bin = dir.join("target").join(bin_dir);
     fs::create_dir_all(&bin).unwrap();
     let path = bin.join(exe);
     fs::write(
@@ -697,6 +700,7 @@ struct Verify {
 struct Leg<'a> {
     target: &'a str,
     exe: &'a str,
+    bin_dir: &'a str,
 }
 
 fn verify(
@@ -706,11 +710,12 @@ fn verify(
     serial: &str,
     tag: &str,
     branch: &str,
-    target: (&str, &str),
+    target: (&str, &str, &str),
 ) -> Verify {
     let leg = Leg {
         target: target.0,
         exe: target.1,
+        bin_dir: target.2,
     };
     verify_with(first, second, version, serial, tag, branch, &leg)
 }
@@ -726,7 +731,7 @@ fn verify_with(
 ) -> Verify {
     let tmp = TempDir::new().unwrap();
     let dir = fs::canonicalize(tmp.path()).unwrap();
-    fake_binaries(&dir, leg.exe, first, second);
+    fake_binaries(&dir, leg.bin_dir, leg.exe, first, second);
     let script = dir.join("verify.sh");
     fs::write(&script, step_script(VERIFY_STEP)).unwrap();
     let summary = dir.join("summary.md");
@@ -744,6 +749,7 @@ fn verify_with(
         .env("REF_NAME", branch)
         .env("TARGET", leg.target)
         .env("EXE", leg.exe)
+        .env("BIN_DIR", leg.bin_dir)
         .env("GITHUB_STEP_SUMMARY", &summary)
         .output()
         .unwrap();
@@ -766,7 +772,7 @@ fn the_build_job_checks_both_lines_and_the_tag() {
     }
 }
 
-fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str)) {
+fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str, &str)) {
     let good = verify(
         "moai-cli 4.2649.0 (rust)",
         RELEASE_LINE,
@@ -1150,7 +1156,7 @@ fn the_jobs_keep_their_settings() {
     // named and takes its clock reading.
     assert!(build_job.contains("    needs: plan\n    runs-on: ${{ matrix.runner }}"));
     assert!(build_job.contains("runs-on: ${{ matrix.runner }}"));
-    for (target, exe) in TARGETS {
+    for (target, exe, bin_dir) in TARGETS {
         let leg = build_job
             .split(&format!("- target: {target}\n"))
             .nth(1)
@@ -1160,6 +1166,12 @@ fn the_jobs_keep_their_settings() {
                 .take(2)
                 .any(|l| l.trim() == format!("exe: {exe}")),
             "the leg {target} does not name the binary {exe}"
+        );
+        assert!(
+            leg.lines()
+                .take(3)
+                .any(|l| l.trim() == format!("bin_dir: {bin_dir}")),
+            "the leg {target} does not name its binary dir {bin_dir}"
         );
     }
     assert!(build_job.contains("ref: ${{ needs.plan.outputs.sha }}"));
