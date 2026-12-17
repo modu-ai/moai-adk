@@ -341,10 +341,9 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     // GREEN (REQ-1, REQ-3, card criterion 2): the pinned tools build the same workspace for
     // the 2.17 target (the default profile — D-5), the ceiling reads at or below 2.17
     // (REQ-2), and the container prints the version.
-    let zig_dir = std::env::temp_dir().join(format!("zig-{ZIG_VERSION}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&zig_dir);
+    let scratch = tempfile::TempDir::new().expect("the zig scratch folder");
+    let zig_dir = scratch.path().to_path_buf();
     let tar = zig_dir.join(format!("zig-x86_64-linux-{ZIG_VERSION}.tar.xz"));
-    fs::create_dir_all(&zig_dir).expect("the zig scratch folder");
     let dl = Command::new("curl")
         .args([
             "--proto",
@@ -385,7 +384,7 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         .expect("tar runs");
     assert!(extract.status.success(), "the zig extract failed");
     let zig_bin = zig_dir.join(format!("zig-x86_64-linux-{ZIG_VERSION}"));
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    let cargo = crate::common::cargo::cargo_path();
     // renameat2 polyfill (the release workflow's cargo-zigbuild step carries the same
     // stub): rustix references the glibc 2.28 symbol and the 2.17 stubs lack it, so the
     // link needs the three-instruction syscall stub before the build.
@@ -413,7 +412,7 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         "the renameat2 polyfill could not be compiled: {}",
         String::from_utf8_lossy(&cc.stderr)
     );
-    let install = Command::new(&cargo)
+    let install = crate::common::cargo::cargo_at(&cargo)
         .args([
             "install",
             "--locked",
@@ -440,7 +439,7 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     let manifest = repo_path("Cargo.toml");
     // The zigbuild child's wrapper cache goes under the same scratch XDG_CACHE_HOME,
     // not $HOME/.cache/cargo-zigbuild.
-    let mut build = Command::new(&cargo);
+    let mut build = crate::common::cargo::cargo_at(&cargo);
     build
         .args([
             "zigbuild",
@@ -513,7 +512,6 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         first.starts_with("moai ") || first.starts_with("moai-cli "),
         "the container printed '{first}', expected a moai version line"
     );
-    let _ = fs::remove_dir_all(&zig_dir);
 }
 
 /// `a <= b` for dotted version strings, numerically.

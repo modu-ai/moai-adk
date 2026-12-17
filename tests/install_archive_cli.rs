@@ -302,6 +302,7 @@ const V3_BLOCK: &str = r##"      - name: v3 archive and its checksum line
           VERSION: ${{ needs.plan.outputs.version }}
           TARGET: ${{ matrix.target }}
           EXE: ${{ matrix.exe }}
+          BIN_DIR: ${{ matrix.bin_dir }}
         run: |
           fail() { echo "$1" >&2; exit 1; }
 
@@ -313,7 +314,7 @@ const V3_BLOCK: &str = r##"      - name: v3 archive and its checksum line
           esac
           name="moai-adk_${VERSION}_${goos}_${goarch}.${ext}"
           mkdir -p dist-v3/stage
-          cp "target/release/${EXE}" dist-v3/stage/
+          cp "target/${BIN_DIR}/${EXE}" dist-v3/stage/
           cp -R skills agents dist-v3/stage/
           if [ "$ext" = tar.gz ]; then
             tar -C dist-v3/stage -czf "dist-v3/${name}" .
@@ -525,6 +526,9 @@ esac
                 .env("PATH", path)
                 .env("HOME", &self.home)
                 .env("LC_ALL", "C")
+                // The matrix `bin_dir` of the mac and windows legs: the stand-in binary sits
+                // under `target/release/`.
+                .env("BIN_DIR", "release")
                 .env("GITHUB_OUTPUT", &self.output);
             for (key, value) in vars {
                 cmd.env(key, value);
@@ -970,6 +974,53 @@ exit 0
         assert!(output.contains("asset=moai-"), "{output}");
     }
 
+    /// The steps SPEC-20261217-linux-glibc-baseline changed or added in the build job.
+    const LINUX_BASELINE_STEPS: [&str; 5] = [
+        "Build",
+        "Zig (pinned)",
+        "cargo-zigbuild (pinned)",
+        "glibc version ceiling",
+        "baseline container run",
+    ];
+
+    /// `lines` (the steps of the build job) without the blocks of `LINUX_BASELINE_STEPS`. A block
+    /// opens at its `- name:` line, or at the comment lines of the step indent right above it,
+    /// and runs to the next block.
+    fn without_linux_baseline_steps(lines: Vec<String>) -> Vec<String> {
+        let is_step_comment = |l: &str| l.starts_with("      #");
+        let mut kept = Vec::new();
+        let mut blocks: Vec<Vec<String>> = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            let opens_block = (line.starts_with("      - name: ")
+                && !(i > 0 && is_step_comment(&lines[i - 1])))
+                || (is_step_comment(line) && !(i > 0 && is_step_comment(&lines[i - 1])));
+            if opens_block || blocks.is_empty() {
+                blocks.push(Vec::new());
+            }
+            blocks.last_mut().unwrap().push(line.clone());
+        }
+        for block in blocks {
+            let name = block
+                .iter()
+                .find_map(|l| l.strip_prefix("      - name: "))
+                .unwrap_or("");
+            if !LINUX_BASELINE_STEPS.contains(&name) {
+                kept.extend(block);
+            }
+        }
+        kept
+    }
+
+    /// `lines` read as the host legs read them: no `BIN_DIR` env line, and the binary under
+    /// `target/release/`.
+    fn host_leg_bin_dir(lines: Vec<String>) -> Vec<String> {
+        lines
+            .into_iter()
+            .filter(|l| l.trim() != "BIN_DIR: ${{ matrix.bin_dir }}")
+            .map(|l| l.replace("target/${BIN_DIR}/", "target/release/"))
+            .collect()
+    }
+
     /// The commit this change builds on, whose `release.yml` is the base text.
     const BASE: &str = "7d5c012a55c0016899df2bdc0ee8085a4c1059a6";
 
@@ -1008,8 +1059,14 @@ exit 0
                 .map_or(lines.len(), |n| steps + 1 + n);
             lines[steps..end].iter().map(|l| l.to_string()).collect()
         };
-        let base = build_steps(&base_text);
-        let now = build_steps(&workflow_text());
+        // SPEC-20261217-linux-glibc-baseline changed the Linux leg of the build job on purpose:
+        // the Build step and four steps it added carry the 2.17 build, and the other steps read
+        // the binary from `target/${BIN_DIR}/` (`release` on the mac and windows legs). Those
+        // five steps leave the comparison on both sides, and the `BIN_DIR` env lines and
+        // paths of the remaining steps are read as the `release` leg, so every other line of
+        // the base text stays pinned.
+        let base = without_linux_baseline_steps(build_steps(&base_text));
+        let now = host_leg_bin_dir(without_linux_baseline_steps(build_steps(&workflow_text())));
         let prefix = base.iter().zip(&now).take_while(|(a, b)| a == b).count();
         let suffix = base[prefix..]
             .iter()
