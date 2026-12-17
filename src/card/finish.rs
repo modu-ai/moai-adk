@@ -40,6 +40,12 @@
 //! criteria are marked `withdrawn` with their reasons in the same close, out of the close's
 //! tally, so the card closes when every other open criterion is met. Only `--by leader` is
 //! accepted, and every reason names, by number, a `USER-DECISION` note of the card.
+//!
+//! `--by leader` is accepted only from the session of the registry's live leader entry
+//! (SPEC-20261217-session-registry-cleanup REQ-1 to REQ-3, D-1): the word alone proves nothing,
+//! the refusal names the holder of the live entry, and with no live leader entry it is the
+//! refusal the other leader-gated commands give today. Every gate refusal comes before any
+//! write.
 
 use super::command::open_for_write;
 use super::input::{self, CardRef};
@@ -149,6 +155,54 @@ fn check_by(by: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// The leader proof of `card finish --by leader` (SPEC-20261217-session-registry-cleanup
+/// REQ-1 to REQ-3, D-1): the registry holds a live entry in mode `leader` and its session is
+/// the caller's — the proof `card land-batch` asks for, since the word alone proves nothing.
+/// The refusal names the holder of the entry it found (REQ-2); with no live leader entry it is
+/// the refusal the other leader-gated commands give today, the register command printed as it
+/// runs (REQ-3). Reads only; the caller refuses before any write (REQ-13).
+fn confirm_leader_session(project: &Path, session: Option<&str>, now: i64) -> Result<()> {
+    let Some(me) = session else {
+        return Err(unchanged(
+            "this call has no session id, and only the registered leader session closes a card",
+        ));
+    };
+    let entries = crate::lane_registry::session_entries(project)
+        .map_err(|why| unchanged(format!("the lane registry cannot be read ({why})")))?;
+    let live = entries
+        .iter()
+        .find(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now);
+    match live {
+        None => {
+            let ended = entries
+                .iter()
+                .filter(|e| e.mode.as_deref() == Some("leader") && e.session.as_deref() == Some(me))
+                .max_by_key(|e| e.lease_until);
+            let said = "no live leader entry in mode `leader` for this session is registered:";
+            Err(unchanged(match ended {
+                Some(entry) => format!(
+                    "{said} its entry `{name}` expired at {at}; the leader window renews it with \
+                     `moai session-register . --name {name} --mode leader` (`/moai leader`)",
+                    name = entry.name,
+                    at = crate::baseline::utc_from_epoch(entry.lease_until),
+                ),
+                None => format!(
+                    "{said} the leader window registers itself with `moai session-register . \
+                     --name leader-{} --mode leader` (`/moai leader`)",
+                    crate::session::project_names(project).current
+                ),
+            }))
+        }
+        Some(entry) if entry.session.as_deref() == Some(me) => Ok(()),
+        Some(entry) => Err(unchanged(format!(
+            "this session is not the session of the registered leader entry: the entry `{name}` \
+             is held by session `{holder}`",
+            name = entry.name,
+            holder = entry.session.as_deref().unwrap_or("(no session id)"),
+        ))),
+    }
 }
 
 /// Each `--met N=REF` as (criterion number, reference); the error is the bare reason, so each
@@ -561,6 +615,13 @@ pub fn finish_with_withdrawals(
 ) -> Result<Value> {
     let card_id = card_id(reference)?;
     check_by(req.by)?;
+    // REQ-1 to REQ-3: the gate judges the leader word only, before any ledger is opened.
+    if req.by == LEADER_BY {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        confirm_leader_session(project, req.session, now)?;
+    }
     let met = parse_met(req.met).map_err(refused)?;
     if !withdraw.is_empty() && req.by != LEADER_BY {
         // REQ-4, the rule `card land` applies to its own call: the leader word, literally.

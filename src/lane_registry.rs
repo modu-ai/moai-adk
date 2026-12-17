@@ -1642,12 +1642,17 @@ fn keep_card_evidence<'a>(
 /// missing proof (SPEC-20261123-lane-continues-card REQ-2). `own` is the running session's host
 /// id and `worktree` the canonical worktree of the running folder; `reserved` says a held card
 /// of the entry's lane is in that worktree, which then counts as the entry's own
-/// (SPEC-20261206-lane-restart-takeover REQ-3).
+/// (SPEC-20261206-lane-restart-takeover REQ-3). `now` judges the entry's lease
+/// (SPEC-20261217-session-registry-cleanup REQ-9, D-4): an ended entry of mode `agent` — the
+/// name and the project match, the session is gone — resumes from any worktree of this clone,
+/// while a `leader` entry keeps today's condition even when ended, its name carrying the
+/// `--by leader` authority no other worktree's session may take over (REQ-11).
 fn continue_proof(
     current: &SessionEntry,
     own: Option<&str>,
     worktree: Option<&str>,
     reserved: bool,
+    now: i64,
 ) -> Result<(), String> {
     let refuse = |why: String| Err(format!("session-register --continue refused: {why}"));
     let Some(own) = own else {
@@ -1662,8 +1667,10 @@ fn continue_proof(
     let Some(held) = current.session.as_deref() else {
         return refuse(format!("the entry of `{name}` names no host session id"));
     };
+    let ended_agent = current.mode.as_deref() == Some("agent") && current.lease_until <= now;
     match current.worktree.as_deref() {
         _ if reserved => {}
+        _ if ended_agent => {}
         None => return refuse(format!("the entry of `{name}` records no worktree")),
         Some(w) if w != worktree => {
             return refuse(format!("the entry of `{name}` records another worktree"))
@@ -1778,6 +1785,7 @@ pub fn register_with(
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
+                now,
             )?;
             "other_session"
         }
@@ -1831,8 +1839,16 @@ pub fn register_with(
             entry["config_dir"] = json!(folder.display().to_string());
         }
     }
-    // A renewal of a live leader entry keeps the mode when the caller gives none.
-    if let Some(m) = mode.or(live_leader.then_some("leader")) {
+    // A renewal of a live leader entry keeps the mode when the caller gives none; a
+    // continuation keeps the entry's mode too (SPEC-20261217-session-registry-cleanup REQ-10):
+    // the resumed session works the lane it took over, not a nameless one.
+    let carried_mode = mode
+        .or(live_leader.then_some("leader"))
+        .or_else(|| match previous {
+            "other_session" => current.as_ref().and_then(|cur| cur.mode.as_deref()),
+            _ => None,
+        });
+    if let Some(m) = &carried_mode {
         entry["mode"] = json!(m);
     }
     // BOARD 03 (가), SPEC-20261120-launcher-liveness REQ-1: the host session id rides along
@@ -1855,6 +1871,7 @@ pub fn register_with(
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
+                now,
             )
             .is_ok()
         });
@@ -2014,7 +2031,7 @@ pub fn register_with(
         "lease_until": crate::forge::policy::format_utc(lease_until),
         "entry": file.to_string_lossy(),
     });
-    if let Some(m) = mode.or(live_leader.then_some("leader")) {
+    if let Some(m) = &carried_mode {
         out["mode"] = json!(m);
     }
     if let Some(why) = unmarked {

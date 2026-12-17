@@ -71,13 +71,34 @@ impl World {
             &["commit", "-q", "-am", &format!("later{trailer}")],
         );
         let other = git(&project, &["rev-parse", "HEAD"]).trim().to_string();
-        World {
+        let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             base,
             head,
             other,
+        };
+        // `card finish --by leader` is accepted only from the session of the registry's live
+        // leader entry (SPEC-20261217-session-registry-cleanup REQ-1), and `card assign`
+        // resolves its `--auditor` through the same registry (REQ-6): `S_D` registers as the
+        // project's leader, `S_C` — the PASS reviewer the ready card takes — and `S_A`, the
+        // author the ready card refuses, as live agent lanes.
+        for (name, mode, session) in [
+            ("leader-demo", "leader", S_D),
+            ("agent-a", "agent", S_A),
+            ("agent-c", "agent", S_C),
+        ] {
+            let out = w
+                .home
+                .command(&["session-register", &w.p, "--name", name, "--mode", mode])
+                .env(SESSION_VAR, session)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run moai");
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(v["result"]["status"], json!("registered"), "{v}");
         }
+        w
     }
 
     /// `moai card <args> --project <project>` as `session`, the profile written last.
