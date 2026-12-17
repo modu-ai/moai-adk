@@ -394,6 +394,10 @@ fn reclaim_by_another(w: &World, card: &str) -> std::process::Output {
 #[test]
 fn ac1_the_printed_finish_and_reclaim_rules_hold_while_the_lease_runs() {
     let (w, r) = lane_world(true);
+    // The printed finish runs as the leader: `card finish --by leader` is accepted only from
+    // the session of the registry's live leader entry
+    // (SPEC-20261217-session-registry-cleanup REQ-1).
+    w.leader("leader-demo", &sid(9));
     // A card with no recorded worktree is judged on the project folder, so keep it clean and
     // pushed: the refusal under test is the lease, not the profile the fixture rewrote.
     git_in(&w.project, &["commit", "-q", "-a", "-m", "profile"]);
@@ -460,6 +464,10 @@ fn ac1_the_printed_finish_and_reclaim_rules_hold_while_the_lease_runs() {
 #[test]
 fn ac1_a_landing_by_a_pull_request_link_alone_claims_no_finish_inside_the_lease() {
     let (w, _r) = lane_world(true);
+    // The refused finish of this test runs past the leader gate: the gate needs the live
+    // leader entry of the calling session
+    // (SPEC-20261217-session-registry-cleanup REQ-1) for the lease refusal to be reached.
+    w.leader("leader-demo", &sid(9));
     let card = w.ready_card("src/pr/");
     result(&w.take(&sid(1), &card));
     lane_step(&w, "review", &card, "1");
@@ -887,6 +895,9 @@ fn held_and_landed(w: &World, r: &Repo, held: &[&str]) -> String {
 #[test]
 fn ac5_a_held_criterion_is_left_out_of_the_printed_finish() {
     let (w, r) = lane_world(true);
+    // The printed finish runs as the leader: the gate needs the live leader entry of the
+    // calling session (SPEC-20261217-session-registry-cleanup REQ-1).
+    w.leader("leader-demo", &sid(9));
     let card = held_and_landed(&w, &r, &["1"]);
     launcher_left_behind(&w, "agent-1");
 
