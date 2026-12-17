@@ -67,6 +67,14 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 - write: `tests/card/card_assign_auditor_resolution_cli.rs`
 - write: `tests/card/card_check_scope_refusal_names_the_cover.rs`
 - write: `tests/session_registry_cli.rs`
+- write: `tests/card/card_finish_cli.rs`
+- write: `tests/card/card_finish_withdraw.rs`
+- write: `tests/card/card_roles_cli.rs`
+- write: `tests/card/card_ready_pass_landing_cli.rs`
+- write: `tests/card/card_small_cli_gaps_cli.rs`
+- write: `tests/card/card_verdict_cli.rs`
+- write: `tests/card/card_wait_cli.rs`
+- write: `tests/card/card_wip_limit.rs`
 - write: `.moai/specs/SPEC-20261217-session-registry-cleanup/`
 
 `src/ops/card.rs` is a shared file of the profile: its wiring runs under `card line-lease`.
