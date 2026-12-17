@@ -46,11 +46,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-9): the moai built the current way (linked on the ubuntu-24.04 runner) refuses to run inside the baseline container, and the GitHub run log records the loader's refusal line verbatim — the RED path of the guard (카드 기준 1) · verify: `cargo nextest run --locked --offline --test release_glibc_baseline` in the card check — the receipt of `moai card ci-check C-1119 --generation <g>` is the evidence and the card note quotes the refusal line
-- AC-2 (REQ-1, REQ-3, REQ-4): the zigbuild-built `moai`'s maximum glibc version requirement reads 2.17 or below and `moai --version` prints inside the baseline container, on GitHub (카드 기준 2) · verify: `cargo nextest run --locked --offline --test release_glibc_baseline` in the card check
-- AC-3 (REQ-2, REQ-4, REQ-9): `release.yml`'s Linux build job runs the ceiling check and the container run as failure conditions, and the guard test fails when either step or the 2.17 build command is removed (카드 기준 3) · verify: `cargo nextest run --locked --offline --test release_glibc_baseline`
+- AC-1 (REQ-9): the moai built the current way (linked on the ubuntu-24.04 runner) refuses to run inside the baseline container, and the GitHub run log records the loader's refusal line verbatim — the RED path of the guard (카드 기준 1) · verify: `cargo nextest run --locked --offline --test card release_glibc_baseline` in the card check — the receipt of `moai card ci-check C-1119 --generation <g>` is the evidence and the card note quotes the refusal line
+- AC-2 (REQ-1, REQ-3, REQ-4): the zigbuild-built `moai`'s maximum glibc version requirement reads 2.17 or below and `moai --version` prints inside the baseline container, on GitHub (카드 기준 2) · verify: `cargo nextest run --locked --offline --test card release_glibc_baseline` in the card check
+- AC-3 (REQ-2, REQ-4, REQ-9): `release.yml`'s Linux build job runs the ceiling check and the container run as failure conditions, and the guard test fails when either step or the 2.17 build command is removed (카드 기준 3) · verify: `cargo nextest run --locked --offline --test card release_glibc_baseline`
 - AC-4 (REQ-5, REQ-6, REQ-7): `install.sh` prints the loader's own lines beside its message with stdin held at `/dev/null`, and `install.ps1` does the same (카드 기준 4) · verify: `cargo nextest run --locked --offline --test install_script_cli`
-- AC-5 (REQ-8): the macOS and Windows legs, their binary paths and the asset names are byte-identical (카드 기준 5) · verify: `cargo nextest run --locked --offline --test release_glibc_baseline` and the changed hunks quoted in the Result
+- AC-5 (REQ-8): the macOS and Windows legs, their binary paths and the asset names are byte-identical (카드 기준 5) · verify: `cargo nextest run --locked --offline --test card release_glibc_baseline` and the changed hunks quoted in the Result
 - AC-6: the SPEC carries the user's approval and lands after an independent PASS (카드 기준 6) · verify: none — the USER-DECISION note, the `moai spec approve` record and the audit verdict name it in the ledger
 
 ## Scope
@@ -58,7 +58,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - write: `.github/workflows/release.yml`
 - write: `install/install.sh`
 - write: `install/install.ps1`
-- write: `tests/release_glibc_baseline.rs` (신설)
+- write: `tests/card/release_glibc_baseline.rs` (신설 — 이동된 card 영역의 모듈로, test_area_layout의 영역 배치 규칙)
+- write: `tests/card/main.rs` (mod 선언 한 줄)
 - write: `tests/install_script_cli.rs`
 - write: `tests/card/release_branch_version.rs` (release.yml의 verify·아카이브 단계가 `BIN_DIR`를 읽게 되면 그 추출 고정이 함께 움직여요)
 - write: `.moai/specs/SPEC-20261217-linux-glibc-baseline/**`
@@ -109,9 +110,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 구현에서의 한 변경(결정의 의도는 같아요): Plan 3(a)의 "zig tarball을 sha256 검증 후 풀기"는 release.yml의 스크립트 안 curl 금지 규칙(a script holds "curl" — the_workflow_publishes_nothing 가드)에 걸려, pinned action `mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29`(v2.2.1, 2026-12-17 읽음)로 바꿨어요. 이 액션은 Zig 공식 미러에서 내려받아 공식 minisign 서명을 검증해요(README 인용: "The tarball's minisign signature is also downloaded and verified"). D-3의 의도(버전 고정·무결성 검증·비-PyPI)는 그대로고 zig 0.17.0·cargo-zigbuild 0.25.0(`cargo install --locked --version`) 고정도 같아요. 동적 검사(테스트 코드라 규칙 밖)는 여전히 tarball+sha256 방식으로 zig을 받아 같은 무결성을 이중으로 확인해요.
 
+또 하나의 조정: D-4의 "별도 최상위 대상"은 test_area_layout의 영역 배치 규칙(이동된 card 영역의 단어는 tests/card/의 모듈이어야 해요)에 걸려 `tests/card/release_glibc_baseline.rs` 모듈 + main.rs의 mod 선언 한 줄로 갔어요. SPEC verify 줄이 `--test card release_glibc_baseline`(모듈 필터)로 바뀌었고, 범위가 바뀐 경로와 함께 이 Result에 기록돼요. 카드 체크의 단위 좁힘(units:card::release_glibc_baseline)이 모듈만 선택하니 미래 검사 비용은 영역 전체가 아니라 이 모듈 단위예요.
+
 검증(전부 이 세션이 실행):
 - `cargo clippy --locked --offline --all-targets -- -D warnings` → 오류 0(2026-12-17 09:0x KST, cargo fmt --all 뒤).
-- `cargo nextest run --locked --offline --test release_glibc_baseline` → 5 passed(2026-12-17, 정적 가드 4 + 동적 1은 로컬 스킵 — 로컬 Docker 금지).
+- `cargo nextest run --locked --offline --test card release_glibc_baseline` → 5 passed(2026-12-17, 정적 가드 4 + 동적 1은 로컬 스킵 — 로컬 Docker 금지).
 - `cargo nextest run --locked --offline --test card -E 'test(release_branch_version) | test(github_workflow)'` → 71 passed. `--test install_script_cli` → 88 passed(inspect 실패 표시 핀 포함).
 - 가드 뮤턴트 3회 실측: Linux zigbuild 명령 제거·ceiling 단계 제거(이름 변경)·install.sh stderr 캡처 제거 — 각각 대응 가드가 FAIL, nextest exit 100, 변형 뒤 원본 복원(파일 비교) 확인.
 - 카드 체크는 GitHub에서: `moai card ci-check C-1119 --generation 1`의 영수증(이 수신증의 요약 줄을 READY가 인용)이고, 동적 검사가 우분투 러너에서 RED(현재 방식 바이너리의 로더 거절 줄)·GREEN(ceiling·컨테이너 통과)을 수신증 폴더의 glibc-baseline-observation.txt에 기록해요 — 그 줄들이 기준 1·2의 GitHub 증거예요.
