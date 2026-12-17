@@ -145,13 +145,6 @@ impl World {
         name
     }
 
-    fn finish(&self, session: &str, name: &str, extra: &[&str]) -> Output {
-        let mut all = vec!["card", "finish", name, "--by", "leader"];
-        all.extend_from_slice(extra);
-        all.extend_from_slice(&["--project", self.project.to_str().unwrap()]);
-        self.run(Some(session), &all)
-    }
-
     /// The state of the card, read back after a refusal.
     fn card_state(&self, name: &str) -> String {
         let v = self.ok(
