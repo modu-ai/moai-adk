@@ -628,6 +628,9 @@ fn verdict_author_sessions_are_refused_with_the_reason() {
 fn verdict_assigned_auditor_is_the_only_one_accepted() {
     let w = World::new();
     let name = w.reviewed_card();
+    // `card assign` resolves its `--auditor` through the registry
+    // (SPEC-20261217-session-registry-cleanup REQ-6): the auditor registers first.
+    w.register(AUDITOR_NAME, S_AUD);
     result(&w.card_cmd(
         None,
         &["assign", &name, "--auditor", S_AUD, "--by", "leader"],
@@ -1018,10 +1021,13 @@ impl World {
 fn dead_auditor_launcher_exited_is_named_with_the_assign_line() {
     let w = World::new();
     let name = w.reviewed_card();
+    // The assignment happens while the auditor's lease still runs
+    // (SPEC-20261217-session-registry-cleanup REQ-8 refuses an assign of an ended lease); the
+    // launcher then leaves, and the verdict is the call that names the dead state.
     w.register(AUDITOR_NAME, S_AUD);
+    w.assign_with_key(&name);
     fs::write(w.sessions_dir().join(format!("{AUDITOR_NAME}.live")), b"").unwrap();
     w.end_registry_lease(AUDITOR_NAME);
-    w.assign_with_key(&name);
     let before = w.dump();
     let message = w.refusal_for_other(&name, &before);
     assert!(message.contains("launcher exited"), "{message}");
@@ -1064,7 +1070,15 @@ fn dead_auditor_still_running_is_named_with_the_assign_line() {
 fn dead_auditor_unreadable_liveness_says_unknown_with_the_assign_line() {
     let w = World::new();
     let name = w.reviewed_card();
+    // The assignment happens while a registry entry names the auditor
+    // (SPEC-20261217-session-registry-cleanup REQ-7 refuses an assign nothing resolves); the
+    // entry is gone when the verdict runs, so no liveness can be read.
+    w.register(AUDITOR_NAME, S_AUD);
     w.assign_with_key(&name);
+    let file = moai_cli::lane_registry::entry_file(&w.sessions_dir(), AUDITOR_NAME)
+        .unwrap()
+        .expect("the entry exists");
+    fs::remove_file(&file).unwrap();
     let before = w.dump();
     let message = w.refusal_for_other(&name, &before);
     let (state, detail) = moai_cli::lane_registry::liveness_of_session(&w.project, S_AUD);

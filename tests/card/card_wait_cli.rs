@@ -28,6 +28,30 @@ fn world() -> World {
     let home = TempHome::new();
     let project = home.project("demo").to_str().unwrap().to_string();
     ledger::register(home.path(), "demo").unwrap();
+    // The session registry lives under the clone's git folder, and `card assign` resolves its
+    // `--auditor` through that registry (SPEC-20261217-session-registry-cleanup REQ-6): the
+    // project gets a repository and the two sessions the tests assign register as live lanes.
+    common::git::git_in(
+        std::path::Path::new(&project),
+        &["init", "-q", "-b", "main"],
+    );
+    for (name, session) in [("agent-me", ME), ("agent-someone", SOMEONE)] {
+        let out = home
+            .command(&[
+                "session-register",
+                &project,
+                "--name",
+                name,
+                "--mode",
+                "agent",
+            ])
+            .env("CLAUDE_CODE_SESSION_ID", session)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run moai session-register");
+        let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["result"]["status"], json!("registered"), "{v}");
+    }
     World { home, project }
 }
 

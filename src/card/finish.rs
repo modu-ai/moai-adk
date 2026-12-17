@@ -171,38 +171,42 @@ fn confirm_leader_session(project: &Path, session: Option<&str>, now: i64) -> Re
     };
     let entries = crate::lane_registry::session_entries(project)
         .map_err(|why| unchanged(format!("the lane registry cannot be read ({why})")))?;
-    let live = entries
+    let live: Vec<_> = entries
         .iter()
-        .find(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now);
-    match live {
-        None => {
-            let ended = entries
-                .iter()
-                .filter(|e| e.mode.as_deref() == Some("leader") && e.session.as_deref() == Some(me))
-                .max_by_key(|e| e.lease_until);
-            let said = "no live leader entry in mode `leader` for this session is registered:";
-            Err(unchanged(match ended {
-                Some(entry) => format!(
-                    "{said} its entry `{name}` expired at {at}; the leader window renews it with \
-                     `moai session-register . --name {name} --mode leader` (`/moai leader`)",
-                    name = entry.name,
-                    at = crate::baseline::utc_from_epoch(entry.lease_until),
-                ),
-                None => format!(
-                    "{said} the leader window registers itself with `moai session-register . \
-                     --name leader-{} --mode leader` (`/moai leader`)",
-                    crate::session::project_names(project).current
-                ),
-            }))
-        }
-        Some(entry) if entry.session.as_deref() == Some(me) => Ok(()),
-        Some(entry) => Err(unchanged(format!(
+        .filter(|e| e.mode.as_deref() == Some("leader") && e.lease_until > now)
+        .collect();
+    // Fail closed on a state the registry refuses to write but a hand or a race could leave
+    // behind: every live leader entry of another session refuses the call, whichever entry the
+    // file order names first (the security review of this SPEC, 2026-12-17).
+    if let Some(other) = live.iter().find(|e| e.session.as_deref() != Some(me)) {
+        return Err(unchanged(format!(
             "this session is not the session of the registered leader entry: the entry `{name}` \
              is held by session `{holder}`",
-            name = entry.name,
-            holder = entry.session.as_deref().unwrap_or("(no session id)"),
-        ))),
+            name = other.name,
+            holder = other.session.as_deref().unwrap_or("(no session id)"),
+        )));
     }
+    if live.is_empty() {
+        let ended = entries
+            .iter()
+            .filter(|e| e.mode.as_deref() == Some("leader") && e.session.as_deref() == Some(me))
+            .max_by_key(|e| e.lease_until);
+        let said = "no live leader entry in mode `leader` for this session is registered:";
+        return Err(unchanged(match ended {
+            Some(entry) => format!(
+                "{said} its entry `{name}` expired at {at}; the leader window renews it with \
+                 `moai session-register . --name {name} --mode leader` (`/moai leader`)",
+                name = entry.name,
+                at = crate::baseline::utc_from_epoch(entry.lease_until),
+            ),
+            None => format!(
+                "{said} the leader window registers itself with `moai session-register . \
+                 --name leader-{} --mode leader` (`/moai leader`)",
+                crate::session::project_names(project).current
+            ),
+        }));
+    }
+    Ok(())
 }
 
 /// Each `--met N=REF` as (criterion number, reference); the error is the bare reason, so each

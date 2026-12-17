@@ -55,6 +55,10 @@ fn world(wip_limit: Option<u32>) -> World {
         project,
         machine: std::cell::RefCell::new("cpu_cores=64,load1=0".to_string()),
     };
+    // `card finish --by leader` is accepted only from the session of the registry's live leader
+    // entry (SPEC-20261217-session-registry-cleanup REQ-1); the printed finish of the
+    // `ended_holders` module closes as session 9.
+    w.leader("leader-demo", &sid(9));
     w.set_limit(wip_limit);
     w
 }
