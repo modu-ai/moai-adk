@@ -93,4 +93,11 @@ GitHub #3263(2026-12-17, zellycloud): `moai glm` 레인을 `--model glm-5.3-flas
 
 ## Result
 
-(구현 전) 2026-12-17 1판 초안. 승인 digest와 구현·측정 결과는 승인 뒤에 기록해요.
+2026-12-17 구현·측정 (lane agent-ezekiel, 워크트리 c1126-glm-alias-model).
+
+- 승인: 1판 그대로 승인(사용자, 2026-12-17 리더 채팅; 리더 노트 15591), digest sha256:31573be811573e5da83385f713702c99573941be04240109c82edd31725c898b, `moai spec approve --apply --card`로 앞면머리에 기록(09:57 KST).
+- 구현: 별칭 표의 한 원천 `glm_alias_pairs`·`glm_env(window, pinned)`·`glm_alias_note`·`glm_alias_resolved`(`src/session.rs`) — 환경 쌍·`--settings` 객체·실행 안내 문구·상태 줄 슬롯이 같은 원천을 읽어요. `--alias-model`(`src/main.rs`, cc 거절), `launcher.glm_alias_model` 읽기와 불리언 검사(아니면 키 경로를 밝힌 거절), `moai update`의 glm 픽 질문과 저장(`src/update_models.rs`; 계획·적용은 `src/model_effort_questions.rs` — 별칭 답이 digest에 함께 묶여 preview와 apply가 다르면 거절), 도움말과 네 언어 setup/sessions 문서.
+- 측정(모두 2026-12-17 10:30~11:00 KST 통과): 신규 `tests/glm_alias_model.rs` 11, `update_model_pick` 20, `launcher_reads_models`·`glm_profile_cli`·`launcher_autocompact`·`launcher_terminal_output` 합계 51, 라이브러리 단위 275.
+- AC-3 실관찰 1회: `moai glm --model glm-5.3-flash --alias-model` 조인의 argv와 환경으로 임시 프로젝트에서 claude를 한 번 실행해 Task 하위 에이전트(model: opus)를 띄우니 하위 에이전트 기록 `agent-a15a67b45626bd31c.jsonl`의 model 값이 glm-5.3-flash였어요(본 기록도 같은 값; key-helper로 토큰을 환경변수로만 전달, 기록·설정은 target/ac3.* 임시 폴더에만).
+- 범위 메모: 승인 뒤 범위 추가 2회(`src/model_effort_questions.rs` — digest 묶음을 위해, `tests/update_model_pick.rs` — glm 픽 스크립트에 별칭 답 한 줄)와 공유 파일 line-lease 1회(`tools/repo_scans.json` — reads-docs에 런타임 읽기 등록, 커밋 35c46f1ee7).
+- READY 카드 검사는 READY 노트가 `target/check-affected-<head12>/summary.txt`의 요약 줄과 단계별 exit code를 인용해요.
