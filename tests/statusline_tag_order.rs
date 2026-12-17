@@ -345,12 +345,15 @@ fn the_session_name_changes_nothing() {
     }
 }
 
-/// REQ-8: the status line reads no lane registry and no session name: its sources name neither,
-/// and it keeps no tag text.
+/// REQ-8: the status line reads no session name: its sources name none, and it keeps no tag text.
+/// `lane_registry` is no longer in the list: SPEC-20261217-session-registry-cleanup REQ-4 and D-2
+/// (the user's pick on card C-1062, note 15624) change REQ-8's "reads no lane registry" to one
+/// narrow read, the lease renewal of the registry entry that is the leader's and names this
+/// session id. It shows no name and makes no tag, so the first line still has no tag.
 #[test]
 fn the_session_name_changes_nothing_in_the_sources() {
     for (file, text) in [("state.rs", STATE_SOURCE), ("render.rs", RENDER_SOURCE)] {
-        for gone in ["lane_registry", "session_name", "is_leader", "tag_text"] {
+        for gone in ["session_name", "is_leader", "tag_text"] {
             assert!(
                 !text.contains(gone),
                 "{file} still holds `{gone}`: the first line has no tag"
