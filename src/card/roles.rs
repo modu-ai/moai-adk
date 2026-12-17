@@ -133,6 +133,59 @@ fn session_identity_ok(word: &str) -> bool {
     crate::trailers::value_shape(&word.to_ascii_lowercase()) != crate::trailers::Shape::Bad
 }
 
+/// Resolves the `--auditor` value through the clone's session registry to the identity that
+/// writes the verdict (SPEC-20261217-session-registry-cleanup REQ-6 to REQ-8, D-3): a full
+/// session id — with its optional worktree key, kept as it was given — or a lane name. A value
+/// that resolves to neither refuses naming what it tried, and a short id is never expanded
+/// (D-3); an entry whose lease has ended refuses with the lease state (REQ-8). The resolved
+/// identity is always a session identity, so the verdict comparison (`same_identity`) matches
+/// as before. Reads only; the caller refuses before any write (REQ-13). `now` is the ledger
+/// clock the lease is judged against.
+fn resolve_auditor(project: &Path, auditor: &str, now: i64) -> Result<String> {
+    let refused = |why: String| format!("card assign refused: {why}; nothing was written");
+    let entries = crate::lane_registry::session_entries(project)
+        .map_err(|why| refused(format!("the lane registry cannot be read ({why})")))?;
+    let id_part = auditor.split(':').next().unwrap_or(auditor);
+    let by_session = || {
+        entries.iter().find(|e| {
+            e.session
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(id_part))
+        })
+    };
+    let found = if session_identity_ok(auditor) {
+        by_session()
+    } else {
+        entries.iter().find(|e| e.name == auditor)
+    };
+    let Some(entry) = found else {
+        return Err(refused(format!(
+            "`{auditor}` is neither a lane name of this clone's session registry nor a session \
+             id an entry names, and a short id is never expanded"
+        )));
+    };
+    let Some(session) = entry.session.as_deref() else {
+        return Err(refused(format!(
+            "the registry entry `{}` names no host session id, so no verdict can be matched to \
+             it",
+            entry.name
+        )));
+    };
+    if entry.lease_until <= now {
+        return Err(refused(format!(
+            "`{auditor}` names the registry entry `{name}`, but its lease ended at {at}; renew \
+             that session or pick a lane whose lease still runs",
+            name = entry.name,
+            at = crate::baseline::utc_from_epoch(entry.lease_until),
+        )));
+    }
+    Ok(if session_identity_ok(auditor) {
+        auditor.to_string()
+    } else {
+        session.to_string()
+    })
+}
+
 /// Inserts one `card.audit_assigned` event of `card_id` as `actor`; the newest one wins. The one
 /// insert of `card assign` and of the automatic assignment (SPEC-20261209-auditor-auto-assign).
 pub(super) fn insert_assignment(
@@ -153,7 +206,10 @@ pub(super) fn insert_assignment(
 
 /// `card assign C-n --auditor ID --by leader`: one `card.audit_assigned` row for a card in review,
 /// or for a `ready` card whose PASS verdict the auditor wrote. Only the leader word assigns, and
-/// never an identity that holds or held the card.
+/// never an identity that holds or held the card. The `--auditor` value resolves through the
+/// clone's session registry, by full session id or by lane name
+/// (SPEC-20261217-session-registry-cleanup REQ-6 to REQ-8); the stored identity is the session
+/// that writes the verdict.
 pub fn assign(
     project: &Path,
     home: &Path,
@@ -173,20 +229,21 @@ pub fn assign(
         return Err(
             "card assign refused: --auditor is one word of 1 to 100 characters without \
              whitespace, and it is a session id (hex digits and dashes, 8 to 64 characters), \
-             optionally followed by `:` and the 12 hex digits of a worktree key; nothing was \
+             optionally followed by `:` and the 12 hex digits of a worktree key, or a lane \
+             name the registry resolves; nothing was \
              written"
                 .to_string(),
         );
     }
-    if !session_identity_ok(auditor) {
-        return Err(format!(
-            "card assign refused: --auditor {auditor} is not a session identity: give a session \
-             id (hex digits and dashes, 8 to 64 characters), optionally followed by `:` and the \
-             12 hex digits of a worktree key; a lane name never matches the session that writes \
-             a verdict; nothing was written"
-        ));
-    }
     let (id, mut writer) = open_for_write(project, home)?;
+    // The resolution needs the ledger clock the registry leases are judged against; it refuses
+    // before the write transaction opens, so a refusal writes nothing (REQ-13).
+    let now: i64 = writer
+        .conn()
+        .query_row("SELECT unixepoch()", [], |r| r.get(0))
+        .map_err(sql_err)?;
+    let resolved = resolve_auditor(project, auditor, now)?;
+    let auditor: &str = &resolved;
     // The commit authors of the card's READY range, read before the write transaction so that
     // git never runs while the ledger is locked; a card with no READY range has none to check.
     let range = auditor_candidates::ready_range(writer.conn(), card_id)?.map(|r| {

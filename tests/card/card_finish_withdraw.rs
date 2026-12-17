@@ -149,13 +149,29 @@ impl World {
         // commit must exist, the test reads no field for it.
         let _tip = commit_on(&project, "integ", &head, &["integration moved on"]);
         let orphan = commit_on(&project, "scratch", &head, &["not integrated"]);
-        World {
+        let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             project,
             head,
             orphan,
-        }
+        };
+        // `--by leader` is accepted only from the session of the registry's live leader entry
+        // (SPEC-20261217-session-registry-cleanup REQ-1); every close of these tests is the
+        // leader's, so `S_L` registers as the project's leader before the first call.
+        let v = result(&w.run(
+            Some(S_L),
+            &[
+                "session-register",
+                &w.p,
+                "--name",
+                "leader-demo",
+                "--mode",
+                "leader",
+            ],
+        ));
+        assert_eq!(v["status"], json!("registered"), "{v}");
+        w
     }
 
     /// The profile `finish` proves its landing against (some card commands rewrite the file).

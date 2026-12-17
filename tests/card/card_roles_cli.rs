@@ -50,11 +50,33 @@ impl World {
         git(&project, &["commit", "-q", "-m", "init"]);
         let head = git(&project, &["rev-parse", "HEAD"]).trim().to_string();
         git(&project, &["branch", "integ"]);
-        World {
+        let w = World {
             p: project.to_str().unwrap().to_string(),
             home,
             head,
+        };
+        // `card assign` resolves its `--auditor` value through the clone's session registry
+        // (SPEC-20261217-session-registry-cleanup REQ-6): every session these tests assign or
+        // refuse registers as a live agent lane, authors included, so the refusals below are
+        // the author ones and not the registry's.
+        for (name, session) in [
+            ("agent-a", S_A),
+            ("agent-b", S_B),
+            ("agent-c", S_C),
+            ("agent-d", S_D),
+            ("agent-e", S_E),
+        ] {
+            let out = w
+                .home
+                .command(&["session-register", &w.p, "--name", name, "--mode", "agent"])
+                .env(SESSION_VAR, session)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .expect("run moai");
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert_eq!(v["result"]["status"], json!("registered"), "{v}");
         }
+        w
     }
 
     /// `moai card <args> --project <project>` as `session`, the profile written last.

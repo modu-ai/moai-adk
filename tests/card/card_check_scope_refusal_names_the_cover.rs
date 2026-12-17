@@ -83,13 +83,12 @@ impl World {
         let added = self.ok(
             None,
             &[
-                "card", "add", "--title", "fixture", "--kind", "task", "--scope", scope, "--ac",
-                "fixture",
+                "add", "--title", "fixture", "--kind", "task", "--scope", scope, "--ac", "fixture",
             ],
         );
         let name = added["result"]["name"].as_str().unwrap().to_string();
-        self.ok(None, &["card", "ready", &name]);
-        let taken = self.ok(Some(session), &["card", "take", &name]);
+        self.ok(None, &["ready", &name]);
+        let taken = self.ok(Some(session), &["take", &name]);
         assert_eq!(taken["result"]["state"], "active", "{taken}");
         name
     }

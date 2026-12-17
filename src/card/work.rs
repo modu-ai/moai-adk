@@ -1808,6 +1808,21 @@ pub fn check(
                     input::echo(path),
                     held.write_scope.join(", ")
                 );
+                // SPEC-20261217-session-registry-cleanup REQ-12 (D-5): the open cards whose
+                // reservation covers the path are named, so the writer knows who holds it
+                // before asking to widen.
+                let covers = reservation::overlaps_on_path(ledger.conn(), now, card_id, path)
+                    .map_err(|e| e.to_string())?;
+                if !covers.is_empty() {
+                    let named = covers
+                        .iter()
+                        .map(|(other, pattern, holder)| {
+                            format!("C-{other} covers it with `{pattern}` (held by `{holder}`)")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    refusal.push_str(&format!("; {named}"));
+                }
                 // A shared file of the profile is written in short, never reserved whole
                 // (SPEC-20261124-shared-files-profile): the refusal ends with the way to write it.
                 let shared = take_scope::shared_files(project);
