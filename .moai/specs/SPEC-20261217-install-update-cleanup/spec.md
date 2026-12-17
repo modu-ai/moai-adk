@@ -46,7 +46,7 @@ later.md 정리(결정 298·301)에서 온 네 항목 묶음이에요. ① 언�
 
 - AC-1 (REQ-1): update-plan의 claude 행이 언어 파일 계획을 담는다(패키지에 language.md가 있을 때) · verify: `cargo test --locked --offline --test home_routing_rules`
 - AC-2 (REQ-2): moai가 마지막으로 쓴 바이트가 아닌 언어 파일은 conflict로 남고 쓰지 않아요 · verify: `cargo test --locked --offline --test home_routing_rules`
-- AC-3 (REQ-3): 패키지에 language.md가 없으면 미리보기가 이유를 이름하고 건너뛰어요 · verify: `cargo test --locked --offline --test home_routing_rules`
+- AC-3 (REQ-3): 패키지에 language.md가 없으면 미리보기가 이유를 이름하고 건너뛰어요 · verify: `cargo test --locked --offline --lib a_package_without_the_language_source`
 - AC-4 (REQ-5): PATH의 moai가 설치가 링크한 바이너리로 이어지지 않으면 스크립트가 두 경로를 이름하며 경고해요 · verify: `cargo test --locked --offline --test home_fresh_install_cli` (install.sh 다리; install.ps1 다리는 Windows 게이트 로그에서 리더 확인 — 이 Mac에서 not_run)
 - AC-5 (REQ-6): PATH에 moai가 없거나 해석이 실패해도 설치는 성공하고 링크 안내를 인쇄해요 · verify: `cargo test --locked --offline --test home_fresh_install_cli`
 - AC-6 (REQ-7): 기준 파일이 없는 상태에서 detected 차이는 conflict가 아니라 delta에 들어가요 · verify: `cargo test --locked --offline --lib profile`
