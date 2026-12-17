@@ -3617,6 +3617,13 @@ mod tests {
         // A detected key the current file does not hold yet lands in the added bucket.
         assert_eq!(delta.added, vec!["detected"]);
         assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
+        // A detected value that differs from the current one applies without a baseline too:
+        // this is the case the guard decides (the added key above never reaches it).
+        let mut held = current.clone();
+        held["detected"] = serde_json::json!({"manifests": []});
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&held), &desired);
+        assert_eq!(delta.changed, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
         // REQ-8: a user-owned key keeps the conservative no-baseline conflict.
         desired["purpose"] = serde_json::json!("q");
         let delta = compute_delta(&KNOWN_HOSTS, None, Some(&current), &desired);
