@@ -188,8 +188,8 @@ fn enter_saves_glm_54_as_the_glm_leader_entry() {
     let h = home();
     let path = write_settings(&h.path, r#"{"launcher":{"advisor":"x"}}"#);
     // Tool pick "2" is glm; then the model and effort of its leader and agent; then Enter at the
-    // glm key question (skip); then the yes.
-    let (result, out) = run_stage(&h.path, &format!("2\n{}\ny\n", enters(4)));
+    // glm key question (skip); Enter at the alias question (keep, nothing saved); then the yes.
+    let (result, out) = run_stage(&h.path, &format!("2\n{}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     assert!(
         out.contains("zai/glm-5.4[1m]"),
@@ -222,7 +222,7 @@ fn a_typed_glm_key_is_vaulted_and_appears_nowhere_else() {
     const FAKE: &str = "FAKE-glm-key-for-the-stage-test";
     let h = home();
     let path = write_settings(&h.path, r#"{"launcher":{"advisor":"x"}}"#);
-    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\ny\n", enters(4)));
+    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     assert!(
         out.contains("GLM API key"),
@@ -281,7 +281,7 @@ fn a_vault_that_cannot_be_written_does_not_lose_the_model_pick() {
             .unwrap()
             .to_path_buf();
     fs::write(&vault, b"in the way").unwrap();
-    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\ny\n", enters(4)));
+    let (result, out) = run_stage(&h.path, &format!("2\n{}{FAKE}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}\n{out}");
     assert!(
         out.contains("The key could not be stored:"),
@@ -316,8 +316,8 @@ fn a_saved_glm_53_entry_stays_on_keep_and_is_the_leader_default() {
         "a supported saved value is not listed as unsupported: {out}"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), body, "nothing written");
-    // Set again, glm, Enter at the four questions, skip the key, yes.
-    let (result, _) = run_stage(&h.path, &format!("2\n2\n{}\ny\n", enters(4)));
+    // Set again, glm, Enter at the four questions, skip the key, keep the alias answer, yes.
+    let (result, _) = run_stage(&h.path, &format!("2\n2\n{}\n\ny\n", enters(4)));
     assert_eq!(result["state"], json!("applied"), "{result}");
     let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
@@ -488,7 +488,7 @@ fn a_no_and_an_unchanged_pick_write_nothing() {
     let path = settings_path(&h.path);
     let before = fs::read(&path).unwrap();
     // The same picks again: nothing changes, nothing is asked to save, the bytes stay.
-    let (result, _) = run_stage(&h.path, &format!("2\n{}y\n", enters(5)));
+    let (result, _) = run_stage(&h.path, &format!("2\n{}\n\ny\n", enters(5)));
     assert_eq!(result["state"], json!("unchanged"), "{result}");
     assert_eq!(fs::read(&path).unwrap(), before);
 }

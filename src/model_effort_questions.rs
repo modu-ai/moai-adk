@@ -516,6 +516,18 @@ pub fn plan_with_access(
     picks: &[Pick],
     access: Option<&str>,
 ) -> Result<Plan, String> {
+    plan_with_alias(launcher, picks, access, None)
+}
+
+/// [`plan_with_access`] that also saves the glm alias pin as `launcher.glm_alias_model`
+/// (SPEC-20261217-glm-alias-model REQ-7): `Some` turns the key on or off and joins the digest,
+/// `None` writes no key.
+pub fn plan_with_alias(
+    launcher: &Map<String, Value>,
+    picks: &[Pick],
+    access: Option<&str>,
+    alias: Option<bool>,
+) -> Result<Plan, String> {
     let unsupported = unsupported_entries(launcher)?;
     let mut after = launcher.clone();
     let access_change = match access {
@@ -557,6 +569,9 @@ pub fn plan_with_access(
             },
         });
     }
+    if let Some(pin) = alias {
+        after.insert("glm_alias_model".into(), Value::Bool(pin));
+    }
     // The paths the write settles: each picked role entry and each flat entry it splits.
     let written = |path: &String| {
         replaced.contains(path)
@@ -582,6 +597,11 @@ pub fn plan_with_access(
     // A plan without a permission mode keeps the digest it always had.
     if let Some(change) = &access_change {
         text.push_str(&format!("\naccess:{}", change.to));
+    }
+    // The alias answer joins the digest, so a preview and an apply that disagree on it refuse
+    // (SPEC-20261217-glm-alias-model REQ-7).
+    if let Some(pin) = alias {
+        text.push_str(&format!("\nalias:{pin}"));
     }
     Ok(Plan {
         changes,
@@ -663,6 +683,17 @@ pub fn plan_file_with_access(
     access: Option<&str>,
 ) -> Result<Plan, String> {
     plan_with_access(&launcher_of(&read_root(path)?)?, picks, access)
+}
+
+/// [`plan_file_with_access`] with the glm alias pin of the stage (REQ-7): `Some` writes or
+/// clears `launcher.glm_alias_model`, `None` leaves the key as it is.
+pub fn plan_file_with_alias(
+    path: &Path,
+    picks: &[Pick],
+    access: Option<&str>,
+    alias: Option<bool>,
+) -> Result<Plan, String> {
+    plan_with_alias(&launcher_of(&read_root(path)?)?, picks, access, alias)
 }
 
 /// Distinguishes the temporary files of one process.
@@ -780,9 +811,21 @@ pub fn apply_with_access(
     access: Option<&str>,
     digest: &str,
 ) -> Result<Plan, String> {
+    apply_with_alias_access(path, picks, access, None, digest)
+}
+
+/// [`apply_with_access`] for a plan that also saves the glm alias pin (REQ-7): the re-planned
+/// digest covers the alias, so a preview and an apply that disagree on it refuse.
+pub fn apply_with_alias_access(
+    path: &Path,
+    picks: &[Pick],
+    access: Option<&str>,
+    alias: Option<bool>,
+    digest: &str,
+) -> Result<Plan, String> {
     let root = read_root(path)?;
     let current = launcher_of(&root)?;
-    let planned = plan_with_access(&current, picks, access)?;
+    let planned = plan_with_alias(&current, picks, access, alias)?;
     if planned.digest != digest {
         return Err(
             "the launcher settings or the picks changed since the preview; preview again, nothing was written"

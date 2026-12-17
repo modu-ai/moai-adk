@@ -30,6 +30,9 @@ const SAVE_QUESTION: &str = "Save these model settings? [y/N]";
 /// The permission question the step asks once while `launcher.role_access` is unset and Claude
 /// Code is installed (SPEC-20261211-first-run-choices REQ-5, REQ-8); Enter keeps auto mode.
 const ACCESS_QUESTION: &str = "In which permission mode should `moai cc` start?";
+/// The glm alias question the step asks after the permission question when the pick includes
+/// glm (SPEC-20261217-glm-alias-model REQ-7); Enter keeps what is saved, nothing by default.
+const ALIAS_QUESTION: &str = "glm model aliases (opus, sonnet, haiku, fable)";
 /// The longest one terminal run may take; a debug binary hashes itself, so this is generous.
 const RUN_LIMIT: Duration = Duration::from_secs(90);
 
@@ -320,6 +323,7 @@ fn a_glm_pick_on_a_terminal_reads_the_key_hidden_and_goes_on_by_itself() {
             (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
             (ACCESS_QUESTION, "\n"),
+            (ALIAS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -391,6 +395,7 @@ fn a_glm_pick_outside_a_project_asks_and_stores_a_shared_key() {
             (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
             (ACCESS_QUESTION, "\n"),
+            (ALIAS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -424,6 +429,7 @@ fn a_glm_pick_outside_a_project_keeps_the_shared_key_on_enter() {
             (TOOL_QUESTION, "2\n\n\n\n\n"),
             (KEEP_QUESTION, "\n"),
             (ACCESS_QUESTION, "\n"),
+            (ALIAS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -450,6 +456,7 @@ fn a_glm_pick_outside_a_project_replaces_the_shared_key_on_n() {
             (KEEP_QUESTION, "n\n"),
             (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
             (ACCESS_QUESTION, "\n"),
+            (ALIAS_QUESTION, "\n"),
             (SAVE_QUESTION, "y\n"),
         ],
     );
@@ -536,6 +543,7 @@ fn a_named_key_in_use_is_told_and_not_asked() {
             &[
                 (TOOL_QUESTION, "2\n\n\n\n\n"),
                 (ACCESS_QUESTION, "\n"),
+                (ALIAS_QUESTION, "\n"),
                 (SAVE_QUESTION, "n\n"),
             ],
             &[KEY_QUESTION, KEEP_QUESTION],
@@ -633,6 +641,7 @@ fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
         let mut steps = vec![(TOOL_QUESTION, "2\n\n\n\n\n"), (KEEP_QUESTION, answer)];
         if !answer.starts_with('\u{4}') {
             steps.push((ACCESS_QUESTION, "\n"));
+            steps.push((ALIAS_QUESTION, "\n"));
             steps.push((SAVE_QUESTION, "n\n"));
         }
         let text = on_a_terminal_watching(&fx, &folder, &steps, &[KEY_QUESTION]);
@@ -653,6 +662,7 @@ fn an_unreadable_shared_key_is_replaced_only_after_a_yes() {
                 (KEEP_QUESTION, answer),
                 (KEY_QUESTION, &format!("{FAKE_KEY}\n")),
                 (ACCESS_QUESTION, "\n"),
+                (ALIAS_QUESTION, "\n"),
                 (SAVE_QUESTION, "n\n"),
             ],
         );

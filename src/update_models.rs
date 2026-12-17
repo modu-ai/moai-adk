@@ -139,7 +139,7 @@ fn unchanged(plan: &Plan) -> bool {
             .is_none_or(|a| a.from.as_deref() == Some(a.to.as_str()))
 }
 
-fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
+fn preview<W: Write>(out: &mut W, plan: &Plan, alias: Option<bool>) -> std::io::Result<()> {
     writeln!(out, "Model settings that would be saved:")?;
     for c in &plan.changes {
         let from = c.from.as_ref().map_or("nothing saved".to_string(), |f| {
@@ -163,6 +163,17 @@ fn preview<W: Write>(out: &mut W, plan: &Plan) -> std::io::Result<()> {
         writeln!(
             out,
             "  the single entry becomes a leader and an agent entry: {path}"
+        )?;
+    }
+    if let Some(pin) = alias {
+        writeln!(
+            out,
+            "  glm model aliases (opus, sonnet, haiku, fable): {}",
+            if pin {
+                "follow the launch model"
+            } else {
+                "keep the default table"
+            }
         )?;
     }
     for path in &plan.kept_unsupported {
@@ -251,14 +262,29 @@ pub fn stage_with_from<R: BufRead, W: Write>(
     } else {
         None
     };
-    let plan = match questions::plan_file_with_access(&path, &picks, access.as_deref()) {
+    // The glm alias pin is one question when the pick includes glm
+    // (SPEC-20261217-glm-alias-model REQ-7): the answer joins the digest-bound plan, an
+    // empty answer keeps what is saved, and a pick without glm asks nothing.
+    let alias_saved = launcher.get("glm_alias_model").and_then(Value::as_bool);
+    let mut alias = alias_saved;
+    let mut alias_asked = false;
+    if picks.iter().any(|p| p.tool == "glm") {
+        alias_asked = true;
+        match ask_alias_pin(input, out, alias_saved) {
+            Ok(AliasAnswer::Set(pin)) => alias = Some(pin),
+            Ok(AliasAnswer::Keep) => alias = alias_saved,
+            Ok(AliasAnswer::Cancelled) => return json!({"state": "cancelled"}),
+            Err(_) => return error("the answers could not be read"),
+        }
+    }
+    let plan = match questions::plan_file_with_alias(&path, &picks, access.as_deref(), alias) {
         Ok(plan) => plan,
         Err(message) => return error(&message),
     };
-    if unchanged(&plan) {
+    if unchanged(&plan) && alias == alias_saved {
         return json!({"state": "unchanged", "unsupported": plan.kept_unsupported});
     }
-    if preview(out, &plan).is_err() {
+    if preview(out, &plan, alias_asked.then_some(alias).flatten()).is_err() {
         return error("the preview could not be written");
     }
     let answer = match questions::read_line_bounded(input) {
@@ -270,13 +296,67 @@ pub fn stage_with_from<R: BufRead, W: Write>(
     if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
         return json!({"state": "declined", "changes": changes_json(&plan.changes), "access": plan.access.as_ref().map(|a| &a.to), "replaced": plan.replaced, "unsupported": plan.kept_unsupported});
     }
-    save(home, &path, &picks, &plan)
+    save(home, &path, &picks, &plan, alias)
+}
+
+/// What the alias pin question read (SPEC-20261217-glm-alias-model REQ-7). The three states are
+/// distinct: an empty answer keeps what is saved (an absent key stays absent), an explicit
+/// answer sets the pin, and an end of input cancels the stage.
+enum AliasAnswer {
+    Cancelled,
+    Keep,
+    Set(bool),
+}
+
+/// The glm alias pin question: asked once when the picks include glm. `saved` is the value the
+/// launcher file holds; the empty answer keeps it, so a person who never saved a value and
+/// answers without typing keeps the default table (기본값 끔).
+fn ask_alias_pin<R: BufRead, W: Write>(
+    input: &mut R,
+    out: &mut W,
+    saved: Option<bool>,
+) -> std::io::Result<AliasAnswer> {
+    let question = match saved {
+        Some(true) => {
+            "Keep the glm model aliases (opus, sonnet, haiku, fable) pinned to the launch model? [Y/n] "
+        }
+        _ => "Pin the glm model aliases (opus, sonnet, haiku, fable) to the launch model? [y/N] ",
+    };
+    write!(out, "{question}")?;
+    out.flush()?;
+    let line = match questions::read_line_bounded(input) {
+        Ok(Some(line)) => line,
+        Ok(None) => return Ok(AliasAnswer::Cancelled),
+        Err(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unreadable",
+            ));
+        }
+    };
+    let _ = writeln!(out);
+    match line.trim().to_ascii_lowercase().as_str() {
+        "" => Ok(AliasAnswer::Keep),
+        "y" | "yes" => Ok(AliasAnswer::Set(true)),
+        "n" | "no" => Ok(AliasAnswer::Set(false)),
+        _ => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not y or n",
+        )),
+    }
 }
 
 /// The save after a yes: the receipt first (the text before the write, the hashes before and
 /// after), then the digest-bound apply, then a read back against the promised hash. No receipt
-/// means no write.
-fn save(home: &Path, path: &Path, picks: &[questions::Pick], plan: &Plan) -> Value {
+/// means no write. `alias` is the glm alias pin the stage asked, `None` for a stage that asked
+/// nothing or a `config models` write that carries no alias answer.
+fn save(
+    home: &Path,
+    path: &Path,
+    picks: &[questions::Pick],
+    plan: &Plan,
+    alias: Option<bool>,
+) -> Value {
     let before = match questions::read_text(path) {
         Ok(text) => text,
         Err(message) => return error(&message),
@@ -311,7 +391,7 @@ fn save(home: &Path, path: &Path, picks: &[questions::Pick], plan: &Plan) -> Val
         return error("the receipt could not be written; nothing was changed");
     }
     let access = plan.access.as_ref().map(|a| a.to.as_str());
-    let done = match questions::apply_with_access(path, picks, access, &plan.digest) {
+    let done = match questions::apply_with_alias_access(path, picks, access, alias, &plan.digest) {
         Ok(done) => done,
         // The receipt is already kept: name it, because the file may or may not have changed.
         Err(message) => return json!({"state": "error", "receipt": id, "message": message}),
@@ -551,7 +631,7 @@ pub fn config_models(
     if unchanged(&plan) {
         return Ok(json!({"state": "unchanged", "unsupported": plan.kept_unsupported}));
     }
-    let done = save(home, &path, &picks, &plan);
+    let done = save(home, &path, &picks, &plan, None);
     if done["state"] == "applied" {
         Ok(done)
     } else {

@@ -34,13 +34,14 @@ flowchart TB
 | `cc` に `-a` | `claude-sonnet-5-5` | `high` |
 | `glm` に `-a` | `glm-5.3-flash` | `max` |
 
-GLM では別名 `opus` は `glm-5.4[1m]` を指します。z.ai は `medium` の推論 effort を受け付けて `high` として実行します(z.ai のドキュメントによる「Auto-converted」)ので、本当に軽い実行にしたいときは `--effort low` を渡してください。明示的なフラグは表に勝ち、`moai update` が保存した選択も表に勝ち、フラグは保存された選択に勝ちます。`moai cc -a --dry-run` は、起動が実行するコマンドを JSON で表示します。ホストは始めません(`--dry-run`、別名 `--print-command`)。
+GLM では別名 `opus` と `fable` は `glm-5.4[1m]` を、`sonnet` と `haiku` は `glm-5.3-flash` を指します。z.ai は `medium` の推論 effort を受け付けて `high` として実行します(z.ai のドキュメントによる「Auto-converted」)ので、本当に軽い実行にしたいときは `--effort low` を渡してください。明示的なフラグは表に勝ち、`moai update` が保存した選択も表に勝ち、フラグは保存された選択に勝ちます。`moai cc -a --dry-run` は、起動が実行するコマンドを JSON で表示します。ホストは始めません(`--dry-run`、別名 `--print-command`)。
 
 ## そのほかの起動オプション
 
 - `--name <NAME>`: セッション名です。既定はなし。`-l` は `leader-<project name>` と名付け、`-a` は空いている `agent-<english name>` を無作為に 1 つ取ります。役割フラグと一緒に明示した `--name` はそれらの名前に代わり、同じ方法でこのマシンに保持されます。
 - `--permissions`: 権限プロンプトを残します。権限フラグは渡さず、ホストは自分の設定が選ぶモードで始まります。付けないときは、通常の起動は各ホストのモードで始まります。`cc` は auto モード、`glm` はバイパスです。役割付きの起動(`-l`、`-a`)はバイパスで始まります。ユーザー設定 `launcher.role_access` が、通常の起動に `auto`、`full`、`prompt` のいずれかを設定します(`moai update` が端末で `auto` か `full` を一度だけ尋ねます)。`moai glm` は auto モードを使わないため、保存された `auto` はそこではバイパスになり、役割付きの起動(`-l`、`-a`)はこの値を無視します。
 - `--advisor [<MODEL>]`: 難しい推論のための 2 つ目のモデル。Claude ホスト用で、`fable`、`opus`、`sonnet` または完全な `claude-*` の id を指定し、省略時は `opus` です。既定はなし(`-a` 付きも同じ)。設定 `launcher.advisor` で有効になり、`--no-advisor` がそれに勝ります。使用クレジットに課金されることがあります。
+- `--alias-model`(glm のみ): 4 つのモデル別名(`opus`、`sonnet`、`haiku`、`fable`)をすべてこの起動のモデルに合わせます。`model: opus` を宣言するサブエージェントも、レーンと同じモデルで実行されます。モデルは `--model` で、なければ保存された launcher モデル、それもなければロール既定のモデルです。`moai cc` は拒否します。`moai update` が毎回尋ねて設定 `launcher.glm_alias_model` に保存し、設定がなければ既定の表がそのまま使われます。
 - `-r`、`--resume [<id>]`: id または名前でセッションを続けます。値なしの `-r` はホストの選択画面を開きます。`-c`、`--continue` はこのフォルダで最も新しい会話を続けます。両方一緒は拒否されます。レーンは自分の会話を `moai glm -a -r agent-ruth` で再開します。レーンの名前でない値、および `-a` 付きの値なし `-r` や `-c` は、繰り返すべき正確なコマンドを示して拒否されます。リーダーは `moai cc -l -r <id>` で再開します。
 - `--key <NAME>`: この起動を、名前付きのその glm キーだけで実行します。ローテーションの順番記録はそのまま残り、次の通常の起動は止まったところから選び続けます。429 で止まったレーンが別のキーで再開するときの方法です。`moai glm -a -r agent-<name> --key <other key>` は同じ会話を新しいキーで続けます。コードの意味は[キーとモデル](/ja/setup/keys-and-models/)で説明しています。
 - 再開したセッションに `/moai agent` や `/moai leader` を送り直すことはありません。会話がすでに役割を持っているからです。モード、effort、アドバイザー、キーヘルパーは新しい起動と同じように選ばれ、`--dry-run` は再開のコマンドも表示します。

@@ -183,11 +183,11 @@ fn option_is_passed() {
         "{:?}",
         notes(&v)
     );
-    let pairs = moai_cli::session::glm_env(Some(400_000));
+    let pairs = moai_cli::session::glm_env(Some(400_000), None);
     assert!(pairs
         .iter()
         .any(|(k, v)| *k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" && v == "400000"));
-    assert_eq!(pairs.len(), moai_cli::session::GLM_ENV.len());
+    assert_eq!(pairs.len(), moai_cli::session::glm_env(None, None).len());
 }
 
 /// AC-3 (REQ-2): a resumed launch with a role and the option carries the window; with no option it
