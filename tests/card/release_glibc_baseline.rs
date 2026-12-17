@@ -141,6 +141,30 @@ fn the_ceiling_and_container_checks_are_failure_conditions() {
     }
 }
 
+/// SPEC-20261217-ci-speed REQ-8: the 314 s Docker test stays out of the nextest check legs
+/// (`#[ignore]`, run on request), and the one container run of a release is the `build` job's
+/// `baseline container run` step, which must stay in place or nothing runs the container.
+#[test]
+fn the_docker_test_is_ignored_and_the_build_job_keeps_the_container_run() {
+    let source = repo_text("tests/card/release_glibc_baseline.rs");
+    // `rfind`: this test names the function in a string above the function itself.
+    let at = source
+        .rfind("fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_container")
+        .expect("the Docker test is in this file");
+    let before = &source[..at];
+    let attrs = before.rsplit("\n\n").next().expect("a block before the fn");
+    assert!(
+        attrs.contains("#[ignore"),
+        "the Docker test lost its #[ignore] and runs in every Linux check leg again:\n{attrs}"
+    );
+    let text = repo_text(RELEASE);
+    let container = build_step(&text, "baseline container run");
+    assert!(
+        container.contains("docker run --rm -v"),
+        "the build job no longer runs the container:\n{container}"
+    );
+}
+
 /// REQ-8: every step that reads the binary reads `target/${BIN_DIR}/${EXE}` — the old
 /// `target/release/${EXE}` path, which the Linux leg no longer fills, is gone from the build
 /// job — and the matrix pins the Linux dir while macOS/Windows keep `release`.
@@ -308,7 +332,14 @@ fn nat_version(name: &str) -> (u64, Vec<u64>) {
 /// AC-1 and AC-2 (REQ-1, REQ-3, REQ-4): on the runner, the current-way-built `moai` refuses in
 /// the baseline container — the loader's refusal line is printed for the card note — and the
 /// zigbuild-built `moai` reads at or below the ceiling and prints its version there.
+///
+/// Ignored by default (SPEC-20261217-ci-speed REQ-8): it builds twice and took 314.5 s inside
+/// the Linux check leg `p2of2`. The release `build` job reads the same property on the shipped
+/// binary (the ceiling step and the `baseline container run` step), so a check leg no longer
+/// runs it. Run it on a runner with docker: `cargo nextest run --test card --run-ignored only
+/// release_glibc_baseline`.
 #[test]
+#[ignore = "runs in the release build job's container step; run with --run-ignored only"]
 fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_container() {
     if !runner_with_docker() {
         eprintln!(
