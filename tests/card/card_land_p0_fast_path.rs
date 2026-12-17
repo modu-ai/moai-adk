@@ -292,6 +292,14 @@ impl P0 {
     }
 }
 
+/// A rehearsal run that is not complete and green: its conclusion, its jobs and the word the
+/// landing says about it.
+type Case = (
+    &'static str,
+    Vec<(&'static str, &'static str)>,
+    &'static str,
+);
+
 pub(crate) fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
@@ -381,7 +389,7 @@ fn a_run_on_another_commit_asks_the_land_gate() {
 /// `success`, and a run of mode `docs` (its checks skipped) are no answer.
 #[test]
 fn a_rehearsal_that_is_not_complete_and_green_asks_the_land_gate() {
-    let mut cases: Vec<(&str, Vec<(&str, &str)>, &str)> = Vec::new();
+    let mut cases: Vec<Case> = Vec::new();
     let mut failed = P0::green_jobs();
     failed[2] = ("rehearsal / check / macos-arm64 / test", "failure");
     cases.push(("failure", failed, "macos-arm64"));
