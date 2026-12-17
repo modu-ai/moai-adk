@@ -98,10 +98,6 @@ impl Fixture {
     }
 }
 
-fn notes(v: &Value) -> String {
-    v["notes"].to_string()
-}
-
 /// The alias mapping sentence of a dry run's notes.
 fn alias_note(v: &Value) -> String {
     let all: Vec<String> = serde_json::from_value(v["notes"].clone()).unwrap();
