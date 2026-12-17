@@ -769,6 +769,29 @@ go_path_usable() {
     [ "$go_here" -ef "$GO_PATH" ]
 }
 
+# Names the moai the PATH actually runs when it is not the binary this install linked
+# (C-1064 REQ-5): the link this script maintains and the command the shell finds can differ
+# (an earlier dev-build install kept first on PATH, say), and the version the user then runs
+# is not the one just installed. Read only: nothing on the PATH is moved or edited.
+warn_path_first_moai() {
+    [ -n "$PATH_SHOWN" ] && return 0
+    warn_first=$(command -v moai 2>/dev/null || true)
+    if [ -z "$warn_first" ]; then
+        echo ""
+        print_warning "Nothing on your PATH provides a moai command; this install linked $LINK_DIR/moai"
+        print_path_line
+        return 0
+    fi
+    warn_resolved=$(resolve_link "$warn_first")
+    # -ef is not in POSIX, but every sh this script runs under has it.
+    # shellcheck disable=SC3013
+    if [ "$warn_resolved" -ef "$DEST/bin/moai" ]; then
+        return 0
+    fi
+    echo ""
+    print_warning "The moai your PATH runs is $warn_first (it leads to $warn_resolved), not the one this install linked ($LINK_DIR/moai -> $DEST/bin/moai); the old version keeps running until your PATH finds the link first"
+}
+
 # The PATH hint, in the words of the one the installer always had: the link folder is missing
 # from PATH, or another moai comes before it.
 print_path_line() {
@@ -1213,6 +1236,7 @@ finish() {
     # that move only printed a warning and left the language unrecorded. Still before the
     # closing notice, so the last screen lines stay the notice.
     record_language
+    warn_path_first_moai
     if [ -z "$PATH_SHOWN" ]; then
         case ":$PATH:" in
             *":$LINK_DIR:"*)
