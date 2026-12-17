@@ -781,12 +781,25 @@ pub fn review_keeping_with_hold(
     // The third step: one auditor for the card, by the candidate rule
     // (SPEC-20261209-auditor-auto-assign REQ-7). It never fails the review: a refusal to assign is
     // an answer (`auditor.reason`) and an error is one more warning. A head that lands on its
-    // card-set check result (it states tier 0 or 1 and changes no floor path) gets no reviewer
-    // (SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6).
-    let assigned = if lands_on_check_result(project, home, card_id) {
+    // card-set check result (it states tier 0 or 1, changes no floor path, and its newest
+    // card-set receipt routes it to land) gets no reviewer
+    // (SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6; SPEC-20261216-landing-ledger-rules
+    // REQ-3). The assignment runs only when the two READY-note readers name the same head; a
+    // disagreement assigns nothing and names both heads, so the leader assigns by hand.
+    let (lands, review_head) = lands_on_check_result(project, home, card_id);
+    let assigned = if lands {
         Ok(json!({"assigned": null, "reason": "below_tier_2"}))
     } else {
-        auditor_candidates::auto_assign(project, home, card_id)
+        match head_disagreement(project, home, card_id, review_head.as_deref()) {
+            Ok(Some((route_head, range_head))) => Ok(json!({
+                "assigned": null,
+                "reason": "ready_head_disagreement",
+                "route_head": route_head,
+                "range_head": range_head,
+            })),
+            Ok(None) => auditor_candidates::auto_assign(project, home, card_id),
+            Err(e) => Err(e),
+        }
     };
     match assigned {
         Ok(assigned) => answer["auditor"] = assigned,
@@ -806,26 +819,78 @@ pub fn review_keeping_with_hold(
 
 /// Whether the newest READY head of the card is one the landing takes on its card-set check
 /// result: its note states tier 0 or 1 and the floor of the paths it changes against the
-/// integration tip stays below 2, the route [`land::receipt`] judges. Whatever cannot be read
-/// answers `false`, so the head keeps the reviewer `card review` assigned before.
-fn lands_on_check_result(project: &Path, home: &Path, card_id: i64) -> bool {
-    let judge = || -> Result<bool> {
+/// integration tip stays below 2, and the head's newest card-set receipt routes it to land
+/// ([`land::receipt::route`]; SPEC-20261216-landing-ledger-rules REQ-3 — a held route, receipt
+/// missing, scan unreadable or a weakened test, keeps the automatic assignment). Whatever cannot
+/// be read answers `false`, so the head keeps the reviewer `card review` assigned before. The
+/// head the judgment read comes back beside it, so the assignment can check that its own
+/// READY-note reader names the same head.
+///
+/// @cc:careful the route is asked with `on_tip: true`: the review judges the head as a landing
+/// standing on the tip would, so even a head the integration tip already holds reads its receipt
+/// here and can answer held.
+fn lands_on_check_result(project: &Path, home: &Path, card_id: i64) -> (bool, Option<String>) {
+    let judge = || -> Result<(bool, Option<String>)> {
         let id = ledger::command::project_id_of(project)?;
         let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
         let conn = ledger.conn();
         let Some(head) = land::receipt::newest_ready_head(conn, card_id)? else {
-            return Ok(false);
+            return Ok((false, None));
         };
         let Some(note) = land::receipt::ready_note_of(conn, card_id, &head)? else {
-            return Ok(false);
+            return Ok((false, Some(head)));
         };
         let Some(stated) = crate::gate::parse_body_tier(&note).filter(|t| *t <= 1) else {
-            return Ok(false);
+            return Ok((false, Some(head)));
         };
         let tip = landed::tip_of(project, &landed::integration_branch(project)?)?;
-        Ok(land::check::floor_tier(project, &tip, &head, stated)? < 2)
+        if land::check::floor_tier(project, &tip, &head, stated)? >= 2 {
+            return Ok((false, Some(head)));
+        }
+        // The review judges the head as a landing standing on the tip would (`on_tip`); a route
+        // that answers anything but held leaves today's judgment standing.
+        let route = land::receipt::route(&land::check::Input {
+            project,
+            conn,
+            card_id,
+            head: &head,
+            verdict_head: &head,
+            tip: &tip,
+            on_tip: true,
+            lander: None,
+        });
+        Ok((!matches!(route, land::receipt::Route::Held(_)), Some(head)))
     };
-    judge().unwrap_or(false)
+    judge().unwrap_or((false, None))
+}
+
+/// The disagreement REQ-3 of SPEC-20261216-landing-ledger-rules refuses to assign over: the
+/// automatic assignment's own READY-note reader ([`auditor_candidates::ready_range`]) derives a
+/// different head than the one the review path's route reader named. `Ok(None)` when both readers
+/// name the same head, when either names none (the assignment's own answer says why then), or
+/// when the review path read no READY head at all. A read that fails is the error, so no lane is
+/// ever chosen over heads nobody compared.
+///
+/// @cc:careful no test pins this branch yet: it is kept safe rather than silent, so the
+/// `ready_head_disagreement` answer and both head fields it names can move when a test pins it.
+fn head_disagreement(
+    project: &Path,
+    home: &Path,
+    card_id: i64,
+    route_head: Option<&str>,
+) -> Result<Option<(String, String)>> {
+    let Some(route_head) = route_head else {
+        return Ok(None);
+    };
+    let id = ledger::command::project_id_of(project)?;
+    let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
+    let Some(range) = auditor_candidates::ready_range(ledger.conn(), card_id)? else {
+        return Ok(None);
+    };
+    if range.head == route_head {
+        return Ok(None);
+    }
+    Ok(Some((route_head.to_string(), range.head)))
 }
 
 /// The SPEC link gate for `card review`, or `None` when the review is not the caller's to make

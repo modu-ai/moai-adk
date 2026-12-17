@@ -960,9 +960,10 @@ fn ready_stating(w: &World, card: i64, head: &str, tier: u8) {
     );
 }
 
-/// SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6: `card review` of a head that states tier 0
-/// or 1 and changes no floor path assigns no reviewer and says `below_tier_2`; a head that states
-/// tier 2 still gets the first candidate.
+/// SPEC-20261212-low-tier-auto-landing REQ-5, REQ-6; SPEC-20261216-landing-ledger-rules REQ-3:
+/// `card review` of a head that states tier 0 or 1, changes no floor path, and whose passing
+/// card-set receipt routes it to land assigns no reviewer and says `below_tier_2`; a head that
+/// states tier 2 still gets the first candidate.
 #[test]
 fn a_head_that_lands_on_its_check_result_gets_no_reviewer_and_a_tier_2_head_still_does() {
     for (stated, assigned) in [(0u8, false), (1, false), (2, true)] {
@@ -974,6 +975,11 @@ fn a_head_that_lands_on_its_check_result_gets_no_reviewer_and_a_tier_2_head_stil
         w.lane("agent-2", S_TWO);
         let head = w.commit(Some(S_ONE));
         ready_stating(&w, id, &head, stated);
+        // A head that lands on its check result (SPEC-20261216-landing-ledger-rules REQ-3) holds
+        // a passing card-set receipt; a tier 2 head is judged before the route reads it.
+        if stated < 2 {
+            receipt_worktree(&w, &head);
+        }
         let answer = result(&w.card_cmd(Some(S_ONE), &["review", &name, "--generation", "1"]));
         assert_eq!(answer["state"], json!("review"), "{answer}");
         if assigned {
@@ -1087,4 +1093,89 @@ fn ac7_review_with_no_candidate_writes_nothing_and_names_the_excluded_lanes() {
         "{answer}"
     );
     assert!(w.assignments(id).is_empty());
+}
+
+// ---- the receipt route of a tier 0·1 head (SPEC-20261216-landing-ledger-rules REQ-3) ----------
+
+/// A linked worktree at `head` that holds the passing card-set summary of that head, as a lane's
+/// worktree does after its READY check (the shape the land-queue tests fake).
+fn receipt_worktree(w: &World, head: &str) {
+    let base = git(&w.project, &["rev-parse", &format!("{head}^")]);
+    let at = fs::canonicalize(w.home.path())
+        .unwrap()
+        .join(format!("wt-{}", &head[..12]));
+    git(
+        &w.project,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            at.to_str().unwrap(),
+            head,
+        ],
+    );
+    let folder = at
+        .join("target")
+        .join(format!("check-affected-{}", &head[..12]));
+    fs::create_dir_all(&folder).unwrap();
+    let line = format!(
+        "check-affected base={} head={} targets=3 scans=listed:0 selection=card diff_check=0 \
+         fmt=0 test=0 result=PASS\n",
+        &base[..12],
+        &head[..12]
+    );
+    fs::write(folder.join("summary.txt"), line).unwrap();
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-3: a tier 0 head whose newest READY note names no
+/// card-set receipt is held for a review, so `card review` auto-assigns the first candidate (one
+/// `card.audit_assigned` event, `by: auto`) instead of going quiet as `below_tier_2`.
+#[test]
+fn review_receipt_held_a_tier_0_head_without_a_receipt_gets_a_reviewer() {
+    let w = World::new();
+    let id = w.cli_card();
+    let name = format!("C-{id}");
+    result(&w.card_cmd(Some(S_ONE), &["take", &name]));
+    w.lane("agent-1", S_ONE);
+    w.lane("agent-2", S_TWO);
+    let head = w.commit(Some(S_ONE));
+    ready_stating(&w, id, &head, 0);
+    let answer = result(&w.card_cmd(Some(S_ONE), &["review", &name, "--generation", "1"]));
+    assert_eq!(answer["state"], json!("review"), "{answer}");
+    assert_eq!(
+        answer["auditor"]["assigned"],
+        json!(S_TWO),
+        "tier 0 without a receipt is held for a review: {answer}"
+    );
+    assert_eq!(answer["auditor"]["by"], json!("auto"), "{answer}");
+    let events = w.assignments(id);
+    assert_eq!(events.len(), 1, "exactly one assignment: {events:?}");
+    assert_eq!(events[0].0, "auto", "{events:?}");
+    assert_eq!(events[0].1["auditor"], json!(S_TWO), "{events:?}");
+    assert_eq!(events[0].1["by"], json!("auto"), "{events:?}");
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-3: a tier 0 head whose passing card-set receipt stands
+/// in a worktree of its own (and whose weakened-test scan reads clean) still lands on its check
+/// result: no reviewer and no assignment, as today.
+#[test]
+fn review_receipt_clean_a_tier_0_head_with_a_passing_receipt_gets_no_reviewer() {
+    let w = World::new();
+    let id = w.cli_card();
+    let name = format!("C-{id}");
+    result(&w.card_cmd(Some(S_ONE), &["take", &name]));
+    w.lane("agent-1", S_ONE);
+    w.lane("agent-2", S_TWO);
+    let head = w.commit(Some(S_ONE));
+    ready_stating(&w, id, &head, 0);
+    receipt_worktree(&w, &head);
+    let answer = result(&w.card_cmd(Some(S_ONE), &["review", &name, "--generation", "1"]));
+    assert_eq!(answer["state"], json!("review"), "{answer}");
+    assert_eq!(
+        answer["auditor"]["assigned"],
+        Value::Null,
+        "a clean receipt lands the head on its check result: {answer}"
+    );
+    assert!(w.assignments(id).is_empty(), "{:?}", w.assignments(id));
 }

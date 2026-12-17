@@ -176,6 +176,41 @@ pub(super) fn triage(
     } else {
         Vec::new()
     };
+    // REQ-2 (SPEC-20261216-landing-ledger-rules): every head fails the same non-empty tests on
+    // its own join while the join still fails more than that set. The shared failure follows the
+    // set, and the residue is what fails only together: no probe names a head for the stop, so
+    // the batch stops with `check_environment` and drops nobody. Where the shared set exhausts
+    // the join's failures the stop stays `check_failed_everywhere` (below,
+    // SPEC-20261214-land-gate-precompile REQ-12).
+    // @cc:careful `shared` names a test only when every head of the set fails it alone, so a
+    // non-empty `shared` means `alone` holds one hit per head and every hit holds `shared`;
+    // equal lengths mean the solo sets are identical, not merely overlapping. This check reads
+    // the raw hits and must stay ahead of the strip, which erases them.
+    if !shared.is_empty()
+        && shared.len() < heads.len()
+        && alone.iter().all(|(_, hit)| hit.len() == shared.len())
+    {
+        record["probes"] = json!(probes);
+        finish(&mut record, began);
+        record["shared"] = json!(show(&shared));
+        record["stopped"] = json!("check_environment");
+        return Outcome::Environment {
+            why: format!(
+                "every head of the set fails the same tests on its own join ({}), and the join \
+                 holds {} failing test{} beyond that shared set: the shared failure follows the \
+                 set, not a head, so no head is dropped and nothing landed; fix the failing \
+                 tests, then run the batch again",
+                show(&shared).join(", "),
+                heads.len() - shared.len(),
+                if heads.len() - shared.len() == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+            ),
+            record,
+        };
+    }
     for (_, hit) in alone.iter_mut() {
         hit.retain(|t| !shared.contains(t));
     }

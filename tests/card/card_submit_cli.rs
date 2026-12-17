@@ -308,14 +308,21 @@ impl World {
     /// Links `card` to the approved fixture SPEC: the primary checkout holds the file for `card
     /// spec`, and the lane commits it, so its worktree reads it as the hand-in does.
     fn approve_spec(&self, card: &str) {
+        self.approve_spec_text(card, APPROVED_SPEC);
+    }
+
+    /// [`World::approve_spec`] with the SPEC text given: a hand-in that must pass the Result
+    /// lines rule (SPEC-20261216-landing-ledger-rules REQ-6) gives the text whose `## Result`
+    /// holds a line per criterion.
+    fn approve_spec_text(&self, card: &str, text: &str) {
         let id = "SPEC-20261125-fixture";
         let sub = format!("specs/{id}/spec.md");
         let primary = moai_cli::state_root::path(&self.project, &sub);
         fs::create_dir_all(primary.parent().unwrap()).unwrap();
-        fs::write(&primary, APPROVED_SPEC).unwrap();
+        fs::write(&primary, text).unwrap();
         let in_lane = moai_cli::state_root::path(&self.wt, &sub);
         let relative = in_lane.strip_prefix(&self.wt).unwrap().to_str().unwrap();
-        self.commit(relative, APPROVED_SPEC, &signed("the approved SPEC"));
+        self.commit(relative, text, &signed("the approved SPEC"));
         result(&self.card(None, &["spec", card, id]));
     }
 
@@ -944,8 +951,10 @@ fn submit_keep_open_does_not_accept_a_card_with_no_criterion_met() {
 fn a_tier_two_head_needs_the_guard_mutant_lines_and_the_note_carries_them() {
     let w = World::new();
     let (card, g) = w.taken_met(".github/", &["one"]);
-    // A tier 2 range lands under an approved SPEC; the hand-in asks for one first.
-    w.approve_spec(&card);
+    // A tier 2 range lands under an approved SPEC; the hand-in asks for one first. The SPEC's
+    // `## Result` holds a line per criterion, so the hand-in passes the Result lines rule
+    // (SPEC-20261216-landing-ledger-rules REQ-6) and the refusal below is the mutants one.
+    w.approve_spec_text(&card, APPROVED_SPEC_WITH_RESULT);
     w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
     w.plant("PASS");
     let before = w.dump();
@@ -1003,7 +1012,9 @@ fn floor_spec_a_tier_two_range_with_no_approved_spec_is_refused_before_the_check
 fn floor_spec_an_approved_spec_lets_a_tier_two_range_through() {
     let w = World::new();
     let (card, g) = w.taken_met(".github/", &["one"]);
-    w.approve_spec(&card);
+    // The SPEC's `## Result` holds a line per criterion, so the hand-in passes the Result lines
+    // rule too (SPEC-20261216-landing-ledger-rules REQ-6).
+    w.approve_spec_text(&card, APPROVED_SPEC_WITH_RESULT);
     w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
     w.plant("PASS");
     let file = w.home.path().join("mutants.txt");
@@ -1233,4 +1244,114 @@ fn a_coinage_typed_now_is_still_refused() {
         ],
     );
     w.refuse(&out, &["체크 결과"], &before);
+}
+
+// ---- the Result lines of the linked SPEC (SPEC-20261216-landing-ledger-rules REQ-6) -----------
+
+/// The approved fixture SPEC with a `## Result` that holds one line per acceptance criterion, the
+/// shape `moai bundle check` reads (`spec_doc` item lines): the hand-in gate passes it.
+const APPROVED_SPEC_WITH_RESULT: &str = r#"---
+id: SPEC-20261125-fixture
+title: "fixture"
+status: approved
+revision: 1
+created: 2026-11-25
+approval: {by: user, at: 2026-11-25, basis: "the fixture approval", digest: "sha256:9ef44414c95ef72f835c1b846fbc6bf6ab8a2320af7539f4796471053651e686"}
+---
+
+# fixture
+
+## Intent
+
+A fixture SPEC that is approved, so a tier 2 hand-in has a SPEC to land under.
+
+## Docs
+
+none: a test fixture that no reader of the product ever sees.
+
+## Requirements
+
+- REQ-1: When the fixture runs, the fixture shall pass. · failure: none — nothing can fail here.
+
+## Acceptance
+
+- AC-1 (REQ-1): the fixture passes · verify: `true`
+
+## Result
+
+- AC-1 (REQ-1): met · evidence: the fixture test
+
+## Scope
+
+- write: `.github/`
+
+## Plan
+
+1. The fixture needs no step.
+
+## Interview
+
+- Q1: Is this a fixture? → A: yes.
+"#;
+
+/// SPEC-20261216-landing-ledger-rules REQ-6: a tier 2 hand-in whose approved SPEC has no
+/// `## Result` line for a criterion is refused before any check starts — the reason names the
+/// SPEC id and the missing AC id, the check program never ran and the ledger is as it was. The
+/// fixture SPEC carries no `## Result` at all, so its one criterion is the missing one.
+#[test]
+fn result_line_missing_refuses_submit() {
+    let w = World::new();
+    let (card, g) = w.taken_met(".github/", &["one"]);
+    w.approve_spec(&card);
+    w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
+    let seam = w.seam("PASS");
+    let file = w.home.path().join("mutants.txt");
+    fs::write(
+        &file,
+        "guard-mutant: test_a | removed the check | exit 100\n",
+    )
+    .unwrap();
+    let before = w.dump();
+    let out = w.submit(
+        &card,
+        g,
+        &["--mutants", file.to_str().unwrap()],
+        Some(&seam),
+    );
+    let why = w.refuse(&out, &["SPEC-20261125-fixture"], &before);
+    assert!(why.contains("AC-1"), "{why}");
+    assert!(!w.marker().exists(), "the check ran: {why}");
+}
+
+/// SPEC-20261216-landing-ledger-rules REQ-6: an approved SPEC whose `## Result` holds one line
+/// per acceptance criterion passes the hand-in gate — the submit runs to its review state as
+/// before, so the new check never refuses a complete SPEC.
+#[test]
+fn result_line_present_passes_submit() {
+    let w = World::new();
+    let (card, g) = w.taken_met(".github/", &["one"]);
+    let id = "SPEC-20261125-fixture";
+    let sub = format!("specs/{id}/spec.md");
+    let primary = moai_cli::state_root::path(&w.project, &sub);
+    fs::create_dir_all(primary.parent().unwrap()).unwrap();
+    fs::write(&primary, APPROVED_SPEC_WITH_RESULT).unwrap();
+    let in_lane = moai_cli::state_root::path(&w.wt, &sub);
+    let relative = in_lane.strip_prefix(&w.wt).unwrap().to_str().unwrap();
+    w.commit(
+        relative,
+        APPROVED_SPEC_WITH_RESULT,
+        &signed("the approved SPEC"),
+    );
+    result(&w.card(None, &["spec", &card, id]));
+    w.commit(".github/ci.yml", "name: x\n", &signed("a workflow"));
+    w.plant("PASS");
+    let file = w.home.path().join("mutants.txt");
+    fs::write(
+        &file,
+        "guard-mutant: test_a | removed the check | exit 100\n",
+    )
+    .unwrap();
+    let got = result(&w.submit(&card, g, &["--mutants", file.to_str().unwrap()], None));
+    assert_eq!(got["tier"], json!(2), "{got}");
+    assert_eq!(got["state"], json!("review"), "{got}");
 }
