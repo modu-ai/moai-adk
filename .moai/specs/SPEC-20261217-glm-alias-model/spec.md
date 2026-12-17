@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261217-glm-alias-model
 title: "moai glm 별칭 표: opus·fable → glm-5.4[1m], sonnet·haiku → glm-5.3-flash, 별칭까지 --model로 맞추는 옵션과 저장 (GitHub #3263)"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-17
 approval: {by: user, at: 2026-12-17, basis: "승인 (Recommended) — 리더 채팅의 질문(2026-12-17, C-1126 SPEC 승인 질문)에서 사용자가 고른 답. 1판 그대로: 기본표 opus·fable → glm-5.4[1m], sonnet·haiku → glm-5.3-flash, 옵션 --alias-model(glm 전용), 저장 키 launcher.glm_alias_model, 실행 모델 순서 --model → 저장 모델 → 역할 기본.", digest: "sha256:31573be811573e5da83385f713702c99573941be04240109c82edd31725c898b"}
