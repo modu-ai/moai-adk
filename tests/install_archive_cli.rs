@@ -228,7 +228,7 @@ fn pins_the_upload_names_the_installer_artifact_after_the_v3_upload() {
     assert!(uses.iter().all(|l| *l == uses[0]), "pins differ: {uses:?}");
     assert_eq!(trimmed[0], uses[0], "the new upload is not the pinned one");
     for want in [
-        "name: install-${{ matrix.target }}",
+        "name: ${{ inputs.artifact_prefix }}install-${{ matrix.target }}",
         "path: dist-install/",
         "if-no-files-found: error",
         "retention-days: 7",
@@ -336,7 +336,7 @@ const V3_BLOCK: &str = r##"      - name: v3 archive and its checksum line
           echo "archive=${name}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: v3-${{ matrix.target }}
+          name: ${{ inputs.artifact_prefix }}v3-${{ matrix.target }}
           path: dist-v3/
           if-no-files-found: error
           retention-days: 7"##;
