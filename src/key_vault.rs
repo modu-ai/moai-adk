@@ -3201,8 +3201,11 @@ mod tests {
         create_private_new(path).unwrap();
         // Two creates inside one clock tick of a coarse file system would look like one file;
         // the Windows file time ticks about every 16 ms.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::thread::sleep(std::time::Duration::from_millis(REPLACE_PAUSE_MS));
     }
+
+    /// The pause `replace_lock` ends with: the least time one replacement takes.
+    const REPLACE_PAUSE_MS: u64 = 20;
 
     /// AC-1 (REQ-1): a lock file that is replaced for longer than the wait window and then
     /// released is waited out, because every new file restarts the window.
@@ -3210,13 +3213,25 @@ mod tests {
     fn turn_lock_wait_restarts_when_the_lock_file_changes() {
         let (dir, folder) = bundle_home();
         let home = dir.path();
-        let window = std::time::Duration::from_millis(150);
-        let ceiling = std::time::Duration::from_secs(5);
+        // The test must not depend on how fast the runner replaces a file. A replacement takes
+        // at least `REPLACE_PAUSE_MS`, so the replacements alone outlast the window on any
+        // runner (without the restart the window would end first). Two slow-runner limits:
+        // the first replacement runs before the first file is seen, so it must fit in the
+        // window (500 ms, three times the slowest replacement seen, about 165 ms in the
+        // release CI run 50033511508 on macOS); and all replacements must fit in the ceiling
+        // (60 s over 30 replacements, 2 s each), so the ceiling is never what ends the wait.
+        const REPLACEMENTS: u32 = 30;
+        let window = std::time::Duration::from_millis(500);
+        let ceiling = std::time::Duration::from_secs(60);
+        assert!(
+            std::time::Duration::from_millis(REPLACE_PAUSE_MS) * REPLACEMENTS > window,
+            "the replacements outlast the window by themselves"
+        );
         let mut calls = 0;
         let start = std::time::Instant::now();
         let taken = take_turn_lock_timed(home, &folder, false, window, ceiling, |path| {
             calls += 1;
-            if calls <= 40 {
+            if calls <= REPLACEMENTS {
                 replace_lock(path);
                 Err(exists())
             } else {
@@ -3225,7 +3240,7 @@ mod tests {
             }
         });
         taken.expect("a queue that keeps moving is waited out");
-        assert_eq!(calls, 41);
+        assert_eq!(calls, REPLACEMENTS + 1);
         assert!(
             start.elapsed() > window,
             "the wait outlasted one window, waited {:?}",
@@ -3270,8 +3285,10 @@ mod tests {
     fn turn_lock_wait_ends_at_the_ceiling_whatever_changes() {
         let (dir, folder) = bundle_home();
         let home = dir.path();
-        let window = std::time::Duration::from_millis(100);
-        let ceiling = std::time::Duration::from_millis(400);
+        // The window is wider than one replacement on a slow runner (about 165 ms), because the
+        // first replacement runs before the first file is seen and has no restart behind it.
+        let window = std::time::Duration::from_millis(500);
+        let ceiling = std::time::Duration::from_millis(1_000);
         let start = std::time::Instant::now();
         let refused = take_turn_lock_timed(home, &folder, false, window, ceiling, |path| {
             replace_lock(path);
@@ -3372,7 +3389,9 @@ mod tests {
             &folder,
             &["alpha", "beta"],
             true,
-            std::time::Duration::from_millis(100),
+            // Wide enough that a stalled runner still reaches the second call before the
+            // window ends: the first denial is answered at once and the retry follows it.
+            std::time::Duration::from_millis(1_000),
             |_| {
                 calls += 1;
                 Err(denied())
