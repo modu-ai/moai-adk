@@ -4302,6 +4302,7 @@ fn the_ps1_installer_moves_an_earlier_bin_link_under_pwsh() {
 /// SPEC-20261217-linux-glibc-baseline REQ-5 and REQ-6: when the downloaded `moai` cannot run,
 /// the failure shows the captured stderr lines beside the message, and the invocation it
 /// reports ran with standard input from /dev/null (SPEC-20261118-installer-stdin-null).
+#[cfg(unix)]
 #[test]
 fn inspect_failure_shows_the_real_error_lines_with_stdin_null() {
     let f = fixture();
