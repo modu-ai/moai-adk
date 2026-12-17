@@ -396,11 +396,16 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     )
     .expect("the polyfill source");
     let polyfill_o = zig_dir.join("renameat2-polyfill.o");
+    // The check hands the test a private HOME and its home guard fails any test that
+    // writes into it. zig keeps its global cache under XDG_CACHE_HOME, else $HOME/.cache/zig,
+    // so every zig and zigbuild child below gets this scratch cache folder instead.
+    let cache_dir = zig_dir.join("cache");
     let cc = Command::new(zig_bin.join("zig"))
         .args(["cc", "-target", "x86_64-linux-gnu.2.17", "-c"])
         .arg(&polyfill_c)
         .arg("-o")
         .arg(&polyfill_o)
+        .env("XDG_CACHE_HOME", &cache_dir)
         .output()
         .expect("zig cc runs");
     assert!(
@@ -433,10 +438,8 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     );
     let cargo_bin = cargo_home.join("bin");
     let manifest = repo_path("Cargo.toml");
-    // The check hands the test a private HOME and its home guard fails any test that
-    // writes into it, so the zigbuild child's wrapper cache goes under XDG_CACHE_HOME
-    // in the test's own scratch folder instead of $HOME/.cache/cargo-zigbuild.
-    let cache_dir = zig_dir.join("cache");
+    // The zigbuild child's wrapper cache goes under the same scratch XDG_CACHE_HOME,
+    // not $HOME/.cache/cargo-zigbuild.
     let mut build = Command::new(&cargo);
     build
         .args([
