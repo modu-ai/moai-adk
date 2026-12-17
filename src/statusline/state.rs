@@ -408,7 +408,11 @@ pub fn collect(input: Option<&Input>, ctx: &Context) -> Status {
     // or written never breaks the line.
     if !who.session_id.is_empty() {
         if let Some(project) = project {
-            let _ = crate::lane_registry::renew_leader_lease(project, who.session_id, ctx.now);
+            let _ = crate::lane_registry::renew_leader_lease_without_git(
+                project,
+                who.session_id,
+                ctx.now,
+            );
         }
     }
     status.pr = input.pr.as_ref().and_then(|p| {

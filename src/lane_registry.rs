@@ -119,10 +119,15 @@ fn registry_paths(project: &Path) -> Result<(PathBuf, PathBuf), String> {
 /// folder pointing at an empty registry reads as "no session".
 pub fn registry_dir_unlinked(project: &Path) -> Result<PathBuf, String> {
     let (common, dir) = registry_paths(project)?;
+    unlinked_below(&common, dir)
+}
+
+/// The link walk of [`registry_dir_unlinked`] for a registry folder already found below `common`.
+fn unlinked_below(common: &Path, dir: PathBuf) -> Result<PathBuf, String> {
     let below = dir
-        .strip_prefix(&common)
+        .strip_prefix(common)
         .map_err(|_| format!("session registry {} is not below its clone", dir.display()))?;
-    let mut at = common.clone();
+    let mut at = common.to_path_buf();
     for part in below.components() {
         at.push(part);
         refuse_symlink(&at)?;
@@ -400,7 +405,12 @@ pub fn entry_file(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
 /// that name one lane are both listed.
 pub fn session_entries(project: &Path) -> Result<Vec<SessionEntry>, String> {
     let dir = registry_dir_unlinked(project)?;
-    match fs::symlink_metadata(&dir) {
+    session_entries_in(&dir)
+}
+
+/// [`session_entries`] for a registry folder already found and link-checked.
+fn session_entries_in(dir: &Path) -> Result<Vec<SessionEntry>, String> {
+    match fs::symlink_metadata(dir) {
         Ok(m) if m.is_dir() => {}
         Ok(_) => {
             return Err(format!(
@@ -765,7 +775,11 @@ fn check_name(name: &str) -> Result<(), String> {
 
 /// The registry folder and the held exclusive lock.
 fn open_locked(project: &Path) -> Result<(PathBuf, fs::File), String> {
-    let dir = registry_dir(project)?;
+    open_locked_in(registry_dir(project)?)
+}
+
+/// [`open_locked`] for a registry folder already found.
+fn open_locked_in(dir: PathBuf) -> Result<(PathBuf, fs::File), String> {
     refuse_symlink(&dir)?;
     fs::create_dir_all(&dir)
         .map_err(|e| format!("session registry {} write failed: {e}", dir.display()))?;
@@ -1290,15 +1304,87 @@ pub fn renew_leader_lease(
     session: &str,
     now: i64,
 ) -> Result<Option<String>, String> {
+    renew_leader_lease_in(registry_dir_unlinked(project)?, session, now)
+}
+
+/// [`renew_leader_lease`] for a reader that runs once per status line render
+/// (SPEC-20261217-session-registry-cleanup REQ-4, REQ-5): the registry folder comes from the
+/// files git keeps ([`common_dir_without_git`]), so the render starts no `git` of its own. A
+/// folder that is not plainly the top of one clone, or any problem finding the registry,
+/// renews nothing and says so with `Ok(None)`: the status line never waits on it.
+pub fn renew_leader_lease_without_git(
+    project: &Path,
+    session: &str,
+    now: i64,
+) -> Result<Option<String>, String> {
+    let Some(common) = common_dir_without_git(project) else {
+        return Ok(None);
+    };
+    let dir = crate::clone_root::path(&common).join("sessions");
+    renew_leader_lease_in(unlinked_below(&common, dir)?, session, now)
+}
+
+/// The git common dir of the clone whose work tree top is `top`, read from the files git itself
+/// keeps (`.git` as a folder, or as a `gitdir:` file, and the `commondir` file of a linked
+/// work tree) with no process started. `None` for anything that is not plainly one clone's work
+/// tree top (a link, no `.git`, a `.git` folder with no `HEAD`, an unreadable or odd file): the
+/// caller then does nothing or asks git.
+fn common_dir_without_git(top: &Path) -> Option<PathBuf> {
+    if !fs::symlink_metadata(top).ok()?.is_dir() {
+        return None;
+    }
+    let dot_git = top.join(".git");
+    let meta = fs::symlink_metadata(&dot_git).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot_git
+    } else if meta.is_file() && meta.len() <= 4096 {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let named = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+        if named.is_empty() {
+            return None;
+        }
+        let named = Path::new(named);
+        if named.is_absolute() {
+            named.to_path_buf()
+        } else {
+            top.join(named)
+        }
+    } else {
+        return None;
+    };
+    if !git_dir.join("HEAD").is_file() {
+        return None;
+    }
+    let common = match fs::read_to_string(git_dir.join("commondir")) {
+        Ok(text) => {
+            let named = text.trim();
+            if named.is_empty() {
+                return None;
+            }
+            let named = Path::new(named);
+            if named.is_absolute() {
+                named.to_path_buf()
+            } else {
+                git_dir.join(named)
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => git_dir,
+        Err(_) => return None,
+    };
+    crate::install::canonical_plain(&common).ok()
+}
+
+/// The renewal in the registry folder `dir`, already found and link-checked.
+fn renew_leader_lease_in(dir: PathBuf, session: &str, now: i64) -> Result<Option<String>, String> {
     let owns = |e: &SessionEntry| {
         e.session.as_deref() == Some(session) && e.mode.as_deref() == Some("leader")
     };
-    if !session_entries(project)?.iter().any(owns) {
+    if !session_entries_in(&dir)?.iter().any(owns) {
         return Ok(None);
     }
-    let (dir, lock) = open_locked(project)?;
+    let (dir, lock) = open_locked_in(dir)?;
     let _held = lock;
-    let entries = session_entries(project)?;
+    let entries = session_entries_in(&dir)?;
     let Some(own) = entries.iter().find(|e| owns(e)) else {
         return Ok(None);
     };
