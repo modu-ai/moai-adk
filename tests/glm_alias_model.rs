@@ -334,22 +334,26 @@ fn glm_alias_help_and_docs_name_the_option_the_key_and_the_table() {
     assert!(help.contains("--alias-model"), "{help}");
     assert!(help.contains("launcher.glm_alias_model"), "{help}");
 
-    for language in ["", "ko/", "ja/", "zh/"] {
-        let page = root
-            .join("docs-site/src/content/docs")
-            .join(language)
-            .join("setup/sessions.md");
-        let text = fs::read_to_string(&page).unwrap();
-        assert!(text.contains("--alias-model"), "{}", page.display());
+    // The four paths are spelled out (no dynamic join): the test-table gate reads the
+    // literals, and the reads-docs scan scope names exactly these files.
+    for page in [
+        "docs-site/src/content/docs/setup/sessions.md",
+        "docs-site/src/content/docs/ko/setup/sessions.md",
+        "docs-site/src/content/docs/ja/setup/sessions.md",
+        "docs-site/src/content/docs/zh/setup/sessions.md",
+    ] {
+        let path = root.join(page);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("--alias-model"), "{}", path.display());
         assert!(
             text.contains("launcher.glm_alias_model"),
             "{}",
-            page.display()
+            path.display()
         );
         assert!(
             text.contains("glm-5.4[1m]") && text.contains("glm-5.3-flash"),
             "{}",
-            page.display()
+            path.display()
         );
     }
 }
