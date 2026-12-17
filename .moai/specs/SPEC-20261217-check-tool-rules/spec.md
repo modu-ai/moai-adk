@@ -91,4 +91,6 @@ later.md 정리(결정 298·301, 백업 줄 129·132·137·138·273)의 네 항�
 
 ## Result
 
-구현 뒤에 채워요.
+- 구현(기본안 A 네 항목, 커밋 3b4fd89abe → 4d1eaba30b): (273) 검사 자식 5지점(run_step_into·cargo·rustc 프로브·rustfmt 배치·git 판독)에서 `session_current::SOURCES`를 env_remove; (132·138) `read_facts`가 `diff -U0`의 추가 줄에서 12자 이상 문자열 리터럴을 모으고(`Facts.hunk_literals`) 카드 세트가 테스트 텍스트가 고정한 리터럴의 표적을 `pins:<변경 파일>` 사유로 더함 — 재유도 호출부(`src/check_flaky.rs`·`src/check_fast.rs` 헬퍼)도 facts의 리터럴을 넘기고 replay 표본 1행(`wording_pin_throwaway`)을 더함; (129) `limits.json` 키 `max_proc_pct`(0~100, 0과 미기재는 규칙 끔)와 자식 없는 실측(`kern.maxprocperuid`는 sysctlbyname, 계수는 `KERN_PROC_RUID` 답 길이를 항목 크기 648로 나눔 — 실측 가드 테스트가 프로세스표와 대조); (137) `moai throwaway-repo` 명령(worktree_new 배선, `target/throwaway/<name>`, 첫 git 자식 `git init`, 모든 자식 identity 스크럽, `.git`·톱레벨 재읽기 검증 뒤 답변, 존재 폴더·실패 거절, 파괴 옵션 없음).
+- 검사는 READY 노트가 인용하는 카드 검사 수신증(`target/check-affected-<head12>/summary.txt`, GitHub ci-check)으로 남겨요; 각 슬라이스의 대상 테스트는 구현 커밋 전에 실행해 통과를 확인했고, 새 가드 테스트 7개의 뮤턴트 결과는 READY 노트의 `guard-mutant` 줄에 있어요.
+- 승인 블록의 결정 문안에 카드 번호가 도구 기록 그대로 남아 `spec check`의 observe 경고 1개가 있어요(내용 수정 없음).
