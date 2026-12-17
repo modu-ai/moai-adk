@@ -1799,7 +1799,15 @@ pub fn register_with(
         }
     };
     // REQ-3, REQ-4: one live leader entry at a time, renewed from its own host session. A live
-    // leader entry answers to these rules whatever `--mode` the caller gives.
+    // leader entry answers to these rules whatever `--mode` the caller gives. A continuation
+    // that takes a leader entry over writes a leader-mode entry too (REQ-10 keeps the mode,
+    // SPEC-20261217-session-registry-cleanup), so it counts as a leader write here: refused
+    // while a live leader entry of another name exists, the same conflict a leader registration
+    // refuses (the security review of this SPEC, 2026-12-17).
+    let leader_takeover = previous == "other_session"
+        && current
+            .as_ref()
+            .is_some_and(|cur| cur.mode.as_deref() == Some("leader"));
     crate::leader_round::registration::check_leader_rules(
         project,
         name,
@@ -1807,7 +1815,7 @@ pub fn register_with(
         previous,
         own.as_deref(),
         now,
-        leader,
+        leader || leader_takeover,
     )?;
     let live_leader =
         crate::leader_round::registration::holds_live_leader(current.as_ref(), previous);

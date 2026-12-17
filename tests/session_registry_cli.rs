@@ -1730,6 +1730,37 @@ fn continue_resumes_an_ended_session_across_worktrees() {
     ));
     assert!(message.contains("records another worktree"), "{message}");
 
+    // A takeover of a leader entry is a leader write too (REQ-10 keeps its mode): refused even
+    // from the entry's own worktree while a live leader entry of another name exists — one
+    // coordination window is in charge at a time.
+    ok(&run_as(
+        &fx,
+        &wt_a,
+        Some(&sid(5)),
+        &[
+            &repo,
+            "--name",
+            "agent-leader2",
+            "--mode",
+            "leader",
+            "--now",
+            "2100-01-01T00:00:00Z",
+        ],
+    ));
+    let (kind, message) = refused(&run_as(
+        &fx,
+        &wt_a,
+        Some(&sid(6)),
+        &[&repo, "--name", "agent-leader", "--continue"],
+    ));
+    assert_eq!(kind, "conflict", "{message}");
+    assert!(message.contains("one coordination window"), "{message}");
+    assert_eq!(
+        entry_json(&fx, "agent-leader")["session"],
+        sid(3).as_str(),
+        "the refusal leaves the entry"
+    );
+
     // The ended `agent` entry resumes, and the ledger it holds is untouched.
     ok(&run_as(
         &fx,
@@ -1794,13 +1825,13 @@ fn statusline_renews_a_live_leader_lease() {
 
     // The render of the leader's own session, at a clock the lease does not cover.
     let now = 1_735_689_600_i64; // 2025-01-01T00:00:00Z
-    let render = |session: &str| {
+    let render = |session: &str, clock: i64| {
         let mut cmd = registrar(&fx);
         cmd.arg("statusline")
             .arg("--render-budget-ms")
             .arg("3600000")
             .arg("--now-unix")
-            .arg(now.to_string())
+            .arg(clock.to_string())
             .current_dir(&fx.repo)
             .env("NO_COLOR", "1")
             .stdin(Stdio::piped())
@@ -1827,7 +1858,7 @@ fn statusline_renews_a_live_leader_lease() {
         );
         String::from_utf8(out.stdout).unwrap()
     };
-    assert!(!render(&sid(1)).is_empty(), "the render answers");
+    assert!(!render(&sid(1), now).is_empty(), "the render answers");
     let renewed = entry_json(&fx, "leader-demo");
     assert_eq!(
         renewed["lease_until"],
@@ -1841,9 +1872,15 @@ fn statusline_renews_a_live_leader_lease() {
     assert_eq!(renewed["mode"], "leader", "{renewed}");
     assert_eq!(renewed["session"], sid(1).as_str(), "{renewed}");
 
-    // REQ-5: a render of another session leaves the entry alone.
+    // REQ-5: a render of another session leaves the entry alone. The clock sits past the
+    // renewed lease's end, so a renewal keyed to nothing would rewrite the entry here and the
+    // pin would see it.
     let before = fs::read(fx.entry("leader-demo")).unwrap();
-    assert!(!render(&sid(2)).is_empty());
+    assert!(!render(
+        &sid(2),
+        now + moai_cli::lane_registry::DEFAULT_LEASE_SECS as i64 + 10
+    )
+    .is_empty());
     assert_eq!(
         fs::read(fx.entry("leader-demo")).unwrap(),
         before,
