@@ -614,7 +614,7 @@ function Invoke-GoAside([string]$GoPath, [string]$Cli, [string]$LinkDir, [bool]$
 }
 
 # Names the moai the PATH actually runs when it is not the binary this install linked
-# (C-1064 REQ-5): the link this script maintains and the command the shell finds can
+# (SPEC-20261217-install-update-cleanup REQ-5): the link this script maintains and the command the shell finds can
 # differ (an earlier dev-build install kept first on PATH, say). Read only: nothing on
 # the PATH is moved or edited.
 function Warn-PathFirstMoai([string]$Cli, [string]$Link) {

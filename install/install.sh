@@ -770,7 +770,7 @@ go_path_usable() {
 }
 
 # Names the moai the PATH actually runs when it is not the binary this install linked
-# (C-1064 REQ-5): the link this script maintains and the command the shell finds can differ
+# (SPEC-20261217-install-update-cleanup REQ-5): the link this script maintains and the command the shell finds can differ
 # (an earlier dev-build install kept first on PATH, say), and the version the user then runs
 # is not the one just installed. Read only: nothing on the PATH is moved or edited.
 warn_path_first_moai() {

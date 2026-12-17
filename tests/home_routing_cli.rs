@@ -196,7 +196,11 @@ fn revert_never_writes_through_a_folder_linked_after_the_apply() {
     let v = revert(&home, &id, PERM).unwrap();
     assert_eq!(v["reverted"], serde_json::json!([]));
     let skipped = v["skipped"].as_array().unwrap();
-    assert_eq!(skipped.len(), 2, "the routing file and the flow rule");
+    assert_eq!(
+        skipped.len(),
+        3,
+        "the routing file, the flow rule and the language rule"
+    );
     assert!(skipped.iter().all(|s| s["reason"]
         .as_str()
         .unwrap()
