@@ -2148,7 +2148,11 @@ pub struct Held {
 #[cfg(not(unix))]
 impl Held {
     pub fn slot(&self) -> usize {
-        self.path.is_some().then_some(WIN_SLOT).unwrap_or(0)
+        if self.path.is_some() {
+            WIN_SLOT
+        } else {
+            0
+        }
     }
     pub fn inherited(&self) -> bool {
         self.file.is_none() && self.path.is_some()
@@ -2195,7 +2199,7 @@ impl Held {
     pub fn env_value(&self) -> std::ffi::OsString {
         self.path
             .as_ref()
-            .map_or_else(|| std::ffi::OsString::new(), |p| p.clone().into_os_string())
+            .map_or_else(std::ffi::OsString::new, |p| p.clone().into_os_string())
     }
 }
 
