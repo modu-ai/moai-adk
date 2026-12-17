@@ -73,13 +73,19 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
     let zig = build_step(&text, "Zig (pinned)");
     for want in [
         "uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29".to_string(),
-        format!("zig-version: \"{ZIG_VERSION}\""),
+        // The input of mlugg/setup-zig@v2.2.1 is `version`; an unknown `zig-version` input is
+        // dropped with a warning and the pin never applies (release run 50014984519).
+        format!("version: \"{ZIG_VERSION}\""),
     ] {
         assert!(
             zig.contains(want.as_str()),
             "the pinned zig step lost {want:?}:\n{zig}"
         );
     }
+    assert!(
+        !zig.contains("zig-version"),
+        "the pinned zig step passes the unknown input zig-version:\n{zig}"
+    );
     let zgb = build_step(&text, "cargo-zigbuild (pinned)");
     for want in [
         format!("ZGB_VERSION: {ZGB_VERSION}"),
@@ -89,12 +95,19 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
         "renameat2-polyfill".to_string(),
         "mov $316, %rax".to_string(),
         "RUSTFLAGS=-Clink-arg=$obj".to_string(),
+        // cargo-zigbuild 0.25.0 answers `--version` only as its own binary; the cargo
+        // subcommand form exits 2 with "unexpected argument '--version'" (run 50014984519).
+        "\n          cargo-zigbuild --version\n".to_string(),
     ] {
         assert!(
             zgb.contains(want.as_str()),
             "the pinned cargo-zigbuild step lost {want:?}:\n{zgb}"
         );
     }
+    assert!(
+        !zgb.contains("cargo zigbuild --version"),
+        "the pinned cargo-zigbuild step asks the subcommand form for its version:\n{zgb}"
+    );
 }
 
 /// REQ-2 and REQ-3: the ceiling reads every version requirement of the Linux binary with
