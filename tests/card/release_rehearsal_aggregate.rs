@@ -6,6 +6,7 @@
 
 #![cfg(unix)]
 
+use crate::common::CleanEnv;
 use crate::github_yaml_read::{file_text, read, Yaml};
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
@@ -61,7 +62,7 @@ fn passes(script: &str, vars: &[(&str, &str)]) -> bool {
     let out = Command::new("bash")
         .arg("-c")
         .arg(script)
-        .env_clear()
+        .clean_env()
         .env("PATH", "/usr/bin:/bin")
         .env("GITHUB_STEP_SUMMARY", "/dev/null")
         .envs(vars.iter().copied())
