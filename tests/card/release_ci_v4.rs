@@ -999,14 +999,16 @@ fn release_ci_time_default_leg() {
             "{name}"
         );
     }
-    // SPEC-20261217-ci-speed: the land gate runs its Windows target as two buckets, the one-job
-    // default (1376.8 s of tests in one job) is gone. Every job name keeps `windows`, which is
-    // how the landing reads the run (`verdict` in `src/card/land/ci_gate.rs`).
+    // SPEC-20261217-ci-speed (revision 2): the land gate runs its Windows target as two buckets
+    // and the `rest` leg, the one-job default (1376.8 s of tests in one job) is gone. `rest` is
+    // the one place the Windows native clippy -D warnings, fmt and diff-check run, so dropping it
+    // would weaken the gate. Every job name keeps `windows`, which is how the landing reads the
+    // run (`verdict` in `src/card/land/ci_gate.rs`).
     let gate = workflow(LAND_GATE);
     assert_eq!(
         json_names(text_at(at(&gate, "jobs.windows"), "with.legs")),
-        vec!["p1of2".to_string(), "p2of2".to_string()],
-        "{LAND_GATE}: the Windows target runs as two legs"
+        vec!["p1of2".to_string(), "p2of2".to_string(), "rest".to_string()],
+        "{LAND_GATE}: the Windows target runs as two buckets and the rest leg"
     );
     assert_eq!(
         text_at(at(&gate, "jobs.windows"), "name"),
