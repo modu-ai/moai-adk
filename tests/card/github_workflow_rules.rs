@@ -2944,13 +2944,31 @@ fn job_env(file: &str, flow: &Yaml, job: &str) -> Result<Vec<(String, Yaml)>, St
     Ok(pairs)
 }
 
-/// REQ-1: `cache-warm.yml` starts on a push of `main` or `warm/**` and by hand, on no timer, and
-/// never cancels an older run.
+/// The checkout `ref` of every `cache-warm` job (SPEC-20261217-ci-speed REQ-1): a push builds the
+/// pushed commit, the schedule and the dispatch build the tip of `NeXT`.
+const WARM_CHECKOUT_REF: &str = "${{ github.event_name == 'push' && github.sha || 'NeXT' }}";
+
+/// SPEC-20261217-ci-speed REQ-1, REQ-4: `cache-warm.yml` starts on a push of `main` or `warm/**`,
+/// on one daily schedule and by hand with no input (nobody names a ref or a repository), and never
+/// cancels an older run.
 fn cache_warm_is_started_by_a_push_or_by_hand(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    lacks(file, text, "inputs:")?;
     let flow = load(file, text)?;
-    keys_are(file, &flow, "on", &["push", "workflow_dispatch"])?;
+    keys_are(
+        file,
+        &flow,
+        "on",
+        &["push", "schedule", "workflow_dispatch"],
+    )?;
     keys_are(file, &flow, "on.push", &["branches"])?;
     is(file, &flow, "on.push.branches", &list(&["main", "warm/**"]))?;
+    let cron = seq_at(file, &flow, "on.schedule")?;
+    need(
+        cron.len() == 1 && cron[0].get("cron").and_then(Yaml::str) == Some("17 18 * * *"),
+        file,
+        "`on.schedule` is not the one daily cron `17 18 * * *`",
+    )?;
     no_concurrency(file, &flow)
 }
 
@@ -2974,7 +2992,11 @@ fn cache_warm_saves_the_gate_cache(file: &str, text: &str) -> Checked {
         )?
         .1,
     )?;
-    for (job_id, runner) in [("linux", "ubuntu-24.04"), ("windows", "windows-2025")] {
+    for (job_id, runner) in [
+        ("linux", "ubuntu-24.04"),
+        ("windows", "windows-2025"),
+        ("macos", "macos-15"),
+    ] {
         let job = format!("jobs.{job_id}");
         is_text(file, &flow, &format!("{job}.runs-on"), runner)?;
         is_text(file, &flow, &format!("{job}.defaults.run.shell"), "bash")?;
@@ -3020,6 +3042,7 @@ fn cache_warm_saves_the_gate_cache(file: &str, text: &str) -> Checked {
             "with.persist-credentials",
             &Yaml::Bool(false),
         )?;
+        is_text(file, checkout, "with.ref", WARM_CHECKOUT_REF)?;
         let (tool_at, toolchain) = step(file, steps, TOOLCHAIN_STEP)?;
         need(
             run_of(file, toolchain)? == gate_toolchain,
@@ -3111,7 +3134,7 @@ fn cache_warm_summary_only_reads(file: &str, text: &str) -> Checked {
         file,
         &flow,
         "jobs.summary.needs",
-        &list(&["linux", "windows"]),
+        &list(&["linux", "windows", "macos"]),
     )?;
     is_text(file, &flow, "jobs.summary.if", "always()")?;
     is_text(file, &flow, "jobs.summary.runs-on", "ubuntu-24.04")?;
@@ -3163,10 +3186,30 @@ fn cache_warm_is_started_by_a_main_or_warm_push_or_by_hand() {
             ("      - main\n", "      - NeXT\n", "`on.push.branches`"),
             (
                 "  workflow_dispatch:\n",
-                "  workflow_dispatch:\n  schedule:\n",
+                "  pull_request:\n  workflow_dispatch:\n",
                 "`on` has the keys",
             ),
             ("  workflow_dispatch:\n", "", "`on` has the keys"),
+            (
+                "  schedule:\n    - cron: \"17 18 * * *\"\n",
+                "",
+                "`on` has the keys",
+            ),
+            (
+                "    - cron: \"17 18 * * *\"\n",
+                "    - cron: \"17 18 * * *\"\n    - cron: \"*/5 * * * *\"\n",
+                "not the one daily cron",
+            ),
+            (
+                "    - cron: \"17 18 * * *\"\n",
+                "    - cron: \"*/5 * * * *\"\n",
+                "not the one daily cron",
+            ),
+            (
+                "  workflow_dispatch:\n",
+                "  workflow_dispatch:\n    inputs:\n      ref:\n        type: string\n",
+                "holds `inputs:`",
+            ),
             ("jobs:\n", "concurrency: x\n\njobs:\n", "has concurrency"),
             (
                 "  linux:\n    name: linux\n",
@@ -3219,6 +3262,21 @@ fn cache_warm_jobs_save_the_gate_cache_with_the_gate_toolchain_and_env() {
                 "          persist-credentials: false\n",
                 "          persist-credentials: true\n",
                 "`with.persist-credentials`",
+            ),
+            (
+                "          ref: ${{ github.event_name == 'push' && github.sha || 'NeXT' }}\n",
+                "",
+                "`with.ref`",
+            ),
+            (
+                "github.sha || 'NeXT' }}",
+                "github.sha || 'main' }}",
+                "`with.ref`",
+            ),
+            (
+                "    runs-on: macos-15\n",
+                "    runs-on: macos-latest\n",
+                "`jobs.macos.runs-on`",
             ),
             (
                 "      CARGO_TERM_COLOR: never\n",
@@ -3345,8 +3403,8 @@ fn cache_warm_summary_job_reads_the_saved_entries_with_no_write_scope() {
             ),
             ("      actions: read\n", "", "`jobs.summary.permissions`"),
             (
+                "    needs: [linux, windows, macos]\n",
                 "    needs: [linux, windows]\n",
-                "    needs: [linux]\n",
                 "`jobs.summary.needs`",
             ),
             ("    if: always()\n", "", "nothing at `jobs.summary.if`"),

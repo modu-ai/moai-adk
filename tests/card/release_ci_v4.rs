@@ -586,16 +586,17 @@ fn triggers_a_candidate_os_push_runs_the_os_card_check_and_nothing_else() {
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
 }
 
-/// SPEC-20261214-ci-build-cache REQ-1: the cache warm run starts on a push of `main` or `warm/**`
-/// and by hand, never on a schedule: only a run on the default branch saves a cache that the
-/// one-use `candidate/**` gates can restore.
+/// SPEC-20261214-ci-build-cache REQ-1 and SPEC-20261217-ci-speed REQ-1: the cache warm run starts
+/// on a push of `main` or `warm/**`, on one daily schedule and by hand: only a run on the default
+/// branch saves a cache that the one-use `candidate/**` gates can restore, and the schedule and
+/// the dispatch always run on it.
 #[test]
 fn triggers_cache_warm_starts_on_a_main_or_warm_push_or_by_hand() {
     let rel = format!("{WORKFLOW_DIR}/cache-warm.yml");
     let (events, on) = events(&rel);
     assert_eq!(
         events,
-        names(&["push", "workflow_dispatch"]),
+        names(&["push", "schedule", "workflow_dispatch"]),
         "{rel} starts on"
     );
     assert_eq!(
@@ -815,13 +816,15 @@ const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 /// The legs each target of the release run gets: the bucket count after `of` and whether the
 /// target also runs the `rest` leg (clippy, rustfmt, the diff check; the one place they run).
 /// macOS has the fewest runners to spare: a plan allows five concurrent macOS jobs (GitHub
-/// Actions limits page, read 2026-12-12), so its buckets and the one build job stay at four.
+/// Actions limits page, read 2026-12-12), so its buckets and the one build job stay within five:
+/// SPEC-20261217-ci-speed (user decision 2026-12-17) raised the macOS buckets from three to four,
+/// which uses all five slots of a release run and leaves none spare (the earlier budget was four).
 const LEGS: [(&str, usize, bool); 3] = [
     ("linux-x86_64", 2, true),
-    ("macos-arm64", 3, false),
+    ("macos-arm64", 4, false),
     ("windows-x86_64", 2, false),
 ];
-const MACOS_CONCURRENT_BUDGET: usize = 4;
+const MACOS_CONCURRENT_BUDGET: usize = 5;
 
 /// The `run:` script of the step with this `id` in this job. Only the tests that run a script
 /// with bash use it, and those exist on unix only.
@@ -870,12 +873,19 @@ fn release_ci_time_legs() {
             macos_buckets = buckets;
         }
     }
+    // The buckets plus the one macOS build job must fit the limit of five concurrent macOS jobs.
     assert!(
         macos_buckets < MACOS_CONCURRENT_BUDGET,
         "the macOS buckets and the build job use more than {MACOS_CONCURRENT_BUDGET} macOS runners at once"
     );
     // The build starts after the plan and the checks and the builds run in parallel (REQ-14).
     assert_eq!(text_at(at(&flow, "jobs.build"), "needs"), "plan");
+    // SPEC-20261217-ci-speed REQ-5 (D-3): the shipped binary is built cold, so no cache entry can
+    // reach it; only the check legs (through `candidate-target.yml`) restore the shared cache.
+    assert!(
+        !repo(RELEASE).contains("rust-cache"),
+        "{RELEASE} restores a Rust cache in a job; the release build jobs must build cold"
+    );
 }
 
 /// The leg step of the reusable check workflow, run with bash for these leg names.
@@ -989,9 +999,22 @@ fn release_ci_time_default_leg() {
             "{name}"
         );
     }
-    // The land gate gives the check workflow no `legs`, so it runs the one default job.
-    let gate = repo(LAND_GATE);
-    assert!(!gate.contains("legs:"), "{LAND_GATE} passes a legs input");
+    // SPEC-20261217-ci-speed (revision 2): the land gate runs its Windows target as two buckets
+    // and the `rest` leg, the one-job default (1376.8 s of tests in one job) is gone. `rest` is
+    // the one place the Windows native clippy -D warnings, fmt and diff-check run, so dropping it
+    // would weaken the gate. Every job name keeps `windows`, which is how the landing reads the
+    // run (`verdict` in `src/card/land/ci_gate.rs`).
+    let gate = workflow(LAND_GATE);
+    assert_eq!(
+        json_names(text_at(at(&gate, "jobs.windows"), "with.legs")),
+        vec!["p1of2".to_string(), "p2of2".to_string(), "rest".to_string()],
+        "{LAND_GATE}: the Windows target runs as two buckets and the rest leg"
+    );
+    assert_eq!(
+        text_at(at(&gate, "jobs.windows"), "name"),
+        "windows",
+        "{LAND_GATE}: the landing matches job names on the substring `windows`"
+    );
     // The job keeps its name `check` for the default leg.
     assert!(text_at(&flow, "jobs.check.name").contains("matrix.leg == 'all' && 'check'"));
 }

@@ -269,8 +269,9 @@ jobs:
   #
   # SPEC-20261212-release-ci-time: each check is split into legs that run at the same time. Linux
   # runs two nextest buckets and the `rest` leg (clippy, rustfmt, the diff check; the one place
-  # they run), macOS three buckets and Windows two (the bucket count is the number after `of`,
-  # chosen from the measured per-step times and the five concurrent macOS jobs a plan allows).
+  # they run), macOS four buckets and Windows two (the bucket count is the number after `of`,
+  # chosen from the measured per-step times and the five concurrent macOS jobs a plan allows:
+  # four buckets and the one build job use all five, SPEC-20261217-ci-speed).
   # In mode `docs` (the plan found only docs paths changed) the checks do not run.
   check-linux-x86_64:
     name: release / check / linux-x86_64
@@ -302,7 +303,7 @@ jobs:
       timeout: 90
       nextest_asset: universal-apple-darwin
       nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
-      legs: '["p1of3","p2of3","p3of3"]'
+      legs: '["p1of4","p2of4","p3of4","p4of4"]'
 
   # Windows runs the tests, not only the build: the same tests as every other target.
   check-windows-x86_64:

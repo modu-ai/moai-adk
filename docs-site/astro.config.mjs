@@ -87,7 +87,7 @@ const SITE = 'https://adk.mo.ai.kr';
  * user's pick). An empty string leaves every script of that service out of the build.
  */
 const ANALYTICS = {
-  ga4Id: 'G-PCFV9RBTCZ',
+  ga4Id: 'G-JF8MTF4CZ4',
   metaPixelId: '1783122789316445',
 };
 
