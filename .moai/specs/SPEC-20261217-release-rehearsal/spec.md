@@ -120,7 +120,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - AC-2 (REQ-3, REQ-4, REQ-10, REQ-11, REQ-12): `release.yml` and `release-rehearsal.yml` call the same reusable files with the same inputs, the rehearsal holds every job a land-gate run holds, and the `needs` of the jobs of REQ-10 are exactly `plan` and `build` · verify: `cargo test --locked --offline --test card release_rehearsal_workflow`
 - AC-3 (REQ-9, REQ-12): the aggregate rule of `rehearsal` and `ci` is the same script over the same job list, and a mutant that drops one job from `needs` fails the test · verify: `cargo test --locked --offline --test card release_rehearsal_aggregate`
 - AC-4 (REQ-13, REQ-14): with a stand-in run source the command pushes, reads, downloads and deletes the branch on green, red and abandoned runs, and prints `UNKNOWN` without a substitute in each unanswered case · verify: `cargo test --locked --offline --test card card_rehearsal_cli`
-- AC-5 (REQ-15): a head that changes a release-set path without the `rehearsal:` line gets the gap line in `observe` mode and is not refused · verify: `cargo test --locked --offline --test card card_rehearsal_ready_gap`
+- AC-5 (REQ-15): a head that changes a release-set path without the `rehearsal:` line gets the gap line in `observe` mode and is not refused · verify: `cargo test --locked --offline --lib card_rehearsal_ready_gap`
 - AC-6 (REQ-16, REQ-17, REQ-18, REQ-19, REQ-20): with a stand-in run source, a green run on the join lands one p0 head through the fast path, and each refusal case (wrong commit, moved tip, a job not `success`, mode `docs`, two heads, not p0, switch `off`, no answer) runs the ordinary land gate · verify: `cargo test --locked --offline --test card card_land_p0_fast_path`
 - AC-7 (REQ-21, REQ-22): with the fast path on, a tier 2 head without an independent PASS and a head with a weakened test are still refused, and a fresh profile holds `p0_fast_path: off` · verify: `cargo test --locked --offline --test card card_land_p0_fast_path_rules`
 - AC-8 (REQ-23): the changed paragraphs are in the six places, `CLAUDE.md` is under 200 lines and the other flow texts name no second path to the land gate · verify: `cargo test --locked --offline --test card release_rehearsal_docs`
@@ -191,4 +191,11 @@ C-1139(CI 속도 1차)와 이 SPEC은 `release.yml`과 `land-gate.yml`을 같이
 
 ## Result
 
-초안만 있어요. 구현·측정·실제 run id는 승인 뒤에 채워요.
+구현 슬라이스 5개를 브랜치 `spec/release-rehearsal-20261217`에 커밋했어요(워크플로 분리·리허설, `ci-check --rehearsal`, READY `rehearsal:` 줄, p0 빠른 경로, 흐름 문서·고정 테스트).
+
+- 워크플로: `release-build.yml`(재사용 빌드), `land-gate-linux.yml`(재사용 Linux 와이드 체크), `release-rehearsal.yml`(집계 잡 `rehearsal`). 릴리스 빌드의 검증 잡은 `build`만 `needs`로 가져요. 리허설의 잡별 결과는 아티팩트가 아니라 jobs API로 읽어요(`rehearsal::run_jobs`).
+- 범위 확장: p0 경로가 `src/card/land/batch.rs`, `src/card/land/p0_fast_path.rs`, `tests/card/card_land_join_cli.rs`를 건드려서 카드 쓰기 범위에 더했어요. p0 빠른 경로는 `candidate/release-dry-<join12>-on-<tip12>`를 직접 푸시하고, 랜딩 게이트 Linux 잡의 요약을 아티팩트 `rehearsal-land-gate-linux`로 받아 체크 결과로 써요.
+- AC-5의 검증은 라이브러리 단위 테스트(`submit.rs`의 `card_rehearsal_ready_gap_*`)라서 verify 줄을 `--lib`로 바로잡았어요.
+- 확인한 것(스탠드인 실행 소스, 로컬): AC-1 `github_workflow_rules`, AC-2 `release_rehearsal_workflow`, AC-3 `release_rehearsal_aggregate`(`needs`에서 잡 하나를 뺀 뮤턴트는 exit 101), AC-4 `card_rehearsal_cli`, AC-5 `card_rehearsal_ready_gap`, AC-6 `card_land_p0_fast_path`, AC-7 `card_land_p0_fast_path_rules`, AC-8 `release_rehearsal_docs`, AC-11 `card_rehearsal_busy`.
+- 따로 테스트하지 않은 것: AC-6의 "옮겨진 팁"(기존 `stale_base` 경로가 같은 CAS 앞에서 막아요)과 "헤드 둘"(`--p0-rehearsal`은 `card land` 한 헤드에만 있어요), AC-7의 "약화된 테스트" 거절(가벼운 픽스처가 없어서 `not_run`; 리뷰·스캔 코드는 이 슬라이스가 건드리지 않아요).
+- 아직 안 한 것: AC-9, AC-10은 승인 뒤 리더가 GitHub에서 직접 돌리는 수동 검증이라 `not_run`이고, 실제 run id는 그때 채워요. 랜딩과 릴리스는 4.2651.1 배포 뒤, C-1139 뒤예요.
