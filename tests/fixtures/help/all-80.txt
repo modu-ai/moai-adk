@@ -436,6 +436,14 @@ Options:
   -c, --continue            Continue the most recent conversation in the current
                             directory (`--continue`). Same rules as `--resume`;
                             refused with `--resume`
+      --alias-model         Map every model alias (opus, sonnet, haiku, fable)
+                            to this launch's model, so a subagent that declares
+                            `model: opus` runs the same model as the lane
+                            (GitHub #3263). The model is `--model`, else the
+                            saved launcher model, else the role default. `moai
+                            cc` refuses it: aliases are a glm feature. Saved for
+                            every launch with `moai update` as
+                            `launcher.glm_alias_model`
       --dry-run             Print the composed command as JSON instead of
                             starting the host [aliases: --print-command]
   -h, --help                Print help

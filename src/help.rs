@@ -2058,7 +2058,7 @@ const ARG_HELP_KO: &[(&str, &str, &str)] = &[
     (
         "cc|glm",
         "alias_model",
-        "네 별칭(opus·sonnet·haiku·fable)을 이 실행의 모델로 맞춰요. 하위 에이전트가 `model: opus` 를 선언해도 레인과 같은 모델로 돌아요(GitHub #3263). 모델은 `--model`, 없으면 저장된 launcher 모델, 그것도 없으면 역할 기본 모델이에요. `moai cc` 는 거절해요(glm 전용). `moai update` 로 `launcher.glm_alias_model` 에 저장하면 매 실행에 적용돼요",
+        "네 별칭(opus·sonnet·haiku·fable)을 이 실행의 모델로 맞춰요. 하위 에이전트가 `model: opus` 를 선언해도 레인과 같은 모델로 돌아요. 모델은 `--model`, 없으면 저장된 launcher 모델, 그것도 없으면 역할 기본 모델이에요. `moai cc` 는 거절해요(glm 전용). `moai update` 로 `launcher.glm_alias_model` 에 저장하면 매 실행에 적용돼요",
     ),
     (
         "cc|glm",
