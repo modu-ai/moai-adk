@@ -668,15 +668,17 @@ enum Action {
     /// Refused too (`conflict`, reason `commit_author`) when the identity wrote a commit of the
     /// card's READY range (a `Moai-Session` trailer in `base..head`); a range whose authors cannot
     /// be read refuses nothing and the answer carries a `warnings` line instead.
-    /// Refused too when the value is not a session identity, a lane name such as `agent-4`
-    /// included: a session id (hex digits and dashes, 8 to 64 characters), optionally followed
-    /// by `:` and 12 hex digits. Nothing is written then.
+    /// The value resolves through the clone's session registry, by a full session id (hex
+    /// digits and dashes, 8 to 64 characters, optionally followed by `:` and 12 hex digits) or
+    /// by a lane name such as `agent-4`; a value that resolves to neither refuses, and a short
+    /// id is never expanded. Nothing is written then.
     /// `card review` and `card submit` assign the first candidate of `card auditor-candidates` by
     /// themselves (event actor `auto`); this command is for the leader's own pick.
     Assign {
         /// The card, `C-12`.
         card: String,
-        /// The auditor's identity (a session id, optionally `:<12hex>`), one word.
+        /// The auditor's identity: a full session id (optionally `:<12hex>`) or a lane name
+        /// the registry resolves, one word.
         #[arg(long)]
         auditor: String,
         /// Who assigns: `leader`.
