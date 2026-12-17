@@ -2194,6 +2194,11 @@ mod sys {
     pub fn total_memory_gb() -> Option<u64> {
         None
     }
+    /// An OS whose readings the rule does not read today keeps it off (REQ-6); a Windows count
+    /// and limit can be added behind this door when a card asks for them.
+    pub fn procs() -> Option<(u64, u64)> {
+        None
+    }
 }
 
 // The host readings `resource_defaults` shares with the slot code: opened for it, the module
