@@ -8,14 +8,22 @@
 # One Linux job and one Windows job build what the gate builds (`cargo build --locked --bin moai`,
 # the test binaries and clippy) under the key `moai-gate-${{ runner.os }}`, so the saved cache holds
 # the compiled dependencies the gate would otherwise compile again. No test runs here.
-# A cache that nobody reads for 7 days is evicted; a run on `main` or a manual dispatch
-# (`gh workflow run cache-warm.yml --ref main`) saves it again. A push to `warm/**` proves the
-# mechanism on a branch of its own (that cache is read only by that branch); there is no timer.
+# SPEC-20261217-ci-speed: the code the gates build lives on `NeXT`, not on `main`, so a daily
+# schedule and a manual dispatch (`gh workflow run cache-warm.yml --ref main`) check out the tip of
+# `NeXT` and save under the `main` scope (a scheduled run always runs on the default branch). The
+# cache key holds the lockfile hash and a restoring job falls back to the newest entry of the same
+# prefix, so a gate whose lockfile differs still restores. A run whose exact key is already saved
+# writes nothing, and every restore counts as an access against the 7-day eviction. A push to
+# `main` or `warm/**` checks out the pushed commit as before (`warm/**` proves the mechanism on a
+# branch of its own; that cache is read only by that branch).
+# A macOS job (`macos-15`) saves the key the macOS release check legs read. The dispatch takes no
+# input: nobody can name another ref or repository for the checkout.
 # The job `summary` lists the cache entries saved under the ref of the run. It reads with the
 # read-only token and writes nothing.
 # It never builds a release, publishes, tags, deletes, pushes or reads a secret.
 # Rules this file keeps (tests/card/github_workflow_rules.rs pins them):
-#   - the triggers are a push of `main` or `warm/**` and a manual dispatch, nothing else;
+#   - the triggers are a push of `main` or `warm/**`, a daily schedule and a manual dispatch
+#     without inputs, nothing else; the checkout takes `NeXT` for the schedule and the dispatch;
 #   - the toolchain step and the job `env` equal those of the restoring jobs, because the cache key
 #     holds the compiler version and the CARGO, RUST and CC environment values;
 #   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
@@ -28,6 +36,9 @@ on:
     branches:
       - main
       - "warm/**"
+  # 18:17 UTC is 03:17 in Seoul, an hour without landings; the minute is off the hour on purpose.
+  schedule:
+    - cron: "17 18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -52,6 +63,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A push builds the pushed commit; the schedule and the dispatch build the NeXT tip.
+          ref: ${{ github.event_name == 'push' && github.sha || 'NeXT' }}
           persist-credentials: false
           fetch-depth: 1
       - name: Toolchain (rust-toolchain.toml)
@@ -130,6 +143,91 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A push builds the pushed commit; the schedule and the dispatch build the NeXT tip.
+          ref: ${{ github.event_name == 'push' && github.sha || 'NeXT' }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Toolchain (rust-toolchain.toml)
+        run: |
+          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          for attempt in 1 2 3; do
+            echo "toolchain install attempt ${attempt}/3 (${channel})"
+            rustup toolchain uninstall "$channel" || true
+            if rustup toolchain install; then break; fi
+            if [ "$attempt" = 3 ]; then
+              echo "toolchain install failed after 3 attempts (${channel})" >&2
+              exit 1
+            fi
+            echo "toolchain install attempt ${attempt}/3 failed; removing ${channel} and retrying" >&2
+            sleep $((attempt * 10))
+          done
+          rustc -V
+      # Saves when the job ends: the post step of the action writes the cache under the key of
+      # this run's ref. Nothing here turns the save off.
+      - name: Dependency cache
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: moai-gate-${{ runner.os }}
+      - name: Build moai
+        id: build
+        run: |
+          start="$(date +%s)"
+          cargo build --locked --bin moai
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Build test binaries
+        id: tests
+        run: |
+          start="$(date +%s)"
+          cargo test --locked --no-run --all-targets
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      # No `-D warnings`: a lint must never stop the cache from being saved.
+      - name: Clippy
+        id: clippy
+        run: |
+          start="$(date +%s)"
+          cargo clippy --locked --all-targets
+          echo "seconds=$(( $(date +%s) - start ))" >> "$GITHUB_OUTPUT"
+      - name: Job summary
+        if: ${{ always() }}
+        env:
+          CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+          BUILD_S: ${{ steps.build.outputs.seconds }}
+          TESTS_S: ${{ steps.tests.outputs.seconds }}
+          CLIPPY_S: ${{ steps.clippy.outputs.seconds }}
+        run: |
+          {
+            echo "## cache warm / ${RUNNER_OS}"
+            echo
+            echo "- cache restored exactly: \`${CACHE_HIT:-none}\`"
+            echo "- build step seconds: \`${BUILD_S:-none}\` · test binaries: \`${TESTS_S:-none}\` · clippy: \`${CLIPPY_S:-none}\`"
+            echo "- the key saved by this run is listed by the \`summary\` job"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The macOS release check legs restore `moai-gate-macOS`; until now nothing saved it. Kept only
+  # while the measurement of SPEC-20261217-ci-speed REQ-9 shows the restored cache shortening a
+  # macOS check leg's compile by at least 60 seconds; otherwise this job is removed.
+  macos:
+    name: macos
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      PYTHONDONTWRITEBYTECODE: "1"
+    outputs:
+      cache_hit: ${{ steps.cache.outputs.cache-hit }}
+      build_seconds: ${{ steps.build.outputs.seconds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A push builds the pushed commit; the schedule and the dispatch build the NeXT tip.
+          ref: ${{ github.event_name == 'push' && github.sha || 'NeXT' }}
           persist-credentials: false
           fetch-depth: 1
       - name: Toolchain (rust-toolchain.toml)
@@ -194,7 +292,7 @@ jobs:
   # only a later job can see the saved entry. This job reads; it holds no write scope.
   summary:
     name: summary
-    needs: [linux, windows]
+    needs: [linux, windows, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -214,6 +312,8 @@ jobs:
           LINUX_S: ${{ needs.linux.outputs.build_seconds }}
           WINDOWS_HIT: ${{ needs.windows.outputs.cache_hit }}
           WINDOWS_S: ${{ needs.windows.outputs.build_seconds }}
+          MACOS_HIT: ${{ needs.macos.outputs.cache_hit }}
+          MACOS_S: ${{ needs.macos.outputs.build_seconds }}
         run: |
           set -u
           {
@@ -223,6 +323,7 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| linux | \`${LINUX_HIT:-none}\` | ${LINUX_S:-none} |"
             echo "| windows | \`${WINDOWS_HIT:-none}\` | ${WINDOWS_S:-none} |"
+            echo "| macos | \`${MACOS_HIT:-none}\` | ${MACOS_S:-none} |"
             echo
             echo "Cache entries saved under \`${REF}\`, newest first:"
             echo

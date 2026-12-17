@@ -586,16 +586,17 @@ fn triggers_a_candidate_os_push_runs_the_os_card_check_and_nothing_else() {
     assert!(at(&on, "push").get("tags").is_none() && at(&on, "push").get("paths").is_none());
 }
 
-/// SPEC-20261214-ci-build-cache REQ-1: the cache warm run starts on a push of `main` or `warm/**`
-/// and by hand, never on a schedule: only a run on the default branch saves a cache that the
-/// one-use `candidate/**` gates can restore.
+/// SPEC-20261214-ci-build-cache REQ-1 and SPEC-20261217-ci-speed REQ-1: the cache warm run starts
+/// on a push of `main` or `warm/**`, on one daily schedule and by hand: only a run on the default
+/// branch saves a cache that the one-use `candidate/**` gates can restore, and the schedule and
+/// the dispatch always run on it.
 #[test]
 fn triggers_cache_warm_starts_on_a_main_or_warm_push_or_by_hand() {
     let rel = format!("{WORKFLOW_DIR}/cache-warm.yml");
     let (events, on) = events(&rel);
     assert_eq!(
         events,
-        names(&["push", "workflow_dispatch"]),
+        names(&["push", "schedule", "workflow_dispatch"]),
         "{rel} starts on"
     );
     assert_eq!(
@@ -879,6 +880,12 @@ fn release_ci_time_legs() {
     );
     // The build starts after the plan and the checks and the builds run in parallel (REQ-14).
     assert_eq!(text_at(at(&flow, "jobs.build"), "needs"), "plan");
+    // SPEC-20261217-ci-speed REQ-5 (D-3): the shipped binary is built cold, so no cache entry can
+    // reach it; only the check legs (through `candidate-target.yml`) restore the shared cache.
+    assert!(
+        !repo(RELEASE).contains("rust-cache"),
+        "{RELEASE} restores a Rust cache in a job; the release build jobs must build cold"
+    );
 }
 
 /// The leg step of the reusable check workflow, run with bash for these leg names.
