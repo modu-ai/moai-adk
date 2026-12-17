@@ -2458,7 +2458,7 @@ mod sys {
                 0,
             )
         };
-        if rc != 0 || len == 0 || len % KINFO_PROC_SIZE != 0 {
+        if rc != 0 || len == 0 || !len.is_multiple_of(KINFO_PROC_SIZE) {
             return None;
         }
         let mut buf = vec![0u8; len];
@@ -2473,7 +2473,7 @@ mod sys {
                 0,
             )
         };
-        if rc == 0 && len % KINFO_PROC_SIZE == 0 {
+        if rc == 0 && len.is_multiple_of(KINFO_PROC_SIZE) {
             Some((u64::try_from(len / KINFO_PROC_SIZE).ok()?, limit))
         } else {
             None
