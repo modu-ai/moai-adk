@@ -33,22 +33,28 @@ const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
 const CANDIDATE: &str = ".github/workflows/candidate.yml";
 const CHECK_GUARD: &str = ".github/workflows/check-guard.yml";
 const LAND_GATE: &str = ".github/workflows/land-gate.yml";
+const LAND_GATE_LINUX: &str = ".github/workflows/land-gate-linux.yml";
 const LABEL_SYNC: &str = ".github/workflows/moai-label-sync.yml";
 const RELEASE: &str = ".github/workflows/release.yml";
+const RELEASE_BUILD: &str = ".github/workflows/release-build.yml";
+const RELEASE_REHEARSAL: &str = ".github/workflows/release-rehearsal.yml";
 const WINDOWS_CHECK: &str = ".github/workflows/windows-check.yml";
 const LOCAL_CHECK: &str = "tools/local_check.sh";
 const PROTECTED: &str = "tools/protected_checks.json";
 
 /// The decided workflow files.
-const WORKFLOWS: [&str; 10] = [
+const WORKFLOWS: [&str; 13] = [
     "audit-gate.yml",
     "cache-warm.yml",
     "candidate-os.yml",
     "candidate-target.yml",
     "candidate.yml",
     "check-guard.yml",
+    "land-gate-linux.yml",
     "land-gate.yml",
     "moai-label-sync.yml",
+    "release-build.yml",
+    "release-rehearsal.yml",
     "release.yml",
     "windows-check.yml",
 ];
@@ -2668,6 +2674,12 @@ fn text_rules() -> Vec<TextRule> {
         on(LAND_GATE, values_reach_scripts_through_env),
         on(LAND_GATE, actions_pinned),
         on(LAND_GATE, land_gate_is_a_read_only_check_of_the_pushed_join),
+        on(LAND_GATE_LINUX, values_reach_scripts_through_env),
+        on(LAND_GATE_LINUX, actions_pinned),
+        on(
+            LAND_GATE_LINUX,
+            land_gate_linux_is_a_read_only_reusable_check,
+        ),
         on(CANDIDATE, candidate_leaves_the_land_branches_alone),
         on(CANDIDATE_TARGET, values_reach_scripts_through_env),
         on(CANDIDATE_TARGET, reusable_job_is_named_check),
@@ -2700,7 +2712,10 @@ fn text_rules() -> Vec<TextRule> {
         on(CACHE_WARM, cache_warm_is_started_by_a_push_or_by_hand),
         on(CACHE_WARM, cache_warm_saves_the_gate_cache),
         on(CACHE_WARM, cache_warm_summary_only_reads),
-        on(LAND_GATE, gate_restores_the_shared_cache_and_never_saves),
+        on(
+            LAND_GATE_LINUX,
+            gate_restores_the_shared_cache_and_never_saves,
+        ),
         on(CANDIDATE, gate_restores_the_shared_cache_and_never_saves),
         on(CANDIDATE_OS, gate_restores_the_shared_cache_and_never_saves),
         on(
@@ -2795,7 +2810,21 @@ fn land_gate_is_a_read_only_check_of_the_pushed_join(file: &str, text: &str) -> 
         file,
         format!("the jobs are {ids:?}, not linux and windows"),
     )?;
-    is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
+    // The Linux job calls the reusable job `land-gate-linux.yml` (SPEC-20261217-release-rehearsal
+    // REQ-4), which the rehearsal calls too; its steps are judged in that file.
+    is_text(
+        file,
+        &flow,
+        "jobs.linux.uses",
+        "./.github/workflows/land-gate-linux.yml",
+    )?;
+    is_text(
+        file,
+        &flow,
+        "jobs.linux.with.branch",
+        "${{ github.ref_name }}",
+    )?;
+    is_text(file, &flow, "jobs.linux.with.sha", "${{ github.sha }}")?;
     is_text(
         file,
         &flow,
@@ -2859,9 +2888,9 @@ fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
                 "`permissions`",
             ),
             (
-                "    runs-on: ubuntu-24.04\n",
-                "    runs-on: macos-15\n",
-                "`jobs.linux.runs-on`",
+                "    uses: ./.github/workflows/land-gate-linux.yml\n",
+                "    uses: ./.github/workflows/candidate-target.yml\n",
+                "`jobs.linux.uses`",
             ),
             (
                 "      runner: windows-2025\n",
@@ -2878,10 +2907,132 @@ fn land_gate_is_started_by_a_land_branch_push_and_reads_only() {
                 "    name: linux\n    secrets: inherit\n",
                 "reads a secret or a token",
             ),
+        ],
+    );
+}
+
+/// SPEC-20261217-release-rehearsal REQ-4: `land-gate-linux.yml` is the Linux wide check of the land
+/// gate as a reusable workflow, called by `land-gate.yml` and by `release-rehearsal.yml`. It starts
+/// by a call only, holds the read scope at the top and on its one job, reads no secret, publishes
+/// nothing, has no `concurrency`, runs `moai check affected <tip>..<join>` bare on Linux and takes
+/// the artifact prefix as its input.
+fn land_gate_linux_is_a_read_only_reusable_check(file: &str, text: &str) -> Checked {
+    let text = &file_text(file, text)?;
+    let after = |key: &str, next: &str| {
+        text.split(key)
+            .skip(1)
+            .any(|rest| rest.trim_start().starts_with(next))
+    };
+    need(
+        !after("${{", "secrets.")
+            && !after("secrets:", "inherit")
+            && !text.contains("GITHUB_TOKEN")
+            && !text.contains("id-token"),
+        file,
+        "reads a secret or a token",
+    )?;
+    let flow = load(file, text)?;
+    keys_are(file, &flow, "on", &["workflow_call"])?;
+    keys_are(
+        file,
+        &flow,
+        "on.workflow_call.inputs",
+        &["artifact_prefix", "branch", "sha"],
+    )?;
+    is_map(file, &flow, "permissions", &[("contents", s("read"))])?;
+    no_concurrency(file, &flow)?;
+    let jobs = map_at(file, &flow, "jobs")?;
+    let ids: BTreeSet<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
+    need(
+        ids == BTreeSet::from(["linux"]),
+        file,
+        format!("the jobs are {ids:?}, not linux alone"),
+    )?;
+    is_text(file, &flow, "jobs.linux.runs-on", "ubuntu-24.04")?;
+    is_map(
+        file,
+        &flow,
+        "jobs.linux.permissions",
+        &[("contents", s("read"))],
+    )?;
+    need(
+        text.contains("./target/debug/moai check affected \"${TIP}..${JOIN}\""),
+        file,
+        "does not run `moai check affected` on the range bare",
+    )?;
+    for (job_id, job) in jobs {
+        for step in job_steps(file, job)? {
+            let words = format!(
+                "{}{}",
+                step.get("run").and_then(Yaml::str).unwrap_or(""),
+                uses_of(step)
+            )
+            .to_ascii_lowercase();
+            for forbidden in [
+                "gh release",
+                "git tag",
+                "git push",
+                "download-artifact",
+                "attest",
+                "cargo publish",
+                "npm publish",
+                "docker push",
+                "gh api",
+                "gh pr",
+                "gh issue",
+            ] {
+                need(
+                    !words.contains(forbidden),
+                    file,
+                    format!("job `{job_id}`: a step holds `{forbidden}`"),
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn land_gate_linux_is_a_called_read_only_check() {
+    holds(
+        LAND_GATE_LINUX,
+        &repo(LAND_GATE_LINUX),
+        land_gate_linux_is_a_read_only_reusable_check,
+        &[
+            (
+                "on:\n  workflow_call:\n",
+                "on:\n  push:\n    branches: [x]\n  workflow_call:\n",
+                "`on` has the keys",
+            ),
+            (
+                "permissions:\n  contents: read\n\njobs",
+                "permissions:\n  contents: write\n\njobs",
+                "`permissions`",
+            ),
+            (
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "`jobs.linux.runs-on`",
+            ),
+            (
+                "jobs:\n  linux:\n",
+                "concurrency: x\n\njobs:\n  linux:\n",
+                "has concurrency",
+            ),
+            (
+                "    name: linux\n",
+                "    name: linux\n    secrets: inherit\n",
+                "reads a secret or a token",
+            ),
             (
                 "        run: cargo build --locked --bin moai\n",
                 "        run: cargo build --locked --bin moai && git push x\n",
                 "holds `git push`",
+            ),
+            (
+                "./target/debug/moai check affected \"${TIP}..${JOIN}\"",
+                "./target/debug/moai check affected --card \"${TIP}..${JOIN}\"",
+                "does not run `moai check affected` on the range bare",
             ),
         ],
     );
@@ -2894,7 +3045,11 @@ fn candidate_leaves_the_land_branches_alone(file: &str, text: &str) -> Checked {
         file,
         &flow,
         "on.push.branches",
-        &list(&["candidate/**", "!candidate/land-**"]),
+        &list(&[
+            "candidate/**",
+            "!candidate/land-**",
+            "!candidate/release-dry-**",
+        ]),
     )
 }
 
@@ -2904,7 +3059,14 @@ fn candidate_check_does_not_start_for_a_land_gate_branch() {
         CANDIDATE,
         &repo(CANDIDATE),
         candidate_leaves_the_land_branches_alone,
-        &[("      - \"!candidate/land-**\"\n", "", "`on.push.branches`")],
+        &[
+            ("      - \"!candidate/land-**\"\n", "", "`on.push.branches`"),
+            (
+                "      - \"!candidate/release-dry-**\"\n",
+                "",
+                "`on.push.branches`",
+            ),
+        ],
     );
 }
 
@@ -2921,7 +3083,7 @@ const TOOLCHAIN_STEP: &str = "Toolchain (rust-toolchain.toml)";
 /// The workflows that restore the cache, each with the job id that holds a `Dependency cache`
 /// step (for the env comparison with `cache-warm.yml`).
 const RESTORING: [(&str, &str); 4] = [
-    (LAND_GATE, "linux"),
+    (LAND_GATE_LINUX, "linux"),
     (CANDIDATE, "check"),
     (CANDIDATE_OS, "check"),
     (CANDIDATE_TARGET, "check"),
@@ -2963,13 +3125,13 @@ fn cache_warm_saves_the_gate_cache(file: &str, text: &str) -> Checked {
     // Saving stays on: the step carries no save condition at all.
     lacks(file, text, "save-if")?;
     let flow = load(file, text)?;
-    let gate = repo(LAND_GATE);
-    let gate_flow = load(LAND_GATE, &gate)?;
+    let gate = repo(LAND_GATE_LINUX);
+    let gate_flow = load(LAND_GATE_LINUX, &gate)?;
     let gate_toolchain = run_of(
-        LAND_GATE,
+        LAND_GATE_LINUX,
         step(
-            LAND_GATE,
-            seq_at(LAND_GATE, &gate_flow, "jobs.linux.steps")?,
+            LAND_GATE_LINUX,
+            seq_at(LAND_GATE_LINUX, &gate_flow, "jobs.linux.steps")?,
             TOOLCHAIN_STEP,
         )?
         .1,
