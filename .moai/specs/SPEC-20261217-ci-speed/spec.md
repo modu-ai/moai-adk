@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261217-ci-speed
 title: "릴리스·랜딩 CI를 빠르게: 빌드 캐시 보관, macOS·Windows 분할, Docker 테스트 분리"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-17
+approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질문, 2026-12-17 21:4x KST): rest 레그 추가 — 랜딩 게이트 Windows를 p1of2·p2of2·rest 세 레그로(Windows clippy·fmt·diff-check 유지). 개정 2(head 3b60bc52c0)가 그 선택을 담음. 나머지는 rev 1 승인(노트 15667) 그대로", digest: "sha256:1e212a1bae9307d5cd3cbcaf6957bfef1461399edd2b593c26535dfdb69fb62a"}
 ---
 
 # 릴리스·랜딩 CI를 빠르게: 빌드 캐시 보관, macOS·Windows 분할, Docker 테스트 분리
@@ -138,7 +139,7 @@ Estimated savings, each from the measured numbers above and the assumption writt
 ## Interview
 
 - Q1: 이 SPEC 1판을 승인할까요? → A: 승인(초안 그대로). 2026-12-17 20:57 KST 리더 채팅의 승인 질문에 대한 사용자 픽이고, 리더가 카드 노트 15667에 기록했어요.
-- Q2: 랜딩 게이트 Windows를 두 레그로만 나누면 Windows 네이티브 clippy·fmt·diff-check가 빠져요. 어떻게 할까요? → A: "rest 레그 추가"(레그 셋: p1of2·p2of2·rest). 2026-12-17 21:51 KST 사용자 선택이고 리더가 카드 노트 15672에 적었어요. 이 선택으로 REQ-7이 개정 2가 됐고, 승인(개정 2)은 리더가 새 digest를 읽고 기록해요.
+- Q2: 랜딩 게이트 Windows를 두 레그로만 나누면 Windows 네이티브 clippy·fmt·diff-check가 빠져요. 어떻게 할까요? → A: "rest 레그 추가"(레그 셋: p1of2·p2of2·rest). 2026-12-17 21:51 KST 사용자 선택이고 리더가 카드 노트 15672에 적었어요. 이 선택으로 REQ-7이 개정 2가 됐고, 개정 2의 승인은 리더가 새 digest를 읽고 카드 노트 15673에 기록했어요.
 
 ## Result
 
