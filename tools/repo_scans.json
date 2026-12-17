@@ -3988,6 +3988,37 @@
         }
       ],
       "rejects": "a src/card file that is on neither the tier 2 floor of src/gate.rs nor the named off list that says why it stays off (SPEC-20261212-card-gate-floor)"
+    },
+    {
+      "id": "reads-release-glibc-baseline",
+      "always": true,
+      "tests": [
+        "tests/card/release_glibc_baseline.rs (5)"
+      ],
+      "test_targets": [
+        "card",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "tests/card/release_glibc_baseline.rs",
+        "tests/card/release_branch_version.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/workflows/release.yml"
+        },
+        {
+          "prefix": "install/install.sh"
+        },
+        {
+          "prefix": "install/install.ps1"
+        },
+        {
+          "prefix": "Cargo.toml"
+        }
+      ],
+      "rejects": "a release workflow or install script change that the glibc baseline guard did not re-read at run time (SPEC-20261217-linux-glibc-baseline)"
     }
   ]
 }
