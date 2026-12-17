@@ -207,7 +207,7 @@ fn wait<T: Transport, C: Clock>(
 }
 
 /// Appends one line to the gate's own log; a log that cannot be written never changes an answer.
-fn note(log: &Path, text: &str) {
+pub(super) fn note(log: &Path, text: &str) {
     use std::io::Write;
     let written = std::fs::OpenOptions::new()
         .create(true)
@@ -219,14 +219,15 @@ fn note(log: &Path, text: &str) {
 
 /// The one summary line of the downloaded Linux job: a `check-affected` line of a single line that
 /// ends in `result=PASS`. Anything else is no receipt.
-fn green_line(
+pub(super) fn green_line(
     gh_bin: &str,
     owner: &str,
     repo: &str,
     run_id: u64,
+    artifact: Option<&str>,
     out: &Path,
 ) -> Result<String, String> {
-    download_fresh(gh_bin, owner, repo, run_id, out)?;
+    download_fresh(gh_bin, owner, repo, run_id, artifact, out)?;
     let line = ci_check::find_summary(out)?;
     let one = line.strip_suffix('\n').unwrap_or(&line);
     if one.contains('\n') || !one.starts_with("check-affected ") || !one.ends_with(" result=PASS") {
@@ -244,12 +245,13 @@ fn download_fresh(
     owner: &str,
     repo: &str,
     run_id: u64,
+    artifact: Option<&str>,
     out: &Path,
 ) -> Result<(), String> {
     if out.exists() {
         std::fs::remove_dir_all(out).map_err(|e| format!("cannot clear {}: {e}", out.display()))?;
     }
-    ci_check::download_artifacts(gh_bin, owner, repo, run_id, out)
+    ci_check::download_artifacts_named(gh_bin, owner, repo, run_id, artifact, out)
 }
 
 /// The text of every failing-tests file under `dir` (a regular file named [`FAILED_TESTS_FILE`],
@@ -389,7 +391,8 @@ fn drive(
                 Verdict::Red => {
                     // The artifact is a help, never a requirement: no artifact is the rule that
                     // holds for a log that names no test (REQ-6).
-                    let failed = match download_fresh(&transport.bin, &owner, &repo, id, out) {
+                    let failed = match download_fresh(&transport.bin, &owner, &repo, id, None, out)
+                    {
                         Ok(()) => failed_tests_text(out),
                         Err(why) => {
                             note(log, &format!("run {id} is red and its artifacts: {why}"));
@@ -398,7 +401,7 @@ fn drive(
                     };
                     Outcome::Red { failed }
                 }
-                Verdict::Green => match green_line(&transport.bin, &owner, &repo, id, out) {
+                Verdict::Green => match green_line(&transport.bin, &owner, &repo, id, None, out) {
                     Ok(line) => Outcome::Green { line },
                     Err(why) => unanswered(format!("run {id} ended green and {why}")),
                 },

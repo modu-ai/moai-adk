@@ -484,6 +484,11 @@ pub struct WorkFlowSettings {
     /// profile that holds the key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub land_gate: Option<String>,
+    /// Where a p0 head's landing takes its gate answer from (SPEC-20261217-release-rehearsal
+    /// REQ-16, REQ-22): one of [`P0_FAST_PATH_MODES`]; no key means `off`. As with `card_check`,
+    /// an installed moai older than this field refuses a profile that holds the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p0_fast_path: Option<String>,
     /// The guard mode the project declares for the integration branch
     /// (SPEC-20261213-integration-guard-modes REQ-15); no key means `enforce`. As with
     /// `card_check`, an installed moai older than this field refuses a profile that holds the
@@ -565,6 +570,11 @@ pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
 /// The two words of `work_flow.land_gate`: `actions` runs the wide check of a landing's join on
 /// GitHub Actions (with the local check as the fallback), `local` always runs it on this computer.
 pub const LAND_GATE_MODES: &[&str] = &["actions", "local"];
+
+/// The two words of `work_flow.p0_fast_path`: `off` (the default) keeps the land gate as the only
+/// gate answer, `rehearsal` lets `card land --p0-rehearsal` take a green rehearsal run of the join
+/// as the gate answer of one p0 head.
+pub const P0_FAST_PATH_MODES: &[&str] = &["off", "rehearsal"];
 
 /// The three words of `work_flow.guard.mode`, and of the mode record.
 pub const GUARD_MODES: &[&str] = &["enforce", "warn", "allow"];
@@ -958,6 +968,15 @@ fn validate(p: &Profile) -> Result<()> {
             return Err(format!(
                 "invalid work_flow setting: land_gate must be {}; no values were logged",
                 LAND_GATE_MODES.join(" or ")
+            ));
+        }
+        if w.p0_fast_path
+            .as_deref()
+            .is_some_and(|m| !P0_FAST_PATH_MODES.contains(&m))
+        {
+            return Err(format!(
+                "invalid work_flow setting: p0_fast_path must be {}; no values were logged",
+                P0_FAST_PATH_MODES.join(" or ")
             ));
         }
         if let Some(why) = sync_sources_problem(w) {
@@ -2218,6 +2237,7 @@ mod tests {
                 card_size_cap: None,
                 card_check: None,
                 land_gate: None,
+                p0_fast_path: None,
                 guard: None,
                 leader_autocompact: None,
             }),
@@ -2789,6 +2809,48 @@ mod tests {
             let why = why.expect("another word is refused");
             assert!(
                 why.contains("land_gate") && why.contains("actions or local"),
+                "{why}"
+            );
+            assert!(!why.contains("sentinel"), "{why}");
+        }
+    }
+
+    /// SPEC-20261217-release-rehearsal REQ-22: `p0_fast_path` is `off` or `rehearsal`, no key is
+    /// `off`, and another word is refused without being logged.
+    #[test]
+    fn p0_fast_path_key_is_validated_and_defaults_to_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(
+            profile.work_flow.unwrap().p0_fast_path,
+            None,
+            "no key is the default, which reads as off"
+        );
+        for word in ["off", "rehearsal"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "p0_fast_path": word}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.p0_fast_path.as_deref(), Some(word));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["p0_fast_path"], json!(word), "kept when written back");
+        }
+        for bad in ["sentinel-word", "Rehearsal", "rehearsal ", "on"] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "p0_fast_path": bad}));
+            let why = read_profile(tmp.path()).err().map(|e| e.to_string());
+            let why = why.expect("another word is refused");
+            assert!(
+                why.contains("p0_fast_path") && why.contains("off or rehearsal"),
                 "{why}"
             );
             assert!(!why.contains("sentinel"), "{why}");

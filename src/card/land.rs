@@ -59,6 +59,9 @@ pub mod batch;
 pub mod check;
 /// The landing gate on GitHub: the join pushed to `candidate/land-**`, the run read as the check.
 mod ci_gate;
+/// The p0 fast path: a green rehearsal run of the join takes the place of the land gate run
+/// (SPEC-20261217-release-rehearsal REQ-16 to REQ-22).
+mod p0_fast_path;
 /// `moai card land-queue`: the heads of the cards in review, grouped and landed through the batch.
 pub mod queue;
 /// The landing route of a head of tier 0 or 1 that lands on its card-set check with no verdict.
@@ -136,6 +139,9 @@ pub struct LandRequest<'a> {
     /// command's own call joins; the batch's landing joins its own heads before it calls, and a
     /// stale candidate of it keeps today's refusal.
     pub internal_join: bool,
+    /// `--p0-rehearsal`: take a green rehearsal run of the join as the gate answer of this one
+    /// p0 head (SPEC-20261217-release-rehearsal REQ-16); every other case asks the land gate.
+    pub p0_rehearsal: bool,
 }
 
 /// The refusal of an `audited` head that the candidate is not a clean join of.
@@ -608,6 +614,35 @@ pub fn land_preview_with_resolve_tree(
     }
 }
 
+/// Whether this landing's gate answer comes from a rehearsal run first (SPEC-20261217-release-
+/// rehearsal REQ-16, REQ-19, REQ-22). A landing that asked for the fast path and does not qualify
+/// names why on stderr and asks the land gate, as every other landing does.
+fn p0_applies(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    card_id: i64,
+    req: &LandRequest<'_>,
+) -> bool {
+    if !req.p0_rehearsal {
+        return false;
+    }
+    let priority: String = conn
+        .query_row(
+            "SELECT priority FROM card WHERE card_id = ?1",
+            [card_id],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    let setting = p0_fast_path::setting(project);
+    match p0_fast_path::decide(true, setting.as_deref(), &priority) {
+        Ok(on) => on,
+        Err(why) => {
+            eprintln!("moai: p0 rehearsal: {why}; asking the land gate instead");
+            false
+        }
+    }
+}
+
 fn land_inner(
     project: &Path,
     home: &Path,
@@ -1002,6 +1037,7 @@ fn land_inner(
                     audited: Some(req.head),
                     check_cmd: req.check_cmd,
                     internal_join: req.internal_join,
+                    p0_rehearsal: req.p0_rehearsal,
                 },
                 Some(&tip),
                 Wide::Own,
@@ -1030,6 +1066,7 @@ fn land_inner(
                     audited: Some(req.head),
                     check_cmd: req.check_cmd,
                     internal_join: req.internal_join,
+                    p0_rehearsal: req.p0_rehearsal,
                 },
                 Some(&tip),
                 Wide::Own,
@@ -1043,7 +1080,8 @@ fn land_inner(
                 home: Some(home),
                 cards: &[reference.to_string()],
             };
-            let run = batch::run_check(project, &recording, req.check_cmd, &tip, &join, 1)
+            let p0 = p0_applies(project, ledger.conn(), card_id, req);
+            let run = batch::run_check_with(project, &recording, req.check_cmd, &tip, &join, 1, p0)
                 .map_err(unchanged)?;
             if run.exit != 0 {
                 let kept = run
@@ -1076,6 +1114,7 @@ fn land_inner(
                     audited: Some(req.head),
                     check_cmd: req.check_cmd,
                     internal_join: req.internal_join,
+                    p0_rehearsal: req.p0_rehearsal,
                 },
                 None,
                 Wide::Ran {
@@ -1086,12 +1125,17 @@ fn land_inner(
             // The answer names the join, the original head and the run record (REQ-10). A failed
             // run never gets here: its refusal above names the kept failed-detail folder, so the
             // record of a landed join is today's (SPEC-20261210-land-join-private-worktree REQ-8).
-            let record = json!({
+            let mut record = json!({
                 "range": format!("{tip}..{join}"),
                 "exit": run.exit,
                 "log": run.log.to_string_lossy(),
                 "scans_covered": run.scans_covered,
             });
+            // SPEC-20261217-release-rehearsal REQ-16: the answer names where the gate answer came
+            // from (`gate.source` is `p0-rehearsal` for the fast path) and the run behind it.
+            if let Some(gate) = &run.gate {
+                record["gate"] = gate.clone();
+            }
             answer["join"] = json!(join);
             answer["join_of"] = json!(req.head);
             answer["runs"] = json!([record]);
@@ -1225,7 +1269,8 @@ fn land_inner(
             home: Some(home),
             cards: &[reference.to_string()],
         };
-        let ran = batch::run_single_check(project, &recording, req.check_cmd, &tip, req.head)
+        let p0 = p0_applies(project, ledger.conn(), card_id, req);
+        let ran = batch::run_single_check(project, &recording, req.check_cmd, &tip, req.head, p0)
             .map_err(unchanged)?;
         if let Some(run) = ran {
             if run.exit != 0 {

@@ -39,6 +39,7 @@ mod card_land_gate_cli;
 mod card_land_join_cli;
 mod card_land_open_criteria;
 mod card_land_p0_fast_path;
+mod card_land_p0_fast_path_rules;
 mod card_land_preflight_cli;
 mod card_land_queue_cli;
 mod card_land_record_merge_cli;

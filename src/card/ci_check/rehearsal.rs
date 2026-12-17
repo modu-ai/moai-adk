@@ -225,7 +225,11 @@ pub fn out_dir(project: &Path, head: &str) -> std::path::PathBuf {
 
 /// The queued and in-progress runs of the release workflows (REQ-24), read through `transport`.
 /// `Err` is the reason the list could not be read (REQ-25).
-fn busy_now<T: Transport>(transport: &T, owner: &str, repo: &str) -> Result<Vec<String>> {
+pub(crate) fn busy_now<T: Transport>(
+    transport: &T,
+    owner: &str,
+    repo: &str,
+) -> Result<Vec<String>> {
     let mut busy = Vec::new();
     for status in BUSY_STATUSES {
         let url = format!(
@@ -250,7 +254,7 @@ fn busy_now<T: Transport>(transport: &T, owner: &str, repo: &str) -> Result<Vec<
 }
 
 /// The jobs of one run, read through `transport` (REQ-13).
-fn run_jobs<T: Transport>(
+pub(crate) fn run_jobs<T: Transport>(
     transport: &T,
     owner: &str,
     repo: &str,

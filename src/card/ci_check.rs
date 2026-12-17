@@ -465,17 +465,36 @@ pub(super) fn download_artifacts(
     run_id: u64,
     out: &Path,
 ) -> Result<()> {
+    download_artifacts_named(gh_bin, owner, repo, run_id, None, out)
+}
+
+/// [`download_artifacts`] for one artifact by its name: a rehearsal run holds the release
+/// archives too, and the p0 fast path needs the Linux job's summary only
+/// (SPEC-20261217-release-rehearsal REQ-16).
+pub(super) fn download_artifacts_named(
+    gh_bin: &str,
+    owner: &str,
+    repo: &str,
+    run_id: u64,
+    name: Option<&str>,
+    out: &Path,
+) -> Result<()> {
     fs::create_dir_all(out).map_err(|e| format!("cannot create {}: {e}", out.display()))?;
+    let mut args = vec![
+        "run".to_string(),
+        "download".to_string(),
+        run_id.to_string(),
+        "--repo".to_string(),
+        format!("{owner}/{repo}"),
+        "--dir".to_string(),
+        out.to_string_lossy().into_owned(),
+    ];
+    if let Some(name) = name {
+        args.push("--name".to_string());
+        args.push(name.to_string());
+    }
     let output = Command::new(gh_bin)
-        .args([
-            "run",
-            "download",
-            &run_id.to_string(),
-            "--repo",
-            &format!("{owner}/{repo}"),
-            "--dir",
-            &out.to_string_lossy(),
-        ])
+        .args(&args)
         .current_dir(out)
         .stdin(Stdio::null())
         .output()
