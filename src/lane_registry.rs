@@ -426,7 +426,7 @@ fn session_entries_in(dir: &Path) -> Result<Vec<SessionEntry>, String> {
             ))
         }
     }
-    let read = fs::read_dir(&dir)
+    let read = fs::read_dir(dir)
         .map_err(|e| format!("session registry {} cannot be read: {e}", dir.display()))?;
     let mut files = Vec::new();
     for item in read {
