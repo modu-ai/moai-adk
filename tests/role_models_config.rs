@@ -105,8 +105,9 @@ const FLAT_FILE: &str = r#"{"other":1,"launcher":{"role_access":"auto","models":
       "claude":{"model":"claude-fable-5-2","effort":"max"},
    "glm":{"model":"zai/glm-5.3","effort":"low"}}}}"#;
 
-/// Set again, both tools, Enter at all four questions of each, Enter at the glm key.
-const AGAIN_ALL_ENTER: &str = "2\n1,2\n\n\n\n\n\n\n\n\n\n";
+/// Set again, both tools, Enter at all four questions of each, Enter at the glm key, Enter at
+/// the glm alias question (keep, nothing saved).
+const AGAIN_ALL_ENTER: &str = "2\n1,2\n\n\n\n\n\n\n\n\n\n\n";
 
 impl Fixture {
     fn claude_installed(self) -> Self {
@@ -143,8 +144,8 @@ fn entry(model: &str, effort: &str) -> Value {
 #[test]
 fn first_setup_asks_and_saves_both_roles() {
     let f = Fixture::new().claude_installed();
-    // Tools, four Enters per tool, the glm key, the permission mode, yes.
-    let (state, screen) = f.stage("1,2\n\n\n\n\n\n\n\n\n\n\ny\n");
+    // Tools, four Enters per tool, the glm key, the glm alias question, the permission mode, yes.
+    let (state, screen) = f.stage("1,2\n\n\n\n\n\n\n\n\n\n\n\ny\n");
     assert_eq!(state["state"], "applied", "{state} {screen}");
     for asked in [
         "Claude (leader): which model?",

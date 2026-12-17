@@ -475,7 +475,7 @@ fn each_host_starts_with_its_own_permission_and_effort_default() {
     );
     let notes = glm["notes"].to_string();
     assert!(
-        notes.contains("opus, sonnet and fable to glm-5.4[1m]"),
+        notes.contains("opus and fable to glm-5.4[1m], sonnet and haiku to glm-5.3-flash"),
         "{notes}"
     );
     assert!(
