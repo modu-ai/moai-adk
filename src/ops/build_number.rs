@@ -32,8 +32,12 @@ pub struct Args {
 #[derive(clap::Subcommand)]
 enum Action {
     /// Record and print the next install build number.
+    ///
+    /// Examples:{n}  moai build-number next
     Next,
     /// Print the last recorded number and the next one; writes nothing.
+    ///
+    /// Examples:{n}  moai build-number show
     Show,
 }
 

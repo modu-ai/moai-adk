@@ -22,6 +22,8 @@ enum Action {
     /// (`decisions`), each with the number of its note, what was cut (`omitted`) and what could
     /// not be read (`unread`). It shrinks `card orchestrate plan` and writes nothing. A project
     /// without a ledger has empty lists (`ledger: "absent"`, exit 0) and nothing is created.
+    ///
+    /// Examples:{n}  moai leader brief
     Brief {
         /// The project folder (its profile holds the project id).
         #[arg(default_value = ".")]
