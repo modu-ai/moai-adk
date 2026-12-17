@@ -13,6 +13,7 @@
 // check-affected: when-changed install/install.sh
 // check-affected: when-changed install/install.ps1
 
+use crate::common::CleanEnv;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -395,28 +396,15 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         "cargo install cargo-zigbuild failed: {}",
         String::from_utf8_lossy(&install.stderr)
     );
-    let cargo_bin = PathBuf::from(
-        String::from_utf8_lossy(
-            &Command::new("sh")
-                .args(["-c", "echo $HOME/.cargo/bin"])
-                .output()
-                .expect("sh runs")
-                .stdout,
-        )
-        .trim(),
+    // cargo-zigbuild lands in the cargo home's bin (the runner's CARGO_HOME is not $HOME);
+    // the child's environment is cleared only through the common helper (the env-hygiene
+    // scan of tests/cargo_env_developer_dir.rs), then carries HOME and a PATH that puts the
+    // cargo home, the pinned zig and the caller's PATH in order.
+    let home = PathBuf::from(std::env::var("HOME").expect("HOME on the runner"));
+    let cargo_home = PathBuf::from(
+        std::env::var("CARGO_HOME").unwrap_or_else(|_| home.join(".cargo").display().to_string()),
     );
-    let mut build_env: Vec<(String, String)> = std::env::vars()
-        .filter(|(k, _)| !k.starts_with("CARGO_") || k == "CARGO_HOME")
-        .collect();
-    build_env.push((
-        "PATH".to_string(),
-        format!(
-            "{}:{}:{}",
-            cargo_bin.display(),
-            zig_bin.display(),
-            std::env::var("PATH").unwrap_or_default()
-        ),
-    ));
+    let cargo_bin = cargo_home.join("bin");
     let manifest = repo_path("Cargo.toml");
     let mut build = Command::new(&cargo);
     build
@@ -428,8 +416,17 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
             "--manifest-path",
         ])
         .arg(&manifest)
-        .env_clear()
-        .envs(build_env);
+        .clean_env()
+        .env("HOME", &home)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}:{}",
+                cargo_bin.display(),
+                zig_bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        );
     let built = build.output().expect("cargo zigbuild runs");
     assert!(
         built.status.success(),
