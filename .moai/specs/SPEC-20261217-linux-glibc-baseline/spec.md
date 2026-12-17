@@ -121,4 +121,6 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 기준 대응: 기준 1·2는 위 GitHub 실행의 관측 줄(READY 노트가 인용), 기준 3은 release.yml의 두 검사 단계와 정적 가드(뮤턴트 실측), 기준 4는 install.sh·ps1의 stderr 표시와 install_script_cli 핀, 기준 5는 mac·windows 다리·경로·에셋 이름의 불변 가드와 github_workflow_rules·release_branch_version 통과, 기준 6은 이 SPEC의 승인 블록(노트 15577)·독립 전체 리뷰 PASS·랜딩으로 채워져요.
 
+이어받은 세션의 추가 변경(2026-12-17, 카드 체크 run 49970341632·49976379852가 드러낸 것): 동적 검사의 `zig cc` 폴리필 컴파일이 HOME 아래 zig 캐시를 써서 HOME 가드에 걸려, 그 자식에게도 스크래치 `XDG_CACHE_HOME`을 줬어요. 빠른 묶음이 처음 돌면서 `release.yml`의 `BIN_DIR` 경로와 부딪힌 테스트와 스캔 규칙도 맞췄어요: `tests/install_archive_cli.rs`(단계 실행에 `BIN_DIR=release`, v3 단계 고정 텍스트의 `BIN_DIR`, 기본 텍스트 비교에서 이 SPEC이 바꾼 다섯 단계 제외와 `BIN_DIR`를 release 다리로 읽기), `tests/bin_names_signature_cli.rs`(verify 단계에 `BIN_DIR=release`), `tests/card/release_glibc_baseline.rs`(pid 이름 대신 TempDir, 공용 cargo 헬퍼). 앞의 두 파일은 카드의 쓰기 범위 밖이라 `card scope`로 넓혔어요(공유 파일도, tier 2 바닥 경로도, 다른 카드의 범위도 아니에요). 기본 텍스트 비교는 다섯 단계 밖의 줄을 그대로 고정해요. 마지막 카드 체크는 GitHub 실행 49982398565, head a5d32f8365, result=PASS예요(수신증 폴더의 glibc-baseline-observation.txt에 RED·GREEN 관측 3줄).
+
 남은 것: 없음 — 기준 6의 랜딩과(리뷰 뒤) 첫 실제 릴리스 실행에서 두 검사 단계의 잡별 시간은 observe로 남겨요(지금 단계에서는 잴 수 없어요, 카드 기준 3의 실패 조건 자체가 증거예요).
