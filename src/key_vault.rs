@@ -1555,7 +1555,8 @@ fn turn_lock_is_stale(path: &Path) -> bool {
 /// Takes the project's turn lock: the file is created only when absent (`create_new`, `0600`,
 /// `O_NOFOLLOW`), never flock (decision 137B: flock is unix-only; D-2). While the lock file
 /// exists, and on Windows while the create is denied, attempts wait [`TURN_LOCK_RETRY_MS`]
-/// apart within one [`TURN_LOCK_WINDOW_MS`] window; a lock file older than
+/// apart within one [`TURN_LOCK_WINDOW_MS`] window, which starts again whenever a different
+/// lock file is found and ends at [`TURN_LOCK_STALE_MS`] at the latest; a lock file older than
 /// [`TURN_LOCK_STALE_MS`] is removed once and the take retried once (REQ-7). Any other create
 /// error, or a lock not taken when the window ends, refuses with `key_turn_busy` and the host
 /// is not started (REQ-6, D-3). The refusal names the project folder, never a key name or a
@@ -1570,6 +1571,52 @@ fn take_turn_lock_with(
     home: &Path,
     folder: &str,
     windows: bool,
+    create: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::result::Result<(), Blocked> {
+    take_turn_lock_timed(
+        home,
+        folder,
+        windows,
+        std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
+        std::time::Duration::from_millis(TURN_LOCK_STALE_MS),
+        create,
+    )
+}
+
+/// Which lock file is at `path`: when it was made and when it was last changed. `None` when it
+/// cannot be read, and then no two reads are told apart.
+///
+/// The creation time alone is not enough: NTFS file-name tunnelling hands the creation time of
+/// a deleted file to a file of the same name created again within seconds, so a queue of
+/// launches that each remove and create `.glm.turn.lock` would look like one file. The change
+/// time of a new file is its own, so the pair tells the files apart.
+fn turn_lock_identity(path: &Path) -> Option<(std::time::SystemTime, std::time::SystemTime)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let modified = meta.modified().ok();
+    let created = meta.created().ok();
+    match (created, modified) {
+        (Some(created), Some(modified)) => Some((created, modified)),
+        (Some(only), None) | (None, Some(only)) => Some((only, only)),
+        (None, None) => None,
+    }
+}
+
+/// [`take_turn_lock_with`] with the wait window and the ceiling given, so a test reaches a
+/// window that restarts without waiting seconds.
+///
+/// The window measures how long one lock file stays: when a create finds a different lock
+/// file than the attempt before, the launches ahead are moving and the window starts again
+/// (REQ-1). A lock file whose identity cannot be read keeps the window it has (REQ-2). Nothing
+/// waits past `ceiling` since the first attempt (REQ-4). The refusal for a held lock says how
+/// long it waited and how many lock files it saw (REQ-5).
+// @cc:careful the window must not restart on an unreadable identity: with no way to tell two
+// files apart, a restart on every attempt would wait to the ceiling for a lock that is stuck.
+fn take_turn_lock_timed(
+    home: &Path,
+    folder: &str,
+    windows: bool,
+    window: std::time::Duration,
+    ceiling: std::time::Duration,
     mut create: impl FnMut(&Path) -> std::io::Result<()>,
 ) -> std::result::Result<(), Blocked> {
     let path = turn_lock_path(home, folder);
@@ -1584,10 +1631,15 @@ fn take_turn_lock_with(
         Some(number) => format!("cannot be taken (os error {number})"),
         None => "cannot be taken".to_string(),
     };
-    let deadline =
-        std::time::Instant::now() + std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS);
+    let started = std::time::Instant::now();
+    let mut deadline = started + window;
+    let last_moment = started + ceiling;
     let mut stale_removed = false;
+    let mut seen: Option<(std::time::SystemTime, std::time::SystemTime)> = None;
+    let mut files_seen = 0u32;
+    let mut held;
     loop {
+        held = false;
         // The reason of the last create, said if the window has ended.
         let why = match create(&path) {
             Ok(()) => return Ok(()),
@@ -1598,6 +1650,18 @@ fn take_turn_lock_with(
                     stale_removed = true;
                     continue;
                 }
+                if let Some(identity) = turn_lock_identity(&path) {
+                    if seen != Some(identity) {
+                        // The first file starts the count; a different one later means the
+                        // queue moved, so the window starts again.
+                        if seen.is_some() {
+                            deadline = std::time::Instant::now() + window;
+                        }
+                        seen = Some(identity);
+                        files_seen += 1;
+                    }
+                }
+                held = true;
                 "is held by another launch".to_string()
             }
             // @cc:careful a denied create is waited for on Windows only: a lock that is being
@@ -1611,7 +1675,14 @@ fn take_turn_lock_with(
             // On unix a link or a folder in the lock's place answers `AlreadyExists` instead.
             Err(e) => return Err(busy(&cannot_be_taken(&e))),
         };
-        if std::time::Instant::now() >= deadline {
+        let now = std::time::Instant::now();
+        if now >= deadline || now >= last_moment {
+            if held {
+                return Err(busy(&format!(
+                    "{why} (waited {} ms, lock files seen: {files_seen})",
+                    started.elapsed().as_millis()
+                )));
+            }
             return Err(busy(&why));
         }
         std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
@@ -1650,6 +1721,55 @@ pub fn advance_turn(
     folder: &str,
     names: &[&str],
 ) -> std::result::Result<String, Blocked> {
+    advance_turn_with_remove(
+        home,
+        folder,
+        names,
+        cfg!(windows),
+        std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS),
+        |path| fs::remove_file(path),
+    )
+}
+
+/// Removes the launcher's own turn lock at `path`. On Windows a removal refused with
+/// permission denied is tried again [`TURN_LOCK_RETRY_MS`] apart until `window` has passed
+/// (REQ-6): the denial is a transient one there, and a lock left behind would hold every
+/// waiting launch back until [`TURN_LOCK_STALE_MS`]. Any other failure, and a denial off
+/// Windows, is tried once. A lock that cannot be removed is left and not reported: the pick
+/// is already recorded (REQ-7) and the lock ages out.
+// @cc:careful only a Windows permission denial is waited for: elsewhere it is a real
+// permission fault that waiting does not clear.
+fn remove_turn_lock_with(
+    path: &Path,
+    windows: bool,
+    window: std::time::Duration,
+    mut remove: impl FnMut(&Path) -> std::io::Result<()>,
+) {
+    let deadline = std::time::Instant::now() + window;
+    loop {
+        match remove(path) {
+            Err(e)
+                if windows
+                    && e.kind() == std::io::ErrorKind::PermissionDenied
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
+            }
+            _ => return,
+        }
+    }
+}
+
+/// [`advance_turn`] with the host, the removal window and the removal call given, so a test
+/// reaches a removal that is denied.
+fn advance_turn_with_remove(
+    home: &Path,
+    folder: &str,
+    names: &[&str],
+    windows: bool,
+    window: std::time::Duration,
+    remove: impl FnMut(&Path) -> std::io::Result<()>,
+) -> std::result::Result<String, Blocked> {
     if let [only] = names {
         return Ok((*only).to_string());
     }
@@ -1678,7 +1798,7 @@ pub fn advance_turn(
     })();
     // The lock is held only while the record is written: a failed write must not hold the
     // next launch back for the stale window.
-    let _ = fs::remove_file(turn_lock_path(home, folder));
+    remove_turn_lock_with(&turn_lock_path(home, folder), windows, window, remove);
     picked
 }
 
@@ -3067,6 +3187,225 @@ mod tests {
             "{}",
             refused.reason
         );
+    }
+
+    /// The "exists" create error, as `create_new` answers it.
+    fn exists() -> std::io::Error {
+        std::io::Error::from(std::io::ErrorKind::AlreadyExists)
+    }
+
+    /// Puts a different lock file in the lock's place, as the next launch in a moving queue
+    /// does: the old one is removed and a new one created.
+    fn replace_lock(path: &Path) {
+        let _ = fs::remove_file(path);
+        create_private_new(path).unwrap();
+        // Two creates inside one clock tick of a coarse file system would look like one file;
+        // the Windows file time ticks about every 16 ms.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    /// AC-1 (REQ-1): a lock file that is replaced for longer than the wait window and then
+    /// released is waited out, because every new file restarts the window.
+    #[test]
+    fn turn_lock_wait_restarts_when_the_lock_file_changes() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let window = std::time::Duration::from_millis(150);
+        let ceiling = std::time::Duration::from_secs(5);
+        let mut calls = 0;
+        let start = std::time::Instant::now();
+        let taken = take_turn_lock_timed(home, &folder, false, window, ceiling, |path| {
+            calls += 1;
+            if calls <= 40 {
+                replace_lock(path);
+                Err(exists())
+            } else {
+                let _ = fs::remove_file(path);
+                create_private_new(path)
+            }
+        });
+        taken.expect("a queue that keeps moving is waited out");
+        assert_eq!(calls, 41);
+        assert!(
+            start.elapsed() > window,
+            "the wait outlasted one window, waited {:?}",
+            start.elapsed()
+        );
+    }
+
+    /// AC-2 (REQ-3): the same lock file for the whole window refuses only when the window
+    /// ends, and the file stays.
+    #[test]
+    fn turn_lock_same_file_to_the_window_end_refuses() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let lock = turn_lock_path(home, &folder);
+        create_private_new(&lock).unwrap();
+        let window = std::time::Duration::from_millis(150);
+        let ceiling = std::time::Duration::from_secs(5);
+        let start = std::time::Instant::now();
+        let refused =
+            take_turn_lock_timed(home, &folder, false, window, ceiling, |_| Err(exists()))
+                .expect_err("a lock that never changes refuses");
+        let waited = start.elapsed();
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
+        assert!(
+            refused.reason.contains("is held by another launch"),
+            "{}",
+            refused.reason
+        );
+        assert!(
+            waited >= window,
+            "refused only at the window end, {waited:?}"
+        );
+        assert!(
+            waited < ceiling,
+            "refused at the window, not the ceiling, {waited:?}"
+        );
+        assert!(lock.exists(), "the lock file is left in place");
+    }
+
+    /// AC-3 (REQ-4): a lock file that keeps changing is refused at the ceiling.
+    #[test]
+    fn turn_lock_wait_ends_at_the_ceiling_whatever_changes() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let window = std::time::Duration::from_millis(100);
+        let ceiling = std::time::Duration::from_millis(400);
+        let start = std::time::Instant::now();
+        let refused = take_turn_lock_timed(home, &folder, false, window, ceiling, |path| {
+            replace_lock(path);
+            Err(exists())
+        })
+        .expect_err("a queue that never ends refuses at the ceiling");
+        let waited = start.elapsed();
+        assert_eq!(refused.code, "key_turn_busy", "{}", refused.reason);
+        assert!(
+            refused.reason.contains("is held by another launch"),
+            "{}",
+            refused.reason
+        );
+        assert!(waited >= ceiling, "waited to the ceiling, {waited:?}");
+        assert!(
+            waited < ceiling * 5,
+            "refused soon after the ceiling, {waited:?}"
+        );
+    }
+
+    /// AC-4 (REQ-2): when the lock file cannot be read the window is the fixed one: it is not
+    /// restarted, so the refusal comes at the window and not at the ceiling.
+    #[test]
+    fn turn_lock_unreadable_identity_keeps_the_fixed_window() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        assert!(!turn_lock_path(home, &folder).exists());
+        let window = std::time::Duration::from_millis(150);
+        let ceiling = std::time::Duration::from_secs(5);
+        let start = std::time::Instant::now();
+        let refused =
+            take_turn_lock_timed(home, &folder, false, window, ceiling, |_| Err(exists()))
+                .expect_err("an unreadable lock refuses at the window");
+        let waited = start.elapsed();
+        assert!(
+            refused.reason.contains("is held by another launch"),
+            "{}",
+            refused.reason
+        );
+        assert!(waited >= window, "waited the window, {waited:?}");
+        assert!(waited < ceiling, "not restarted, {waited:?}");
+    }
+
+    /// AC-5 (REQ-5): the refusal says how long it waited and how many lock files it saw, and
+    /// names no key.
+    #[test]
+    fn turn_lock_refusal_reports_the_wait_and_the_files_seen() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        create_private_new(&turn_lock_path(home, &folder)).unwrap();
+        let window = std::time::Duration::from_millis(150);
+        let ceiling = std::time::Duration::from_secs(5);
+        let refused =
+            take_turn_lock_timed(home, &folder, false, window, ceiling, |_| Err(exists()))
+                .expect_err("a lock that never changes refuses");
+        let reason = refused.reason.as_str();
+        let waited_ms: u128 = reason
+            .split("waited ")
+            .nth(1)
+            .and_then(|rest| rest.split(" ms").next())
+            .and_then(|number| number.parse().ok())
+            .unwrap_or_else(|| panic!("the reason names the wait in ms: {reason}"));
+        assert!(waited_ms >= window.as_millis(), "{reason}");
+        assert!(reason.contains("lock files seen: 1"), "{reason}");
+        assert!(!reason.contains("moai-test-value"), "{reason}");
+    }
+
+    /// AC-10 (REQ-6): on Windows a removal that is denied twice is retried and the third one
+    /// removes the lock.
+    #[test]
+    fn turn_lock_removal_waits_out_a_denied_remove_on_windows() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let lock = turn_lock_path(home, &folder);
+        create_private_new(&lock).unwrap();
+        let mut calls = 0;
+        remove_turn_lock_with(&lock, true, std::time::Duration::from_secs(5), |path| {
+            calls += 1;
+            if calls <= 2 {
+                Err(denied())
+            } else {
+                fs::remove_file(path)
+            }
+        });
+        assert_eq!(calls, 3);
+        assert!(!lock.exists(), "the lock is gone");
+    }
+
+    /// AC-11 (REQ-7): a removal denied to the window end leaves the lock and the recorded
+    /// pick is returned.
+    #[test]
+    fn turn_lock_removal_denied_to_the_window_end_keeps_the_pick() {
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let mut calls = 0;
+        let picked = advance_turn_with_remove(
+            home,
+            &folder,
+            &["alpha", "beta"],
+            true,
+            std::time::Duration::from_millis(100),
+            |_| {
+                calls += 1;
+                Err(denied())
+            },
+        )
+        .expect("a lock that cannot be removed does not fail the pick");
+        assert!(calls > 1, "the removal is retried, calls = {calls}");
+        assert!(turn_lock_path(home, &folder).exists(), "the lock stays");
+        assert_eq!(
+            read_turn(home, &folder).unwrap().as_deref(),
+            Some(picked.as_str())
+        );
+    }
+
+    /// AC-11 (REQ-7): off Windows, and for an error that is not "permission denied", the
+    /// removal is tried once.
+    #[test]
+    fn turn_lock_removal_tries_once_off_windows_and_on_other_errors() {
+        let (dir, folder) = bundle_home();
+        let lock = turn_lock_path(dir.path(), &folder);
+        let window = std::time::Duration::from_secs(5);
+        let mut calls = 0;
+        remove_turn_lock_with(&lock, false, window, |_| {
+            calls += 1;
+            Err(denied())
+        });
+        assert_eq!(calls, 1, "off Windows a denied removal is not retried");
+        let mut calls = 0;
+        remove_turn_lock_with(&lock, true, window, |_| {
+            calls += 1;
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        });
+        assert_eq!(calls, 1, "another error is not retried");
     }
 
     /// REQ-6, REQ-7: a lock older than the stale window is removed once and the pick succeeds;
