@@ -159,6 +159,14 @@
 //! `allowed_now` (the slot count, or the number of runs holding a slot while the load is over the
 //! limit, when nobody new starts) and `allowed_reason`.
 //!
+//! The process rule (SPEC-20261217-check-tool-rules REQ-5..REQ-7): while the calling user's live
+//! process count reaches `limit * max_proc_pct / 100` of the user's process limit
+//! (`kern.maxprocperuid`, macOS), a new slot refuses like the disk and memory rules — a refusal,
+//! not a wait (exit 75), judged before queueing and again after a wait. The key `max_proc_pct`
+//! (0 to 100, 0 is off) is the file's alone; without it the rule is off, and an OS that gives no
+//! readings (Linux today) keeps it off. A refusal names the measured count and the limit, and no
+//! command starts.
+//!
 //! Card C-841 (the follow-up of C-803): a caller whose environment lost [`SLOT_FD_ENV`] but that a
 //! slot's holder started, anywhere below its command, still reuses that slot without queueing
 //! (`kind` `inherited`, no descriptor handed on): [`is_ancestor`] climbs the parents of the caller
@@ -245,6 +253,11 @@ pub struct Limits {
     /// take a slot waits (card C-854; the wait is the CPU rule's, capped by [`CPU_WAIT_CAP`]). 0
     /// switches the rule off.
     pub max_load_pct: u64,
+    /// The share of the user's process limit (`kern.maxprocperuid`) at or above which a new slot
+    /// refuses (SPEC-20261217-check-tool-rules REQ-5..REQ-7). 0 switches the rule off, and so
+    /// does an OS that gives no readings; the rule is the file's alone, like
+    /// [`Limits::min_cpu_free_pct`].
+    pub max_proc_pct: u64,
     /// The machine-wide slot count: `max` of `limits.json`, or the default. It is the width of
     /// the slot folder, apart from the `max` a caller names (the range that caller may use).
     /// From 2 up, the top slot is kept for the landing ([`offered_range`]); 0 keeps nothing
@@ -260,6 +273,7 @@ pub const DEFAULT_LIMITS: Limits = Limits {
     min_mem_free_pct: 10,
     min_cpu_free_pct: 0,
     max_load_pct: 0,
+    max_proc_pct: 0,
     machine_max: DEFAULT_MAX,
 };
 
@@ -285,6 +299,9 @@ pub const AUTO_MAX_SLOTS: usize = 8;
 pub const AUTO_LOAD_PCT: u64 = 150;
 /// The largest `max_load_pct` a limits file may name (ten times the CPUs); 0 is off.
 pub const MAX_LOAD_PCT_LIMIT: u64 = 1000;
+/// The largest `max_proc_pct` a limits file may name, in percent of the user's process limit;
+/// 0 is off.
+pub const MAX_PROC_PCT_LIMIT: u64 = 100;
 
 /// The slot count `"max": "auto"` gives a machine of `cores` logical CPUs and `mem_gb` GB of
 /// memory: `min(cores / 4, mem_gb / 8)` kept between 1 and [`AUTO_MAX_SLOTS`]. A machine that
@@ -1183,6 +1200,9 @@ pub struct LimitsFile {
     pub min_cpu_free_pct: Option<u64>,
     /// 0 to [`MAX_LOAD_PCT_LIMIT`]; 0 switches the load rule off (card C-854).
     pub max_load_pct: Option<u64>,
+    /// 0 to [`MAX_PROC_PCT_LIMIT`]; 0 switches the process rule off
+    /// (SPEC-20261217-check-tool-rules REQ-7).
+    pub max_proc_pct: Option<u64>,
     /// `"max": "auto"` was written: the slot count comes from the machine ([`auto_slots`]).
     /// Never read from the file under this name: [`read_limits_in`] sets it.
     #[serde(skip)]
@@ -1282,6 +1302,14 @@ fn read_limits_in(folder: &Path) -> Result<Option<LimitsFile>> {
             ));
         }
     }
+    if let Some(v) = value.get("max_proc_pct").filter(|v| !v.is_null()) {
+        if v.as_u64().is_none_or(|p| p > MAX_PROC_PCT_LIMIT) {
+            return Err(format!(
+                "{}: max_proc_pct must be a whole number from 0 to {MAX_PROC_PCT_LIMIT} (0 switches the rule off), not {v}",
+                path.display()
+            ));
+        }
+    }
     // Read from the value before serde sees it, so the refusal names the key: a negative
     // number, a text or a fraction would otherwise only say "expected u64".
     // `null` means the key is not set, as for every other key.
@@ -1328,6 +1356,10 @@ pub fn effective(
         .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
     // The load rule, likewise the file's alone: its own value, else on for an `auto` machine.
     let max_load_pct = file.map_or(DEFAULT_LIMITS.max_load_pct, LimitsFile::load_pct);
+    // The process rule, likewise the file's alone: no caller flag turns it on or off.
+    let max_proc_pct = file
+        .and_then(|f| f.max_proc_pct)
+        .unwrap_or(DEFAULT_LIMITS.max_proc_pct);
     let source = if file.is_some() {
         LIMITS_FILE
     } else {
@@ -1383,6 +1415,7 @@ pub fn effective(
             min_mem_free_pct,
             min_cpu_free_pct,
             max_load_pct,
+            max_proc_pct,
             // The machine's own count, whatever range the caller narrowed itself to.
             machine_max: base_max,
         },
@@ -1420,12 +1453,19 @@ pub struct Memory {
     pub free_pct: Option<u64>,
 }
 
-/// What the limits are judged on: free bytes, swap percent, and the memory readings of a
-/// machine that has them (`None` on Linux, which is judged on swap).
+/// What the limits are judged on: free bytes, swap percent, the memory readings of a machine
+/// that has them (`None` on Linux, which is judged on swap) and the calling user's process
+/// count and limit (SPEC-20261217-check-tool-rules REQ-5; `None` where the system gives none).
 struct Machine {
     free: Option<u64>,
     swap: Option<u64>,
     memory: Option<Memory>,
+    /// The calling user's live process count (`procs`), or `None` where the system gives none.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    procs: Option<u64>,
+    /// The calling user's process limit (`proc_limit`), or `None` likewise.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    proc_limit: Option<u64>,
     /// The injected CPU free percentage (`cpu_free_pct`); never set from the real machine, whose
     /// CPU is read by [`CpuGauge`] over two readings.
     #[cfg_attr(not(unix), allow(dead_code))]
@@ -1490,6 +1530,8 @@ fn parse_machine(text: &str) -> Machine {
         free: None,
         swap: None,
         memory: None,
+        procs: None,
+        proc_limit: None,
         cpu_free_pct: None,
         cpu_cores: None,
         mem_gb: None,
@@ -1513,6 +1555,8 @@ fn parse_machine(text: &str) -> Machine {
             }
             Some(("cpu_free_pct", v)) => m.cpu_free_pct = v.parse().ok(),
             Some(("cpu_cores", v)) => m.cpu_cores = v.parse().ok(),
+            Some(("procs", v)) => m.procs = v.parse().ok(),
+            Some(("proc_limit", v)) => m.proc_limit = v.parse().ok(),
             Some(("mem_gb", v)) => m.mem_gb = v.parse().ok(),
             Some(("load1", v)) => m.load1 = v.parse().ok(),
             Some(("long_wait_secs", v)) => m.long_wait_secs = v.parse().ok(),
@@ -1533,10 +1577,13 @@ fn measured(folder: &Path) -> Machine {
     if let Some(m) = injected_machine() {
         return m;
     }
+    let procs = sys::procs();
     Machine {
         free: sys::free_bytes(folder),
         swap: sys::swap_pct(),
         memory: sys::memory(),
+        procs: procs.map(|(p, _)| p),
+        proc_limit: procs.map(|(_, l)| l),
         cpu_free_pct: None,
         cpu_cores: None,
         mem_gb: None,
@@ -1547,6 +1594,59 @@ fn measured(folder: &Path) -> Machine {
         priority: None,
         rank_from_ledger: false,
         age_cap_secs: None,
+    }
+}
+
+/// SPEC-20261217-check-tool-rules: the injected `procs` and `proc_limit` keys reach the machine
+/// the refusal rule reads.
+#[cfg(any(debug_assertions, test))]
+#[test]
+fn injected_process_keys_reach_the_machine() {
+    let m = parse_machine("free_gb=100,procs=391,proc_limit=400");
+    assert_eq!(m.procs, Some(391));
+    assert_eq!(m.proc_limit, Some(400));
+    let m = parse_machine("free_gb=100");
+    assert_eq!(m.procs, None);
+    assert_eq!(m.proc_limit, None);
+}
+
+/// SPEC-20261217-check-tool-rules REQ-5, REQ-6: the readings behind [`sys::procs`] are the
+/// calling user's live process count and the user's process limit. On macOS the count is
+/// cross-checked against the process table `ps` lists for the same user, which pins the entry
+/// size the answer's length is divided by; on an OS without the readings the answer is `None`,
+/// which keeps the rule off there (REQ-6).
+#[test]
+fn the_process_readings_match_the_process_table() {
+    #[cfg(target_os = "macos")]
+    {
+        let (procs, limit) = sys::procs().expect("macOS gives the process readings");
+        assert!(procs > 0, "no processes counted for this user: {procs}");
+        assert!(
+            limit >= procs,
+            "the limit {limit} is under the count {procs}"
+        );
+        let out = std::process::Command::new("ps")
+            .args(["-U", &unsafe { libc::getuid() }.to_string(), "-o", "pid="])
+            .output()
+            .expect("ps runs");
+        assert!(out.status.success(), "ps failed");
+        let listed = String::from_utf8_lossy(&out.stdout).lines().count();
+        // The two reads are milliseconds apart, so the sets differ by a process or two at
+        // most; a wrong entry size would bend the count by more than the window.
+        let close = (procs as i64 - listed as i64).abs() <= 3
+            && (procs as f64 / listed.max(1) as f64 - 1.0).abs() < 0.01;
+        assert!(
+            close,
+            "the count {procs} does not match the process table's {listed} for this user"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            sys::procs(),
+            None,
+            "an OS without readings answers None, keeping the rule off (REQ-6)"
+        );
     }
 }
 
@@ -1709,11 +1809,18 @@ impl CpuGauge {
 /// Why a heavy run must not start now, or `None`. A value the system does not give is not a
 /// reason to refuse (it is shown as `unknown` elsewhere). A machine with memory readings
 /// (macOS) is judged on them and its swap is only shown; one without them (Linux) on swap.
+/// The user's process headroom (`max_proc_pct`, SPEC-20261217-check-tool-rules REQ-5..REQ-7)
+/// joins the same refusal frame when the file names the key and the system gives the readings.
 pub fn over_limits(folder: &Path, limits: Limits) -> Option<String> {
     // The CPU readings are not part of these limits: low CPU is a wait ([`sys::hold`]), not a
     // refusal.
     let Machine {
-        free, swap, memory, ..
+        free,
+        swap,
+        memory,
+        procs,
+        proc_limit,
+        ..
     } = measured(folder);
     let mut why = Vec::new();
     if let Some(b) = free {
@@ -1752,6 +1859,20 @@ pub fn over_limits(folder: &Path, limits: Limits) -> Option<String> {
                 if p > limits.max_swap_pct {
                     why.push(format!("swap use {p}% is above {}%", limits.max_swap_pct));
                 }
+            }
+        }
+    }
+    // The user's process headroom: a slot that would start at or over the `max_proc_pct` share
+    // of the user's process limit refuses with the measured count and the limit named. The key
+    // absent (REQ-7) and the readings missing (REQ-6) both keep the rule off.
+    if limits.max_proc_pct > 0 {
+        if let (Some(p), Some(l)) = (procs, proc_limit) {
+            let bar = l.saturating_mul(limits.max_proc_pct) / 100;
+            if p >= bar {
+                why.push(format!(
+                    "user processes {p} of the limit {l} reach the max_proc_pct {}% line of {bar}",
+                    limits.max_proc_pct
+                ));
             }
         }
     }
@@ -2284,6 +2405,86 @@ mod sys {
         } else {
             total.saturating_sub(free).saturating_mul(100) / total
         })
+    }
+
+    /// The calling user's live process count and the user's process limit, no child process
+    /// (SPEC-20261217-check-tool-rules REQ-5, REQ-6): the limit `kern.maxprocperuid` by
+    /// `sysctlbyname` (the pattern [`sys::memory`] uses) and the count through `sysctl` with the
+    /// `KERN_PROC_RUID` filter — the kernel accounts the per-user limit on the real uid, and the
+    /// answer is a whole number of fixed-size entries, so the length alone counts them and no
+    /// struct layout is read. `None` on an OS without the readings, whose rule then stays off.
+    #[cfg(target_os = "macos")]
+    pub fn procs() -> Option<(u64, u64)> {
+        /// One `kern.proc` entry (`struct kinfo_proc`, darwin 64-bit) in bytes; the guard test
+        /// `the_process_readings_match_the_process_table` pins it against the process table.
+        const KINFO_PROC_SIZE: libc::size_t = 648;
+        fn int_by_name(name: &std::ffi::CStr) -> Option<libc::c_int> {
+            let mut v: libc::c_int = 0;
+            let mut len = std::mem::size_of::<libc::c_int>();
+            // SAFETY: sysctlbyname writes at most `len` bytes into the int it is given.
+            let rc = unsafe {
+                libc::sysctlbyname(
+                    name.as_ptr(),
+                    (&mut v as *mut libc::c_int).cast(),
+                    &mut len,
+                    std::ptr::null_mut(),
+                    0,
+                )
+            };
+            (rc == 0 && len == std::mem::size_of::<libc::c_int>()).then_some(v)
+        }
+        let limit = u64::try_from(int_by_name(c"kern.maxprocperuid")?).ok()?;
+        // The user's entries of the kernel process list: sized by the first call, read into a
+        // buffer, counted by length. The list can grow between the calls, so a second, wider
+        // read is tried once.
+        let uid = unsafe { libc::getuid() };
+        // The name argument of `sysctl` is `*mut c_int` on this OS, so the mib goes through a
+        // mutable binding; the kernel only reads it.
+        let mut mib = [
+            libc::CTL_KERN,
+            libc::KERN_PROC,
+            libc::KERN_PROC_RUID,
+            uid as libc::c_int,
+        ];
+        let mut len: libc::size_t = 0;
+        // SAFETY: the first call only asks for the size the list needs.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as u32,
+                std::ptr::null_mut(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 || len == 0 || len % KINFO_PROC_SIZE != 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; len];
+        // SAFETY: sysctl writes at most `len` bytes into the buffer it is given.
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as u32,
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc == 0 && len % KINFO_PROC_SIZE == 0 {
+            Some((u64::try_from(len / KINFO_PROC_SIZE).ok()?, limit))
+        } else {
+            None
+        }
+    }
+
+    /// An OS whose readings the rule does not read today keeps it off (REQ-6); a Linux count
+    /// and limit can be added behind this door when a card asks for them.
+    #[cfg(not(target_os = "macos"))]
+    pub fn procs() -> Option<(u64, u64)> {
+        None
     }
 
     fn busy(name: &str, why: &str, cwd: &Path) -> u8 {

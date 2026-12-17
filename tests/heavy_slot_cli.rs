@@ -1371,6 +1371,122 @@ fn a_machine_over_the_limits_starts_nothing() {
     }
 }
 
+/// SPEC-20261217-check-tool-rules REQ-5..REQ-7: while the user's live process count reaches
+/// `limit * max_proc_pct / 100` of the user's process limit a slot refuses like the disk rule,
+/// naming the measured count and the limit; under the line, without the key, and without the
+/// readings the run starts.
+#[test]
+fn a_machine_at_the_process_limit_starts_nothing_with_the_key() {
+    let m = tempfile::tempdir().unwrap();
+    let ran = m.path().join("ran");
+    let touch = format!("touch '{}'", ran.display());
+    for (machine, file, starts, says) in [
+        (
+            "free_gb=1000,swap_pct=0,procs=390,proc_limit=400",
+            Some(r#"{"max_proc_pct":90}"#),
+            false,
+            "user processes 390 of the limit 400",
+        ),
+        (
+            // 90% of 400 is 360: exactly at the line refuses (REQ-5 says "reaches").
+            "free_gb=1000,swap_pct=0,procs=360,proc_limit=400",
+            Some(r#"{"max_proc_pct":90}"#),
+            false,
+            "reach the max_proc_pct 90% line of 360",
+        ),
+        (
+            // One under the line starts.
+            "free_gb=1000,swap_pct=0,procs=359,proc_limit=400",
+            Some(r#"{"max_proc_pct":90}"#),
+            true,
+            "",
+        ),
+        (
+            // The key absent keeps the rule off (REQ-7).
+            "free_gb=1000,swap_pct=0,procs=399,proc_limit=400",
+            None,
+            true,
+            "",
+        ),
+        (
+            // A machine that gives no readings keeps the rule off (REQ-6).
+            "free_gb=1000,swap_pct=0",
+            Some(r#"{"max_proc_pct":90}"#),
+            true,
+            "",
+        ),
+    ] {
+        let _ = fs::remove_file(&ran);
+        let d = tempfile::tempdir().unwrap();
+        let slots = d.path().join("slots");
+        if let Some(body) = file {
+            fs::create_dir_all(&slots).unwrap();
+            fs::write(slots.join("limits.json"), body).unwrap();
+        }
+        let mut c = Command::new(EXE);
+        c.env("MOAI_TEST_MACHINE", machine)
+            .args([
+                "heavy-slot-acquire",
+                "--max",
+                "1",
+                "--name",
+                "lane-l",
+                "--dir",
+            ])
+            .arg(&slots)
+            .args(["--", "sh", "-c", &touch]);
+        let out = run(c);
+        if starts {
+            assert_eq!(out.status.code(), Some(0), "{machine}: {}", text(&out));
+            assert!(ran.exists(), "{machine}");
+        } else {
+            assert_eq!(out.status.code(), Some(75), "{machine}: {}", text(&out));
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(err.contains(says), "{machine}: {err}");
+            assert!(err.contains("lane-l not started"), "{machine}: {err}");
+            assert!(!ran.exists(), "{machine}: ran anyway");
+            // The folder may hold the limits file itself; the refusal must have taken no
+            // slot and created no waiting folder.
+            assert!(
+                !slots.join("slot-1").exists() && !slots.join("waiting").exists(),
+                "{machine}: slot folder used"
+            );
+        }
+    }
+}
+
+/// SPEC-20261217-check-tool-rules REQ-7: a `max_proc_pct` that is not a whole number from 0 to
+/// 100 is refused before anything runs, like the other keys, and the refusal names the key.
+#[test]
+fn a_bad_max_proc_pct_refuses_the_settings() {
+    for body in [
+        r#"{"max_proc_pct":101}"#,
+        r#"{"max_proc_pct":-5}"#,
+        r#"{"max_proc_pct":"high"}"#,
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let slots = d.path().join("slots");
+        fs::create_dir_all(&slots).unwrap();
+        fs::write(slots.join("limits.json"), body).unwrap();
+        let mut c = Command::new(EXE);
+        c.env("MOAI_TEST_MACHINE", "free_gb=1000")
+            .args([
+                "heavy-slot-acquire",
+                "--max",
+                "1",
+                "--name",
+                "lane-l",
+                "--dir",
+            ])
+            .arg(&slots)
+            .args(["--", "true"]);
+        let out = run(c);
+        assert_eq!(out.status.code(), Some(125), "{body}: {}", text(&out));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("max_proc_pct"), "{body}: {err}");
+    }
+}
+
 /// SPEC-20261121-moai-name slice 3: the machine seam is `MOAI_TEST_MACHINE`; the earlier name
 /// (the same words with `CLI_` in front of `TEST_`) is read nowhere. A starved machine given
 /// under the new name refuses the run and the refusal shows the number; the same value given
