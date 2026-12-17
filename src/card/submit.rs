@@ -350,7 +350,11 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
     };
 
     // ---- 6. the READY note, then the hand-in -------------------------------------------------
+    // SPEC-20261217-release-rehearsal REQ-15: a head that changes a path of the release set
+    // carries the rehearsal run of this head, or a gap line (observe mode: recorded, never refused).
+    let rehearsal = rehearsal_lines(&worktree, &name, req.generation, &head, &changed);
     let text = ready_text(&NoteParts {
+        rehearsal: &rehearsal,
         card: &name,
         head: &head,
         base: &base,
@@ -1016,6 +1020,86 @@ struct NoteParts<'a> {
     /// The lines the range changes and the cap they are worded against (`size_cap`).
     size: &'a Result<u64>,
     size_cap: u32,
+    /// The `rehearsal:` line, or its gap line, of a head that changes a release-set path; empty
+    /// for any other head.
+    rehearsal: &'a [String],
+}
+
+/// Whether `path` belongs to the release set (SPEC-20261217-release-rehearsal REQ-15): the
+/// release workflows, the check call, the land gate files, the installers, the toolchain pin and
+/// the HeadVer head.
+pub(crate) fn is_release_set_path(path: &str) -> bool {
+    if let Some(file) = path.strip_prefix(".github/workflows/") {
+        return !file.contains('/')
+            && file.ends_with(".yml")
+            && (file.starts_with("release")
+                || file.starts_with("land-gate")
+                || file == "candidate-target.yml");
+    }
+    path.starts_with("install/") || path == "rust-toolchain.toml" || path == "HEADVER"
+}
+
+/// The `rehearsal:` line a head's receipt folder holds: `rehearsal run=<id> head=<40hex> ...
+/// result=<PASS|FAIL>` read from `target/rehearsal-<head12>/summary.txt` becomes `rehearsal: <run
+/// id> head=<40hex> <result>`. `None` when the folder holds no line of this head.
+fn rehearsal_evidence(worktree: &Path, head: &str) -> Option<String> {
+    let path = worktree
+        .join("target")
+        .join(format!("rehearsal-{}", short(head)))
+        .join("summary.txt");
+    let text = fs::read_to_string(path).ok()?;
+    let words: Vec<&str> = text.trim().split(' ').collect();
+    if words.first() != Some(&"rehearsal") {
+        return None;
+    }
+    let field = |key: &str| {
+        words
+            .iter()
+            .find_map(|w| w.strip_prefix(key))
+            .map(str::to_string)
+    };
+    let run = field("run=")?;
+    let named = field("head=")?;
+    let result = field("result=")?;
+    (named == head && run.chars().all(|c| c.is_ascii_digit()) && !run.is_empty())
+        .then(|| format!("rehearsal: {run} head={named} {result}"))
+}
+
+/// The READY lines of REQ-15: none when the range changes no release-set path; the `rehearsal:`
+/// line when the receipt folder holds this head's run; else one gap line that names the changed
+/// paths and the command. Observe mode: the gap is recorded and nothing is refused until a
+/// recorded decision switches it to `enforce`.
+fn rehearsal_lines(
+    worktree: &Path,
+    card: &str,
+    generation: i64,
+    head: &str,
+    changed: &[String],
+) -> Vec<String> {
+    let touched: Vec<&str> = changed
+        .iter()
+        .map(String::as_str)
+        .filter(|p| is_release_set_path(p))
+        .collect();
+    if touched.is_empty() {
+        return Vec::new();
+    }
+    if let Some(line) = rehearsal_evidence(worktree, head) {
+        return vec![line];
+    }
+    let shown: Vec<&str> = touched.iter().copied().take(5).collect();
+    let more = touched.len() - shown.len();
+    vec![format!(
+        "gap: rehearsal: none for head {head}; the range changes a release-set path ({}{}); run \
+         `moai card ci-check {card} --generation {generation} --rehearsal` (observe mode: \
+         recorded, not refused)",
+        shown.join(", "),
+        if more > 0 {
+            format!(", +{more} more")
+        } else {
+            String::new()
+        }
+    )]
 }
 
 /// The READY note. The first line is the submission marker the receipt gate reads; the last is
@@ -1096,6 +1180,10 @@ fn ready_text(p: &NoteParts<'_>) -> String {
         out.push_str(m);
         out.push('\n');
     }
+    for line in p.rehearsal {
+        out.push_str(line);
+        out.push('\n');
+    }
     out.push_str("leftovers: none\n");
     out
 }
@@ -1144,6 +1232,121 @@ mod tests {
             kept: &[],
             size,
             size_cap: cap,
+            rehearsal: &[],
+        }
+    }
+
+    const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// SPEC-20261217-release-rehearsal REQ-15: the paths of the release set, and no others.
+    #[test]
+    fn card_rehearsal_ready_gap_release_set_paths() {
+        for path in [
+            ".github/workflows/release.yml",
+            ".github/workflows/release-build.yml",
+            ".github/workflows/release-rehearsal.yml",
+            ".github/workflows/candidate-target.yml",
+            ".github/workflows/land-gate.yml",
+            ".github/workflows/land-gate-linux.yml",
+            "install/install.sh",
+            "install/install.ps1",
+            "rust-toolchain.toml",
+            "HEADVER",
+        ] {
+            assert!(is_release_set_path(path), "{path}");
+        }
+        for path in [
+            ".github/workflows/candidate.yml",
+            ".github/workflows/cache-warm.yml",
+            ".github/workflows/nested/release.yml",
+            "src/card/submit.rs",
+            "docs/rust-toolchain.toml",
+            "tests/HEADVER",
+            "installer/x.sh",
+            "README.md",
+        ] {
+            assert!(!is_release_set_path(path), "{path}");
+        }
+    }
+
+    /// REQ-15: a head with no release-set path gets no line; one that changes such a path and
+    /// holds no run of this head gets one gap line that names the path and the command, and the
+    /// head is not refused (the function answers lines, never an error).
+    #[test]
+    fn card_rehearsal_ready_gap_names_the_missing_line_in_observe_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = vec!["src/card/submit.rs".to_string()];
+        assert!(rehearsal_lines(dir.path(), "C-1", 1, HEAD, &other).is_empty());
+        let changed = vec![
+            "src/card/submit.rs".to_string(),
+            ".github/workflows/release.yml".to_string(),
+        ];
+        let lines = rehearsal_lines(dir.path(), "C-1", 1, HEAD, &changed);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("gap: rehearsal: none for head "),
+            "{lines:?}"
+        );
+        assert!(
+            lines[0].contains(".github/workflows/release.yml"),
+            "{lines:?}"
+        );
+        assert!(!lines[0].contains("src/card/submit.rs"), "{lines:?}");
+        assert!(
+            lines[0].contains("moai card ci-check C-1 --generation 1 --rehearsal"),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("not refused"), "{lines:?}");
+        // The note carries the line before `leftovers:`.
+        let size = Ok(1);
+        let mut p = parts(&size, 300);
+        p.rehearsal = &lines;
+        let text = ready_text(&p);
+        assert!(
+            text.contains(&format!("{}\nleftovers: none\n", lines[0])),
+            "{text}"
+        );
+    }
+
+    /// REQ-15: the run of this head, read from the receipt folder, is the `rehearsal:` line; a
+    /// line of another head, a cut line and a non-number run id are no evidence.
+    #[test]
+    fn card_rehearsal_ready_gap_takes_the_run_of_this_head_as_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir
+            .path()
+            .join("target")
+            .join(format!("rehearsal-{}", &HEAD[..12]));
+        fs::create_dir_all(&folder).unwrap();
+        let changed = vec!["HEADVER".to_string()];
+        let write =
+            |text: &str| fs::write(folder.join("summary.txt"), format!("{text}\n")).unwrap();
+        write(&format!(
+            "rehearsal run=7700 head={HEAD} conclusion=success result=PASS problems=none"
+        ));
+        assert_eq!(
+            rehearsal_lines(dir.path(), "C-1", 1, HEAD, &changed),
+            vec![format!("rehearsal: 7700 head={HEAD} PASS")]
+        );
+        write(&format!(
+            "rehearsal run=7701 head={HEAD} conclusion=failure result=FAIL problems=x"
+        ));
+        assert_eq!(
+            rehearsal_lines(dir.path(), "C-1", 1, HEAD, &changed),
+            vec![format!("rehearsal: 7701 head={HEAD} FAIL")]
+        );
+        for bad in [
+            format!(
+                "rehearsal run=7700 head={} conclusion=success result=PASS",
+                "f".repeat(40)
+            ),
+            format!("rehearsal run=abc head={HEAD} conclusion=success result=PASS"),
+            format!("rehearsal run=7700 head={HEAD} conclusion=success"),
+            "check-affected base=a head=b result=PASS".to_string(),
+        ] {
+            write(&bad);
+            let lines = rehearsal_lines(dir.path(), "C-1", 1, HEAD, &changed);
+            assert!(lines[0].starts_with("gap: rehearsal:"), "{bad}: {lines:?}");
         }
     }
 

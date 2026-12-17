@@ -223,7 +223,12 @@ pub(crate) fn world(workflow: bool, remote: Remote) -> World {
 }
 
 impl World {
-    pub(crate) fn run(&self, session: Option<&str>, extra: &[(&str, &str)], args: &[&str]) -> Output {
+    pub(crate) fn run(
+        &self,
+        session: Option<&str>,
+        extra: &[(&str, &str)],
+        args: &[&str],
+    ) -> Output {
         let mut cmd = self.home.command(args);
         cmd.current_dir(&self.project);
         if let Some(id) = session {
