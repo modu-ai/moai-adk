@@ -725,12 +725,24 @@ function Main {
     if (-not $IsWin) { & chmod 755 $newBin }
 
     # Ask the downloaded binary where its state lives and what `moai` on PATH is (read only).
-    # moai reads HOME; Windows often has only USERPROFILE.
+    # moai reads HOME; Windows often has only USERPROFILE. The failure output is captured, not
+    # discarded (SPEC-20261217-linux-glibc-baseline REQ-7): when the binary cannot run, the
+    # loader's or kernel's own lines are shown beside the message.
     if (-not $env:HOME -and $env:USERPROFILE) { $env:HOME = $env:USERPROFILE }
+    $inspectErr = Join-Path ([System.IO.Path]::GetTempPath()) ("moai-inspect-" + [guid]::NewGuid().ToString("N") + ".err")
     try {
-        $inspect = (& $newBin install-inspect 2>$null | Out-String) | ConvertFrom-Json
+        $inspect = (& $newBin install-inspect 2>$inspectErr | Out-String) | ConvertFrom-Json
     }
-    catch { Fail "The downloaded moai does not run on this machine" }
+    catch {
+        $detail = if (Test-Path -LiteralPath $inspectErr) { ((Get-Content -LiteralPath $inspectErr -TotalCount 5) -join "`n") } else { "" }
+        if ($detail) {
+            Fail ("The downloaded moai does not run on this machine:`n" + $detail)
+        }
+        Fail "The downloaded moai does not run on this machine"
+    }
+    finally {
+        if (Test-Path -LiteralPath $inspectErr) { Remove-Item -LiteralPath $inspectErr -ErrorAction SilentlyContinue }
+    }
     $stateHome = [string]$inspect.result.home_state_root
     if (-not $stateHome -or -not [System.IO.Path]::IsPathRooted($stateHome)) {
         Fail "The downloaded moai did not name an absolute state folder: nothing is installed"

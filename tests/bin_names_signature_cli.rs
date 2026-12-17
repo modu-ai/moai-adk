@@ -129,6 +129,7 @@ fn run_release_check(first_of_cli: &str, first_of_moai: &str) -> (bool, String, 
         .env("TAG", format!("moai-adk-v{VERSION}"))
         .env("TARGET", "linux-x86_64")
         .env("EXE", "moai")
+        .env("BIN_DIR", "release")
         .env("SHA", "0".repeat(40))
         .env("PRERELEASE", "false")
         .env("GITHUB_STEP_SUMMARY", &summary)

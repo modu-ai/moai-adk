@@ -62,10 +62,14 @@ print_error() { printf '%s[ERROR]%s %s\n' "$RED" "$NC" "$1" >&2; }
 TMP_DIR=""
 STAGE_DIR=""
 PART_TMP=""
+# The captured stderr of the inspect invocation (SPEC-20261217-linux-glibc-baseline): the
+# loader's or kernel's own failure lines, shown beside the message when the binary cannot run.
+INSPECT_ERR=""
 cleanup() {
     if [ -n "$PART_TMP" ] && [ -d "$PART_TMP" ]; then rm -rf "$PART_TMP"; fi
     if [ -n "$STAGE_DIR" ] && [ -d "$STAGE_DIR" ]; then rm -rf "$STAGE_DIR"; fi
     if [ -n "$TMP_DIR" ] && [ -d "$TMP_DIR" ]; then rm -rf "$TMP_DIR"; fi
+    if [ -n "$INSPECT_ERR" ] && [ -f "$INSPECT_ERR" ]; then rm -f "$INSPECT_ERR"; fi
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -408,7 +412,17 @@ add_parts() {
 # input, and a child that read it would eat the part not yet run. Answers are read by `ask_line`,
 # from standard input or /dev/tty, never by a child.
 inspect() {
-    out=$("$NEW_BIN" install-inspect </dev/null 2>/dev/null) || die "The downloaded moai does not run on this machine"
+    # The failure output is captured, not discarded (SPEC-20261217-linux-glibc-baseline REQ-5):
+    # when the downloaded binary cannot run, the loader's or kernel's own lines are the real
+    # cause and they are shown beside the message. Standard input stays /dev/null
+    # (SPEC-20261118-installer-stdin-null).
+    INSPECT_ERR=$(mktemp "${TMPDIR:-/tmp}/moai-inspect.XXXXXXXX")
+    out=$("$NEW_BIN" install-inspect </dev/null 2>"$INSPECT_ERR") || {
+        die "The downloaded moai does not run on this machine:
+$(head -n 5 "$INSPECT_ERR")"
+    }
+    rm -f "$INSPECT_ERR"
+    INSPECT_ERR=""
     STATE_HOME=$(printf '%s' "$out" | sed -n 's/.*"home_state_root":"\([^"\\]*\)".*/\1/p')
     case "$STATE_HOME" in
         /*) ;;
