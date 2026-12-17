@@ -109,4 +109,10 @@ later.md 정리(결정 298·301, 백업 줄 240·242·243·267·280)의 다섯 �
 
 ## Result
 
-아직 없음. 승인·구현 뒤 채워요.
+구현은 martha가 시작하고 elisha가 이어서 끝냈어요. 읽은 결과예요.
+
+- AC-1~5: 각 verify 명령을 적힌 그대로 돌려 모두 통과했어요 (`card_finish_leader_gate_cli` 6, `statusline_renews_a_live_leader_lease` 1, `card_assign_auditor_resolution_cli` 4, `continue_resumes_an_ended_session_across_worktrees` 1, `card_check_scope_refusal_names_the_cover` 3).
+- 리더 게이트(REQ-1)가 생기면서 `card finish --by leader`를 부르던 기존 테스트 네 파일(`worktree_landing_remove`, `card_cleanup_outbox_cli`, `reservation_repair_cli`, `gate_finish_verdict_cli`)은 홀더 세션을 리더로 먼저 등록하는 픽스처로 바꿨어요. 네 파일 100개 통과(card_cleanup_outbox_cli 33, gate_finish_verdict_cli 7, reservation_repair_cli 8, worktree_landing_remove 52).
+- 상태 줄 갱신(D-2)은 처음에 `identity_in`으로 등록부 폴더를 찾아 렌더당 git 프로세스를 하나 더 띄웠어요. `.git`과 `commondir` 파일을 직접 읽는 길(`renew_leader_lease_without_git`)로 바꿔 렌더당 git 한도 테스트(`statusline_cards`, 44개)가 통과해요. `card land-batch`가 쓰는 `renew_leader_lease`의 동작은 그대로예요.
+- 규칙 바뀜(규칙 17): SPEC-20261122-statusline-where REQ-8은 "상태 줄은 레인 등록부를 읽지 않아요"였어요. 이 SPEC의 REQ-4와 D-2가 그것을 "세션 id가 맞는 리더 항목의 리스 연장 한 가지만 읽어요"로 바꿔요. 이름도 태그도 만들지 않아서 첫 줄에 태그가 없다는 REQ-8의 목적은 그대로예요. 사용자 선택(C-1062 노트 15624에 대한 리더 전달)에 따라 `tests/statusline_tag_order.rs` 핀의 금지 단어에서 `lane_registry` 하나만 뺐고 `session_name`·`is_leader`·`tag_text`는 그대로예요.
+- AC-6(`moai card ci-check`)과 Windows 실행은 not_run이에요. 카드 체크(`check affected --card`)의 결과는 READY 노트에 인용해요.
