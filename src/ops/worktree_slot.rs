@@ -29,8 +29,12 @@ pub struct Args {
 #[derive(clap::Subcommand)]
 enum Action {
     /// The slots, their state and the caps; writes nothing.
+    ///
+    /// Examples:{n}  moai worktree-slot plan
     Plan,
     /// Add a missing slot detached at a commit and warm it from the seed.
+    ///
+    /// Examples:{n}  moai worktree-slot ensure lane-01 --at <commit>
     Ensure {
         /// `lane-01` to `lane-10`, `audit-1` to `audit-3` or `seed`.
         slot: String,

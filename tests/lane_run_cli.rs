@@ -745,12 +745,13 @@ fn run_example<'a>(p: &Project, line: &'a str) -> &'a str {
 #[test]
 fn help_of_goal_shows_an_example_that_runs() {
     let text = help(Some("goal"));
-    let examples: Vec<&str> = text
+    let examples: Vec<String> = text
         .lines()
-        .filter_map(|l| l.trim().strip_prefix("Example: "))
+        .filter_map(|l| l.trim().strip_prefix("moai lane-run "))
+        .map(|rest| format!("moai lane-run {rest}"))
         .collect();
     assert_eq!(examples, ["moai lane-run goal --card <card>"], "{text}");
-    assert_eq!(run_example(&project(), examples[0]), "goal");
+    assert_eq!(run_example(&project(), &examples[0]), "goal");
 }
 
 // ---- goal_ (AC-6: REQ-10)

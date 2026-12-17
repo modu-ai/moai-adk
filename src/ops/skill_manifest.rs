@@ -29,6 +29,8 @@ enum Action {
     ///
     /// Reads only: the package files, the manifest and, in a merge, the git index. `result` is
     /// `PASS` or `FAIL` with the entries to be `dropped`; `FAIL` exits 1.
+    ///
+    /// Examples:{n}  moai skill-manifest check
     Check {
         /// The repository root (default: the current folder).
         #[arg(long, default_value = ".")]
@@ -38,6 +40,8 @@ enum Action {
     ///
     /// Writes files: the manifest only, replaced in one rename that keeps its mode, and only
     /// when its text changes (`written`).
+    ///
+    /// Examples:{n}  moai skill-manifest write
     Write {
         /// The repository root (default: the current folder).
         #[arg(long, default_value = ".")]
