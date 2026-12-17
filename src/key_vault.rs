@@ -1587,6 +1587,9 @@ fn take_turn_lock_with(
     let deadline =
         std::time::Instant::now() + std::time::Duration::from_millis(TURN_LOCK_WINDOW_MS);
     let mut stale_removed = false;
+    let repro_started = std::time::Instant::now();
+    let mut repro_files_seen = 0u32;
+    let mut repro_last: Option<std::time::SystemTime> = None;
     loop {
         // The reason of the last create, said if the window has ended.
         let why = match create(&path) {
@@ -1611,7 +1614,20 @@ fn take_turn_lock_with(
             // On unix a link or a folder in the lock's place answers `AlreadyExists` instead.
             Err(e) => return Err(busy(&cannot_be_taken(&e))),
         };
+        // REPRO(C-1127, temporary, never in the final head): what the refused launch saw.
+        let repro_stamp = fs::symlink_metadata(&path)
+            .ok()
+            .and_then(|m| m.created().or_else(|_| m.modified()).ok());
+        if repro_stamp != repro_last {
+            repro_files_seen += 1;
+            repro_last = repro_stamp;
+        }
         if std::time::Instant::now() >= deadline {
+            eprintln!(
+                "REPRO refused: waited_ms={} files_seen={} why={why}",
+                repro_started.elapsed().as_millis(),
+                repro_files_seen
+            );
             return Err(busy(&why));
         }
         std::thread::sleep(std::time::Duration::from_millis(TURN_LOCK_RETRY_MS));
@@ -1678,7 +1694,14 @@ pub fn advance_turn(
     })();
     // The lock is held only while the record is written: a failed write must not hold the
     // next launch back for the stale window.
-    let _ = fs::remove_file(turn_lock_path(home, folder));
+    // REPRO(C-1127, temporary, never in the final head): a refused removal is shown, not ignored.
+    if let Err(e) = fs::remove_file(turn_lock_path(home, folder)) {
+        eprintln!(
+            "REPRO remove failed: kind={:?} os_error={:?}",
+            e.kind(),
+            e.raw_os_error()
+        );
+    }
     picked
 }
 
@@ -2948,6 +2971,42 @@ mod tests {
                 "round {round}: a lock is left"
             );
         }
+    }
+
+    /// REPRO(C-1127, temporary, never in the final head): the contention test widened to 16
+    /// launches and 100 rounds. It counts the refusals and prints each reason, then fails when
+    /// there is one, so a Windows run shows how often and why.
+    #[test]
+    fn repro_wide_contention_counts_refusals() {
+        const LAUNCHES: usize = 16;
+        let (dir, folder) = bundle_home();
+        let home = dir.path();
+        let mut refusals = 0usize;
+        for round in 0..100 {
+            let start = std::sync::Barrier::new(LAUNCHES);
+            let results: Vec<_> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..LAUNCHES)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            advance_turn(home, &folder, &["alpha", "beta"])
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .collect()
+            });
+            for result in results {
+                if let Err(blocked) = result {
+                    refusals += 1;
+                    eprintln!("REPRO round {round}: refused: {blocked:?}");
+                }
+            }
+        }
+        eprintln!("REPRO total refusals={refusals} of {}", LAUNCHES * 100);
+        assert_eq!(refusals, 0, "REPRO refusals={refusals}");
     }
 
     /// The create error a host gives for permission denied: `ERROR_ACCESS_DENIED` on Windows,
