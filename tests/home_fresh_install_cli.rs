@@ -410,6 +410,7 @@ fn an_update_preview_carries_the_line_only_for_foreign_entries() {
 /// and once with no `moai` on PATH at all. Temporary HOME folders only; the real HOME, the
 /// network and the host `moai` are never touched.
 mod install_path_first {
+    use crate::common::CleanEnv;
     use sha2::{Digest, Sha256};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -513,7 +514,7 @@ mod install_path_first {
         Command::new("sh")
             .arg(repo("install/install.sh"))
             .args(["--version", VERSION, "--yes", "--language", "en"])
-            .env_clear()
+            .clean_env()
             .env("HOME", home)
             .env("PATH", path_var)
             .env("TMPDIR", scratch)
