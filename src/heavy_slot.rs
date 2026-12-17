@@ -1966,64 +1966,259 @@ pub fn machine_line(folder: &Path) -> String {
 #[cfg(unix)]
 pub use sys::{acquire, hold, hold_ordered, status, Held};
 
+/// The one slot file of this platform: `slot-1` in the folder. `max` names no wider range
+/// here — one run at a time is the whole machine's answer (card C-1129).
 #[cfg(not(unix))]
-pub fn status(_folder: &Path) -> Result<Value> {
-    Err("heavy-slot needs flock, which this platform does not provide".into())
+use serde_json::json;
+#[cfg(not(unix))]
+use std::fs;
+#[cfg(not(unix))]
+use std::fs::File;
+#[cfg(not(unix))]
+use std::time::Instant;
+
+#[cfg(not(unix))]
+fn slot_path(folder: &Path) -> PathBuf {
+    folder.join("slot-1")
+}
+
+/// Whether someone holds the one slot now: an exclusive try-lock on a fresh open of it fails
+/// with `WouldBlock`. A file that cannot be opened is nobody holding it; the probe's own
+/// lock, when it lands, ends when the probe file drops.
+#[cfg(not(unix))]
+fn is_held(path: &Path) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+    else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// The slot the process that started this one holds, named in [`SLOT_FD_ENV`] as the slot
+/// file's path. The child takes no lock — the parent's lock holds the slot, and a second
+/// lock here would wait on it — it only answers that the file is this folder's one slot
+/// file and someone holds it now.
+#[cfg(not(unix))]
+fn inherited(folder: &Path) -> Option<Held> {
+    let value = std::env::var_os(SLOT_FD_ENV)?;
+    let named = PathBuf::from(value);
+    if named.file_name()?.to_str()? != "slot-1" {
+        return None;
+    }
+    let (theirs, ours) = (
+        fs::canonicalize(named.parent()?).ok()?,
+        fs::canonicalize(folder).ok()?,
+    );
+    if theirs != ours {
+        return None;
+    }
+    let path = slot_path(folder);
+    if !path.is_file() || !is_held(&path) {
+        return None;
+    }
+    Some(Held {
+        file: None,
+        path: Some(path),
+    })
+}
+
+/// Locks the one slot file for this process: created when missing, opened without
+/// truncating, locked with the standard [`File::try_lock`] — the same call the Unix side
+/// uses, and on Windows it is `LockFileEx`. `Ok(None)` is another process holding the slot;
+/// an error is a file the folder cannot give.
+#[cfg(not(unix))]
+fn try_take(folder: &Path) -> std::io::Result<Option<File>> {
+    fs::create_dir_all(folder)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(slot_path(folder))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// The pause between two try-locks of a caller that waits for the one slot.
+#[cfg(not(unix))]
+const WIN_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// The slot number this platform answers with: the one slot file.
+#[cfg(not(unix))]
+const WIN_SLOT: usize = 1;
+
+/// `moai heavy-slot-status` on this platform: the same JSON envelope the Unix side answers,
+/// with what this platform can read. A held slot names no holder process — there is no
+/// record and no process-table read here — so its `holders` is null with `holders_source`
+/// `unavailable`, which is "unknown", never "nobody". The load fields are null: this
+/// platform gives no load average, and no load rule runs.
+#[cfg(not(unix))]
+pub fn status(folder: &Path) -> Result<Value> {
+    let limits_read = read_limits_file(folder);
+    let (machine_max, min_cpu_free_pct, jobs_cap, reserved, project_cap, slots_reason) =
+        match &limits_read {
+            Ok(file) => {
+                let slots = file.as_ref().map_or(DEFAULT_MAX, |f| f.slots());
+                let min_cpu = file
+                    .as_ref()
+                    .and_then(|f| f.min_cpu_free_pct)
+                    .unwrap_or(DEFAULT_LIMITS.min_cpu_free_pct);
+                let reason = if file.as_ref().is_some_and(|f| f.max.is_some()) {
+                    format!("fixed: max {slots} in limits.json")
+                } else {
+                    format!("default: {slots}")
+                };
+                (
+                    Some(slots),
+                    Some(min_cpu),
+                    Some(build_jobs_cap(slots)),
+                    reserved_slot(slots),
+                    Some(project_cap(slots)),
+                    Some(reason),
+                )
+            }
+            Err(_) => (None, None, None, None, None, None),
+        };
+    let path = slot_path(folder);
+    let held_now = path.is_file() && is_held(&path);
+    let held = if held_now {
+        vec![json!({
+            "slot": WIN_SLOT,
+            "holders": Value::Null,
+            "holders_source": "unavailable",
+        })]
+    } else {
+        Vec::new()
+    };
+    Ok(json!({
+        "folder": folder.display().to_string(),
+        "heavy_runs": held.len(),
+        "held": held,
+        "warnings": [],
+        "refused": [],
+        "build_jobs_cap": jobs_cap,
+        "cpu_free_pct": Value::Null,
+        "cpu_cores": Value::Null,
+        "min_cpu_free_pct": min_cpu_free_pct,
+        "slots_auto": false,
+        "slots_reason": slots_reason,
+        "max_load_pct": Value::Null,
+        "load_1m": Value::Null,
+        "load_limit": Value::Null,
+        "allowed_now": machine_max,
+        "allowed_reason": machine_max.map_or(Value::Null, |_| json!("the slot count")),
+        "machine_max": machine_max,
+        "reserved_slot": reserved,
+        "project_cap": project_cap,
+        "stale_waiting": 0,
+        "waiting": [],
+        "machine": machine_line(folder),
+        "writes": false,
+    }))
 }
 
 /// Whether the variables name a CI service's own runner: GitHub Actions sets `GITHUB_ACTIONS` to
 /// `true`. A runner is a machine this one job has to itself, so on a platform with no flock
 /// there is nothing to queue behind and `hold_ordered` runs the caller with no slot (card
-/// C-1016: the Windows legs of `candidate-os.yml` ended at "flock is unavailable"). `get` is the
-/// environment lookup, so a test passes its own.
+/// C-1016: the Windows legs of `candidate-os.yml` ended at the flock-unavailable refusal).
+/// `get` is the environment lookup, so a test passes its own.
 pub fn ci_runner_in(get: impl Fn(&str) -> Option<String>) -> bool {
     get("GITHUB_ACTIONS").is_some_and(|v| v == "true")
 }
 
-/// A slot held on this platform: only the lock-less stand-in a CI runner gets (see
-/// [`ci_runner_in`]); no lock, no record, no queue.
+/// A slot held on this platform: the one slot file this process locked with the standard
+/// [`File::try_lock`], the slot the process that started this one holds (named in the
+/// environment, locked by nobody here), or the lock-less stand-in a CI runner gets (see
+/// [`ci_runner_in`]). The lock ends when the file is dropped.
 #[cfg(not(unix))]
 pub struct Held {
-    _no_lock: (),
+    /// The slot file this process locked; `None` for an inherited slot (the parent's lock
+    /// holds the slot) and for the CI stand-in.
+    file: Option<File>,
+    /// The slot file's path; `None` only for the CI stand-in.
+    path: Option<PathBuf>,
 }
 
 #[cfg(not(unix))]
 impl Held {
     pub fn slot(&self) -> usize {
-        0
+        self.path.is_some().then_some(WIN_SLOT).unwrap_or(0)
     }
     pub fn inherited(&self) -> bool {
-        false
+        self.file.is_none() && self.path.is_some()
+    }
+    /// How the caller got the slot: `acquired`, `inherited`, or `none` (the CI stand-in).
+    pub fn kind(&self) -> &'static str {
+        match (&self.file, &self.path) {
+            (Some(_), _) => "acquired",
+            (None, Some(_)) => "inherited",
+            (None, None) => "none",
+        }
     }
     pub fn cpu_waited_secs(&self) -> Option<u64> {
         None
     }
-    pub fn env_value(&self) -> std::ffi::OsString {
-        std::ffi::OsString::new()
+    /// The seconds this caller spent in a slot queue; always `None` here — this platform
+    /// keeps no queue (card C-1129: one run at a time, no run order).
+    pub fn slot_waited_secs(&self) -> Option<u64> {
+        None
+    }
+    pub fn is_short(&self) -> bool {
+        false
+    }
+    /// Whether a lock of this process holds the slot; an inherited slot is held by the
+    /// parent's.
+    pub fn has_descriptor(&self) -> bool {
+        self.file.is_some()
     }
     pub fn taken_line(&self, name: &str) -> String {
-        format!("heavy-slot: {name} holds no slot (a CI runner on a platform with no flock)")
+        match (&self.file, &self.path) {
+            (Some(_), _) => format!("heavy-slot: slot {WIN_SLOT} taken by {name}"),
+            (None, Some(_)) => {
+                format!("heavy-slot: {name} reuses slot {WIN_SLOT} it inherited")
+            }
+            (None, None) => {
+                format!(
+                    "heavy-slot: {name} holds no slot (a CI runner on a platform with no flock)"
+                )
+            }
+        }
+    }
+    /// The [`SLOT_FD_ENV`] value for a child: the slot file's path. A child takes no lock; it
+    /// answers only that someone holds the file ([`inherited`]).
+    pub fn env_value(&self) -> std::ffi::OsString {
+        self.path
+            .as_ref()
+            .map_or_else(|| std::ffi::OsString::new(), |p| p.clone().into_os_string())
     }
 }
 
 #[cfg(not(unix))]
 pub fn hold(
-    _folder: &Path,
-    _max: usize,
-    _name: &str,
-    _command: &[String],
-    _limits: Limits,
-    _progress: &mut dyn std::io::Write,
+    folder: &Path,
+    max: usize,
+    name: &str,
+    command: &[String],
+    limits: Limits,
+    progress: &mut dyn std::io::Write,
 ) -> std::result::Result<Held, u8> {
-    eprintln!("heavy-slot: flock is unavailable on this platform");
-    Err(USAGE)
+    hold_ordered(folder, max, name, command, limits, progress, false)
 }
 
-/// The seat of `check affected` on a platform with no flock: a CI runner runs with no slot (a
-/// [`Held`] that locks nothing, and the log says so); any other machine is refused as before.
+/// Waits for the one slot and returns it held, or seats a CI runner with no slot (card
+/// C-1016, unchanged). The slot the parent holds is inherited and never queues; every other
+/// caller retries its try-lock every [`WIN_POLL`] until the holder ends — this platform
+/// keeps no queue records and no run order, so the next try-lock to land wins. Nothing
+/// judges the machine here: the readings this platform does not give would refuse nothing.
 #[cfg(not(unix))]
 pub fn hold_ordered(
-    _folder: &Path,
+    folder: &Path,
     _max: usize,
     name: &str,
     _command: &[String],
@@ -2036,23 +2231,93 @@ pub fn hold_ordered(
             progress,
             "heavy-slot: {name} runs with no slot: this platform has no flock, and a CI runner has no other run to queue behind"
         );
-        return Ok(Held { _no_lock: () });
+        return Ok(Held {
+            file: None,
+            path: None,
+        });
     }
-    eprintln!("heavy-slot: flock is unavailable on this platform");
-    Err(USAGE)
+    if let Some(held) = inherited(folder) {
+        return Ok(held);
+    }
+    let began = Instant::now();
+    let mut announced = false;
+    loop {
+        match try_take(folder) {
+            Ok(Some(file)) => {
+                let waited = began.elapsed().as_secs();
+                if waited > 0 || announced {
+                    let _ = writeln!(
+                        progress,
+                        "heavy-slot: {name} took the only slot of this platform after waiting {waited}s"
+                    );
+                }
+                return Ok(Held {
+                    file: Some(file),
+                    path: Some(slot_path(folder)),
+                });
+            }
+            Ok(None) => {
+                if !announced {
+                    let _ = writeln!(
+                        progress,
+                        "heavy-slot: {name} waits for the only slot of this platform (one run at a time)"
+                    );
+                    announced = true;
+                }
+                std::thread::sleep(WIN_POLL);
+            }
+            Err(e) => {
+                eprintln!(
+                    "heavy-slot: the slot file {} cannot be used: {e}",
+                    slot_path(folder).display()
+                );
+                return Err(REFUSED);
+            }
+        }
+    }
 }
 
+/// Takes the slot ([`hold`]), announces it, and runs COMMAND under it. This platform keeps
+/// no time limit and no process group — the wrapper's exit code is the command's own exit
+/// code, or 127 when the command cannot start.
 #[cfg(not(unix))]
 pub fn acquire(
-    _folder: &Path,
-    _max: usize,
-    _name: &str,
-    _command: &[String],
-    _limits: Limits,
+    folder: &Path,
+    max: usize,
+    name: &str,
+    command: &[String],
+    limits: Limits,
     _time_limit: Option<std::time::Duration>,
 ) -> u8 {
-    eprintln!("heavy-slot: flock is unavailable on this platform");
-    USAGE
+    if max < 1 || command.is_empty() {
+        eprintln!("heavy-slot: acquire needs --max >= 1 and a command after --");
+        return USAGE;
+    }
+    let held = match hold(folder, max, name, command, limits, &mut std::io::stdout()) {
+        Ok(h) => h,
+        Err(code) => return code,
+    };
+    eprintln!("{}", held.taken_line(name));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| folder.to_path_buf());
+    eprintln!(
+        "{}",
+        settings_line(
+            folder,
+            held.is_short(),
+            max,
+            &limits,
+            project_main(&cwd).as_deref(),
+        )
+    );
+    let mut cmd = std::process::Command::new(&command[0]);
+    cmd.args(&command[1..]);
+    // A child that asks for a slot finds the parent's in the environment (the slot file's
+    // path), so the checks a `card land` child runs start without waiting for the parent.
+    cmd.env(SLOT_FD_ENV, held.env_value());
+    match cmd.status() {
+        Ok(s) => s.code().map_or(1, |c| c as u8),
+        Err(_) => 127,
+    }
 }
 
 #[cfg(not(unix))]
@@ -2079,6 +2344,170 @@ mod sys {
 // itself stays private to this file.
 #[cfg(not(unix))]
 pub(crate) use sys::{free_bytes, total_memory_gb};
+
+/// The Windows slot contract (card C-1129): the tests compile everywhere and run only on
+/// Windows — the GitHub landing gate's Windows leg is their first runner. The children of the
+/// first two tests are real processes: this test binary re-invoked for one role
+/// ([`slot_child_mode`]), the way the parent that holds the slot and the child that waits for
+/// it actually run.
+#[cfg(all(windows, test))]
+mod windows_tests {
+    use super::{hold_ordered, is_held, DEFAULT_LIMITS, SLOT_FD_ENV};
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    /// The env key that turns a re-invocation of this test binary into one child role.
+    const CHILD_ROLE: &str = "MOAI_WIN_SLOT_CHILD_ROLE";
+    /// The env key that tells a child which slot folder to work in.
+    const CHILD_DIR: &str = "MOAI_WIN_SLOT_DIR";
+
+    /// Re-invokes this test binary for `role`: one exact test filter, so the child process
+    /// runs only [`slot_child_mode`] and exits when its role is done. `extra` rides on the
+    /// inherited environment.
+    fn spawn_child(
+        role: &str,
+        dir: &Path,
+        extra: &[(&str, &std::ffi::OsStr)],
+    ) -> std::process::Child {
+        let exe = std::env::current_exe().unwrap();
+        let mut cmd = Command::new(exe);
+        cmd.args(["slot_child_mode", "--exact", "--nocapture"])
+            .env(CHILD_ROLE, role)
+            .env(CHILD_DIR, dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        for (key, value) in extra {
+            cmd.env(key, value);
+        }
+        cmd.spawn().unwrap()
+    }
+
+    /// The child roles: `hold` takes the slot and holds it for a moment; `run` waits for the
+    /// slot, says it waited, and takes it; `inherit` finds the parent's slot in the
+    /// environment and reuses it without a second lock. Without a role the test is a no-op —
+    /// a normal run of the suite does nothing here.
+    #[test]
+    fn slot_child_mode() {
+        let Ok(role) = std::env::var(CHILD_ROLE) else {
+            return;
+        };
+        let dir = PathBuf::from(std::env::var(CHILD_DIR).unwrap());
+        match role.as_str() {
+            "hold" => {
+                let mut sink = Vec::new();
+                let held =
+                    hold_ordered(&dir, 1, "first", &[], DEFAULT_LIMITS, &mut sink, false).unwrap();
+                std::thread::sleep(Duration::from_millis(600));
+                drop(held);
+            }
+            "run" => {
+                let mut sink = Vec::new();
+                let held =
+                    hold_ordered(&dir, 1, "second", &[], DEFAULT_LIMITS, &mut sink, false).unwrap();
+                let text = String::from_utf8_lossy(&sink).into_owned();
+                std::fs::write(dir.join("waited.txt"), text).unwrap();
+                drop(held);
+            }
+            "inherit" => {
+                let mut sink = Vec::new();
+                let held =
+                    hold_ordered(&dir, 1, "child", &[], DEFAULT_LIMITS, &mut sink, false).unwrap();
+                assert!(
+                    held.inherited(),
+                    "the child must reuse the parent's slot, not lock its own"
+                );
+                let text = String::from_utf8_lossy(&sink).into_owned();
+                std::fs::write(dir.join("inherited.txt"), text).unwrap();
+                drop(held);
+            }
+            _ => {}
+        }
+    }
+
+    /// REQ-1, REQ-2: the first caller holds the slot; the second waits, announces the wait,
+    /// and takes the slot once the holder ends. Both children exit 0.
+    #[test]
+    fn a_second_caller_waits_for_the_holder_then_runs() {
+        let dir = TempDir::new().unwrap();
+        let mut first = spawn_child("hold", dir.path(), &[]);
+        let slot = dir.path().join("slot-1");
+        let began = std::time::Instant::now();
+        while !is_held(&slot) {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "the hold child never took the slot"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut second = spawn_child("run", dir.path(), &[]);
+        let held = first.wait().unwrap();
+        let waiter = second.wait().unwrap();
+        assert_eq!(held.code(), Some(0), "the hold child failed");
+        assert_eq!(waiter.code(), Some(0), "the waiting child failed");
+        assert!(
+            dir.path().join("waited.txt").is_file(),
+            "the waiter never announced a wait"
+        );
+    }
+
+    /// REQ-3, REQ-4: a child that names the held slot in its environment reuses it at once —
+    /// no wait, no second lock.
+    #[test]
+    fn a_child_with_the_slot_in_its_environment_runs_at_once() {
+        let dir = TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path()).unwrap();
+        let slot = dir.path().join("slot-1");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&slot)
+            .unwrap();
+        file.try_lock().unwrap();
+        let mut child = spawn_child("inherit", dir.path(), &[(SLOT_FD_ENV, slot.as_os_str())]);
+        let code = child.wait().unwrap();
+        assert_eq!(code.code(), Some(0), "the inheriting child failed");
+        assert!(
+            dir.path().join("inherited.txt").is_file(),
+            "the child did not inherit the slot"
+        );
+        drop(file);
+    }
+
+    /// REQ-6: `status` answers JSON; the held slot's entry names no holder process —
+    /// `holders` null with `holders_source` `unavailable`, never an empty list.
+    #[test]
+    fn status_answers_json_and_names_no_holder_process() {
+        let dir = TempDir::new().unwrap();
+        let empty = super::status(dir.path()).unwrap();
+        assert_eq!(empty["heavy_runs"], serde_json::json!(0), "{empty}");
+        let slot = dir.path().join("slot-1");
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&slot)
+            .unwrap();
+        file.try_lock().unwrap();
+        let held = super::status(dir.path()).unwrap();
+        assert_eq!(held["heavy_runs"], serde_json::json!(1), "{held}");
+        assert_eq!(
+            held["held"][0]["holders"],
+            serde_json::Value::Null,
+            "{held}"
+        );
+        assert_eq!(
+            held["held"][0]["holders_source"],
+            serde_json::json!("unavailable"),
+            "{held}"
+        );
+        drop(file);
+    }
+}
 
 #[cfg(unix)]
 mod sys {
