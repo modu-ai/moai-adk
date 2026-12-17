@@ -815,13 +815,15 @@ const LAND_GATE: &str = ".github/workflows/land-gate.yml";
 /// The legs each target of the release run gets: the bucket count after `of` and whether the
 /// target also runs the `rest` leg (clippy, rustfmt, the diff check; the one place they run).
 /// macOS has the fewest runners to spare: a plan allows five concurrent macOS jobs (GitHub
-/// Actions limits page, read 2026-12-12), so its buckets and the one build job stay at four.
+/// Actions limits page, read 2026-12-12), so its buckets and the one build job stay within five:
+/// SPEC-20261217-ci-speed (user decision 2026-12-17) raised the macOS buckets from three to four,
+/// which uses all five slots of a release run and leaves none spare (the earlier budget was four).
 const LEGS: [(&str, usize, bool); 3] = [
     ("linux-x86_64", 2, true),
-    ("macos-arm64", 3, false),
+    ("macos-arm64", 4, false),
     ("windows-x86_64", 2, false),
 ];
-const MACOS_CONCURRENT_BUDGET: usize = 4;
+const MACOS_CONCURRENT_BUDGET: usize = 5;
 
 /// The `run:` script of the step with this `id` in this job. Only the tests that run a script
 /// with bash use it, and those exist on unix only.
@@ -870,6 +872,7 @@ fn release_ci_time_legs() {
             macos_buckets = buckets;
         }
     }
+    // The buckets plus the one macOS build job must fit the limit of five concurrent macOS jobs.
     assert!(
         macos_buckets < MACOS_CONCURRENT_BUDGET,
         "the macOS buckets and the build job use more than {MACOS_CONCURRENT_BUDGET} macOS runners at once"
