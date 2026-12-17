@@ -389,7 +389,7 @@ jobs:
         if: ${{ matrix.target == 'linux-x86_64' }}
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          zig-version: "0.17.0"
+          version: "0.17.0"
       - name: cargo-zigbuild (pinned)
         if: ${{ matrix.target == 'linux-x86_64' }}
         env:
@@ -399,7 +399,7 @@ jobs:
 
           cargo install --locked --version "${ZGB_VERSION}" cargo-zigbuild \
             || fail "cargo install cargo-zigbuild ${ZGB_VERSION} failed"
-          cargo zigbuild --version
+          cargo-zigbuild --version
           # renameat2 is a glibc 2.28 symbol that rustix references; the 2.17 stubs of
           # zig do not define it, so the link fails without this stub
           # (SPEC-20261217-linux-glibc-baseline REQ-1). Three instructions issue the raw

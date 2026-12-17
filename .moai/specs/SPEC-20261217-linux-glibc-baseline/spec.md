@@ -4,7 +4,7 @@ title: "Linux 릴리스 바이너리의 glibc 기준선을 2.17로 내리고 설
 status: approved
 revision: 1
 created: 2026-12-17
-branch: spec/linux-glibc-baseline-20261217
+branch: spec/linux-glibc-zig-pins-20261217
 approval: {by: user, at: 2026-12-16, basis: "승인 (Recommended) — 리더 채팅의 질문(2026-12-17, #3261 수정 C-1119 SPEC 승인 질문)에서 사용자가 고른 답. 방법 A: zig 0.17로 glibc 2.17 기준 빌드. 승인해야 이 수정이 4.2651.1에 들어가요.", digest: "sha256:ffe75c51d538f013d2a9d317ca47155149c4a34e547904bd174f45726ebddf16"}
 ---
 
@@ -122,5 +122,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 기준 대응: 기준 1·2는 위 GitHub 실행의 관측 줄(READY 노트가 인용), 기준 3은 release.yml의 두 검사 단계와 정적 가드(뮤턴트 실측), 기준 4는 install.sh·ps1의 stderr 표시와 install_script_cli 핀, 기준 5는 mac·windows 다리·경로·에셋 이름의 불변 가드와 github_workflow_rules·release_branch_version 통과, 기준 6은 이 SPEC의 승인 블록(노트 15577)·독립 전체 리뷰 PASS·랜딩으로 채워져요.
 
 이어받은 세션의 추가 변경(2026-12-17, 카드 체크 run 49970341632·49976379852가 드러낸 것): 동적 검사의 `zig cc` 폴리필 컴파일이 HOME 아래 zig 캐시를 써서 HOME 가드에 걸려, 그 자식에게도 스크래치 `XDG_CACHE_HOME`을 줬어요. 빠른 묶음이 처음 돌면서 `release.yml`의 `BIN_DIR` 경로와 부딪힌 테스트와 스캔 규칙도 맞췄어요: `tests/install_archive_cli.rs`(단계 실행에 `BIN_DIR=release`, v3 단계 고정 텍스트의 `BIN_DIR`, 기본 텍스트 비교에서 이 SPEC이 바꾼 다섯 단계 제외와 `BIN_DIR`를 release 다리로 읽기), `tests/bin_names_signature_cli.rs`(verify 단계에 `BIN_DIR=release`), `tests/card/release_glibc_baseline.rs`(pid 이름 대신 TempDir, 공용 cargo 헬퍼). 앞의 두 파일은 카드의 쓰기 범위 밖이라 `card scope`로 넓혔어요(공유 파일도, tier 2 바닥 경로도, 다른 카드의 범위도 아니에요). 기본 텍스트 비교는 다섯 단계 밖의 줄을 그대로 고정해요. 마지막 카드 체크는 GitHub 실행 49982398565, head a5d32f8365, result=PASS예요(수신증 폴더의 glibc-baseline-observation.txt에 RED·GREEN 관측 3줄).
+
+후속 수정(2026-12-17, 카드 C-1135, 릴리스 CI run 50014984519가 드러낸 것): Linux 빌드 잡의 두 줄이 실제 도구와 맞지 않았어요. (1) `cargo zigbuild --version`은 cargo-zigbuild 0.25.0에서 `unexpected argument '--version'`(exit 2)로 거절돼요. 임시 CARGO_HOME에 0.25.0을 설치해 읽었더니 `cargo-zigbuild --version` 단독 호출이 `cargo-zigbuild 0.25.0`을 출력하고 하위 명령 형태는 거절돼서 그 형태로 바꿨어요. (2) mlugg/setup-zig v2.2.1(고정 SHA의 action.yml을 읽음)의 입력 이름은 `version`이라 `zig-version`은 경고만 남기고 무시돼 zig 고정이 적용되지 않았어요. `version: "0.17.0"`으로 바꿨어요. `tests/card/release_glibc_baseline.rs`의 핀이 잘못된 `zig-version` 형태를 고정하고 있어서 올바른 형태로 바꾸고 잘못된 두 형태가 다시 들어오면 실패하는 부정 핀을 더했어요. 이 브랜치의 `branch:` 줄은 이 후속 카드의 브랜치 이름으로 옮겼어요(승인 digest는 그대로예요). 릴리스 CI의 두 단계 결과는 고친 head로 다시 푸시할 때 리더가 읽어요.
 
 남은 것: 없음 — 기준 6의 랜딩과(리뷰 뒤) 첫 실제 릴리스 실행에서 두 검사 단계의 잡별 시간은 observe로 남겨요(지금 단계에서는 잴 수 없어요, 카드 기준 3의 실패 조건 자체가 증거예요).
