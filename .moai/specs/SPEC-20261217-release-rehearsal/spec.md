@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261217-release-rehearsal
 title: "릴리스 리허설과 p0 빠른 경로: 게시 없이 candidate 브랜치에서 릴리스 체크·빌드를 돌리고, 릴리스 차단 수정은 그 한 번을 랜딩 게이트로 인정"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-17
 branch: spec/release-rehearsal-20261217
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 결정 노트 15683, 2026-12-18 01:32 KST): 리허설·릴리스 Windows에 rest 추가 — 개정 2 승인 기록은 노트 15684(head 8dd3e0efeac4ed5ec4c26fb45178b98991af0c27)", digest: "sha256:7c30bdc7f3b54a6e2bc0a4079b7566491d46e903b90e40cc7b5156feca8665f2"}
 ---
 
 # 릴리스 리허설과 p0 빠른 경로: 게시 없이 candidate 브랜치에서 릴리스 체크·빌드를 돌리고, 릴리스 차단 수정은 그 한 번을 랜딩 게이트로 인정
@@ -211,3 +212,5 @@ C-1139(CI 속도 1차)와 이 SPEC은 `release.yml`과 `land-gate.yml`을 같이
 - 약화 되돌림: `install_archive_cli`의 `v3_the_rest_of_the_workflow_is_the_base_text_with_one_block_inserted`(잡 위치만 보던 대체 테스트)를 지우고 `v3_each_base_step_survives_with_its_base_text`로 바꿨어요. 기준 커밋 `7d5c012a55`의 빌드 잡 여섯 스텝이 `release-build.yml`에 기준 본문 그대로 남아 있는지 스텝마다 비교해요(입력 이름, 아티팩트 접두사, `BIN_DIR`·`chmod` 줄은 되돌려 읽고, glibc 기준선 SPEC이 바꾼 다섯 스텝은 이전처럼 제외하며, 검증 스텝은 기준 줄이 순서대로 남아 있으면 통과). v3 스텝 줄을 바꾼 뮤턴트는 exit 101로 실패했어요. 같은 파일에 `v3_and_installer_steps_sit_in_their_own_jobs_once`가 두 스텝의 잡 위치를 따로 고정해요.
 - next-flow.md 상한: `next-flow.md`는 8192바이트 상한(기준 8189바이트)이라 리허설과 p0 문장을 넣을 수 없어요. 두 문장은 `landing-release.md`의 Landing 절에 있고, `tests/card/release_rehearsal_docs.rs`가 거기를 읽어요. Docs 표의 `next-flow.md` 항목은 `landing-release.md`로 읽어요.
 - 건드리지 않은 것: `land-gate.yml`(C-1139 소유, 이 브랜치 기준에는 Windows `rest`가 아직 없어서 고정 테스트도 릴리스·리허설 두 파일만 봐요).
+- 랜딩 조인에서 지울 것(리더 안내, 2026-12-18): C-1139가 NeXT에서 `release.yml`의 macOS legs를 이미 4분할로 바꿨어요. 조인 트리에서 `release.yml`이 4분할이 되면 `tests/card/release_rehearsal_workflow.rs`의 상수 `MACOS_LEGS_BEFORE_CI_SPEED`와 `the_rehearsal_calls_the_release_check_legs_with_the_same_inputs`의 `transition` 예외 줄을 같이 지우고, 그 테스트는 두 워크플로의 `legs`가 같다는 단정만 남겨요. 4.2651.2 릴리스 브랜치는 이 카드의 랜딩보다 먼저 잘리므로 이 카드는 그 릴리스에 들어가지 않아요.
+- 승인 줄: 개정 2의 승인은 리더의 `USER-DECISION` 노트 15684(head `8dd3e0efeac4ed5ec4c26fb45178b98991af0c27`, digest `sha256:7c30bdc7f3b54a6e2bc0a4079b7566491d46e903b90e40cc7b5156feca8665f2`)가 근거예요. `spec approve --apply`가 첫 승인 노트(개정 1)를 읽고 거절해서 승인 줄을 손으로 옮겼고, 옮긴 뒤 `spec show`의 `approval_digest`는 같은 값이에요.
