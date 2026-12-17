@@ -84,6 +84,11 @@ fn the_linux_leg_builds_for_glibc_2_17_with_pinned_tools() {
     for want in [
         format!("ZGB_VERSION: {ZGB_VERSION}"),
         "cargo install --locked --version \"${ZGB_VERSION}\" cargo-zigbuild".to_string(),
+        // The renameat2 syscall polyfill: the 2.17 stubs lack the glibc 2.28 symbol
+        // rustix references (observed on the runner: ld.lld undefined symbol renameat2).
+        "renameat2-polyfill".to_string(),
+        "mov $316, %rax".to_string(),
+        "RUSTFLAGS=-Clink-arg=$obj".to_string(),
     ] {
         assert!(
             zgb.contains(want.as_str()),
@@ -381,6 +386,28 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     assert!(extract.status.success(), "the zig extract failed");
     let zig_bin = zig_dir.join(format!("zig-x86_64-linux-{ZIG_VERSION}"));
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    // renameat2 polyfill (the release workflow's cargo-zigbuild step carries the same
+    // stub): rustix references the glibc 2.28 symbol and the 2.17 stubs lack it, so the
+    // link needs the three-instruction syscall stub before the build.
+    let polyfill_c = zig_dir.join("renameat2-polyfill.c");
+    fs::write(
+        &polyfill_c,
+        "__asm__(\n    \".global renameat2\\n\"\n    \"renameat2:\\n\"\n    \"  mov $316, %rax\\n\"\n    \"  syscall\\n\"\n);\n",
+    )
+    .expect("the polyfill source");
+    let polyfill_o = zig_dir.join("renameat2-polyfill.o");
+    let cc = Command::new(zig_bin.join("zig"))
+        .args(["cc", "-target", "x86_64-linux-gnu.2.17", "-c"])
+        .arg(&polyfill_c)
+        .arg("-o")
+        .arg(&polyfill_o)
+        .output()
+        .expect("zig cc runs");
+    assert!(
+        cc.status.success(),
+        "the renameat2 polyfill could not be compiled: {}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
     let install = Command::new(&cargo)
         .args([
             "install",
@@ -406,6 +433,10 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
     );
     let cargo_bin = cargo_home.join("bin");
     let manifest = repo_path("Cargo.toml");
+    // The check hands the test a private HOME and its home guard fails any test that
+    // writes into it, so the zigbuild child's wrapper cache goes under XDG_CACHE_HOME
+    // in the test's own scratch folder instead of $HOME/.cache/cargo-zigbuild.
+    let cache_dir = zig_dir.join("cache");
     let mut build = Command::new(&cargo);
     build
         .args([
@@ -420,6 +451,8 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         .clean_env()
         .env("HOME", &home)
         .env("CARGO_HOME", &cargo_home)
+        .env("RUSTFLAGS", format!("-Clink-arg={}", polyfill_o.display()))
+        .env("XDG_CACHE_HOME", &cache_dir)
         .env(
             "PATH",
             format!(
@@ -452,7 +485,9 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         String::from_utf8_lossy(&built.stdout),
         String::from_utf8_lossy(&built.stderr)
     );
-    let built_bin = repo_path(format!("target/{TARGET_GLIBC}/debug/moai").as_str());
+    // cargo-zigbuild builds under the plain triple's directory: the .2.17 suffix is a
+    // link-time choice (which glibc stubs to link), not a cargo target directory.
+    let built_bin = repo_path("target/x86_64-unknown-linux-gnu/debug/moai");
     assert!(built_bin.exists(), "the zigbuild binary is missing");
     let ceiling = glibc_ceiling(&built_bin);
     eprintln!("GREEN ceiling: {ceiling}");
