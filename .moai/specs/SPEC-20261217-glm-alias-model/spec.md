@@ -78,6 +78,10 @@ GitHub #3263(2026-12-17, zellycloud): `moai glm` 레인을 `--model glm-5.3-flas
 - `moai cc` 회귀: 옵션이 cc의 argv·환경에 새는 것을 REQ-10·AC-5가 막아요.
 - 업데이트 질문 추가가 기존 수신증·revert 흐름을 까는 것: 같은 수신증 묶음으로 써서 revert가 키를 함께 되돌리게 하고(Plan 4), revert 테스트로 확인해요.
 
+## Interview
+
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인 (Recommended) (2026-12-17, 사용자. 리더 노트 15591, `moai spec approve` 결정 로그 행).
+
 ## Decisions
 
 | Id | Decision | Basis | Undo |
