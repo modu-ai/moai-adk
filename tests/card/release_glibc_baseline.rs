@@ -411,6 +411,7 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         .args([
             "zigbuild",
             "--locked",
+            "--offline",
             "--target",
             TARGET_GLIBC,
             "--manifest-path",
@@ -418,6 +419,7 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
         .arg(&manifest)
         .clean_env()
         .env("HOME", &home)
+        .env("CARGO_HOME", &cargo_home)
         .env(
             "PATH",
             format!(
@@ -427,6 +429,22 @@ fn the_current_build_refuses_and_the_zigbuild_build_runs_in_the_baseline_contain
                 std::env::var("PATH").unwrap_or_default()
             ),
         );
+    // The runner's rustup keeps its toolchains in a custom RUSTUP_HOME; a cleared
+    // environment leaves the rustup shim with no default toolchain to choose. The shim
+    // resolved to stable without the cwd's override file, so the toolchain is pinned
+    // explicitly from rust-toolchain.toml — the target/ artifacts were built by that rustc.
+    if let Ok(rustup_home) = std::env::var("RUSTUP_HOME") {
+        build.env("RUSTUP_HOME", rustup_home);
+    }
+    let channel = repo_text("rust-toolchain.toml")
+        .lines()
+        .find_map(|l| {
+            l.trim()
+                .strip_prefix("channel = \"")
+                .map(|rest| rest.trim_end_matches('"').to_string())
+        })
+        .expect("rust-toolchain.toml pins a channel");
+    build.env("RUSTUP_TOOLCHAIN", channel);
     let built = build.output().expect("cargo zigbuild runs");
     assert!(
         built.status.success(),

@@ -211,8 +211,14 @@ fn release_run_build_takes_its_version_from_the_plan_and_sets_no_local_number() 
     }
     let text = repo(RELEASE);
     assert!(
-        text.contains("run: cargo build --release --locked"),
-        "the build runs `cargo build --release --locked`"
+        text.contains(
+            "linux-x86_64) cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 ;;"
+        ),
+        "the Linux leg builds for the 2.17 glibc baseline (SPEC-20261217-linux-glibc-baseline)"
+    );
+    assert!(
+        text.contains("*) cargo build --release --locked ;;"),
+        "the other legs keep the plain `cargo build --release --locked`"
     );
 }
 

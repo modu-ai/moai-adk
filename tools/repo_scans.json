@@ -4016,6 +4016,9 @@
         },
         {
           "prefix": "Cargo.toml"
+        },
+        {
+          "prefix": "rust-toolchain.toml"
         }
       ],
       "rejects": "a release workflow or install script change that the glibc baseline guard did not re-read at run time (SPEC-20261217-linux-glibc-baseline)"
