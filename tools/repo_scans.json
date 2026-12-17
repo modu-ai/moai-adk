@@ -4024,6 +4024,9 @@
           "prefix": ".github/workflows/release.yml"
         },
         {
+          "prefix": ".github/workflows/release-build.yml"
+        },
+        {
           "prefix": "install/install.sh"
         },
         {
@@ -4037,6 +4040,40 @@
         }
       ],
       "rejects": "a release workflow or install script change that the glibc baseline guard did not re-read at run time (SPEC-20261217-linux-glibc-baseline)"
+    },
+    {
+      "id": "reads-release-rehearsal",
+      "always": true,
+      "tests": [
+        "tests/card/release_rehearsal_workflow.rs (5)",
+        "tests/card/release_rehearsal_aggregate.rs (4)",
+        "tests/card/release_rehearsal_docs.rs (3)"
+      ],
+      "test_targets": [
+        "card",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "tests/card/release_rehearsal_workflow.rs",
+        "tests/card/release_rehearsal_aggregate.rs",
+        "tests/card/release_rehearsal_docs.rs",
+        "tests/repo_scans_table.rs"
+      ],
+      "scope": [
+        {
+          "prefix": ".github/workflows"
+        },
+        {
+          "prefix": "CLAUDE.md"
+        },
+        {
+          "prefix": "skills/moai/references/flows/landing-release.md"
+        },
+        {
+          "prefix": "skills/moai/references/flows/next-flow.md"
+        }
+      ],
+      "rejects": "a workflow, CLAUDE.md or flow text change that the rehearsal pin tests did not re-read at run time (SPEC-20261217-release-rehearsal)"
     }
   ]
 }
