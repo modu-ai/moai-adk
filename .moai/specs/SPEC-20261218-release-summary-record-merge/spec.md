@@ -4,6 +4,7 @@ title: "릴리스 요약: release-finish 기록 머지를 REC 줄로, 수신증 
 status: draft
 revision: 1
 created: 2026-12-18
+branch: spec/release-summary-rec-20261218
 ---
 
 # 릴리스 요약: release-finish 기록 머지를 REC 줄로, 수신증 랜딩 줄을 같은 문법으로
