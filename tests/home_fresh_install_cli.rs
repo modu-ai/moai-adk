@@ -500,7 +500,11 @@ mod install_path_first {
         let stub = dir.join("moai");
         // The ` (rust)` suffix is the probe's Rust signature (src/install.rs): a foreign
         // Rust-edition binary, not the Go edition the installer would move aside.
-        fs::write(&stub, "#!/bin/sh\nprintf '%s\\n' 'moai 0.0.0-stub (rust)'\n").unwrap();
+        fs::write(
+            &stub,
+            "#!/bin/sh\nprintf '%s\\n' 'moai 0.0.0-stub (rust)'\n",
+        )
+        .unwrap();
         make_executable(&stub);
         stub
     }
@@ -610,9 +614,14 @@ mod install_path_first {
             text.contains("Nothing on your PATH provides a moai command"),
             "no no-moai warning in the install output:\n{text}"
         );
+        // The link the install made: the HOME state root's `path` folder, read through the
+        // resolver the product itself uses.
+        let link = moai_cli::home_root::path(&world.home())
+            .join("path")
+            .join("moai");
         assert!(
-            text.contains(".moai/path/moai"),
-            "the warning does not name the link this install made:\n{text}"
+            text.contains(link.to_string_lossy().as_ref()),
+            "the warning does not name the link this install made ({link:?}):\n{text}"
         );
         assert!(
             text.contains("export PATH="),

@@ -36,6 +36,10 @@ const EXEMPT: &[(&str, &str)] = &[
         "walks the temporary folders its fixtures build to compare the bytes before and after a command; the repository tree is never walked (the one read of the checked-in package is the copy of skills/moai and agents/ into a temporary home, listed under the skill-package-agents scan)",
     ),
     (
+        "tests/home_fresh_install_cli.rs",
+        "walks the checked-in skills/moai package once to copy it into the release archive its fixture packs (the copy the skill-package scan already covers); the repository tree is never walked beyond that named package",
+    ),
+    (
         "tests/launcher_auto_init.rs",
         "reads the repository's own .gitignore as a text pin for the generated rule (one named root file); the checked-in tree is never walked",
     ),
