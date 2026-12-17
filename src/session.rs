@@ -468,11 +468,13 @@ pub fn parse_window(text: &str) -> Result<u64, String> {
 /// variable win over `--autocompact`, so a GLM launch carries the window here, in the process
 /// environment and in the inline settings object, and the flag repeats the same value.
 pub fn glm_env(window: Option<u64>, pinned: Option<&str>) -> Vec<(&'static str, String)> {
-    let mut pairs: Vec<(&'static str, String)> = GLM_ENV_FIXED
-        .iter()
-        .map(|(k, v)| (*k, (*v).to_string()))
-        .collect();
+    // The pair order is the one the constant had before the alias table moved out of it:
+    // endpoint and timeout, the four aliases, then the two window variables.
+    let (head, tail) = GLM_ENV_FIXED.split_at(2);
+    let owned = |(k, v): &(&'static str, &str)| (*k, (*v).to_string());
+    let mut pairs: Vec<(&'static str, String)> = head.iter().map(owned).collect();
     pairs.extend(glm_alias_pairs(pinned));
+    pairs.extend(tail.iter().map(owned));
     for (key, value) in pairs.iter_mut() {
         if *key == AUTO_COMPACT_VAR {
             if let Some(w) = window {
@@ -1452,12 +1454,12 @@ fn compose_resolved(
             if plain.advisor.take().is_some() {
                 notes.push(NOTE_ADVISOR_OMITTED_GLM);
             }
+            // The key order is the pair order of `glm_env`, so the listing never drifts from it.
             env_keys.extend(
                 HOST_ENV
                     .iter()
-                    .chain(GLM_ENV_FIXED.iter())
                     .map(|(k, _)| *k)
-                    .chain(GLM_ALIAS_VARS.iter().map(|(_, var, _)| *var)),
+                    .chain(glm_env(None, None).into_iter().map(|(k, _)| k)),
             );
             if token_variable {
                 env_keys.push(GLM_TOKEN_VAR);
