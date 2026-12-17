@@ -122,9 +122,9 @@ fn ac1_a_glm_lane_gets_one_settings_object_with_the_pair_list_and_the_helper() {
         .iter()
         .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
         .collect();
-    let pairs: BTreeMap<String, String> = moai_cli::session::GLM_ENV
+    let pairs: BTreeMap<String, String> = moai_cli::session::glm_env(None, None)
         .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .map(|(k, v)| (k.to_string(), v.clone()))
         .collect();
     assert_eq!(env, pairs);
 

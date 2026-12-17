@@ -2601,10 +2601,12 @@ mod tests {
     /// SPEC-20261123-glm-54-followups REQ-8, REQ-9 (D-5): the launcher also maps the fable alias,
     /// so a Fable slot name shows the fable slot's GLM model without the `[1m]` marker, and a
     /// fable-only environment still gives the 1M window. The environment is the launcher's own
-    /// (`GLM_ENV`), so a change of the launcher's values cannot drift from this line unseen.
+    /// pair list (`glm_env(None, None)`), so a change of the launcher's values cannot drift
+    /// from this line unseen (SPEC-20261217-glm-alias-model REQ-5: one source, no copy).
     #[test]
     fn glm_fable_slot_names_and_sizes_its_model() {
-        let launcher: Vec<(&str, &str)> = crate::session::GLM_ENV.to_vec();
+        let pairs = crate::session::glm_env(None, None);
+        let launcher: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let ctx = Context::for_test(&launcher, None);
         assert_eq!(resolve_glm_model_name("Fable", &ctx), "glm-5.4");
         assert_eq!(resolve_glm_model_name("Fable[1m]", &ctx), "glm-5.4");
@@ -2704,7 +2706,14 @@ mod tests {
         );
         assert_eq!(context_window_override(&slot), 400_000);
         // The launcher's own pair names the same 1M window as the table: no change for GLM.
-        let launcher = Context::for_test(crate::session::GLM_ENV.as_ref(), None);
+        let pairs = crate::session::glm_env(None, None);
+        let launcher = Context::for_test(
+            &pairs
+                .iter()
+                .map(|(k, v)| (*k, v.as_str()))
+                .collect::<Vec<_>>(),
+            None,
+        );
         assert_eq!(context_window_override(&launcher), 1_000_000);
     }
 

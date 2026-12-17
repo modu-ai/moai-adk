@@ -333,22 +333,95 @@ pub fn access_default(host: &str) -> Access {
         ACCESS_DEFAULT
     }
 }
-/// The environment that points Claude Code at z.ai GLM. The set follows the Go tool's
-/// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout, the model each Claude alias maps
-/// to and the 1M context window of those models (since Claude Code 2.1.323 it assumes 1M for an
-/// id it does not know; before that, 200K, so the pair stays). The opus, sonnet
-/// and fable aliases map to `glm-5.4[1m]` by the user decision of 2026-11-23
-/// (SPEC-20261123-glm-54-model); haiku stays `glm-5.3-flash`, as no 5.4 flash model was named.
-pub const GLM_ENV: [(&str, &str); 8] = [
+/// The environment that points Claude Code at z.ai GLM. The fixed pairs follow the Go tool's
+/// `setGLMEnv` (user decision 2026-11-10): endpoint, timeout and the 1M context window of the
+/// models a role launch runs (since Claude Code 2.1.323 it assumes 1M for an id it does not
+/// know; before that, 200K, so the pair stays). The four alias pairs are [`glm_alias_pairs`],
+/// the one source of the alias table.
+pub const GLM_ENV_FIXED: [(&str, &str); 4] = [
     ("ANTHROPIC_BASE_URL", "https://api.z.ai/api/anthropic"),
     ("API_TIMEOUT_MS", "3000000"),
-    ("ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
-    ("ANTHROPIC_DEFAULT_SONNET_MODEL", "glm-5.4[1m]"),
-    ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.3-flash"),
-    ("ANTHROPIC_DEFAULT_FABLE_MODEL", "glm-5.4[1m]"),
     ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "1000000"),
     ("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "1000000"),
 ];
+
+/// The Claude aliases a GLM lane maps: the environment variable each one travels in and the
+/// z.ai model the default table points it at (user decision 2026-12-17 ①, replacing the
+/// sonnet row of the 2026-11-23 decision SPEC-20261123-glm-54-model): opus and fable to
+/// `glm-5.4[1m]`, sonnet and haiku to `glm-5.3-flash`, as no 5.4 flash model was named.
+const GLM_ALIAS_VARS: [(&str, &str, &str); 4] = [
+    ("opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", "glm-5.4[1m]"),
+    ("sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", "glm-5.3-flash"),
+    ("haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "glm-5.3-flash"),
+    ("fable", "ANTHROPIC_DEFAULT_FABLE_MODEL", "glm-5.4[1m]"),
+];
+
+/// The one source of the alias table (SPEC-20261217-glm-alias-model REQ-5): `pinned` points
+/// every alias at that one model (the `--alias-model` option, or the saved
+/// `launcher.glm_alias_model` key), `None` uses the default table. The process-environment
+/// pairs, the inline `--settings` object, the run notes and the statusline slot resolution all
+/// read this function; no file holds a second copy of the mapping.
+pub fn glm_alias_pairs(pinned: Option<&str>) -> Vec<(&'static str, String)> {
+    GLM_ALIAS_VARS
+        .iter()
+        .map(|(_, var, default)| (*var, pinned.unwrap_or(default).to_string()))
+        .collect()
+}
+
+/// The model a GLM launch with the alias pin on runs (REQ-3): an alias value (`opus` and
+/// friends) resolves through the default table first, so the pin never points an alias at
+/// itself; a `zai/` prefixed id loses the prefix, because the z.ai endpoint does not take it.
+pub fn glm_alias_resolved(model: &str) -> String {
+    let stripped = model.strip_prefix("zai/").unwrap_or(model);
+    GLM_ALIAS_VARS
+        .iter()
+        .find(|(alias, _, _)| alias.eq_ignore_ascii_case(stripped))
+        .map(|(_, _, default)| (*default).to_string())
+        .unwrap_or_else(|| stripped.to_string())
+}
+
+/// The run note that names this run's alias mapping, built from the pairs the launch passes
+/// (REQ-6): the aliases grouped by the model they point at — or `every alias` when the pin
+/// maps all four — with the 1M window declaration riding on the same sentence.
+pub fn glm_alias_note(pairs: &[(&str, String)]) -> String {
+    // Group by model, in the order the models first appear: the default table then reads
+    // "opus and fable to glm-5.4[1m], sonnet and haiku to glm-5.3-flash" although the alias
+    // order puts opus and fable at the ends.
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (alias, var, _) in GLM_ALIAS_VARS {
+        let model = pairs
+            .iter()
+            .find(|(k, _)| *k == var)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_default();
+        match groups.iter_mut().find(|(m, _)| *m == model) {
+            Some((_, names)) => names.push(alias),
+            None => groups.push((model, vec![alias])),
+        }
+    }
+    let mapping = if groups.len() == 1 {
+        format!("every alias to {}", groups[0].0)
+    } else {
+        groups
+            .iter()
+            .map(|(model, names)| format!("{} to {}", join_and(names), model))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    format!("model aliases map to z.ai models for this session: {mapping}, with the 1M context window declared")
+}
+
+/// An English list: `a`, `a and b`, `a, b and c`.
+fn join_and(names: &[&str]) -> String {
+    match names.len() {
+        1 => names[0].to_string(),
+        2 => format!("{} and {}", names[0], names[1]),
+        _ => {
+            let (last, rest) = names.split_last().expect("checked non-empty");
+            format!("{} and {}", rest.join(", "), last)
+        }
+    }
+}
 
 /// The environment variable that holds the auto-compact window of a GLM lane.
 const AUTO_COMPACT_VAR: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
@@ -390,18 +463,78 @@ pub fn parse_window(text: &str) -> Result<u64, String> {
     }
 }
 
-/// The pair list of a GLM lane: [`GLM_ENV`] with the auto-compact window set to `window` when
-/// the request names one (REQ-8). The host lets this variable win over `--autocompact`, so a
-/// GLM launch carries the window here, in the process environment and in the inline settings
-/// object, and the flag repeats the same value.
-pub fn glm_env(window: Option<u64>) -> Vec<(&'static str, String)> {
-    GLM_ENV
+/// The pair list of a GLM lane: [`GLM_ENV_FIXED`] plus [`glm_alias_pairs`], with the
+/// auto-compact window set to `window` when the request names one (REQ-8). The host lets this
+/// variable win over `--autocompact`, so a GLM launch carries the window here, in the process
+/// environment and in the inline settings object, and the flag repeats the same value.
+pub fn glm_env(window: Option<u64>, pinned: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut pairs: Vec<(&'static str, String)> = GLM_ENV_FIXED
         .iter()
-        .map(|(k, v)| match (*k == AUTO_COMPACT_VAR, window) {
-            (true, Some(w)) => (*k, w.to_string()),
-            _ => (*k, (*v).to_string()),
-        })
-        .collect()
+        .map(|(k, v)| (*k, (*v).to_string()))
+        .collect();
+    pairs.extend(glm_alias_pairs(pinned));
+    for (key, value) in pairs.iter_mut() {
+        if *key == AUTO_COMPACT_VAR {
+            if let Some(w) = window {
+                *value = w.to_string();
+            }
+        }
+    }
+    pairs
+}
+
+/// The pin model of a GLM launch with the alias pin on (REQ-2, REQ-4): the `--model` value,
+/// else the model [`apply_saved_choice`] filled from the saved launcher entry, else the role
+/// default (the `-a` and role rows of the default table; a roleless launch takes the launcher
+/// default `opus`), each resolved through the default table first (REQ-3, D-4).
+fn glm_pin_model(r: &SessionRequest) -> String {
+    let role =
+        r.role
+            .as_deref()
+            .unwrap_or(if r.first_input.as_deref() == Some(FIRST_INPUT_AGENT) {
+                "agent"
+            } else {
+                "leader"
+            });
+    let model = r.model.clone().or_else(|| {
+        if r.role.is_none() && r.first_input.as_deref() != Some(FIRST_INPUT_AGENT) {
+            Some(crate::model_effort_settings::launcher_default(&r.host).model)
+        } else {
+            crate::model_effort_settings::default_choice(&r.host, role).map(|c| c.model)
+        }
+    });
+    model
+        .map(|m| glm_alias_resolved(&m))
+        .unwrap_or_else(|| "glm-5.4[1m]".to_string())
+}
+
+/// Whether the user launcher settings pin the glm aliases to the launch model, and the
+/// validation of their value (REQ-2, REQ-9): an absent key or `false` keeps the default
+/// table, `true` pins, and anything else refuses the launch naming the key path.
+fn launcher_alias_pin() -> Result<bool, String> {
+    let Some(launcher) = user_launcher()? else {
+        return Ok(false);
+    };
+    match launcher.get("glm_alias_model") {
+        None | Some(Value::Bool(false)) => Ok(false),
+        Some(Value::Bool(true)) => Ok(true),
+        Some(_) => {
+            Err("user launcher configuration launcher.glm_alias_model must be true or false".into())
+        }
+    }
+}
+
+/// The pin of a GLM launch (REQ-2): `Some(model)` when the `--alias-model` option or the saved
+/// key turns the pin on, `None` for the default table. The claude host carries no alias pin.
+fn glm_alias_pinned(r: &SessionRequest) -> Result<Option<String>, String> {
+    if r.host != "glm" {
+        return Ok(None);
+    }
+    if r.alias_model || launcher_alias_pin()? {
+        Ok(Some(glm_pin_model(r)))
+    } else {
+        Ok(None)
+    }
 }
 
 /// The environment pair a `glm` launch passes to its host process, whatever the shape (plain,
@@ -686,6 +819,10 @@ pub struct SessionRequest {
     /// `--autocompact`.
     #[serde(default)]
     pub autocompact: Option<u64>,
+    /// The alias pin of a GLM launch (`--alias-model`, SPEC-20261217-glm-alias-model REQ-2):
+    /// every alias maps to this run's model. The claude host refuses it (REQ-10).
+    #[serde(default)]
+    pub alias_model: bool,
 }
 
 fn default_claude_bin() -> String {
@@ -1194,16 +1331,20 @@ fn fill_from(
 /// recording (REQ-13 of SPEC-20261209-glm-key-rotation) — a display answer.
 pub fn compose(r: &SessionRequest) -> Result<Value, String> {
     let (resolved, saved) = apply_saved_choice(r)?;
-    compose_resolved(&resolved, saved, None)
+    let pinned = glm_alias_pinned(&resolved)?;
+    compose_resolved(&resolved, saved, None, pinned.as_deref())
 }
 
 /// [`compose`] with the glm key a launch already resolved. A real launch passes the pick its
 /// one recording read made, so the composition and the lane env reuse exactly that result; a
-/// display passes `None` and the read below is made without recording.
+/// display passes `None` and the read below is made without recording. `pinned` is the alias
+/// pin [`glm_alias_pinned`] decided, so the composition and the lane env of one launch share
+/// exactly one mapping (REQ-5).
 fn compose_resolved(
     r: &SessionRequest,
     saved: Vec<&'static str>,
     glm_key: Option<&(String, KeySource)>,
+    pinned: Option<&str>,
 ) -> Result<Value, String> {
     if let Some(role) = &r.role {
         if !ROLES.contains(&role.as_str()) {
@@ -1212,6 +1353,13 @@ fn compose_resolved(
     }
     if !HOSTS.contains(&r.host.as_str()) {
         return Err(format!("unknown host {} (claude|glm)", r.host));
+    }
+    // REQ-10 (SPEC-20261217-glm-alias-model): the claude host keeps its own model settings and
+    // refuses the glm-only option, the same shape as the named-key refusal of REQ-16.
+    if r.alias_model && r.host != "glm" {
+        return Err(
+            "--alias-model is a glm feature: the claude host keeps its own model settings".into(),
+        );
     }
     // REQ-16 (SPEC-20261209-glm-key-rotation): a launch of another host with `--key` refuses
     // with the named-provider refusal, which never repeats the argument; the glm host passes.
@@ -1253,6 +1401,10 @@ fn compose_resolved(
     // through to the shared entry; a named or project key answers without it, a stopped
     // launch returns early, and an env key read no vault.
     let mut moved_warning: Option<String> = None;
+    // The alias note of the glm arm (REQ-6, SPEC-20261217-glm-alias-model): one runtime
+    // sentence built from the pair list, joined after the answer object is built, the same way
+    // the moved-folder warning rides on the composed notes.
+    let mut alias_note: Option<String> = None;
     let argv = match r.host.as_str() {
         "glm" => {
             let shell = crate::glm_settings::Shell::host();
@@ -1300,8 +1452,13 @@ fn compose_resolved(
             if plain.advisor.take().is_some() {
                 notes.push(NOTE_ADVISOR_OMITTED_GLM);
             }
-            notes.push("model aliases map to z.ai models for this session: opus, sonnet and fable to glm-5.4[1m], haiku to glm-5.3-flash, with the 1M context window declared");
-            env_keys.extend(HOST_ENV.iter().chain(GLM_ENV.iter()).map(|(k, _)| *k));
+            env_keys.extend(
+                HOST_ENV
+                    .iter()
+                    .chain(GLM_ENV_FIXED.iter())
+                    .map(|(k, _)| *k)
+                    .chain(GLM_ALIAS_VARS.iter().map(|(_, var, _)| *var)),
+            );
             if token_variable {
                 env_keys.push(GLM_TOKEN_VAR);
             }
@@ -1326,7 +1483,8 @@ fn compose_resolved(
             } else {
                 "--settings: one inline object holds the GLM pair list and no apiKeyHelper, because cmd cannot quote the path of this program safely; it applies to this lane only and no settings file is written or changed (SPEC-20261122-glm-profile)"
             });
-            let pairs = glm_env(r.autocompact);
+            let pairs = glm_env(r.autocompact, pinned);
+            alias_note = Some(glm_alias_note(&pairs));
             let pair_refs: Vec<(&str, &str)> =
                 pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
             argv.splice(
@@ -1355,6 +1513,12 @@ fn compose_resolved(
             .expect("the composed notes are an array");
         notes.push(json!(warning));
     }
+    if let Some(note) = alias_note {
+        let notes = out["notes"]
+            .as_array_mut()
+            .expect("the composed notes are an array");
+        notes.push(json!(note));
+    }
     Ok(out)
 }
 
@@ -1372,8 +1536,9 @@ fn glm_lane_env(
     source: &KeySource,
     shell: crate::glm_settings::Shell,
     window: Option<u64>,
+    pinned: Option<&str>,
 ) {
-    command.envs(glm_env(window));
+    command.envs(glm_env(window, pinned));
     if crate::glm_settings::token_variable(*source == KeySource::Env, shell) {
         command.env(GLM_TOKEN_VAR, token);
     } else {
@@ -1404,6 +1569,9 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
     let (resolved, saved) = apply_saved_choice(r)?;
     let r = &resolved;
+    // The alias pin is decided once, here (REQ-5): the composition below and the lane env
+    // reuse exactly this mapping, so the host process cannot see another one.
+    let pinned = glm_alias_pinned(r)?;
     // The glm key of this launch is resolved once, here (REQ-12 of
     // SPEC-20261209-glm-key-rotation): a real launch records its bundle pick in this one read,
     // and the composition below and the lane env reuse exactly this result — no second read
@@ -1423,7 +1591,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     } else {
         None
     };
-    let mut v = compose_resolved(r, saved, glm_key.as_ref())?;
+    let mut v = compose_resolved(r, saved, glm_key.as_ref(), pinned.as_deref())?;
     if dry_run {
         return Ok(v);
     }
@@ -1440,6 +1608,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
             &source,
             crate::glm_settings::Shell::host(),
             r.autocompact,
+            pinned.as_deref(),
         );
         // An `env` write lands after the child inherited the caller's environment, so a
         // caller's own CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS loses on this host only.
@@ -1480,7 +1649,7 @@ mod glm_lane_env_tests {
     /// What the command does with the token variable: `Some(None)` is a removal.
     fn token_of(source: &KeySource, shell: Shell) -> Option<Option<String>> {
         let mut command = std::process::Command::new("unused");
-        glm_lane_env(&mut command, "synthetic", source, shell, None);
+        glm_lane_env(&mut command, "synthetic", source, shell, None, None);
         let found = command
             .get_envs()
             .find(|(name, _)| *name == GLM_TOKEN_VAR)

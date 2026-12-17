@@ -190,6 +190,13 @@ struct LaunchOpts {
     /// rules as `--resume`; refused with `--resume`.
     #[arg(short = 'c', long = "continue", id = "continue")]
     continue_conversation: bool,
+    /// Map every model alias (opus, sonnet, haiku, fable) to this launch's model, so a
+    /// subagent that declares `model: opus` runs the same model as the lane (GitHub #3263).
+    /// The model is `--model`, else the saved launcher model, else the role default. `moai cc`
+    /// refuses it: aliases are a glm feature. Saved for every launch with `moai update` as
+    /// `launcher.glm_alias_model`.
+    #[arg(long)]
+    alias_model: bool,
     /// Print the composed command as JSON instead of starting the host.
     #[arg(long, visible_alias = "print-command")]
     dry_run: bool,
@@ -1653,6 +1660,7 @@ fn launch(
         claude_bin: "claude".into(),
         key: o.key,
         autocompact: window,
+        alias_model: o.alias_model,
     };
     // #2481 (user decisions 6810797000, 6810818827): the first launch in a folder that is not a
     // project initializes it (git init, settings, the managed block in CLAUDE.md). Options are
@@ -1895,6 +1903,7 @@ fn run_launcher(cli: Cli) -> Result<serde_json::Value, String> {
                     claude_bin,
                     key: None,
                     autocompact: None,
+                    alias_model: false,
                 },
                 dry_run,
             )
