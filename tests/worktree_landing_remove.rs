@@ -595,9 +595,35 @@ impl World {
         got
     }
 
-    /// `card finish` as the holder, on the card's change.
+    /// `session-register --name leader --mode leader` as `S_A`: `card finish --by leader` is
+    /// accepted only from the session of the registry's live leader entry
+    /// (SPEC-20261217-session-registry-cleanup REQ-1), and a finish inside the holder's lease
+    /// needs the holder's own session, so the holder is also the registered leader here.
+    fn register_leader(&self) {
+        let out = self.run(
+            Some(S_A),
+            &[
+                "session-register",
+                self.p.as_str(),
+                "--name",
+                "leader",
+                "--mode",
+                "leader",
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// `card finish` as the holder, who is also the registered leader, on the card's change.
     fn finish(&self, card: &str) -> Value {
         self.pass_of_code(card, &self.head);
+        self.register_leader();
         result(&self.card(
             Some(S_A),
             &[
