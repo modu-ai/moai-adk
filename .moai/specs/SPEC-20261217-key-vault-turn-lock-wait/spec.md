@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261217-key-vault-turn-lock-wait
 title: "차례 잠금 대기가 바쁜 Windows 러너에서도 거절하지 않게 하기"
-status: draft
+status: approved
 revision: 2
 created: 2026-12-17
 approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질문, 2026-12-17 13:19 KST): 선택지 1 + 2 승인 — 같은 락 파일 기준 대기 창(상한 10초)과 Windows 자기 락 삭제 접근 거부 재시도. 개정 2(head edfffe45e7)가 그 선택을 담음", digest: "sha256:cb765b9365710c72256594f94d912e5712b3c716481d1397d0883b01ca8d0c30"}
@@ -85,6 +85,10 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 락 파일의 만든 시각 해상도가 거칠면 새 파일을 같은 파일로 봐서 창이 다시 시작되지 않아요. 그 경우는 지금의 고정 창과 같아서 지금보다 나빠지지 않아요(REQ-2).
 - 새 락이 계속 만들어지는 바쁜 줄에서 한 실행이 오래 밀릴 수 있어요. 상한 10초가 그 끝이에요.
 - 같은 테스트가 다른 이유(기록 쓰기, 락 삭제)로 Windows에서 실패하면 다른 결함이에요. 말없이 이 수정에 섞지 않아요.
+
+## Interview
+
+- Q1: 대기 방식만 고칠지(선택지 1), 삭제 재시도까지 함께 고칠지(선택지 2) → A: 선택지 1 + 2 승인 (2026-12-17 13:19 KST, 사용자. 리더 노트 15614·15616). 그 선택을 개정 2에 넣었어요(D-3).
 
 ## Decisions
 
