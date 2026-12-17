@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261217-ci-speed
 title: "릴리스·랜딩 CI를 빠르게: 빌드 캐시 보관, macOS·Windows 분할, Docker 테스트 분리"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-17
+approval: {by: user, at: 2026-12-17, basis: "사용자 선택(리더 채팅 질문, 2026-12-17 20:57 KST): 승인 — 초안 그대로(cache-warm main 매일·수동, macOS 캐시 조건부, macOS 4분할, 랜딩 게이트 Windows 2잡, Docker 테스트 분리, 빌드 잡 캐시 미사용)", digest: "sha256:c990cc39f862cc52ae7cceb3b94744be7e636b0c5350a9818583b5de747af390"}
 ---
 
 # 릴리스·랜딩 CI를 빠르게: 빌드 캐시 보관, macOS·Windows 분할, Docker 테스트 분리
@@ -136,4 +137,4 @@ Estimated savings, each from the measured numbers above and the assumption writt
 
 ## Interview
 
-- Q1: 이 SPEC 1판을 승인할까요? → A: 대기 중이에요. 리더가 사용자에게 물어 `moai spec approve`로 기록해요(승인 전에는 워크플로 파일을 쓰지 않아요).
+- Q1: 이 SPEC 1판을 승인할까요? → A: 승인(초안 그대로). 2026-12-17 20:57 KST 리더 채팅의 승인 질문에 대한 사용자 픽이고, 리더가 카드 노트 15667에 기록했어요.
