@@ -138,3 +138,16 @@ Estimated savings, each from the measured numbers above and the assumption writt
 ## Interview
 
 - Q1: 이 SPEC 1판을 승인할까요? → A: 승인(초안 그대로). 2026-12-17 20:57 KST 리더 채팅의 승인 질문에 대한 사용자 픽이고, 리더가 카드 노트 15667에 기록했어요.
+
+## Result
+
+구현 완료, 측정은 아직이에요(2026-12-17). 구현 커밋 네 개를 승인 head `9b6cffc246` 위에 쌓았어요.
+
+- (6) Docker 테스트 분리: `release_glibc_baseline` 테스트에 `#[ignore]`를 달고 `--run-ignored only`로 돌려요. 가드 테스트가 `#[ignore]`와 build 잡의 `baseline container run` 단계를 함께 고정해요. 뮤턴트(`#[ignore]` 제거)는 exit 100으로 잡혔어요.
+- (4) macOS 점검 레그 3→4: `release.yml`의 `legs`가 `p1of4`..`p4of4`예요. 가드 예산이 4에서 5로 바뀌었어요(4레그와 build 잡 하나가 5칸을 써요). 뮤턴트(레그를 3으로 되돌림)는 exit 100으로 잡혔어요.
+- (5) 랜딩 게이트 Windows 1→2 레그: `land-gate.yml` Windows 호출에 `legs: '["p1of2","p2of2"]'`을 달았고 잡 이름 `windows`는 그대로예요. 뮤턴트(legs 제거)는 exit 100으로 잡혔어요. 실패 테스트 산출물 `land-gate-failed-tests`는 Linux 잡만 올려서 레그 사이 이름 충돌은 없어요.
+- (1)(2)(3) 캐시: `cache-warm.yml`에 매일 18:17 UTC 스케줄(서울 03:17)과 입력 없는 수동 실행을 더했고, 둘은 `NeXT` 팁을 checkout해요(push는 푸시한 커밋을 그대로). `macos-15` 잡을 더했고 요약 잡이 세 잡을 기다려요. 릴리스 `build` 잡에는 캐시 단계가 없고 가드 테스트가 `rust-cache` 문구가 `release.yml`에 없음을 고정해요(D-3). 뮤턴트(스케줄 제거, `rust-cache` 문구 추가)는 둘 다 exit 100으로 잡혔어요.
+
+가드 테스트 실행: `cargo nextest run --offline --locked --test card github_workflow_rules release_ci_v4` 98개 통과, `release_glibc_baseline` 5개 통과, 모두 로컬(macOS)이에요.
+
+아직 하지 않은 것(not_run): AC-2(`main`에서 수동 실행으로 OS별 캐시 저장), AC-3(복원 로그), AC-4의 `tests_run` 합계 비교, AC-5·AC-6(랜딩 게이트 실제 실행), AC-8·AC-9의 전후 시간표. `cache-warm.yml`이 `main`에 올라가는 4.2651.1 배포 뒤에 측정하고, 그때 REQ-9에 따라 macOS 잡의 유지 여부를 이 Result에 적어요.
