@@ -1583,11 +1583,22 @@ fn take_turn_lock_with(
     )
 }
 
-/// Which lock file is at `path`: when it was made, else when it was last changed. `None`
-/// when it cannot be read, and then no two reads are told apart.
-fn turn_lock_identity(path: &Path) -> Option<std::time::SystemTime> {
+/// Which lock file is at `path`: when it was made and when it was last changed. `None` when it
+/// cannot be read, and then no two reads are told apart.
+///
+/// The creation time alone is not enough: NTFS file-name tunnelling hands the creation time of
+/// a deleted file to a file of the same name created again within seconds, so a queue of
+/// launches that each remove and create `.glm.turn.lock` would look like one file. The change
+/// time of a new file is its own, so the pair tells the files apart.
+fn turn_lock_identity(path: &Path) -> Option<(std::time::SystemTime, std::time::SystemTime)> {
     let meta = fs::symlink_metadata(path).ok()?;
-    meta.created().or_else(|_| meta.modified()).ok()
+    let modified = meta.modified().ok();
+    let created = meta.created().ok();
+    match (created, modified) {
+        (Some(created), Some(modified)) => Some((created, modified)),
+        (Some(only), None) | (None, Some(only)) => Some((only, only)),
+        (None, None) => None,
+    }
 }
 
 /// [`take_turn_lock_with`] with the wait window and the ceiling given, so a test reaches a
@@ -1624,7 +1635,7 @@ fn take_turn_lock_timed(
     let mut deadline = started + window;
     let last_moment = started + ceiling;
     let mut stale_removed = false;
-    let mut seen: Option<std::time::SystemTime> = None;
+    let mut seen: Option<(std::time::SystemTime, std::time::SystemTime)> = None;
     let mut files_seen = 0u32;
     let mut held;
     loop {
@@ -3188,8 +3199,9 @@ mod tests {
     fn replace_lock(path: &Path) {
         let _ = fs::remove_file(path);
         create_private_new(path).unwrap();
-        // Two creates inside one clock tick of a coarse file system would look like one file.
-        std::thread::sleep(std::time::Duration::from_millis(2));
+        // Two creates inside one clock tick of a coarse file system would look like one file;
+        // the Windows file time ticks about every 16 ms.
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
     /// AC-1 (REQ-1): a lock file that is replaced for longer than the wait window and then
