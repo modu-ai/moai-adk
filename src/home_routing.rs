@@ -44,9 +44,14 @@ pub const SECTION: &str = "moai-routing";
 pub const SOURCE: &str = "references/home/routing.md";
 /// The flow rule text inside the skill package.
 pub const FLOW_SOURCE: &str = "references/home/flow.md";
+/// The language rule text inside the skill package (C-1064), written beside the routing and
+/// flow files.
+pub const LANGUAGE_SOURCE: &str = "references/home/language.md";
 /// The routing file and the flow rule file, below a Claude config folder.
 pub const RULES_FILE: &str = "rules/moai.md";
 pub const FLOW_FILE: &str = "rules/moai-flow.md";
+/// The language rule file, below a Claude config folder (C-1064).
+pub const LANGUAGE_FILE: &str = "rules/moai-language.md";
 /// Where builds up to 22 wrote the flow rule: a folder below `rules/`, which the official pages
 /// document as read recursively for project rules only. The file is left where it is (never
 /// read, written or removed here); the preview names it and a receipt entry of kind `flow`
@@ -96,6 +101,10 @@ pub struct HostPlan {
     /// The flow rule file's plan; none when blocked or the package has no flow text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<FilePlan>,
+    /// The language rule file's plan (C-1064); none when blocked or the package has no
+    /// language text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<FilePlan>,
     /// The earlier block in the folder's `CLAUDE.md`; none when there is no block to offer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_block: Option<OldBlockPlan>,
@@ -156,6 +165,8 @@ pub struct Plan {
     pub source_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow_source_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language_source_sha256: Option<String>,
     pub hosts: Vec<HostPlan>,
     pub not_supported: Vec<Unsupported>,
     pub plan_digest: String,
@@ -333,12 +344,13 @@ fn plan_inner(
     }
     let home = crate::install::canonical_plain(home).map_err(|_| "home directory unavailable")?;
     // No host to write: the sources are not needed (a package from before #2638 has none).
-    let (src, flow) = if only.is_empty() {
-        (String::new(), None)
+    let (src, flow, language) = if only.is_empty() {
+        (String::new(), None, None)
     } else {
         (
             rules::routing_source(package)?,
             rules::flow_source(package)?,
+            rules::language_source(package)?,
         )
     };
     let mut folders = Vec::new();
@@ -354,6 +366,7 @@ fn plan_inner(
             first,
             &routing_text,
             flow.as_deref(),
+            language.as_deref(),
             opts.remove_old_block,
         ));
         let picks: Vec<PathBuf> = profile
@@ -378,6 +391,7 @@ fn plan_inner(
         package_digest: crate::package_digest(package)?,
         source_sha256: sha(src.as_bytes()),
         flow_source_sha256: flow.as_ref().map(|f| sha(f.as_bytes())),
+        language_source_sha256: language.as_ref().map(|f| sha(f.as_bytes())),
         hosts: folders.iter().map(|f| f.row.clone()).collect(),
         not_supported: NOT_SUPPORTED
             .iter()
@@ -493,6 +507,7 @@ pub fn apply_with_replace(
     }
     let routing_text = render(&rules::routing_source(package)?, "claude")?;
     let flow_text = rules::flow_source(package)?;
+    let language_text = rules::language_source(package)?;
     let (id, receipt_dir) = new_receipt_dir(&home)?;
     let mut receipt = Receipt {
         schema_version: SCHEMA_VERSION,
@@ -514,6 +529,7 @@ pub fn apply_with_replace(
             folder,
             &routing_text,
             flow_text.as_deref(),
+            language_text.as_deref(),
             &mut removed,
             replace,
         )?);
