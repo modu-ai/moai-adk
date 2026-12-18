@@ -4,6 +4,7 @@ title: "/moai project에 혼자/팀 질문과 카드 체크 Actions 질문"
 status: draft
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-19 08:17 KST: SPEC-20261218-project-team-mode 1판(D-3 Actions 문항 포함), 리더 채팅 AskUserQuestion '승인'", digest: "sha256:963b7f9cb0edb9a4d5ccabf90321acf1bece4e691031ae99b3e50a8278479d36"}
 ---
 
 # /moai project에 혼자/팀 질문과 카드 체크 Actions 질문
