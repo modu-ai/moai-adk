@@ -311,6 +311,7 @@ fn drive(
     log: &Path,
     on_remote: &mut Option<String>,
     run_id: &mut Option<u64>,
+    before_wait: &mut dyn FnMut(),
 ) -> Outcome {
     let unanswered = |why: String| Outcome::Unanswered { why };
     let (owner, repo) = match ci_check::owner_repo(project) {
@@ -363,6 +364,9 @@ fn drive(
         join,
         SystemClock.now(),
     ));
+    // The branch is on the remote and the wait starts: the caller needs no local slot from here
+    // (SPEC-20261218-batch-slot-idle-release REQ-1). An attempt that ended above never gets here.
+    before_wait();
     let waited = {
         let tracked = run_record::Tracked {
             inner: &transport,
@@ -416,6 +420,7 @@ pub(super) fn attempt(
     join: &str,
     out: &Path,
     log: &Path,
+    before_wait: &mut dyn FnMut(),
 ) -> Attempt {
     let mut on_remote = None;
     let mut run_id = None;
@@ -428,6 +433,7 @@ pub(super) fn attempt(
         log,
         &mut on_remote,
         &mut run_id,
+        before_wait,
     );
     let mut left = None;
     if let Some(branch) = &on_remote {

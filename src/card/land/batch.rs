@@ -927,11 +927,17 @@ impl<'a> Checker<'a> {
     /// taken then is that check's `check_not_started` (REQ-2). A batch that holds no slot (a
     /// check program of the test seam, or the slot already given back) changes nothing.
     pub(super) fn give_slot_back(&mut self) {
-        if self.env_set {
+        Self::release_slot(&mut self.slot, &mut self.env_set);
+    }
+
+    /// [`Checker::give_slot_back`] on the two fields it changes, so a closure can hold them while
+    /// the rest of the checker is borrowed.
+    fn release_slot(slot: &mut Option<crate::heavy_slot::Held>, env_set: &mut bool) {
+        if *env_set {
             std::env::remove_var(crate::heavy_slot::SLOT_FD_ENV);
-            self.env_set = false;
+            *env_set = false;
         }
-        self.slot = None;
+        *slot = None;
     }
 
     /// The private worktree at `last`, placed without running anything: the tree the batch
@@ -1171,14 +1177,28 @@ impl Checker<'_> {
         if let Some(broken) = self.precompile(last, number, &base)? {
             return Ok(broken);
         }
-        // The remote run needs no local slot: give it back for the wait, and take it again
-        // only when the gate gives no answer and the local wide check decides.
-        self.give_slot_back();
         let recording = ci_gate::Recording {
             home: self.record_home.as_deref(),
             cards: &self.record_cards,
         };
-        let attempt = ci_gate::attempt(self.project, &recording, tip, last, &out, &gate_log);
+        // The remote run needs no local slot: it goes back once the branch is pushed and the
+        // wait starts, and is taken again only when the gate gives no answer and the local wide
+        // check decides. An attempt that ends before the push (no GitHub remote, no workflow
+        // file) keeps the slot, which the local check then inherits.
+        let slot = &mut self.slot;
+        let env_set = &mut self.env_set;
+        let mut give_back = || {
+            Self::release_slot(slot, env_set);
+        };
+        let attempt = ci_gate::attempt(
+            self.project,
+            &recording,
+            tip,
+            last,
+            &out,
+            &gate_log,
+            &mut give_back,
+        );
         let log = base.join(format!("{stem}.log"));
         match &attempt.outcome {
             ci_gate::Outcome::Green { line } => {
@@ -2097,9 +2117,16 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                 continue 'outer;
             }
             receipts_used.append(&mut used_now);
-            // The checks of this round are done: the landings and what follows them run no
-            // check, so the slot goes back now and a later round asks for it again.
-            checker.give_slot_back();
+            // The checks are done when every head still pending lands in this round: the
+            // landings and what follows them run no check, so the slot goes back now. A head
+            // left for a later check keeps the slot, which the next run inherits (REQ-3 of
+            // SPEC-20261206-batch-landing-reuse); the landings in between are short.
+            if pending
+                .iter()
+                .all(|p| cands.iter().any(|c| c.item.name == p.name))
+            {
+                checker.give_slot_back();
+            }
             for cand in &cands {
                 let answer = super::land_in_batch(
                     project,

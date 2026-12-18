@@ -372,29 +372,27 @@ fn land_gate_green_holds_no_slot_while_the_gate_runs() {
 /// takes it and the steps run under it.
 #[test]
 fn land_gate_fallback_takes_the_slot_again_for_the_local_check() {
-    let g = Gate::build(Remote::Plain, true, None);
+    // A cancelled run is no answer, but the batch waited for it, so the slot had gone back.
+    let g = Gate::new();
     let slots = g.w.slots(2);
+    g.step(
+        "default",
+        "cancelled",
+        &[("linux", "cancelled"), ("windows / check", "cancelled")],
+        &[],
+    );
     let log = g.dir.join("slots-at-cargo.log");
     slot_logging_cargo(&g, &slots, "check|clippy|test", &log, ":");
-    // A git that reads the slot folder whenever the integration branch moves: the landings.
+    // The git wrapper of the world reads the slot folder whenever the integration branch moves.
     let at_land = g.dir.join("slots-at-land.log");
-    let wrapper = g.dir.join("git-probe");
-    executable(
-        &wrapper,
-        &format!(
-            "#!/bin/sh\ncase \"$*\" in\n  *update-ref*refs/heads/integ*) '{m}' heavy-slot-status --dir '{s}' | tr -d ' \\n' | grep -o '\"heavy_runs\":[0-9]*' >> '{l}';;\nesac\nexec '{g}' \"$@\"\n",
-            m = crate::common::MOAI_BIN,
-            s = slots.display(),
-            l = at_land.display(),
-            g = g.w.git_bin.display()
-        ),
-    );
-    g.w.extra_env
-        .borrow_mut()
-        .push(("MOAI_GIT_BIN", wrapper.into_os_string()));
     let cards = g.w.many(2, None);
     let r = g.w.batch_wide(&cards);
-    assert_fallback(&g, &r, &["github.com"]);
+    assert_fallback(&g, &r, &["cancelled"]);
+    let at_gh = slot_runs_at_gh(&g);
+    assert!(
+        !at_gh.is_empty() && at_gh.iter().all(|l| l == "\"heavy_runs\":0"),
+        "the batch kept its slot while it waited for the gate: {at_gh:?}"
+    );
     // The local wide check is over when the heads land: the slot went back before the first.
     let landed_at = fs::read_to_string(&at_land).unwrap_or_default();
     assert!(
@@ -421,8 +419,14 @@ fn land_gate_fallback_takes_the_slot_again_for_the_local_check() {
 /// `check_not_started` and lands nothing.
 #[test]
 fn land_gate_fallback_refuses_when_the_slot_cannot_be_taken_again() {
-    let g = Gate::build(Remote::Plain, true, None);
+    let g = Gate::new();
     let slots = g.w.slots(2);
+    g.step(
+        "default",
+        "cancelled",
+        &[("linux", "cancelled"), ("windows / check", "cancelled")],
+        &[],
+    );
     // The compile check is the last thing that runs under the first slot; it spoils the limits.
     let spoil = format!(
         "echo '{{\"bogus\": 1}}' > '{}'",

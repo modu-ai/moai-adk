@@ -59,7 +59,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Scope
 
-- write: `src/heavy_slot.rs`, `src/card/land/batch.rs`, `src/card/land/batch/precompile.rs`, `.moai/specs/SPEC-20261218-batch-slot-idle-release/`
+- write: `src/heavy_slot.rs`, `src/card/land/batch.rs`, `src/card/land/batch/precompile.rs`, `src/card/land/ci_gate.rs` (한 줄 콜백: 푸시 뒤 대기 직전에만 슬롯을 돌려줘요), `.moai/specs/SPEC-20261218-batch-slot-idle-release/`
 - read-only: `src/check_affected.rs`, `src/check_fast.rs`, `.moai/specs/SPEC-20261206-batch-landing-reuse/spec.md`
 - forbidden: 슬롯 개수·부하·CPU 규칙 변경, 다른 호출자(`check affected`, `check fast`)의 슬롯 동작 변경, 기존 단언 삭제나 완화
 
