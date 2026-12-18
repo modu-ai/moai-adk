@@ -672,6 +672,32 @@ fn ac5_a_clean_worktree_has_nothing_to_rescue() {
     assert_eq!(w.state(), before, "nothing changed");
 }
 
+/// SPEC-20261218-target-output-clean AC-3 (REQ-1, REQ-5): in a worktree whose ignore list has no
+/// `target/` line, the tool's own output under the root `target/` is not rescued: with real work
+/// beside it the commit holds the work only, and with nothing else there is nothing to rescue.
+#[test]
+fn a_target_output_is_not_committed_by_the_rescue() {
+    let w = world();
+    w.register_leader(&sid(LEADER));
+    let card = w.taken(&sid(1), &w.wt);
+    fs::create_dir_all(w.wt.join("target/land-batch")).unwrap();
+    fs::write(w.wt.join("target/land-batch/x.log.txt"), "out\n").unwrap();
+    w.end_lease(&card);
+
+    let out = result(&w.rescue_as_leader(&card, "1"));
+    assert_eq!(out["outcome"], json!("nothing_to_rescue"), "{out}");
+
+    fs::write(w.wt.join("new.txt"), "work\n").unwrap();
+    let out = result(&w.rescue_as_leader(&card, "1"));
+    assert_eq!(out["action"], json!("rescue"), "{out}");
+    let names = git(
+        &w.wt,
+        &["show", "--name-status", "--format=", "--no-renames", "HEAD"],
+    );
+    assert_eq!(names.lines().collect::<Vec<_>>(), ["A\tnew.txt"], "{names}");
+    assert!(w.wt.join("target/land-batch/x.log.txt").is_file());
+}
+
 /// REQ-7 (credential screen reads what is staged): a value past the size cap or inside a file
 /// that holds a NUL byte does not pass the screen, for an untracked and for a tracked file; a file
 /// above the cap is refused as unscreenable instead of read in part. Nothing is committed.

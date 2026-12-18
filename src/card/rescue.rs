@@ -493,7 +493,15 @@ fn trailer_text(spec: Option<&str>, holder: &str, wt: &Path) -> String {
 fn commit_all(wt: &Path, state: &str, message: &str) -> Result<String> {
     let cache = format!(":(top,exclude){state}");
     let go_cache = ":(top,exclude).moai/state/";
-    git_write(wt, &["add", "-A", "--", ".", &cache, go_cache], None).map_err(|e| {
+    // The tool's own output under the root `target/` is no work either (the same judgment as
+    // `is_tool_cache_entry`, SPEC-20261218-target-output-clean REQ-5).
+    let target = ":(top,exclude)target/";
+    git_write(
+        wt,
+        &["add", "-A", "--", ".", &cache, go_cache, target],
+        None,
+    )
+    .map_err(|e| {
         format!("card rescue refused: git could not stage the changes: {e}; nothing was committed")
     })?;
     git_write(wt, &["commit", "-q", "-F", "-"], Some(message)).map_err(|e| {
