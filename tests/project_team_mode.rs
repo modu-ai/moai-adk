@@ -10,24 +10,21 @@
 mod common;
 
 use common::home::TempHome;
+use moai_cli::PROJECT_STATE_DIR;
 use serde_json::{json, Value};
 use std::fs;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const PROJECT: &str = "skills/moai/workflows/project.md";
-const BANK: &str = "skills/moai/references/internal/interview.md";
-const LEADER: &str = "skills/moai/workflows/leader.md";
-
-fn read(rel: &str) -> String {
-    fs::read_to_string(format!("{}/{rel}", env!("CARGO_MANIFEST_DIR")))
-        .unwrap_or_else(|e| panic!("{rel}: {e}"))
-}
+/// The three skill texts, compiled in: the build reruns when one changes.
+const PROJECT: &str = include_str!("../skills/moai/workflows/project.md");
+const BANK: &str = include_str!("../skills/moai/references/internal/interview.md");
+const LEADER: &str = include_str!("../skills/moai/workflows/leader.md");
 
 /// The table row of the bank whose first cell is `name`.
 fn bank_row(name: &str) -> String {
     let head = format!("| {name} |");
-    read(BANK)
-        .lines()
+    BANK.lines()
         .find(|l| l.starts_with(&head))
         .unwrap_or_else(|| panic!("no row {name:?} in {BANK}"))
         .to_string()
@@ -105,10 +102,16 @@ impl Fx {
         plan
     }
 
+    fn profile_path(&self) -> PathBuf {
+        self.repo
+            .path()
+            .join(PROJECT_STATE_DIR)
+            .join("project.yaml")
+    }
+
     /// The `work_flow` object the applied profile file holds.
     fn work_flow(&self) -> Value {
-        let text = fs::read_to_string(self.repo.path().join(".moai/project.yaml"))
-            .expect("the applied profile");
+        let text = fs::read_to_string(self.profile_path()).expect("the applied profile");
         // The profile file is JSON, which is also valid YAML.
         let file: Value = serde_json::from_str(&text).expect("a profile");
         file["work_flow"].clone()
@@ -135,8 +138,7 @@ fn interview_lists_team_row() {
     assert!(row.contains("`next/<name>`"), "{row}");
     assert!(row.contains("git config user.name"), "{row}");
 
-    let project = read(PROJECT);
-    let step = project
+    let step = PROJECT
         .lines()
         .find(|l| l.contains("NeXT-Flow follow-up (SPEC-20261126-project-next-flow-setup)"))
         .expect("the follow-up step");
@@ -189,10 +191,10 @@ fn solo_pick_changes_nothing() {
     let solo = Fx::new();
     let answers = profile(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
     solo.apply(&answers);
-    let before = fs::read(solo.repo.path().join(".moai/project.yaml")).unwrap();
+    let before = fs::read(solo.profile_path()).unwrap();
     let again = solo.moai(&["project-plan", solo.repo_arg()], &answers);
     assert_eq!(again["action"], json!("unchanged"), "{again}");
-    let after = fs::read(solo.repo.path().join(".moai/project.yaml")).unwrap();
+    let after = fs::read(solo.profile_path()).unwrap();
     assert_eq!(before, after, "the profile file moved");
     let kept = solo.work_flow();
     assert!(kept.get("team_mode").is_none(), "{kept}");
@@ -203,7 +205,7 @@ fn solo_pick_changes_nothing() {
 /// to the default branch after a landing, and says no command opens it.
 #[test]
 fn leader_text_names_main_pr() {
-    let text = read(LEADER);
+    let text = LEADER;
     let line = text
         .lines()
         .find(|l| l.contains("gh pr create --base main --head"))
@@ -223,9 +225,8 @@ fn interview_lists_actions_row() {
     assert!(row.contains("public repositories run free"), "{row}");
     assert!(row.contains("Actions minutes"), "{row}");
     assert!(row.contains("`work_flow.card_check`"), "{row}");
-    let project = read(PROJECT);
     assert!(
-        project.contains("Card check on Actions"),
+        PROJECT.contains("Card check on Actions"),
         "the second call names the row"
     );
 }
