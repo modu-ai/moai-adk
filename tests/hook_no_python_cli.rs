@@ -68,6 +68,11 @@ const NOT_RUN: &[&str] = &[
     "git status",
     "xargs -n1 echo < python.txt",
     "find . -name 'python*' -print",
+    "pytest -q",
+    "pipx list",
+    "pyenv versions",
+    "python-config --libs",
+    "pipenv --version",
 ];
 
 #[derive(Clone, Copy, Debug)]
