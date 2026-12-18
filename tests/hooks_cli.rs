@@ -3779,3 +3779,117 @@ fn ac_verify_rule_counts_only_writes_that_did_not_fail_and_are_inside_the_projec
         );
     }
 }
+
+// ---------------------------------------------- SPEC-20261217-hook-security-cleanup REQ-8
+
+/// Every handler of a hooks object with the event it sits under.
+fn handlers_of(hooks: &serde_json::Map<String, Value>) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for (event, groups) in hooks {
+        for group in groups.as_array().unwrap() {
+            for handler in group["hooks"].as_array().unwrap() {
+                out.push((event.clone(), handler.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// SPEC-20261217-hook-security-cleanup AC-6 (REQ-8): the generated judges of a call (the claim
+/// guard and the tool preflight, both under `PreToolUse`) carry `onFailure: "block"`; the
+/// observe-only handlers (the session check and the receipt) carry no `onFailure` at all.
+#[test]
+fn on_failure_block_is_on_the_pre_tool_use_judges_only() {
+    for host in hooks::HOSTS {
+        let handlers = handlers_of(&hooks::hooks_object(host).unwrap());
+        let judges: Vec<&Value> = handlers
+            .iter()
+            .filter(|(event, _)| event == "PreToolUse")
+            .map(|(_, h)| h)
+            .collect();
+        // The claim guard and the tool preflight.
+        assert_eq!(judges.len(), 2, "{host}");
+        for judge in judges {
+            assert_eq!(judge["onFailure"], json!("block"), "{host}: {judge}");
+        }
+        let observers: Vec<&Value> = handlers
+            .iter()
+            .filter(|(event, _)| event != "PreToolUse")
+            .map(|(_, h)| h)
+            .collect();
+        assert_eq!(observers.len(), 2, "{host}");
+        for observer in observers {
+            assert!(
+                observer.get("onFailure").is_none(),
+                "{host}: an observe-only hook carries onFailure: {observer}"
+            );
+        }
+    }
+}
+
+/// AC-6: the edit-diagnostics hook, generated once the HOME config enables it, is observe-only
+/// and carries no `onFailure`, while the judges beside it keep theirs.
+#[test]
+fn on_failure_is_not_written_on_the_edit_diagnostics_hook() {
+    let tmp = project();
+    let root = fs::canonicalize(tmp.path()).unwrap();
+    merge_config(
+        &root,
+        "[hooks.edit_diagnostics]\nenabled = true\ncheckers = { rs = [\"x\"] }\n",
+    );
+    let home = root.join("home");
+    let object = hooks::hooks_object_with_home(hooks::HOOK_BINARY, "claude", Some(&home)).unwrap();
+    let handlers = handlers_of(&object);
+    let diagnostics: Vec<&Value> = handlers
+        .iter()
+        .map(|(_, h)| h)
+        .filter(|h| h["command"].as_str().unwrap().contains("edit-diagnostics"))
+        .collect();
+    assert_eq!(
+        diagnostics.len(),
+        1,
+        "the edit-diagnostics hook is generated"
+    );
+    assert!(
+        diagnostics[0].get("onFailure").is_none(),
+        "{}",
+        diagnostics[0]
+    );
+    let blocking = handlers
+        .iter()
+        .filter(|(_, h)| h.get("onFailure") == Some(&json!("block")))
+        .count();
+    assert_eq!(blocking, 2, "{handlers:?}");
+}
+
+/// AC-6: the legacy set (`moai-cli`) is what the releases before it wrote, so it carries no
+/// `onFailure`; the recognition of those installs depends on it.
+#[test]
+fn on_failure_is_not_written_in_the_legacy_hook_set() {
+    for host in hooks::HOSTS {
+        for (event, handler) in handlers_of(&hooks::legacy_hooks(host).unwrap()) {
+            assert!(
+                handler.get("onFailure").is_none(),
+                "{host} {event}: {handler}"
+            );
+        }
+    }
+}
+
+/// AC-6: what `hooks-apply` writes into the settings file carries the field on the judges.
+#[test]
+fn on_failure_block_reaches_the_written_settings() {
+    let p = project();
+    plan_apply(p.path(), "claude");
+    let settings = read_json(&p.path().join(".claude/settings.json"));
+    let groups = settings["hooks"]["PreToolUse"].as_array().unwrap();
+    assert_eq!(groups.len(), 2);
+    for group in groups {
+        assert_eq!(group["hooks"][0]["onFailure"], json!("block"), "{group}");
+    }
+    for event in ["SessionStart", "PostToolUse"] {
+        for group in settings["hooks"][event].as_array().unwrap() {
+            assert!(group["hooks"][0].get("onFailure").is_none(), "{event}");
+        }
+    }
+}

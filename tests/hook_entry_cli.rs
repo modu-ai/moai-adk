@@ -1302,3 +1302,101 @@ fn a_refused_home_keeps_the_entry_answer() {
         }
     }
 }
+
+// ------------------------------------------------ SPEC-20261217-hook-security-cleanup REQ-9
+
+/// The test seam of the panic guard: a debug build panics inside the dispatch of the handler
+/// that the input's `moai_test_panic` field names (the entry reads no variable for it, and a
+/// release build has no such switch). The panic message of the seam holds the input, so a leak
+/// of the panic text shows as the marker in an answer.
+fn seamed_call(event: &str, seam: &str, note: &str) -> Vec<u8> {
+    format!(
+        r#"{{"hook_event_name":"{event}","session_id":"s1","cwd":"/x","source":"startup","note":"{note}","moai_test_panic":"{seam}"}}"#
+    )
+    .into_bytes()
+}
+
+/// AC-7: a panic in a `PreToolUse` judge is answered with the fixed deny object of the class
+/// `hook-panic`; the answer holds no byte of the input or of the panic message, stderr is empty
+/// and the exit code stays 0.
+#[test]
+fn panic_in_a_pre_tool_use_judge_prints_the_fixed_hook_panic_deny() {
+    let fx = Fx::new(true, true);
+    let mut seen: Vec<String> = Vec::new();
+    for name in PRE_TOOL_USE {
+        let r = fx.hook(name, &seamed_call("PreToolUse", name, MARKER));
+        assert_eq!(r.code, 0, "{name}: {}", r.stderr);
+        assert_eq!(r.stderr, "", "{name}: the panic text reached stderr");
+        assert!(!r.stdout.contains(MARKER), "{name}: {}", r.stdout);
+        assert!(r.stdout.ends_with('\n') && r.stdout.matches('\n').count() == 1);
+        let answer: Value = serde_json::from_str(&r.stdout).unwrap();
+        let out = &answer["hookSpecificOutput"];
+        assert_eq!(out["hookEventName"], "PreToolUse", "{name}");
+        assert_eq!(out["permissionDecision"], "deny", "{name}");
+        let reason = out["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.starts_with("moai-boundary/hook-panic: "), "{reason}");
+        assert!(!reason.contains(MARKER) && !reason.contains(fx.project.to_str().unwrap()));
+        seen.push(r.stdout);
+    }
+    // The text is fixed: another input gives the same bytes, whatever the handler.
+    for (name, expected) in PRE_TOOL_USE.into_iter().zip(&seen) {
+        let other = fx.hook(name, &seamed_call("PreToolUse", name, "another input"));
+        assert_eq!(&other.stdout, expected, "{name}");
+    }
+    assert_eq!(
+        seen[0], seen[1],
+        "the deny text is one text for both judges"
+    );
+}
+
+/// AC-7: a panic in the handler of a hook that decides about no call (`session-context`) prints
+/// one fixed stderr line, nothing on stdout, and exits 2.
+#[test]
+fn panic_in_the_session_context_handler_prints_one_stderr_line_and_exits_2() {
+    let fx = Fx::new(true, true);
+    let r = fx.hook(
+        "session-context",
+        &seamed_call("SessionStart", "session-context", MARKER),
+    );
+    assert_eq!(r.code, 2, "{}", r.stderr);
+    assert_eq!(r.stdout, "");
+    assert_eq!(r.stderr.matches('\n').count(), 1, "{:?}", r.stderr);
+    assert!(r.stderr.ends_with('\n'));
+    assert!(r.stderr.contains("hook-panic"), "{:?}", r.stderr);
+    assert!(!r.stderr.contains(MARKER) && !r.stderr.contains(fx.project.to_str().unwrap()));
+}
+
+/// AC-7, the miss direction: the guard answers only for the handler that panicked. A seam that
+/// names another handler leaves the judge's own answer (silence for a call it lets through)
+/// and the exit code as before.
+#[test]
+fn panic_guard_leaves_a_handler_that_did_not_panic_alone() {
+    let fx = Fx::new(true, true);
+    for name in PRE_TOOL_USE {
+        let other = if name == "bash-boundary" {
+            "write-boundary"
+        } else {
+            "bash-boundary"
+        };
+        let r = fx.hook(name, &seamed_call("PreToolUse", other, MARKER));
+        assert_eq!(
+            (r.code, r.stdout.as_str(), r.stderr.as_str()),
+            (0, "", ""),
+            "{name}"
+        );
+    }
+}
+
+/// AC-7: a panic outside a MoAI project stays silent: no project, no judgment, no deny.
+#[test]
+fn panic_seam_outside_a_moai_project_changes_nothing() {
+    let fx = Fx::new(false, false);
+    for name in NAMES {
+        let r = fx.hook(name, &seamed_call("PreToolUse", name, MARKER));
+        assert_eq!(
+            (r.code, r.stdout.as_str(), r.stderr.as_str()),
+            (0, "", ""),
+            "{name}"
+        );
+    }
+}

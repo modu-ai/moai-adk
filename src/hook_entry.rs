@@ -11,10 +11,13 @@
 //! refuses, no line is written and the refusal goes to stderr:
 //! SPEC-20261201-home-receipt-write-check), and the two `PreToolUse`
 //! names also deny an input they cannot read: over the limit, not UTF-8, not JSON or not a JSON
-//! object (SPEC-20261126-hook-unreadable-input). Every path ends in exit 0; a call is refused
-//! only by a deny object on stdout, from a handler or from the entry for such an input. The entry
-//! makes no network call, starts no other program and reads no variable beyond the two named in
-//! [`env`]. It does not look at which terminal or orchestrator started the host.
+//! object (SPEC-20261126-hook-unreadable-input). Every path ends in exit 0, but one; a call is
+//! refused only by a deny object on stdout, from a handler or from the entry for such an input.
+//! The one other end is a panic in the dispatch (SPEC-20261217-hook-security-cleanup REQ-9): a
+//! `PreToolUse` name answers with a fixed deny object of the class `hook-panic`, any other name
+//! prints one fixed stderr line and exits 2. The entry makes no network call, starts no other
+//! program and reads no variable beyond the two named in [`env`]. It does not look at which
+//! terminal or orchestrator started the host.
 
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -89,7 +92,11 @@ pub fn read_input(stdin: &mut impl Read) -> Vec<u8> {
 /// the caller prints nothing more). `cwd` is the working folder, `now_ms` the clock in
 /// milliseconds since 1970.
 pub fn run(name: &str, input: &[u8], cwd: &Path, env: &Env, now_ms: u128) -> Answer {
-    let answer = decide(name, input, cwd, env, now_ms);
+    // SPEC-20261217-hook-security-cleanup REQ-9: a panic in the dispatch is answered here. Exit
+    // code 101 is no block for the host, so without this guard a panic would let the call run.
+    let Some(answer) = guarded(|| decide(name, input, cwd, env, now_ms)) else {
+        return answer_panic(name);
+    };
     if !answer.stdout.is_empty() {
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{}", answer.stdout);
@@ -99,6 +106,66 @@ pub fn run(name: &str, input: &[u8], cwd: &Path, env: &Env, now_ms: u128) -> Ans
         let _ = std::io::stderr().write_all(answer.stderr.as_bytes());
     }
     Answer::default()
+}
+
+/// The class word of the answer to a panic.
+const PANIC_CLASS: &str = "hook-panic";
+
+/// Runs `work` and gives `None` when it panicked. The panic hook is silenced meanwhile and put
+/// back after, so no panic message (which may quote the input) reaches a stream.
+fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+    std::panic::set_hook(previous);
+    caught.ok()
+}
+
+/// What a panic is answered with. A `PreToolUse` judge prints the fixed deny object of the class
+/// `hook-panic` (exit 0, as for every other deny); any other name prints one fixed stderr line
+/// and ends the process with exit 2, the code the host treats as blocking. The text is fixed and
+/// holds no byte of the input, the panic message or a path.
+fn answer_panic(name: &str) -> Answer {
+    if expected_event(name) == Some("PreToolUse") {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{}", panic_deny());
+        let _ = out.flush();
+        return Answer::default();
+    }
+    let _ = std::io::stderr().write_all(
+        format!("moai hook {name}: {PANIC_CLASS}; the hook stopped on an internal error\n")
+            .as_bytes(),
+    );
+    std::process::exit(2)
+}
+
+/// The deny object of a panic in a `PreToolUse` judge, in its class `hook-panic`.
+fn panic_deny() -> Value {
+    let text = format!(
+        "moai-boundary/{PANIC_CLASS}: the check stopped on an internal error, so this call \
+         cannot be judged and is refused; send the call again, and if every call is refused, \
+         tell the user, who can remove or disable the moai hook entry"
+    );
+    json!({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": text,
+        }
+    })
+}
+
+/// Test seam of the panic guard: a debug build panics in the dispatch of the handler that the
+/// input's `moai_test_panic` field names, with the input in the panic message so a test can see
+/// that nothing of it leaks. It reads no variable (the entry reads only the two of [`env`]); a
+/// release build has no such switch.
+fn test_panic(name: &str, input: &Map<String, Value>) {
+    #[cfg(debug_assertions)]
+    if input.get("moai_test_panic").and_then(Value::as_str) == Some(name) {
+        panic!("test seam: {}", Value::Object(input.clone()));
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (name, input);
 }
 
 fn decide(name: &str, input: &[u8], cwd: &Path, env: &Env, now_ms: u128) -> Answer {
@@ -126,6 +193,7 @@ fn decide(name: &str, input: &[u8], cwd: &Path, env: &Env, now_ms: u128) -> Answ
             return failure(name, "event_mismatch", &project, env, now_ms);
         }
     }
+    test_panic(name, &object);
     if name == "session-context" {
         let context = session_start::context(
             &object,

@@ -51,6 +51,12 @@ pub enum Handler {
 }
 
 impl Handler {
+    /// Whether the handler can refuse a call: the `PreToolUse` judges (the claim guard and the
+    /// tool preflight). The receipt, the session check and the edit diagnostics only observe.
+    pub fn judges_a_call(self) -> bool {
+        matches!(self, Handler::ClaimGuard | Handler::Preflight)
+    }
+
     /// One line for a person reading a preview: what this hook does once installed. The hook
     /// commands are run by the host, not typed, so the root `moai --help` does not list them;
     /// `hooks-plan` and `hooks-apply` carry this line next to each command instead. It stays
@@ -263,10 +269,14 @@ pub fn hooks_object_with_home(
         if let Some(m) = matcher {
             group.insert("matcher".into(), json!(m));
         }
-        group.insert(
-            "hooks".into(),
-            json!([{"type": "command", "command": command_with(binary, host, handler), "timeout": HOOK_TIMEOUT_SECS}]),
-        );
+        let mut entry = json!({"type": "command", "command": command_with(binary, host, handler), "timeout": HOOK_TIMEOUT_SECS});
+        // SPEC-20261217-hook-security-cleanup REQ-8: a handler that can refuse a call blocks it
+        // when the hook itself fails (Claude Code 2.1.295+); an observe-only handler never does.
+        // The legacy set stays as the releases before it wrote it.
+        if binary == HOOK_BINARY && handler.judges_a_call() {
+            entry["onFailure"] = json!("block");
+        }
+        group.insert("hooks".into(), json!([entry]));
         let groups = out
             .entry(event.to_string())
             .or_insert_with(|| Value::Array(Vec::new()));
