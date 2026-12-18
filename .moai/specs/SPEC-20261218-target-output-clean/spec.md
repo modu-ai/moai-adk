@@ -36,8 +36,10 @@ none: 바뀌는 것은 막힘 판정뿐이에요. 사용 방법과 출력 형식
 
 - write: `src/card/early_reclaim.rs`
 - write: `src/card/submit.rs`
+- write: `src/card/rescue.rs`
 - write: `tests/card/card_submit_cli.rs`
 - write: `tests/card/card_reclaim_early_cli.rs`
+- write: `tests/card/card_rescue_cli.rs`
 - write: `.moai/specs/SPEC-20261218-target-output-clean/spec.md`
 
 ## Plan
@@ -50,3 +52,11 @@ none: 바뀌는 것은 막힘 판정뿐이에요. 사용 방법과 출력 형식
 ## Interview
 
 - none: 리더의 카드 본문과 사용자의 승인 질문(A안)이 결정을 이미 담고 있어요.
+
+## Result
+
+- 바꾼 쪽은 깨끗함 판정이에요(`is_tool_cache_entry`): 루트 `target/` 아래 미추적 항목을 도구 캐시로 봐요. 관리 .gitignore는 바꾸지 않았어요. 사용자 파일이 무시 목록에 끌려 들어가지 않고 이미 만든 프로젝트에도 적용돼요.
+- `card submit`은 같은 함수로 거른 뒤 남은 항목만 거절해요. reclaim과 ended-holders는 이미 그 함수를 쓰는 읽기 경로라서 코드 변경 없이 고쳐져요.
+- 구현 중에 `card rescue`가 읽기 판정과 별도의 제외 목록(`git add -A -- . :(top,exclude)…`)으로 스테이징한다는 것이 새 테스트로 드러났어요. 그래서 `src/card/rescue.rs`에 `:(top,exclude)target/` 한 줄을 더했고 SPEC Scope에 두 파일(rescue.rs, card_rescue_cli.rs)을 보탰어요. 승인된 요구사항(REQ-5)의 범위 안이에요.
+- 알려진 한계: 추적 중인 `target/` 파일의 변경은 읽기 판정에서는 작업이지만 rescue의 제외 목록에는 걸려 커밋되지 않아요(`.moai/state/`와 같은 기존 비대칭이에요).
+- 테스트: `cargo test --lib an_untracked_target_file`, `cargo test --test card -- a_target_output`(세 개).
