@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-python-hook-guard
 title: "Bash 훅이 Python 명령을 거절해요: 프로필에 선언한 프로젝트에서만, 세션·서브에이전트 어디서나"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 11:37 KST): '승인 (Recommended)' — SPEC 1판 그대로(D-1 문자열 키, D-3 관측 단계 없음, D-4 프로필 선언은 설치 뒤 리더). USER-DECISION 노트 15708", digest: "sha256:f70f405e3e4370280c24629dcda035af4ea571fe86ac33d2b533985d5ad64f15"}
 ---
 
 # Bash 훅이 Python 명령을 거절해요: 프로필에 선언한 프로젝트에서만, 세션·서브에이전트 어디서나
