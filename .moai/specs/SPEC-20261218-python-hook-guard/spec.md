@@ -109,4 +109,32 @@ After approval (the card's scope grows by these lines, recorded on the card):
 
 ## Result
 
-초안이에요(2026-12-18). 구현은 승인 뒤에 시작해요.
+구현을 마쳤어요(2026-12-18). 커밋은 `34b173c339`(구현)와 `c8b38db9c9`(이웃 도구 케이스 보강)예요.
+
+**변경.** `src/profile.rs`에 `work_flow.deny_python`(한 줄 문자열, 1~200자, 제어 문자 없음)과 검증, `src/hook_bash_boundary.rs`에 `moai-boundary/no-python` 클래스(명령어 단어 판정, 프리필터, `xargs`·`parallel`·`find -exec` 러너 규칙), 새 `tests/hook_no_python_cli.rs`(6개)를 넣었어요. `.moai/project.yaml`은 쓰지 않았어요(D-4). 선언은 리더가 그린 팁 설치 뒤에 더해요.
+
+**테스트(실행해서 본 것).**
+- 새 통합 테스트 6개 통과(`--test hook_no_python_cli`), 프로필 단위 테스트 `deny_python_key_is_validated` 통과.
+- 회귀: `hook_bash_boundary_cli`, `hook_kill_by_name_cli`, `hook_latency_cli`, `hook_line_continuation_cli`, `hook_path_boundary_cli`와 새 테스트까지 146개 통과(AC-5 지연 테스트 포함).
+- 구현 전 빨간 실행: 거절 테스트 3개 실패, 무결정 테스트 2개 통과.
+
+**가드 뮤턴트(AC-6).** 모두 `git checkout --`로 복원했고 작업 트리가 깨끗한 것을 읽어 확인했어요.
+
+| 뮤턴트 | 뺀 코드 | 종료 코드 | 잡은 테스트 |
+| --- | --- | --- | --- |
+| A | 선언 조건(`deny_python.is_some()`) | 100 | `no_python_ac2_without_the_declaration_nothing_is_denied` |
+| B | xargs·parallel·find 러너 검사 | 100 | `no_python_ac3_a_wrapped_command_word_is_denied_too` |
+| C | 정확한 단어 목록(접두사 일치로 바꿈) | 100 | `no_python_ac2_a_word_that_nothing_runs_passes_with_the_declaration_on` |
+| D | 선언문의 `repeatable` 규칙 | 100 | `no_python_ac4_a_long_or_secret_shaped_text_is_cut_or_left_out` |
+| E | 프로필 값 검증 | 100 | `profile::tests::deny_python_key_is_validated` |
+| F | 명령어 단어 판정 줄 | 100 | `ac3_the_command_word_is_denied_in_every_kind_of_session`, `ac3_a_wrapped…`, `ac4_the_denial_shows_the_declared_text`, `ac4_a_long_or_secret…` |
+
+뮤턴트 C는 처음 테스트에 이웃 도구(`pytest`, `pipx`, `pyenv`, `python-config`, `pipenv`)가 없어 살아남을 수 있었어요. 그 케이스를 `NOT_RUN`에 더한 뒤 잡혔어요.
+
+**위험 경로(AC-7).** `target/c1122/` 아래 던져 둔 git 프로젝트 둘에서 방금 빌드한 `moai hook bash-boundary`에 Bash 호출 `python3 -c 0`의 JSON을 넣었어요. 선언이 있는 프로젝트는 종료 코드 0과 `permissionDecision: deny`, 이유 `moai-boundary/no-python: … Use moai commands, sqlite3, jq, shell or a Rust test instead. Declared: No Python in this project: use moai, sqlite3, jq or shell.`를 냈고, 선언이 없는 프로젝트는 종료 코드 0에 출력 0바이트였어요.
+
+**거짓 양성.** 인자에만 있는 낱말 10개와 이웃 도구 5개는 선언이 있어도 통과해요(`NOT_RUN`). 선언이 있는 동안의 실제 거짓 양성은 아직 관측하지 못했어요(`not_run`, 선언은 설치 뒤에 켜져요).
+
+**서브에이전트 도달.** 호스트가 서브에이전트의 Bash 호출을 프로젝트 훅에 넘기는지 문서를 읽거나 실제 서브에이전트로 돌려 보지 않았어요(`not_run`). 규칙 자체는 역할을 보지 않고, 테스트는 `agent_id`가 든 입력을 덮어요.
+
+**남은 일.** 설치된 훅은 팁보다 늦어요. 그린 팁 설치 뒤 리더가 `.moai/project.yaml`에 선언을 더하고 거절 한 번을 읽어 확인해요(D-4).
