@@ -348,6 +348,79 @@ fn pre_commit_scan_hook_refuses_a_real_commit_without_moai_and_no_verify_skips_i
     assert_eq!(skipped.status.code(), Some(0), "{}", text(&skipped.stderr));
 }
 
+/// Runs a real `git commit` with the installed hook, `moai` on PATH and a temporary HOME. Git
+/// hands the hook its own `GIT_INDEX_FILE` for `commit -a` and `commit <path>`.
+fn real_commit(root: &Path, args: &[&str]) -> Output {
+    common::git::command()
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .arg("commit")
+        .args(args)
+        .current_dir(root)
+        .env("HOME", root.join("home"))
+        .env("PATH", moai_path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null())
+        .output()
+        .expect("git commit")
+}
+
+/// A repository with the hook installed and `app.txt` committed, then changed in the work tree
+/// with one token-shaped added line that is not staged.
+fn repo_with_unstaged_token() -> (tempfile::TempDir, PathBuf) {
+    let (dir, root) = make_repo();
+    stage(&root, "app.txt", "one\ntwo\n");
+    commit(&root, "base");
+    install_hook(&root);
+    fs::write(
+        root.join("app.txt"),
+        format!("one\ntwo\nkey = {}\n", github_token(36)),
+    )
+    .expect("modify");
+    (dir, root)
+}
+
+#[test]
+fn pre_commit_scan_hook_sees_the_temporary_index_of_commit_dash_a() {
+    let (_dir, root) = repo_with_unstaged_token();
+    let out = real_commit(&root, &["-a", "-m", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("moai pre-commit-scan: app.txt: 1 added line"),
+        "the scan reads the index git committed: {stderr}"
+    );
+    assert!(!stderr.contains(&body(36)), "{stderr}");
+}
+
+#[test]
+fn pre_commit_scan_hook_sees_the_temporary_index_of_commit_with_a_path() {
+    let (_dir, root) = repo_with_unstaged_token();
+    let out = real_commit(&root, &["app.txt", "-m", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.contains("moai pre-commit-scan: app.txt: 1 added line"),
+        "the scan reads the index git committed: {stderr}"
+    );
+    assert!(!stderr.contains(&body(36)), "{stderr}");
+}
+
+#[test]
+fn pre_commit_scan_hook_still_reports_a_staged_token_of_a_plain_commit() {
+    let (_dir, root) = make_repo();
+    install_hook(&root);
+    stage(&root, "secret.txt", &format!("{}\n", github_token(36)));
+    let out = real_commit(&root, &["-m", "x"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("moai pre-commit-scan: secret.txt: 1 added line"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
 /// Every path under `root` (the work tree and `.git`), sorted, with its size.
 fn tree_listing(root: &Path) -> Vec<(String, u64)> {
     fn walk(dir: &Path, out: &mut Vec<(String, u64)>) {

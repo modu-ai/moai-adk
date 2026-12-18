@@ -108,6 +108,20 @@ fn staged_diff() -> Option<String> {
     ]);
     // The inherited git location and config variables must not redirect the read.
     crate::identity::scrub_git_env(&mut cmd);
+    // Git runs the pre-commit hook with GIT_INDEX_FILE pointing at a temporary index that holds
+    // what will be committed (`git commit -a`, `git commit <path>`), and sets the other location
+    // variables for the hook too. Put exactly these four back so the scan reads that index;
+    // config-injection and trace variables stay removed.
+    for key in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            cmd.env(key, value);
+        }
+    }
     let out = cmd
         .stdin(Stdio::null())
         .stderr(Stdio::null())
