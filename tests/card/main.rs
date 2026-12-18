@@ -132,6 +132,7 @@ mod labels_check;
 mod labels_sync;
 mod land_installed_stale_cli;
 mod land_join_place_cli;
+mod land_overlap_notice_cli;
 mod land_precompile_cli;
 mod ledger_card_landed_migration_cli;
 mod ledger_cli;

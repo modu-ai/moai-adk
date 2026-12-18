@@ -53,18 +53,18 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1): two heads that change the same line answer a `conflict` entry naming the other card and the conflicting path, and two heads that change one file on different lines answer a `clean` entry with `same` · verify: `cargo test --locked --offline --test land_overlap_notice_cli waiting_overlaps_name_a_conflict_and_a_shared_file`
-- AC-2 (REQ-2): a waiting head that names no commit is listed `unjudged` with its reason, and the call answers a list, not an error · verify: `cargo test --locked --offline --test land_overlap_notice_cli an_unreadable_head_is_unjudged_not_an_error`
-- AC-3 (REQ-3, REQ-4): three heads where the second conflicts with the first leave the second out and name it under `overlaps` with the first card and the paths · verify: `cargo test --locked --offline --test land_overlap_notice_cli the_queue_leaves_a_conflicting_head_out_and_names_it`
-- AC-4 (REQ-5, REQ-9): two heads that share a file but merge cleanly stay in one group, and an unjudged pair stays in the groups · verify: `cargo test --locked --offline --test land_overlap_notice_cli a_clean_pair_that_shares_a_file_stays_together`
-- AC-5 (REQ-6): `card land-queue --preflight` with two review cards whose heads conflict answers `overlaps` and the ledger and refs are the same before and after · verify: `cargo test --locked --offline --test land_overlap_notice_cli the_preflight_names_overlaps_and_writes_nothing`
-- AC-6 (REQ-7): five heads where one is left out size the groups as four heads, not five · verify: `cargo test --locked --offline --test land_overlap_notice_cli a_left_out_head_does_not_count_in_the_group_sizes`
-- AC-7 (REQ-8): `card review` of a card whose head overlaps no other waiting head answers `waiting_overlaps: []` · verify: `cargo test --locked --offline --test land_overlap_notice_cli a_review_with_no_overlap_answers_an_empty_list`
-- AC-8 (REQ-1): `card review` through the CLI answers the conflict entry of AC-1 for two real review cards · verify: `cargo test --locked --offline --test land_overlap_notice_cli the_review_answer_carries_the_waiting_overlap`
+- AC-1 (REQ-1): two heads that change the same line answer a `conflict` entry naming the other card and the conflicting path, and two heads that change one file on different lines answer a `clean` entry with `same` · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::waiting_overlaps_name_a_conflict_and_a_shared_file`
+- AC-2 (REQ-2): a waiting head that names no commit is listed `unjudged` with its reason, and the call answers a list, not an error · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::an_unreadable_head_is_unjudged_not_an_error`
+- AC-3 (REQ-3, REQ-4): three heads where the second conflicts with the first leave the second out and name it under `overlaps` with the first card and the paths · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::the_queue_leaves_a_conflicting_head_out_and_names_it`
+- AC-4 (REQ-5, REQ-9): two heads that share a file but merge cleanly stay in one group, and an unjudged pair stays in the groups · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::a_clean_pair_that_shares_a_file_stays_together`
+- AC-5 (REQ-6): `card land-queue --preflight` with two review cards whose heads conflict answers `overlaps` and the ledger and refs are the same before and after · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::the_preflight_names_overlaps_and_writes_nothing`
+- AC-6 (REQ-7): five heads where one is left out size the groups as four heads, not five · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::a_left_out_head_does_not_count_in_the_group_sizes`
+- AC-7 (REQ-8): `card review` of a card whose head overlaps no other waiting head answers `waiting_overlaps: []` · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::a_review_with_no_overlap_answers_an_empty_list`
+- AC-8 (REQ-1): `card review` through the CLI answers the conflict entry of AC-1 for two real review cards · verify: `cargo test --locked --offline --test card land_overlap_notice_cli::the_review_answer_carries_the_waiting_overlap`
 
 ## Scope
 
-- write: `src/card/overlap.rs`, `src/card/land/queue.rs`, `src/card/work.rs`, `tests/land_overlap_notice_cli.rs`
+- write: `src/card/overlap.rs`, `src/card/land/queue.rs`, `src/card/work.rs`, `tests/card/land_overlap_notice_cli.rs`, `tests/card/main.rs` (the `card` area crate takes the test file; the tables gate refuses a top-level `tests/*.rs` there)
 - read-only: `src/card/land/batch.rs`, `src/card/land/receipt.rs`, `src/card/landed.rs`, `src/landcore.rs`
 - forbidden: `src/card/land.rs` and `src/card/land/batch.rs` (the landing, the join and `conflict_reason`), the guard, gate and verdict rules
 
@@ -109,7 +109,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 검증
 
-- `cargo test --locked --offline --test land_overlap_notice_cli`: 테스트 8개 모두 통과, 종료 0 (moai-impl 보고). AC-1부터 AC-8까지 테스트 이름과 1:1로 맞아요: AC-1 `waiting_overlaps_name_a_conflict_and_a_shared_file`, AC-2 `an_unreadable_head_is_unjudged_not_an_error`, AC-3 `the_queue_leaves_a_conflicting_head_out_and_names_it`, AC-4 `a_clean_pair_that_shares_a_file_stays_together`, AC-5 `the_preflight_names_overlaps_and_writes_nothing`, AC-6 `a_left_out_head_does_not_count_in_the_group_sizes`, AC-7 `a_review_with_no_overlap_answers_an_empty_list`, AC-8 `the_review_answer_carries_the_waiting_overlap`.
+- `cargo test --locked --offline --test card land_overlap_notice_cli`(테스트 파일은 `tests/card/land_overlap_notice_cli.rs`예요): 테스트 8개 모두 통과, 종료 0 (moai-impl 보고). AC-1부터 AC-8까지 테스트 이름과 1:1로 맞아요: AC-1 `waiting_overlaps_name_a_conflict_and_a_shared_file`, AC-2 `an_unreadable_head_is_unjudged_not_an_error`, AC-3 `the_queue_leaves_a_conflicting_head_out_and_names_it`, AC-4 `a_clean_pair_that_shares_a_file_stays_together`, AC-5 `the_preflight_names_overlaps_and_writes_nothing`, AC-6 `a_left_out_head_does_not_count_in_the_group_sizes`, AC-7 `a_review_with_no_overlap_answers_an_empty_list`, AC-8 `the_review_answer_carries_the_waiting_overlap`.
 - `card review` 답의 모양을 고정한 기존 테스트는 없어요(moai-impl이 `given_back`, `kept`, `spec_gate`를 grep으로 확인했어요).
 - 카드 체크(`check affected --card`)와 가드 뮤턴트: not_run. 이 Result를 쓰는 시점에는 돌리지 않았고, 뮤턴트 결과는 READY 노트에 적어요.
 

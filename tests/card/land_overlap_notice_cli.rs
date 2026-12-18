@@ -9,8 +9,7 @@
 
 #![cfg(unix)]
 
-mod common;
-
+use crate::common;
 use moai_cli::card::land::queue;
 use moai_cli::card::overlap;
 use std::fs;
