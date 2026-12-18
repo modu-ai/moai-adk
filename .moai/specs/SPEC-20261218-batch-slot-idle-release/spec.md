@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-batch-slot-idle-release
 title: "랜딩 배치가 검사하지 않는 동안 heavy 슬롯을 돌려주기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 11:51 KST): '① 승인 (Recommended)' — SPEC 1판 그대로(검사 없는 동안 슬롯 반납 + phase 기록; SPEC-20261206-batch-landing-reuse REQ-3 변경 포함)", digest: "sha256:1d148535006db8e5875e740ca92ff4f97d75e36e018ea762e4b9913abfc246f5"}
 ---
 
 # 랜딩 배치가 검사하지 않는 동안 heavy 슬롯을 돌려주기
@@ -76,3 +77,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 - 다시 받는 호출이 부하 문턱(load 1m)에 걸리면 이미 컴파일 검사까지 끝난 배치가 로컬 검사 앞에서 `busy`로 거절될 수 있어요(REQ-2가 이것을 `check_not_started`로 처리해요).
 - 이 SPEC은 `src/card/land`(tier 2 바닥) 변경을 담아요. 독립 감사가 필요해요.
 - 로컬에서는 GitHub 게이트 경로를 실제로 돌려 볼 수 없어요. 게이트 분기는 이음새 테스트로 확인하고, 실제 효과는 다음 랜딩 배치의 보유 기록으로 확인해요(관측 전에는 효과를 주장하지 않아요).
+
+## Interview
+
+- Q1: 검사하지 않는 동안 슬롯을 돌려줄지(선택지 1), 기록만 바로잡고 슬롯은 배치 끝까지 쥘지(선택지 2), 보류할지(선택지 3) → A: 선택지 1 승인, SPEC 1판 그대로 (2026-12-18 11:51 KST, 사용자. 리더 노트 15712). SPEC-20261206-batch-landing-reuse REQ-3 변경이 승인 범위에 들어 있어요.
