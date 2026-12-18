@@ -1,7 +1,7 @@
 //! `card pr --merged-url <url> --merge-commit <sha>` (SPEC-20261218-card-pr-merged-record): a
 //! merged pull request is recorded without any host call when the merge commit is a commit of the
 //! local repository that the profile's integration branch contains. Every case runs in a
-//! temporary HOME and a temporary git repository; the real `~/.moai` is not touched.
+//! temporary HOME and a temporary git repository; the real HOME is not touched.
 
 use crate::common;
 
