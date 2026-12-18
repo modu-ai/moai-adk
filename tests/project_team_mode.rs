@@ -160,7 +160,11 @@ fn team_pick_records_branch_and_flag() {
         "flow": "next-flow", "integration_branch": "next/ada-lovelace", "team_mode": true,
     })));
     let kept = team.work_flow();
-    assert_eq!(kept["integration_branch"], json!("next/ada-lovelace"), "{kept}");
+    assert_eq!(
+        kept["integration_branch"],
+        json!("next/ada-lovelace"),
+        "{kept}"
+    );
     assert_eq!(kept["team_mode"], json!(true), "{kept}");
 
     let unnamed = Fx::new();
