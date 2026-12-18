@@ -2081,3 +2081,59 @@ fn a_run_with_no_worktree_step_runs_no_sweep() {
     assert_eq!(entry["cleanup"], json!(null), "{got}");
     assert_eq!(got["sweep_runs"], json!(0), "{got}");
 }
+
+/// AC-8 (SPEC-20261218-cleanup-sizing): three requests stay pending over a preserved place of
+/// thirty worktrees, and the run lists the place once. The elapsed milliseconds are printed so
+/// the SPEC's Result can quote them.
+#[test]
+fn three_pending_requests_over_thirty_place_worktrees_sweep_once() {
+    // See `ac7_a_card_reopened_after_its_request_is_skipped` for this variable.
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
+    let w = World::new();
+    // The landings run as `moai` commands: they read no process table either, or each of the
+    // thirty worktrees would cost a real `lsof` run in each of them.
+    w.extra_env.borrow_mut().push((
+        common::NO_PROCESS_TABLE.0.to_string(),
+        common::NO_PROCESS_TABLE.1.to_string(),
+    ));
+    // Build folders are ignored for every worktree of the clone, so the place worktrees are clean.
+    let exclude = w.project.join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "target/\n").unwrap();
+    let place = w.project.join(".claude/worktrees");
+    fs::create_dir_all(&place).unwrap();
+    for i in 0..30 {
+        let at = place.join(format!("place-{i:02}"));
+        git(
+            &w.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                at.to_str().unwrap(),
+                &w.head,
+            ],
+        );
+        fs::create_dir_all(at.join("target/debug")).unwrap();
+        fs::write(at.join("target/debug/artifact.o"), vec![b'x'; 4096]).unwrap();
+    }
+    let cards: Vec<String> = ["many-a", "many-b", "many-c"]
+        .iter()
+        .map(|tag| w.pending(tag).0)
+        .collect();
+    let got = w.run_pending();
+    eprintln!(
+        "RUN-ELAPSED-MS {} SWEEP-RUNS {}",
+        got["elapsed_ms"], got["sweep_runs"]
+    );
+    assert_eq!(got["error"], json!(null), "{got}");
+    assert_eq!(got["sweep_runs"], json!(1), "{got}");
+    for card in &cards {
+        let rows = World::entry(&got, card)["cleanup"]["sweep"]["worktrees"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no sweep of {card}: {got}"))
+            .len();
+        assert!(rows >= 30, "the sweep lists the thirty worktrees: {got}");
+    }
+}

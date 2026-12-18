@@ -47,8 +47,8 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 ## Acceptance
 
 - AC-1 (REQ-1): two pending cleanup requests in one run answer `sweep_runs` 1, and the sweep block names no worktree twice · verify: `cargo test --locked --offline --test card_cleanup_outbox_cli several_pending_requests_run_one_sweep`
-- AC-2 (REQ-2): a sweep whose open-card names cannot be read carries its `error` while both own-card results stay as they were · verify: `cargo test --locked --offline --test card_cleanup_outbox_cli a_failed_sweep_leaves_the_own_card_results`
-- AC-3 (REQ-3): a worktree of a card whose request the run took is not held back by `open_card` in the run's sweep · verify: `cargo test --locked --offline --test card_cleanup_outbox_cli the_sweep_leaves_the_run_cards_out_of_the_open_guard`
+- AC-2 (REQ-2): a sweep whose open-card names cannot be read carries its `error` while both own-card results stay as they were · verify: `cargo test --locked --offline --test worktree_landing_remove a_failed_sweep_leaves_the_own_card_results`
+- AC-3 (REQ-3): a worktree of a card whose request the run took is not held back by `open_card` in the run's sweep · verify: `cargo test --locked --offline --test worktree_landing_remove the_sweep_leaves_the_run_cards_out_of_the_open_guard`
 - AC-4 (REQ-4): the answer carries `sweep_runs` and `elapsed_ms` for a run with requests and for a run with none · verify: `cargo test --locked --offline --test card_cleanup_outbox_cli the_answer_carries_the_sweep_count_and_elapsed`
 - AC-5 (REQ-5): each request entry's `cleanup.sweep` equals the run's one sweep answer · verify: `cargo test --locked --offline --test card_cleanup_outbox_cli several_pending_requests_run_one_sweep`
 - AC-6 (REQ-6): a worktree kept for a size-independent reason (a process in it) with a build folder reports `trim_bytes` 0 · verify: `cargo test --locked --offline --test worktree_landing_remove a_skipped_worktree_is_not_measured`
@@ -86,4 +86,13 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-구현 전이에요 — 승인 대기(draft). 승인 뒤 구현·측정 결과를 여기에 적어요.
+구현 커밋 `570d692581`. 실행기는 요청마다 own-card 정리만 하고, 장소 sweep은 실행 한 번에 한 번만 돌려요. 답에 `sweep_runs`와 `elapsed_ms`가 있고, own-card 정리를 한 요청 항목마다 같은 sweep 답이 `cleanup.sweep`에 붙어요.
+
+측정 (임시 프로젝트, 장소 워크트리 30개, 미결 요청 3개 · `three_pending_requests_over_thirty_place_worktrees_sweep_once`):
+- 이후: `sweep_runs` 1, `elapsed_ms` 1007 (실행 한 번).
+- 이전: sweep이 요청마다 돌아서 3번이에요(구조상 N번). 같은 fixture의 이전 시간은 측정하지 않았어요(`not_run`) — 이전 코드에는 `elapsed_ms`가 없어요.
+- 실제 저장소(후보 923개): sweep 계획 한 번이 50.4초(`moai worktree-gc-plan --claude-place-only`), 현재 미결 요청은 1개예요.
+
+테스트: `card_cleanup_outbox_cli` 37개 · `worktree_landing_remove` 55개 통과. 가드 뮤턴트 4개 모두 exit 101.
+
+남은 한계(범위 밖): 정리 후보가 있는 sweep은 `src/worktree_gc.rs`의 `apply_settled`가 계획을 다시 세워 크기 측정이 2~3번 더 돌아요. 그 파일은 이 SPEC에서 금지라서 후속 카드 몫이에요.
