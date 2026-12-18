@@ -19,7 +19,8 @@ use std::process::Stdio;
 /// The three skill texts, compiled in: the build reruns when one changes.
 const PROJECT: &str = include_str!("../skills/moai/workflows/project.md");
 const BANK: &str = include_str!("../skills/moai/references/internal/interview.md");
-const LEADER: &str = include_str!("../skills/moai/workflows/leader.md");
+/// What the leader window records per round; the leader workflow itself is at its byte cap.
+const LEADER: &str = include_str!("../skills/moai/references/internal/leader-io.md");
 
 /// The table row of the bank whose first cell is `name`.
 fn bank_row(name: &str) -> String {
