@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-continue-keeps-mode
 title: "session-register --continue는 mode를 유지하고, 살아 있는 리더 항목은 이어받지 못해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 12:52 KST): '승인 (Recommended)' — SPEC 1판 그대로(다른 --mode는 거절, 살아 있는 리더 리스는 --continue 거절)", digest: "sha256:71097270ff2dd29fac73179bbb5847f326bde7255a27436799cdd5f7d00ccaba"}
 ---
 
 # session-register --continue는 mode를 유지하고, 살아 있는 리더 항목은 이어받지 못해요
