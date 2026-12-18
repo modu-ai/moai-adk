@@ -615,6 +615,8 @@ Internal
   worktree-new                     Make a lane worktree in
                                    the primary checkout and
                                    verify it
+  throwaway-repo                   Make a throwaway staging
+                                   repository
   worktree-install-plan            Preview a scoped package
                                    install
   hygiene-plan                     Preview what may move to

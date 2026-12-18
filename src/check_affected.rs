@@ -4,7 +4,7 @@
 //! and the files, and [`crate_names`] the names the tree declares.
 
 use crate::project_ci::CheckEntry;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -1177,12 +1177,20 @@ fn source_readers<'a>(path: &str, tests: &'a [TestFile], lib: &str) -> Vec<&'a s
 pub fn select_card(
     changed: &[String],
     tests: &[TestFile],
+    hunk_literals: &BTreeMap<String, BTreeSet<String>>,
     scan_list: Option<&str>,
     areas_text: Option<&str>,
     host_os: &str,
 ) -> CardPick {
     select_card_with_registry(
-        THIS_CRATE, changed, tests, scan_list, areas_text, None, host_os,
+        THIS_CRATE,
+        changed,
+        tests,
+        hunk_literals,
+        scan_list,
+        areas_text,
+        None,
+        host_os,
     )
 }
 
@@ -1232,10 +1240,12 @@ fn added_targets(old: &str, new: &str) -> BTreeSet<String> {
 /// set and adds the targets it lists (REQ-1, REQ-2); any other change of it, a text that cannot be
 /// read and a range with no registry text (`None`) are an audit floor path, so the full set runs
 /// (REQ-3). `lib` is the library crate name of the tree the range belongs to.
+#[allow(clippy::too_many_arguments)]
 pub fn select_card_with_registry(
     lib: &str,
     changed: &[String],
     tests: &[TestFile],
+    hunk_literals: &BTreeMap<String, BTreeSet<String>>,
     scan_list: Option<&str>,
     areas_text: Option<&str>,
     registry: Option<&RegistryTexts>,
@@ -1373,6 +1383,25 @@ pub fn select_card_with_registry(
                     by.push(reason);
                 }
             }
+        }
+        // The tests that pin a string literal the changed hunks carry
+        // (SPEC-20261217-check-tool-rules REQ-1): the wording of a message or a printed line a
+        // test holds as its own text. Added to whatever the name, area or reader rules decided,
+        // never replacing a pick; the reason names the changed source file, the way the
+        // registry rule's `pins:` line does (REQ-1).
+        let pinned: Vec<&str> = hunk_literals
+            .get(path)
+            .map(|texts| {
+                tests
+                    .iter()
+                    .filter(|t| texts.iter().any(|s| t.text.contains(s.as_str())))
+                    .map(|t| t.name.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !pinned.is_empty() {
+            rust.extend(pinned.iter().map(|s| s.to_string()));
+            by.push(format!("pins:{path}"));
         }
         if !by.is_empty() {
             picks.push((path.clone(), by));
@@ -1548,8 +1577,19 @@ pub fn choose(
     areas_text: Option<&str>,
     host_os: &str,
 ) -> Chosen {
+    // A caller without the range's diff: the wording rule has nothing to add, so the answer is
+    // the other rules' alone; the run path is [`choose_facts`], whose facts carry the literals
+    // (SPEC-20261217-check-tool-rules REQ-1).
     choose_with_registry(
-        THIS_CRATE, pick, changed, tests, scan_list, areas_text, None, host_os,
+        THIS_CRATE,
+        pick,
+        changed,
+        tests,
+        &BTreeMap::new(),
+        scan_list,
+        areas_text,
+        None,
+        host_os,
     )
 }
 
@@ -1562,6 +1602,7 @@ pub fn choose_with_registry(
     pick: Pick,
     changed: &[String],
     tests: &[TestFile],
+    hunk_literals: &BTreeMap<String, BTreeSet<String>>,
     scan_list: Option<&str>,
     areas_text: Option<&str>,
     registry: Option<&RegistryTexts>,
@@ -1576,7 +1617,14 @@ pub fn choose_with_registry(
         };
     }
     let card = select_card_with_registry(
-        lib, changed, tests, scan_list, areas_text, registry, host_os,
+        lib,
+        changed,
+        tests,
+        hunk_literals,
+        scan_list,
+        areas_text,
+        registry,
+        host_os,
     );
     // SPEC-20261207-lean-checks-auto-landing REQ-2: a path the selection cannot narrow (a
     // dependency, build, common-settings, ledger-storage, permission or floor path) keeps the card
@@ -1623,6 +1671,7 @@ pub(crate) fn choose_facts(
         pick,
         &facts.changed,
         &facts.tests,
+        &facts.hunk_literals,
         facts.scan_list.as_deref(),
         facts.areas_text.as_deref(),
         facts.registry.as_ref(),
@@ -1758,6 +1807,7 @@ impl Runner {
 pub fn runner_in(dir: &Path) -> Runner {
     let mut cmd = Command::new("cargo");
     unnumbered(&mut cmd);
+    sessionless(&mut cmd);
     let ok = cmd
         .args(["nextest", "--version"])
         .current_dir(dir)
@@ -2872,6 +2922,10 @@ pub struct Facts {
     pub registry: Option<RegistryTexts>,
     /// The paths the range adds (`--diff-filter=A`).
     pub added: Vec<String>,
+    /// The string literals of the range's added hunk lines, per changed `src/**/*.rs` path, each
+    /// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
+    /// wording a test may pin.
+    pub hunk_literals: BTreeMap<String, BTreeSet<String>>,
     /// `tests/areas.toml` and the state-folder allow list, as the checkout holds them.
     pub areas_text: Option<String>,
     pub allow_text: Option<String>,
@@ -2895,6 +2949,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new(crate::program::resolve("git"));
     crate::identity::scrub_git_env(&mut cmd);
     unnumbered(&mut cmd);
+    sessionless(&mut cmd);
     let o = cmd
         .args(args)
         .current_dir(dir)
@@ -2935,6 +2990,82 @@ pub fn split_range(range: &str) -> Result<(&str, &str)> {
             "check affected refused: `{range}` is not `<base>..<head>`"
         )),
     }
+}
+
+/// The string literal a test must pin for the wording rule to pick it, in characters
+/// (SPEC-20261217-check-tool-rules REQ-1): the bar that keeps common short texts — a key, a
+/// word — from picking tests they do not pin.
+const MIN_PINNED_LITERAL: usize = 12;
+
+/// The string literals the range's added hunk lines carry, per changed `src/**/*.rs` path, each
+/// at least [`MIN_PINNED_LITERAL`] characters (SPEC-20261217-check-tool-rules REQ-1): the
+/// wording of a message, a key or a printed line that a test may pin. The diff is read once
+/// with no context lines; a side git cannot diff (a binary file) and a non-ASCII path (git
+/// quotes the name) contribute nothing, so such a path is judged by the other rules alone. An
+/// unreadable diff is an empty map, which keeps the selection the path rules' answer (REQ-2).
+fn hunk_literals(
+    dir: &Path,
+    range: &str,
+    changed: &[String],
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let Ok(diff) = git(dir, &["diff", "-U0", "--no-renames", range]) else {
+        return out;
+    };
+    let sources: BTreeSet<&str> = changed
+        .iter()
+        .filter(|p| p.starts_with("src/") && p.ends_with(".rs"))
+        .map(|p| p.as_str())
+        .collect();
+    let mut current: Option<&str> = None;
+    for line in diff.lines() {
+        if let Some(rest) = line.strip_prefix("+++ b/") {
+            current = sources.get(rest).copied();
+        } else if line.starts_with("diff --git ") {
+            current = None;
+        } else if let (Some(rest), Some(path)) = (line.strip_prefix('+'), current) {
+            for text in quoted_texts(rest) {
+                if text.chars().count() >= MIN_PINNED_LITERAL {
+                    out.entry(path.to_string()).or_default().insert(text);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The texts of the string literals one source line holds, escape sequences kept as written so
+/// a test that holds the same escaped form matches. A line's quotes inside a raw string or a
+/// comment read as literal bounds; a text they yield is one a test can hold as its own, so the
+/// extra candidates only ever add a pick the wording rule can justify.
+fn quoted_texts(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inner = String::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in line.chars() {
+        if in_string {
+            if escaped {
+                inner.push(c);
+                escaped = false;
+            } else {
+                match c {
+                    '\\' => {
+                        inner.push(c);
+                        escaped = true;
+                    }
+                    '"' => {
+                        out.push(std::mem::take(&mut inner));
+                        in_string = false;
+                    }
+                    _ => inner.push(c),
+                }
+            }
+        } else if c == '"' {
+            in_string = true;
+        }
+    }
+    out
 }
 
 /// Read the range and the project's Rust test files. Reads git and the files only.
@@ -2979,6 +3110,7 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         .filter(|p| dir.join(p).is_file())
         .cloned()
         .collect();
+    let hunk_literals = hunk_literals(dir, &format!("{base}...{head}"), &changed);
     let mut tests = Vec::new();
     let mut moved = Vec::new();
     let mut area_modules = Vec::new();
@@ -3059,6 +3191,7 @@ pub fn read_facts(dir: &Path, range: &str) -> Result<Facts> {
         scan_list,
         registry,
         added,
+        hunk_literals,
         areas_text,
         allow_text,
         unreadable,
@@ -3428,6 +3561,7 @@ pub fn list(
         pick,
         &facts.changed,
         &facts.tests,
+        &facts.hunk_literals,
         facts.scan_list.as_deref(),
         facts.areas_text.as_deref(),
         facts.registry.as_ref(),
@@ -3592,6 +3726,17 @@ fn unnumbered(cmd: &mut Command) {
     }
 }
 
+/// Takes the session id variables out of a child's environment (SPEC-20261217-check-tool-rules
+/// REQ-3): the same list `session_current` reads. A child of a check run must not inherit the
+/// host session's id — the id names the session that started the check, and no check step or
+/// probe reads session state, so the child starts clean the way `moai card ci-check` and
+/// `moai card submit` already start their own `check affected` children.
+fn sessionless(cmd: &mut Command) {
+    for var in crate::session_current::SOURCES {
+        cmd.env_remove(var);
+    }
+}
+
 /// SPEC-20261125-install-build-number AC-4: a check build is unnumbered, so no step of a check
 /// run carries `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, whether the step or the run's extra
 /// environment sets them; every other variable still reaches the step. The test sits here and not
@@ -3618,6 +3763,49 @@ fn unnumbered_check_environment() {
         ("MOAI_TEST_KEEP".to_string(), "1".to_string()),
     ];
     let extra = [("MOAI_LOCAL_BUILD", std::ffi::OsString::from("9"))];
+    assert_eq!(run_step(dir.path(), &s, &log, &extra), 0);
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap().trim(),
+        "[unset][unset][1]"
+    );
+}
+
+/// SPEC-20261217-check-tool-rules REQ-3, REQ-4: no step of a check run carries the session id
+/// variables of `session_current::SOURCES`, whether the step or the run's extra environment sets
+/// them; a variable the parent does not hold changes nothing, so a step child answers the same
+/// as before. Like `unnumbered_check_environment`, the test sits here and not in `mod tests` so
+/// that the SPEC's filter `check_affected::session_id_check_environment` selects it (a filter
+/// that selects no test would pass with zero tests run).
+#[cfg(test)]
+#[test]
+fn session_id_check_environment() {
+    assert_eq!(
+        crate::session_current::SOURCES,
+        ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("env.log");
+    let mut s = step(
+        "env",
+        "sh",
+        &[
+            "-c",
+            "echo \"[${CLAUDE_CODE_SESSION_ID-unset}][${CODEX_THREAD_ID-unset}][${MOAI_TEST_KEEP-unset}]\"",
+        ],
+        false,
+    );
+    s.env = vec![
+        (
+            "CLAUDE_CODE_SESSION_ID".to_string(),
+            "from-step".to_string(),
+        ),
+        ("CODEX_THREAD_ID".to_string(), "from-step".to_string()),
+        ("MOAI_TEST_KEEP".to_string(), "1".to_string()),
+    ];
+    let extra = [(
+        "CLAUDE_CODE_SESSION_ID",
+        std::ffi::OsString::from("from-run"),
+    )];
     assert_eq!(run_step(dir.path(), &s, &log, &extra), 0);
     assert_eq!(
         std::fs::read_to_string(&log).unwrap().trim(),
@@ -3749,6 +3937,7 @@ fn run_fmt_batched(dir: &Path, log: &Path) -> i32 {
             .stdout(out)
             .stderr(err);
         unnumbered(&mut cmd);
+        sessionless(&mut cmd);
         let one = match cmd.status() {
             Ok(status) => exit_of(status),
             Err(_) => 127,
@@ -4318,6 +4507,7 @@ fn run_step_into(
         .stdout(file)
         .stderr(err);
     unnumbered(&mut cmd);
+    sessionless(&mut cmd);
     match cmd.status() {
         Ok(status) => exit_of(status),
         Err(_) => 127,
@@ -4643,6 +4833,7 @@ fn reuse_folder(target: &Path) -> std::path::PathBuf {
 fn toolchain_fingerprint(dir: &Path) -> String {
     let mut probe = Command::new("rustc");
     unnumbered(&mut probe);
+    sessionless(&mut probe);
     let version = probe
         .args(["-vV"])
         .current_dir(dir)
@@ -6178,6 +6369,7 @@ mod tests {
             scan_list: None,
             registry: None,
             added: paths(added),
+            hunk_literals: BTreeMap::new(),
             areas_text: None,
             allow_text: Some("# none\n".to_string()),
             unreadable: Vec::new(),
@@ -6940,7 +7132,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             assert!(!sel.rust.contains("entry"), "{pick:?}: {sel:?}");
             assert!(!sel.rust.contains("declared"), "{pick:?}: {sel:?}");
         }
-        let card = select_card(&changed, &tests, None, None, "linux");
+        let card = select_card(&changed, &tests, &BTreeMap::new(), None, None, "linux");
         assert!(card.selection.rust.contains("handshake"), "{card:?}");
         assert!(!card.selection.rust.contains("other_doc"), "{card:?}");
         assert!(
@@ -6963,6 +7155,56 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             "linux",
         );
         assert!(!entry.rust.contains("entry"), "{entry:?}");
+    }
+
+    /// SPEC-20261217-check-tool-rules REQ-1, REQ-2: a changed hunk's string literal that a
+    /// test's own text pins joins the card set with a `pins:` reason naming the changed file;
+    /// without the literals the answer is exactly the other rules' answer, so the rule only
+    /// ever adds.
+    #[test]
+    fn a_hunk_literal_a_test_pins_joins_the_card_set() {
+        let tests = [
+            pinned(
+                "wording_pin",
+                "const S: &str = \"the credential looks unusual here\";",
+                &[],
+                &[],
+            ),
+            pinned(
+                "other",
+                "const O: &str = \"unrelated wording entirely\";",
+                &[],
+                &[],
+            ),
+        ];
+        let changed = paths(&["src/claude.rs"]);
+        let mut lits: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        lits.insert(
+            "src/claude.rs".to_string(),
+            ["the credential looks unusual here".to_string()].into(),
+        );
+        let card = select_card(&changed, &tests, &lits, None, None, "linux");
+        assert!(card.selection.rust.contains("wording_pin"), "{card:?}");
+        assert!(!card.selection.rust.contains("other"), "{card:?}");
+        let by = card
+            .picks
+            .iter()
+            .find(|(p, _)| p == "src/claude.rs")
+            .map(|(_, by)| by.clone())
+            .unwrap_or_default();
+        assert!(
+            by.iter().any(|r| r == "pins:src/claude.rs"),
+            "the reason must name the changed file: {by:?}"
+        );
+        let plain = select_card(&changed, &tests, &BTreeMap::new(), None, None, "linux");
+        assert!(!plain.selection.rust.contains("wording_pin"), "{plain:?}");
+        assert!(
+            plain
+                .picks
+                .iter()
+                .all(|(_, by)| { !by.iter().any(|r| r.starts_with("pins:")) }),
+            "no pick carries a pins: reason without the literals: {plain:?}"
+        );
     }
 
     /// C-456: the managed-block text of `src/agents.rs` is pinned by two tests whose names do not
@@ -7267,7 +7509,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
             let chosen = choose(Pick::Card, &changed, &tests, None, None, "linux");
             assert_eq!(chosen.pick, Pick::Full, "{wide}");
             assert!(chosen.card_words().is_none(), "{wide}");
-            let pick = select_card(&changed, &tests, None, None, "linux");
+            let pick = select_card(&changed, &tests, &BTreeMap::new(), None, None, "linux");
             let wide_pick = pick.wide.as_ref().expect(wide);
             assert_eq!(wide_pick.reason, reason, "{wide}");
             assert_eq!(wide_pick.paths, [wide], "{wide}");
@@ -7303,7 +7545,7 @@ const FILE_READ_EXEMPT: &[(&str, &[&str], &str)] = &[
     fn the_card_pick_of_an_area_module_names_its_crate() {
         let tests = [module("card_cli", "fn a() {}"), rust("solo_cli", &[], &[])];
         let changed = paths(&["tests/card/card_cli.rs"]);
-        let pick = select_card(&changed, &tests, None, None, "linux");
+        let pick = select_card(&changed, &tests, &BTreeMap::new(), None, None, "linux");
         assert!(pick.wide.is_none(), "{:?}", pick.wide);
         assert!(pick.selection.rust.contains("card_cli"));
         assert_eq!(pick.selection.areas["card_cli"], "card");

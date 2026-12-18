@@ -409,6 +409,7 @@ pub fn plan(dir: &Path, facts: &Facts, pick: Pick, full: bool, out: &Path) -> Mo
         pick,
         &diff.changed,
         &diff.tests,
+        &diff.hunk_literals,
         diff.scan_list.as_deref(),
         diff.areas_text.as_deref(),
         None,

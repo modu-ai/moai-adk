@@ -166,6 +166,7 @@ mod release_pr_body_cli;
 mod release_pr_three_os;
 mod release_suite;
 mod startable_shared;
+mod throwaway_repo_cli;
 mod trailer_check_cli;
 mod trailer_paragraph_guard_cli;
 mod trailer_verified_cli;
