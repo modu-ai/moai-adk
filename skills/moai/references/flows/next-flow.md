@@ -9,8 +9,6 @@ NeXT-Flow is one developer's flow for parallel agent sessions, each isolated; a 
 | Personal: NeXT-Flow | cards, worktrees, landing on the local integration branch | the card ledger is not |
 | Team: GitHub Flow or git-flow | pull request from that branch to `main`, human review, merge | SPECs, code, reviews |
 
-On the team layer a card closes through a merged pull request link: `moai card pr <card> <number> --generation <g>` reads it from GitHub; for any host, or a squash merge, `moai card pr <card> --generation <g> --merged-url <url> --merge-commit <sha>` records it from local git alone, when the commit is in the profile's integration branch (update that branch from the host first). Then `moai card done`.
-
 ## The name
 
 NeXT means New · engineering · eXperience · Together. Its one line is "Work in parallel. Land once."

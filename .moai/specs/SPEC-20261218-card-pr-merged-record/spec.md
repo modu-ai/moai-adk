@@ -68,7 +68,7 @@ moai card pr <card> --generation 1 \
 - write: `src/ops/card.rs`
 - write: `tests/card/card_pr_merged_record_cli.rs`
 - write: `tests/card/main.rs`
-- write: `skills/moai/references/flows/next-flow.md`
+- write: `skills/moai/references/internal/sdd.md`
 - write: `.moai/specs/SPEC-20261218-card-pr-merged-record/`
 
 `src/ops/card.rs`(옵션 배선)와 도움말 픽스처는 shared file이라 `card line-lease`로 써요. 카드의 처음 다섯 경로에 `src/ledger/migrate.rs`, `src/ledger/open.rs`, `tests/card/main.rs`와 흐름 문서를 `card scope`로 더하고 노트에 이유를 남겨요.
@@ -105,7 +105,7 @@ moai card pr <card> --generation 1 \
 
 ## Result
 
-구현: `card pr --merged-url <url> --merge-commit <sha>`를 더했어요(src/card/work.rs의 `pr_merged`, `parse_merged_url`, `proven_merge_commit`). 호스트를 부르지 않고 로컬 git으로 머지 커밋이 프로필 `work_flow.integration_branch` tip에 포함됐는지 확인해요(flow 종류와 무관). `card_link.target_host` CHECK는 `other`를 받도록 바꿨고(src/ledger/schema.rs), 이전 레저는 writable open에서 백업 뒤 한 트랜잭션으로 재구성돼요(src/ledger/migrate.rs `upgrade_card_link_hosts`, src/ledger/open.rs). `src/ops/card.rs` 배선은 line-lease로 했어요. 흐름 문서는 `skills/moai/references/flows/next-flow.md`예요.
+구현: `card pr --merged-url <url> --merge-commit <sha>`를 더했어요(src/card/work.rs의 `pr_merged`, `parse_merged_url`, `proven_merge_commit`). 호스트를 부르지 않고 로컬 git으로 머지 커밋이 프로필 `work_flow.integration_branch` tip에 포함됐는지 확인해요(flow 종류와 무관). `card_link.target_host` CHECK는 `other`를 받도록 바꿨고(src/ledger/schema.rs), 이전 레저는 writable open에서 백업 뒤 한 트랜잭션으로 재구성돼요(src/ledger/migrate.rs `upgrade_card_link_hosts`, src/ledger/open.rs). `src/ops/card.rs` 배선은 line-lease로 했어요. 흐름 문서는 바이트 한도 때문에 `skills/moai/references/internal/sdd.md`(규칙 7)에 썼어요.
 
 - AC-1: `refusals_write_nothing`, `a_profile_without_an_integration_branch_refuses`, `a_card_from_a_host_project_takes_only_that_project`가 통과해요(거절 뒤 이벤트·링크 수 그대로).
 - AC-2: `squash_merge_closes_card`가 통과해요(카드 head가 아닌 squash 커밋과 Azure DevOps URL로 기록한 `other` 링크로 `card done`이 닫아요).
