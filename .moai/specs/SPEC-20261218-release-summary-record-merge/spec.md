@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261218-release-summary-record-merge
 title: "릴리스 요약: release-finish 기록 머지를 REC 줄로, 수신증 랜딩 줄을 같은 문법으로"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
 branch: spec/release-summary-rec-20261218
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 10:53 KST): '승인 (Recommended)' — SPEC 1판 그대로 승인(REC 줄, event 0은 tier 0·1만). USER-DECISION 노트 15697", digest: "sha256:96c97f78fa82a058738e07a551eeaf6ce5bd0f65a7fef761f75fbcb59b64af16"}
 ---
 
 # 릴리스 요약: release-finish 기록 머지를 REC 줄로, 수신증 랜딩 줄을 같은 문법으로
