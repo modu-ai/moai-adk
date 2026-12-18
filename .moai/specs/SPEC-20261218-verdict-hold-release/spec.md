@@ -1,0 +1,106 @@
+---
+id: SPEC-20261218-verdict-hold-release
+title: "리뷰어 보류를 리더가 증거로 풀어 카드를 닫는 길"
+status: draft
+revision: 1
+created: 2026-12-18
+---
+
+# 리뷰어 보류를 리더가 증거로 풀어 카드를 닫는 길
+
+## Intent
+
+`card finish`는 리뷰어가 PASS에 `--open <번호>`로 보류한 기준이 남아 있으면 카드를 닫지 않아요(`SPEC-20261213-finish-verdict-holds`). 지금 보류를 푸는 길은 같은 리뷰어가 그 head, 또는 그 head를 품은 head에 다시 PASS를 기록하는 것 하나예요. 그 리뷰어 세션이 끝났거나, 보유자가 이미 `met`으로 채웠거나, 저장소 변경이 없는 검증 카드이면 풀 길이 없어서 카드가 열린 채 쌓여요(2026-12-13의 보류 검사 이후 세 부류가 나왔어요: 끝난 리뷰어, 보유자의 met, 커밋 0 검증 카드. 2026-12-18에는 옛 head 보류가 새 head PASS와 랜딩 뒤에도 남은 카드가 있었어요). 이 SPEC은 보류를 자동으로 풀지 않고, 리더가 사용자 결정 노트와 증거를 대고 한 번의 `card finish`에서 풀게 하는 한 길을 더해요.
+
+## Docs
+
+`moai card finish C-n --by leader --release-hold N=<노트 번호>`는 리더가 기준 N의 보류를 풀면서 카드를 닫아요. 풀려면 아래 셋이 모두 맞아야 해요.
+
+- 사용자 결정: 카드에 `USER-DECISION` 노트가 있고 그 노트가 기준 N을 번호로 이름해요. `<노트 번호>`가 그 노트예요(`--withdraw`의 사유와 같은 규칙이에요).
+- 증거, 둘 중 하나:
+  - 끝난 리뷰어: N을 보류한 리뷰어 세션이 모두 끝난 것으로 증명되고(런처 종료, 호스트 프로세스 종료, 만료된 임대 중 하나), 다른 리뷰어의 PASS가 N을 `open`에 적지 않고 보류한 head와 같거나 그 head를 품은 head에 있어요. 커밋 0 검증 카드(head = base)는 같은 head의 다른 리뷰어 PASS가 이 증거예요.
+  - 보유자의 met: 기준 N이 `met`이고 근거 `evidence_ref`가 있어요. 리뷰어가 살아 있어도 돼요.
+- 닫는 호출: 풀기는 카드를 닫는 그 호출에서만 일어나요. 닫지 않는 호출(랜딩만 기록)은 거절돼요.
+
+풀면 `card.hold_released` 이벤트가 N, 보류한 리뷰어와 verdict 번호와 head, 쓴 증거 종류, 결정 노트, `--by`를 남기고, 카드를 닫는 `card.finish` 이벤트와 같은 트랜잭션에 들어가요. 다른 리뷰어의 PASS, FAIL, 다른 갈래 head는 지금처럼 보류를 저절로 풀지 않아요. 옵션 없이는 아무것도 바뀌지 않아요.
+
+예: `moai card finish <카드> --head <40hex> --by leader --release-hold 3=<노트 번호>`
+
+## Non-goals
+
+- 다른 리뷰어의 PASS나 더 새 head의 PASS가 보류를 저절로 푸는 것(기존 보류 테스트가 그대로 초록이어야 해요).
+- `card done`, `card land`, `card land-batch`, `card split`이 이 옵션을 받는 것.
+- 리뷰어 식별을 인증하는 것, 이미 `done`인 카드를 다시 여는 것.
+- `card finish --withdraw`와 같은 호출에서 쓰는 것(두 옵션은 함께 쓰지 않아요).
+
+## Requirements
+
+<!--
+Rule 1: exactly one `shall` per requirement line; a second behavior goes on its own REQ line (spec check refuses it as req_gears).
+Rule 2: every When requirement needs an IF/THEN requirement that names it in parentheses, or its line ends with "· failure: none — reason" (spec check refuses it as req_failure_path).
+-->
+- REQ-1: When `card finish` is called with `--release-hold N=<note>` for a standing verdict hold on criterion N, the command shall close the card and write one `card.hold_released` event beside the `card.finish` event in the same transaction.
+- REQ-2 (REQ-1): IF `--by` is not `leader`, THEN the command shall refuse and leave every ledger table unchanged.
+- REQ-3 (REQ-1): IF the named note is not a `USER-DECISION` note of the card that names criterion N by number, THEN the command shall refuse and leave every ledger table unchanged.
+- REQ-4 (REQ-1): IF criterion N has no standing hold, THEN the command shall refuse and leave every ledger table unchanged.
+- REQ-5: When the holding reviewer sessions are all proven ended, the command shall accept the release only with a PASS of another reviewer that leaves N out of `open` on a head equal to or containing the held head.
+- REQ-6 (REQ-5): IF git cannot show that the other reviewer's head equals or contains the held head, THEN the command shall refuse and leave every ledger table unchanged.
+- REQ-7: When criterion N is `met` with an `evidence_ref`, the command shall accept the release without proof that the reviewer ended.
+- REQ-8 (REQ-5, REQ-7): IF neither the ended-reviewer evidence nor the met evidence holds for N, THEN the command shall refuse and leave every ledger table unchanged.
+- REQ-9: While a `card finish` call closes no card, the command shall refuse `--release-hold` before any write. · failure: none — this line is the refusal
+- REQ-10: While `--release-hold` and `--withdraw` come in one call, the command shall refuse before any write. · failure: none — this line is the refusal
+- REQ-11: While a hold is not named by `--release-hold`, the ledger shall keep it standing under the rules of `SPEC-20261213-finish-verdict-holds`. · failure: none — this line keeps the existing gate
+- REQ-12: When a refusal names a held criterion, the message shall say that `--release-hold` is the leader's way to release it. · failure: none — this line only sets the content of the refusal
+
+## Acceptance
+
+- AC-1 (REQ-1, REQ-7): 보유자가 met으로 채운 기준의 보류가 `--release-hold`로 풀리고 카드가 닫히며 `card.hold_released` 이벤트가 있어요 · verify: `cargo test --locked --offline --test card card_finish_release_hold::releases_a_met_criterion_hold_and_closes`
+- AC-2 (REQ-1, REQ-5): 끝난 리뷰어의 보류가 다른 리뷰어의 PASS(보류 없음, 품은 head)와 결정 노트로 풀려요 · verify: `cargo test --locked --offline --test card card_finish_release_hold::releases_an_ended_reviewers_hold_with_another_pass`
+- AC-3 (REQ-5): 커밋 0 검증 카드(head = base)가 증거 노트와 같은 head의 독립 PASS로 닫혀요 · verify: `cargo test --locked --offline --test card card_finish_release_hold::closes_a_no_commit_verification_card`
+- AC-4 (REQ-2, REQ-3, REQ-4, REQ-8): 리더가 아니거나, 결정 노트가 없거나 번호를 이름하지 않거나, 보류가 없거나, 증거가 없으면 거절하고 장부가 그대로예요 · verify: `cargo test --locked --offline --test card card_finish_release_hold::refuses_without_leader_note_hold_or_evidence`
+- AC-5 (REQ-6): git이 품는 관계를 보이지 못하면 거절해요 · verify: `cargo test --locked --offline --test card card_finish_release_hold::refuses_when_git_cannot_show_containment`
+- AC-6 (REQ-9, REQ-10): 닫지 않는 호출과 `--withdraw`와 함께 쓴 호출이 거절돼요 · verify: `cargo test --locked --offline --test card card_finish_release_hold::refuses_a_call_that_closes_nothing_and_a_withdraw_mix`
+- AC-7 (REQ-11, REQ-12): 옵션 없는 `finish`의 보류 거절과 기존 보류 테스트가 고치지 않은 채 통과하고, 거절 메시지가 `--release-hold`를 안내해요 · verify: `cargo test --locked --offline --test card card_land_open_criteria::`
+
+## Scope
+
+- write: `src/ledger/workflow.rs`
+- write: `src/card/finish.rs`
+- write: `src/ops/card.rs`
+- write: `tests/card/card_finish_release_hold.rs`
+- write: `tests/card/main.rs` (한 줄, 공유 파일이면 `card line-lease`로)
+- write: `.moai/specs/SPEC-20261218-verdict-hold-release/spec.md`
+- read-only: `src/card/ended_holders.rs`, `src/card/early_reclaim.rs`, `src/card/land.rs`, `src/card/landed.rs`
+- forbidden: `tests/areas.toml`, `src/lib.rs`
+
+테스트는 임시 저장소와 임시 HOME만 써요.
+
+## Plan
+
+1. `tests/card/card_finish_release_hold.rs`에 새 테스트를 먼저 쓰고, 옵션이 없어 실패하는 것을 봐요.
+2. `src/ledger/workflow.rs`: 카드를 닫는 쓰기 트랜잭션 안에서, 보류 검사 결과 가운데 `--release-hold`로 이름된 기준에 증거 조건을 검사하고 풀어요. 풀린 기준마다 `card.hold_released`를 같은 트랜잭션에 써요. 이름되지 않은 보류는 그대로 거절해요.
+3. `src/card/finish.rs`: 옵션을 받아 리더·결정 노트·`--withdraw` 혼용을 검사하고, 리뷰어 종료 증명(`ended_holders`와 같은 증명)과 head 포함 관계(git)를 구해 넘겨요. git이 실패하면 보류가 서요.
+4. `src/ops/card.rs`: `card finish`의 `--release-hold N=<노트>` 인자를 받아요.
+5. 거절 메시지에 `--release-hold` 안내를 더해요.
+6. 새 가드 테스트마다 뮤턴트를 확인하고 카드 체크를 돌려요.
+
+## Risks
+
+- 리더가 사용자 결정 노트를 쓰면 리뷰어의 보류를 넘을 수 있어요. 그래서 사용자 결정 노트, 증거 조건, 이벤트 기록을 모두 요구해요. 이 길은 게이트를 약하게 하므로 사용자 승인이 필요해요(tier 2).
+- 끝난 리뷰어 증명은 세션 등록부와 호스트 프로세스 기록을 읽어요. 읽지 못하면 끝났다고 보지 않고 거절해요.
+- 증거 종류 `met`은 리뷰어가 살아 있어도 풀어요. 리뷰어가 의도적으로 보류했다면 결정 노트가 그 판단을 대신해요. 결정 노트 없이는 풀리지 않아요.
+- 설치된 `moai`는 랜딩 뒤 녹색 팁에서 다시 설치해야 바뀌어요.
+
+## Decisions
+
+| Id | Decision | Basis | Undo |
+| --- | --- | --- | --- |
+| D-1 | 보류를 자동으로 풀지 않고 리더의 명시적 옵션 한 길만 더해요 | 카드 기준 4(다른 리뷰어·FAIL·다른 갈래는 풀지 않아요) 유지. 레인 추천 | 옵션 제거 |
+| D-2 | 두 증거 종류 모두 사용자 결정 노트를 요구해요 | 레인 추천. 카드 기준 2는 증거 노트만 말하지만, 리뷰어 보류를 리더 혼자 넘는 길은 사용자 결정이 있어야 게이트가 약해지지 않아요 | 결정 노트 조건을 증거 노트 조건으로 낮춤 |
+| D-3 | 풀기는 카드를 닫는 호출에서만 해요 | 레인 추천. 풀고 닫지 않는 상태를 만들지 않아요 | 별도 해제 명령 추가 |
+| D-4 | `card done`·`card land`는 이 SPEC에서 건드리지 않아요 | 레인 추천. 범위를 `card finish`로 좁혀요 | 후속 SPEC |
+| D-5 | 끝난 리뷰어 증명은 `ended_holders`와 같은 증명을 써요 | 레인 추천. 같은 증명을 두 곳에 두면 어긋나요 | 증명 방식 교체 |
+
+## Result
+
+(승인과 구현 뒤에 채워요.)
