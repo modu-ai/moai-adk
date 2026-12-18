@@ -376,9 +376,31 @@ fn land_gate_fallback_takes_the_slot_again_for_the_local_check() {
     let slots = g.w.slots(2);
     let log = g.dir.join("slots-at-cargo.log");
     slot_logging_cargo(&g, &slots, "check|clippy|test", &log, ":");
+    // A git that reads the slot folder whenever the integration branch moves: the landings.
+    let at_land = g.dir.join("slots-at-land.log");
+    let wrapper = g.dir.join("git-probe");
+    executable(
+        &wrapper,
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n  *update-ref*refs/heads/integ*) '{m}' heavy-slot-status --dir '{s}' | tr -d ' \\n' | grep -o '\"heavy_runs\":[0-9]*' >> '{l}';;\nesac\nexec '{g}' \"$@\"\n",
+            m = crate::common::MOAI_BIN,
+            s = slots.display(),
+            l = at_land.display(),
+            g = g.w.git_bin.display()
+        ),
+    );
+    g.w.extra_env
+        .borrow_mut()
+        .push(("MOAI_GIT_BIN", wrapper.into_os_string()));
     let cards = g.w.many(2, None);
     let r = g.w.batch_wide(&cards);
     assert_fallback(&g, &r, &["github.com"]);
+    // The local wide check is over when the heads land: the slot went back before the first.
+    let landed_at = fs::read_to_string(&at_land).unwrap_or_default();
+    assert!(
+        landed_at.lines().count() >= 2 && landed_at.lines().all(|l| l == "\"heavy_runs\":0"),
+        "the batch kept its slot while its heads landed: {landed_at:?}"
+    );
     let at_cargo = fs::read_to_string(&log).unwrap_or_default();
     let steps: Vec<&str> = at_cargo.lines().collect();
     assert!(steps.len() >= 2, "{at_cargo:?}");
