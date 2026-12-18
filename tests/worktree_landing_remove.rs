@@ -1644,6 +1644,116 @@ fn the_sweep_trims_nothing_when_the_open_card_names_cannot_be_read() {
     assert_eq!(answer["error"], json!(null), "{answer}");
 }
 
+/// SPEC-20261218-cleanup-sizing REQ-2: the run's one sweep never fails the run. With the `card`
+/// table gone only the open-card names cannot be read, so the block carries the error and trims
+/// nothing, and the own-card answer of `run_without_sweep` (which has no sweep key) is not
+/// touched by it.
+#[test]
+fn a_failed_sweep_leaves_the_own_card_results() {
+    let w = World::new();
+    let (sw, _branch) = w.sweep_worktree("sweep-run-unread");
+    let k = w.kit_card("sweep-run-unread-main");
+    age(&sw);
+    w.write_profile();
+    let request = worktree_cleanup::Request {
+        card_id: number(&k.card),
+        integration_ref: "refs/heads/integ",
+        trigger: worktree_cleanup::Trigger::Verdict,
+    };
+    let own = worktree_cleanup::run_without_sweep(&w.project, w.home.path(), &request);
+    assert_eq!(own["sweep"], json!(null), "{own}");
+    assert_eq!(own["error"], json!(null), "{own}");
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=off; DROP TABLE card;")
+        .unwrap();
+    let sweep = worktree_cleanup::sweep_run(
+        &w.project,
+        w.home.path(),
+        &conn,
+        "refs/heads/integ",
+        &[number(&k.card)],
+    );
+    println!("the sweep: {sweep}");
+    assert_eq!(sweep["worktrees"], json!([]), "{sweep}");
+    assert_eq!(sweep["trim_files"], json!(0), "{sweep}");
+    assert!(
+        sweep["error"].as_str().is_some_and(|e| e.contains("card")),
+        "{sweep}"
+    );
+    assert!(
+        sw.join("target/debug/artifact.o").is_file(),
+        "the sweep freed it: {sweep}"
+    );
+}
+
+/// REQ-3: the cards whose requests a run took are left out of the sweep's open-card guard, so a
+/// worktree one of them still names is the sweep's to trim; without them in the list the same
+/// worktree is held back by that open card.
+#[test]
+fn the_sweep_leaves_the_run_cards_out_of_the_open_guard() {
+    let w = World::new();
+    let (sw, _branch) = w.sweep_worktree("sweep-run-card");
+    let named = w.card_in("apps/sweep-run-card/", &sw, None, &["one"]);
+    w.release(&named);
+    age(&sw);
+    w.write_profile();
+    let conn = Connection::open(ledger::ledger_path(w.home.path(), "demo").unwrap()).unwrap();
+    let held =
+        worktree_cleanup::sweep_run(&w.project, w.home.path(), &conn, "refs/heads/integ", &[]);
+    println!("held: {held}");
+    assert!(held.to_string().contains("open_card"), "{held}");
+    assert!(
+        sw.join("target/debug/artifact.o").is_file(),
+        "the open card did not hold it back: {held}"
+    );
+    let freed = worktree_cleanup::sweep_run(
+        &w.project,
+        w.home.path(),
+        &conn,
+        "refs/heads/integ",
+        &[number(&named)],
+    );
+    println!("freed: {freed}");
+    let r = row(&freed, "sweep-run-card").unwrap_or_else(|| panic!("no sweep row: {freed}"));
+    assert_eq!(r["status"], json!("trimmed"), "{freed}");
+    assert!(
+        !sw.join("target/debug").exists(),
+        "the build folder stayed: {freed}"
+    );
+}
+
+/// REQ-6: a worktree the plan keeps for a reason that does not depend on its size (a live claim of
+/// a card) is not measured: its build folder holds bytes, yet its row says 0 bytes and 0 files,
+/// while a trimmable sibling with the same content reports what it would free.
+#[test]
+fn a_skipped_worktree_is_not_measured() {
+    let w = World::new();
+    let (held, _b1) = w.sweep_worktree("measure-held");
+    let (free, _b2) = w.sweep_worktree("measure-free");
+    let claim = w.card_in("apps/measure-held/", &held, None, &["one"]);
+    assert_ne!(w.state(&claim), "done");
+    age(&held);
+    age(&free);
+    let pace = Pace {
+        trim_place: true,
+        claude_place_only: true,
+        ..Pace::default()
+    };
+    let budget = Duration::from_millis(worktree_gc::DEFAULT_BUDGET_MS);
+    let plan = plan_of(&w, &pace, &[], budget);
+    let kept = candidate(&plan, "measure-held");
+    assert_eq!(kept["action"], json!("skip"), "{kept}");
+    assert!(
+        kept["reasons"].to_string().contains("live_claim"),
+        "the precondition failed: {kept}"
+    );
+    assert_eq!(kept["trim_bytes"], json!(0), "{kept}");
+    assert_eq!(kept["trim_files"], json!(0), "{kept}");
+    let trimmable = candidate(&plan, "measure-free");
+    assert_eq!(trimmable["action"], json!("trim"), "{trimmable}");
+    assert!(trimmable["trim_bytes"].as_u64().unwrap() > 0, "{trimmable}");
+}
+
 /// The verdict cleanup removes no worktree of the place, even a clean merged one a card
 /// reserves and the verdict names as the audit worktree.
 #[test]
