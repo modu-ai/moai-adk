@@ -94,18 +94,21 @@ fn report_line(name: &str, count: usize) -> String {
 
 /// Reads the staged diff of the repository in the current folder.
 fn staged_diff() -> Option<String> {
-    let out = Command::new("git")
-        .args([
-            "-c",
-            "core.quotepath=off",
-            "diff",
-            "--cached",
-            "--no-color",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--unified=0",
-        ])
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "-c",
+        "core.quotepath=off",
+        "diff",
+        "--cached",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--unified=0",
+    ]);
+    // The inherited git location and config variables must not redirect the read.
+    crate::identity::scrub_git_env(&mut cmd);
+    let out = cmd
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

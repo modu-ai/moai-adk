@@ -312,7 +312,7 @@ fn pre_commit_scan_hook_refuses_a_real_commit_without_moai_and_no_verify_skips_i
     fs::write(root.join("a.txt"), "hello\n").expect("file");
     common::git::git_ok(&root, &["add", "a.txt"]);
     let git = |args: &[&str], path: &str| -> Output {
-        Command::new("git")
+        common::git::command()
             .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
             .args([
                 "-c",
