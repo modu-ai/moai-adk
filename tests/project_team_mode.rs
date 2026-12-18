@@ -14,7 +14,7 @@ use moai_cli::PROJECT_STATE_DIR;
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The three skill texts, compiled in: the build reruns when one changes.
 const PROJECT: &str = include_str!("../skills/moai/workflows/project.md");
@@ -45,14 +45,7 @@ impl Fx {
                 .tempdir()
                 .unwrap(),
         };
-        let init = Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .arg(fx.repo.path())
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(init.status.success(), "git init failed");
+        common::git::git_ok(fx.repo.path(), &["init", "-q", "-b", "main"]);
         assert!(fx.repo.path().join(".git").exists(), "no repository");
         fx
     }
