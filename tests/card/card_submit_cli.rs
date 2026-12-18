@@ -593,6 +593,31 @@ fn a_dirty_tree_and_an_open_criterion_are_refused_by_name() {
     );
 }
 
+/// SPEC-20261218-target-output-clean AC-2 (REQ-3, REQ-4): in a project whose ignore list has no
+/// `target/` line, the tool's own output under `target/` does not dirty the tree, while another
+/// untracked file beside it is still refused by name.
+#[test]
+fn a_target_output_does_not_dirty_the_tree() {
+    let w = World::new();
+    let (card, g) = w.taken_met("docs/a/", &["one"]);
+    w.commit("docs/a/x.txt", "x\n", &signed("the lane change"));
+    // The fixture ignores `target/`; a project that is not Rust has no such line.
+    w.commit(".gitignore", "", &signed("drop the target ignore line"));
+    w.plant("PASS");
+    fs::create_dir_all(w.wt.join("target/land-batch")).unwrap();
+    fs::write(w.wt.join("target/land-batch/x.log"), "log\n").unwrap();
+    fs::write(w.wt.join("scratch.txt"), "left over\n").unwrap();
+    let before = w.dump();
+
+    let out = w.submit(&card, g, &[], None);
+    let message = w.refuse(&out, &["scratch.txt"], &before);
+    assert!(!message.contains("target/"), "target/ was named: {message}");
+    fs::remove_file(w.wt.join("scratch.txt")).unwrap();
+
+    let got = result(&w.submit(&card, g, &[], None));
+    assert_eq!(got["receipt"]["reused"], json!(true), "{got}");
+}
+
 /// AC-3 (second half): a path outside the reservation's scope is not refused; the note names it
 /// on its `outside-scope:` line.
 #[test]

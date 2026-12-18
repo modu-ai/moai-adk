@@ -607,6 +607,40 @@ fn a_runtime_state_folder_is_not_work() {
     }
 }
 
+/// SPEC-20261218-target-output-clean AC-3, AC-4 (REQ-1, REQ-2): in a worktree whose ignore list
+/// has no `target/` line, the tool's own untracked output under the root `target/` is not work
+/// and the reclaim goes through with the files left in place; a file beside it, a name that
+/// only starts like `target/` and a `target/` below another folder are still work.
+#[test]
+fn a_target_output_is_not_uncommitted_work() {
+    let w = world();
+    let card = w.taken(&sid(1), Some(&w.wt), "src/out/");
+    w.register_gone(NAME, &sid(1));
+    let files = [
+        "target/check-affected-abc123def456/summary.txt",
+        "target/land-batch/x.log",
+    ];
+    for f in files {
+        let p = w.wt.join(f);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "out\n").unwrap();
+    }
+    for work in ["target-x/a.txt", "sub/target/a.txt"] {
+        let p = w.wt.join(work);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, "work\n").unwrap();
+        let before = w.dump();
+        let m = w.refused_and_unchanged(w.reclaim(&sid(2), &card, "1"), "worktree dirty", &before);
+        assert!(m.contains("holds 1 uncommitted change(s)"), "{work}: {m}");
+        fs::remove_file(&p).unwrap();
+    }
+    let got = result(&w.reclaim(&sid(2), &card, "1"));
+    assert_eq!(got["reservation"]["generation"], json!(2));
+    for f in files {
+        assert!(w.wt.join(f).exists(), "the proof deleted {f}");
+    }
+}
+
 /// SPEC-20261122-test-defects-session-reclaim AC-6 (REQ-5, REQ-6): a worktree that ignores its
 /// runtime state folder, as this repository does, holds an ignored file there: tool state, so
 /// the early reclaim goes through and the file stays. An ignored file outside that folder still

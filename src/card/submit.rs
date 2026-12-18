@@ -136,11 +136,18 @@ pub fn submit(project: &Path, home: &Path, req: &SubmitRequest<'_>) -> Result<Va
         &["status", "--porcelain=v1", "--untracked-files=all"],
     )
     .map_err(refuse)?;
-    if !status.is_empty() {
-        let listed: Vec<&str> = status.lines().take(20).collect();
+    // The tool's own untracked output (the runtime state folder, the root `target/`) is no work:
+    // the same judgment as the reclaim gate (SPEC-20261218-target-output-clean REQ-3, REQ-4).
+    let state = super::early_reclaim::state_prefix(&worktree);
+    let dirty: Vec<&str> = status
+        .lines()
+        .filter(|l| !super::early_reclaim::is_tool_cache_entry(&state, l))
+        .collect();
+    if !dirty.is_empty() {
+        let listed: Vec<&str> = dirty.iter().copied().take(20).collect();
         problems.push(format!(
             "the worktree is not clean ({} path(s); commit or remove them): {}",
-            status.lines().count(),
+            dirty.len(),
             listed.join(" | ")
         ));
     }
