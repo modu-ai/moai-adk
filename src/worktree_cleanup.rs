@@ -176,7 +176,18 @@ pub struct Request<'a> {
 /// Runs the cleanup for the card and the queue. Never fails: the answer says what was planned
 /// and what was done, or carries an `error`.
 pub fn run(project: &Path, home: &Path, req: &Request<'_>) -> Value {
-    match try_run(project, home, req) {
+    run_with(project, home, req, true)
+}
+
+/// [`run`] without the sweep pass: the own-card pass and the queue only, `sweep` stays `null`
+/// (SPEC-20261218-cleanup-sizing REQ-1). The executor of several pending requests takes this for
+/// each request and then runs [`sweep_run`] once for the whole run.
+pub fn run_without_sweep(project: &Path, home: &Path, req: &Request<'_>) -> Value {
+    run_with(project, home, req, false)
+}
+
+fn run_with(project: &Path, home: &Path, req: &Request<'_>, sweep: bool) -> Value {
+    match try_run(project, home, req, sweep) {
         Ok(v) => v,
         Err(error) => json!({
             "trigger": req.trigger.word(), "applied": false, "worktrees": [], "error": error,
@@ -329,7 +340,7 @@ impl Taken {
     }
 }
 
-fn try_run(project: &Path, home: &Path, req: &Request<'_>) -> Result<Value> {
+fn try_run(project: &Path, home: &Path, req: &Request<'_>, sweep: bool) -> Result<Value> {
     let common = worktree_slot::common_dir(project)?;
     let primary = worktree_slot::primary_of(&common)?;
     let taken = take_queue(&common)?;
@@ -339,6 +350,7 @@ fn try_run(project: &Path, home: &Path, req: &Request<'_>) -> Result<Value> {
         req,
         &primary,
         taken.as_ref().map(|t| &t.refs[..]),
+        sweep,
     );
     match (taken, outcome) {
         (Some(t), Ok((answer, keep))) => {
@@ -360,6 +372,7 @@ fn clean(
     req: &Request<'_>,
     primary: &Path,
     queued: Option<&[String]>,
+    sweep: bool,
 ) -> Result<(Value, Vec<String>)> {
     let id = crate::project_id::read(project)?.ok_or("the project has no profile, so no ledger")?;
     let read = crate::ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
@@ -472,11 +485,17 @@ fn clean(
     // REQ-11, D-5: what the sweep must leave alone. Read here, from the ledger this run already
     // opened, so the sweep resolves no HOME of its own. A landing leaves out the closing card
     // itself: its own worktrees are the own-card pass's, and it is done in every real landing.
-    let except = (req.trigger == Trigger::Landing).then_some(req.card_id);
-    let guard = SweepGuard {
-        primary: primary.to_path_buf(),
-        names: open_card_names(conn, primary, except),
+    // A run that leaves the sweep to [`sweep_run`] builds no guard here.
+    let except: Vec<i64> = if req.trigger == Trigger::Landing {
+        vec![req.card_id]
+    } else {
+        Vec::new()
     };
+    let guard = sweep.then(|| SweepGuard {
+        primary: primary.to_path_buf(),
+        names: open_card_names(conn, primary, &except),
+    });
+    let reference = permission_reference(req.trigger, req.card_id);
 
     let mut answer = json!({
         "trigger": req.trigger.word(),
@@ -495,7 +514,18 @@ fn clean(
     if paths.is_empty() {
         // No worktree of the card and nothing queued: the sweep is still this run's pass over
         // the preserved place, and the next landing's sweep is a refused trim's retry.
-        answer["sweep"] = sweep_pass(project, home, req, recent, budget, now, &guard);
+        if let Some(guard) = &guard {
+            answer["sweep"] = sweep_pass(
+                project,
+                home,
+                req.integration_ref,
+                &reference,
+                recent,
+                budget,
+                now,
+                guard,
+            );
+        }
         return Ok((answer, Vec::new()));
     }
     let pace = Pace {
@@ -535,7 +565,7 @@ fn clean(
             &settled,
             Some(home),
             &digest,
-            &format!("worktree-cleanup {} C-{}", req.trigger.word(), req.card_id),
+            &permission_reference(req.trigger, req.card_id),
         )?;
         results = applied["results"].as_array().cloned().unwrap_or_default();
     }
@@ -558,7 +588,18 @@ fn clean(
     answer["plan_digest"] = json!(digest);
     answer["applied"] = json!(acts);
     // REQ-5: the sweep runs whatever the own-card pass decided (see the module doc).
-    answer["sweep"] = sweep_pass(project, home, req, recent, budget, now, &guard);
+    if let Some(guard) = &guard {
+        answer["sweep"] = sweep_pass(
+            project,
+            home,
+            req.integration_ref,
+            &reference,
+            recent,
+            budget,
+            now,
+            guard,
+        );
+    }
 
     // A queue line goes back when one of its worktrees was skipped for a temporary reason.
     let primary_real = fs::canonicalize(primary).unwrap_or_else(|_| primary.to_path_buf());
@@ -626,26 +667,28 @@ impl OpenNames {
 }
 
 /// Reads [`OpenNames`] from the ledger the run has open: every reservation row, in any status, of
-/// a card whose state is not `done`, leaving out the card `except` (the card of a landing: its
-/// own worktrees are the own-card pass's). A read that fails is an `Err`, never an empty answer.
+/// a card whose state is not `done`, leaving out the cards in `except` (the cards of a landing:
+/// their own worktrees are the own-card pass's). A read that fails is an `Err`, never an empty
+/// answer.
 fn open_card_names(
     conn: &rusqlite::Connection,
     primary: &Path,
-    except: Option<i64>,
+    except: &[i64],
 ) -> Result<OpenNames> {
     let mut stmt = conn
         .prepare(
-            "SELECT r.worktree, r.branch FROM reservation r \
+            "SELECT r.card_id, r.worktree, r.branch FROM reservation r \
              JOIN card c ON c.card_id = r.card_id \
-             WHERE c.state <> 'done' AND (?1 IS NULL OR r.card_id <> ?1) \
+             WHERE c.state <> 'done' \
              AND (r.worktree IS NOT NULL OR r.branch IS NOT NULL)",
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(rusqlite::params![except], |r| {
+        .query_map([], |r| {
             Ok((
-                r.get::<_, Option<String>>(0)?,
+                r.get::<_, i64>(0)?,
                 r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
             ))
         })
         .map_err(|e| e.to_string())?
@@ -653,7 +696,10 @@ fn open_card_names(
         .map_err(|e| e.to_string())?;
     let mut worktrees = Vec::new();
     let mut branches = Vec::new();
-    for (worktree, branch) in rows {
+    for (card, worktree, branch) in rows {
+        if except.contains(&card) {
+            continue;
+        }
         if let Some(w) = worktree {
             let path = reserved_path(primary, &w);
             worktrees.push(fs::canonicalize(&path).unwrap_or(path));
@@ -668,6 +714,48 @@ fn open_card_names(
     })
 }
 
+/// The automatic permission reference of one run's applies: it names the trigger and the card.
+fn permission_reference(trigger: Trigger, card_id: i64) -> String {
+    format!("worktree-cleanup {} C-{card_id}", trigger.word())
+}
+
+/// The sweep pass once for a whole run of the executor (SPEC-20261218-cleanup-sizing REQ-1,
+/// REQ-3): the requests of `closing` ran [`run_without_sweep`], and this pass over the preserved
+/// place comes after the last of them, with those cards left out of the open-card guard. `conn` is
+/// the ledger the run already holds, so the guard reads no ledger of its own. Never fails: a
+/// problem is the `error` of the block (REQ-2), and nothing the own-card passes did is touched.
+/// The apply label names the last card of `closing`.
+pub fn sweep_run(
+    project: &Path,
+    home: &Path,
+    conn: &rusqlite::Connection,
+    integration_ref: &str,
+    closing: &[i64],
+) -> Value {
+    let failed =
+        |why: String| json!({"worktrees": [], "trim_bytes": 0, "trim_files": 0, "error": why});
+    let primary = match worktree_slot::common_dir(project)
+        .and_then(|common| worktree_slot::primary_of(&common))
+    {
+        Ok(primary) => primary,
+        Err(e) => return failed(e),
+    };
+    let guard = SweepGuard {
+        names: open_card_names(conn, &primary, closing),
+        primary,
+    };
+    sweep_pass(
+        project,
+        home,
+        integration_ref,
+        &permission_reference(Trigger::Landing, closing.last().copied().unwrap_or(0)),
+        Duration::from_secs(worktree_gc::DEFAULT_RECENT_MINUTES * 60),
+        Duration::from_millis(worktree_gc::DEFAULT_BUDGET_MS),
+        now_seam(),
+        &guard,
+    )
+}
+
 /// The sweep pass of SPEC-20261204-worktree-gc-moai-evidence (REQ-5, REQ-8, D-5): one plan and,
 /// when it holds a trim candidate, one apply over the preserved place — the existing trim
 /// machinery ([`Pace::trim_place`] narrows the actions to trim, [`Pace::claude_place_only`]
@@ -680,10 +768,12 @@ fn open_card_names(
 /// can rebuild (SPEC-20261214-worktree-node-cleanup, approved for this automatic trim too),
 /// exactly as every other `Pace::trim_place` run frees — the machinery is reused unchanged,
 /// nothing of the boundary is widened here.
+#[allow(clippy::too_many_arguments)]
 fn sweep_pass(
     project: &Path,
     home: &Path,
-    req: &Request<'_>,
+    integration_ref: &str,
+    reference: &str,
     recent: Duration,
     budget: Duration,
     now: Option<u64>,
@@ -706,7 +796,7 @@ fn sweep_pass(
     };
     let plan = match worktree_gc::plan_settled(
         project,
-        req.integration_ref,
+        integration_ref,
         recent,
         budget,
         now,
@@ -752,7 +842,7 @@ fn sweep_pass(
         pace.only = acting.clone();
         match worktree_gc::plan_settled(
             project,
-            req.integration_ref,
+            integration_ref,
             recent,
             budget,
             now,
@@ -778,7 +868,7 @@ fn sweep_pass(
         // read, as the own-card apply does.
         match worktree_gc::apply_settled(
             project,
-            req.integration_ref,
+            integration_ref,
             recent,
             budget,
             now,
@@ -786,7 +876,7 @@ fn sweep_pass(
             &[],
             Some(home),
             &digest,
-            &format!("worktree-cleanup {} C-{}", req.trigger.word(), req.card_id),
+            reference,
         ) {
             Ok(applied) => {
                 results = applied["results"].as_array().cloned().unwrap_or_default();

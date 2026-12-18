@@ -2015,3 +2015,125 @@ fn fu1_a_real_executor_whose_lease_ends_under_it_answers_what_it_deleted() {
     assert_eq!(w.events(&card, "cleanup.result"), 0);
     assert_eq!(w.events(&card, "cleanup.step"), 0);
 }
+
+// ---- SPEC-20261218-cleanup-sizing: the sweep runs once for the whole run ----------------------
+
+/// REQ-1, REQ-5: two requests that stay pending are run together, and the sweep over the preserved
+/// place runs once for the run; each request that ran its worktree step carries that one answer.
+#[test]
+fn several_pending_requests_run_one_sweep() {
+    // See `ac7_a_card_reopened_after_its_request_is_skipped` for this variable.
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
+    let w = World::new();
+    let (first, ..) = w.pending("sweep-once-a");
+    let (second, ..) = w.pending("sweep-once-b");
+    let got = w.run_pending();
+    assert_eq!(got["error"], json!(null), "{got}");
+    assert_eq!(got["sweep_runs"], json!(1), "{got}");
+    let (a, b) = (World::entry(&got, &first), World::entry(&got, &second));
+    assert!(a["cleanup"]["sweep"].is_object(), "{got}");
+    assert_eq!(a["cleanup"]["sweep"], b["cleanup"]["sweep"], "{got}");
+    // The one answer lists a worktree of the place once, not once for each request.
+    let rows = a["cleanup"]["sweep"]["worktrees"].as_array().unwrap();
+    let mut paths: Vec<&Value> = rows.iter().map(|r| &r["path"]).collect();
+    let listed = paths.len();
+    paths.dedup();
+    assert_eq!(paths.len(), listed, "{got}");
+}
+
+/// REQ-4: the answer of a run carries the number of sweep passes and the milliseconds the run took,
+/// for a run with no request (no sweep) and for one with a request (one sweep).
+#[test]
+fn the_answer_carries_the_sweep_count_and_elapsed() {
+    // See `ac7_a_card_reopened_after_its_request_is_skipped` for this variable.
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
+    let w = World::new();
+    let none = w.run_pending();
+    assert_eq!(none["requests"], json!([]), "{none}");
+    assert_eq!(none["sweep_runs"], json!(0), "{none}");
+    assert!(none["elapsed_ms"].is_u64(), "{none}");
+    let (card, ..) = w.pending("sweep-count");
+    let got = w.run_pending();
+    assert!(World::entry(&got, &card)["cleanup"].is_object(), "{got}");
+    assert_eq!(got["sweep_runs"], json!(1), "{got}");
+    assert!(got["elapsed_ms"].is_u64(), "{got}");
+}
+
+/// REQ-1: a run in which no request reached its worktree step runs no sweep (a reopened card is
+/// skipped before the step), so the pass costs nothing when nothing was cleaned.
+#[test]
+fn a_run_with_no_worktree_step_runs_no_sweep() {
+    // See `ac7_a_card_reopened_after_its_request_is_skipped` for this variable.
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
+    let w = World::new();
+    let (card, ..) = w.pending("sweep-none");
+    let file = ledger::ledger_path(w.home.path(), "demo").unwrap();
+    let conn = rusqlite::Connection::open(&file).unwrap();
+    conn.execute(
+        "UPDATE card SET state = 'ready', closed_at = NULL WHERE card_id = ?1",
+        [number(&card)],
+    )
+    .unwrap();
+    drop(conn);
+    let got = w.run_pending();
+    let entry = World::entry(&got, &card);
+    assert_eq!(entry["status"], json!("skipped"), "{got}");
+    assert_eq!(entry["cleanup"], json!(null), "{got}");
+    assert_eq!(got["sweep_runs"], json!(0), "{got}");
+}
+
+/// AC-8 (SPEC-20261218-cleanup-sizing): three requests stay pending over a preserved place of
+/// thirty worktrees, and the run lists the place once. The elapsed milliseconds are printed so
+/// the SPEC's Result can quote them.
+#[test]
+fn three_pending_requests_over_thirty_place_worktrees_sweep_once() {
+    // See `ac7_a_card_reopened_after_its_request_is_skipped` for this variable.
+    std::env::set_var(common::NO_PROCESS_TABLE.0, common::NO_PROCESS_TABLE.1);
+    let w = World::new();
+    // The landings run as `moai` commands: they read no process table either, or each of the
+    // thirty worktrees would cost a real `lsof` run in each of them.
+    w.extra_env.borrow_mut().push((
+        common::NO_PROCESS_TABLE.0.to_string(),
+        common::NO_PROCESS_TABLE.1.to_string(),
+    ));
+    // Build folders are ignored for every worktree of the clone, so the place worktrees are clean.
+    let exclude = w.project.join(".git/info/exclude");
+    fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    fs::write(&exclude, "target/\n").unwrap();
+    let place = w.project.join(".claude/worktrees");
+    fs::create_dir_all(&place).unwrap();
+    for i in 0..30 {
+        let at = place.join(format!("place-{i:02}"));
+        git(
+            &w.project,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                at.to_str().unwrap(),
+                &w.head,
+            ],
+        );
+        fs::create_dir_all(at.join("target/debug")).unwrap();
+        fs::write(at.join("target/debug/artifact.o"), vec![b'x'; 4096]).unwrap();
+    }
+    let cards: Vec<String> = ["many-a", "many-b", "many-c"]
+        .iter()
+        .map(|tag| w.pending(tag).0)
+        .collect();
+    let got = w.run_pending();
+    eprintln!(
+        "RUN-ELAPSED-MS {} SWEEP-RUNS {}",
+        got["elapsed_ms"], got["sweep_runs"]
+    );
+    assert_eq!(got["error"], json!(null), "{got}");
+    assert_eq!(got["sweep_runs"], json!(1), "{got}");
+    for card in &cards {
+        let rows = World::entry(&got, card)["cleanup"]["sweep"]["worktrees"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no sweep of {card}: {got}"))
+            .len();
+        assert!(rows >= 30, "the sweep lists the thirty worktrees: {got}");
+    }
+}
