@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-card-pr-merged-record
 title: "card pr: 호스트 호출 없이 머지된 PR을 URL과 머지 커밋으로 기록하기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 09:44 KST): '승인 (Recommended)' — SPEC 1판 그대로 승인(호스트 중립 머지 기록, card_link만 재구성, D-4 로컬 통합 브랜치 유지)", digest: "sha256:7e368cb6f2a7d6c8df1a13be7354e83e4c2484f0a5cc951f4dc387190f64fca8"}
 ---
 
 # card pr: 호스트 호출 없이 머지된 PR을 URL과 머지 커밋으로 기록하기
