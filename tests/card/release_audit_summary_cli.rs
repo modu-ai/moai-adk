@@ -1894,3 +1894,136 @@ fn a_recorded_receipt_verdict_never_stands_for_a_tier_2_landing() {
         plan["text"]
     );
 }
+
+/// SPEC-20261218-release-summary-record-merge: a record merge as `card release-finish` makes it,
+/// one commit on top of the base. `from` is the source of the `card.synced` row the ledger gets
+/// (`None`: no row), `changed_tree` gives the merge a tree other than its first parent's, and
+/// `foreign_second` makes its second parent a commit the base does not have. Returns the world,
+/// the base, the record merge and its second parent.
+fn record_world(
+    from: Option<&str>,
+    changed_tree: bool,
+    foreign_second: bool,
+) -> (World, String, String, String) {
+    let w = World::new();
+    let old = w.head();
+    let base = w.commit("the base", Some(S_AUTH));
+    let second = if foreign_second {
+        git(&w.project, &["switch", "-q", "-c", "side", &old]);
+        let side = w.commit("a commit the base does not have", Some(S_AUTH));
+        git(&w.project, &["switch", "-q", "main"]);
+        side
+    } else {
+        old
+    };
+    let tree = if changed_tree {
+        let other = w.commit("a change the record merge carries", None);
+        git(&w.project, &["rev-parse", &format!("{other}^{{tree}}")])
+    } else {
+        git(&w.project, &["rev-parse", &format!("{base}^{{tree}}")])
+    };
+    let record = git(
+        &w.project,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &base,
+            "-p",
+            &second,
+            "-m",
+            "merge(next-flow): record origin/main in NeXT",
+        ],
+    );
+    git(&w.project, &["reset", "-q", "--hard", &record]);
+    if let Some(from) = from {
+        let payload = json!({
+            "branch": "main", "merge": record, "from": from, "from_tip": second,
+            "old_tip": base, "spec": null, "by": "leader",
+        });
+        w.conn()
+            .execute(
+                "INSERT INTO event (event_key, at, actor, card_id, kind, payload) \
+                 VALUES (?1, unixepoch(), 'leader', NULL, 'card.synced', ?2)",
+                rusqlite::params![format!("test-synced-{}", w.bump()), payload.to_string()],
+            )
+            .unwrap();
+    }
+    (w, base, record, second)
+}
+
+/// REQ-2: the record merge of `card release-finish` (two parents, the first parent's tree, a
+/// second parent the base already has, a `card.synced` row of `origin/main`) is a `REC` line, and
+/// the summary stays complete without a verdict for it.
+#[test]
+fn a_recorded_record_merge_is_a_rec_line() {
+    let (w, base, record, second) = record_world(Some("origin/main"), false, false);
+    let plan = w.plan(&base, &record);
+    let s = read(&plan);
+    assert_eq!(s.lines.len(), 1, "{}", plan["text"]);
+    assert_eq!(s.lines[0].sha, record);
+    assert_eq!(
+        s.lines[0].kind,
+        Kind::Rec {
+            m: second[..12].to_string()
+        },
+        "{}",
+        plan["text"]
+    );
+    assert_eq!(plan["complete"], json!(true), "{plan}");
+    assert_eq!(
+        plan["counts"],
+        json!({"pass": 0, "abs": 0, "none": 0, "fail": 0, "rec": 1}),
+        "{plan}"
+    );
+    assert_eq!(plan["missing"], json!([]), "{plan}");
+    let text = plan["text"].as_str().unwrap();
+    assert!(
+        text.contains(&format!(" REC m={}", &second[..12])),
+        "{text}"
+    );
+}
+
+/// REQ-3: a merge that lacks one of the proofs keeps the line it had before: `NONE`, with no
+/// landing row, and the summary is incomplete.
+#[test]
+fn a_merge_that_lacks_a_proof_is_not_a_rec_line() {
+    let cases: [(&str, Option<&str>, bool, bool); 4] = [
+        ("no ledger row", None, false, false),
+        (
+            "a row of another source",
+            Some("origin/other"),
+            false,
+            false,
+        ),
+        (
+            "a tree other than the first parent's",
+            Some("origin/main"),
+            true,
+            false,
+        ),
+        (
+            "a second parent the base does not have",
+            Some("origin/main"),
+            false,
+            true,
+        ),
+    ];
+    for (what, from, changed_tree, foreign_second) in cases {
+        let (w, base, record, _) = record_world(from, changed_tree, foreign_second);
+        let plan = w.plan(&base, &record);
+        let s = read(&plan);
+        assert!(
+            matches!(&s.lines[0].kind, Kind::None { .. }),
+            "{what}: {:?}\n{}",
+            s.lines[0].kind,
+            plan["text"]
+        );
+        assert_eq!(plan["complete"], json!(false), "{what}: {plan}");
+        assert_eq!(
+            plan["missing"][0]["why"], "no_landing_row",
+            "{what}: {plan}"
+        );
+        assert!(plan["counts"].get("rec").is_none(), "{what}: {plan}");
+    }
+}

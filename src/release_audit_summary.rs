@@ -12,7 +12,18 @@
 //! L <sha40> p=<12hex> NONE c=<card,card|-> | <title, at most 40 bytes>
 //! L <sha40> p=<12hex> PRE t=<unix seconds> c=<card,card|-> | <title>
 //! L <sha40> p=<12hex> FAIL why=<code> c=<card,card|-> | <title>
+//! L <sha40> p=<12hex> REC m=<second parent 12hex>
+//! ```
 //!
+//! A `REC` line (SPEC-20261218-release-summary-record-merge) is the record merge `card
+//! release-finish` makes: two parents, the first parent's tree, and a second parent that is
+//! already on the base's side. It changes no file, so it has no verdict. The builder writes it only
+//! with the ledger's `card.synced` row of source `origin/main` for the commit; the gate counts it
+//! only when it read the two parents, the equal trees and the ancestry from GitHub itself.
+//! In a `PASS` verdict, event `0` (a landing whose own row recorded a receipt verdict) is read only
+//! at tier 0 or 1.
+//!
+//! ```text
 //! <!-- moai-release-audit-summary <head 40hex> -->
 //! ```
 //!
@@ -125,6 +136,9 @@ pub enum Kind {
         cards: Vec<i64>,
         title: String,
     },
+    /// The record merge of `card release-finish`: the first 12 hex digits of its second parent.
+    /// The gate counts it only after it read the facts itself (REQ-4).
+    Rec { m: String },
 }
 
 /// One card's passing verdict on a `PASS` line.
@@ -295,6 +309,7 @@ fn render_text(summary: &Summary, part: Option<(&PartInfo, bool)>) -> String {
                 }
             }
             Kind::Abs { target } => out.push_str(&format!("ABS {target}")),
+            Kind::Rec { m } => out.push_str(&format!("REC m={m}")),
             Kind::None { cards, title } => {
                 out.push_str(&format!("NONE c={} | {title}", cards_text(cards)))
             }
@@ -675,16 +690,22 @@ fn parse_verdict(token: &str, sessions: usize) -> Result<Verdict, String> {
             .map(|s| parse_session(s, sessions))
             .collect::<Result<Vec<_>, _>>()?
     };
+    // The event is 0 for a landing that carried no verdict event: its evidence is the receipt
+    // verdict the landed row itself recorded (SPEC-20261216-release-procedure-cleanup REQ-5), which
+    // never stands in for a tier 2 landing (SPEC-20261218-release-summary-record-merge REQ-6).
+    let event = number(event, 0)? as i64;
+    if event == 0 && tier == 2 {
+        return Err(format!(
+            "`{token}`: a tier 2 verdict has a verdict event, event 0 is for tier 0 or 1"
+        ));
+    }
     Ok(Verdict {
         card: number(card, 1)? as i64,
         head: head.to_string(),
         tier: tier as u8,
         reviewer: parse_session(reviewer, sessions)?,
         excluded,
-        // The event is 0 for a landing that carried no verdict event: its evidence is the
-        // receipt verdict the landed row itself recorded (SPEC-20261216-release-procedure-
-        // cleanup REQ-5).
-        event: number(event, 0)? as i64,
+        event,
     })
 }
 
@@ -716,6 +737,14 @@ fn parse_landing(entry: &str, sessions: usize) -> Result<Line, String> {
         ("ABS", Some(target)) if is_hex(target, 12) => Kind::Abs {
             target: target.to_string(),
         },
+        ("REC", Some(tail)) => {
+            let m = tail
+                .strip_prefix("m=")
+                .filter(|m| is_hex(m, 12))
+                .ok_or("a REC line is `REC m=<12hex>`")?;
+            Kind::Rec { m: m.to_string() }
+        }
+        ("REC", None) => return Err("a REC line is `REC m=<12hex>`".into()),
         ("NONE", Some(tail)) => {
             let (cards, title) = tail
                 .split_once(" | ")
@@ -835,6 +864,8 @@ pub struct Built {
     pub counts: [usize; 4],
     /// `PRE` lines (not part of `counts`: they do not make the summary incomplete).
     pub pre: usize,
+    /// `REC` lines (record merges; like `PRE` lines they are not part of `counts`).
+    pub rec: usize,
 }
 
 /// One comment the command would post.
@@ -873,6 +904,9 @@ impl Built {
         // `counts.pre` is there only when a `PRE` line is: the four older counts stay as they were.
         if self.pre > 0 {
             out["counts"]["pre"] = json!(self.pre);
+        }
+        if self.rec > 0 {
+            out["counts"]["rec"] = json!(self.rec);
         }
         // A single comment prints its text, marker and size; a split plan prints the parts and
         // no top-level text, so that no part is read as the whole (SPEC Design).
@@ -1149,6 +1183,51 @@ fn read_started(conn: &Connection) -> Result<HashMap<(i64, String), String>> {
     Ok(started)
 }
 
+/// The source `card release-finish` writes into its `card.synced` rows
+/// (`src/card/land/release_finish.rs`, `SOURCE`).
+const RECORD_SOURCE: &str = "origin/main";
+
+/// The merge commits the ledger's `card.synced` rows of source `origin/main` name (REQ-2).
+fn read_recorded_merges(conn: &Connection) -> Result<HashSet<String>> {
+    let mut st = conn
+        .prepare(
+            "SELECT json_extract(payload, '$.merge') FROM event \
+             WHERE kind = ?1 AND card_id IS NULL \
+               AND json_extract(payload, '$.from') = ?2 \
+               AND json_type(payload, '$.merge') = 'text'",
+        )
+        .map_err(sql)?;
+    let rows = st
+        .query_map(
+            rusqlite::params![crate::card::drift::SYNCED, RECORD_SOURCE],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(sql)?;
+    rows.map(|r| r.map_err(sql)).collect()
+}
+
+/// Whether `entry` is the record merge of `card release-finish` that the ledger recorded (REQ-2):
+/// two parents, the first parent's tree, a second parent that is an ancestor of `base`, and a
+/// `card.synced` row of `origin/main` for the commit. Any fact that cannot be read is no proof.
+fn is_record_merge(project: &Path, recorded: &HashSet<String>, entry: &Entry, base: &str) -> bool {
+    let [first, second] = entry.parents.as_slice() else {
+        return false;
+    };
+    let tree = |rev: &str| {
+        check::git_text(
+            project,
+            &["rev-parse", "--verify", &format!("{rev}^{{tree}}")],
+        )
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+    };
+    recorded.contains(&entry.sha)
+        && tree(&entry.sha).is_some()
+        && tree(&entry.sha) == tree(first)
+        && check::git_text(project, &["merge-base", "--is-ancestor", second, base]).is_ok()
+}
+
 fn renderable(session: &str) -> bool {
     !session.is_empty() && session.bytes().all(|b| b.is_ascii_graphic())
 }
@@ -1367,6 +1446,8 @@ pub fn build(req: &Request) -> Result<Built> {
     let mut lines = Vec::with_capacity(entries.len());
     let mut missing = Vec::new();
     let mut counts = [0usize; 4];
+    let mut rec = 0usize;
+    let recorded = read_recorded_merges(conn)?;
     for (at, entry) in entries.iter().enumerate() {
         let parent = entry.parents[0][..12].to_string();
         let title = clean_title(&entry.subject);
@@ -1441,6 +1522,12 @@ pub fn build(req: &Request) -> Result<Built> {
                     .collect();
                 Kind::Pass(verdicts)
             }
+        } else if is_record_merge(project, &recorded, entry, req.base) {
+            // A record merge changes no file and the ledger recorded it: no verdict is asked.
+            rec += 1;
+            Kind::Rec {
+                m: entry.parents[1][..12].to_string(),
+            }
         } else {
             let kind = without_verdict(entry.time, None, Vec::new(), title);
             if !matches!(kind, Kind::Pre { .. }) {
@@ -1481,6 +1568,7 @@ pub fn build(req: &Request) -> Result<Built> {
         missing,
         counts,
         pre,
+        rec,
     })
 }
 
@@ -2906,5 +2994,134 @@ mod tests {
         same.fork = Some(same.base.clone());
         assert!(parse(&render(&same)).is_err());
         assert!(parse(&text.replacen(&format!(" fork={}", sha(0)), "", 1)).is_err());
+    }
+
+    /// `sample()` with its fourth line (a direct commit) read as a record merge.
+    fn with_rec() -> Summary {
+        let mut s = sample();
+        s.lines[3].kind = Kind::Rec { m: twelve(0xabc) };
+        s
+    }
+
+    /// SPEC-20261218-release-summary-record-merge REQ-1, REQ-8.
+    #[test]
+    fn a_rec_line_round_trips_byte_for_byte() {
+        let summary = with_rec();
+        let body = render(&summary);
+        assert!(
+            body.contains(&format!(
+                "\nL {} p={} REC m={}\n",
+                sha(4),
+                twelve(3),
+                twelve(0xabc)
+            )),
+            "{body}"
+        );
+        assert_eq!(parse(&body), Ok(summary.clone()), "{body}");
+        assert_eq!(render(&parse(&body).unwrap()), body);
+        let posted = comment(&summary).expect("a small summary is under the cap");
+        assert_eq!(parse(&posted), Ok(summary.clone()), "{posted}");
+        assert_eq!(parse(&posted.replace('\n', "\r\n")), Ok(summary));
+    }
+
+    /// REQ-1: a `REC` line is `REC m=<12 lowercase hex>` and nothing else.
+    #[test]
+    fn a_malformed_rec_line_is_refused() {
+        let good = render(&with_rec());
+        assert!(parse(&good).is_ok());
+        let line = format!("L {} p={} REC m={}", sha(4), twelve(3), twelve(0xabc));
+        assert!(good.contains(&line), "{good}");
+        let cases = [
+            ("no m=", format!("L {} p={} REC", sha(4), twelve(3))),
+            (
+                "an empty m=",
+                format!("L {} p={} REC m=", sha(4), twelve(3)),
+            ),
+            (
+                "a short m",
+                format!(
+                    "L {} p={} REC m={}",
+                    sha(4),
+                    twelve(3),
+                    &twelve(0xabc)[..11]
+                ),
+            ),
+            (
+                "a long m",
+                format!("L {} p={} REC m={}0", sha(4), twelve(3), twelve(0xabc)),
+            ),
+            (
+                "an upper-case m",
+                format!(
+                    "L {} p={} REC m={}",
+                    sha(4),
+                    twelve(3),
+                    twelve(0xabc).to_uppercase()
+                ),
+            ),
+            ("a second marker word", format!("{line} REC")),
+            ("a title after it", format!("{line} | a title")),
+            (
+                "another field name",
+                format!("L {} p={} REC t={}", sha(4), twelve(3), twelve(0xabc)),
+            ),
+        ];
+        for (what, bad) in cases {
+            let text = good.replacen(&line, &bad, 1);
+            assert!(parse(&text).is_err(), "{what} must be refused:\n{text}");
+        }
+    }
+
+    /// REQ-8: a part set over lines that hold a `REC` line keeps the id the gate recomputes.
+    #[test]
+    fn a_split_over_a_rec_line_keeps_its_set_id() {
+        let mut whole = many_pass(800);
+        whole.lines[400].kind = Kind::Rec { m: twelve(0xabc) };
+        assert!(comment(&whole).is_err(), "800 lines are over the cap");
+        let (comments, set, _) = plan_comments(&whole).expect("a range over the cap splits");
+        let set = set.expect("a split has a set id");
+        let mut parts: Vec<(Summary, PartInfo)> = Vec::new();
+        let mut seen_rec = false;
+        for c in &comments {
+            let read = parse_any(&c.text).expect("a posted part reads");
+            seen_rec |= read
+                .summary
+                .lines
+                .iter()
+                .any(|l| l.kind == Kind::Rec { m: twelve(0xabc) });
+            parts.push((read.summary, read.part.expect("a part comment")));
+        }
+        assert!(seen_rec, "the REC line is in a part");
+        assert_eq!(set_id(&parts), set, "the gate computes the id it reads");
+    }
+
+    /// REQ-6: event 0 is the receipt mark of a tier 0 or 1 verdict; a tier 2 verdict has a
+    /// verdict event.
+    #[test]
+    fn event_0_is_read_only_at_tier_0_or_1() {
+        let good = render(&sample());
+        let verdict_3 = format!("v=12:{}:2:s1:s2.s3:77", twelve(30));
+        assert!(good.contains(&verdict_3), "{good}");
+        let at = |tier: u8, event: u8| {
+            good.replacen(
+                &verdict_3,
+                &format!("v=12:{}:{tier}:s1:s2.s3:{event}", twelve(30)),
+                1,
+            )
+        };
+        assert!(
+            parse(&at(0, 0)).is_ok(),
+            "tier 0 with event 0 is a receipt landing"
+        );
+        assert!(
+            parse(&at(1, 0)).is_ok(),
+            "tier 1 with event 0 is a receipt landing"
+        );
+        let err = parse(&at(2, 0)).expect_err("tier 2 with event 0 is refused");
+        assert!(err.contains("tier 2"), "{err}");
+        assert!(
+            parse(&at(2, 5)).is_ok(),
+            "tier 2 with a verdict event reads"
+        );
     }
 }
