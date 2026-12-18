@@ -98,4 +98,43 @@ later.md가 묶음으로 남겼던 보안·훅 정리 네 항목(카드 본문�
 
 ## Result
 
-(구현 전) 2026-12-18 2판 초안(리더 노트 15590의 수정 지시 반영). 승인 digest와 구현·측정 결과는 승인 뒤에 기록해요.
+구현 커밋은 `7e0468ae36..HEAD`의 네 개예요(leftovers, onFailure·패닉, pre-commit 스캔, 쓰기 경계 묶기). 아래 명령은 세션 id를 비운 채 실행했고 모두 exit 0이에요. 레인 세션 id가 살아 있으면 `hooks_cli`의 `mixed_line_*` 세 테스트가 세션이 레인이라는 이유로 실패해요(이번 변경과 무관).
+
+### 바뀐 곳
+
+| REQ | 경로 | 내용 |
+| --- | --- | --- |
+| REQ-1, REQ-2 | `install/git-hooks/pre-commit`, `src/git_hooks/mod.rs`, `src/git_hooks/update.rs` | 기존 `git diff --cached --check` 뒤에 `moai pre-commit-scan`을 돌려요. moai를 못 찾으면 `--no-verify` 안내가 든 고정 한 줄로 거절해요. 이전 여섯 줄 텍스트는 이전 세대(`Kind::Older`, 계획 키 `older_hooks`)로 알아봐서 저장본을 남기고 교체하며 되돌릴 수 있어요. 사용자가 고친 이전 텍스트는 사용자 훅으로 남겨요 |
+| REQ-3, REQ-4 | `src/pre_commit_scan.rs`(신규), `src/lib.rs`, `src/main.rs` | 추가 줄을 `TOKEN_SHAPES`와 개인키 헤더로만 판정하고, 파일 이름과 개수만 stderr에 적고 stdout은 비운 채 exit 0이에요(observe) |
+| REQ-5, REQ-6, REQ-7, REQ-11 | `src/hook_write_boundary.rs`, `src/hook_entry.rs` | 라이브 보유 예약이 있는 세션은 시작 체크아웃과 예약 워크트리만 소유로 보고, 그 밖의 같은 저장소 체크아웃은 `other-checkout`으로 거절하며 이유가 소유 체크아웃을 밝혀요. 장부는 읽기 전용으로 열고, 예약이 없거나 장부를 못 읽으면 종전 cwd 규칙이에요. 세션 id는 훅 입력에서만 읽어서, 입력에 올바른 id가 없는 세션은 cwd 규칙으로 돌아가요 |
+| REQ-8 | `src/hooks.rs` | 생성 훅 중 판정 훅에 `onFailure: "block"`을 써요 |
+| REQ-9 | `src/hook_entry.rs` | 판정 훅 디스패치의 패닉을 잡아 PreToolUse 판정은 고정 거절(`hook-panic`), 나머지는 stderr 한 줄과 exit 2로 답해요. 테스트용 입력 필드 `moai_test_panic`은 디버그 빌드에만 있고 릴리스 빌드에는 스위치가 없어요 |
+| REQ-10 | `src/project_update/leftovers.rs` | `held_phrase`가 비밀 모양 이름을 숨기고 개수로 말해요. 파일은 열지 않아요 |
+
+REQ-8의 간극: `src/hooks.rs`가 만드는 훅은 claim guard, tool preflight, receipt, session check, edit diagnostics뿐이고, bash 경계와 쓰기 경계 훅은 이 저장소 어디서도 생성·연결되지 않아요. 그래서 `onFailure: "block"`은 생성되는 판정 훅 둘(claim guard, tool preflight)에만 붙어요. 종전 `moai-cli` 훅 세트는 일부러 바꾸지 않았어요.
+
+### 추가한 테스트
+
+- `tests/pre_commit_scan_cli.rs`(신규): `pre_commit_scan_counts_a_staged_token_by_file_name_and_never_echoes_it`, `pre_commit_scan_prints_nothing_for_a_clean_or_empty_staged_diff`, `pre_commit_scan_reads_only_added_lines_not_removed_or_context_lines`, `pre_commit_scan_lists_each_file_with_its_own_count_in_path_order`, `pre_commit_scan_judges_the_token_table_at_its_edges`, `pre_commit_scan_counts_a_private_key_header_and_a_plus_plus_line`, `pre_commit_scan_outside_a_repository_says_so_once_and_exits_zero`, `pre_commit_scan_hook_keeps_the_whitespace_check_and_adds_the_scan`, `pre_commit_scan_hook_without_moai_refuses_with_one_fixed_line_and_writes_nothing`, `pre_commit_scan_hook_refuses_a_real_commit_without_moai_and_no_verify_skips_it`
+- `tests/git_hooks_cli.rs`: `recognition_the_older_pre_commit_text_is_pinned_and_differs_from_the_shipped_one`, `recognition_the_older_pre_commit_text_is_an_older_generation_not_a_user_hook`, `recognition_an_edited_older_pre_commit_text_stays_the_users`, `lifecycle_the_older_pre_commit_text_is_replaced_saved_and_reverted`
+- `tests/hook_write_boundary_cli.rs`: `binding_owned_worktree_allowed_unowned_worktree_denied`, `binding_reason_names_the_owned_checkouts`, `binding_ended_lease_and_other_session_do_not_own`, `binding_reads_the_ledger_without_writing`, `binding_fallback_no_ledger_unreadable_ledger_and_no_reservation`, `binding_fallback_ended_lease_other_session_and_other_repository`, `binding_latency_is_measured_and_reported`
+- `tests/hooks_cli.rs`: `on_failure_block_is_on_the_pre_tool_use_judges_only`, `on_failure_is_not_written_on_the_edit_diagnostics_hook`, `on_failure_is_not_written_in_the_legacy_hook_set`, `on_failure_block_reaches_the_written_settings`
+- `tests/hook_entry_cli.rs`: `panic_in_a_pre_tool_use_judge_prints_the_fixed_hook_panic_deny`, `panic_in_the_session_context_handler_prints_one_stderr_line_and_exits_2`, `panic_guard_leaves_a_handler_that_did_not_panic_alone`, `panic_seam_outside_a_moai_project_changes_nothing`
+- `tests/project_update_leftovers_cli.rs`: `leftover_plan_fact_hides_secret_shaped_names_and_counts_them`
+
+### 인수 기준 결과
+
+- AC-1: met — `cargo nextest run -E 'test(pre_commit_scan)'` 14 passed, exit 0
+- AC-2: met — 같은 명령(최소 길이 경계, 단어 시작 규칙, 문장 속 접두사 포함)
+- AC-3: met — 같은 명령(파일 이름·개수만 stderr, stdout 비움, exit 0)
+- AC-4: met — `cargo nextest run --test hook_write_boundary_cli -E 'test(binding)'` 7 passed, exit 0
+- AC-5: met — `cargo nextest run --test hook_write_boundary_cli -E 'test(binding_fallback)'` 2 passed, exit 0
+- AC-6: met — `cargo nextest run --test hooks_cli -E 'test(on_failure)'` 4 passed, exit 0
+- AC-7: met — `cargo nextest run --test hook_entry_cli -E 'test(panic)'` 4 passed, exit 0
+- AC-8: met — `cargo nextest run --test project_update_leftovers_cli -E 'test(secret_shaped)'` 2 passed, exit 0
+- AC-9: met — `moai spec check SPEC-20261217-hook-security-cleanup` errors 0, warnings 0, exit 0
+
+### 측정과 관찰
+
+- 훅 지연(디버그 빌드, 부하 약 11, 호출 40회씩 세 번 반복): 장부를 읽지 않을 때 중앙값 3.7 ms, 예약 없이 장부를 읽을 때 4.5-4.7 ms, 라이브 예약이 있을 때 4.7-4.9 ms예요. 최악값은 5.7-6.6 ms이고, 쓰기 호출당 약 1 ms가 늘어요. 처음 한 번 덮어쓰지 않은 실행에서 막 빌드한 바이너리의 최악값이 약 1초로 나왔는데, 장부 읽기가 아니라 콜드 스타트 때문이에요.
+- REQ-1 observe 모드의 실제 관찰 수(매치 건수, 오탐)는 아직 없어요. Risks의 스캔 오탐 항목에 그대로 남겨 두고, 관찰 창이 지난 뒤 기록해요. 차단 전환은 별도 결정이에요.
