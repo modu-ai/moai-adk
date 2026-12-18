@@ -4,6 +4,7 @@ title: "card reclaim·submit·ended-holders·rescue가 untracked target/ 산출�
 status: draft
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 11:36 KST): 'A 승인 (Recommended)' — SPEC 1판 그대로(루트 target/ 미추적만 도구 캐시, 관리 .gitignore 변경 없음)", digest: "sha256:5c08332f3333b6483d72c90f461f8c4196eb33dba3302acfa8ef03d44d5b994e"}
 ---
 
 # card reclaim·submit·ended-holders·rescue가 untracked target/ 산출물을 작업으로 세지 않아요
