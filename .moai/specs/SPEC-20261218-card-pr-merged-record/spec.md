@@ -104,3 +104,15 @@ moai card pr <card> --generation 1 \
 | D-5 | `user_version`은 1로 두어요(기존 done guard 업그레이드와 같은 방식). | `migrate.rs` 헤더의 SPEC 결정 D-1 | 버전 올리기 |
 
 ## Result
+
+구현: `card pr --merged-url <url> --merge-commit <sha>`를 더했어요(src/card/work.rs의 `pr_merged`, `parse_merged_url`, `proven_merge_commit`). 호스트를 부르지 않고 로컬 git으로 머지 커밋이 프로필 `work_flow.integration_branch` tip에 포함됐는지 확인해요(flow 종류와 무관). `card_link.target_host` CHECK는 `other`를 받도록 바꿨고(src/ledger/schema.rs), 이전 레저는 writable open에서 백업 뒤 한 트랜잭션으로 재구성돼요(src/ledger/migrate.rs `upgrade_card_link_hosts`, src/ledger/open.rs). `src/ops/card.rs` 배선은 line-lease로 했어요. 흐름 문서는 `skills/moai/references/flows/next-flow.md`예요.
+
+- AC-1: `refusals_write_nothing`, `a_profile_without_an_integration_branch_refuses`, `a_card_from_a_host_project_takes_only_that_project`가 통과해요(거절 뒤 이벤트·링크 수 그대로).
+- AC-2: `squash_merge_closes_card`가 통과해요(카드 head가 아닌 squash 커밋과 Azure DevOps URL로 기록한 `other` 링크로 `card done`이 닫아요).
+- AC-3: `merged_url_is_read_by_host`가 통과해요.
+- AC-4: `old_ledger_keeps_rows_after_upgrade`가 통과해요(이전 CHECK 레저의 카드·링크·이벤트·인덱스·트리거 보존, 백업 하나, 두 번째 open은 건드리지 않음).
+- AC-5: `card_work_cli`와 `ledger_workflow`가 그대로 통과해요(63개 통과).
+- AC-6: `help_describes_merged_record`가 통과해요.
+- AC-7: 카드 체크는 READY 노트의 요약 줄이 증거예요.
+
+Docs 예시와 다른 점: URL이 `other`일 때 프로젝트 이름은 REQ-5 그대로 번호 앞의 경로 전체예요. Azure DevOps는 `dev.azure.com/org/proj/_git/repo/pullrequest`이고, Docs의 예시 `…/_git/repo`는 `pullrequest`를 뺀 표기 실수예요(승인된 본문은 건드리지 않았어요).
