@@ -4,6 +4,7 @@ title: "보안·훅 정리 묶음: 커밋 전 비밀 스캔 훅, 쓰기 경계 �
 status: draft
 revision: 2
 created: 2026-12-17
+approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-18 16:30 KST: SPEC-20261217-hook-security-cleanup 2판 (워크트리 소유 = 시작 체크아웃 + 보유 예약 워크트리), 리더 채팅 AskUserQuestion '승인'", digest: "sha256:006a7222cc34e2994c6d17d9dd846cb57690ad3ea36e1d62c9c80552b9857914"}
 ---
 
 # 보안·훅 정리 묶음: 커밋 전 비밀 스캔 훅, 쓰기 경계 체크아웃 소유, 훅 실패 차단, 비밀 모양 이름 숨김(결정 298·301)
