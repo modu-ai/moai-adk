@@ -490,6 +490,14 @@ pub struct WorkFlowSettings {
     /// key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<GuardSettings>,
+    /// The line a project declares to refuse Python commands in its sessions
+    /// (SPEC-20261218-python-hook-guard REQ-1, D-1): one line of 1 to
+    /// [`DENY_PYTHON_MAX_CHARS`] characters without a control character, shown as the reason of
+    /// the Bash boundary hook's `no-python` denial; no key means the hook judges as before. As
+    /// with `card_check`, an installed moai older than this field refuses a profile that holds
+    /// the key: declare it only after the installed binary is updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_python: Option<String>,
     /// A key an earlier moai wrote (`work_flow.leader_autocompact`); the launcher no longer reads
     /// it (SPEC-20261215-launcher-no-default-autocompact D-1). The field stays so a profile that
     /// still holds the key reads without failure; it takes any JSON value and nothing writes it.
@@ -561,6 +569,9 @@ pub const DOCS_GATE_MODES: &[&str] = &["observe", "enforce"];
 /// The two words of `work_flow.card_check`: `local` runs the lane's card check on this
 /// computer, `actions` runs it on GitHub Actions through `moai card ci-check`.
 pub const CARD_CHECK_MODES: &[&str] = &["local", "actions"];
+
+/// The longest `work_flow.deny_python` line, in characters (SPEC-20261218-python-hook-guard REQ-1).
+pub const DENY_PYTHON_MAX_CHARS: usize = 200;
 
 /// The two words of `work_flow.land_gate`: `actions` runs the wide check of a landing's join on
 /// GitHub Actions (with the local check as the fallback), `local` always runs it on this computer.
@@ -976,6 +987,15 @@ fn validate(p: &Profile) -> Result<()> {
                 "invalid work_flow setting: full_set_every is at least 1; no values were logged"
                     .into(),
             );
+        }
+        if w.deny_python.as_deref().is_some_and(|t| {
+            t.is_empty()
+                || t.chars().count() > DENY_PYTHON_MAX_CHARS
+                || t.chars().any(char::is_control)
+        }) {
+            return Err(format!(
+                "invalid work_flow setting: deny_python is one line of 1 to {DENY_PYTHON_MAX_CHARS} characters without a control character; no values were logged"
+            ));
         }
         if let Some(why) = w.guard.as_ref().and_then(guard_problem) {
             return Err(format!(
@@ -2219,6 +2239,7 @@ mod tests {
                 card_check: None,
                 land_gate: None,
                 guard: None,
+                deny_python: None,
                 leader_autocompact: None,
             }),
             lane_run: Some(LaneRunSettings {
@@ -2678,6 +2699,46 @@ mod tests {
             "{why}"
         );
         assert!(!why.contains("sentinel"), "{why}");
+    }
+
+    /// SPEC-20261218-python-hook-guard REQ-1, REQ-2: `deny_python` is one line of 1 to 200
+    /// characters; a profile without the key reads as no setting, and an empty, a too long or a
+    /// control-character text is refused with a message that does not hold the value.
+    #[test]
+    fn deny_python_key_is_validated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp
+            .path()
+            .join(crate::PROJECT_STATE_DIR)
+            .join("project.yaml");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let write = |work: serde_json::Value| {
+            let mut file = serde_json::to_value(v2()).unwrap();
+            file["work_flow"] = work;
+            fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+        };
+        write(json!({"flow": "next-flow", "integration_branch": "NeXT"}));
+        let (profile, _) = read_profile(tmp.path()).unwrap();
+        assert_eq!(profile.work_flow.unwrap().deny_python, None);
+        for good in ["No Python".to_string(), "x".repeat(DENY_PYTHON_MAX_CHARS)] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "deny_python": good}));
+            let (profile, _) = read_profile(tmp.path()).unwrap();
+            let w = profile.work_flow.unwrap();
+            assert_eq!(w.deny_python.as_deref(), Some(good.as_str()));
+            let kept = serde_json::to_value(&w).unwrap();
+            assert_eq!(kept["deny_python"], json!(good), "kept when written back");
+        }
+        for bad in [
+            String::new(),
+            "y".repeat(DENY_PYTHON_MAX_CHARS + 1),
+            "two\nlines".to_string(),
+            "tab\there".to_string(),
+        ] {
+            write(json!({"flow": "next-flow", "integration_branch": "NeXT", "deny_python": bad}));
+            let why = read_profile(tmp.path()).unwrap_err().to_string();
+            assert!(why.contains("deny_python"), "{why}");
+            assert!(!why.contains("lines") && !why.contains("yyyy"), "{why}");
+        }
     }
 
     /// SPEC-20261210-card-check-actions REQ-7, D-5: `card_check` is `local` or `actions`, loads
