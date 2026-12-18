@@ -553,9 +553,10 @@ fn lifecycle_a_v3_1_2_hook_is_replaced_and_the_commit_passes() {
     // The dangerous path itself: a commit in the repository now runs the v4 hook and passes.
     fs::write(root.join("a.txt"), "hello\n").expect("file");
     common::git::git_ok(&root, &["add", "a.txt"]);
-    common::git::git_ok(
-        &root,
-        &[
+    // The v4 pre-commit hook refuses a commit when `moai` is not on PATH (SPEC-20261217-hook-
+    // security-cleanup REQ-2), so the commit runs with the built binary's folder in front.
+    let out = common::git::command()
+        .args([
             "-c",
             "user.name=t",
             "-c",
@@ -563,7 +564,26 @@ fn lifecycle_a_v3_1_2_hook_is_replaced_and_the_commit_passes() {
             "commit",
             "-m",
             "first",
-        ],
+        ])
+        .current_dir(&root)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                PathBuf::from(common::MOAI_BIN)
+                    .parent()
+                    .expect("bin folder")
+                    .display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .stdin(Stdio::null())
+        .output()
+        .expect("git commit");
+    assert!(
+        out.status.success(),
+        "git commit failed: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }
 
