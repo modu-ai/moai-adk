@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261218-verdict-hold-release
 title: "리뷰어 보류를 리더가 증거로 풀어 카드를 닫는 길"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
 approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-18 23:24 KST: SPEC-20261218-verdict-hold-release 1판, D-2 포함(보류 해제마다 사용자 결정 노트), 리더 채팅 AskUserQuestion '승인, D-2 포함'", digest: "sha256:14eacd3626f9408837a4b205c2d1115c8b651776d553bdff424b7ee99d6d58a5"}
@@ -33,6 +33,10 @@ approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-18 23:24 K
 - `card done`, `card land`, `card land-batch`, `card split`이 이 옵션을 받는 것.
 - 리뷰어 식별을 인증하는 것, 이미 `done`인 카드를 다시 여는 것.
 - `card finish --withdraw`와 같은 호출에서 쓰는 것(두 옵션은 함께 쓰지 않아요).
+
+## Interview
+
+- Q1: `SPEC-20261218-verdict-hold-release` revision 1을 승인할까요? D-2(보류 해제마다 사용자 결정 노트)를 포함해요. 리더 채팅의 질문이에요. -> A: '승인, D-2 포함' (2026-12-18 23:24 KST, 결정 노트 15745)
 
 ## Requirements
 
