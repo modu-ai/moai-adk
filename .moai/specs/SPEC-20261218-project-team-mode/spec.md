@@ -47,8 +47,8 @@ approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-19 08:17 K
 
 ## Scope
 
-- write: `skills/moai/workflows/project.md`, `skills/moai/workflows/leader.md`, `skills/moai/references/internal/interview.md`, `tests/project_team_mode.rs`, `.moai/specs/SPEC-20261218-project-team-mode/`
-- shared (line-lease): `src/profile.rs` (the `team_mode` field and its check), `skills/moai/references/source-manifest.json` (the digests of the three skill files)
+- write: `skills/moai/workflows/project.md`, `skills/moai/references/internal/leader-io.md`, `skills/moai/references/internal/interview.md`, `tests/project_team_mode.rs`, `.moai/specs/SPEC-20261218-project-team-mode/`
+- shared (line-lease): `src/profile.rs` (the `team_mode` field and its check), `tools/repo_scans.json` (the reader entry of the new test); the source manifest holds no per-file hash, so it needed no write
 - read-only: `src/profile.rs` readers, `internal/questions.md`
 - forbidden: `.github/`, `CLAUDE.md`, `.moai/project.yaml`, the landing code under `src/card/land*`
 
@@ -74,3 +74,15 @@ approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-19 08:17 K
 | D-2 | `<name>` comes from `git config user.name` as lowercase ASCII with hyphens; otherwise the user types it | Smallest source that needs no new question | Ask the name always |
 | D-3 | The Actions question (the open criterion of the card-check-on-Actions card) is covered here as a third row of the second follow-up call, shown only with a GitHub remote and a `gh` login | One question flow, three-row limit kept | Move it to its own card |
 | D-4 | The main PR step is leader guidance text; no command opens the PR | Core rule 3, smallest change; the PR needs a person's review | Add a command through a later card |
+
+## Result
+
+구현 에이전트가 2026-12-19에 채웠어요. 기준 `dfb301b993`(로컬 NeXT 끝). 빌드 폴더는 이 worktree의 `target/`, macOS arm64, cargo는 `moai heavy-slot-acquire` 슬롯 안에서 한 번에 하나.
+
+- AC-1…AC-3, AC-5, AC-6: 구현 전 `cargo test --test project_team_mode`는 exit 101에 4개 FAILED(통과 1개는 솔로 기준선). 구현 뒤 같은 명령은 exit 0, 5 passed.
+- AC-4: `cargo test --lib profile::tests::team_mode_key`는 exit 0, 1 passed. 불리언 외 값(`"yes"`, `"true"`, `1`, 배열)은 `invalid work_flow setting: team_mode must be true or false`로 거부하고 값은 출력하지 않아요. `null`은 키가 없는 것과 같아요.
+- 계획과 다르게 한 곳(바이트 상한 때문에): `workflows/leader.md`는 상한(10873바이트)에 닿아 있어 건드리지 않았어요. 팀 모드 랜딩 뒤 PR 단계(REQ-7)는 리더 경로가 읽는 `internal/leader-io.md`의 새 절 `Team mode after a landing`에 적었어요. 같은 이유로 SPEC Scope의 쓰기 파일을 `leader-io.md`로 바꿨어요.
+- 계획과 다르게 한 곳(다른 SPEC의 표를 고정한 테스트 때문에): 두 질문 행은 `NeXT-Flow follow-ups` 표가 아니라 같은 파일의 새 절 `Team and Actions follow-ups`에 두었어요. 호출당 질문은 세 개 이하를 지켜요. 기존 표의 행 이름과 문장을 고정한 `project_next_flow_setup`, `token_rules_text` 테스트는 바꾸지 않았어요.
+- 소스 매니페스트는 파일별 해시가 없어 쓰지 않았어요. 새 테스트의 스킬 문서 읽기는 `tools/repo_scans.json`의 `reads-skills`에 등록했어요(공유 파일, 줄 임대).
+- 한 번 본 실패: `heavy_resources_cli`의 `res_ac10…`는 디스크 여유 9%로 거부돼서 났어요(이 변경과 무관한 환경 문제). 이 변경이 닿지 않은 테스트예요.
+- 이전 설치 순서: `team_mode` 키가 든 프로필은 이 변경이 들어가기 전의 `moai`가 거부해요(`deny_unknown_fields`). 설치 먼저, 프로필 기록은 그다음이에요.
