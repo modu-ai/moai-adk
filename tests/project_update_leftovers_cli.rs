@@ -1321,7 +1321,10 @@ fn leftover_plan_fact_hides_secret_shaped_names_and_counts_them() {
     fx.write(&format!("{BACKUPS}id_rsa"), "key material");
     let plan = fx.update_plan();
     let fact = entry(&plan, BACKUPS)["fact"].as_str().unwrap().to_string();
-    assert!(fact.contains("note.txt"), "an ordinary name is shown: {fact}");
+    assert!(
+        fact.contains("note.txt"),
+        "an ordinary name is shown: {fact}"
+    );
     for hidden in [".env", "id_rsa"] {
         assert!(!fact.contains(hidden), "{hidden} is shown: {fact}");
     }
