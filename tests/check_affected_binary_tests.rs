@@ -1043,3 +1043,383 @@ fn every_declared_path_names_a_file() {
         "this repository holds {read} declarations"
     );
 }
+
+// SPEC-20261218-card-check-merged-registry: the card check also runs the registered tests the
+// integration tip and the head together need on the merge of the two, and reports the outcome as
+// the `merged=` word of its summary line. Fake `cargo` and `rustfmt`, temporary repositories, a
+// temporary HOME and temporary slot folders only.
+#[cfg(unix)]
+mod merged_registry {
+    use super::{git, git_ok};
+    use serde_json::Value;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
+
+    const ROOMY: &str = "free_gb=1000,swap_pct=0";
+
+    /// The registry of the fixture: one entry whose rule file is the test and whose scope is the
+    /// command folder, as the real command table's entry reads.
+    const TABLE: &str = r#"{"about":"fixture","scans":[{"id":"demo-table","tests":["tests/demo_table.rs"],"checks":["cargo test --offline --locked --test demo_table"],"rules":["tests/demo_table.rs"],"scope":[{"prefix":"src/ops/"}],"rejects":"a command without a row"}]}"#;
+
+    /// The word the head's change puts in the test file.
+    const HEAD_MARK: &str = "HEAD_MARK";
+
+    /// How the two sides of a fixture relate.
+    enum Shape {
+        /// The tip adds `src/ops/new_cmd.rs`, the head changes the test file only.
+        Break,
+        /// Both sides change `src/ops/a.rs`, differently.
+        Conflict,
+        /// The head grew from the tip: the tip adds a command, the lane branch starts after it.
+        OnTip,
+        /// The tip changes a file no entry's scope covers.
+        OutOfScope,
+    }
+
+    struct World {
+        dir: tempfile::TempDir,
+        /// The integration branch's tip, the base the run is given.
+        tip: String,
+        head: String,
+    }
+
+    fn put(root: &Path, rel: &str, text: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn commit_all(p: &Path, message: &str) -> String {
+        git_ok(p, &["add", "-A"]);
+        git_ok(p, &["commit", "-q", "-m", message]);
+        git(p, &["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    /// The checkout ends on the lane branch at its head; `main` is the integration branch.
+    fn world(shape: Shape) -> World {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        git_ok(p, &["init", "-q", "-b", "main"]);
+        git_ok(p, &["config", "user.email", "t@example.invalid"]);
+        git_ok(p, &["config", "user.name", "t"]);
+        put(p, "README.md", "x\n");
+        put(p, "Cargo.toml", crate::common::FIXTURE_MANIFEST);
+        put(p, "tools/repo_scans.json", TABLE);
+        put(p, "src/ops/a.rs", "// a\n");
+        put(p, "tests/demo_table.rs", "fn main() {}\n// base\n");
+        commit_all(p, "fork point");
+        let on_tip = matches!(shape, Shape::OnTip);
+        if on_tip {
+            put(p, "src/ops/new_cmd.rs", "// a command\n");
+            commit_all(p, "tip");
+        }
+        git_ok(p, &["checkout", "-q", "-b", "lane"]);
+        put(
+            p,
+            "tests/demo_table.rs",
+            &format!("fn main() {{}}\n// {HEAD_MARK}\n"),
+        );
+        if matches!(shape, Shape::Conflict) {
+            put(p, "src/ops/a.rs", "// lane\n");
+        }
+        let head = commit_all(p, "lane change");
+        git_ok(p, &["checkout", "-q", "main"]);
+        match shape {
+            Shape::Break => put(p, "src/ops/new_cmd.rs", "// a command\n"),
+            Shape::Conflict => put(p, "src/ops/a.rs", "// tip\n"),
+            Shape::OutOfScope => put(p, "README.md", "the tip moved on\n"),
+            Shape::OnTip => {}
+        }
+        let tip = if on_tip {
+            git(p, &["rev-parse", "HEAD"]).trim().to_string()
+        } else {
+            commit_all(p, "tip")
+        };
+        git_ok(p, &["checkout", "-q", "lane"]);
+        assert_eq!(git(p, &["rev-parse", "HEAD"]).trim(), head);
+        World { dir, tip, head }
+    }
+
+    impl World {
+        fn root(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn range(&self) -> String {
+            format!("{}..{}", self.tip, self.head)
+        }
+    }
+
+    /// The fakes, a slot folder and a temporary HOME of one run. The fake `cargo` exits 3 for
+    /// `cargo test` only where `src/ops/new_cmd.rs` exists and the test file carries the head's
+    /// word, so only a tree that holds both sides fails; `FAKE_FAIL` names another first argument
+    /// it fails for.
+    struct Run {
+        tools: tempfile::TempDir,
+        slots: tempfile::TempDir,
+        home: tempfile::TempDir,
+    }
+
+    struct Out {
+        code: Option<i32>,
+        stdout: String,
+        stderr: String,
+        envelope: Value,
+    }
+
+    impl Out {
+        fn answer(&self) -> &Value {
+            if self.envelope.get("result").is_none() {
+                panic!(
+                    "no answer on stdout (exit {:?}): {} / {}",
+                    self.code, self.stdout, self.stderr
+                );
+            }
+            &self.envelope["result"]
+        }
+
+        fn line(&self) -> &str {
+            self.answer()["summary"]
+                .as_str()
+                .unwrap_or_else(|| panic!("no summary in {}", self.answer()))
+        }
+
+        fn merged(&self) -> Option<&str> {
+            let line = self.line();
+            line.split(' ').find_map(|w| w.strip_prefix("merged="))
+        }
+    }
+
+    impl Run {
+        fn new() -> Run {
+            let tools = tempfile::tempdir().unwrap();
+            crate::common::write_executable(
+                &tools.path().join("cargo"),
+                "#!/bin/sh\necho \"cargo $*\" >> \"$FAKE_CALLS\"\nif [ \"$1\" = nextest ]; then exit 101; fi\nif [ -n \"$FAKE_FAIL\" ] && [ \"$1\" = \"$FAKE_FAIL\" ]; then exit 3; fi\nif [ \"$1\" = test ] && [ -f src/ops/new_cmd.rs ] && grep -q HEAD_MARK tests/demo_table.rs; then exit 3; fi\nexit 0\n",
+            );
+            crate::common::write_executable(
+                &tools.path().join("rustfmt"),
+                "#!/bin/sh\necho \"rustfmt $*\" >> \"$FAKE_CALLS\"\nexit 0\n",
+            );
+            let slots = tempfile::tempdir().unwrap();
+            fs::write(
+                slots.path().join("limits.json"),
+                r#"{"max":4,"min_free_gb":0,"max_swap_pct":100,"min_mem_free_pct":0}"#,
+            )
+            .unwrap();
+            Run {
+                tools,
+                slots,
+                home: tempfile::tempdir().unwrap(),
+            }
+        }
+
+        fn exec(&self, w: &World, extra: &[&str]) -> Out {
+            let git_dir = crate::common::git::git_executable()
+                .parent()
+                .expect("the git executable has a parent directory")
+                .to_path_buf();
+            let path = crate::common::git::path_env_with(&[self.tools.path(), &git_dir]);
+            let out = Command::new(crate::common::MOAI_BIN)
+                .args(["check", "affected", &w.range(), "--dir"])
+                .arg(w.root())
+                .arg("--slot-dir")
+                .arg(self.slots.path())
+                .args(extra)
+                .env("HOME", self.home.path())
+                .env_remove("MOAI_HOME")
+                .env_remove("XDG_CACHE_HOME")
+                .env_remove("CARGO_TARGET_DIR")
+                .env_remove("MOAI_HEAVY_SLOT_FD")
+                .env_remove("CARGO_BUILD_JOBS")
+                .env_remove("RUST_TEST_THREADS")
+                .env_remove("NEXTEST_TEST_THREADS")
+                .env("MOAI_TEST_MACHINE", ROOMY)
+                .env("PATH", path)
+                .env("FAKE_CALLS", self.tools.path().join("calls.log"))
+                .env("FAKE_FAIL", "")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            let envelope = stdout
+                .find('{')
+                .and_then(|at| serde_json::from_str(&stdout[at..]).ok())
+                .unwrap_or(Value::Null);
+            Out {
+                code: out.status.code(),
+                stdout,
+                stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+                envelope,
+            }
+        }
+
+        /// The card check of the world's range against the integration branch `main`.
+        fn card(&self, w: &World, out: &Path) -> Out {
+            self.exec(
+                w,
+                &[
+                    "--card",
+                    "--integration-ref",
+                    "main",
+                    "--out",
+                    out.to_str().unwrap(),
+                ],
+            )
+        }
+    }
+
+    /// The merged word never decides the result: the head's own steps pass, so the run exits 0.
+    fn assert_head_side_passes(o: &Out) {
+        assert_eq!(o.code, Some(0), "stdout: {} stderr: {}", o.stdout, o.stderr);
+        assert!(o.line().ends_with(" result=PASS"), "{}", o.line());
+    }
+
+    /// AC-1: the break shows only in the merge of the two heads, and the summary says so.
+    #[test]
+    fn merged_registry_reports_a_break_only_the_merge_shows() {
+        let w = world(Shape::Break);
+        let out = tempfile::tempdir().unwrap();
+        let o = Run::new().card(&w, &out.path().join("out"));
+        assert_head_side_passes(&o);
+        assert!(
+            o.line().ends_with(" merged=fail:demo-table result=PASS"),
+            "the merged word sits right before the result word: {}",
+            o.line()
+        );
+    }
+
+    /// AC-2: the other four words of the merged stage.
+    #[test]
+    fn merged_registry_words() {
+        let cases = [
+            (Shape::Conflict, true, "conflict"),
+            (Shape::OnTip, true, "not_run:on_tip"),
+            (Shape::OutOfScope, true, "none"),
+            (Shape::Break, false, "not_run:no_tip"),
+        ];
+        for (shape, with_tip, want) in cases {
+            let w = world(shape);
+            let out = tempfile::tempdir().unwrap();
+            let out = out.path().join("out");
+            let run = Run::new();
+            let o = if with_tip {
+                run.card(&w, &out)
+            } else {
+                // No integration ref and no profile: the run has no tip to merge with.
+                run.exec(&w, &["--card", "--out", out.to_str().unwrap()])
+            };
+            assert_head_side_passes(&o);
+            assert_eq!(o.merged(), Some(want), "{}", o.line());
+            assert!(
+                o.line().ends_with(&format!(" merged={want} result=PASS")),
+                "{}",
+                o.line()
+            );
+        }
+    }
+
+    /// AC-3: a failed merged stage adds one line with the entry's id and its log's place.
+    #[test]
+    fn merged_registry_fail_line() {
+        let w = world(Shape::Break);
+        let base = tempfile::tempdir().unwrap();
+        let out = base.path().join("out");
+        let o = Run::new().card(&w, &out);
+        assert_eq!(o.merged(), Some("fail:demo-table"), "{}", o.line());
+        let line = o.answer()["merged"]["line"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no merged line in {}", o.answer()));
+        assert!(line.contains("demo-table"), "{line}");
+        let log = line
+            .split_whitespace()
+            .find(|w| w.contains("merged-") && w.ends_with(".log"))
+            .unwrap_or_else(|| panic!("no log place in {line}"));
+        let log = PathBuf::from(&log[log.find('/').expect("an absolute log path")..]);
+        let name = log.file_name().unwrap().to_string_lossy().to_string();
+        let number = name
+            .strip_prefix("merged-")
+            .and_then(|n| n.strip_suffix(".log"))
+            .unwrap_or_else(|| panic!("the log is named merged-NN.log: {name}"));
+        assert!(
+            !number.is_empty() && number.chars().all(|c| c.is_ascii_digit()),
+            "{name}"
+        );
+        assert!(log.is_file(), "the log {} exists", log.display());
+        assert_eq!(
+            log.parent().unwrap().canonicalize().unwrap(),
+            out.canonicalize().unwrap(),
+            "the log sits in the run's folder"
+        );
+    }
+
+    /// Every path under `root` but `.git`, sorted.
+    fn listing(root: &Path) -> Vec<String> {
+        fn walk(dir: &Path, root: &Path, into: &mut Vec<String>) {
+            for e in fs::read_dir(dir).unwrap() {
+                let e = e.unwrap();
+                if e.file_name() == ".git" {
+                    continue;
+                }
+                let p = e.path();
+                into.push(p.strip_prefix(root).unwrap().to_string_lossy().to_string());
+                if e.file_type().unwrap().is_dir() {
+                    walk(&p, root, into);
+                }
+            }
+        }
+        let mut v = Vec::new();
+        walk(root, root, &mut v);
+        v.sort();
+        v
+    }
+
+    fn worktree_rows(root: &Path) -> usize {
+        git(root, &["worktree", "list"]).lines().count()
+    }
+
+    /// AC-5: `--list` plans the stage and writes nothing.
+    #[test]
+    fn merged_registry_list_writes_nothing() {
+        let w = world(Shape::Break);
+        let before = listing(w.root());
+        assert_eq!(worktree_rows(w.root()), 1);
+        let o = Run::new().exec(&w, &["--list", "--card", "--integration-ref", "main"]);
+        assert_eq!(o.envelope["ok"], Value::Bool(true), "{}", o.stdout);
+        assert!(
+            o.answer()["merged"].is_object(),
+            "the plan shows the merged stage: {}",
+            o.answer()
+        );
+        assert_eq!(o.answer()["writes"], Value::Bool(false));
+        assert_eq!(listing(w.root()), before, "the work tree is unchanged");
+        assert_eq!(worktree_rows(w.root()), 1, "no worktree was added");
+    }
+
+    /// AC-6: a leftover merged tree goes, and nothing outside `<out>/merged/` does.
+    #[test]
+    fn merged_registry_cleans_only_its_folder() {
+        let w = world(Shape::Break);
+        let base = tempfile::tempdir().unwrap();
+        let out = base.path().join("out");
+        let outside = base.path().join("outside.txt");
+        fs::write(&outside, "outside\n").unwrap();
+        for rel in ["merged/stale/x", "keep.txt", "merged-keep/y"] {
+            put(&out, rel, "left\n");
+        }
+        std::os::unix::fs::symlink(&outside, out.join("merged/stale/link")).unwrap();
+        let o = Run::new().card(&w, &out);
+        assert_head_side_passes(&o);
+        assert!(
+            !out.join("merged/stale").exists(),
+            "the leftover merged tree is gone"
+        );
+        assert!(out.join("keep.txt").is_file(), "a neighbour file stays");
+        assert!(
+            out.join("merged-keep/y").is_file(),
+            "a folder that only starts with the name stays"
+        );
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "outside\n");
+    }
+}
