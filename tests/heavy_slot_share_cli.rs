@@ -825,9 +825,11 @@ fn share_ac8_the_slot_record_carries_the_project_key_only_for_a_run_in_a_reposit
         for k in base {
             assert!(keys.contains_key(k), "{k} is missing: {rec}");
         }
+        // SPEC-20261218-batch-slot-idle-release REQ-4: a held record states its phase.
+        assert_eq!(keys.get("phase"), Some(&json!("checking")), "{rec}");
         for k in keys.keys() {
             assert!(
-                base.contains(&k.as_str()) || k == "pgid" || k == extra,
+                base.contains(&k.as_str()) || k == "pgid" || k == "phase" || k == extra,
                 "new key {k}: {rec}"
             );
         }
