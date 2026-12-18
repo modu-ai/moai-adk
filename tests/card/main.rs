@@ -56,6 +56,7 @@ mod card_note_tty_cli;
 mod card_offer_cli;
 mod card_option_forms_cli;
 mod card_overlap_cli;
+mod card_pr_merged_record_cli;
 mod card_precheck_cli;
 mod card_query_cli;
 mod card_read_speed;
