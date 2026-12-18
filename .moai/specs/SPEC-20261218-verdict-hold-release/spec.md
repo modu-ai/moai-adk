@@ -108,4 +108,27 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(승인과 구현 뒤에 채워요.)
+구현 커밋은 `173e976ee46632d3e14e891ad09b814cf16f569e`(브랜치 `spec/verdict-hold-release-20261218`)예요. `src/card/finish.rs`, `src/ledger/workflow.rs`, `src/ops/card.rs`, `tests/card/main.rs`, `tests/card/card_finish_release_hold.rs`를 바꿨어요.
+
+- 코드를 쓰기 전에 새 테스트 6개가 실패하는 것을 확인했어요(exit 101, 6 failed, `unexpected argument --release-hold`). 구현 뒤에는 6개가 모두 통과했고(6 passed) AC-1부터 AC-6의 verify 명령이 각각 exit 0이에요.
+- `cargo test --test card card_land_open_criteria::`는 18 passed예요(AC-7의 verify 명령).
+- 회귀로 `card_finish_`, `card_help_cli`, `card_split_cli`, `card_done`, `card_verdict_cli`를 돌려 114 passed, `card_work_cli`, `card_next_skip_reason`, `card_criterion_add_cli`, `card_finish_withdraw`를 돌려 62 passed예요.
+- `cargo clippy -D warnings`와 `cargo fmt`가 exit 0이에요.
+- 손으로 만든 뮤턴트 5개(끝난 리뷰어 요구, 포함 관계 검사, 노트가 기준을 이름하는지 검사, 아무것도 닫지 않는 호출 거절, 리더 검사)가 각각 테스트 하나를 실패시켰어요.
+- READY 카드 체크 영수증과 guard-mutant 줄은 카드의 READY 노트에 있고 여기에는 적지 않아요.
+
+- AC-1: met — `card_finish_release_hold::releases_a_met_criterion_hold_and_closes`가 통과했어요(exit 0).
+- AC-2: met — `card_finish_release_hold::releases_an_ended_reviewers_hold_with_another_pass`가 통과했어요(exit 0).
+- AC-3: met — `card_finish_release_hold::closes_a_no_commit_verification_card`가 통과했어요(exit 0).
+- AC-4: met — `card_finish_release_hold::refuses_without_leader_note_hold_or_evidence`가 통과했어요(exit 0).
+- AC-5: met — `card_finish_release_hold::refuses_when_git_cannot_show_containment`가 통과했어요(exit 0).
+- AC-6: met — `card_finish_release_hold::refuses_a_call_that_closes_nothing_and_a_withdraw_mix`가 통과했어요(exit 0).
+- AC-7: met — `card_land_open_criteria::` 18개가 고치지 않은 채 통과했고(exit 0), 보류 거절 메시지가 `--release-hold`를 안내해요.
+
+계획과 다르거나 더해진 점이에요.
+
+- 증거를 대고 푼 보류마다가 아니라 보류를 건 PASS마다 `card.hold_released` 이벤트를 하나씩 써요. 한 호출이 한 기준의 보류를 풀 때 PASS가 여럿이면 이벤트도 여럿이에요.
+- 끝난 리뷰어 증명(`reviewer_ended`)은 세 경우 중 하나면 받아들여요. 살아 있다는 흔적이 없고 런처가 끝났거나, 기록된 호스트 프로세스가 모두 끝났거나, 세션 등록부의 임대가 끝난 경우예요. 런처 종료 경로만 픽스처 테스트가 있고, 호스트 프로세스 종료와 임대 만료 경로는 테스트하지 않았어요.
+- "노트가 기준 N을 이름한다"는 노트 본문에 N과 같은 숫자열이 있다는 뜻이고 `--withdraw`와 같은 규칙이에요. 그래서 노트에 든 날짜 같은 숫자도 일치할 수 있어요.
+- 답 JSON에 `released_holds` 필드가 더해졌어요.
+- 이름하지 않은 보류의 거절 메시지 끝에 `--release-hold`를 안내하는 힌트가 붙어요(REQ-12).
