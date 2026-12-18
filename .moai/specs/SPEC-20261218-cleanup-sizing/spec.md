@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-cleanup-sizing
 title: "청소 실행기의 sweep을 한 번만 돌리기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 11:37 KST): '승인 (Recommended)' — SPEC 1판 그대로(sweep을 정리 실행당 1회, 워크트리 제거·배포는 범위 밖)", digest: "sha256:070885bf6b04a39fb430de34e9ecd2f3bfb598a1db628f5370fcfd12f1b7149b"}
 ---
 
 # 청소 실행기의 sweep을 한 번만 돌리기
@@ -17,6 +18,10 @@ created: 2026-12-18
 ## Docs
 
 none: `moai card finish`와 `moai card land`가 청소 뒤 멈추는 시간이 짧아지고, 청소가 지우거나 남기는 것은 그대로예요. 답의 `cleanup` 블록에 `sweep_runs`와 `elapsed_ms` 두 숫자가 더해져요.
+
+## Interview
+
+- Q1: 이 SPEC 1판(REQ-1~7·D-1~D-4)을 승인할까요? → A: 승인 (Recommended) — 리더 채팅 질문 2026-12-18 11:37 KST, USER-DECISION 노트 15707(approval_digest sha256:070885bf6b04a39fb430de34e9ecd2f3bfb598a1db628f5370fcfd12f1b7149b). sweep을 정리 실행당 1회로, 워크트리 제거·배포는 범위 밖.
 
 ## Non-goals
 
