@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-land-overlap-notice
 title: "대기 중인 head들의 겹침을 READY·land-queue 때 미리 알려 주기"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 14:55 KST): '승인' — SPEC 1판 그대로(READY·land-queue 겹침 알림, 충돌 head만 묶음에서 제외)", digest: "sha256:2223ca1ac75d8e5656009a726a7787e8a5e911c5a53062224461f94c83e6e727"}
 ---
 
 # 대기 중인 head들의 겹침을 READY·land-queue 때 미리 알려 주기
@@ -25,7 +26,7 @@ none: `card review` 답에 `waiting_overlaps`, `card land-queue` 답에 `overlap
 
 ## Interview
 
-- Q1: 이 SPEC 1판(REQ-1~9·D-1~D-4)을 승인할까요? → A: (승인 대기)
+- Q1: 이 SPEC 1판(REQ-1~9·D-1~D-4)을 승인할까요? → A: 승인 — 리더 채팅 질문 2026-12-18 14:55 KST, USER-DECISION 노트 15730(approval_digest sha256:2223ca1ac75d8e5656009a726a7787e8a5e911c5a53062224461f94c83e6e727).
 
 ## Non-goals
 
