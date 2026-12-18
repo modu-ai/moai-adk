@@ -112,4 +112,10 @@ After approval (the card's scope grows by these lines, recorded on the card):
 
 ## Result
 
-초안이에요(2026-12-18). 구현은 승인 뒤에 시작해요.
+구현했어요(2026-12-18, 사용자 승인 노트 15697 뒤).
+
+- 변경 경로: `src/release_audit_summary.rs`(문법 `REC m=<12hex>`, 파서·렌더러, 빌더의 기록 머지 판정, `PASS`의 event 0은 tier 0·1만), `src/audit_gate.rs`(`Input.release_recs`, GitHub에서 읽는 `confirmed_recs`, 최대 8줄, `uncounted`의 REC 규칙), `tests/card/release_audit_summary_cli.rs`, `tests/gate_registry_tier.rs`(필드 한 줄).
+- D-5 결정: 빌더는 REC를 기본으로 써요. 옛 `main` 게이트는 알 수 없는 줄 종류를 `summary-malformed`로 거절하지만, REC 이전에는 같은 커밋이 `NONE`이라 어차피 같은 게이트에서 막혔어요. 기본으로 써도 통과하던 PR이 막히지는 않아요. 그래서 옵션 플래그는 만들지 않았어요(CLI 파일은 범위 밖이기도 해요).
+- REQ-7: 빌더가 event 0을 쓰는 경로(`judge_card`의 수신증 판정)는 이전부터 tier 0·1에 한정돼 있었어요. 기존 테스트 `a_recorded_receipt_verdict_is_the_evidence_of_a_tier_0_landing`, `a_recorded_receipt_verdict_never_stands_for_a_tier_2_landing`가 그 동작을 잡고 있고, 새 코드는 파서 쪽 거절(REQ-6)만 더했어요.
+- 검증(이 워크트리, 커밋 e69bd6455a): `cargo nextest run --locked --offline --lib release_audit_summary audit_gate` 69개 통과, `--test card release_audit_summary` 30개 통과, `--test audit_gate_cli --test gate_registry_tier` 45개 통과. 가드 뮤턴트 10개(A~J)가 모두 exit 100이었고 복원 뒤 `git diff`가 비었어요.
+- 한계(바뀌지 않았어요): 게이트는 PR의 base 코드로 돌아서 이 변경은 `main`에 들어간 뒤의 릴리스 PR부터 효력이 있어요(AC-6은 그 PR의 `audit-gate` 실행을 리더가 읽어서 확인해요). 4.2651.2 PR을 어떻게 통과시킬지는 이 SPEC 밖이에요(D-6).
