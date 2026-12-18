@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-/// Make a throwaway staging repository under the current worktree's build folder
+/// Make a throwaway staging repository
 ///
-/// Creates `<worktree>/target/throwaway/<name>` and runs `git init` there as the first git
+/// Under the current worktree's build folder: creates `<worktree>/target/throwaway/<name>` and runs `git init` there as the first git
 /// child, every child with the git identity variables scrubbed, then reads the result back —
 /// `.git` must be a folder and `git rev-parse --show-toplevel` must name the same place —
 /// before answering the absolute path with that evidence. The worktree root is read from the

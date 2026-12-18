@@ -616,9 +616,7 @@ Internal
                                    the primary checkout and
                                    verify it
   throwaway-repo                   Make a throwaway staging
-                                   repository under the
-                                   current worktree's build
-                                   folder
+                                   repository
   worktree-install-plan            Preview a scoped package
                                    install
   hygiene-plan                     Preview what may move to
