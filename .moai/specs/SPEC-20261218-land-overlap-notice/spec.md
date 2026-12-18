@@ -93,4 +93,27 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-(not yet implemented)
+구현 커밋은 `0c43b38621`이에요.
+
+변경한 곳
+
+- `src/card/overlap.rs`: `read_branch`를 쪼개 head id에서 바로 파일을 읽는 `read_head`를 만들었고, 한 head를 다른 head들과 견주는 `head_pairs`와 head를 남길 것과 뺄 것으로 가르는 `split_conflicting`을 더했어요.
+- `src/card/land/queue.rs`: `waiting_heads`로 기다리는 head를 내놓고, `sized_groups`가 남은 head만으로 묶음 크기를 정해요. `land_queue`는 답에 `overlaps`를 더해요.
+- `src/card/work.rs`: `waiting_overlaps_of`가 `card review` 답에 `waiting_overlaps`를 더해요. 이 함수는 리뷰를 실패시키지 않아요.
+
+동작
+
+- 두 head가 같은 줄을 바꿔 머지가 충돌하면 큐는 앞선 head를 남기고 뒤 head를 묶음에서 빼요. 뺀 head는 `overlaps`에 앞선 카드와 충돌 경로로 이름이 나와요.
+- 같은 파일을 다른 줄에서 바꾸는 쌍은 머지가 깨끗해서 가르지 않고 `same`으로만 알려요(D-2).
+- 읽을 수 없는 head는 `git merge-tree`가 경로 없는 충돌(status 1, 빈 답)로 답해요. `split_conflicting`은 경로 없는 충돌을 판정불가로 보고 두 head를 모두 두어요(REQ-5). `judge_merge` 자체는 바꾸지 않았어요.
+
+검증
+
+- `cargo test --locked --offline --test land_overlap_notice_cli`: 테스트 8개 모두 통과, 종료 0 (moai-impl 보고). AC-1부터 AC-8까지 테스트 이름과 1:1로 맞아요: AC-1 `waiting_overlaps_name_a_conflict_and_a_shared_file`, AC-2 `an_unreadable_head_is_unjudged_not_an_error`, AC-3 `the_queue_leaves_a_conflicting_head_out_and_names_it`, AC-4 `a_clean_pair_that_shares_a_file_stays_together`, AC-5 `the_preflight_names_overlaps_and_writes_nothing`, AC-6 `a_left_out_head_does_not_count_in_the_group_sizes`, AC-7 `a_review_with_no_overlap_answers_an_empty_list`, AC-8 `the_review_answer_carries_the_waiting_overlap`.
+- `card review` 답의 모양을 고정한 기존 테스트는 없어요(moai-impl이 `given_back`, `kept`, `spec_gate`를 grep으로 확인했어요).
+- 카드 체크(`check affected --card`)와 가드 뮤턴트: not_run. 이 Result를 쓰는 시점에는 돌리지 않았고, 뮤턴트 결과는 READY 노트에 적어요.
+
+한계
+
+- 쌍은 두 head의 머지 베이스로만 판정해요. 팁과만 충돌하는 head는 지금처럼 `needs_rejoin`이고, 앞 head가 랜딩된 뒤에야 생기는 충돌은 보지 못해요.
+- 큐는 뺀 head의 조인을 대신 하지 않아요. 뺀 head는 다음 라운드를 기다려요.
