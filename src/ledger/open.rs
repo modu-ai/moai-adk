@@ -188,6 +188,14 @@ pub fn open_write(home: &Path, project_id: &str) -> Result<WriteLedger, LedgerEr
     // The index of events by card and kind (SPEC-20261126-card-next-speed): a ledger made before
     // it gets it on the first writable open; nothing else is touched and no word is printed.
     migrate::ensure_event_index(&conn)?;
+    // A `card_link` that takes only github and gitlab hosts gets the host `other`
+    // (SPEC-20261218-card-pr-merged-record): a rebuild after a backup, once per ledger.
+    if let Some(upgraded) = migrate::upgrade_card_link_hosts(&mut conn, &path)? {
+        eprintln!(
+            "moai: the ledger's pull request links now accept any code host; the old ledger is kept at {}",
+            upgraded.backup.display()
+        );
+    }
     // One line, only when the upgrade really ran (a later open finds nothing to do): the person
     // learns that the ledger changed and where its backup is.
     if let Some(backup) = &done_guard_upgrade {

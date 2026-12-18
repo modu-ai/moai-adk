@@ -1436,8 +1436,8 @@ pub fn link_pr(
 ) -> Result<PrLink, WorkflowError> {
     let invalid = |why: &str| Err(WorkflowError::InvalidInput(why.to_string()));
     let t = *target;
-    if !["github", "gitlab"].contains(&t.host) {
-        return invalid("the host is `github` or `gitlab`");
+    if !["github", "gitlab", "other"].contains(&t.host) {
+        return invalid("the host is `github`, `gitlab` or `other`");
     }
     if t.project.is_empty()
         || t.project != t.project.to_lowercase()

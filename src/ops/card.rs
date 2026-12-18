@@ -1497,12 +1497,25 @@ enum Action {
     /// merge commit. Run it again after the merge; `done` needs a merged link. As this session,
     /// holding the card at `--generation`; another session is refused before the host is asked.
     ///
-    /// Examples:{n}  moai card pr C-12 42 --generation 1
+    /// A merged pull request of any other code host is recorded without asking a host:
+    /// `--merged-url <url> --merge-commit <sha>` (the two come together, and not with a number).
+    /// The merge commit must be a commit of this repository that the profile's integration branch
+    /// contains (a squash merge counts; fetch and update the branch first when the merge happened
+    /// on the host), else nothing is written. The link is a merged link, so `done` accepts it. The
+    /// URL gives the host (`github.com`, `gitlab.com`, else `other`), the project and the number.
+    ///
+    /// Examples:{n}  moai card pr C-12 42 --generation 1{n}  moai card pr C-12 --generation 1 --merged-url https://dev.azure.com/org/proj/_git/repo/pullrequest/42 --merge-commit 3f2a9c1
     Pr {
         /// `C-12`.
         card: String,
-        /// The pull request's number.
-        number: u64,
+        /// The pull request's number (read from the host; not with `--merged-url`).
+        number: Option<u64>,
+        /// The merged pull request's `https` URL; recorded from the local repository, no host call.
+        #[arg(long)]
+        merged_url: Option<String>,
+        /// The merge commit of that pull request (4 to 40 hex characters); with `--merged-url`.
+        #[arg(long)]
+        merge_commit: Option<String>,
         /// The generation `card take` answered; later writes of the card (`handoff`, `accept`,
         /// `reclaim`, `adopt`) hand out the next one.
         #[arg(long)]
@@ -3095,6 +3108,8 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         Action::Pr {
             card,
             number,
+            merged_url,
+            merge_commit,
             generation,
             repo,
             from,
@@ -3103,6 +3118,43 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
         } => {
             let home = resolve_home(home)?;
             let holder = d::session_holder("pr", env)?;
+            // The merged record: the local repository is the evidence and no host is asked
+            // (SPEC-20261218-card-pr-merged-record REQ-8).
+            if merged_url.is_some() || merge_commit.is_some() {
+                if number.is_some() {
+                    return Err(
+                        "card pr refused: --merged-url and --merge-commit are not given with a pull request number"
+                            .to_string(),
+                    );
+                }
+                let (Some(url), Some(commit)) = (&merged_url, &merge_commit) else {
+                    let missing = if merged_url.is_none() {
+                        "--merged-url"
+                    } else {
+                        "--merge-commit"
+                    };
+                    return Err(format!(
+                        "card pr refused: --merged-url and --merge-commit come together; {missing} is missing"
+                    ));
+                };
+                return w::pr_merged(
+                    &project,
+                    &home,
+                    &card,
+                    &w::MergedPrRequest {
+                        holder: &holder,
+                        generation,
+                        url,
+                        merge_commit: commit,
+                    },
+                );
+            }
+            let Some(number) = number else {
+                return Err(
+                    "card pr refused: give the pull request number, or --merged-url with --merge-commit"
+                        .to_string(),
+                );
+            };
             let transport = moai_cli::forge::transport::GhTransport::from_env()?;
             let clock = moai_cli::forge::policy::SystemClock;
             let connector = moai_cli::forge::connector::GithubConnector::new(
