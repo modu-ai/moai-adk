@@ -40,6 +40,13 @@
 //! criteria are marked `withdrawn` with their reasons in the same close, out of the close's
 //! tally, so the card closes when every other open criterion is met. Only `--by leader` is
 //! accepted, and every reason names, by number, a `USER-DECISION` note of the card.
+//!
+//! `--release-hold N=NOTE` (SPEC-20261218-verdict-hold-release), run through
+//! [`finish_releasing`], is the leader's release of a standing verdict hold on criterion N in the
+//! call that closes the card: `--by leader`, a `USER-DECISION` note of the card that names N, and
+//! either N `met` with its evidence or the holding reviewers proven ended with another reviewer's
+//! PASS of an equal or containing head that git shows. One `card.hold_released` event per
+//! released PASS is written with the finish event.
 
 use super::command::open_for_write;
 use super::input::{self, CardRef};
@@ -351,6 +358,151 @@ fn check_user_decision_notes(
     Ok(())
 }
 
+/// Each `--release-hold N=NOTE` as (criterion number, note number), the sibling of
+/// [`parse_withdraw`] (SPEC-20261218-verdict-hold-release): the note is the `note_id` of a
+/// `USER-DECISION` note of the card. The error is the bare reason.
+pub fn parse_release_hold(entries: &[String]) -> Result<Vec<(i64, i64)>> {
+    let mut releases = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some((number, note)) = entry.split_once('=') else {
+            return Err(
+                "--release-hold takes N=NOTE: a criterion number, an equals sign and the number \
+                 of a USER-DECISION note of the card"
+                    .to_string(),
+            );
+        };
+        let positive = |text: &str| text.trim().parse::<i64>().ok().filter(|n| *n >= 1);
+        let seq = positive(number).ok_or_else(|| {
+            "--release-hold names a criterion by a number of 1 or more".to_string()
+        })?;
+        let note = positive(note).ok_or_else(|| {
+            format!("the --release-hold note of criterion {seq} is a note number of 1 or more")
+        })?;
+        releases.push((seq, note));
+    }
+    Ok(releases)
+}
+
+/// REQ-3 of SPEC-20261218-verdict-hold-release: each release names a `USER-DECISION` note of the
+/// card, by its `note_id`, whose body names the criterion by number (a run of digits that is the
+/// criterion's number). Refuses before any write.
+fn check_release_notes(
+    conn: &rusqlite::Connection,
+    card_id: i64,
+    release: &[(i64, i64)],
+) -> Result<()> {
+    let notes = user_decision_notes(conn, card_id)?;
+    for (seq, note) in release {
+        let body: Option<String> = if notes.contains(note) {
+            conn.query_row(
+                "SELECT body FROM card_note WHERE card_id = ?1 AND note_id = ?2",
+                rusqlite::params![card_id, note],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| LedgerError::from(e).to_string())?
+        } else {
+            None
+        };
+        if !body.is_some_and(|body| digit_runs(&body).contains(seq)) {
+            return Err(unchanged(format!(
+                "note {note} is no USER-DECISION note of C-{card_id} that names criterion {seq}; \
+                 --release-hold needs the number of a note of the card whose body starts with \
+                 USER-DECISION and names the criterion by number"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the session of a reviewer is proven ended (SPEC-20261218-verdict-hold-release D-5,
+/// the proofs of `card stats --ended-holders`): nothing shows it alive (its launcher lock is not
+/// held and no host session record names a process that runs), and then its launcher exited, its
+/// host process records all exited, or its registry lease ended. What cannot be read proves
+/// nothing.
+fn reviewer_ended(project: &Path, conn: &rusqlite::Connection, reviewer: &str) -> bool {
+    use crate::host_wake::{host_config_dir, host_records_of, process_state, ProcessState};
+    if matches!(
+        crate::lane_registry::liveness_of_session(project, reviewer).0,
+        crate::lane_registry::Liveness::Alive
+    ) {
+        return false;
+    }
+    let Ok(records) = host_records_of(&host_config_dir(), reviewer) else {
+        return false;
+    };
+    let exited = |r: &crate::host_wake::HostRecord| {
+        r.start
+            .as_deref()
+            .is_some_and(|start| process_state(r.pid, start) == ProcessState::Exited)
+    };
+    if !records.iter().all(exited) {
+        return false;
+    }
+    if super::early_reclaim::holder_launcher_exit_proof(project, reviewer).is_ok()
+        || !records.is_empty()
+    {
+        return true;
+    }
+    let now: Option<i64> = conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).ok();
+    match (
+        crate::lane_registry::launcher_trace_of_session(project, reviewer),
+        now,
+    ) {
+        (Ok(trace), Some(now)) => trace.lease_until <= now,
+        _ => false,
+    }
+}
+
+/// The proofs of a release: the `(held head, other head)` pairs and the reviewers proven ended.
+type ReleaseProofs = (Vec<(String, String)>, Vec<String>);
+
+/// What a release needs from git and the session registry (SPEC-20261218-verdict-hold-release
+/// REQ-5, REQ-6): the `(held head, other head)` pairs where the head of another reviewer's PASS
+/// contains the head of a PASS that holds a released criterion, and the reviewers of those PASSes
+/// that are proven ended. A pair git cannot show is left out, so the release is refused.
+fn release_proofs(
+    project: &Path,
+    conn: &rusqlite::Connection,
+    card_id: i64,
+    release: &[(i64, i64)],
+) -> Result<ReleaseProofs> {
+    let events = workflow::verdict_events(conn, card_id).map_err(|e| e.to_string())?;
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut ended: Vec<String> = Vec::new();
+    let mut checked: Vec<String> = Vec::new();
+    for held in events
+        .iter()
+        .filter(|e| e.pass && release.iter().any(|(seq, _)| e.open.contains(seq)))
+    {
+        if !checked
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&held.reviewer))
+        {
+            checked.push(held.reviewer.clone());
+            if reviewer_ended(project, conn, &held.reviewer) {
+                ended.push(held.reviewer.clone());
+            }
+        }
+        for other in events
+            .iter()
+            .filter(|o| o.pass && !o.reviewer.eq_ignore_ascii_case(&held.reviewer))
+        {
+            let pair = (held.head.clone(), other.head.clone());
+            if other.head != held.head
+                && !pairs.contains(&pair)
+                && matches!(
+                    landed::contained(project, &held.head, &other.head),
+                    Ok(Containment::Inside)
+                )
+            {
+                pairs.push(pair);
+            }
+        }
+    }
+    Ok((pairs, ended))
+}
+
 /// The report path of `--evidence-report` as a canonical path: a regular file under the reports
 /// folder of `home` or under the project folder. A relative path is read from the project
 /// folder. A link, a `..` and a folder that lead out of both are refused after they are resolved.
@@ -617,9 +769,37 @@ pub fn finish_with_withdrawals(
     req: &FinishRequest<'_>,
     withdraw: &[(i64, String)],
 ) -> Result<Value> {
+    finish_releasing(project, home, reference, req, withdraw, &[])
+}
+
+/// [`finish_with_withdrawals`] with `--release-hold N=NOTE` entries, each parsed by
+/// [`parse_release_hold`] (SPEC-20261218-verdict-hold-release): the leader releases the standing
+/// verdict hold on criterion N in the call that closes the card. Only `--by leader` (REQ-2), a
+/// call that closes the card (REQ-9), no `--withdraw` beside it (REQ-10), a `USER-DECISION` note
+/// of the card that names N (REQ-3); the ledger judges the standing hold and the evidence
+/// (REQ-4 to REQ-8) in the write transaction, with the git and session proofs made here. Every
+/// refusal leaves the ledger as it was.
+pub fn finish_releasing(
+    project: &Path,
+    home: &Path,
+    reference: &str,
+    req: &FinishRequest<'_>,
+    withdraw: &[(i64, String)],
+    release: &[(i64, i64)],
+) -> Result<Value> {
     let card_id = card_id(reference)?;
     check_by(req.by)?;
     let met = parse_met(req.met).map_err(refused)?;
+    if !release.is_empty() && !withdraw.is_empty() {
+        return Err(unchanged(
+            "--release-hold and --withdraw cannot be used in one call",
+        ));
+    }
+    if !release.is_empty() && req.by != LEADER_BY {
+        return Err(unchanged(format!(
+            "only the leader releases a verdict hold: give --by {LEADER_BY}"
+        )));
+    }
     if !withdraw.is_empty() && req.by != LEADER_BY {
         // REQ-4, the rule `card land` applies to its own call: the leader word, literally.
         return Err(unchanged(format!(
@@ -632,6 +812,17 @@ pub fn finish_with_withdrawals(
     // with the words `card take` refuses a reservation by; nothing was written.
     if let Some(why) = hold_refusal(ledger.conn(), card_id)? {
         return Err(unchanged(why));
+    }
+    // REQ-9 and REQ-3: a release is made in a call that closes the card, and on a decision note
+    // of the user that names the criterion; both refuse before any write.
+    if !release.is_empty() {
+        if !closes_card(ledger.conn(), card_id, &met, &[])? {
+            return Err(unchanged(
+                "--release-hold releases a hold only in a call that closes the card; this call \
+                 closes nothing because an open criterion has no --met",
+            ));
+        }
+        check_release_notes(ledger.conn(), card_id, release)?;
     }
     let (kind, spec) = spec_link::kind_and_spec(ledger.conn(), card_id)
         .map_err(|e| LedgerError::from(e).to_string())?
@@ -789,8 +980,25 @@ pub fn finish_with_withdrawals(
     };
 
     let evidence = proven.evidence();
-    let contains = hold_ancestry(project, ledger.conn(), card_id)?;
-    let done = workflow::finish_with_ancestry(
+    let mut contains = hold_ancestry(project, ledger.conn(), card_id)?;
+    let mut releases: Vec<workflow::HoldRelease> = Vec::new();
+    if !release.is_empty() {
+        let (pairs, ended) = release_proofs(project, ledger.conn(), card_id, release)?;
+        for pair in pairs {
+            if !contains.contains(&pair) {
+                contains.push(pair);
+            }
+        }
+        releases = release
+            .iter()
+            .map(|(seq, note)| workflow::HoldRelease {
+                seq: *seq,
+                note: *note,
+                ended: ended.clone(),
+            })
+            .collect();
+    }
+    let done = workflow::finish_releasing(
         &mut ledger,
         card_id,
         req.session,
@@ -800,6 +1008,7 @@ pub fn finish_with_withdrawals(
         req.generation,
         &contains,
         withdraw,
+        &releases,
     )
     .map_err(|e| match e {
         WorkflowError::InvalidInput(why) => refused(why),
@@ -855,6 +1064,12 @@ pub fn finish_with_withdrawals(
         answer["withdrawn"] = json!(withdraw
             .iter()
             .map(|(seq, reason)| json!({"seq": seq, "reason": reason}))
+            .collect::<Vec<_>>());
+    }
+    if !release.is_empty() {
+        answer["released_holds"] = json!(release
+            .iter()
+            .map(|(seq, note)| json!({"seq": seq, "note": note}))
             .collect::<Vec<_>>());
     }
     Ok(answer)

@@ -1968,6 +1968,35 @@ pub fn verdict_hold_refusal(
     contains: &[(String, String)],
     met_only: bool,
 ) -> Result<Option<WorkflowError>, LedgerError> {
+    let holds = verdict_holds(conn, card_id, contains, met_only)?;
+    if holds.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(held_refusal(&holds)))
+}
+
+/// The refusal that names each of `holds` (sorted as [`verdict_holds`] answers them).
+fn held_refusal(holds: &[(i64, VerdictEvent)]) -> WorkflowError {
+    let named: Vec<String> = holds
+        .iter()
+        .map(|(seq, e)| {
+            format!(
+                "criterion {seq} held by reviewer {} (verdict {}, head {})",
+                e.reviewer, e.event_id, e.head
+            )
+        })
+        .collect();
+    WorkflowError::VerdictHeld(named.join(", "))
+}
+
+/// The holds that stand on the card, as `(criterion, the PASS that holds it)`, sorted by
+/// criterion and verdict number: what [`verdict_hold_refusal`] refuses by.
+fn verdict_holds(
+    conn: &Connection,
+    card_id: i64,
+    contains: &[(String, String)],
+    met_only: bool,
+) -> Result<Vec<(i64, VerdictEvent)>, LedgerError> {
     let events = verdict_events(conn, card_id)?;
     let mut newest: Vec<&VerdictEvent> = Vec::new();
     let mut holds: Vec<(i64, &VerdictEvent)> = Vec::new();
@@ -1996,7 +2025,7 @@ pub fn verdict_hold_refusal(
         }
     }
     if holds.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let mut st = conn.prepare(
         "SELECT seq FROM card_ac WHERE card_id = ?1 \
@@ -2006,20 +2035,126 @@ pub fn verdict_hold_refusal(
         .query_map(params![card_id, met_only], |r| r.get::<_, i64>(0))?
         .collect::<Result<Vec<_>, _>>()?;
     holds.retain(|(seq, _)| counted.contains(seq));
-    if holds.is_empty() {
-        return Ok(None);
-    }
     holds.sort_by_key(|(seq, event)| (*seq, event.event_id));
-    let named: Vec<String> = holds
-        .iter()
-        .map(|(seq, e)| {
-            format!(
-                "criterion {seq} held by reviewer {} (verdict {}, head {})",
-                e.reviewer, e.event_id, e.head
+    Ok(holds
+        .into_iter()
+        .map(|(seq, event)| (seq, event.clone()))
+        .collect())
+}
+
+/// One `--release-hold N=NOTE` of a finish (SPEC-20261218-verdict-hold-release): the leader
+/// releases the standing hold on criterion `seq` in the call that closes the card. The caller made
+/// the proofs the ledger cannot make (git, the session registry); the transaction checks them
+/// against the holds as they stand when it writes.
+#[derive(Debug, Clone)]
+pub struct HoldRelease {
+    /// The criterion whose hold is released.
+    pub seq: i64,
+    /// The `note_id` of the `USER-DECISION` note of the card that names the criterion.
+    pub note: i64,
+    /// The reviewer sessions the caller proved ended.
+    pub ended: Vec<String>,
+}
+
+/// How a release was proven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReleaseRoute {
+    /// The criterion is `met` with an evidence reference.
+    Met,
+    /// Every holding reviewer ended and another reviewer's PASS leaves the criterion out of `open`.
+    Ended,
+}
+
+impl ReleaseRoute {
+    fn word(self) -> &'static str {
+        match self {
+            ReleaseRoute::Met => "met",
+            ReleaseRoute::Ended => "ended",
+        }
+    }
+}
+
+/// The holds a finish releases: `(criterion, the PASS that held it, the proof used)`.
+type Lifted = Vec<(i64, VerdictEvent, ReleaseRoute)>;
+
+/// The holds `releases` release, as `(criterion, holding PASS, route)` (one row per PASS that
+/// holds the criterion), or the refusal. `contains` holds the `(held head, later head)` pairs git
+/// showed, the other reviewers' PASS heads included. Reads the ledger only, so it runs before the
+/// first write.
+fn release_holds(
+    conn: &Connection,
+    card_id: i64,
+    by: &str,
+    releases: &[HoldRelease],
+    contains: &[(String, String)],
+    holds: &[(i64, VerdictEvent)],
+) -> Result<Result<Lifted, WorkflowError>, LedgerError> {
+    let refused = |why: String| Ok(Err(WorkflowError::FinishRefused(why)));
+    if by != LEADER_BY {
+        return refused(format!(
+            "only the leader releases a verdict hold: give --by {LEADER_BY}; nothing was changed"
+        ));
+    }
+    let events = verdict_events(conn, card_id)?;
+    let mut out = Vec::new();
+    for (n, release) in releases.iter().enumerate() {
+        let seq = release.seq;
+        if releases[..n].iter().any(|earlier| earlier.seq == seq) {
+            return refused(format!(
+                "criterion {seq} is named twice by --release-hold; nothing was changed"
+            ));
+        }
+        let standing: Vec<&(i64, VerdictEvent)> = holds.iter().filter(|(s, _)| *s == seq).collect();
+        if standing.is_empty() {
+            return refused(format!(
+                "criterion {seq} has no standing verdict hold to release; nothing was changed"
+            ));
+        }
+        let evidence: Option<String> = conn
+            .query_row(
+                "SELECT evidence_ref FROM card_ac WHERE card_id = ?1 AND seq = ?2 \
+                 AND status = 'met'",
+                params![card_id, seq],
+                |r| r.get(0),
             )
-        })
-        .collect();
-    Ok(Some(WorkflowError::VerdictHeld(named.join(", "))))
+            .optional()?
+            .flatten();
+        let route = if evidence.is_some_and(|text| !text.trim().is_empty()) {
+            Some(ReleaseRoute::Met)
+        } else if standing.iter().all(|(_, held)| {
+            release
+                .ended
+                .iter()
+                .any(|gone| gone.eq_ignore_ascii_case(&held.reviewer))
+                && events.iter().any(|other| {
+                    other.pass
+                        && !standing
+                            .iter()
+                            .any(|(_, h)| h.reviewer.eq_ignore_ascii_case(&other.reviewer))
+                        && !other.open.contains(&seq)
+                        && (other.head == held.head
+                            || contains
+                                .iter()
+                                .any(|(inner, outer)| *inner == held.head && *outer == other.head))
+                })
+        }) {
+            Some(ReleaseRoute::Ended)
+        } else {
+            None
+        };
+        let Some(route) = route else {
+            return refused(format!(
+                "criterion {seq} has no release evidence: it is not met with an evidence \
+                 reference, and not every reviewer that holds it is proven ended with another \
+                 reviewer's PASS of an equal or containing head that leaves it out of open; \
+                 nothing was changed"
+            ));
+        };
+        for (_, held) in standing {
+            out.push((seq, held.clone(), route));
+        }
+    }
+    Ok(Ok(out))
 }
 
 // ---- finish ------------------------------------------------------------------------------------
@@ -2946,6 +3081,44 @@ pub fn finish_with_ancestry(
     contains: &[(String, String)],
     withdrawals: &[(i64, String)],
 ) -> Result<Finished, WorkflowError> {
+    finish_releasing(
+        w,
+        card_id,
+        session,
+        by,
+        evidence,
+        met,
+        generation,
+        contains,
+        withdrawals,
+        &[],
+    )
+}
+
+/// [`finish_with_ancestry`], with the `--release-hold N=NOTE` entries
+/// (SPEC-20261218-verdict-hold-release): the leader releases the named standing holds in the call
+/// that closes the card. Each release must have a standing hold and one of the two proofs
+/// ([`release_holds`]); a call that closes nothing, or that also withdraws, is refused before any
+/// write. A released hold writes one `card.hold_released` event per holding PASS, in the
+/// transaction of the `card.finish` event. A hold no entry names refuses the close as before.
+#[allow(clippy::too_many_arguments)]
+pub fn finish_releasing(
+    w: &mut WriteLedger,
+    card_id: i64,
+    session: Option<&str>,
+    by: &str,
+    evidence: &FinishEvidence<'_>,
+    met: &[(i64, String)],
+    generation: Option<i64>,
+    contains: &[(String, String)],
+    withdrawals: &[(i64, String)],
+    releases: &[HoldRelease],
+) -> Result<Finished, WorkflowError> {
+    if !releases.is_empty() && !withdrawals.is_empty() {
+        return Err(WorkflowError::FinishRefused(
+            "--release-hold and --withdraw cannot be used in one call; nothing was changed".into(),
+        ));
+    }
     finish_writing(
         w,
         card_id,
@@ -2959,6 +3132,7 @@ pub fn finish_with_ancestry(
         &[],
         Some(contains),
         withdrawals,
+        releases,
     )
 }
 
@@ -3007,6 +3181,7 @@ pub fn finish_naming(
         held,
         None,
         &[],
+        &[],
     )
 }
 
@@ -3026,6 +3201,7 @@ fn finish_writing(
     held: &[i64],
     holds_contains: Option<&[(String, String)]>,
     withdrawals: &[(i64, String)],
+    releases: &[HoldRelease],
 ) -> Result<Finished, WorkflowError> {
     finish_input_checks(by, met, evidence, withdrawals)?;
     w.with_write_tx(|tx, now| {
@@ -3045,9 +3221,38 @@ fn finish_writing(
 
         // A close is refused while a verdict holds a criterion, before the first write
         // (SPEC-20261213-finish-verdict-holds REQ-1). A landing-only call closes nothing.
+        // A release (SPEC-20261218-verdict-hold-release) is made in the call that closes the card
+        // and by nothing else; the holds it names are read here too, so the proofs are judged
+        // against the holds as they stand in this transaction.
+        let mut lifted: Lifted = Vec::new();
+        if !releases.is_empty() && landing_only {
+            return Ok(Err(WorkflowError::FinishRefused(
+                "--release-hold releases a hold only in a call that closes the card; this call \
+                 closes nothing because an open criterion has no --met; nothing was changed"
+                    .into(),
+            )));
+        }
         if let (false, Some(contains)) = (landing_only, holds_contains) {
-            if let Some(held) = verdict_hold_refusal(tx, card_id, contains, false)? {
-                return Ok(Err(held));
+            let holds = verdict_holds(tx, card_id, contains, false)?;
+            if !releases.is_empty() {
+                match release_holds(tx, card_id, by, releases, contains, &holds)? {
+                    Ok(done) => lifted = done,
+                    Err(e) => return Ok(Err(e)),
+                }
+            }
+            let kept: Vec<(i64, VerdictEvent)> = holds
+                .into_iter()
+                .filter(|(seq, _)| !releases.iter().any(|r| r.seq == *seq))
+                .collect();
+            if !kept.is_empty() {
+                // The leader's way out is named in the refusal (REQ-12).
+                return Ok(Err(match held_refusal(&kept) {
+                    WorkflowError::VerdictHeld(text) => WorkflowError::VerdictHeld(format!(
+                        "{text}; the leader releases a hold with `card finish --release-hold \
+                         N=<USER-DECISION note number>`"
+                    )),
+                    other => other,
+                }));
             }
         }
 
@@ -3162,6 +3367,23 @@ fn finish_writing(
                 params![now, card_id, held.generation],
             )?;
         }
+        // One event per PASS whose hold the call released, in the transaction of the finish
+        // event (SPEC-20261218-verdict-hold-release REQ-1).
+        for (seq, held, route) in &lifted {
+            let note = releases.iter().find(|r| r.seq == *seq).map(|r| r.note);
+            reservation::add_event(
+                tx,
+                now,
+                actor,
+                card_id,
+                HOLD_RELEASED_KIND,
+                &json!({
+                    "seq": seq, "reviewer": held.reviewer, "verdict": held.event_id,
+                    "head": held.head, "route": route.word(), "note": note, "by": by,
+                }),
+            )?;
+            events += 1;
+        }
         let mut payload = json!({
             "from": from, "by": by, "session": session, "via": via,
             "head": head, "tip": tip, "report": report, "note": note,
@@ -3194,6 +3416,9 @@ fn finish_writing(
         }))
     })?
 }
+
+/// The event of a verdict hold the leader released in the call that closed the card.
+pub const HOLD_RELEASED_KIND: &str = "card.hold_released";
 
 /// The event of held criteria opened again on a rerun, when the landing event is already there.
 const HELD_REOPENED_KIND: &str = "card.held_reopened";
