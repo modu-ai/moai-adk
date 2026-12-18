@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261218-target-output-clean
 title: "card reclaim·submit·ended-holders·rescue가 untracked target/ 산출물을 작업으로 세지 않아요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
 approval: {by: user, at: 2026-12-18, basis: "사용자 선택(리더 채팅 질문, 2026-12-18 11:36 KST): 'A 승인 (Recommended)' — SPEC 1판 그대로(루트 target/ 미추적만 도구 캐시, 관리 .gitignore 변경 없음)", digest: "sha256:5c08332f3333b6483d72c90f461f8c4196eb33dba3302acfa8ef03d44d5b994e"}
@@ -46,3 +46,7 @@ none: 바뀌는 것은 막힘 판정뿐이에요. 사용 방법과 출력 형식
 2. `card submit`의 깨끗함 검사가 같은 함수로 거른 뒤 남은 항목만 거절해요.
 3. 비Rust 픽스처(.gitignore에 `target/` 없음)로 submit·reclaim·ended-holders·rescue 테스트를 써요.
 4. 뮤턴트: 접두 한 줄을 지우면 AC-1이, submit의 필터를 지우면 AC-2가 실패해야 해요.
+
+## Interview
+
+- none: 리더의 카드 본문과 사용자의 승인 질문(A안)이 결정을 이미 담고 있어요.
