@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261218-card-check-merged-registry
 title: "카드 체크가 등록 테스트를 팁과 합친 트리에서도 돌리고 깨지면 READY에 알려요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-19 08:20 KST: SPEC-20261218-card-check-merged-registry 1판, 선택 A(합친 트리 실패는 알림만, result=는 head 쪽으로), 리더 채팅 AskUserQuestion '승인, A 알림만'", digest: "sha256:81d8a35845cf9f6eaf44fab95c61772231e8291621b08d313a5f89a96cfb7da3"}
 ---
 
 # 카드 체크가 등록 테스트를 팁과 합친 트리에서도 돌리고 깨지면 READY에 알려요
