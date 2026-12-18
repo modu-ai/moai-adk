@@ -1136,3 +1136,360 @@ fn ac13_latency_is_measured_and_reported() {
         );
     }
 }
+
+// ------------------------------------------- SPEC-20261217-hook-security-cleanup REQ-5..7, REQ-11
+
+/// The session that holds the card reservation of the binding cases, and a second one.
+const HOLDER: &str = "bbbbbbbb-0000-4000-8000-00000000000b";
+const STRANGER: &str = "cccccccc-0000-4000-8000-00000000000c";
+
+/// One `moai card ...` command of the world as `session`, answering its `result`. The card
+/// ledger of the world lives in the world's HOME, under project id `demo`.
+fn card_cmd(w: &World, session: &str, args: &[&str]) -> Value {
+    use common::CleanEnv;
+    let mut all: Vec<&str> = vec!["card"];
+    all.extend_from_slice(args);
+    let project = w.primary.display().to_string();
+    all.extend_from_slice(&["--project", &project]);
+    let out = Command::new(common::MOAI_BIN)
+        .args(&all)
+        .clean_env()
+        .env("HOME", &w.home)
+        .env("USERPROFILE", &w.home)
+        .env("CLAUDE_CODE_SESSION_ID", session)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run moai card");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{all:?}: {stderr}");
+    let v: Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{all:?}: stdout is not JSON ({e}): {stderr}"));
+    assert_eq!(v["ok"], json!(true), "{all:?}: {v}");
+    v["result"].clone()
+}
+
+/// Registers the world's ledger and has `session` take a card whose reservation records
+/// `worktree`. Answers the card name.
+fn hold_card(w: &World, session: &str, worktree: &Path) -> String {
+    if !moai_cli::ledger::location::ledger_path(&w.home, "demo")
+        .unwrap()
+        .exists()
+    {
+        moai_cli::ledger::register(&w.home, "demo").unwrap();
+    }
+    // One scope file per card, so no two cards of a case overlap.
+    static SERIAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let scope = format!(
+        "src/binding-{}.rs",
+        SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    );
+    let name = card_cmd(
+        w,
+        session,
+        &[
+            "add", "--title", "binding", "--ac", "one", "--scope", &scope,
+        ],
+    )["name"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    card_cmd(w, session, &["ready", &name]);
+    card_cmd(
+        w,
+        session,
+        &[
+            "take",
+            &name,
+            "--worktree",
+            worktree.to_str().unwrap(),
+            "--branch",
+            "card/binding",
+        ],
+    );
+    name
+}
+
+/// The lease of the held reservation of `card` ended an hour ago.
+fn end_lease(w: &World, card: &str) {
+    let id: i64 = card.trim_start_matches("C-").parse().unwrap();
+    let mut l = moai_cli::ledger::open_write(&w.home, "demo").unwrap();
+    l.with_write_tx(|tx, _| {
+        tx.execute_batch(&format!(
+            "UPDATE reservation SET lease_until = unixepoch() - 3600 \
+             WHERE card_id = {id} AND status = 'held'"
+        ))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A Write call as `session`, with the hook process in `cwd`, the start folder `project_dir` and
+/// the tool `cwd` equal to `cwd`. Answers the run.
+fn bound_run(w: &World, session: &str, cwd: &Path, project_dir: &Path, path: &str) -> Run {
+    let input = json!({
+        "session_id": session,
+        "cwd": cwd,
+        "scratchpad_dir": w.scratch,
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": tool_input("Write", &w.fill(path), "hello\n"),
+    });
+    w.spawn(cwd, input.to_string().as_bytes(), Some(project_dir))
+}
+
+fn bound_verdict(
+    w: &World,
+    session: &str,
+    cwd: &Path,
+    project_dir: &Path,
+    path: &str,
+) -> Option<String> {
+    parse_verdict(&bound_run(w, session, cwd, project_dir, path), path)
+}
+
+/// AC-4 (REQ-5, REQ-7): a session that started in the primary checkout and holds a card whose
+/// reservation records its own worktree writes in both, and is refused another worktree of the
+/// repository, from the start folder and from a drifted `cwd` alike.
+#[test]
+fn binding_owned_worktree_allowed_unowned_worktree_denied() {
+    let w = World::new();
+    hold_card(&w, HOLDER, &w.own);
+    let (own, pri, oth) = (w.own.clone(), w.primary.clone(), w.other.clone());
+    // From the start folder: the start checkout and the held worktree are the session's own.
+    for path in ["{PRI}/src/a.txt", "{OWN}/src/a.txt", "{OWN}/new/deep/x.rs"] {
+        assert_eq!(bound_verdict(&w, HOLDER, &pri, &pri, path), None, "{path}");
+    }
+    // The same from inside the held worktree.
+    for path in ["{PRI}/src/a.txt", "{OWN}/src/a.txt"] {
+        assert_eq!(bound_verdict(&w, HOLDER, &own, &pri, path), None, "{path}");
+    }
+    // A worktree the session does not hold is refused, wherever the `cwd` is.
+    for cwd in [&pri, &own, &oth] {
+        for path in ["{OTH}/src/a.txt", "{OTH}/new/z", "{INNER}/src/a.txt"] {
+            assert_eq!(
+                bound_verdict(&w, HOLDER, cwd, &pri, path).as_deref(),
+                Some("other-checkout"),
+                "{path} from {}",
+                cwd.display()
+            );
+        }
+    }
+    // A drifted `cwd` no longer decides which checkout is the session's own.
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &oth, &pri, "{OTH}/src/a.txt").as_deref(),
+        Some("other-checkout")
+    );
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &oth, &pri, "{OWN}/src/a.txt"),
+        None
+    );
+    // The protected places and the secret check still apply to an owned checkout.
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &pri, &pri, "{OWN}/x/.git/config").as_deref(),
+        Some("protected-path")
+    );
+}
+
+/// AC-4 (REQ-7): the reason of a refusal names the session's own checkouts.
+#[test]
+fn binding_reason_names_the_owned_checkouts() {
+    let w = World::new();
+    hold_card(&w, HOLDER, &w.own);
+    let run = bound_run(&w, HOLDER, &w.primary, &w.primary, "{OTH}/src/a.txt");
+    assert_eq!(
+        parse_verdict(&run, "other").as_deref(),
+        Some("other-checkout")
+    );
+    for own in [&w.primary, &w.own] {
+        assert!(
+            run.stdout.contains(own.to_str().unwrap()),
+            "{} missing from {}",
+            own.display(),
+            run.stdout
+        );
+    }
+    assert!(
+        !run.stdout.contains(w.other.to_str().unwrap()),
+        "{}",
+        run.stdout
+    );
+}
+
+/// AC-4 (REQ-5): the worktree of a reservation that ended, or whose lease ended, is not owned,
+/// and neither is one that another session holds.
+#[test]
+fn binding_ended_lease_and_other_session_do_not_own() {
+    let w = World::new();
+    let (pri, own, oth) = (w.primary.clone(), w.own.clone(), w.other.clone());
+    // The session holds `other` live; `own` is held by a stranger and by an ended lease.
+    let live = hold_card(&w, HOLDER, &oth);
+    let foreign = hold_card(&w, STRANGER, &own);
+    let _ = foreign;
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &pri, &pri, "{OTH}/src/a.txt"),
+        None
+    );
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &pri, &pri, "{OWN}/src/a.txt").as_deref(),
+        Some("other-checkout"),
+        "a worktree another session holds"
+    );
+    end_lease(&w, &live);
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &pri, &pri, "{OTH}/src/a.txt").as_deref(),
+        // no live reservation is left, so the cwd rule judges: the primary is the cwd checkout
+        Some("other-checkout"),
+        "a worktree whose lease ended"
+    );
+    // A released reservation owns nothing either.
+    let released = hold_card(&w, HOLDER, &oth);
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &pri, &pri, "{OTH}/src/a.txt"),
+        None
+    );
+    card_cmd(&w, HOLDER, &["release", &released, "--generation", "1"]);
+    assert_eq!(
+        bound_verdict(&w, HOLDER, &pri, &pri, "{OTH}/src/a.txt").as_deref(),
+        Some("other-checkout"),
+        "a released reservation"
+    );
+}
+
+/// REQ-11: the judgment writes no file of the world and no row of the ledger.
+#[test]
+fn binding_reads_the_ledger_without_writing() {
+    let w = World::new();
+    hold_card(&w, HOLDER, &w.own);
+    let ledger = moai_cli::ledger::location::ledger_path(&w.home, "demo").unwrap();
+    let before = (snapshot(&w.root), fs::read(&ledger).unwrap());
+    for path in ["{OWN}/src/a.txt", "{OTH}/src/a.txt", "{PRI}/src/a.txt"] {
+        let _ = bound_verdict(&w, HOLDER, &w.primary, &w.primary, path);
+    }
+    let after = (snapshot(&w.root), fs::read(&ledger).unwrap());
+    assert!(
+        before == after,
+        "a call changed a file of the world or the ledger"
+    );
+}
+
+/// The cases that must judge by the `cwd` rule alone: a drifted `cwd` in the other worktree
+/// writes its own files (allowed) and the primary's (refused), exactly as before the binding.
+fn assert_cwd_rule(w: &World, session: &str, what: &str) {
+    let (pri, oth) = (w.primary.clone(), w.other.clone());
+    assert_eq!(
+        bound_verdict(w, session, &oth, &pri, "{OTH}/src/a.txt"),
+        None,
+        "{what}: the cwd checkout is the own one"
+    );
+    assert_eq!(
+        bound_verdict(w, session, &oth, &pri, "{PRI}/src/a.txt").as_deref(),
+        Some("other-checkout"),
+        "{what}: the primary is another checkout of a session in {}",
+        oth.display()
+    );
+    assert_eq!(
+        bound_verdict(w, session, &pri, &pri, "{OWN}/src/a.txt").as_deref(),
+        Some("other-checkout"),
+        "{what}: a worktree that is not the cwd checkout"
+    );
+    assert_eq!(
+        bound_verdict(w, session, &pri, &pri, "{PRI}/src/a.txt"),
+        None,
+        "{what}"
+    );
+}
+
+/// AC-5 (REQ-6): with no ledger, an unreadable ledger, no reservation, an ended lease, a
+/// reservation of another session or one of another repository only, the `cwd` rule holds.
+#[test]
+fn binding_fallback_no_ledger_unreadable_ledger_and_no_reservation() {
+    let w = World::new();
+    // No ledger file at all.
+    assert_cwd_rule(&w, HOLDER, "no ledger");
+    // A ledger with no reservation.
+    moai_cli::ledger::register(&w.home, "demo").unwrap();
+    assert_cwd_rule(&w, HOLDER, "no reservation");
+    // A ledger that is not a database.
+    hold_card(&w, HOLDER, &w.own);
+    let ledger = moai_cli::ledger::location::ledger_path(&w.home, "demo").unwrap();
+    fs::write(&ledger, b"this is not a database file at all\n").unwrap();
+    for ext in ["-wal", "-shm"] {
+        let mut side = ledger.clone().into_os_string();
+        side.push(ext);
+        let _ = fs::remove_file(PathBuf::from(side));
+    }
+    assert_cwd_rule(&w, HOLDER, "unreadable ledger");
+}
+
+#[test]
+fn binding_fallback_ended_lease_other_session_and_other_repository() {
+    // An ended lease.
+    let w = World::new();
+    let card = hold_card(&w, HOLDER, &w.own);
+    end_lease(&w, &card);
+    assert_cwd_rule(&w, HOLDER, "ended lease");
+    // The reservation is another session's.
+    let w = World::new();
+    hold_card(&w, STRANGER, &w.own);
+    assert_cwd_rule(&w, HOLDER, "another session's reservation");
+    // A session id that is not well formed matches no holder.
+    let w = World::new();
+    hold_card(&w, HOLDER, &w.own);
+    assert_cwd_rule(&w, "fixture", "an id that is not well formed");
+    // The only reservation lies in a checkout of another repository.
+    let w = World::new();
+    let elsewhere = w.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    git(&elsewhere, &["init", "-q", "-b", "NeXT"]);
+    hold_card(&w, HOLDER, &elsewhere);
+    assert_cwd_rule(&w, HOLDER, "a reservation of another repository");
+}
+
+/// The added ledger read per call: the median and the worst of 40 calls of the real binary,
+/// with a live reservation of the session and with none, printed for the SPEC Result. The test
+/// fails only when a median is over 10 times the 40 ms target.
+#[test]
+fn binding_latency_is_measured_and_reported() {
+    let w = World::new();
+    let (pri, own) = (w.primary.clone(), w.own.clone());
+    let mut rows = Vec::new();
+    // One unmeasured call first: the first run of a fresh binary is a cold start.
+    let _ = bound_run(&w, HOLDER, &pri, &pri, "{PRI}/src/a.txt");
+    for (label, step) in [
+        ("no ledger read (start checkout is the cwd checkout)", 0),
+        ("ledger read, no reservation", 1),
+        ("ledger read, live reservation", 2),
+    ] {
+        match step {
+            1 => {
+                moai_cli::ledger::register(&w.home, "demo").unwrap();
+            }
+            2 => {
+                hold_card(&w, HOLDER, &own);
+            }
+            _ => {}
+        }
+        let (cwd, path) = if step == 0 {
+            (&pri, "{PRI}/src/a.txt")
+        } else {
+            (&own, "{OWN}/src/a.txt")
+        };
+        let mut ms = Vec::new();
+        for _ in 0..40 {
+            let start = Instant::now();
+            let run = bound_run(&w, HOLDER, cwd, &pri, path);
+            ms.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(run.stdout.trim(), "", "{label}");
+        }
+        ms.sort_by(f64::total_cmp);
+        println!(
+            "write-boundary binding {label}: median {:.1} ms, worst {:.1} ms (40 calls)",
+            percentile(&ms, 50.0),
+            ms[ms.len() - 1]
+        );
+        rows.push(percentile(&ms, 50.0));
+    }
+    // The worst call is printed only: one cold start under machine load is no measure of the read.
+    assert!(rows.iter().all(|median| *median <= 400.0), "{rows:?}");
+}

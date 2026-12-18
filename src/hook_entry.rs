@@ -17,7 +17,9 @@
 //! `PreToolUse` name answers with a fixed deny object of the class `hook-panic`, any other name
 //! prints one fixed stderr line and exits 2. The entry makes no network call, starts no other
 //! program and reads no variable beyond the two named in [`env`]. It does not look at which
-//! terminal or orchestrator started the host.
+//! terminal or orchestrator started the host. It hands `write-boundary` the HOME and the project
+//! id so that handler can read the card ledger read-only (SPEC-20261217-hook-security-cleanup
+//! REQ-11); the entry itself opens no ledger.
 
 use serde_json::{json, Map, Value};
 use std::fs;
@@ -212,7 +214,7 @@ fn decide(name: &str, input: &[u8], cwd: &Path, env: &Env, now_ms: u128) -> Answ
         };
     }
     Answer {
-        stdout: handle(name, &object, root, cwd, env)
+        stdout: handle(name, &object, root, cwd, env, project.id.as_deref())
             .map(|v| v.to_string())
             .unwrap_or_default(),
         stderr: String::new(),
@@ -303,6 +305,7 @@ fn handle(
     root: &Path,
     cwd: &Path,
     env: &Env,
+    project_id: Option<&str>,
 ) -> Option<Value> {
     match name {
         "bash-boundary" => moai_cli::hook_bash_boundary::decide(
@@ -319,6 +322,9 @@ fn handle(
             &moai_cli::hook_write_boundary::Env {
                 project_dir: env.project_dir.as_deref(),
                 process_cwd: cwd,
+                // The card ledger of the session's reservations is read at this HOME and id.
+                home: env.home.as_deref(),
+                project_id,
             },
         ),
         _ => None,
