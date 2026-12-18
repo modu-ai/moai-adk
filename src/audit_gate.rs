@@ -2290,21 +2290,31 @@ mod tests {
                 commit_answer(&[&first, &second, &landing_sha(8)], &tree),
             )],
         ));
-        // The first parent is not the one the line names.
+        // The first parent is not the one the line names. Every other fact holds (the trees are
+        // equal, the second parent is behind the merge base), so only the line's `p` refuses it.
+        let (wrong_first, wrong_second) = (landing_sha(7), "7b".repeat(20));
         cases.push((
             "another first parent",
-            vec![(
-                format!("commits/{rec}"),
-                commit_answer(&[&landing_sha(7), &second], &tree),
-            )],
+            rec_reads(
+                &rec,
+                commit_answer(&[&wrong_first, &second], &tree),
+                &wrong_first,
+                commit_answer(&[&landing_sha(9)], &tree),
+                &second,
+                "behind",
+            ),
         ));
-        // The second parent does not start with the line's `m`.
+        // The second parent does not start with the line's `m`, with every other fact holding.
         cases.push((
             "another second parent",
-            vec![(
-                format!("commits/{rec}"),
-                commit_answer(&[&first, &"7b".repeat(20)], &tree),
-            )],
+            rec_reads(
+                &rec,
+                commit_answer(&[&first, &wrong_second], &tree),
+                &first,
+                commit_answer(&[&landing_sha(9)], &tree),
+                &wrong_second,
+                "behind",
+            ),
         ));
         // The second parent is not an ancestor of the merge base.
         for status in ["ahead", "diverged"] {
