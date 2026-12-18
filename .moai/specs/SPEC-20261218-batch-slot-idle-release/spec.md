@@ -50,11 +50,11 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Acceptance
 
-- AC-1 (REQ-1): 게이트가 답한 배치(초록)가 컴파일 검사 뒤 랜딩 끝까지 슬롯을 쥐지 않아요(슬롯 폴더에서 `land-batch` 기록이 사라진 것을 이음새로 확인) · verify: `cargo nextest run --offline --locked --lib -E 'test(=card::land::batch::tests::land_batch_gives_the_slot_back_while_the_gate_runs)'`
-- AC-2 (REQ-3): 게이트가 답하지 않아 로컬 넓은 검사가 필요하면 앞자리로 다시 받아서 검사가 돌아요 · verify: `cargo nextest run --offline --locked --lib -E 'test(=card::land::batch::tests::land_batch_takes_the_slot_again_for_the_local_check)'`
-- AC-3 (REQ-2): 다시 받지 못하면 `check_not_started`로 거절하고 아무 머리도 랜딩하지 않아요 · verify: `cargo nextest run --offline --locked --lib -E 'test(=card::land::batch::tests::land_batch_refuses_when_the_slot_cannot_be_taken_again)'`
-- AC-4 (REQ-4, REQ-5): 새 기록은 `phase`를 담고, `phase`가 없는 기록은 지금과 같이 읽어요 · verify: `cargo nextest run --offline --locked --lib -E 'test(=heavy_slot::tests::a_record_states_its_phase_and_an_old_record_without_one_reads_as_before)'`
-- AC-5 (REQ-6): 검사가 끝났는데 프로세스가 남은 기록은 검사 보유로 세지 않아요(픽스처) · verify: `cargo nextest run --offline --locked --lib -E 'test(=heavy_slot::tests::status_never_counts_an_ended_check_as_held)'`
+- AC-1 (REQ-1): 게이트가 답한 배치(초록)가 컴파일 검사 뒤 랜딩 끝까지 슬롯을 쥐지 않아요(슬롯 폴더에서 `land-batch` 기록이 사라진 것을 이음새로 확인) · verify: `cargo nextest run --offline --locked --test card -E 'test(=card_land_gate_cli::land_gate_green_holds_no_slot_while_the_gate_runs)'`
+- AC-2 (REQ-3): 게이트가 답하지 않아 로컬 넓은 검사가 필요하면 앞자리로 다시 받아서 검사가 돌아요 · verify: `cargo nextest run --offline --locked --test card -E 'test(=card_land_gate_cli::land_gate_fallback_takes_the_slot_again_for_the_local_check)'`
+- AC-3 (REQ-2): 다시 받지 못하면 `check_not_started`로 거절하고 아무 머리도 랜딩하지 않아요 · verify: `cargo nextest run --offline --locked --test card -E 'test(=card_land_gate_cli::land_gate_fallback_refuses_when_the_slot_cannot_be_taken_again)'`
+- AC-4 (REQ-4, REQ-5): 새 기록은 `phase`를 담고, `phase`가 없는 기록은 지금과 같이 읽어요 · verify: `cargo nextest run --offline --locked --lib -E 'test(=heavy_slot::phase_tests::a_record_states_its_phase_and_an_old_record_without_one_reads_as_before)'`
+- AC-5 (REQ-6): 검사가 끝났는데 프로세스가 남은 기록은 검사 보유로 세지 않아요(픽스처) · verify: `cargo nextest run --offline --locked --lib -E 'test(=heavy_slot::phase_tests::status_never_counts_an_ended_check_as_held)'`
 - AC-6 (REQ-1): 카드 체크가 `result=PASS`예요 · verify: `moai check affected --card <base>..<head>`
 
 ## Scope
