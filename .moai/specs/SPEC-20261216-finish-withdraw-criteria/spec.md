@@ -4,6 +4,7 @@ title: "card finish가 랜딩된 카드의 기준을 승인된 결정 근거로 
 status: approved
 revision: 1
 created: 2026-12-16
+branch: spec/finish-withdraw-followup-20261218
 approval: {by: user, at: 2026-12-16, basis: "승인 (권장), 리더 노트 15485, 결정 로그 372행", digest: "sha256:f9e4f0fcd04ecf2d70ed2de4a6094bd5381d5763b3ca58a865d57e54fb4a9a94"}
 ---
 
@@ -81,6 +82,6 @@ The `src/ops/card.rs` wiring runs under `card line-lease` (a shared file of the 
 
 구현: `card finish --withdraw N=사유`를 리더 전용(`--by leader`)으로 더했어요(src/card/finish.rs). 랜딩이 통합 팁 안임이 증명된 카드에서만 받고, 사유는 카드의 `USER-DECISION` 노트 번호를 이름해야 하며, 거둔 기준은 같은 닫기 트랜잭션에서 `withdrawn`으로 표시되고 닫기 집계에서 빠져요(src/ledger/workflow.rs의 finish_with_ancestry 확장). verdict hold(`finish_held`)는 거두기에도 그대로 적용돼요. `src/ops/card.rs` 배선은 line-lease로 했어요.
 
-확인: `cargo test --locked --offline --test card` 2357 passed 0 failed(종료 0, 배선 컴파일 포함), `card_finish_withdraw::` 3 passed, help 골든 무변경(help_layout 14/14), `git diff --check` 깨끗. 거두기 호출은 닫기를 전제로 해요 — 남은 열린 기준을 `--met`이 다 이름하지 않으면 거절해요(REQ-5의 "같은 닫기 트랜잭션" 해석).
+확인: 카드 체크 `check affected --card`가 `first=2356tests:pass`, `result=PASS`(head 94da282a15e9, 리뷰 노트 15506이 인용한 결과와 같은 수), `card_finish_withdraw::` 3 passed(후속 슬라이스에서 5 passed: Enforce 검증 단계와 판정 홀드 입력 추가), help 골든 무변경(help_layout 14/14), `git diff --check` 깨끗. 거두기 호출은 닫기를 전제로 해요 — 남은 열린 기준을 `--met`이 다 이름하지 않으면 거절해요(REQ-5의 "같은 닫기 트랜잭션" 해석).
 
 남은 것: 카드 체크는 GitHub 카드 검사(`moai card ci-check`)로 READY에서 만들어요.
