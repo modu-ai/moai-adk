@@ -4,6 +4,7 @@ title: "리뷰어 보류를 리더가 증거로 풀어 카드를 닫는 길"
 status: draft
 revision: 1
 created: 2026-12-18
+approval: {by: user, at: 2026-12-18, basis: "사용자 승인 2026-12-18 23:24 KST: SPEC-20261218-verdict-hold-release 1판, D-2 포함(보류 해제마다 사용자 결정 노트), 리더 채팅 AskUserQuestion '승인, D-2 포함'", digest: "sha256:14eacd3626f9408837a4b205c2d1115c8b651776d553bdff424b7ee99d6d58a5"}
 ---
 
 # 리뷰어 보류를 리더가 증거로 풀어 카드를 닫는 길
