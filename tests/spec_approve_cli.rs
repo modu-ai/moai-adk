@@ -1032,6 +1032,9 @@ fn ac3_an_earlier_leader_session_is_refused_like_any_peer() {
     // A third session takes the leader entry over (`session-register --continue`, the leader
     // restart path): the entry now names S_TAKEOVER in `session` and keeps S_LEADER first in
     // `previous_sessions`.
+    // A leader entry is continued only after its lease has ended
+    // (SPEC-20261218-continue-keeps-mode REQ-1), so the lease ends first, as time would.
+    w.end_lease(LEADER_NAME);
     let continued = World::moai(
         &w.home,
         Some(S_TAKEOVER),
