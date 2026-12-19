@@ -83,6 +83,9 @@ const AGGREGATE: &str = "rehearsal";
 /// The one job of the workflow that mode `full` skips.
 const DOCS_SITE: &str = "rehearsal / docs-site";
 
+/// The Linux wide check job, by name prefix: required with a tip, skipped by design without one.
+const LAND_GATE: &str = "rehearsal / land gate";
+
 /// The branch a rehearsal of `head` is pushed to.
 pub fn branch_name(head: &str) -> String {
     format!("{BRANCH_PREFIX}{}", short(head))
@@ -162,7 +165,8 @@ impl Judgement {
 /// Judges the jobs of a run that ended as `conclusion` (REQ-18): every job except the docs-site
 /// job ended `success`, every required job is present, and with `with_tip` the Linux wide check
 /// (`rehearsal / land gate`) is among them. A job that is missing, skipped, cancelled, timed out or
-/// failed is a problem, named with its result. Mode `docs` skips the checks, so it never passes.
+/// failed is a problem, named with its result; without `with_tip` the land gate job may be skipped.
+/// Mode `docs` skips the checks, so it never passes.
 pub fn judge(jobs: &[(String, String)], conclusion: &str, with_tip: bool) -> Judgement {
     let mut problems = Vec::new();
     if conclusion != "success" {
@@ -170,6 +174,10 @@ pub fn judge(jobs: &[(String, String)], conclusion: &str, with_tip: bool) -> Jud
     }
     for (name, result) in jobs {
         if name == DOCS_SITE {
+            continue;
+        }
+        // A plain rehearsal branch has no tip to check, so its land gate job is skipped by design.
+        if !with_tip && result == "skipped" && name.starts_with(LAND_GATE) {
             continue;
         }
         if result != "success" {
@@ -183,7 +191,7 @@ pub fn judge(jobs: &[(String, String)], conclusion: &str, with_tip: bool) -> Jud
     let mut required: Vec<&str> = REQUIRED_JOBS.to_vec();
     required.extend(REQUIRED_PARTS);
     if with_tip {
-        required.push("rehearsal / land gate");
+        required.push(LAND_GATE);
     }
     for part in required {
         if !present(part) {
@@ -629,6 +637,30 @@ mod tests {
             .iter()
             .any(|p| p.contains("rehearsal / land gate")));
         assert!(judge(&green(true), "success", false).passed());
+    }
+
+    #[test]
+    fn a_plain_rehearsal_branch_does_not_count_a_skipped_land_gate_as_a_problem() {
+        let mut all = green(false);
+        all.push(("rehearsal / land gate".to_string(), "skipped".to_string()));
+        let j = judge(&all, "success", false);
+        assert!(j.passed(), "{j:?}");
+        // another job's skip stays a problem on a plain branch
+        let mut other = all.clone();
+        other[1].1 = "skipped".to_string();
+        assert!(!judge(&other, "success", false).passed());
+    }
+
+    #[test]
+    fn a_tip_rehearsal_branch_fails_without_a_green_land_gate_job() {
+        assert!(judge(&green(true), "success", true).passed());
+        let mut skipped = green(false);
+        skipped.push(("rehearsal / land gate".to_string(), "skipped".to_string()));
+        assert!(!judge(&skipped, "success", true).passed());
+        let mut failed = green(false);
+        failed.push(("rehearsal / land gate".to_string(), "failure".to_string()));
+        assert!(!judge(&failed, "success", true).passed());
+        assert!(!judge(&green(false), "success", true).passed());
     }
 
     #[test]
