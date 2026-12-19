@@ -4,6 +4,7 @@ title: "워크트리를 지울 때 머지된 그 브랜치도 함께 지워요"
 status: approved
 revision: 1
 created: 2026-12-19
+branch: spec/merged-branch-gc-r1-20261219
 approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 11:55 KST: SPEC-20261219-merged-branch-gc 1판, D-1~D-4 그대로, 리더 채팅 AskUserQuestion '승인'", digest: "sha256:506307e3967d21a54996e29340e863198df469f3d5783160ea77caff413cd42d"}
 ---
 
@@ -95,7 +96,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 
 ## Result
 
-구현 커밋은 `610a42131a`예요.
+구현 커밋은 `c5c50e75d8`예요. 이 SPEC의 커밋은 통합 브랜치의 새 팁 `de2ae333e8`(디스크 바닥선 테스트 수정) 위로 옮겨 다시 쌓았어요.
 
 변경한 곳
 
@@ -113,7 +114,7 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 검증
 
 - `cargo test --locked --offline --test worktree_remove_branch_cli`: 11개 통과, 종료 0 (moai-impl 보고, 열 개는 구현 전 실패였고 하나는 새 동작이 필요 없는 지운 것 없음 경우). `worktree_remove_confirm` 19개, `branch_gc_cli` 17개, `--lib worktree_gc` 36개, `worktree_landing_remove` 55개 통과. `cargo fmt --all`, `cargo clippy --offline --locked --all-targets -- -D warnings`는 종료 0이에요.
-- 위험 경로(AC-7): `moai throwaway-repo c760-danger`로 만든 일회용 저장소에서 빌드한 `moai`의 `worktree-remove-plan` → `worktree-remove-apply`를 실제로 돌렸어요(`HOME`도 일회용 폴더). 미리보기는 `merged`·`shared`가 `remove`(`branch_merged: true`), `unmerged`가 `skip`(`not_merged`, `branch_merged: false`)이었어요. 적용 결과: `lane/merged`는 `deleted`, `lane/shared`는 다른 워크트리가 체크아웃해서 `kept`(`checked_out`), `lane/unmerged`는 워크트리째 그대로. 지운 뒤 `for-each-ref`에서 `lane/merged`만 사라졌어요.
+- 위험 경로(AC-7): `moai throwaway-repo c760-danger`로 만든 일회용 저장소에서 새 팁 위의 빌드로 `worktree-remove-plan` → `worktree-remove-apply`를 실제로 돌렸어요(`HOME`도 일회용 폴더). 미리보기는 `merged`·`shared`가 `remove`(`branch_merged: true`), `unmerged`가 `skip`(`not_merged`, `branch_merged: false`)이었어요. 적용 결과: `lane/merged`는 `deleted`, `lane/shared`는 다른 워크트리가 체크아웃해서 `kept`(`checked_out`), `lane/unmerged`는 워크트리째 그대로. 지운 뒤 `for-each-ref`에서 `lane/merged`만 사라졌어요.
 - 가드 뮤턴트 두 개를 돌렸고 둘 다 테스트가 잡았어요. `branch_outcome`의 `delete` 판정 가름을 끈 것은 6개 실패(종료 101), 분리된 HEAD의 `absent`를 `kept`로 바꾼 것은 `ac4_a_detached_worktree_answers_absent_and_runs_no_branch_command` 실패(종료 101). 둘 다 원래대로 되돌렸어요.
 - 카드 체크(`check affected --card`)는 READY에 적어요.
 
