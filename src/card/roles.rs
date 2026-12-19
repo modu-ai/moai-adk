@@ -77,8 +77,21 @@ pub(super) fn auditor_of(conn: &Connection, card_id: i64) -> Result<Option<Strin
         .and_then(|(p, _)| p["auditor"].as_str().map(str::to_string)))
 }
 
+/// The host a newest event of `kind` records (SPEC-20261219-card-host-record REQ-4, REQ-5): null
+/// when there is no such event, `unknown` when it has no readable `host` word.
+fn host_of_newest(conn: &Connection, card_id: i64, kind: &str) -> Result<Value> {
+    Ok(match newest(conn, card_id, kind)? {
+        None => Value::Null,
+        Some((p, _)) => json!(crate::ledger::reservation::session_host_of(
+            p["host"].as_str()
+        )),
+    })
+}
+
 /// The roles of a card as the `roles` object of `card show`: `authors` (a list, empty when the
-/// card was never held), `auditor` (a string or null) and `lander` (`{by, head}` or null).
+/// card was never held), `auditor` (a string or null), `lander` (`{by, head}` or null), and the
+/// hosts `author_host` (of the newest `reserve` event) and `auditor_host` (of the newest
+/// `card.verdict` event), each null when no such event exists.
 pub fn roles_json(conn: &Connection, card_id: i64) -> Result<Value> {
     let lander = newest(conn, card_id, "card.landed")?
         .map(|(p, _)| json!({"by": p["by"], "head": p["head"]}));
@@ -86,6 +99,8 @@ pub fn roles_json(conn: &Connection, card_id: i64) -> Result<Value> {
         "authors": authors(conn, card_id)?,
         "auditor": auditor_of(conn, card_id)?,
         "lander": lander,
+        "author_host": host_of_newest(conn, card_id, "reserve")?,
+        "auditor_host": host_of_newest(conn, card_id, "card.verdict")?,
     }))
 }
 

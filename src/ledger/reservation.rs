@@ -47,6 +47,27 @@ pub const MAX_BY_LEN: usize = 80;
 /// Longest `reason` of a [`reclaim`], in characters.
 pub const MAX_REASON_LEN: usize = 500;
 
+/// The host word an event records (SPEC-20261219-card-host-record REQ-2, REQ-6): exactly `claude`
+/// or `glm` pass, anything else (unset, empty, another host, a long text) is `unknown`, so no
+/// other value reaches an event.
+pub fn session_host_of(value: Option<&str>) -> &'static str {
+    match value {
+        Some("claude") => "claude",
+        Some("glm") => "glm",
+        _ => "unknown",
+    }
+}
+
+/// The host of the session that runs this command, read from the variable the launcher sets
+/// (`crate::session::SESSION_HOST_VAR`); `unknown` when it is not exactly `claude` or `glm`.
+pub fn session_host() -> &'static str {
+    session_host_of(
+        std::env::var(crate::session::SESSION_HOST_VAR)
+            .ok()
+            .as_deref(),
+    )
+}
+
 /// The `event.kind` of a rejected fence-checked call.
 pub const EVENT_FENCE_REJECT: &str = "fence_reject";
 
@@ -818,6 +839,7 @@ fn reserve_in_tx(
     gate: bool,
 ) -> Result<Reservation, ReserveError> {
     let host_process = crate::host_wake::recorded_host_process(holder);
+    let host = session_host();
     w.with_write_tx(|tx, now| {
         let Some((mut state, generation)) = card_row(tx, card_id)? else {
             return Ok(Err(ReserveError::CardNotFound(card_id)));
@@ -943,6 +965,7 @@ fn reserve_in_tx(
                 "worktree": worktree,
                 "branch": branch,
                 "host_process": host_process,
+                "host": host,
             }),
         )?;
         let made = load_reservation(tx, card_id, next)?.ok_or_else(|| {

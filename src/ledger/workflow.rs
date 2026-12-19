@@ -2584,6 +2584,7 @@ impl NewVerdict<'_> {
             "tier": self.tier, "evidence": self.evidence,
             "receipt": self.receipt.map(VerdictReceipt::json),
             "reviewer": self.reviewer,
+            "host": reservation::session_host(),
         });
         // No key for no hold, so a repeat of an earlier verdict still finds its event.
         if !self.open.is_empty() {
