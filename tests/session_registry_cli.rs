@@ -1887,3 +1887,151 @@ fn statusline_renews_a_live_leader_lease() {
         "another session's render renews nothing"
     );
 }
+
+/// SPEC-20261218-continue-keeps-mode AC-1 (REQ-1): `--continue` onto a `leader` entry whose
+/// lease has not ended is refused, from the entry's own worktree too, and writes nothing. The
+/// name carries the `--by leader` authority; only an ended lease may be taken over.
+#[test]
+fn continue_refuses_a_live_leader_entry() {
+    let fx = Fixture::new();
+    let repo = repo_arg(&fx);
+    ok(&run_as(
+        &fx,
+        &fx.repo,
+        Some(&sid(1)),
+        &[&repo, "--name", "leader-demo", "--mode", "leader"],
+    ));
+    let before = registry_files(&fx);
+    let (kind, message) = refused(&run_as(
+        &fx,
+        &fx.repo,
+        Some(&sid(2)),
+        &[&repo, "--name", "leader-demo", "--continue"],
+    ));
+    assert_eq!(kind, "invalid_input", "{message}");
+    assert!(message.contains("live leader entry"), "{message}");
+    assert_eq!(registry_files(&fx), before, "the refusal writes nothing");
+}
+
+/// AC-2 (REQ-2, REQ-3): a continuation of an ended `leader` entry keeps the mode `leader`, and a
+/// `--mode` that differs from the entry's mode is refused with the registry unchanged.
+#[test]
+fn continue_keeps_the_mode_of_the_entry() {
+    let fx = Fixture::new();
+    let repo = repo_arg(&fx);
+    for (name, mode, other) in [
+        ("leader-demo", "leader", "agent"),
+        ("agent-9", "agent", "leader"),
+    ] {
+        ok(&run_as(
+            &fx,
+            &fx.repo,
+            Some(&sid(1)),
+            &[
+                &repo,
+                "--name",
+                name,
+                "--mode",
+                mode,
+                "--now",
+                "2020-01-01T00:00:00Z",
+            ],
+        ));
+        let before = registry_files(&fx);
+        let (kind, message) = refused(&run_as(
+            &fx,
+            &fx.repo,
+            Some(&sid(2)),
+            &[&repo, "--name", name, "--mode", other, "--continue"],
+        ));
+        assert_eq!(kind, "invalid_input", "{name}: {message}");
+        assert!(message.contains("mode"), "{name}: {message}");
+        assert_eq!(registry_files(&fx), before, "{name}: nothing is written");
+
+        let got = ok(&run_as(
+            &fx,
+            &fx.repo,
+            Some(&sid(2)),
+            &[&repo, "--name", name, "--continue"],
+        ));
+        assert_eq!(got["status"], "continued", "{name}: {got}");
+        let e = entry_json(&fx, name);
+        assert_eq!(e["mode"], mode, "REQ-2: the mode stays: {e}");
+        assert_eq!(e["session"], sid(2).as_str(), "{e}");
+        assert_eq!(e["previous_sessions"], json!([sid(1)]), "{e}");
+    }
+}
+
+/// A host session record of `session` in the fixture's host folder (`$HOME/.claude/sessions`,
+/// where `registrar` makes the commands look). The pid is this test's own process, which runs.
+fn host_record(fx: &Fixture, session: &str) {
+    let folder = fx.home.join(".claude").join("sessions");
+    fs::create_dir_all(&folder).unwrap();
+    let body = json!({"sessionId": session, "pid": std::process::id()});
+    fs::write(
+        folder.join(format!("{session}.json")),
+        serde_json::to_vec(&body).unwrap(),
+    )
+    .unwrap();
+}
+
+/// AC-3 (REQ-4, REQ-5): a live `agent` entry whose recorded host session has no running process
+/// in a readable host folder (`host_session: absent`) is continued from another worktree and the
+/// old id goes first into `previous_sessions`; a listed session, or a folder that cannot be read
+/// (`unknown`), keeps today's worktree proof.
+#[test]
+fn continue_takes_a_lane_whose_host_session_is_absent() {
+    let fx = Fixture::new();
+    let repo = repo_arg(&fx);
+    let wt_a = linked_worktree(&fx, "lane-a");
+    let wt_b = linked_worktree(&fx, "lane-b");
+    let register = |name: &str, session: &str| {
+        ok(&run_as(
+            &fx,
+            &wt_a,
+            Some(session),
+            &[&repo, "--name", name, "--mode", "agent"],
+        ));
+    };
+    let continue_from_b = |name: &str, session: &str| {
+        run_as(
+            &fx,
+            &wt_b,
+            Some(session),
+            &[&repo, "--name", name, "--continue"],
+        )
+    };
+
+    // REQ-5: no host folder at all reads `unknown`; the worktree proof refuses.
+    register("agent-unknown", &sid(1));
+    let before = registry_files(&fx);
+    let (_, message) = refused(&continue_from_b("agent-unknown", &sid(11)));
+    assert!(message.contains("records another worktree"), "{message}");
+    assert_eq!(
+        registry_files(&fx),
+        before,
+        "unknown refuses, writes nothing"
+    );
+
+    // REQ-5: a running process of the entry's session reads `listed`; the worktree proof refuses.
+    host_record(&fx, &sid(2));
+    register("agent-listed", &sid(2));
+    let before = registry_files(&fx);
+    let (_, message) = refused(&continue_from_b("agent-listed", &sid(12)));
+    assert!(message.contains("records another worktree"), "{message}");
+    assert_eq!(
+        registry_files(&fx),
+        before,
+        "listed refuses, writes nothing"
+    );
+
+    // REQ-4: the folder holds a record of another session and none of the entry's: `absent`.
+    register("agent-absent", &sid(3));
+    let got = ok(&continue_from_b("agent-absent", &sid(13)));
+    assert_eq!(got["status"], "continued", "{got}");
+    let e = entry_json(&fx, "agent-absent");
+    assert_eq!(e["session"], sid(13).as_str(), "{e}");
+    assert_eq!(e["worktree"], wt_b.to_str().unwrap(), "{e}");
+    assert_eq!(e["mode"], "agent", "{e}");
+    assert_eq!(e["previous_sessions"], json!([sid(3)]), "{e}");
+}

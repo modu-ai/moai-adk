@@ -1034,14 +1034,7 @@ pub fn lane_check(project: &Path, name: &str, now: i64) -> Value {
         if answer["status"] == "lane" {
             let state = entry_session_of(&dir, name).map_or(
                 crate::host_wake::HostSession::Unknown,
-                |(session, recorded)| {
-                    let folder = recorded
-                        .or_else(caller_config_dir)
-                        .map(std::path::PathBuf::from);
-                    folder.map_or(crate::host_wake::HostSession::Unknown, |folder| {
-                        crate::host_wake::host_session_state(&folder, &session)
-                    })
-                },
+                |(session, recorded)| host_state_of(&session, recorded),
             );
             answer["host_session"] = json!(state.word());
             if state == crate::host_wake::HostSession::Absent {
@@ -1085,11 +1078,16 @@ fn entry_session_of(dir: &Path, name: &str) -> Option<(String, Option<String>)> 
         .filter(|item| item.entry.session.is_some())
         .max_by_key(|item| item.entry.lease_until)?;
     let session = best.entry.session.clone()?;
-    let recorded = fs::read_to_string(&best.file)
+    let recorded = recorded_config_dir(&best.file);
+    Some((session, recorded))
+}
+
+/// The `config_dir` the entry file records (SPEC-20261209-lane-name-resume REQ-7), if any.
+fn recorded_config_dir(file: &Path) -> Option<String> {
+    fs::read_to_string(file)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|v| v["config_dir"].as_str().map(str::to_string));
-    Some((session, recorded))
+        .and_then(|v| v["config_dir"].as_str().map(str::to_string))
 }
 
 /// The caller's resolved configuration folder (`CLAUDE_CONFIG_DIR`, absolute), when this
@@ -1099,6 +1097,19 @@ fn caller_config_dir() -> Option<String> {
     crate::host_home::resolve(crate::host_home::Host::Claude, &home)
         .ok()
         .map(|dir| dir.display().to_string())
+}
+
+/// What the host session folder says about `session`: the folder the entry recorded
+/// (`recorded`), else the caller's own. `--lane-check` prints it as `host_session`, and
+/// `--continue` reads it as the proof that a lane's window is gone
+/// (SPEC-20261218-continue-keeps-mode REQ-4, REQ-5).
+fn host_state_of(session: &str, recorded: Option<String>) -> crate::host_wake::HostSession {
+    recorded
+        .or_else(caller_config_dir)
+        .map(std::path::PathBuf::from)
+        .map_or(crate::host_wake::HostSession::Unknown, |folder| {
+            crate::host_wake::host_session_state(&folder, session)
+        })
 }
 
 /// The `config_dir` recorded in the entry of `name` (SPEC-20261209-lane-name-resume REQ-7),
@@ -1733,11 +1744,17 @@ fn keep_card_evidence<'a>(
 /// name and the project match, the session is gone — resumes from any worktree of this clone,
 /// while a `leader` entry keeps today's condition even when ended, its name carrying the
 /// `--by leader` authority no other worktree's session may take over (REQ-11).
+///
+/// SPEC-20261218-continue-keeps-mode: a `leader` entry whose lease has not ended is never
+/// continued (REQ-1), and `host_absent` — the host session folder lists no running process of
+/// the entry's session — lets a live `agent` entry resume from any worktree too (REQ-4); the
+/// caller passes it only when the host answered `absent`, never for `unknown` (REQ-5).
 fn continue_proof(
     current: &SessionEntry,
     own: Option<&str>,
     worktree: Option<&str>,
     reserved: bool,
+    host_absent: bool,
     now: i64,
 ) -> Result<(), String> {
     let refuse = |why: String| Err(format!("session-register --continue refused: {why}"));
@@ -1753,10 +1770,19 @@ fn continue_proof(
     let Some(held) = current.session.as_deref() else {
         return refuse(format!("the entry of `{name}` names no host session id"));
     };
-    let ended_agent = current.mode.as_deref() == Some("agent") && current.lease_until <= now;
+    if current.mode.as_deref() == Some("leader") && current.lease_until > now {
+        return refuse(format!(
+            "the entry of `{name}` is a live leader entry until {}; a leader entry is continued only after its lease has ended",
+            crate::forge::policy::format_utc(current.lease_until)
+        ));
+    }
+    let is_agent = current.mode.as_deref() == Some("agent");
+    let ended_agent = is_agent && current.lease_until <= now;
+    let gone_agent = is_agent && host_absent;
     match current.worktree.as_deref() {
         _ if reserved => {}
         _ if ended_agent => {}
+        _ if gone_agent => {}
         None => return refuse(format!("the entry of `{name}` records no worktree")),
         Some(w) if w != worktree => {
             return refuse(format!("the entry of `{name}` records another worktree"))
@@ -1866,13 +1892,30 @@ pub fn register_with(
         // The proofs are read under the registry lock; a lease that has ended does not matter
         // here, the entry names the session that held the name last.
         (Some(cur), None) if continue_session => {
+            // REQ-4, REQ-5: a live `agent` entry whose host session has no running process
+            // resumes from any worktree; `listed` and `unknown` leave the worktree proof alone.
+            let host_absent = cur.mode.as_deref() == Some("agent")
+                && cur.lease_until > now
+                && cur.session.as_deref().zip(held).is_some_and(|(session, h)| {
+                    host_state_of(session, recorded_config_dir(&h.file))
+                        == crate::host_wake::HostSession::Absent
+                });
             continue_proof(
                 cur,
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
+                host_absent,
                 now,
             )?;
+            // REQ-3: a continuation keeps the mode of the entry it takes over; another `--mode`
+            // is no way to change it.
+            if mode.is_some_and(|m| cur.mode.as_deref() != Some(m)) {
+                return Err(format!(
+                    "session-register --continue refused: the entry of `{name}` is of mode `{}`, and a continuation keeps it; drop --mode or give the entry's own",
+                    cur.mode.as_deref().unwrap_or("none")
+                ));
+            }
             "other_session"
         }
         (Some(cur), _) if cur.lease_until <= now => "expired",
@@ -1965,6 +2008,7 @@ pub fn register_with(
                 own.as_deref(),
                 running_worktree.as_deref(),
                 in_a_card_worktree(cur),
+                false,
                 now,
             )
             .is_ok()
