@@ -1501,7 +1501,32 @@ fn a_hundred_take_and_scope_races_never_reserve_a_scope_the_card_no_longer_has()
                 assert_eq!(card_scope, [format!("old/{round}/")], "{card}");
                 assert_eq!(reserved, card_scope, "{card}");
             }
-            other => panic!("{card}: `take` always succeeds here, got (take, scope) = {other:?}"),
+            other => {
+                // The refusal of the process that failed is what names the cause; a bare pair of
+                // booleans left a Windows-only failure with nothing to read (C-1151).
+                let seen = |action: &str| {
+                    order
+                        .iter()
+                        .zip(&outs)
+                        .filter(|(a, _)| **a == action)
+                        .map(|(_, out)| {
+                            format!(
+                                "{action}: status {:?}, stdout {:?}, stderr {:?}",
+                                out.status.code(),
+                                String::from_utf8_lossy(&out.stdout),
+                                String::from_utf8_lossy(&out.stderr)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                };
+                panic!(
+                    "{card}: `take` always succeeds here, got (take, scope) = {other:?}; \
+                     order {order:?}; {}; {}",
+                    seen("take"),
+                    seen("scope")
+                )
+            }
         }
     }
     assert!(
