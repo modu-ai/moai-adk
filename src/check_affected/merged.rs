@@ -234,7 +234,7 @@ pub(super) fn run(
         return Stage::not_run("slot_refused");
     }
     if held.is_none() {
-        match super::hold_slot(opts, out, project) {
+        match super::hold_slot(opts, out, project, needs.len()) {
             Ok(h) => *held = Some(h),
             Err(_) => return Stage::not_run("slot_refused"),
         }
