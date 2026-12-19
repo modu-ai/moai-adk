@@ -50,7 +50,7 @@ approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 18:57 K
 ## Scope
 
 - write: `.moai/specs/SPEC-20261219-rejoin-note-binding/**`
-- write (승인 뒤): `src/card/work.rs`(`note_at` 의 REJOIN 본문 거절), `src/card/land/rejoin.rs`(`newest_rejoin_note` 의 세션 확인), `src/card/auditor_candidates.rs`(`ready_range` 의 세션 확인), `src/card/land/batch.rs`(리더 세션 목록을 돌려주는 작은 함수 하나, 기존 판단은 그대로), `src/card/review_brief.rs`·`src/card/wait.rs`·`src/card/roles.rs`(`ready_range` 호출처, 리더 세션 목록을 넘겨요; 구현 중 확인하고 리더가 2026-12-19 범위에 더했어요), `tests/card/land_rejoin_cli.rs`(`a_forged_rejoin_note_is_never_reused` 의 두 번째 반복 기대 한 줄, 승인된 REQ-3 이 옛 동작을 바꿔서 더했어요), `tests/card/rejoin_note_binding.rs`(새 파일)와 `tests/card/main.rs`(모듈 한 줄, `tables` 게이트가 요구해요)
+- write (승인 뒤): `src/card/work.rs`(`note_at` 의 REJOIN 본문 거절), `src/card/land/rejoin.rs`(`newest_rejoin_note` 의 세션 확인), `src/card/auditor_candidates.rs`(`ready_range` 의 세션 확인), `src/card/land/batch.rs`(리더 세션 목록을 돌려주는 작은 함수 하나, 기존 판단은 그대로), `src/card/review_brief.rs`·`src/card/wait.rs`·`src/card/roles.rs`(`ready_range` 호출처, 리더 세션 목록을 넘겨요; 구현 중 확인하고 리더가 2026-12-19 범위에 더했어요), `tests/card/land_rejoin_cli.rs`(`a_forged_rejoin_note_is_never_reused` 의 두 번째 반복 기대 한 줄, 승인된 REQ-3 이 옛 동작을 바꿔서 더했어요), `tests/card/card_rejoin_note_binding.rs`(새 파일; `tests/areas.toml` 이 첫 단어 `card` 만 아는 영역이라 이 이름이에요)와 `tests/card/main.rs`(모듈 한 줄, `tables` 게이트가 요구해요)
 - shared (line lease): `src/main.rs` 와 `src/help.rs`·골든 도움말은 도움말이 바뀔 때만 (바뀌지 않을 계획이에요)
 - read-only: `src/lane_registry.rs`(`session_entries`), `src/ledger/workflow.rs`(`add_note`)
 - forbidden: 사용자의 설정 파일, `skills/**`, 세션 등록 항목 스키마, 이 목록 밖의 파일
@@ -62,7 +62,7 @@ none: 명령 도움말과 사용자 문서가 바뀌지 않아요. `card note` �
 ## Plan
 
 1. 이 SPEC 초안을 커밋하고 `LANE-BLOCKED kind=decision` 노트에 `approval_digest` 를 담아 리더에게 알려요. 승인은 리더가 사용자 결정으로 기록해요. 레인은 승인을 기록하지 않아요.
-2. 승인 뒤 범위를 넓혀요(`moai card scope`). RED: `tests/card/rejoin_note_binding.rs` 에 AC-1~AC-3 테스트를 먼저 써서 실패를 봐요(위조 노트가 지금은 재사용돼요).
+2. 승인 뒤 범위를 넓혀요(`moai card scope`). RED: `tests/card/card_rejoin_note_binding.rs` 에 AC-1~AC-3 테스트를 먼저 써서 실패를 봐요(위조 노트가 지금은 재사용돼요).
 3. GREEN: 리더 세션 id 목록(`mode=leader` 항목의 `session` 과 `previous_sessions`)을 돌려주는 함수 하나를 두고, `card note` 가 쓰기 전에, `newest_rejoin_note` 와 `ready_range` 가 읽을 때 그 목록과 `card.note` 이벤트의 `session` 을 맞춰 봐요.
 4. 새 가드 테스트마다 뮤턴트 한 줄, `cargo fmt --all`, clippy, `moai check affected --card` 한 번, READY 노트. 게이트 변경이므로 감사는 tier 2 전체 감사예요.
 
