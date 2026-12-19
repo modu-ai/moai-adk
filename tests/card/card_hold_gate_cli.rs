@@ -1102,6 +1102,29 @@ impl Fixture {
         id
     }
 
+    /// `session-register --name leader --mode leader` as `S_A`, the session every `cli` call of
+    /// this fixture runs as, so that `card finish --by leader` passes the leader gate.
+    fn register_leader(&self) {
+        let out = as_session(
+            &self.home,
+            &[
+                "session-register",
+                &self.project,
+                "--name",
+                "leader",
+                "--mode",
+                "leader",
+            ],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{} {}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// A regular file under the reports folder of the HOME; its path.
     fn report_file(&self, relative: &str) -> String {
         let path = self.home.state_dir().join("reports").join(relative);
@@ -1164,6 +1187,10 @@ impl Fixture {
 #[test]
 fn hold_finish_refuses_a_held_card_and_writes_nothing() {
     let f = Fixture::new();
+    // `card finish --by leader` is accepted only from the session of the registry's live leader
+    // entry (SPEC-20261217-session-registry-cleanup REQ-1), and the registry needs a git project.
+    f.git_project();
+    f.register_leader();
     let held = f.research_card();
     let report = f.report_file("demo/answer.md");
     let plain = f.research_card();
