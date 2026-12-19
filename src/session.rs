@@ -1566,6 +1566,18 @@ fn glm_lane_env(
     command.env_remove(CALLER_API_KEY_VAR);
 }
 
+/// The variable the launcher sets on the host process to name the launch's host
+/// (SPEC-20261219-card-host-record REQ-1); `card take` and `card verdict` read it.
+pub const SESSION_HOST_VAR: &str = "MOAI_SESSION_HOST";
+
+/// Puts the launch's host word (`claude` or `glm`) into the host process environment. The value is
+/// no key and no token: it is only the name of the host.
+fn host_session_env(command: &mut std::process::Command, host: &str) {
+    if matches!(host, "claude" | "glm") {
+        command.env(SESSION_HOST_VAR, host);
+    }
+}
+
 /// Composes and, unless `dry_run`, starts the host and waits for it to exit.
 pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     // The same request as `compose` uses.
@@ -1602,6 +1614,7 @@ pub fn launch(r: &SessionRequest, dry_run: bool) -> Result<Value, String> {
     let program = crate::claude::start_program(&argv[0])?;
     let mut command = std::process::Command::new(program);
     command.args(&argv[1..]);
+    host_session_env(&mut command, &r.host);
     if r.host == "glm" {
         let (token, source) = glm_key.expect("the glm host resolved its key above");
         glm_lane_env(
@@ -1640,6 +1653,36 @@ mod home_arg_claim_group_tests {
                 assert!(dir.ends_with("sessions"), "{}", dir.display());
             },
         );
+    }
+}
+
+/// SPEC-20261219-card-host-record AC-1 (REQ-1): both hosts get `MOAI_SESSION_HOST` with their own
+/// word, and the value is a plain word, never a key.
+#[cfg(test)]
+mod card_host_env {
+    use super::{host_session_env, SESSION_HOST_VAR};
+
+    fn value_of(host: &str) -> Option<String> {
+        let mut command = std::process::Command::new("unused");
+        host_session_env(&mut command, host);
+        command
+            .get_envs()
+            .find(|(name, _)| *name == SESSION_HOST_VAR)
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    #[test]
+    fn card_host_env_names_the_launch_host() {
+        assert_eq!(SESSION_HOST_VAR, "MOAI_SESSION_HOST");
+        assert_eq!(value_of("claude").as_deref(), Some("claude"));
+        assert_eq!(value_of("glm").as_deref(), Some("glm"));
+    }
+
+    #[test]
+    fn card_host_env_carries_no_other_word() {
+        // The launcher only knows the two hosts; any other word is not exported.
+        assert_eq!(value_of("codex"), None);
+        assert_eq!(value_of(""), None);
     }
 }
 

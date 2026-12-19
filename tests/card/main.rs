@@ -31,6 +31,7 @@ mod card_generated_scope;
 mod card_guard_cli;
 mod card_help_cli;
 mod card_hold_gate_cli;
+mod card_host_record;
 mod card_import_cli;
 mod card_inbox_cli;
 mod card_land_audited_merge_cli;
