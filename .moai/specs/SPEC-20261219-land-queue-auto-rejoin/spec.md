@@ -1,9 +1,10 @@
 ---
 id: SPEC-20261219-land-queue-auto-rejoin
 title: "land-queue 자동 조인과 조인 줄 재리뷰"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-19
+approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 11:37 KST: SPEC-20261219-land-queue-auto-rejoin 1판, D-1~D-6 그대로, 리더 채팅 AskUserQuestion '승인'", digest: "sha256:060d0957326c7a89e8249b9b85be957ac0e4cf44d757a1558cc4f1c7d64a5bf6"}
 ---
 
 # land-queue 자동 조인과 조인 줄 재리뷰
