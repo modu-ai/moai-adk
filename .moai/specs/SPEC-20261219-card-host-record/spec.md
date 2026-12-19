@@ -5,6 +5,7 @@ status: draft
 revision: 1
 created: 2026-12-19
 branch: spec/card-host-record-20261219
+approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 10:04 KST: SPEC-20261219-card-host-record 1판, D-1~D-4 기본안, 리더 채팅 AskUserQuestion '승인'", digest: "sha256:c5cf9018fa7e6386a9f4dcdb7f14c74f1cb9c2a60570ea80b95a751ae18207ac"}
 ---
 
 # card take 와 card verdict 이벤트에 작성·감사 세션의 호스트(claude, glm)를 남기고 card show 에 보여요
