@@ -478,6 +478,139 @@ pub(super) fn record(attempt: &Attempt, why: Option<&str>, log: &Path) -> Value 
     gate
 }
 
+/// What one bisect half's gate answer is (SPEC-20261216-land-gate-github-bisect REQ-2): only a
+/// Green or Red verdict decides; an Unanswered or Unusable run is no answer — its reason goes
+/// to the gate's log — and the bisect hands the set to the local path over it (REQ-7).
+pub(super) enum HalfAnswer {
+    Green,
+    Red,
+    Undecided,
+}
+
+/// Pushes one bisect half's join to its `candidate/land-` branch — reusing the branch that is on
+/// the remote already — and waits for nothing: a bisect pushes both halves before it waits for
+/// either (SPEC-20261216-land-gate-github-bisect D-2), so this is [`drive`]'s push part alone.
+/// The workflow file must be in the join's tree, and a branch that cannot be pushed is `Err`: no
+/// run can answer for the half then.
+pub(super) fn push_bisect_join(
+    project: &Path,
+    tip: &str,
+    join: &str,
+    log: &Path,
+) -> std::result::Result<String, String> {
+    match ci_check::file_in_tree(project, join, WORKFLOW_FILE) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(format!(
+                "the workflow file {WORKFLOW_FILE} is not in the join's tree, so no Actions run \
+                 can handle this push"
+            ))
+        }
+        Err(why) => return Err(format!("git could not read the join's tree: {why}")),
+    }
+    let branch = branch_name(join, tip);
+    match ci_check::remote_branch(project, &branch) {
+        Err(why) => Err(format!(
+            "the remote could not be asked about {branch}: {why}"
+        )),
+        Ok(Some(_)) => {
+            note(
+                log,
+                &format!("{branch} is on origin already: its run is waited for"),
+            );
+            Ok(branch)
+        }
+        Ok(None) => match ci_check::push_rev(project, join, &branch) {
+            Ok(('!', why)) | Err(why) => Err(format!("the push of {branch} was refused: {why}")),
+            Ok(_) => {
+                note(log, &format!("pushed {join} to {branch}"));
+                Ok(branch)
+            }
+        },
+    }
+}
+
+/// Waits for the run of a pushed bisect half — the run matched by the join's head sha — and maps
+/// its ending (SPEC-20261216-land-gate-github-bisect REQ-2): a Green or Red verdict is decided,
+/// an Unanswered or Unusable run is [`HalfAnswer::Undecided`] (REQ-7). No artifact is read and
+/// no summary is downloaded: the bisect's verdicts need no failing-test text (REQ-8), and a
+/// green half needs no receipt, because the reduced set re-joins and is gated again by the batch
+/// (REQ-5). The run is recorded like every gate run, and the branch stays for the bisect's
+/// cleanup to delete (REQ-10).
+pub(super) fn wait_bisect_join(
+    project: &Path,
+    recording: &Recording<'_>,
+    join: &str,
+    log: &Path,
+) -> HalfAnswer {
+    let undecided = |why: String| {
+        note(
+            log,
+            &format!("the half join of the bisect gave no answer: {why}"),
+        );
+        HalfAnswer::Undecided
+    };
+    let (owner, repo) = match ci_check::owner_repo(project) {
+        Ok(found) => found,
+        Err(why) => return undecided(why),
+    };
+    let transport = match GhTransport::from_env() {
+        Ok(t) => t,
+        Err(why) => return undecided(why),
+    };
+    let record = RefCell::new(run_record::Writer::open(
+        project,
+        recording.home,
+        run_record::LAND_GATE,
+        recording.cards,
+        join,
+        SystemClock.now(),
+    ));
+    let waited = {
+        let tracked = run_record::Tracked {
+            inner: &transport,
+            writer: &record,
+            clock: &SystemClock,
+            workflow: (WORKFLOW_NAME, WORKFLOW_FILE),
+        };
+        wait(&tracked, &SystemClock, &owner, &repo, join, TIMEOUT_SECS)
+    };
+    let ended = match &waited {
+        Waited::Done { .. } => "completed",
+        Waited::Stopped(_) => "stopped",
+    };
+    record.borrow_mut().close(ended, SystemClock.now());
+    match waited {
+        Waited::Stopped(why) => undecided(why),
+        Waited::Done { run_id, verdict } => match verdict {
+            Verdict::Green => HalfAnswer::Green,
+            Verdict::Red => HalfAnswer::Red,
+            Verdict::Unusable(why) => undecided(format!("run {run_id}: {why}")),
+        },
+    }
+}
+
+/// Deletes the branches a bisect pushed, in push order, and returns the ones that stayed on the
+/// remote because they could not be deleted (SPEC-20261216-land-gate-github-bisect REQ-10, and
+/// the branch rule of REQ-8 in SPEC-20261212-land-gate-ci).
+pub(super) fn delete_bisect_branches(
+    project: &Path,
+    branches: &[String],
+    log: &Path,
+) -> Vec<String> {
+    let mut left = Vec::new();
+    for branch in branches {
+        match ci_check::delete_branch(project, branch) {
+            Ok(()) => note(log, &format!("deleted {branch} from origin")),
+            Err(why) => {
+                note(log, &format!("left {branch} on origin: {why}"));
+                left.push(branch.clone());
+            }
+        }
+    }
+    left
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
