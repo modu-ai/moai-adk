@@ -11,6 +11,7 @@ mod card_add_similar_cli;
 mod card_add_spec_cli;
 mod card_adopt_cli;
 mod card_assign_auditor_resolution_cli;
+mod card_audit_stats_cli;
 mod card_auditor_candidates_cli;
 mod card_check_scope_refusal_names_the_cover;
 mod card_check_selection_floor;

@@ -31,6 +31,7 @@
 //! (`card rejoin`, SPEC-20261219-land-queue-auto-rejoin).
 
 pub mod adopt;
+pub mod audit_stats;
 pub mod auditor_candidates;
 pub mod base_failures;
 pub mod ci_check;
