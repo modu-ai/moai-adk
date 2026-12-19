@@ -23,6 +23,7 @@ use super::input::{self, CardRef};
 use super::land;
 use super::landed;
 use super::note_terms;
+use super::overlap;
 use super::self_pull;
 use super::spec_link;
 use super::stale;
@@ -1009,10 +1010,38 @@ pub fn review_keeping_with_hold(
             ));
         }
     }
+    // The heads that wait beside this one (SPEC-20261218-land-overlap-notice REQ-1, REQ-2, REQ-8):
+    // advice only, so the leader sees a clash before the queue runs.
+    answer["waiting_overlaps"] = waiting_overlaps_of(project, home, card_id);
     if !warnings.is_empty() {
         answer["warnings"] = json!(warnings);
     }
     Ok(answer)
+}
+
+/// The `waiting_overlaps` of a card sent to review: its head against the head of every other card
+/// that waits in `review`, as [`overlap::head_pairs`] reads them. A pure read that never fails the
+/// review: whatever cannot be read, or a card with no waiting head of its own, gives `[]`.
+fn waiting_overlaps_of(project: &Path, home: &Path, card_id: i64) -> Value {
+    let judge = || -> Result<Vec<Value>> {
+        let tip = landed::tip_of(project, &landed::integration_branch(project)?)?;
+        let waiting = land::queue::waiting_heads(project, home)?;
+        let Some((_, own_name, own_head)) = waiting.iter().find(|(id, _, _)| *id == card_id) else {
+            return Ok(Vec::new());
+        };
+        let others: Vec<(String, String)> = waiting
+            .iter()
+            .filter(|(id, _, _)| *id != card_id)
+            .map(|(_, name, head)| (name.clone(), head.clone()))
+            .collect();
+        Ok(overlap::head_pairs(
+            project,
+            &tip,
+            (own_name, own_head),
+            &others,
+        ))
+    };
+    json!(judge().unwrap_or_default())
 }
 
 /// Whether the newest READY head of the card is one the landing takes on its card-set check
