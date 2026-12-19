@@ -1,10 +1,11 @@
 ---
 id: SPEC-20261219-rejoin-note-binding
 title: "REJOIN 노트를 리더 세션에 묶어요: 조인 재사용은 리더 세션이 쓴 노트만, card note 는 리더가 아닌 세션의 REJOIN 본문을 거절해요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-19
 branch: spec/rejoin-note-binding-20261219
+approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 18:57 KST: SPEC-20261219-rejoin-note-binding 1판, D-1~D-4 기본안, 리더 채팅 AskUserQuestion '승인'", digest: "sha256:57dd806d2b369b3167c598d1faee51da2412e9ba0131a36ae3449c8d48fdcdaf"}
 ---
 
 # REJOIN 노트를 리더 세션에 묶어요
