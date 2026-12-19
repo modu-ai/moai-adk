@@ -894,7 +894,11 @@ fn cheap_first_reuse_cold_run_with_a_refused_seat_starts_only_fmt() {
     let t = cheap_first_support::Tools::new(0);
     let v = t.go(&repo, "0");
     let line = v["summary"].as_str().unwrap();
-    assert!(line.ends_with(" clippy=125 test=125 result=FAIL"), "{line}");
+    // A failed head skips the merged-tree stage (SPEC-20261218-card-check-merged-registry).
+    assert!(
+        line.ends_with(" clippy=125 test=125 merged=not_run:head_fail result=FAIL"),
+        "{line}"
+    );
     assert!(
         t.out_file("heavy-slot.log").exists(),
         "the heavy steps asked for a seat"

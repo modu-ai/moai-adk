@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod merged;
 mod site;
 mod tmp;
 mod windows;
@@ -3622,6 +3623,10 @@ pub fn list(
         answer["format_command"] = serde_json::json!(format_command(&facts.present));
     }
     card_fields(&chosen, &mut answer);
+    // The merged-tree stage of a card set run, planned from reads only.
+    if chosen.card.is_some() {
+        answer["merged"] = merged::plan(&facts.root, &facts.head, integration_ref);
+    }
     if let Err(why) = &names {
         if rust {
             answer["names_unreadable"] = serde_json::json!(why);
@@ -5157,6 +5162,9 @@ fn run_measured(
     let rust = facts.stack == Stack::Rust;
     // A `--card` request (a wide card pick included); the landing and the bare check pass none.
     let card_run = chosen.card.is_some();
+    // SPEC-20261218-card-check-merged-registry: only a `--card` request (a wide card pick, which
+    // runs the full set, included; not a landing's narrowed run) carries the `merged=` word.
+    let merged_stage = card_run && delta.is_none();
     let mut planned = tuned(plan(
         &in_process,
         plan_steps(
@@ -5257,6 +5265,8 @@ fn run_measured(
             .as_str()
             .unwrap_or_default()
             .split(' ')
+            // A card run's reused line carries the word of this run, never a recorded one.
+            .filter(|word| !(merged_stage && word.starts_with("merged=")))
             .map(|word| {
                 if word.starts_with("head=") {
                     own_head.as_str()
@@ -5272,6 +5282,10 @@ fn run_measured(
         );
         if waited > 0 {
             line.push_str(&format!(" reuse_wait={waited}"));
+        }
+        let reused_stage = merged::Stage::not_run("reused");
+        if merged_stage {
+            line = reused_stage.outcome.with_word(&line);
         }
         // The receipt the caller writes from the answer needs the folder even when the reused
         // run names another `--out` of its own. The slot taken above is let go with the guard.
@@ -5297,6 +5311,9 @@ fn run_measured(
         answer["flaky"] = serde_json::json!([]);
         answer["rerun_of"] = serde_json::Value::Null;
         answer["reused_of"] = record["out"].clone();
+        if merged_stage {
+            answer["merged"] = reused_stage.json();
+        }
         answer
     };
     if let Reuse::Candidate {
@@ -5589,12 +5606,6 @@ fn run_measured(
             break;
         }
     }
-    // SPEC-20261126-heavy-slot-cpu-free REQ-7: how long the slot waited for CPU headroom, read
-    // before the slot is let go; `None` when it did not wait.
-    let slot_wait = held.as_ref().and_then(|(h, _)| h.cpu_waited_secs());
-    // The guard off unix holds nothing and has no `Drop`.
-    #[cfg(unix)]
-    drop(held);
     // Nothing verified a repository without Rust code that declares no check: that is `not_run`,
     // unless a step failed (REQ-3, REQ-4).
     let failed = results.iter().any(|(_, c)| *c != 0);
@@ -5609,6 +5620,29 @@ fn run_measured(
             _ => Verdict::Pass,
         }
     };
+    // SPEC-20261218-card-check-merged-registry: a card run whose own steps passed also runs the
+    // registered tests the head and the integration tip need on their merge, inside the slot
+    // this run holds. The outcome is one summary word; the verdict above stays the head's.
+    let stage = merged_stage.then(|| match verdict {
+        Verdict::Pass => merged::run(
+            dir,
+            &facts.head,
+            opts.integration_ref.as_deref(),
+            &out,
+            opts,
+            &mut held,
+            refused.is_some(),
+        ),
+        Verdict::Fail => merged::Stage::not_run("head_fail"),
+        Verdict::Stale => merged::Stage::not_run("head_stale"),
+        Verdict::NotRun => merged::Stage::not_run("head_not_run"),
+    });
+    // SPEC-20261126-heavy-slot-cpu-free REQ-7: how long the slot waited for CPU headroom, read
+    // before the slot is let go; `None` when it did not wait.
+    let slot_wait = held.as_ref().and_then(|(h, _)| h.cpu_waited_secs());
+    // The guard off unix holds nothing and has no `Drop`.
+    #[cfg(unix)]
+    drop(held);
     let line = with_base_from(
         summary_line_full(
             &SummaryParts {
@@ -5703,6 +5737,15 @@ fn run_measured(
             write_reuse_record(&reuse_folder(&target), &run.key, &run.runner, &record);
         }
     }
+    // The word goes on after the reuse record is written: a record never stores `merged=`, so a
+    // reused run does not stand on a merge result that belongs to another tip.
+    let line = match &stage {
+        Some(stage) => stage.outcome.with_word(&line),
+        None => line,
+    };
+    if let Some(quote) = stage.as_ref().and_then(|s| s.line.as_deref()) {
+        eprintln!("{quote}");
+    }
     let mut answer = serde_json::json!({
         "action": "affected",
         "mode": "run",
@@ -5724,6 +5767,9 @@ fn run_measured(
         "writes": true,
     });
     card_fields(&chosen, &mut answer);
+    if let Some(stage) = &stage {
+        answer["merged"] = stage.json();
+    }
     if let Some(why) = names_why {
         answer["names_unreadable"] = serde_json::json!(why);
     }

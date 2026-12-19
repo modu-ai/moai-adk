@@ -1111,7 +1111,9 @@ mod merged_registry {
         commit_all(p, "fork point");
         let on_tip = matches!(shape, Shape::OnTip);
         if on_tip {
-            put(p, "src/ops/new_cmd.rs", "// a command\n");
+            // Not `new_cmd.rs`: the fake `cargo test` fails on a tree that holds that file and
+            // the head's word, and the head's own steps of this shape must pass.
+            put(p, "src/ops/older_cmd.rs", "// a command\n");
             commit_all(p, "tip");
         }
         git_ok(p, &["checkout", "-q", "-b", "lane"]);
