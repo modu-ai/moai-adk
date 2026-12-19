@@ -28,7 +28,7 @@ approval: {by: user, at: 2026-12-19, basis: "사용자 승인 2026-12-19 11:55 K
 
 ## Interview
 
-- Q1: 이 SPEC 1판(REQ-1~9·D-1~D-4)을 승인할까요? → A: 승인 — 리더 채팅 질문 2026-12-19 11:55 KST, C-760의 USER-DECISION 노트(approval_digest sha256:506307e3967d21a54996e29340e863198df469f3d5783160ea77caff413cd42d).
+- Q1: 이 SPEC 1판(REQ-1~9·D-1~D-4)을 승인할까요? → A: 승인 — 리더 채팅 질문 2026-12-19 11:55 KST, 리더의 USER-DECISION 노트(approval_digest sha256:506307e3967d21a54996e29340e863198df469f3d5783160ea77caff413cd42d).
 
 ## Non-goals
 
@@ -92,3 +92,32 @@ Rule 2: every When requirement needs an IF/THEN requirement that names it in par
 | D-2 | The removal preview and its digests stay as they are; the branch is judged fresh after the removal | A changed digest would invalidate previews the user already holds; the branch is recoverable from the integration tip | Bind `branch_merged` into the line digest under its own SPEC |
 | D-3 | Only `worktree-remove-apply` changes; `worktree-gc-apply` stays | The card names the removal the user confirms; the gc apply is a different confirmation | Add the step to the gc apply under its own SPEC |
 | D-4 | The already-piled branches use the existing `branch-gc-plan` and `branch-gc-apply` | They already give the read-only preview, the digest check and the permission reference the card asks for | none needed |
+
+## Result
+
+구현 커밋은 `610a42131a`예요.
+
+변경한 곳
+
+- `src/worktree_gc.rs`: 제거 미리보기의 `remove` 후보에 `branch_merged`를 더했어요. 두 제거 명령이 같이 쓰는 꼬리 `finish_remove`가 prune 뒤에 `branch_gc::plan`을 한 번 읽고, 지운 워크트리마다 그 판정이 `delete`인 브랜치만 `branch_gc::delete_planned`(`git branch -d`)로 지워요. 답의 각 `removed` 행에 `branch` 항목(`name`, `tip`, `status`, `reasons`, `detail`)이 붙어요. `detail`은 SPEC에 없던 덧붙임으로, git이 거절한 글을 담아요.
+- `src/ops/worktree_remove_apply.rs`: 도움말 주석만 바꿨어요. 요약 줄은 그대로예요.
+- `tests/worktree_remove_branch_cli.rs`: 테스트 11개(AC-1~AC-7).
+- `src/branch_gc.rs`는 바꾸지 않았어요. 한 브랜치의 행을 찾는 일은 `worktree_gc.rs`가 plan JSON에서 해요.
+
+동작
+
+- 머지된 브랜치를 쓰던 워크트리를 지우면 그 브랜치가 `deleted`예요. 머지 안 된 브랜치, 보존 이름, 다른 워크트리가 체크아웃한 브랜치, 활성 카드 예약이 이름 붙인 브랜치는 `kept`와 이유로 남아요. 분리된 HEAD 워크트리는 `absent`예요. 지운 것이 없는 호출은 브랜치 명령을 돌리지 않아요.
+- 미리보기의 `plan_digest`와 `line_digest`는 바뀌지 않아요(AC-5).
+- 주의: `git branch -d`는 체크아웃된 HEAD에 머지됐는지도 봐요. 기본 체크아웃이 통합 브랜치가 아니면 머지된 브랜치도 `kept`와 git의 "not fully merged" 글로 남아요. 실제 프로젝트는 통합 브랜치를 기본 체크아웃에 두어요.
+
+검증
+
+- `cargo test --locked --offline --test worktree_remove_branch_cli`: 11개 통과, 종료 0 (moai-impl 보고, 열 개는 구현 전 실패였고 하나는 새 동작이 필요 없는 지운 것 없음 경우). `worktree_remove_confirm` 19개, `branch_gc_cli` 17개, `--lib worktree_gc` 36개, `worktree_landing_remove` 55개 통과. `cargo fmt --all`, `cargo clippy --offline --locked --all-targets -- -D warnings`는 종료 0이에요.
+- 위험 경로(AC-7): `moai throwaway-repo c760-danger`로 만든 일회용 저장소에서 빌드한 `moai`의 `worktree-remove-plan` → `worktree-remove-apply`를 실제로 돌렸어요(`HOME`도 일회용 폴더). 미리보기는 `merged`·`shared`가 `remove`(`branch_merged: true`), `unmerged`가 `skip`(`not_merged`, `branch_merged: false`)이었어요. 적용 결과: `lane/merged`는 `deleted`, `lane/shared`는 다른 워크트리가 체크아웃해서 `kept`(`checked_out`), `lane/unmerged`는 워크트리째 그대로. 지운 뒤 `for-each-ref`에서 `lane/merged`만 사라졌어요.
+- 가드 뮤턴트 두 개를 돌렸고 둘 다 테스트가 잡았어요. `branch_outcome`의 `delete` 판정 가름을 끈 것은 6개 실패(종료 101), 분리된 HEAD의 `absent`를 `kept`로 바꾼 것은 `ac4_a_detached_worktree_answers_absent_and_runs_no_branch_command` 실패(종료 101). 둘 다 원래대로 되돌렸어요.
+- 카드 체크(`check affected --card`)는 READY에 적어요.
+
+한계
+
+- 제거 명령이 `merged`로 거르는 워크트리만 `remove`가 되므로 "워크트리는 지워지는데 브랜치만 머지 안 됨"은 실제 흐름에서 드물고, 테스트는 사이에 상태를 끼워 그 경우를 만들어요.
+- 로드가 높을 때 `worktree_landing_remove`의 테스트 둘이 한 번 실패했다가 같은 트리에서 다시 돌리니 통과했어요(부하 영향으로 보지만 베이스에서 돌려 확인하지는 않았어요).
