@@ -360,6 +360,43 @@ pub fn check_generation(
     }
 }
 
+/// Whether the first non-blank line of a note body starts with the `REJOIN ` marker of `card
+/// rejoin` (blanks before the marker are skipped): the shape the readers of the join note take for
+/// one (SPEC-20261219-rejoin-note-binding D-2). The marker on a later line is text.
+fn opens_with_rejoin_marker(text: &str) -> bool {
+    text.lines()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| l.trim_start().starts_with("REJOIN "))
+}
+
+/// The refusal of a `REJOIN` body from a session that is not a session of a live leader entry
+/// (the entry's `session` or one of its `previous_sessions`), and `Ok` for one that is. A call
+/// with no session id, an unreadable registry and an expired lease are refusals, never a pass.
+fn refuse_rejoin_body(project: &Path, session: Option<&str>) -> Result<()> {
+    let refused = |why: &str| {
+        format!(
+            "card note refused: a note that starts with `REJOIN ` is written by `card rejoin` \
+             for the registered leader session only; {why}"
+        )
+    };
+    let Some(me) = session else {
+        return Err(refused("this call has no session id"));
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let leaders = land::batch::leader_session_ids(project, Some(now))
+        .map_err(|why| refused(&format!("the leader sessions cannot be read ({why})")))?;
+    if leaders.iter().any(|s| s == me) {
+        Ok(())
+    } else {
+        Err(refused(
+            "this session is not a session of the live leader entry",
+        ))
+    }
+}
+
 /// `card note C-n --kind K`: appends the text as one note. The line breaks and blanks a pipe
 /// leaves at the end are not part of the note.
 pub fn note(project: &Path, home: &Path, reference: &str, req: &NoteRequest<'_>) -> Result<Value> {
@@ -400,6 +437,12 @@ pub fn note_at(
     // replaced these words; a note is kept for good, so the refusal names the replacement.
     if let Some(why) = note_terms::refusal(text) {
         return Err(format!("card note refused: {why}"));
+    }
+    // SPEC-20261219-rejoin-note-binding REQ-1, REQ-2: a `REJOIN` note is the leader's own, so a
+    // body that opens with the marker is written only by a session of a live leader entry; the
+    // `--by` name proves nothing.
+    if opens_with_rejoin_marker(text) {
+        refuse_rejoin_body(project, req.session)?;
     }
     // C-68 AC-3: the one-line fields pass the same screen as the body.
     if let Some(r) = req.reference {

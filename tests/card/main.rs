@@ -165,6 +165,7 @@ mod queue_cli;
 mod queue_query_cli;
 mod quickstart_card_cycle_cli;
 mod recurring_problems_rule;
+mod rejoin_note_binding;
 mod release_audit_summary_cli;
 mod release_branch_version;
 mod release_ci_v4;

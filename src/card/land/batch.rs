@@ -445,6 +445,23 @@ pub(crate) fn confirm_leader(project: &Path, session: Option<&str>, now: i64) ->
     leader_reason(project, session, now, "land-batch")
 }
 
+/// The host session ids of the registered leader entries (SPEC-20261219-rejoin-note-binding D-1):
+/// the `session` of each entry in mode `leader` and its `previous_sessions`, so a note the leader
+/// wrote before a restart is still the leader's. `live_at` set keeps only the entries whose lease
+/// runs past that time (the gate of a write); `None` keeps every leader entry (the read of an
+/// old note). An unreadable registry is an error, never an empty list.
+pub fn leader_session_ids(project: &Path, live_at: Option<i64>) -> Result<Vec<String>> {
+    let entries = crate::lane_registry::session_entries(project)
+        .map_err(|why| format!("the lane registry cannot be read ({why})"))?;
+    Ok(entries
+        .iter()
+        .filter(|e| e.mode.as_deref() == Some("leader"))
+        .filter(|e| live_at.is_none_or(|now| e.lease_until > now))
+        .flat_map(|e| e.session.iter().chain(&e.previous_sessions))
+        .cloned()
+        .collect())
+}
+
 /// The one leader gate of the card commands that move the integration branch beyond the head a
 /// card submitted: [`confirm_leader`] for `land-batch` and `land-sync`, and the internal join of
 /// a single `card land` (SPEC-20261209-land-join-shared-files REQ-5). `what` is the command's
