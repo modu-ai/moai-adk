@@ -1211,6 +1211,72 @@ enum Action {
         #[arg(long)]
         home: Option<PathBuf>,
     },
+    /// Reads the ledger only. Count per period how well the review filters: verdicts, defects found, criteria left open and defects exposed later
+    ///
+    /// Reads the ledger only and prints one JSON object with a row for each period (`--bucket day`
+    /// or `week`, a week from Monday, UTC; `--days` looks back 1 to 3650 days, default 28) and a
+    /// `total`. Each row has `verdicts` (pass and fail, the newest verdict of each card, head and
+    /// reviewer), `defects` (the blocking and non-blocking defects the verdicts recorded with
+    /// `card verdict --defects-blocking N --defects-nonblocking N`, and how many verdicts recorded
+    /// none), `findings_first` (the verdicts that said whether the findings were written first),
+    /// `landed_open_criteria` (`held_at_landing`: the criteria the verdicts held open at the
+    /// landings of the period, exact; `open_now`: the criteria still open today of the cards whose
+    /// newest landing is in the period, a snapshot) and `exposed` (the CI and release runs recorded
+    /// with `card exposed`, with their defects). A project without a ledger prints zeros (`ledger:
+    /// "absent"`, exit 0) and nothing is created.
+    ///
+    /// Examples:{n}  moai card audit-stats --project . --days 28 --bucket week
+    AuditStats {
+        /// The project folder (its profile holds the project id).
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// The project folder as a flag, as most card commands take it; not with the word.
+        #[arg(long = "project", value_name = "PROJECT", conflicts_with = "project")]
+        project_flag: Option<PathBuf>,
+        /// How many days to look back, 1 to 3650 (default 28).
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=3650))]
+        days: Option<i64>,
+        /// The length of a period: `day` or `week` (default `week`).
+        #[arg(long, value_parser = ["day", "week"])]
+        bucket: Option<String>,
+        /// The time to count back from, in Unix seconds (default: now by the ledger's clock).
+        #[arg(long, hide = true)]
+        now: Option<i64>,
+        /// The HOME to read (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
+    /// Writes the ledger. Record that a CI or release run found defects in a card whose head the review passed
+    ///
+    /// Writes one `card.exposed` event of the card: the kind of run (`ci` or `release`), the run as
+    /// its host names it, how many defects it found (default 1) and the head it judged (default:
+    /// the newest passed head of the card). The card needs a PASS verdict, because a defect is
+    /// exposed after a pass. The same card, kind and run again writes nothing and answers the first
+    /// event. `card audit-stats` counts these events.
+    ///
+    /// Examples:{n}  moai card exposed C-12 --kind ci --run 50482371002 --defects 1
+    Exposed {
+        /// The card whose passed work the run found defects in (`C-12`).
+        card: String,
+        /// The kind of run: `ci` or `release`.
+        #[arg(long, value_parser = ["ci", "release"])]
+        kind: String,
+        /// The run as its host names it, on one line (for example a run number or a tag).
+        #[arg(long)]
+        run: String,
+        /// How many defects the run exposed (default 1).
+        #[arg(long, default_value_t = 1)]
+        defects: u32,
+        /// The head the run judged (40 lowercase hex); default the newest passed head.
+        #[arg(long)]
+        head: Option<String>,
+        /// The project folder (its profile holds the project id).
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        /// The HOME holding the ledger (default `$HOME`). Tests pass a temporary folder.
+        #[arg(long)]
+        home: Option<PathBuf>,
+    },
     /// Reads the ledger only. Answer many cards, the live reservations and notes by number in one call
     ///
     /// Reads the ledger only. Pick at least one of `--card`, `--reservations` and `--note`; the
@@ -2119,6 +2185,10 @@ enum Action {
     /// `--open N` (PASS only, repeatable) holds criterion N open: the landing marks no criterion
     /// met and keeps the card open until the same reviewer records a PASS of that head without
     /// it.
+    /// `--defects-blocking N` and `--defects-nonblocking N` (both or neither) record how many
+    /// defects the review found, and `--findings-first true|false` whether the findings were
+    /// written down before the verdict; `card audit-stats` counts them. A call without them
+    /// writes what it always wrote, and a PASS with blocking defects is recorded as given.
     ///
     /// Examples:{n}  moai card verdict C-12 --head <head> --base <base> --verdict pass --tier 0 --evidence <text>
     Verdict {
@@ -2148,6 +2218,15 @@ enum Action {
         /// A criterion this PASS holds open; repeat for each.
         #[arg(long = "open", value_parser = clap::value_parser!(i64).range(1..))]
         open: Vec<i64>,
+        /// How many blocking defects the review found (give with `--defects-nonblocking`).
+        #[arg(long = "defects-blocking")]
+        defects_blocking: Option<u32>,
+        /// How many non-blocking defects the review found (give with `--defects-blocking`).
+        #[arg(long = "defects-nonblocking")]
+        defects_nonblocking: Option<u32>,
+        /// Whether the findings were written down before the verdict: `true` or `false`.
+        #[arg(long = "findings-first", value_parser = clap::value_parser!(bool))]
+        findings_first: Option<bool>,
         /// The audit worktree this verdict read: the call registers it for the card, the
         /// verdict's own cleanup run decides it, and the registration is then forgotten.
         #[arg(long)]
@@ -2996,6 +3075,41 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             project_flag,
             home,
         } => moai_cli::card::triage::triage(&project_flag.unwrap_or(project), &resolve_home(home)?),
+        Action::AuditStats {
+            project,
+            project_flag,
+            days,
+            bucket,
+            now,
+            home,
+        } => moai_cli::card::audit_stats::audit_stats(
+            &project_flag.unwrap_or(project),
+            &resolve_home(home)?,
+            &moai_cli::card::audit_stats::parse_request(days, bucket.as_deref(), now)?,
+        ),
+        Action::Exposed {
+            card,
+            kind,
+            run,
+            defects,
+            head,
+            project,
+            home,
+        } => {
+            let session = d::session_holder("exposed", env).ok();
+            moai_cli::card::audit_stats::record_exposed(
+                &project,
+                &resolve_home(home)?,
+                &card,
+                &moai_cli::card::audit_stats::ExposedRequest {
+                    session: session.as_deref(),
+                    kind: &kind,
+                    run: &run,
+                    defects,
+                    head: head.as_deref(),
+                },
+            )
+        }
         Action::Query {
             card,
             reservations,
@@ -3598,6 +3712,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             receipt_head,
             receipt_step,
             open,
+            defects_blocking,
+            defects_nonblocking,
+            findings_first,
             worktree,
             project,
             home,
@@ -3618,6 +3735,9 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     receipt_head: receipt_head.as_deref(),
                     steps: &receipt_step,
                     open: &open,
+                    defects_blocking,
+                    defects_nonblocking,
+                    findings_first,
                 },
             )?;
             // The verdict recorded; the `?` above is REQ-4 (SPEC-20261205-verdict-worktree-cleanup):

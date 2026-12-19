@@ -2576,8 +2576,42 @@ pub struct VerdictRecorded {
     pub written: bool,
 }
 
+/// What a reviewer measured about the review itself (card C-935): the defects found and whether
+/// the findings were written down before the verdict was chosen. Each part is optional, and a
+/// verdict recorded without them has no key for them, so an earlier call still finds its event.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VerdictMeasure {
+    /// The defects found: blocking, then non-blocking.
+    pub defects: Option<(u32, u32)>,
+    /// Whether the findings were written before the verdict.
+    pub findings_first: Option<bool>,
+}
+
+impl VerdictMeasure {
+    /// Whether nothing was measured.
+    pub fn is_empty(&self) -> bool {
+        self.defects.is_none() && self.findings_first.is_none()
+    }
+}
+
+/// The measure a stored verdict payload holds: the parts it does not have, or that do not read as
+/// numbers or a boolean, stay `None`.
+pub fn verdict_measure_of(payload: &serde_json::Value) -> VerdictMeasure {
+    let count = |key: &str| {
+        payload
+            .get("defects")?
+            .get(key)?
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    VerdictMeasure {
+        defects: count("blocking").zip(count("non_blocking")),
+        findings_first: payload.get("findings_first").and_then(|v| v.as_bool()),
+    }
+}
+
 impl NewVerdict<'_> {
-    fn payload(&self) -> serde_json::Value {
+    fn payload(&self, measure: &VerdictMeasure) -> serde_json::Value {
         let mut payload = json!({
             "head": self.head, "base": self.base,
             "verdict": if self.pass { "pass" } else { "fail" },
@@ -2589,6 +2623,13 @@ impl NewVerdict<'_> {
         // No key for no hold, so a repeat of an earlier verdict still finds its event.
         if !self.open.is_empty() {
             payload["open"] = json!(self.open);
+        }
+        // The same for the measure: a call without it writes the payload it always wrote.
+        if let Some((blocking, non_blocking)) = measure.defects {
+            payload["defects"] = json!({"blocking": blocking, "non_blocking": non_blocking});
+        }
+        if let Some(first) = measure.findings_first {
+            payload["findings_first"] = json!(first);
         }
         payload
     }
@@ -2702,11 +2743,23 @@ pub fn record_verdict(
     card_id: i64,
     verdict: &NewVerdict<'_>,
 ) -> Result<VerdictRecorded, WorkflowError> {
+    record_verdict_with(w, card_id, verdict, &VerdictMeasure::default())
+}
+
+/// [`record_verdict`] with what the reviewer measured about the review (card C-935). A repeat is
+/// the same call with the same measure; a call with other counts is another event, and the
+/// readers of the measure take the newest event of a reviewer on a head.
+pub fn record_verdict_with(
+    w: &mut WriteLedger,
+    card_id: i64,
+    verdict: &NewVerdict<'_>,
+    measure: &VerdictMeasure,
+) -> Result<VerdictRecorded, WorkflowError> {
     one_line("the evidence", verdict.evidence, MAX_LINE_CHARS)
         .map_err(WorkflowError::InvalidInput)?;
     one_line("the reviewer", verdict.reviewer, MAX_AUTHOR_CHARS)
         .map_err(WorkflowError::InvalidInput)?;
-    let payload = verdict.payload();
+    let payload = verdict.payload(measure);
     w.with_write_tx(|tx, now| {
         let exists: bool = tx.query_row(
             "SELECT EXISTS (SELECT 1 FROM card WHERE card_id = ?1)",
@@ -2771,6 +2824,128 @@ pub fn record_verdict(
         Ok(Ok(VerdictRecorded {
             event_id,
             written: true,
+        }))
+    })?
+}
+
+/// The event kind of a defect that a check outside the review exposed on a passed card
+/// (`card exposed`, card C-935).
+pub const EXPOSED_KIND: &str = "card.exposed";
+
+/// The runs a defect can be exposed by.
+pub const EXPOSURE_KINDS: [&str; 2] = ["ci", "release"];
+
+/// What `card exposed` records: a CI or release run that found `defects` defects in the work of a
+/// card whose head the review passed.
+#[derive(Debug, Clone)]
+pub struct NewExposure<'a> {
+    /// `ci` or `release` ([`EXPOSURE_KINDS`]).
+    pub kind: &'a str,
+    /// The run, as its host names it (one line).
+    pub run: &'a str,
+    /// The head the run judged (40 lowercase hex); the newest passed head of the card when `None`.
+    pub head: Option<&'a str>,
+    /// How many defects the run exposed.
+    pub defects: u32,
+    /// The session that records it (`user` when it has none).
+    pub actor: &'a str,
+}
+
+/// The answer of [`record_exposure`]: the event, whether this call wrote it, and the head it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExposureRecorded {
+    pub event_id: i64,
+    pub written: bool,
+    pub head: String,
+}
+
+/// Appends one `card.exposed` event of the card, or finds the one an earlier call of the same
+/// card, kind and run wrote: then nothing is written (the run is counted once, whatever its
+/// other values say). The card needs a readable PASS verdict, because a defect is exposed *after*
+/// a pass; the head the call names defaults to the newest passed head.
+pub fn record_exposure(
+    w: &mut WriteLedger,
+    card_id: i64,
+    exposure: &NewExposure<'_>,
+) -> Result<ExposureRecorded, WorkflowError> {
+    if !EXPOSURE_KINDS.contains(&exposure.kind) {
+        return Err(WorkflowError::InvalidInput(format!(
+            "the kind of an exposure is `ci` or `release`, not `{}`; nothing was written",
+            exposure.kind
+        )));
+    }
+    if exposure.run.trim().is_empty() {
+        return Err(WorkflowError::InvalidInput(
+            "the run is empty: name the run that exposed the defects; nothing was written"
+                .to_string(),
+        ));
+    }
+    one_line("the run", exposure.run, MAX_LINE_CHARS).map_err(WorkflowError::InvalidInput)?;
+    one_line("the actor", exposure.actor, MAX_AUTHOR_CHARS).map_err(WorkflowError::InvalidInput)?;
+    w.with_write_tx(|tx, now| {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM card WHERE card_id = ?1)",
+            [card_id],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Ok(Err(WorkflowError::CardNotFound(card_id)));
+        }
+        // The run is counted once: an earlier event of the same kind and run answers.
+        let mut st = tx.prepare(
+            "SELECT event_id, payload FROM event WHERE card_id = ?1 AND kind = ?2 \
+             ORDER BY event_id",
+        )?;
+        let rows = st.query_map(params![card_id, EXPOSED_KIND], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut earlier = None;
+        for row in rows {
+            let (event_id, text) = row?;
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            if v.get("kind").and_then(|k| k.as_str()) == Some(exposure.kind)
+                && v.get("run").and_then(|k| k.as_str()) == Some(exposure.run)
+            {
+                let head = v
+                    .get("head")
+                    .and_then(|h| h.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                earlier = Some((event_id, head));
+                break;
+            }
+        }
+        drop(st);
+        if let Some((event_id, head)) = earlier {
+            return Ok(Ok(ExposureRecorded {
+                event_id,
+                written: false,
+                head,
+            }));
+        }
+        let passed = verdict_events(tx, card_id)?
+            .into_iter()
+            .rev()
+            .find(|e| e.pass);
+        let Some(passed) = passed else {
+            return Ok(Err(WorkflowError::InvalidInput(format!(
+                "C-{card_id} has no PASS verdict, and a defect is exposed after a pass: record \
+                 the verdict with `moai card verdict` first; nothing was written"
+            ))));
+        };
+        let head = exposure.head.unwrap_or(&passed.head).to_string();
+        let payload = json!({
+            "kind": exposure.kind, "run": exposure.run, "head": head,
+            "defects": exposure.defects,
+        });
+        reservation::add_event(tx, now, exposure.actor, card_id, EXPOSED_KIND, &payload)?;
+        let event_id = tx.last_insert_rowid();
+        Ok(Ok(ExposureRecorded {
+            event_id,
+            written: true,
+            head,
         }))
     })?
 }
