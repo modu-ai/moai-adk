@@ -1,0 +1,415 @@
+# The release rehearsal (SPEC-20261217-release-rehearsal): the release's check set and release build,
+# run on a candidate branch before anything is released, so a release-only defect shows up before
+# the release branch exists instead of after it (the run of 2026-12-17 failed three times for three
+# defects that the land gate never ran).
+#
+# A lane starts it through `moai card ci-check <card> --generation <g> --rehearsal`, which pushes
+# the commit to one branch:
+#
+#   candidate/release-dry-<join12>               a rehearsal of any commit
+#   candidate/release-dry-<join12>-on-<tip12>    the join of a landing on the tip it would land on
+#
+# `<join12>` is the first 12 hex characters of the pushed commit. With `-on-<tip12>` the rehearsal
+# also runs the Linux wide check of the land gate (`land-gate-linux.yml`, the job `land-gate.yml`
+# calls for its Linux job), so a green rehearsal holds every job a land-gate run holds and the
+# release's own set on top of them: the release check set alone is not a superset of the gate
+# (the repository scan lines run only in the gate's check; the Windows `rest` leg runs the Windows native
+# clippy, rustfmt and diff check, as the gate's Windows job does).
+#
+# What it does: (1) `plan` reads the branch name against the pushed commit, computes the version the
+# commit would carry as a release (HEADVER, one clock reading, the next free serial: no tag is
+# made) and chooses the mode as `release.yml` does (`full`, or `docs` when only docs paths changed);
+# (2) `check-<target>` runs the check set on the three targets with the same calls and inputs as
+# `release.yml`; (3) `land-gate-linux` runs the Linux wide check when the branch names a tip;
+# (4) `build` is the release build set of `release-build.yml` (the same file `release.yml` calls),
+# with every artifact name prefixed `rehearsal-`; (5) `rehearsal` is the one aggregate job of this
+# run. It is not named `ci`: the ruleset's required check `ci` belongs to `release.yml`, and a
+# second check run of that name on one commit could be read in its place.
+#
+# What it never does: create a tag, a release or a branch, call the GitHub API, read a secret or
+# publish an asset; its token is read-only. The artifacts it keeps are `rehearsal-` names that
+# nobody downloads as a release. Deleting the pushed branch after the run is the job of the
+# command that pushed it.
+# Rules this file keeps (tests/card/release_rehearsal_workflow.rs pins them):
+#   - the one trigger is a push of `candidate/release-dry-**`; `candidate.yml` leaves that prefix alone;
+#   - no job named `ci`;
+#   - no `${{ }}` inside a `run:` script: every value reaches the shell through `env:`;
+#   - no `concurrency`: a newer push never cancels an older run;
+#   - every `uses` is pinned to a full commit SHA, the one the other workflows use.
+name: release rehearsal
+
+on:
+  push:
+    branches: ['candidate/release-dry-**']
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: rehearsal / plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      tip: ${{ steps.plan.outputs.tip }}
+      has_tip: ${{ steps.plan.outputs.has_tip }}
+      head: ${{ steps.plan.outputs.head }}
+      yearweek: ${{ steps.plan.outputs.yearweek }}
+      serial: ${{ steps.plan.outputs.serial }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      epoch: ${{ steps.plan.outputs.epoch }}
+      mode: ${{ steps.mode.outputs.mode }}
+      previous_tag: ${{ steps.mode.outputs.previous_tag }}
+    steps:
+      # The tags and every branch come with the checkout, so the plan reads the tags from the clone
+      # and the `-on-` tip as an ancestor of the pushed commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Number the rehearsal
+        id: plan
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          PUSHED: ${{ github.sha }}
+        run: |
+          fail() { echo "$1" >&2; exit 1; }
+
+          # The branch name: candidate/release-dry-<join12> or candidate/release-dry-<join12>-on-<tip12>.
+          shape='^candidate/release-dry-([0-9a-f]{12})(-on-([0-9a-f]{12}))?$'
+          [[ "$REF_NAME" =~ $shape ]] \
+            || fail "the branch must be candidate/release-dry-<join12> or candidate/release-dry-<join12>-on-<tip12> (12 lowercase hex characters each); ${REF_NAME} is not"
+          join12="${BASH_REMATCH[1]}"
+          tip12="${BASH_REMATCH[3]:-}"
+          [[ "$PUSHED" =~ ^[0-9a-f]{40}$ ]] || fail "the pushed commit is not 40 lowercase hex characters"
+          [ "${PUSHED:0:12}" = "$join12" ] \
+            || fail "the branch name names the commit ${join12}, but the push is ${PUSHED:0:12}"
+
+          # The tip of `-on-` must be an ancestor of the pushed commit. A name without it has no tip.
+          tip=""
+          has_tip=false
+          if [ -n "$tip12" ]; then
+            tip="$(git rev-parse --verify --quiet "${tip12}^{commit}")" \
+              || fail "the tip ${tip12} of the branch name is no commit of this clone"
+            git merge-base --is-ancestor "$tip" "$PUSHED" \
+              || fail "the tip ${tip} of the branch name is not an ancestor of the pushed commit ${PUSHED}"
+            has_tip=true
+          fi
+
+          # head: the one line of HEADVER, 0 to 9999, no sign, no leading zero (headver::parse_head).
+          [ -f HEADVER ] || fail "HEADVER refused: the file is missing"
+          text="$(cat HEADVER; printf x)"
+          text="${text%x}"
+          if [[ "$text" == *$'\r\n' ]]; then line="${text%$'\r\n'}"; elif [[ "$text" == *$'\n' ]]; then line="${text%$'\n'}"; else line="$text"; fi
+          if [[ ! "$line" =~ ^(0|[1-9][0-9]{0,3})$ ]]; then
+            fail "HEADVER refused: it must hold one line with the HeadVer head, a decimal number from 0 to 9999 without a sign or leading zero"
+          fi
+          head="$line"
+
+          # One clock reading and the ISO week of its UTC date, with the same integer arithmetic as
+          # `release.yml` (plain math on whole days; the date commands of Linux and macOS differ).
+          epoch="${SOURCE_DATE_EPOCH:-$(date -u +%s)}"
+          [[ "$epoch" =~ ^[0-9]{1,12}$ ]] || fail "SOURCE_DATE_EPOCH refused: whole seconds since 1970-01-01 UTC"
+          days=$(( epoch / 86400 ))
+          weekday=$(( (days + 3) % 7 + 1 ))    # Monday is 1, Sunday is 7; 1970-01-01 was a Thursday
+          thursday=$(( days + 4 - weekday ))   # the Thursday of the day's ISO week names its year
+          z=$(( thursday + 719468 ))
+          era=$(( z / 146097 ))
+          doe=$(( z - era * 146097 ))
+          yoe=$(( (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365 ))
+          doy=$(( doe - (365 * yoe + yoe / 4 - yoe / 100) ))
+          mp=$(( (5 * doy + 2) / 153 ))
+          month=$(( mp < 10 ? mp + 3 : mp - 9 ))
+          year=$(( yoe + era * 400 + (month <= 2 ? 1 : 0) ))
+          # Day count of January 1st of that year.
+          prior=$(( year - 1 ))
+          era1=$(( prior / 400 ))
+          yoe1=$(( prior - era1 * 400 ))
+          jan1=$(( era1 * 146097 + yoe1 * 365 + yoe1 / 4 - yoe1 / 100 + 306 - 719468 ))
+          week=$(( (thursday - jan1) / 7 + 1 ))
+          yearweek="$(printf '%02d%02d' $(( year % 100 )) "$week")"
+
+          # The serial the commit would take as a release: one above the highest serial a tag of the
+          # same head and week uses, 0 when none. No tag is made.
+          highest=-1
+          while IFS= read -r existing; do
+            [ -n "$existing" ] || continue
+            if [[ ! "$existing" =~ ^moai-adk-v${head}\.${yearweek}\.(0|[1-9][0-9]{0,9})$ ]]; then
+              fail "the tag ${existing} does not match moai-adk-v${head}.${yearweek}.{serial}: the serial is 0 or from 1 without a leading zero"
+            fi
+            [ "${BASH_REMATCH[1]}" -le 4294967295 ] \
+              || fail "the tag ${existing} carries the serial ${BASH_REMATCH[1]} over 4294967295"
+            if [ "${BASH_REMATCH[1]}" -gt "$highest" ]; then highest="${BASH_REMATCH[1]}"; fi
+          done < <(git for-each-ref --format='%(refname:strip=2)' "refs/tags/moai-adk-v${head}.${yearweek}.*")
+          serial=$(( highest + 1 ))
+          version="${head}.${yearweek}.${serial}"
+          tag="moai-adk-v${version}"
+
+          {
+            echo "sha=${PUSHED}"
+            echo "tip=${tip}"
+            echo "has_tip=${has_tip}"
+            echo "head=${head}"
+            echo "yearweek=${yearweek}"
+            echo "serial=${serial}"
+            echo "version=${version}"
+            echo "tag=${tag}"
+            echo "epoch=${epoch}"
+          } >> "$GITHUB_OUTPUT"
+          echo "rehearsal of ${PUSHED}: the release version would be ${version} (the tag ${tag} is not made)"
+
+      # The mode of `release.yml` (SPEC-20261212-release-ci-time), read the same way: `docs` only
+      # when a previous release tag is a proper ancestor of the pushed commit and every path changed
+      # since that tag's commit is under docs-site/ or docs/ or is a root README*; any doubt is `full`.
+      - name: Choose the check mode
+        id: mode
+        env:
+          PUSHED: ${{ github.sha }}
+        run: |
+          reason=""
+          prev=""
+          prev_commit=""
+
+          # Returns 0 only for a docs-only change; any other outcome sets `reason` and returns 1.
+          docs_only() {
+            local tags tag commit paths path status
+            tags="$(git for-each-ref --format='%(refname:strip=2)' --sort=-version:refname 'refs/tags/moai-adk-v*')" \
+              || { reason="the release tags cannot be listed"; return 1; }
+            [ -n "$tags" ] || { reason="no release tag exists"; return 1; }
+            while IFS= read -r tag; do
+              [ -n "$tag" ] || continue
+              [[ "$tag" =~ ^moai-adk-v(0|[1-9][0-9]{0,3})\.[0-9]{4}\.(0|[1-9][0-9]{0,9})$ ]] \
+                || { reason="the tag ${tag} has another shape than moai-adk-v{head}.{yearweek}.{serial}"; return 1; }
+              if [ -z "$prev" ]; then
+                commit="$(git rev-parse --verify --quiet "${tag}^{commit}")" \
+                  || { reason="the tag ${tag} names no commit"; return 1; }
+                if [ "$commit" != "$PUSHED" ]; then
+                  # Exit 0 is yes and 1 is no; any other exit is git failing to answer, and an
+                  # older tag must not be read in its place.
+                  status=0
+                  git merge-base --is-ancestor "$commit" "$PUSHED" || status=$?
+                  case "$status" in
+                    0) prev="$tag"; prev_commit="$commit" ;;
+                    1) ;;
+                    *) reason="git merge-base --is-ancestor failed with exit ${status} for the tag ${tag}"; return 1 ;;
+                  esac
+                fi
+              fi
+            done <<< "$tags"
+            [ -n "$prev" ] || { reason="no release tag is an ancestor of the pushed commit"; return 1; }
+            paths="$(git diff --name-only --no-renames -z "$prev_commit" "$PUSHED" | tr '\0' '\n')" \
+              || { reason="the paths changed since ${prev} cannot be read"; return 1; }
+            [ -n "$paths" ] || { reason="no path changed since ${prev}"; return 1; }
+            while IFS= read -r path; do
+              case "$path" in
+                docs-site/* | docs/*) ;;
+                README*)
+                  case "$path" in
+                    */*) reason="the path ${path} is outside the docs list"; return 1 ;;
+                  esac
+                  ;;
+                *) reason="the path ${path} is outside the docs list"; return 1 ;;
+              esac
+            done <<< "$paths"
+            return 0
+          }
+
+          if docs_only; then
+            mode=docs
+            echo "mode docs: only docs-site/, docs/ and root README files changed since ${prev}"
+          else
+            mode=full
+            prev=""
+            echo "mode full: ${reason}"
+          fi
+          {
+            echo "mode=${mode}"
+            echo "previous_tag=${prev}"
+          } >> "$GITHUB_OUTPUT"
+
+  # The three-OS check set: the calls and every input below are those of `release.yml`, and a test
+  # reads the two files side by side, so the rehearsal and the release cannot differ in a leg.
+  check-linux-x86_64:
+    name: rehearsal / check / linux-x86_64
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      target: linux-x86_64
+      runner: ubuntu-24.04
+      timeout: 90
+      nextest_asset: x86_64-unknown-linux-gnu
+      nextest_sha256: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
+      legs: '["p1of2","p2of2","rest"]'
+
+  check-macos-arm64:
+    name: rehearsal / check / macos-arm64
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      target: macos-arm64
+      runner: macos-15
+      timeout: 90
+      nextest_asset: universal-apple-darwin
+      nextest_sha256: d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd
+      legs: '["p1of4","p2of4","p3of4","p4of4"]'
+
+  check-windows-x86_64:
+    name: rehearsal / check / windows-x86_64
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/candidate-target.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      target: windows-x86_64
+      runner: windows-2025
+      timeout: 90
+      nextest_asset: x86_64-pc-windows-msvc
+      nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
+      legs: '["p1of2","p2of2","rest"]'
+
+  # The Linux wide check of the land gate, when the branch names the tip it would land on
+  # (`-on-<tip12>`): the one job the release check set lacks. Without a tip, or in mode `docs`, it
+  # does not run, and the aggregate expects it skipped.
+  land-gate-linux:
+    name: rehearsal / land gate
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'full' && needs.plan.outputs.has_tip == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/land-gate-linux.yml
+    with:
+      branch: ${{ github.ref_name }}
+      sha: ${{ needs.plan.outputs.sha }}
+      artifact_prefix: rehearsal-
+
+  # The release build set of `release-build.yml`, the file `release.yml` calls too, with the kind
+  # `rehearsal` (the version check reads the branch as `candidate/release-dry-*`) and the artifact
+  # names prefixed `rehearsal-`. It runs in both modes, as the release's build does.
+  build:
+    name: rehearsal / build
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-build.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+      serial: ${{ needs.plan.outputs.serial }}
+      tag: ${{ needs.plan.outputs.tag }}
+      epoch: ${{ needs.plan.outputs.epoch }}
+      kind: rehearsal
+      ref_name: ${{ github.ref_name }}
+      artifact_prefix: rehearsal-
+
+  # The documentation site of a docs-only commit, as in `release.yml`: the Rust checks do not run
+  # in mode `docs` and this job builds `docs-site/` instead.
+  docs-site:
+    name: rehearsal / docs-site
+    needs: plan
+    if: ${{ needs.plan.outputs.mode == 'docs' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Install
+        working-directory: docs-site
+        run: npm ci
+      - name: Build
+        working-directory: docs-site
+        run: npm run build
+
+  # The one aggregate job of a rehearsal run, named `rehearsal`, never `ci`. `!cancelled()`: a
+  # failed, cancelled or skipped job fails this job, not skips it. It succeeds only when every job
+  # ended as the plan's mode expects: in mode `full` the three checks and the build set succeed,
+  # the land gate job succeeds when the branch named a tip and is skipped when it did not, and
+  # `docs-site` is skipped; in mode `docs` the checks and the land gate are skipped and `docs-site`
+  # succeeds. The pushing command reads this job's result and the result of every job it lists.
+  # Every result reaches the script through `env:`.
+  rehearsal:
+    name: rehearsal
+    if: ${{ !cancelled() }}
+    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, land-gate-linux, build, docs-site]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job ended as its mode expects
+        id: aggregate
+        env:
+          MODE: ${{ needs.plan.outputs.mode }}
+          HAS_TIP: ${{ needs.plan.outputs.has_tip }}
+          PLAN: ${{ needs.plan.result }}
+          CHECK_LINUX: ${{ needs.check-linux-x86_64.result }}
+          CHECK_MACOS: ${{ needs.check-macos-arm64.result }}
+          CHECK_WINDOWS: ${{ needs.check-windows-x86_64.result }}
+          LAND_GATE: ${{ needs.land-gate-linux.result }}
+          BUILD: ${{ needs.build.result }}
+          DOCS_SITE: ${{ needs.docs-site.result }}
+        shell: bash
+        run: |
+          failed=0
+          case "$MODE" in
+            full)
+              want_check=success
+              want_docs=skipped
+              if [ "$HAS_TIP" = true ]; then want_gate=success; else want_gate=skipped; fi
+              ;;
+            docs)
+              want_check=skipped
+              want_docs=success
+              want_gate=skipped
+              ;;
+            *)
+              echo "rehearsal: the plan's mode is '${MODE}', neither full nor docs" >&2
+              want_check=none
+              want_docs=none
+              want_gate=none
+              failed=1
+              ;;
+          esac
+          for triple in "plan:${PLAN}:success" "check-linux-x86_64:${CHECK_LINUX}:${want_check}" "check-macos-arm64:${CHECK_MACOS}:${want_check}" "check-windows-x86_64:${CHECK_WINDOWS}:${want_check}" "land-gate-linux:${LAND_GATE}:${want_gate}" "build:${BUILD}:success" "docs-site:${DOCS_SITE}:${want_docs}"; do
+            name="${triple%%:*}"
+            rest="${triple#*:}"
+            result="${rest%%:*}"
+            want="${rest#*:}"
+            echo "${name}: ${result} (expected ${want})"
+            if [ "$result" != "$want" ]; then
+              if [ "$want" = success ]; then
+                echo "rehearsal: ${name} did not succeed (${result})" >&2
+              else
+                echo "rehearsal: ${name} was ${result}, expected ${want} in mode ${MODE:-none}" >&2
+              fi
+              failed=1
+            fi
+          done
+          echo "## rehearsal: mode ${MODE:-none}, plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, land gate ${LAND_GATE}, build set ${BUILD}, docs site ${DOCS_SITE}" >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

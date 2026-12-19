@@ -581,6 +581,7 @@ impl World {
             audited: None,
             check_cmd: check,
             internal_join: true,
+            p0_rehearsal: false,
         };
         land::land_with_resolve_tree(&self.project, self.home.path(), card, &req, tree)
     }
@@ -604,6 +605,7 @@ impl World {
             audited: None,
             check_cmd: check,
             internal_join: true,
+            p0_rehearsal: false,
         };
         land::land_preview_with_resolve_tree(&self.project, self.home.path(), card, &req, tree)
     }

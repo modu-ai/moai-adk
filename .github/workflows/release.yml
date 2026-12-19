@@ -25,24 +25,26 @@
 # instead, and any doubt is `full`; (2) `check-<target>` runs the check set
 # on linux-x86_64, macos-arm64 and windows-x86_64 for the planned commit through
 # `candidate-target.yml`, each target split into legs that run at the same time (nextest buckets,
-# and on Linux the `rest` leg with clippy, rustfmt and the diff check); (3) `build`, which does
-# not wait for the checks, builds the commit on the same three targets with
-# `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or `MOAI_BUILD_NUMBER`, so `--version` says
-# `release build`), fails unless the binary and the tag agree on the version, and writes the
-# release note to the job summary. The Linux leg links for glibc 2.17 (cargo-zigbuild with a
-# pinned zig; SPEC-20261217-linux-glibc-baseline) and fails unless the binary's glibc version
-# requirements stay at or below 2.17 and `moai --version` runs inside the digest-pinned CentOS
-# 7 container, and packs two archives of its target: the v3 archive
+# and on Linux and Windows the `rest` leg with clippy, rustfmt and the diff check); (3) `build`, which does
+# not wait for the checks, calls `release-build.yml` (SPEC-20261217-release-rehearsal: the same
+# file a rehearsal calls, so the two cannot differ in a step). That workflow builds the commit on
+# the same three targets with `MOAI_RELEASE_VERSION` (never `MOAI_LOCAL_BUILD` or
+# `MOAI_BUILD_NUMBER`, so `--version` says `release build`) and hands the binary to independent
+# jobs, so one failed step no longer hides the steps that do not depend on it: the glibc ceiling
+# and the baseline container run (Linux leg, linked for glibc 2.17 by cargo-zigbuild with a pinned
+# zig; SPEC-20261217-linux-glibc-baseline), the check that the binary and the tag agree on the
+# version (with the release note in the job summary), the v3 archive of each target
 # (`moai-adk_{version}_{os}_{arch}.tar.gz`, `.zip` on Windows: `moai`, `skills/` and `agents/`,
 # the form the v3 updater looks for) with its checksum line, and the installer archive
 # (`moai-{triple}.tar.xz`, `.zip` on Windows: one folder `moai-{triple}/` holding `moai`,
 # `skills/` and `agents/`, the form `install/install.sh` and `install/install.ps1` download)
-# with its `.sha256` file (SPEC-20261209-release-install-archives); (4) `v3-checksums` joins the three
-# lines into one `checksums.txt` and keeps it with the three archives; (5) `ci` is the one
-# aggregate check of the run, and it succeeds only when every job ended as the plan's mode expects
-# (a build of a run whose `ci` failed is no release: publish only from a run whose `ci` succeeded). The release
-# pull request (to `v4`) reads that `ci` on its head commit, with `moai/audit`; no other workflow
-# tests or builds. SPEC-20261207-upgrade-path-v3 adds the v3 archives (user decision 2026-12-07).
+# with its `.sha256` file (SPEC-20261209-release-install-archives); the called workflow's
+# `v3-checksums` joins the three lines into one `checksums.txt` and keeps it with the three
+# archives; (4) `ci` is the one aggregate check of the run, and it succeeds only when every job
+# ended as the plan's mode expects (a build of a run whose `ci` failed is no release: publish only
+# from a run whose `ci` succeeded). The release pull request (to `v4`) reads that `ci` on its head
+# commit, with `moai/audit`; no other workflow tests or builds. SPEC-20261207-upgrade-path-v3 adds
+# the v3 archives (user decision 2026-12-07).
 #
 # What it never does: create a tag, create or publish a release, call the GitHub API or read a
 # secret; its token is read-only. It uploads no release asset: both archive kinds are kept only as
@@ -269,7 +271,8 @@ jobs:
   #
   # SPEC-20261212-release-ci-time: each check is split into legs that run at the same time. Linux
   # runs two nextest buckets and the `rest` leg (clippy, rustfmt, the diff check; the one place
-  # they run), macOS four buckets and Windows two (the bucket count is the number after `of`,
+  # they run on Linux), macOS four buckets and Windows two plus its own `rest` leg (the Windows
+  # native clippy, rustfmt and diff check; the bucket count is the number after `of`,
   # chosen from the measured per-step times and the five concurrent macOS jobs a plan allows:
   # four buckets and the one build job use all five, SPEC-20261217-ci-speed).
   # In mode `docs` (the plan found only docs paths changed) the checks do not run.
@@ -320,398 +323,28 @@ jobs:
       timeout: 90
       nextest_asset: x86_64-pc-windows-msvc
       nextest_sha256: e51bdb4b5883df48f335381b287378edb244318fac65ae0adaf6b9e69298246b
-      legs: '["p1of2","p2of2"]'
+      legs: '["p1of2","p2of2","rest"]'
 
-  # The release build on each supported platform, as soon as the plan is done: it does not wait for
-  # the checks (SPEC-20261212-release-ci-time). A build leaves workflow artifacts only; nothing is
-  # published, and the aggregate `ci` below fails when any check failed, so a person publishes
-  # only from a run whose `ci` succeeded. `exe` is the binary's file name on that platform. The
-  # Windows leg has not run on a real runner yet: its first run is its evidence.
+  # The release build, as soon as the plan is done: it does not wait for the checks
+  # (SPEC-20261212-release-ci-time). It is the one build set that `release-build.yml` defines and
+  # that a rehearsal calls too (SPEC-20261217-release-rehearsal); `kind: release` makes the version
+  # check read the branch as `release/v{version}`. A build leaves workflow artifacts only; nothing
+  # is published, and the aggregate `ci` below fails when any check or any job of the build set
+  # failed, so a person publishes only from a run whose `ci` succeeded.
   build:
-    name: release / build / ${{ matrix.target }}
+    name: release / build
     needs: plan
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: linux-x86_64
-            runner: ubuntu-24.04
-            exe: moai
-            bin_dir: x86_64-unknown-linux-gnu/release
-          - target: macos-arm64
-            runner: macos-15
-            exe: moai
-            bin_dir: release
-          - target: windows-x86_64
-            runner: windows-2025
-            exe: moai.exe
-            bin_dir: release
-    defaults:
-      run:
-        shell: bash
-    env:
-      CARGO_TERM_COLOR: never
-      # A release build takes its whole version from the plan, and the plan's clock reading for
-      # its build date. MOAI_LOCAL_BUILD and MOAI_BUILD_NUMBER stay unset.
-      MOAI_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
-      SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}
-      # SPEC-20261203-build-commit-metadata: the build records the commit it came from.
-      MOAI_BUILD_COMMIT: ${{ github.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      # The same toolchain step as the check set (rust-toolchain.toml, at most 3 attempts).
-      - name: Toolchain (rust-toolchain.toml)
-        run: |
-          channel="$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)"
-          test -n "$channel"
-          for attempt in 1 2 3; do
-            echo "toolchain install attempt ${attempt}/3 (${channel})"
-            rustup toolchain uninstall "$channel" || true
-            if rustup toolchain install; then break; fi
-            if [ "$attempt" = 3 ]; then
-              echo "toolchain install failed after 3 attempts (${channel})" >&2
-              exit 1
-            fi
-            sleep $((attempt * 10))
-          done
-          rustc -V
-      # The Linux leg links for glibc 2.17 (SPEC-20261217-linux-glibc-baseline REQ-1): zig comes
-      # from the pinned setup action (its download is verified against Zig's official minisign
-      # signature), cargo-zigbuild is the pinned cargo tool — no PyPI. macOS and Windows keep
-      # the plain cargo build.
-      - name: Zig (pinned)
-        if: ${{ matrix.target == 'linux-x86_64' }}
-        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with:
-          version: "0.17.0"
-      - name: cargo-zigbuild (pinned)
-        if: ${{ matrix.target == 'linux-x86_64' }}
-        env:
-          ZGB_VERSION: 0.25.0
-        run: |
-          fail() { echo "$1" >&2; exit 1; }
-
-          cargo install --locked --version "${ZGB_VERSION}" cargo-zigbuild \
-            || fail "cargo install cargo-zigbuild ${ZGB_VERSION} failed"
-          cargo-zigbuild --version
-          # renameat2 is a glibc 2.28 symbol that rustix references; the 2.17 stubs of
-          # zig do not define it, so the link fails without this stub
-          # (SPEC-20261217-linux-glibc-baseline REQ-1). Three instructions issue the raw
-          # renameat2 syscall (316 on x86_64, in the kernel since 3.15), the same old-glibc
-          # polyfill pattern rustup uses, so the binary keeps full renameat2 behavior on
-          # every supported glibc.
-          obj="${RUNNER_TEMP}/renameat2-polyfill.o"
-          cat > "${RUNNER_TEMP}/renameat2-polyfill.c" <<'POLYFILL'
-          __asm__(
-              ".global renameat2\n"
-              "renameat2:\n"
-              "  mov $316, %rax\n"
-              "  syscall\n"
-          );
-          POLYFILL
-          zig cc -target x86_64-linux-gnu.2.17 -c "${RUNNER_TEMP}/renameat2-polyfill.c" -o "$obj" \
-            || fail "the renameat2 polyfill could not be compiled"
-          echo "RUSTFLAGS=-Clink-arg=$obj" >> "$GITHUB_ENV"
-      - name: Build
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          case "$TARGET" in
-            linux-x86_64) cargo zigbuild --release --locked --target x86_64-unknown-linux-gnu.2.17 ;;
-            *) cargo build --release --locked ;;
-          esac
-      # The ceiling of the Linux binary's glibc symbol-version requirements
-      # (SPEC-20261217-linux-glibc-baseline REQ-2): any requirement above the 2.17 baseline
-      # fails the build, naming the version that broke it.
-      - name: glibc version ceiling
-        env:
-          TARGET: ${{ matrix.target }}
-          BIN_DIR: ${{ matrix.bin_dir }}
-          EXE: ${{ matrix.exe }}
-          BASELINE: "2.17"
-        run: |
-          case "$TARGET" in
-            linux-x86_64) ;;
-            *) exit 0 ;;
-          esac
-          fail() { echo "$1" >&2; exit 1; }
-
-          path="target/${BIN_DIR}/${EXE}"
-          [ -x "$path" ] || fail "${path} is missing"
-          command -v readelf >/dev/null 2>&1 \
-            || fail "readelf is missing: the glibc version requirements cannot be read"
-          max="$(readelf -W --version-info --dyn-syms "$path" 2>/dev/null \
-            | grep -o 'GLIBC_[0-9]*\(\.[0-9]*\)\+' | sort -uV | tail -n 1 || true)"
-          [ -n "$max" ] || fail "no glibc version requirement was read from ${path}"
-          # Compare the bare version numbers: GLIBC_2.17 against 2.17 would sort above it
-          # (release run 50033511508), so the GLIBC_ prefix is cut first.
-          need="${max#GLIBC_}"
-          lowest="$(printf '%s\n%s\n' "$need" "$BASELINE" | sort -V | head -n 1)"
-          [ "$lowest" = "$need" ] \
-            || fail "the glibc version requirement ${max} of ${path} is above the ${BASELINE} baseline"
-          echo "the highest glibc version requirement of ${path} is ${max} (baseline ${BASELINE})"
-      # The binary runs in the baseline container (SPEC-20261217-linux-glibc-baseline REQ-3 and
-      # REQ-4): the digest-pinned CentOS 7 image (glibc 2.17) must load and run moai --version,
-      # or the build fails. The container runs the binary; it installs nothing.
-      - name: baseline container run
-        env:
-          TARGET: ${{ matrix.target }}
-          BIN_DIR: ${{ matrix.bin_dir }}
-          EXE: ${{ matrix.exe }}
-          IMAGE: centos:centos7.9.2009@sha256:be65f488b7764ad3638f236b7b515b3678369a5124c47b8d32916d6487418ea4
-        run: |
-          case "$TARGET" in
-            linux-x86_64) ;;
-            *) exit 0 ;;
-          esac
-          fail() { echo "$1" >&2; exit 1; }
-
-          path="$PWD/target/${BIN_DIR}/${EXE}"
-          [ -x "$path" ] || fail "${path} is missing"
-          # Pull first and quietly: a pull inside `docker run` prints its progress lines on
-          # stderr, which `2>&1` below would take for the first line of the version output.
-          docker pull --quiet "$IMAGE" >/dev/null \
-            || fail "the baseline image ${IMAGE} could not be pulled"
-          out="$(docker run --rm -v "$path:/mnt/moai:ro" "$IMAGE" /mnt/moai --version 2>&1)" \
-            || fail "the binary did not run in the baseline container: ${out}"
-          first="$(printf '%s\n' "$out" | sed -n 1p)"
-          echo "the baseline container printed: ${first}"
-          case "$first" in
-            "moai "*|"moai-cli "*) ;;
-            *) fail "the container run printed '${first}', expected a moai version line" ;;
-          esac
-      - name: Binaries, tag and release note agree
-        id: verify
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          SERIAL: ${{ needs.plan.outputs.serial }}
-          TAG: ${{ needs.plan.outputs.tag }}
-          SHA: ${{ needs.plan.outputs.sha }}
-          REF_NAME: ${{ github.ref_name }}
-          TARGET: ${{ matrix.target }}
-          EXE: ${{ matrix.exe }}
-          BIN_DIR: ${{ matrix.bin_dir }}
-        run: |
-          fail() { echo "$1" >&2; exit 1; }
-
-          [ "$TAG" = "moai-adk-v${VERSION}" ] || fail "the tag ${TAG} does not spell the version: expected moai-adk-v${VERSION}"
-          [ "${VERSION##*.}" = "$SERIAL" ] || fail "the serial ${SERIAL} is not the last number of ${VERSION}"
-          case "$REF_NAME" in
-            "release/v${VERSION}") ;;
-            *) fail "the branch ${REF_NAME} does not spell release/v${VERSION}" ;;
-          esac
-          path="target/${BIN_DIR}/${EXE}"
-          [ -x "$path" ] || fail "${path} is missing"
-          out="$("$path" --version)" || fail "${path} --version failed"
-          first="$(printf '%s\n' "$out" | sed -n 1p)"
-          second="$(printf '%s\n' "$out" | sed -n 2p)"
-          case "$first" in
-            "moai ${VERSION} (rust)"|"moai-cli ${VERSION} (rust)") ;;
-            *) fail "${path} reports '${first}', expected 'moai ${VERSION} (rust)' or 'moai-cli ${VERSION} (rust)'" ;;
-          esac
-          case "$second" in
-            "release build ${SERIAL} (MOAI_RELEASE_VERSION), built "*) ;;
-            *) fail "${path} second line is '${second}', expected it to begin 'release build ${SERIAL} (MOAI_RELEASE_VERSION), built'" ;;
-          esac
-
-          {
-            echo "## Release note: ${TAG} (${TARGET})"
-            echo
-            echo "- version: ${VERSION}"
-            echo "- tag: ${TAG}"
-            echo "- commit: ${SHA}"
-            echo "- serial: ${SERIAL} (the release number inside its week, counted from 0)"
-            echo "- --version: ${first}; release build ${SERIAL} (MOAI_RELEASE_VERSION)"
-            echo
-            echo "This run made no tag and no release and uploaded no release asset. Pushing the tag and publishing the release are the person's steps."
-          } >> "$GITHUB_STEP_SUMMARY"
-      # The v3 archive of this target, the form the v3 updater looks for: `moai-adk_{version}_
-      # {os}_{arch}`, with the Go names of the system and the architecture, holding `moai`,
-      # `skills/` and `agents/`. The checksum line is `<sha256>  <file>`, two spaces.
-      - name: v3 archive and its checksum line
-        id: v3
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          TARGET: ${{ matrix.target }}
-          EXE: ${{ matrix.exe }}
-          BIN_DIR: ${{ matrix.bin_dir }}
-        run: |
-          fail() { echo "$1" >&2; exit 1; }
-
-          case "$TARGET" in
-            linux-x86_64) goos=linux; goarch=amd64; ext=tar.gz ;;
-            macos-arm64) goos=darwin; goarch=arm64; ext=tar.gz ;;
-            windows-x86_64) goos=windows; goarch=amd64; ext=zip ;;
-            *) fail "no v3 archive name for the target ${TARGET}" ;;
-          esac
-          name="moai-adk_${VERSION}_${goos}_${goarch}.${ext}"
-          mkdir -p dist-v3/stage
-          cp "target/${BIN_DIR}/${EXE}" dist-v3/stage/
-          cp -R skills agents dist-v3/stage/
-          if [ "$ext" = tar.gz ]; then
-            tar -C dist-v3/stage -czf "dist-v3/${name}" .
-          else
-            pwsh -NoProfile -Command "Compress-Archive -Path 'dist-v3/stage/*' -DestinationPath 'dist-v3/${name}'"
-          fi
-          [ -s "dist-v3/${name}" ] || fail "dist-v3/${name} is missing or empty"
-          if command -v sha256sum >/dev/null 2>&1; then
-            hex="$(sha256sum "dist-v3/${name}" | cut -d ' ' -f 1)"
-          else
-            hex="$(shasum -a 256 "dist-v3/${name}" | cut -d ' ' -f 1)"
-          fi
-          [ "${#hex}" = 64 ] || fail "the checksum of ${name} is not 64 hex digits"
-          printf '%s  %s\n' "$hex" "$name" > "dist-v3/checksum-${TARGET}.txt"
-          rm -rf dist-v3/stage
-          echo "archive=${name}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: v3-${{ matrix.target }}
-          path: dist-v3/
-          if-no-files-found: error
-          retention-days: 7
-      # The installer archive of this target, the form the two install scripts download:
-      # `moai-{triple}.tar.xz` (`.zip` on Windows) with one folder `moai-{triple}/` holding
-      # `moai`, `skills/` and `agents/`, and `<archive>.sha256` with the line `<sha256>  <file>`.
-      # No tool is installed or checked for first: when `tar` cannot make the xz archive or list the
-      # binary back, the step fails and names the tool and its version, so the first release run
-      # shows what a runner lacks. The person adds both files to the release when publishing.
-      - name: Installer archive and its checksum
-        id: installer
-        env:
-          TARGET: ${{ matrix.target }}
-          EXE: ${{ matrix.exe }}
-          BIN_DIR: ${{ matrix.bin_dir }}
-        run: |
-          fail() {
-            echo "$1" >&2
-            rm -rf dist-install/stage
-            if [ -n "${name:-}" ]; then rm -f "dist-install/${name}" "dist-install/${name}.sha256"; fi
-            exit 1
-          }
-
-          case "$TARGET" in
-            linux-x86_64) triple=x86_64-unknown-linux-gnu; ext=tar.xz ;;
-            macos-arm64) triple=aarch64-apple-darwin; ext=tar.xz ;;
-            windows-x86_64) triple=x86_64-pc-windows-msvc; ext=zip ;;
-            *) fail "no installer archive name for the target ${TARGET}" ;;
-          esac
-          name="moai-${triple}.${ext}"
-          top="moai-${triple}"
-
-          # The tool that packs, and its version, for the log and for every message below.
-          if [ "$ext" = zip ]; then
-            tool=pwsh
-            tool_version="$(pwsh --version 2>&1 | head -n 1 || true)"
-          else
-            tool=tar
-            tool_version="$(tar --version 2>&1 | head -n 1 || true)"
-          fi
-          [ -n "$tool_version" ] || tool_version="no version line"
-          echo "${tool}: ${tool_version}"
-          if [ "$ext" != zip ]; then echo "xz: $(command -v xz || echo none)"; fi
-
-          mkdir -p "dist-install/stage/${top}"
-          cp "target/${BIN_DIR}/${EXE}" "dist-install/stage/${top}/"
-          cp -R skills agents "dist-install/stage/${top}/"
-          if [ "$ext" = zip ]; then
-            pwsh -NoProfile -Command "Compress-Archive -Path 'dist-install/stage/${top}' -DestinationPath 'dist-install/${name}'" \
-              || fail "${tool} (${tool_version}) could not make the ${ext} archive dist-install/${name}"
-          else
-            COPYFILE_DISABLE=1 tar -C dist-install/stage -cJf "dist-install/${name}" "$top" \
-              || fail "${tool} (${tool_version}) could not make the ${ext} archive dist-install/${name}"
-          fi
-          [ -s "dist-install/${name}" ] || fail "${tool} (${tool_version}) made no archive or an empty one: dist-install/${name}"
-
-          # The archive is listed back, and the binary must be an entry of it.
-          if [ "$ext" = zip ]; then
-            entries="$(ZIP_PATH="dist-install/${name}" pwsh -NoProfile -Command 'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $env:ZIP_PATH).Path); try { $zip.Entries | ForEach-Object { $_.FullName } } finally { $zip.Dispose() }' | tr -d '\r' | tr '\\' '/')" \
-              || fail "${tool} (${tool_version}) could not list dist-install/${name}"
-          else
-            entries="$(tar -tJf "dist-install/${name}")" \
-              || fail "${tool} (${tool_version}) could not list dist-install/${name}"
-          fi
-          printf '%s\n' "$entries" | grep -Fx -- "${top}/${EXE}" > /dev/null \
-            || fail "${tool} (${tool_version}) packed dist-install/${name} without the entry ${top}/${EXE}"
-
-          if command -v sha256sum >/dev/null 2>&1; then
-            hex="$(sha256sum "dist-install/${name}" | cut -d ' ' -f 1)"
-          elif command -v shasum >/dev/null 2>&1; then
-            hex="$(shasum -a 256 "dist-install/${name}" | cut -d ' ' -f 1)"
-          else
-            fail "neither sha256sum nor shasum exists: the checksum of ${name} cannot be made"
-          fi
-          case "$hex" in
-            *[!0-9a-f]*) fail "the checksum of ${name} is not 64 hex digits" ;;
-          esac
-          [ "${#hex}" = 64 ] || fail "the checksum of ${name} is not 64 hex digits"
-          printf '%s  %s\n' "$hex" "$name" > "dist-install/${name}.sha256"
-          rm -rf dist-install/stage
-          echo "asset=${name}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: install-${{ matrix.target }}
-          path: dist-install/
-          if-no-files-found: error
-          retention-days: 7
-
-  # The three checksum lines of the build legs, joined into the one `checksums.txt` the v3
-  # updater reads next to the archives, and kept with them as the artifact `moai-adk-v3-{version}`.
-  # Nothing is published: the person downloads the artifact when publishing the release.
-  v3-checksums:
-    name: release / v3 checksums
-    needs: [plan, build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: v3-*
-          path: dist-v3
-          merge-multiple: true
-      - name: Join the checksum lines
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: |
-          fail() { echo "$1" >&2; exit 1; }
-
-          cd dist-v3
-          count="$(ls checksum-*.txt | wc -l | tr -d ' ')"
-          [ "$count" = 3 ] || fail "expected 3 checksum lines files, found ${count}"
-          cat checksum-*.txt | sort -k 2 > checksums.txt
-          rm checksum-*.txt
-          [ "$(wc -l < checksums.txt | tr -d ' ')" = 3 ] || fail "checksums.txt does not hold 3 lines"
-          while read -r hex file; do
-            [ -s "$file" ] || fail "${file} is named by checksums.txt and missing"
-            case "$file" in
-              "moai-adk_${VERSION}_"*) ;;
-              *) fail "${file} does not carry the version ${VERSION}" ;;
-            esac
-          done < checksums.txt
-          {
-            echo "## v3 archives: ${VERSION}"
-            echo
-            echo '```'
-            cat checksums.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: moai-adk-v3-${{ needs.plan.outputs.version }}
-          path: dist-v3/
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/release-build.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+      serial: ${{ needs.plan.outputs.serial }}
+      tag: ${{ needs.plan.outputs.tag }}
+      epoch: ${{ needs.plan.outputs.epoch }}
+      kind: release
+      ref_name: ${{ github.ref_name }}
 
   # The documentation site of a docs-only release (SPEC-20261212-release-ci-time): the plan found
   # only docs paths changed since the previous release, so the Rust checks do not run and this job
@@ -750,10 +383,12 @@ jobs:
   # Each job's expected result follows the plan's mode: in mode `full` the three checks run and
   # `docs-site` is skipped, in mode `docs` the checks are skipped and `docs-site` runs. A result
   # other than the expected one fails this check, so a skipped job never stands for a success.
+  # `build` is the result of the whole build set (`release-build.yml`): it is `success` only when
+  # every job of that set succeeded (its last job fails for any other result of the jobs before it).
   ci:
     name: ci
     if: ${{ !cancelled() }}
-    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build, v3-checksums, docs-site]
+    needs: [plan, check-linux-x86_64, check-macos-arm64, check-windows-x86_64, build, docs-site]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -767,7 +402,6 @@ jobs:
           CHECK_MACOS: ${{ needs.check-macos-arm64.result }}
           CHECK_WINDOWS: ${{ needs.check-windows-x86_64.result }}
           BUILD: ${{ needs.build.result }}
-          V3_CHECKSUMS: ${{ needs.v3-checksums.result }}
           DOCS_SITE: ${{ needs.docs-site.result }}
         shell: bash
         run: |
@@ -788,7 +422,7 @@ jobs:
               failed=1
               ;;
           esac
-          for triple in "plan:${PLAN}:success" "check-linux-x86_64:${CHECK_LINUX}:${want_check}" "check-macos-arm64:${CHECK_MACOS}:${want_check}" "check-windows-x86_64:${CHECK_WINDOWS}:${want_check}" "build:${BUILD}:success" "v3-checksums:${V3_CHECKSUMS}:success" "docs-site:${DOCS_SITE}:${want_docs}"; do
+          for triple in "plan:${PLAN}:success" "check-linux-x86_64:${CHECK_LINUX}:${want_check}" "check-macos-arm64:${CHECK_MACOS}:${want_check}" "check-windows-x86_64:${CHECK_WINDOWS}:${want_check}" "build:${BUILD}:success" "docs-site:${DOCS_SITE}:${want_docs}"; do
             name="${triple%%:*}"
             rest="${triple#*:}"
             result="${rest%%:*}"
@@ -803,5 +437,5 @@ jobs:
               failed=1
             fi
           done
-          echo "## ci: mode ${MODE:-none}, plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, builds ${BUILD}, v3 archives ${V3_CHECKSUMS}, docs site ${DOCS_SITE}" >> "$GITHUB_STEP_SUMMARY"
+          echo "## ci: mode ${MODE:-none}, plan ${PLAN}, checks ${CHECK_LINUX}/${CHECK_MACOS}/${CHECK_WINDOWS}, build set ${BUILD}, docs site ${DOCS_SITE}" >> "$GITHUB_STEP_SUMMARY"
           exit "$failed"
