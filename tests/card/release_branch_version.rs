@@ -29,6 +29,9 @@ fn repo_text(relative: &str) -> String {
 }
 
 static WORKFLOW: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflows/release.yml"));
+/// The build set `release.yml` calls (SPEC-20261217-release-rehearsal): the binary build and the
+/// jobs that read its binary, which the rehearsal calls too.
+static BUILD: LazyLock<String> = LazyLock::new(|| repo_text(".github/workflows/release-build.yml"));
 /// The reusable workflow the release workflow calls for its checks; the release workflow pins
 /// every action to the same commit it pins.
 static CANDIDATE_TARGET: LazyLock<String> =
@@ -55,9 +58,14 @@ const NODE_PIN: (&str, &str) = (
 const NUMBER_STEP: &str = "Number the release";
 const VERIFY_STEP: &str = "Binaries, tag and release note agree";
 
-/// The `run: |` script of the step named `step`, without its indentation.
+/// The `run: |` script of the step named `step` in `release.yml`, without its indentation.
 fn step_script(step: &str) -> String {
-    let lines: Vec<&str> = WORKFLOW.lines().collect();
+    step_script_in(&WORKFLOW, step)
+}
+
+/// The `run: |` script of the step named `step` in `text`, without its indentation.
+fn step_script_in(text: &str, step: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
     let header = format!("- name: {step}");
     let start = lines
         .iter()
@@ -88,9 +96,16 @@ fn script_at(lines: &[&str], run: usize) -> String {
     out
 }
 
-/// Every `run: |` script of the workflow.
+/// Every `run: |` script of `release.yml` and of the build set it calls.
 fn all_scripts() -> Vec<String> {
-    let lines: Vec<&str> = WORKFLOW.lines().collect();
+    let mut scripts = scripts_of(&WORKFLOW);
+    scripts.extend(scripts_of(&BUILD));
+    scripts
+}
+
+/// Every `run: |` script of one workflow text.
+fn scripts_of(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
     (0..lines.len())
         .filter(|&i| lines[i].trim() == "run: |")
         .map(|i| script_at(&lines, i))
@@ -733,7 +748,7 @@ fn verify_with(
     let dir = fs::canonicalize(tmp.path()).unwrap();
     fake_binaries(&dir, leg.bin_dir, leg.exe, first, second);
     let script = dir.join("verify.sh");
-    fs::write(&script, step_script(VERIFY_STEP)).unwrap();
+    fs::write(&script, step_script_in(&BUILD, VERIFY_STEP)).unwrap();
     let summary = dir.join("summary.md");
     fs::write(&summary, "").unwrap();
     let out = Command::new("bash")
@@ -746,6 +761,7 @@ fn verify_with(
         .env("SERIAL", serial)
         .env("TAG", tag)
         .env("SHA", "a".repeat(40))
+        .env("KIND", "release")
         .env("REF_NAME", branch)
         .env("TARGET", leg.target)
         .env("EXE", leg.exe)
@@ -942,7 +958,7 @@ fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str, &str)) {
     let tmp = TempDir::new().unwrap();
     let dir = fs::canonicalize(tmp.path()).unwrap();
     let script = dir.join("verify.sh");
-    fs::write(&script, step_script(VERIFY_STEP)).unwrap();
+    fs::write(&script, step_script_in(&BUILD, VERIFY_STEP)).unwrap();
     let out = Command::new("bash")
         .args(["-eo", "pipefail"])
         .arg(&script)
@@ -953,6 +969,7 @@ fn build_job_checks_both_lines_and_the_tag_on(target: (&str, &str, &str)) {
         .env("SERIAL", "0")
         .env("TAG", "moai-adk-v4.2649.0")
         .env("SHA", "a".repeat(40))
+        .env("KIND", "release")
         .env("REF_NAME", "release/v4.2649.0")
         .env("TARGET", target.0)
         .env("EXE", target.1)
@@ -1004,8 +1021,8 @@ fn the_workflow_publishes_nothing() {
         }
     }
     assert_eq!(
-        blocks, 8,
-        "the workflow, the plan, the three checks, the build, the v3 checksums and the docs-site job"
+        blocks, 7,
+        "the workflow, the plan, the three checks, the build call and the docs-site job"
     );
     assert_eq!(
         lines
@@ -1016,6 +1033,62 @@ fn the_workflow_publishes_nothing() {
         "the aggregate job holds an empty token"
     );
     assert!(!code.contains("write"), "no write permission or step");
+    // The build set it calls (`release-build.yml`) is held to the same rules: called by a workflow
+    // only, a read token on the workflow and on every job but the aggregate, which holds none.
+    let build_code: String = BUILD
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let build_lines: Vec<&str> = BUILD.lines().collect();
+    let build_triggers = BUILD
+        .split("\njobs:")
+        .next()
+        .unwrap()
+        .split("\non:\n")
+        .nth(1)
+        .unwrap()
+        .split("\npermissions:")
+        .next()
+        .unwrap();
+    assert!(
+        build_triggers.starts_with("  workflow_call:\n"),
+        "the build set starts by a call only: {build_triggers}"
+    );
+    for text in [
+        "push:",
+        "workflow_dispatch",
+        "pull_request",
+        "schedule:",
+        "concurrency",
+    ] {
+        assert!(!build_code.contains(text), "{text}");
+    }
+    let mut build_blocks = 0;
+    for (i, line) in build_lines.iter().enumerate() {
+        if line.trim() == "permissions:" {
+            build_blocks += 1;
+            assert_eq!(
+                build_lines[i + 1].trim(),
+                "contents: read",
+                "line {}",
+                i + 1
+            );
+        }
+    }
+    assert_eq!(
+        build_blocks, 8,
+        "the workflow and its seven jobs that read the repository or an artifact"
+    );
+    assert_eq!(
+        build_lines
+            .iter()
+            .filter(|l| l.trim() == "permissions: {}")
+            .count(),
+        1,
+        "the aggregate job `build-set` holds an empty token"
+    );
+    assert!(!build_code.contains("write"), "no write permission or step");
     for script in all_scripts() {
         for word in [
             "gh release",
@@ -1036,21 +1109,37 @@ fn the_workflow_publishes_nothing() {
         }
     }
     // The build is a release build: the plan's version, and no other number source.
-    let build_env = WORKFLOW
-        .split("  build:\n")
+    let build_env = BUILD
+        .split("\n  build:\n")
         .nth(1)
         .unwrap()
         .split("    steps:")
         .next()
         .unwrap();
     assert!(
-        build_env.contains("MOAI_RELEASE_VERSION: ${{ needs.plan.outputs.version }}"),
+        build_env.contains("MOAI_RELEASE_VERSION: ${{ inputs.version }}"),
         "{build_env}"
+    );
+    // The release workflow hands the plan's version to that build set, as a release.
+    let call = WORKFLOW.split("\n  build:\n").nth(1).unwrap();
+    let call = call.split("\n  docs-site:\n").next().unwrap();
+    for wanted in [
+        "uses: ./.github/workflows/release-build.yml",
+        "version: ${{ needs.plan.outputs.version }}",
+        "kind: release",
+        "ref_name: ${{ github.ref_name }}",
+    ] {
+        assert!(call.contains(wanted), "the build call lacks {wanted:?}");
+    }
+    assert!(
+        !call.contains("artifact_prefix"),
+        "a release names its artifacts without a prefix"
     );
     for var in ["MOAI_LOCAL_BUILD", "MOAI_BUILD_NUMBER"] {
         assert!(
             !code
                 .lines()
+                .chain(build_code.lines())
                 .any(|l| l.trim_start().starts_with(&format!("{var}:"))),
             "{var} is set"
         );
@@ -1059,6 +1148,7 @@ fn the_workflow_publishes_nothing() {
     let mut uses = 0;
     for line in WORKFLOW
         .lines()
+        .chain(BUILD.lines())
         .filter(|l| l.trim_start().starts_with("- uses:"))
     {
         let spec = line.trim_start().trim_start_matches("- uses:").trim();
@@ -1101,18 +1191,38 @@ fn the_jobs_keep_their_settings() {
         "git push",
     ] {
         assert!(!code.contains(word), "the workflow holds {word:?}");
+        assert!(
+            !BUILD
+                .lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .any(|l| l.contains(word)),
+            "the build set holds {word:?}"
+        );
     }
     // The v3 archives are kept as workflow artifacts (SPEC-20261207-upgrade-path-v3, user
     // decision 2026-12-07): the artifact actions appear only as their two pinned `uses` lines,
     // three uploads (the v3 archive and the installer archive of each build leg, and the joined
     // v3 set; SPEC-20261209-release-install-archives) and one download.
+    // The artifact actions live in the build set (`release-build.yml`); `release.yml` itself keeps
+    // none. In the build set: the binary of each target, the v3 archive and the installer archive
+    // of each target and the joined v3 set are uploaded (four upload steps); the jobs that read
+    // the binary download it, and the checksum job downloads the three v3 archives (six downloads).
+    assert!(
+        !code.contains("upload-artifact") && !code.contains("download-artifact"),
+        "release.yml keeps no artifact action"
+    );
+    let build_code: String = BUILD
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
     for (action, sha) in ARTIFACT_PINS {
         let wanted = format!("uses: {action}@{sha} ");
-        let found = code.matches(&wanted).count();
+        let found = build_code.matches(&wanted).count();
         let want = if action.ends_with("upload-artifact") {
-            3
+            4
         } else {
-            1
+            6
         };
         assert_eq!(
             found, want,
@@ -1120,29 +1230,49 @@ fn the_jobs_keep_their_settings() {
         );
     }
     assert_eq!(
-        code.matches("upload-artifact").count(),
-        3,
-        "upload-artifact appears outside its three pinned uses lines"
-    );
-    // Each upload keeps its artifact for seven days at most (leader order 2026-12-07): the
-    // archives are a check copy for the person who publishes, not a store.
-    assert_eq!(
-        code.matches("retention-days: 7\n").count(),
-        3,
-        "each upload-artifact step keeps its files 7 days"
+        build_code.matches("upload-artifact").count(),
+        4,
+        "upload-artifact appears outside its four pinned uses lines"
     );
     assert_eq!(
-        code.matches("retention-days").count(),
-        3,
-        "a retention-days line other than the three 7-day ones"
+        build_code.matches("download-artifact").count(),
+        6,
+        "download-artifact appears outside its six pinned uses lines"
     );
-    let (plan_job, rest) = code.split_once("\n  build:\n").expect("a build job");
-    let (build_job, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
+    // Each archive upload keeps its artifact for seven days at most (leader order 2026-12-07): the
+    // archives are a check copy for the person who publishes, not a store. The binary a build
+    // hands to the jobs after it is kept one day.
+    assert_eq!(
+        build_code.matches("retention-days: 7\n").count(),
+        3,
+        "each archive upload keeps its files 7 days"
+    );
+    assert_eq!(
+        build_code.matches("retention-days: 1\n").count(),
+        1,
+        "the handed-over binary is kept one day"
+    );
+    assert_eq!(
+        build_code.matches("retention-days").count(),
+        4,
+        "a retention-days line other than the three 7-day ones and the one-day binary"
+    );
+    let (plan_job, rest) = code
+        .split_once("\n  check-linux-x86_64:\n")
+        .expect("a check job");
+    let (_, rest) = rest.split_once("\n  build:\n").expect("a build job");
+    let (call_job, rest) = rest
+        .split_once("\n  docs-site:\n")
+        .expect("a docs-site job");
+    let (_, ci_job) = rest.split_once("\n  ci:\n").expect("an aggregate job");
     assert!(plan_job.contains("\n  plan:\n"), "a plan job");
     // Every checkout keeps no credential; the plan reads every tag of the clone it checks out.
-    // Three checkouts: the plan, the build and the docs-site job.
-    assert_eq!(code.matches("uses: actions/checkout@").count(), 3);
-    assert_eq!(code.matches("persist-credentials: false").count(), 3);
+    // Two checkouts in `release.yml` (the plan and the docs-site job) and three in the build set
+    // (the build and the two archive jobs, which read `skills/` and `agents/`).
+    assert_eq!(code.matches("uses: actions/checkout@").count(), 2);
+    assert_eq!(code.matches("persist-credentials: false").count(), 2);
+    assert_eq!(build_code.matches("uses: actions/checkout@").count(), 3);
+    assert_eq!(build_code.matches("persist-credentials: false").count(), 3);
     assert!(
         plan_job.contains("fetch-tags: true"),
         "the plan reads the tags"
@@ -1152,10 +1282,20 @@ fn the_jobs_keep_their_settings() {
         "the plan reads the history"
     );
     // The build waits for the plan only (SPEC-20261212-release-ci-time: the aggregate `ci` is what
-    // fails when a check failed), runs on each matrix leg's runner, builds the commit the plan
-    // named and takes its clock reading.
-    assert!(build_job.contains("    needs: plan\n    runs-on: ${{ matrix.runner }}"));
-    assert!(build_job.contains("runs-on: ${{ matrix.runner }}"));
+    // fails when a check failed) and hands the plan's commit and clock reading to the build set.
+    assert!(call_job.contains("    needs: plan\n"));
+    assert!(call_job.contains("sha: ${{ needs.plan.outputs.sha }}"));
+    assert!(call_job.contains("epoch: ${{ needs.plan.outputs.epoch }}"));
+    // The build set: the binary of each target is built on the matrix leg's runner, on the commit
+    // the caller named, with the caller's clock reading.
+    let build_job = build_code
+        .split_once("\n  build:\n")
+        .expect("a build job")
+        .1
+        .split_once("\n  glibc-ceiling:\n")
+        .expect("a glibc ceiling job")
+        .0;
+    assert!(build_job.contains("    runs-on: ${{ matrix.runner }}"));
     for (target, exe, bin_dir) in TARGETS {
         let leg = build_job
             .split(&format!("- target: {target}\n"))
@@ -1174,16 +1314,15 @@ fn the_jobs_keep_their_settings() {
             "the leg {target} does not name its binary dir {bin_dir}"
         );
     }
-    assert!(build_job.contains("ref: ${{ needs.plan.outputs.sha }}"));
-    assert!(build_job.contains("SOURCE_DATE_EPOCH: ${{ needs.plan.outputs.epoch }}"));
-    // Every job that runs a script runs it under bash: the plan, the build, the checksums, the
-    // docs-site job and the aggregate step.
-    assert_eq!(code.matches("shell: bash").count(), 5);
-    assert!(
-        plan_job.contains("shell: bash")
-            && build_job.contains("shell: bash")
-            && ci_job.contains("shell: bash")
-    );
+    assert!(build_job.contains("ref: ${{ inputs.sha }}"));
+    assert!(build_job.contains("SOURCE_DATE_EPOCH: ${{ inputs.epoch }}"));
+    // Every job that runs a script runs it under bash: in `release.yml` the plan, the docs-site job
+    // and the aggregate step; in the build set the build, the five jobs that read its binary, the
+    // checksum job and the aggregate step.
+    assert_eq!(code.matches("shell: bash").count(), 3);
+    assert!(plan_job.contains("shell: bash") && ci_job.contains("shell: bash"));
+    assert_eq!(build_code.matches("shell: bash").count(), 8);
+    assert!(build_job.contains("shell: bash"));
 }
 
 /// SPEC-20261121-moai-name REQ-25: the tag family the plan script names, the `TAG_PREFIX` of
@@ -1284,12 +1423,11 @@ fn parallel_checks_judge(text: &str) -> Result<(), String> {
             .map(|(_, job)| job)
             .ok_or_else(|| format!("no job {name}"))
     };
-    let fail_fast = find("build")?
-        .get("strategy")
-        .and_then(|s| s.get("fail-fast"));
-    if fail_fast != Some(&Yaml::Bool(false)) {
+    // The build is one call of the build set (SPEC-20261217-release-rehearsal), judged below.
+    let call = find("build")?.get("uses").and_then(Yaml::str);
+    if call != Some("./.github/workflows/release-build.yml") {
         return Err(format!(
-            "the build matrix does not keep `fail-fast: false`: {fail_fast:?}"
+            "the job `build` does not call the build set: {call:?}"
         ));
     }
     if let Some(line) = text
@@ -1303,6 +1441,77 @@ fn parallel_checks_judge(text: &str) -> Result<(), String> {
     if ci_if != Some("${{ !cancelled() }}") {
         return Err(format!(
             "the aggregate job `ci` does not run on `!cancelled()`: {ci_if:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// The matrix jobs of the build set that run one leg per target.
+const MATRIX_JOBS: [&str; 4] = ["build", "binary-version", "v3-archive", "installer-archive"];
+
+/// The judge of the build set (`release-build.yml`): every matrix job keeps `fail-fast: false`, so a
+/// failed leg never cancels the other targets, no `fail-fast: true` stands anywhere, every job that
+/// reads the binary waits for `build` alone and the aggregate job `build-set` runs when a job
+/// failed or was skipped and waits for every other job.
+fn build_set_judge(text: &str) -> Result<(), String> {
+    let flow = read(text).map_err(|e| format!("release-build.yml is not readable: {e}"))?;
+    let jobs = flow
+        .get("jobs")
+        .and_then(Yaml::map)
+        .ok_or("release-build.yml has no jobs")?;
+    let find = |name: &str| {
+        jobs.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, job)| job)
+            .ok_or_else(|| format!("no job {name}"))
+    };
+    for name in MATRIX_JOBS {
+        let fail_fast = find(name)?.get("strategy").and_then(|s| s.get("fail-fast"));
+        if fail_fast != Some(&Yaml::Bool(false)) {
+            return Err(format!(
+                "the matrix of `{name}` does not keep `fail-fast: false`: {fail_fast:?}"
+            ));
+        }
+    }
+    if let Some(line) = text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .find(|l| l.contains("fail-fast: true"))
+    {
+        return Err(format!("the build set holds `fail-fast: true`: {line}"));
+    }
+    // REQ-10: each job that reads the binary lists `build` in its `needs` and no other job that
+    // verifies, so one failed verification never hides another.
+    for name in [
+        "glibc-ceiling",
+        "baseline-container",
+        "binary-version",
+        "v3-archive",
+        "installer-archive",
+    ] {
+        let needs = needed_jobs(find(name)?)?;
+        if needs != ["build"] {
+            return Err(format!("`{name}` needs {needs:?}, not `build` alone"));
+        }
+    }
+    let aggregate = find("build-set")?;
+    let aggregate_if = aggregate.get("if").and_then(Yaml::str);
+    if aggregate_if != Some("${{ !cancelled() }}") {
+        return Err(format!(
+            "the aggregate job `build-set` does not run on `!cancelled()`: {aggregate_if:?}"
+        ));
+    }
+    let mut waits = needed_jobs(aggregate)?;
+    waits.sort();
+    let mut every: Vec<String> = jobs
+        .iter()
+        .map(|(key, _)| key.clone())
+        .filter(|key| key != "build-set")
+        .collect();
+    every.sort();
+    if waits != every {
+        return Err(format!(
+            "the aggregate job `build-set` waits for {waits:?}, not for every other job {every:?}"
         ));
     }
     Ok(())
@@ -1322,9 +1531,12 @@ fn mutated(text: &str, from: &str, to: &str) -> String {
 #[test]
 fn parallel_checks_hold_in_the_release_workflow() {
     assert_eq!(parallel_checks_judge(&WORKFLOW), Ok(()));
+    assert_eq!(build_set_judge(&BUILD), Ok(()));
     // A comment that names the retired setting is not a setting.
     let commented = format!("{}\n# fail-fast: true was never used\n", *WORKFLOW);
     assert_eq!(parallel_checks_judge(&commented), Ok(()));
+    let commented = format!("{}\n# fail-fast: true was never used\n", *BUILD);
+    assert_eq!(build_set_judge(&commented), Ok(()));
 }
 
 #[test]
@@ -1360,24 +1572,67 @@ fn parallel_checks_refuse_a_check_that_waits_for_another_check() {
 
 #[test]
 fn parallel_checks_refuse_a_build_matrix_that_cancels_its_legs() {
-    let flip = mutated(
-        &WORKFLOW,
-        "      fail-fast: false\n",
-        "      fail-fast: true\n",
-    );
-    let err = parallel_checks_judge(&flip).unwrap_err();
-    assert!(err.contains("does not keep `fail-fast: false`"), "{err}");
-    // Dropping the line leaves the default, which cancels the other legs.
-    let dropped = mutated(&WORKFLOW, "      fail-fast: false\n", "");
-    let err = parallel_checks_judge(&dropped).unwrap_err();
-    assert!(err.contains("does not keep `fail-fast: false`"), "{err}");
+    // Each of the four matrix jobs of the build set keeps its own `fail-fast: false`: the n-th
+    // occurrence is flipped or dropped, and the judge names that job.
+    let nth = |text: &str, n: usize, to: &str| {
+        let from = "      fail-fast: false\n";
+        let at = text.match_indices(from).nth(n).expect("an occurrence").0;
+        format!("{}{}{}", &text[..at], to, &text[at + from.len()..])
+    };
+    assert_eq!(BUILD.matches("      fail-fast: false\n").count(), 4);
+    for (n, job) in MATRIX_JOBS.iter().enumerate() {
+        let flip = nth(&BUILD, n, "      fail-fast: true\n");
+        let err = build_set_judge(&flip).unwrap_err();
+        assert!(
+            err.contains(&format!(
+                "the matrix of `{job}` does not keep `fail-fast: false`"
+            )),
+            "{err}"
+        );
+        // Dropping the line leaves the default, which cancels the other legs.
+        let dropped = nth(&BUILD, n, "");
+        let err = build_set_judge(&dropped).unwrap_err();
+        assert!(
+            err.contains(&format!(
+                "the matrix of `{job}` does not keep `fail-fast: false`"
+            )),
+            "{err}"
+        );
+    }
     // A second `fail-fast: true` elsewhere is refused by its text, with the false kept.
+    let extra = format!(
+        "{}\n# end\n  extra:\n    strategy:\n      fail-fast: true\n",
+        *BUILD
+    );
+    let err = build_set_judge(&extra).unwrap_err();
+    assert!(err.contains("holds `fail-fast: true`"), "{err}");
     let extra = format!(
         "{}\n# end\n  extra:\n    strategy:\n      fail-fast: true\n",
         *WORKFLOW
     );
     let err = parallel_checks_judge(&extra).unwrap_err();
     assert!(err.contains("holds `fail-fast: true`"), "{err}");
+}
+
+#[test]
+fn the_jobs_that_read_the_binary_wait_for_the_build_alone() {
+    // REQ-10: a verification job that waited for another verification would hide it behind the
+    // first failure. The `needs` of `glibc-ceiling` is changed to wait for the container job.
+    let text = mutated(
+        &BUILD,
+        "  glibc-ceiling:\n    name: glibc ceiling / linux-x86_64\n    needs: build\n",
+        "  glibc-ceiling:\n    name: glibc ceiling / linux-x86_64\n    needs: [build, baseline-container]\n",
+    );
+    let err = build_set_judge(&text).unwrap_err();
+    assert!(err.contains("`glibc-ceiling` needs"), "{err}");
+    // The aggregate must wait for every job: dropping one from its `needs` is refused.
+    let text = mutated(
+        &BUILD,
+        "    needs: [build, glibc-ceiling, baseline-container, binary-version, v3-archive, installer-archive, v3-checksums]\n",
+        "    needs: [build, glibc-ceiling, baseline-container, binary-version, v3-archive, installer-archive]\n",
+    );
+    let err = build_set_judge(&text).unwrap_err();
+    assert!(err.contains("not for every other job"), "{err}");
 }
 
 #[test]
@@ -1389,6 +1644,12 @@ fn parallel_checks_refuse_an_aggregate_that_is_skipped_on_failure() {
     ] {
         let text = mutated(&WORKFLOW, "    if: ${{ !cancelled() }}\n", to);
         let err = parallel_checks_judge(&text).unwrap_err();
+        assert!(
+            err.contains("does not run on `!cancelled()`"),
+            "{to:?}: {err}"
+        );
+        let text = mutated(&BUILD, "    if: ${{ !cancelled() }}\n", to);
+        let err = build_set_judge(&text).unwrap_err();
         assert!(
             err.contains("does not run on `!cancelled()`"),
             "{to:?}: {err}"

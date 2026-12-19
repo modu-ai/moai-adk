@@ -347,7 +347,12 @@ fn rust_final_release_hides_newer_go_release_from_stable_clients() {
 // --- v3 archives (SPEC-20261207-upgrade-path-v3) ---------------------------------------
 
 /// The release workflow, as the checked-in text.
-const RELEASE_WORKFLOW: &str = include_str!("../../.github/workflows/release.yml");
+/// The release workflow and the reusable build it calls (SPEC-20261217-release-rehearsal split the
+/// build into `release-build.yml`).
+const RELEASE_WORKFLOW: &str = concat!(
+    include_str!("../../.github/workflows/release.yml"),
+    include_str!("../../.github/workflows/release-build.yml")
+);
 
 /// REQ-9 / AC-9: the workflow names the v3 archive form and the `checksums.txt` line form the
 /// Go updater reads, and the model of that updater (read from its sources, never run) takes a

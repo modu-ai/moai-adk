@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const RELEASE: &str = ".github/workflows/release.yml";
+const RELEASE_BUILD: &str = ".github/workflows/release-build.yml";
 const CANDIDATE_TARGET: &str = ".github/workflows/candidate-target.yml";
 const AUDIT_GATE: &str = ".github/workflows/audit-gate.yml";
 const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1256,10 +1257,25 @@ fn release_gives_the_macos_and_windows_checks_ninety_minutes() {
             "{name}"
         );
     }
+    // The build moved into the reusable `release-build.yml` (SPEC-20261217-release-rehearsal),
+    // which `release.yml` calls from its `build` job.
+    let (_, build_doc) = workflow(RELEASE_BUILD);
+    let build = jobs(&build_doc)
+        .iter()
+        .find(|(n, _)| n == "build")
+        .map(|(_, job)| job)
+        .expect("release-build.yml has a build job");
     assert_eq!(
-        at(job("build"), &["timeout-minutes"]),
+        at(build, &["timeout-minutes"]),
         Some(&Yaml::Int(45)),
         "the build job keeps its limit"
+    );
+    assert_eq!(
+        at(job("build"), &["uses"]),
+        Some(&Yaml::Str(
+            "./.github/workflows/release-build.yml".to_string()
+        )),
+        "release.yml calls the build file"
     );
 }
 
@@ -1360,7 +1376,14 @@ fn candidate_runs_on_candidate_pushes_only_and_carries_the_contract_name() {
         .iter()
         .filter_map(Yaml::str)
         .collect();
-    assert_eq!(branches, ["candidate/**", "!candidate/land-**"]);
+    assert_eq!(
+        branches,
+        [
+            "candidate/**",
+            "!candidate/land-**",
+            "!candidate/release-dry-**"
+        ]
+    );
     assert!(
         doc.get("concurrency").is_none() && candidate_job().get("concurrency").is_none(),
         "a newer push never cancels an older run"
@@ -1719,7 +1742,7 @@ fn card_check_workflows_install_node() {
     for file in [
         ".github/workflows/candidate.yml",
         ".github/workflows/candidate-os.yml",
-        ".github/workflows/land-gate.yml",
+        ".github/workflows/land-gate-linux.yml",
     ] {
         node_before_check(file, &repo_text(file)).unwrap_or_else(|e| panic!("{e}"));
     }

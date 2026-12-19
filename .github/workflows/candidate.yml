@@ -20,6 +20,10 @@ on:
       # A landing gate branch is checked by land-gate.yml (SPEC-20261212-land-gate-ci); this run
       # would only repeat the Linux check there.
       - "!candidate/land-**"
+      # A rehearsal branch is checked by release-rehearsal.yml (SPEC-20261217-release-rehearsal),
+      # which runs the release check set and the Linux wide check; this run would only repeat a
+      # card check inside it.
+      - "!candidate/release-dry-**"
 
 permissions:
   contents: read

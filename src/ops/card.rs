@@ -1672,6 +1672,14 @@ enum Action {
         /// run is `UNKNOWN`, not a local fallback.
         #[arg(long, value_parser = moai_cli::card::ci_check_os::os_arg)]
         os: Option<moai_cli::card::ci_check_os::OsSelection>,
+        /// Run the release rehearsal of HEAD (SPEC-20261217-release-rehearsal): pushes
+        /// `candidate/release-dry-<head12>`, waits for the `release-rehearsal.yml` run (the three-OS
+        /// check and the release build without numbering, tags or a `ci` check), writes
+        /// `target/rehearsal-<head12>/summary.txt` and deletes the branch. Refuses to push while a
+        /// run of `release.yml` or `release-rehearsal.yml` is queued or running; a missing answer
+        /// prints `rehearsal: UNKNOWN <reason>` and exits non-zero, with no local substitute.
+        #[arg(long, conflicts_with = "os")]
+        rehearsal: bool,
         /// The project folder (its profile holds the project id).
         #[arg(long, default_value = ".")]
         project: PathBuf,
@@ -1969,6 +1977,11 @@ enum Action {
         /// Judge the landing only: every refusal up to the first write, no check, nothing written.
         #[arg(long)]
         preflight: bool,
+        /// Take a green rehearsal run of the join as the gate answer of this one p0 head
+        /// (SPEC-20261217-release-rehearsal): it needs `work_flow.p0_fast_path: rehearsal` in the
+        /// profile and a p0 card; any other case asks the land gate as without the flag.
+        #[arg(long)]
+        p0_rehearsal: bool,
         /// The tree a human resolved for a conflicting merge (SPEC-20261210): give it when the
         /// landing's automatic join is refused as conflicting and the merge was resolved
         /// outside. The call builds the resolution join with commit-tree plumbing, wide-checks
@@ -3361,6 +3374,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             timeout,
             base,
             os,
+            rehearsal,
             project,
             home,
         } => {
@@ -3381,6 +3395,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                     base: base.as_deref(),
                     check_cmd: fallback_check.as_deref(),
                     os: os.as_ref().map(|s| s.0.as_slice()).unwrap_or(&[]),
+                    rehearsal,
                 },
             )
         }
@@ -3511,6 +3526,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
             by,
             keep_open,
             preflight,
+            p0_rehearsal,
             resolve_tree,
             project,
             home,
@@ -3527,6 +3543,7 @@ pub fn run(args: Args) -> Result<serde_json::Value, String> {
                 audited: None,
                 check_cmd: check_cmd.as_deref(),
                 internal_join: true,
+                p0_rehearsal,
             };
             let landed = match resolve_tree.as_deref() {
                 Some(tree) if preflight => moai_cli::card::land::land_preview_with_resolve_tree(

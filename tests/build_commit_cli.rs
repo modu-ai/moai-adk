@@ -235,11 +235,11 @@ fn install_inspect_names_the_build_commit() {
 // SPEC-20261207-release-ci-v4 the release workflow is the only one that builds.
 #[test]
 fn the_ci_workflows_export_the_build_commit() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release.yml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/release-build.yml");
     let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     assert!(
-        text.contains("MOAI_BUILD_COMMIT: ${{ github.sha }}"),
-        "{} exports no MOAI_BUILD_COMMIT bound to github.sha",
+        text.contains("MOAI_BUILD_COMMIT: ${{ inputs.sha }}"),
+        "{} exports no MOAI_BUILD_COMMIT bound to the commit input",
         path.display()
     );
 }

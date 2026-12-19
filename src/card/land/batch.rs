@@ -60,7 +60,7 @@
 //! - a tip that moves after a check passed sends the heads through the join and the check again,
 //!   at most [`MAX_TIP_MOVES`] times.
 
-use super::{check, ci_gate, LandRequest};
+use super::{check, ci_gate, p0_fast_path, LandRequest};
 use crate::card::input::{self, CardRef};
 use crate::card::landed::{self, Containment, Standing};
 use crate::landcore;
@@ -873,6 +873,10 @@ pub(super) struct Checker<'a> {
     /// The world folder this process names for its checks while the batch runs, unless the caller
     /// named one (SPEC-20261211-land-workshop-boundary-world REQ-1 to REQ-3).
     world: Option<EnvDefault>,
+    /// The landing takes the p0 fast path (SPEC-20261217-release-rehearsal REQ-16): a complete
+    /// green rehearsal run of the join answers the gate before the land gate is asked. Only a
+    /// single landing sets it; the batch never does.
+    p0: bool,
 }
 
 impl<'a> Checker<'a> {
@@ -889,6 +893,7 @@ impl<'a> Checker<'a> {
             slot: None,
             slot_wait: None,
             env_set: false,
+            p0: false,
             world: None,
         }
     }
@@ -1199,6 +1204,43 @@ impl Checker<'_> {
             home: self.record_home.as_deref(),
             cards: &self.record_cards,
         };
+        let log = base.join(format!("{stem}.log"));
+        // The p0 fast path (SPEC-20261217-release-rehearsal REQ-16 to REQ-20): a complete green
+        // rehearsal run of this join answers the gate; every other answer, with its reason in the
+        // gate log, goes on to the ordinary land gate below.
+        if self.p0 {
+            let p0_out = base.join(format!("{stem}-p0"));
+            let tried =
+                p0_fast_path::attempt(self.project, &recording, tip, last, &p0_out, &gate_log);
+            if let ci_gate::Outcome::Green { line } = &tried.outcome {
+                append_log(&log, line);
+                let scans_covered = receipt_covers(line, last);
+                if scans_covered {
+                    if let Some(home) = self.home {
+                        let _ = super::runner_row::record_full(self.project, home, &p0_out, line);
+                    }
+                }
+                let mut gate = ci_gate::record(&tried, None, &gate_log);
+                gate["source"] = serde_json::Value::from("p0-rehearsal");
+                return Ok(Run {
+                    exit: 0,
+                    log,
+                    scans_covered,
+                    logs: None,
+                    logs_note: None,
+                    gate: Some(gate),
+                });
+            }
+            let why = match &tried.outcome {
+                ci_gate::Outcome::Unanswered { why } => why.clone(),
+                _ => "the run gave no green answer".to_string(),
+            };
+            append_log(
+                &gate_log,
+                &format!("p0 rehearsal: no answer: {why}; the land gate decides\n"),
+            );
+            eprintln!("moai: p0 rehearsal: {why}; asking the land gate instead");
+        }
         // The remote run needs no local slot: it goes back once the branch is pushed and the
         // wait starts, and is taken again only when the gate gives no answer and the local wide
         // check decides. An attempt that ends before the push (no GitHub remote, no workflow
@@ -1217,7 +1259,6 @@ impl Checker<'_> {
             &gate_log,
             &mut give_back,
         );
-        let log = base.join(format!("{stem}.log"));
         match &attempt.outcome {
             ci_gate::Outcome::Green { line } => {
                 append_log(&log, line);
@@ -1441,7 +1482,22 @@ pub(super) fn run_check(
     last: &str,
     number: usize,
 ) -> Result<Run> {
+    run_check_with(project, recording, check, tip, last, number, false)
+}
+
+/// [`run_check`] with the p0 fast path of a single landing (`p0`, SPEC-20261217-release-rehearsal
+/// REQ-16): a complete green rehearsal run of the join answers the gate first.
+pub(super) fn run_check_with(
+    project: &Path,
+    recording: &ci_gate::Recording<'_>,
+    check: Option<&Path>,
+    tip: &str,
+    last: &str,
+    number: usize,
+    p0: bool,
+) -> Result<Run> {
     let mut checker = Checker::new(project, None);
+    checker.p0 = p0;
     checker.record_home = recording.home.map(Path::to_path_buf);
     checker.record_cards = recording.cards.to_vec();
     let run = checker.run_gated(check, tip, last, number, None);
@@ -1489,11 +1545,12 @@ pub(super) fn run_single_check(
     check: Option<&Path>,
     tip: &str,
     head: &str,
+    p0: bool,
 ) -> Result<Option<Run>> {
     if own_check_skipped(check) {
         return Ok(None);
     }
-    run_check(project, recording, check, tip, head, 1).map(Some)
+    run_check_with(project, recording, check, tip, head, 1, p0).map(Some)
 }
 
 /// The test switch that skips the wide check of a single landing (SPEC-20261213-land-single-gate
@@ -2314,6 +2371,7 @@ pub fn land_batch(project: &Path, home: &Path, req: &BatchRequest<'_>) -> Result
                         audited: cand.joined.then_some(cand.item.head.as_str()),
                         check_cmd: None,
                         internal_join: false,
+                        p0_rehearsal: false,
                     },
                     scans_covered,
                 );
@@ -2726,6 +2784,7 @@ fn refused_by_landing(
             audited: cand.joined.then_some(cand.item.head.as_str()),
             check_cmd: None,
             internal_join: false,
+            p0_rehearsal: false,
         };
         match super::land_preflight(project, home, &cand.item.name, &one, &parent, scans_covered) {
             Ok(_) => {

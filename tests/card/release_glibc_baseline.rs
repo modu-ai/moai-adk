@@ -1,5 +1,6 @@
 //! SPEC-20261217-linux-glibc-baseline: the release build's glibc baseline. The static half
-//! pins the Linux leg of `.github/workflows/release.yml` (the 2.17 cargo-zigbuild command with
+//! pins the Linux leg of `.github/workflows/release-build.yml`, the build set that `release.yml`
+//! and the rehearsal call (SPEC-20261217-release-rehearsal) (the 2.17 cargo-zigbuild command with
 //! pinned tools, the version-ceiling step, the baseline-container step, the unchanged
 //! macOS/Windows legs and asset names) and the captured stderr of `install/install.sh` and
 //! `install/install.ps1` beside their kept `/dev/null` stdin. The dynamic half runs only on a
@@ -10,6 +11,7 @@
 //! runner only (never locally — the user forbids local Docker).
 
 // check-affected: when-changed .github/workflows/release.yml
+// check-affected: when-changed .github/workflows/release-build.yml
 // check-affected: when-changed install/install.sh
 // check-affected: when-changed install/install.ps1
 
@@ -18,7 +20,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const RELEASE: &str = ".github/workflows/release.yml";
+const RELEASE: &str = ".github/workflows/release-build.yml";
 const INSTALL_SH: &str = "install/install.sh";
 const INSTALL_PS1: &str = "install/install.ps1";
 
@@ -44,7 +46,7 @@ fn build_step(text: &str, name: &str) -> String {
     let marker = format!("- name: {name}");
     let from = text
         .find(&marker)
-        .unwrap_or_else(|| panic!("release.yml holds no step named {name:?}"));
+        .unwrap_or_else(|| panic!("release-build.yml holds no step named {name:?}"));
     let rest = &text[from..];
     let first_line = rest.find('\n').map_or(rest.len(), |i| i + 1);
     let body = &rest[first_line..];
@@ -194,9 +196,12 @@ fn the_docker_test_is_ignored_and_the_build_job_keeps_the_container_run() {
 #[test]
 fn the_binary_path_goes_through_bin_dir_and_the_legs_keep_theirs() {
     let text = repo_text(RELEASE);
+    // Each of the five jobs that read the binary (ceiling, container, version check, v3 archive,
+    // installer archive) makes the downloaded file executable and then reads it, both through
+    // target/${BIN_DIR}/${EXE}: two mentions each.
     assert_eq!(
         text.matches("target/${BIN_DIR}/${EXE}").count(),
-        5,
+        10,
         "the ceiling, container, verify, v3 and installer steps each read \
          target/${{BIN_DIR}}/${{EXE}}:\n{text}"
     );
