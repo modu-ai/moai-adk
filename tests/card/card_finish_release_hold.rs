@@ -164,14 +164,39 @@ impl World {
         let head = git(&project, &["rev-parse", "HEAD"]);
         git(&project, &["branch", "integ"]);
         let tip = commit_on(&project, "integ", &head, "integration moved on");
-        World {
+        let world = World {
             p: project.to_str().unwrap().to_string(),
             home,
             project,
             base,
             head,
             tip,
-        }
+        };
+        world.register_leader();
+        world
+    }
+
+    /// Registers `S_L` as the project's live leader entry: `card finish --by leader` is accepted
+    /// only from the session of the registry's live leader entry
+    /// (SPEC-20261217-session-registry-cleanup REQ-1), and every close of these tests is the
+    /// leader's.
+    fn register_leader(&self) {
+        let out = self
+            .home
+            .command(&[
+                "session-register",
+                &self.p,
+                "--name",
+                "leader-demo",
+                "--mode",
+                "leader",
+            ])
+            .env("MOAI_GIT_BIN", git_executable())
+            .env(SESSION_VAR, S_L)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run moai");
+        result(&out);
     }
 
     fn write_profile(&self) {
