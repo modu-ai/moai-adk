@@ -698,7 +698,7 @@ fn wait_as(
         let ledger = ledger::open_read_only(home, &id).map_err(|e| e.to_string())?;
         rows.iter()
             .map(|row| {
-                super::auditor_candidates::ready_range(ledger.conn(), row.card_id)
+                super::auditor_candidates::ready_range(project, ledger.conn(), row.card_id)
                     .ok()
                     .flatten()
                     .map(|r| (r.head, r.base))

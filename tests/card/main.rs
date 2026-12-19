@@ -70,6 +70,7 @@ mod card_ready_pass_landing_cli;
 mod card_ready_receipt_cli;
 mod card_reclaim_cli;
 mod card_reclaim_early_cli;
+mod card_rejoin_note_binding;
 mod card_release_finish_cli;
 mod card_remote_copy_cli;
 mod card_rescue_cli;

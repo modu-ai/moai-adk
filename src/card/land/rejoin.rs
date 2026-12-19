@@ -137,6 +137,9 @@ pub(crate) fn build(
         }
         Err(why) => return Err(unchanged(why)),
     }
+    // The sessions a `REJOIN` note may come from (SPEC-20261219-rejoin-note-binding REQ-3): the
+    // registered leader entries' sessions and their earlier ones, read from the registry.
+    let leaders = batch::leader_session_ids(project, None).map_err(unchanged)?;
     // The ledger is read once, read-only: the card's state, whether the head is one the card
     // submitted or passed, its SPEC and the newest join note of the card.
     let (spec, newest) = {
@@ -152,7 +155,7 @@ pub(crate) fn build(
                 "{name} is {state}: only a card in `review` has a head to put on the tip"
             )));
         }
-        if !known_head(conn, card_id, head)? {
+        if !known_head(project, conn, card_id, head)? {
             return Err(unchanged(format!(
                 "{head} is neither a head the card has a verdict for nor the head of its newest \
                  READY note"
@@ -161,7 +164,7 @@ pub(crate) fn build(
         let spec = spec_link::kind_and_spec(conn, card_id)
             .map_err(db)?
             .and_then(|(_, spec)| spec);
-        (spec, newest_rejoin_note(conn, card_id)?)
+        (spec, newest_rejoin_note(conn, card_id, &leaders)?)
     };
     // REQ-2: a head the tip holds or stands on is not stale.
     match landed::standing(project, head, &tip).map_err(unchanged)? {
@@ -453,7 +456,7 @@ fn keep(project: &Path, card: &str, join: &str) -> Result<()> {
 }
 
 /// Whether `head` is one the card has a verdict for, or the head its newest hand-back note names.
-fn known_head(conn: &Connection, card_id: i64, head: &str) -> Result<bool> {
+fn known_head(project: &Path, conn: &Connection, card_id: i64, head: &str) -> Result<bool> {
     let verdicts: i64 = conn
         .query_row(
             "SELECT count(*) FROM event WHERE card_id = ?1 AND kind = ?2 \
@@ -465,25 +468,38 @@ fn known_head(conn: &Connection, card_id: i64, head: &str) -> Result<bool> {
     if verdicts > 0 {
         return Ok(true);
     }
-    Ok(auditor_candidates::ready_range(conn, card_id)?.is_some_and(|range| range.head == head))
+    Ok(auditor_candidates::ready_range(project, conn, card_id)?
+        .is_some_and(|range| range.head == head))
 }
 
-/// The newest `REJOIN` note of the card, its first 2000 characters.
-fn newest_rejoin_note(conn: &Connection, card_id: i64) -> Result<Option<String>> {
+/// The newest `REJOIN` note of the card, its first 2000 characters, that a leader session wrote
+/// (SPEC-20261219-rejoin-note-binding REQ-3, REQ-4): the `session` its `card.note` event names is
+/// one of `leaders`. The `author` of a note is a name anyone can sign with, so it decides
+/// nothing; a note written by another session, or by none, is skipped and the next older one is
+/// looked at.
+fn newest_rejoin_note(
+    conn: &Connection,
+    card_id: i64,
+    leaders: &[String],
+) -> Result<Option<String>> {
     let mut stmt = conn
         .prepare(
-            "SELECT substr(body, 1, 2000) FROM card_note \
-              WHERE card_id = ?1 AND body LIKE 'REJOIN %' AND author = ?2 AND origin = 'local' \
-              ORDER BY note_id DESC LIMIT 1",
+            "SELECT substr(n.body, 1, 2000), json_extract(e.payload, '$.session') \
+               FROM card_note n \
+               JOIN event e ON e.card_id = n.card_id AND e.kind = 'card.note' \
+                           AND json_extract(e.payload, '$.note_id') = n.note_id \
+              WHERE n.card_id = ?1 AND n.body LIKE 'REJOIN %' AND n.origin = 'local' \
+              ORDER BY n.note_id DESC",
         )
         .map_err(db)?;
-    let mut rows = stmt
-        .query(rusqlite::params![card_id, LEADER_BY])
-        .map_err(db)?;
-    match rows.next().map_err(db)? {
-        Some(row) => Ok(Some(row.get::<_, String>(0).map_err(db)?)),
-        None => Ok(None),
+    let mut rows = stmt.query(rusqlite::params![card_id]).map_err(db)?;
+    while let Some(row) = rows.next().map_err(db)? {
+        let session: Option<String> = row.get(1).map_err(db)?;
+        if session.is_some_and(|s| leaders.contains(&s)) {
+            return Ok(Some(row.get::<_, String>(0).map_err(db)?));
+        }
     }
+    Ok(None)
 }
 
 /// The word `key` starts on the first line of a note (`clean` for `kind=clean`).
