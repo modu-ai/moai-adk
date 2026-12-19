@@ -1,7 +1,7 @@
 ---
 id: SPEC-20261219-card-host-record
 title: "card take 와 card verdict 이벤트에 작성·감사 세션의 호스트(claude, glm)를 남기고 card show 에 보여요"
-status: draft
+status: approved
 revision: 1
 created: 2026-12-19
 branch: spec/card-host-record-20261219
