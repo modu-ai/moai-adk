@@ -1349,8 +1349,11 @@ fn compute_delta(
             continue;
         }
         // schema_version is MoAI-owned schema state, never user content (leader decision
-        // on the #2052 audit): a v1 file upgrades to v2 even without a baseline, while
-        // every other key keeps the conservative no-baseline conflict.
+        // on the #2052 audit): a v1 file upgrades to v2 even without a baseline. The
+        // machine-recorded `detected` key applies without a baseline too (C-1064 REQ-7:
+        // a fresh worktree has no baseline file and detected facts are project_detect's,
+        // never user content), while every other user-owned key keeps the conservative
+        // no-baseline conflict.
         let decision = if key == "schema_version" {
             if c == d {
                 KeyDecision::KeepCurrent
@@ -1359,6 +1362,7 @@ fn compute_delta(
             }
         } else if (key == "hosts" && retired_hosts_update(active, c, d))
             || (key == "work_flow" && flow_migration(c, d))
+            || (key == "detected" && baseline.is_none() && c != d)
         {
             KeyDecision::Apply
         } else {
@@ -3594,6 +3598,45 @@ mod tests {
             decide(Some(&v("old")), Some(&v("old")), None),
             KeyDecision::Apply
         );
+    }
+
+    /// C-1064 REQ-7, REQ-8 (SPEC-20261217-install-update-cleanup): with no baseline the
+    /// machine-recorded `detected` difference applies instead of the conservative conflict
+    /// (a fresh worktree has no baseline file and detected facts are project_detect's,
+    /// never user content), and every other user-owned key keeps the conflict. With a
+    /// baseline the detected key plans through the ordinary table again.
+    #[test]
+    fn detected_applies_without_a_baseline_and_other_keys_stay_conflict() {
+        let current = serde_json::json!({
+            "schema_version": 2, "project_id": "demo", "purpose": "p",
+            "tools": ["Rust"], "development_methods": ["TDD"], "hosts": ["claude"]
+        });
+        let mut desired = current.clone();
+        desired["detected"] = serde_json::json!({"manifests": ["tools/repo_scans.json"]});
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&current), &desired);
+        // A detected key the current file does not hold yet lands in the added bucket.
+        assert_eq!(delta.added, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
+        // A detected value that differs from the current one applies without a baseline too:
+        // this is the case the guard decides (the added key above never reaches it).
+        let mut held = current.clone();
+        held["detected"] = serde_json::json!({"manifests": []});
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&held), &desired);
+        assert_eq!(delta.changed, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
+        // REQ-8: a user-owned key keeps the conservative no-baseline conflict.
+        desired["purpose"] = serde_json::json!("q");
+        let delta = compute_delta(&KNOWN_HOSTS, None, Some(&current), &desired);
+        assert_eq!(delta.added, vec!["detected"]);
+        assert_eq!(delta.conflict, vec!["purpose"]);
+        // With a baseline the ordinary table decides the detected key as before.
+        let mut baseline = current.clone();
+        baseline["detected"] = serde_json::json!({"manifests": []});
+        let mut later = baseline.clone();
+        later["detected"] = serde_json::json!({"manifests": ["tools/repo_scans.json"]});
+        let delta = compute_delta(&KNOWN_HOSTS, Some(&baseline), Some(&baseline), &later);
+        assert_eq!(delta.changed, vec!["detected"]);
+        assert!(delta.conflict.is_empty(), "{:?}", delta.conflict);
     }
 
     #[test]

@@ -1916,8 +1916,10 @@ const BEHIND_READ_LIMIT: u64 = 1024 * 1024;
 
 /// Whether the generation manifest in the state folder `state_dir` records a build older than
 /// the running one (SPEC-20261201-harness-behind-notice). It reads that one file, starts no
-/// process and writes nothing. A missing file, a link, a file over [`BEHIND_READ_LIMIT`] and
-/// a value [`crate::headver::compare`] cannot order are all "not older".
+/// process and writes nothing. A missing file, a link and a file over [`BEHIND_READ_LIMIT`]
+/// are "not older"; a recorded version [`crate::headver::compare`] cannot order reads as
+/// behind (C-1064 REQ-9), so the update mark shows and the next apply records the running
+/// build, which makes the record orderable again.
 pub fn project_apply_is_older(state_dir: &Path) -> bool {
     // `components` drops a trailing separator, which would follow a link.
     let state: std::path::PathBuf = state_dir.components().collect();
@@ -1941,7 +1943,14 @@ pub fn project_apply_is_older(state_dir: &Path) -> bool {
                 return Some(false);
             }
             let recorded = m["generator_version"].as_str()?;
-            Some(crate::headver::is_newer(crate::BUILD_VERSION, recorded))
+            // An unorderable record reads as behind (C-1064 REQ-9): the mark is the only
+            // prompt, and the apply rewrites the record with the running build.
+            Some(
+                match crate::headver::compare(crate::BUILD_VERSION, recorded) {
+                    Some(ord) => ord == std::cmp::Ordering::Greater,
+                    None => true,
+                },
+            )
         })
         .unwrap_or(false)
 }
@@ -3141,6 +3150,40 @@ mod tests {
         assert!(!project_apply_is_older(state.path()));
         fs::remove_file(state.path().join("manifests/generation.json")).unwrap();
         assert!(!project_apply_is_older(state.path()));
+    }
+
+    /// C-1064 REQ-9, REQ-10 (SPEC-20261217-install-update-cleanup): a recorded version this
+    /// build's headver comparison cannot order reads as behind, so the update mark shows;
+    /// the kept marker still ends it, and `recorded_build` replaces the unorderable record
+    /// with the running build, which makes it orderable again.
+    #[test]
+    fn project_apply_is_older_reads_an_unorderable_record_as_older() {
+        let state = tempfile::TempDir::new().unwrap();
+        fs::create_dir(state.path().join("manifests")).unwrap();
+        let manifest = |bytes: serde_json::Value| {
+            fs::write(
+                state.path().join("manifests/generation.json"),
+                serde_json::to_vec_pretty(&bytes).unwrap(),
+            )
+            .unwrap();
+        };
+        manifest(serde_json::json!({"generator_version": "beta"}));
+        assert!(project_apply_is_older(state.path()));
+        // The kept marker still wins over an unorderable record.
+        manifest(serde_json::json!({"generator_version": "beta", "project_files_kept": true}));
+        assert!(!project_apply_is_older(state.path()));
+        // An orderable newer record stays not older, as before.
+        manifest(serde_json::json!({"generator_version": "9999.2653.1"}));
+        assert!(!project_apply_is_older(state.path()));
+    }
+
+    /// C-1064 REQ-10: the apply's recorded build replaces an unorderable record with the
+    /// running build, which makes the record orderable and clears the mark.
+    #[test]
+    fn recorded_build_replaces_an_unorderable_record_with_the_running_build() {
+        assert_eq!(recorded_build(Some("beta".into())), crate::BUILD_VERSION);
+        // A newer orderable record is kept, as before.
+        assert_eq!(recorded_build(Some("9999.2653.1".into())), "9999.2653.1");
     }
 
     /// The kept marker (note 12989) ends the mark: a manifest that records the keep choice

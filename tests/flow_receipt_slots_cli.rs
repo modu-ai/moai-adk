@@ -100,6 +100,7 @@ fn earlier_layout_with(home: &Path, bytes: &str, before: Option<&str>) {
     let digest = moai_cli::digest(bytes.as_bytes());
     let state = serde_json::json!({
         "schema_version": 1, "routing_sha256": null, "flow_sha256": digest,
+        "language_sha256": null,
     });
     let mut out = serde_json::to_vec_pretty(&state).unwrap();
     out.push(b'\n');

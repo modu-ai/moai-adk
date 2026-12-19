@@ -2169,11 +2169,19 @@ fn user_layer_plan_in(
     let mut routing_hosts = Vec::new();
     // A package from before #2638 carries no section source: the section is left out, named.
     let has_section = staged.files.contains_key(crate::home_routing::SOURCE);
+    // A package from before C-1064 carries no language source: the language rule is left out,
+    // named, and the routing plan carries no language file.
+    let has_language = staged
+        .files
+        .contains_key(crate::home_routing::LANGUAGE_SOURCE);
     for (h, _, _) in crate::home_routing::HOSTS {
         if !has_section {
             skipped.push(json!({"part": "routing", "host": h, "reason": format!("the package has no {}", crate::home_routing::SOURCE)}));
         } else if skill_ok(h) {
             routing_hosts.push(h);
+            if !has_language {
+                skipped.push(json!({"part": "language", "host": h, "reason": format!("the package has no {}", crate::home_routing::LANGUAGE_SOURCE)}));
+            }
         } else {
             skipped.push(json!({"part": "routing", "host": h, "reason": format!("the {h} skill copy is blocked")}));
         }
@@ -5115,6 +5123,7 @@ mod user_layer_tests {
             blocked_reason: None,
             section,
             flow: None,
+            language: None,
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
@@ -5140,6 +5149,57 @@ mod user_layer_tests {
     /// SPEC-20261205-update-conflict-visibility AC-3 (REQ-3): the summary's routing block speaks
     /// one line per distinct routing file — a `linked` row folds into the default row it names
     /// (`routing_summary_file`), so a linked duplicate adds no line, and a linked row whose
+    /// C-1064 REQ-3 (SPEC-20261217-install-update-cleanup): a staged package that carries no
+    /// language source skips the language rule with a reason in the preview, and the routing
+    /// plan of that package carries no language file; the package that has it plans the
+    /// language file and names no skip.
+    #[test]
+    fn a_package_without_the_language_source_skips_the_language_rule() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // A package copy without the language source — the folder and its stage agree, as
+        // they do for a real release that predates the rule.
+        let pkg = tmp.path().join("pkg");
+        let mut stack = vec![root.join("skills/moai")];
+        while let Some(from) = stack.pop() {
+            let to = pkg.join(from.strip_prefix(root.join("skills/moai")).unwrap());
+            fs::create_dir_all(&to).unwrap();
+            for entry in fs::read_dir(&from).unwrap() {
+                let entry = entry.unwrap();
+                let dst = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    stack.push(entry.path());
+                    fs::create_dir_all(&dst).unwrap();
+                } else {
+                    fs::copy(entry.path(), &dst).unwrap();
+                }
+            }
+        }
+        fs::remove_file(pkg.join(crate::home_routing::LANGUAGE_SOURCE)).unwrap();
+        let agents = root.join(crate::agent_defs::SOURCE_DIR);
+        let layer = user_layer_plan(&home, &pkg, &agents, &stage_package(&pkg).unwrap()).unwrap();
+        let skip = layer
+            .skipped
+            .iter()
+            .find(|s| s["part"] == "language")
+            .unwrap_or_else(|| panic!("no language skip: {:?}", layer.skipped));
+        assert_eq!(
+            skip["reason"],
+            json!(format!(
+                "the package has no {}",
+                crate::home_routing::LANGUAGE_SOURCE
+            ))
+        );
+        let row = &layer.routing.hosts[0];
+        assert!(row.language.is_none(), "{row:?}");
+        let real = root.join("skills/moai");
+        let layer = user_layer_plan(&home, &real, &agents, &stage_package(&real).unwrap()).unwrap();
+        assert!(!layer.skipped.iter().any(|s| s["part"] == "language"));
+        assert!(layer.routing.hosts[0].language.is_some());
+    }
+
     /// default row is absent keeps its own line. Hand-built rows on a real plan of an empty
     /// HOME; no file and no environment variable is read beyond the package staging.
     #[test]
@@ -5171,6 +5231,7 @@ mod user_layer_tests {
                 blocked_reason: None,
                 section,
                 flow: None,
+                language: None,
                 old_block: None,
                 legacy_flow: None,
                 backup_blocked: Vec::new(),
@@ -5496,6 +5557,7 @@ mod routing_recheck_tests {
             blocked_reason: None,
             section: None,
             flow: None,
+            language: None,
             old_block: None,
             legacy_flow: None,
             backup_blocked: Vec::new(),
@@ -5510,6 +5572,7 @@ mod routing_recheck_tests {
             package_digest: "p".into(),
             source_sha256: "s".into(),
             flow_source_sha256: None,
+            language_source_sha256: None,
             hosts: dirs.iter().map(|d| row(d)).collect(),
             not_supported: Vec::new(),
             plan_digest: digest.into(),

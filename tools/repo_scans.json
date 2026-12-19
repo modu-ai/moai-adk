@@ -1901,6 +1901,29 @@
       "rejects": "a change under src/ that tests/gitignore_block_cli.rs reads at run time to find the state paths the sources spell, that the test did not re-run on the merge tree (SPEC-20261127-state-kept-narrowing REQ-7)"
     },
     {
+      "id": "reads-install-script",
+      "always": true,
+      "tests": [
+        "tests/repo_scans_table.rs::every_file_reader_has_an_always_scan_or_an_exemption"
+      ],
+      "test_targets": [
+        "docs_installer_paths",
+        "home_fresh_install_cli",
+        "repo_scans_table"
+      ],
+      "rules": [
+        "tests/docs_installer_paths.rs",
+        "tests/repo_scans_table.rs",
+        "tests/home_fresh_install_cli.rs"
+      ],
+      "scope": [
+        {
+          "prefix": "install/install.sh"
+        }
+      ],
+      "rejects": "a change to the release install script that its runtime test did not re-run: tests/home_fresh_install_cli.rs runs install.sh against a file:// release of this build (C-1064 REQ-5, REQ-6)"
+    },
+    {
       "id": "reads-moai-state",
       "always": true,
       "tests": [

@@ -619,8 +619,9 @@ fn an_older_apply_record_shows_the_update_mark() {
     }
 }
 
-/// A record that is not older, a manifest that cannot be read and a manifest outside the
-/// session's project add no mark. A manifest also keeps the Go template arrow away; without one
+/// A record that is not older (the running build or a newer one), a manifest that cannot be read
+/// and a manifest outside the session's project add no mark; a record that cannot be ordered
+/// reads as behind and shows it (C-1064 REQ-9). A manifest also keeps the Go template arrow away; without one
 /// the arrow stays (REQ-2 to REQ-5).
 #[test]
 fn a_current_or_missing_record_shows_no_mark() {
@@ -640,9 +641,13 @@ fn a_current_or_missing_record_shows_no_mark() {
     let go_file = old_system_yaml(&f.project);
     record(&f.project, moai_cli::BUILD_VERSION);
     assert_eq!(unmarked(&f.project), moai(), "the running build");
-    for value in ["9999.2653.1", "not-a-version", ""] {
+    record(&f.project, "9999.2653.1");
+    assert_eq!(unmarked(&f.project), moai(), "a newer record");
+    // C-1064 REQ-9: a record `headver::compare` cannot order reads as behind, so the mark shows.
+    for value in ["not-a-version", ""] {
         record(&f.project, value);
-        assert_eq!(unmarked(&f.project), moai(), "recorded `{value}`");
+        let out = f.render(&f.project, "this-session", None);
+        assert_eq!(line(&out, 1), marked(), "recorded `{value}`: {out}");
     }
     write_manifest(&manifest(&f.project), "{ not json");
     assert_eq!(unmarked(&f.project), moai(), "not JSON");

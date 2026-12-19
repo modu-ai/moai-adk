@@ -403,3 +403,230 @@ fn an_update_preview_carries_the_line_only_for_foreign_entries() {
     let marked = result(&run(&home, &bin, &["update"]));
     assert!(marked.get("home_not_ready").is_none(), "{marked}");
 }
+
+/// C-1064 REQ-5, REQ-6 (SPEC-20261217-install-update-cleanup): the real `install.sh` against a
+/// `file://` release of this build, once with a foreign `moai` first on PATH (the later.md 290
+/// incident: the release install linked its folder while the PATH still ran another binary)
+/// and once with no `moai` on PATH at all. Temporary HOME folders only; the real HOME, the
+/// network and the host `moai` are never touched.
+mod install_path_first {
+    use crate::common::CleanEnv;
+    use sha2::{Digest, Sha256};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Output, Stdio};
+
+    const VERSION: &str = "4.2650.0";
+
+    fn sha_hex(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    fn repo(rel: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let (src, dst) = (entry.path(), to.join(entry.file_name()));
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&src, &dst);
+            } else {
+                fs::copy(&src, &dst).unwrap();
+            }
+        }
+    }
+
+    fn make_executable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut mode = fs::metadata(path).unwrap().permissions();
+        mode.set_mode(mode.mode() | 0o755);
+        fs::set_permissions(path, mode).unwrap();
+    }
+
+    /// The target the installer detects on this machine; the archive is packed under it.
+    fn release_target() -> Option<&'static str> {
+        let say = |flag: &str| {
+            let out = Command::new("uname").arg(flag).output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        match (say("-s").as_str(), say("-m").as_str()) {
+            ("Darwin", "arm64") => Some("aarch64-apple-darwin"),
+            ("Darwin", "x86_64") => Some("x86_64-apple-darwin"),
+            ("Linux", "x86_64") => Some("x86_64-unknown-linux-gnu"),
+            _ => None,
+        }
+    }
+
+    /// Packs the release the way release.yml does: `moai-<target>/{moai,skills,agents}` with
+    /// the `.sha256` file beside it, served from a `file://` base.
+    fn pack(base: &Path) {
+        let target = release_target().expect("the installer supports this platform");
+        let top = format!("moai-{target}");
+        let stage = base.parent().unwrap().join("stage");
+        let folder = stage.join(&top);
+        copy_tree(&repo("skills"), &folder.join("skills"));
+        copy_tree(&repo("agents"), &folder.join("agents"));
+        let bin = folder.join("moai");
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::copy(crate::common::MOAI_BIN, &bin).unwrap();
+        make_executable(&bin);
+        let release = base.join(format!("moai-adk-v{VERSION}"));
+        fs::create_dir_all(&release).unwrap();
+        let archive = release.join(format!("{top}.tar.xz"));
+        let made = Command::new("/usr/bin/tar")
+            .env("COPYFILE_DISABLE", "1")
+            .arg("-cJf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(&stage)
+            .arg(&top)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "tar -cJf failed: {made:?}");
+        fs::write(
+            release.join(format!("{top}.tar.xz.sha256")),
+            format!("{}  {top}.tar.xz\n", sha_hex(&fs::read(&archive).unwrap())),
+        )
+        .unwrap();
+    }
+
+    /// A foreign `moai` first on PATH: a shell script that answers `--version` and nothing
+    /// else; it is only resolved, never run by the install.
+    fn write_stub(dir: &Path) -> PathBuf {
+        fs::create_dir_all(dir).unwrap();
+        let stub = dir.join("moai");
+        // The ` (rust)` suffix is the probe's Rust signature (src/install.rs): a foreign
+        // Rust-edition binary, not the Go edition the installer would move aside.
+        fs::write(
+            &stub,
+            "#!/bin/sh\nprintf '%s\\n' 'moai 0.0.0-stub (rust)'\n",
+        )
+        .unwrap();
+        make_executable(&stub);
+        stub
+    }
+
+    fn run(home: &Path, scratch: &Path, path_var: &str, base: &Path) -> Output {
+        Command::new("sh")
+            .arg(repo("install/install.sh"))
+            .args(["--version", VERSION, "--yes", "--language", "en"])
+            .clean_env()
+            .env("HOME", home)
+            .env("PATH", path_var)
+            .env("TMPDIR", scratch)
+            .env("NO_COLOR", "1")
+            .env("LC_ALL", "C")
+            .env("MOAI_AUTO_UPDATE", "0")
+            .env("MOAI_LANGUAGE", "en")
+            .env("MOAI_RELEASE_BASE", format!("file://{}", base.display()))
+            .env(
+                "MOAI_RELEASE_FEED",
+                format!("file://{}/no-feed", base.display()),
+            )
+            .env(
+                "MOAI_RELEASE_API",
+                format!("file://{}/no-api", base.display()),
+            )
+            .current_dir(scratch)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap()
+    }
+
+    /// The world one test runs in: the release, the HOME and the scratch folder.
+    struct World {
+        _tmp: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = fs::canonicalize(tmp.path()).unwrap();
+            fs::create_dir_all(root.join("home")).unwrap();
+            fs::create_dir_all(root.join("scratch")).unwrap();
+            let world = World { _tmp: tmp, root };
+            pack(&world.base());
+            world
+        }
+
+        fn base(&self) -> PathBuf {
+            self.root.join("rel/base")
+        }
+
+        fn home(&self) -> PathBuf {
+            self.root.join("home")
+        }
+
+        fn scratch(&self) -> PathBuf {
+            self.root.join("scratch")
+        }
+    }
+
+    #[test]
+    fn the_install_warns_when_the_path_runs_a_different_moai() {
+        let world = World::new();
+        let stub_dir = world.root.join("stubbin");
+        let stub = write_stub(&stub_dir);
+        let path_var = crate::common::git::path_env_with(&[&stub_dir]);
+        let out = run(&world.home(), &world.scratch(), &path_var, &world.base());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success(),
+            "the install failed ({:?}):\n{text}",
+            out.status
+        );
+        assert!(
+            text.contains("not the one this install linked"),
+            "no PATH mismatch warning in the install output:\n{text}"
+        );
+        assert!(
+            text.contains(stub.to_string_lossy().as_ref()),
+            "the warning does not name the binary PATH runs:\n{text}"
+        );
+    }
+
+    #[test]
+    fn the_install_prints_the_link_when_the_path_has_no_moai() {
+        let world = World::new();
+        let path_var = crate::common::git::path_env();
+        let out = run(&world.home(), &world.scratch(), &path_var, &world.base());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            out.status.success(),
+            "the install failed ({:?}):\n{text}",
+            out.status
+        );
+        assert!(
+            text.contains("Nothing on your PATH provides a moai command"),
+            "no no-moai warning in the install output:\n{text}"
+        );
+        // The link the install made: the HOME state root's `path` folder, read through the
+        // resolver the product itself uses.
+        let link = moai_cli::home_root::path(&world.home())
+            .join("path")
+            .join("moai");
+        assert!(
+            text.contains(link.to_string_lossy().as_ref()),
+            "the warning does not name the link this install made ({link:?}):\n{text}"
+        );
+        assert!(
+            text.contains("export PATH="),
+            "the install does not say how to put the link first on PATH:\n{text}"
+        );
+    }
+}
